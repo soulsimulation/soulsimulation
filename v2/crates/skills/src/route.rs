@@ -1258,17 +1258,16 @@ impl Skill for Route {
                 return Progress::Done;
             }
             // #9252: at a point of its way round a body: on round it while the way on still leads past it too near.
-            Some((s, l, _))
+            Some((s, l, left))
                 if l == self.leg
                     && len([s.x - p.x, s.z - p.z]) <= AT_DETOUR
                     && self.round.is_some() =>
             {
-                let next = self.on_round(host, (p, leg.to), &near, space);
-                self.detour = next.map(|s| (s, l, DETOUR_TICKS));
-                next
+                let next = self.on_round(host, (p, leg.to), (s, left), &near, space);
+                self.detour = next.map(|(s, left)| (s, l, left));
+                next.map(|(s, _)| s)
             }
             _ => {
-                if let Some(r) = &self.round { eprintln!("TRACE DROP {} b{} p({}, {}) det {:?}", host.now()/1000, r.at.id.counter(), p.x/1000, p.z/1000, self.detour.map(|d| (d.0.x/1000, d.0.z/1000, d.2))); }
                 (self.detour, self.exit, self.out) = (None, None, false);
                 self.round = None;
                 None
@@ -2003,9 +2002,7 @@ impl Route {
             ];
             for far in [space + PASS, space + PASS / 3] {
                 let q = Vec3::new(b.x + u[0] * far / l, p.y, b.z + u[1] * far / l);
-                let (c1, c2) = (clear_by(p, q, near, spacing), reaches(host, q));
-                eprintln!("TRACE PT side {side} c {c} far {} q({}, {}) clear {c1} reaches {c2}", far/1000, q.x/1000, q.z/1000);
-                if c1 && c2 {
+                if clear_by(p, q, near, spacing) && reaches(host, q) {
                     return Some(q);
                 }
             }
@@ -2013,23 +2010,24 @@ impl Route {
         None
     }
 
-    /// On its way round a body (#9252), at one of its points `p`: the next one, while the world's way on to `to` still
-    /// passes too near that body, as it does from every place where the shortest way leads between the body and a wall, or
-    /// leads back the way it came round it. None once the way on is clear of it, once it has moved, when it stands on `to` itself (no way round leads there),
-    /// or when there is no way on round it by either side.
+    /// On its way round a body (#9252), at its point `s`, `left` ticks of it left, the walker at `p`: the next one and
+    /// its ticks, while the world's way on to `to` still passes too near that body, as it does from every place where the
+    /// shortest way leads between the body and a wall, or leads back the way it came round it. The same one while the way
+    /// on is still looked for. None once the way on is clear of the body, once it has moved, when it stands on `to`
+    /// itself (no way round leads there), or when there is no way on round it by either side.
     fn on_round(
         &mut self,
         host: &mut dyn Host,
         (p, to): (Vec3, Vec3),
+        (s, left): (Vec3, u32),
         near: &[Near],
         spacing: impl Fn(&Near) -> i64 + Copy,
-    ) -> Option<Vec3> {
+    ) -> Option<(Vec3, u32)> {
         let mut r = self.round.take()?;
         let b = r.at.position;
         let stays = near
             .iter()
             .all(|n| n.id != r.at.id || (n.position == b && n.velocity == Vec3::ZERO));
-        if !stays { eprintln!("TRACE MOVED {} b{}", host.now()/1000, r.at.id.counter()); }
         if !stays || len([to.x - b.x, to.z - b.z]) < r.space {
             return None;
         }
@@ -2037,6 +2035,12 @@ impl Route {
         let Some(Answer::Point(aim)) = host.ask(&Ask::Toward { from, to }) else {
             return None;
         };
+        // Its own place is the answer while a way is being found, off this tick.
+        if aim == p {
+            eprintln!("TRACE WAIT {} left {left}", host.now()/1000);
+            self.round = Some(r);
+            return left.checked_sub(1).map(|left| (s, left));
+        }
         // A way on that leads back round it the way it came leads to where it was held, unless it is the end itself.
         let on = [r.side * (p.z - b.z), -r.side * (p.x - b.x)];
         let back = aim != to && (aim.x - p.x) * on[0] + (aim.z - p.z) * on[1] < 0;
@@ -2050,7 +2054,7 @@ impl Route {
         while r.points <= ROUND_MOST {
             if let Some(s) = self.point_round(host, p, (b, r.space), r.side, near, spacing) {
                 self.round = Some(r);
-                return Some(s);
+                return Some((s, DETOUR_TICKS));
             }
             if r.turned {
                 break;
