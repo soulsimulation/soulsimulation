@@ -586,8 +586,8 @@ fn private_stock_is_not_assigned() {
     assert!(!phase(&y.w, stock, "souls:lift"));
 }
 
-/// #8143: somebody who did not join stands on the loose sheet nearest to its place. The build takes the other sheet, no
-/// place is passed over for it, and the one who stands there is not moved.
+/// #8143: somebody who did not join stands on the loose sheet nearest to its place. The build takes the other, on the far
+/// side of the bay, no place is passed over for it, and the one who stands there is not moved.
 #[test]
 fn i8143_a_sheet_somebody_stands_on_is_left_for_another() {
     let (mut y, site, stock, _) = prepared("i8143-on", "s1", 4_700, S1_Z, 2, None, false);
@@ -611,7 +611,7 @@ fn i8143_a_sheet_somebody_stands_on_is_left_for_another() {
         parent: Ref::Node(y.w.ground),
         at: Spot {
             slot: None,
-            position: y.at(7_400, S1_Z),
+            position: y.at(-4_900, S1_Z),
             orientation: Quat::IDENTITY,
             support: Support::Surface {
                 surface: y.w.ground,
