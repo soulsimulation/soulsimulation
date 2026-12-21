@@ -573,7 +573,10 @@ fn a_rail_on_its_way_round_a_bent_is_seated_after_a_restart() {
 }
 
 fn rail_round_a_bent(tag: &str, restart: bool) {
-    let spare = Some([-2_400, 700]);
+    let spare = std::env::var("SPARE").map_or(Some([-2_400, 700]), |v| {
+        let (x, z) = v.split_once(',').unwrap();
+        Some([x.parse().unwrap(), z.parse().unwrap()])
+    });
     let (mut y, site, stock, slot) = supported_for(tag, true, false, false, spare, |_| {});
     // The one who held the second bent stands where this crew comes to: out of its way, west of the yard's stock.
     y.walk(&[(4, (-7_500, 4_500))], "clear the way round");
@@ -609,7 +612,46 @@ fn rail_round_a_bent(tag: &str, restart: bool) {
         }
         return;
     }
-    until(&y.w, || seated(&y.w));
+    let from_at = Instant::now();
+    let begun = world_tick(&y.w);
+    while !seated(&y.w) && world_since(&y.w, begun) < Duration::from_secs(120) {
+        pass(&y.w, Duration::from_secs(1));
+    }
+    println!("SPARE {spare:?}: world time {:?}", world_since(&y.w, begun));
+    let mut told: Vec<String> = Vec::new();
+    for ev in (logged(&y.w)[from..].iter().flat_map(|p| &p.effects))
+        .flat_map(|e| e.events.iter().flatten())
+    {
+        let line = match ev.name.as_str() {
+            "souls:member-waiting" => match (&ev.fields[&2], &ev.fields[&3]) {
+                (Value::Bytes(n), Value::Bytes(w)) => {
+                    format!(
+                        "waits {} {}",
+                        String::from_utf8_lossy(n),
+                        String::from_utf8_lossy(w)
+                    )
+                }
+                _ => continue,
+            },
+            "souls:carry-track" if ev.fields[&2] == stock.to_value() => {
+                format!("carry {:?}", ev.fields[&3])
+            }
+            _ => continue,
+        };
+        if told.last() != Some(&line) && told.len() < 40 {
+            println!("SPARE {spare:?} says {line}");
+            told.push(line);
+        }
+    }
+    println!(
+        "SPARE {spare:?}: seated {} in {:?}, lifts {}, set-downs {}, part {:?}",
+        seated(&y.w),
+        from_at.elapsed(),
+        times(&y.w, "souls:lift"),
+        times(&y.w, "souls:set-down"),
+        where_is(&y.w, stock)
+    );
+    assert!(seated(&y.w), "not seated");
     assert_eq!(times(&y.w, "souls:lift"), 1, "lifted once");
     assert_eq!(times(&y.w, "souls:set-down"), 0, "never set down");
     let front = [0, 5].map(|i| step_points(&y.w, body_of(&y.w, y.hands[i].soul)).len());
