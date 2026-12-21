@@ -8203,6 +8203,9 @@ impl Clock {
             b.runner.place_partners([]);
             b.runner.holders(BTreeSet::new());
         }
+        let engine = self.engine.as_ref().map(Engine::hand_rules);
+        let rules = engine.unwrap_or_else(|| self.forms.forms.rules());
+        b.hands_in(self.replica.tree(), rules);
         // #6300: a crew's bodies and the load they carry take each tick of the controller together, or the crew stands.
         let mut ended = match self.engine.as_mut() {
             Some(e) => {
@@ -13046,6 +13049,9 @@ pub fn start<S: Storage + 'static>(
                         b.runner.controller.slot_points = b.runner.slot_points.clone();
                         b.town.kind_holds = c.engine.as_ref().map(Engine::kind_holds);
                         let at = body_start;
+                        let engine = c.engine.as_ref().map(Engine::hand_rules);
+                        let rules = engine.unwrap_or_else(|| c.forms.forms.rules());
+                        b.hands_in(c.replica.tree(), rules);
                         b.begin(at);
                         // A free-running clock waits at most a tenth of a tick for each planner batch (K18b); a
                         // replay takes the batches where the recorder says the live run took them.

@@ -3282,6 +3282,11 @@ impl Engine {
         })
     }
 
+    /// The rules that say how many hands a thing takes, as the world's kinds and entries give it (#9282).
+    pub(crate) fn hand_rules(&self) -> &Rules {
+        &self.rules
+    }
+
     /// #9283: the holds a ladder's kind gives it, as the world's entries give them whenever it is asked
     /// ([`crate::edit_places::holds_of`]).
     pub fn kind_holds(&self) -> Arc<sim::links::climb::KindHolds> {
