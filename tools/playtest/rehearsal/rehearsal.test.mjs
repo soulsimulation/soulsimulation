@@ -3,6 +3,7 @@
 // read from a chat as the app prints it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
 import { castErrors, castNames, quietMinutes, readCast, soon } from './cast.mjs';
 import { runSteps } from './steps.mjs';
 import { commandsOf, seatRow, tableOf } from './table.mjs';
@@ -18,6 +19,31 @@ test('the five casts: checked, six live seats in two homes, at least half of the
     assert.deepEqual(c.homes.map((h) => h.length), [3, 3], n);
     assert.equal(c.ahead_min, 15, `${n}: the event is posted 15 minutes ahead`);
     assert.ok(quietMinutes(c) >= 24 && quietMinutes(c) <= 34, `${n}: ${quietMinutes(c)} quiet minutes`);
+  }
+});
+
+test('each act a cast sends is a form its thing has, and each argument one that form takes', () => {
+  const kinds = new URL('../../../content/kinds/', import.meta.url);
+  const files = readdirSync(kinds, { recursive: true }).map(String);
+  const formsOf = (kind) => {
+    const f = files.find((x) => x.endsWith(`/${kind.split(':')[1]}.json`));
+    assert.ok(f, `${kind} has an entry`);
+    return JSON.parse(readFileSync(new URL(f, kinds), 'utf8')).forms ?? {};
+  };
+  for (const n of castNames()) {
+    const c = readCast(n);
+    const acts = [...c.seats.flatMap((s) => s.stand_in ?? []), ...(c.scripted ?? []).flatMap((s) => s.steps ?? [])]
+      .flatMap((s) => [...(s.do ? [s.do] : []), ...(s.turns ?? [])]);
+    for (const words of acts) {
+      const m = /^([a-z0-9_]+):\{(\w+)\}$/.exec(words[1] ?? '');
+      if (words[0] !== 'act' || !m) continue;
+      const form = formsOf(c.things[m[2]].kind)[m[1]], said = `${n}: ${words.join(' ')}`;
+      assert.ok(form, `${said}: no such form`);
+      for (const [, k, v] of words.slice(2).map((w) => /^([a-z_]+)=(.*)$/.exec(w)).filter(Boolean)) {
+        assert.ok(form.takes?.[k], `${said}: takes no ${k}`);
+        if (Array.isArray(form.takes[k].of)) assert.ok(form.takes[k].of.includes(v), `${said}: ${k} is one of ${form.takes[k].of.join(', ')}`);
+      }
+    }
   }
 });
 

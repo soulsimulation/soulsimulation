@@ -37,7 +37,7 @@
       "stand_in": [
         {"at_s": -55, "do": ["join", "{meal}", "diner"]},
         {"at_s": 90, "do": ["act", "take_bread:{meal}", "--wait"]},
-        {"at_s": 100, "do": ["act", "pass_bread:{meal}", "place={meal}/bread_west_b", "--wait"]}
+        {"at_s": 100, "do": ["act", "pass_bread:{meal}", "place=bread_west_b", "--wait"]}
       ]
     },
     {
@@ -46,7 +46,7 @@
       "stand_in": [
         {"at_s": -45, "do": ["join", "{meal}", "diner"]},
         {"at_s": 120, "do": ["act", "take_bread:{meal}", "--wait"]},
-        {"at_s": 130, "do": ["act", "pass_bread:{meal}", "place={meal}/bread_west_c", "--wait"]}
+        {"at_s": 130, "do": ["act", "pass_bread:{meal}", "place=bread_west_c", "--wait"]}
       ]
     },
     {
