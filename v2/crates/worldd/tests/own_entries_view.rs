@@ -289,7 +289,9 @@ fn i9271_an_order_for_a_thing_its_soul_sees_in_a_closed_container_names_it() {
     });
     let thing = encode(&seat.to_value()).expect("an id");
     for (sequence, (body, soul), sent) in [(1, opener, [1, 0]), (2, other, [0, 0])] {
-        subs.map(|s| hub.drain(s));
+        for s in subs {
+            hub.drain(s);
+        }
         // `souls:order`: field 1 the order, 2 its verb, 3 the thing.
         let mut e = told(sequence, body, "souls:order", id(50), Audience::Of(body));
         e.envelope.actor = Actor::Soul(soul);
