@@ -52,6 +52,16 @@
 //!   ([`F_GIVES_WAY`]). The one named squeezes past it, as past a still body the world named.
 //!   It walks on once that one is past, or has stood [`GIVE`] ticks without taking the way (a body with no walk),
 //!   or after [`GIVE_MOST`] ticks in all; it does not give way to that body again while it stays near.
+//! - **Right of way** (#9192). Who gives way is settled between parties (`Host::party`: bodies that hold each other, or
+//!   carry one load) by a strict order ([`crate::right_of_way`]): one carried across a link or let in by it, then one
+//!   that carries a load, then one with a walk, then the lowest id. The one that gives way walks back along its own
+//!   last 3 m ([`TRAIL`]) to the first place with room beside the other's line, steps in and stands there until that
+//!   party has passed whole; with no such place it stands where its way back ends, and is squeezed past unless it
+//!   carries a load. The one that goes first waits for it ([`FIRSTS`]). A step is judged once, by the guard; only the
+//!   step the ground turns is judged again, as the mover would take it, and [`WALLED`] ticks of such steps refused
+//!   for one body start the same answers: a way round (for a walker waiting its turn, once a body a leg, away from
+//!   its link by [`ROUND_MOST`] at most), then right of way. The push away from a body is not added toward ground
+//!   the walker cannot stand on.
 //! - **N10's ladder** (T9c #3127) reaches the walk by fields the world sets on its body: [`F_SHOULDER`] (no body
 //!   pushes it, and it may squeeze past the still bodies it names), [`F_ROUTE`] (a new route, walked from its first
 //!   leg) and [`F_HELD`] (the world walks it out to legal ground: it stands and clears its mark). Ending the walk by
@@ -2269,7 +2279,7 @@ impl Route {
 
 impl Route {
     /// A place with room beside the line of the party this walk gives way to (#9192), from where it stands at `p`:
-    /// square to the line, one, two or three passing distances off, its own side of the line first; outside that
+    /// square to the line, one, two or three passing distances off and a little more, its own side of the line first; outside that
     /// party's room from the line, as is every body of its own party moved with it; clear of every other body on the
     /// way; and reached by a straight walk (`Ask::Toward` answers it itself).
     fn room_beside(
@@ -2297,7 +2307,8 @@ impl Route {
             )
             .unwrap_or(0)
         };
-        let clear = |x: i64, z: i64| off(x, z).abs() >= room + SLACK;
+        // A way round's point is reached within AT_DETOUR: it stands that much short of the place, still clear.
+        let clear = |x: i64, z: i64| off(x, z).abs() >= room + SLACK + AT_DETOUR;
         let others: Vec<Near> = (near.iter())
             .filter(|n| !g.mine.iter().any(|(i, _)| *i == n.id))
             .copied()
@@ -2305,11 +2316,8 @@ impl Route {
         let first = if off(p.x, p.z) >= 0 { 1 } else { -1 };
         for k in 1..=3 {
             for side in [first, -first] {
-                let s = Vec3::new(
-                    p.x + side * r[0] * k * pass / l,
-                    p.y,
-                    p.z + side * r[1] * k * pass / l,
-                );
+                let out = side * (k * pass + 2 * AT_DETOUR);
+                let s = Vec3::new(p.x + r[0] * out / l, p.y, p.z + r[1] * out / l);
                 if clear(s.x, s.z)
                     && g.mine.iter().all(|(_, o)| clear(s.x + o[0], s.z + o[1]))
                     && clear_by(p, s, &others, spacing)
