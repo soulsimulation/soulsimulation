@@ -776,9 +776,7 @@ fn rail_out_from_outside(tag: &str, refusing: bool) {
         println!("rail 1 from out of reach: {}", got.detail);
         assert!(
             got.detail.contains("where the part is seated")
-                && got
-                    .detail
-                    .contains("stand nearer to that grip, then ask again"),
+                && got.detail.contains("; next: stand at ("),
             "names the carrier's place and the next step: {got:?}"
         );
         assert_eq!(where_is(&w, rails[0]), seat, "rail 1 stays seated");
