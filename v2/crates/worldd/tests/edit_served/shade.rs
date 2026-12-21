@@ -1396,6 +1396,9 @@ fn cloth_walked_in(name: &str, walks: &[(i64, &str)]) {
     );
 }
 
+/// [`shade_the_cloth_unseated_by_its_crew_at_its_own_end_places_comes_off_clear`]'s list (#8511).
+const CLOTH_UNCLEAR: [&str; 0] = [];
+
 /// #7310: the cloth seated between the bents is taken down by four at its own published places, with no stand-in
 /// distance: its ends' places are inside the posts' room, and the world stands them beyond, so it comes out square.
 #[test]
@@ -1612,4 +1615,21 @@ fn shade_the_cloth_unseated_by_its_crew_at_its_own_end_places_comes_off_clear() 
         "nothing set down: {:?}",
         set_downs(&w)
     );
+    // #8511: what this shade, put up and its cloth taken off by its Souls' own commands, still moves with no clear
+    // way; the world says each and refuses each once such a part can be fed with its crew walking. One that is not
+    // on the list fails here.
+    let got = no_clear_ways(
+        &s,
+        &[
+            (bents[0], "bent-1"),
+            (bents[1], "bent-2"),
+            (rails[0], "rail-1"),
+            (rails[1], "rail-2"),
+            (cloth, "cloth"),
+        ],
+    );
+    println!("no clear way: {got:#?}");
+    let want: std::collections::BTreeSet<String> =
+        CLOTH_UNCLEAR.iter().map(|l| (*l).to_owned()).collect();
+    assert_eq!(got, want, "the parts moved with no clear way");
 }

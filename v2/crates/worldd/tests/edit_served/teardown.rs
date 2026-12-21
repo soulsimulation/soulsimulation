@@ -256,36 +256,23 @@ impl Bay {
     /// each as `in` or `out`, the part's name here, and what it passed through (a part's name here, else the world's
     /// words), without the height.
     fn unclear(&self) -> std::collections::BTreeSet<String> {
-        // The world writes its line before it answers the act; the reader's thread passes it on a moment later.
-        std::thread::sleep(Duration::from_millis(500));
-        let named: Vec<(String, &str)> = [
-            (self.frames[0], "frame-1"),
-            (self.frames[1], "frame-2"),
-            (self.low[0], "beam-low-l"),
-            (self.low[1], "beam-low-r"),
-            (self.high[0], "beam-high-l"),
-            (self.high[1], "beam-high-r"),
-            (self.joists[0], "j2"),
-            (self.joists[1], "j3"),
-            (self.joists[2], "j4"),
-            (self.sheets[0], "s1"),
-            (self.sheets[1], "s2"),
-            (self.flight, "flight"),
-        ]
-        .into_iter()
-        .map(|(id, name)| (show(id), name))
-        .collect();
-        self._s
-            .lines
-            .try_iter()
-            .filter_map(|l| l.strip_prefix("worldd: no clear way ").map(str::to_owned))
-            .map(|l| {
-                let l = l.split(", ").next().unwrap_or("").to_owned();
-                named
-                    .iter()
-                    .fold(l, |l, (id, name)| l.replace(id.as_str(), name))
-            })
-            .collect()
+        no_clear_ways(
+            &self._s,
+            &[
+                (self.frames[0], "frame-1"),
+                (self.frames[1], "frame-2"),
+                (self.low[0], "beam-low-l"),
+                (self.low[1], "beam-low-r"),
+                (self.high[0], "beam-high-l"),
+                (self.high[1], "beam-high-r"),
+                (self.joists[0], "j2"),
+                (self.joists[1], "j3"),
+                (self.joists[2], "j4"),
+                (self.sheets[0], "s1"),
+                (self.sheets[1], "s2"),
+                (self.flight, "flight"),
+            ],
+        )
     }
 
     /// [`Bay::serve`], with `more` writing the test's own entries into the world's entries folder before it is seeded.

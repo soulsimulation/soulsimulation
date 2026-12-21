@@ -439,6 +439,24 @@ fn static_creator(w: &Seeded, creator: Id) {
     .unwrap();
 }
 
+/// What the served world said it moved with no clear way into or out of its place since this was last asked (#8511,
+/// `worldd: no clear way`): each as `in` or `out`, the part by its name in `named`, and what it passed through (a
+/// part's name, else the world's words), without the height.
+fn no_clear_ways(s: &Served, named: &[(Id, &str)]) -> std::collections::BTreeSet<String> {
+    // The world writes its line before it answers the act; the reader's thread passes it on a moment later.
+    std::thread::sleep(Duration::from_millis(500));
+    s.lines
+        .try_iter()
+        .filter_map(|l| l.strip_prefix("worldd: no clear way ").map(str::to_owned))
+        .map(|l| {
+            let l = l.split(", ").next().unwrap_or("").to_owned();
+            named.iter().fold(l, |l, (id, name)| {
+                l.replace(replica::world_model::show(*id).as_str(), name)
+            })
+        })
+        .collect()
+}
+
 fn serve_with(w: &Seeded, socket: &Path, bucket: Option<&Path>) -> Served {
     serve_env(w, socket, bucket, &[])
 }
