@@ -130,7 +130,8 @@ pub fn depth(load: &Load, node: (Vec3, Quat), holder: &Stands) -> R<i64> {
         low.max(holder.feet.y),
         high.min(holder.feet.y + holder.height),
     );
-    if to <= from {
+    // A load of no thickness is still one at its height.
+    if to < from || (to == from && high > low) {
         return Ok(0);
     }
     // Every corner on the plan is on the far side of a line beside the body: most of a track.
