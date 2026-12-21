@@ -613,22 +613,23 @@ impl sim::controller::Joint for CarryJoint<'_> {
         // #8784: a crew carries on the floor it stands on. A member's step onto another node (a doorway, a stair's top
         // step) is not taken: the whole crew stands, nothing set down, and its leader's walk is stopped and told why
         // ([`Engine::held_up`]).
-        let crew_now: Vec<Id> = e
+        let crossing = e
             .activities
             .members(key)
             .unwrap_or_default()
             .iter()
+            .take(2)
             .map(|m| m.body)
-            .collect();
-        for b in crew_now {
-            if let Some([was, next]) = path(b) {
+            .chain(carry.sides.iter().map(|s| s.0))
+            .find_map(|b| {
+                let [was, next] = path(b)?;
                 let (from, to) = (sim::index::place_of(&was).0, sim::index::place_of(&next).0);
-                if from != to {
-                    e.crossing.insert(key, (b, from, to));
-                    carry.hold_lift(at);
-                    return false;
-                }
-            }
+                (from != to).then_some((b, from, to))
+            });
+        if let Some(step) = crossing {
+            e.crossing.insert(key, step);
+            carry.hold_lift(at);
+            return false;
         }
         let stands = |b: Id| path(b).and_then(|[_, m]| feet(&m));
         // A carrier or a side with no body, or carriers drifted apart: the engine's tick this same tick breaks the
@@ -3741,8 +3742,9 @@ impl Engine {
                     }
                 };
                 let ((ground, f), (_, k)) = (stands(c, front)?, stands(c, back)?);
-                // #8784: a take lifts its part, so as a lift is: every member on one floor, one that stays put.
-                if a.verb == Verb::Take && !self.carries.contains_key(&activity) {
+                // #8784: a take or an unseat lifts its part, so as a lift is: every member on one floor, one that
+                // stays put; no position is read across frames.
+                if matches!(a.verb, Verb::Take | Verb::Unseat) && !self.carries.contains_key(&activity) {
                     one_floor(&tree, activity, ground, one_node(c, members))?;
                 }
                 let by = (a.id, a.soul);
@@ -4530,27 +4532,6 @@ impl Engine {
                         self.activities
                             .carry_way(&mut tree, activity, board, &way, by)?;
                         carry.way = way;
-                    }
-                    // #8784: a floor it is lifted on, other than its node's ground, kept on the crew's node, so a restart
-                    // sets it down there (one kept from an earlier lift cleared); written after the lift's own entries,
-                    // in its transaction. A lift on the node's own ground with none kept writes nothing more.
-                    let node = tree.handle(activity).and_then(|h| tree.node(h));
-                    let parent = node.as_ref().and_then(|n| n.parent());
-                    let kept = node.as_ref().is_some_and(|n| {
-                        matches!(n.fields().get(&sim::activity::carry::F_FLOOR),
-                            Some(Value::Array(v)) if !v.is_empty())
-                    });
-                    if parent != Some(ground) || kept {
-                        let on = match parent != Some(ground) {
-                            true => Value::Array(vec![ground.to_value()]),
-                            false => Value::Array(Vec::new()),
-                        };
-                        self.set_goal(
-                            &mut tree,
-                            start,
-                            activity,
-                            vec![(sim::activity::carry::F_FLOOR, on)],
-                        )?;
                     }
                     // #7128: the lift takes the load off its ground, so it is written with the walkers' maps, as a
                     // crew's take is: prepared off the clock, then committed in one transaction. Its carry begins
@@ -5543,8 +5524,8 @@ impl Engine {
             let Some((ground, audience, here)) = found else {
                 continue;
             };
-            // #8784: a crew lifted on a floor works on that floor: its load is set down there, from where the node is,
-            // said in that floor's frame. The floor kept at its lift, else the one its members stand on.
+            // #8784: a crew whose carry worked on a floor has its load set down there, from where the node is, said in
+            // that floor's frame: the floor its carry kept on its node, never guessed from where its members stand.
             let kept = tr.handle(activity).and_then(|h| tr.node(h)).and_then(|n| {
                 match n.fields().get(&sim::activity::carry::F_FLOOR) {
                     Some(Value::Array(v)) => v.first().and_then(|v| read_id(v).ok()),
@@ -5552,7 +5533,6 @@ impl Engine {
                 }
             });
             let (ground, here) = kept
-                .or_else(|| self.members_floor(c, activity))
                 .and_then(|f| {
                     let (_, x) = sim::activity::carry::node_frame(tr, activity, f)?;
                     let at = sim::activity::carry::back_onto(&x, here.0, here.1).ok()?;
@@ -9312,6 +9292,10 @@ impl Engine {
                 }
                 self.grip(&mut tree, r.activity, part, &sides, phase, word);
                 carry.sides = sides;
+                // #8784: the floor it works on is kept on its node from its first tick, as a lift's is.
+                if let Err(e) = carry.keep_floor(&mut tree, now) {
+                    eprintln!("worldd: a take's floor was not kept: {e}");
+                }
                 self.carries.insert(r.activity, carry);
                 self.collect(Some((intent, soul)));
             }
@@ -10499,10 +10483,10 @@ impl Engine {
             let words = match (crossing, aside.is_empty()) {
                 // #8784: no way on through the door: carried aside on its own floor, or set down there.
                 (Some(_), false) => format!(
-                    "{said}; still held; next: carry to {} {}, or carry set-down {}",
+                    "{said}; still held; next: carry set-down {}, or carry to {} {}",
                     show(*a),
-                    points(&aside),
-                    show(*a)
+                    show(*a),
+                    points(&aside)
                 ),
                 (_, false) => format!(
                     "{said}; still held; next: carry to {} {}{}, then on",

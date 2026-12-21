@@ -367,6 +367,15 @@ async fn i8784_a_crew_walked_into_a_building_is_held_at_the_doorway_and_its_memb
         words.len() <= 240 && words.contains("next: walk"),
         "{words}"
     );
+    // A take lifts its part as a lift does: the same refusal.
+    let taken = a
+        .act_told_at("part:take", carry, BTreeMap::from([(1, beam.to_value())]))
+        .await;
+    println!("a take on two floors: {taken:?}");
+    let Err((name, words, _)) = taken else {
+        panic!("never taken by members on two floors");
+    };
+    assert_eq!(name, "carry-floors-apart", "{words}");
     b.act("eden:walk", ground, point(places[0]))
         .await
         .expect("the back walks back to its place");
@@ -508,9 +517,11 @@ async fn i8784_a_crew_upstairs_carries_and_sets_down_and_a_restart_sets_it_down_
     )
     .await
     .expect("offered again");
-    a.act("carry:lift", carry, BTreeMap::from([(1, beam.to_value())]))
+    // Taken up as a part this time: a take keeps its floor on the crew's node as a lift does, and the restart reads
+    // only that, never where the members stand.
+    a.act("part:take", carry, BTreeMap::from([(1, beam.to_value())]))
         .await
-        .expect("lifted again");
+        .expect("taken up again");
     tokio::time::sleep(Duration::from_secs(2)).await;
     drop(served);
     drop(a);

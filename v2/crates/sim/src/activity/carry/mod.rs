@@ -181,10 +181,12 @@ pub const F_HELD: u64 = 163;
 /// crew holds anything again. A walk that still names the crew is refused with it, never walked as its Soul's own. Only
 /// on the node, so it survives another restart and goes with its crew. 151: 150 is `structure::F_BRACED`.
 pub const F_SET_DOWN: u64 = 151;
-/// The floor a crew's load was lifted on (#8784), a field of its activity node: `[floor id]`, written with a lift on a
-/// floor other than the node's own ground (a building's), `[]` with a lift on that ground after one. The carry works in
-/// that floor's frame; a restart, which keeps no carry, sets a load still held down on that floor. Only on the node, so
-/// it survives a restart. 164: the next free after [`F_HELD`] (163).
+/// The floor a crew's carry works on (#8784), a field of its activity node: `[floor id]` while that floor is another
+/// node than the one the crew's node is in (a building's floor, the node on the open ground), `[]` once a carry of it
+/// works on the node's own ground again. Written by the carry itself with whatever it writes first ([`Carry::write`]),
+/// however it began (a lift, a take, a raise, a part come back), so it is never left from an earlier carry. A restart,
+/// which keeps no carry, sets a load still held down on that floor. Only on the node, so it survives a restart. 164:
+/// the next free after [`F_HELD`] (163).
 pub const F_FLOOR: u64 = 164;
 /// A part's origin (#5453, task 1 of the take-down), a field of the part's own node: `[pose]`, where it lay or stood
 /// before a crew first took it up from rest (its support and the slot of it it was in, if any, its position and turn
@@ -2548,17 +2550,24 @@ pub const STRETCH: i64 = 1_000_000;
 
 /// #8784: where crew `activity`'s node is, when that is not `floor`, the floor its carriers work on: the node it is in
 /// (the open ground that holds `floor`) and the move from `floor`'s frame to that node's. None when the node is on
-/// `floor` itself, or when `floor` is not inside the node it is in.
+/// `floor` itself, or when `floor` is not inside the node it is in (a crew's node held in a part's place).
 pub fn node_frame(tree: &Tree, activity: Id, floor: Id) -> Option<(Id, Xform)> {
     let parent = tree.node(tree.handle(activity)?)?.parent()?;
     if parent == floor {
         return None;
     }
+    let mut up = tree.node(tree.handle(floor)?)?.parent();
+    while up? != parent {
+        up = tree.node(tree.handle(up?)?)?.parent();
+    }
     let x = xform_to(tree, tree.handle(floor)?, tree.handle(parent)?).ok()?;
     Some((parent, x))
 }
 
-/// `pose`, said in a floor's frame, in the frame of `node` that holds it, `x` the move between (#8784).
+/// `pose`, said in a floor's frame, in the frame of `node` that holds it, `x` the move between (#8784). A surface it
+/// is supported by is named as the frame is, as every sample of a crew's node names it ([`sample`]: its frame's node,
+/// height 0), and its height over it is kept: the move is rigid, and a pose's surface is never another node than its
+/// frame's (`frame-mismatch`).
 pub fn onto(x: &Xform, node: Id, pose: Pose) -> R<Pose> {
     let frame = Frame { node, slot: None };
     Ok(Pose {
@@ -2976,8 +2985,51 @@ impl Carry {
                 }
             }
         }
+        entries.extend(self.floor_entry(tree));
         self.log.next = tree.next();
         self.log.write(tree, at, entries)
+    }
+
+    /// The entry that sets [`F_FLOOR`] on the crew's node to the floor this carry works on, when the node does not say
+    /// it already: `[ground]` where the carry's ground is another node inside the one the crew's node is in
+    /// ([`node_frame`]), `[]` otherwise (said only over one kept from another carry).
+    fn floor_entry(&self, tree: &Tree) -> Option<Entry> {
+        let n = tree.node(tree.handle(self.activity)?)?;
+        let want = match node_frame(tree, self.activity, self.ground) {
+            Some(_) => vec![self.ground.to_value()],
+            None => Vec::new(),
+        };
+        let have = match n.fields().get(&F_FLOOR) {
+            Some(replica::encode::Value::Array(v)) => v.as_slice(),
+            _ => &[],
+        };
+        if have == want.as_slice() {
+            return None;
+        }
+        let set = Change::Set {
+            node: self.activity,
+            field: F_FLOOR,
+            to: replica::encode::Value::Array(want),
+            by: None,
+        };
+        Some((
+            self.activity,
+            n.audience(),
+            EffectBody::Changes(vec![ChangeRec {
+                change: set,
+                rest: Rest::new(),
+            }]),
+        ))
+    }
+
+    /// Keeps the floor this carry works on on its node now ([`F_FLOOR`]), for a carry that begins with nothing else
+    /// to write (a take with no track of its own): every other carry says it with its first write.
+    pub fn keep_floor(&mut self, tree: &mut Tree, at: Micros) -> R<()> {
+        let Some(entry) = self.floor_entry(tree) else {
+            return Ok(());
+        };
+        self.log.next = tree.next();
+        self.log.write(tree, at, vec![entry])
     }
 
     /// The frame's pose for carriers at `front` and `back` (µm, the frame of the floor they stand on), at [`HEIGHT`].

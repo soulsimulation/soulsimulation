@@ -421,7 +421,7 @@ impl Seating {
                 "crew-on-floor",
                 format!(
                     "{} would take {} out of its place standing on {}, a building's floor; a crew takes a part out \
-                     of its place on the open ground only for now",
+                     of its place on the open ground only for now; next: leave it in its place (leave the crew)",
                     show(activity),
                     show(part),
                     show(self.ground)

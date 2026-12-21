@@ -4362,3 +4362,38 @@ fn a_pose_on_a_turned_floor_is_said_in_its_parents_frame_and_read_back() {
         "turned back as it was: {bq:?} {q:?}"
     );
 }
+
+/// #8784: a carry keeps the floor it works on on its crew's node, with whatever it writes first and however it began;
+/// one that works on the node's own ground says nothing where none is kept, and clears one another carry left, so a
+/// restart never sets a load down on a floor an earlier carry worked on.
+#[test]
+fn a_carry_keeps_its_floor_on_its_node_and_clears_one_another_carry_left() {
+    let (mut tree, mut carry, _, _) = to_lift();
+    let w = testworld::generate(1, 40).expect("a world");
+    let floor = import_eden::load(&w.text).expect("the world loads").nodes["building/floor-0"];
+    let activity = carry.activity;
+    let said = |t: &Tree| match t
+        .node(t.handle(activity).unwrap())
+        .unwrap()
+        .fields()
+        .get(&super::F_FLOOR)
+    {
+        Some(Value::Array(v)) => Some(v.clone()),
+        _ => None,
+    };
+    carry.keep_floor(&mut tree, 0).unwrap();
+    assert_eq!(said(&tree), None, "on its node's own ground, none kept");
+    let mut inside = Carry::new(
+        activity,
+        carry.board,
+        floor,
+        Audience::Everyone,
+        carry.log.header.clone(),
+        carry.log.rules.clone(),
+    );
+    inside.keep_floor(&mut tree, 1_000).unwrap();
+    assert_eq!(said(&tree), Some(vec![floor.to_value()]), "on a floor");
+    assert!(inside.floor_entry(&tree).is_none(), "said once");
+    carry.keep_floor(&mut tree, 2_000).unwrap();
+    assert_eq!(said(&tree), Some(Vec::new()), "the one left is cleared");
+}
