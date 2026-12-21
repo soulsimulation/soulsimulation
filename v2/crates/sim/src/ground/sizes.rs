@@ -13,7 +13,7 @@
 //! Integers only: µm and mm.
 
 use super::exits::{Finding, check, piece_of};
-use super::{MARGIN, OpenGround, SQUARE, Scene, Turn, cut_floor};
+use super::{MARGIN, OpenGround, Patch, SQUARE, Scene, Turn, cut_floor};
 use crate::links::{Building, Kind};
 use replica::effects::Refusal;
 use replica::ids::Id;
@@ -32,7 +32,9 @@ fn refusal(name: &'static str, detail: String) -> Refusal {
 }
 
 /// Changes `build` to the class `to` for the body `body` standing at `at` (µm, the frame of `node`: a floor, or the
-/// open ground `ground`), or refuses it by name and leaves `build` as it was.
+/// open ground `ground`), or refuses it by name and leaves `build` as it was. It prepares the whole open ground, which
+/// takes seconds in a large town: only tests use it, as what the kept ground's answer is compared with. A served world
+/// asks [`change_size_on`].
 pub fn change_size(
     tree: &Tree,
     ground: Id,
@@ -42,10 +44,33 @@ pub fn change_size(
     build: &mut Build,
     to: Size,
 ) -> Result<(), Refusal> {
+    let open = (node == ground)
+        .then(|| OpenGround::prepare(&Scene::of(tree, ground)?, to.radius_mm()))
+        .transpose()
+        .map_err(|e| refusal("size-not-checked", e))?;
+    let square = |i, j| {
+        open.as_ref()
+            .map(|o| o.cut_square(i, j))
+            .ok_or_else(|| refusal("size-not-checked", "no open ground".into()))
+    };
+    change_size_on(tree, (ground, &square), node, body, at, build, to)
+}
+
+/// [`change_size`] on the open ground `ground` as it is already cut for the class `to`, by square
+/// (`crate::walk::town::Basis::open_patch`): preparing a whole town's open ground to cut one square of it takes
+/// seconds (#5540).
+pub fn change_size_on(
+    tree: &Tree,
+    (ground, square): (Id, &dyn Fn(i32, i32) -> Result<Patch, Refusal>),
+    node: Id,
+    body: Id,
+    at: Vec3,
+    build: &mut Build,
+    to: Size,
+) -> Result<(), Refusal> {
     let r = to.radius_mm();
     let fail = |e: String| refusal("size-not-checked", e);
     let (patch, ends) = if node == ground {
-        let open = OpenGround::prepare(&Scene::of(tree, ground).map_err(fail)?, r).map_err(fail)?;
         // The body's own square, to the micrometre as the mover stands it (truncating to the millimetre took the
         // square after it below zero), and on a square's line the squares before it, which reach the line too: the
         // first whose ground holds the body (#5603).
@@ -53,16 +78,18 @@ pub fn change_size(
         let own = (at.x.div_euclid(s) as i32, at.z.div_euclid(s) as i32);
         let (on_x, on_z) = (at.x.rem_euclid(s) == 0, at.z.rem_euclid(s) == 0);
         // The own square, cut once: kept when no square holds the body.
-        let mine = open.cut_square(own.0, own.1);
+        let mine = square(own.0, own.1)?;
         let patch = if piece_of(&mine.pieces, at).is_some() {
             mine
         } else {
-            [(-1, 0, on_x), (0, -1, on_z), (-1, -1, on_x && on_z)]
-                .into_iter()
-                .filter(|&(.., on)| on)
-                .map(|(di, dj, _)| open.cut_square(own.0 + di, own.1 + dj))
-                .find(|p| piece_of(&p.pieces, at).is_some())
-                .unwrap_or(mine)
+            let mut held = None;
+            for (di, dj, on) in [(-1, 0, on_x), (0, -1, on_z), (-1, -1, on_x && on_z)] {
+                if on && held.is_none() {
+                    held = Some(square(own.0 + di, own.1 + dj)?)
+                        .filter(|p| piece_of(&p.pieces, at).is_some());
+                }
+            }
+            held.unwrap_or(mine)
         };
         (patch, Vec::new())
     } else {
