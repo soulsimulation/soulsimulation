@@ -131,6 +131,7 @@ fn standing(n: u64, node: Id, at: Vec3) -> Who {
         has: HANDS | CLIMB,
         crossing: None,
         rise: None,
+        held_at: None,
     }
 }
 
@@ -868,6 +869,7 @@ fn i8844_a_box_over_a_body_in_a_place_its_thing_lists_no_point_for_is_refused() 
     // Where she is is not known (no seat holds her): near the stage, refused, never passed over; far off, let through.
     let unknown = Who {
         rise: None,
+        held_at: None,
         ..sitter.clone()
     };
     let c = crate_at(&mut w, at);
@@ -886,6 +888,65 @@ fn i8844_a_box_over_a_body_in_a_place_its_thing_lists_no_point_for_is_refused() 
     assert_eq!(w.check(creator(), vec![c], &[unknown]).1, vec![]);
 }
 
+/// #9097: a body held by no seat in a place its thing lists no point for (a stage's, 3 m from its origin) is judged
+/// where its place's entry puts it ([`Who::held_at`], read by `body_on`), as a seated one is. A crate over it, more than
+/// [`REACH`] from the stage's origin, is refused in use and named there (on main it buried her: the stage was too far
+/// from the crate to be read). A crate over the stage's origin, 3 m from her, is let through (on main it was refused,
+/// her place not known).
+#[test]
+fn i9097_a_body_held_by_no_seat_is_judged_where_its_place_puts_it() {
+    let mut w = world();
+    let g = w.ground;
+    let at = Vec3::new(-5 * M, 0, -10 * M);
+    let mut pose = on(g, at, surface(g));
+    pose.orientation = Quat::from_yaw_mdeg(90_000).unwrap();
+    let (stage, c) = w.new_holder(pose);
+    w.setup(vec![c]);
+    let place = Vec3::new(at.x + 3 * M, 0, at.z);
+    let sitter = Who {
+        pose: in_slot(stage, 2),
+        rise: None,
+        held_at: Some((g, place)),
+        ..standing(1, g, Vec3::ZERO)
+    };
+    let crate_at = |w: &mut W, p: Vec3| {
+        w.new_box(on(g, p, surface(g)), &[solid(0, 0, 300, 300, 1_500)])
+            .1
+    };
+    let c = crate_at(&mut w, place);
+    let (_, v) = w.check(creator(), vec![c], std::slice::from_ref(&sitter));
+    print("a crate over a sitter held in no known place", &v);
+    assert_eq!(
+        v.iter()
+            .map(|u| (
+                u.name,
+                u.soul,
+                u.thing,
+                u.node,
+                u.at,
+                u.slot,
+                u.place_unknown
+            ))
+            .collect::<Vec<_>>(),
+        vec![(
+            IN_USE,
+            sitter.soul,
+            Some((stage, Use::In)),
+            g,
+            place,
+            Some(2),
+            false
+        )],
+        "buried where she sits, and named there"
+    );
+    let c = crate_at(&mut w, at);
+    assert_eq!(
+        w.check(creator(), vec![c], std::slice::from_ref(&sitter)).1,
+        vec![],
+        "over the stage's origin, 3 m from her"
+    );
+}
+
 #[test]
 fn a2_a_body_partway_through_a_doorway_or_on_a_stair_is_refused() {
     let mut w = world();
@@ -896,6 +957,7 @@ fn a2_a_body_partway_through_a_doorway_or_on_a_stair_is_refused() {
     let in_door = Who {
         crossing: Some(to_b),
         rise: None,
+        held_at: None,
         ..standing(1, f, Vec3::new(1_000 * MM, FLOOR_1, -550 * MM))
     };
     // A crate set in that doorway buries it there.
@@ -914,6 +976,7 @@ fn a2_a_body_partway_through_a_doorway_or_on_a_stair_is_refused() {
     let on_stair = Who {
         crossing: Some(stair),
         rise: None,
+        held_at: None,
         ..standing(2, w.floor0, Vec3::new(-5_400 * MM, 1_500 * MM, 0))
     };
     let gone = Change::Set {
@@ -1429,6 +1492,7 @@ fn i8000_a_held_place_is_judged_by_its_own_rise() {
     let (stander, sitter) = (held(true), held(false));
     let from_tree = Who {
         rise: None,
+        held_at: None,
         ..stander.clone()
     };
     let judged = |w: &mut W, who: &Who, rows: &[[i64; 9]]| {

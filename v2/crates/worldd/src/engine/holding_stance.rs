@@ -42,21 +42,24 @@ fn clear(fixed: &Fixed, build: Build, a: Vec3, b: Vec3) -> bool {
         .is_none()
 }
 
-/// One holder's own swept body, including the other holders and workers outside its activity.
+/// One holder's own swept body, including the other holders and workers outside its activity. A body in a place is
+/// where `places_at` has it (#9097); one whose place is not known is left out, as a carry's step leaves it out.
 fn body_clear(
     tree: &Tree,
     ground: Id,
     c: &Controller,
     path: &dyn Fn(Id) -> Option<[Body; 2]>,
     id: Id,
+    places_at: &carry_room::PlacesAt,
 ) -> bool {
-    let Some(p) = carry_room::body_path(tree, ground, c, path, id) else {
+    let body = |b| carry_room::body_path(tree, ground, c, path, b, Some(places_at));
+    let Some(p) = body(id) else {
         return false;
     };
     c.ids().all(|b| {
         b == id
-            || carry_room::body_path(tree, ground, c, path, b)
-                .is_some_and(|q| carry_room::apart(p, q))
+            || carry_room::place_unknown(c, places_at, b)
+            || body(b).is_some_and(|q| carry_room::apart(p, q))
     })
 }
 
@@ -106,6 +109,7 @@ impl Stance {
         walls: Option<&Fixed>,
         loads: &BTreeMap<Id, (Id, Option<carry_room::Sweep>)>,
         path: &dyn Fn(Id) -> Option<[Body; 2]>,
+        places_at: &carry_room::PlacesAt,
     ) -> bool {
         let b = self.grip.body;
         if !self.installed(c) {
@@ -123,7 +127,7 @@ impl Stance {
         if self.stopped
             || !matches
             || !self.current(tree, c)
-            || !body_clear(tree, self.ground, c, path, b)
+            || !body_clear(tree, self.ground, c, path, b, places_at)
             || !carry_room::avoids(loads, b, tree, c, path, std::iter::once(b))
         {
             self.stopped = true;
@@ -173,6 +177,8 @@ struct Approach<'a> {
     now: Micros,
     activity: Id,
     part: Id,
+    /// #9097: where each body in a place is, read once for the tick.
+    places_at: &'a carry_room::PlacesAt,
 }
 
 impl Approach<'_> {
@@ -222,7 +228,7 @@ impl Approach<'_> {
                 };
                 if !stance_reaches(w[1].pose.position, &[], [a, b])
                     || !clear(walls, build, w[0].pose.position, w[1].pose.position)
-                    || !body_clear(self.tree, ground, c, &path, body)
+                    || !body_clear(self.tree, ground, c, &path, body, self.places_at)
                 {
                     return None;
                 }
@@ -514,6 +520,7 @@ impl Engine {
             return;
         };
         let mut fixed = BTreeMap::new();
+        let mut places_at = None;
         for activity in pending {
             let Some(h) = holds_on(live, activity).filter(|h| h.phase == grips::HELD) else {
                 continue;
@@ -558,6 +565,9 @@ impl Engine {
             } else if !fresh && !released.contains(&activity) {
                 continue;
             }
+            let places_at = &*places_at.get_or_insert_with(|| {
+                carry_room::places_at(live, c, Some(&*self.slot_points()), now)
+            });
             let approach = Approach {
                 side,
                 tree: live,
@@ -566,6 +576,7 @@ impl Engine {
                 now,
                 activity,
                 part: h.load,
+                places_at,
             };
             for grip in h.holds {
                 let body = grip.body;
@@ -595,7 +606,7 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
-    use super::super::turning::support_tests::{fixture, town};
+    use super::super::turning::support_tests::{fixture, humanoid, town};
     use super::*;
 
     #[test]
@@ -689,6 +700,45 @@ mod tests {
         ));
     }
 
+    /// #9097 (R112): a Soul seated in a place its thing lists no point for no longer stops every standing holder.
+    /// Where its place's entry puts it (`places_at`), where the holder steps it is in its way; 6 m off it is not; where that is
+    /// not known, it is left out, as a carry's step leaves it out. Read as before (the point its thing lists, none), it
+    /// stopped every holder in the world, wherever it sat.
+    #[test]
+    fn i9097_a_body_in_a_place_its_thing_lists_no_point_for_stops_no_holder() {
+        let (_, tree, mut c, act) = fixture(None, 400_000);
+        let b = act.body;
+        let ground = c.body(b).unwrap().pose.frame.node;
+        let mut seated = *c.body(b).unwrap();
+        seated.id = Id::new(replica::ids::Scope([0x97; 16]), 1).unwrap();
+        seated.pose.frame.slot = Some(1);
+        seated.pose.support = replica::pose::Support::Slot;
+        seated.pose.position = Vec3::ZERO;
+        c.add_built(humanoid(), seated, Build::STANDARD).unwrap();
+        // The holder steps 1 m along z.
+        let path = |id| {
+            let m = *c.body(id)?;
+            let mut n = m;
+            if id == b {
+                n.pose.position.z += 1_000_000;
+            }
+            Some([m, n])
+        };
+        let clear = |p: &carry_room::PlacesAt| body_clear(&tree, ground, &c, &path, b, p);
+        let at = |p: Option<Vec3>| carry_room::PlacesAt::from([((ground, 1), p)]);
+        assert!(
+            !clear(&Default::default()),
+            "read as before: stopped wherever it sits"
+        );
+        let [_, to] = path(b).unwrap();
+        assert!(
+            !clear(&at(Some(to.pose.position))),
+            "where the holder steps, where its entry puts it"
+        );
+        assert!(clear(&at(Some(Vec3::new(0, 0, 6_000_000)))), "6 m off");
+        assert!(clear(&at(None)), "where it is is not known");
+    }
+
     #[test]
     fn two_clear_ticks_can_have_an_unsafe_body_chord() {
         let (_, tree, c, act) = fixture(Some(Vec3::new(1_470_000, 0, 559_500)), 400_000);
@@ -712,10 +762,18 @@ mod tests {
                 ground,
                 &c,
                 &|id| Some([path(id)?[k]; 2]),
-                b
+                b,
+                &Default::default()
             ));
         }
-        assert!(!body_clear(&tree, ground, &c, &path, b));
+        assert!(!body_clear(
+            &tree,
+            ground,
+            &c,
+            &path,
+            b,
+            &Default::default()
+        ));
     }
 
     #[test]
@@ -797,7 +855,8 @@ mod tests {
                 &c,
                 Some(&Fixed::new(Vec::new())),
                 &BTreeMap::new(),
-                &path
+                &path,
+                &Default::default()
             ));
             c.step(&town.surfaces, 50_000, 5_000_000);
             let stopped = c.body(b).unwrap().pose;
@@ -839,7 +898,14 @@ mod tests {
                         Some([*c.body(id)?; 2])
                     }
                 };
-                assert!(!s.admit(&tree, &c, Some(&fixed), &BTreeMap::new(), &path));
+                assert!(!s.admit(
+                    &tree,
+                    &c,
+                    Some(&fixed),
+                    &BTreeMap::new(),
+                    &path,
+                    &Default::default()
+                ));
             } else {
                 town.versions.bump([&ground]);
                 s.check_ground(&town.versions);
