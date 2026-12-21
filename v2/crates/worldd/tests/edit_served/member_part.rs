@@ -589,6 +589,7 @@ fn private_stock_is_not_assigned() {
 /// #8143: somebody who did not join stands on the loose sheet nearest to its place. The build takes the other sheet, no
 /// place is passed over for it, and the one who stands there is not moved.
 #[test]
+#[ignore = "nightly: trial"]
 fn i8143_a_sheet_somebody_stands_on_is_left_for_another() {
     let (mut y, site, stock, _) = prepared("i8143-on", "s1", 4_700, S1_Z, 2, None, false);
     let (copy, _) = served_copy(&y.w);
