@@ -479,6 +479,98 @@ fn a_walker_goes_round_a_row_of_standing_bodies() {
     );
 }
 
+/// #9252: a body stands still off the corner of a house, so near it that a walker keeping to the wall cannot pass between
+/// them. Every shortest way round the corner leads through that gap, from wherever it is looked for, while the ground
+/// beyond the body is open. The walker goes round the body, in both directions, and loses under 4 s by it.
+#[test]
+fn a_walker_goes_round_a_body_that_closes_the_way_at_a_corner() {
+    round_a_corner(&[250], 80);
+}
+
+/// #9252: the same with a second body beside the first, farther from the corner, and no room between the two.
+#[test]
+fn a_walker_goes_round_two_bodies_side_by_side_that_close_the_way_at_a_corner() {
+    round_a_corner(&[250, 800], 160);
+}
+
+/// Round the corner of a house where bodies stand, each this many mm beyond where a walker alone passes it, with at
+/// most `more` ticks lost.
+fn round_a_corner(off: &[i64], more: u64) {
+    const M: i64 = 1_000_000;
+    let (t, nodes) = town();
+    let ground = nodes["ground"];
+    let h = t.tree.handle(nodes["building"]).unwrap();
+    let place = t.tree.node(h).unwrap().place().unwrap();
+    // A point of the house's own axes on the ground: its corner is 8 m along and 6 m out.
+    let at = |x: i64, z: i64| {
+        let p = place.orientation.rotate(Vec3::new(x, 0, z)).unwrap();
+        Vec3::new(place.position.x + p.x, 0, place.position.z + p.z)
+    };
+    let (one, other) = (at(11 * M, 0), at(2 * M, 9 * M));
+    let corner = at(8 * M, 6 * M);
+    // Alone, it passes the corner as near as the ground lets it.
+    let mut alone = Walk::new(t);
+    alone.add(id(1), ground, one, ground, other);
+    let (mut near, mut took) = (one, 0u64);
+    while !alone.runner.runs.is_empty() && took < 600 {
+        alone.tick();
+        took += 1;
+        let p = alone.runner.controller.body(id(1)).unwrap().pose.position;
+        if common::dist(p, corner) < common::dist(near, corner) {
+            near = p;
+        }
+    }
+    println!(
+        "alone: {took} ticks, {} mm from the corner",
+        common::dist(near, corner) / 1000
+    );
+    let l = common::dist(near, corner).max(1);
+    let out = |mm: i64| {
+        Vec3::new(
+            near.x + (near.x - corner.x) * mm * 1000 / l,
+            0,
+            near.z + (near.z - corner.z) * mm * 1000 / l,
+        )
+    };
+    let holder = out(off[0]);
+    for (from, to) in [(one, other), (other, one)] {
+        let mut w = Walk::new(town().0);
+        for (k, mm) in off.iter().enumerate() {
+            w.stand(id(2 + k as u64), ground, out(*mm));
+        }
+        w.add(id(1), ground, from, ground, to);
+        let mut n = 0;
+        while !w.runner.runs.is_empty() && n < 600 {
+            w.tick();
+            n += 1;
+            let p = w.runner.controller.body(id(1)).unwrap().pose.position;
+            if n % 10 == 0 {
+                println!(
+                    "{n}: {} mm from it, {} mm to go",
+                    common::dist(p, holder) / 1000,
+                    common::dist(p, to) / 1000
+                );
+            }
+        }
+        let ended = w.ended();
+        println!(
+            "ended: {ended:?} after {n} ticks; nearest {} mm",
+            w.nearest / 1000
+        );
+        assert!(
+            w.nearest >= 315_000,
+            "never into its space: {} um",
+            w.nearest
+        );
+        assert_eq!(
+            ended.get(&id(1)).expect("the walk ends").1,
+            "Done",
+            "it arrives"
+        );
+        assert!(n - took <= more, "{n} ticks, {took} alone");
+    }
+}
+
 /// #7456: a walker boxed in between two rows of standing bodies, the crowded doorway's arrived walkers as #7384's
 /// spacing left them: two ahead of it 559 mm apart (less than two spaces), so it cannot pass between them, and a row
 /// behind. No straight way round clears them; it goes in two legs, sideways and through the 798 mm opening beside it,

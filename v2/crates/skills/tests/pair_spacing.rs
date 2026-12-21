@@ -36,6 +36,8 @@ struct Ground {
     link: Option<Vec3>,
     fields: BTreeMap<u64, Value>,
     now: Micros,
+    /// The times the way to a point was asked.
+    asked: std::cell::Cell<u32>,
 }
 
 impl Ground {
@@ -54,6 +56,7 @@ impl Ground {
             link: None,
             fields: BTreeMap::new(),
             now: 0,
+            asked: Default::default(),
         }
     }
 }
@@ -76,11 +79,14 @@ impl Host for Ground {
     }
     fn ask(&self, q: &Ask) -> Option<Answer> {
         match q {
-            Ask::Toward { to, .. } => Some(Answer::Point(Vec3::new(
-                to.x,
-                0,
-                to.z.clamp(-self.width, self.width),
-            ))),
+            Ask::Toward { to, .. } => {
+                self.asked.set(self.asked.get() + 1);
+                Some(Answer::Point(Vec3::new(
+                    to.x,
+                    0,
+                    to.z.clamp(-self.width, self.width),
+                )))
+            }
             Ask::Near { radius } => Some(Answer::Near(
                 std::iter::once(self.other)
                     .chain(self.second)
@@ -335,6 +341,7 @@ fn a_place_beyond_a_narrow_gap_is_approached_from_the_open_side() {
     }
 }
 
+<<<<<<< HEAD
 /// #9251: a body at rest shuts the only way, 1.7 m short of the goal. Away from any link the walk ends there, as near as
 /// the crowd allows. On the ground where those stand who wait for a link it does not: it would shut in whoever is let in
 /// next.
@@ -394,4 +401,64 @@ fn i9251_a_walk_whose_goal_is_taken_ends_beside_it_at_a_link_too() {
             assert!(g.fields.contains_key(&F_SHORT));
         }
     }
+=======
+/// #9252: one stands in the only way on, a strip with no room to pass, far short of the goal. The walker tries a few
+/// times and then stands before it, for the world to say so: it does not go to and fro.
+#[test]
+fn a_walker_whose_only_way_is_shut_stands_and_does_not_pace() {
+    let mut ground = Ground::new(1, x(0), x(4_000_000), Some(560_000));
+    ground.width = 100_000;
+    let mut route = sent(x(20_000_000));
+    let mut moved = Vec::new();
+    for _ in 0..600 {
+        let from = ground.at;
+        assert_eq!(
+            route.step(&mut ground),
+            Progress::Going,
+            "far from its goal"
+        );
+        ground.now += TICK;
+        moved.push(gap(from, ground.at));
+    }
+    let late: i64 = moved[300..].iter().sum();
+    println!("in its last 15 s it moved {late} um, at {:?}", ground.at);
+    assert!(late <= 50_000, "it stands: {late} um in 15 s");
+    assert!(
+        ground.at.x > 3_000_000,
+        "before the one in its way: {:?}",
+        ground.at
+    );
+}
+
+/// #9252: the same way shut, with another body beside it that moves on every tick, so what was tried never stands. A way
+/// is still looked for only once in [`DETOUR_AFTER`] ticks held, not on every tick.
+#[test]
+fn bodies_that_keep_moving_do_not_make_a_walker_search_on_every_tick() {
+    let mut asked = [0; 2];
+    for (n, moves) in [false, true].into_iter().enumerate() {
+        let mut ground = Ground::new(1, x(0), x(4_000_000), Some(560_000));
+        ground.width = 100_000;
+        let mut route = sent(x(20_000_000));
+        for t in 0..600 {
+            if moves {
+                let side = if t % 2 == 0 { 20_000 } else { 0 };
+                ground.second = Some(Near {
+                    id: id(9),
+                    position: Vec3::new(4_600_000 + side, 0, 0),
+                    velocity: Vec3::new(400_000, 0, 0),
+                });
+            }
+            assert_eq!(route.step(&mut ground), Progress::Going);
+            ground.now += TICK;
+        }
+        asked[n] = ground.asked.get();
+    }
+    println!(
+        "asked the way in 600 ticks: all still {}, one moving {}",
+        asked[0], asked[1]
+    );
+    // One a tick for the way itself; a search asks of 24 points beside the body at the most.
+    let most = 600 + 600 / DETOUR_AFTER * 30;
+    assert!(asked[1] <= most, "{} asks, at most {most}", asked[1]);
+>>>>>>> 96f06e1e85437757e0514cf312c7a0eb666b6da9
 }

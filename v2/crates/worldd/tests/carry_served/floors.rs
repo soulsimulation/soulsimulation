@@ -14,7 +14,13 @@ use super::*;
 
 /// The facts' things this file adds: id, parent, pose (mm and mdeg in the parent's frame). Rack beams, and
 /// [`TABLE`].
-const BEAMS: [(&str, Option<&str>, [i64; 4]); 4] = [
+const BEAMS: [(&str, Option<&str>, [i64; 4]); 5] = [
+    // #5434: in the building's east room on the ground floor, under the first floor's south room.
+    (
+        "below-beam",
+        Some("building/floor-0"),
+        [5_000, 0, -1_500, 0],
+    ),
     ("hall-beam", Some("hall/floor-0"), [8_000, 0, -15_000, 0]),
     (
         "upstairs-beam",
@@ -569,6 +575,101 @@ async fn i8784_a_crew_upstairs_carries_and_sets_down_and_a_restart_sets_it_down_
             .expect("its members are free");
     }
     drop(again);
+}
+
+/// #5434: a member apart from the crew, in a real carry. Two carry a beam in the building's east room; a third Soul
+/// stands on the first floor right over the beam and joins the crew as the carry's `stay` (main: the carry has no
+/// such role). The crew still lifts, walks and sets down as a crew of two: its node stays between the two below from
+/// the lift to the set-down (a third member read as a carrier would be its side, its place beside the load 3 m under
+/// its feet), the one above is never moved, and all three leave.
+#[tokio::test(flavor = "multi_thread")]
+async fn i5434_a_stay_on_the_floor_above_joins_and_the_two_below_carry_as_front_and_back() {
+    let d = scratch("i5434");
+    let facts = floors_world(&d);
+    let socket = d.join("s");
+    let (dir, souls, served) = seed_and_serve(&d, &facts, (-48, -14), &socket, 3);
+    served.line("listening ", 180);
+    let im = import_eden::load(&facts).unwrap();
+    let (below, above, beam) = (
+        im.nodes["building/floor-0"],
+        im.nodes["building/floor-1"],
+        im.nodes["below-beam"],
+    );
+    let lineage = im.nodes["world"].scope();
+    let (url, tokens) = gateway(&socket, &souls).await;
+    let mut a = Soul::connect(&url, souls[0], lineage, &tokens[0]).await;
+    let mut b = Soul::connect(&url, souls[1], lineage, &tokens[1]).await;
+    let mut c = Soul::connect(&url, souls[2], lineage, &tokens[2]).await;
+    let at = placed_at("below-beam");
+    c.act("eden:walk", above, point(at))
+        .await
+        .expect("Soul 3 walks upstairs, over the beam");
+    let carry = gather_on(
+        &mut a,
+        &mut b,
+        &dir,
+        below,
+        below,
+        ends("rack_beam.json", at),
+    )
+    .await
+    .expect("offered on the ground floor");
+    let stay = body_of(&dir, c.id);
+    let stood = stood_on(&dir)[&stay];
+    println!("the stay stands at {stood:?}");
+    assert_eq!(stood.0, above, "the third Soul is on the first floor");
+    let role = Value::Text(Name::new("mars:stay").unwrap());
+    c.act("activity:join", carry, BTreeMap::from([(1, role)]))
+        .await
+        .expect("one on the floor above joins as a stay");
+    let rest = carry_on(
+        &mut a,
+        &mut b,
+        &dir,
+        below,
+        carry,
+        beam,
+        east(ends("rack_beam.json", at)[1], M / 2),
+    )
+    .await;
+    println!("rests: {rest:?}");
+    assert_eq!(rest.frame.node, below, "set down on the ground floor");
+    assert!(
+        rest.position.y.abs() < 200_000,
+        "on the ground floor's surface: {:?}",
+        rest.position
+    );
+    // The crew's node, read back into the ground floor's frame: between the two below at every sample.
+    let samples = samples_of(&dir, carry);
+    let ground = made_under(&dir, carry);
+    let x = sim::ground::scene::xform_to(
+        &im.tree,
+        im.tree.handle(below).unwrap(),
+        im.tree.handle(ground).unwrap(),
+    )
+    .unwrap();
+    assert!(samples.len() > 5, "{} samples", samples.len());
+    for s in &samples {
+        let (p, _) = sim::activity::carry::back_onto(&x, s.position, s.orientation).unwrap();
+        assert!(
+            p.x >= at.x - 600_000
+                && p.x <= at.x + M / 2 + 600_000
+                && (p.z - at.z).abs() <= 600_000
+                && p.y >= -100_000
+                && p.y <= 1_500_000,
+            "a sample off its two carriers below: {p:?} (the beam lay at {at:?})"
+        );
+    }
+    let after = stood_on(&dir)[&stay];
+    let moved = (after.1.x - stood.1.x).abs() + (after.1.z - stood.1.z).abs();
+    assert!(
+        after.0 == above && moved < 100_000,
+        "the one above was never moved: {stood:?} to {after:?}"
+    );
+    c.act("activity:leave", carry, BTreeMap::new())
+        .await
+        .expect("the stay's leave is accepted");
+    drop(served);
 }
 
 /// The last row on its own: a carry the world broke off (here a restart) whose load would come down on a third Soul is
