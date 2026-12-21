@@ -294,29 +294,30 @@ fn seated(
                 continue;
             };
             let x = xform_to(tree, c, gh)?;
-            let boxes: Vec<(Quad, [i64; 2])> = if n.fields().contains_key(&F_SOLIDS) {
-                let own = replica::kinds::solid::now(n.fields(), x.pos, x.rot)?;
-                let one = own.len() == 1;
-                own.into_iter()
-                    .filter(|b| one || b.y1 - b.y0 < replica::kinds::place::FLAT * 1000)
-                    .map(|b| (b.ring, [b.y0, b.y1]))
-                    .collect()
-            } else {
-                let (m, e) = (l.middle, l.half);
-                let corner = |sx: i64, sz: i64| {
-                    x.point(Vec3::new(m.x + sx * e.x, m.y, m.z + sz * e.z))
-                        .map(|p| [p.x, p.z])
-                        .map_err(|e| format!("{e:?}"))
+            let boxes: Vec<(sim::activity::carry::Quad, [i64; 2])> =
+                if n.fields().contains_key(&F_SOLIDS) {
+                    let own = replica::kinds::solid::now(n.fields(), x.pos, x.rot)?;
+                    let one = own.len() == 1;
+                    own.into_iter()
+                        .filter(|b| one || b.y1 - b.y0 < replica::kinds::place::FLAT * 1000)
+                        .map(|b| (b.ring, [b.y0, b.y1]))
+                        .collect()
+                } else {
+                    let (m, e) = (l.middle, l.half);
+                    let corner = |sx: i64, sz: i64| {
+                        x.point(Vec3::new(m.x + sx * e.x, m.y, m.z + sz * e.z))
+                            .map(|p| [p.x, p.z])
+                            .map_err(|e| format!("{e:?}"))
+                    };
+                    let q = [
+                        corner(1, 1)?,
+                        corner(1, -1)?,
+                        corner(-1, -1)?,
+                        corner(-1, 1)?,
+                    ];
+                    let mid = x.point(m).map_err(|e| format!("{e:?}"))?.y;
+                    vec![(q, [mid - e.y, mid + e.y])]
                 };
-                let q = [
-                    corner(1, 1)?,
-                    corner(1, -1)?,
-                    corner(-1, -1)?,
-                    corner(-1, 1)?,
-                ];
-                let mid = x.point(m).map_err(|e| format!("{e:?}"))?.y;
-                vec![(q, [mid - e.y, mid + e.y])]
-            };
             for (q, [y0, y1]) in boxes {
                 // #8766: on a floor, from the floor's own surface, as its fixed geometry is ([`Fixed::level`]).
                 let [mx, mz] = [0, 1].map(|k| q.iter().map(|p| p[k]).sum::<i64>() / 4);
@@ -14243,7 +14244,8 @@ mod seated_floor_tests {
             let im = import_eden::load(&facts).unwrap();
             let (tree, upper) = (&im.tree, im.nodes["e_hall/floor-1"]);
             let (part, stand) = (im.nodes["e_part"], im.nodes["e_stand"]);
-            let kind = tree.node(tree.handle(part).unwrap()).unwrap().kind();
+            let node = tree.node(tree.handle(part).unwrap()).unwrap();
+            let kind = node.kind();
             let load = Load {
                 half: Vec3::new(1_000_000, 50_000, 50_000),
                 ..Load::board()
