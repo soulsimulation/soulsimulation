@@ -2552,6 +2552,14 @@ pub const STRETCH: i64 = 1_000_000;
 /// (the open ground that holds `floor`) and the move from `floor`'s frame to that node's. None when the node is on
 /// `floor` itself, or when `floor` is not inside the node it is in (a crew's node held in a part's place).
 pub fn node_frame(tree: &Tree, activity: Id, floor: Id) -> Option<(Id, Xform)> {
+    let parent = holds_floor(tree, activity, floor)?;
+    let x = xform_to(tree, tree.handle(floor)?, tree.handle(parent)?).ok()?;
+    Some((parent, x))
+}
+
+/// The node crew `activity`'s node is in, when `floor` is another node inside it ([`node_frame`] without the move
+/// between them: the parents alone say it).
+fn holds_floor(tree: &Tree, activity: Id, floor: Id) -> Option<Id> {
     let parent = tree.node(tree.handle(activity)?)?.parent()?;
     if parent == floor {
         return None;
@@ -2560,8 +2568,7 @@ pub fn node_frame(tree: &Tree, activity: Id, floor: Id) -> Option<(Id, Xform)> {
     while up? != parent {
         up = tree.node(tree.handle(up?)?)?.parent();
     }
-    let x = xform_to(tree, tree.handle(floor)?, tree.handle(parent)?).ok()?;
-    Some((parent, x))
+    Some(parent)
 }
 
 /// `pose`, said in a floor's frame, in the frame of `node` that holds it, `x` the move between (#8784). A surface it
@@ -2995,7 +3002,7 @@ impl Carry {
     /// ([`node_frame`]), `[]` otherwise (said only over one kept from another carry).
     fn floor_entry(&self, tree: &Tree) -> Option<Entry> {
         let n = tree.node(tree.handle(self.activity)?)?;
-        let want = match node_frame(tree, self.activity, self.ground) {
+        let want = match holds_floor(tree, self.activity, self.ground) {
             Some(_) => vec![self.ground.to_value()],
             None => Vec::new(),
         };
