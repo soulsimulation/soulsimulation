@@ -2724,17 +2724,50 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
         &[(4, Row::at(0, out - 1_500))],
         "Soul 5 outside frame 1, under the two",
     );
+    let observe_from = logged_all(&k.w).len();
+    let initial_pos=[2,3,4].map(|j|super::deck::body_on(&k.w,bodies[j]));
+    let observe_third = |w: &Seeded| {
+        let (copy,_) = served_copy(w);
+        let tree = copy.tree();
+        let mut pos = initial_pos.map(|(parent,p)|Some((parent, sim::ground::scene::xform_to(tree,tree.handle(parent).unwrap(),tree.handle(w.ground).unwrap()).unwrap().point(p).unwrap())));
+        let mut n = 0;
+        let mut least = [i128::MAX;3];
+        for (i, part) in logged_all(w).into_iter().enumerate() {
+            if i<observe_from {continue;}
+            if let Some(Value::Array(rows))=part.rest.get(&answers::BODIES) {
+                for (body,pose,_) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    if let Some(j)=bodies[2..5].iter().position(|b| *b==body) {
+                        let parent=pose.frame.node;
+                        let here=sim::ground::scene::xform_to(tree,tree.handle(parent).unwrap(),tree.handle(w.ground).unwrap()).unwrap().point(pose.position).unwrap();
+                        pos[j]=Some((parent,here));
+                    }
+                }
+            }
+            let Some(Value::Uint(t))=part.rest.get(&answers::TICK) else {continue};
+            let [Some(a),Some(b),Some(c)]=pos else {continue};
+            let flat=|u: Vec3,v: Vec3| (i128::from(u.x-v.x).pow(2)+i128::from(u.z-v.z).pow(2)).isqrt();
+            let distances = [flat(a.1,b.1),flat(a.1,c.1),flat(b.1,c.1)];
+            println!("T9262 pair {t} deck={} h={} d={distances:?} xyz={:?}",c.0==deck,a.1.y-c.1.y,c.1);
+            if (a.1.y-c.1.y).abs()<1_800_000 {
+                n+=1;
+                for j in 0..3 {least[j]=least[j].min(distances[j]);}
+            }
+        }
+        println!("T9262 pair-count {n} least {least:?}");
+    };
     let corner = BTreeMap::from([(
         1,
         Value::Array(vec![int(-800_000), int(19_000), int(-300_000)]),
     )]);
     k.hands[4].send("eden:walk", deck, corner);
     let got = socket_end(&mut k.hands[4].s);
+    if got.kind != 1 {observe_third(&k.w);}
     k.ok(&got, "Soul 5 climbs up beside the two at work");
     let third = super::deck::body_on(&k.w, bodies[4]);
     println!("the third stands at {:?}", third.1);
     assert_eq!(third.0, deck, "Soul 5 is on the first sheet with them");
     k.walk(&[(4, Row::at(-6_200, -6_000))], "Soul 5 goes down again");
+    observe_third(&k.w);
     let still: Vec<(Id, Vec3)> = [2, 3]
         .iter()
         .map(|n| super::deck::body_on(&k.w, bodies[*n]))
