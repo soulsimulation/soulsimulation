@@ -2,7 +2,8 @@
 // A trial's film, not for main: four clients with fake minds build the bay by one join each until its five joists are
 // in and leave; then two of them take one joist back out. The world, served with WORLDD_WAY_REFUSES=1, refuses the
 // take-out until each stands where it says. node feed-out-film.mjs <new folder>
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { copyFile, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { capture } from '../../launch-video/capture.mjs';
@@ -17,7 +18,7 @@ const t00 = Date.now(), lines = [];
 const say = (...a) => { const l = [((Date.now() - t00) / 1000).toFixed(1), ...a.map(x => typeof x === 'string' ? x : JSON.stringify(x))].join(' '); lines.push(l); console.log(l); };
 const cid = id => String(id).replace(/\.(\d+)$/, '-$1');
 const must = (a, what) => { if (a?.ok !== true) throw Error(`${what}: ${JSON.stringify(a).slice(0, 900)}`); return a; };
-const at = { x: 4, z: 8.5 }, plan = 'mars:deck_single', list = setupParts(plan);
+const at = { x: 4, z: 8.5 }, plan = 'mars:deck_single', list = setupParts(plan).filter(r => process.env.FILM_SHEETS !== '0' || !r.place.startsWith('sheet'));
 const JOIST = process.env.FILM_JOIST ?? 'joist_1_2';
 const dir = await S.scratchDir();
 const harness = await S.simulatedHarness(dir);
@@ -87,12 +88,14 @@ try {
   say('unseat', got);
   must(got, 'unseat');
   for (let i = 0; i < 50; i++) { const m = await nodes(); say('track', m.get(cid(crew))?.at, cid(m.get(j).parent) === cid(crew), m.get(cid(a.body)).at, m.get(cid(b.body)).at); await sleep(400); }
-  say('set down', (await a.cli('carry', 'set-down', crew)).ok);
+  say('set down', await a.cli('carry', 'set-down', crew));
+  const last = await nodes(); say('crew node', last.get(cid(crew)), 'part', last.get(j), 'plan part', (await a.cli('look')));
   await sleep(4000);
 } catch (e) { say('STOPPED', String(e.stack ?? e)); process.exitCode = 1; } finally {
   end?.();
   for (const t of takes) say('take', JSON.stringify(await t).slice(0, 700));
   await writeFile(join(out, 'film.log'), lines.join('\n'));
   await harness.close().catch(e => say('close', String(e)));
+  for (const [k, f] of execFileSync('find', [dir, '-name', 'worldd.log'], { encoding: 'utf8' }).split('\n').filter(Boolean).entries()) await copyFile(f, join(out, `worldd-${k}.log`));
   await rm(dir, { recursive: true, force: true });
 }
