@@ -633,7 +633,7 @@ pub(crate) mod support_tests {
         Name::new(s).expect("a name")
     }
 
-    fn humanoid() -> Family {
+    pub(in crate::engine) fn humanoid() -> Family {
         let r = |s: &str, class| Resource {
             name: n(s),
             class,

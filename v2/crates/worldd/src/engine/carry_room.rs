@@ -26,11 +26,14 @@ pub(super) struct Path {
 /// on its own course). Read once per tick, not once per body per crew.
 pub(super) type PlacesAt = std::collections::BTreeMap<(Id, u64), Option<Vec3>>;
 
+/// The point a place's entry gives (a thing, its slot), as [`sim::setdown::SlotPoints`] gives it, for as long as `'a`.
+pub(super) type EntryPoints<'a> = dyn Fn(&Tree, Id, u64) -> Option<sim::setdown::Given> + 'a;
+
 /// [`PlacesAt`] for the bodies `c` holds, at world time `now`.
 pub(super) fn places_at(
     tree: &Tree,
     c: &Controller,
-    points: Option<&sim::setdown::SlotPoints>,
+    points: Option<&EntryPoints<'_>>,
     now: i64,
 ) -> PlacesAt {
     let given = |thing: Id, slot: u64| points.and_then(|f| f(tree, thing, slot));
@@ -48,6 +51,18 @@ pub(super) fn places_at(
         });
     }
     out
+}
+
+/// #9097: whether body `id` is held in a place whose point `places_at` has as not known (its thing away on its own
+/// course, a place nothing gives a point for). Such a body is left out of every room check, never in everyone's way.
+pub(super) fn place_unknown(c: &Controller, places_at: &PlacesAt, id: Id) -> bool {
+    c.body(id).is_some_and(|b| {
+        b.pose
+            .frame
+            .slot
+            .and_then(|slot| places_at.get(&(b.pose.frame.node, slot)))
+            .is_some_and(Option::is_none)
+    })
 }
 
 /// A body's root already includes its support offset. Use the actual slot and frame, including
@@ -536,14 +551,7 @@ pub(super) fn clear(
         // #9097: one whose place is not known (its thing away on its own course, a place nothing gives a point for) is
         // left out, as the follower guard and a put leave it out: one such body never holds every crew in the world.
         let Some(other) = body(id) else {
-            let unknown = controller.body(id).and_then(|b| {
-                Some(
-                    places_at
-                        .get(&(b.pose.frame.node, b.pose.frame.slot?))?
-                        .is_none(),
-                )
-            });
-            if unknown == Some(true) {
+            if place_unknown(controller, places_at, id) {
                 continue;
             }
             return false;

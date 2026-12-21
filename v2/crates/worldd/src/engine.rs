@@ -587,12 +587,9 @@ impl sim::controller::Joint for CarryJoint<'_> {
                 .into_iter()
                 .filter(|&id| controller.body(id).is_some());
             let clear = carry_room::avoids(&self.loads, key, self.live, controller, path, moving);
-            let Some(sweep) = fit_room::Fit::new(self.live, controller, key, load).advance(
-                path,
-                step,
-                at,
-                !reversing && clear,
-            ) else {
+            let Some(sweep) = fit_room::Fit::new(self.live, controller, key, load, places_at)
+                .advance(path, step, at, !reversing && clear)
+            else {
                 return false;
             };
             self.loads.insert(key, (ground, Some(sweep)));
@@ -600,7 +597,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
         }
         if let Some(stance) = e.stance_face.get_mut(&key) {
             let walls = e.fixed.get(&stance.ground).map(|(_, _, fixed, _)| fixed);
-            return stance.admit(self.live, controller, walls, &self.loads, path);
+            return stance.admit(self.live, controller, walls, &self.loads, path, places_at);
         }
         e.joint_asked.insert(key);
         // Held at an earlier tick of this step: it stands until the engine's tick stops its carry.
@@ -3761,9 +3758,18 @@ impl Engine {
                         Some(&feed),
                         &around,
                     )?;
-                    // Before any track, grip or transfer is installed, including a straight fit.
+                    // Before any track, grip or transfer is installed, including a straight fit. #9097: each body in a
+                    // place where its entry puts it, read once for the whole check.
+                    let places_at = carry_room::places_at(
+                        &tree,
+                        bodies,
+                        Some(&|t: &Tree, thing, slot| {
+                            crate::edit_places::point_of(t, &entries, thing, slot)
+                        }),
+                        now,
+                    );
                     asm.check_fit(activity, |s| {
-                        fit_room::Fit::new(&tree, bodies, activity, &load).preview(s)
+                        fit_room::Fit::new(&tree, bodies, activity, &load, &places_at).preview(s)
                     })?;
                     if asm.feeding(activity)
                         && let Some(h) = holds_on(&tree, activity)
@@ -5972,11 +5978,21 @@ impl Engine {
         {
             let tr = tree.get_or_insert_with(|| live.frozen());
             // A world tick can contain zero controller steps or end between them.
+            let mut places_at = None;
             for key in s.fitting().map(|(key, _)| key).collect::<Vec<_>>() {
                 if let Some((load, ..)) = self.set_held.get(&key)
                     && let Some(step) = s.fit_step(key, now)
                 {
-                    fit_room::Fit::new(tr, c, key, load).advance(
+                    let places_at = places_at.get_or_insert_with(|| {
+                        let points = Arc::clone(&self.seat_entries);
+                        let points = move |t: &Tree, thing, slot| {
+                            let entries =
+                                Arc::clone(&points.read().unwrap_or_else(|e| e.into_inner()));
+                            crate::edit_places::point_of(t, &entries, thing, slot)
+                        };
+                        carry_room::places_at(tr, c, Some(&points), now)
+                    });
+                    fit_room::Fit::new(tr, c, key, load, places_at).advance(
                         &|id| Some([*c.body(id)?; 2]),
                         step,
                         now,

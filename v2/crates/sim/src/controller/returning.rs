@@ -158,15 +158,11 @@ impl Controller {
         paths: &mut BTreeMap<Id, [Moved; 2]>,
         blocked: &mut Vec<Id>,
     ) {
-        let places = (self.slot_points.as_deref(), now);
+        let places = &Places::new(tree, self.slot_points.as_deref(), now);
         // #9097: a body whose place is not known (its thing away on its own course, a place nothing gives a point
         // for) is left out, as the follower guard leaves it out: never in every crosser's way.
         let known = |b: &Slot| {
-            b.moved.pose.frame.slot.is_none()
-                || tree.is_some_and(|t| {
-                    let node = b.moved.pose.frame.node;
-                    point(Some(t), node, b.moved.pose, places).is_some()
-                })
+            b.moved.pose.frame.slot.is_none() || places.place(b.moved.pose.frame).is_some()
         };
         let mut pending: BTreeSet<_> = self
             .crossing
@@ -210,24 +206,57 @@ impl Controller {
     }
 }
 
-/// Where a body at `pose` is in `node`'s frame: in a place, where [`crate::setdown::body_on`] has it with the thing's
-/// entry (`places`: the world's points and the time, #9097), never its thing's origin; None when that is not known.
-fn point(
-    tree: Option<&Tree>,
-    node: Id,
-    pose: Pose,
-    (points, now): (Option<&crate::setdown::SlotPoints>, Micros),
-) -> Option<Vec3> {
+/// #9097: where each place is in its thing's frame, as [`crate::setdown::body_on`] has it with the thing's entry
+/// (`points`, at world time `now`; for a seat that runs round its thing, where its run has it), read once per place for
+/// a whole reserve, not once per pair of bodies. None for a place that is not known: nothing gives its point, or its
+/// thing is away on its own course.
+pub(super) struct Places<'a> {
+    tree: Option<&'a Tree>,
+    points: Option<&'a crate::setdown::SlotPoints>,
+    now: Micros,
+    read: std::cell::RefCell<BTreeMap<(Id, u64), Option<Vec3>>>,
+}
+
+impl<'a> Places<'a> {
+    pub(super) fn new(
+        tree: Option<&'a Tree>,
+        points: Option<&'a crate::setdown::SlotPoints>,
+        now: Micros,
+    ) -> Self {
+        Places {
+            tree,
+            points,
+            now,
+            read: Default::default(),
+        }
+    }
+
+    /// The point of the place `frame` names in its thing's frame; None for a frame in no place, or a place not known.
+    fn place(&self, frame: Frame) -> Option<Vec3> {
+        let slot = frame.slot?;
+        *self
+            .read
+            .borrow_mut()
+            .entry((frame.node, slot))
+            .or_insert_with(|| {
+                let t = self.tree?;
+                if crate::setdown::carried_away(t, frame, self.now) {
+                    return None;
+                }
+                let given = |thing: Id, slot: u64| self.points.and_then(|f| f(t, thing, slot));
+                crate::setdown::body_on(t, frame, Vec3::ZERO, &given, self.now).ok()
+            })
+    }
+}
+
+/// Where a body at `pose` is in `node`'s frame: in a place, where [`Places`] has it, never its thing's origin; None
+/// when that is not known.
+fn point(tree: Option<&Tree>, node: Id, pose: Pose, places: &Places<'_>) -> Option<Vec3> {
     use crate::ground::scene::xform_to;
     let Frame { node: from, slot } = pose.frame;
     let mut at = pose.position;
     if slot.is_some() {
-        let t = tree?;
-        if crate::setdown::carried_away(t, pose.frame, now) {
-            return None;
-        }
-        let given = |thing: Id, slot: u64| points.and_then(|f| f(t, thing, slot));
-        at = crate::setdown::body_on(t, pose.frame, at, &given, now).ok()?;
+        at = at.plus(places.place(pose.frame)?).ok()?;
     }
     if from == node {
         return Some(at);
@@ -243,7 +272,7 @@ fn point(
 /// the closest point of the relative chord using only bounded integer products.
 fn apart(
     tree: Option<&Tree>,
-    places: (Option<&crate::setdown::SlotPoints>, Micros),
+    places: &Places<'_>,
     a: &Slot,
     first: [Moved; 2],
     b: &Slot,
@@ -365,8 +394,13 @@ mod i9097_tests {
             })
         });
         let now = 50_000_000;
-        let at = point(Some(tree), ground, seated(stage), (Some(&*points), now))
-            .expect("placed by its entry");
+        let at = point(
+            Some(tree),
+            ground,
+            seated(stage),
+            &Places::new(Some(tree), Some(&*points), now),
+        )
+        .expect("placed by its entry");
         let origin = point(
             Some(tree),
             ground,
@@ -377,7 +411,7 @@ mod i9097_tests {
                 },
                 ..seated(stage)
             },
-            (None, now),
+            &Places::new(Some(tree), None, now),
         )
         .expect("the stage's origin");
         assert!(
@@ -385,14 +419,95 @@ mod i9097_tests {
             "3 m along the stage from its origin {origin:?}: {at:?}"
         );
         assert_eq!(
-            point(Some(tree), ground, seated(stage), (None, now)),
+            point(
+                Some(tree),
+                ground,
+                seated(stage),
+                &Places::new(Some(tree), None, now)
+            ),
             None,
             "nothing gives it"
         );
         assert_eq!(
-            point(Some(tree), ground, seated(raft), (Some(&*points), now)),
+            point(
+                Some(tree),
+                ground,
+                seated(raft),
+                &Places::new(Some(tree), Some(&*points), now)
+            ),
             None,
             "its thing away on its course"
+        );
+
+        // #9097 review: a crosser held up where it stands is reserved against every body near its next step: a body in a
+        // place where its entry puts it, right by that step, holds it there; one whose place is not known (nothing gives
+        // it, or its thing away on its course) is left out, never in its way. On main any such body held every crosser.
+        let square = vec![
+            [-60_000, 0, -60_000],
+            [60_000, 0, -60_000],
+            [60_000, 0, 60_000],
+            [-60_000, 0, 60_000],
+        ];
+        let floor = crate::mover::Surface::new(
+            ground,
+            vec![crate::ground::Piece {
+                outline: vec![square.clone()],
+                vertices: square,
+                triangles: vec![[0, 2, 1], [0, 3, 2]],
+                ground: crate::gaits::Ground::Dry,
+            }],
+        );
+        let leg = |s: &str| replica::bodies::Resource {
+            name: replica::encode::Name::new(s).unwrap(),
+            class: replica::bodies::Class::Locomotion,
+            slot: None,
+        };
+        let family = || replica::bodies::Family {
+            name: replica::encode::Name::new("souls:humanoid").unwrap(),
+            resources: vec![leg("souls:leg-left"), leg("souls:leg-right")],
+        };
+        let id = |n| Id::new(replica::ids::Scope([0x97; 16]), n).unwrap();
+        let on_ground = Frame {
+            node: ground,
+            slot: None,
+        };
+        let stand = |n, p: Vec3| {
+            floor
+                .place_built(
+                    id(n),
+                    on_ground,
+                    p,
+                    replica::pose::Quat::IDENTITY,
+                    Build::STANDARD,
+                )
+                .unwrap()
+        };
+        let crosser = id(1);
+        // The crosser steps from 3 m off the stage's place to 0.2 m of it.
+        let reserve = |thing, points: Option<Arc<crate::setdown::SlotPoints>>| {
+            let mut c = Controller::new();
+            let from = stand(1, Vec3::new(at.x + 3_000_000, 0, at.z));
+            let to = stand(1, Vec3::new(at.x + 200_000, 0, at.z));
+            c.add_built(family(), from, Build::STANDARD).unwrap();
+            let mut seated_body = stand(2, Vec3::ZERO);
+            seated_body.pose = seated(thing);
+            c.add_built(family(), seated_body, Build::STANDARD).unwrap();
+            c.crossing.insert(crosser);
+            c.slot_points = points;
+            let mut paths = BTreeMap::from([(crosser, [from, to])]);
+            let mut blocked = vec![crosser];
+            c.reserve_crossings(Some(tree), now, &mut paths, &mut blocked);
+            paths.contains_key(&crosser)
+        };
+        let points: Arc<crate::setdown::SlotPoints> = Arc::from(points);
+        assert!(
+            !reserve(stage, Some(Arc::clone(&points))),
+            "held by a body where its entry puts it"
+        );
+        assert!(reserve(stage, None), "nothing gives its place: left out");
+        assert!(
+            reserve(raft, Some(points)),
+            "its thing away on its course: left out"
         );
     }
 }

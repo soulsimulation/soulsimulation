@@ -31,14 +31,7 @@ pub(super) fn bodies_clear(
         .ok_or_else(|| refusal("carry-pose", "the load's rise cannot be read"))?;
     let still = |b: Id| Some([*c.body(b)?; 2]);
     for id in c.ids() {
-        let unknown = c.body(id).and_then(|b| {
-            Some(
-                places_at
-                    .get(&(b.pose.frame.node, b.pose.frame.slot?))?
-                    .is_none(),
-            )
-        });
-        if unknown == Some(true) {
+        if carry_room::place_unknown(c, places_at, id) {
             continue;
         }
         let clear = carry_room::body_path(tree, ground, c, &still, id, Some(places_at))

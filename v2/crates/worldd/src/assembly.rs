@@ -1311,8 +1311,9 @@ struct Other {
 /// is in a slot (seated, lying or riding), reaches its whole height and its radius from its node, whichever way it lies
 /// and wherever along it its node is; any other its radius. A seated one is where [`sim::setdown::body_on`] has it
 /// (#8844: its slot's point from the thing or, where the thing lists none, from its entry); one on a thing away on its
-/// own course (a balloon aloft) is far from any put and left out. None when a body cannot be placed (no point for its
-/// slot) or the controller has none such: no new point is taken then, never a guess.
+/// own course (a balloon aloft) is far from any put and left out, and so is one in a place nothing gives a point for
+/// (#9097: where it is is not known, so it is in nobody's way; never guessed at its thing's origin). None only when the
+/// tree cannot be read (the ground, a node or a frame on the way to it) or the controller holds no such body.
 fn others(
     tree: &Tree,
     ground: Id,
