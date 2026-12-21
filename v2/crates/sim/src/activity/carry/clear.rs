@@ -297,6 +297,42 @@ mod tests {
     }
 
     #[test]
+    fn look_at_real_loads() {
+        use super::super::{Carry, between};
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds/construction");
+        for file in std::fs::read_dir(dir).unwrap() {
+            let path = file.unwrap().path();
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let Ok(entry) = replica::rules::json::parse(&text) else { continue };
+            let Ok(load) = Load::of(&entry) else { continue };
+            let [b, f] = load.places();
+            for (x, z) in [(1i64, 0i64), (0, 1)] {
+                let at = |[l, a]: [i64; 2]| Vec3::new(x * l - z * a, 0, z * l + x * a);
+                let to = Carry::pose_at(at([f, 0]), at([b, 0]), load.carried).unwrap();
+                // Standing or lying on the ground as its kind rests.
+                let rest = Vec3::new(0, load.half.y - load.middle.y, 0);
+                let from = load.lying((rest, Quat::IDENTITY)).unwrap();
+                let mut places = vec![[f, 0], [b, 0]];
+                places.extend(load.side_places());
+                let deep: Vec<String> = places
+                    .iter()
+                    .map(|p| {
+                        let h = Stands { feet: at(*p), ..holder(0, 0) };
+                        let mut worst = (0, 0);
+                        for k in 0..=100 {
+                            let n = between(from, to, (0, 100), k).unwrap();
+                            let d = depth(&load, n, &h).unwrap();
+                            if d > worst.0 { worst = (d, k); }
+                        }
+                        format!("{p:?} {} mm at {} %", worst.0 / 1000, worst.1)
+                    })
+                    .collect();
+                println!("along {} ({x},{z}) half {:?} crew {} carried {}: {deep:?}", path.file_name().unwrap().to_string_lossy(), load.half, load.crew, load.carried / 1000);
+            }
+        }
+    }
+
+    #[test]
     fn a_standing_load_turns_flat_between_its_carriers() {
         use super::super::Carry;
         for (wide, tall, deep, grips) in [
