@@ -1772,25 +1772,6 @@ pub(crate) fn admitted_clear_from(
     clear: &dyn Fn(Vec3) -> bool,
     incoming: &dyn Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
-    let to = (to, end_turn);
-    admitted_near(
-        carriers, ends, from, to, walkable, clear, walkable, incoming,
-    )
-}
-
-/// [`admitted_clear_from`], the crew brought there by a way of its own: `brought` says whether a carrier who stands at the
-/// first may be at the second.
-#[allow(clippy::too_many_arguments)]
-fn admitted_near(
-    carriers: &[Carrier],
-    ends: [Id; 2],
-    from: (Vec3, Quat),
-    (to, end_turn): (Vec3, Quat),
-    walkable: &dyn Fn(Id, Vec3, Vec3) -> bool,
-    clear: &dyn Fn(Vec3) -> bool,
-    brought: &dyn Fn(Id, Vec3, Vec3) -> bool,
-    incoming: &dyn Fn(Vec3) -> bool,
-) -> Option<Vec3> {
     // Moving the whole crew keeps every carrier's reach where the set-in starts: one out of reach there is not helped.
     if out_of_reach(carriers, from).is_err() {
         return None;
@@ -1827,7 +1808,7 @@ fn admitted_near(
         if carriers
             .iter()
             .zip(&moved)
-            .any(|(before, after)| !brought(before.body, before.feet, after.feet))
+            .any(|(before, after)| !walkable(before.body, before.feet, after.feet))
         {
             return None;
         }
@@ -4186,40 +4167,14 @@ impl Assembly {
                             return Err(r);
                         }
                         // A crew the world itself brings there (#6034) is sent only where its feed would be admitted,
-                        // its carriers standing about the part as they do now; where there is no such place, to where
-                        // the part goes straight in, by whatever way leads there.
+                        // its carriers standing about the part as they do now.
                         let brought = crate::engine::steps::member_parent(tree, activity).is_some();
                         let feeds = |at: (Vec3, Quat)| {
                             !brought
                                 || carriers_at(&judged, from, at)
                                     .is_ok_and(|crew| fed(&*tree, &crew, at, end, feed).is_ok())
                         };
-                        let whence = fed_from(&*tree, end, from.0.y, feed, &feeds);
-                        if brought
-                            && whence.is_none()
-                            && r.name == "part.out-of-reach"
-                            && let Some(p) = admitted_near(
-                                &judged,
-                                ends,
-                                from,
-                                end,
-                                walkable,
-                                &clear,
-                                &|body, _, at| walkable(body, at, at),
-                                &|p| (feed.clear)(&*tree, (p, from.1), (p, from.1)).is_ok(),
-                            )
-                        {
-                            admit(p);
-                            r.detail = format!(
-                                "{}; {ADMITTED_AT} x={} z={} mm",
-                                r.detail,
-                                p.x / 1000,
-                                p.z / 1000
-                            );
-                            return Err(r);
-                        }
-                        // Where it would work comes first: a refusal's detail is cut short where it is long.
-                        let whence = match whence {
+                        let whence = match fed_from(&*tree, end, from.0.y, feed, &feeds) {
                             Some((p, front)) => {
                                 if let (Some(slot), Some(members)) = (slot, acts.members(activity))
                                     && crate::engine::steps::member_parent(tree, activity).is_some()
