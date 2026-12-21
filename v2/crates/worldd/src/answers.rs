@@ -2744,6 +2744,35 @@ fn crew_holders(r: &crate::assembly::Ready) -> BTreeSet<Id> {
     r.holders.iter().copied().collect()
 }
 
+/// A loose ground put, by a member runner or by a Soul. The part leaves its crew
+/// for the ground without a slot. A seated joint, lift, probe or holder retirement
+/// has its own rules. As for a one-handed set-down, judge the final solids on
+/// the checker's copy, after the body guard and before preparing the commit.
+fn ground_put_clear(copy: &Replica, ground: Id, r: &crate::assembly::Ready, part: &Part) -> R<()> {
+    use sim::edit::safety;
+    if !r.step.seating()
+        || !part.effects.iter().any(|e| {
+            matches!(&e.body, Body::Transfer(TransferRec::Leave { node, pose, .. })
+            if *node != r.activity && pose.frame.node == ground && pose.frame.slot.is_none())
+        })
+    {
+        return Ok(());
+    }
+    let found =
+        safety::overlaps(copy.tree(), copy.header(), ground, part).map_err(|detail| Refusal {
+            name: "part.unsafe-check",
+            detail,
+        })?;
+    if safety::refused(&found, |_| false).is_some() {
+        // A shared wait must not disclose another object's identity or position.
+        return Err(Refusal {
+            name: safety::OVERLAPS,
+            detail: "another solid occupies this place. Put the part on clear ground".into(),
+        });
+    }
+    Ok(())
+}
+
 /// A form's arguments from an intent's parameter 1: `[[name as bytes, id or slot number], ...]`, a thing by its id
 /// (F4) and a slot of the node by its number, 1, 2, ... in its entry's order (C12), or a slot of another thing as
 /// `[id, slot number]` (E14b).
@@ -13876,6 +13905,7 @@ fn edit_checker(
                                         unsafe_bodies = error.unsafe_bodies;
                                         return Err(error.reason);
                                     }
+                                    ground_put_clear(&copy, t.ground, &r, &p)?;
                                     let p = Arc::new(p);
                                     let refused = |e: Refused| Refusal {
                                         name: e.name,
