@@ -1371,16 +1371,16 @@ fn a_part_fed_out_whose_walker_is_blocked_is_set_down_after_a_minute_by_name() {
         true,
     );
     let (j, dz, seat, (hx, hz)) = fed_in(&mut k);
-    // Soul 1 beside the line the 2x4 is fed along, 950 mm off it. Cross early while both low beams can bear the load.
+    // Soul 1 beside the line the 2x4 is fed along, 1.3 m off it. Cross early while both low beams can bear the load.
     k.walk(
-        &[(0, Bay::at(hx + 250, hz - 950))],
+        &[(0, Bay::at(hx + 500, hz - 1_300))],
         "Soul 1 beside the feed's line",
     );
     let high = k.high;
     let (mut k, c, j, before, _) = fed_out_from_there(k, j, dz, seat, high, FED_HALF);
     let (walker, due) = walker_and_due(&k, c);
     // Onto the line, ahead of the one who walks the 2x4 out, and there it stays.
-    k.hands[0].walk_to(k.w.ground, Bay::at(hx + 250, hz));
+    k.hands[0].walk_to(k.w.ground, Bay::at(hx + 500, hz));
     let got = socket_end(&mut k.hands[0].s);
     assert_eq!(got.kind, 1, "the blocker arrived: {got:?}");
     let ground = k.w.ground;
