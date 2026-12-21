@@ -3631,6 +3631,8 @@ struct Tie {
     near: Option<i64>,
 }
 
+mod membership;
+
 /// #9221: a link a body holds only while it is about the thing: its type says how far it may be (`within_mm`, a
 /// question's asker at its stand). The world ends it once the body is farther or its Soul is away.
 #[derive(Clone, Debug)]
@@ -3638,6 +3640,7 @@ struct AboutLink {
     body: Id,
     node: Id,
     ty: String,
+    membership: Option<membership::Membership>,
     within: i64,
 }
 
@@ -3673,6 +3676,7 @@ fn about_links(entry: &Json, form: &str, node: Id, body: Id) -> Vec<AboutLink> {
                 node,
                 ty: replica::audience::link_type(kind, name),
                 within: link_within(entry, name)?,
+                membership: membership::Membership::read(entry, name),
             })
         })
         .collect()
@@ -5683,6 +5687,9 @@ impl Acts {
                     self.about.push(AboutLink {
                         body,
                         node: l.other,
+                        membership: ty
+                            .split_once(':')
+                            .and_then(|(_, n)| membership::Membership::read(&entry, n)),
                         ty,
                         within,
                     });
@@ -5706,12 +5713,24 @@ impl Acts {
                 return forms.at_node(a.body) == Some(a.node);
             };
             let far = !crate::parts::placed_near(tree, a.body, a.node, a.within);
-            if !far && !away.contains(&a.body) {
+            let why = if far {
+                OUT_OF_REACH
+            } else if away.contains(&a.body) {
+                AWAY
+            } else if a
+                .membership
+                .as_ref()
+                .is_some_and(|m| m.ended(tree, a.node, link))
+            {
+                "souls:membership-ended"
+            } else {
                 return true;
-            }
+            };
             out.links.push((a.node, link));
-            out.why.insert(link, if far { OUT_OF_REACH } else { AWAY });
-            false
+            out.why.insert(link, why);
+            // Retain the declaration through the unlink commit, then forget
+            // it when the link is gone. A failed write can be tried next tick.
+            true
         });
     }
 
@@ -7506,7 +7525,11 @@ impl Acts {
                     if let Asked::Started(_) = a {
                         let about = about_links(&entry, form, *node, body);
                         if !about.is_empty() {
-                            self.about.retain(|a| (a.body, a.node) != (body, *node));
+                            // A refused form must leave every previously held type tracked.
+                            self.about.retain(|a| {
+                                (a.body, a.node) != (body, *node)
+                                    || !about.iter().any(|new| a.ty == new.ty)
+                            });
                             self.about.extend(about);
                             self.away_stood.remove(&body);
                         }

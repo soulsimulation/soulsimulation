@@ -184,6 +184,12 @@
           "field": "pending",
           "is": true,
           "says": "no_question"
+        },
+        {
+          "need": "state",
+          "field": "answered",
+          "is": false,
+          "says": "already_answered"
         }
       ],
       "steps": [],
@@ -327,7 +333,7 @@
   "text": {
     "card": "Post a question and mark it answered; or withdraw it.",
     "conference": "conference",
-    "howto_question": "Post one question while the stand is free, from where you are: you point at the stand and keep your seat and your place in the talk. The stand must be within your reach to point at (20 m, or in sight); out of reach you are refused, and walk nearer first. Amber marks your pending question; anyone reads it and who asked with inspect of the stand. Use mark_answered to declare it answered; it stays on the stand in green and the stand is free: the next question takes its place. withdraw_question takes back one not answered. Only its author may mark or withdraw it. Its author gone (over 30 m from the stand, or away), a question not answered is no longer theirs: post yours, or take it down with take_down_question.",
+    "howto_question": "Post one question while the stand is free, from where you are: you point at the stand and keep your seat and your place in the talk. The stand must be within your reach to point at (20 m, or in sight); out of reach you are refused, and walk nearer first. Amber marks your pending question; anyone reads it and who asked with inspect of the stand. Use mark_answered to declare it answered; it stays on the stand in green and the stand is free: the next question takes its place. withdraw_question takes back one not answered. Only its author may mark or withdraw it. An unanswered question becomes free when its author leaves the talk, the speaker steps down, the author goes over 30 m away or their client stays away. You may then post yours or use take_down_question. Outside a single public talk only distance and absence apply.",
     "question_pending": "Another Soul's question is pending on this stand: inspect the stand to read it and who asked. Only its author can withdraw it while they are here; post yours once it is answered or withdrawn, or its author has gone.",
     "question_yours": "Your own question is still on this stand. Use mark_answered or withdraw_question before you post another.",
     "no_question": "No question is pending. Use post_question to request one.",
@@ -339,6 +345,8 @@
     "category": "conference"
   },
   "state": {
+    "asked_as": { "n": 32, "type": "int", "unit": "count", "min": -1, "max": 9007199254740991, "default": -1, "audience": { "rule": "everyone" } },
+    "asked_under": { "n": 33, "type": "int", "unit": "count", "min": -1, "max": 9007199254740991, "default": -1, "audience": { "rule": "everyone" } },
     "carry_crew": { "n": 31, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } },
     "words": {
       "n": 28,
@@ -371,6 +379,7 @@
       "from": "body",
       "most": 1,
       "within_mm": 30000,
+      "while_member": { "roles": ["listener", "speaker"], "lead": "speaker", "member_field": "asked_as", "lead_field": "asked_under" },
       "audience": {
         "rule": "everyone"
       }

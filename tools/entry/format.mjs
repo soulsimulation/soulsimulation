@@ -312,7 +312,7 @@ export function validateEntry(entry) {
   for (const [name, l] of Object.entries(links)) {
     const p = `links.${name}`;
     if (!isObj(l)) { err(p, 'a link type is an object'); continue; }
-    only(l, ['n', 'from', 'most', 'most_per', 'per', 'within_mm', 'audience'], p, err);
+    only(l, ['n', 'from', 'most', 'most_per', 'per', 'within_mm', 'while_member', 'audience'], p, err);
     if (!(LINK_ENDS.includes(l.from) || (typeof l.from === 'string' && KIND.test(l.from)))) err(`${p}.from`, `must be one of ${LINK_ENDS.join(', ')}, or a kind "namespace:name"`);
     if (l.most !== undefined && !(isInt(l.most) && l.most > 0)) err(`${p}.most`, 'how many may be linked at the from end to one of these, a whole number above zero');
     if (l.most_per !== undefined && !(isInt(l.most_per) && l.most_per > 0)) err(`${p}.most_per`, 'how many of these one from end may be linked to, a whole number above zero');
@@ -320,6 +320,24 @@ export function validateEntry(entry) {
     if (l.per !== undefined && !PER.includes(l.per)) err(`${p}.per`, `one of ${PER.join(', ')}: where most_per is counted`);
     else if (l.per !== undefined && l.most_per === undefined) err(`${p}.per`, 'scopes most_per; declare most_per too');
     if (l.within_mm !== undefined && !(isInt(l.within_mm) && l.within_mm > 0 && ['body', 'soul'].includes(l.from))) err(`${p}.within_mm`, 'how far from the thing a Soul may be and keep this link, whole millimetres above zero, on a link from a body or a soul');
+    if (l.while_member !== undefined) {
+      const w = l.while_member, at = p + '.while_member';
+      if (!isObj(w)) err(at, 'names the roles and fields that keep a link with an activity');
+      else {
+        only(w, ['roles', 'lead', 'member_field', 'lead_field'], at, err);
+        if (!(l.within_mm && l.most === 1 && l.from === 'body' && l.audience?.rule === 'everyone'))
+          err(at, 'requires one public body link with a distance');
+        const role = n => typeof n === 'string' && /^[a-z][a-z0-9_]*$/.test(n);
+        if (!(Array.isArray(w.roles) && w.roles.length && w.roles.every(role) && role(w.lead)))
+          err(at, 'name the roles to follow and their lead');
+        const counters = [w.member_field, w.lead_field];
+        if (counters[0] === counters[1] || !counters.every(n => {
+          const f = state[n];
+          return f?.type === 'int' && f.unit === 'count' && f.default === -1 && f.min === -1 &&
+            f.max === Number.MAX_SAFE_INTEGER && f.audience?.rule === 'everyone';
+        })) err(at, 'name two different public count fields, each from -1 to 9007199254740991 and initially -1');
+      }
+    }
     audience(l, p, links, err);
     if (name === SOUL_LINK && !(entry.owner === 'family' && l.from === 'soul' && l.most === 1)) err(p, 'the soul link is a body\'s link to its Soul: declared by a body\'s family (owner "family"), from "soul", most 1');
   }

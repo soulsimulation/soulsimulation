@@ -8020,7 +8020,8 @@ impl Clock {
             e.events = why.get(link).map(|w| told(*node, w, 0));
             Some(e)
         };
-        let unlinks: Vec<Effect> = ends.iter().filter_map(plain).collect();
+        let mut unlinks: Vec<Effect> = ends.iter().filter_map(plain).collect();
+        self.forms.record_membership(tree, &mut unlinks);
         if written.is_empty() {
             self.write_own(unlinks, "links left with their place");
         } else {
@@ -9208,7 +9209,9 @@ impl Clock {
     }
 
     /// [`Clock::commit_forms`] for what is still free ([`Clock::still_free`]).
-    fn commit_free(&mut self, effects: Vec<Effect>) -> R<()> {
+    fn commit_free(&mut self, mut effects: Vec<Effect>) -> R<()> {
+        self.forms
+            .record_membership(self.replica.tree(), &mut effects);
         self.still_free(&effects, &[])?;
         self.commit_forms(effects)
     }
