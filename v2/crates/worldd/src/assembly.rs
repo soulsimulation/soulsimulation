@@ -1763,12 +1763,13 @@ fn admission_spots(carriers: &[Carrier], from: (Vec3, Quat), to: Vec3) -> Vec<[i
     spots.into_iter().map(|(_, x, z)| [x, z]).collect()
 }
 
-/// How far behind a place a crew that comes round to it has its way there clear, µm (#9202).
-const ROUND_BACK: i64 = 500_000;
+/// How far behind a place a crew that comes round to it goes on straight from, µm (#9202).
+const ROUND_BACK: i64 = 1_000_000;
 
 /// Where a crew that comes round (#9202) goes on straight from to its place `at`: [`ROUND_BACK`] behind it on the line
-/// from the part's own place `to`. With the thing it builds between the two there is no straight way from where it is,
-/// and a place inside that thing has no room behind it. How the crew gets there is its walk's to find.
+/// from the part's own place `to`. With something between the two there is no straight way from where it is. The crew is
+/// sent there first, in the open, and from there the place has a straight way like any other. How it gets there is its
+/// walk's to find.
 fn round_from(to: Vec3, at: Vec3) -> Option<Vec3> {
     let (dx, dz) = (at.x - to.x, at.z - to.z);
     let l = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt();
@@ -4211,9 +4212,10 @@ impl Assembly {
                     false => Some(from.0),
                 };
                 let coming: Coming = (&start, way);
-                admitted_at(
+                let at = admitted_at(
                     &judged, ends, from, end, walkable, &clear, coming, p, refused,
-                )
+                )?;
+                start(at).filter(|_| round).or(Some(at))
             };
             let reads = || feed.map(|f| (f.reads)(tree));
             // #9202: a build's crew comes round only where the part cannot be fed in from either end of its place. A
@@ -9622,7 +9624,8 @@ mod tests {
                     false => Some(from.0),
                 };
                 let coming: Coming = (&start, &|_, _| true);
-                admitted_at(crew, ends, from, end, &walkable, &yes, coming, p, refused)
+                let at = admitted_at(crew, ends, from, end, &walkable, &yes, coming, p, refused)?;
+                start(at).filter(|_| round).or(Some(at))
             };
             let reads = || {
                 Some(Reads {
@@ -9660,7 +9663,7 @@ mod tests {
     #[test]
     fn a_crew_comes_round_to_a_place_with_something_between() {
         let crew = Id::new(replica::ids::Scope([0x75; 16]), 1).unwrap();
-        for (round, at) in [(true, Some(Vec3::new(3_500_000, 0, 0))), (false, None)] {
+        for (round, at) in [(true, Some(Vec3::new(4_500_000, 0, 0))), (false, None)] {
             let mut hunt = Hunt::new(0);
             hunt.between = Some(([1_200_000, 2_600_000], round));
             let (mut asm, tried) = (PutWorld::new().asm, std::cell::Cell::new(0));
