@@ -525,7 +525,8 @@ fn i9251_ten_seeds_of_the_stair() {
 }
 
 /// #9251: the same over a hundred seeds, at least 9800 of ten thousand (9204 before, 9829 now). The nightly run writes
-/// the last line in its summary (`v2/tools/ci.sh worldd-nightly`).
+/// the last line in its summary (`v2/tools/ci.sh worldd-nightly`). The seeds are fixed: a night under the bar means
+/// somebody changed the walk, not chance.
 #[test]
 #[ignore = "a hundred seeds of A5: nightly, ci.sh worldd-nightly (#9251)"]
 fn i9251_a_hundred_seeds_of_the_stair() {
