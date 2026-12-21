@@ -5305,6 +5305,7 @@ impl Engine {
             if apart(actual.0, lay.0) <= skills::route::AT_SPOT
                 && actual.0.y == lay.0.y
                 && admitted.is_ok()
+                && (opposite.is_none() || geo.same_approach(&proposed))
             {
                 if let Some((fixed, slot)) = opposite
                     && !geo.clear_to(&fixed.seen_from(geo.foot.y), slot)

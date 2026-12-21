@@ -464,6 +464,13 @@ impl Raise {
         )
     }
 
+    /// A symmetric part can stand either way. Before it is laid down
+    /// its top must be on the chosen side of its foot, even when both
+    /// possible approaches put that foot in exactly the same place.
+    pub fn same_approach(&self, chosen: &Self) -> bool {
+        self.along[0] * chosen.along[0] + self.along[1] * chosen.along[1] > 0
+    }
+
     /// A conservative solid check for choosing a different approach. The
     /// entire quarter turn fits inside the lying footprint extended by
     /// half the thickness at either end. Include the slide to the slot
@@ -625,7 +632,7 @@ mod tests {
         Spec::of(&parse(&std::fs::read_to_string(root).unwrap()).unwrap()).expect("a raise")
     }
 
-    /// The rack upright states its foot and its raise crew; a beam states neither.
+    /// The other approach needs floor, swinging room and a clear path into the slot.
     #[test]
     fn i9306_the_other_approach_needs_a_clear_turn_and_slide() {
         use crate::activity::carry::Fixed;
@@ -641,6 +648,11 @@ mod tests {
         let foot = Vec3::new(0, spec.half_thick, 60_000);
         let lie = Quat::new(759_250_125, 759_250_125, 0, 0).unwrap();
         let screen = Raise::up(spec, foot, lie, Vec3::new(M, 0, 2 * M)).unwrap();
+        let reverse = Quat::from_yaw_mdeg(180_000).unwrap().then(lie).unwrap();
+        let other = Raise::up(spec, foot, reverse, Vec3::ZERO).unwrap();
+        assert_eq!(other.foot, screen.foot);
+        assert!(!screen.same_approach(&other));
+        assert!(other.same_approach(&other));
         let clear = |z, band| {
             let ring = [
                 [-10_000, z],
@@ -657,6 +669,7 @@ mod tests {
         assert!(clear(M, [3 * M, 4 * M]), "above the arc");
     }
 
+    /// The rack upright states its foot and its raise crew; a beam states neither.
     #[test]
     fn the_upright_states_its_raise_and_a_beam_none() {
         assert_eq!(
