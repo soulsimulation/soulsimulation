@@ -60,8 +60,8 @@ pub(super) type State = (i64, i64, i64);
 /// Where each carrier stands, `(front, back)` on the open ground's plan, µm.
 pub type Ends = (Xz, Xz);
 
-fn square(p: Xz, d: Xz, half: i64) -> Quad {
-    let u = scale(d, half, len(d));
+fn square(p: Xz, d: Xz) -> Quad {
+    let u = scale(d, BODY_HALF, len(d));
     let n = [-u[1], u[0]];
     [
         [p[0] + u[0] + n[0], p[1] + u[1] + n[1]],
@@ -73,8 +73,8 @@ fn square(p: Xz, d: Xz, half: i64) -> Quad {
 
 /// Whether both carriers' bodies stay clear of what a walking body meets as they walk from `a` to `b`, at every
 /// twice [`SWEEP_STEP`] of either: a body between two of those is within half that, 50 mm, of one, and the square
-/// checked there is 50 mm wider than the body's 0.28 m (`half`: half its side, [`BODY_HALF`]).
-pub(super) fn bodies_clear(fixed: &Fixed, a: Ends, b: Ends, half: i64) -> bool {
+/// checked there is 50 mm wider than the body's 0.28 m.
+fn bodies_clear(fixed: &Fixed, a: Ends, b: Ends) -> bool {
     let moved = |p: Xz, q: Xz| len([q[0] - p[0], q[1] - p[1]]);
     let n = moved(a.0, b.0)
         .max(moved(a.1, b.1))
@@ -87,7 +87,7 @@ pub(super) fn bodies_clear(fixed: &Fixed, a: Ends, b: Ends, half: i64) -> bool {
     (0..=n).all(|k| {
         let (f, r) = (between(a.0, b.0, k), between(a.1, b.1, k));
         let d = [f[0] - r[0], f[1] - r[1]];
-        fixed.hit(&square(f, d, half)).is_none() && fixed.hit(&square(r, d, half)).is_none()
+        fixed.hit(&square(f, d)).is_none() && fixed.hit(&square(r, d)).is_none()
     })
 }
 
@@ -230,8 +230,7 @@ fn search_counted(
         let c = lattice.middle_of(s);
         off_segment(c, back, front).min(off_segment(c, front, to)) <= band
     };
-    let fits =
-        |e: Ends| way(fixed, &fat, e, e, &[]).is_ok() && bodies_clear(fixed, e, e, BODY_HALF);
+    let fits = |e: Ends| way(fixed, &fat, e, e, &[]).is_ok() && bodies_clear(fixed, e, e);
     let goal = |e: Ends| len([e.0[0] - to[0], e.0[1] - to[1]]) <= STEP;
     let guess = |e: Ends| GREED * len([e.0[0] - to[0], e.0[1] - to[1]]);
 
@@ -283,7 +282,7 @@ fn search_counted(
             let ok = *fit.entry(n).or_insert_with(|| fits(there));
             if !ok
                 || way(fixed, &fat, here, there, &[]).is_err()
-                || !bodies_clear(fixed, here, there, BODY_HALF)
+                || !bodies_clear(fixed, here, there)
             {
                 continue;
             }

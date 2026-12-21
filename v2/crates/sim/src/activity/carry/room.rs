@@ -10,8 +10,10 @@
 //! - **One walk** straight there is tried first ([`led`]: the front goes straight, the heading turns with it). Else the
 //!   search of [`super::turn`] over the same lattice, its way then shortened to the fewest such walks found clear.
 //! - **Two tries:** with [`turn::MARGIN`] of room round the load, then with none.
-//! - **A refusal says whether it is proven** ([`NoWay::proven`]): every pose the crew can reach was tried, or its end is
-//!   not clear. A search that gave up or left its band proves nothing.
+//! - **Two names for no way.** `carry-load-blocked` is proven: every pose the crew can reach was tried, or its end is
+//!   not clear. `carry-unproven` is not: the search gave up, or left its band.
+//! - **Poses are its two end carriers' own places.** The load is where it is held off them ([`super::Carry::held`]: one
+//!   taken from opposite sides lies across their line), and a side carrier keeps its place in their frame.
 //! - **Off the clock,** as every route search is; worldd asks it of its way thread.
 
 use std::cmp::Reverse;
@@ -20,16 +22,17 @@ use std::collections::{BTreeMap, BinaryHeap};
 use replica::effects::Refusal;
 use replica::pose::{Quat, Vec3};
 
-use super::turn::{BODY_HALF, Ends, GREED, Lattice, MARGIN, ROOM, STEP, State, bodies_clear};
-use super::turn::{off_segment, turn_from};
-use super::{Fixed, Load, Quad, R, depth_in, len, outline, outline_at, scale, way, yaw_toward};
-use crate::ground::HUMAN_RADIUS;
+use super::turn::{Ends, GREED, Lattice, MARGIN, ROOM, STEP, State, off_segment, turn_from};
+use super::{
+    Fixed, Load, Quad, R, SWEEP_STEP, depth_in, len, outline, outline_at, scale, way, yaw_toward,
+};
 use crate::ground::scene::Xz;
 
 /// How many poses are tried at each margin before the search gives up.
 pub const BUDGET: usize = 1_000;
-/// The longest piece of a walk checked at once, µm: of the front's way and the back's turn together.
-const PIECE: i64 = 100_000;
+/// The longest piece of a walk checked at once, µm: of the front's way and the back's turn together. The load is swept
+/// within it as finely as a step sweeps it, the carriers' bodies are checked at its end.
+const PIECE: i64 = 2 * SWEEP_STEP;
 
 /// A body that stands still while the crew passes: where, how near the load's outline may come to it, and how near a
 /// carrier may, µm.
@@ -40,37 +43,40 @@ pub struct Standing {
     pub carrier: i64,
 }
 
-/// Why a crew has no way: the refusal, and whether it is proven that there is none.
+/// What a crew asks: how it holds its load, where it stands and is sent, and what stands about it. All of it on the
+/// ground's plan, µm.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NoWay {
-    pub refusal: Refusal,
-    pub proven: bool,
+pub struct Ask {
+    pub load: Load,
+    /// How far apart the carry has its ends ([`super::Carry::span`]).
+    pub span: i64,
+    /// The load's node off its carriers' middle ([`super::Carry::held`]).
+    pub held: Option<(Vec3, Quat)>,
+    /// Each side carrier's place in its end carriers' frame, `[along, across]` ([`super::Carry::place_of`]).
+    pub sides: Vec<[i64; 2]>,
+    /// The radius of the widest of its carriers.
+    pub radius: i64,
+    /// Where its end carriers stand, and where they are sent.
+    pub from: Ends,
+    pub to: Ends,
+    /// What the load is in where it stands now ([`super::Carry::began_in`]): met only where it would go deeper.
+    pub began: Vec<Quad>,
+    /// The bodies that stand still.
+    pub standing: Vec<Standing>,
 }
 
-/// The way of a crew whose carriers stand at `from` to where they stand at `to` (µm on the ground's plan): the poses it
-/// walks through, `from` first and `to` last, each reached from the last by one walk ([`led`]). `began` is what its load
-/// is in where it stands now ([`super::Carry::began_in`]): met only where it would go deeper.
-pub fn room_way(
-    load: &Load,
-    fixed: &Fixed,
-    (from, to): (Ends, Ends),
-    began: &[Quad],
-    standing: &[Standing],
-    budget: usize,
-) -> Result<Vec<Ends>, NoWay> {
+/// The crew's way: the poses of its end carriers it walks through, [`Ask::from`] first and [`Ask::to`] last, each reached
+/// from the last by one walk ([`led`]).
+pub fn room_way(ask: &Ask, fixed: &Fixed, budget: usize) -> R<Vec<Ends>> {
     crate::commit::off_clock();
-    let at = |margin| {
-        let room = Room::new(load, fixed, from, (began, standing), margin).map_err(unread)?;
-        room.search(from, to, budget)
-    };
-    at(MARGIN).or_else(|_| at(0))
+    Room::new(ask, fixed, MARGIN)?
+        .search(budget)
+        .or_else(|_| Room::new(ask, fixed, 0)?.search(budget))
 }
 
-fn unread(refusal: Refusal) -> NoWay {
-    NoWay {
-        refusal,
-        proven: false,
-    }
+/// Whether the crew's one walk from where it stands to `to` is clear, as [`room_way`] judges one with no room to spare.
+pub fn walk_clear(ask: &Ask, fixed: &Fixed) -> bool {
+    Room::new(ask, fixed, 0).is_ok_and(|room| room.walks(ask.from, ask.to))
 }
 
 /// The poses of one crew walk from `from` to `to`, `n` after the first: the front straight there, the heading turned
@@ -93,83 +99,121 @@ pub fn led(from: Ends, to: Ends, n: i64) -> Option<Vec<Ends>> {
     Some((0..=n).map(at).collect())
 }
 
-/// The carry's node with its carriers at `e`: between them, turned along their line.
-fn node(load: &Load, e: Ends) -> R<(Vec3, Quat)> {
-    let middle = |k: usize| (e.0[k] + e.1[k]) / 2;
-    Ok((
-        Vec3::new(middle(0), load.carried, middle(1)),
-        yaw_toward([e.0[0] - e.1[0], e.0[1] - e.1[1]])?,
-    ))
+/// `place`, `[along, across]`, as an offset on the plan with the frame heading along `h`.
+fn across(place: [i64; 2], h: Xz) -> Xz {
+    let l = i128::from(len(h).max(1));
+    let [a, c] = place.map(i128::from);
+    let [x, z] = h.map(i128::from);
+    [((a * x - c * z) / l) as i64, ((a * z + c * x) / l) as i64]
 }
 
 /// What a crew's way is judged by, at one margin.
 struct Room<'a> {
-    load: &'a Load,
+    ask: &'a Ask,
+    fixed: &'a Fixed,
     /// The load grown by the margin each way.
     fat: Load,
-    fixed: &'a Fixed,
     /// Half the side of a carrier's square.
     body: i64,
-    began: &'a [Quad],
-    /// How deep the load is in each of `began` where it stands now.
+    /// The node off its carriers' middle, `[along, across]`, and its own line in their frame.
+    off: [i64; 2],
+    line: [i64; 2],
+    /// How deep the load is in each of [`Ask::began`] where it stands now.
     deep: Vec<i64>,
     /// What the grown load is in where it stands now: for these the load itself is asked for.
     near: Vec<Quad>,
-    standing: &'a [Standing],
-    /// How far the load and the nearer carrier are from each standing body now: nearer than its room, they may only
+    /// How far the load and the nearest carrier are from each standing body now: nearer than its room, they may only
     /// move off.
     close: Vec<(i64, i64)>,
 }
 
 impl<'a> Room<'a> {
-    fn new(
-        load: &'a Load,
-        fixed: &'a Fixed,
-        from: Ends,
-        (began, standing): (&'a [Quad], &'a [Standing]),
-        margin: i64,
-    ) -> R<Room<'a>> {
-        let h = load.half;
+    fn new(ask: &'a Ask, fixed: &'a Fixed, margin: i64) -> R<Room<'a>> {
+        let h = ask.load.half;
         let fat = Load {
             half: Vec3::new(h.x + margin, h.y + margin, h.z + margin),
-            ..*load
+            ..ask.load
         };
-        let (plan, band) = fat.as_held()?;
-        let q = outline(from.0, from.1, &plan);
-        let mut near = Vec::new();
-        while let Some(f) = fixed.hit_but(&q, band, &near) {
-            near.push(*f);
-        }
+        let axis = Vec3::new(1 << 20, 0, 0);
+        let (off, line) = match ask.held {
+            Some((d, t)) => {
+                let v = t.rotate(axis).map_err(super::pose_refusal)?;
+                ([d.x, d.z], [v.x, v.z])
+            }
+            None => ([0, 0], [axis.x, 0]),
+        };
         let mut room = Room {
-            load,
-            fat,
+            ask,
             fixed,
-            // A hair inside a body's radius where no room is asked for, as a point aside is judged (#5533).
+            fat,
+            // A hair inside a body where no room is asked for, as a point aside is judged (#5533).
             body: match margin {
-                0 => HUMAN_RADIUS * 1000 - 10_000,
-                _ => BODY_HALF,
+                0 => ask.radius - 10_000,
+                m => ask.radius + m / 2,
             },
-            began,
+            off,
+            line,
             deep: Vec::new(),
-            near,
-            standing,
+            near: Vec::new(),
             close: Vec::new(),
         };
-        let at = node(load, from)?;
-        room.deep = began
+        let (plan, band) = fat.as_held()?;
+        let node = room.node(ask.from);
+        let q = outline(node.0, node.1, &plan);
+        while let Some(f) = fixed.hit_but(&q, band, &room.near) {
+            room.near.push(*f);
+        }
+        let at = room.pose(ask.from)?;
+        room.deep = ask
+            .began
             .iter()
-            .map(|f| depth_in(fixed, load, at, f))
+            .map(|f| depth_in(fixed, &ask.load, at, f))
             .collect::<R<_>>()?;
-        room.close = standing
+        room.close = ask
+            .standing
             .iter()
-            .map(|s| room.off(from, s))
+            .map(|s| room.off_body(ask.from, s))
             .collect::<R<_>>()?;
         Ok(room)
     }
 
-    /// How far the load's own outline and the nearer carrier are from `s` with the carriers at `e`, µm.
-    fn off(&self, e: Ends, s: &Standing) -> R<(i64, i64)> {
-        let (q, _) = outline_at(self.load, node(self.load, e)?, 0)?;
+    /// The ends of the load's node with its end carriers at `e`, as a carry's step reads them.
+    fn node(&self, e: Ends) -> Ends {
+        let h = [e.0[0] - e.1[0], e.0[1] - e.1[1]];
+        let d = across(self.off, h);
+        let c = [(e.0[0] + e.1[0]) / 2 + d[0], (e.0[1] + e.1[1]) / 2 + d[1]];
+        let u = across(self.line, h);
+        let u = scale(u, self.ask.span / 2, len(u).max(1));
+        ([c[0] + u[0], c[1] + u[1]], [c[0] - u[0], c[1] - u[1]])
+    }
+
+    /// The node's pose there.
+    fn pose(&self, e: Ends) -> R<(Vec3, Quat)> {
+        let n = self.node(e);
+        Ok((
+            Vec3::new(
+                (n.0[0] + n.1[0]) / 2,
+                self.ask.load.carried,
+                (n.0[1] + n.1[1]) / 2,
+            ),
+            yaw_toward([n.0[0] - n.1[0], n.0[1] - n.1[1]])?,
+        ))
+    }
+
+    /// Where each carrier stands.
+    fn bodies(&self, e: Ends) -> impl Iterator<Item = Xz> + '_ {
+        let h = [e.0[0] - e.1[0], e.0[1] - e.1[1]];
+        let c = [(e.0[0] + e.1[0]) / 2, (e.0[1] + e.1[1]) / 2];
+        let sides = self.ask.sides.iter().map(move |&p| {
+            let d = across(p, h);
+            [c[0] + d[0], c[1] + d[1]]
+        });
+        [e.0, e.1].into_iter().chain(sides)
+    }
+
+    /// How far the load's own outline and the nearest carrier are from `s`, µm.
+    fn off_body(&self, e: Ends, s: &Standing) -> R<(i64, i64)> {
+        let (q, _) = outline_at(&self.ask.load, self.pose(e)?, 0)?;
         let side = |k: usize| {
             let (a, b) = (q[k], q[(k + 1) % 4]);
             i128::from(b[0] - a[0]) * i128::from(s.at[1] - a[1])
@@ -178,20 +222,37 @@ impl<'a> Room<'a> {
         let inside = (0..4).all(|k| side(k) >= 0) || (0..4).all(|k| side(k) <= 0);
         let edge = (0..4).map(|k| off_segment(s.at, q[k], q[(k + 1) % 4]));
         let load = if inside { 0 } else { edge.min().unwrap_or(0) };
-        let far = |p: Xz| len([p[0] - s.at[0], p[1] - s.at[1]]);
-        Ok((load, far(e.0).min(far(e.1))))
+        let far = self
+            .bodies(e)
+            .map(|p| len([p[0] - s.at[0], p[1] - s.at[1]]));
+        Ok((load, far.min().unwrap_or(i64::MAX)))
     }
 
-    /// Whether the crew may stand at `e`: its load no deeper in what it began in, and off the bodies that stand still.
+    /// Whether the crew may stand at `e`: each carrier clear of what a body meets, its load no deeper in what it began
+    /// in, and all of it off the bodies that stand still.
     fn stands(&self, e: Ends) -> R<bool> {
-        let at = node(self.load, e)?;
-        for (f, was) in self.began.iter().zip(&self.deep) {
-            if depth_in(self.fixed, self.load, at, f)? > *was {
-                return Ok(false);
+        let r = self.body;
+        let square = |p: Xz| {
+            [
+                [p[0] - r, p[1] - r],
+                [p[0] + r, p[1] - r],
+                [p[0] + r, p[1] + r],
+                [p[0] - r, p[1] + r],
+            ]
+        };
+        if self.bodies(e).any(|p| self.fixed.hit(&square(p)).is_some()) {
+            return Ok(false);
+        }
+        if !self.ask.began.is_empty() {
+            let at = self.pose(e)?;
+            for (f, was) in self.ask.began.iter().zip(&self.deep) {
+                if depth_in(self.fixed, &self.ask.load, at, f)? > *was {
+                    return Ok(false);
+                }
             }
         }
-        for (s, was) in self.standing.iter().zip(&self.close) {
-            let now = self.off(e, s)?;
+        for (s, was) in self.ask.standing.iter().zip(&self.close) {
+            let now = self.off_body(e, s)?;
             if now.0 < s.load.min(was.0) || now.1 < s.carrier.min(was.1) {
                 return Ok(false);
             }
@@ -199,11 +260,11 @@ impl<'a> Room<'a> {
         Ok(true)
     }
 
-    /// Whether the crew may go from `a` to `b`, both carriers straight.
+    /// Whether the crew may go from `a` to `b`, a piece at most [`PIECE`] long.
     fn goes(&self, a: Ends, b: Ends) -> bool {
-        way(self.fixed, &self.fat, a, b, &self.near).is_ok()
-            && way(self.fixed, self.load, a, b, self.began).is_ok()
-            && bodies_clear(self.fixed, a, b, self.body)
+        let (p, q) = (self.node(a), self.node(b));
+        way(self.fixed, &self.fat, p, q, &self.near).is_ok()
+            && way(self.fixed, &self.ask.load, p, q, &self.ask.began).is_ok()
             && self.stands(b).unwrap_or(false)
     }
 
@@ -218,17 +279,22 @@ impl<'a> Room<'a> {
             .is_some_and(|poses| poses.windows(2).all(|w| self.goes(w[0], w[1])))
     }
 
-    fn search(&self, from: Ends, to: Ends, budget: usize) -> Result<Vec<Ends>, NoWay> {
-        if let Err(refusal) = way(self.fixed, self.load, to, to, self.began) {
-            return Err(NoWay {
-                refusal,
-                proven: true,
-            });
-        }
+    /// What the load meets where it is sent, or on its one walk there.
+    fn met(&self, from: Ends, to: Ends) -> R<()> {
+        let poses = led(from, to, 100).unwrap_or_else(|| vec![to, to]);
+        poses.windows(2).try_for_each(|w| {
+            let (p, q) = (self.node(w[0]), self.node(w[1]));
+            way(self.fixed, &self.ask.load, p, q, &self.ask.began)
+        })
+    }
+
+    fn search(&self, budget: usize) -> R<Vec<Ends>> {
+        let (from, to) = (self.ask.from, self.ask.to);
+        self.met(to, to)?;
         if self.walks(from, to) {
             return Ok(vec![from, to]);
         }
-        let lattice = Lattice::new(from).map_err(unread)?;
+        let lattice = Lattice::new(from)?;
         let band = lattice.half + ROOM;
         let guess = |e: Ends| GREED * len([e.0[0] - to.0[0], e.0[1] - to.0[1]]);
         let start: State = (0, 0, 0);
@@ -239,21 +305,24 @@ impl<'a> Room<'a> {
             if best.get(&s).is_some_and(|b| b.0 < g) {
                 continue;
             }
-            let here = lattice.ends(s);
+            let here = match s == start {
+                true => from,
+                false => lattice.ends(s),
+            };
             let near = len([here.0[0] - to.0[0], here.0[1] - to.0[1]]) <= 2 * STEP;
             if near && self.walks(here, to) {
-                let states = turn_from(&best, s);
-                let mut poses: Vec<Ends> = states.iter().map(|&s| lattice.ends(s)).collect();
+                let mut poses: Vec<Ends> = turn_from(&best, s)
+                    .into_iter()
+                    .map(|s| lattice.ends(s))
+                    .collect();
                 poses[0] = from;
                 poses.push(to);
                 return Ok(self.shortened(&poses));
             }
             tried += 1;
             if tried > budget {
-                return Err(unread(Refusal {
-                    name: "carry-unproven",
-                    detail: format!("{budget} poses tried and no way with room for the load found"),
-                }));
+                cut = true;
+                break;
             }
             for (n, cost) in lattice.next(s) {
                 let ng = g + cost;
@@ -261,7 +330,7 @@ impl<'a> Room<'a> {
                     continue;
                 }
                 let there = lattice.ends(n);
-                if !self.goes(here, there) {
+                if !self.walks(here, there) {
                     continue;
                 }
                 let c = lattice.middle_of(n);
@@ -273,23 +342,22 @@ impl<'a> Room<'a> {
                 open.push(Reverse((ng + guess(there), ng, n)));
             }
         }
-        // What the straight way meets says more than a count of poses: the box is named.
-        let straight = led(from, to, 100).and_then(|poses| {
-            poses
-                .windows(2)
-                .find_map(|w| way(self.fixed, self.load, w[0], w[1], self.began).err())
-        });
-        Err(NoWay {
-            refusal: Refusal {
-                name: "carry-load-blocked",
-                detail: format!(
-                    "no way with room for the load to ({}, {}) mm, {tried} poses tried{}",
-                    to.0[0] / 1000,
-                    to.0[1] / 1000,
-                    straight.map_or(String::new(), |r| format!("; straight on, {}", r.detail))
-                ),
+        // What the straight way meets says more than a count of poses: it names the box.
+        let straight = self
+            .met(from, to)
+            .err()
+            .map_or(String::new(), |r| format!("; straight on, {}", r.detail));
+        Err(Refusal {
+            name: match cut {
+                true => "carry-unproven",
+                false => "carry-load-blocked",
             },
-            proven: !cut,
+            detail: format!(
+                "no way with room for the load to ({}, {}) mm{}, {tried} poses tried{straight}",
+                to.0[0] / 1000,
+                to.0[1] / 1000,
+                if cut { " found" } else { "" },
+            ),
         })
     }
 
