@@ -5,8 +5,8 @@
 //! all along the stair and on the landings; both arrive.
 //!
 //! The two walkers do come inside each other's room: the wall beside a landing turns a walker's step toward the other.
-//! That is #9192's to end; here it is counted, and may happen no more often than it does today ([`CLOSE`]). How near one
-//! carried along a flight comes to the third, who stands by the opening, is #9112's and not held here.
+//! That is #9192's to end; here it is counted, and may happen no more often than it does today ([`CLOSE`]). One
+//! carried along a flight keeps its room from the third, who stands by the opening (#9112).
 //!
 //! What holds a body there is the floor's own ground: a floor is cut a body's radius and `ground::MARGIN` inside its
 //! outline (`sim::ground`), open rail or not, and the mover never leaves that ground; on a flight a body is carried
@@ -301,6 +301,8 @@ fn faults_of(
         let mut asks = vec![(0, up, top, high), (start, down, f0, low)];
         let (mut ticks, mut on_stair, mut moved, mut closest) = (0i64, 0i64, 0i64, f64::MAX);
         let (mut met, mut inside) = (i64::MAX, 0i64);
+        // How near one carried along a flight came to the third, level with it (#9112).
+        let mut passed = i64::MAX;
         while (!asks.is_empty() || !ladder.done(&r)) && ticks < 12_000 {
             while let Some(k) = asks.iter().position(|a| a.0 <= ticks) {
                 let (_, body, f, goal) = asks.remove(k);
@@ -340,6 +342,12 @@ fn faults_of(
             }
             let at = |b: Id| r.controller.body(b).unwrap().pose.position;
             moved = moved.max(dist(at(still.id), still.pose.position));
+            for w in [up.id, down.id] {
+                let (p, q) = (at(w), at(still.id));
+                if r.controller.carrying(w).is_some() && (p.y - q.y).abs() < 300_000 {
+                    passed = passed.min(dist(Vec3::new(p.x, 0, p.z), Vec3::new(q.x, 0, q.z)));
+                }
+            }
             // On the same storey, on a floor or on a flight: one on the next turn of the stair is overhead.
             let (p, q) = (at(up.id), at(down.id));
             if (p.y - q.y).abs() < 1_500_000 {
@@ -347,6 +355,17 @@ fn faults_of(
                 met = met.min(apart);
                 inside += i64::from(apart < ROOM);
             }
+        }
+        println!(
+            "PASSED {what}, {size:?}, {} s after: {} mm",
+            start * TICK / 1_000_000,
+            passed / 1000
+        );
+        if passed < ROOM {
+            out.insert(format!(
+                "{what}, {size:?}: one on a flight came {} mm from the one by the opening",
+                passed / 1000
+            ));
         }
         if met < ROOM {
             close.fetch_add(1, Ordering::Relaxed);
