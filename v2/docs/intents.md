@@ -66,7 +66,9 @@ prove interrupted pending operations or crash replay.
    planned walk, `worldd::follow_walks`, #7183), a place beside it, or a place at an offset from it on the
    plan, `[x, z]` µm, parameter 4, as a carry's crew keeps its places from its front, turning toward the offset at the
    leader's goal as it nears it, `[goal x, goal z, x, z]`, parameter 5; a place at most 20 m away) and standing in a queue (`souls:queue`, its target, and
-   the act taken at its head as a parameter: "queue for this seat and sit"), and taking part in an activity.
+   the act taken at its head as a parameter: "queue for this seat and sit"; or, #9143, a line for a role: the act is
+   one the Soul sends itself, with the role's link and how many it takes as parameters 2 and 3, `sim::orders`), and
+   taking part in an activity.
    A Soul that joins a started activity asks for that activity's moves until it leaves. Each move the world gives
    it names its join as the cause. Leave is always accepted. Joined construction may keep it pending until the
    next physically safe operation checkpoint through general activity/entry semantics, not whole-building
