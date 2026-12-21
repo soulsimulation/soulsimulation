@@ -10,7 +10,8 @@ import {fileURLToPath} from 'node:url';
 const LIBRARY = JSON.parse(readFileSync(fileURLToPath(new URL('../../content/library/pictures.json', import.meta.url)), 'utf8'));
 /** How a deck is read (the library file's `deck`): the most slides, the line between two, the most bytes. */
 export const DECK = Object.freeze({slides: LIBRARY.deck.slides, rule: LIBRARY.deck.slides_part_at, bytes: LIBRARY.deck.bytes});
-const PICTURE = /^picture:\s*(\S+)$/i, LINES = [/\r\n?/, /\n/, LIBRARY.deck.lines_part_at];
+const escaped = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const PICTURE = new RegExp(`^${escaped(LIBRARY.deck.picture_line)}\\s*(\\S+)$`, 'i'), LINES = [/\r\n?/, /\n/, LIBRARY.deck.lines_part_at];
 const linesOf = text => LINES.reduce((ls, by) => ls.flatMap(l => l.split(by)), [text]);
 
 /** The ids of content/library/pictures.json. */
