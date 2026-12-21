@@ -386,65 +386,64 @@ impl Engine {
                 asm.retry_skipped(&tree, plan, &joins, &body_at, now);
             }
             let work = match child {
-                Some(a) => {
-                    self.member_landing_clearance(&tree, b, a, &mut free, now)
-                        .and_then(|p| {
-                            if !p.is_empty() {
-                                return Ok((None, p));
-                            }
-                            // The first clear sample during a walk does not end the
-                            // worker's order. Keep its existing grant through arrival
-                            // or refusal before a new placement can start.
-                            if self
-                                .joined_clearances
-                                .get(&activity)
-                                .is_some_and(|r| r.child == a && r.walk.is_some())
-                                && let Some(place) = self.joined_approach_clearance(
-                                    &tree,
-                                    b,
-                                    (activity, a),
-                                    ClearancePath::Continue,
-                                    &mut free,
-                                    walking,
-                                    now,
-                                )?
-                            {
+                Some(a) => self
+                    .member_landing_clearance(&tree, b, a, &mut free, now)
+                    .and_then(|p| {
+                        if !p.is_empty() {
+                            return Ok((None, p));
+                        }
+                        // The first clear sample during a walk does not end the
+                        // worker's order. Keep its existing grant through arrival
+                        // or refusal before a new placement can start.
+                        if self
+                            .joined_clearances
+                            .get(&activity)
+                            .is_some_and(|r| r.child == a && r.walk.is_some())
+                            && let Some(place) = self.joined_approach_clearance(
+                                &tree,
+                                b,
+                                (activity, a),
+                                ClearancePath::Continue,
+                                &mut free,
+                                walking,
+                                now,
+                            )?
+                        {
+                            return Ok((None, vec![place]));
+                        }
+                        let next = self.member_part(&tree, b, a, now, &busy, walking);
+                        tree = self.member_tree(live)?;
+                        if let Some(next) = next? {
+                            let path = match &next {
+                                ApproachWalk::Lead(m, ground, at, _) => {
+                                    ClearancePath::Travel(m.body, *ground, *at)
+                                }
+                                ApproachWalk::Passage(w, _) => ClearancePath::Passage(*w),
+                                // No one straight way to clear: its walk waits.
+                                ApproachWalk::Leg(..) => ClearancePath::Continue,
+                            };
+                            let request = self.joined_approach_clearance(
+                                &tree,
+                                b,
+                                (activity, a),
+                                path,
+                                &mut free,
+                                walking,
+                                now,
+                            )?;
+                            if let Some(place) = request {
                                 return Ok((None, vec![place]));
                             }
-                            let next = self.member_part(&tree, b, a, now, &busy, walking);
-                            tree = self.member_tree(live)?;
-                            if let Some(next) = next? {
-                                let path = match &next {
-                                    ApproachWalk::Lead(m, ground, at, _) => {
-                                        ClearancePath::Travel(m.body, *ground, *at)
-                                    }
-                                    ApproachWalk::Passage(w, _) => ClearancePath::Passage(*w),
-                                    // No single translation to clear: its walk waits for a body on it.
-                                    ApproachWalk::Leg(..) => ClearancePath::Continue,
-                                };
-                                let request = self.joined_approach_clearance(
-                                    &tree,
-                                    b,
-                                    (activity, a),
-                                    path,
-                                    &mut free,
-                                    walking,
-                                    now,
-                                )?;
-                                if let Some(place) = request {
-                                    return Ok((None, vec![place]));
-                                }
-                                let (m, ground, at, face) = match next {
-                                    ApproachWalk::Lead(m, g, p, q)
-                                    | ApproachWalk::Leg(m, g, p, q) => (m, g, p, q),
-                                    ApproachWalk::Passage(_, r) => return Err(r),
-                                };
-                                todo.push((a, m.body, m.soul, ground, at, face));
-                                joins.insert((a, m.body), m.intent);
-                            }
-                            Ok((None, p))
-                        })
-                }
+                            let (m, ground, at, face) = match next {
+                                ApproachWalk::Lead(m, g, p, q) => (m, g, p, q),
+                                ApproachWalk::Leg(m, g, p, q) => (m, g, p, q),
+                                ApproachWalk::Passage(_, r) => return Err(r),
+                            };
+                            todo.push((a, m.body, m.soul, ground, at, face));
+                            joins.insert((a, m.body), m.intent);
+                        }
+                        Ok((None, p))
+                    }),
                 None => {
                     self.joined_clearances.remove(&activity);
                     self.build_stations(&tree, c, plan, &kind, &members, &free)
