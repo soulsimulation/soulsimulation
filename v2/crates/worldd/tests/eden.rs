@@ -2019,6 +2019,10 @@ fn showcase_things(
             replica::rules::json::parse(&std::fs::read_to_string(dir.join("batch.json")).unwrap())
                 .unwrap();
         for op in batch.get("ops").and_then(J::arr).unwrap_or(&[]) {
+            // A thing a batch removes is not in the showcase ([`with_showcase_edits`] leaves it out of the facts).
+            if op.get("op").and_then(J::str) == Some("remove") {
+                continue;
+            }
             for key in ["node", "in"] {
                 let Some(name) = op.get(key).and_then(J::str) else {
                     continue;
@@ -2108,10 +2112,11 @@ fn showcase_things(
 const SHOWCASE_NEAR: i64 = 5_000_000;
 
 /// #5848: Eden's facts `text` with each showcase batch's `move` ops applied (a thing named `<building>/<name>`, or
-/// `<name>`, put at `at` metres and `r` radians in its parent's frame, as the batch moves it), so the sweep measures
-/// the things a batch moves where the showcase stands them. A move of a thing an earlier showcase batch placed is
-/// skipped: placed things are not in the facts (a served run checks those). Returns the text and a line per move.
-fn with_showcase_moves(root: &str, text: &str) -> (String, Vec<String>) {
+/// `<name>`, put at `at` metres and `r` radians in its parent's frame, as the batch moves it) and its `remove` ops (the
+/// thing and what is in it gone), so the sweep measures the things a batch moves where the showcase stands them, among
+/// what the showcase leaves there. A move of a thing an earlier showcase batch placed is skipped: placed things are not
+/// in the facts (a served run checks those). Returns the text and a line per move and remove.
+fn with_showcase_edits(root: &str, text: &str) -> (String, Vec<String>) {
     use replica::rules::json::Value as J;
     let num = |v: &J| match v {
         J::Int(n) => Some(*n as f64),
@@ -2129,7 +2134,7 @@ fn with_showcase_moves(root: &str, text: &str) -> (String, Vec<String>) {
         })
         .collect();
     dirs.sort();
-    let mut moves = Vec::new();
+    let (mut moves, mut removes) = (Vec::new(), Vec::new());
     // The names a batch places, in the order the batches apply: a later batch's move of one is not in the facts.
     let mut placed = std::collections::BTreeSet::new();
     let mut said = Vec::new();
@@ -2143,7 +2148,8 @@ fn with_showcase_moves(root: &str, text: &str) -> (String, Vec<String>) {
             {
                 placed.insert(name.to_owned());
             }
-            if op.get("op").and_then(J::str) != Some("move") {
+            let what = op.get("op").and_then(J::str);
+            if !matches!(what, Some("move" | "remove")) {
                 continue;
             }
             let node = op.get("node").and_then(J::str).unwrap().to_owned();
@@ -2151,6 +2157,10 @@ fn with_showcase_moves(root: &str, text: &str) -> (String, Vec<String>) {
                 said.push(format!(
                     "{node} placed by a showcase batch, not measured here"
                 ));
+                continue;
+            }
+            if what == Some("remove") {
+                removes.push(node);
                 continue;
             }
             let at: Vec<f64> = op
@@ -2185,14 +2195,17 @@ fn with_showcase_moves(root: &str, text: &str) -> (String, Vec<String>) {
             .and_then(|t| t.get("id").and_then(J::str))
             .map(str::to_owned)
     };
-    for (node, at, r) in moves {
-        let id = match node.split_once('/') {
+    let named = |things: &[J], node: &str| {
+        match node.split_once('/') {
             Some((building, name)) => {
                 id_of(things, building, None).and_then(|b| id_of(things, name, Some(&b)))
             }
-            None => id_of(things, &node, None),
+            None => id_of(things, node, None),
         }
-        .unwrap_or_else(|| panic!("a showcase move's thing {node}"));
+        .unwrap_or_else(|| panic!("a showcase batch's thing {node}"))
+    };
+    for (node, at, r) in moves {
+        let id = named(things, &node);
         let t = things
             .iter_mut()
             .find(|t| t.get("id").and_then(J::str) == Some(id.as_str()))
@@ -2208,6 +2221,31 @@ fn with_showcase_moves(root: &str, text: &str) -> (String, Vec<String>) {
         *pose = J::Arr(vec![mm(at[0]), mm(at[1]), mm(at[2]), J::Int(yaw)]);
         said.push(format!("{node} ({id}) moved to {}", pose.to_json()));
     }
+    for node in removes {
+        let id = named(things, &node);
+        let mut gone = std::collections::BTreeSet::from([id.clone()]);
+        loop {
+            let before = gone.len();
+            for t in things.iter() {
+                if let (Some(i), Some(p)) = (
+                    t.get("id").and_then(J::str),
+                    t.get("parent").and_then(J::str),
+                ) && gone.contains(p)
+                {
+                    gone.insert(i.to_owned());
+                }
+            }
+            if gone.len() == before {
+                break;
+            }
+        }
+        things.retain(|t| {
+            t.get("id")
+                .and_then(J::str)
+                .is_none_or(|i| !gone.contains(i))
+        });
+        said.push(format!("{node} ({id}) removed, with what is in it"));
+    }
     (facts.to_json(), said)
 }
 
@@ -2217,7 +2255,7 @@ fn with_showcase_moves(root: &str, text: &str) -> (String, Vec<String>) {
 /// nor finds a place within the form's reach), `no-stand-point` (rising from the slot, `sim::slots::rise_point` finds
 /// nowhere for the class's build) or `not-reached` (its standing place is not on the open ground's main part for the
 /// class). Then the counts by kind, and how many points and slots each class can use. Eden is measured with the
-/// showcase batches' moves applied ([`with_showcase_moves`]); the things they place are not here (a served run checks
+/// showcase batches' moves and removes applied ([`with_showcase_edits`]); the things they place are not here (a served run checks
 /// those). The medium class has no row in a showcase area ([`showcase_things`]); the other classes are reported only.
 /// `cargo test -p worldd --release --test eden uses_by_class -- --ignored --nocapture` from `v2/`.
 #[test]
@@ -2228,10 +2266,10 @@ fn uses_by_class() {
     use replica::world_model::{plain, show};
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
     let text = std::fs::read_to_string(facts_path()).expect("the Eden facts file");
-    // The things a showcase batch moves, where it moves them.
-    let (text, moved) = with_showcase_moves(&root, &text);
+    // The things a showcase batch moves, where it moves them, and without those it removes.
+    let (text, moved) = with_showcase_edits(&root, &text);
     for line in &moved {
-        println!("showcase move: {line}");
+        println!("showcase edit: {line}");
     }
     // As `worldd seed` reads them: C13's stand-point repair, then the import with the entries.
     let mut found = Vec::new();
