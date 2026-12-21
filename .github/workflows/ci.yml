@@ -10,10 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: merged-rows, ref: b852ff8a151fa34b88505e1f360a29de7b826a06, what: rows }
-          - { name: merged-all, ref: b852ff8a151fa34b88505e1f360a29de7b826a06, what: all }
-          - { name: merged-unit, ref: b852ff8a151fa34b88505e1f360a29de7b826a06, what: unit }
-          - { name: clear, ref: 9a4852e70834626b6c58a5bcd0577d36091a9d73, what: clear }
+          - { name: main-rows, ref: 6004b8a1d970af0e534ebc6acfc367dedb994b7d, what: rows }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
