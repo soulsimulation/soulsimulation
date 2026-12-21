@@ -1354,11 +1354,17 @@ use replica::views::{Redactions, View};
 use crate::closed::{Closed, Inside};
 
 /// The public projection of `tree` (#3948): with `closed`, what a closed container holds is left out, its links and
-/// its timers with it, as a Soul's copy leaves it out (#3915; `closed`). Without, the projection as before.
-fn shown(header: &Header, closed: Option<&Closed>, tree: &replica::tree::Tree) -> R<Value> {
+/// its timers with it, as a Soul's copy leaves it out (#3915; `closed`), and with its `true` also what names it in a
+/// field of a node in the open (#9226: an activity's member, a crew's load). Without, the projection as before.
+fn shown(header: &Header, closed: Option<(&Closed, bool)>, tree: &replica::tree::Tree) -> R<Value> {
     let mut state = tree.to_state();
-    let hidden = closed.map(|c| c.hidden(tree)).unwrap_or_default();
+    let hidden = closed.map(|(c, _)| c.hidden(tree)).unwrap_or_default();
     leave_out(&mut state, &hidden);
+    if !hidden.is_empty() && closed.is_some_and(|(_, unnames)| unnames) {
+        for n in state.nodes.values_mut() {
+            unname(&mut n.fields, &|id| hidden.contains(&id));
+        }
+    }
     // A node the public state cannot hold (a kind it cannot check, a frame or pose it cannot read) is left out and
     // logged by name, never the stream stopped for every viewer (C5). Leaving one out can leave out another (a
     // definition), so until none is left.
@@ -1385,6 +1391,13 @@ fn leave_out(state: &mut replica::effects::State, ids: &std::collections::BTreeS
         .links
         .retain(|_, l| !l.ends.iter().any(|e| ids.contains(e)));
     state.timers.retain(|_, t| !ids.contains(&t.node));
+}
+
+/// A node's `fields` without what is `hidden` (#9226, [`replica::unnamed`]); untouched when they name none.
+fn unname(fields: &mut BTreeMap<u64, Value>, hidden: &impl Fn(Id) -> bool) {
+    if fields.values().any(|v| replica::unnamed::names(v, hidden)) {
+        *fields = replica::unnamed::fields(fields, hidden);
+    }
 }
 
 /// Logs a node the public stream leaves out, once per node a process (C5).
@@ -1523,6 +1536,8 @@ pub struct PublicWriter<S> {
     /// The nodes the open cut's removes took out, each with what was under it, read before each part applied: their
     /// rows go, and the links and timers that went with them are among `links` and `timers` (a gesture's end).
     gone: std::collections::BTreeSet<Id>,
+    /// Those of `gone` that were in a closed container: a field that names one is as it was written from then (#9226).
+    gone_hidden: std::collections::BTreeSet<Id>,
     /// Cuts worked out whole since the writer opened (#4192).
     pub whole_cuts: u64,
     /// The references each node row of the published state holds, and those of the rest of it (#3799).
@@ -1580,6 +1595,9 @@ pub struct PublicWriter<S> {
     /// Whether this generation keeps what closed containers hold out (#3948): its recovery seed's field 17. A stream
     /// begun before keeps it all until its next generation ([`PublicWriter::rollover`]).
     hides: bool,
+    /// Whether this generation leaves what one holds out of the fields that name it too (#9226): one begun before keeps
+    /// its rule until the next, as for `hides`. In the seed, both are field 17: 1 `hides`, 2 both.
+    unnames: bool,
     /// R15: the recovery chain written here first and backed up to the store behind the stream ([`backup`]); none:
     /// written to the store before each part is published, as before.
     spool: Option<backup::Spool>,
@@ -2747,7 +2765,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         }
         let baseline = replica::stream::public::baseline_from_projection(
             header,
-            shown(header, Some(&closed), initial.tree())?,
+            shown(header, Some((&closed, true)), initial.tree())?,
             record,
         )?;
         let player = PublicPlayer::start(header.stored(), &baseline)?;
@@ -2806,6 +2824,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             left: std::collections::BTreeSet::new(),
             moved: std::collections::BTreeSet::new(),
             gone: std::collections::BTreeSet::new(),
+            gone_hidden: std::collections::BTreeSet::new(),
             whole_cuts: 0,
             refs: None,
             held: None,
@@ -2824,6 +2843,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             closed_kinds: closed,
             inside,
             hides: true,
+            unnames: true,
             spool: spool.map(|(dir, store)| backup::Spool::new(dir, store)),
             fresh: false,
             fresh_at: 0,
@@ -2949,6 +2969,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                 legacy_header = old_header.clone();
                 // A legacy stream holds what closed containers hold (#3948): kept until its next generation.
                 w.hides = false;
+                w.unnames = false;
                 let target = reader.replica().version();
                 let expected = project(header, &reader.replica().tree().to_state())?;
                 if w.canonical.version() > target {
@@ -3043,7 +3064,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                 }),
             ]);
             if w.hides {
-                seed.insert(17, Value::Uint(1));
+                seed.insert(17, Value::Uint(1 + u64::from(w.unnames)));
             }
             let seed = wire(Value::Map(seed))?;
             w.baseline_text = obj_bytes(&object_map(&seed)?, 9)?;
@@ -3346,22 +3367,69 @@ impl<S: ObjectStore> PublicWriter<S> {
     /// The sequences of `part`'s entries that put a thing into a closed container or touch one in it, as the view
     /// hub keeps them to their actor (#3915, [`Inside`]): the public is nobody's, so they are left out (#3948). Each
     /// part is followed once, in order, whether or not this generation keeps them out.
-    fn kept_out(&mut self, part: &Part) -> std::collections::BTreeSet<u64> {
-        let mut out = std::collections::BTreeSet::new();
+    ///
+    /// With them, each other entry whose values or events name what one holds, as the public is told it (#9226): the
+    /// entry without it, or left out as well when nothing of it is left.
+    fn kept_out(
+        &mut self,
+        part: &Part,
+    ) -> (std::collections::BTreeSet<u64>, BTreeMap<u64, Effect>) {
+        let (mut out, mut told) = (std::collections::BTreeSet::new(), BTreeMap::new());
         for e in &part.effects {
-            if self.inside.apply(e) && self.hides {
-                out.insert(e.envelope.sequence);
+            let kept = self.inside.apply(e);
+            if !self.hides {
+                continue;
+            }
+            let sequence = e.envelope.sequence;
+            if kept {
+                out.insert(sequence);
+                continue;
+            }
+            let named = match self.unnames {
+                true => self.inside.named(e, &[]),
+                false => Default::default(),
+            };
+            if !named.is_empty() {
+                match self.inside.told(e, &named, None) {
+                    Some(e) => _ = told.insert(sequence, e),
+                    None => _ = out.insert(sequence),
+                }
             }
         }
-        out
+        (out, told)
     }
     /// The public projection of `tree` by this generation's rule (#3948).
     fn shown(&self, tree: &replica::tree::Tree) -> R<Value> {
-        shown(&self.header, self.hides.then_some(&self.closed_kinds), tree)
+        let closed = self.hides.then_some((&self.closed_kinds, self.unnames));
+        shown(&self.header, closed, tree)
     }
     /// Whether node `id` of `tree` is kept out of this generation as in a closed container (#3948).
     fn hidden(&self, tree: &replica::tree::Tree, id: Id) -> bool {
         self.hides && self.closed_kinds.hides(tree, id)
+    }
+    /// The nodes whose fields name a thing the open cut made inside a closed container, or took out of the world from
+    /// inside one (#9226): each has another row, though nothing wrote to it. One that goes in or comes out does it by a
+    /// leave, whose cut is whole. The tree is read for such a cut alone.
+    fn name_one_turned(&self, tree: &replica::tree::Tree) -> Vec<Id> {
+        let made = self.made.iter().filter(|id| self.hidden(tree, **id));
+        let turned: std::collections::BTreeSet<Id> =
+            made.chain(&self.gone_hidden).copied().collect();
+        let mut out = Vec::new();
+        if turned.is_empty() || !self.unnames {
+            return out;
+        }
+        let mut todo = vec![tree.root()];
+        while let Some(h) = todo.pop() {
+            todo.extend(tree.children(h).unwrap_or_default());
+            if let Some(n) = tree.node(h)
+                && n.fields()
+                    .values()
+                    .any(|v| replica::unnamed::names(v, &|id| turned.contains(&id)))
+            {
+                out.push(n.id());
+            }
+        }
+        out
     }
     /// The next generation's baseline: the public state now, at the source cursor (#3825).
     fn generation_baseline(&self) -> R<Vec<u8>> {
@@ -3423,19 +3491,20 @@ impl<S: ObjectStore> PublicWriter<S> {
     /// objects is kept beside it, for [`PublicWriter::prune_store`].
     fn rollover(&mut self) -> R<()> {
         let number = self.player.next();
-        // A generation begun before #3948 keeps closed contents out from the next one on: its baseline is the state
-        // with them left out, and, when that differs from the last state, it has no hand-off.
+        // A generation begun before #3948 keeps closed contents out from the next one on, and one begun before #9226
+        // the fields that name them: its baseline is the state with them left out, and, when that differs from the
+        // last state, it has no hand-off.
         // R15: a fresh generation (after a recovery from the store alone) starts from the source's state too, with the
         // records it took since in its baseline, and no hand-off.
-        let switch = !self.hides || self.fresh;
-        let hides = self.hides;
+        let switch = !self.hides || !self.unnames || self.fresh;
+        let was = (self.hides, self.unnames);
         // A new generation's baseline text holds every public name, as the first baseline's does (#3574). The state
         // is lent to the words and the baseline, copied once at most (#6012).
         let at = self.text.as_ref().map(|s| s.list_entries());
         let (baseline, words) = if switch {
             let state = shown(
                 &self.header,
-                Some(&self.closed_kinds),
+                Some((&self.closed_kinds, true)),
                 self.canonical.tree(),
             )?;
             let words = self.words_held(&state, &state)?;
@@ -3470,7 +3539,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         let player = PublicPlayer::start(self.header.stored(), &baseline)?;
         let crosses = self.baseline_id().1 == replica::stream::public::baseline_format(&baseline)
             && player.hash_in(self.baseline_id().1)? == handoff.3;
-        self.hides = true;
+        (self.hides, self.unnames) = (true, true);
         let seed_hash = {
             let seed =
                 self.generation_seed(&baseline, &text, crosses.then_some(&handoff), &record)?;
@@ -3489,7 +3558,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.live = [seed_hash.clone(), text.clone()].into();
         if let Err(e) = self.commit(&manifest) {
             self.live = live;
-            self.hides = hides;
+            (self.hides, self.unnames) = was;
             return Err(e);
         }
         self.seed = seed_hash;
@@ -3627,7 +3696,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             (16, Value::Bytes(record.to_vec())),
         ]);
         if self.hides {
-            m.insert(17, Value::Uint(1));
+            m.insert(17, Value::Uint(1 + u64::from(self.unnames)));
         }
         if let Some(to) = self.last_to {
             m.insert(15, int(to));
@@ -4004,7 +4073,8 @@ impl<S: ObjectStore> PublicWriter<S> {
         let mut baseline = take_bytes(&mut seed, 4)?;
         self.set_baseline(&baseline);
         self.baseline_text = take_bytes(&mut seed, 9)?;
-        self.hides = seed.get(&17) == Some(&Value::Uint(1));
+        self.hides = matches!(seed.get(&17), Some(Value::Uint(1 | 2)));
+        self.unnames = seed.get(&17) == Some(&Value::Uint(2));
         self.live.insert(self.baseline_text.clone());
         self.player = PublicPlayer::start(self.header.stored(), &baseline)?;
         let checkpoint = take_bytes(&mut seed, 2)?;
@@ -4204,7 +4274,7 @@ impl<S: ObjectStore> PublicWriter<S> {
     fn take_in_place(
         &mut self,
         part: &Part,
-        kept: &std::collections::BTreeSet<u64>,
+        (kept, told): (&std::collections::BTreeSet<u64>, &BTreeMap<u64, Effect>),
         view: &mut View,
         duplicates: &mut Vec<(u64, Id)>,
         migration_state: &mut Option<Value>,
@@ -4238,7 +4308,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             }
             view.step(
                 &before,
-                effect,
+                told.get(&effect.envelope.sequence).unwrap_or(effect),
                 self.canonical.tree(),
                 &Redactions::default(),
             )?;
@@ -4273,7 +4343,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         if !sim::recorder::is_input(raw) {
             let part = Part::read(raw)?;
             // The entries that put a thing into a closed container or touch one in it (#3948): never published.
-            let kept = self.kept_out(&part);
+            let (kept, told) = self.kept_out(&part);
             let waiting = if self.incremental {
                 self.note_removed(&part)
             } else {
@@ -4310,7 +4380,12 @@ impl<S: ObjectStore> PublicWriter<S> {
                 let mut view = self.view.clone();
                 for effect in &part.effects {
                     let before = Before::of(self.canonical.tree(), effect);
-                    view.step(&before, effect, &before, &Redactions::default())?;
+                    view.step(
+                        &before,
+                        told.get(&effect.envelope.sequence).unwrap_or(effect),
+                        &before,
+                        &Redactions::default(),
+                    )?;
                 }
                 self.canonical.apply(&part)?;
                 self.view = view;
@@ -4355,7 +4430,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                 }
                 self.take_in_place(
                     &part,
-                    &kept,
+                    (&kept, &told),
                     &mut view,
                     &mut duplicates,
                     &mut migration_state,
@@ -4420,7 +4495,12 @@ impl<S: ObjectStore> PublicWriter<S> {
                     if self.migration_cut == Some(checked.version()) {
                         migration_state = Some(self.shown(checked.tree())?);
                     }
-                    view.step(&before, effect, checked.tree(), &Redactions::default())?;
+                    view.step(
+                        &before,
+                        told.get(&effect.envelope.sequence).unwrap_or(effect),
+                        checked.tree(),
+                        &Redactions::default(),
+                    )?;
                 }
                 self.view = view;
                 self.duplicates.extend(duplicates);
@@ -4544,7 +4624,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.structural = true;
         if !sim::recorder::is_input(raw) {
             let part = Part::read(raw)?;
-            let kept = self.kept_out(&part);
+            let (kept, told) = self.kept_out(&part);
             let mut checked = self.canonical.frozen();
             checked.apply(&part)?;
             let before_version = self.canonical.version();
@@ -4570,7 +4650,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                 }
                 self.view.step(
                     &before,
-                    effect,
+                    told.get(&effect.envelope.sequence).unwrap_or(effect),
                     &walk.tree().to_state(),
                     &Redactions::default(),
                 )?;
@@ -4655,6 +4735,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.left.clear();
         self.moved.clear();
         self.gone.clear();
+        self.gone_hidden.clear();
     }
     /// Notes what each remove in `part` takes out, read on the writer's tree before the part applies: the node and
     /// every node under it in `gone`, the links at any of them in `links` and their timers in `timers`, so the cut can
@@ -4707,6 +4788,9 @@ impl<S: ObjectStore> PublicWriter<S> {
                 .filter(|(_, t)| gone.contains(&t.node))
                 .map(|(id, _)| *id),
         );
+        let hidden = gone.iter().filter(|id| self.hidden(tree, **id)).copied();
+        let hidden: Vec<Id> = hidden.collect();
+        self.gone_hidden.extend(hidden);
         self.gone.extend(gone);
         waiting
     }
@@ -4769,12 +4853,18 @@ impl<S: ObjectStore> PublicWriter<S> {
             // A node a remove took out: its row gone; one the cut made and took out was never public. Any other not
             // live here (sent away, or moved under one taken out before it went) is left to the whole cut.
             ids.extend(&self.gone);
+            ids.extend(self.name_one_turned(tree));
             let mut sure = true;
             let rows = ids
                 .iter()
                 .filter_map(|id| match tree.node_state_of(*id) {
-                    Some(n) => (n.audience == Audience::Everyone && !self.hidden(tree, *id))
-                        .then(|| (*id, Some(n.to_value()))),
+                    Some(mut n) => (n.audience == Audience::Everyone && !self.hidden(tree, *id))
+                        .then(|| {
+                            if self.unnames {
+                                unname(&mut n.fields, &|id| self.hidden(tree, id));
+                            }
+                            (*id, Some(n.to_value()))
+                        }),
                     None if self.gone.contains(id) || self.made.contains(id) => Some((*id, None)),
                     None => {
                         sure = false;
@@ -5065,15 +5155,6 @@ impl<S: ObjectStore> PublicWriter<S> {
             },
             _ => Default::default(),
         };
-        let mut changed = Vec::new();
-        for (i, v) in &self.changes {
-            if shown_ids.as_ref().is_some_and(|s| !s.contains(i))
-                || after.is_none() && !made_rows.contains(i) && !self.player.holds(*i)?
-            {
-                continue;
-            }
-            changed.push((*i, *v));
-        }
         // A whole cut's rows that differ from the published state: its context's delta, and what the words index
         // is brought up to date from (#4192).
         let whole_delta = match &after {
@@ -5083,6 +5164,31 @@ impl<S: ObjectStore> PublicWriter<S> {
             )?),
             None => None,
         };
+        // A node whose fields name a thing put into a closed container, or taken out, has another row though no entry
+        // wrote it (#9226): it changed at this cut, as every row that differs is bound to a version.
+        let differs = whole_delta.as_ref().or(delta.as_ref());
+        if let Some(Value::Map(d)) = differs.filter(|_| self.unnames)
+            && let Some(Value::Array(rows)) = d.get(&2)
+        {
+            for row in rows {
+                let Value::Array(pair) = row else { continue };
+                if let [id, _] = pair.as_slice() {
+                    let id = replica::effects::read_id(id)?;
+                    if !self.changes.contains_key(&id) && self.player.holds(id)? {
+                        self.changes.insert(id, version);
+                    }
+                }
+            }
+        }
+        let mut changed = Vec::new();
+        for (i, v) in &self.changes {
+            if shown_ids.as_ref().is_some_and(|s| !s.contains(i))
+                || after.is_none() && !made_rows.contains(i) && !self.player.holds(*i)?
+            {
+                continue;
+            }
+            changed.push((*i, *v));
+        }
         lap.mark(2);
         // The part's words first, read from the deltas the context then takes, never copied (#5282).
         let (text, held) =
