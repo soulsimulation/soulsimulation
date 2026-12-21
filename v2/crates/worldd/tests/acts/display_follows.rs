@@ -18,6 +18,28 @@ use std::sync::Arc;
 
 const LECTURE: &str = "eden:screen_lecture";
 const TELEVISION: &str = "eden:television";
+const BENCH: &str = "eden:bench";
+const QUESTION: &str = "eden:conference_question";
+
+fn furnishings(questions: bool) -> Vec<&'static str> {
+    let mut kinds = vec![LECTURE, TELEVISION];
+    if questions {
+        kinds.extend([BENCH, QUESTION]);
+    }
+    kinds
+}
+fn third() -> Id {
+    id(124)
+}
+fn bench() -> Id {
+    id(125)
+}
+fn stand() -> Id {
+    id(126)
+}
+fn off(x: i64, z: i64) -> Vec3 {
+    Vec3::new(at1().x + x, 0, at1().z + z)
+}
 /// The lecture's `slide` and the television's own `slide` (their entries' state).
 const LECTURE_SLIDE: u64 = 34;
 const TELEVISION_SLIDE: u64 = 29;
@@ -35,10 +57,23 @@ fn follows_link() -> Id {
     id(123)
 }
 fn pinned(kind: &str) -> String {
-    full(kind, if kind == LECTURE { 0x5a } else { 0x5b })
+    full(
+        kind,
+        match kind {
+            LECTURE => 0x5a,
+            TELEVISION => 0x5b,
+            BENCH => 0x5c,
+            QUESTION => 0x5d,
+            _ => unreachable!(),
+        },
+    )
 }
 fn entry(kind: &str) -> Json {
-    parse(if kind == LECTURE {
+    parse(if kind == QUESTION {
+        include_str!("../../../../../content/kinds/conference/conference_question.json")
+    } else if kind == BENCH {
+        include_str!("../../../../../content/kinds/seating/bench.json")
+    } else if kind == LECTURE {
         include_str!("../../../../../content/kinds/hall/screen_lecture.json")
     } else {
         include_str!("../../../../../content/kinds/music/television.json")
@@ -117,7 +152,7 @@ impl Drop for Run {
     }
 }
 
-fn bodies_with(furniture: &Part) -> Result<Bodies, replica::effects::Refusal> {
+fn bodies_with(furniture: &Part, questions: bool) -> Result<Bodies, replica::effects::Refusal> {
     let (mut base, ground) = town();
     let Value::Map(before) = decode(base.doors.header.stored()).unwrap().value else {
         unreachable!()
@@ -126,7 +161,7 @@ fn bodies_with(furniture: &Part) -> Result<Bodies, replica::effects::Refusal> {
     let Some(Value::Array(kinds)) = fields.get_mut(&6) else {
         unreachable!()
     };
-    for kind in [LECTURE, TELEVISION] {
+    for kind in furnishings(questions) {
         kinds.push(Value::Text(name(&pinned(kind))));
     }
     let header = Header::read(&encode(&Value::Map(fields)).unwrap()).unwrap();
@@ -164,6 +199,49 @@ fn bodies_with(furniture: &Part) -> Result<Bodies, replica::effects::Refusal> {
     let mut bodies = Bodies::with_planner(town, planner, 50_000)?;
     bodies.add_body(humanoid(), p1)?;
     bodies.add_body(humanoid(), p2)?;
+    if questions {
+        let p3 = bodies.town.surfaces[&ground].place(
+            third(),
+            frame,
+            off(2_700_000, 0),
+            Quat::IDENTITY,
+        )?;
+        bodies.add_body(humanoid(), p3)?;
+        for (thing, slot, point, height, dz) in [
+            (lecture(), 1, off(0, 11_480_000), 0, -1080),
+            (
+                bench(),
+                1,
+                Vec3::new(at1().x - 400_000, 465_000, at1().z + 6_020_000),
+                465,
+                554,
+            ),
+            (
+                bench(),
+                2,
+                Vec3::new(at1().x + 400_000, 465_000, at1().z + 6_020_000),
+                465,
+                554,
+            ),
+        ] {
+            let place = replica::moves::Place::from_value(
+                &decode(&replica::effects::fixture_bytes(&format!(
+                    "{{1: {slot}, 2: {height}, 3: [0, {dz}]}}"
+                ))?)
+                .unwrap()
+                .value,
+            )?;
+            bodies.add_place(sim::slots::PlaceAt {
+                thing,
+                place,
+                point,
+                facing: Quat::IDENTITY,
+                floor: ground,
+                more: Vec::new(),
+                turns: Vec::new(),
+            })?;
+        }
+    }
     Ok(bodies)
 }
 
@@ -171,7 +249,18 @@ static SOCKETS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new
 
 /// The served world, and a connection for each walker's Soul: the first is the lecture's speaker.
 fn fixture() -> (Run, Client, Client) {
-    let old = world();
+    fixture_with(false)
+}
+
+/// With questions, all three Souls take their roles through the gateway.
+fn fixture_with(questions: bool) -> (Run, Client, Client) {
+    let old = if questions {
+        let mut changes = built();
+        changes.push(create(third(), WALKER, ground(), off(2_700_000, 0)));
+        world_of(zone_place(), changes)
+    } else {
+        world()
+    };
     let mut hv = match decode(old.header().stored()).unwrap().value {
         Value::Map(m) => m,
         _ => unreachable!(),
@@ -179,7 +268,7 @@ fn fixture() -> (Run, Client, Client) {
     let Some(Value::Array(kinds)) = hv.get_mut(&6) else {
         unreachable!()
     };
-    for kind in [LECTURE, TELEVISION] {
+    for kind in furnishings(questions) {
         kinds.push(Value::Text(name(&pinned(kind))));
     }
     let header = Header::read(&encode(&Value::Map(hv)).unwrap()).unwrap();
@@ -193,13 +282,17 @@ fn fixture() -> (Run, Client, Client) {
         node,
     };
     let mut effects = Vec::new();
-    for (k, (node, kind, position)) in [
+    let mut furniture = vec![
         (lecture(), LECTURE, lecture_at()),
         (television(), TELEVISION, television_at()),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    ];
+    if questions {
+        furniture.extend([
+            (bench(), BENCH, off(0, 6_000_000)),
+            (stand(), QUESTION, off(3_000_000, 9_000_000)),
+        ]);
+    }
+    for (k, (node, kind, position)) in furniture.into_iter().enumerate() {
         effects.push(
             Effect {
                 envelope: envelope(k as u64, ground()),
@@ -232,7 +325,7 @@ fn fixture() -> (Run, Client, Client) {
     }
     // The first walker holds the lecture's `speaker` role, as `take_the_lectern` links it; and the television
     // follows the lecture, as a creator's link ties it: the display owns the link, for everyone.
-    for (k, (link, ty, ends, owner)) in [
+    for (link, ty, ends, owner) in [
         (
             speaker_link(),
             "eden:speaker",
@@ -245,10 +338,10 @@ fn fixture() -> (Run, Client, Client) {
             [television(), lecture()],
             replica::world_model::End::First,
         ),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    ] {
+        if questions && link == speaker_link() {
+            continue;
+        }
         let node = if owner == replica::world_model::End::First {
             ends[0]
         } else {
@@ -256,7 +349,7 @@ fn fixture() -> (Run, Client, Client) {
         };
         effects.push(
             Effect {
-                envelope: envelope(2 + k as u64, node),
+                envelope: envelope(effects.len() as u64, node),
                 body: Body::Changes(vec![ChangeRec {
                     change: Change::Link {
                         link,
@@ -283,13 +376,22 @@ fn fixture() -> (Run, Client, Client) {
     .unwrap();
     initial.apply(&furniture).unwrap();
     let mut rules = tree_rules();
-    for kind in [LECTURE, TELEVISION] {
+    if questions {
+        rules.souls.insert(third());
+    }
+    for kind in furnishings(questions) {
         rules.kinds.insert(
             pinned(kind),
             Kind {
                 owner: "thing".into(),
                 children: BTreeSet::new(),
-                slots: BTreeMap::new(),
+                slots: if questions && [BENCH, LECTURE].contains(&kind) {
+                    (1..=if kind == BENCH { 2 } else { 1 })
+                        .map(|i| (i, BTreeSet::from(["body".to_owned()])))
+                        .collect()
+                } else {
+                    BTreeMap::new()
+                },
                 hands: None,
                 fields: Default::default(),
             },
@@ -298,15 +400,16 @@ fn fixture() -> (Run, Client, Client) {
     let store = Mem::default();
     let text = Arc::new(worldd::words::in_memory(LINEAGE).unwrap());
     let mut cfg = Config::new(LINEAGE, 1);
-    cfg.bodies = Some(Box::new(move |_| bodies_with(&furniture)));
+    cfg.bodies = Some(Box::new(move |_| bodies_with(&furniture, questions)));
     cfg.engine = Some((rules, Vec::new()));
     cfg.text = Some(text.clone());
     let mut kinds = entries();
     let Json::Obj(loaded) = &mut kinds else {
         unreachable!()
     };
-    loaded.push((LECTURE.into(), entry(LECTURE)));
-    loaded.push((TELEVISION.into(), entry(TELEVISION)));
+    for kind in furnishings(questions) {
+        loaded.push((kind.into(), entry(kind)));
+    }
     let world = answers::start(
         initial.frozen(),
         Rules {
@@ -619,4 +722,112 @@ fn i9129_the_speaker_prepares_a_deck_and_turns_its_slides_and_the_last_says_so()
     assert_eq!(run.words(lecture(), LECTURE_SLIDE, w2()), None);
     assert_eq!(count(SHOWN), Some(Value::Uint(0)));
     assert_eq!(count(LEFT), Some(Value::Uint(0)));
+}
+
+/// Two listeners ask at one stand. The speaker answers each on the lecture
+/// screen. Each asker reads the answer before marking their own question.
+#[test]
+fn i9221_two_listeners_read_two_answers_at_the_same_question_stand() {
+    let (run, mut speaker, mut first) = fixture_with(true);
+    let socket = UnixStream::connect(&run.path).unwrap();
+    socket
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let mut second = Client(socket, third(), 0, Vec::new(), Vec::new());
+    let arg = |key: &str, value| {
+        BTreeMap::from([(
+            1,
+            Value::Array(vec![Value::Array(vec![
+                Value::Bytes(key.as_bytes().to_vec()),
+                value,
+            ])]),
+        )])
+    };
+    speaker
+        .act(
+            "eden:take_the_lectern",
+            Some(lecture()),
+            arg("place", Value::Uint(1)),
+        )
+        .expect("speaker at lectern");
+    for (listener, slot) in [(&mut first, 1), (&mut second, 2)] {
+        listener
+            .act(
+                "eden:attend",
+                Some(lecture()),
+                arg(
+                    "seat",
+                    Value::Array(vec![bench().to_value(), Value::Uint(slot)]),
+                ),
+            )
+            .expect("listener attends");
+    }
+    let linked = |node, role: &str| {
+        let r = run.replay();
+        r.tree()
+            .links_at(node)
+            .iter()
+            .filter(|l| r.tree().ty(l).as_str() == role)
+            .map(|l| l.other)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(linked(lecture(), "eden:speaker"), vec![w1()]);
+    assert_eq!(
+        linked(lecture(), "eden:listener")
+            .into_iter()
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([w2(), third()])
+    );
+    for (listener, question, answer) in [
+        (&mut first, "What pulls the tides?", "The Moon and the Sun."),
+        (
+            &mut second,
+            "What is a spring tide?",
+            "A tide with a larger range.",
+        ),
+    ] {
+        listener
+            .act(
+                "eden:post_question",
+                Some(stand()),
+                words("words", question),
+            )
+            .expect("post");
+        assert_eq!(linked(stand(), "eden:asker"), vec![listener.1]);
+        assert_eq!(
+            run.words(stand(), 28, w1()).as_deref(),
+            Some(question.as_bytes())
+        );
+        assert_eq!(run.field(stand(), 29), Some(Value::Uint(1)));
+        assert_eq!(run.field(stand(), 30), Some(Value::Uint(0)));
+        speaker
+            .act("eden:show_slide", Some(lecture()), words("slide", answer))
+            .expect("answer");
+        assert_eq!(
+            run.words(lecture(), LECTURE_SLIDE, listener.1).as_deref(),
+            Some(answer.as_bytes())
+        );
+        listener
+            .act("eden:mark_answered", Some(stand()), BTreeMap::new())
+            .expect("asker marks");
+        assert!(linked(stand(), "eden:asker").is_empty());
+        assert_eq!(run.field(stand(), 29), Some(Value::Uint(1)));
+        assert_eq!(run.field(stand(), 30), Some(Value::Uint(1)));
+        for reader in [w1(), w2(), third()] {
+            assert_eq!(
+                run.words(stand(), 28, reader).as_deref(),
+                Some(question.as_bytes())
+            );
+            assert_eq!(
+                run.words(lecture(), LECTURE_SLIDE, reader).as_deref(),
+                Some(answer.as_bytes())
+            );
+        }
+        println!(
+            "#9221 stand {} listener {} asked {question} speaker {} answered {answer} marked",
+            stand().counter(),
+            listener.1.counter(),
+            w1().counter()
+        );
+    }
 }

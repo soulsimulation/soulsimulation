@@ -234,8 +234,8 @@ export async function performConference({ seats, lecture, benches, question, rec
   await observe('question-start', { seat: next });
   await act(next, 'post_question', question, 'words=How do the parts fit together?');
   await observe('question-posted', { seat: next });
-  const readQuestion = async () => {
-    const answer = await command(next, 'inspect', question);
+  const readQuestion = async (reader = next) => {
+    const answer = await command(reader, 'inspect', question);
     assert(answer.ok && answer.id === question && answer.kind?.split('@')[0] === 'eden:conference_question',
       'ordinary question readback identifies the original stand');
     assert(answer.state && typeof answer.state === 'object', 'ordinary question state is available');
@@ -277,12 +277,12 @@ export async function performConference({ seats, lecture, benches, question, rec
   const seatedAt = await parent(second);
   assert(benches.includes(seatedAt), 'the second asker stays seated');
   await act(second, 'post_question', question, 'words=Another question');
-  const recovered = await readQuestion();
+  const recovered = await readQuestion(second);
   assert(typeof recovered.words === 'string' && recovered.words.length && recovered.words !== original.words &&
     flag(recovered.pending, true) && flag(recovered.answered, false), 'the next question takes the answered one\'s place');
   await body(presenter, 'tell_story');
   await act(second, 'mark_answered', question);
-  const last = await readQuestion();
+  const last = await readQuestion(second);
   assert(last.words === recovered.words && flag(last.pending, true) && flag(last.answered, true),
     'the second question stays marked and readable');
   assert.equal(await parent(second), seatedAt, 'the second asker kept the seat');
