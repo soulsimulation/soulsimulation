@@ -54,6 +54,30 @@ impl Drop for Timed {
     }
 }
 
+/// TRIAL ONLY: what a crew is told, when it changes.
+fn said(what: &'static str, crew: Id, at: (Vec3, Vec3), n: &Next) {
+    thread_local!(static LAST: std::cell::RefCell<BTreeMap<(Id, &'static str), String>> = Default::default());
+    let s = match n {
+        Next::Free => "free".into(),
+        Next::Wait => "wait".into(),
+        Next::Go(p, _) => format!("go ({}, {})", p.x / 1000, p.z / 1000),
+        Next::Turn(h) => format!("turn {h:?}"),
+        Next::Blocked(why, _) => format!("blocked {}: {}", why.refusal.name, why.refusal.detail),
+    };
+    LAST.with_borrow_mut(|l| {
+        if l.get(&(crew, what)) != Some(&s) {
+            let mm = |v: Vec3| (v.x / 1000, v.z / 1000);
+            eprintln!(
+                "TOLD {what} {} at {:?} {:?}: {s}",
+                super::show(crew),
+                mm(at.0),
+                mm(at.1)
+            );
+            l.insert((crew, what), s);
+        }
+    });
+}
+
 /// How often a crew's way is searched in one lift.
 const TRIES: u32 = 3;
 /// How far the back of a crew may be from its place at a pose for the crew to stand at it, µm.
@@ -140,6 +164,7 @@ impl Engine {
 
     /// A crew's way come back. One its crew no longer waits for is dropped.
     pub fn route_back(&mut self, tree: &Tree, ask: &CrewAsk, way: CrewWay) {
+        eprintln!("TOLD searched {}: {way:?}", super::show(ask.crew));
         let way = way.map_err(|(mut refusal, stop)| {
             let at_rest = Tested::AtRest {
                 thing: None,
@@ -329,6 +354,18 @@ impl Engine {
         errand: Errand,
         at: (Vec3, Vec3),
     ) -> Next {
+        let n = self.on_route_(tree, c, crew, errand, at);
+        said("on_route", crew, at, &n);
+        n
+    }
+    fn on_route_(
+        &mut self,
+        tree: &Tree,
+        c: &Controller,
+        crew: Id,
+        errand: Errand,
+        at: (Vec3, Vec3),
+    ) -> Next {
         let _t = timed("on_route");
         let Some(r) = self.routes.get_mut(&crew) else {
             return Next::Free;
@@ -410,6 +447,19 @@ impl Engine {
     /// Before `crew`, standing with its part for `errand` and its ends at `at`, is sent to `point`, headed `face`:
     /// whether it goes, or stands while its way there is searched. Refused where it was sent once with no way found.
     pub(super) fn way_there(
+        &mut self,
+        tree: &Tree,
+        c: &Controller,
+        crew: Id,
+        errand: Errand,
+        at: (Vec3, Vec3),
+        to: (Vec3, Quat),
+    ) -> Next {
+        let n = self.way_there_(tree, c, crew, errand, at, to);
+        said("way_there", crew, at, &n);
+        n
+    }
+    fn way_there_(
         &mut self,
         tree: &Tree,
         c: &Controller,

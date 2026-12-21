@@ -75,7 +75,6 @@ fn walked(fixed: &Fixed, load: &Load, way_: &[Ends]) {
     }
 }
 
-
 #[test]
 fn cost() {
     use std::time::Instant;
@@ -90,23 +89,60 @@ fn cost() {
     }
     let fixed = Fixed::with_heights(quads, heights);
     let row = |name: &str, n: u32, f: &mut dyn FnMut()| {
-        let mut all: Vec<u128> = (0..n).map(|_| { let t = Instant::now(); f(); t.elapsed().as_micros() }).collect();
+        let mut all: Vec<u128> = (0..n)
+            .map(|_| {
+                let t = Instant::now();
+                f();
+                t.elapsed().as_micros()
+            })
+            .collect();
         all.sort();
-        println!("COST {name}: median {} us, worst {} us, {n} runs", all[all.len() / 2], all[all.len() - 1]);
+        println!(
+            "COST {name}: median {} us, worst {} us, {n} runs",
+            all[all.len() / 2],
+            all[all.len() - 1]
+        );
     };
     let from = ends([66082, -21895], [63918, -21895]);
     let to = ends([68451, -25172], [66287, -25172]);
     let a = ask(two, (from, to));
-    row("copy of the ground's 5,000 boxes", 50, &mut || { std::hint::black_box(fixed.clone()); });
-    row("one walk checked, blocked", 200, &mut || { std::hint::black_box(walk_clear(&a, &fixed)); });
+    row("copy of the ground's 5,000 boxes", 50, &mut || {
+        std::hint::black_box(fixed.clone());
+    });
+    row("one walk checked, blocked", 200, &mut || {
+        std::hint::black_box(walk_clear(&a, &fixed));
+    });
     let open = ask(two, (from, ends([66082, -11895], [63918, -11895])));
-    row("one walk of 10 m checked, clear", 200, &mut || { assert!(walk_clear(&open, &fixed)); });
-    row("the joist's way searched", 50, &mut || { room_way(&a, &fixed, BUDGET).unwrap(); });
-    let ring = |r: i64| Fixed::new(vec![rect(-r, -r, r, 100 - r), rect(-r, r - 100, r, r), rect(-r, -r, 100 - r, r), rect(r - 100, -r, r, r)]);
+    row("one walk of 10 m checked, clear", 200, &mut || {
+        assert!(walk_clear(&open, &fixed));
+    });
+    row("the joist's way searched", 50, &mut || {
+        room_way(&a, &fixed, BUDGET).unwrap();
+    });
+    let ring = |r: i64| {
+        Fixed::new(vec![
+            rect(-r, -r, r, 100 - r),
+            rect(-r, r - 100, r, r),
+            rect(-r, -r, 100 - r, r),
+            rect(r - 100, -r, r, r),
+        ])
+    };
     for r in [1_500, 2_500, 4_000, 8_000] {
-        let far = ask(two, (ends([1082, 0], [-1082, 0]), ends([1082, 12_000], [-1082, 12_000])));
+        let far = ask(
+            two,
+            (
+                ends([1082, 0], [-1082, 0]),
+                ends([1082, 12_000], [-1082, 12_000]),
+            ),
+        );
         let yard = ring(r);
         let said = room_way(&far, &yard, BUDGET).unwrap_err();
-        row(&format!("no way out of a yard {} mm wide ({})", 2 * r, said.name), 5, &mut || { room_way(&far, &yard, BUDGET).unwrap_err(); });
+        row(
+            &format!("no way out of a yard {} mm wide ({})", 2 * r, said.name),
+            5,
+            &mut || {
+                room_way(&far, &yard, BUDGET).unwrap_err();
+            },
+        );
     }
 }

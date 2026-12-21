@@ -433,6 +433,10 @@ impl Engine {
                                 now,
                             )?;
                             if let Some(place) = request {
+                                thread_local!(static LAST: std::cell::Cell<Option<Vec3>> = Default::default());
+                                if LAST.replace(Some(place.1)) != Some(place.1) {
+                                    eprintln!("TOLD {} aside to {:?}", show(place.0), place.1);
+                                }
                                 return Ok((None, vec![place]));
                             }
                             let (m, ground, at, face) = match next {

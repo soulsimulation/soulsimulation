@@ -281,7 +281,11 @@ pub(super) fn until(w: &Seeded, done: impl Fn() -> bool) {
     while !done() {
         if world_since(w, from) >= Duration::from_secs(60) {
             // TRIAL BRANCH ONLY: never merged.
-            for v in logged(w).iter().flat_map(|p| &p.effects).flat_map(|e| e.events.iter().flatten()) {
+            for v in logged(w)
+                .iter()
+                .flat_map(|p| &p.effects)
+                .flat_map(|e| e.events.iter().flatten())
+            {
                 if v.name.as_str() == "souls:member-waiting" {
                     let said = |k: u64| match v.fields.get(&k) {
                         Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
