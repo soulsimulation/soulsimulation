@@ -42,6 +42,11 @@ test('physical entries with roles retain their shape, state and declared slot po
   assert.ok(looks['eden:hall_lecture'].looks.shape.shapes.length);
   assert.equal(looks['eden:lecture'], undefined);
   assert.equal(JSON.parse(emitted.get('kind-state.json')!)['eden:hall_lecture'].phase[0], 28);
+  // #8654: a kind with a board carries its links and only the words its board names; a kind without carries neither
+  assert.deepEqual(Object.keys(looks['eden:card_table'].text).sort(), ['board_cards', 'board_idle', 'board_pile', 'board_players', 'board_turn']);
+  assert.equal(looks['eden:card_table'].links.turn.most, 1);
+  assert.equal(looks['eden:hall_lecture'].text, undefined);
+  assert.equal(looks['eden:hall_lecture'].links, undefined);
 });
 
 test('#6514: the first phase is the early entry and its static imports; past the ceiling the build fails naming the largest modules', () => {
