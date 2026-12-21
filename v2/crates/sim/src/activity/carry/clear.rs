@@ -296,30 +296,26 @@ mod tests {
         Load::of(&entry.expect("an entry")).expect("a load")
     }
 
+    /// A 3.6 m frame turned flat between its two carriers is read as it leans: from beyond its ends it comes down
+    /// clear of both, and 300 mm nearer it comes down on them.
     #[test]
-    fn a_standing_load_turns_flat_between_its_carriers() {
+    fn a_leaning_load_is_measured_as_it_leans() {
         use super::super::Carry;
-        for (wide, tall, deep, grips) in [
-            (1_219, 2_438, 76, [319, 2_307]),
-            (1_219, 3_658, 76, [319, 3_339]),
-            (1_800, 1_900, 100, [300, 1_850]),
-        ] {
-            let load = standing(wide, tall, deep, grips);
-            let [b, f] = load.places();
-            for (x, z) in [(1, 0), (0, 1), (-1, 0), (0, -1)] {
-                let at = |d: i64| Vec3::new(x * d, 0, z * d);
-                let to = Carry::pose_at(at(f), at(b), load.carried).unwrap();
-                let from = load.lying((Vec3::ZERO, Quat::IDENTITY)).unwrap();
-                let crew = [f, b].map(|d| Stands {
-                    feet: at(d),
-                    ..holder(0, 0)
-                });
-                println!(
-                    "{wide} x {tall}: along ({x}, {z}), carriers {f} and {b}: {:?}",
-                    meets(&load, &[from, to], &crew).unwrap()
-                );
-            }
-        }
+        let load = standing(1_219, 3_658, 76, [319, 3_339]);
+        let [b, f] = load.places();
+        let at = |d: i64| Vec3::new(d, 0, 0);
+        let to = Carry::pose_at(at(f), at(b), load.carried).unwrap();
+        let from = load.lying((Vec3::ZERO, Quat::IDENTITY)).unwrap();
+        let stand = |feet| Stands {
+            feet,
+            ..holder(0, 0)
+        };
+        let clear = [f, b].map(|d| stand(at(d)));
+        assert_eq!(meets(&load, &[from, to], &clear).unwrap(), None);
+        let near = [f - 300_000, b + 300_000].map(|d| stand(at(d)));
+        let (_, deep) = meets(&load, &[from, to], &near).unwrap().expect("on them");
+        // Its end is 340 mm short of where they should stand, so 40 mm short of here: a body's radius less that.
+        assert!((240_000..=280_000).contains(&deep), "{deep}");
     }
 
     /// A track of legs is judged against where it begins, not where each leg does.

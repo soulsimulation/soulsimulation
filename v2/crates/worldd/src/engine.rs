@@ -7919,9 +7919,15 @@ impl Engine {
                     let from = load.lying(lay)?;
                     let ends = [(front, f), (back, k)];
                     let crew = holders_stand(c, ends.iter().chain(sides));
-                    match sim::activity::carry::clear::meets(&load, &[from, node], &crew)? {
+                    // One that stands turns flat between them: its turn is no track this can put right, so it is as it was.
+                    let met = match axis {
+                        Some(a) => sim::activity::carry::clear::meets(&load, &[from, node], &crew)?
+                            .map(|met| (met, a)),
+                        None => None,
+                    };
+                    match met {
                         None => node,
-                        Some(met) => {
+                        Some((met, line)) => {
                             // Straight up from where it lies, when every hand reaches it all the way.
                             let up = Carry::straight_up(from, node);
                             let reached = [from, up]
@@ -7931,8 +7937,6 @@ impl Engine {
                                 || sim::activity::carry::clear::meets(&load, &[from, up], &crew)?
                                     .is_some()
                             {
-                                // A standing load comes down along the line between its carriers.
-                                let line = axis.unwrap_or([f.x - k.x, f.z - k.z]);
                                 let places = load.places().map(|p| {
                                     Load::stand_at(xz(middle), line, [p, 0]).map(|v| v / 1000)
                                 });
