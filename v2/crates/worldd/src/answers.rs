@@ -2411,9 +2411,13 @@ impl WearRequest {
             return Err(error("body-change-stale"));
         }
         let mut old = self.basis.build;
-        sim::ground::sizes::change_size(
+        // On the ground the town keeps cut for the class (#5540): a creator's edit waits behind this check, and
+        // preparing Eden's whole open ground for it took seconds.
+        let size = self.preset.build.size;
+        let square = |i, j| self.surfaces.open_patch(size, (i, j));
+        sim::ground::sizes::change_size_on(
             copy.tree(),
-            self.ground,
+            (self.ground, &square),
             self.basis.moved.pose.frame.node,
             self.basis.moved.id,
             self.basis.moved.pose.position,
@@ -10083,6 +10087,14 @@ impl Clock {
         let held = self.bodies.as_mut().and_then(|b| b.held_off_by.remove(&id));
         let no_spot = self.bodies.as_mut().and_then(|b| b.no_spot.remove(&id));
         let said = said.or(no_spot.as_ref());
+        let Some(o) = self.open.get(&id) else { return };
+        // #9110: a walk's end is when a crew's member that walked up to its part takes its hold there.
+        if self.walks.contains_key(&id) {
+            let body = o.body;
+            if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_ref()) {
+                e.walk_ended(self.replica.tree(), &b.runner.controller, body, now);
+            }
+        }
         let Some(o) = self.open.get(&id) else { return };
         let how = match self.overdue.remove(&id) {
             true => Err(TIMED_OUT.to_owned()),

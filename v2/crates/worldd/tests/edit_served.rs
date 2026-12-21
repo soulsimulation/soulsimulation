@@ -1221,6 +1221,8 @@ struct Got {
     reason: String,
     /// A refusal's detail (the answer's field 8), empty when it has none.
     detail: String,
+    /// Where a refusal says to stand (its field 9).
+    stand: Option<replica::intents::Stand>,
     version: u64,
     names: BTreeMap<u64, Id>,
     entries: Vec<u64>,
@@ -1255,6 +1257,7 @@ fn read_answer(v: &Value) -> Got {
             Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
             _ => String::new(),
         },
+        stand: a.get(&9).and_then(replica::intents::Stand::from_value),
         version,
         names: match a.get(&6) {
             Some(Value::Map(names)) => names
@@ -4089,6 +4092,8 @@ mod arrival_point;
 mod asked_places;
 #[path = "edit_served/body_family.rs"]
 mod body_family;
+#[path = "edit_served/closed_followed.rs"]
+mod closed_followed;
 #[path = "edit_served/closed_links.rs"]
 mod closed_links;
 #[path = "edit_served/closed_public.rs"]
@@ -4152,6 +4157,8 @@ mod live_ground;
 mod member_bay;
 #[path = "edit_served/member_frame.rs"]
 mod member_frame;
+#[path = "edit_served/member_join.rs"]
+mod member_join;
 #[path = "edit_served/member_shade.rs"]
 mod member_shade;
 #[path = "edit_served/member_steps.rs"]

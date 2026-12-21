@@ -231,6 +231,7 @@ impl Build {
             audience: Audience::Everyone,
             fields: BTreeMap::from([(F_STATE, Value::Uint(2))]),
         }];
+        let mut bodies = Vec::new();
         for _ in 0..crew {
             let (body, link) = (self.w.id(), self.w.id());
             changes.push(Change::Link {
@@ -240,7 +241,9 @@ impl Build {
                 owner: End::Second,
                 audience: Audience::Everyone,
             });
+            bodies.push(body);
         }
+        changes.push(super::shade_tests::held_by(act, part, &bodies));
         self.w.write(part, changes)?;
         self.holds.insert(place.to_owned(), act);
         Ok(())
@@ -414,6 +417,7 @@ fn plan_two_bays_waits_agree_with_a_real_put_at_three_stages() {
                     audience: Audience::Everyone,
                     fields: BTreeMap::from([(F_STATE, Value::Uint(2))]),
                 });
+                let mut bodies = Vec::new();
                 for _ in 0..2 {
                     let (body, link) = (b.w.id(), b.w.id());
                     changes.push(Change::Link {
@@ -423,7 +427,9 @@ fn plan_two_bays_waits_agree_with_a_real_put_at_three_stages() {
                         owner: End::Second,
                         audience: Audience::Everyone,
                     });
+                    bodies.push(body);
                 }
+                changes.push(super::shade_tests::held_by(act, part, &bodies));
             }
             for other in b.joined(place) {
                 let link = b.w.id();
