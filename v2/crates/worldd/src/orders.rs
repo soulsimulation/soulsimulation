@@ -124,15 +124,32 @@ impl World<'_> {
 /// #9143: who holds link `link` of `thing` now: the other end of each link of that type at it (a body or a Soul, as
 /// the kind's entry says the link is from).
 fn holders(tree: &replica::tree::Tree, thing: Id, link: &replica::encode::Name) -> Vec<Id> {
-    let ty = link.as_str();
     tree.links_at(thing)
         .iter()
-        .filter(|e| {
-            let t = tree.ty(e).as_str();
-            t == ty || t.split('@').next() == Some(ty)
-        })
+        .filter(|e| tree.ty(e).as_str() == link.as_str())
         .map(|e| e.other)
         .collect()
+}
+
+/// #9143: the offered head `body` of the line at `thing` has sent the act that takes its role ([`sim::orders::Orders::took`]).
+pub fn took(b: &mut Bodies, body: Id, thing: Id, now: Micros) -> bool {
+    b.town.with_ground(|tree, ground| {
+        let w = World {
+            ground,
+            slots: &b.slots,
+            approaches: &BTreeMap::new(),
+            closed: &b.closed,
+            // The town's tree: nothing here asks the closed kinds' rule (no wait, make-way or take is written).
+            tree,
+        };
+        b.orders
+            .took(&mut b.runner.controller, &w, body, thing, now)
+    })
+}
+
+/// #9143: the link of the role waited for at `thing`, if there is a line for a role there or one is taking it.
+pub fn role_at(b: &Bodies, thing: Id) -> Option<replica::encode::Name> {
+    b.orders.role_at(thing).map(|(link, _)| link)
 }
 
 /// #9143: why `body` may not take a place in the role others wait in line for at `thing`, if it may not: there is a
@@ -145,15 +162,13 @@ pub fn line_refuses(
     body: Id,
     thing: Id,
 ) -> Option<(replica::encode::Name, Refusal)> {
-    let (_, link, most, _) = b
-        .orders
-        .role_lines()
-        .into_iter()
-        .find(|(t, ..)| *t == thing)?;
-    if b.orders.offered(body, thing) {
+    let (link, most) = b.orders.role_at(thing)?;
+    let taker = b.orders.taker(thing).map(|(t, _)| t);
+    if b.orders.offered(body, thing) || taker == Some(body) {
         return None;
     }
-    let waiting = b.orders.line(thing).len();
+    // Those the role is kept for: the line, and the one who left it to take the role and does not hold it yet.
+    let waiting = b.orders.line(thing).len() + usize::from(taker.is_some());
     let room = usize::try_from(most)
         .unwrap_or(usize::MAX)
         .saturating_sub(holders(tree, thing, &link).len());
@@ -386,6 +401,15 @@ pub fn step(
         // the line that holds the role has taken it by its own act: its order is done.
         let roles = b.orders.role_lines();
         if let Some(tree) = world {
+            for (thing, link) in b.orders.takings() {
+                let held = holders(tree, thing, &link);
+                if b.orders
+                    .taker(thing)
+                    .is_some_and(|(body, soul)| held.iter().any(|h| *h == body || Some(*h) == soul))
+                {
+                    b.orders.settled(thing);
+                }
+            }
             for (thing, link, most, free) in &roles {
                 let held = holders(tree, *thing, link);
                 for body in b.orders.line(*thing) {
@@ -399,7 +423,7 @@ pub fn step(
                     }
                 }
                 let room = u64::try_from(held.len()).unwrap_or(u64::MAX) < *most
-                    && (b.slots.places_of(*thing).next().is_none() || available(&b.slots, *thing));
+                    && (b.slots.place(*thing).is_none() || available(&b.slots, *thing));
                 if room && !*free {
                     b.orders.freed(&w, *thing);
                 } else if !room && *free {

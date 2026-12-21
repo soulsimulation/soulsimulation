@@ -470,6 +470,8 @@ pub struct Orders {
     open: BTreeMap<Id, Open>,
     runs: Vec<Run>,
     lines: BTreeMap<Id, Line>,
+    /// #9143: by thing, the body that was offered its role and has sent the act that takes it.
+    taking: BTreeMap<Id, Taking>,
     /// Each queueing body's spot ([`F_LINE`]), as its skill reads it.
     fields: BTreeMap<Id, BTreeMap<u64, Value>>,
     /// The effects written, in order: each order's record, inputs and end.
@@ -477,6 +479,16 @@ pub struct Orders {
     sequence: u64,
     tree: Tree,
     minter: Minter,
+}
+
+/// #9143: the head of a line for a role has sent the act that takes it: its order is done, and until the role's link
+/// is its own, or [`OFFER`] has passed, the role is offered to nobody else.
+struct Taking {
+    body: Id,
+    soul: Option<Id>,
+    link: Name,
+    most: u64,
+    until: Micros,
 }
 
 impl Default for Orders {
@@ -534,6 +546,7 @@ impl Orders {
             open: BTreeMap::new(),
             runs: Vec::new(),
             lines: BTreeMap::new(),
+            taking: BTreeMap::new(),
             fields: BTreeMap::new(),
             log: Vec::new(),
             sequence: 0,
@@ -1019,6 +1032,73 @@ impl Orders {
             && self.open.get(&body).is_some_and(|o| o.offered.is_some())
     }
 
+    /// #9143: the role waited for at `thing`, its link and how many it takes: its line's, or the one a body is
+    /// taking there.
+    pub fn role_at(&self, thing: Id) -> Option<(Name, u64)> {
+        let line = self
+            .lines
+            .get(&thing)
+            .and_then(|l| self.open.get(l.bodies.first()?))
+            .and_then(|o| match &o.order.what {
+                What::Queue { role, .. } => role.clone(),
+                _ => None,
+            });
+        line.or_else(|| self.taking.get(&thing).map(|t| (t.link.clone(), t.most)))
+    }
+
+    /// #9143: the offered head `body` of the line at `thing` has sent the act that takes its role: its order ends
+    /// [`DONE`] and the role is kept for it ([`Orders::taker`]) until its link is seen ([`Orders::settled`]) or
+    /// [`OFFER`] has passed. False, and nothing done: it is not that line's offered head.
+    pub fn took(
+        &mut self,
+        c: &mut Controller,
+        w: &dyn Where,
+        body: Id,
+        thing: Id,
+        now: Micros,
+    ) -> bool {
+        if !self.offered(body, thing) {
+            return false;
+        }
+        let Some((link, most)) = self.role_at(thing) else {
+            return false;
+        };
+        let soul = match self.open.get(&body).map(|o| o.order.actor) {
+            Some(Actor::Soul(s)) => Some(s),
+            _ => None,
+        };
+        self.end(c, w, body, DONE, now);
+        self.taking.insert(
+            thing,
+            Taking {
+                body,
+                soul,
+                link,
+                most,
+                until: now.saturating_add(OFFER),
+            },
+        );
+        true
+    }
+
+    /// #9143: the body the role at `thing` is kept for, and its Soul.
+    pub fn taker(&self, thing: Id) -> Option<(Id, Option<Id>)> {
+        self.taking.get(&thing).map(|t| (t.body, t.soul))
+    }
+
+    /// #9143: each thing whose role is kept for a body that is taking it, with the role's link.
+    pub fn takings(&self) -> Vec<(Id, Name)> {
+        self.taking
+            .iter()
+            .map(|(thing, t)| (*thing, t.link.clone()))
+            .collect()
+    }
+
+    /// #9143: the body taking the role at `thing` holds it now (or the role is gone): nothing is kept for it.
+    pub fn settled(&mut self, thing: Id) {
+        self.taking.remove(&thing);
+    }
+
     /// Ends `body`'s open order by `reason`, written as its [`ORDER_ENDED`] effect: its skill stops, its driver is
     /// released, and it leaves its line, the rest moving up.
     fn end(&mut self, c: &mut Controller, w: &dyn Where, body: Id, reason: &str, now: Micros) {
@@ -1108,6 +1188,8 @@ impl Orders {
             o.private |= to != o.order.body && !w.thing_named(to);
         }
         self.sweep(c, w, now);
+        // #9143: a role is kept for the one taking it no longer than an offer stands.
+        self.taking.retain(|_, t| now < t.until);
         let due: Vec<(Id, &'static str)> = self
             .open
             .iter()
@@ -1168,9 +1250,10 @@ impl Orders {
                 continue;
             };
             if !commits(act) {
-                // #9143: the head is offered the act, once, where it stands; its Soul sends it.
+                // #9143: the head is offered the act, once, where it stands; its Soul sends it. Not while the one
+                // before it is still taking the role.
                 let offered = self.open.get(&head).is_some_and(|o| o.offered.is_some());
-                if !offered {
+                if !offered && !self.taking.contains_key(&slot) {
                     let (order, act) = (order.clone(), act.clone());
                     let until = order.expires.min(now.saturating_add(OFFER));
                     let mut fields = vec![(1, order.intent.to_value())];

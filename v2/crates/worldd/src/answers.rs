@@ -4082,15 +4082,21 @@ impl Clock {
         }
         // #9143: a place others wait in line for goes to the head of their line: an act that would take that role is
         // refused to anyone else while the role has no more room than those waiting.
+        // The head it is offered to sends that act itself: its order is done, and the role is kept for it.
         if let (Some(Target::Node(t)), Some(b), Ok(body)) =
             (&intent.target, self.bodies.as_ref(), self.body_of(&intent))
-            && let Some((link, r)) = crate::orders::line_refuses(b, self.replica.tree(), body, *t)
+            && let Some(link) = crate::orders::role_at(b, *t)
             && self
                 .forms
                 .takes_role(self.replica.tree(), *t, intent.verb.as_str(), link.as_str())
         {
-            let answer = self.refused(actor, sequence, &r);
-            return self.answered(key, sequence, None, Some(value), &answer, (vec![reply], stamps));
+            if let Some((_, r)) = crate::orders::line_refuses(b, self.replica.tree(), body, *t) {
+                let answer = self.refused(actor, sequence, &r);
+                return self.answered(key, sequence, None, Some(value), &answer, (vec![reply], stamps));
+            }
+            if let Some(b) = self.bodies.as_mut() {
+                crate::orders::took(b, body, *t, now);
+            }
         }
         // A sit by kind (#3178) is a seat's own form, its seat bound when it starts.
             Some(_) => {

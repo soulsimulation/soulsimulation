@@ -5367,6 +5367,9 @@ impl Acts {
     pub(crate) fn role_most(&self, tree: &Tree, thing: Id, link: &str) -> Option<u64> {
         let entry = entry_in(&self.kinds, tree, &tree.node(tree.handle(thing)?)?)?;
         let local = link.rsplit(':').next()?;
+        if replica::audience::link_type(entry.get("kind")?.str()?, local) != link {
+            return None;
+        }
         match entry.get("links")?.get(local)?.get("most")? {
             Json::Int(m) => u64::try_from(*m).ok(),
             _ => None,
