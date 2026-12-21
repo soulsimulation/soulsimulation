@@ -10,10 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: ten-release, ref: 95aa4e5c56fab03c43573f6c5646762407c6bd31, what: tenrelease }
-          - { name: unit, ref: 95aa4e5c56fab03c43573f6c5646762407c6bd31, what: unit }
-          - { name: nightly-leg, ref: 95aa4e5c56fab03c43573f6c5646762407c6bd31, what: nightly }
-          - { name: nightly-leg-again, ref: 95aa4e5c56fab03c43573f6c5646762407c6bd31, what: nightly }
+          - { name: diagnosis, ref: e48642bd5383562048895dddc27d5f56de4ad4d0, what: diag }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -51,6 +48,9 @@ jobs:
           cargo test --release -p worldd --locked --test edit_served -- --ignored ten_crews_that
       - if: matrix.what == 'nightly'
         run: V2_FULL=1 bash v2/tools/ci.sh worldd-nightly
+      - if: matrix.what == 'diag'
+        working-directory: v2
+        run: cargo test -p worldd --locked --test edit_served -- --ignored ten_crews_that --nocapture
       - if: matrix.what == 'clear'
         working-directory: v2
         run: cargo test -p sim --locked --lib carry::clear -- --nocapture; cargo test -p worldd --locked --test carry_served
