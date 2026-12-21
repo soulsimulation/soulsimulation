@@ -278,6 +278,12 @@ pub fn stand_clear(
         Some(c) if !boxes.steps_onto(view, Vec3::new(c.x, floor_y, c.z), slot) => boxes
             .board(view, floor, (slot, stand), skills::form_runner::REACH)
             .filter(|p| !side.across(*p)),
+        // Nor kept on clear ground whose own step is crossed (a seat under a table, taken from past the table's end),
+        // unless the sit boards it from beside the slot by itself.
+        None if !blocked && !boxes.steps_onto(view, stand, slot) => boxes
+            .board(view, floor, (slot, stand), skills::form_runner::REACH)
+            .filter(|p| !side.across(*p))
+            .filter(|p| sim::spots::flat(*p, slot) > skills::form_runner::SIT_REACH),
         c => c,
     };
     let Some(d) = clear.and_then(|c| back.rotate(Vec3::new(c.x - point.x, 0, c.z - point.z)).ok())

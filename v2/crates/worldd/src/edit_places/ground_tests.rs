@@ -505,6 +505,33 @@ fn i8852_a_tables_side_against_a_thin_wall_is_not_offered_from_beyond_it() {
     }
 }
 
+/// #8852: a carpet under a table with a panel across each end. The ground its end places name is clear, and the step
+/// from there onto the carpet crosses the panel. Each is taken from beside the table instead, 1 m or so from the place,
+/// and stays offered. Walled in along both sides as well, neither is.
+#[test]
+fn i8852_a_place_whose_own_ground_is_past_a_panel_is_taken_from_beside_it() {
+    let table = Thing(
+        "table",
+        "wall",
+        [0, 0],
+        0,
+        "[0,0,1225,335,0,25,760],[-1200,0,25,335,0,25,695],[1200,0,25,335,0,25,695]".into(),
+    );
+    let carpet = Thing("it", "floors/round_carpet", [0, 0], 0, String::new());
+    let w = World::new(&[carpet.clone(), table.clone()]);
+    for slot in [1, 2] {
+        assert!(w.offered().contains(&slot), "{slot} of {:?}", w.offered());
+        let mut places = w.slots.places_of(w.id("it"));
+        let stand = places.find(|p| p.place.slot == slot).unwrap().stand();
+        let stand = stand.expect("its stand point");
+        assert!(stand.z.abs() > 335_000, "{slot}: past the end, {stand:?}");
+    }
+    as_a_start_reads(&w);
+    let side = |name, z| wall(name, [0, z], [3_000, 50]);
+    let w = World::new(&[carpet, table, side("north", -500), side("south", 500)]);
+    assert!(!w.offered().iter().any(|s| *s < 3), "{:?}", w.offered());
+}
+
 /// A card table pushed against the back of an alcove: its place on the wall's side is not offered, not counted and not
 /// chosen; its three others stay. Out on the open ground it offers all four; pushed back, three again. Opened again at
 /// each step, the world offers the same.
