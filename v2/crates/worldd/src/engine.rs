@@ -1801,32 +1801,30 @@ fn holders_stand<'a>(
 }
 
 /// `part.through-holder` (#8486): `thing` would go `met.1` µm into the body of `met.0` on its way into its carriers'
-/// hands, and cannot be held clear of them from where they stand. `ends`: its front and back; `places`: where to stand
-/// for its own two ends (mm), when it lies.
+/// hands, and cannot be held clear of them from where they stand. `ends`: its front and back; `places`: where its back
+/// and its front stand clear of it (mm).
 fn through_holder(
     thing: Id,
     met: (Id, i64),
     ends: [(Id, Vec3); 2],
-    places: Option<[[i64; 2]; 2]>,
+    [b, f]: [[i64; 2]; 2],
 ) -> Refusal {
     let who = match met.0 {
-        b if b == ends[0].0 => "its front".to_owned(),
-        b if b == ends[1].0 => "its back".to_owned(),
-        b => format!("its side carrier {}", show(b)),
-    };
-    let next = match places {
-        Some([b, f]) => format!(
-            "stand beyond its ends, at x={} z={} mm and x={} z={} mm",
-            b[0], b[1], f[0], f[1]
-        ),
-        None => "stand beside its edges, off its faces".to_owned(),
+        id if id == ends[0].0 => "its front".to_owned(),
+        id if id == ends[1].0 => "its back".to_owned(),
+        id => format!("its side carrier {}", show(id)),
     };
     refusal(
         "part.through-holder",
         format!(
-            "{} would go {} mm into the body of {who} on its way into its carriers' hands; next: {next}, then ask again",
+            "{} would go {} mm into the body of {who} on its way into its carriers' hands; next: stand beyond its ends, \
+             the back at x={} z={} mm and the front at x={} z={} mm, then ask again",
             show(thing),
-            met.1 / 1000
+            met.1 / 1000,
+            b[0],
+            b[1],
+            f[0],
+            f[1]
         ),
     )
 }
@@ -7933,17 +7931,12 @@ impl Engine {
                                 || sim::activity::carry::clear::meets(&load, &[from, up], &crew)?
                                     .is_some()
                             {
-                                let end = |p: i64| {
-                                    let v = axis.unwrap_or([1, 0]);
-                                    Load::stand_at(xz(middle), v, [p, 0]).map(|v| v / 1000)
-                                };
-                                return Err(through_holder(
-                                    board,
-                                    met,
-                                    ends,
-                                    axis.map(|_| load.places().map(end)),
-                                )
-                                .into());
+                                // A standing load comes down along the line between its carriers.
+                                let line = axis.unwrap_or([f.x - k.x, f.z - k.z]);
+                                let places = load.places().map(|p| {
+                                    Load::stand_at(xz(middle), line, [p, 0]).map(|v| v / 1000)
+                                });
+                                return Err(through_holder(board, met, ends, places).into());
                             }
                             let places_at =
                                 carry_room::places_at(tree, c, Some(&*self.slot_points()), now);

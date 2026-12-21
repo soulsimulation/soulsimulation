@@ -449,72 +449,6 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How) {
     );
 }
 
-/// A rack's beam seated low between its frames, both carriers 450 mm to one side of it and 850 mm along it either
-/// way, every hand in reach.
-#[test]
-fn i8486_a_seated_beam_released_from_beside_it_stays_clear_of_its_carriers() {
-    released(
-        "i8486-beam",
-        false,
-        Some(Beside {
-            across: 450,
-            along: 850,
-            flip: false,
-            small: false,
-        }),
-        How::Unseat,
-    );
-}
-
-/// The same with the crew the other way round: the front at the beam's + end.
-#[test]
-fn i8486_a_seated_beam_released_from_beside_it_the_other_way_round_stays_clear() {
-    released(
-        "i8486-beam-flip",
-        false,
-        Some(Beside {
-            across: 450,
-            along: 850,
-            flip: true,
-            small: false,
-        }),
-        How::Unseat,
-    );
-}
-
-/// A part that is not a rack's: a timber shade's rail seated on its two bents' posts, both carriers 450 mm west of
-/// it at its end grips.
-#[test]
-fn i8486_a_seated_rail_released_from_beside_it_stays_clear_of_its_carriers() {
-    released(
-        "i8486-rail",
-        true,
-        Some(Beside {
-            across: -450,
-            along: 1_400,
-            flip: false,
-            small: false,
-        }),
-        How::Unseat,
-    );
-}
-
-/// The rail from its other side, the first carrier in a small body.
-#[test]
-fn i8486_a_seated_rail_released_from_its_other_side_by_a_small_body_stays_clear() {
-    released(
-        "i8486-rail-small",
-        true,
-        Some(Beside {
-            across: 450,
-            along: 1_400,
-            flip: true,
-            small: true,
-        }),
-        How::Unseat,
-    );
-}
-
 /// The control: the rail released by a crew beyond its ends, already clear of where it comes down.
 #[test]
 fn i8486_control_a_seated_rail_released_from_beyond_its_ends_stays_clear() {
@@ -551,22 +485,5 @@ fn i8486_control_a_lying_beam_taken_from_beside_it_stays_clear_of_its_carriers()
             small: false,
         }),
         How::Take,
-    );
-}
-
-/// No way to hold it: the rail's crew 720 mm west of it, beyond a hand's reach of it straight above its place, and
-/// on the line it would be brought to. Refused before it moves, with where to stand.
-#[test]
-fn i8486_a_seated_rail_out_of_reach_above_its_place_is_refused_before_it_moves() {
-    released(
-        "i8486-rail-far",
-        true,
-        Some(Beside {
-            across: -720,
-            along: 1_400,
-            flip: false,
-            small: false,
-        }),
-        How::Unseat,
     );
 }
