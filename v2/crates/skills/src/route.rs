@@ -1816,6 +1816,7 @@ impl Skill for Route {
                 _ => self.blocked = 0,
             }
         }
+        if (host.now()/50000) % 10 == 0 { eprintln!("T AT {} ({}, {}) det {:?} blocked {}", host.now()/50000, p.x/1000, p.z/1000, self.detour.map(|d| (d.0.x/1000, d.0.z/1000)), self.blocked); }
         self.last = Some((p, step, turn));
         walk(host, step);
         Progress::Going
@@ -2059,8 +2060,10 @@ impl Route {
         let back = aim != to && (aim.x - p.x) * on[0] + (aim.z - p.z) * on[1] < 0;
         let clear = clear_by(p, aim, &[r.at], |_| r.space);
         if clear && !back {
+            eprintln!("T OUT {} b{} side {} pts {} p({}, {}) aim({}, {})", host.now()/50000, r.at.id.counter(), r.side, r.points, p.x/1000, p.z/1000, aim.x/1000, aim.z/1000);
             return None;
         }
+        eprintln!("T ON {} b{} side {} pts {} p({}, {}) aim({}, {}) clear {clear} back {back} turned {}", host.now()/50000, r.at.id.counter(), r.side, r.points, p.x/1000, p.z/1000, aim.x/1000, aim.z/1000, r.turned);
         r.points += 1;
         while r.points <= ROUND_MOST {
             if let Some(s) = self.point_round(host, p, (b, r.space), r.side, near, spacing) {
@@ -2091,6 +2094,7 @@ impl Route {
 
     /// One more way round `b`, or step back from it, is taken (#9252).
     fn try_round(&mut self, b: &Near) {
+        eprintln!("T TRY {} b{} at({}, {}) det {:?} round {} back {} tried {:?}", b.position.x/1000, b.id.counter(), b.position.x/1000, b.position.z/1000, self.detour.map(|d| (d.0.x/1000, d.0.z/1000)), self.round.is_some(), self.retry.is_some(), self.tried.1.iter().map(|t| (t.0.counter(), t.2)).collect::<Vec<_>>());
         self.tried.0 = self.leg;
         match self.tried.1.iter_mut().find(|(i, ..)| *i == b.id) {
             Some(t) => t.2 += 1,
