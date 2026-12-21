@@ -281,9 +281,9 @@ async fn i8784_a_crew_offered_on_the_hall_floor_lifts_walks_and_sets_down_there(
     )
     .await
     .expect("offered again at the floor");
-    a.act("carry:lift", again, BTreeMap::from([(1, beam.to_value())]))
+    a.act("part:take", again, BTreeMap::from([(1, beam.to_value())]))
         .await
-        .expect("lifted again");
+        .expect("taken up as a part, to be put");
     let high = BTreeMap::from([
         (1, floor.to_value()),
         (

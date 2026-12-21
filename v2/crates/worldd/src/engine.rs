@@ -1383,6 +1383,17 @@ fn carry_ground(tree: &Tree, rules: &Rules, kind: &Name, place: Id) -> Id {
     place
 }
 
+/// #8784: the one node every one of `members` with a body stands on (where [`stands`] reads it: a seated or riding one
+/// on the node its place is on); None when they stand on several, or none has a body.
+fn one_node(c: &Controller, members: &[replica::activity::Member]) -> Option<Id> {
+    let mut on = members
+        .iter()
+        .filter_map(|m| c.body(m.body))
+        .map(|b| sim::index::place_of(b).0);
+    let first = on.next()?;
+    on.all(|n| n == first).then_some(first)
+}
+
 /// #8784: a lift by crew `activity`, its front on `ground`, with `members` the one node all its members stand on (None:
 /// several). `carry-floors-apart` when they stand on several (a doorway between them); `carry-floor-moves` when
 /// `ground` or a node holding it keeps a course (a deck that sails), whose frame a carry does not follow. The words say
@@ -2154,14 +2165,7 @@ impl Engine {
     /// #8784: the one node every member of `activity` with a body stands on (where [`stands`] reads it: a seated or
     /// riding one on the node its place is on); None when they stand on several, or none has a body.
     fn members_floor(&self, c: &Controller, activity: Id) -> Option<Id> {
-        let mut on = self
-            .activities
-            .members(activity)?
-            .iter()
-            .filter_map(|m| c.body(m.body))
-            .map(|b| sim::index::place_of(b).0);
-        let first = on.next()?;
-        on.all(|n| n == first).then_some(first)
+        one_node(c, self.activities.members(activity)?)
     }
 
     /// The move target of a member still taking its place, if another body.
@@ -3737,6 +3741,10 @@ impl Engine {
                     }
                 };
                 let ((ground, f), (_, k)) = (stands(c, front)?, stands(c, back)?);
+                // #8784: a take lifts its part, so as a lift is: every member on one floor, one that stays put.
+                if a.verb == Verb::Take && !self.carries.contains_key(&activity) {
+                    one_floor(&tree, activity, ground, one_node(c, members))?;
+                }
                 let by = (a.id, a.soul);
                 if a.verb == Verb::Put {
                     let Some(carry) = self.carries.get(&activity) else {
