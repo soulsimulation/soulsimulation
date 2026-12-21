@@ -2,7 +2,7 @@
 //! each given a place of their own; one that walks off its place, and one at an instrument, are players still.
 //! `cargo test -p worldd --test acts band_places -- --nocapture`.
 use super::act_while_walked::{args, linked};
-use super::table_leave::{Game, band, band_at, member, seated, table_at};
+use super::table_leave::{Game, Sent, band, band_at, member, seated, table_at};
 use super::*;
 
 /// The band's place `body` stands in, by its slot's number.
@@ -39,9 +39,9 @@ fn i8139_two_players_from_one_door_stand_at_two_places() {
     g.world.stop();
 }
 
-/// One joins as a player and stands at its place, then walks 3 m off it; one joins as a seated player from where it
-/// stands, not moved, then sits at another thing near (the card table's seat, 6 m off, for a piano's). Both are players
-/// in the first tune and in the next. Each leaves the band, the seated one keeping its seat.
+/// One joins as a player and stands at its place, then steps off it between tunes and walks 3 m; one joins as a
+/// seated player from where it stands, not moved, then sits at another thing near (the card table's seat, 6 m off, for
+/// a piano's). Both are players in the first tune and in the next. Each leaves the band, the seated one keeping its seat.
 #[test]
 fn i8139_a_player_off_its_place_and_one_at_an_instrument_play_the_next_tune() {
     let (b, t) = (band_at(), table_at());
@@ -51,9 +51,10 @@ fn i8139_a_player_off_its_place_and_one_at_an_instrument_play_the_next_tune() {
         Vec3::new(b.x + 1_000_000, 0, b.z + 4_000_000),
         by_table,
     ]);
-    let ok = |g: &mut Game, sent, ticks| {
+    let ok = |g: &mut Game, sent: Sent, ticks| {
+        let what = sent.1;
         let a = g.all(vec![sent], ticks);
-        assert!(a[0].is_ok(), "{a:?}");
+        assert!(a[0].is_ok(), "{what}: {a:?}");
     };
     ok(&mut g, on(0, "test:join_leader"), 200);
     ok(&mut g, on(1, "test:join_player"), 300);
@@ -73,12 +74,13 @@ fn i8139_a_player_off_its_place_and_one_at_an_instrument_play_the_next_tune() {
         );
     };
     tune(&mut g, "waltz");
+    ok(&mut g, on(0, "test:end_tune"), 20);
     let off = Vec3::new(b.x - 3_000_000, 0, b.z + 1_000_000);
+    ok(&mut g, (1, "eden:rise", None, BTreeMap::new()), 100);
     ok(&mut g, (1, "eden:walk", Some(ground()), point(off)), 200);
     assert_eq!(place_of(&g.now(), member(1)), None, "off its place");
     g.ok(2, "test:sit_in", 200);
     assert!(seated(&g.now(), member(2)), "seated at the other thing");
-    ok(&mut g, on(0, "test:end_tune"), 20);
     tune(&mut g, "low_tide");
     ok(&mut g, on(1, "test:leave_player"), 40);
     ok(&mut g, on(2, "test:leave_seated_player"), 40);

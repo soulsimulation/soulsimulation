@@ -8,14 +8,14 @@
     "tune": { "n": 28, "type": "enum", "values": ["none", "waltz", "harbour_lights", "low_tide", "night_train", "paper_lanterns", "open_window"], "default": "none", "audience": { "rule": "everyone" } },
     "playing": { "n": 29, "type": "bool", "default": false, "audience": { "rule": "everyone" } }
   },
-  "geometry": { "bounds_mm": [1000, 1250, 2800], "solids_mm": [[0, 0, 250, 450, 0, 0, 1250]] },
+  "geometry": { "bounds_mm": [1000, 1250, 1300], "solids_mm": [[0, 0, 250, 450, 0, 0, 1250]] },
   "roles": {
     "leader": { "need": "replaceable", "leads": ["player", "seated_player", "listener"], "most": 1,
       "places": { "in": "this", "slots": { "at_the_stand": { "at_mm": [0, 0, -500], "stand": "behind_the_stand", "yaw_mdeg": 0 } } },
       "join": { "events": { "link": "took_the_lead", "place": "stood_at_the_stand" } }, "leave": { "events": { "link": "gave_up_the_lead", "place": "left_the_stand" } },
       "howto": { "lead": "Take the stand, call a tune, count in; end the tune or give up the lead to go." } },
     "player": { "need": "optional", "open": true, "most": 2, "part": { "act": "play_music", "while": { "field": "playing", "is": true }, "on_beat": true }, "places": { "in": "here", "within_mm": 12000 },
-      "join": { "slots": { "in_front": { "at_mm": [-150, 0, 750], "yaw_mdeg": 0 }, "behind": { "at_mm": [-600, 0, -1500], "yaw_mdeg": 0 } }, "events": { "link": "joined_the_band", "place": "stood_in_the_band" } }, "leave": { "events": { "link": "left_the_band" } },
+      "join": { "slots": { "in_front": { "at_mm": [-150, 0, 750], "yaw_mdeg": 0 }, "beside": { "at_mm": [600, 0, 0], "yaw_mdeg": 0 } }, "events": { "link": "joined_the_band", "place": "stood_in_the_band" } }, "leave": { "events": { "link": "left_the_band" } },
       "howto": { "play_along": "Join as a player: you are walked to a place at the stand and play from there. To play sitting at an instrument, join as a seated player. Leave the band to go." } },
     "seated_player": { "need": "optional", "open": false, "most": 10, "part": { "act": "play_music", "while": { "field": "playing", "is": true }, "on_beat": true }, "places": { "in": "here", "within_mm": 12000 },
       "join": { "events": { "link": "joined_the_band_seated" } }, "leave": { "events": { "link": "left_the_band_seated" } },
