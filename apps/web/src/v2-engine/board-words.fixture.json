@@ -1,0 +1,365 @@
+{
+ "note": "#8654: rows of a local served world's public stream as the page's worker gives them (id, kind without its revision, links, fields up to 30, soul, name), kept after each step of a card round and a chess game played by two real clients.",
+ "steps": [
+  {
+   "label": "start",
+   "rows": [
+    {
+     "id": "cd5ce79e0e0cf90b312c5ba60b941f58.6",
+     "kind": "eden:card_table",
+     "fields": {
+      "28": 52,
+      "29": "eden:waiting",
+      "30": 0
+     }
+    },
+    {
+     "id": "cd5ce79e0e0cf90b312c5ba60b941f58.7",
+     "kind": "eden:chess_table",
+     "fields": {
+      "28": "eden:white",
+      "29": "eden:waiting",
+      "30": "eden:none"
+     }
+    },
+    {
+     "id": "d733b5c5fe1f5e32a21ac5226f324430.0",
+     "kind": "souls:body",
+     "soul": "soul-fe9ec1c200a9f17aa0338b68b950dad8-0",
+     "name": "Ada"
+    },
+    {
+     "id": "d733b5c5fe1f5e32a21ac5226f324430.2",
+     "kind": "souls:body",
+     "soul": "soul-b8d9989682011410dbec41167a5168a6-0",
+     "name": "Basil"
+    }
+   ]
+  },
+  {
+   "label": "cards dealt",
+   "rows": [
+    {
+     "id": "cd5ce79e0e0cf90b312c5ba60b941f58.6",
+     "kind": "eden:card_table",
+     "links": [
+      [
+       "eden:player",
+       "fe9ec1c200a9f17aa0338b68b950dad8.0"
+      ],
+      [
+       "eden:player",
+       "b8d9989682011410dbec41167a5168a6.0"
+      ],
+      [
+       "eden:turn",
+       "fe9ec1c200a9f17aa0338b68b950dad8.0"
+      ]
+     ],
+     "fields": {
+      "28": 42,
+      "29": "eden:playing",
+      "30": 0
+     }
+    },
+    {
+     "id": "cd5ce79e0e0cf90b312c5ba60b941f58.7",
+     "kind": "eden:chess_table",
+     "fields": {
+      "28": "eden:white",
+      "29": "eden:waiting",
+      "30": "eden:none"
+     }
+    },
+    {
+     "id": "d733b5c5fe1f5e32a21ac5226f324430.0",
+     "kind": "souls:body",
+     "soul": "soul-fe9ec1c200a9f17aa0338b68b950dad8-0",
+     "name": "Ada"
+    },
+    {
+     "id": "d733b5c5fe1f5e32a21ac5226f324430.2",
+     "kind": "souls:body",
+     "soul": "soul-b8d9989682011410dbec41167a5168a6-0",
+     "name": "Basil"
+    }
+   ]
+  },
+  {
+   "label": "cards first play",
+   "rows": [
+    {
+     "id": "cd5ce79e0e0cf90b312c5ba60b941f58.6",
+     "kind": "eden:card_table",
+     "links": [
+      [
+       "eden:player",
+       "fe9ec1c200a9f17aa0338b68b950dad8.0"
+      ],
+      [
+       "eden:player",
+       "b8d9989682011410dbec41167a5168a6.0"
+      ],
+      [
+       "eden:top",
+       "fe9ec1c200a9f17aa0338b68b950dad8.0"
+      ],
+      [
+       "eden:turn",
+       "b8d9989682011410dbec41167a5168a6.0"
+      ]
+     ],
+     "fields": {
+      "28": 42,
+      "29": "eden:playing",
+      "30": 1
+     }
+    },
+    {
+     "id": "cd5ce79e0e0cf90b312c5ba60b941f58.7",
+     "kind": "eden:chess_table",
+     "fields": {
+      "28": "eden:white",
+      "29": "eden:waiting",
+      "30": "eden:none"
+     }
+    },
+    {
+     "id": "d733b5c5fe1f5e32a21ac5226f324430.0",
+     "kind": "souls:body",
+     "soul": "soul-fe9ec1c200a9f17aa0338b68b950dad8-0",
+     "name": "Ada"
+    },
+    {
+     "id": "d733b5c5fe1f5e32a21ac5226f324430.2",
+     "kind": "souls:body",
+     "soul": "soul-b8d9989682011410dbec41167a5168a6-0",
+     "name": "Basil"
+    }
+   ]
+  },
+  {
+   "label": "cards second play",
+   "rows": [
+    {
+     "id": "cd5ce79e0e0cf90b312c5ba60b941f58.6",
+     "kind": "eden:card_table",
+     "links": [
+      [
+       "eden:player",
+       "fe9ec1c200a9f17aa0338b68b950dad8.0"
+      ],
+      [
+       "eden:player",
+       "b8d9989682011410dbec41167a5168a6.0"
+      ],
+      [
+       "eden:top",
+       "b8d9989682011410dbec41167a5168a6.0"
+      ],
+      [
+       "eden:turn",
+       "fe9ec1c200a9f17aa0338b68b950dad8.0"
+      ]
+     ],
+     "fields": {
+      "28": 42,
+      "29": "eden:playing",
+      "30": 2
+     }
+    },
+    {
+     "id": "cd5ce79e0e0cf90b312c5ba60b941f58.7",
+     "kind": "eden:chess_table",
+     "fields": {
+      "28": "eden:white",
+      "29": "eden:waiting",
+      "30": "eden:none"
+     }
+    },
+    {
+     "id": "d733b5c5fe1f5e32a21ac5226f324430.0",
+     "kind": "souls:body",
+     "soul": "soul-fe9ec1c200a9f17aa0338b68b950dad8-0",
+     "name": "Ada"
+    },
+    {
+     "id": "d733b5c5fe1f5e32a21ac5226f324430.2",
+     "kind": "souls:body",
+     "soul": "soul-b8d9989682011410dbec41167a5168a6-0",
+     "name": "Basil"
+    }
+   ]
+  },
+  {
+   "label": "cards left",
+   "rows": [
+    {
+     "id": "cd5ce79e0e0cf90b312c5ba60b941f58.6",
+     "kind": "eden:card_table",
+     "fields": {
+      "28": 50,
+      "29": "eden:playing",
+      "30": 2
+     }
+    },
+    {
+     "id": "cd5ce79e0e0cf90b312c5ba60b941f58.7",
+     "kind": "eden:chess_table",
+     "fields": {
+      "28": "eden:white",
+      "29": "eden:waiting",
+      "30": "eden:none"
+     }
+    },
+    {
+     "id": "d733b5c5fe1f5e32a21ac5226f324430.0",
+     "kind": "souls:body",
+     "soul": "soul-fe9ec1c200a9f17aa0338b68b950dad8-0",
+     "name": "Ada"
+    },
+    {
+     "id": "d733b5c5fe1f5e32a21ac5226f324430.2",
+     "kind": "souls:body",
+     "soul": "soul-b8d9989682011410dbec41167a5168a6-0",
+     "name": "Basil"
+    }
+   ]
+  },
+  {
+   "label": "chess begun",
+   "rows": [
+    {
+     "id": "cd5ce79e0e0cf90b312c5ba60b941f58.6",
+     "kind": "eden:card_table",
+     "fields": {
+      "28": 50,
+      "29": "eden:playing",
+      "30": 2
+     }
+    },
+    {
+     "id": "cd5ce79e0e0cf90b312c5ba60b941f58.7",
+     "kind": "eden:chess_table",
+     "links": [
+      [
+       "eden:white",
+       "fe9ec1c200a9f17aa0338b68b950dad8.0"
+      ],
+      [
+       "eden:black",
+       "b8d9989682011410dbec41167a5168a6.0"
+      ]
+     ],
+     "fields": {
+      "28": "eden:white",
+      "29": "eden:playing",
+      "30": "eden:none"
+     }
+    },
+    {
+     "id": "d733b5c5fe1f5e32a21ac5226f324430.0",
+     "kind": "souls:body",
+     "soul": "soul-fe9ec1c200a9f17aa0338b68b950dad8-0",
+     "name": "Ada"
+    },
+    {
+     "id": "d733b5c5fe1f5e32a21ac5226f324430.2",
+     "kind": "souls:body",
+     "soul": "soul-b8d9989682011410dbec41167a5168a6-0",
+     "name": "Basil"
+    }
+   ]
+  },
+  {
+   "label": "chess after white",
+   "rows": [
+    {
+     "id": "cd5ce79e0e0cf90b312c5ba60b941f58.6",
+     "kind": "eden:card_table",
+     "fields": {
+      "28": 50,
+      "29": "eden:playing",
+      "30": 2
+     }
+    },
+    {
+     "id": "cd5ce79e0e0cf90b312c5ba60b941f58.7",
+     "kind": "eden:chess_table",
+     "links": [
+      [
+       "eden:white",
+       "fe9ec1c200a9f17aa0338b68b950dad8.0"
+      ],
+      [
+       "eden:black",
+       "b8d9989682011410dbec41167a5168a6.0"
+      ]
+     ],
+     "fields": {
+      "28": "eden:black",
+      "29": "eden:playing",
+      "30": "eden:none"
+     }
+    },
+    {
+     "id": "d733b5c5fe1f5e32a21ac5226f324430.0",
+     "kind": "souls:body",
+     "soul": "soul-fe9ec1c200a9f17aa0338b68b950dad8-0",
+     "name": "Ada"
+    },
+    {
+     "id": "d733b5c5fe1f5e32a21ac5226f324430.2",
+     "kind": "souls:body",
+     "soul": "soul-b8d9989682011410dbec41167a5168a6-0",
+     "name": "Basil"
+    }
+   ]
+  },
+  {
+   "label": "chess resigned",
+   "rows": [
+    {
+     "id": "cd5ce79e0e0cf90b312c5ba60b941f58.6",
+     "kind": "eden:card_table",
+     "fields": {
+      "28": 50,
+      "29": "eden:playing",
+      "30": 2
+     }
+    },
+    {
+     "id": "cd5ce79e0e0cf90b312c5ba60b941f58.7",
+     "kind": "eden:chess_table",
+     "links": [
+      [
+       "eden:white",
+       "fe9ec1c200a9f17aa0338b68b950dad8.0"
+      ],
+      [
+       "eden:black",
+       "b8d9989682011410dbec41167a5168a6.0"
+      ]
+     ],
+     "fields": {
+      "28": "eden:black",
+      "29": "eden:resigned",
+      "30": "eden:white"
+     }
+    },
+    {
+     "id": "d733b5c5fe1f5e32a21ac5226f324430.0",
+     "kind": "souls:body",
+     "soul": "soul-fe9ec1c200a9f17aa0338b68b950dad8-0",
+     "name": "Ada"
+    },
+    {
+     "id": "d733b5c5fe1f5e32a21ac5226f324430.2",
+     "kind": "souls:body",
+     "soul": "soul-b8d9989682011410dbec41167a5168a6-0",
+     "name": "Basil"
+    }
+   ]
+  }
+ ]
+}

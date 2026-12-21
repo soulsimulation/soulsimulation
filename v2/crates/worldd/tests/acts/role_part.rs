@@ -1633,6 +1633,8 @@ mod shared_meal;
 
 #[path = "line_role.rs"]
 mod line_role;
+#[path = "act_while_walked.rs"]
+mod act_while_walked;
 #[path = "played_card.rs"]
 mod played_card;
 #[path = "table_leave.rs"]
