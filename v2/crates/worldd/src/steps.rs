@@ -374,6 +374,14 @@ impl Engine {
                 member_parent(&tree, child) == Some(activity)
                     && (goal_of(&tree, child).is_some() || self.carries.contains_key(&child))
             });
+            // #8500: a part that waits on its way for a body in its arc is still its crew's work, and the build's wait
+            // while it lasts, naming the body.
+            let arc = child.and_then(|a| self.raise_waits_for(a));
+            if arc.is_some() || self.waits_for_arc(activity) {
+                let wait = arc.map(|s| BuildWait::Refused(s.refusal, s.tested));
+                self.build_wait(&mut tree, activity, wait, now);
+            }
+            let c = &b.runner.controller;
             if child.is_some_and(|a| self.working(c, a, now)) {
                 continue;
             }
@@ -977,6 +985,12 @@ impl Engine {
                 .or_else(|| asm.skipped_fact(&r))
         });
         BuildWait::Refused(r, tested)
+    }
+
+    /// Whether what build `activity` says it waits for is a body in the arc of its part (#8500).
+    fn waits_for_arc(&self, activity: Id) -> bool {
+        matches!(self.build_waits.get(&activity),
+            Some(BuildWait::Refused(r, _)) if r.name == super::raise::ARC_BLOCKED_REFUSAL)
     }
 
     fn build_wait(&mut self, tree: &mut Tree, activity: Id, next: Option<BuildWait>, now: Micros) {
@@ -3401,10 +3415,6 @@ impl Engine {
         let c = &b.runner.controller;
         let stale = || refusal("member.work-changed", show(crew));
         let parent = member_parent(tree, crew).ok_or_else(stale)?;
-        // #8500: its part waits on its way for a body in its arc: that is the build's wait, naming the body.
-        if let Some(r) = self.raise_waits_for(crew) {
-            return Err(r);
-        }
         // #9144: a part whose raise was given up and stopped held where it leans (a body stood where it would lie) is
         // laid down by the build, since no joined Soul asks it: asked on each pass as its first member would. Refused
         // while the body still stands there (`raise.lower-blocked`), that is the build's wait.

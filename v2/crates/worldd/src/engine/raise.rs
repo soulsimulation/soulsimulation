@@ -44,6 +44,7 @@
 //!   crew's node at carrying height, not at the foot) is set down standing, as a carry's is.
 
 use super::Refusal;
+use crate::assembly::Stated;
 use replica::effects::{Actor, Cause};
 use replica::encode::Value;
 use replica::ids::Id;
@@ -51,6 +52,7 @@ use replica::pose::{Quat, Vec3};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::{plain, show};
+use sim::activity::Tested;
 use sim::activity::carry::Carry;
 use sim::activity::carry::grips::{self, HAND_HALF, Hold, Holds};
 #[cfg(test)]
@@ -670,8 +672,8 @@ impl Engine {
             return self.raise_again(tree, c, a, activity, up, now);
         }
         // #8500: it waits for a body: its crew is told which.
-        if let Some(r) = self.raise_waits_for(activity) {
-            return Err(r);
+        if let Some(s) = self.raise_waits_for(activity) {
+            return Err(s.refusal);
         }
         if self.carries.contains_key(&activity) || self.raising.contains_key(&activity) {
             return Err(refusal("part.held", show(activity)));
@@ -1567,20 +1569,58 @@ impl Engine {
             .map(|ra| ra.part)
     }
 
-    /// Why crew `activity`'s part waits on its way (#8500): a refusal naming the body in its arc, once it is said.
-    pub(super) fn raise_waits_for(&self, activity: Id) -> Option<Refusal> {
+    /// Why crew `activity`'s part waits on its way (#8500): a refusal naming the body in its arc, with that body as what
+    /// it was tested against, once it is said.
+    pub(super) fn raise_waits_for(&self, activity: Id) -> Option<Stated> {
         let ra = self.raising.get(&activity)?;
         let body = ra.blocked.filter(|b| b.said)?.body;
-        Some(refusal(
-            ARC_BLOCKED_REFUSAL,
-            format!(
-                "{} waits on its way {}: {} is where it turns through; next: {} moves clear, and it goes on by itself",
-                show(ra.part),
-                if ra.up { "up" } else { "down" },
-                show(body),
-                show(body)
-            ),
-        ))
+        let words = format!(
+            "{} waits on its way {}: {} is where it turns through; next: {} moves clear, and it goes on by itself",
+            show(ra.part),
+            if ra.up { "up" } else { "down" },
+            show(body),
+            show(body)
+        );
+        Some(Stated {
+            refusal: refusal(ARC_BLOCKED_REFUSAL, words),
+            tested: Some(Tested::Body(body)),
+        })
+    }
+
+    /// #8500: a raise turned back for `body` in its arc is not asked again at once by the build it is for: the place is
+    /// passed over ([`crate::assembly::Assembly::skip`], #8717) until that body has moved, or, for one of the build's
+    /// own members, for a minute, and the build says why. Nothing for a crew no build has.
+    fn pass_over(
+        &mut self,
+        tree: &Tree,
+        c: &Controller,
+        activity: Id,
+        ra: &Raising,
+        body: Id,
+        now: Micros,
+    ) {
+        let (Some((plan, slot, _)), Some(parent)) =
+            (ra.into, super::steps::member_parent(tree, activity))
+        else {
+            return;
+        };
+        let members = self.activities.members(parent).unwrap_or_default();
+        let joins = members.iter().map(|m| m.intent).collect();
+        let stood = match members.iter().any(|m| m.body == body) {
+            true => None,
+            false => c.body(body).map(|b| b.pose.position),
+        };
+        let Some(asm) = self.asm.as_mut() else {
+            return;
+        };
+        let reason =
+            crate::assembly::in_the_way(ARC_BLOCKED_REFUSAL, tree, &self.closed, body, |who| {
+                format!(
+                    "{} is laid down again: {who} stands where it turns through on its way up",
+                    show(ra.part)
+                )
+            });
+        asm.skip(tree, (plan, slot), reason, joins, stood, now);
     }
 
     /// Whether the part of crew `activity` waits for a body in its arc this tick (#8500, the module's notes), said once
@@ -1653,6 +1693,7 @@ impl Engine {
                 ra.up = false;
                 ra.walking = false;
                 self.turned_back(tree, activity, ra, ARC_BLOCKED, now);
+                self.pass_over(tree, c, activity, ra, body, now);
             } else {
                 // One that went on by itself (a world started again, a lifter that stopped) has no lifter to stand it up.
                 ra.given_up |= ra.driven;
@@ -2150,6 +2191,8 @@ impl Engine {
             if let Some(out) = out
                 && way_is_ground(c, town, ra.ground, b.body, at, out)
             {
+                // At its own feet's height: the place reads the part's foot's, which may still be off the ground.
+                let out = Vec3 { y: at.y, ..out };
                 let track = Track {
                     link: None,
                     line: vec![super::root_at(c, b.body, out)?],
@@ -2692,7 +2735,7 @@ mod not_at_slot_tests {
             // A place its ground's entry gives a point for, 5 m off, 0.45 m up; and one nothing gives a point for.
             let on = tree.node(tree.handle(ground).unwrap()).unwrap();
             let entry = format!(
-                r#"{{"{}":{{"points":{{"by":{{"at_mm":[5000,0,600]}}}},"slots":{{"seat":{{"admits":"body",
+                r#"{{"{}":{{"points":{{"by":{{"at_mm":[5000,0,600]}}}},"slots":{{"by":{{"admits":"body",
                     "at_mm":[5000,450,0],"stand":"by"}}}}}}}}"#,
                 plain(on.kind().as_str())
             );
@@ -2702,7 +2745,7 @@ mod not_at_slot_tests {
             let slot = if known {
                 (0..4)
                     .find(|n| (e.slot_points())(&tree, ground, *n).is_some())
-                    .expect("its entry's seat")
+                    .expect("its entry gives the point")
             } else {
                 999
             };
