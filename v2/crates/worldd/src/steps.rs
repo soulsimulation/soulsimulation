@@ -3886,7 +3886,7 @@ impl Engine {
             let asked = crate::assembly::Asked {
                 part: stock,
                 goal: (plan, slot),
-                held: Some(actual),
+                held: actual.0,
                 crew: standing,
             };
             let asm = self.asm.as_mut().ok_or_else(stale)?;
