@@ -544,6 +544,9 @@ pub const F_MEMBER_ACTIVITY: u64 = 158;
 type Spot = (Id, Vec3, Quat);
 type Stations = Vec<Spot>;
 type Work = (Option<(Id, u64)>, Stations);
+/// The planned lying pose. A reverse approach carries the geometry and
+/// slot for checking the actual path again when the crew arrives.
+type RaiseLay = ((Vec3, Quat), Option<(Fixed, Vec3)>);
 type Carried<'a> = (&'a Carry, &'a [Member], (Id, u64));
 
 type Place = (Id, Id, Id, Id, Vec3, Quat);
@@ -4829,7 +4832,7 @@ impl Engine {
         kind: &str,
         spec: Spec,
         load: &Load,
-    ) -> R<((Vec3, Quat), Option<(Fixed, Vec3)>)> {
+    ) -> R<RaiseLay> {
         let (ph, gh) = tree
             .handle(plan)
             .zip(tree.handle(ground))
