@@ -437,6 +437,12 @@ fn alcove(half: i64) -> Vec<Thing> {
     ]
 }
 
+/// Where the `i`th of 20 tables stands on the open ground away from the alcove: in two rows of ten, 3 m apart, so
+/// that no table's box overlaps another's (#8852: a seat inside a neighbour's box has no ground to be taken from).
+fn apart(i: i64) -> [i64; 2] {
+    [-13_500 + i % 10 * 3_000, -9_000 - i / 10 * 3_000]
+}
+
 /// A body that holds no place.
 fn nobody() -> Id {
     Id::new(Scope([1; 16]), 1).unwrap()
@@ -460,6 +466,217 @@ fn as_a_start_reads(w: &World) {
     assert_eq!(w.offered(), again.offered(), "offered the same");
     let of = |w: &World| w.slots.places_of(it).cloned().collect::<Vec<_>>();
     assert_eq!(of(w), of(&again), "taken from the same ground");
+}
+
+/// #8852: a card table with a side against a wall 100 or 200 mm thick on the open ground, touching it or 100 or 200 mm
+/// off it. That side's stand point had no clear ground on the table's side of the wall, and was moved to the wall's far
+/// side, where a body stands and the place was offered from. Now it is never taken from beyond the wall: it is taken
+/// from beside the table, where the step onto the seat crosses only the table, as the sit boards it, or, with no such
+/// ground, not offered and refused by name. The table's three other sides are offered; pulled 1 m off the wall, all
+/// four are. Opened again at each step, the world offers the same.
+#[test]
+fn i8852_a_tables_side_against_a_thin_wall_is_not_offered_from_beyond_it() {
+    for thick in [18, 24, 38, 44, 100, 200] {
+        for gap in [0, 100, 200] {
+            let things = [
+                wall("thin", [0, -thick / 2], [4_000, thick / 2]),
+                table([0, 840 + gap], 0),
+            ];
+            let mut w = World::new(&things);
+            let it = w.id("it");
+            let said = format!("a wall {thick} mm thick, the table {gap} mm off it");
+            let offered = w.offered();
+            assert!(offered.ends_with(&[2, 3, 4]), "{said}: {offered:?}");
+            let side = w.slots.places_of(it).find(|p| p.place.slot == 1).cloned();
+            let stand = side
+                .expect("the wall's side")
+                .stand()
+                .expect("its stand point");
+            if offered.contains(&1) {
+                assert!(stand.z > 0, "{said}: taken from {stand:?}, beyond the wall");
+            } else {
+                refused(&w, 1);
+            }
+            as_a_start_reads(&w);
+            assert!(w.put("it", [0, 1_840 + gap]).contains(&it));
+            assert_eq!(w.offered(), [1, 2, 3, 4], "{said}, then 1 m off it");
+            as_a_start_reads(&w);
+        }
+    }
+}
+
+/// #8852: a carpet under a table with a panel across each end. The ground its end places name is clear, and the step
+/// from there onto the carpet crosses the panel. Each is taken from beside the table instead, 1 m or so from the place,
+/// and stays offered. Walled in along both sides as well, neither is.
+#[test]
+fn i8852_a_place_whose_own_ground_is_past_a_panel_is_taken_from_beside_it() {
+    let table = Thing(
+        "table",
+        "wall",
+        [0, 0],
+        0,
+        "[0,0,1225,335,0,25,760],[-1200,0,25,335,0,25,695],[1200,0,25,335,0,25,695]".into(),
+    );
+    let carpet = Thing("it", "floors/round_carpet", [0, 0], 0, String::new());
+    let w = World::new(&[carpet.clone(), table.clone()]);
+    for slot in [1, 2] {
+        assert!(w.offered().contains(&slot), "{slot} of {:?}", w.offered());
+        let mut places = w.slots.places_of(w.id("it"));
+        let stand = places.find(|p| p.place.slot == slot).unwrap().stand();
+        let stand = stand.expect("its stand point");
+        assert!(stand.z.abs() > 335_000, "{slot}: past the end, {stand:?}");
+    }
+    as_a_start_reads(&w);
+    let side = |name, z| wall(name, [0, z], [3_000, 50]);
+    let w = World::new(&[carpet, table, side("north", -500), side("south", 500)]);
+    assert!(!w.offered().iter().any(|s| *s < 3), "{:?}", w.offered());
+}
+
+/// #8852: a wall built between a standing table and the ground its near seat is taken from. The table never moves. From
+/// then on the seat is taken from the table's side of the wall or not offered, exactly as a world opened again reads it,
+/// and never from beyond the wall while other ground in reach is clear of it.
+#[test]
+fn i8852_a_wall_built_later_leaves_no_seat_taken_from_beyond_it() {
+    for thick in [18, 24, 38, 44, 100, 200] {
+        for gap in [0, 100, 200] {
+            let things = [
+                wall("thin", [0, -9_000], [4_000, thick / 2]),
+                table([0, 840 + gap], 0),
+            ];
+            let mut w = World::new(&things);
+            let it = w.id("it");
+            let said = format!("a wall {thick} mm thick built {gap} mm off the table");
+            assert_eq!(w.offered(), [1, 2, 3, 4], "{said}: before it");
+            w.put("thin", [0, -thick / 2]);
+            let side = w.slots.places_of(it).find(|p| p.place.slot == 1).cloned();
+            let stand = side.unwrap().stand().unwrap();
+            if w.offered().contains(&1) {
+                assert!(stand.z > 0, "{said}: taken from {stand:?}, beyond the wall");
+            } else {
+                refused(&w, 1);
+            }
+            assert!(w.offered().ends_with(&[2, 3, 4]), "{said}");
+            as_a_start_reads(&w);
+        }
+    }
+}
+
+/// #8852: a wall built over the ground a place is taken from, that leaves other clear ground close beside the place: the
+/// place stays offered, and is taken from there and not from the wall's far side. Somebody can stand at it throughout,
+/// so nothing but the step across the wall says that its thing's places must be read again.
+#[test]
+fn i8852_a_wall_built_later_moves_a_place_to_the_clear_ground_beside_it() {
+    let carpet = Thing("it", "floors/round_carpet", [0, 0], 0, String::new());
+    let thin = Thing(
+        "thin",
+        "wall",
+        [-9_000, 0],
+        0,
+        "[0,0,50,4000,0,0,2000]".into(),
+    );
+    let mut w = World::new(&[carpet, thin]);
+    let stand = |w: &World| {
+        let mut places = w.slots.places_of(w.id("it"));
+        places.find(|p| p.place.slot == 1).unwrap().stand().unwrap()
+    };
+    assert!(w.offered().starts_with(&[1, 2]));
+    assert!(stand(&w).x < -1_700_000, "past where the wall goes");
+    w.put("thin", [-1_700, 0]);
+    assert!(w.offered().starts_with(&[1, 2]), "{:?}", w.offered());
+    assert!(stand(&w).x > -1_700_000, "beyond the wall: {:?}", stand(&w));
+    as_a_start_reads(&w);
+}
+
+/// #8852: a body that sits in a place when it stops being offered still gets up: a pew with the next row pushed up
+/// behind and before it has no clear step within reach, and its stand point stays where a rise finds it.
+#[test]
+fn i8852_a_body_in_a_place_no_longer_offered_still_gets_up() {
+    use replica::kinds::sizes::Build;
+    use sim::controller::Stance;
+    let row = "[0,-250,1230,60,0,0,1111],[0,50,1230,240,0,0,470],[-1200,30,30,350,0,0,900],[1200,30,30,350,0,0,900]";
+    let pew = |name, z| Thing(name, "seating/pew", [0, z], 0, row.into());
+    let mut w = World::new(&[pew("it", 0), pew("front", 4_000), pew("behind", -4_000)]);
+    assert_eq!(w.offered(), [1, 2, 3], "the rows apart");
+    w.put("front", [0, 800]);
+    w.put("behind", [0, -800]);
+    assert!(!w.offered().contains(&2), "{:?}", w.offered());
+    refused(&w, 2);
+    let it = w.id("it");
+    for p in w.slots.places_of(it).cloned().collect::<Vec<_>>() {
+        let out = w
+            .slots
+            .lets_out(&w.town, &p, 0, Stance::Sit, nobody(), Build::STANDARD);
+        assert_eq!(out.unwrap(), Some(true), "place {} is left", p.place.slot);
+    }
+    as_a_start_reads(&w);
+}
+
+/// #8852: a building's boxes are read from its tree once for all the places in it, and again once a thing in it moves:
+/// a screen put across a table's side indoors is judged as a world opened again judges it, not by the boxes read before.
+#[test]
+fn i8852_a_buildings_boxes_are_read_once_until_a_thing_in_it_moves() {
+    let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
+    let Json::Obj(top) = &mut f else {
+        panic!("facts")
+    };
+    for (k, v) in top.iter_mut() {
+        let Json::Arr(a) = v else { continue };
+        let rows: Vec<String> = match k.as_str() {
+            "kinds" => [("card_table", "87"), ("screen", "86")]
+                .map(|(n, h)| {
+                    format!(
+                        r#"{{"ref":"core-{n}@1","hash":"{}","name":"eden:{n}","form":"point"}}"#,
+                        h.repeat(32)
+                    )
+                })
+                .into(),
+            "things" => [
+                ("it", "card_table", [0, 0], "[0,0,840,840,0,0,940]"),
+                ("other", "card_table", [0, 5_000], "[0,0,840,840,0,0,940]"),
+                ("thin", "screen", [0, -6_000], "[0,0,2000,50,0,0,2000]"),
+            ]
+            .map(|(id, n, [x, z], solids)| {
+                format!(
+                    r#"{{"id":"{id}","def":"core-{n}@1","ref":"core-{n}@1","parent":"hall","slot":{{"room":"hall"}},
+                        "pose":[{x},0,{z},0],"scale_ppm":1000000,"name":"{id}","entry":"eden:{n}","solids":[{solids}]}}"#
+                )
+            })
+            .into(),
+            _ => continue,
+        };
+        a.extend(rows.iter().map(|r| json::parse(r).unwrap()));
+    }
+    let im = import_eden::load(&f.to_json()).unwrap();
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds");
+    let entry = std::fs::read_to_string(format!("{root}/games/card_table.json")).unwrap();
+    let mut kinds = vec![("eden:card_table".to_owned(), json::parse(&entry).unwrap())];
+    import_eden::clear_stand_points(&im, &mut kinds);
+    let ids = im.nodes.iter().map(|(n, i)| (n.clone(), *i)).collect();
+    let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+    let next = im.tree.to_state().next;
+    let doors = sim::links::Doors::new(header, im.rules, next);
+    let mut w = World::open(
+        Town::new(im.tree, im.nodes["ground"], doors).unwrap(),
+        kinds,
+        ids,
+    );
+    assert_eq!(w.slots.every_place().count(), 8);
+    assert_eq!(w.offered(), [1, 2, 3, 4]);
+    assert_eq!(w.due.boxes.read, 1, "eight places in one building");
+    let (thin, at) = (w.id("thin"), |z: i64| move |p: Vec3| Vec3::new(p.x, p.y, z));
+    let middle = w
+        .town
+        .tree
+        .node(w.town.tree.handle(w.id("it")).unwrap())
+        .unwrap();
+    let z = middle.place().unwrap().position.z - 990_000;
+    w.install_at(thin, at(z)).unwrap();
+    w.follow_id(thin);
+    assert_eq!(w.due.boxes.read, 2, "read again for the screen");
+    as_a_start_reads(&w);
+    let it = w.id("it");
+    let side = w.slots.places_of(it).find(|p| p.place.slot == 1).cloned();
+    assert!(!w.offered().contains(&1) || side.unwrap().stand().unwrap().z > z);
 }
 
 /// A card table pushed against the back of an alcove: its place on the wall's side is not offered, not counted and not
@@ -755,7 +972,7 @@ fn entries_in(dir: &std::path::Path, out: &mut Vec<(String, String, Json)>) {
 /// `EDEN_FACTS=<file> cargo test -p worldd --release --lib eden_judging -- --ignored --nocapture` from `v2/`; the file
 /// is Eden's export with its map (`node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json`).
 #[test]
-#[ignore = "a measure: needs the generated Eden 2026 facts file"]
+#[ignore = "needs the generated Eden 2026 facts file; it prints what a tick costs"]
 #[allow(clippy::disallowed_methods)]
 fn eden_judging_cost_a_tick() {
     use crate::places::ground_at;
@@ -872,9 +1089,10 @@ fn eden_judging_cost_a_tick() {
         ms(all)
     );
     eprintln!("eden places after the first judging: sum {:016x}", sum(&w));
-    // No tick past its bound but by the last place's own lookups, one for each size.
+    // No tick past its bound but by the last place's own: for each size a lookup and a search round its slot, and its
+    // building's boxes read once.
     let sizes = replica::kinds::sizes::Size::ALL.len() as u32;
-    assert!(most <= GROUND_LOOKS + sizes, "{most}");
+    assert!(most <= GROUND_LOOKS + 2 * sizes + 1, "{most}");
 
     // Moves: 25 things with places and 25 without, spread over the ground's children, 100 mm and back.
     let with: BTreeSet<Id> = w.slots.every_place().map(|p| p.thing).collect();
@@ -938,7 +1156,7 @@ fn a_thing_read_again_every_tick_does_not_hold_the_front() {
     things.push(wall("crate", [0, 1_700], [800, 900]));
     for i in 0..20_i64 {
         let name: &'static str = Box::leak(format!("b{i:02}").into_boxed_str());
-        things.push(table_named(name, [-14_000 + i * 1_400, -12_000], 0));
+        things.push(table_named(name, apart(i), 0));
     }
     let mut w = World::new(&things);
     let it = w.id("it");
@@ -993,7 +1211,7 @@ fn a_place_of_a_thing_asked_for_does_not_wait_its_turn() {
     things.push(wall("crate", [0, 1_700], [800, 900]));
     for i in 0..20_i64 {
         let name: &'static str = Box::leak(format!("b{i:02}").into_boxed_str());
-        things.push(table_named(name, [-14_000 + i * 1_400, -12_000], 0));
+        things.push(table_named(name, apart(i), 0));
     }
     let mut w = World::new(&things);
     let it = w.id("it");
@@ -1065,7 +1283,7 @@ fn a_burst_of_places_asked_for_is_judged_a_share_a_tick_and_the_rest_told_to_ask
     things.push(wall("crate", [0, 1_700], [800, 900]));
     for i in 0..20_i64 {
         let name: &'static str = Box::leak(format!("b{i:02}").into_boxed_str());
-        things.push(table_named(name, [-14_000 + i * 1_400, -12_000], 0));
+        things.push(table_named(name, apart(i), 0));
     }
     let mut w = World::new(&things);
     let keys: Vec<(Id, u64)> = w
@@ -1171,7 +1389,7 @@ fn places_asked_for_every_tick_do_not_hold_a_read_again_at_the_front() {
     things.push(wall("crate", [0, 1_700], [800, 900]));
     for i in 0..20_i64 {
         let name: &'static str = Box::leak(format!("b{i:02}").into_boxed_str());
-        things.push(table_named(name, [-14_000 + i * 1_400, -12_000], 0));
+        things.push(table_named(name, apart(i), 0));
     }
     let mut w = World::new(&things);
     let it = w.id("it");
