@@ -377,11 +377,12 @@ impl Engine {
             if child.is_some_and(|a| self.working(c, a, now)) {
                 continue;
             }
-            // #8717 part 1b: a passed-over place is tried again when its thing is moved or a member has joined.
+            // #8717 part 1b: a passed-over place is tried again when what was in its way has moved or a member has joined,
+            // or a minute on where its reason names nothing.
             if let Some(asm) = self.asm.as_mut() {
                 let joins = members.iter().map(|m| m.intent).collect();
                 let body_at = |id| c.body(id).map(|m| m.pose.position);
-                asm.retry_skipped(&tree, plan, &joins, &body_at);
+                asm.retry_skipped(&tree, plan, &joins, &body_at, now);
             }
             let work = match child {
                 Some(a) => self
@@ -1011,18 +1012,32 @@ impl Engine {
 
     /// A joined worker has already received the join receipt. Publish late
     /// physical refusals on the worker's current construction scope.
-    pub(crate) fn member_refused(&mut self, live: &Tree, id: Id, r: &Refusal, now: Micros) {
+    pub(crate) fn member_refused(
+        &mut self,
+        live: &Tree,
+        id: Id,
+        r: &Refusal,
+        now: Micros,
+        body_at: &dyn Fn(Id) -> Option<Vec3>,
+    ) {
         let Ok(mut tree) = self.member_tree(live) else {
             return;
         };
-        let parent = self.activities.memberships().find_map(|(a, _, ms)| {
+        let work = self.activities.memberships().find_map(|(a, _, ms)| {
             let m = ms.first()?;
             if m.intent != id || self.follower_join(&tree, m.body, m.soul) != Some((a, id)) {
                 return None;
             }
-            member_parent(&tree, a)
+            Some((a, member_parent(&tree, a)?))
         });
-        if let Some(parent) = parent {
+        if let Some((crew, parent)) = work {
+            // #8717: a crew that still holds its part (its carry is not kept while the part is on its way in) had its
+            // put turned back.
+            if let Some(asm) = self.asm.as_mut()
+                && asm.held.contains_key(&crew)
+            {
+                asm.turned_back(crew, now, r.clone(), body_at);
+            }
             let wait = self.refused_wait(&tree, parent, r.clone());
             self.build_wait(&mut tree, parent, Some(wait), now);
         }
@@ -3595,13 +3610,20 @@ impl Engine {
         } else {
             let asm = self.asm.as_mut().ok_or_else(stale)?;
             asm.approaches.remove(&crew);
-            asm.unstate(crew);
-            let put = BTreeMap::from([(1, plan.to_value()), (2, Value::Uint(slot))]);
-            let Err(r) = act(self, Verb::Put, put) else {
-                if let Some(asm) = self.asm.as_mut() {
-                    asm.unstalled(crew);
-                }
-                return Ok(None);
+            // #8717: a put let begin and turned back each time is not asked for ever.
+            let given_up = asm.given_up(crew);
+            let r = if let Some((why, _)) = &given_up {
+                why.refusal.clone()
+            } else {
+                asm.unstate(crew);
+                let put = BTreeMap::from([(1, plan.to_value()), (2, Value::Uint(slot))]);
+                let Err(r) = act(self, Verb::Put, put) else {
+                    if let Some(asm) = self.asm.as_mut() {
+                        asm.let_begin(crew, now);
+                    }
+                    return Ok(None);
+                };
+                r
             };
             // #8717 part 1b: a put refused for what is at rest and cannot be carried away is counted from its first
             // refusal, and again only when the part is nearer its place than it has been. When its time is up the
@@ -3615,33 +3637,47 @@ impl Engine {
                 .and_then(|v| v.into_iter().find(|(k, _)| *k == slot))
                 .map_or(i64::MAX, |(_, p)| apart(actual.0, p));
             // #8717 part 2: a body in the way, or a thing that can be carried away, is counted the same way for a
-            // minute ([`crate::assembly::STALLED_CLEARABLE`]): the body may walk off or a Soul take the thing. A refusal
-            // that states no fact (`site.occupied` among them) is not counted and waits as before.
+            // minute ([`crate::assembly::STALLED_CLEARABLE`]): the body may walk off or a Soul take the thing. So is a
+            // refusal that states no fact: what would clear it is not known, and no crew holds its part for good.
             let asm = self.asm.as_mut().ok_or_else(stale)?;
-            let tested = asm.tested(crew, &r);
+            let tested = match &given_up {
+                Some((why, _)) => why.tested,
+                None => asm.tested(crew, &r),
+            };
             let cause = crate::assembly::Stall::of(tested);
-            if asm.stalls(crew, now, cause, off, skills::route::AT_SPOT) {
-                act(self, Verb::SetDown, BTreeMap::new())?;
+            if given_up.is_some() || asm.stalls(crew, now, cause, off, skills::route::AT_SPOT) {
+                // Refused where it is, the crew holds on: a put given up may have its way clear by now, so it is asked
+                // again. Not while its landing is still being judged, which is no refusal.
+                if let Err(why) = act(self, Verb::SetDown, BTreeMap::new()) {
+                    if let Some(asm) = self.asm.as_mut() {
+                        asm.ask_again(crew);
+                    }
+                    return Err(why);
+                }
                 // Taken is not yet going down: where the part would rest is judged off the clock first, and a member's
                 // join is no open request, so nothing runs that set-down again but this pass, which asks it again.
                 if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
                     return Err(r);
                 }
-                let joins = self
-                    .activities
-                    .members(parent)
-                    .map(|ms| ms.iter().map(|m| m.intent).collect())
-                    .unwrap_or_default();
-                // Where the body in the way stands now, when the reason names one (#8717 part 2).
-                let stood = match tested {
-                    Some(sim::activity::Tested::Body(body)) => {
+                let members = self.activities.members(parent).unwrap_or_default();
+                let joins = members.iter().map(|m| m.intent).collect();
+                // Where the body in the way stood at that refusal, when the reason names one (#8717 part 2). One of the
+                // build's own members, in this crew or not, is not waited for: nothing sends it anywhere.
+                let stood = match (tested, given_up) {
+                    (Some(sim::activity::Tested::Body(body)), _)
+                        if members.iter().any(|m| m.body == body) =>
+                    {
+                        None
+                    }
+                    (_, Some((_, stood))) => stood,
+                    (Some(sim::activity::Tested::Body(body)), None) => {
                         b.runner.controller.body(body).map(|m| m.pose.position)
                     }
                     _ => None,
                 };
                 let asm = self.asm.as_mut().ok_or_else(stale)?;
                 let reason = crate::assembly::Stated { refusal: r, tested };
-                return Err(asm.skip(tree, (plan, slot), reason, joins, stood));
+                return Err(asm.skip(tree, (plan, slot), reason, joins, stood, now));
             }
             let Some(hint) = self
                 .asm
