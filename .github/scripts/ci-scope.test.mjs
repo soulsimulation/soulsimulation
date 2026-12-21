@@ -315,6 +315,8 @@ test('affected paths: content the v2 world loads runs every v2 leg; other conten
   assert.deepEqual(names(['content/asks/a.json']), ['soul-tools']);
   // content the v2 legs never read selects none of them (an unmapped folder still runs every job, through full scope)
   for (const f of ['content/asks/a.json', 'content/tunes/a.json', 'content/library/a.json']) assert.ok(V2_LEGS.every(leg => !V2_PATHS[leg].test(f)), f);
+  // #9218: but the slides' library, which the world serves its clients, runs the worldd leg, whose tests make the record
+  assert.ok(V2_PATHS.worldd.test('content/library/pictures.json') && !V2_PATHS.rust.test('content/library/pictures.json'));
   // content/worlds stays unmapped for today's gate (today's server loads it), so every job runs
   assert.deepEqual(names(['content/worlds/eden/map.json']), FULL);
 });

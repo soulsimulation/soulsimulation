@@ -128,7 +128,7 @@ fn variant_6_one_leaves_while_carrying_and_a_fifth_joins() {
 }
 
 #[test]
-#[ignore = "gap: #9185"]
+#[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_7_a_bystander_stands_where_a_carrier_must() {
     let bystander = true;
     run("bystander", "v7", Variant { bystander, ..PLAIN });
