@@ -195,9 +195,9 @@ fn variant_8_a_stranger_stands_beside_a_lifted_parts_way() {
     run("a stranger by the way", "v8", Variant { stranger, ..PLAIN });
 }
 
-/// #9242: a Soul that never joined walks into a crew's way once the crew has lifted the first frame, to where its front
-/// carrier must go, and stays there for a minute. The build says within 10 s who stands there; at 30 s the part is set
-/// down, the crew's hands free; the other places go on; the place is tried again, and the bay is finished.
+/// #9242: a Soul that never joined walks to where the front carrier of a crew must go, once the crew has lifted the first
+/// frame, and stays there for a minute. The build says within 10 s who stands by the way. At 30 s the set-down is refused
+/// and said, as that Soul stands where the frame would rest; once it has gone the crew goes on, and the bay is finished.
 #[test]
 #[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_11_somebody_walks_into_a_crews_way_for_a_minute() {
@@ -206,14 +206,25 @@ fn variant_11_somebody_walks_into_a_crews_way_for_a_minute() {
     run("somebody walks into the way", "v11", v);
 }
 
-/// #9242 on a plan that is no rack: the same as the four carry the shade's cloth, which lies 6 m from its place.
+/// #9242: as variant 11, but that Soul stands 0.5 m farther on, where the frame would not rest: at 30 s it is set down,
+/// the crew's hands free, its place passed over and tried again.
 #[test]
 #[ignore = "nightly: a whole joined build (#6503)"]
-fn variant_shade_somebody_walks_into_the_cloths_way_for_a_minute() {
+fn variant_12_somebody_stands_just_beyond_a_crews_place_for_a_minute() {
+    let walks_in = Some(("frame_1", [(1_300, 1_950), (0, 1_950)]));
+    let v = Variant { walks_in, ..PLAIN };
+    run("somebody just beyond the place", "v12", v);
+}
+
+/// #9242 on a plan that is no rack: the same as two carry a rail of the shade, which lies 3.6 m from its place. (Not its
+/// cloth: that is fed in only from right under its place, with or without anybody in the way, #9172.)
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_shade_somebody_walks_into_a_rails_way_for_a_minute() {
     let v = Variant {
         plan: SHADE,
-        walks_in: Some(("cloth", [(4_000, 3_000), (0, 3_000)])),
-        lies: Some(("cloth", (0, 6_000))),
+        walks_in: Some(("rail_l", [(-1_800, 3_500), (-1_800, 963)])),
+        lies: Some(("rail_l", (-5_000, 0))),
         ..PLAIN
     };
     run("the shade, somebody in the way", "vs11", v);

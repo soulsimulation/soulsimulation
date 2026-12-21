@@ -4324,6 +4324,8 @@ impl Engine {
             .filter(|l| l.walk == m.intent && l.front == m.body)
             .and_then(|l| l.goal);
         let mut given_up = None;
+        // #9242: given up while a carrier still tries to come to its place, not on the leader's walk.
+        let mut unsettles = false;
         if carry.is_some() {
             // The count starts only while the walk is going or waits to be tried again: a leader that has arrived, or
             // whose crew waits on a refused put (#8717 counts that), is not stalled on its way. Once the build has said
@@ -4410,6 +4412,7 @@ impl Engine {
                     .and_then(|a| a.stuck(crew, (at, LED_NEARER), now, LED_GIVEN_UP))
             {
                 given_up = Some((front, unsettled(mover.body, waited)));
+                unsettles = true;
             }
         } else {
             self.led_stalls.remove(&crew);
@@ -4499,6 +4502,11 @@ impl Engine {
         if let Some((_, why)) = given_up {
             act(self, Verb::SetDown, BTreeMap::new())?;
             if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
+                // Its landing is judged for the very pose it was asked at ([`Engine::judge_landing`]). A carrier that
+                // walks on the spot moves the part a little each tick, and no verdict would ever fit (#9242): it stops.
+                if unsettles {
+                    self.led.remove(&crew);
+                }
                 return Err(why);
             }
             self.led_stalls.remove(&crew);
