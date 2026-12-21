@@ -149,7 +149,8 @@ tests_worldd_edit() {
   local bad=0
   step trial-room cargo test -p sim --locked --release --test room_way -- --nocapture --test-threads=1 || bad=1
   step trial-turn cargo test -p sim --locked --lib activity::carry || bad=1
-  return $bad }
+  return $bad
+}
 # The tests over about 5 minutes are `#[ignore = "nightly: ..."]` and run only in the daily full run (`full`, below),
 # by name, on their own leg (worldd-nightly): on 2 Dec edit_served took 23 minutes and these three over 18 more, so in
 # the worldd-edit job they ran into its 45-minute limit. `--include-ignored` would also run the tests ignored for a gap
