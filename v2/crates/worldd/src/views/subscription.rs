@@ -1233,7 +1233,7 @@ impl Hub {
                 by_body
                     .entry(e.envelope.node)
                     .or_default()
-                    .push((index, bytes, true, own));
+                    .push((index, bytes, true, Some(own)));
             }
         }
         let new_second = self.second != Some(second);

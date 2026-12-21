@@ -245,9 +245,8 @@ fn i9143_a_place_that_frees_at_a_full_table_goes_to_the_first_in_line_then_the_s
             "{k} is sent nothing of {other}'s order: {others:?}"
         );
         assert!(
-            view.iter()
-                .any(|(_, n, f)| n == "souls:move-started"
-                    && f.get(&1) == Some(&member(other).to_value())),
+            view.iter().any(|(_, n, f)| n == "souls:move-started"
+                && f.get(&1) == Some(&member(other).to_value())),
             "{other} is near {k}: its walk is sent"
         );
     }

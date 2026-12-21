@@ -168,7 +168,11 @@ fn i9143_an_entry_that_names_no_body_goes_to_the_soul_of_the_body_it_is_written_
         (5, sim::orders::TAKE, Audience::Everyone),
         (6, "souls:order-ended", Audience::Of(waiter)),
     ] {
-        let sent = got(&mut hub, told(sequence, waiter, word, order, audience), word);
+        let sent = got(
+            &mut hub,
+            told(sequence, waiter, word, order, audience),
+            word,
+        );
         println!("{word}: sent [to the one who waits, to the one near it] {sent:?}");
         assert_eq!(sent, [1, 0], "{word}: its own Soul, once, and nobody near");
     }
@@ -180,7 +184,11 @@ fn i9143_an_entry_that_names_no_body_goes_to_the_soul_of_the_body_it_is_written_
         word,
     );
     println!("{word}, naming the body: sent {sent:?}");
-    assert_eq!(sent, [1, 1], "an entry that names a body is its neighbours' too");
+    assert_eq!(
+        sent,
+        [1, 1],
+        "an entry that names a body is its neighbours' too"
+    );
     // Written on a thing, naming no body: nobody's, as before.
     let word = "test:on-a-thing";
     let sent = got(
