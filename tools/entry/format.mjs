@@ -164,6 +164,47 @@ function segmentDistance(q, a, b) {
   return Math.hypot(...[0, 1, 2].map(i => v[i] - u[i] * t));
 }
 
+/** #9130: `looks.shape.faces`, each a flat face that shows words. `shows` is one of the entry's own text fields, or
+ *  `{"link", "field", "else"}`: text field `field` of the thing at the end of this thing's own link `link` (a display
+ *  that follows a source), and, while it follows nothing, its own text field `else`. Nothing is copied: the words are
+ *  kept once, on the source, and who changes them is the source's forms. A display's own words are never written
+ *  while it follows: each form that sets `else` to words needs the link unlinked, so a viewer the source is hidden
+ *  from (who is shown no link) sees the face off, never old words. */
+function faces(entry, state, links, forms, err) {
+  const list = entry.looks?.shape?.faces;
+  if (list === undefined) return;
+  if (!Array.isArray(list)) return err('looks.shape.faces', 'a list of faces');
+  const own = (name, at) => {
+    if (!(typeof name === 'string' && isObj(state[name]))) err(at, 'kind.face-no-field: names a text field of this entry\'s state');
+    else if (state[name].type !== 'text') err(at, `kind.face-field-not-text: "${name}" is ${state[name].type}; a face shows a text field`);
+  };
+  list.forEach((f, i) => {
+    const p = `looks.shape.faces.${i}`;
+    if (!isObj(f)) return err(p, 'a face is an object');
+    const s = f.shows;
+    if (typeof s === 'string') return own(s, `${p}.shows`);
+    if (!isObj(s)) return err(`${p}.shows`, 'a text field of this entry, or {"link", "field"}: a text field of the thing its link names');
+    only(s, ['link', 'field', 'else'], `${p}.shows`, err);
+    const l = typeof s.link === 'string' ? links[s.link] : undefined;
+    if (!isObj(l)) err(`${p}.shows.link`, 'kind.face-no-link: names a link of this entry (from "thing", most 1, for everyone): the thing whose field the face shows');
+    else {
+      if (l.from !== 'thing') err(`${p}.shows.link`, `kind.face-link-not-thing: link "${s.link}" is from ${l.from}; a face follows a thing`);
+      if (l.most !== 1) err(`${p}.shows.link`, `kind.face-link-many: link "${s.link}" takes ${l.most}; a face follows one thing (most 1)`);
+      if (l.audience?.rule !== 'everyone') err(`${p}.shows.link`, `kind.face-link-not-public: link "${s.link}" is not for everyone; what a face follows is seen by all who see the face`);
+    }
+    if (!(typeof s.field === 'string' && IDENT.test(s.field))) err(`${p}.shows.field`, 'names a text field of the followed thing\'s kind, lower_snake_case');
+    if ('else' in s) {
+      own(s.else, `${p}.shows.else`);
+      for (const [name, form] of Object.entries(forms)) {
+        if (!isObj(form) || !Array.isArray(form.effects)) continue;
+        const writes = form.effects.some(e => isObj(e) && e.change === 'set' && e.field === s.else && e.to !== null);
+        const free = Array.isArray(form.needs) && form.needs.some(n => isObj(n) && n.need === 'unlinked' && n.link === s.link && !('end' in n));
+        if (writes && !free) err(`forms.${name}.needs`, `kind.face-own-while-linked: it writes "${s.else}", which a face shows only while link "${s.link}" is unlinked; add {"need": "unlinked", "link": "${s.link}"}`);
+      }
+    }
+  });
+}
+
 export function validateEntry(entry) {
   const errors = [];
   const err = (path, reason) => errors.push({path, reason});
@@ -309,6 +350,7 @@ export function validateEntry(entry) {
   }
   for (const [key, v] of Object.entries(text)) if (typeof v !== 'string' || !IDENT.test(key)) err(`text.${key}`, 'text is a table of name to words');
   if (entry.looks !== undefined && !isObj(entry.looks)) err('looks', 'an object (its table is SA-D1a\'s)');
+  faces(entry, state, links, forms, err);
   if (entry.card !== undefined) card(entry.card, text, points, slots, err);
   crew(entry, err);
   for (const [name, h] of Object.entries(section(entry, 'howtos', err))) {

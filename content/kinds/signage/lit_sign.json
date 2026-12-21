@@ -1,0 +1,82 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:lit_sign",
+  "owner": "thing",
+  "state": {
+    "words": { "n": 28, "type": "text", "default": null, "audience": { "rule": "everyone" } }
+  },
+  "links": {
+    "keeper": { "n": 1, "from": "body", "most": 1, "audience": { "rule": "everyone" } }
+  },
+  "points": {
+    "face": { "role": "contact", "at_mm": [0, 2300, 70] }
+  },
+  "geometry": {
+    "bounds_mm": [2000, 2700, 300],
+    "solids_mm": [
+      [-900, 0, 50, 50, 0, 0, 2700],
+      [900, 0, 50, 50, 0, 0, 2700]
+    ]
+  },
+  "forms": {
+    "keep": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "unlinked", "link": "keeper", "says": "kept_notice" }],
+      "steps": [{ "step": "move", "move": "point", "at": "face", "from": "here" }],
+      "effects": [{ "change": "link", "link": "keeper", "from": "actor", "event": "sign_kept" }]
+    },
+    "write": {
+      "who": { "link": "keeper" },
+      "starts": "act",
+      "takes": { "words": { "type": "text" } },
+      "needs": [],
+      "steps": [{ "step": "move", "move": "point", "at": "face", "from": "here" }],
+      "effects": [{ "change": "set", "field": "words", "to": { "arg": "words" }, "event": "sign_written" }]
+    },
+    "wipe": {
+      "who": { "link": "keeper" },
+      "starts": "act",
+      "needs": [{ "need": "state", "field": "words", "not": null }],
+      "steps": [{ "step": "move", "move": "point", "at": "face", "from": "here" }],
+      "effects": [{ "change": "set", "field": "words", "to": null, "event": "sign_wiped" }]
+    },
+    "give_up": {
+      "who": { "link": "keeper" },
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [{ "change": "unlink", "link": "keeper", "from": "actor", "event": "sign_given_up" }]
+    }
+  },
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "looks": {
+    "shape": {
+      "round": 0,
+      "shapes": [
+        { "kind": "box", "at": [-900, 1350, 0], "size": [100, 2700, 100], "tint": "post" },
+        { "kind": "box", "at": [900, 1350, 0], "size": [100, 2700, 100], "tint": "post" },
+        { "kind": "box", "at": [0, 2300, 0], "size": [1800, 700, 120], "round": 20, "tint": "case" }
+      ],
+      "faces": [
+        { "shows": "words", "at": [0, 2300, 64], "width": 1700, "height": 600, "lit": true, "bg": "#141018", "ink": "#ffd76a", "off": "#17151a" },
+        { "shows": "words", "at": [0, 2300, -64], "width": 1700, "height": 600, "yaw": 180000, "lit": true, "bg": "#141018", "ink": "#ffd76a", "off": "#17151a" }
+      ],
+      "palette": { "post": "#3a3d42", "case": "#1f2125" },
+      "tags": ["signage", "sign", "lit", "shop"]
+    }
+  },
+  "text": {
+    "card": "A lit sign on two posts: its keeper writes a few words on it, and they glow.",
+    "signage": "signage",
+    "shop_sign": "shop sign",
+    "neon_sign": "neon sign",
+    "kept_notice": "Somebody keeps this sign; only its keeper writes on it.",
+    "howto_keep": "Keep the sign, write its words (a title, or a title and short lines, each after a |), wipe it, or give it up for another keeper."
+  },
+  "card": { "text": "card", "category": "signage", "synonyms": ["shop_sign", "neon_sign"] },
+  "howtos": {
+    "keep": { "text": "howto_keep", "steps": [{ "form": "keep" }, { "form": "write" }, { "form": "wipe" }, { "form": "give_up" }] }
+  }
+}

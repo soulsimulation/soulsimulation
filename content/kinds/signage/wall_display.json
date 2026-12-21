@@ -1,0 +1,63 @@
+{
+  "format": "souls-entry/1",
+  "kind": "eden:wall_display",
+  "owner": "thing",
+  "state": {
+    "words": { "n": 28, "type": "text", "default": null, "audience": { "rule": "everyone" } }
+  },
+  "links": {
+    "follows": { "n": 1, "from": "thing", "most": 1, "audience": { "rule": "everyone" } }
+  },
+  "points": {
+    "face": { "role": "contact", "at_mm": [0, 1500, 110] }
+  },
+  "geometry": {
+    "bounds_mm": [4200, 2800, 240],
+    "solids_mm": [[0, 0, 2100, 120, 0, 0, 2800]]
+  },
+  "forms": {
+    "show": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": { "words": { "type": "text" } },
+      "needs": [{ "need": "unlinked", "link": "follows", "says": "follows_notice" }],
+      "steps": [{ "step": "move", "move": "point", "at": "face", "from": "here" }],
+      "effects": [{ "change": "set", "field": "words", "to": { "arg": "words" }, "event": "shown" }]
+    },
+    "clear": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [],
+      "steps": [{ "step": "move", "move": "point", "at": "face", "from": "here" }],
+      "effects": [{ "change": "set", "field": "words", "to": null, "event": "cleared" }]
+    }
+  },
+  "motion": { "how": "fixed" },
+  "loose": { "ever": true },
+  "looks": {
+    "shape": {
+      "round": 0,
+      "shapes": [
+        { "kind": "box", "at": [0, 150, 0], "size": [4200, 300, 240], "tint": "base" },
+        { "kind": "box", "at": [0, 1550, 0], "size": [4200, 2500, 160], "tint": "frame" }
+      ],
+      "faces": [
+        { "shows": { "link": "follows", "field": "slide", "else": "words" }, "at": [0, 1550, 84], "width": 4000, "height": 2250, "lit": true, "bg": "#0b1020", "ink": "#f4f6ff", "off": "#07090f" }
+      ],
+      "palette": { "base": "#2a2c30", "frame": "#101216" },
+      "tags": ["signage", "media", "display", "wall", "screen"]
+    }
+  },
+  "text": {
+    "card": "A wall of lit panels: it shows the words of the thing it follows, or its own.",
+    "media": "media",
+    "led_wall": "led wall",
+    "video_wall": "video wall",
+    "follows_notice": "It is showing another thing's words now; its own are shown when it follows nothing.",
+    "howto_present": "From where you stand, point at the wall to show words on it, then clear it. While it follows a talk it shows the talk's slide."
+  },
+  "card": { "text": "card", "category": "media", "synonyms": ["led_wall", "video_wall"] },
+  "howtos": {
+    "present": { "text": "howto_present", "steps": [{ "form": "show" }, { "form": "clear" }] }
+  }
+}

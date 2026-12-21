@@ -28,12 +28,13 @@ import type { CoverFact } from '../gen-mesh/ground-cover-recipe.ts';
 import { kindState, type Fields } from './source/kinds-state.ts';
 import { setHeldKindResolver } from './held-kind.ts';
 import { forgetText, showText } from '../gen-mesh/kits/slide.ts';
+import { followedText, type Follow, type FollowKind } from './followed-text.ts';
 export { heldKindOf } from './held-kind.ts';
 
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; pos?: [number, number, number]; rot?: [number, number, number, number];
   def?: string; defBodies?: [string,string][]; slot?: number | null; slots?: number[][]; soul?: string | null; origin?: string; defines?: string; entry?: Uint8Array; tint?: [string, number][];
-  line?: number[][]; lineWidth?: number; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null>; solids?: number[][]; gone?: true };
+  line?: number[][]; lineWidth?: number; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null>; links?: [string, string][]; solids?: number[][]; gone?: true };
 type Msg = { t: 'part'; p: { nodes: NodeLike[]; removed: string[] } } | { t: 'snapshot'; s: { nodes: NodeLike[]; removed: string[] } } | { t: string };
 type Json = Record<string, unknown>;
 
@@ -106,18 +107,39 @@ export const drawnValue = (f: EntryField, v: unknown) => (f.type === 'int' && f.
  *  shows words), `bg`/`ink` while it does, `off` while the field is empty. Metres and radians here. */
 export type TextFace = { shows: string; at: [number, number, number]; w: number; h: number; pitch?: number; yaw?: number; lit: boolean; bg?: string; ink?: string; off?: string; slide: true };
 const HEX = /^#[0-9a-fA-F]{6}$/;
-/** The entry's text faces, each naming a text field of its state; a face that names none, or is malformed, is left out. */
+const IDENT = /^[a-z][a-z0-9_]*$/;
+/** #9130: a face's `shows` as the key its words are kept under: its own text field's name, or, for a face that follows
+ *  (`{"link", "field", "else"}`: field `field` of the thing its own thing's link names), `<link>.<field>` with what it
+ *  follows; null when it names neither. */
+function shown(shows: unknown, state: Json): { key: string; follow?: Follow } | null {
+  if (typeof shows === 'string') return obj(state[shows])?.type === 'text' ? { key: shows } : null;
+  const s = obj(shows);
+  if (!s || typeof s.link !== 'string' || typeof s.field !== 'string' || !IDENT.test(s.link) || !IDENT.test(s.field)) return null;
+  const own = typeof s.else === 'string' ? obj(state[s.else]) : null, key = `${s.link}.${s.field}`;
+  return { key, follow: { key, link: s.link, field: s.field, ...(own?.type === 'text' && typeof own.n === 'number' ? { else: own.n } : {}) } };
+}
+/** The entry's text faces, each naming a text field of its state, or (#9130) one of a thing it follows; a face that
+ *  names none, or is malformed, is left out. */
 export function textFaces(entry: Json): TextFace[] {
   const faces = obj(obj(entry.looks)?.shape)?.faces, state = obj(entry.state) ?? {};
   if (!Array.isArray(faces)) return [];
   return faces.flatMap((v) => {
-    const f = obj(v), field = f && typeof f.shows === 'string' ? obj(state[f.shows]) : null;
-    if (!f || field?.type !== 'text' || !point(f.at) || typeof f.width !== 'number' || typeof f.height !== 'number' || f.width <= 0 || f.height <= 0) return [];
+    const f = obj(v), named = f ? shown(f.shows, state) : null;
+    if (!f || !named || !point(f.at) || typeof f.width !== 'number' || typeof f.height !== 'number' || f.width <= 0 || f.height <= 0) return [];
     const angle = (x: unknown) => (typeof x === 'number' ? (x * Math.PI) / 180_000 : undefined), colour = (x: unknown) => (typeof x === 'string' && HEX.test(x) ? x : undefined);
-    const out: TextFace = { shows: f.shows as string, at: f.at.map(mm) as [number, number, number], w: mm(f.width), h: mm(f.height), lit: f.lit === true, slide: true };
+    const out: TextFace = { shows: named.key, at: f.at.map(mm) as [number, number, number], w: mm(f.width), h: mm(f.height), lit: f.lit === true, slide: true };
     for (const [k, x] of [['pitch', angle(f.pitch)], ['yaw', angle(f.yaw)], ['bg', colour(f.bg)], ['ink', colour(f.ink)], ['off', colour(f.off)]] as const) if (x !== undefined) (out as Record<string, unknown>)[k] = x;
     return [out];
   });
+}
+/** #9130: what the page knows of an entry for faces that follow: its text fields for everyone, by name, and its own
+ *  following faces (followed-text.ts). */
+export function followKind(entry: Json): FollowKind {
+  const state = obj(entry.state) ?? {}, faces = obj(obj(entry.looks)?.shape)?.faces;
+  const textFields = Object.fromEntries(Object.entries(state).flatMap(([k, v]) => { const f = obj(v); return f?.type === 'text' && typeof f.n === 'number' && obj(f.audience)?.rule === 'everyone' ? [[k, f.n]] : []; }));
+  const follows = (Array.isArray(faces) ? faces : []).flatMap((v) => { const s = shown(obj(v)?.shows, state); return s?.follow ? [s.follow] : []; })
+    .filter((f, i, all) => all.findIndex((g) => g.key === f.key) === i);
+  return { ...(Object.keys(textFields).length ? { textFields } : {}), ...(follows.length ? { follows } : {}) };
 }
 /** The def's make, palette and state from the entry's `looks.shape`, with its looks table; null when it has none. */
 function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; state: Json; tags: string[] } | null {
@@ -146,7 +168,7 @@ function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; 
  *  bounds as one box, named `…-box`, so a look that arrives later for the same kind is a new def. `plan`: the record is
  *  a building plan's (plan-entry.ts) and it draws only what stands for the plan: its marks, its frame (take-parts.ts
  *  `holderFrame`) or its bounds, never a model or kit parts of its own. */
-export function kindDef(full: string, bytes: Uint8Array): { def: StoredDef; model: string | null; plan?: true; fields?: Record<string, EntryField>; texts?: Record<string, number>; points?: Record<string, { role: string; at: [number, number, number] }> } | null {
+export function kindDef(full: string, bytes: Uint8Array): { def: StoredDef; model: string | null; plan?: true; fields?: Record<string, EntryField>; texts?: Record<string, number>; follow?: FollowKind; points?: Record<string, { role: string; at: [number, number, number] }> } | null {
   let entry: Json | null;
   try { entry = obj(JSON.parse(new TextDecoder().decode(bytes))); } catch { return null; }
   if (!entry || entry.format !== 'souls-entry/1') return null;
@@ -172,12 +194,13 @@ export function kindDef(full: string, bytes: Uint8Array): { def: StoredDef; mode
   const { budget: _b, ...hashable } = def;
   const fields = own ? Object.fromEntries(pictured(entry.state)) : undefined;
   // #5766: the text fields its faces show, by name, with their numbers (a node's `texts` are by number)
-  const texts = own ? Object.fromEntries(textFaces(entry).map((f) => [f.shows, Number((obj(entry.state)![f.shows] as Json).n)])) : {};
+  const followed = followKind(entry), following = new Set((followed.follows ?? []).map((f) => f.key));
+  const texts = own ? Object.fromEntries(textFaces(entry).filter((f) => !following.has(f.shows)).map((f) => [f.shows, Number((obj(entry.state)![f.shows] as Json).n)])) : {};
   const plan = !upload && (!shapes.length || g.frame === true) && planPlaces(entry) !== null;
   const cover = coverFact(entry.ground);
   return { def: { ...def, budget: { tris: 0, bytes: 0, textures: 0 }, hash: hashOf(hashable), ref: `${named}@1`, by: 'v2', born: 0 }, model: upload ? upload[1] : null, ...(plan ? { plan: true as const } : {}),
     ...(cover ? { cover } : {}),
-    ...(fields && Object.keys(fields).length ? { fields } : {}), ...(Object.keys(texts).length ? { texts } : {}),
+    ...(fields && Object.keys(fields).length ? { fields } : {}), ...(Object.keys(texts).length ? { texts } : {}), ...(followed.textFields || followed.follows ? { follow: followed } : {}),
     points: Object.fromEntries(Object.entries(obj(entry.points) ?? {}).flatMap(([name, value]) => { const p = obj(value); return p && typeof p.role === 'string' && point(p.at_mm) ? [[name, { role: p.role, at: p.at_mm.map(mm) as [number, number, number] }]] : []; })) };
 }
 
@@ -344,6 +367,10 @@ export class CreatorKinds {
   }
 
   /** The layer's id of a node: its own origin when the world's scene draws it, else the one this class gives it. */
+  /** #9130: what a kind's entry says of faces that follow (its text fields, its following faces), by the kind a node names. */
+  private followOf(kind: string): FollowKind | undefined {
+    return (this.defs.get(kind) ?? this.shapes.get(kind) ?? this.defs.get(plain(kind)) ?? this.shapes.get(plain(kind)))?.follow;
+  }
   private entityOf(id: string): string { const n = this.nodes.get(id); return n?.origin && layerDraws(n) ? n.origin : entityId(id); }
 
   /** Whether a node the stream still holds has this origin (a thing removed and placed again under it: the layer's still). */
@@ -385,6 +412,12 @@ export class CreatorKinds {
     for (const n of this.nodes.values()) {
       const e = n.origin && !n.origin.includes('/') ? (m.entities.get(n.origin) as { def?: string } | undefined) : undefined;
       if (e?.def && !this.oldDefs.has(plain(n.kind))) this.oldDefs.set(plain(n.kind), e.def);
+    }
+    // #9130: a face that follows another thing (a foyer screen, a talk) draws that thing's words as this stream holds
+    // them, whichever of the two the layer draws; one lookup a thing a pass, one redraw a face whose words changed
+    for (const [id, n] of this.nodes) {
+      const follows = n.gone ? undefined : this.followOf(n.kind)?.follows;
+      if (follows) for (const f of follows) this.onWords(this.entityOf(id), f.key, followedText(n, f, (o) => this.nodes.get(o), (k) => this.followOf(k)).words);
     }
     const live = new Set<string>();
     for (const [id, n] of this.nodes) {
