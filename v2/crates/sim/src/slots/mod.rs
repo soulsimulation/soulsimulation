@@ -1781,12 +1781,17 @@ impl Slots {
         self.at_home(thing, now, crate::links::boarding::CROSSING)
     }
 
-    /// #9075: when thing `thing`, moving on a course of its own, is next back at its home from world time `now` with a
-    /// crossing's time of its stop left, world µs; `None` for one on no course here, or whose course never brings it
-    /// back (a punt rowed out for good).
-    pub fn back_home(&self, thing: Id, now: Micros) -> Option<Micros> {
-        let (t, home) = self.moving.get(&thing)?;
-        home_back(t, *home, self.judged(now), crate::links::boarding::CROSSING)
+    /// #9075: when thing `thing`, moving on a course of its own, next rests at a stop from world time `now`, with a
+    /// crossing's time of that stop left ([`Slots::rests_on_course`]), world µs; `None` for one on no course here, or
+    /// whose course never stops that long.
+    pub fn next_rest(&self, thing: Id, now: Micros) -> Option<Micros> {
+        let (t, _) = self.moving.get(&thing)?;
+        let now = self.judged(now);
+        t.next(now, None, 16)
+            .into_iter()
+            .map(|stop| (stop.arrives.max(now), stop.leaves))
+            .find(|(from, leaves)| leaves.saturating_sub(*from) >= crate::links::boarding::CROSSING)
+            .map(|(from, _)| from)
     }
 
     /// #9075: whether thing `thing`, moving on a course of its own, is at rest at `now`: stopped at one of its stops

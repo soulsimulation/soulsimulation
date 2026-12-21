@@ -4446,27 +4446,27 @@ pub(crate) fn under_way(
     None
 }
 
-/// #9075: when node `node`, on a thing under way on its own course ([`under_way`]), is next back at that thing's home,
-/// with `now`: `None` when it is not under way, or its course never brings it back (then it is walked to).
+/// #9075: when node `node`, on a thing under way on its own course ([`under_way`]), next rests at a stop (`None` inside:
+/// never long enough to board), with `now`: `None` when it is not under way (then it is walked to).
 fn away_back(
     tree: &Tree,
     bodies: Option<&crate::bodies::Bodies>,
     node: Id,
     now: Micros,
-) -> Option<(Micros, Micros)> {
+) -> Option<(Option<Micros>, Micros)> {
     let slots = &bodies?.slots;
     let carrier = under_way(tree, Some(slots), node, now)?;
-    Some((slots.back_home(carrier, now)?, now))
+    Some((slots.next_rest(carrier, now), now))
 }
 
-/// #9075: the refusal of an act that would walk a body toward thing `carrier`, under way (#3603): when it is back, if
-/// its course brings it back, and the next step.
+/// #9075: the refusal of an act that would walk a body toward thing `carrier`, under way (#3603): when it next rests at
+/// a stop long enough to board, and the next step; one that never does is said so, with another way.
 fn under_way_refusal(slots: Option<&sim::slots::Slots>, carrier: Id, now: Micros) -> Refusal {
-    let back = slots.and_then(|s| s.back_home(carrier, now)).map_or_else(
-        || "; next: wait for it to stop, then ask again".to_owned(),
+    let back = slots.and_then(|s| s.next_rest(carrier, now)).map_or_else(
+        || "; it never rests at a stop long enough to board; next: choose a place or thing not on it".to_owned(),
         |t| {
             let s = (t.saturating_sub(now) + 999_999) / 1_000_000;
-            format!("; back at its stop at {t} us, in {s} s; next: wait for it, then ask again")
+            format!("; at rest at a stop at {t} us, in {s} s; next: wait for it, then ask again")
         },
     );
     let on = replica::world_model::show(carrier);
@@ -6956,8 +6956,21 @@ impl Acts {
                     }
                 }
             }
-            if let Ok(steps) = skills::form_runner::bind_with(entry, form, &all) {
-                for s in &steps {
+            // The walks as the run binds them: a move at a thing argument approached at that thing (#6980), and each
+            // stage of a long form (F11).
+            let (resolved, argument) = sim::reach::targets(entry, form, &all)
+                .map_or_else(|_| (entry.clone(), None), |(e, t)| (e, t));
+            let mut lists = match sim::forms::bind_stages(&resolved, form) {
+                Ok(Some(stages)) => stages.list.into_iter().map(|s| s.steps).collect(),
+                _ => skills::form_runner::bind_with(&resolved, form, &all)
+                    .map(|s| vec![s])
+                    .unwrap_or_default(),
+            };
+            for steps in &mut lists {
+                if let Some(t) = argument {
+                    sim::reach::approach_argument(steps, t);
+                }
+                for s in steps.iter() {
                     if let skills::form_runner::Step::WalkTo { on, .. } = s {
                         toward.push(on.unwrap_or(*node));
                     }

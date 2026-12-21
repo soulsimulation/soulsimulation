@@ -563,8 +563,25 @@ fn asked_by(
     tick: i64,
     to: i64,
 ) -> Option<(Result<Vec<u64>, String>, String)> {
+    asked_with(
+        run,
+        (soul, sequence),
+        (verb, target, BTreeMap::new()),
+        tick,
+        to,
+    )
+}
+
+/// [`asked_by`], with parameters `params`.
+fn asked_with(
+    run: &Run,
+    (soul, sequence): (Id, u64),
+    (verb, target, params): (&str, Id, BTreeMap<u64, Value>),
+    tick: i64,
+    to: i64,
+) -> Option<(Result<Vec<u64>, String>, String)> {
     let (tx, rx) = std::sync::mpsc::channel();
-    let bytes = intent_bytes(soul, sequence, verb, Some(target), BTreeMap::new());
+    let bytes = intent_bytes(soul, sequence, verb, Some(target), params);
     run.world
         .events
         .send(answers::Event::ArrivalAt {
@@ -1672,7 +1689,7 @@ fn i9075_a_thing_on_a_vessel_away_that_comes_back_is_waited_for() {
         "{answer:?}: {words}"
     );
     assert!(
-        words.contains("on a thing away from its stop: back at its stop at ")
+        words.contains("on a thing under way: at rest at a stop at ")
             && words.ends_with("next: wait for it, then ask again")
             && !words.contains("walk to it first"),
         "{words}"
@@ -1780,7 +1797,7 @@ fn i9075_a_walking_take_of_a_thing_under_way_is_refused_as_away() {
     );
     assert!(
         words.contains(&format!(
-            "{} is under way; back at its stop at ",
+            "{} is under way; at rest at a stop at ",
             replica::world_model::show(vessel())
         )) && words.ends_with("next: wait for it, then ask again"),
         "{words}"
@@ -1808,6 +1825,38 @@ fn i9075_a_rider_is_not_refused_for_the_thing_it_rides() {
     assert_ne!(
         answer.map(|_| ()),
         Err("boarding-frame-away".to_owned()),
+        "{words}"
+    );
+}
+
+/// #9075: the walk a move toward a thing argument makes goes to that argument (#6980), so it is the argument's carrier
+/// that is judged: the first walker asks the planter on the ground to `push` toward the can in the vessel, out on its
+/// course there and back and moving. Refused as away, the vessel named; the body is not walked.
+#[test]
+fn i9075_a_move_toward_a_thing_on_a_vessel_under_way_is_refused_as_away() {
+    let made = the_vessel_out_and_back;
+    let run = lockstep_kinds(made(), bodies, Mem::with(Vec::new()), entries());
+    let who = BTreeMap::from([(
+        1,
+        Value::Array(vec![Value::Array(vec![
+            Value::Bytes(b"who".to_vec()),
+            can_in_the_vessel().to_value(),
+        ])]),
+    )]);
+    let got = asked_with(&run, (w1(), 1), ("test:push", planter(), who), 100, 180);
+    run.stop();
+    println!("#9075 the first walker pushes toward the can in the vessel under way: {got:?}");
+    let (answer, words) = got.expect("the push ended within 4 s");
+    assert_eq!(
+        answer.map(|_| ()),
+        Err("boarding-frame-away".to_owned()),
+        "{words}"
+    );
+    assert!(
+        words.contains(&format!(
+            "{} is under way; at rest at a stop at ",
+            replica::world_model::show(vessel())
+        )),
         "{words}"
     );
 }

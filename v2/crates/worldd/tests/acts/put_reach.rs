@@ -731,10 +731,10 @@ fn i9075_a_put_onto_a_float_under_way_is_refused_as_away() {
     let (got, words, raft) = moored_on(true, plies, to, "i9075-moving");
     assert_eq!(got, Err("boarding-frame-away".to_owned()), "{words}");
     assert!(
-        words.contains(&format!(
-            "{} is under way",
+        words.ends_with(&format!(
+            "{} is under way; it never rests at a stop long enough to board; next: choose a place or thing not on it",
             replica::world_model::show(float())
-        )) && words.contains("next: wait for it"),
+        )),
         "{words}"
     );
     assert_eq!(raft, Some(ground()), "the raft is not moved");
@@ -744,9 +744,11 @@ fn i9075_a_put_onto_a_float_under_way_is_refused_as_away() {
 /// place is the berth riding a float under way: refused as away, as a put asked of the berth is; the raft not moved.
 #[test]
 fn i9075_a_place_chosen_on_a_float_under_way_is_refused_as_away() {
+    // Plying 1.5 m to and fro beside the raft at 0.5 m/s, a microsecond at each end: always under way, and always near
+    // enough that the place is chosen whatever the world's clock reads.
     let to = spot(0);
-    let from = Vec3::new(to.x + 30_000_000, 0, to.z);
-    let mut plies = once(from, to, 5_000_000, 0);
+    let from = Vec3::new(to.x + 1_500_000, 0, to.z);
+    let mut plies = once(from, to, 500_000, 0);
     plies.shape = replica::schedule::course::Shape::Loop;
     for s in &mut plies.stations {
         s.dwell = 1;
