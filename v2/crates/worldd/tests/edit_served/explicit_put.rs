@@ -792,3 +792,28 @@ fn explicit_put_whose_search_outlasts_its_deadline_says_the_world_is_still_looki
     unseated(&y, site, stock, slot);
     assert_eq!(where_is(&y.w, stock).0, Some(crew));
 }
+
+fn trial(tag: &str, legs: &[(i64, i64)]) {
+    let (mut y, crew, site, _, slot) = prepare_put(tag, false);
+    for (x, z) in legs {
+        y.walk(&[(0, (x - 450, z + 850)), (5, (x + 450, z - 850))], "a leg");
+    }
+    let expiry = (world_tick(&y.w) + 3) * TICK_US;
+    put_until(&mut y.hands[0], crew, (site, slot), expiry);
+    pass(&y.w, Duration::from_secs(1));
+    let late = socket_end(&mut y.hands[0].s);
+    println!("TRIAL {tag} first {} {}", late.reason, late.detail);
+    let put = BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slot))]);
+    y.hands[0].send("part:put", crew, put);
+    pass(&y.w, Duration::from_secs(5));
+    let got = socket_end(&mut y.hands[0].s);
+    println!("TRIAL {tag} again {} {}", got.reason, got.detail);
+}
+#[test]
+fn trial_a() { trial("tr-a", &[(-4_000, 5_000), (-500, 5_000)]); }
+#[test]
+fn trial_b() { trial("tr-b", &[(-4_000, -5_000), (-500, -5_000)]); }
+#[test]
+fn trial_c() { trial("tr-c", &[(-4_000, 5_000), (4_000, 5_000), (4_000, 0)]); }
+#[test]
+fn trial_d() { trial("tr-d", &[(-4_000, 4_000), (-1_000, 4_000)]); }
