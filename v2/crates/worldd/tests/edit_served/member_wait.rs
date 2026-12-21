@@ -169,8 +169,9 @@ fn a_put_stopped_by_a_body_says_that_body_and_the_wait_ends_when_it_goes() {
 }
 
 /// A body that is no member stands where a carrier of the lifted part would come to stand as its crew brings the part
-/// to where it goes in from. That carrier never gets to its place and the put is never asked; the build says so within
-/// 30 s of world time of the lift, on its own node as any other wait, the reason alone, and the carrier goes on.
+/// to where it goes in from. That carrier cannot get to its place: its follow ends (#8776), it stands holding the part,
+/// and the build says within 30 s of world time of the lift, on its own node as any other wait, that the part's way is
+/// blocked and by which body.
 #[test]
 fn a_build_stopped_on_its_approach_says_why() {
     let nowhere = Way {
@@ -179,6 +180,19 @@ fn a_build_stopped_on_its_approach_says_why() {
         other: Vec3::ZERO,
     };
     waits("member-wait-approach", Some((Blocker::Approach, nowhere)));
+}
+
+/// #8776: as [`a_build_stopped_on_its_approach_says_why`], and then the body on the carrier's place is asked to walk
+/// off by its own Soul, and does: the carrier, whose follow ended by name, no longer hems it in. Its place free, the
+/// carrier takes it with no new command, and the build goes on and seats the part.
+#[test]
+fn a_body_on_a_carriers_place_walks_off_and_the_carrier_takes_its_place() {
+    let nowhere = Way {
+        from: Vec3::ZERO,
+        to: Vec3::ZERO,
+        other: Vec3::ZERO,
+    };
+    waits("member-wait-taken", Some((Blocker::Taken, nowhere)));
 }
 
 /// #8143: a body that is no member stands over the loose part the build would take, where that part rises. The part is
@@ -256,6 +270,8 @@ pub(super) enum Blocker {
     Fixed,
     Body,
     Approach,
+    /// As `Approach`, and the body walks off (#8776).
+    Taken,
     /// A body over the loose part.
     Pickup,
 }
@@ -491,7 +507,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         }
         way.beside(match b {
             Blocker::Thing | Blocker::Fixed => 750_000,
-            _ => 520_000,
+            Blocker::Body | Blocker::Approach | Blocker::Taken | Blocker::Pickup => 520_000,
         })
     });
     eprintln!("{tag}: {blocked_by:?} beside {beside:?}");
@@ -536,6 +552,14 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             point(4_500_000, 3_000_000),
             point(4_500_000, -3_000_000),
         ]
+    } else if shut {
+        // Each carrier on its own end's side, so neither asks the one over the part to let it by.
+        [
+            point(7_000_000, -7_500_000),
+            point(2_500_000, -7_500_000),
+            point(1_022_000, 850_000),
+            point(-2_480_000, -850_000),
+        ]
     } else {
         [
             point(959_500, 1_448_000),
@@ -578,7 +602,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let stranger_at = match (blocker, beside) {
         (Some(Blocker::Body | Blocker::Pickup), Some(at)) => at,
         // Where the crew's second carrier would come to stand with the part lifted.
-        (Some(Blocker::Approach), _) => point(1_020_000, -850_000),
+        (Some(Blocker::Approach | Blocker::Taken), _) => point(1_020_000, -850_000),
         // Clear of the crew's way, and near enough to come under the held part before the ten seconds are up.
         _ if refused && shade => point(5_500_000, 0),
         _ if refused => point(2_400_000, 2_600_000),
@@ -822,7 +846,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         if blocker.is_none() && fitted {
             break;
         }
-        if blocker == Some(Blocker::Approach)
+        if matches!(blocker, Some(Blocker::Approach | Blocker::Taken))
             && blocked.is_none()
             && let Some(at) = lifted_at
         {
@@ -849,6 +873,19 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         }
         // While it waits, the build's node says why, as the event did.
         let live = served_copy(&w).0;
+        // The build's node names the body in the way, by its own words and as a fact, and never a carrier.
+        let names_the_stranger = |wait: &Wait| {
+            assert_eq!(looked(live.tree()).as_ref(), Some(wait), "{said:?}");
+            assert_eq!(wait.name, "part.way-blocked", "{wait:?}");
+            assert_eq!(wait.tested, Some(1), "tested against a body: {wait:?}");
+            assert_eq!(wait.body, Some(stranger), "the body in the way: {wait:?}");
+            assert_eq!(wait.thing, None, "{wait:?}");
+            let it = replica::world_model::show(stranger);
+            assert!(
+                wait.words.ends_with(&format!("needs room to pass {it}")),
+                "{wait:?}"
+            );
+        };
         match blocker {
             Blocker::Thing => {
                 assert_eq!(looked(live.tree()).as_ref(), Some(wait), "{said:?}");
@@ -1432,28 +1469,69 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 );
                 away = true;
             }
+            Blocker::Taken => {
+                names_the_stranger(wait);
+                // Nothing moved it while it stood there.
+                assert_eq!(body_at(&w, stranger), stood);
+                let ends: Vec<String> = logged_all(&w)
+                    .iter()
+                    .flat_map(|p| p.effects.iter())
+                    .flat_map(|e| {
+                        e.events
+                            .iter()
+                            .flatten()
+                            .filter(|ev| ev.name.as_str() == sim::host::restart::ORDER_ENDED)
+                            .map(move |ev| {
+                                format!(
+                                    "{} at {}: {:?}",
+                                    replica::world_model::show(e.envelope.node),
+                                    e.envelope.at,
+                                    ev.fields.get(&2)
+                                )
+                            })
+                    })
+                    .collect();
+                eprintln!(
+                    "{tag}: the body {} at {:?}, the crew {:?} at {:?}; orders ended {ends:?}",
+                    replica::world_model::show(stranger),
+                    stood,
+                    bodies.map(replica::world_model::show),
+                    bodies.map(|b| body_at(&w, b))
+                );
+                // On main this walk was refused `goal-unreachable`: the carrier crept on toward its place for good
+                // and hemmed the body in.
+                stranger_hand.walk_to(w.ground, point(-10_000_000, -2_000_000));
+                let got = socket_end(&mut stranger_hand.s);
+                let mut track: Vec<(i64, i64)> = Vec::new();
+                for part in &logged_all(&w)[cursor..] {
+                    if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+                        for (id, p, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                            if id == stranger {
+                                track.push((p.position.x / 1000, p.position.z / 1000));
+                            }
+                        }
+                    }
+                }
+                eprintln!(
+                    "{tag}: the body on the carrier's place walks off by {track:?} mm: {got:?}"
+                );
+                assert_eq!(got.kind, 1, "{tag}: the body walks off: {got:?}");
+                away = true;
+            }
             Blocker::Pickup => unreachable!("judged before the part is lifted"),
             Blocker::Approach => {
-                assert_eq!(looked(live.tree()).as_ref(), Some(wait), "{said:?}");
-                assert_eq!(wait.name, "member.crew-settling", "{wait:?}");
-                // The reason alone: what keeps the carrier from its place is not tested, so no fact and no body.
-                assert_eq!(wait.tested, None, "{wait:?}");
-                assert_eq!((wait.body, wait.thing), (None, None), "{wait:?}");
-                assert!(!wait.words.contains(&replica::world_model::show(stranger)));
-                // The crew still holds its part. This body's own walk off is refused `goal-unreachable` from where it
-                // stands by the carrier (seen on #8717), so how the wait ends is not shown here.
+                names_the_stranger(wait);
+                // The crew still holds its part, and nothing moved the body.
+                assert_ne!(where_is(&w, stock).0, Some(w.ground), "the crew holds it");
                 assert_eq!(body_at(&w, stranger), stood);
                 // A carrier asks to leave: nothing more is asked of its crew, and the build stops saying that the
-                // crew is settling.
+                // part's way is blocked.
                 crew[1].send("activity:leave", parent, BTreeMap::new());
                 let from = world_tick(&w);
                 loop {
                     pass(&w, Duration::from_millis(250));
                     let now = looked(served_copy(&w).0.tree());
-                    if now
-                        .as_ref()
-                        .is_none_or(|w| w.name != "member.crew-settling")
-                    {
+                    if now.as_ref().is_none_or(|w| w.name != "part.way-blocked") {
                         eprintln!("{tag}: after a carrier asked to leave: {now:?}");
                         break;
                     }
@@ -1582,11 +1660,16 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             assert!(away && fitted, "{said:?}");
             assert_eq!(in_slot(live.tree(), site, target), Some(stock));
         }
+        Blocker::Taken => {
+            // The carrier took its place again with no new command, and the build went on.
+            assert!(away && fitted, "{said:?}");
+            assert_eq!(in_slot(live.tree(), site, target), Some(stock));
+        }
         Blocker::Pickup => unreachable!("judged before the part is lifted"),
         Blocker::Approach => {
             assert!(!fitted);
             assert!(
-                looked(live.tree()).is_none_or(|w| w.name != "member.crew-settling"),
+                looked(live.tree()).is_none_or(|w| w.name != "part.way-blocked"),
                 "{blocked:?}"
             );
         }
