@@ -114,6 +114,9 @@ test('V13b A1: the session exchanges for a view token that reaches no address, l
     assert.equal(urls[0], 'http://127.0.0.1:7100/v1/account/view-token');
     assert.deepEqual([inits[0].cache, inits[0].credentials, inits[0].referrerPolicy], ['no-store', 'omit', 'no-referrer']);
     assert.equal(chooseFollow(g.owned, '0707.99'), '0707.10', 'the follow target is the account\'s own Soul');
+    assert.equal(inits[0].body, JSON.stringify({ name: 'Ada' }), 'no world named: the account\'s whole');
+    await exchange('http://127.0.0.1:7100/', { testName: 'Ada' }, post, 'eden');
+    assert.equal(inits[1].body, JSON.stringify({ name: 'Ada', world: 'eden' }), '#9081: the page\'s world, for a token of its grants alone');
     FakeSocket.made = [];
     const src = new SocketSource({ url: 'ws://127.0.0.1:7200/v2/ws', token: g.token, expires: g.expires, follow: chooseFollow(g.owned, null)!, WebSocket: FakeSocket as never });
     src.start({ pointer: () => {}, part: () => {}, error: (m) => console.error(m) });

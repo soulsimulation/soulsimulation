@@ -426,6 +426,22 @@ impl Pairing {
         })
     }
 
+    /// #9081: a warning, not a limit, when an account may hold more Souls (`DIRECTORYD_SOULS_PER_ACCOUNT`) than one
+    /// world's view token holds within the gateway's frame: such an account with them all in one world has its page's
+    /// sign-in there closed 1009. `None` when they fit.
+    pub fn view_token_warning(&self) -> Option<String> {
+        let frame = replica::intent_decode::LIMITS.frame_bytes as usize;
+        let fits = crate::accounts::view::souls_in_a_frame(frame);
+        (self.soul_cap > fits).then(|| {
+            format!(
+                "warning: DIRECTORYD_SOULS_PER_ACCOUNT is {}, but one world's view token holds {fits} Souls (and a creator \
+                 grant) within the gateway's {frame}-byte sign-in: a page of an account with more than {fits} in one world \
+                 cannot sign in there",
+                self.soul_cap
+            )
+        })
+    }
+
     /// Pairing as the program's arguments ask: off without `--pairing`.
     pub fn start(c: &crate::accounts::start::Config) -> Result<Option<Pairing>, rusqlite::Error> {
         c.pairing

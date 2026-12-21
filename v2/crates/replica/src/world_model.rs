@@ -596,8 +596,10 @@ fn full_pin(pin: &str) -> Option<(&str, &str)> {
 /// text. A world serves its header's pin of a kind whose definition its build changed (an entry the release brought
 /// up) under the build's rules (worldd `serve::adopt`); the text's kind lines are the build's, so the world's pin,
 /// which every thing placed before holds, is not among them. Each line keys `<pin>`'s kind under the world's pin as
-/// well, so a creator's copy checks a place in such a thing as the world does. Both pins are full and of one plain
-/// name; a line naming no kind of the text, or a world pin the text defines already, changes nothing.
+/// well, so a creator's copy checks a place in such a thing as the world does. A fork's pin that this build reads as
+/// its own revision is listed so too (worldd `serve::kept_revisions`, #9078), its kept line a comment. Both pins are
+/// full and of one plain name; a line naming no kind of the text, or a world pin the text defines already, changes
+/// nothing.
 pub fn take_revisions(text: &str, kinds: &mut BTreeMap<String, Kind>) -> Result<(), Refusal> {
     for line in text
         .lines()

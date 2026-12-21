@@ -274,9 +274,10 @@ impl Rules {
     /// build's, each with this build's definition (`worldd`'s `adopt`), in its loaded rules, which have no index: equal
     /// kinds, so the one definition is the entry.
     ///
-    /// #9050: a fork whose entry this build reads otherwise keeps the old reading under the fork's pin beside this
-    /// build's (`worldd`'s `kept_revisions`): two definitions. Rules that fix [`Rules::lends`] as built take the kind
-    /// their writes read; rules that fix none do not choose between two definitions.
+    /// #9050, #9078: a fork whose entry this build reads otherwise reads the fork's pin as this build's revision
+    /// (`worldd`'s `kept_revisions`), one definition under two pins. Where this build makes several revisions of the
+    /// name, the fork's pin keeps its old reading beside them: two definitions. Rules that fix [`Rules::lends`] as built
+    /// take the kind their writes read; rules that fix none do not choose between two definitions.
     fn borrowed(&self, tree: &Tree, node: Id) -> Option<&Kind> {
         let n = tree.node(tree.handle(node)?)?;
         let Some(Value::Text(entry)) = n.fields().get(&F_BORROWS) else {

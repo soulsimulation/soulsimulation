@@ -1867,9 +1867,28 @@ fn hands_free(
     Ok(())
 }
 
-/// #9084: whether `body`'s hands are on `part` with its crew ([`sim::slots::hands::on_load`]).
-fn holds_part(tree: &Tree, body: Id, part: Id) -> bool {
-    sim::slots::hands::on_load(tree, body).is_some_and(|on| on.load == part)
+/// #9096 (R107): crew `activity`'s `members` with the holders of the load its holds are on first, each at the end its
+/// hold has ([`grips::holders_first`]): its front and back as every step reads them. With no holds, as they joined.
+pub(crate) fn by_holders(
+    tree: &Tree,
+    activity: Id,
+    members: &[replica::activity::Member],
+) -> Vec<replica::activity::Member> {
+    let holds = holds_on(tree, activity);
+    let bodies: Vec<Id> = members.iter().map(|m| m.body).collect();
+    let Some(load) = holds.as_ref().map(|h| h.load) else {
+        return members.to_vec();
+    };
+    grips::holders_first(&bodies, holds.as_ref(), load)
+        .into_iter()
+        .filter_map(|b| members.iter().find(|m| m.body == b).cloned())
+        .collect()
+}
+
+/// #9096: the members of crew `activity` whose hands are on `part`, by its holds as B18 reads them
+/// ([`grips::holders_of`]); `None` when it has said no holds.
+fn holders_on(tree: &Tree, activity: Id, part: Id) -> Option<BTreeSet<Id>> {
+    grips::holders_of(holds_on(tree, activity).as_ref(), part)
 }
 
 /// Whether crew `activity` carries a load: lifted, or its lift or landing being written (#7128).
@@ -3525,26 +3544,25 @@ impl Engine {
                 // joined with its hands full is no holder, so the last holder lays the part down alone.
                 let kept_step = self.leave_waits.contains_key(&a.id);
                 // Where no member's hands are on it (a hold whose holds name nobody), every member present counts.
-                let alone = |members: &[replica::activity::Member], part: Option<Id>| {
-                    let here: Vec<Id> = members
-                        .iter()
-                        .map(|m| m.body)
-                        .filter(|b| c.body(*b).is_some())
-                        .collect();
-                    let on: Vec<Id> = here
-                        .iter()
-                        .copied()
-                        .filter(|b| part.is_some_and(|p| holds_part(&tree, *b, p)))
-                        .collect();
-                    match (kept_step, on.is_empty()) {
-                        (true, false) => on,
-                        _ => here,
-                    }
-                };
+                let alone =
+                    |activity: Id, members: &[replica::activity::Member], part: Option<Id>| {
+                        let here: Vec<Id> = members
+                            .iter()
+                            .map(|m| m.body)
+                            .filter(|b| c.body(*b).is_some())
+                            .collect();
+                        match part.and_then(|p| holders_on(&tree, activity, p)) {
+                            Some(on) if kept_step && here.iter().any(|b| on.contains(b)) => {
+                                here.into_iter().filter(|b| on.contains(b)).collect()
+                            }
+                            _ => here,
+                        }
+                    };
                 if a.verb == Verb::Unseat
                     && let Some(activity) = a.target
                     && let Some(members) = self.activities.members(activity)
-                    && let [m] = alone(members, param_id(&a.params, 1, "").ok()).as_slice()
+                    && let [m] =
+                        alone(activity, members, param_id(&a.params, 1, "").ok()).as_slice()
                     && *m == a.body
                 {
                     let part = param_id(&a.params, 1, "take-needs-a-part")?;
@@ -3575,22 +3593,25 @@ impl Engine {
                 if !members.iter().any(|m| m.body == a.body) {
                     return Err(refusal("not-a-member", show(a.body)));
                 }
-                // #9084: a kept leave's lay-down is carried by the members whose hands are on the part, never by a
-                // helper that holds nothing of it (its hands may be full).
-                let holders: Vec<_>;
-                let members = match (a.verb, kept_step) {
-                    (Verb::Unseat, true) => {
-                        let part = param_id(&a.params, 1, "take-needs-a-part")?;
-                        holders = members
-                            .iter()
-                            .filter(|m| holds_part(&tree, m.body, part))
-                            .cloned()
+                // #9084, #9096: a part its crew holds is taken by its holders first, as B18 reads them
+                // ([`grips::holders_first`]): its front and back are its first two holders, never a member that joined
+                // holding nothing of it. A kept leave's lay-down is carried by its holders alone, never by a helper
+                // (its hands may be full).
+                let ordered: Vec<_>;
+                let members = match param_id(&a.params, 1, "take-needs-a-part") {
+                    Ok(part) if a.verb != Verb::Put => {
+                        let holds = holds_on(&tree, activity);
+                        let bodies: Vec<Id> = members.iter().map(|m| m.body).collect();
+                        let on = grips::holders_of(holds.as_ref(), part).unwrap_or_default();
+                        let only = a.verb == Verb::Unseat
+                            && kept_step
+                            && members.iter().any(|m| on.contains(&m.body));
+                        ordered = grips::holders_first(&bodies, holds.as_ref(), part)
+                            .into_iter()
+                            .filter(|b| !only || on.contains(b))
+                            .filter_map(|b| members.iter().find(|m| m.body == b).cloned())
                             .collect();
-                        if holders.is_empty() {
-                            members
-                        } else {
-                            holders.as_slice()
-                        }
+                        ordered.as_slice()
                     }
                     _ => members,
                 };
@@ -4146,8 +4167,10 @@ impl Engine {
                 if !members.iter().any(|m| m.body == a.body) {
                     return Err(refusal("not-a-member", show(a.body)));
                 }
+                // R107: its front and back are its holders first, at the ends their holds have.
+                let members = by_holders(&tree, activity, members);
                 let crew = members.len();
-                let (front, back) = match members {
+                let (front, back) = match members.as_slice() {
                     [f, b, ..] => (f.body, b.body),
                     _ => return Err(refusal("carry-needs-two", show(activity))),
                 };
@@ -5004,7 +5027,7 @@ impl Engine {
     }
 
     /// Says who holds which grip of `load`, riding `activity`'s slot as it is now on `tree` (#5067, [`grips::assign`]):
-    /// its first two members its front and back, `sides` its side carriers and their places, in [`grips::CARRY`] from
+    /// its first two holders its front and back ([`Engine::holds_for`], #9096), `sides` its side carriers and their places, in [`grips::CARRY`] from
     /// `by`'s time. A load of no grips has no holds. A failure is said and changes nothing: the carry goes on.
     fn grip(
         &mut self,
@@ -5024,7 +5047,7 @@ impl Engine {
                 .place()
                 .ok_or_else(|| refusal("carry-grips", show(load)))?;
             let held = (at.position, at.orientation);
-            let holds = self.holds_for(activity, n.kind().as_str(), held, sides)?;
+            let holds = self.holds_for(tree, activity, (load, n.kind().as_str()), held, sides)?;
             Ok(Holds {
                 load,
                 phase: phase.to_owned(),
@@ -7407,11 +7430,14 @@ impl Engine {
             .opened_on(tree, activity)
             .or_else(|| named_load(tree, activity))
             .ok_or_else(|| refusal("crew.no-load", show(activity)))?;
-        let members = self
-            .activities
-            .members(activity)
-            .ok_or_else(|| refusal("activity-missing", show(activity)))?;
-        let (front, back) = match members {
+        let members = by_holders(
+            tree,
+            activity,
+            self.activities
+                .members(activity)
+                .ok_or_else(|| refusal("activity-missing", show(activity)))?,
+        );
+        let (front, back) = match members.as_slice() {
             [f, b, ..] => (f.body, b.body),
             _ => return Err(refusal("carry-needs-two", show(activity))),
         };
@@ -7966,12 +7992,14 @@ impl Engine {
                 // #9084: a member of the crew whose hands are not on the part (a helper that joined with them full)
                 // is named, with the step it takes: no other Soul need join.
                 let idle: BTreeSet<Id> = sim::slots::hands::on_load(tree, holder)
-                    .and_then(|on| self.activities.members(on.activity))
-                    .map(|ms| {
-                        ms.iter()
-                            .map(|m| m.body)
-                            .filter(|b| *b != holder && !holds_part(tree, *b, part))
-                            .collect()
+                    .and_then(|on| {
+                        let named = holders_on(tree, on.activity, part).unwrap_or_default();
+                        self.activities.members(on.activity).map(|ms| {
+                            ms.iter()
+                                .map(|m| m.body)
+                                .filter(|b| *b != holder && !named.contains(b))
+                                .collect()
+                        })
                     })
                     .unwrap_or_default();
                 // R101: one body named, one that everyone may see, else "someone"; its next step an act that works.
@@ -8600,15 +8628,25 @@ impl Engine {
     /// none for a kind that states no grips.
     fn holds_for(
         &self,
+        tree: &Tree,
         activity: Id,
-        kind: &str,
+        (load, kind): (Id, &str),
         held: (Vec3, replica::pose::Quat),
         sides: &[(Id, [i64; 2])],
     ) -> R<Vec<grips::Hold>> {
-        let (front, back) = match self.activities.members(activity) {
-            Some([f, b, ..]) => (f.body, b.body),
-            _ => return Err(refusal("carry-grips", show(activity))),
-        };
+        // #9096: its first two holders, as the take chose its ends ([`grips::holders_first`]).
+        let bodies: Vec<Id> = self
+            .activities
+            .members(activity)
+            .unwrap_or_default()
+            .iter()
+            .map(|m| m.body)
+            .collect();
+        let (front, back) =
+            match grips::holders_first(&bodies, holds_on(tree, activity).as_ref(), load)[..] {
+                [f, b, ..] => (f, b),
+                _ => return Err(refusal("carry-grips", show(activity))),
+            };
         match (self.grips.for_kind(kind), self.loads.for_kind(kind)) {
             (Some(g), Some(l)) => grips::assign(g, l, held, front, back, sides),
             _ => Ok(Vec::new()),
@@ -8652,7 +8690,7 @@ impl Engine {
         let Some(n) = tree.handle(load).and_then(|h| tree.node(h)) else {
             return Ok(());
         };
-        let holds = self.holds_for(ready.activity, n.kind().as_str(), held, sides)?;
+        let holds = self.holds_for(tree, ready.activity, (load, n.kind().as_str()), held, sides)?;
         let carriers = holds.iter().map(|h| (h.body, h.needs()));
         hands_free(c, tree, &self.rules, load, carriers)
     }

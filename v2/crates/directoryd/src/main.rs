@@ -60,6 +60,9 @@ fn main() {
         eprintln!("directoryd: refusing to start: the pairing store: {e}");
         std::process::exit(2)
     });
+    if let Some(warning) = pairing.as_ref().and_then(|p| p.view_token_warning()) {
+        eprintln!("directoryd: {warning}");
+    }
     let listener = match TcpListener::bind(config.listen) {
         Ok(l) => l,
         Err(e) => {
