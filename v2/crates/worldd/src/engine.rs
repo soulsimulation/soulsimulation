@@ -844,13 +844,13 @@ pub struct Engine {
     /// Leaves taken that wait while bodies outside the crew stand where the carry they break off would set its load
     /// down (#7250), by intent: the crew.
     leave_waits: BTreeMap<Id, Id>,
-    /// The last reported reason a joined build waits, cleared when it changes.
     /// #6034: each crew's way with room for its part, those asked since the last call to [`Engine::routes_asked`], how
     /// many were ever asked, and whether nobody searches them (the way thread is gone).
     routes: route::Routes,
     routes_asked: Vec<CrewAsk>,
     route_number: u64,
     no_routes: bool,
+    /// The last reported reason a joined build waits, cleared when it changes.
     build_waits: BTreeMap<Id, steps::BuildWait>,
     /// The active ordinary place walk that clears a joined crew's loaded approach.
     joined_clearances: BTreeMap<Id, steps::JoinedClearance>,

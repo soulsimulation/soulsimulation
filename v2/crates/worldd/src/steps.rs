@@ -3797,9 +3797,10 @@ impl Engine {
         }
     }
 
-    /// The world sets `crew`'s part down and passes its place over, there being no way to it (#6034): what the build says of it from now on. The
-    /// `reason` itself while the set-down is asked and not yet begun: where the part would rest is judged off the clock
-    /// first, and a member's join is no open request, so nothing runs that set-down again but the next pass.
+    /// The world sets `crew`'s part down and passes its place over, there being no way to it (#6034): what the build says
+    /// of it from now on. The `reason` itself while the set-down is asked and not yet begun: where the part would rest is
+    /// judged off the clock first, and a member's join is no open request, so nothing runs that set-down again but the
+    /// next pass.
     #[allow(clippy::too_many_arguments)]
     fn pass_over(
         &mut self,
