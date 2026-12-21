@@ -1530,6 +1530,95 @@ fn building(
     }
 }
 
+/// #9202: the last beam of a deck slides 1.8 m to its place past a Soul who stands beside it, where the holder of a
+/// frame stands. Taken at once the slide covers that Soul; the beam itself never comes near. It is seated with the Soul
+/// still there, and the build never says that the Soul is in the way.
+#[test]
+fn a_long_beam_slides_past_a_soul_it_never_comes_near() {
+    let file = "construction/deck_single.json";
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let plan = pinned(
+        &kinds.join(file),
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+    );
+    let slots = plan.get("slots").unwrap().obj().unwrap();
+    let (last, piece) = (number(slots, "beam_1_low_r"), "beam_1_low_r");
+    let mut stood = None;
+    let b = building(
+        "slide-past-a-soul",
+        (file, slots),
+        |_| {},
+        None,
+        |w, stock, opener, edit| {
+            let site = |dx: i64, dz: i64| {
+                let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+                Vec3::new((x + dx) * 1000, 0, (z + dz) * 1000)
+            };
+            // The frames and the three other beams stand in their places, and nothing else is there to be built with.
+            let live = served_copy(w).0;
+            let nodes = live.tree().to_state().nodes;
+            let mut plans = nodes
+                .iter()
+                .filter(|(_, n)| n.kind.as_str().starts_with("mars:deck_single@"));
+            let plan = *plans.next().unwrap().0;
+            let (_, rules) = served_copy(w);
+            let others = stock.iter().filter(|(label, _)| *label != piece);
+            let mut ops: Vec<Op> = others
+                .map(|(_, id)| Op::Remove {
+                    node: Ref::Node(*id),
+                })
+                .collect();
+            for k in 1..last {
+                let mut op = on_ground(w, &rules, slot_kind(&slots[k as usize - 1].1), (0, 0));
+                let Op::Place {
+                    name, parent, at, ..
+                } = &mut op
+                else {
+                    unreachable!()
+                };
+                (*name, *parent) = (k, Ref::Node(plan));
+                at.slot = Some(k);
+                at.position = Vec3::ZERO;
+                at.support = Support::Slot;
+                ops.push(op);
+            }
+            edit(&ops);
+            edit(&[Op::Move {
+                node: Ref::Node(stock[piece]),
+                at: Spot {
+                    slot: None,
+                    position: site(2_400, 300),
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: w.ground,
+                        height: 0,
+                    },
+                },
+            }]);
+            opener.walk_to(w.ground, site(300, 1_800));
+            assert_eq!(socket_end(&mut opener.s).kind, 1, "SETUP: it stands there");
+            stood = Some(body_at(w, body_of(w, opener.soul)));
+        },
+    );
+    let w = &b.w;
+    let beside = body_of(w, b.opener.soul);
+    let from = world_tick(w);
+    while in_slot(served_copy(w).0.tree(), b.site, last).is_none() {
+        assert!(
+            world_since(w, from) < Duration::from_secs(90),
+            "the beam is not seated: {:?}",
+            waits_since(w, 0, b.parent)
+        );
+        pass(w, Duration::from_millis(250));
+    }
+    assert_eq!(Some(body_at(w, beside)), stood, "the Soul never moved");
+    let named = waits_since(w, 0, b.parent)
+        .into_iter()
+        .filter(|(_, said)| said.body == Some(beside))
+        .collect::<Vec<_>>();
+    assert!(named.is_empty(), "{named:?}");
+}
+
 /// The stool in the world, if there is one.
 fn stool_in(w: &Seeded) -> Option<Id> {
     let nodes = served_copy(w).0.tree().to_state().nodes;
