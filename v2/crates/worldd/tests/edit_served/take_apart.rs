@@ -526,6 +526,19 @@ fn i7793_a_beam_whose_ground_is_taken_comes_down_once_it_is_clear_and_its_crew_c
         a.y0 >= b.y1 || b.y0 >= a.y1 || !sim::activity::carry::overlap(&a.ring, &b.ring),
         "the released beam crosses the pile"
     );
+    // #9306: the only raised support at this pile is the axis-aligned block.
+    // Mere contact with one end leaves the beam's centre over air.
+    if a.y0 != 0 {
+        assert_eq!(a.y0, b.y1);
+        for axis in 0..2 {
+            let middle = a.ring[0][axis].midpoint(a.ring[2][axis]);
+            let extent = b.ring.map(|p| p[axis]);
+            assert!(
+                (*extent.iter().min().unwrap()..=*extent.iter().max().unwrap()).contains(&middle),
+                "axis {axis}: beam middle {middle} outside support {extent:?}"
+            );
+        }
+    }
 }
 
 /// A standing frame cannot be assigned to holders or named in a shared wait if it is private.
