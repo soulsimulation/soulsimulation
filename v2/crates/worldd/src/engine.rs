@@ -1974,9 +1974,9 @@ fn feed_out(
             continue;
         };
         let material = material.seen_from(floor);
-        let seat = t.from;
+        let rest = t.from;
         let clear = |_: &Tree, a: (Vec3, replica::pose::Quat), b: (Vec3, replica::pose::Quat)| {
-            let (place, hands) = if b == seat { (b, a) } else { (a, b) };
+            let (place, hands) = if b == rest { (b, a) } else { (a, b) };
             match sim::assembly::straight(&material, &held, floor, place, hands)? {
                 None => Ok(()),
                 Some(_) => Err(crate::assembly::way_blocked(
