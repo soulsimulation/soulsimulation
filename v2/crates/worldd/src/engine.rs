@@ -1999,6 +1999,7 @@ fn feed_out(
             clear: &clear,
             straight: &|_, _, _| Ok(()),
             planned: &|_, _, _, _| None,
+            meets: &|_, _, _| false,
             bears: &bears,
             walk: &walk,
             radius: &radius,
