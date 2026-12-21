@@ -114,7 +114,7 @@ pub(super) fn near_chord(a: Vec3, b: Vec3, p: Vec3, room: i64) -> bool {
 /// level (just inside a doorway) counts, one a storey up or down does not.
 ///
 /// #9224: one in a place is where the thing's entry puts it, too (`places`); where that is not known, it is left out.
-fn check_turn_room(
+pub(super) fn check_turn_room(
     tree: &Tree,
     c: &Controller,
     ground: Id,

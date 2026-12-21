@@ -798,7 +798,6 @@ fn i9224_a_soul_seated_by_its_entry_under_a_load_is_named() {
     clock.to(146);
     let (rule, words) = refused(&turn);
     assert_eq!(rule, "carry-turn-way-occupied", "{words}");
-    assert!(words.contains(&who), "names who sits there: {words}");
     assert_eq!(held(&clock).0, holding, "the crew holds the load still");
 
     let away = point(Vec3::new(comer_from().x, 0, comer_from().z + 1_000_000));

@@ -13166,13 +13166,18 @@ mod one_frame_tests {
         );
         // #9224: one seated in a place its thing lists no point for is under it where the thing's entry puts it, and in
         // nobody's way where nothing says where the place is.
-        for (who, slot) in [(id(), 9), (id(), 10)] {
+        // The same for a carrier's way in a turn, here from its place to theirs (`by` stands there too, as a carrier).
+        let ways = [(front, vec![f, x.point(near).unwrap()]), (by, Vec::new())];
+        for (who, slot) in [(id(), 10), (id(), 9)] {
             let mut b = body(who, floor, Vec3::ZERO);
             b.pose.frame.slot = Some(slot);
             b.pose.support = Support::Slot;
             c.add(family(), b).expect("added");
             let found = under(&c, tree, (ground, f.y), &outline, &crew, places);
             assert_eq!(found.contains(&who), slot == 9, "place {slot}");
+            let turn = turning::check_turn_room(tree, &c, ground, &ways, places);
+            let named = turn.is_err_and(|r| r.detail.contains(&show(who)));
+            assert_eq!(named, slot == 9, "place {slot}: in a turn's way");
         }
         let on = Onto::of(ground);
         assert_eq!(beside_in(tree, &c, (&on, f.y), above), None);
