@@ -926,8 +926,11 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     .iter()
                     .flat_map(|p| p.effects.iter())
                     .flat_map(|e| {
-                        e.events.iter().flatten().filter_map(move |ev| {
-                            (ev.name.as_str() == sim::host::restart::ORDER_ENDED).then(|| {
+                        e.events
+                            .iter()
+                            .flatten()
+                            .filter(|ev| ev.name.as_str() == sim::host::restart::ORDER_ENDED)
+                            .map(move |ev| {
                                 format!(
                                     "{} at {}: {:?}",
                                     replica::world_model::show(e.envelope.node),
@@ -935,7 +938,6 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                                     ev.fields.get(&2)
                                 )
                             })
-                        })
                     })
                     .collect();
                 eprintln!(
