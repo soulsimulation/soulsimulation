@@ -1593,3 +1593,180 @@ fn i9056_an_order_effect_with_a_bare_text_is_caught() {
     w.orders
         .write(&order, 0, super::WAITS, vec![(3, Value::Text(bare))]);
 }
+
+/// #9143: a line for a role. The act at the head is one the world does not commit, so the order names the role it
+/// waits for. When the world says the role has room the head is offered the act once, with the time the offer stands
+/// until, and keeps its spot; nothing is taken for it. A head that sends nothing is ended by name when the offer
+/// lapses and the next is offered; one that sends the act is done, and the role is kept for it until the world sees
+/// it hold the role. Each body is told its place when it joins and when it changes.
+#[test]
+fn i9143_the_head_of_a_line_for_a_role_is_offered_its_act_and_lapses_if_it_sends_nothing() {
+    let mut w = world();
+    let chair = w.chair;
+    let bodies: Vec<Id> = (0..3).map(|i| w.body(-6_000 + i * 3_000, -6_000)).collect();
+    let role = |most: u64| {
+        vec![
+            (1, Value::Text(name("eden:join_in"))),
+            (2, Value::Text(name("eden:member"))),
+            (3, Value::Uint(most)),
+        ]
+    };
+    // An act the world does not commit names its role; a role is a link's name and how many it takes.
+    let bare = w.intent(
+        bodies[0],
+        "souls:queue",
+        Some(chair),
+        vec![(1, Value::Text(name("eden:join_in")))],
+        600_000_000,
+    );
+    assert!(w.accept(&bare).is_err(), "no role named");
+    let half = w.intent(
+        bodies[0],
+        "souls:queue",
+        Some(chair),
+        role(1)[..2].to_vec(),
+        600_000_000,
+    );
+    assert!(w.accept(&half).is_err(), "a role without how many");
+    let mut orders = Vec::new();
+    for b in &bodies {
+        let i = w.intent(*b, "souls:queue", Some(chair), role(1), 600_000_000);
+        orders.push(w.accept(&i).expect("waits in line"));
+    }
+    // One thing has one line for one role.
+    let other = w.body(6_000, -6_000);
+    let sitter = w.intent(
+        other,
+        "souls:queue",
+        Some(chair),
+        vec![(1, Value::Text(name("souls:sit")))],
+        600_000_000,
+    );
+    assert_eq!(
+        w.accept(&sitter).unwrap_err().name,
+        "order-line-role",
+        "a line to sit at a thing others wait at for a role"
+    );
+    assert_eq!(w.orders.role_lines().len(), 1);
+    for _ in 0..40 {
+        assert!(w.tick().is_empty());
+    }
+    let told = |w: &World, name: &str, order: Id| -> Vec<BTreeMap<u64, Value>> {
+        w.orders
+            .log
+            .iter()
+            .map(event)
+            .filter(|ev| ev.name.as_str() == name && read_id(&ev.fields[&1]).ok() == Some(order))
+            .map(|ev| ev.fields.clone())
+            .collect()
+    };
+    let places = |w: &World, order: Id| -> Vec<u64> {
+        told(w, super::PLACE, order)
+            .iter()
+            .filter_map(|f| match f.get(&2) {
+                Some(Value::Uint(n)) => Some(*n),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(
+        orders.iter().map(|o| places(&w, *o)).collect::<Vec<_>>(),
+        [[1], [2], [3]],
+        "each is told its place once"
+    );
+    assert!(told(&w, TAKE, orders[0]).is_empty(), "no room, no offer");
+
+    // The role has room: the head is offered its act, once, and nothing is taken for it.
+    let free = |w: &mut World| {
+        w.orders.freed(
+            &W {
+                floor: w.floor,
+                slots: &w.slots,
+                gone: false,
+            },
+            chair,
+        );
+    };
+    free(&mut w);
+    let offered_at = w.now;
+    for _ in 0..40 {
+        assert!(w.tick().is_empty(), "the world commits nothing");
+    }
+    let offer = told(&w, TAKE, orders[0]);
+    assert_eq!(offer.len(), 1, "offered once: {offer:?}");
+    assert_eq!(offer[0].get(&3), Some(&Value::Text(name("eden:join_in"))));
+    let Some(Value::Uint(until)) = offer[0].get(&5) else {
+        panic!("the offer says until when: {offer:?}");
+    };
+    let until = Micros::try_from(*until).unwrap();
+    assert!(
+        until >= offered_at + super::OFFER && until <= offered_at + super::OFFER + 100_000,
+        "it stands 20 s: offered at {offered_at}, until {until}"
+    );
+    assert!(w.orders.offered(bodies[0], chair));
+    assert!(!w.orders.offered(bodies[1], chair));
+    assert!(w.orders.open(bodies[0]).is_some(), "the head still waits");
+
+    // The head sends nothing: at the offer's end it is out, by name, and the next is offered.
+    while w.now < until + 100_000 {
+        assert!(w.tick().is_empty());
+    }
+    assert_eq!(
+        w.ends().get(&orders[0]).map(String::as_str),
+        Some(super::LAPSED)
+    );
+    assert_eq!(w.orders.line(chair), bodies[1..]);
+    assert_eq!(places(&w, orders[1]), [2, 1], "told it is first");
+    assert_eq!(places(&w, orders[2]), [3, 2]);
+    assert_eq!(told(&w, TAKE, orders[1]).len(), 1, "the next is offered");
+
+    // The next sends its act: its order is done and the role kept for it; the last is not offered meanwhile.
+    let world = W {
+        floor: w.floor,
+        slots: &w.slots,
+        gone: false,
+    };
+    assert!(!w.orders.took(&mut w.c, &world, bodies[2], chair, w.now));
+    assert!(w.orders.took(&mut w.c, &world, bodies[1], chair, w.now));
+    assert_eq!(w.ends().get(&orders[1]).map(String::as_str), Some(DONE));
+    assert_eq!(w.orders.taker(chair).map(|t| t.0), Some(bodies[1]));
+    for _ in 0..40 {
+        assert!(w.tick().is_empty());
+    }
+    assert_eq!(places(&w, orders[2]), [3, 2, 1]);
+    assert!(
+        told(&w, TAKE, orders[2]).is_empty(),
+        "not offered while the one before it takes the role"
+    );
+    // The world sees it hold the role, and that the role still has room (it takes more than one here).
+    w.orders.settled(chair);
+    for _ in 0..4 {
+        assert!(w.tick().is_empty());
+    }
+    assert_eq!(
+        told(&w, TAKE, orders[2]).len(),
+        1,
+        "then the last is offered"
+    );
+    // The role is taken again before it answers: its offer is withdrawn, and made anew when there is room.
+    let world = W {
+        floor: w.floor,
+        slots: &w.slots,
+        gone: false,
+    };
+    w.orders.taken(&world, chair);
+    assert!(!w.orders.offered(bodies[2], chair));
+    let end = w.now + super::OFFER + 2_000_000;
+    while w.now < end {
+        assert!(w.tick().is_empty());
+    }
+    assert!(
+        w.orders.open(bodies[2]).is_some(),
+        "it does not lapse while there is no room"
+    );
+    free(&mut w);
+    for _ in 0..4 {
+        assert!(w.tick().is_empty());
+    }
+    assert_eq!(told(&w, TAKE, orders[2]).len(), 2, "offered again");
+}

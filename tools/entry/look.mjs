@@ -111,7 +111,9 @@ export function textFacesOf(entry) {
   // #9130: a face that follows a thing (`shows: {"link", "field"}`) keeps its words under `<link>.<field>`
   // #9129: a face that shows one slide of a deck (`shows: {"field", "slide"}`) keeps its words under the deck's field
   const key = s => (typeof s === 'string' ? (entry.state?.[s]?.type === 'text' ? s : null) : s && typeof s.link === 'string' && typeof s.field === 'string' ? `${s.link}.${s.field}`
-    : s && typeof s.field === 'string' && entry.state?.[s.field]?.type === 'text' ? s.field : null);
+    : s && typeof s.field === 'string' && entry.state?.[s.field]?.type === 'text' ? s.field
+    // #8654: a board face keeps its words under `board`
+    : s && typeof s.board === 'object' && s.board ? 'board' : null);
   return (entry.looks?.shape?.faces ?? []).filter(f => key(f?.shows) !== null && Array.isArray(f.at) && f.at.length === 3 && f.width > 0 && f.height > 0)
     .map(f => Object.fromEntries(Object.entries({shows: key(f.shows), at: metres(f.at), w: f.width / 1000, h: f.height / 1000, pitch: rad(f.pitch), yaw: rad(f.yaw), lit: f.lit === true, bg: hex(f.bg), ink: hex(f.ink), off: hex(f.off), slide: true}).filter(([, v]) => v !== undefined)));
 }

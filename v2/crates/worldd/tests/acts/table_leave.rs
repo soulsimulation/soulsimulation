@@ -29,6 +29,15 @@ pub(super) fn second_table() -> Id {
     id(760)
 }
 
+/// #9143: the conference's question stand, 5 m east of the table ([`Game::with_stand`]).
+pub(super) fn question_stand() -> Id {
+    id(790)
+}
+
+pub(super) fn stand_at() -> Vec3 {
+    Vec3::new(table_at().x + 5_000_000, 0, table_at().z)
+}
+
 pub(super) fn second_at() -> Vec3 {
     Vec3::new(table_at().x - 4_000_000, 0, table_at().z)
 }
@@ -85,8 +94,30 @@ pub(super) struct Game {
     /// Where each player stands as built, and whether the world has the closed locker ([`Game::standing`]).
     starts: Vec<Vec3>,
     locker: bool,
-    /// #8934: whether the world has a second table ([`Game::two_tables`]).
-    second: bool,
+    /// What else stands in the world.
+    more: More,
+}
+
+/// What stands beside the table.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum More {
+    Nothing,
+    /// #8934: a second table ([`Game::two_tables`]).
+    Table,
+    /// #9214: content's band ([`Game::band`]).
+    Band,
+    /// #9143: content's question stand ([`Game::with_stand`]).
+    Stand,
+}
+
+/// #9214: content's band (`content/kinds/music/band.json`, read as written, as `test:circle`), its leader's place slot 1;
+/// the table's seats are its listeners'. It stands off the table's middle, so no two seats are as near it.
+pub(super) fn band() -> Id {
+    id(770)
+}
+
+pub(super) fn band_at() -> Vec3 {
+    Vec3::new(table_at().x - 6_000_000, 0, table_at().z - 1_500_000)
 }
 
 /// #8941: a closed container whose owners alone see into it ([`Game::standing`]).
@@ -107,6 +138,8 @@ pub(super) enum Shut {
     GroundIs(&'static [usize]),
     /// The sofa itself is a locker player `k` owns, on the open ground.
     SofaIs(usize),
+    /// #9143: the question stand stands in a locker those players own, on the open ground.
+    StandIn(&'static [usize]),
 }
 pub(super) fn locker() -> Id {
     id(750)
@@ -130,6 +163,39 @@ fn sit_and_count() -> String {
     .to_owned()
 }
 
+/// #9214: forms only these tests' table has. `sit_if_clear` seats the actor and needs nobody's card on top;
+/// `sit_on_top` seats it and puts it on top, as a seat's form that takes nothing else of the table; `clear_away` takes
+/// the table out of the world.
+fn walkers_forms() -> String {
+    let sit = |name: &str, need: &str, link: &str| {
+        format!(
+            r#"    "{name}": {{
+      "who": "anyone", "starts": "act",
+      "takes": {{ "seat": {{ "type": "slot", "select": {{ "of": "free_slots", "in": "this", "anchor": "me", "order": "nearest", "rank": 1 }} }} }},
+      "needs": [{need}{{ "need": "slot_free", "slot": {{ "arg": "seat" }} }}],
+      "steps": [{{ "step": "walk_to", "point": {{ "arg": "seat" }} }}, {{ "step": "sit", "slot": {{ "arg": "seat" }} }}],
+      "effects": [
+        {{ "change": "link", "link": "{link}", "from": "actor", "event": "joined_the_game" }},
+        {{ "change": "reparent", "what": "actor", "into": {{ "arg": "seat" }}, "event": "sat_down" }}
+      ]
+    }},
+"#
+        )
+    };
+    let clear = r#"{ "need": "unlinked", "link": "top" }, "#;
+    let away = r#"    "clear_away": {
+      "who": "anyone", "starts": "act", "needs": [], "steps": [],
+      "effects": [{ "change": "remove", "what": "this", "event": "cleared_away" }]
+    },
+"#;
+    [
+        sit("sit_if_clear", clear, "player"),
+        sit("sit_on_top", "", "top"),
+        away.to_owned(),
+    ]
+    .concat()
+}
+
 /// The table's world on `store`'s log, from `initial`, its players standing at `starts` as built, with the closed
 /// locker's entry when `locker`.
 fn opened(
@@ -137,10 +203,13 @@ fn opened(
     store: &Mem,
     starts: &[Vec3],
     locker: bool,
-    second: bool,
+    more: More,
 ) -> answers::World {
+    const STAND: &str =
+        include_str!("../../../../../content/kinds/conference/conference_question.json");
     const TABLE: &str = include_str!("../../../../../content/kinds/games/card_table.json");
     const HAND: &str = include_str!("../../../../../content/kinds/games/table_hand.json");
+    const BAND: &str = include_str!("../../../../../content/kinds/music/band.json");
     let at = table_at();
     let hand = fullname(CAN);
     let table = parse(
@@ -153,7 +222,11 @@ fn opened(
             .replace("\"eden:table_hand\"", "\"test:can\"")
             .replace(
                 "    \"draw_a_hand\": {",
-                &format!("{}    \"draw_a_hand\": {{", sit_and_count()),
+                &format!(
+                    "{}{}    \"draw_a_hand\": {{",
+                    sit_and_count(),
+                    walkers_forms()
+                ),
             ),
     )
     .unwrap();
@@ -169,11 +242,17 @@ fn opened(
     let Json::Obj(mut rules) = entries() else {
         unreachable!()
     };
+    // #9143: content's question stand, read as written, as `test:planter`.
+    let asked = parse(&STAND.replace("\"eden:conference_question\"", "\"test:planter\"")).unwrap();
     for (kind, e) in &mut rules {
-        if kind == WHEEL {
+        if kind == PLANTER && more == More::Stand {
+            *e = asked.clone();
+        } else if kind == WHEEL {
             *e = table.clone();
         } else if kind == CAN {
             *e = held.clone();
+        } else if kind == CIRCLE && more == More::Band {
+            *e = parse(&BAND.replace("\"eden:band\"", "\"test:circle\"")).unwrap();
         }
     }
     // The table's `create` names the hand by its full name; all else in an entry names a kind plainly.
@@ -209,8 +288,9 @@ fn opened(
         // The table's four seats (north, east, south, west: slots 1 to 4), as a served world registers them; the second
         // table's too, when there is one.
         let tables = [(wheel(), at), (second_table(), second_at())];
-        for ((thing, at), (slot, dx, dz)) in
-            tables[..if second { 2 } else { 1 }].iter().flat_map(|t| {
+        for ((thing, at), (slot, dx, dz)) in tables[..if more == More::Table { 2 } else { 1 }]
+            .iter()
+            .flat_map(|t| {
                 [
                     (1, 0, -620_000),
                     (2, 620_000, 0),
@@ -234,6 +314,39 @@ fn opened(
                 turns: Vec::new(),
             })?;
         }
+        // #9143: the question stand's standing place, 150 mm behind its `front` stand point.
+        if more == More::Stand {
+            let at = stand_at();
+            b.add_place(sim::slots::PlaceAt {
+                thing: question_stand(),
+                place: replica::moves::Place {
+                    slot: 1,
+                    height: 0,
+                    stand: [0, 150_000],
+                },
+                point: Vec3::new(at.x, 0, at.z + 750_000),
+                facing: Quat::IDENTITY,
+                floor: ground,
+                more: Vec::new(),
+                turns: Vec::new(),
+            })?;
+        }
+        if more == More::Band {
+            let at = band_at();
+            b.add_place(sim::slots::PlaceAt {
+                thing: band(),
+                place: replica::moves::Place {
+                    slot: 1,
+                    height: 0,
+                    stand: [0, 0],
+                },
+                point: Vec3::new(at.x, 0, at.z - 500_000),
+                facing: Quat::IDENTITY,
+                floor: ground,
+                more: Vec::new(),
+                turns: Vec::new(),
+            })?;
+        }
         // The sofa's two places, 4 m south of the table, for a bare sit (#8853).
         for p in sofa_places(ground) {
             b.add_place(p)?;
@@ -241,6 +354,11 @@ fn opened(
         Ok(b)
     }));
     cfg.engine = Some((tree_rules(), Vec::new()));
+    // #9143: the stand's world takes a Soul whose client is away 1 s as gone, once a test tells it who is here (a world
+    // nobody tells takes nobody out).
+    if more == More::Stand {
+        cfg.gone_after = 1_000_000;
+    }
     answers::start(
         initial.frozen(),
         Rules {
@@ -251,6 +369,20 @@ fn opened(
         cfg,
     )
     .expect("the world starts")
+}
+
+/// The words an answer `f` carries with its refusal.
+fn words_of(f: &[u8]) -> String {
+    let Ok(Value::Map(m)) = decode(f).map(|d| d.value) else {
+        return String::new();
+    };
+    match m.get(&2) {
+        Some(Value::Map(a)) => match a.get(&8) {
+            Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+            _ => String::new(),
+        },
+        _ => String::new(),
+    }
 }
 
 impl Game {
@@ -281,7 +413,7 @@ impl Game {
             fields,
             vec![start_of(0), start_of(1), start_of(2)],
             Shut::Open,
-            false,
+            More::Nothing,
         )
     }
 
@@ -292,18 +424,39 @@ impl Game {
             fields,
             vec![start_of(0), start_of(1), start_of(2)],
             Shut::Open,
-            true,
+            More::Table,
         )
     }
 
     /// #8941: the table with nobody at it, each player standing at `starts` as built, and what is closed ([`Shut`]).
     pub(super) fn standing(starts: [Vec3; 3], shut: Shut) -> Game {
-        Game::built(false, BTreeMap::new(), starts.to_vec(), shut, false)
+        Game::built(false, BTreeMap::new(), starts.to_vec(), shut, More::Nothing)
     }
 
     /// #9210: the table with nobody at it, as many players as `starts` has standing there as built, all open.
     pub(super) fn from(starts: Vec<Vec3>) -> Game {
-        Game::built(false, BTreeMap::new(), starts, Shut::Open, false)
+        Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Nothing)
+    }
+
+    /// #9214: [`Game::from`] with content's band beside the table ([`band`]).
+    pub(super) fn band(starts: Vec<Vec3>) -> Game {
+        Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Band)
+    }
+
+    /// #9143: [`Game::from`] with the conference's question stand 5 m east of the table ([`question_stand`]).
+    pub(super) fn with_stand(starts: Vec<Vec3>) -> Game {
+        Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Stand)
+    }
+
+    /// #9143: [`Game::with_stand`], the stand in a closed container the first three players own.
+    pub(super) fn with_stand_shut(starts: Vec<Vec3>) -> Game {
+        Game::built(
+            false,
+            BTreeMap::new(),
+            starts,
+            Shut::StandIn(&OWNERS),
+            More::Stand,
+        )
     }
 
     fn built(
@@ -311,7 +464,7 @@ impl Game {
         fields: BTreeMap<u64, Value>,
         starts: Vec<Vec3>,
         shut: Shut,
-        second: bool,
+        more: More,
     ) -> Game {
         let at = table_at();
         let g = ground();
@@ -336,19 +489,32 @@ impl Game {
                 ],
                 Some((sofa(), &OWNERS[k..=k])),
             ),
+            Shut::StandIn(ks) => (
+                vec![
+                    create(g, OPEN_GROUND, zone_place(), Vec3::ZERO),
+                    create(locker(), LOCKER, g, stand_at()),
+                ],
+                Some((locker(), ks)),
+            ),
         };
         // A table in a closed container takes nobody (`place-out-of-sight`): with the ground closed it stands outside
         // it, on the zone's place over the ground (both at the origin, so at the same point).
         let on = match shut {
             Shut::GroundIn(_) | Shut::GroundIs(_) => zone_place(),
-            Shut::Open | Shut::SofaIs(_) => g,
+            Shut::Open | Shut::SofaIs(_) | Shut::StandIn(_) => g,
         };
         built.push(create(wheel(), WHEEL, on, at));
         if let Some((_, Change::Create { fields: f, .. })) = built.last_mut() {
             *f = fields;
         }
-        if second {
-            built.push(create(second_table(), WHEEL, on, second_at()));
+        match more {
+            More::Nothing => {}
+            More::Table => built.push(create(second_table(), WHEEL, on, second_at())),
+            More::Band => built.push(create(band(), CIRCLE, on, band_at())),
+            More::Stand => built.push(match shut {
+                Shut::StandIn(_) => create(question_stand(), PLANTER, locker(), Vec3::ZERO),
+                _ => create(question_stand(), PLANTER, on, stand_at()),
+            }),
         }
         for (k, at) in starts.iter().enumerate() {
             built.push(create(member(k), WALKER, g, *at));
@@ -389,14 +555,14 @@ impl Game {
         }
         let store = Mem::with(Vec::new());
         Game {
-            world: opened(&initial, &store, &starts, closed.is_some(), second),
+            world: opened(&initial, &store, &starts, closed.is_some(), more),
             initial,
             store,
             seq: vec![0; starts.len()],
             t: 0,
             starts,
             locker: closed.is_some(),
-            second,
+            more,
         }
     }
 
@@ -409,7 +575,7 @@ impl Game {
                 &self.store,
                 &self.starts,
                 self.locker,
-                self.second,
+                self.more,
             ),
             initial: self.initial,
             store: self.store,
@@ -417,7 +583,7 @@ impl Game {
             t: self.t + 5,
             starts: self.starts,
             locker: self.locker,
-            second: self.second,
+            more: self.more,
         }
     }
 
@@ -462,18 +628,6 @@ impl Game {
         ticks: i64,
         said: bool,
     ) -> Vec<Result<Vec<u64>, String>> {
-        let words = |f: &[u8]| -> String {
-            let Ok(Value::Map(m)) = decode(f).map(|d| d.value) else {
-                return String::new();
-            };
-            match m.get(&2) {
-                Some(Value::Map(a)) => match a.get(&8) {
-                    Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
-                    _ => String::new(),
-                },
-                _ => String::new(),
-            }
-        };
         let (tx, rx) = std::sync::mpsc::channel();
         let n = sent.len();
         for (k, verb, target, args) in sent {
@@ -493,7 +647,7 @@ impl Game {
             .try_iter()
             .filter(|f| answers::progress_of(f).is_none())
             .map(|f| match answer_in(&f).1 {
-                Err(why) if said => Err(format!("{why}: {}", words(&f))),
+                Err(why) if said => Err(format!("{why}: {}", words_of(&f))),
                 r => r,
             })
             .collect();
@@ -513,12 +667,31 @@ impl Game {
         secs: i64,
         ticks: i64,
     ) -> Vec<Result<Vec<u64>, String>> {
+        self.queue_for(k, thing, act, None, secs, ticks)
+    }
+
+    /// #9143: [`Game::queue`], waiting for `role`: its link's name on the tree and how many it takes (parameters 2
+    /// and 3).
+    pub(super) fn queue_for(
+        &mut self,
+        k: usize,
+        thing: Id,
+        act: &str,
+        role: Option<(&str, u64)>,
+        secs: i64,
+        ticks: i64,
+    ) -> Vec<Result<Vec<u64>, String>> {
+        let mut parameters = BTreeMap::from([(1, Value::Text(name(act)))]);
+        if let Some((link, most)) = role {
+            parameters.insert(2, Value::Text(name(link)));
+            parameters.insert(3, Value::Uint(most));
+        }
         self.seq[k] += 1;
         let i = Intent {
             actor: Actor::Soul(member(k)),
             verb: name("souls:queue"),
             target: Some(Target::Node(thing)),
-            parameters: BTreeMap::from([(1, Value::Text(name(act)))]),
+            parameters,
             sequence: self.seq[k],
             basis: Version {
                 lineage: LINEAGE,
@@ -594,6 +767,37 @@ impl Game {
             }
         }
         out
+    }
+
+    /// #9214: `k`'s act `verb` at the table arriving at the next tick, the world then run `ticks` on, its answer not
+    /// awaited: what the act was answered with by the time the one returned is asked, a refusal with its words.
+    pub(super) fn sent(
+        &mut self,
+        k: usize,
+        verb: &str,
+        ticks: i64,
+    ) -> impl Fn() -> Vec<Result<(), String>> + use<> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.seq[k] += 1;
+        self.world
+            .events
+            .send(answers::Event::ArrivalAt {
+                tick: self.t + 1,
+                bytes: intent_bytes(member(k), self.seq[k], verb, Some(wheel()), BTreeMap::new()),
+                reply: tx,
+            })
+            .unwrap();
+        self.t += ticks;
+        let _ = ran(&self.world, self.t);
+        move || {
+            rx.try_iter()
+                .filter(|f| answers::progress_of(f).is_none())
+                .map(|f| match answer_in(&f).1 {
+                    Err(why) => Err(format!("{why}: {}", words_of(&f))),
+                    Ok(_) => Ok(()),
+                })
+                .collect()
+        }
     }
 
     /// Every event named `name` the log holds: the node it is written on, its fields, and its entry's sequence.
