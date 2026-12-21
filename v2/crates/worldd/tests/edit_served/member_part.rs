@@ -33,8 +33,8 @@ enum Layout {
     Current,
     TwoPosts,
     Neighbour,
-    /// The other upright stands in its place already: the loose one has one place to go, and no other.
-    OtherStands,
+    /// The plan's other upright is of a length nobody has here: the loose one has one place to go, and no other.
+    OnePlace,
 }
 
 fn prepare_in(
@@ -57,6 +57,14 @@ fn prepare_in(
         } else {
             let child = r#"{"build":{"kind":"mars:carry_activity","most":1}}"#;
             set(&mut e, "children", json::parse(child).unwrap());
+            if layout == Layout::OnePlace {
+                let mut places = e.get("slots").unwrap().clone();
+                let mut other = places.get("upright_b").unwrap().clone();
+                let longer = json::parse(r#"["mars:rack_upright_6m"]"#).unwrap();
+                set(&mut other, "kinds", longer);
+                set(&mut places, "upright_b", other);
+                set(&mut e, "slots", places);
+            }
         }
         std::fs::write(path, e.to_json()).unwrap();
     }
@@ -129,7 +137,6 @@ fn prepare_in(
     let mut ops = Vec::new();
     let mark = || BTreeMap::from([(replica::who_may::F_ACCESS, Value::Uint(2))]);
     let (count, expected): (usize, &[&str]) = match target {
-        "upright_a" if layout == Layout::OtherStands => (2, &[]),
         "upright_a" => (1, &[]),
         "j1" => (11, &["beam_high_l", "beam_high_r"]),
         "s1" => (13, &["j1", "j2", "j3"]),
@@ -196,10 +203,7 @@ fn prepare_in(
         else {
             panic!()
         };
-        *name = match layout {
-            Layout::OtherStands => 900,
-            _ => slots["upright_b"],
-        };
+        *name = slots["upright_b"];
         at.position.x = (x - 7000) * 1000;
         *fields = mark();
         ops.push(rival);
@@ -956,7 +960,7 @@ fn i8500_a_build_does_not_raise_again_under_a_body_that_stays() {
         2,
         None,
         false,
-        Layout::OtherStands,
+        Layout::OnePlace,
     );
     let build = join(&mut y, site, &[0, 1], 2);
     until(&y.w, || phase(&y.w, stock, "souls:set-down"));
