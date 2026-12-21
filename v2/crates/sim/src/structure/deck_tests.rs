@@ -323,8 +323,8 @@ fn make(node: Id, kind: &str, on: Id, audience: Audience) -> Change {
 }
 
 /// #8774: what is on a part is named only when the one who takes it can see it: "someone" for a body not everyone may
-/// see, "something" for such a thing, and "something" for what a closed part holds, whoever it is. The next step is last each time, and once the
-/// body is off the sheet comes out.
+/// see, "something" for such a thing, and "something" for what a closed part holds, whoever it is. The next step is last
+/// each time, and once the body is off the sheet comes out.
 #[test]
 fn deck_who_stands_on_a_part_is_named_only_when_they_can_be_seen() {
     let closed = SHEET.replacen('{', r#"{"closed": {"audience": {"rule": "owner"}},"#, 1);

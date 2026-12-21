@@ -2273,6 +2273,9 @@ impl Slots {
         for (thing, to) in moved {
             let by: Vec<Id> = by.iter().copied().chain(to).collect();
             free_in(&used, tree, thing, &by)?;
+            if self.withheld(thing) {
+                continue;
+            }
             // #8774: nor is it taken from under a body, however it got there; whoever takes it steps back as it lifts.
             let standing = c.bodies().filter(|m| !by.contains(&m.id)).map(|m| {
                 let mut at = m.pose.position;
