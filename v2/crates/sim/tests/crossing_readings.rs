@@ -322,6 +322,7 @@ fn case(rng: &mut Rng, about: bool) -> (Vec<Vec3>, Solid, i64) {
         y0,
         y1,
         loose: false,
+        lying: false,
     };
     let reach = [260_000, 340_000, 400_000, 520_000, 1_000][rng.range(0, 4) as usize];
     (line, solid, reach)
@@ -339,6 +340,7 @@ fn box_mm(x: [i64; 2], z: [i64; 2], y: [i64; 2]) -> Solid {
         y0: y[0] * 1000,
         y1: y[1] * 1000,
         loose: false,
+        lying: false,
     }
 }
 

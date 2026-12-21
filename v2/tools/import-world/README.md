@@ -13,7 +13,8 @@ node v2/tools/import-world/import-world.ts <backup.db>… [--world <id>] [--map 
 - **Reads only the backup file given.** A backup is a world's `sim.db` as today's nightly backup writes it
   (`tools/world-launcher/deploy/backup.mjs`: `<set>/worlds/<slug>.db`). The export runs under Node's permission model:
   it may read the content packages, the core asset index, the map and that one file, write only its facts file, and has
-  no network. SQLite opens the file read-only and immutable. It reads the model (meta, defs, things) and the world's
+  no network (`export/no-network.mjs`, preloaded, refuses it: Node's own model does only in the versions that have
+  `--allow-net`, and Node 22 has none). SQLite opens the file read-only and immutable. It reads the model (meta, defs, things) and the world's
   uploads; never its edits, receipts, snapshots or any other history.
 - **What comes over.** Every thing, room, floor, door, doorway, stair, window and named place, as N1 maps them. A
   flight between two pieces of one storey (Chiba's upper deck on the Mars campus) is walked as that floor's surfaces and

@@ -251,12 +251,7 @@ impl<'a> Places<'a> {
 
 /// Where a body at `pose` is in `node`'s frame: in a place, where [`Places`] has it, never its thing's origin; None
 /// when that is not known.
-pub(super) fn point(
-    tree: Option<&Tree>,
-    node: Id,
-    pose: Pose,
-    places: &Places<'_>,
-) -> Option<Vec3> {
+fn point(tree: Option<&Tree>, node: Id, pose: Pose, places: &Places<'_>) -> Option<Vec3> {
     use crate::ground::scene::xform_to;
     let Frame { node: from, slot } = pose.frame;
     let mut at = pose.position;

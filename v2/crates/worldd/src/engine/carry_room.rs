@@ -574,8 +574,10 @@ fn side_contacts(
     Some(true)
 }
 
+/// Whether `carry`'s crew and its load may take this step, else the body they would meet (#9219): none named when it is
+/// not a body that stops them, or its place cannot be read.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn clear(
+pub(super) fn met(
     tree: &Tree,
     controller: &Controller,
     path: &dyn Fn(Id) -> Option<[Body; 2]>,
@@ -584,17 +586,19 @@ pub(super) fn clear(
     sample: Option<&[Sample; 2]>,
     entries: Entries<'_>,
     places_at: &PlacesAt,
-) -> bool {
+) -> Result<(), Option<Id>> {
     let body = |id| body_path(tree, carry.ground, controller, path, id, Some(places_at));
     let mut crew = Vec::new();
     for id in ends.into_iter().chain(carry.sides.iter().map(|s| s.0)) {
-        let Some(p) = body(id) else { return false };
+        let Some(p) = body(id) else {
+            return Err(None);
+        };
         crew.push((id, p));
     }
     let load = match sample {
         Some(s) => {
             let Some(sweep) = Sweep::held(tree, carry, *s) else {
-                return false;
+                return Err(None);
             };
             // Judge reach from the supporting surface in the crew frame.
             // Collision tests use the actual root, including any hover.
@@ -610,7 +614,7 @@ pub(super) fn clear(
                 ))
             };
             if side_contacts(tree, stance, carry, entries, &crew, &sweep, *s) != Some(true) {
-                return false;
+                return Err(None);
             }
             Some(sweep)
         }
@@ -626,15 +630,33 @@ pub(super) fn clear(
             if place_unknown(controller, places_at, id) {
                 continue;
             }
-            return false;
+            return Err(None);
         };
         if crew.iter().any(|(_, p)| !apart(*p, other))
             || load.as_ref().is_some_and(|s| !s.clear(other))
         {
-            return false;
+            return Err(Some(id));
         }
     }
-    true
+    Ok(())
+}
+
+/// [`met`], whichever body it is.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn clear(
+    tree: &Tree,
+    controller: &Controller,
+    path: &dyn Fn(Id) -> Option<[Body; 2]>,
+    carry: &Carry,
+    ends: [Id; 2],
+    sample: Option<&[Sample; 2]>,
+    entries: Entries<'_>,
+    places_at: &PlacesAt,
+) -> bool {
+    met(
+        tree, controller, path, carry, ends, sample, entries, places_at,
+    )
+    .is_ok()
 }
 
 /// For a plain walk that would bring the long side through a standing body, take the crew
