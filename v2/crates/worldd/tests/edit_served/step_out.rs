@@ -20,6 +20,9 @@ use sim::activity::carry::GRIP_REACH;
 use sim::ground::HUMAN_RADIUS;
 use sim::ground::scene::{cut_at, slot_points, xform_to};
 
+#[path = "step_out/wide_loose.rs"]
+mod wide_loose;
+
 /// The farthest beyond its place a carrier is stepped, µm (`worldd::assembly`'s cap).
 const CAP: i64 = 100_000;
 /// Two bodies' radii, µm.
