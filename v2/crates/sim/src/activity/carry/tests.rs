@@ -3244,6 +3244,56 @@ mod held_outline {
     }
 
     #[test]
+    fn cell_bounds_preserve_the_first_hit_and_its_height() {
+        let rect = |x| [[x, -30], [x, -10], [x + 20, -10], [x + 20, -30]];
+        let diamond = [[-30, -20], [-20, -30], [-10, -20], [-20, -10]];
+        let line = [[-30, -30], [-25, -25], [-20, -20], [-15, -15]];
+        let cases = [
+            rect(-90),
+            rect(-50),
+            rect(-49),
+            rect(-30),
+            diamond,
+            line,
+            [[-20, -20]; 4],
+        ];
+        assert!(
+            Fixed::new(vec![])
+                .hit_span(&diamond, [-7, 10], &[])
+                .is_none()
+        );
+        for q in cases {
+            for a in cases {
+                for b in cases {
+                    // All lie in one negative cell. Compare with a full scan in original order.
+                    let mut fixed = Fixed::with_heights(vec![a, b], vec![[-6, 4], [3, 10]]);
+                    for first in [a, b] {
+                        fixed.quads[0] = first;
+                        for band in [[-8, -6], [-7, 3], [0, 7], [4, 10]] {
+                            for but in [&[][..], &[a][..]] {
+                                let all = fixed.quads.iter().zip(&fixed.heights);
+                                let full = all
+                                    .filter(|(f, h)| {
+                                        h[0] < band[1]
+                                            && h[1] > band[0]
+                                            && super::super::overlap(&q, f)
+                                            && !but.contains(f)
+                                    })
+                                    .map(|(f, h)| (f, *h))
+                                    .next();
+                                assert_eq!(fixed.hit_span(&q, band, but), full);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let fixed = Fixed::new(vec![rect(-50)]);
+        assert!(fixed.hit(&rect(-30)).is_none());
+        assert_eq!(fixed.hit(&rect(-31)), Some(&rect(-50)));
+    }
+
+    #[test]
     fn a_sweep_checks_the_original_outline_at_every_step() {
         // node_way compares every sample with outline_at in unit tests. Cross both
         // axes, changing height, and meet a thin obstacle only midway through.

@@ -1786,13 +1786,35 @@ impl Fixed {
     /// [`Fixed::hit_but`] with the heights of the outline met (µm above the floor): what a refusal says was compared.
     pub fn hit_span(&self, q: &Quad, band: [i64; 2], but: &[Quad]) -> Option<(&Quad, [i64; 2])> {
         let b = bounds(q);
+        // Reuse the cell query's bounds when two successive edges already
+        // supply both axes of the overlap test. An interval that only touches
+        // separates too. Read each fixed outline as it stands on this call.
+        let axes = |p: &Quad| {
+            (p[0][0] == p[1][0] && p[1][1] == p[2][1]) || (p[0][1] == p[1][1] && p[1][0] == p[2][0])
+        };
+        let aligned = axes(q);
+        let meets_plan = |f: &Quad| {
+            if aligned || axes(f) {
+                let a = bounds(f);
+                if a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1] {
+                    return false;
+                }
+            }
+            overlap(q, f)
+        };
         for i in b[0].div_euclid(CELL)..=b[2].div_euclid(CELL) {
             for j in b[1].div_euclid(CELL)..=b[3].div_euclid(CELL) {
                 for &k in self.cells.get(&(i, j)).into_iter().flatten() {
                     let f = &self.quads[k as usize];
                     let [lo, hi] = self.heights[k as usize];
                     let meets = lo < band[1] && hi > band[0];
-                    if meets && overlap(q, f) && !but.contains(f) {
+                    if !meets {
+                        continue;
+                    }
+                    let hit = meets_plan(f);
+                    #[cfg(test)]
+                    assert_eq!(hit, overlap(q, f));
+                    if hit && !but.contains(f) {
                         return Some((f, [lo, hi]));
                     }
                 }
