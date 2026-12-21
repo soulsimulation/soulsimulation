@@ -354,7 +354,6 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let server = serve_clocked(&w, &socket);
     server.line("listening ", 120);
     let point = |dx: i64, dz: i64| v3((x + dx) * 1000, 0, (z + dz) * 1000);
-    let bodies = [0, 1, 2, 3, 4, 5].map(|k| body_of(&w, w.souls[k]));
 
     // The plan and its stock.
     let mut rows = match v.stock {
@@ -396,16 +395,15 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         let off = flat(body_at(&w, body_of(&w, hand.soul)), to);
         assert!(off <= sim::orders::ARRIVED, "{what}: {off} µm short");
     };
-    go(&mut hands[4], point(people[4].0, people[4].1), "the one who proposes");
-    if v.far {
-        for (k, hand) in hands[..4].iter_mut().enumerate() {
-            let to = point(15_000, k as i64 * 1_500 - 2_250);
-            go(hand, to, "a member to 15 m beyond the stock");
-        }
+    // A Soul has its body from its first intent on, so each walks to its place, the four beside the stock too.
+    for (k, hand) in hands.iter_mut().enumerate() {
+        let to = match k {
+            0..4 if v.far => point(15_000, k as i64 * 1_500 - 2_250),
+            _ => point(people[k].0, people[k].1),
+        };
+        go(hand, to, &format!("Soul {k} to its starting place"));
     }
-    if !v.bystander {
-        go(&mut hands[5], point(people[5].0, people[5].1), "the sixth, out of the way");
-    }
+    let bodies = [0, 1, 2, 3, 4, 5].map(|k| body_of(&w, w.souls[k]));
     if v.bystander {
         // The first place's part, as the world lies it: where its entry stands the carrier at its far end.
         let (copy, _) = served_copy(&w);
