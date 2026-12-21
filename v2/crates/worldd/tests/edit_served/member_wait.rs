@@ -99,13 +99,11 @@ fn a_body_that_stays_in_the_way_is_waited_for_a_minute_and_the_place_tried_again
 }
 
 /// #9197, the body beside the way is a member of the build who joins while the crew waits, holds nothing and idles. It is
-/// walked off with no command of its own, and the put goes on: the place is never passed over.
+/// walked off with no command of its own, and the put goes on: the place is never passed over. It was so before #9197.
 #[test]
 fn i9197_an_idle_member_in_the_way_of_the_part_is_walked_off_and_the_part_seated() {
     let clear = waits("member-wait-clear-l", None);
-    for tag in ["member-wait-member-idle", "member-wait-ahead-member-idle"] {
-        waits(tag, Some((Blocker::Body, clear)));
-    }
+    waits("member-wait-member-idle", Some((Blocker::Body, clear)));
 }
 
 /// #8717, the body beside the way is a member of the build and none of the crew that holds the part: it joins while they
@@ -315,8 +313,6 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let author = creator(0xe7);
     static_creator(&w, author.0);
     let refused = tag.contains("-refused");
-    // The body stands ahead of the part, where its leading end comes, not beside the carrier's way.
-    let ahead = tag.contains("-ahead");
     if refused {
         short_soul(&w, 5);
     }
@@ -395,9 +391,6 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         }
         if shade {
             return point(0, 0);
-        }
-        if ahead {
-            return Vec3::new(way.to.x - 300_000, 0, way.to.z);
         }
         way.beside(match b {
             Blocker::Thing | Blocker::Fixed => 750_000,
@@ -484,7 +477,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         // Where the crew's second carrier would come to stand with the part lifted.
         (Some(Blocker::Approach), _) => point(1_020_000, -850_000),
         // Clear of the crew's way, and near enough to come under the held part before the ten seconds are up.
-        _ if refused && shade => point(-2_000_000, 3_500_000),
+        _ if refused && shade => point(5_500_000, 0),
         _ if refused => point(2_400_000, 2_600_000),
         _ => point(-10_000_000, -2_000_000),
     };
@@ -762,7 +755,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 } else {
                     "part.way-blocked"
                 };
-                assert!(ahead || wait.name == name, "{wait:?}");
+                assert_eq!(wait.name, name, "{wait:?}");
                 assert_eq!(wait.tested, Some(1), "tested against a body: {wait:?}");
                 assert_eq!(wait.body, Some(stranger), "the body in the way: {wait:?}");
                 assert_eq!(wait.thing, None, "{wait:?}");
@@ -773,9 +766,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 let it = replica::world_model::show(stranger);
                 let part = replica::world_model::show(stock);
                 assert!(
-                    if ahead {
-                        wait.words.contains(&it)
-                    } else if occupied {
+                    if occupied {
                         let there = format!("{it} stands where {part} would be");
                         wait.words.starts_with(&there)
                     } else {
@@ -812,7 +803,9 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     assert!(off > 0, "{tag}: it was walked off");
                     assert_eq!(stranger_hand.sequence, asked, "with no command of its own");
                     let said = waits_since(&w, cursor, parent);
-                    let over = said.iter().find(|(_, s)| s.words.contains("is passed over"));
+                    let over = said
+                        .iter()
+                        .find(|(_, s)| s.words.contains("is passed over"));
                     assert_eq!(over, None, "{tag}: the place is not passed over");
                     replayed_state(&w, &served_copy(&w).0);
                     return blocked_by.expect("a blocked build").1;

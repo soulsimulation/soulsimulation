@@ -463,8 +463,7 @@ impl Engine {
                         let next = match next {
                             Ok(next) => next,
                             Err(r) => {
-                                let off =
-                                    self.member_in_way_clearance(&tree, b, a, r, &mut free)?;
+                                let off = self.member_under_clearance(&tree, b, a, r, &mut free)?;
                                 return Ok((None, off));
                             }
                         };
@@ -489,11 +488,7 @@ impl Engine {
                             }
                             let (m, ground, at, face) = match next {
                                 ApproachWalk::Lead(m, g, p, q) => (m, g, p, q),
-                                ApproachWalk::Passage(_, r) => {
-                                    let off =
-                                        self.member_in_way_clearance(&tree, b, a, r, &mut free)?;
-                                    return Ok((None, off));
-                                }
+                                ApproachWalk::Passage(_, r) => return Err(r),
                             };
                             todo.push((a, m.body, m.soul, ground, at, face));
                             joins.insert((a, m.body), m.intent);
@@ -755,12 +750,12 @@ impl Engine {
         Err(asm.skip(tree, (plan, slot), reason, joins, stood, now))
     }
 
-    /// #9197: crew `crew` was refused `why`, its put for a body in the way of the part or of a carrier, or its set-down
-    /// for one the part would come down on. A member of the build who stands there idle joined once and was told to
-    /// decide nothing, so nothing else sends it off: it is given the nearest clear place to walk to, and what was
-    /// refused is asked again on the next pass. For anybody else in the way, a member at other work, asleep or holding
-    /// something among them, or with no clear place, `why` stands.
-    fn member_in_way_clearance(
+    /// #9197: crew `crew`'s set-down was refused `why`. Where that is for a body the part would come down on, and the body
+    /// is a member of the build who stands there idle, nothing else sends it off: it joined once and was told to decide
+    /// nothing. It is given the nearest place clear of the part to walk to, and the set-down is asked again on the next
+    /// pass. For anybody else there, a member at other work, asleep or holding something among them, or with no clear
+    /// place, `why` stands.
+    fn member_under_clearance(
         &self,
         tree: &Tree,
         b: &crate::bodies::Bodies,
@@ -768,47 +763,23 @@ impl Engine {
         why: Refusal,
         free: &mut [&Member],
     ) -> R<Stations> {
-        use sim::activity::{Tested, carry};
         let c = &b.runner.controller;
         let hands = self.activities.members(crew).unwrap_or_default();
-        let (Some(k), [f, h, ..], Some((plan, slot))) =
-            (self.carries.get(&crew), hands, goal_of(tree, crew))
-        else {
+        let (true, Some(k), [f, h, ..], Some((plan, _))) = (
+            why.name == replica::edit::BURIES,
+            self.carries.get(&crew),
+            hands,
+            goal_of(tree, crew),
+        ) else {
             return Err(why);
         };
-        let (board, ground) = (k.board, k.ground);
-        let (front, back) = (stands(c, f.body)?.1, stands(c, h.body)?.1);
-        let outline = k.landing(front, back)?;
+        let outline = k.landing(stands(c, f.body)?.1, stands(c, h.body)?.1)?;
         let holders: Vec<Id> = hands.iter().map(|m| m.body).collect();
-        let tested = self.asm.as_ref().and_then(|a| a.tested(crew, &why));
-        // Who is in the way, and how far the part and its carriers go: nowhere, for a part that comes straight down.
-        let (in_way, way) = if why.name == replica::edit::BURIES {
-            (under(c, ground, &outline, &holders), Vec3::ZERO)
-        } else if let Some(Tested::Body(body)) = tested {
-            let seat = tree
-                .handle(plan)
-                .zip(tree.handle(ground))
-                .and_then(|(plan, on)| sim::ground::scene::slot_points(tree, plan, on).ok())
-                .and_then(|v| v.into_iter().find(|(n, _)| *n == slot));
-            let (centre, turn) = k.node_at(front, back)?;
-            let way = seat.and_then(|(_, seat)| {
-                let held = turn.then(k.load.turn).ok()?;
-                let at = centre.minus(held.rotate(k.load.middle).ok()?).ok()?;
-                Some(Vec3::new(seat.x - at.x, 0, seat.z - at.z))
-            });
-            let Some(way) = way else {
-                return Err(why);
-            };
-            (BTreeSet::from([body]), way)
-        } else {
-            return Err(why);
-        };
-        // The part's outline all along its way, less than half a body's width apart.
-        let steps = apart(Vec3::ZERO, way) / 200_000 + 1;
+        let there = under(c, k.ground, &outline, &holders);
         for i in 0..free.len() {
             let m = free[i];
-            let idle = in_way.contains(&m.body)
-                && !private(tree, plan, board, m.soul)
+            let idle = there.contains(&m.body)
+                && !private(tree, plan, k.board, m.soul)
                 && c.input(m.body)
                     .is_some_and(|v| v.stance == sim::controller::Stance::Stand)
                 && c.claims(m.body)
@@ -816,31 +787,12 @@ impl Engine {
             if !idle {
                 continue;
             }
-            let radius = class_radius(c, m.body);
-            let cut = |p: Vec3| -> R<bool> {
-                let r = radius * 1000;
+            let r = class_radius(c, m.body) * 1000;
+            let cut = |p: Vec3| {
                 let feet = [[-r, -r], [r, -r], [r, r], [-r, r]].map(|[x, z]| [p.x + x, p.z + z]);
-                let met = (0..=steps).any(|n| {
-                    let on = outline.map(|[x, z]| [x + way.x * n / steps, z + way.z * n / steps]);
-                    carry::overlap(&on, &feet)
-                });
-                if met || way == Vec3::ZERO {
-                    return Ok(met);
-                }
-                // Nor where a carrier walks, or takes its hold again at the end.
-                for id in &holders {
-                    let (_, from) = stands(c, *id)?;
-                    let to = from.plus(way).map_err(|_| invalid_station())?;
-                    let room = crate::assembly::passing_room(class_radius(c, *id), radius);
-                    if !crate::assembly::pass_clear(from, to, p, room)
-                        || apart(to, p) < crate::assembly::PUT_REACH + room * 1000
-                    {
-                        return Ok(true);
-                    }
-                }
-                Ok(false)
+                Ok(sim::activity::carry::overlap(&outline, &feet))
             };
-            if let Some(place) = clear_place(b, ground, m.body, cut)? {
+            if let Some(place) = clear_place(b, k.ground, m.body, cut)? {
                 free.swap(i, 0);
                 return Ok(vec![place]);
             }
