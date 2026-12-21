@@ -96,8 +96,14 @@ pub(super) struct Route {
     errand: Errand,
     state: State,
     read: Read,
+    /// How often its way was searched, and how many of those searches found one.
     tries: u32,
+    found: u32,
 }
+
+/// What a crew's straight walk was last judged by, and whether it was clear: asked anew only once something of it has
+/// changed, however long the crew stands before it.
+pub(super) type Judged = (Errand, (Vec3, Vec3), Ends, Read, bool);
 
 /// What a crew that stands with its part does next.
 pub(super) enum Next {
@@ -142,7 +148,10 @@ impl Engine {
             return;
         }
         r.state = match way {
-            Ok(poses) => State::Walking(poses, 1, [false; 2]),
+            Ok(poses) => {
+                r.found += 1;
+                State::Walking(poses, 1, [false; 2])
+            }
             Err(why) => {
                 let stood = match why.tested {
                     Some(Tested::Body(who)) => r.read.2.iter().find(|s| s.0 == who),
@@ -213,7 +222,13 @@ impl Engine {
     }
 
     /// The bodies on `ground` that hold something in place and stand still while they do, but those of `crew`.
-    fn standing(&self, tree: &Tree, c: &Controller, crew: Id, ground: Id) -> Vec<(Id, Standing)> {
+    pub(super) fn standing(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        crew: Id,
+        ground: Id,
+    ) -> Vec<(Id, Standing)> {
         let mine = self.activities.members(crew).unwrap_or(&[]);
         let moving = |a: &Id| {
             self.carries.contains_key(a)
@@ -294,6 +309,30 @@ impl Engine {
         Some((ask, fixed, read))
     }
 
+    /// Whether `crew`'s one straight walk from `at` to `to` is clear; none while its ground is not read. Worked out once
+    /// for as long as nothing it reads changes ([`Judged`]).
+    fn way_clear(
+        &mut self,
+        tree: &Tree,
+        c: &Controller,
+        crew: Id,
+        errand: Errand,
+        at: (Vec3, Vec3),
+        to: Ends,
+    ) -> Option<bool> {
+        let read = self.read_now(tree, c, crew)?;
+        if let Some((e, a, t, r, clear)) = self.ways_judged.get(&crew)
+            && (*e, *a, *t) == (errand, at, to)
+            && *r == read
+        {
+            return Some(*clear);
+        }
+        let (ask, fixed, _) = self.crew_ask(tree, c, crew, at, to)?;
+        let clear = room::walk_clear(&ask, &fixed);
+        self.ways_judged.insert(crew, (errand, at, to, read, clear));
+        Some(clear)
+    }
+
     /// What a search for `crew` would read now.
     fn read_now(&self, tree: &Tree, c: &Controller, crew: Id) -> Option<Read> {
         let ground = self.carries.get(&crew)?.ground;
@@ -365,9 +404,7 @@ impl Engine {
         // A walk of the way that was held up (`souls:crew-held-up`) is not sent again: its way is searched from here, or,
         // where a body that may go by held it up, the crew holds and gives up as on a straight walk (#9201).
         let held = matches!(self.build_waits.get(&crew), Some(super::steps::BuildWait::Held(_, p, _)) if [p.x, p.z] == to.0);
-        let clear = self
-            .crew_ask(tree, c, crew, at, to)
-            .is_some_and(|(ask, fixed, _)| room::walk_clear(&ask, &fixed));
+        let clear = self.way_clear(tree, c, crew, errand, at, to) == Some(true);
         if held && clear && self.held_by.contains_key(&crew) {
             self.held_again(crew, now);
             return Next::Wait;
@@ -441,16 +478,13 @@ impl Engine {
             front[0] - (x * span / n) as i64,
             front[1] - (z * span / n) as i64,
         ];
-        let Some((ask, fixed, read)) = self.crew_ask(tree, c, crew, at, (front, back)) else {
-            return go;
-        };
-        if room::walk_clear(&ask, &fixed) {
+        if self.way_clear(tree, c, crew, errand, at, (front, back)) != Some(false) {
             return go;
         }
         let was = self.routes.get(&crew).filter(|r| r.errand == errand);
-        let tries = was.map_or(0, |r| r.tries);
+        let (tries, found) = was.map_or((0, 0), |r| (r.tries, r.found));
         if tries >= TRIES {
-            // Each way found was held up before its end.
+            // Each way found was held up before its end, or what a search read has changed since.
             let held = match self.build_waits.get(&crew) {
                 Some(super::steps::BuildWait::Held(_, _, why)) => format!(": {}", why.detail),
                 _ => String::new(),
@@ -458,7 +492,7 @@ impl Engine {
             let refusal = super::refusal(
                 "carry-unproven",
                 format!(
-                    "{tries} ways with room for the load were found and none was walked to its end{held}"
+                    "its way was searched {tries} times: {found} ways with room for the load were found and none was walked to its end{held}"
                 ),
             );
             return Next::Blocked(
@@ -469,6 +503,9 @@ impl Engine {
                 None,
             );
         }
+        let Some((ask, fixed, read)) = self.crew_ask(tree, c, crew, at, (front, back)) else {
+            return go;
+        };
         let fixed = Arc::new(fixed.into_owned());
         self.route_number += 1;
         self.routes.insert(
@@ -478,6 +515,7 @@ impl Engine {
                 state: State::Asked(self.route_number),
                 read,
                 tries: tries + 1,
+                found,
             },
         );
         self.routes_asked.push(CrewAsk {
@@ -494,6 +532,8 @@ impl Engine {
     pub(super) fn routes_kept(&mut self) {
         let live = &self.activities;
         self.routes.retain(|crew, _| live.members(*crew).is_some());
+        self.ways_judged
+            .retain(|crew, _| live.members(*crew).is_some());
     }
 }
 
@@ -763,7 +803,12 @@ mod tests {
         let Next::Blocked(why, _) = sent(&mut e, &tree, &c, crew, errand) else {
             panic!("no fourth search in one lift");
         };
-        assert!(why.refusal.detail.starts_with("3 ways"), "{why:?}");
+        assert!(
+            why.refusal
+                .detail
+                .starts_with("its way was searched 3 times: 3 ways"),
+            "{why:?}"
+        );
         assert!(e.routes_asked().is_empty());
     }
 

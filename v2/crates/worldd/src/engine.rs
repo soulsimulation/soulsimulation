@@ -94,7 +94,7 @@ pub const CREW_WALK: u64 = 4;
 pub const GOAL_NEAR: i64 = 2_000_000;
 
 /// Crew `activity`'s goal on `tree` (`sim::activity::carry::F_GOAL`, #5373): its bay and slot, if it names one.
-fn goal_of(tree: &Tree, activity: Id) -> Option<(Id, u64)> {
+pub(crate) fn goal_of(tree: &Tree, activity: Id) -> Option<(Id, u64)> {
     let n = tree.handle(activity).and_then(|h| tree.node(h))?;
     match n.fields().get(&sim::activity::carry::F_GOAL)? {
         Value::Array(v) => match v.as_slice() {
@@ -898,6 +898,8 @@ pub struct Engine {
     /// many were ever asked, and whether nobody searches them (the way thread is gone).
     routes: route::Routes,
     routes_asked: Vec<CrewAsk>,
+    /// #6034: the last straight walk judged of each crew.
+    ways_judged: BTreeMap<Id, route::Judged>,
     route_number: u64,
     no_routes: bool,
     /// #9201: the bodies that step clear of the part they carried as the last part of their leave of a joined build
@@ -3531,8 +3533,11 @@ impl Engine {
             leave_waits: BTreeMap::new(),
             routes: BTreeMap::new(),
             routes_asked: Vec::new(),
+            ways_judged: BTreeMap::new(),
             route_number: 0,
-            no_routes: false,
+            // A debug build's switch, so that a test can drive a walk its crew would not be sent on.
+            no_routes: cfg!(debug_assertions)
+                && std::env::var_os("WORLDD_TEST_NO_ROUTES").is_some(),
             step_clears: BTreeMap::new(),
             led_stalls: BTreeMap::new(),
             led_near: BTreeMap::new(),

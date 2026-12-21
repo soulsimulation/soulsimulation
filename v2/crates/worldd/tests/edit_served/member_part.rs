@@ -32,6 +32,8 @@ fn prepared(
 enum Layout {
     Current,
     TwoPosts,
+    /// The same, in a world whose crews are sent straight, their ways not judged first (a debug build's switch).
+    SentStraight,
     Neighbour,
     /// The plan's other upright is of a length nobody has here: the loose one has one place to go, and no other.
     OnePlace,
@@ -97,7 +99,7 @@ fn prepare_in(
     }
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     // Retain the old walk between two posts as a separate obstruction control.
-    if layout == Layout::TwoPosts {
+    if matches!(layout, Layout::TwoPosts | Layout::SentStraight) {
         let path = entries.join("rack_upright_12ft.json");
         let mut entry = json::parse(&std::fs::read_to_string(&path).unwrap()).unwrap();
         let mut geometry = entry.get("geometry").unwrap().clone();
@@ -148,7 +150,11 @@ fn prepare_in(
     let (maker_id, actor) = creator(0xe3);
     static_creator(&w, maker_id);
     let socket = d.join("s");
-    let server = serve_clocked(&w, &socket);
+    let straight: &[_] = match layout {
+        Layout::SentStraight => &[("WORLDD_TEST_NO_ROUTES", "1")],
+        _ => &[],
+    };
+    let server = serve_clocked_env(&w, &socket, straight);
     server.line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let mut ops = Vec::new();
@@ -314,6 +320,21 @@ pub(super) fn phase(w: &Seeded, part: Id, name: &str) -> bool {
                 && ev.fields[&2] == part.to_value()
                 && matches!(&ev.fields[&3], Value::Text(t) if t.as_str() == name)
         })
+}
+
+/// The carry that said `name` of `part`.
+fn where_carried(w: &Seeded, part: Id, name: &str) -> Id {
+    logged(w)
+        .iter()
+        .flat_map(|p| &p.effects)
+        .flat_map(|e| e.events.iter().flatten())
+        .find(|ev| {
+            ev.name.as_str() == "souls:carry-track"
+                && ev.fields[&2] == part.to_value()
+                && matches!(&ev.fields[&3], Value::Text(t) if t.as_str() == name)
+        })
+        .map(|ev| replica::effects::read_id(&ev.fields[&1]).unwrap())
+        .expect("the carry said it")
 }
 
 pub(super) fn until(w: &Seeded, done: impl Fn() -> bool) {
@@ -619,6 +640,51 @@ fn a_seated_beam_blocks_the_rear_sheet_worker() {
     let before = lifts();
     pass(w, Duration::from_secs(90));
     assert_eq!(lifts(), before, "it is not lifted again for that place");
+    assert!(!phase(w, stock, "souls:fit"));
+    y.leave(1, parent);
+    assert_eq!(tree_members(&y.w, parent), Some(3));
+    let t = served_copy(&y.w).0;
+    assert_eq!(in_slot(t.tree(), site, y.slots["s2"]), None);
+}
+
+/// #9201: a joined crew that is on its way when a seated part holds it up gives that walk up, sets its part down and has
+/// the place passed over; a member may leave. A crew's way is judged before it sets off (#6034), so none is sent into a
+/// seated part any more: this world sends its crews straight, as one whose way thread has ended does.
+#[test]
+fn a_walk_held_up_by_a_seated_beam_is_given_up() {
+    let (mut y, site, stock, _) = prepare_in(
+        "ms-held-straight",
+        "s2",
+        (1500, 607),
+        4,
+        None,
+        false,
+        Layout::SentStraight,
+    );
+    closing::frames(&y, site, 2);
+    let parent = join(&mut y, site, &[0, 1, 2, 3], 4);
+    let w = &y.w;
+    let blocked = || reason(w, "souls:crew-held-up");
+    until(w, || blocked().is_some());
+    let (child, detail) = blocked().unwrap();
+    let beam = in_slot(served_copy(w).0.tree(), site, y.slots["beam_low_r"]).unwrap();
+    let ms = [0, 1].map(|i| body_of(w, y.hands[i].soul));
+    for id in [ms[1], beam] {
+        assert!(detail.contains(&replica::world_model::show(id)), "{detail}");
+    }
+    let feet = ms.map(|id| body_at(w, id));
+    pass(w, Duration::from_secs(1));
+    assert_eq!(feet, ms.map(|id| body_at(w, id)));
+    // #9201: a walk held up by a seated part is given up, not held without an end. Nobody commands a joined crew
+    // round it, so the world sets the sheet down where the crew stands and passes its place over, saying the same
+    // member and beam; the sheet is never fitted through the beam.
+    assert_eq!(child, where_carried(w, stock, "souls:lift"));
+    assert!(phase(w, stock, "souls:set-down"));
+    assert_eq!(where_is(w, stock).0, Some(w.ground));
+    let over = passed_over(w, "souls:crew-held-up").expect("the place is passed over");
+    for id in [ms[1], beam] {
+        assert!(over.contains(&replica::world_model::show(id)), "{over}");
+    }
     assert!(!phase(w, stock, "souls:fit"));
     y.leave(1, parent);
     assert_eq!(tree_members(&y.w, parent), Some(3));

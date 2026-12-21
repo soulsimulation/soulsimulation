@@ -546,7 +546,22 @@ pub(super) struct JoinedClearance {
     child: Id,
     walk: Option<ClearanceWalk>,
     rejected: BTreeMap<(Id, Id, Vec3), ClearanceRejection>,
+    /// The member with nowhere to stand clear, what that was read of, and when: not worked out again for a while (#6034).
+    boxed: Option<(Id, Boxed, Micros)>,
 }
+
+/// What a member's want of a place clear of its crew's walk was read of: the ground, the walk, and where everyone of the
+/// build stood.
+#[derive(PartialEq)]
+struct Boxed {
+    ground_version: u64,
+    walk: [Vec3; 2],
+    face: Option<Quat>,
+    stood: Vec<(Id, Option<Vec3>)>,
+}
+
+/// How long that holds with nothing of it changed, µs of world time: a body of no member may have made room.
+const BOXED_AGAIN: Micros = 1_000_000;
 
 impl JoinedClearance {
     fn full(&self, join: Id, ground: Id) -> bool {
@@ -1305,6 +1320,7 @@ impl Engine {
             .unwrap_or_else(|| JoinedClearance {
                 child,
                 walk: None,
+                boxed: None,
                 rejected: BTreeMap::new(),
             });
         let next =
@@ -1418,6 +1434,28 @@ impl Engine {
         };
         let front = crew[0].1;
         let back = crew[1].1;
+        let boxed = Boxed {
+            ground_version,
+            walk: match path {
+                ClearancePath::Travel(_, _, at) | ClearancePath::Leg(_, _, at, _) => [at; 2],
+                ClearancePath::Passage(w) => [w.from, w.to],
+                ClearancePath::Continue => [front; 2],
+            },
+            face: match path {
+                ClearancePath::Leg(.., q) => Some(q),
+                _ => None,
+            },
+            stood: (crew.iter().map(|&(id, at)| (id, Some(at))))
+                .chain(free.iter().map(|m| (m.body, position(m.body))))
+                .collect(),
+        };
+        if let Some((body, was, at)) = &clearance.boxed
+            && *was == boxed
+            && now - at < BOXED_AGAIN
+        {
+            return Err(refusal("member.clearance-waiting", show(*body)));
+        }
+        clearance.boxed = None;
         // The crew's walk in straight pieces, one where its heading stays.
         let pieces = match path {
             ClearancePath::Travel(_, _, goal) => {
@@ -1451,14 +1489,19 @@ impl Engine {
             crew.iter().map(|&(id, at)| (id, [at; 2])).collect(),
             [first.1[0]; 2],
         );
-        // Whether every piece leaves the worker room; not known where one is not.
+        let still = carry_room::swept(tree, carry, still);
+        let ends = last.0.clone();
+        let pieces: Vec<_> = (pieces.into_iter())
+            .map(|p| carry_room::swept(tree, carry, p))
+            .collect();
+        // Whether every piece leaves the worker room, read up to the first that does not or that is not known.
         let passed = |id, feet| {
-            pieces.iter().try_fold(true, |clear, piece| {
-                let this = carry_room::walk_clearance(tree, c, carry, piece, (id, feet))?;
-                Some(clear && this)
-            })
+            (pieces.iter())
+                .map(|piece| carry_room::walk_clearance(c, carry, piece, (id, feet)))
+                .find(|clear| *clear != Some(true))
+                .unwrap_or(Some(true))
         };
-        let current = |id, feet| carry_room::walk_clearance(tree, c, carry, &still, (id, feet));
+        let current = |id, feet| carry_room::walk_clearance(c, carry, &still, (id, feet));
         let mut waiting = None;
         for i in 0..free.len() {
             let m = free[i];
@@ -1482,7 +1525,7 @@ impl Engine {
             // A worker waiting through the ensuing Put also leaves room for the
             // crew to approach its holds and retreat after release.
             let room_to_fit = |point| {
-                last.0.iter().all(|&(id, [_, end])| {
+                ends.iter().all(|&(id, [_, end])| {
                     c.build(id).is_some_and(|carrier| {
                         apart(end, point)
                             >= crate::assembly::PUT_REACH + build.size.apart_mm(carrier.size) * 1000
@@ -1539,10 +1582,10 @@ impl Engine {
                 }
                 if !clears_passage(point)
                     || !room_to_fit(point)
-                    || passed(m.body, [point; 2]) != Some(true)
-                    || current(m.body, [at, point]) != Some(true)
                     || surface.check_level_chord(body, point).is_err()
                     || body_blocks(m.body, at, point)
+                    || current(m.body, [at, point]) != Some(true)
+                    || passed(m.body, [point; 2]) != Some(true)
                 {
                     continue;
                 }
@@ -1562,6 +1605,7 @@ impl Engine {
             }
         }
         if let Some(body) = waiting {
+            clearance.boxed = Some((body, boxed, now));
             return Err(refusal("member.clearance-waiting", show(body)));
         }
         Ok(None)
@@ -2587,6 +2631,7 @@ mod station_tests {
         let mut c = JoinedClearance {
             child: id(4),
             walk: None,
+            boxed: None,
             rejected: BTreeMap::new(),
         };
         for i in 0..sim::spots::RINGS {
@@ -2617,6 +2662,7 @@ mod station_tests {
         let mut clearance = JoinedClearance {
             child: id(4),
             walk: None,
+            boxed: None,
             rejected: BTreeMap::from([(
                 key,
                 ClearanceRejection {
@@ -3999,6 +4045,9 @@ enum ApproachWalk {
     Passage(crate::assembly::Walk, Refusal),
 }
 
+/// How much further from its plan than a crew a free thing may lie and still shut its way round, µm.
+const ABOUT_WAY: i64 = 5_000_000;
+
 enum ClearancePath {
     Continue,
     Travel(Id, Id, Vec3),
@@ -4829,15 +4878,40 @@ impl Engine {
         if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
             return Ok(reason.refusal);
         }
-        let joins = self
-            .activities
-            .members(parent)
-            .map(|ms| ms.iter().map(|m| m.intent).collect())
-            .unwrap_or_default();
+        let joins = self.build_joins(parent);
+        let about = self.about_way(tree, &b.runner.controller, crew, (m.body, place.0), now)?;
         let asm = self
             .asm
             .as_mut()
             .ok_or_else(|| refusal("seating-off", "the world's kinds join no parts"))?;
-        Ok(asm.skip_no_way(tree, place, reason, joins, stood))
+        Ok(asm.skip_no_way(tree, place, reason, joins, stood, about))
+    }
+
+    /// What may shut the ways between `crew`, its leader's body `front`, and `plan`: the free things as near the plan as
+    /// the crew is, or up to [`ABOUT_WAY`] further, and the bodies on their ground that stand holding something.
+    fn about_way(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        crew: Id,
+        (front, plan): (Id, Id),
+        now: Micros,
+    ) -> R<crate::assembly::About> {
+        let stale = || refusal("member.work-changed", show(crew));
+        let carry = self.carries.get(&crew).ok_or_else(stale)?;
+        let (ground, part) = (carry.ground, carry.board);
+        let place = |id| Some(tree.node(tree.handle(id)?)?.place()?.position);
+        let site = place(plan).ok_or_else(stale)?;
+        let far = apart(stands(c, front)?.1, site) + ABOUT_WAY;
+        let gh = tree.handle(ground).ok_or_else(stale)?;
+        let things = (tree.children(gh).unwrap_or(&[]).iter())
+            .filter_map(|h| tree.node(*h))
+            .filter(|n| n.slot().is_none() && self.loads.contains_key(plain(n.kind().as_str())))
+            .filter(|n| n.place().is_some_and(|p| apart(p.position, site) <= far))
+            .map(|n| n.id());
+        let bodies = (self.standing(tree, c, crew, ground).into_iter())
+            .map(|(id, s)| (id, Vec3::new(s.at[0], 0, s.at[1])))
+            .collect();
+        Ok(crate::assembly::About::new(tree, part, things, bodies, now))
     }
 }

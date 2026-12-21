@@ -424,12 +424,19 @@ pub(super) fn body_path(
 /// A piece of a crew's walk: each member's feet at its start and its end, and its load's samples there.
 pub(super) type Piece = (Vec<(Id, [Vec3; 2])>, [Sample; 2]);
 
+/// A piece with the room its load takes on it, read once however many workers and places are asked for.
+pub(super) type Swept = (Piece, Option<Sweep>);
+
+pub(super) fn swept(tree: &Tree, carry: &Carry, piece: Piece) -> Swept {
+    let material = Sweep::held(tree, carry, piece.1);
+    (piece, material)
+}
+
 /// Advisory clearance for a joined worker and a crew that walks one straight piece on one ground.
 pub(super) fn walk_clearance(
-    tree: &Tree,
     c: &Controller,
     carry: &Carry,
-    (crew, samples): &Piece,
+    ((crew, _), material): &Swept,
     (walker, feet): (Id, [Vec3; 2]),
 ) -> Option<bool> {
     let body = |id, feet| {
@@ -448,7 +455,7 @@ pub(super) fn walk_clearance(
         })
     };
     let walking = body(walker, feet)?;
-    let material = Sweep::held(tree, carry, *samples)?;
+    let material = material.as_ref()?;
     for &(id, way) in crew {
         if !apart(body(id, way)?, walking) {
             return Some(false);

@@ -13415,7 +13415,8 @@ fn way_searcher(events: Sender<Event>) -> std::io::Result<Sender<engine::Search>
                 let Some(ask) = waiting.pop_front() else {
                     continue;
                 };
-                // A panic in one search refuses that lift, or leaves that crew to go as before; the thread goes on.
+                // A panic in one search refuses that lift, or tells that crew that no way was proven, so that it sets its
+                // part down and its place is passed over; the thread goes on.
                 fn caught<T>(search: impl FnOnce() -> R<T>) -> R<T> {
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(search)).unwrap_or_else(
                         |_| {
