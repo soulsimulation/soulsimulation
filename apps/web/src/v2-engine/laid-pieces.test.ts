@@ -8,7 +8,7 @@ import { laidAfter, laidGroup, laidHeld, pieceAt, SLIDE_MS, showLaid, forgetLaid
 import { meshFor, type MeshCtx } from '../gen-mesh/registry.ts';
 
 // the sign mesh reads the page's address as it loads
-(globalThis as { location?: unknown }).location ??= { pathname: '/', search: '', hash: '', origin: 'http://test', href: 'http://test/' };
+(globalThis as { location?: unknown }).location ??= { pathname: '/', search: '', hash: '', origin: 'http://offline.invalid', href: 'http://offline.invalid/' };
 await import('../gen-mesh/kits/sign.mesh.ts');
 
 type Json = Record<string, unknown>;
