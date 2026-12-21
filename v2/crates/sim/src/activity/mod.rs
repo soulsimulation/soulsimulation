@@ -2042,6 +2042,52 @@ impl Activities {
         self.emit(tree, node, audience, by, event, fields, Vec::new())
     }
 
+    /// The world's word that member `body` of crew `activity` holds nothing of `part` yet (#9110): it stands out of a
+    /// grip's reach of its end. `souls:hold-out-of-reach`, `{1: activity, 2: part, 3: body, 4: ground, 5: [x, y, z]}`:
+    /// the point on `ground` (µm) where it stands to hold its end; its hold is taken when its walk ends within reach.
+    /// Said at the crew's node to its audience.
+    pub fn hold_out_of_reach(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        part: Id,
+        body: Id,
+        (ground, at): (Id, Vec3),
+        by: (Micros, Actor, Cause),
+    ) -> R<()> {
+        let audience = self
+            .live
+            .get(&activity)
+            .map_or(Audience::Everyone, |l| l.audience);
+        let fields = BTreeMap::from([
+            (1, activity.to_value()),
+            (2, part.to_value()),
+            (3, body.to_value()),
+            (4, ground.to_value()),
+            (
+                5,
+                Value::Array(
+                    [at.x, at.y, at.z]
+                        .into_iter()
+                        .map(|v| {
+                            u64::try_from(v)
+                                .map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
+                        })
+                        .collect(),
+                ),
+            ),
+        ]);
+        self.emit(
+            tree,
+            activity,
+            audience,
+            by,
+            "souls:hold-out-of-reach",
+            fields,
+            Vec::new(),
+        )
+    }
+
     /// The world's word that crew `activity` keeps holding `load` (#7250, #7259): breaking its carry off (`why`, its
     /// break-off's name; by member `leaver`'s leave, when one) would set the load down where the bodies `in_way` stand,
     /// none of them holding it. `souls:set-down-waiting`, `{1: activity, 2: load, 3: edit.would-bury, 4: why, 5:

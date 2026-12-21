@@ -464,9 +464,12 @@ const HIGH_X: [i64; 2] = [-1_572, 1_572];
 const BEAM_END: i64 = 1_547;
 /// The frames' places along z, mm from the bay's middle.
 const FRAME_Z: [i64; 2] = [-1_448, 1_448];
-/// Where a holder stands beside a frame, along its own x: 0.45 m beyond its edge, so that standing [`HOLDER_OUT`]
-/// outside its line it is within a grip's reach (0.7 m) of that edge, where its hands hold it (#9110: a member out of
-/// reach holds nothing; at 1.2 m along and 0.5 m out it stood 0.77 m from the edge).
+/// Where a holder stands beside a frame, along its own x. The stance the world publishes for a standing hold is
+/// 0.35 m beyond the frame's edge on the frame's own line (`grips::stance`), and the client's `carry grip <frame>
+/// left|right` stands 1.2 m along that line, 0.59 m from the edge: both within a grip's reach (0.7 m) of the hands.
+/// These holders also stand [`HOLDER_OUT`] off that line, clear of the beams' carriers, so at 1.2 m along they were
+/// 0.77 m from the edge, farther than either and out of reach; at 1.06 m along they are 0.67 m from it (#9110: a
+/// member out of reach holds nothing).
 const BESIDE: i64 = 1_060;
 /// Where a frame's footer and lifter stand to lower it (the client's `carry grip <frame> foot|top`): beside its base,
 /// half its width (1.219 m) and 0.42 m beyond each post's outer face.
@@ -759,6 +762,128 @@ fn i9110_a_hold_crew_offered_on_a_standing_frame_says_its_holds() {
         );
     }
     // Held by its two, the frames stand while the high beams come out, as before.
+    k.beams_off(true);
+}
+
+/// #9110: a member that accepts from afar holds nothing until its own walk ends within reach. Soul 6 accepts frame
+/// 2's hold crew from 2 m beyond where a holder stands: it is a member, no hold names it, and the world says so on
+/// the crew with the point to stand at (`souls:hold-out-of-reach`). It walks to that point: at its walk's end its
+/// hold is written, its hands within a grip's reach of its feet. Then Soul 5, the crew's first holder, lets go, and
+/// the high beams still come out: B18 counts the hold Soul 6 took at its walk's end like any other. Before, a member
+/// was given no hold after its accept, so with Soul 5 gone the frame was held by nobody and the first high beam's
+/// unseat was refused `support.none`.
+#[test]
+fn i9110_a_member_that_accepts_from_afar_holds_once_its_walk_ends_within_reach() {
+    use sim::activity::carry::grips::{GRIPS, HELD, Holds};
+    let (mut k, _) = Bay::down_to("i9110-walk-in", 4);
+    let first = k.holders(0, (2, 3));
+    let z = outside(FRAME_Z[1]);
+    k.walk(
+        &[(4, Bay::at(-BESIDE, z)), (5, Bay::at(BESIDE + 2_000, z))],
+        "Soul 5 beside frame 2, Soul 6 two metres further out",
+    );
+    let (near, far) = (body_of(&k.w, k.w.souls[4]), body_of(&k.w, k.w.souls[5]));
+    let got = k.hands[4].act(
+        "activity:offer",
+        k.frames[1],
+        BTreeMap::from([
+            (1, pinned_activity(&k.w, "mars:carry_activity")),
+            (2, Value::Text(Name::new("mars:front").unwrap())),
+            (3, Value::Array(vec![far.to_value()])),
+        ]),
+    );
+    let entries = got.entries.clone();
+    k.ok(got, "a holder's crew offered on frame 2");
+    let crew = created_by(&k.w, &entries, "mars:carry_activity@");
+    let got = k.hands[5].act("activity:accept", crew, BTreeMap::new());
+    k.ok(got, "Soul 6 accepts from afar");
+    let held = |k: &Bay| -> Holds {
+        logged(&k.w)
+            .iter()
+            .flat_map(|p| p.effects.iter())
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| ev.name.as_str() == GRIPS && ev.fields.get(&1) == Some(&crew.to_value()))
+            .filter_map(|ev| Holds::read(&Value::Map(ev.fields.clone())))
+            .next_back()
+            .expect("the crew says its holds")
+    };
+    let h = held(&k);
+    assert_eq!(h.phase, HELD);
+    assert_eq!(
+        h.holds.iter().map(|x| x.body).collect::<Vec<_>>(),
+        vec![near],
+        "out of reach, Soul 6 holds nothing: {h:?}"
+    );
+    // The world says so, to the crew, with where to stand.
+    let told: Vec<(Id, Vec3)> = logged(&k.w)
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| {
+            ev.name.as_str() == "souls:hold-out-of-reach"
+                && ev.fields.get(&1) == Some(&crew.to_value())
+        })
+        .map(|ev| {
+            assert_eq!(ev.fields.get(&2), Some(&k.frames[1].to_value()));
+            assert_eq!(ev.fields.get(&4), Some(&k.w.ground.to_value()));
+            let Some(Value::Array(p)) = ev.fields.get(&5) else {
+                panic!("its point: {ev:?}")
+            };
+            let n = |v: &Value| match v {
+                Value::Uint(i) => i64::try_from(*i).unwrap(),
+                Value::Nint(i) => -i64::try_from(*i).unwrap() - 1,
+                _ => panic!("a point's number: {v:?}"),
+            };
+            (
+                replica::effects::read_id(&ev.fields[&3]).unwrap(),
+                v3(n(&p[0]), n(&p[1]), n(&p[2])),
+            )
+        })
+        .collect();
+    println!("#9110 told out of reach: {told:?}");
+    assert_eq!(told.len(), 1, "said once, at its accept: {told:?}");
+    assert_eq!(told[0].0, far);
+    // It walks to the point it was told: its hold is written at its walk's end.
+    k.walk(&[(5, told[0].1)], "Soul 6 to the point the world named");
+    let h = held(&k);
+    assert_eq!(
+        h.holds.iter().map(|x| x.body).collect::<Vec<_>>(),
+        vec![near, far],
+        "in reach at its walk's end, Soul 6 holds: {h:?}"
+    );
+    let (copy, _) = served_copy(&k.w);
+    let t = copy.tree();
+    let x = sim::ground::scene::xform_to(
+        t,
+        t.handle(k.frames[1]).unwrap(),
+        t.handle(k.w.ground).unwrap(),
+    )
+    .unwrap();
+    drop(copy);
+    let feet = body_on(&k.w, far).1;
+    for hand in h.holds[1].hands {
+        let p = x.point(hand).unwrap();
+        let d = (i128::from(p.x - feet.x).pow(2) + i128::from(p.z - feet.z).pow(2)).isqrt();
+        assert!(
+            d <= i128::from(sim::activity::carry::GRIP_REACH),
+            "its hand {} mm from where it stands",
+            d / 1000
+        );
+    }
+    assert_ne!(
+        h.holds[0].hands[0].x.signum(),
+        h.holds[1].hands[0].x.signum(),
+        "on the frame's other end"
+    );
+    // The first holder lets go; the frame stands held by the one that walked in, while the high beams come out.
+    k.leave(4, crew);
+    let h = held(&k);
+    assert_eq!(
+        h.holds.iter().map(|x| x.body).collect::<Vec<_>>(),
+        vec![far],
+        "{h:?}"
+    );
+    let _ = first;
     k.beams_off(true);
 }
 

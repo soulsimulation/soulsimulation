@@ -4523,6 +4523,7 @@ impl Engine {
                 &mut tree,
                 c,
                 t,
+                Some(a.body),
                 (now, Actor::Soul(a.soul), Cause::Intent(a.id)),
             )?;
         }
@@ -6930,14 +6931,12 @@ impl Engine {
                 eprintln!("worldd: a retiring holder's part has no set-down: {r}");
                 None
             });
-        // Its members' links and the share already kept for those who retired before it (#5313 review).
-        let holding = tree
-            .handle(activity)
-            .and_then(|h| tree.links_of(h))
-            .unwrap_or(&[])
-            .iter()
-            .filter(|e| tree.ty(e).as_str() == replica::activity::MEMBER)
-            .count()
+        // The holders its holds name on the part (#9110: a member the holds do not name holds nothing; the one
+        // leaving is among them, B18 having refused its leave) and the share already kept for those who retired
+        // before it (#5313 review).
+        let holding = holds_on(tree, activity)
+            .filter(|h| h.load == part && h.phase != grips::RELEASED)
+            .map_or(0, |h| h.holds.len())
             .max(1) as u64
             + kept_of(tree, activity);
         self.mark(tree, now, activity, crew_audience, holding)?;
@@ -7616,12 +7615,19 @@ impl Engine {
     /// it stands, at a standing body's height ([`grips::standing`]). A member that joins later, its hands free and in
     /// reach, has its hold added; one whose hands are full, or that stands out of reach, holds nothing and is named by
     /// no hold: membership alone holds nothing. Holds a crew already says on the part in another phase (a raise's, a
-    /// seating's) are its own steps' and are left to them.
+    /// seating's) are its own steps' and are left to them; holds it let go ([`grips::RELEASED`]) stay let go, never
+    /// taken again by a later member's join.
+    ///
+    /// A member out of reach is told so, not left believing it holds: for `asker` (the member whose act or whose
+    /// walk's end this is), when it stands out of reach with its hands free, the world says `souls:hold-out-of-reach`
+    /// on the crew, naming it and the point on its ground where it stands to hold its end
+    /// ([`grips::stance_for`]). Its hold is taken when its own walk ends in reach ([`Engine::walk_ended`]).
     fn hold_on_part(
         &mut self,
         tree: &mut Tree,
         c: &Controller,
         activity: Id,
+        asker: Option<Id>,
         by: (Micros, Actor, Cause),
     ) -> R<()> {
         if !self.activities.started(activity) {
@@ -7647,7 +7653,7 @@ impl Engine {
         };
         let mut h = match holds_on(tree, activity) {
             Some(h) if h.load == part && h.phase == grips::HELD => h,
-            Some(h) if h.load == part && h.phase != grips::RELEASED => return Ok(()),
+            Some(h) if h.load == part => return Ok(()),
             _ => grips::Holds {
                 load: part,
                 phase: grips::HELD.to_owned(),
@@ -7665,6 +7671,7 @@ impl Engine {
             .map(|m| m.body)
             .collect();
         let before = h.holds.len();
+        let mut stand_at = None;
         for b in members {
             if h.holds.iter().any(|x| x.body == b)
                 || hands_free(c, tree, &self.rules, part, std::iter::once((b, 2))).is_err()
@@ -7674,7 +7681,7 @@ impl Engine {
             // Its end of the part: the side of the part's own frame it stands on. Its hands go on that end only when it
             // stands within a grip's reach of them on the plan ([`sim::activity::carry::GRIP_REACH`], as a lift asks):
             // a member standing farther off, or one whose place is not known, holds nothing and is named by no hold.
-            let Some((side, hands)) = c.body(b).and_then(|m| {
+            let found = c.body(b).and_then(|m| {
                 let x = holding_stance::part_pose(tree, part, m.pose.frame.node)?;
                 let side = if holding_stance::inverse(x, m.pose.position)?.x < 0 {
                     -1
@@ -7683,10 +7690,31 @@ impl Engine {
                 };
                 let hands = grips::HOLD_HANDS.map(|y| Vec3::new(side * half.x, y, 0));
                 let at = [x.point(hands[0]).ok()?, x.point(hands[1]).ok()?];
-                stance_reaches(m.pose.position, &[], at).then_some((side, hands))
-            }) else {
+                Some((
+                    side,
+                    hands,
+                    stance_reaches(m.pose.position, &[], at),
+                    (x, m.pose.frame.node),
+                ))
+            });
+            let Some((side, hands, reaches, (x, ground))) = found else {
                 continue;
             };
+            if !reaches {
+                // Out of reach: where it stands to hold its end, for the member this act or walk's end is of.
+                if asker == Some(b) {
+                    let hold = grips::Hold {
+                        body: b,
+                        grip: String::new(),
+                        at: hands[0],
+                        hands,
+                    };
+                    stand_at = grips::stance_for(&hold, body_class(c, b))
+                        .and_then(|(at, _)| x.point(at).ok())
+                        .map(|p| (b, ground, p));
+                }
+                continue;
+            }
             let grip = grips_of
                 .iter()
                 .filter(|g| g.at.x.signum() == side)
@@ -7699,11 +7727,52 @@ impl Engine {
                 hands,
             });
         }
+        if let Some((body, ground, at)) = stand_at {
+            self.activities.next = tree.next();
+            self.activities
+                .hold_out_of_reach(tree, activity, part, body, (ground, at), by)?;
+        }
         if h.holds.len() == before {
             return Ok(());
         }
         self.activities.next = tree.next();
         self.activities.carry_grips(tree, activity, &h, by)
+    }
+
+    /// `body`'s own walk ended at `now` (#9110): each started crew it is a member of that stands on a part of an
+    /// assembly takes its hold there if it now stands within reach with its hands free ([`Engine::hold_on_part`]),
+    /// named by its join; still out of reach, it is told where to stand. An event, never a scan: only a walk's end
+    /// asks. The entries wait in [`Engine::out`].
+    pub fn walk_ended(&mut self, live: &Tree, c: &Controller, body: Id, now: Micros) {
+        let crews: Vec<(Id, Id, Id)> = self
+            .activities
+            .memberships()
+            .filter_map(|(a, _, ms)| {
+                ms.iter()
+                    .find(|m| m.body == body)
+                    .map(|m| (a, m.soul, m.intent))
+            })
+            .filter(|(a, _, _)| {
+                // A crew on a seated part only: nothing else is read or copied for a walk's end.
+                let node = |id: Id| live.handle(id).and_then(|h| live.node(h));
+                self.activities.started(*a)
+                    && node(*a)
+                        .and_then(|n| n.parent())
+                        .and_then(node)
+                        .is_some_and(|p| p.slot().is_some())
+            })
+            .collect();
+        for (activity, soul, intent) in crews {
+            let mut tree = live.frozen();
+            let by = (now, Actor::Soul(soul), Cause::Intent(intent));
+            match self.hold_on_part(&mut tree, c, activity, Some(body), by) {
+                Ok(()) => self.collect(Some((intent, soul))),
+                Err(e) => eprintln!(
+                    "worldd: {}'s hold at its walk's end was not said: {e}",
+                    show(body)
+                ),
+            }
+        }
     }
 
     fn unkeep(&mut self, tree: &mut Tree, part: Id, activity: Id, ask: Ask) -> R<()> {
