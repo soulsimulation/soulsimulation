@@ -2265,9 +2265,14 @@ impl Engine {
                         return None;
                     }
                     let load = self.loads.get(k)?;
+                    // A part already laid at this place needs its raising crew. Check
+                    // privacy for everyone we would send, before naming any stock.
+                    let raise = self.raise_here(tree, ground, (plan, slot), n.id(), origin);
+                    let geo = raise.as_ref().ok().and_then(Option::as_ref);
+                    let takes = step_crew(load, geo);
                     if free
                         .iter()
-                        .take(load.crew as usize)
+                        .take(takes as usize)
                         .any(|h| private(tree, plan, n.id(), h.soul))
                     {
                         absent = refusal("object.private", "");
@@ -2284,16 +2289,13 @@ impl Engine {
                         );
                     // After a lay the carry's ordinary goal is over. Prefer stock already
                     // admitted for this raise over a second pickup.
-                    let ready = self
-                        .raise_here(tree, ground, (plan, slot), n.id(), origin)
-                        .is_ok_and(|v| v.is_some());
-                    Some(((!ready, distance), n.id(), *h, load))
+                    Some(((geo.is_none(), distance), n.id(), *h, load, takes, raise))
                 })
                 .collect();
-            stock.sort_unstable_by_key(|(d, id, _, _)| (*d, *id));
+            stock.sort_unstable_by_key(|(d, id, ..)| (*d, *id));
             let (mut picked, mut stood_on, mut blocked) = (None, None, None);
             for one in stock {
-                let ((carried, _), part, h, load) = one;
+                let ((carried, _), part, h, load, ..) = one;
                 let who = tree
                     .node(h)
                     .and_then(|n| n.place())
@@ -2317,17 +2319,18 @@ impl Engine {
                 }
             }
             let picked = picked.or(stood_on);
-            let (_, part, h, load) = picked.ok_or(blocked.unwrap_or(absent))?;
-            // #9142: as many as its entry says for this step: those who raise it where it lies at its place, else those
-            // who carry it.
-            let raise = self.raise_here(tree, ground, (plan, slot), part, origin);
-            let takes = match &raise {
-                Ok(Some(geo)) => geo.spec.crew.max(2),
-                _ => load.crew,
+            let (_, part, h, load, takes, raise) = picked.ok_or(blocked.unwrap_or(absent))?;
+            let Some(hands) = free.get(..takes as usize) else {
+                // Keep the same wait as when nobody was free. A changing count of
+                // busy workers does not mean the build needs another member.
+                if takes <= members.len() as u64 {
+                    return Err(missing());
+                }
+                if members.iter().any(|m| private(tree, plan, part, m.soul)) {
+                    return Err(refusal("object.private", ""));
+                }
+                return Err(crew_short(part, takes, members.len()));
             };
-            let hands = free
-                .get(..takes as usize)
-                .ok_or_else(|| crew_short(part, takes, members.len()))?;
             asm.goal_admits(tree, &self.rules, plan, slot, Some(part))?;
             let n = tree
                 .node(h)
@@ -2346,103 +2349,105 @@ impl Engine {
                 .rotate(load.middle)
                 .and_then(|v| pose.position.plus(v))
                 .map_err(|_| invalid_station())?;
-            let stations = stations(
-                load,
-                grips,
-                (pose.position, pose.orientation),
-                &self.entries,
-                n.kind(),
-                &bodies,
-                |across, ends| {
-                    let ph = tree.handle(plan)?;
-                    let turn = asm
-                        .seating_turn(
-                            n.kind().as_str(),
-                            parent.kind().as_str(),
-                            Some(slot),
-                            pose.orientation,
-                            parent.place()?.orientation,
-                        )
-                        .ok()?;
-                    let at = sim::ground::scene::slot_point(tree, ph, slot)?;
-                    let center = at.plus(turn.rotate(load.middle).ok()?).ok()?;
-                    let axis = load.lies_along(turn).ok()??;
-                    if center.y.checked_sub(load.half.y)? >= sim::ground::BODY_HIGH * 1000
-                        || center.y.checked_add(load.half.y)? <= sim::ground::BODY_LOW * 1000
-                    {
-                        return None;
-                    }
-                    let solids = sim::ground::scene::solids_under(tree, ph, ph).ok()?;
-                    let preferred =
-                        open_side(center, axis, load.half_length, across, ends, &solids);
-                    let classes = [bodies[0].1, bodies[1].1];
-                    if classes.iter().all(|s| s.reach_more_mm() == 0) {
-                        return preferred;
-                    }
-                    let Some(contacts) = end_contacts(load) else {
-                        return preferred;
-                    };
-                    let Ok(world) = sim::ground::scene::xform_to(tree, ph, gh) else {
-                        return preferred;
-                    };
-                    let to = replica::pose::Frame {
-                        node: plan,
-                        slot: Some(slot),
-                    };
-                    let clear = |i: usize, side: i64| {
-                        let [dx, dz] = Load::stand_at([0, 0], axis, [ends[1 - i], side]);
-                        let Ok(p) = Vec3::new(center.x, 0, center.z).plus(Vec3::new(dx, 0, dz))
-                        else {
-                            return false;
-                        };
-                        if check_delta(center, p).is_err() {
-                            return false;
-                        }
-                        let radius = classes[i].radius_mm();
-                        if sim::ground::scene::cut_at(
-                            tree,
-                            plan,
-                            part,
-                            to,
-                            Vec3::ZERO,
-                            turn,
-                            radius,
-                            p,
-                        )
-                        .unwrap_or(true)
-                            || solids.iter().any(|s| {
-                                s.y1 > sim::ground::BODY_LOW * 1000
-                                    && s.y0 < sim::ground::BODY_HIGH * 1000
-                                    && sim::ground::cut_round(&s.ring, [p.x, p.z], radius)
-                            })
+            let carry_stations = || {
+                stations(
+                    load,
+                    grips,
+                    (pose.position, pose.orientation),
+                    &self.entries,
+                    n.kind(),
+                    &bodies,
+                    |across, ends| {
+                        let ph = tree.handle(plan)?;
+                        let turn = asm
+                            .seating_turn(
+                                n.kind().as_str(),
+                                parent.kind().as_str(),
+                                Some(slot),
+                                pose.orientation,
+                                parent.place()?.orientation,
+                            )
+                            .ok()?;
+                        let at = sim::ground::scene::slot_point(tree, ph, slot)?;
+                        let center = at.plus(turn.rotate(load.middle).ok()?).ok()?;
+                        let axis = load.lies_along(turn).ok()??;
+                        if center.y.checked_sub(load.half.y)? >= sim::ground::BODY_HIGH * 1000
+                            || center.y.checked_add(load.half.y)? <= sim::ground::BODY_LOW * 1000
                         {
-                            return false;
+                            return None;
                         }
-                        let Ok(at) = world.point(p) else {
-                            return false;
+                        let solids = sim::ground::scene::solids_under(tree, ph, ph).ok()?;
+                        let preferred =
+                            open_side(center, axis, load.half_length, across, ends, &solids);
+                        let classes = [bodies[0].1, bodies[1].1];
+                        if classes.iter().all(|s| s.reach_more_mm() == 0) {
+                            return preferred;
+                        }
+                        let Some(contacts) = end_contacts(load) else {
+                            return preferred;
                         };
-                        members
-                            .iter()
-                            .filter(|m| self.activities.holder(m.body).is_some())
-                            .all(|m| {
-                                stands(c, m.body).is_ok_and(|(g, feet)| {
-                                    g != ground
-                                        || (check_delta(feet, at).is_ok()
-                                            && apart(feet, at)
-                                                >= classes[i].apart_mm(body_class(c, m.body))
-                                                    * 1000)
+                        let Ok(world) = sim::ground::scene::xform_to(tree, ph, gh) else {
+                            return preferred;
+                        };
+                        let to = replica::pose::Frame {
+                            node: plan,
+                            slot: Some(slot),
+                        };
+                        let clear = |i: usize, side: i64| {
+                            let [dx, dz] = Load::stand_at([0, 0], axis, [ends[1 - i], side]);
+                            let Ok(p) = Vec3::new(center.x, 0, center.z).plus(Vec3::new(dx, 0, dz))
+                            else {
+                                return false;
+                            };
+                            if check_delta(center, p).is_err() {
+                                return false;
+                            }
+                            let radius = classes[i].radius_mm();
+                            if sim::ground::scene::cut_at(
+                                tree,
+                                plan,
+                                part,
+                                to,
+                                Vec3::ZERO,
+                                turn,
+                                radius,
+                                p,
+                            )
+                            .unwrap_or(true)
+                                || solids.iter().any(|s| {
+                                    s.y1 > sim::ground::BODY_LOW * 1000
+                                        && s.y0 < sim::ground::BODY_HIGH * 1000
+                                        && sim::ground::cut_round(&s.ring, [p.x, p.z], radius)
                                 })
-                            })
-                    };
-                    working_side(contacts, ends, classes, across, preferred, clear)
-                },
-            )?;
+                            {
+                                return false;
+                            }
+                            let Ok(at) = world.point(p) else {
+                                return false;
+                            };
+                            members
+                                .iter()
+                                .filter(|m| self.activities.holder(m.body).is_some())
+                                .all(|m| {
+                                    stands(c, m.body).is_ok_and(|(g, feet)| {
+                                        g != ground
+                                            || (check_delta(feet, at).is_ok()
+                                                && apart(feet, at)
+                                                    >= classes[i].apart_mm(body_class(c, m.body))
+                                                        * 1000)
+                                    })
+                                })
+                        };
+                        working_side(contacts, ends, classes, across, preferred, clear)
+                    },
+                )
+            };
             let stations = match raise? {
                 Some(geo) => {
                     raise::check_sides(&bodies)?;
                     raise::crew_places(&geo, grips, part, &bodies)?
                 }
-                None => stations,
+                None => carry_stations()?,
             };
             let places = hands
                 .iter()
@@ -2591,23 +2596,20 @@ pub(crate) fn member_parent(tree: &Tree, child: Id) -> Option<Id> {
     .ok()
 }
 
-/// #9142: a part's step takes more hands than are free in a build of `members`: how many it takes, and what brings
-/// them. The count of the free is not said, so the wait is not said again each time one of them walks.
+/// A part at its foot needs its raising crew. While carried, it keeps its
+/// carrying crew until the lay is complete and a new crew can form (#9142).
+fn step_crew(load: &Load, raise: Option<&Raise>) -> u64 {
+    raise.map_or(load.crew, |geo| geo.spec.crew.max(2))
+}
+
 fn crew_short(part: Id, takes: u64, members: usize) -> Refusal {
-    let more = takes.saturating_sub(members as u64);
+    let more = takes - members as u64;
     refusal(
         "member.crew-missing",
-        match more {
-            0 => format!(
-                "{} takes {takes} together; this build has {members}, and some hold a part or are at other work. It \
-                 goes on when {takes} are free; next: more may join this build",
-                show(part)
-            ),
-            _ => format!(
-                "{} takes {takes} together; this build has {members}; next: {more} more join this build",
-                show(part)
-            ),
-        },
+        format!(
+            "{} takes {takes} together; this build has {members}; next: {more} more join this build",
+            show(part)
+        ),
     )
 }
 
@@ -4857,18 +4859,12 @@ impl Engine {
         let kind = plain(n.kind().as_str());
         let load = self.loads.get(kind).ok_or_else(stale)?;
         let asm = self.asm.as_ref().ok_or_else(stale)?;
-        // #9142: the crew its entry names for this step ([`Engine::build_stations`]).
-        let takes = match self.raise_specs.get(kind) {
-            Some(spec)
-                if carry.is_none()
-                    && self
-                        .raise_here(tree, ground, (plan, slot), stock, front)
-                        .is_ok_and(|v| v.is_some()) =>
-            {
-                spec.crew.max(2)
-            }
-            _ => load.crew,
+        let raise = if carry.is_none() {
+            self.raise_here(tree, ground, (plan, slot), stock, front)?
+        } else {
+            None
         };
+        let takes = step_crew(load, raise.as_ref());
         if plan != goal
             || hands.len() as u64 != takes
             || node(plan).and_then(|n| n.parent()) != Some(ground)
@@ -5098,10 +5094,7 @@ impl Engine {
                 return Err(stale());
             }
             let mut params = BTreeMap::from([(1, stock.to_value())]);
-            let verb = if self
-                .raise_here(tree, ground, (plan, slot), stock, front)?
-                .is_some()
-            {
+            let verb = if raise.is_some() {
                 params.extend([(4, plan.to_value()), (5, Value::Uint(slot))]);
                 Verb::Raise
             } else {

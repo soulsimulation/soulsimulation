@@ -1,6 +1,5 @@
-//! #9142: a joined build gives a part the crew its entry names. A part four carry and four raise is carried and raised
-//! by four of the build's members, each at its own place; with three members the build says how many it takes and how
-//! many are to come. On the 6.1 m frame, and on a timber bent whose entry here says four, which is no part of a rack.
+//! #9142: a joined build uses the crew size for the current step. One member
+//! fewer joins at first so the build must say where it needs another.
 use super::member_bay::place;
 use super::member_steps::set;
 use super::*;
@@ -65,14 +64,14 @@ fn said(w: &Seeded, part: Id) -> (Vec<String>, Vec<(String, usize)>) {
     (tracks, holds)
 }
 
-/// `kind` (its entry `text`) lies `from` mm (x, z) from its place in a plan, turned `yaw`; three join, then a
-/// fourth.
-fn by_four(
+/// `kind` (its entry `text`) lies `from` mm (x, z) from its place in a plan, turned `yaw`.
+fn by_crew(
     tag: &str,
     [kind, on]: [&str; 2],
     file: &str,
     text: &str,
     (from, yaw): ((i64, i64), i64),
+    [carry, raise]: [usize; 2],
 ) {
     let d = scratch(tag);
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
@@ -129,28 +128,44 @@ fn by_four(
     assert_eq!(got.kind, 1, "{got:?}");
     let build = created_by(&w, &got.entries, "mars:carry_activity@");
     let mut hands = [0, 1, 2, 3].map(|n| Hand::new(&socket, &w, w.souls[n]));
-    for h in &mut hands[..3] {
+    let total = carry.max(raise);
+    let joined = total - 1;
+    for h in &mut hands[..joined] {
         let got = h.act("activity:join", build, BTreeMap::new());
         assert_eq!(got.kind, 1, "{got:?}");
     }
+    if raise > carry {
+        // Enough to carry. Wait until they have laid it down at its foot.
+        let start = world_tick(&w);
+        while !said(&w, part).0.iter().any(|p| p == "souls:released") {
+            assert!(
+                world_since(&w, start) < Duration::from_secs(90),
+                "{tag}: {:?}",
+                waits_for(&w, build)
+            );
+            pass(&w, Duration::from_secs(1));
+        }
+    }
     pass(&w, Duration::from_secs(4));
-    let show = replica::world_model::show;
-    let short = waits_for(&w, build)
-        .unwrap_or_else(|| panic!("{tag}: three wait for a fourth and the build says nothing"));
-    println!("{tag}: three say {short:?}");
+    let short = waits_for(&w, build).expect("the build says who is missing");
+    println!("{tag}: {joined} say {short:?}");
     assert_eq!(
         short,
         (
             "member.crew-missing".to_owned(),
             format!(
-                "{} takes 4 together; this build has 3; next: 1 more join this build",
-                show(part)
+                "{} takes {total} together; this build has {joined}; next: 1 more join this build",
+                replica::world_model::show(part)
             )
         )
     );
-    assert_eq!(where_is(&w, part), lay, "nobody takes it up");
+    if carry > joined {
+        assert_eq!(where_is(&w, part), lay, "nobody takes it up");
+    } else {
+        assert!(!said(&w, part).0.iter().any(|p| p == "souls:raise"));
+    }
 
-    let got = hands[3].act("activity:join", build, BTreeMap::new());
+    let got = hands[joined].act("activity:join", build, BTreeMap::new());
     assert_eq!(got.kind, 1, "{got:?}");
     let from = world_tick(&w);
     let mut last = None;
@@ -174,18 +189,17 @@ fn by_four(
     }
     let (tracks, holds) = said(&w, part);
     println!("{tag}: {tracks:?} {holds:?}");
-    let raised = holds.iter().filter(|h| h.0 == "souls:raise").count();
-    assert!(raised > 0, "{tag}: it is raised: {holds:?}");
-    assert!(
-        holds
-            .iter()
-            .filter(|h| ["souls:raise", "souls:carry"].contains(&h.0.as_str()))
-            .all(|h| h.1 == 4),
-        "{tag}: carried and raised by four: {holds:?}"
-    );
+    for (phase, count) in [("souls:carry", carry), ("souls:raise", raise)] {
+        let mut seen = holds.iter().filter(|h| h.0 == phase).peekable();
+        assert!(seen.peek().is_some(), "{tag}: missing {phase}: {holds:?}");
+        assert!(
+            seen.all(|h| h.1 == count),
+            "{tag}: {phase} takes {count}: {holds:?}"
+        );
+    }
     assert!(tracks.iter().any(|t| t == "souls:raised"), "{tracks:?}");
     assert!(
-        hands.iter().all(|h| h.sequence == 1),
+        hands[..total].iter().all(|h| h.sequence == 1),
         "each sent its one join"
     );
 }
@@ -204,12 +218,13 @@ fn i9142_a_build_carries_and_raises_a_frame_of_four_with_four() {
         "at_mm": [0, 3000, 38], "yaw_mdeg": 0},"#;
     let text = shipped.replacen("\"points\": {", seat, 1);
     assert_ne!(text, shipped, "its points were found");
-    by_four(
+    by_crew(
         "i9142-frame",
         ["mars:rack_upright_6m", "mars:test_tie"],
         "rack_upright_6m.json",
         &text,
         ((0, -5760), 90_000),
+        [4, 4],
     );
 }
 
@@ -217,6 +232,20 @@ fn i9142_a_build_carries_and_raises_a_frame_of_four_with_four() {
 /// grips for the four.
 #[test]
 fn i9142_a_build_carries_and_raises_a_bent_of_four_with_four() {
+    bent("i9142-bent", [4, 4]);
+}
+
+#[test]
+fn i9142_two_carry_a_bent_then_wait_for_a_third_to_raise_it() {
+    bent("i9142-more", [2, 3]);
+}
+
+#[test]
+fn i9142_four_carry_a_bent_and_two_raise_it() {
+    bent("i9142-fewer", [4, 2]);
+}
+
+fn bent(tag: &str, [carry, raise]: [usize; 2]) {
     let mut e = json::parse(&entry("carpentry/timber_bent.json")).unwrap();
     let mut points = e.get("points").unwrap().obj().unwrap().to_vec();
     for (name, role, y) in [
@@ -236,15 +265,16 @@ fn i9142_a_build_carries_and_raises_a_bent_of_four_with_four() {
     };
     let state = vec![
         ("hold_crew".into(), count(28, 1)),
-        ("carry_crew".into(), count(29, 4)),
-        ("raise_crew".into(), count(30, 4)),
+        ("carry_crew".into(), count(29, carry as u64)),
+        ("raise_crew".into(), count(30, raise as u64)),
     ];
     set(&mut e, "state", J::Obj(state));
-    by_four(
-        "i9142-bent",
+    by_crew(
+        tag,
         ["mars:timber_bent", "mars:timber_rail"],
         "timber_bent.json",
         &e.to_json(),
         ((0, -4000), 90_000),
+        [carry, raise],
     );
 }

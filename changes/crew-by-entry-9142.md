@@ -1,4 +1,4 @@
 ---
 type: fix
 ---
-A joined build raises a part with as many of its members as the part's entry says (`state.raise_crew`), each at a place of its own beside it, as it already carried one with as many as `carry_crew` says. Before, it sent two to raise any part, and one that takes four was never lifted. While too few members are free the build's wait, `member.crew-missing`, now names the part, how many it takes, how many the build has and how many more are to join.
+A joined build can now carry a part with one crew size and raise it with another. Each lifter gets a place beside the part. If the build needs more members, it says how many should join.
