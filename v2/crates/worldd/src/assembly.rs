@@ -1964,10 +1964,9 @@ impl Turns {
         self.whose == Some(crew)
     }
 
-    /// Crew `crew`'s put has its answer: it asks no more.
+    /// Crew `crew`'s put has its answer: it waits no more. It had its turn this round all the same.
     fn answered(&mut self, crew: Id) {
         self.waits.remove(&crew);
-        self.had.remove(&crew);
     }
 }
 
@@ -9735,6 +9734,18 @@ mod tests {
             assert_eq!(had.len(), crews, "{had:?}");
             assert!(had.values().all(|n| *n >= 60 / 4 - 1), "{had:?}");
         }
+        // One answered at each of its turns and asking again has no turn before the other's.
+        let mut turns = Turns::default();
+        let mut whose = Vec::new();
+        for t in 0..6 {
+            for crew in [a, b] {
+                if turns.take(crew, 50_000 * t) {
+                    whose.push(crew);
+                    turns.answered(crew);
+                }
+            }
+        }
+        assert_eq!(whose, [a, b, a, b, a, b]);
     }
 
     /// #9186: a build's refused put is asked again a second later while its crew is where it was, at once when it is
