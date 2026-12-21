@@ -174,13 +174,13 @@ test('#8139: a role near the activity may be given a place to stand as it joins:
   const s = JSON.parse(readFileSync(join(ACTIVITIES_DIR, 'band.json'), 'utf8'));
   const e = expand(s), join_ = e.forms.join_player;
   assert.deepEqual(e.roles.player.places, {in: 'here', within_mm: 12000}, 'its places stay near the activity: it may leave the one it was given');
-  assert.deepEqual(join_.takes.place.of, ['in_front', 'behind']);
+  assert.deepEqual(join_.takes.place.of, ['in_front', 'beside']);
   assert.deepEqual(e.forms.join_leader.takes.place.of, ['at_the_stand'], 'another role with a place of its own takes only that');
   assert.deepEqual(join_.steps, [{step: 'walk_to', point: {arg: 'place'}}]);
   assert.deepEqual(join_.effects.map((x) => x.change), ['link', 'reparent']);
   assert.deepEqual(e.forms.leave_player.steps, [], 'it may be elsewhere by then: its leave moves nothing');
   assert.deepEqual(e.forms.leave_player.effects.map((x) => x.change), ['unlink']);
-  assert.deepEqual(Object.keys(e.slots), ['in_front', 'behind', 'at_the_stand'], 'the places a join gives come first');
+  assert.deepEqual(Object.keys(e.slots), ['in_front', 'beside', 'at_the_stand'], 'the places a join gives come first');
   const at = join_.takes.place.of.map((n) => e.points[e.slots[n].stand].at_mm);
   assert.ok(Math.hypot(at[0][0] - at[1][0], at[0][2] - at[1][2]) >= 1000, 'two players stand a metre or more apart');
   const names = casesOf(e).rules.cases.map((c) => c.name);

@@ -83,12 +83,12 @@
       ],
       "yaw_mdeg": 0
     },
-    "by_behind": {
+    "by_beside": {
       "role": "stand",
       "at_mm": [
-        -600,
+        600,
         0,
-        -1500
+        0
       ],
       "yaw_mdeg": 0
     }
@@ -104,15 +104,15 @@
       ],
       "stand": "by_in_front"
     },
-    "behind": {
+    "beside": {
       "admits": "body",
       "most": 1,
       "at_mm": [
-        -600,
+        600,
         0,
-        -1500
+        0
       ],
-      "stand": "by_behind"
+      "stand": "by_beside"
     },
     "at_the_stand": {
       "admits": "body",
@@ -129,7 +129,7 @@
     "bounds_mm": [
       1000,
       1250,
-      2800
+      1300
     ],
     "solids_mm": [
       [
@@ -284,7 +284,7 @@
           "type": "slot",
           "of": [
             "in_front",
-            "behind"
+            "beside"
           ],
           "select": {
             "of": "free_slots",
