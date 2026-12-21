@@ -75,7 +75,7 @@
     "play_card": {
       "who": {"link": "turn"},
       "starts": "act",
-      "needs": [{"need": "state", "field": "phase", "is": "playing", "says": "no_round"}, {"need": "state", "field": "pile", "at_most": 3, "says": "round_down"}, {"need": "hand", "holds": "eden:table_hand", "says": "no_cards"}],
+      "needs": [{"need": "state", "field": "phase", "is": "playing", "says": "no_round"}, {"need": "state", "field": "pile", "at_most": 3, "says": "round_down"}, {"need": "state", "field": "pile", "at_most": 2, "says": "fourth_card"}, {"need": "hand", "holds": "eden:table_hand", "says": "no_cards"}],
       "steps": [{"step": "move", "move": "play_card"}],
       "effects": [
         {"change": "transfer", "field": "cards", "from": "this", "into": "this", "into_field": "pile", "amount": 1, "event": "played_a_card"},
@@ -85,6 +85,19 @@
         {"change": "link", "link": "top", "from": "actor", "event": "played_a_card"},
         {"change": "unlink", "link": "turn", "from": "actor", "event": "turn_ended"},
         {"change": "link", "link": "turn", "from": {"next": "player"}, "event": "turn_passed"}
+      ]
+    },
+    "play_fourth_card": {
+      "who": {"link": "turn"},
+      "starts": "act",
+      "needs": [{"need": "state", "field": "phase", "is": "playing", "says": "no_round"}, {"need": "state", "field": "pile", "at_most": 3, "says": "round_down"}, {"need": "state", "field": "pile", "at_least": 3, "says": "not_the_fourth"}, {"need": "hand", "holds": "eden:table_hand", "says": "no_cards"}],
+      "steps": [{"step": "move", "move": "play_card"}],
+      "effects": [
+        {"change": "transfer", "field": "cards", "from": "this", "into": "this", "into_field": "pile", "amount": 1, "event": "played_a_card"},
+        {"change": "transfer", "field": "cards", "from": {"held": "eden:table_hand"}, "into": "this", "amount": 1, "event": "laid_a_card_down"},
+        {"change": "remove", "what": {"held": "eden:table_hand"}, "event": "played_its_last_card"},
+        {"change": "unlink", "link": "top", "from": "all", "event": "played_a_card"},
+        {"change": "link", "link": "top", "from": "actor", "event": "played_a_card"}
       ]
     },
     "take_the_pile": {
@@ -191,7 +204,7 @@
     "card_game": "card game",
     "howto_sit": "Sit in at a free place: several may come at once. Then draw_a_hand takes five cards from the pack into a free hand. What you still hold goes back to the pack when you leave (what does not fit stays in your hand).",
     "hands_full": "both hands are full: put something down to take a hand of cards",
-    "howto_play": "Sit in, draw_a_hand, deal to take the first turn, then play a card on your turn: it leaves your hand for the pile and the turn passes to the next player round the table. When four cards are down, whoever played the card on top takes the pile and wins the round; deal again for the next, which puts the pile back in the pack. With your last card played, draw_a_hand takes five more. Who sits in during a round draws a hand and plays when the turn comes.",
+    "howto_play": "Sit in, draw_a_hand, deal to take the first turn, then play a card on your turn: it leaves your hand for the pile and the turn passes to the next player round the table. With three cards down, the fourth is played with play_fourth_card, and its player keeps the turn, takes the pile (take_the_pile) and wins the round; deal again for the next, which puts the pile back in the pack. With your last card played, draw_a_hand takes five more. Who sits in during a round draws a hand and plays when the turn comes.",
     "no_cards": "you hold no cards: draw_a_hand takes five from the pack",
     "hand_held": "you hold a hand of cards already, one for each player: play it on your turn; with its last card played, draw_a_hand takes five more",
     "pack_short": "fewer than five cards are in the pack, and a hand is five or none. Cards go back to the pack when a player leaves, when somebody who is not playing gives back a hand it picked up (give_back), and when the next round is dealt (the pile)",
@@ -202,12 +215,14 @@
     "no_table_hand": "you hold no hand from a card table: pick one up to give it back",
     "round_on": "a round is on: play your card on your turn",
     "no_round": "no round is on: deal first",
-    "round_down": "four cards are down: whoever played the card on top takes the pile",
+    "round_down": "four cards are down: whoever played the card on top takes the pile (take_the_pile)",
+    "fourth_card": "three cards are down: play the fourth with play_fourth_card, then take_the_pile",
+    "not_the_fourth": "play_fourth_card is for the fourth card of a round: with fewer than three down, play_card",
     "round_not_down": "the round is not down yet: four cards must be played first"
   },
   "card": {"text": "card", "category": "game", "synonyms": ["cards", "card_game"]},
   "howtos": {
     "sit": {"text": "howto_sit", "steps": [{"form": "sit_in"}, {"form": "draw_a_hand"}]},
-    "play": {"text": "howto_play", "steps": [{"form": "sit_in"}, {"form": "draw_a_hand"}, {"form": "deal"}, {"form": "play_card"}, {"form": "take_the_pile"}]}
+    "play": {"text": "howto_play", "steps": [{"form": "sit_in"}, {"form": "draw_a_hand"}, {"form": "deal"}, {"form": "play_card"}, {"form": "play_fourth_card"}, {"form": "take_the_pile"}]}
   }
 }
