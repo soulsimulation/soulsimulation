@@ -1131,6 +1131,9 @@ fn a_part_fed_out_with_a_restart_half_way_is_borne_or_held_and_its_crew_goes_on(
     );
     let socket = k.w.dir.with_file_name("r");
     k.hands.clear();
+    // The first world is gone before the second is served on its folder.
+    let _ = k._s.child.kill();
+    let _ = k._s.child.wait();
     k._s = super::serve_env(&k.w, &socket, None, &[("WORLDD_WAY_REFUSES", "1")]);
     k._s.line("listening ", 120);
     k.hands =
@@ -1194,9 +1197,13 @@ fn a_part_with_no_clear_way_out_is_refused_naming_what_it_would_pass_through_the
     let held = &held[held.len() - track.len()..];
     let mut fewest = usize::MAX;
     for (n, (p, hands)) in held.iter().enumerate() {
-        fewest = fewest.min(*hands);
+        if *p != first {
+            fewest = fewest.min(*hands);
+        }
+        // Where it is seated it rests on both beams: a sample there written before its crew's first holds are said
+        // counts no hand yet, and the part has not moved.
         assert!(
-            *hands >= 2 || (*hands == 1 && (p.y - first.y).abs() <= 1_000),
+            *hands >= 2 || (*hands == 1 && (p.y - first.y).abs() <= 1_000) || *p == first,
             "sample {n} at {p:?}: {hands} of its crew hold it"
         );
     }
@@ -1575,7 +1582,7 @@ fn deck_bay_a_walk_off_a_fed_joist_is_refused_and_it_goes_in_on_its_two_legs() {
 ///   the first sheet's edge, hooked onto a 2x4: the declared way up;
 /// - a fifth Soul walks from the open ground up the flight onto the first sheet and across to the second: its body rows
 ///   end on each sheet's floor, at its top;
-/// - a crew unseating the sheet under it is refused `part.stood-on`, naming the body;
+/// - a crew unseating the sheet under it is refused `part.stood-on`, naming the body and the next step (#8774);
 /// - the Soul walks down to the ground, and the sheet comes out.
 #[test]
 fn deck_bay_two_sheets_seated_at_1_8_m_a_soul_walks_up_the_stair_and_across_both() {
@@ -1668,6 +1675,12 @@ fn deck_bay_two_sheets_seated_at_1_8_m_a_soul_walks_up_the_stair_and_across_both
     assert!(
         got.detail.contains(&show(walker)),
         "names the body: {got:?}"
+    );
+    // #8774: and says what to do.
+    assert!(
+        got.detail
+            .ends_with("; next: ask again once nothing is on it"),
+        "the next step: {got:?}"
     );
     assert_eq!(where_is(&k.w, sheets[1]).0, Some(k.bay), "the sheet stays");
     assert_eq!(body_on(&k.w, walker).0, decks[1], "the body where it was");
