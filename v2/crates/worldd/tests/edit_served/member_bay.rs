@@ -622,7 +622,7 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
                             assert_eq!(f[&2], m.body.to_value());
                             steps.insert(m.intent);
                             last = format!("{:?} {:?} by {:?}", f[&3], f[&4], m.body);
-                            if n == 7 {
+                            if n != 5 {
                                 eprintln!("{} us step {last}", env.at);
                             }
                         }
@@ -657,7 +657,7 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
                             let Value::Text(phase) = &f[&3] else { panic!() };
                             let phase = phase.as_str();
                             last = format!("{} {id:?} {phase}", slots[slot as usize - 1].0);
-                            if n == 7 {
+                            if n != 5 {
                                 eprintln!("{} us {last}, by {:?}", env.at, f.get(&6));
                                 let part = t.node(t.handle(id).unwrap()).unwrap();
                                 eprintln!("  load {:?}", part.place());
