@@ -2388,6 +2388,36 @@ fn installed(
     Some((fixed.with(&quads, &heights), parts))
 }
 
+/// A resting load needs contact on both halves of its own length. A diagonal support
+/// may reach across the middle outside the load while touching only one end (#7793).
+fn borne_at_top(fixed: &Fixed, top: i64, mut q: sim::activity::carry::Quad) -> bool {
+    use sim::activity::carry::{RESTS_ON, overlap};
+    if top == 0 {
+        return true;
+    }
+    let length = |b: [i64; 2]| {
+        (i128::from(q[0][0]) - i128::from(b[0])).pow(2)
+            + (i128::from(q[0][1]) - i128::from(b[1])).pow(2)
+    };
+    if length(q[1]) > length(q[3]) {
+        q.rotate_left(1);
+    }
+    let [a, b, c, d] = q;
+    let mid = |a: [i64; 2], b: [i64; 2]| [a[0].midpoint(b[0]), a[1].midpoint(b[1])];
+    let (u, v) = (mid(a, d), mid(b, c));
+    let (mut before, mut after) = (false, false);
+    for (support, &[lo, hi]) in fixed.quads.iter().zip(&fixed.heights) {
+        if lo < hi && hi.abs_diff(top) <= RESTS_ON as u64 {
+            before |= overlap(&[a, b, v, u], support);
+            after |= overlap(&[u, v, c, d], support);
+            if before && after {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// The thing on `ground` a box of its fixed geometry belongs to (#8511, to name it): of the things under the ground
 /// that are not carried and whose kind states its bounds, the smallest whose bounds hold the box's middle (`at`, on
 /// the plan, and `y`, its height in the ground's frame). None where no such thing holds it (a wall, the scene).
@@ -10781,7 +10811,7 @@ impl Engine {
         part: Id,
         ground: Id,
     ) -> bool {
-        use sim::activity::carry::{RESTS_ON, overlap, rest_top, resting_outline};
+        use sim::activity::carry::{rest_top, resting_outline};
         let Some(at) = tree
             .handle(activity)
             .and_then(|h| tree.node(h))
@@ -10804,28 +10834,11 @@ impl Engine {
         let Some((fixed, _)) = installed(tree, loads, ground, activity) else {
             return true;
         };
-        let (Ok(top), Ok(q), Ok(d)) = (
-            rest_top(&fixed, &load, at, &[]),
-            resting_outline(&load, at),
-            at.1.rotate(Vec3::new(1 << 20, 0, 0)),
-        ) else {
+        let (Ok(top), Ok(q)) = (rest_top(&fixed, &load, at, &[]), resting_outline(&load, at))
+        else {
             return true;
         };
-        if top == 0 {
-            return true;
-        }
-        let along = |p: [i64; 2]| {
-            (p[0] - at.0.x) as i128 * d.x as i128 + (p[1] - at.0.z) as i128 * d.z as i128
-        };
-        let (mut before, mut after) = (false, false);
-        for (k, b) in fixed.quads.iter().enumerate() {
-            let [lo, hi] = fixed.heights[k];
-            if lo < hi && (hi - top).abs() <= RESTS_ON && overlap(&q, b) {
-                before |= b.iter().any(|c| along(*c) <= 0);
-                after |= b.iter().any(|c| along(*c) >= 0);
-            }
-        }
-        before && after
+        borne_at_top(&fixed, top, q)
     }
 
     /// The load `part` is as its kind's entry states it, turned as it is held in its crew's slot (0.135 C4's
@@ -14305,6 +14318,24 @@ mod feet_tests {
 #[cfg(test)]
 mod fed_tests {
     use super::*;
+
+    /// A tabletop over two trestles, one slanting away from the table. Its far end
+    /// crosses the middle line, but only where there is no tabletop to bear.
+    #[test]
+    fn i7793_a_tabletop_needs_support_under_each_half_at_the_same_height() {
+        let top = 700_000;
+        let mm = |[x, z]: [i64; 2]| [x * 1000, z * 1000];
+        let table = [[-1000, -100], [1000, -100], [1000, 100], [-1000, 100]].map(mm);
+        let slant = [[-800, -100], [-700, -200], [300, 800], [200, 900]].map(mm);
+        let leg = [[600, -200], [650, -200], [650, 200], [600, 200]].map(mm);
+        let rests = |h| Fixed::with_heights(vec![slant, leg], vec![[0, top], [0, h]]);
+        let mut q = table;
+        for _ in 0..4 {
+            assert!(borne_at_top(&rests(top), top, q));
+            assert!(!borne_at_top(&rests(top - 10_000), top, q));
+            q.rotate_left(1);
+        }
+    }
 
     /// #7584: a carrier walks beside a fed part as a body of its own size class. A post 76 mm square, its face 240 mm
     /// off the walk's line: a small body (200 mm) passes it, a standard one (280 mm) does not; 300 mm off, both do.
