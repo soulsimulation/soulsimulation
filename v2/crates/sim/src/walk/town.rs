@@ -4998,6 +4998,7 @@ impl<'a> View<'a> {
                 Some((_, Ok(l))) if l.node == node => l.clone(),
                 // The planner's search was refused: the walk hears it by name, as from its own search.
                 Some((_, Err(e))) => {
+                    eprintln!("DBG refused {:?} {p:?} to {to:?}: {e} clear {:?}", body.id.counter(), self.clear(body, [to.x, to.z], 0));
                     lines.forget(body.id);
                     return Err(e.clone());
                 }
@@ -5008,7 +5009,13 @@ impl<'a> View<'a> {
                         let end = [to.x, to.z];
                         super::lying::runs_along(&self.lying_about(body, &[p, end]), p, end)
                     };
-                    if !self.clear(body, [to.x, to.z], 0)? || along() {
+                    let (dc, da) = (self.clear(body, [to.x, to.z], 0)?, along());
+                    if dc && da {
+                        let end = [to.x, to.z];
+                        let ps: Vec<_> = self.lying_about(body, &[p, end]).into_iter().filter(|r| super::lying::runs_along(&[*r], p, end)).collect();
+                        eprintln!("DBG asks {:?} {p:?} to {to:?}: along {ps:?}", body.id.counter());
+                    }
+                    if !dc || da {
                         plans.asked.borrow_mut().push((*body, to));
                         return Ok(p);
                     }
@@ -5519,10 +5526,12 @@ impl<'a> View<'a> {
         if self.clear(body, [to.x, to.z], 0)? {
             let mut points = vec![p, [to.x, to.z]];
             let (_, led) = self.round_lying(body, &mut points, None);
+            if !led.is_empty() { eprintln!("DBG led {:?}: {points:?}", body.id.counter()); }
             let mut l = line(points, true);
             l.led = led;
             return Ok(l);
         }
+        eprintln!("DBG search not clear {:?} {p:?} to {to:?}", body.id.counter());
         let map = self.map;
         let (has, wet) = self.wet(body);
         let g = self.ground_of(body);
