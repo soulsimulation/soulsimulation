@@ -9,7 +9,7 @@ use replica::effects::Change;
 use replica::ids::Id;
 use replica::world_model::{Audience, show};
 
-use super::shade_tests::{FLOOR, WALKER, World, accepted, n, pose, refused, shade_with};
+use super::shade_tests::{FLOOR, HOLD, WALKER, World, accepted, n, pose, refused, shade_with};
 
 const JOIST: &str = include_str!("fixtures/test_joist.json");
 const SHEET: &str = include_str!("fixtures/test_sheet.json");
@@ -26,13 +26,18 @@ fn like_the_sheet(kind: &str, on: &str, most: u64) -> String {
 }
 
 fn deck() -> World {
+    deck_with(SHEET)
+}
+
+/// The deck, its sheet as entry `sheet` has it.
+fn deck_with(sheet: &str) -> World {
     let mat = like_the_sheet("mars:test_mat", "mars:test_sheet", 1);
     let ring_a = like_the_sheet("mars:test_ring_a", "mars:test_ring_b", 1);
     let ring_b = like_the_sheet("mars:test_ring_b", "mars:test_ring_a", 1);
     World::of(shade_with(
         &[
             ("mars:test_joist", JOIST),
-            ("mars:test_sheet", SHEET),
+            ("mars:test_sheet", sheet),
             ("mars:test_deck_site", SITE),
             ("mars:test_flight", FLIGHT),
             ("mars:test_mat", &mat),
@@ -280,6 +285,89 @@ fn deck_a_part_with_a_body_on_it_is_not_taken_out() {
         "11. the body climbs down",
     );
     accepted(w.take_out(jf), "12. the front joist out");
+}
+
+/// The deck with its sheet seated and a floor on the sheet: (the world, the sheet, its floor).
+fn deck_with_a_floor(sheet: &str) -> (World, Id, Id) {
+    let mut w = deck_with(sheet);
+    let [a, b] = w.bents;
+    let [rl, rr] = w.rails;
+    let (jb, jf, sheet, floor) = (w.id(), w.id(), w.id(), w.id());
+    accepted(w.raise(0, "bent_a", 1), "bent a");
+    accepted(w.raise(1, "bent_b", 1), "bent b");
+    accepted(w.put(rl, "mars:timber_rail", "rail_l", &[a, b]), "rail l");
+    accepted(w.put(rr, "mars:timber_rail", "rail_r", &[a, b]), "rail r");
+    for (j, slot) in [(jb, "joist_back"), (jf, "joist_front")] {
+        accepted(w.put(j, "mars:test_joist", slot, &[rl, rr]), slot);
+    }
+    accepted(
+        w.put(sheet, "mars:test_sheet", "sheet", &[jb, jf]),
+        "the sheet",
+    );
+    accepted(
+        w.write(sheet, vec![make(floor, FLOOR, sheet, Audience::Everyone)]),
+        "its floor",
+    );
+    (w, sheet, floor)
+}
+
+/// A node of kind `kind` made on `on`, for `audience`.
+fn make(node: Id, kind: &str, on: Id, audience: Audience) -> Change {
+    Change::Create {
+        node,
+        kind: n(kind),
+        pose: pose(on, None),
+        audience,
+        fields: BTreeMap::new(),
+    }
+}
+
+/// #8774: what is on a part is named only when the one who takes it can see it: "someone" for a body not everyone may
+/// see, "something" for such a thing, and "something" for what a closed part holds, whoever it is. The next step is last
+/// each time, and once the body is off the sheet comes out.
+#[test]
+fn deck_who_stands_on_a_part_is_named_only_when_they_can_be_seen() {
+    let closed = SHEET.replacen('{', r#"{"closed": {"audience": {"rule": "owner"}},"#, 1);
+    for (entry, kind, everyone, says) in [
+        (SHEET, WALKER, true, None),
+        (SHEET, WALKER, false, Some("someone")),
+        (SHEET, HOLD, false, Some("something")),
+        (closed.as_str(), WALKER, true, Some("something")),
+    ] {
+        let (mut w, sheet, floor) = deck_with_a_floor(entry);
+        let (body, other) = (w.id(), w.id());
+        let audience = if everyone {
+            Audience::Everyone
+        } else {
+            Audience::Of(other)
+        };
+        accepted(
+            w.write_for(floor, audience, vec![make(body, kind, floor, audience)]),
+            "a body onto the sheet",
+        );
+        let who = says.map_or_else(|| show(body), str::to_owned);
+        let Err((name, detail)) = w.take_out(sheet) else {
+            panic!("taken from under {who}")
+        };
+        assert_eq!(
+            (name, detail),
+            (
+                "part.stood-on".to_owned(),
+                format!(
+                    "{who} is on {}; next: ask again once nothing is on it",
+                    show(sheet)
+                )
+            )
+        );
+        accepted(
+            w.write_for(body, audience, vec![Change::Remove { node: body }]),
+            "it steps off",
+        );
+        accepted(
+            w.take_out_and(sheet, vec![(floor, vec![Change::Remove { node: floor }])]),
+            "the sheet out, nobody on it",
+        );
+    }
 }
 
 #[test]

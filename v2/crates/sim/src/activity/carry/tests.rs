@@ -4397,3 +4397,146 @@ fn a_carry_keeps_its_floor_on_its_node_and_clears_one_another_carry_left() {
     carry.keep_floor(&mut tree, 2_000).unwrap();
     assert_eq!(said(&tree), Some(Vec::new()), "the one left is cleared");
 }
+
+/// #5434: who is a crew's front, back and sides when a member apart from the crew (one who takes the load from
+/// another level) is among its members. Whenever it joined (first, between the ends, last), the crew is every other
+/// member in the order they joined: the one apart is never first, second or a side, and the crew's size leaves it
+/// out. With nobody apart there is nothing to leave out. The same reading for a crate handed up to a loft: two below
+/// and one above are a crew of two. Main has no such reading: a member is a carrier by its place in the list.
+#[test]
+fn a_member_apart_from_the_crew_is_never_its_front_back_or_side() {
+    use replica::activity::Member;
+    let mut mint = Minter::new(Scope([0x54; 16]));
+    let mut id = || mint.mint().expect("an id");
+    let mut member = |role: &str| Member {
+        role: n(role),
+        body: id(),
+        soul: id(),
+        link: id(),
+        intent: id(),
+    };
+    let (front, back, side, stay, other) = (
+        member("souls:carry-front"),
+        member("souls:carry-back"),
+        member("souls:carry-side"),
+        member("test:stay"),
+        member("test:stay"),
+    );
+    let apart = std::collections::BTreeSet::from([n("test:stay")]);
+    let crew = |joined: &[&Member]| {
+        let all: Vec<Member> = joined.iter().map(|m| (*m).clone()).collect();
+        crate::activity::crew_of(&all, &apart)
+            .unwrap_or(all)
+            .into_iter()
+            .map(|m| m.body)
+            .collect::<Vec<Id>>()
+    };
+    let want = vec![front.body, back.body, side.body];
+    for joined in [
+        vec![&stay, &front, &back, &side],
+        vec![&front, &stay, &back, &side],
+        vec![&front, &back, &stay, &side, &other],
+        vec![&front, &back, &side, &stay],
+        vec![&front, &back, &side],
+    ] {
+        assert_eq!(crew(&joined), want);
+    }
+    // Two below and one above: a crew of two, whatever the order.
+    assert_eq!(crew(&[&front, &stay, &back]), vec![front.body, back.body]);
+    assert_eq!(
+        crew(&[&stay]),
+        Vec::<Id>::new(),
+        "one apart alone carries nothing"
+    );
+    let all = vec![front.clone(), back.clone()];
+    assert!(
+        crate::activity::crew_of(&all, &apart).is_none(),
+        "nobody apart"
+    );
+}
+
+/// #9123: a carry handed over to another floor says all it keeps in the new floor's frame, and nothing of it moves in
+/// the world. A carry on the open ground with a sample, a place it was stopped at, a way and a set-down's place aside
+/// is moved onto a building's lowest floor (60 m off and turned): each point, carried back out to the open ground, is
+/// where it was; the turn is the building's; a step aside keeps its length; its span and its ground-free state are
+/// untouched; the floor is kept on its node at the next write. Handed back, it is as it began. Not with a step
+/// unwritten (`carry-on-track`), which changes nothing. Main has no handover: a carry keeps the frame of its lift.
+#[test]
+fn a_carry_handed_over_to_another_floor_keeps_every_place_in_the_world() {
+    const M: i64 = 1_000_000;
+    let (mut tree, mut carry, _, _) = to_lift();
+    let w = testworld::generate(1, 40).expect("a world");
+    let floor = import_eden::load(&w.text).expect("the world loads").nodes["building/floor-0"];
+    let ground = carry.ground;
+    let out = xform_to(
+        &tree,
+        tree.handle(floor).unwrap(),
+        tree.handle(ground).unwrap(),
+    )
+    .unwrap();
+    let near = |a: Vec3, b: Vec3| {
+        (a.x - b.x).abs() <= 20 && (a.y - b.y).abs() <= 20 && (a.z - b.z).abs() <= 20
+    };
+    let at = Vec3::new(-58 * M, 900_000, 61 * M);
+    carry.track = vec![(0, at, Quat::IDENTITY)];
+    carry.span = 2 * M;
+    carry.stopped = Some(((Vec3::new(-57 * M, 0, 61 * M), Quat::IDENTITY), 400_000));
+    carry.way = vec![([-58 * M, 62 * M], [-58 * M, 60 * M])];
+    carry.aside = Some([3 * M, 4 * M]);
+    let before = (carry.track.clone(), carry.stopped, carry.way.clone());
+
+    carry.staged = Some(super::Staged {
+        node: (at, Quat::IDENTITY),
+        sample: (at, Quat::IDENTITY),
+        lift: None,
+    });
+    let r = carry.move_onto(&tree, floor).unwrap_err();
+    assert_eq!(r.name, "carry-on-track");
+    assert_eq!(carry.ground, ground, "nothing changed");
+    carry.staged = None;
+
+    carry.move_onto(&tree, floor).expect("handed over");
+    assert_eq!(carry.ground, floor);
+    let (_, p, q) = carry.track[0];
+    assert!(
+        near(out.point(p).unwrap(), at),
+        "the sample is where it was: {p:?}"
+    );
+    assert_ne!(q, Quat::IDENTITY, "said in the turned floor's frame");
+    let ((sp, _), h) = carry.stopped.unwrap();
+    assert!(near(out.point(sp).unwrap(), Vec3::new(-57 * M, 0, 61 * M)));
+    assert_eq!(h, 400_000);
+    let (f, _) = carry.way[0];
+    let f = out.point(Vec3::new(f[0], p.y, f[1])).unwrap();
+    assert!(
+        (f.x + 58 * M).abs() <= 20 && (f.z - 62 * M).abs() <= 20,
+        "{f:?}"
+    );
+    let a = carry.aside.unwrap();
+    let len = (i128::from(a[0]).pow(2) + i128::from(a[1]).pow(2)).isqrt() as i64;
+    assert!(
+        (len - 5 * M).abs() <= 20,
+        "a step aside keeps its length: {len}"
+    );
+    assert_ne!(a, [3 * M, 4 * M], "turned with the floor");
+    assert_eq!(carry.span, 2 * M);
+    carry.keep_floor(&mut tree, 1_000).unwrap();
+    let kept = tree
+        .node(tree.handle(carry.activity).unwrap())
+        .unwrap()
+        .fields()
+        .get(&super::F_FLOOR)
+        .cloned();
+    assert_eq!(kept, Some(Value::Array(vec![floor.to_value()])));
+
+    carry.move_onto(&tree, ground).expect("handed back");
+    let (_, p, q) = carry.track[0];
+    assert!(near(p, before.0[0].1), "{p:?} {q:?}");
+    let a = carry.aside.unwrap();
+    assert!(
+        (a[0] - 3 * M).abs() <= 20 && (a[1] - 4 * M).abs() <= 20,
+        "{a:?}"
+    );
+    assert_eq!(carry.way.len(), before.2.len());
+    assert!(carry.stopped.is_some() && before.1.is_some());
+}

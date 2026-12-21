@@ -66,6 +66,14 @@ request service during overdue ticks (#6018) and verify support on the actual co
 even when a step crosses an authored vertex (#5858). See `check_track_support` in
 [turning.rs](../../v2/crates/worldd/src/engine/turning.rs). Endpoint checks alone are insufficient.
 
+Looking for another place to set a part in from is bounded for the whole world (#9186). A put that goes in, or is refused
+without that search, is answered in the tick it is asked in, however many crews put. A search tries a fixed number of
+places in a tick and goes on at the next, one crew's in a tick, each crew once a round, so its answer may come some ticks
+later than its asking. A Soul's own put whose deadline passes meanwhile is told that the world is still looking; the same
+put sent again goes on with that search. A build's crew that was refused after a search is asked again once a second while
+it stands where it was, and the search itself is made again only when its place, the ground, the boxes about the place or
+its carriers changed. A restart begins the search again and ends at the same answer.
+
 ## Restart and recovery
 
 Restart must preserve identities, valid support, bodies, geometry/map agreement, pending authority and

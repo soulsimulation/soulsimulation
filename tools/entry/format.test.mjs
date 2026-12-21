@@ -400,6 +400,13 @@ test('#6592: a role may say `open` and `part`; a wrong shape of either is refuse
   refused(unknown, 'roles.white.opens', 'unknown key');
 });
 
+test('#5434: a role may say `crew: false`; the carry\'s stay is apart from its crew', () => {
+  const carry = JSON.parse(readFileSync(new URL('../../content/kinds/construction/carry.json', import.meta.url), 'utf8'));
+  assert.equal(carry.roles.stay.crew, false);
+  assert.equal(carry.links.stay.most, 4);
+  for (const r of ['front', 'back', 'side']) assert.equal(carry.roles[r].crew, undefined, r);
+});
+
 test('#6373: a role may say `least` (zero or more) and `turns: false`; the carry\'s roles do not turn', () => {
   const carry = load('content/kinds/construction/carry.json');
   for (const r of ['front', 'back', 'side']) assert.equal(carry.roles[r].turns, false, r);
@@ -448,8 +455,8 @@ test('#8300: a moving part turns as its looks draw it, and a point names a part 
 test('#8880: a hand need may ask that no hand holds a kind (holds_none), alone and naming a kind', () => {
   const table = load('content/kinds/games/card_table.json');
   assert.deepEqual(F.validateEntry(table), []);
-  const p = 'forms.sit_in.needs.4';
-  const bad = (n, path, word) => { const t = copy(table); t.forms.sit_in.needs[4] = n; refused(t, path, word); };
+  const p = 'forms.draw_a_hand.needs.0';
+  const bad = (n, path, word) => { const t = copy(table); t.forms.draw_a_hand.needs[0] = n; refused(t, path, word); };
   bad({need: 'hand', holds_none: 'table hand'}, `${p}.holds_none`, 'a kind');
   bad({need: 'hand', holds_none: 'eden:table_hand', free: true}, p, 'exactly one');
 });
