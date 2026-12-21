@@ -173,7 +173,7 @@ nightly_tests() {
   NIGHTLY_ROWS=$(mktemp "${TMPDIR:-/tmp}/nightly-rows.XXXXXX"); export NIGHTLY_ROWS
   sed 's/^/nightly row: /' <<< "$head"
   gap_rows | tee "$NIGHTLY_ROWS" | sed 's/^/nightly row: /'
-  cargo test -p worldd --locked --test edit_served -- --ignored --nocapture --test-threads=1 "$@" || rc=$?
+  SERVED_ECHO=1 cargo test -p worldd --locked --test edit_served -- --ignored --nocapture --test-threads=1 variant_1_the_joins "$@" || rc=$?
   { echo "$head"; sort "$NIGHTLY_ROWS"; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
   rm -f "$NIGHTLY_ROWS"
   return "$rc"

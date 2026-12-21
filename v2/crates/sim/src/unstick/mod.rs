@@ -910,6 +910,21 @@ struct Reads {
     still: Option<Vec<(Id, Id, Vec3, bool)>>,
     /// Every body's place and class by node: what a step aside keeps apart from.
     placed: Option<PlacesByNode>,
+    /// The bodies on a link, where they stand on it now ([`crossers`]).
+    crossers: Option<Vec<Crosser>>,
+}
+
+/// A body on a link: it, the node whose frame it stands in now, where, and its class.
+type Crosser = (Id, Id, Vec3, Size);
+
+/// The bodies the world carries across a link, where each stands now (#9252). One may stand still there, held for one
+/// beside its line (#9112), and neither where it lands nor the index of the bodies near names that place.
+fn crossers(runner: &Runner) -> Vec<Crosser> {
+    let c = &runner.controller;
+    c.bodies()
+        .filter(|b| c.carrying(b.id).is_some())
+        .map(|b| (b.id, node_of(b), b.pose.position, size_of(runner, b.id)))
+        .collect()
 }
 
 /// The ladder over one runner's walkers.
@@ -1659,8 +1674,9 @@ impl Ladder {
             .filter_map(|(s, step)| step.map(|(_, from, to)| (s, from, to)))
             .collect();
         // Asked after this tick's guard ran: each step's first tick is guarded now, as every later one is (#6188).
+        let crossing = crossers(runner);
         for &(s, _, _) in &moved {
-            self.guard_step(runner, town, s);
+            self.guard_step(runner, town, s, &crossing);
         }
         moved
     }
@@ -1750,12 +1766,22 @@ impl Ladder {
             // on a node, a crowd's step asides each read every one, and a tick ran over its budget.
             let size = size_of(runner, s);
             let reach = away(sp, line, 0);
+            let crossing = reads.crossers.get_or_insert_with(|| crossers(runner));
             let taken = placed
                 .get(&sn)
                 .into_iter()
                 .flatten()
                 .filter(|&&(id, _, _)| id != s)
                 .map(|&(_, at, z)| (at, z))
+                // One on a link, where it stands on it too: it may be held there (#9252).
+                .chain(
+                    crossing
+                        .iter()
+                        .filter(|&&(id, n, at, _)| {
+                            id != s && n == sn && (at.y - sp.y).abs() < skills::route::LEVEL
+                        })
+                        .map(|&(_, _, at, z)| (at, z)),
+                )
                 .chain(
                     self.aside
                         .iter()
@@ -1827,13 +1853,18 @@ impl Ladder {
     /// A step aside that has ended is let go.
     fn guard_steps(&mut self, runner: &mut Runner, town: &Town) {
         let stepping: Vec<Id> = self.stepping.keys().copied().collect();
+        if stepping.is_empty() {
+            return;
+        }
+        let crossing = crossers(runner);
         for s in stepping {
-            self.guard_step(runner, town, s);
+            self.guard_step(runner, town, s, &crossing);
         }
     }
 
-    /// [`Ladder::guard_steps`] for one body `s` being stepped aside.
-    fn guard_step(&mut self, runner: &mut Runner, town: &Town, s: Id) {
+    /// [`Ladder::guard_steps`] for one body `s` being stepped aside. The index of the bodies near leaves out those on a
+    /// link, so they come as `crossing` ([`crossers`]).
+    fn guard_step(&mut self, runner: &mut Runner, town: &Town, s: Id, crossing: &[Crosser]) {
         let Some(mut e) = self.stepping.get(&s).copied() else {
             return;
         };
@@ -1863,6 +1894,12 @@ impl Ladder {
             .into_iter()
             .filter(|&(id, _)| id != s)
             .filter_map(|(id, _)| runner.controller.body(id).map(|o| o.pose.position))
+            .chain(
+                crossing
+                    .iter()
+                    .filter(|&&(id, on, _, _)| id != s && on == n)
+                    .map(|&(_, _, at, _)| at),
+            )
             .filter(|o| (o.y - p.y).abs() < skills::route::LEVEL)
             .any(|o| {
                 let (was, will) = (len(o, p), len(o, next));

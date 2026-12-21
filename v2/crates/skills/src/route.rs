@@ -1268,6 +1268,7 @@ impl Skill for Route {
                 next
             }
             _ => {
+                if let Some(r) = &self.round { eprintln!("TRACE DROP {} b{} p({}, {}) det {:?}", host.now()/1000, r.at.id.counter(), p.x/1000, p.z/1000, self.detour.map(|d| (d.0.x/1000, d.0.z/1000, d.2))); }
                 (self.detour, self.exit, self.out) = (None, None, false);
                 self.round = None;
                 None
@@ -2002,7 +2003,9 @@ impl Route {
             ];
             for far in [space + PASS, space + PASS / 3] {
                 let q = Vec3::new(b.x + u[0] * far / l, p.y, b.z + u[1] * far / l);
-                if clear_by(p, q, near, spacing) && reaches(host, q) {
+                let (c1, c2) = (clear_by(p, q, near, spacing), reaches(host, q));
+                eprintln!("TRACE PT side {side} c {c} far {} q({}, {}) clear {c1} reaches {c2}", far/1000, q.x/1000, q.z/1000);
+                if c1 && c2 {
                     return Some(q);
                 }
             }
@@ -2011,8 +2014,8 @@ impl Route {
     }
 
     /// On its way round a body (#9252), at one of its points `p`: the next one, while the world's way on to `to` still
-    /// passes too near that body, as it does from every place where the shortest way leads between the body and a wall.
-    /// None once the way on is clear of it, once it has moved, when it stands on `to` itself (no way round leads there),
+    /// passes too near that body, as it does from every place where the shortest way leads between the body and a wall, or
+    /// leads back the way it came round it. None once the way on is clear of it, once it has moved, when it stands on `to` itself (no way round leads there),
     /// or when there is no way on round it by either side.
     fn on_round(
         &mut self,
@@ -2026,6 +2029,7 @@ impl Route {
         let stays = near
             .iter()
             .all(|n| n.id != r.at.id || (n.position == b && n.velocity == Vec3::ZERO));
+        if !stays { eprintln!("TRACE MOVED {} b{}", host.now()/1000, r.at.id.counter()); }
         if !stays || len([to.x - b.x, to.z - b.z]) < r.space {
             return None;
         }
@@ -2033,9 +2037,15 @@ impl Route {
         let Some(Answer::Point(aim)) = host.ask(&Ask::Toward { from, to }) else {
             return None;
         };
-        if clear_by(p, aim, &[r.at], |_| r.space) {
+        // A way on that leads back round it the way it came leads to where it was held, unless it is the end itself.
+        let on = [r.side * (p.z - b.z), -r.side * (p.x - b.x)];
+        let back = aim != to && (aim.x - p.x) * on[0] + (aim.z - p.z) * on[1] < 0;
+        let clear = clear_by(p, aim, &[r.at], |_| r.space);
+        if clear && !back {
+            eprintln!("TRACE OUT {} b{} side {} pts {} p({}, {}) aim({}, {}) space {}", host.now()/1000, r.at.id.counter(), r.side, r.points, p.x/1000, p.z/1000, aim.x/1000, aim.z/1000, r.space/1000);
             return None;
         }
+        eprintln!("TRACE ON {} b{} side {} pts {} p({}, {}) aim({}, {}) clear {clear} back {back}", host.now()/1000, r.at.id.counter(), r.side, r.points, p.x/1000, p.z/1000, aim.x/1000, aim.z/1000);
         r.points += 1;
         while r.points <= ROUND_MOST {
             if let Some(s) = self.point_round(host, p, (b, r.space), r.side, near, spacing) {
@@ -2048,7 +2058,8 @@ impl Route {
             (r.side, r.turned) = (-r.side, true);
         }
         // Once round it, or as far as it goes by either side, and no way on: it is not tried again as things stand.
-        if let Some(t) = self.tried.1.iter_mut().find(|t| t.0 == r.at.id) {
+        // One that leads back clear of it is taken then.
+        if !clear && let Some(t) = self.tried.1.iter_mut().find(|t| t.0 == r.at.id) {
             t.2 = TRIES;
         }
         None
@@ -2065,6 +2076,7 @@ impl Route {
 
     /// One more way round `b`, or step back from it, is taken (#9252).
     fn try_round(&mut self, b: &Near) {
+        eprintln!("TRACE TRY b{} at({}, {}) det {:?} round {} tried {:?}", b.id.counter(), b.position.x/1000, b.position.z/1000, self.detour.map(|d| (d.0.x/1000, d.0.z/1000)), self.round.is_some(), self.tried.1.iter().map(|t| (t.0.counter(), t.2)).collect::<Vec<_>>());
         self.tried.0 = self.leg;
         match self.tried.1.iter_mut().find(|(i, ..)| *i == b.id) {
             Some(t) => t.2 += 1,
