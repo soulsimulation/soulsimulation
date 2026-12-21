@@ -1208,6 +1208,47 @@ impl Here<'_> {
                 },
             ),
         }?;
+        if std::env::var("T8776").is_ok() && me.id.counter() == 10 {
+            let h = held_route::corner(self.controller, &self.town, me, self.carried, corner);
+            let c: Vec<_> = self
+                .carried
+                .iter()
+                .map(|l| {
+                    (
+                        l.velocity,
+                        l.outline,
+                        l.carriers
+                            .iter()
+                            .map(|&i| {
+                                self.controller.body(i).map(|b| {
+                                    (
+                                        b.pose.position.x / 1000 - 65000,
+                                        b.pose.position.z / 1000 + 24005,
+                                        b.linear,
+                                    )
+                                })
+                            })
+                            .collect::<Vec<_>>(),
+                    )
+                })
+                .collect();
+            eprintln!(
+                "T8776 p {:?} to {:?} corner {:?} ahead {:?} held {:?} loads {:?}",
+                (
+                    me.pose.position.x / 1000 - 65000,
+                    me.pose.position.z / 1000 + 24005
+                ),
+                (to.x / 1000 - 65000, to.z / 1000 + 24005),
+                (corner[0] / 1000 - 65000, corner[1] / 1000 + 24005),
+                self.town
+                    .corners_ahead(me.id)
+                    .iter()
+                    .map(|c| (c[0] / 1000 - 65000, c[1] / 1000 + 24005))
+                    .collect::<Vec<_>>(),
+                h.map(|c| (c[0] / 1000 - 65000, c[1] / 1000 + 24005)),
+                c
+            );
+        }
         if self.walk && self.place_partner.is_none() && !self.carried.is_empty() {
             return Ok(
                 held_route::corner(self.controller, &self.town, me, self.carried, corner)
