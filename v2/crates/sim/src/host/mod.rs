@@ -160,6 +160,10 @@ pub trait Geometry {
     fn apart(&self, _body: Id, _other: Id) -> Option<i64> {
         None
     }
+    /// The party of `node` ([`Host::party`], #9192); the empty party by default.
+    fn party(&self, _node: Id) -> replica::host::Party {
+        replica::host::Party::default()
+    }
 }
 
 /// The world's side of a crossing: the track a body is carried along across `link` at `speed`, or `None` while it
@@ -458,6 +462,11 @@ impl<G: Geometry> Host for WorldHost<'_, G> {
     fn apart(&self, other: Id) -> Option<i64> {
         self.count();
         self.geometry.apart(self.body, other)
+    }
+
+    fn party(&self, node: Id) -> replica::host::Party {
+        self.count();
+        self.geometry.party(node)
     }
 
     fn set_timer(&mut self, after: Micros, name: Name) -> Id {
@@ -1187,6 +1196,8 @@ struct Here<'a> {
     walk: bool,
     /// The loads being carried ([`Carried`]).
     carried: &'a [Carried],
+    /// The pairs of bodies that hold each other now, lower id first ([`Runner::holding_each_other`]).
+    held_pairs: &'a BTreeSet<(Id, Id)>,
     /// A body's kind, named once a tick, not at each read (#3213).
     kind: Name,
     /// With a planner (K18b): its lines of the last tick, and the lines asked for in this one. Without, the town
@@ -1272,6 +1283,31 @@ impl Geometry for Here<'_> {
         }
         let (a, b) = (self.controller.build(body)?, self.controller.build(other)?);
         Some(a.size.apart_mm(b.size) * 1000)
+    }
+
+    /// Those that hold each other with `node` or carry one load with it, as the world last read them (#9192): for a
+    /// load being carried, its carriers. Read only, and only what a look at them shows.
+    fn party(&self, node: Id) -> replica::host::Party {
+        let mut with: BTreeSet<Id> = BTreeSet::new();
+        let mut load = false;
+        for c in self.carried {
+            if c.load == node || c.carriers.contains(&node) {
+                load = true;
+                with.extend(c.carriers.iter().copied());
+            }
+        }
+        for &(a, b) in self.held_pairs {
+            if a == node {
+                with.insert(b);
+            } else if b == node {
+                with.insert(a);
+            }
+        }
+        with.remove(&node);
+        replica::host::Party {
+            with: with.into_iter().collect(),
+            load,
+        }
     }
 
     fn read(&self, node: Id) -> Option<Seen> {
@@ -2333,6 +2369,7 @@ impl Runner {
                 seed: self.seed,
                 planned,
                 carried: &self.carried,
+                held_pairs: &self.held_pairs,
             },
             &mut self.minter,
             &mut self.runs,
