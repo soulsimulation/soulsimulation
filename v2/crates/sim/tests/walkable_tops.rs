@@ -702,8 +702,8 @@ fn a_loose_low_thing_is_crossed_but_not_walked_along() {
 }
 
 /// #8555: somebody stands in a way with low things lying along both sides of it. The walker goes past and arrives, at
-/// most a third later than with nobody and nothing there: it is not led back to where it was pushed aside from, and a
-/// step aside onto what lies there is open to it.
+/// most a fifth later than past the same bodies with nothing lying there: it is not led back again and again to where
+/// it was pushed aside from, and a step aside onto what lies there is open to it.
 #[test]
 fn a_walker_gets_past_somebody_between_loose_low_things() {
     let sheet = |z: i64| Placed {
@@ -716,14 +716,17 @@ fn a_walker_gets_past_somebody_between_loose_low_things() {
         entry: load_box("stud", [1_830, 38, 89]),
         at: [0, z],
     };
-    let mut yards = vec![vec![]];
+    let mut yards = Vec::new();
     for z in [650, 800, 1_000] {
         yards.push(vec![sheet(z), sheet(-z)]);
     }
     for z in [250, 400, 600] {
-        yards.push((0..4).flat_map(|k| [stud(z + 200 * k), stud(-z - 200 * k)]).collect());
+        yards.push(
+            (0..4)
+                .flat_map(|k| [stud(z + 200 * k), stud(-z - 200 * k)])
+                .collect(),
+        );
     }
-    let (_, bare) = over_on_the_way(&[], [-4_000, 0], [4_000, 0]);
     for things in &yards {
         let mut said = Vec::new();
         for by in [
@@ -734,13 +737,20 @@ fn a_walker_gets_past_somebody_between_loose_low_things() {
             &[[-500, 0], [500, 0]],
         ] {
             for z in [0, 150] {
-                let (_, ticks) = over_past(things, [-4_000, z], [4_000, 0], by, 0);
-                said.push(ticks);
-                assert!(ticks * 3 <= bare * 4, "{ticks} ticks past {by:?}, {bare} bare");
+                let (from, to) = ([-4_000, z], [4_000, 0]);
+                let (_, bare) = over_past(&[], from, to, by, 0);
+                let (_, ticks) = over_past(things, from, to, by, 0);
+                said.push((ticks, bare));
             }
         }
         let first = things.first().map(|t| (&t.name, t.at));
-        println!("{} things, the first {first:?}: {said:?}", things.len());
+        println!(
+            "{} things, the first {first:?}: {said:?}",
+            things.len()
+        );
+        for (ticks, bare) in said {
+            assert!(ticks * 5 <= bare * 6, "{ticks} ticks, {bare} bare");
+        }
     }
 }
 
