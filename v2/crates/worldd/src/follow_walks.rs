@@ -1,12 +1,17 @@
-//! A follow whose leader crossed a link (#7183). A standing `souls:follow` along a trail (`sim::orders`,
-//! `skills::close::Follow`) walks the points its leader stood on by velocity, in close quarters: it never crosses a
-//! link. When the leader stands on another node than its follower (through a doorway, up a stair), the world pauses
-//! the follow and gives the follower one planned walk to where the leader stands, by the town's route as any walk:
+//! A follow whose leader crossed a link (#7183). A standing `souls:follow` along a trail or beside its leader
+//! (`sim::orders`, `skills::close::Follow`; #9121: hand in hand) walks by velocity, in close quarters: it never
+//! crosses a link. When the leader stands on another node than its follower (through a doorway, up a stair), the
+//! world pauses the follow and gives the follower one planned walk to where the leader stands, by the town's route as
+//! any walk:
 //! shut doors asked to open under their rules, narrow links taken in turns, other bodies' room, support and
 //! admission all as a walk's. When the walk has brought it onto its leader's node the follow takes up the trail again
 //! there. A walk refused or ended short ends the follow by the walk's own reason (`souls:order-ended`), the follower
 //! standing where the walk left it; any move of its own that takes its legs ends it displaced. Nothing here touches
 //! the leader, the clock or any other body.
+//!
+//! A follower beside its leader is walked the same way on its leader's own floor when it is out of its place's reach
+//! (#9121: the leader went through a door of that floor, or round a wall, where it cannot follow straight). That
+//! walk ends once it is back within reach; one that does not start leaves the follow as it is.
 //!
 //! A follower or leader that stands on no floor (seated, carried across a link) is left as it is: the trail waits
 //! for its leader standing still, as it always has.
@@ -14,6 +19,7 @@ use std::collections::BTreeMap;
 
 use replica::bodies::Class;
 use replica::ids::Id;
+use replica::kinds::sizes::Size;
 use replica::pose::{Support, Vec3};
 use replica::time::Micros;
 use sim::orders::{DISPLACED, What};
@@ -29,12 +35,53 @@ pub const WALKS_MOST: u32 = 3;
 /// The followers the world is walking after their leaders, and how each walk ended.
 #[derive(Default)]
 pub struct Walks {
-    /// By follower: its walk (by intent), its order's intent and the node the walk was sent to.
-    going: BTreeMap<Id, (Id, Id, Id)>,
+    /// By follower: its walk (by intent), its order's intent, and the node and the point there (where its leader
+    /// stood) the walk was sent to.
+    going: BTreeMap<Id, (Id, Id, Id, Vec3)>,
     /// How each of those walks ended, as the bodies' step said, until it is read.
     ended: BTreeMap<Id, Result<(), String>>,
     /// By follower: the walks in a row that ended short of their node, and its order's intent.
     tries: BTreeMap<Id, (u32, Id)>,
+    /// By follower beside its leader: where its leader stood when its last walk after it on their own floor ended
+    /// and left it out of its place's reach. No walk brings it nearer a leader that still stands there.
+    short: BTreeMap<Id, Vec3>,
+    /// By follower beside its leader: the walks after it on their own floor, in a row, that got it nowhere
+    /// ([`Walks::nowhere`]), and how far from its leader the last one that ended left it, µm. At [`WALKS_MOST`] the
+    /// follow ends as its skill would end it (`skills::close::LOST_PLACE`): there is no way to its leader on that
+    /// floor.
+    lost: BTreeMap<Id, (u32, i64)>,
+}
+
+/// A leader this far from where its follower's walk was sent, µm, has walked on.
+const MOVED_ON: i64 = 200_000;
+
+/// A walk after a leader stops once its follower, beside it, is this near it on its floor, µm, and the follower takes
+/// its place up again by its skill. Its skill closes only from within `skills::close::LET_GO`; this is inside that by
+/// what a walking leader gains in the ticks between the walk's stop and the skill's first step (three ticks at a
+/// walk's pace, 0.2 m, and as much again).
+const BACK_IN: i64 = skills::close::LET_GO - 300_000;
+
+/// The gait of a walk after a leader on the follower's own floor: faster than the leader walks, so each walk ends
+/// nearer it than the last.
+const AFTER: &str = sim::gaits::JOG.name;
+
+/// How much farther apart than two bodies of today's size `follower` and `leader` stand at their nearest, µm: a
+/// larger body's place beside its leader is that much farther from it, and so is every distance here that says
+/// whether it is within its place's reach.
+fn room(b: &Bodies, follower: Id, leader: Id) -> i64 {
+    let size = |body| {
+        b.runner
+            .controller
+            .build(body)
+            .map_or(Size::Standard, |b| b.size)
+    };
+    // As the rest of the engine counts two bodies' room: a small body as a standard one.
+    (size(follower).apart_mm(size(leader)) - 2 * Size::Standard.radius_mm()) * 1000
+}
+
+/// How far apart two points of one floor are on the plan, µm.
+fn apart(a: Vec3, c: Vec3) -> i64 {
+    (i128::from(a.x - c.x).pow(2) + i128::from(a.z - c.z).pow(2)).isqrt() as i64
 }
 
 /// Where `body` stands, when it stands on a floor: that floor's node and its point there.
@@ -63,10 +110,57 @@ fn legs_held(b: &Bodies, body: Id) -> bool {
 }
 
 impl Walks {
+    /// A walk after its leader on their own floor got `follower` nowhere ([`Walks::nowhere`]). Whether that ends
+    /// the follow: after [`WALKS_MOST`] such walks in a row it ends as its skill ends a place not kept. (A skill
+    /// taken up again counts nothing until its leader moves, and each move brings a new walk, so nothing else would
+    /// end it.)
+    fn lost_place(
+        &mut self,
+        b: &mut Bodies,
+        follower: Id,
+        ended: Option<(i64, bool)>,
+        now: Micros,
+    ) -> bool {
+        let lost = self.nowhere(follower, ended);
+        if lost {
+            crate::orders::end(b, follower, skills::close::LOST_PLACE, now);
+        }
+        lost
+    }
+
+    /// A walk after its leader on their own floor did not start (`ended` none), or ended out of its place's reach
+    /// `ended.0` µm from its leader, which stood where the walk was sent (`ended.1`) or had walked on. It got the
+    /// follower nowhere when it did not start, when its leader stood, or when it ended no nearer its leader than the
+    /// walk before: counted in a row, and whether this one is [`WALKS_MOST`]. A walk that ended nearer a leader that
+    /// walks on is catching it up: the count starts again.
+    fn nowhere(&mut self, follower: Id, ended: Option<(i64, bool)>) -> bool {
+        let (n, last) = self.lost.entry(follower).or_insert((0, i64::MAX));
+        if let Some((gap, stood)) = ended {
+            let closer = !stood && gap < *last;
+            *last = gap;
+            if closer {
+                *n = 0;
+                return false;
+            }
+        }
+        *n += 1;
+        if *n < WALKS_MOST {
+            return false;
+        }
+        self.within(follower);
+        true
+    }
+
+    /// `follower` is within its place's reach: nothing is held against it.
+    fn within(&mut self, follower: Id) {
+        self.short.remove(&follower);
+        self.lost.remove(&follower);
+    }
+
     /// The bodies' moves that ended this tick: those that were the world's walks after a leader are kept to read.
     pub fn ended(&mut self, ends: &[(Id, Result<(), String>)]) {
         for (id, how) in ends {
-            if self.going.values().any(|(w, _, _)| w == id) {
+            if self.going.values().any(|(w, ..)| w == id) {
                 self.ended.insert(*id, how.clone());
             }
         }
@@ -77,11 +171,13 @@ impl Walks {
     /// orders.
     pub fn keep(&mut self, b: &mut Bodies, mut mint: impl FnMut() -> Option<Id>, now: Micros) {
         let mut done: Vec<Id> = Vec::new();
-        for (follower, (walk, order, sent)) in std::mem::take(&mut self.going) {
+        // Followers beside their leaders whose walk ended on their leader's node, still far from it: walked again.
+        let mut again: Vec<Id> = Vec::new();
+        for (follower, (walk, order, sent, sent_at)) in std::mem::take(&mut self.going) {
             let how = self.ended.remove(&walk);
-            let leader = match b.orders.open(follower) {
+            let (leader, beside) = match b.orders.open(follower) {
                 Some(o) if o.intent == order && b.orders.paused(follower) => match o.what {
-                    What::Follow { leader, .. } => leader,
+                    What::Follow { leader, beside, .. } => (leader, beside.is_some()),
                     _ => continue,
                 },
                 // Ended while it walked (a cancel, its expiry, its leader gone): the walk stops where it is.
@@ -103,15 +199,52 @@ impl Walks {
                 crate::orders::end(b, follower, DISPLACED, now);
                 continue;
             }
+            let (stood, led) = (standing(b, follower), standing(b, leader));
+            let here = stood.map(|s| s.0);
             if b.moving(follower) == Some(walk) {
-                self.going.insert(follower, (walk, order, sent));
+                // On its leader's floor before its walk is done: the leader came back onto the follower's floor, or
+                // the follower, beside it, is near enough to take its place up again. The walk stops, and the follow
+                // goes on from where it stands.
+                let same = here.is_some() && here == led.map(|s| s.0);
+                let back = same && here != Some(sent);
+                let near = beside
+                    && same
+                    && stood.zip(led).is_some_and(|(f, l)| {
+                        apart(f.1, l.1) <= BACK_IN + room(b, follower, leader)
+                    });
+                if back || near {
+                    // Read as an ended walk at the next tick, its legs free by then.
+                    let _ = b.cancel(walk);
+                }
+                self.going.insert(follower, (walk, order, sent, sent_at));
                 continue;
             }
             done.push(follower);
-            let here = standing(b, follower).map(|s| s.0);
-            if here.is_some() && here == standing(b, leader).map(|s| s.0) {
+            if here.is_some() && here == led.map(|s| s.0) {
                 self.tries.remove(&follower);
-                if crate::orders::unpause(b, follower).is_err() {
+                // A follower beside its leader takes its place up again near it. Its walk went to where the leader
+                // stood when it was sent; the leader walked on meanwhile and is out of the place's reach
+                // (`skills::close::LET_GO`): walked after it again, to where it stands now, as often as it walks on.
+                // A leader that has not moved is as near as a walk brings it.
+                let reach = skills::close::LET_GO + room(b, follower, leader);
+                let out = stood
+                    .zip(led)
+                    .map(|(f, l)| (l.1, apart(f.1, l.1)))
+                    .filter(|(_, gap)| beside && *gap > reach);
+                if let Some((l, gap)) = out {
+                    let stands = apart(l, sent_at) <= MOVED_ON;
+                    if self.lost_place(b, follower, Some((gap, stands)), now) {
+                        // Three walks in a row got it nowhere: the follow is over.
+                    } else if !stands {
+                        again.push(follower);
+                    } else {
+                        // As near as a walk brings it, and still out of its place's reach.
+                        self.short.insert(follower, l);
+                        if crate::orders::unpause(b, follower).is_err() {
+                            crate::orders::end(b, follower, DISPLACED, now);
+                        }
+                    }
+                } else if crate::orders::unpause(b, follower).is_err() {
                     crate::orders::end(b, follower, DISPLACED, now);
                 }
             } else if let Some(Err(why)) = how {
@@ -137,20 +270,27 @@ impl Walks {
         }
         self.tries
             .retain(|f, (_, o)| b.orders.open(*f).is_some_and(|x| x.intent == *o));
-        let open: Vec<(Id, Id, Id, replica::effects::Actor)> = b
+        let open: Vec<(Id, Id, Id, replica::effects::Actor, bool)> = b
             .orders
             .opened()
+            // A place at an offset is a carry crew's: its way through a door is its carry's, not a walk of its own.
             .filter_map(|o| match o.what {
                 What::Follow {
                     leader,
-                    beside: None,
                     at: None,
+                    beside,
                     ..
-                } if !self.going.contains_key(&o.body) => Some((o.body, leader, o.intent, o.actor)),
+                } if !self.going.contains_key(&o.body) => {
+                    Some((o.body, leader, o.intent, o.actor, beside.is_some()))
+                }
                 _ => None,
             })
             .collect();
-        for (follower, leader, order, actor) in open {
+        self.short
+            .retain(|f, _| open.iter().any(|o| o.0 == *f) || self.going.contains_key(f));
+        self.lost
+            .retain(|f, _| open.iter().any(|o| o.0 == *f) || self.going.contains_key(f));
+        for (follower, leader, order, actor, beside) in open {
             let paused = b.orders.paused(follower);
             // Paused with no walk of the world's: any move or skill of its own ends the follow.
             if paused && !done.contains(&follower) && own_act(b, follower, None) {
@@ -166,7 +306,23 @@ impl Walks {
                 }
                 continue;
             };
-            if here.0 == node {
+            // A follower beside its leader, on its leader's floor and out of its place's reach
+            // (`skills::close::LET_GO`): its leader went where it cannot follow by walking straight (through a door
+            // of one floor, round a wall). It is walked after it by the town's route, as onto another floor, before
+            // its skill lets go. Not when its last such walk left it this far from a leader that has not moved since.
+            let gap = apart(here.1, point);
+            let reach = skills::close::LET_GO + room(b, follower, leader);
+            if here.0 == node && gap <= reach {
+                self.within(follower);
+            }
+            let out = beside
+                && here.0 == node
+                && gap > reach
+                && self
+                    .short
+                    .get(&follower)
+                    .is_none_or(|at| apart(*at, point) > MOVED_ON);
+            if here.0 == node && !again.contains(&follower) && !out {
                 // Paused, and its leader came back onto its node: the trail again.
                 self.tries.remove(&follower);
                 if paused && crate::orders::unpause(b, follower).is_err() {
@@ -189,18 +345,77 @@ impl Walks {
                     ask: Ask::Walk {
                         node,
                         point: Some(point),
-                        gait: None,
+                        // After a leader on its own floor: faster than it walks.
+                        gait: (here.0 == node).then_some(AFTER),
                     },
                     fallbacks: Vec::new(),
                 },
             )]);
             match started.into_iter().find(|(id, _)| *id == walk) {
                 Some((_, Ok(()))) => {
-                    self.going.insert(follower, (walk, order, node));
+                    self.going.insert(follower, (walk, order, node, point));
+                    self.short.remove(&follower);
+                }
+                // A walk after a leader on the follower's own floor that does not start: the follower takes its place
+                // up again from where it stands, as with no walk. Only a walk onto another floor ends the follow.
+                Some((_, Err(_))) | None if here.0 == node => {
+                    // Not asked again while its leader stands where it does.
+                    self.short.insert(follower, point);
+                    if !self.lost_place(b, follower, None, now)
+                        && crate::orders::unpause(b, follower).is_err()
+                    {
+                        crate::orders::end(b, follower, DISPLACED, now);
+                    }
                 }
                 Some((_, Err(r))) => crate::orders::end(b, follower, r.name, now),
                 None => crate::orders::end(b, follower, sim::orders::NO_WAY, now),
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use replica::ids::Scope;
+
+    /// #9121: walks after a leader on one floor that get the follower nowhere are counted in a row, by follower, and
+    /// the third ends the follow: one that did not start, one that ended out of reach of a leader that stood, one
+    /// that ended no nearer a leader that walked on than the walk before. A walk that ended nearer a walking leader
+    /// is catching it up and starts the count again, however many there are; so does one back within reach.
+    /// (No test has a floor with no way to the leader; this count is what ends a hold through a wall.)
+    #[test]
+    fn the_third_walk_in_a_row_that_gets_a_follower_nowhere_is_the_last() {
+        const M: i64 = 1_000_000;
+        let id = |n| Id::new(Scope([0x21; 16]), n).unwrap();
+        let mut w = Walks::default();
+        // A chase that closes: 12 m, 7 m, 4 m, 2.2 m behind a leader that walks on. Never counted.
+        for gap in [12 * M, 7 * M, 4 * M, 2_200_000] {
+            assert!(!w.nowhere(id(1), Some((gap, false))), "closing at {gap}");
+        }
+        assert_eq!(w.lost[&id(1)].0, 0);
+        // Behind a wall, the leader walking about: no nearer each time.
+        assert!(
+            !w.nowhere(id(1), Some((3 * M, false))),
+            "farther: the first"
+        );
+        assert!(
+            !w.nowhere(id(1), Some((3 * M, false))),
+            "no nearer: the second"
+        );
+        assert!(!w.nowhere(id(2), None), "another follower's first");
+        w.within(id(1));
+        // The leader stands, or the walk does not start.
+        assert!(!w.nowhere(id(1), Some((2 * M, true))), "the first again");
+        assert!(!w.nowhere(id(1), None));
+        assert!(
+            w.nowhere(id(1), Some((1_900_000, true))),
+            "the third in a row"
+        );
+        assert!(
+            !w.lost.contains_key(&id(1)),
+            "nothing kept of an ended follow"
+        );
+        assert_eq!(w.lost[&id(2)].0, 1);
     }
 }

@@ -6,7 +6,28 @@
 // share one size, and what does not fit at the smallest size ends in an ellipsis (`laySlide`).
 
 export const SLIDE_LIMITS = Object.freeze({ chars: 600, lines: 5, lineChars: 200, rows: 8, titleRows: 3, smallest: 14 });
-export type Slide = { title: string; lines: string[] };
+/** `picture`: the id of a library picture the slide names (`picture: <id>`, #9129), drawn beside its words. */
+export type Slide = { title: string; lines: string[]; picture?: string };
+
+/** #9129: the most slides a deck holds, and the line that parts them. */
+export const DECK = Object.freeze({ slides: 10, rule: '---' });
+const LINES = /\r\n?|\n|\|/;
+/** A deck's slides: the text's lines (a line ends at a line break or at `|`) parted at each line `---`, at most
+ *  DECK.slides; a part with no words is no slide. A text without that line is one slide. */
+export function deckSlides(words: string): string[] {
+  const out: string[][] = [[]];
+  for (const l of words.split(LINES)) { if (l.trim() === DECK.rule) out.push([]); else out[out.length - 1].push(l); }
+  return out.map((b) => b.join('\n')).filter((b) => b.trim()).slice(0, DECK.slides);
+}
+/** The slide of a deck its thing shows: the `shown`th (1 the first; 0, or no number, shows the first too: a text put
+ *  up whole by `show_slide`). Null stays null (words not here yet); none there (a count past the deck's end) is
+ *  undefined, an empty face. */
+export function deckSlide(held: string | null | undefined, shown: unknown): string | null | undefined {
+  if (typeof held !== 'string') return held;
+  const n = typeof shown === 'number' && shown >= 1 ? Math.floor(shown) : typeof shown === 'bigint' && shown >= 1n ? Number(shown) : 1;
+  return deckSlides(held)[n - 1];
+}
+const PICTURE = /^picture:\s*(\S+)$/i;
 
 const cut = (s: string) => (s.length > SLIDE_LIMITS.lineChars ? `${s.slice(0, SLIDE_LIMITS.lineChars - 1).trimEnd()}…` : s);
 
@@ -18,8 +39,12 @@ export function slideOf(words: unknown): Slide | null {
     // control and format characters (bidi overrides, zero-width) are dropped; a tab is a space
     .map((l) => l.replace(/\t/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').replace(/\s+/g, ' ').trim())
     .filter(Boolean);
-  if (!lines.length) return null;
-  return { title: cut(lines[0]), lines: lines.slice(1, 1 + SLIDE_LIMITS.lines).map(cut) };
+  // #9129: a line `picture: <id>` names one library picture (the first such line; it is no line of words). The id is
+  // looked up in the library's list by whoever draws it: nothing typed here is ever loaded as an address.
+  const named = lines.find((l) => PICTURE.test(l)), said = lines.filter((l) => !PICTURE.test(l));
+  const picture = named ? PICTURE.exec(named)![1].toLowerCase() : undefined;
+  if (!said.length && !picture) return null;
+  return { title: cut(said[0] ?? ''), lines: said.slice(1, 1 + SLIDE_LIMITS.lines).map(cut), ...(picture ? { picture } : {}) };
 }
 
 /** How wide `text` is drawn at `px` in `weight` (the canvas's `measureText`; a stand-in in tests). */
@@ -101,14 +126,26 @@ type Face = { w: number; h: number; bg?: string; ink?: string; off?: string };
 
 /** Draws a slide (or the empty face) on a canvas sized to the face as `laySlide` lays it: the title large across the
  *  top (centred when it is alone), a rule under it, the body's rows below, a bullet at each line's first. */
-export function drawSlide(canvas: HTMLCanvasElement, slide: Slide | null, f: Face): void {
-  const ch = 512, cw = Math.max(256, Math.min(2048, Math.round(ch * (f.w / Math.max(f.h, 0.05)))));
-  canvas.width = cw; canvas.height = ch;
+/** Where a slide's picture goes on a canvas `w` × `h` px (#9129): the right 42 % of the face, inside a margin, the
+ *  picture whole and unstretched in the middle of it; the words keep the rest (`words` px wide). */
+export function layPicture(w: number, h: number, pw: number, ph: number): { words: number; x: number; y: number; w: number; h: number } {
+  const words = Math.round(w * 0.58), pad = Math.round(h * 0.07), bw = w - words - pad, bh = h - 2 * pad;
+  const k = pw > 0 && ph > 0 ? Math.min(bw / pw, bh / ph) : 0, dw = pw * k, dh = ph * k;
+  return { words, x: words + (bw - dw) / 2, y: pad + (bh - dh) / 2, w: dw, h: dh };
+}
+
+type Picture = { image: CanvasImageSource; w: number; h: number };
+export function drawSlide(canvas: HTMLCanvasElement, slide: Slide | null, f: Face, picture?: Picture | null): void {
+  const ch = 512, full = Math.max(256, Math.min(2048, Math.round(ch * (f.w / Math.max(f.h, 0.05)))));
+  canvas.width = full; canvas.height = ch;
+  const placed = slide && picture ? layPicture(full, ch, picture.w, picture.h) : null, cw = placed ? placed.words : full;
   const g = canvas.getContext('2d');
   if (!g) return;
   g.fillStyle = slide ? f.bg ?? '#f4f1e8' : f.off ?? '#101418';
-  g.fillRect(0, 0, cw, ch);
+  g.fillRect(0, 0, full, ch);
   if (!slide) return;
+  if (placed && picture) g.drawImage(picture.image, placed.x, placed.y, placed.w, placed.h);
+  if (!slide.title) return; // a picture alone
   const measure: Measure = (text, px, weight) => { g.font = FONT(weight, px); return g.measureText(text).width; };
   const laid = laySlide(slide, cw, ch, measure), { pad, title, body } = laid, many = slide.lines.length > 0;
   g.fillStyle = f.ink ?? '#1d2a3a'; g.textBaseline = 'alphabetic';

@@ -519,3 +519,55 @@ test('#9130: a face that follows a thing draws that thing\'s words as the stream
   k2.next(layer, seq++);
   assert.equal(heard2.get('e_0000a002 follows.slide'), words);
 });
+
+test('#9129: a deck: the thing shows the slide its count names, and a display that follows it draws the same slide', async () => {
+  const { readFileSync } = await import('node:fs');
+  const entry = (f: string) => JSON.parse(readFileSync(new URL(`../../../../content/kinds/${f}.json`, import.meta.url), 'utf8'));
+  const wall = entry('signage/wall_display');
+  const tv = { ...wall, forms: {}, state: { slide: wall.state.words }, looks: { ...wall.looks, shape: { ...wall.looks.shape, faces: [{ ...wall.looks.shape.faces[0], shows: { link: 'follows', field: 'slide', else: 'slide' } }] } } };
+  // a talk made here: a public text field `slide` (34) that holds a deck, and an int field `shown` (35) that says which
+  const count = { type: 'int', unit: 'count', min: 0, max: 10, default: 0, audience: { rule: 'everyone' } };
+  const talkKind = { ...tv, kind: 'eden:talk', links: {}, forms: {}, state: { slide: { n: 34, type: 'text', default: null, audience: { rule: 'everyone' } }, shown: { n: 35, ...count } },
+    looks: { ...tv.looks, shape: { ...tv.looks.shape, faces: [{ ...tv.looks.shape.faces[0], shows: { field: 'slide', slide: 'shown' } }] } } };
+  const d = kindDef('eden:talk@1220abcdef012345', bytes(talkKind))!;
+  assert.deepEqual((d.def.make as unknown as { args: { faces: { shows: string }[] } }).args.faces.map((f) => f.shows), ['slide'], 'the face keeps its words under the deck\'s field');
+  assert.deepEqual(d.texts, { slide: 34 });
+  assert.deepEqual(d.follow, { textFields: { slide: 34 }, decks: { 34: 35 } });
+  const heard = new Map<string, string | null | undefined>();
+  const k = new CreatorKinds(undefined, undefined, (e, f, w) => heard.set(`${e} ${f}`, w));
+  const layer = { seq: 1, model: { entities: new Map<string, { id: string }>(), defs: new Map<string, unknown>() } };
+  const defs = [root, node('entry:eden:talk@1220aa', 'souls:kind', [0, 0, 0], { defines: 'eden:talk@1220aa', entry: bytes(talkKind) }),
+    node('entry:eden:wall_display@1220bb', 'souls:kind', [0, 0, 0], { defines: 'eden:wall_display@1220bb', entry: bytes(tv) })];
+  const deck = 'Tides | Twice a day | --- | Springs | picture: colour_study | The moon and sun in line\n---\nNeaps\n---\nQuestions';
+  const talk = (shown?: number, texts: Record<number, string | null> = { 34: deck }) => node('w.1', 'eden:talk@1220aa', [0, 0, 0], { texts, ...(shown === undefined ? {} : { fields: { 35: shown } }) });
+  const follower = node('w.2', 'eden:wall_display@1220bb', [5, 0, 0], { links: [['eden:follows', 'w.1']] });
+  let seq = 1;
+  const pass = (nodes: unknown[]) => { k.apply(nodes as Parameters<typeof k.apply>[0], []); k.next(layer, seq++); };
+  const own = () => heard.get(`${entityId('w.1')} slide`), followed = () => heard.get(`${entityId('w.2')} follows.slide`);
+  pass([...defs, talk(1), follower]);
+  assert.equal(own(), 'Tides \n Twice a day ');
+  assert.equal(followed(), own(), 'the display that follows draws the same slide');
+  // next: only the count changed in the stream; both draw the second slide, with its picture line
+  pass([talk(2)]);
+  assert.equal(own(), followed());
+  const { slideOf } = await import('../gen-mesh/kits/slide.ts');
+  assert.deepEqual(slideOf(followed()), { title: 'Springs', lines: ['The moon and sun in line'], picture: 'colour_study' });
+  pass([talk(4)]);
+  assert.deepEqual(slideOf(followed()), { title: 'Questions', lines: [] });
+  // a count past the deck's end: an empty face on both, never another slide
+  pass([talk(5)]);
+  assert.equal(own(), undefined); assert.equal(followed(), undefined);
+  // no count (a text put up whole by show_slide): the first slide
+  pass([talk(0, { 34: 'One slide | a line' })]);
+  assert.equal(own(), 'One slide \n a line'); assert.equal(followed(), own());
+  // the words not here yet: null, so what is drawn stays
+  pass([talk(2, { 34: null })]);
+  assert.equal(followed(), null);
+  // things the world's own scene draws: the deck fact comes from the build's looks file
+  const heard2 = new Map<string, string | null | undefined>();
+  const k2 = new CreatorKinds(undefined, undefined, (e, f, w) => heard2.set(`${e} ${f}`, w));
+  k2.addFollows({ 'eden:talk': talkKind, 'eden:wall_display': tv });
+  k2.apply([root, { ...talk(3), origin: 'e_0000b001', links: [['eden:follows', 'w.2']] }, { ...follower, origin: 'e_0000b002' }] as Parameters<typeof k2.apply>[0], []);
+  k2.next(layer, seq++);
+  assert.equal(heard2.get('e_0000b002 follows.slide'), 'Neaps');
+});

@@ -1320,7 +1320,8 @@ impl Geometry for Here<'_> {
 
 /// The other bodies not carried across a link, on `body`'s node within `radius` of it (x and z), in id order, as
 /// the controller's index holds them: where the mover left them at the end of the last tick (N16). Then the points of
-/// each load being carried over that node within `radius` ([`Carried`]), unless `body` carries it, in load order.
+/// each load being carried over that node within `radius` ([`Carried`]), unless `body` carries it or stands under it, in
+/// load order.
 fn near(
     controller: &Controller,
     carried: &[Carried],
@@ -1353,6 +1354,13 @@ fn near(
             if high <= feet || low >= feet + me.height_mm * 1000 {
                 continue;
             }
+        }
+        // #8774: one already under the load has its points on every side and could take no step at all. Where it may
+        // step is then the load's own check, tick by tick.
+        if c.outline
+            .is_some_and(|(ring, _)| crate::ground::scene::within(&ring, p, 0))
+        {
+            continue;
         }
         for q in &c.points {
             if i128::from(q.x - p[0]).pow(2) + i128::from(q.z - p[1]).pow(2) <= r {

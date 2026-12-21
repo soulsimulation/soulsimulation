@@ -21,7 +21,8 @@
 //!   being the way the leader last walked, the side being the one the follower stood on when the leader first moved.
 //!   The place is a target the follower walks to, never a constraint; a follower farther than [`LET_GO`] from it, or
 //!   whose leader it cannot see (another frame: through a door, onto a deck), for [`LET_GO_TICKS`] ends, by name
-//!   ([`LOST_PLACE`]): it could not keep its place, so it lets go. When the leader turns back (its heading more than
+//!   ([`LOST_PLACE`]): it could not keep its place, so it lets go (a standing order's follower is walked after its
+//!   leader through the door by the world first, #9121). When the leader turns back (its heading more than
 //!   90° from the last), the side is taken again from where the follower stands, and a way to the place that would
 //!   pass within [`KEEP_APART`] of the leader goes round it: the follower never walks through the leader.
 //!
