@@ -181,7 +181,8 @@ impl Yard {
             let (_, beam, lay) = beams.iter().find(|b| b.0 == "beam_1_high_r").unwrap();
             // A flat sheet is below the overlap rule's 50 mm threshold. A second beam laid
             // across the pile is solid and reaches beyond both outermost landing points.
-            let mut block = on_ground(&w, &rules, "mars:deck_beam", (lay.x, lay.z));
+            // Run between the two loose joists beside the pile, 578 mm apart.
+            let mut block = on_ground(&w, &rules, "mars:deck_beam", (lay.x, lay.z + 280_000));
             let Op::Place { at, .. } = &mut block else {
                 unreachable!()
             };
