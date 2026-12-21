@@ -1,0 +1,4 @@
+---
+type: fix
+---
+A crew of a joined build that somebody keeps from its place no longer holds its part for ever. #9201 counts the leader's walk; now the other carrier counts too. While it holds the part and does not come to its place by it, the build says so after 5 s (`member.crew-settling`), also when it is stopped by a body in its way, and names the body of no member that stands beside the part's way: a fact, no cause is claimed. When that carrier has come no nearer for 30 s, the crew sets its part down, the place is passed over and is tried again later; a carrier that comes on again is given its whole time again. A crew that stands at its place and is refused the turn its part is raised from holds its part for a minute, as for a refused put (#8717), and then sets it down and passes the place over in the same way. Where a body stands under the part, it is still held until that body goes, and the build says so.
