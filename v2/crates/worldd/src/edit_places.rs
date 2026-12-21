@@ -245,7 +245,6 @@ fn read_where_they_rest(
 ) -> BTreeSet<Id> {
     let ground = Some(town.ground);
     let mut done = BTreeSet::new();
-    let mut buildings = None;
     for thing in things {
         if slots.place(thing).is_none() {
             continue;
@@ -270,12 +269,11 @@ fn read_where_they_rest(
         if places.is_empty() {
             continue;
         }
-        let buildings = buildings.get_or_insert_with(|| town.buildings.clone());
         let on = town.ground;
         let view = town.view();
         for p in &mut places {
             let floor_y = p.point.y - p.place.height;
-            crate::places::stand_clear(&view, buildings, on, p, floor_y);
+            crate::places::stand_clear(&view, on, p, floor_y);
         }
         if !slots.follow(thing, places) {
             continue;
@@ -297,8 +295,17 @@ fn read_where_they_rest(
 /// whatever it finds. What is left waits for the next tick, in the order it came ([`GroundDue`]).
 pub const GROUND_LOOKS: u32 = 16;
 
+/// #9009: how many walk map lookups judging the places this tick's intents ask for ([`judge_ground`]'s `asked`) may
+/// make in one tick, a read again whole counted as there ([`READ_AGAIN_LOOKS`]). What they cost is spent from the
+/// tick's lookups too: a tick whose asked places spend [`GROUND_LOOKS`] or more judges only the queue's first place
+/// besides (#9046: whatever it costs, so asking every tick never holds the queue still). Each place asked for costs one lookup for each body size at most (5 in Eden), so a burst of intents at a world's start judges a
+/// few places a tick, about 8 ms of lookups in Eden at most, never the whole queue; the last judged may go past it by
+/// its own looks. A place asked for past it waits its turn and is refused [`sim::slots::PLACE_JUDGING`] by name until
+/// judged.
+pub const ASKED_LOOKS: u32 = 32;
+
 /// #8871: what reading a thing's places again whole costs against [`GROUND_LOOKS`], beside one lookup for each of its
-/// places: the thing's entry and the town's buildings are read again, and each stand point stepped clear. Sized from the
+/// places: the thing's entry is read again, and each stand point stepped clear. Sized from the
 /// Eden 2026 measure (`ground_tests::eden_judging_cost_a_tick`). A read again that the tick cannot pay for waits at the
 /// front for the next tick, which begins with it.
 pub const READ_AGAIN_LOOKS: u32 = 8;
@@ -318,6 +325,11 @@ pub struct GroundDue {
     tick: Option<i64>,
     looks: u32,
     spent: u32,
+    /// #9009: the lookups this tick's asked places made, against [`ASKED_LOOKS`].
+    asked: u32,
+    /// #9046: whether the tick's turn of the queue has judged a place: its first is judged whatever the places asked
+    /// for spent before it (a read again whole included), so the queue moves on every tick that has lookups.
+    turned: bool,
 }
 
 /// Why a place is due.
@@ -393,11 +405,45 @@ impl GroundDue {
         Some((key, self.due.remove(&key)?.1))
     }
 
+    /// #8933: whether a place of `thing` waits its turn.
+    pub fn waits(&self, thing: Id) -> bool {
+        self.due
+            .range((thing, 0)..=(thing, u64::MAX))
+            .next()
+            .is_some()
+    }
+
+    /// #9009: the places of `thing` that wait their turn.
+    fn waiting_of(&self, thing: Id) -> Vec<(Id, u64)> {
+        let of = self.due.range((thing, 0)..=(thing, u64::MAX));
+        of.map(|(k, _)| *k).collect()
+    }
+
+    /// #8933: takes out the place of one of `things` that waits and is not in `but` whose turn is first, before the
+    /// turns of places not asked for. #9009: by turn, not by thing, so one asked for tick after tick past the tick's
+    /// share is judged in its turn among them, never passed over for things that come back.
+    fn take_of(
+        &mut self,
+        things: &BTreeSet<Id>,
+        but: &BTreeSet<(Id, u64)>,
+    ) -> Option<((Id, u64), Due)> {
+        let (_, key) = things
+            .iter()
+            .flat_map(|t| self.due.range((*t, 0)..=(*t, u64::MAX)))
+            .filter(|(k, _)| !but.contains(*k))
+            .map(|(k, (turn, _))| (*turn, *k))
+            .min()?;
+        let (turn, why) = self.due.remove(&key)?;
+        self.order.remove(&turn);
+        Some((key, why))
+    }
+
     /// Gives `tick` `looks` walk map lookups for judging, the first time it is asked for that tick; later calls of the
     /// same tick share what is left.
     pub fn at_tick(&mut self, tick: i64, looks: u32) {
         if self.tick != Some(tick) {
-            (self.tick, self.looks, self.spent) = (Some(tick), looks, 0);
+            (self.tick, self.looks, self.spent, self.asked, self.turned) =
+                (Some(tick), looks, 0, 0, false);
         }
     }
 
@@ -437,6 +483,13 @@ impl GroundDue {
 /// changes, so a run from the same start, fed the same inputs at the same ticks, judges the same places at the same
 /// ticks. A world opened again starts a new run: each place is offered, as if somebody could stand at it, until its turn
 /// comes.
+///
+/// #8933: the places of the things in `asked` (those this tick's intents name) do not wait: they are judged first, by
+/// the same rule, beyond the tick's lookups if need be, and what they cost is taken from what the tick has left.
+///
+/// #9009: up to [`ASKED_LOOKS`] a tick, the calls of one tick together. A place asked for past that waits its turn and
+/// is marked so ([`Slots::set_judging`]): it is neither offered nor refused on its old answer, but refused
+/// [`sim::slots::PLACE_JUDGING`] by name until it is judged, here or when its turn comes.
 #[allow(clippy::too_many_arguments)]
 pub fn judge_ground(
     slots: &mut Slots,
@@ -446,9 +499,9 @@ pub fn judge_ground(
     entries: &Json,
     things: &BTreeSet<Id>,
     every: bool,
+    asked: &BTreeSet<Id>,
     due: &mut GroundDue,
 ) -> BTreeSet<Id> {
-    use crate::places::{Ground, ground_looked};
     let cut = town.take_recut();
     if every {
         for p in slots.every_place() {
@@ -467,73 +520,165 @@ pub fn judge_ground(
     let mut out = BTreeSet::new();
     let mut read = BTreeSet::new();
     let mut spent = due.spent;
-    while spent < due.looks {
-        let Some(((thing, slot), why)) = due.next() else {
+    let mut w = Judging {
+        slots,
+        town,
+        c,
+        tree,
+        entries,
+        due,
+        read: &mut read,
+        out: &mut out,
+        spent: &mut spent,
+    };
+    // #8933: a place of a thing asked for this tick is judged now, by the same rule, whatever its turn and whatever
+    // the tick has left: an answer about it never rests on a mark it waits to have judged again. Each once: one a cut
+    // would put in again is judged as by that cut here.
+    let mut once = BTreeSet::new();
+    while !asked.is_empty() && w.due.asked < ASKED_LOOKS {
+        let Some((key, why)) = w.due.take_of(asked, &once) else {
+            break;
+        };
+        let before = *w.spent;
+        once.insert(key);
+        let why = Due {
+            by_cut: why.by_cut || why.cut_after,
+            front: false,
+            cut_after: false,
+            ..why
+        };
+        w.judge(key, why, false);
+        w.due.asked = w.due.asked.saturating_add(w.spent.saturating_sub(before));
+    }
+    // #9009: what is asked for past the tick's share waits its turn, refused by name until judged.
+    for t in asked {
+        for (thing, slot) in w.due.waiting_of(*t) {
+            if w.slots.set_judging(thing, slot, true) {
+                w.out.insert(thing);
+            }
+        }
+    }
+    // #9046: the queue's first place of the tick is judged whatever was asked for before it, when the tick has
+    // lookups at all: one asked for every tick never holds the queue still.
+    while *w.spent < w.due.looks || (w.due.looks > 0 && !w.due.turned) {
+        let Some((key, why)) = w.due.next() else {
             break;
         };
         // A cut while it waited at the front: due again at the back for that.
         if why.cut_after {
-            due.add((thing, slot), true, false);
+            w.due.add(key, true, false);
         }
-        let before = spent;
-        let Some(at) = slots.place_in(thing, slot).cloned() else {
-            continue;
+        let first = !std::mem::replace(&mut w.due.turned, true);
+        if !w.judge(key, why, !first) {
+            break;
+        }
+    }
+    due.spent = spent;
+    out
+}
+
+/// What [`judge_ground`] judges with.
+struct Judging<'a> {
+    slots: &'a mut Slots,
+    town: &'a mut sim::walk::town::Town,
+    c: &'a sim::controller::Controller,
+    tree: &'a Tree,
+    entries: &'a Json,
+    due: &'a mut GroundDue,
+    /// The things read again whole in this call.
+    read: &'a mut BTreeSet<Id>,
+    out: &'a mut BTreeSet<Id>,
+    spent: &'a mut u32,
+}
+
+impl Judging<'_> {
+    /// Judges one place, due for `why`. With `bounded` (not the first of the tick's turn of the queue, #9046), a read
+    /// again whole that the tick cannot pay for is put back at the front for the next tick, and this is `false`: the
+    /// tick judges no more.
+    fn judge(&mut self, (thing, slot): (Id, u64), why: Due, bounded: bool) -> bool {
+        use crate::places::{Ground, ground_looked};
+        let before = *self.spent;
+        let Some(at) = self.slots.place_in(thing, slot).cloned() else {
+            return true;
         };
-        // On a course: offered as its course offers it, never looked at.
-        if slots.moves(thing) {
-            if slots.set_ground(thing, slot, true) {
-                out.insert(thing);
-            }
-            continue;
+        // #9009: judged now, so no longer refused for waiting.
+        let marked = self.slots.judging(thing, slot);
+        if marked {
+            self.slots.set_judging(thing, slot, false);
+            self.out.insert(thing);
         }
-        let (mut ground, n) = ground_looked(town, &at);
-        spent = spent.saturating_add(n);
+        // On a course: offered as its course offers it, never looked at.
+        if self.slots.moves(thing) {
+            if self.slots.set_ground(thing, slot, true) {
+                self.out.insert(thing);
+            }
+            return true;
+        }
+        let (mut ground, n) = ground_looked(self.town, &at);
+        *self.spent = self.spent.saturating_add(n);
         if why.by_cut
-            && !read.contains(&thing)
-            && !slots.withheld(thing)
-            && (slots.no_ground(thing, slot) || ground == Ground::Nothing)
-            && !boards(tree, entries, thing, None)
+            && !self.read.contains(&thing)
+            && !self.slots.withheld(thing)
+            && (self.slots.no_ground(thing, slot) || ground == Ground::Nothing)
+            && !boards(self.tree, self.entries, thing, None)
         {
-            let all: Vec<u64> = slots.places_of(thing).map(|p| p.place.slot).collect();
+            let all: Vec<u64> = self.slots.places_of(thing).map(|p| p.place.slot).collect();
             let places = u32::try_from(all.len()).unwrap_or(u32::MAX);
             let cost = READ_AGAIN_LOOKS.saturating_add(places);
-            // What the tick cannot pay for begins the next one, unless it is the tick's first.
-            if before > 0 && before.saturating_add(cost) > due.looks {
+            // What the tick cannot pay for begins the next one, unless it is the first of the tick's turn of the queue
+            // (#9046: whatever places asked for spent before it).
+            if bounded && before.saturating_add(cost) > self.due.looks {
                 let why = Due {
                     cut_after: false,
                     ..why
                 };
-                due.put_first((thing, slot), why);
-                break;
-            }
-            read.insert(thing);
-            let again =
-                read_where_they_rest(slots, town, c, tree, entries, BTreeSet::from([thing]));
-            spent = spent.saturating_add(cost);
-            if again.contains(&thing) {
-                out.insert(thing);
-                for s in all.into_iter().rev().filter(|s| *s != slot) {
-                    due.first((thing, s), why.start);
+                self.due.put_first((thing, slot), why);
+                if marked {
+                    self.slots.set_judging(thing, slot, true);
                 }
-                let Some(at) = slots.place_in(thing, slot).cloned() else {
-                    continue;
+                return false;
+            }
+            self.read.insert(thing);
+            let again = read_where_they_rest(
+                self.slots,
+                self.town,
+                self.c,
+                self.tree,
+                self.entries,
+                BTreeSet::from([thing]),
+            );
+            *self.spent = self.spent.saturating_add(cost);
+            if again.contains(&thing) {
+                self.out.insert(thing);
+                for s in all.into_iter().rev().filter(|s| *s != slot) {
+                    self.due.first((thing, s), why.start);
+                }
+                let Some(now) = self.slots.place_in(thing, slot).cloned() else {
+                    return true;
                 };
-                let (g, n) = ground_looked(town, &at);
-                (ground, spent) = (g, spent.saturating_add(n));
+                // #8943: a place the read again left as it was has the ground just looked at for it, as the town is
+                // the same; its looks are charged again, so the tick judges what it judged before.
+                let (g, n) = if now == at {
+                    (ground, n)
+                } else {
+                    ground_looked(self.town, &now)
+                };
+                (ground, *self.spent) = (g, self.spent.saturating_add(n));
             }
         }
         let some = match ground {
             Ground::Found | Ground::Unknown => true,
             // Not looked at for a boarding: it stays as it was.
-            Ground::Nothing if !why.start && boards(tree, entries, thing, Some(slot)) => continue,
+            Ground::Nothing if !why.start && boards(self.tree, self.entries, thing, Some(slot)) => {
+                return true;
+            }
             Ground::Nothing => false,
         };
-        if slots.set_ground(thing, slot, some) {
-            out.insert(thing);
+        if self.slots.set_ground(thing, slot, some) {
+            self.out.insert(thing);
         }
+        true
     }
-    due.spent = spent;
-    out
 }
 
 /// Whether `thing`'s place in `slot` (with none, any place of it) has a boarding reach by its entry (#8794).
@@ -790,31 +935,29 @@ impl Projection {
         };
         let mut after = before.duplicate();
         after.install(maps, part).map_err(|r| bad(r.detail))?;
-        let buildings = after.buildings.clone();
-        let ground = after.ground;
-        self.passages(&after.view(), &buildings, ground, reach)
+        self.passages(&after.view(), reach)
     }
 
     /// A passage may displace a declared stand point. First apply the same adjustment as installation, then ask
     /// the movement rule for a legal endpoint within reach of that final stand. Seat admission measures actor to
-    /// stand across x/z, never actor to seat center; long declared stand offsets have no special exemption.
+    /// stand across x/z, never actor to seat center; long declared stand offsets have no special exemption. The
+    /// buildings and their passages are read through `view`, never copied (#9024, as `places::stand_clear`).
     pub fn passages(
         &mut self,
         view: &sim::walk::town::View<'_>,
-        buildings: &[sim::links::Building],
-        ground: Id,
         reach: i64,
     ) -> Result<(), Refused> {
+        let ground = view.ground();
         for (thing, places, ..) in &mut self.0 {
             for (p, _) in places {
                 let Ok(s) = p.stand() else { continue };
                 let floor_y = p.point.y - p.place.height;
                 let at = Vec3::new(s.x, floor_y, s.z);
-                if !sim::walk::town::in_passage(buildings, &[], ground, p.floor, at) {
+                if !view.in_passage(p.floor, at) {
                     continue;
                 }
                 let mut installed = p.clone();
-                crate::places::stand_clear(view, buildings, ground, &mut installed, floor_y);
+                crate::places::stand_clear(view, ground, &mut installed, floor_y);
                 let stand = installed.stand().ok().map(|s| Vec3::new(s.x, floor_y, s.z));
                 let endpoint = stand.and_then(|s| {
                     view.stand_near_shape(p.floor, s, None, reach, None, None, false)
@@ -873,10 +1016,6 @@ impl Projection {
             Ref::Node(id) => id,
             Ref::New(n) => names[&n],
         };
-        let buildings = match &town {
-            Some(t) if self.0.iter().any(|d| !d.1.is_empty()) => t.buildings.clone(),
-            _ => Vec::new(),
-        };
         for (thing, own) in self.1 {
             if slots.place(thing).is_some() {
                 slots.footprint(thing, own);
@@ -901,7 +1040,7 @@ impl Projection {
                 let view = t.view();
                 for p in &mut places {
                     let floor_y = p.point.y - p.place.height;
-                    crate::places::stand_clear(&view, &buildings, ground, p, floor_y);
+                    crate::places::stand_clear(&view, ground, p, floor_y);
                 }
             }
             slots.replace(thing, places)?;
@@ -1120,7 +1259,7 @@ mod tests {
         );
         // A valid shifted stand is admitted even when its center is beyond this tiny reach.
         let mut near = placed(inside);
-        near.passages(&view, &buildings, ground, 1).unwrap();
+        near.passages(&view, 1).unwrap();
         let installed = near.0[0].1[0].0.stand().unwrap();
         assert_ne!(installed, inside);
         assert!(!passage(installed));
@@ -1129,10 +1268,10 @@ mod tests {
         let mut far = placed(inside);
         far.0[0].1[0].0.point.x -= 5_000_000;
         far.0[0].1[0].0.place.stand[0] += 5_000_000;
-        far.passages(&view, &buildings, ground, reach).unwrap();
+        far.passages(&view, reach).unwrap();
         assert!(!passage(far.0[0].1[0].0.stand().unwrap()));
         placed(clear)
-            .passages(&view, &buildings, ground, 1)
+            .passages(&view, 1)
             .expect("a place clear of every doorway is kept");
     }
 
@@ -1477,7 +1616,7 @@ mod tests {
                 p.0[0].1[0].0.floor = floor;
                 p.0[0].1[0].0.point = Vec3::new(at.x - 10_000_000, at.y, at.z);
                 p.0[0].1[0].0.place.stand = [10_000_000, 0];
-                if let Err(r) = p.passages(&view, &buildings, ground, reach) {
+                if let Err(r) = p.passages(&view, reach) {
                     refused = Some(r);
                     break 'scan;
                 }

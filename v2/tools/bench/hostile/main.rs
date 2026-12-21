@@ -6,7 +6,8 @@
 //! - `none`: no attack, the honest arm.
 //! - `flood`: one signed-in socket sends valid intents for its own lamp as fast as the socket takes them, and reads
 //!   its answers.
-//! - `oversized`: sign in, send a 64 KiB message (the limit is the intent limits' `frame_bytes`), read what is told,
+//! - `oversized`: sign in, send a 64 KiB message (the limit is the intent limits' `frame_bytes`; the socket refuses
+//!   one over 32 KiB, a view sign-in's most, from its length), read what is told,
 //!   connect again; in a loop.
 //! - `malformed`: one signed-in socket sends frames the gateway cannot take as intents as fast as it can: random bytes,
 //!   a cut intent, and an intent for another Soul's actor, in turn; it reads its answers.

@@ -420,6 +420,14 @@ pub trait Ground {
     fn mouth(&self, _node: Id, _p: Vec3) -> bool {
         false
     }
+    /// Whether [`Ground::stand`] gives the point it was asked, to the millimetre across x and z, as a walk map's spot
+    /// does. Then every place of one of [`within`]'s rings lies nearer the target than any place of the next ring
+    /// ([`REACH_PITCH`] apart), and with no walker to measure a walk for, the nearest place is on the first ring that
+    /// has one: the rings past it are not tried (#8943). A ground that cannot tell says `false`, and every ring is
+    /// tried.
+    fn stands_where_asked(&self) -> bool {
+        false
+    }
     /// The walking distance from `a` on node `an` to `b` on node `bn`, never through a wall; `None` with no way there.
     fn walk(&mut self, an: Id, a: Vec3, bn: Id, b: Vec3) -> Option<i64>;
     /// Whether a walk from `a` to `b` may find a way: `false` only when none can (no portal or link joins them),
@@ -431,6 +439,16 @@ pub trait Ground {
     /// order tried, and the point there. None, the default: it does not overflow.
     fn overflow_at(&self, _node: Id, _p: Vec3) -> Vec<(Id, Vec3)> {
         Vec::new()
+    }
+    /// Whether a walk by `body` standing at `from` (a node and the point in its frame, height included) to point `p`
+    /// of `node` ends on `node` (#8964), as its own walk judges the ground there: with its own abilities (a body that
+    /// may wade or swim stands in water a walker does not, #8992). A point of the open ground is walked to on the level the walk's own rule picks
+    /// at that point of its plan (`walk::View::level_under`: of the open ground and the floors over it there, the one
+    /// nearest the walker's own level that its walk may reach), so from a deck a point on the ground under that deck
+    /// is walked to on the deck. A point of any other node is walked to on that node. Map lookups only, no route
+    /// search. A ground that cannot tell says `true`.
+    fn walk_ends_on(&self, _body: Id, _from: (Id, Vec3), _node: Id, _p: Vec3) -> bool {
+        true
     }
     /// Where an asker at `p` on `node` leaves from: where it stands, else the nearest point of the walkable ground
     /// within the walk's own reach of it (a body pressed on an obstacle's edge, its centre a hair off the ground), as
@@ -454,6 +472,10 @@ pub trait ClassGround {
     }
     fn overflow_at(&self, _size: Size, _node: Id, _p: Vec3) -> Vec<(Id, Vec3)> {
         Vec::new()
+    }
+    /// [`Ground::walk_ends_on`] for a body of class `size`.
+    fn walk_ends_on(&self, _size: Size, _body: Id, _from: (Id, Vec3), _node: Id, _p: Vec3) -> bool {
+        true
     }
     fn start(&self, size: Size, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
         self.stand(size, node, p)
@@ -482,6 +504,9 @@ impl Ground for Selected<'_> {
     fn overflow_at(&self, node: Id, p: Vec3) -> Vec<(Id, Vec3)> {
         self.ground.overflow_at(self.size, node, p)
     }
+    fn walk_ends_on(&self, body: Id, from: (Id, Vec3), node: Id, p: Vec3) -> bool {
+        self.ground.walk_ends_on(self.size, body, from, node, p)
+    }
     fn start(&self, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
         self.ground.start(self.size, node, p)
     }
@@ -509,6 +534,9 @@ impl ClassGround for Standard<'_> {
     }
     fn overflow_at(&self, _size: Size, node: Id, p: Vec3) -> Vec<(Id, Vec3)> {
         self.0.overflow_at(node, p)
+    }
+    fn walk_ends_on(&self, _size: Size, body: Id, from: (Id, Vec3), node: Id, p: Vec3) -> bool {
+        self.0.walk_ends_on(body, from, node, p)
     }
     fn start(&self, size: Size, node: Id, p: Vec3) -> Option<(Vec3, Vec3)> {
         (size == Size::Standard)
@@ -1418,7 +1446,12 @@ fn rings(
     let t = target.point();
     // Places by a bound below their cost: the straight way there plus the weighted gap.
     let mut order: Vec<(i64, i64, i64, Vec3)> = Vec::new();
+    // With no walker a place's cost is its gap alone, and a ring's places are all nearer than the next ring's.
+    let nearest_ring = from.is_none() && g.stands_where_asked();
     for ring in 1..=reach / REACH_PITCH {
+        if nearest_ring && !order.is_empty() {
+            break;
+        }
         let n = 6_283 * ring / 1_000;
         for k in 0..n {
             let off = Quat::from_yaw_mdeg(k * 360_000 / n)

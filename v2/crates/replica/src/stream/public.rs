@@ -104,6 +104,8 @@ const EMPTY: [u8; 32] = [
 ];
 /// What the digest's bytes begin with: its name and format.
 const DIGEST_NAME: &[u8] = b"souls/public-digest/3";
+/// What the hash of a keyed field whose rows are out of id order begins with ([`digest`], #8967).
+const UNORDERED_NAME: &[u8] = b"souls/public-digest/3/unordered";
 
 /// The bucket of a keyed row, by its id: FNV-1a over the scope's 16 bytes and the counter's 8 (big-endian), its two
 /// halves folded together to one byte. Ids made one after another fall in different buckets.
@@ -123,6 +125,11 @@ pub fn bucket(id: Id) -> usize {
 /// them (id order); a field's hash is the SHA-256 of its 256 bucket hashes in bucket order; the digest is the SHA-256
 /// of [`DIGEST_NAME`], field 1's encoding, field 7's, then the six field hashes. A producer that keeps its rows ([`Projection`]) hashes again only the buckets an effect changed; a reader
 /// works it out from the whole state, as before. A projection without exactly the public fields has none.
+///
+/// Buckets bind the order of rows within a bucket only (#8967). A keyed field whose rows are not in strictly increasing
+/// id order, which no producer makes, is hashed instead as the SHA-256 of [`UNORDERED_NAME`] then its rows' encodings
+/// in the order the field lists them: its digest is never the one of the same rows in id order, and each order has its
+/// own, as with the whole-projection digest.
 pub fn digest(v: &Value) -> R<Vec<u8>> {
     let m = map(v)?;
     if m.len() != 8 || m.keys().any(|k| ![1, 2, 3, 4, 6, 7, 8, 9].contains(k)) {
@@ -172,41 +179,78 @@ fn digest_top(next: &[u8], time: &[u8], hashes: impl Iterator<Item = [u8; 32]>) 
 }
 
 /// The buckets of a projection's keyed fields, each taking its rows' encodings in order: how a whole state's
-/// [`digest`] is worked out.
-struct Buckets(Vec<Option<Sha256>>, Vec<u8>);
+/// [`digest`] is worked out. A field whose rows are out of id order has its hash in order instead (#8967).
+struct Buckets {
+    buckets: Vec<Option<Sha256>>,
+    buf: Vec<u8>,
+    /// Each field's last id taken one row at a time ([`Buckets::row`]).
+    last: [Option<Id>; KEYED.len()],
+    /// The hash of each field out of id order ([`UNORDERED_NAME`]).
+    unordered: [Option<[u8; 32]>; KEYED.len()],
+}
 impl Buckets {
     fn new() -> Buckets {
-        Buckets(
-            (0..KEYED.len() * BUCKETS).map(|_| None).collect(),
-            Vec::new(),
-        )
+        Buckets {
+            buckets: (0..KEYED.len() * BUCKETS).map(|_| None).collect(),
+            buf: Vec::new(),
+            last: [None; KEYED.len()],
+            unordered: [None; KEYED.len()],
+        }
     }
-    /// The row of id `id` encoded as `b`, in the keyed field at `slot` of [`KEYED`].
-    fn row(&mut self, slot: usize, id: Id, b: &[u8]) {
-        self.0[slot * BUCKETS + bucket(id)]
+    /// The row of id `id` encoded as `b`, in the keyed field at `slot` of [`KEYED`]: refused unless its id is past the
+    /// field's last (#8967), one comparison a row. Rows given one at a time come from a state in id order.
+    fn row(&mut self, slot: usize, id: Id, b: &[u8]) -> R<()> {
+        if self.last[slot].replace(id).is_some_and(|last| last >= id) {
+            return bad("keyed rows out of id order");
+        }
+        self.buckets[slot * BUCKETS + bucket(id)]
             .get_or_insert_with(Sha256::new)
             .update(b);
+        Ok(())
     }
-    /// Each row of the keyed field `v`, at `slot`.
+    /// Each row of the keyed field `v`, at `slot`: into its bucket, or, the rows out of id order (one comparison a
+    /// row), all into the field's hash in order (#8967).
     fn rows(&mut self, slot: usize, v: &Value) -> R<()> {
-        let mut buf = std::mem::take(&mut self.1);
-        for row in arr(v)? {
+        let rows = arr(v)?;
+        let mut previous = None;
+        let mut ordered = true;
+        for row in rows {
             let (id, _) = id_value(row)?;
+            ordered &= previous.is_none_or(|p| p < id);
+            previous = Some(id);
+        }
+        let mut whole = (!ordered).then(|| {
+            let mut h = Sha256::new();
+            h.update(UNORDERED_NAME);
+            h
+        });
+        let mut buf = std::mem::take(&mut self.buf);
+        for row in rows {
             buf.clear();
             // Two containers down, as a row stands in the projection.
             crate::encode::encode_into(&mut buf, row, 2).map_err(|e| Refusal {
                 name: "encoding",
                 detail: e.to_string(),
             })?;
-            self.row(slot, id, &buf);
+            match &mut whole {
+                Some(h) => h.update(&buf),
+                None => self.row(slot, id_value(row)?.0, &buf)?,
+            }
         }
-        self.1 = buf;
+        self.buf = buf;
+        self.unordered[slot] = whole.map(Sha256::finish);
         Ok(())
     }
     fn finish(self, next: &[u8], time: &[u8]) -> Vec<u8> {
-        let mut buckets = self.0.into_iter().map(|h| h.map_or(EMPTY, Sha256::finish));
+        let mut buckets = self
+            .buckets
+            .into_iter()
+            .map(|h| h.map_or(EMPTY, Sha256::finish));
         let fields: Vec<[u8; 32]> = (0..KEYED.len())
-            .map(|_| field_hash(buckets.by_ref().take(BUCKETS)))
+            .map(|slot| {
+                let ordered = field_hash(buckets.by_ref().take(BUCKETS));
+                self.unordered[slot].unwrap_or(ordered)
+            })
             .collect();
         digest_top(next, time, fields.into_iter())
     }
@@ -2326,6 +2370,8 @@ fn streamed_bucketed(state: &Value, enc: &[Vec<u8>], plan: Option<&Plan>) -> R<V
     for (slot, k) in KEYED.iter().enumerate() {
         let v = field(m, *k)?;
         match (*k, plan) {
+            // Rows out of id order, as they stand (#8967): a plan is made only for a state in id order.
+            (2, None) if !in_id_order(arr(v)?) => b.rows(slot, v)?,
             (2, _) => {
                 let rows = arr(v)?;
                 if rows.len() != enc.len() {
@@ -2341,18 +2387,18 @@ fn streamed_bucketed(state: &Value, enc: &[Vec<u8>], plan: Option<&Plan>) -> R<V
                 let mut made = added.iter().peekable();
                 for (i, e) in enc.iter().enumerate() {
                     while let Some((_, row)) = made.next_if(|(at, _)| *at == i) {
-                        b.row(slot, id_value(row)?.0, &encoded(row)?);
+                        b.row(slot, id_value(row)?.0, &encoded(row)?)?;
                     }
                     if gone.contains(&i) {
                         continue;
                     }
                     match over.get(&i) {
-                        Some(row) => b.row(slot, id_value(row)?.0, &encoded(row)?),
-                        None => b.row(slot, id_value(&rows[i])?.0, e),
+                        Some(row) => b.row(slot, id_value(row)?.0, &encoded(row)?)?,
+                        None => b.row(slot, id_value(&rows[i])?.0, e)?,
                     }
                 }
                 for (_, row) in made {
-                    b.row(slot, id_value(row)?.0, &encoded(row)?);
+                    b.row(slot, id_value(row)?.0, &encoded(row)?)?;
                 }
             }
             (
@@ -2427,6 +2473,23 @@ fn streamed_whole(state: &Value, enc: &[Vec<u8>], plan: Option<&Plan>) -> R<Vec<
     Ok(h.finish().to_vec())
 }
 
+// Legacy validated projections may retain unsorted array rows. Binary-search plans require
+// sorted live/opaque ids; the whole path preserves acceptance and canonicalizes changed rows. The projection reader and
+// the public player (#9027) both play a state out of order whole.
+fn rows_in_id_order(state: &Value) -> R<bool> {
+    for key in [2, 8] {
+        let mut previous = None;
+        for row in arr(field(map(state)?, key)?)? {
+            let id = read_id(&arr(row)?[0])?;
+            if previous.is_some_and(|p| p >= id) {
+                return Ok(false);
+            }
+            previous = Some(id);
+        }
+    }
+    Ok(true)
+}
+
 /// Read-only history observation state. It uses the stream reader's validated plans and row
 /// encodings, without inventing a stream part or relaxing the genuine history cursor checks.
 /// The current SHA-256 format still hashes every cached byte; unsupported deltas use whole validation.
@@ -2446,28 +2509,13 @@ impl<'a> ProjectionReader<'a> {
         Ok(Self {
             header,
             digest: digest(&state)?,
-            ordered: Self::ordered(&state)?,
+            ordered: rows_in_id_order(&state)?,
             state,
             enc: None,
             frames: std::cell::RefCell::new(None),
             fast_rows: 0,
             whole_rows: 0,
         })
-    }
-    // Legacy validated projections may retain unsorted array rows. Binary-search plans require
-    // sorted live/opaque ids; the whole path preserves acceptance and canonicalizes changed rows.
-    fn ordered(state: &Value) -> R<bool> {
-        for key in [2, 8] {
-            let mut previous = None;
-            for row in arr(field(map(state)?, key)?)? {
-                let id = read_id(&arr(row)?[0])?;
-                if previous.is_some_and(|p| p >= id) {
-                    return Ok(false);
-                }
-                previous = Some(id);
-            }
-        }
-        Ok(true)
     }
     pub fn state(&self) -> &Value {
         &self.state
@@ -2536,7 +2584,7 @@ impl<'a> ProjectionReader<'a> {
             if actual != after {
                 return bad("history observation result digest");
             }
-            self.ordered = Self::ordered(&next)?;
+            self.ordered = rows_in_id_order(&next)?;
             self.state = next;
             self.digest = actual;
             self.enc = None;
@@ -2632,6 +2680,10 @@ pub struct PublicPlayer {
     record: u64,
     /// `digest` is the newest part's claim, not yet worked out from `state` (parts played deferred, #3822).
     unverified: bool,
+    /// Whether the state's node and opaque rows are in id order, as an in-place plan's binary search needs (#9027): a
+    /// state out of order (a baseline no writer makes, but one [`validate`] takes) is played whole, as the projection
+    /// reader plays it, never updated in place.
+    ordered: bool,
 }
 impl PublicPlayer {
     pub fn start(header: &[u8], baseline: &[u8]) -> R<Self> {
@@ -2652,6 +2704,7 @@ impl PublicPlayer {
             .into_keys()
             .map(|i| (i, version))
             .collect();
+        let ordered = rows_in_id_order(&state)?;
         Ok(Self {
             header,
             baseline: sha256(baseline).to_vec(),
@@ -2667,6 +2720,7 @@ impl PublicPlayer {
             events: Vec::new(),
             record: uint(field(&m, 4)?)?,
             unverified: false,
+            ordered,
         })
     }
     pub fn state(&self) -> &Value {
@@ -2755,16 +2809,21 @@ impl PublicPlayer {
         }
         // A row the in-place checks refuse is left to the whole cut, which decides (#3697: a producer then leaves out
         // what it cannot place).
-        if !matches!(
-            in_place(&self.header, &self.state, &delta, &self.frames),
-            Ok(Some(_))
-        ) {
+        if !self.ordered
+            || !matches!(
+                in_place(&self.header, &self.state, &delta, &self.frames),
+                Ok(Some(_))
+            )
+        {
             return Ok(None);
         }
         Ok(Some(Value::Map(delta)))
     }
     /// The digest of the state `delta` (from [`PublicPlayer::row_delta`]) would make, the state left as it is.
     pub fn digest_with(&mut self, delta: &Value) -> R<Vec<u8>> {
+        if !self.ordered {
+            return bad("not an in-place delta");
+        }
         let Some(plan) = in_place(&self.header, &self.state, map(delta)?, &self.frames)? else {
             return bad("not an in-place delta");
         };
@@ -2878,7 +2937,11 @@ impl PublicPlayer {
         // In place (#3799, #4192): a delta of the version and rows of live nodes, links and timers, no node coming or
         // going and no flight changing, is checked row by row (a moved node with the frames under it), and its rows
         // are swapped into the state, swapped back on any refusal.
-        let plan = in_place(&self.header, &self.state, map(field(&c, 5)?)?, &self.frames)?;
+        // Only on a state in id order (#9027): its rows are found by a binary search.
+        let plan = match self.ordered {
+            true => in_place(&self.header, &self.state, map(field(&c, 5)?)?, &self.frames)?,
+            false => None,
+        };
         let whole = match &plan {
             Some(_) => None,
             None => Some(self.whole_next(&c)?),
@@ -2909,6 +2972,7 @@ impl PublicPlayer {
             (Ok((digest, changes, part, version)), whole) => {
                 match (whole, &plan) {
                     (Some(w), _) => {
+                        self.ordered = rows_in_id_order(&w)?;
                         self.state = w;
                         self.enc = None;
                         self.incident.replace(None);
@@ -4039,6 +4103,17 @@ mod deferred_effect_tests {
         moving: u64,
         count: u64,
     ) -> (Header, Vec<u8>, Vec<Vec<u8>>) {
+        fixture_edited(format, bodies, moving, count, &|_| {})
+    }
+    // The same stream from a baseline whose state `edit` changed (#9027: its rows out of id order), its first part's
+    // prior digest that state's.
+    fn fixture_edited(
+        format: u64,
+        bodies: u64,
+        moving: u64,
+        count: u64,
+        edit: &dyn Fn(&mut Value),
+    ) -> (Header, Vec<u8>, Vec<Vec<u8>>) {
         let header = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
         let mut state = State::start(header.zone, header.kinds[0].clone());
         let creates = (1..=bodies)
@@ -4058,10 +4133,14 @@ mod deferred_effect_tests {
         state.apply(&header, &initial).unwrap();
         let mut base = read_map(&baseline(&header, &state, state.next).unwrap(), "base").unwrap();
         base.insert(1, Value::Uint(format));
+        edit(base.get_mut(&3).unwrap());
         let base = encoded(&Value::Map(base)).unwrap();
         let mut parts = Vec::new();
         for step in 1..=count {
-            let before = project(&header, &state).unwrap();
+            let mut before = project(&header, &state).unwrap();
+            if step == 1 {
+                edit(&mut before);
+            }
             let start = state.next;
             let at = step as i64 * 500_000;
             let effects = (1..=moving)
@@ -4128,6 +4207,61 @@ mod deferred_effect_tests {
             parts.push(encoded(&Value::Map(wire)).unwrap());
         }
         (header, base, parts)
+    }
+
+    /// #9027: a baseline whose node rows are out of id order, which no writer makes but `validate` takes, is played
+    /// whole, as the projection reader plays it, never updated in place by a binary search over rows out of order: its
+    /// parts play to the same state and digest as from the same rows in order, and once a part played whole has put
+    /// the rows back in id order, the next one plays in place. The last two rows are swapped, so the search still
+    /// finds each moving body's row and an in-place plan is made, which the digest then refuses (#8967).
+    #[test]
+    fn i9027_a_baseline_out_of_id_order_is_played_whole_then_in_place() {
+        let swapped = |v: &mut Value| {
+            let Value::Map(m) = v else { panic!("a state") };
+            let Some(Value::Array(rows)) = m.get_mut(&2) else {
+                panic!("node rows")
+            };
+            let n = rows.len();
+            rows.swap(n - 2, n - 1);
+        };
+        let (header, base, parts) = fixture(5, 3, 3);
+        let (_, out_of_order, unordered_parts) = fixture_edited(FORMAT, 5, 3, 3, &swapped);
+        let mut ordered = PublicPlayer::start(header.stored(), &base).unwrap();
+        let mut player = PublicPlayer::start(header.stored(), &out_of_order).unwrap();
+        assert!(!player.ordered && ordered.ordered);
+        assert_ne!(
+            player.digest(),
+            ordered.digest(),
+            "rows out of order: a digest of their own"
+        );
+        let mut next = PublicPlayer::start(header.stored(), &base).unwrap();
+        next.play(&parts[0]).unwrap();
+        let moved = arr(field(map(next.state()).unwrap(), 2).unwrap())
+            .unwrap()
+            .iter()
+            .find(|r| read_id(&arr(r).unwrap()[0]).unwrap() == id(1))
+            .unwrap()
+            .clone();
+        let delta = Value::Map(BTreeMap::from([
+            (1, Value::Uint(next.version())),
+            (2, Value::Array(vec![moved])),
+        ]));
+        assert!(
+            ordered.digest_with(&delta).is_ok(),
+            "in order, a moved row plays in place"
+        );
+        assert_eq!(
+            player.digest_with(&delta).unwrap_err().detail,
+            "not an in-place delta"
+        );
+        for (i, (a, b)) in parts.iter().zip(&unordered_parts).enumerate() {
+            ordered.play(a).unwrap();
+            player.play(b).unwrap_or_else(|e| panic!("part {i}: {e:?}"));
+            assert!(player.ordered, "part {i}: back in id order");
+            assert_eq!(player.state(), ordered.state(), "part {i}");
+            assert_eq!(player.digest(), ordered.digest(), "part {i}");
+            assert_eq!(player.samples(), ordered.samples(), "part {i}");
+        }
     }
 
     #[test]
@@ -5618,6 +5752,62 @@ mod bucketed_digest_tests {
         };
         f(rows);
         Value::Map(m)
+    }
+
+    /// #8967: a projection whose keyed rows are out of id order never has the digest of the same rows in id order,
+    /// whether the two rows swapped lie in different buckets (which the buckets alone did not tell apart) or in one,
+    /// or an id is there twice; each order has its own digest, and the whole and the streamed digest agree.
+    #[test]
+    fn rows_out_of_id_order_never_have_the_ordered_digest() {
+        let v = small();
+        let streamed = |w: &Value| {
+            let enc: Vec<Vec<u8>> = arr(field(map(w).unwrap(), 2).unwrap())
+                .unwrap()
+                .iter()
+                .map(|r| encoded(r).unwrap())
+                .collect();
+            streamed_digest(w, &enc, None).unwrap()
+        };
+        let d = digest(&v).unwrap();
+        assert_eq!(streamed(&v), d, "in id order: the same digest");
+        let mut seen = BTreeSet::from([d]);
+        for k in KEYED {
+            let ids: Vec<Id> = arr(field(map(&v).unwrap(), k).unwrap())
+                .unwrap()
+                .iter()
+                .map(|r| id_value(r).unwrap().0)
+                .collect();
+            let apart = (1..ids.len())
+                .find(|j| bucket(ids[0]) != bucket(ids[*j]))
+                .expect("two rows in different buckets");
+            let together = (1..ids.len()).find(|j| bucket(ids[0]) == bucket(ids[*j]));
+            let mut cases = vec![(
+                with(&v, k, |rows| rows.swap(0, apart)),
+                "two rows in different buckets swapped",
+            )];
+            if let Some(j) = together {
+                cases.push((
+                    with(&v, k, |rows| rows.swap(0, j)),
+                    "two rows in one bucket swapped",
+                ));
+            }
+            cases.push((
+                with(&v, k, |rows| rows.swap(apart, apart + 1)),
+                "two neighbours swapped",
+            ));
+            cases.push((
+                with(&v, k, |rows| {
+                    let first = rows[0].clone();
+                    rows.insert(1, first);
+                }),
+                "an id twice",
+            ));
+            for (w, what) in cases {
+                let got = digest(&w).unwrap();
+                assert_eq!(streamed(&w), got, "field {k}, {what}: whole and streamed");
+                assert!(seen.insert(got), "field {k}, {what}: a digest of its own");
+            }
+        }
     }
 
     /// The same world gives the same digest; a changed row, a row more or less, a row's id, field 1 or field 7

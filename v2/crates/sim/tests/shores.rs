@@ -62,6 +62,11 @@ enum Pond {
 
 /// A world of one 16 m terrain tile holding the pond.
 fn world(p: Pond) -> Import {
+    world_with(p, "", "")
+}
+
+/// [`world`] with `kinds` and `things` (rows of the facts' lists, as written).
+fn world_with(p: Pond, kinds: &str, things: &str) -> Import {
     let h = |i: i32, j: i32| match (p, inside(i, j)) {
         (_, 0) => 0,
         (Pond::Bowl, d) => LEVEL - 100 * d,
@@ -77,7 +82,7 @@ fn world(p: Pond) -> Import {
     let classes = vec![0u8; (n * n) as usize];
     let [a, b] = POND;
     let text = format!(
-        r#"{{"format": "souls/import-eden/1", "kinds": [], "things": [], "doors": [],
+        r#"{{"format": "souls/import-eden/1", "kinds": [{kinds}], "things": [{things}], "doors": [],
           "places": [{{"id": "pond.water", "of": "water", "kind": "pond", "name": "pond",
             "polygon": [[{a}, {a}], [{b}, {a}], [{b}, {b}], [{a}, {b}]], "level": {LEVEL}}}],
           "bake": {{}}, "byRef": {{}}, "ground": {{"tileM": {n}, "tiles": [{{"tx": 0, "tz": 0,
@@ -985,4 +990,42 @@ fn a_swimmer_with_long_ticks_and_found_again_in_the_water() {
     let again = t.relocate(&b).expect("found again in the water");
     assert_eq!(again.pose.position, b.pose.position);
     assert_eq!(water.pieces()[again.piece as usize].ground, Ground::Water);
+}
+
+/// #8992: a walk's level rule as the spot tables ask it (`Ground::walk_ends_on`) judges the ground with the walking
+/// body's own abilities, as its walk does. A shallow pond (all wading ground) with a deck 2.4 m over its middle: from
+/// the wading ground beside the deck, a point of the pond under the deck is walked to on the pond by a body that may
+/// wade (the wading ground there is its own level), and on the deck by one that may not (it has no ground there; the
+/// deck is the only level over that point). On main both were judged as a walker, and the wader was told its walk
+/// ends on the deck.
+#[test]
+fn i8992_a_walks_level_under_a_deck_is_judged_with_the_bodys_own_abilities() {
+    let deck = r#"{"id": "deck", "def": "core-platform@1", "ref": "core-platform@1", "parent": null,
+        "pose": [8000, 0, 8000, 0], "world": [8000, 0, 8000, 0], "scale_ppm": 1000000, "name": "deck", "solids": [],
+        "floors": [{"level": 0, "y": 2400, "polygon": [[-2000, -2000], [2000, -2000], [2000, 2000], [-2000, 2000]]}]}"#;
+    let kind =
+        r#"{"ref": "core-platform@1", "hash": "ac", "name": "core:platform", "form": "point"}"#;
+    let (mut t, nodes) = common::town_of(
+        world_with(Pond::Shallow, kind, deck),
+        b"souls/shores-deck/1",
+    );
+    let (ground, floor) = (nodes["ground"], nodes["deck/floor-0"]);
+    let (wader, walker) = (common::id(1), common::id(2));
+    t.allow(wader, WADER);
+    // Standing in the pond 3 m west of the deck's middle, 1 m clear of its edge, on its bed.
+    let from = Vec3::new(5_000_000, i64::from(LEVEL - 100) * 1000, 8_000_000);
+    let under = um([8.0, 8.0]);
+    let (by_wader, by_walker, deck_too) = t.with_ground(|_, g| {
+        (
+            g.walk_ends_on(wader, (ground, from), ground, under),
+            g.walk_ends_on(walker, (ground, from), ground, under),
+            g.walk_ends_on(walker, (ground, from), floor, Vec3::ZERO),
+        )
+    });
+    println!(
+        "#8992 under the deck from the pond: wader {by_wader}, walker {by_walker}; the deck's own {deck_too}"
+    );
+    assert!(by_wader, "a wader's walk ends on the pond under the deck");
+    assert!(!by_walker, "a walker's walk ends on the deck over it");
+    assert!(deck_too, "a point of the deck is walked to on the deck");
 }

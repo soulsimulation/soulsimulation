@@ -54,6 +54,9 @@
 //!    audience (a turn into it, E26a #3504) is read by the subscribers one of whose ids is a member's body at that
 //!    point of the log: the hub keeps the `souls:member` links (B5) from the log's parts and the world as built, so a
 //!    subscriber reads it while it is a member and stops when it leaves, and a replay reads the same.
+//! 7. **A creator's change near a followed body** (#8824, [`edited`]): one notice an edit to each subscriber whose
+//!    followed body is near a thing it moved, added or removed, naming at most [`edited::NAMED_MOST`] and counting the
+//!    rest; urgent, as an addressed event. Hidden things name nothing. Nothing is written: the log is unchanged.
 //!
 //! Every item is a map whose field 1 names it ([`Kind`]). The hub reads only the log's parts; the view tier's thread
 //! runs it, never the clock thread (`served.rs`, fed by the world's committed parts once they are on the disk).
@@ -65,7 +68,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use replica::activity::{MEMBER, RoleLink};
-use replica::effects::{Body, Change, Effect, Part, Refusal, read_id};
+use replica::effects::{Actor, Body, Change, Effect, Part, Refusal, read_id};
 use replica::encode::{Value, encode};
 use replica::ids::Id;
 use replica::pose::Vec3;
@@ -75,6 +78,7 @@ use replica::views::{Grant, Level, ORDER, SAMPLE_US, Scope as ViewScope, Subscri
 use replica::world_model::{Audience, End};
 use sim::text::Store;
 
+use super::edited::{self, Edits, Private};
 use super::interest::{Interest, Places, Table};
 use crate::words::{CIRCLE_REACH_MM, SAY_REACH_MM};
 
@@ -246,6 +250,9 @@ pub enum Kind {
     /// 10: the cells of a node whose count changed since the last world second, on the grid of the last whole table,
     /// `{1: 10, 2: node, 3: second, 4: [[i, j, bodies], ...]}` (0 bodies: the cell emptied).
     Changes = 10,
+    /// 11: things a creator moved, added or removed near the followed body (#8824, [`edited`]), `{1: 11, 2: the
+    /// edit's first sequence, 3: creator, 4: [moved], 5: [added], 6: [removed], 7: how many more near it}`.
+    Edited = 11,
 }
 
 /// One item sent, and its bytes (shared with every subscriber sent the same).
@@ -588,6 +595,8 @@ pub struct Hub {
     /// Authoritative C3 links, indexed both ways; multiple owners fail closed.
     owner_links: BTreeMap<Id, (Id, Id)>,
     body_owners: BTreeMap<Id, BTreeMap<Id, Id>>,
+    /// The private nodes and every node's parent (#8824): a creator's change under a private node is no one's news.
+    private: Private,
 }
 
 impl Hub {
@@ -645,6 +654,7 @@ impl Hub {
     pub fn seed(&mut self, tree: &Tree) {
         self.inside.seed(tree);
         self.places.seed(tree);
+        self.private.seed(tree);
         let mut todo = vec![tree.root()];
         while let Some(h) = todo.pop() {
             todo.extend(tree.children(h).unwrap_or_default());
@@ -994,8 +1004,16 @@ impl Hub {
         let mut by_body: ByBody = BTreeMap::new();
         // The utterances: each entry's bytes, its hearers, its audience and its words' reference.
         let mut said: Vec<Utterance> = Vec::new();
+        // A creator's edits of this part (#8824): told to the subscribers whose followed body is near what they changed.
+        let mut edits = Edits::default();
         for (index, e) in (0u32..).zip(&part.effects) {
+            // Where what a creator's entry moves or removes was, read before it applies.
+            let creator = match e.envelope.actor {
+                Actor::Creator(c) => Some((c, edited::before(&self.places, &self.private, e))),
+                _ => None,
+            };
             self.places.apply(e);
+            self.private.apply(e);
             // 0.135: an activity's join, start, leave, end and carry set-down go to its members wherever they stand:
             // those it held as the entry was written (one who leaves hears its own leave) and those the entry joins.
             let told = self.told_activity(e);
@@ -1063,6 +1081,11 @@ impl Hub {
                     Some(r) => actor.intersection(r).copied().collect(),
                 };
                 readers = Some(Arc::new(kept));
+            }
+            if let Some((c, was)) = &creator {
+                // A private thing's entry, or one kept to its actor in a closed container, names nothing (#8824).
+                let shown = e.envelope.audience == Audience::Everyone && kept_inside.is_none();
+                edits.note(*c, e, was, shown, &self.places, &self.private);
             }
             // An entry is each body's it changes (#7239): one that stops several walkers reaches a Soul near any of
             // them, not only one near the first. Encoded once; `serve` sends it once to a set that holds two, in log order.
@@ -1238,6 +1261,35 @@ impl Hub {
                         others.filter(|_| own),
                         heard_to.filter(|_| own),
                     )?;
+                }
+            }
+        }
+        // A creator's edits near each subscriber's followed bodies (#8824): urgent, like an addressed event.
+        if !edits.is_empty() {
+            // Encoded once for every subscriber told the same things.
+            let mut encoded: BTreeMap<edited::Told, Arc<[u8]>> = BTreeMap::new();
+            for s in self.subs.iter_mut().flatten() {
+                let at: Vec<_> = s
+                    .scopes
+                    .iter()
+                    .filter_map(|sc| match sc {
+                        Scope::Follow(b) => self.places.on_floor(*b),
+                        Scope::Node(_) => None,
+                    })
+                    .collect();
+                for key in edits.near(&at) {
+                    let bytes = match encoded.get(&key) {
+                        Some(b) => b.clone(),
+                        None => {
+                            let b = bytes_of(edits.notice(&key))?;
+                            encoded.insert(key, b.clone());
+                            b
+                        }
+                    };
+                    s.urgent.push_back(Out {
+                        kind: Kind::Edited,
+                        bytes,
+                    });
                 }
             }
         }

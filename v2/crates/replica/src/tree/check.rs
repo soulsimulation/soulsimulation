@@ -15,7 +15,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The field naming the Soul Actions entry a thing borrows (27, the import's `F_ENTRY`): a Mars planter's `eden:planter`.
-const F_BORROWS: u64 = 27;
+pub const F_BORROWS: u64 = 27;
 
 /// What a commit is checked against: the kinds by full name (what each admits), the Souls the world knows, and each
 /// audience's members as resolved when written (T8).
@@ -27,6 +27,39 @@ pub struct Rules {
     /// Each plain name (`eden:jar`) one kind alone holds, to that kind's full name, built once by [`Rules::of_kinds`]:
     /// how a kind named under another hash is found (B20, #3356). Empty, a kind is found by its full name alone.
     pub plain: BTreeMap<String, String>,
+    /// #9050: each plain name a thing may borrow (field 27) to the full name of the kind it goes by, fixed by
+    /// [`Rules::lend_as_built`] from the kinds a world's writes read, so a pin added after (a resumed world's, a fork's
+    /// kept revision) never changes which entry lends its places. Empty, [`Rules::borrowed`] finds the entry as before.
+    pub lends: BTreeMap<String, String>,
+}
+
+/// #9050: the kind among `kinds` (by full name, no index) that the entry named `entry` (field 27: a plain name, or a
+/// full one) is: the kind of that full name, else the one kind of its plain name, else the one definition all kinds of
+/// that plain name share; none when two define it differently. [`Rules::borrowed`] reads rules with no index so, and
+/// the client's edit check (`wasm::edit_check`) reads the world's kinds text so, as the world's commit does.
+pub fn lent_by<'a>(kinds: &'a BTreeMap<String, Kind>, entry: &str) -> Option<&'a Kind> {
+    if let Some(k) = kinds.get(entry) {
+        return Some(k);
+    }
+    let p = plain(entry);
+    let mut of = kinds.iter().filter(|(n, _)| plain(n) == p).map(|(_, k)| k);
+    let first = of.next()?;
+    of.all(|k| k == first).then_some(first)
+}
+
+/// #9050: whether slot `slot` of the entry named `entry` (a holder's field 27), found by [`lent_by`], takes `child`
+/// (a kind's full or plain name) of owner `owner`. The edit checks (`edit::check`, the world's, and the client's
+/// `editCheck`) judge a borrowed place by it, beside the holder's own kind's slot, as the commit's slot list does.
+pub fn lent_takes(
+    kinds: &BTreeMap<String, Kind>,
+    entry: &str,
+    slot: u64,
+    child: &str,
+    owner: &str,
+) -> bool {
+    lent_by(kinds, entry)
+        .and_then(|k| k.slots.get(&slot))
+        .is_some_and(|l| takes(l, plain(child), owner))
 }
 
 /// Each plain name of `kinds` to the one full name that holds it, or `None` when two or more do.
@@ -55,9 +88,20 @@ impl Rules {
         }
     }
 
-    /// #8928: each plain name two or more of these kinds hold, which no plain-name lookup finds (the index
-    /// [`Rules::of_kinds`] builds, the entry a thing borrows): a kind pinned under another hash by one of them is not
-    /// judged by kind. A running world prints them once, as it builds the rules its writes are asked by.
+    /// #9050: fixes [`Rules::lends`] from these kinds as they stand: each plain name one kind alone holds, to that kind.
+    /// A world calls it on the rules it builds from its entries, before it adds the pins a resumed world or a fork
+    /// keeps, so its commits lend a borrowed entry's places by the definition its writes read.
+    pub fn lend_as_built(&mut self) {
+        self.lends = by_plain(&self.kinds)
+            .into_iter()
+            .filter_map(|(p, n)| Some((p.to_owned(), n?.to_owned())))
+            .collect();
+    }
+
+    /// #8928: each plain name two or more of these kinds hold, which the index [`Rules::of_kinds`] builds leaves out: a
+    /// kind pinned under another hash by one of them is not judged by kind there. The entry a thing borrows by such a
+    /// name is still found where all its kinds define it alike (#9029) or where the rules fixed what they lend as built
+    /// ([`Rules::lends`], #9050). A running world prints them once, as it builds each rule set.
     pub fn shared(&self) -> Vec<&str> {
         by_plain(&self.kinds)
             .into_iter()
@@ -217,12 +261,22 @@ impl Rules {
         all
     }
 
-    /// The kind of the entry `node` borrows (field 27, a Mars planter's `eden:planter`), by its full or plain name: one
-    /// kind alone of that plain name, else none.
+    /// The kind of the entry `node` borrows (field 27, a Mars planter's `eden:planter`), by its full or plain name: the
+    /// one kind of that plain name, or the one definition all its kinds share, else none.
     ///
     /// #8928: found so on any rules, indexed or not. Field 27 holds a plain name, and the rules a running world loads
     /// ([`Tree::load`]) and the edit checker's town hold kinds by full name with no index: a commit there judges a
     /// borrowed place as the write does ([`Rules::takes_in`]), never as a place its holder lacks.
+    /// Rules that index plain names ([`Rules::of_kinds`]) answer from the index alone (#8951); only rules with no index
+    /// read every kind's name.
+    ///
+    /// #9029: a world resumed after an entry's definition changed holds that entry under two pins, the world's and this
+    /// build's, each with this build's definition (`worldd`'s `adopt`), in its loaded rules, which have no index: equal
+    /// kinds, so the one definition is the entry.
+    ///
+    /// #9050: a fork whose entry this build reads otherwise keeps the old reading under the fork's pin beside this
+    /// build's (`worldd`'s `kept_revisions`): two definitions. Rules that fix [`Rules::lends`] as built take the kind
+    /// their writes read; rules that fix none do not choose between two definitions.
     fn borrowed(&self, tree: &Tree, node: Id) -> Option<&Kind> {
         let n = tree.node(tree.handle(node)?)?;
         let Some(Value::Text(entry)) = n.fields().get(&F_BORROWS) else {
@@ -231,12 +285,19 @@ impl Rules {
         if let Some(k) = self.kinds.get(self.named(entry.as_str())) {
             return Some(k);
         }
-        let p = plain(entry.as_str());
-        let mut of = self.kinds.iter().filter(|(n, _)| plain(n) == p);
-        match (of.next(), of.next()) {
-            (Some((_, k)), None) => Some(k),
-            _ => None,
+        // #9050: the kind the world's writes lend by that name, whatever pins were added since.
+        if let Some(k) = self
+            .lends
+            .get(plain(entry.as_str()))
+            .and_then(|n| self.kinds.get(n))
+        {
+            return Some(k);
         }
+        // #8951: the index holds every plain name one kind alone holds, so a miss there finds nothing below either.
+        if !self.plain.is_empty() {
+            return None;
+        }
+        lent_by(&self.kinds, entry.as_str())
     }
 
     /// The hands `node` takes when held (section 18): 1 or 2, or none when it is not held in a hand. Read from the entry
@@ -249,7 +310,13 @@ impl Rules {
             return k.hands;
         }
         let n = tree.node(tree.handle(node)?)?;
-        self.kinds.get(self.named(n.kind().as_str()))?.hands
+        self.hands_of_kind(n.kind().as_str())
+    }
+
+    /// The hands a thing of kind `kind` takes when held (section 18), by full name or, where these rules index plain
+    /// names, the one kind of its plain name (#8899): a kind an entry makes may carry another pin than these rules'.
+    pub fn hands_of_kind(&self, kind: &str) -> Option<u8> {
+        self.kinds.get(self.named(kind))?.hands
     }
 
     /// #8809: [`Rules::takes_in`] asked of a part before it is written, on `tree` as it stands, as the write's last
@@ -494,6 +561,7 @@ impl Tree {
             souls: draft.souls.clone(),
             audiences: draft.audiences.clone(),
             plain: BTreeMap::new(),
+            lends: BTreeMap::new(),
         };
         let mut roots = draft.nodes.iter().filter(|n| n.parent.is_none());
         let (Some(root), None) = (roots.next(), roots.next()) else {
@@ -1015,20 +1083,27 @@ mod admission_tests {
             .find(|n| plain(n) == "t:tag")
             .expect("the tag's kind")
             .clone();
-        let made = |on: u64, slot: u64| {
+        let jar = loaded
+            .kinds
+            .keys()
+            .find(|n| plain(n) == "t:jar")
+            .expect("the jar's kind")
+            .clone();
+        let made_of = |kind: &str, on: u64, slot: u64| {
             vec![entry(
                 tree.to_state().next,
                 id(on),
                 Audience::Everyone,
                 vec![Change::Create {
                     node: id(20),
-                    kind: Name::new(&tag).expect("a name"),
+                    kind: Name::new(kind).expect("a name"),
                     pose: pose(on, Some(slot)),
                     audience: Audience::Everyone,
                     fields: BTreeMap::new(),
                 }],
             )]
         };
+        let made = |on: u64, slot: u64| made_of(&tag, on, slot);
         let commit = |effects: &[Effect]| {
             let v = Value::Map(BTreeMap::from([
                 (1, Value::Bytes(header.hash().to_bytes())),
@@ -1051,6 +1126,17 @@ mod admission_tests {
             Ok(()),
             "and at the write"
         );
+        // #8951: a wrong kind in the borrowed place itself is refused at both, as the tray's tags' place refuses a jar.
+        assert_eq!(
+            refused(commit(&made_of(&jar, 13, 2))),
+            Some("child-not-admitted"),
+            "a jar in the shelf's borrowed tags' place, at the commit"
+        );
+        assert_eq!(
+            refused(write.admits_written(&tree, &made_of(&jar, 13, 2))),
+            Some("child-not-admitted"),
+            "and at the write"
+        );
         assert_eq!(
             refused(commit(&made(16, 1))),
             Some("child-not-admitted"),
@@ -1060,6 +1146,114 @@ mod admission_tests {
             refused(write.admits_written(&tree, &made(16, 1))),
             Some("child-not-admitted"),
             "and at the write"
+        );
+    }
+
+    /// #9029: a resumed world whose entry changed holds it under two pins with one definition (`worldd`'s `adopt`). The
+    /// shelf's borrowed tags' place still takes a tag at the commit, and its jars' place still refuses it; two pins
+    /// that define the tray differently are not chosen between, so the tags' place is not found there.
+    #[test]
+    fn i9029_two_pins_of_one_definition_are_the_entry_a_thing_borrows() {
+        let kinds = parse_kinds(KINDS).expect("kinds");
+        let draft = parse_world(&kinds, WORLD).expect("a world");
+        let (tree, loaded) = Tree::load(&draft).expect("loads");
+        // The tray's entry as this build defines it: its first place takes jars alone.
+        let (pinned, mut tray) = loaded
+            .kinds
+            .iter()
+            .find(|(n, _)| plain(n) == "t:tray")
+            .map(|(n, k)| (n.clone(), k.clone()))
+            .expect("the tray");
+        tray.slots.insert(1, BTreeSet::from(["t:jar".to_owned()]));
+        let tag = loaded
+            .kinds
+            .keys()
+            .find(|n| plain(n) == "t:tag")
+            .expect("the tag's kind")
+            .clone();
+        let made = |on: u64, slot: u64| {
+            vec![entry(
+                tree.to_state().next,
+                id(on),
+                Audience::Everyone,
+                vec![Change::Create {
+                    node: id(20),
+                    kind: Name::new(&tag).expect("a name"),
+                    pose: pose(on, Some(slot)),
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::new(),
+                }],
+            )]
+        };
+        let commit = |rules: &Rules, effects: &[Effect]| {
+            let header = header(id(1), &rules.kinds).expect("a header");
+            let v = Value::Map(BTreeMap::from([
+                (1, Value::Bytes(header.hash().to_bytes())),
+                (
+                    2,
+                    Value::Array(effects.iter().map(Effect::to_value).collect()),
+                ),
+            ]));
+            let part = crate::effects::Part::read(&encode(&v).expect("bytes")).expect("a part");
+            let (mut fresh, _) = Tree::load(&draft).expect("loads");
+            fresh.commit(&header, &part, rules)
+        };
+        let with = |second: Kind| {
+            let mut kinds = loaded.kinds.clone();
+            kinds.insert(pinned.clone(), tray.clone());
+            // The world's pin of the tray, at another revision than the one it loaded under.
+            kinds.insert(format!("t:tray@1220{}", "9".repeat(64)), second);
+            Rules {
+                kinds,
+                ..loaded.clone()
+            }
+        };
+        let resumed = with(tray.clone());
+        assert_eq!(
+            commit(&resumed, &made(13, 2)),
+            Ok(()),
+            "the borrowed tags' place"
+        );
+        assert_eq!(
+            refused(commit(&resumed, &made(13, 1))),
+            Some("child-not-admitted"),
+            "the borrowed jars' place"
+        );
+        let mut other = tray.clone();
+        other.slots.remove(&2);
+        assert_eq!(
+            refused(commit(&with(other.clone()), &made(13, 2))),
+            Some("child-not-admitted"),
+            "two definitions: none is borrowed"
+        );
+        // #9050: rules that fixed what lends as built (the tray, before the other pin was added) lend that one's
+        // places, whatever definition the other pin holds.
+        let lending = |second: Kind| {
+            let mut built = Rules {
+                kinds: BTreeMap::from([(pinned.clone(), tray.clone())]),
+                ..loaded.clone()
+            };
+            built.kinds.extend(
+                loaded
+                    .kinds
+                    .iter()
+                    .filter(|(k, _)| plain(k) != "t:tray")
+                    .map(|(k, v)| (k.clone(), v.clone())),
+            );
+            built.lend_as_built();
+            let mut r = with(second);
+            r.lends = built.lends;
+            r
+        };
+        assert_eq!(
+            commit(&lending(other.clone()), &made(13, 2)),
+            Ok(()),
+            "two definitions, lent as built: the borrowed tags' place"
+        );
+        assert_eq!(
+            refused(commit(&lending(other), &made(13, 1))),
+            Some("child-not-admitted"),
+            "lent as built: the borrowed jars' place still refuses a tag"
         );
     }
 

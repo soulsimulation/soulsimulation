@@ -149,6 +149,9 @@ the log (K4), the in-memory tree (K2), applying and querying at speed (R1) and v
       flight, and neither flight could end. So the body's leave waits for the cup's flight to end. A leave inside the
       zone may carry an old parent: its arrive, in the next tick, is this zone's own to write. While it flies the old
       parent writes nothing (`node-missing`), so the flight it must end waits for that arrive.
+    - A leave inside the zone to the leaving node itself or to a node under it is refused (`tree-cycle`, #8977): it
+      would fly with where it goes, and its arrive could never land. Only test histories ever wrote one; a log that
+      holds one is refused at that leave when replayed through the tree.
     - Flights may nest deeper than a tree does: an old parent may move and leave again inside its zone. A
       checkpoint is refused (`checkpoint-record`) only when a flight's old parent is missing or the old parents of its
       flights come back to themselves.

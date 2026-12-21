@@ -191,6 +191,7 @@ fn tree_rules() -> TreeRules {
         souls: [w1(), w2()].into(),
         audiences: BTreeMap::new(),
         plain: Default::default(),
+        lends: Default::default(),
     };
     let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
     let ground_kind = im

@@ -168,6 +168,11 @@ impl Catalogue {
         Ok(Catalogue { by_hash })
     }
 
+    /// #9074: every preset the world admits, earlier revisions (`<preset>@<k>`) included.
+    pub fn presets(&self) -> impl Iterator<Item = &Preset> + '_ {
+        self.by_hash.values()
+    }
+
     pub fn classes(&self) -> impl Iterator<Item = Size> + '_ {
         self.by_hash.values().map(|p| p.build.size)
     }

@@ -2130,6 +2130,28 @@ fn lift_with_the_load_shut_away_at(
     Id,
     bool,
 ) {
+    let (lifted, shut, on, carry, free, _) = lift_shut_away_and_take(after, None);
+    (lifted, shut, on, carry, free)
+}
+
+/// The tick the first walker's take of the vessel ended at, and its answer ([`lift_shut_away_and_take`]).
+type Took = Option<(i64, Result<(), (String, String)>)>;
+
+/// [`lift_with_the_load_shut_away_at`], with the first walker, a carrier of the crew, asking to take the vessel at tick
+/// `take`, from tick 13 (after the crew's start): its plank takes both its hands, so once the vessel is in one of them
+/// the lift is refused `hands-full` (#8800).
+#[allow(clippy::type_complexity)]
+fn lift_shut_away_and_take(
+    after: i64,
+    take: Option<i64>,
+) -> (
+    Option<(i64, Result<(), (String, String)>)>,
+    Option<(i64, Result<(), (String, String)>)>,
+    Option<Id>,
+    Id,
+    bool,
+    Took,
+) {
     let locker = id(150);
     // 1.8 m south of the plank's middle: within the reach its shutting away is judged by, clear of its carriers.
     let third = Vec3::new(at2().x + 1_350_000, 0, at2().z - 1_800_000);
@@ -2256,7 +2278,16 @@ fn lift_with_the_load_shut_away_at(
         ended(j).expect("answered").0.expect("joined");
     }
     let started = send(&mut w, 13, w1(), "activity:start", carry, BTreeMap::new());
-    run_to(&mut w, 20);
+    let taking = take.map(|t| send(&mut w, t, w1(), "test:take", vessel(), none()));
+    let mut took = None;
+    for tick in 13..=20 {
+        run_to(&mut w, tick);
+        if took.is_none()
+            && let Some((a, words)) = taking.as_ref().and_then(&ended)
+        {
+            took = Some((tick, a.map(|_| ()).map_err(|e| (e, words))));
+        }
+    }
     ended(&started).expect("answered").0.expect("started");
     let load = p(&[(1, plank().to_value())]);
     let lift = send(&mut w, 21, w1(), "carry:lift", carry, load);
@@ -2264,9 +2295,13 @@ fn lift_with_the_load_shut_away_at(
     let (mut lifted, mut shut_at) = (None, None);
     for tick in 21..=140 {
         run_to(&mut w, tick);
-        for (rx, at) in [(&lift, &mut lifted), (&shut, &mut shut_at)] {
+        for (rx, at) in [
+            (Some(&lift), &mut lifted),
+            (Some(&shut), &mut shut_at),
+            (taking.as_ref(), &mut took),
+        ] {
             if at.is_none()
-                && let Some((a, words)) = ended(rx)
+                && let Some((a, words)) = rx.and_then(&ended)
             {
                 *at = Some((tick, a.map(|_| ()).map_err(|e| (e, words))));
             }
@@ -2281,11 +2316,11 @@ fn lift_with_the_load_shut_away_at(
     let left: Vec<_> = leaves.iter().map(ended).collect();
     println!(
         "#8920 B shut away {after} ticks after the lift was asked: lift {lifted:?}; shut {shut_at:?}; the plank on \
-         {on:?}; leaves {left:?}"
+         {on:?}; leaves {left:?}; take from {take:?}: {took:?}"
     );
     let free = left.iter().all(|l| matches!(l, Some((Ok(_), _))));
     w.run.stop();
-    (lifted, shut_at, on, carry, free)
+    (lifted, shut_at, on, carry, free, took)
 }
 
 /// #8920 B: a load shut away in a closed container after its crew's lift was taken and before it is written is never
@@ -2462,4 +2497,313 @@ fn i8969_letting_go_by_one_with_no_part_answers_a_hidden_thing_as_one_that_never
     assert_eq!(left, Ok(()), "a member leaves");
     let (name, _) = stranger.expect_err("no member of it");
     assert_ne!(name, "thing-missing", "seen, so told why");
+}
+
+/// A link that makes `who`'s Soul an owner of `container`, one who sees into it when it is closed.
+fn owns(who: Id, container: Id, link: Id) -> (Id, Change) {
+    (
+        container,
+        Change::Link {
+            link,
+            ty: Name::new(replica::audience::OWNS).unwrap(),
+            ends: [who, container],
+            owner: replica::world_model::End::Second,
+            audience: Audience::Everyone,
+        },
+    )
+}
+
+/// The offer the `souls:offer` event of `entries` names: a give's, which has no node of its own.
+fn offered(run: &Run, entries: &[u64]) -> Id {
+    let log = run.store.0.lock().unwrap().bytes.clone();
+    recover(&log)
+        .unwrap()
+        .records
+        .iter()
+        .filter(|rec| !sim::recorder::is_input(rec))
+        .flat_map(|rec| Part::read(rec).unwrap().effects)
+        .filter(|e| entries.contains(&e.envelope.sequence))
+        .flat_map(|e| e.events.into_iter().flatten())
+        .find(|ev| ev.name.as_str() == replica::activity::OFFER)
+        .and_then(|ev| {
+            ev.fields
+                .get(&1)
+                .and_then(|v| replica::effects::read_id(v).ok())
+        })
+        .unwrap_or_else(|| panic!("no offer in {entries:?}"))
+}
+
+/// #8991 (from the read of #8969): a give's offer has no node of its own, so the hiding rule is asked of the place it
+/// was made at. The second walker owns a closed locker and offers a tag it holds, at a tag on the locker's shelf, to a
+/// third Soul: an accept and a decline of it by the first walker, never asked, are answered as a thing not in the
+/// world, in the words an id that never was gets. The same give made in the open is told `not-asked` to the first
+/// walker. With the place left out of the rule (a node-less offer passed over, as before #8969) the hidden one was
+/// told `not-asked` as well: an answer that says it is there.
+#[test]
+fn i8991_an_offer_with_no_node_is_hidden_where_it_was_made() {
+    let (locker, third, shelf_tag, gifts) = (id(150), id(180), id(190), [id(191), id(192)]);
+    let far = Vec3::new(at2().x, 0, at2().z - 4_000_000);
+    let mut changes = built();
+    changes.extend([
+        create(third, WALKER, ground(), far),
+        create(
+            locker,
+            LOCKER,
+            ground(),
+            Vec3::new(at2().x, 0, at2().z + 1_500_000),
+        ),
+        owns(w2(), locker, id(151)),
+        inside(shelf_tag, TAG, locker, 1),
+        inside(gifts[0], TAG, w2(), 1),
+        inside(gifts[1], TAG, w2(), 2),
+    ]);
+    let made = world_of(zone_place(), changes);
+    let mut rules = tree_rules();
+    rules.souls.insert(third);
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        let (town, ground) = town();
+        let on = |who: Id, p: Vec3| {
+            let frame = Frame {
+                node: ground,
+                slot: None,
+            };
+            town.surfaces[&ground].place(who, frame, p, Quat::IDENTITY)
+        };
+        let placed = [on(w1(), at1())?, on(w2(), at2())?, on(third, far)?];
+        let mut b = Bodies::new(town, 50_000)?;
+        for p in placed {
+            b.add_body(humanoid(), p)?;
+        }
+        Ok(b)
+    }));
+    cfg.engine = Some((rules, vec![activity(PAIR, ["test:first", "test:second"])]));
+    let (run, mut a, mut b) = serve_world(
+        "i8991-no-node",
+        made.frozen(),
+        with_these(),
+        cfg,
+        Mem::with(Vec::new()),
+    );
+    let give = |gift: Id| {
+        p(&[
+            (1, Value::Text(name(&fullname(PAIR)))),
+            (2, Value::Text(name("test:first"))),
+            (3, Value::Array(vec![third.to_value()])),
+            (4, gift.to_value()),
+        ])
+    };
+    let made_there = b
+        .act("activity:offer", Some(shelf_tag), give(gifts[0]))
+        .expect("the owner offers a give at its locker's shelf");
+    let hidden = offered(&run, &made_there);
+    let made_open = b
+        .act("activity:offer", Some(ground()), give(gifts[1]))
+        .expect("the owner offers a give in the open");
+    let open = offered(&run, &made_open);
+    let now = run.replay_on(made.frozen());
+    for o in [hidden, open] {
+        assert!(now.tree().handle(o).is_none(), "a give's offer has no node");
+    }
+    let never = id(999);
+    let mut got = Vec::new();
+    for verb in ["activity:accept", "activity:decline"] {
+        for t in [hidden, open, never] {
+            got.push((verb, t, asked(&mut a, verb, t, BTreeMap::new())));
+        }
+    }
+    run.stop();
+    for (verb, t, answer) in got {
+        let show = replica::world_model::show(t);
+        if t == open {
+            let (name, words) = answer.expect_err("never asked");
+            assert_eq!(name, "not-asked", "{verb} {show}: {words}");
+        } else {
+            assert_eq!(answer.err(), Some(gone(t)), "{verb} {show}");
+        }
+    }
+}
+
+/// #8991 (from the read of #8969): the prepared lift's hiding check is asked last, so no later check's words are said
+/// of a load out of sight. The first walker, a carrier of the crew, asks to take the vessel just before the crew's lift
+/// is asked: the take is written while the lift's part is prepared, so with nothing else the lift is refused
+/// `hands-full` where it is written (#8800). With the plank also shut away in that window, the lift ends as a thing
+/// not in the world, in the intake's words, never `hands-full`. With the hiding check back before the hands check (as
+/// before #8969) those runs were answered `hands-full`, words about a load the Soul cannot see.
+#[test]
+fn i8991_a_prepared_lift_with_full_hands_and_a_hidden_load_answers_the_hidden_load() {
+    // The tick the take is asked at, so that it is written after the lift's intake and before its write: with no
+    // shutting away in time, the lift is refused `hands-full` at the tick the lift alone is written.
+    let (alone, ..) = lift_with_the_load_shut_away_at(300);
+    let (written, answer) = alone.expect("the lift is answered");
+    answer.expect("lifted");
+    let take = (13..=21)
+        .find(|&t| {
+            let (lifted, .., took) = lift_shut_away_and_take(300, Some(t));
+            println!("#8991 take at {t}: lift {lifted:?}, take {took:?}");
+            matches!(lifted, Some((at, Err((ref n, _)))) if n == "hands-full" && at == written)
+                && matches!(took, Some((_, Ok(()))))
+        })
+        .expect("a take written while the lift is prepared");
+    let mut both = 0;
+    for after in 0..=(written - 21) {
+        let (lifted, shut, on, _, _, took) = lift_shut_away_and_take(after, Some(take));
+        let (lift_at, lift) = lifted.expect("the lift is answered");
+        let (shut_at, shut) = shut.expect("the shutting away is answered");
+        let (took_at, took) = took.expect("the take is answered");
+        if shut.is_ok() && shut_at <= lift_at {
+            assert_eq!(
+                lift.err(),
+                Some(gone(plank())),
+                "shut away at tick {shut_at}, the take answered {took:?} at {took_at}, the lift at {lift_at}"
+            );
+            assert_eq!(
+                on,
+                Some(id(150)),
+                "after {after}: the plank stays shut away"
+            );
+            // The take lands in the same tick in every run (the probe found the lift refused `hands-full` there);
+            // its answer comes a few ticks later.
+            if took.is_ok() {
+                both += 1;
+            }
+        }
+    }
+    println!(
+        "#8991 take at tick {take}, lift written at {written}: {both} runs with both in its window"
+    );
+    assert!(
+        both >= 1,
+        "the take and the shutting away both landed before the lift in {both} runs"
+    );
+}
+
+/// #8991 (from the read of #8969): a real carrier, a thing on a course (`replica::schedule::F_COURSE`) with a body seated
+/// in it, kept in a closed locker that nobody owns. The first walker sits in it from the start (as a restart hands a
+/// rider back its seat), so it is aboard a carrier its Soul cannot see: its stop, land and steer are answered by the
+/// carrier's own rules (`not-aloft` while it stands at its boarding stop, `on-its-course`, no water to steer on). The
+/// second walker, not aboard, is told of each that it is a thing not in the world, in the words an id that never was
+/// gets. With one aboard not set apart (the rule asked of anyone with no part in an activity), the rider was told the
+/// carrier is not there.
+#[test]
+fn i8991_one_aboard_a_hidden_carrier_steers_it_and_one_not_aboard_is_told_it_is_not_there() {
+    use sim::courses::{Course, Shape, Station};
+    let (locker, carrier) = (id(150), id(195));
+    let locker_at = Vec3::new(at1().x - 2_000_000, 0, at1().z);
+    // Its course in the locker's frame: standing at its home, its boarding stop, for ten minutes, then a lap of a metre.
+    let mut course = Course {
+        stations: vec![
+            Station {
+                at: Vec3::ZERO,
+                dwell: 600_000_000,
+            },
+            Station {
+                at: Vec3::new(1_000_000, 0, 0),
+                dwell: 0,
+            },
+        ],
+        shape: Shape::Loop,
+        speed: sim::courses::punts::ROWING,
+        t0: 0,
+        within: i64::MAX / 8,
+    };
+    course.within = course.load().expect("a lap").period;
+    let mut changes: Vec<_> = built()
+        .into_iter()
+        .filter(|(_, c)| !matches!(c, Change::Create { node, .. } if *node == w1()))
+        .collect();
+    let mut on_shelf = inside(carrier, SOFA, locker, 1);
+    if let Change::Create { fields, .. } = &mut on_shelf.1 {
+        fields.insert(replica::schedule::F_COURSE, course.to_value());
+    }
+    changes.extend([
+        create(locker, LOCKER, ground(), locker_at),
+        on_shelf,
+        inside(w1(), WALKER, carrier, 1),
+    ]);
+    let made = world_of(zone_place(), changes);
+    let mut cfg = Config::new(LINEAGE, 1);
+    cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| {
+        let (town, ground) = town();
+        let on = |who: Id, p: Vec3| {
+            let frame = Frame {
+                node: ground,
+                slot: None,
+            };
+            town.surfaces[&ground].place(who, frame, p, Quat::IDENTITY)
+        };
+        let placed = [on(w1(), at1())?, on(w2(), at2())?];
+        let mut b = Bodies::new(town, 50_000)?;
+        for p in placed {
+            b.add_body(humanoid(), p)?;
+        }
+        b.add_place(sim::slots::PlaceAt {
+            thing: carrier,
+            place: replica::moves::Place {
+                slot: 1,
+                height: 450_000,
+                stand: [0, 640_000],
+            },
+            point: Vec3::new(locker_at.x, 450_000, locker_at.z),
+            facing: Quat::IDENTITY,
+            floor: ground,
+            more: Vec::new(),
+            turns: Vec::new(),
+        })?;
+        b.slots.restore(
+            &mut b.runner.controller,
+            w1(),
+            (carrier, Some(1)),
+            None,
+            None,
+            sim::controller::Stance::Sit,
+            0,
+        )?;
+        Ok(b)
+    }));
+    cfg.engine = Some((tree_rules(), Vec::new()));
+    let (run, mut a, mut b) = serve_world(
+        "i8991-carrier",
+        made.frozen(),
+        with_these(),
+        cfg,
+        Mem::with(Vec::new()),
+    );
+    let to = point(Vec3::new(locker_at.x, 0, locker_at.z + 20_000_000));
+    let verbs = [
+        ("carrier:stop", BTreeMap::new()),
+        ("carrier:land", BTreeMap::new()),
+        ("carrier:steer", to),
+    ];
+    let never = id(999);
+    let mut aboard = Vec::new();
+    let mut not_aboard = Vec::new();
+    for (verb, args) in &verbs {
+        aboard.push((*verb, asked(&mut a, verb, carrier, args.clone())));
+        for t in [carrier, never] {
+            not_aboard.push((*verb, t, asked(&mut b, verb, t, args.clone())));
+        }
+    }
+    let seat = parent(&run.replay_on(made.frozen()), w1());
+    run.stop();
+    println!("#8991 aboard {aboard:?}; the rider in {seat:?}");
+    assert_eq!(seat, (Some(carrier), Some(1)), "the rider is still aboard");
+    for (verb, answer) in aboard {
+        let (name, words) = answer.expect_err("refused by the carrier's own rules");
+        assert!(
+            !["thing-missing", "not-aboard", "not-a-carrier"].contains(&name.as_str()),
+            "{verb}: {name} {words}"
+        );
+        if verb == "carrier:stop" {
+            assert_eq!(name, "not-aloft", "{words}");
+        }
+    }
+    for (verb, t, answer) in not_aboard {
+        assert_eq!(
+            answer.err(),
+            Some(gone(t)),
+            "{verb} {}",
+            replica::world_model::show(t)
+        );
+    }
 }
