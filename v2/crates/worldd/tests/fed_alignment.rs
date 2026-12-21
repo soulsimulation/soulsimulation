@@ -123,6 +123,11 @@ fn check_feed(
             radius: &|_| sim::ground::HUMAN_RADIUS,
             apart: &[],
             grips: &[],
+            reads: &|_| worldd::assembly::Reads {
+                fixed: None,
+                ground: 0,
+                carriers: Vec::new(),
+            },
         },
     )
 }
