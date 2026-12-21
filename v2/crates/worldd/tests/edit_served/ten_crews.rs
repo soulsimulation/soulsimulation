@@ -151,6 +151,8 @@ fn world(tag: &str, crews: usize) -> Figures {
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
     for (hand, to) in hands.iter_mut().zip(&starts) {
         hand.walk_to(w.ground, *to);
+    }
+    for (hand, to) in hands.iter_mut().zip(&starts) {
         let got = socket_end(&mut hand.s);
         assert_eq!(got.kind, 1, "to its starting place: {got:?}");
         let off = flat(body_at(&w, body_of(&w, hand.soul)), *to);
