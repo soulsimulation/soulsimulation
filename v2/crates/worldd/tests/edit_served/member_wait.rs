@@ -1597,9 +1597,10 @@ fn building(
 }
 
 /// #9202, on a build that is no rack: a rail lies 4 m from its place with a row of posts between, too close for the
-/// rail and wide enough for its carriers, so each time it is taken up the world soon sets it down. From the second
-/// time on the build says why within ten seconds, naming a post, with its other rail in. Once the posts are gone it is
-/// finished with the joins it had.
+/// rail and wide enough for its carriers, so it never comes to its place. The build says why, naming a post, before the
+/// rail is taken up again (#6034: no way for it is found), or, where that is not known ahead, within ten seconds of the
+/// world setting it down the second time; its other rail is in. Once the posts are gone it is finished with the joins it
+/// had, the rail back where it is listed.
 #[test]
 fn a_part_set_down_on_its_way_twice_has_its_cause_said_and_the_build_goes_on() {
     let file = "carpentry/shade_site.json";
@@ -1610,6 +1611,16 @@ fn a_part_set_down_on_its_way_twice_has_its_cause_said_and_the_build_goes_on() {
     );
     let slots = plan.get("slots").unwrap().obj().unwrap();
     let posts = std::cell::RefCell::new(Vec::new());
+    let listed = std::cell::Cell::new(None);
+    let to = |node, (position, orientation), surface| Op::Move {
+        node: Ref::Node(node),
+        at: Spot {
+            slot: None,
+            position,
+            orientation,
+            support: Support::Surface { surface, height: 0 },
+        },
+    };
     let post = |entries: &Path| std::fs::write(entries.join("yard_post.json"), POST).unwrap();
     let b = building(
         "set-down-twice",
@@ -1640,18 +1651,8 @@ fn a_part_set_down_on_its_way_twice_has_its_cause_said_and_the_build_goes_on() {
                 .unwrap()
                 .place()
                 .unwrap();
-            edit(&[Op::Move {
-                node: Ref::Node(rail),
-                at: Spot {
-                    slot: None,
-                    position: Vec3::new(x, 0, z),
-                    orientation: turn.orientation,
-                    support: Support::Surface {
-                        surface: w.ground,
-                        height: 0,
-                    },
-                },
-            }]);
+            listed.set(Some((rail, (turn.position, turn.orientation))));
+            edit(&[to(rail, (Vec3::new(x, 0, z), turn.orientation), w.ground)]);
             let nodes = live.tree().to_state().nodes;
             let post = |n: &replica::effects::NodeState| n.kind.as_str().starts_with("yard:post@");
             posts.replace(
@@ -1682,7 +1683,13 @@ fn a_part_set_down_on_its_way_twice_has_its_cause_said_and_the_build_goes_on() {
     };
     let said = || -> Vec<(i64, Wait)> {
         let all = waits_since(w, 0, parent).into_iter();
-        all.filter(|(_, s)| s.name == "souls:carry-blocked")
+        let whys = [
+            "souls:carry-blocked",
+            "carry-load-blocked",
+            "carry-unproven",
+        ];
+        // The place passed over, as the wait a Soul reads from then on.
+        all.filter(|(_, s)| whys.contains(&s.name.as_str()) && s.words.starts_with("place "))
             .collect()
     };
     let from = world_tick(w);
@@ -1701,11 +1708,8 @@ fn a_part_set_down_on_its_way_twice_has_its_cause_said_and_the_build_goes_on() {
     until("the cause is said", 180, &|| !said().is_empty());
     let (fell, (at, why)) = (fallen(), said().remove(0));
     eprintln!("set down at {fell:?}; at {at}: {why:?}");
-    let second = *fell.get(1).expect("not said before the second time");
-    assert!(
-        (second..=second + 10_000_000).contains(&at),
-        "{at} for {fell:?}"
-    );
+    let second = fell.get(1).copied().unwrap_or(at);
+    assert!(at <= second + 10_000_000, "{at} for {fell:?}");
     assert_eq!(why.tested, Some(0), "{why:?}");
     assert!(why.thing.is_some_and(|t| posts.contains(&t)), "{why:?}");
     // Either rail fits either place: the one within the posts goes in, and its place is not the one named.
@@ -1722,6 +1726,12 @@ fn a_part_set_down_on_its_way_twice_has_its_cause_said_and_the_build_goes_on() {
         })
         .collect();
     edit_more(w, &b.socket, b.author, &gone);
+    // The rail goes back to where it is listed: from the side it lay on nothing would bear its far end on its way in.
+    let (rail, at) = listed.into_inner().unwrap();
+    until("the rail rests", 400, &|| {
+        where_is(w, rail).0 == Some(w.ground)
+    });
+    edit_more(w, &b.socket, b.author, &[to(rail, at, w.ground)]);
     until("the build is finished", 600, &|| all.clone().all(&filled));
 }
 
