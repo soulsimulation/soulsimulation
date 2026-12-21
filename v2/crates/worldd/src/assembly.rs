@@ -3845,6 +3845,7 @@ impl Assembly {
                     };
                     match legs {
                         Some(legs) => {
+                            eprintln!("worldd: TEMP way in {} legs {}", show(part), legs.len());
                             planned = Some((legs, r));
                             Ok(w)
                         }
@@ -3931,10 +3932,17 @@ impl Assembly {
                             }
                             None => "no place beside it is clear to feed it from".to_owned(),
                         };
-                        r.detail = format!(
-                            "{whence}; not fed from here: {} ({}); not set in: {}",
-                            why.name, why.detail, r.detail
-                        );
+                        // What a straight way would pass through is short and comes before the feed's own reason.
+                        r.detail = match r.name == WAY_BLOCKED {
+                            true => format!(
+                                "{whence}; not set in: {}; not fed from here: {} ({})",
+                                r.detail, why.name, why.detail
+                            ),
+                            false => format!(
+                                "{whence}; not fed from here: {} ({}); not set in: {}",
+                                why.name, why.detail, r.detail
+                            ),
+                        };
                         // #8717: the feed's walk beside the part was judged against the ground and what rests on it,
                         // never a body. The fact is kept with this refusal as it is returned; its name and words stay.
                         let tested = unwalked.map(|(body, a, b)| {
@@ -4281,7 +4289,13 @@ impl Assembly {
         // #8511: a planned track's turns, each leg at a set-in's pace. Its crew stands: a walk found since (a
         // carrier stepped to its place or clear of the part) is not timed to a track of several legs, so it is refused.
         let (via, pre, span) = match planned {
-            Some((_, r)) if !walks.is_empty() => return Err(r),
+            Some((_, r)) if !walks.is_empty() => {
+                if way_refuses() {
+                    return Err(r);
+                }
+                way_unclear("in", part, &r.detail);
+                (via, None, span)
+            }
             Some((legs, _)) => {
                 let (mut at, mut here, mut stops) = (now, from, Vec::new());
                 for leg in &legs {

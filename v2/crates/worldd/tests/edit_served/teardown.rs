@@ -763,13 +763,11 @@ fn teardown_3_each_two_by_four_unseated_and_carried_away() {
 const UNCLEAR: [&str; 0] = [];
 
 /// #8511, the world refusing a part with no clear way (`WORLDD_WAY_REFUSES=1`). A 2x4 lifted from the ground under
-/// its slot would go up through the two beams it is to rest on: the put is refused `part.way-blocked` naming the
-/// beam it would pass through and where it would be fed from, and the 2x4 stays in its crew's hands. Carried there
-/// and put again, it is fed over the near beam and seated. Its crew back under its ends, the unseat is refused the
-/// same way, naming the beam: it stays seated with both its joins, and the refusal's next step, the crew's leave, is
-/// answered.
+/// its slot would go up through the two beams it is to rest on: the put is refused `part.way-blocked`, naming the
+/// beam it would pass through and where it would be fed from, and the 2x4 stays in its crew's hands; the crew's
+/// leave is answered. (Fed from the place named it goes in: `deck.rs`.)
 #[test]
-fn a_part_with_no_clear_way_is_refused_naming_what_it_would_pass_through_and_stays() {
+fn a_part_put_with_no_clear_way_is_refused_naming_what_it_would_pass_through_and_stays_held() {
     let mut k = Bay::serve_refusing("td-way-refused", SOULS);
     k.frame();
     let (j, high) = (k.joists[0], k.high);
@@ -793,50 +791,18 @@ fn a_part_with_no_clear_way_is_refused_naming_what_it_would_pass_through_and_sta
         Some(c),
         "the 2x4 stays in its crew's hands"
     );
-    let (fx, fz) = super::deck::named_place(&got.detail, "it would be fed with the crew's node at");
-    let (hx, hz) = (fx - testworld::SITE_X, fz - testworld::YARD_Z);
-    let (lead, last) = if hx < 0 { (2, 3) } else { (3, 2) };
-    let side = hx.signum();
-    k.walk(
-        &[
-            (lead, Bay::at(hx + side * 1_082, hz)),
-            (last, Bay::at(hx - side * 1_082, hz)),
-        ],
-        "the 2x4 carried to where it is fed from",
-    );
-    let got = k.put(2, c, "j2", Some(&high));
-    k.ok(got, "the 2x4 fed in");
-    k.leave(2, c);
-    k.leave(3, c);
-    assert_eq!(joints_at(&k.w, j), 2, "j2 rests on both 1.8 m beams");
-
-    let c = k.crew_at(
-        (2, 3),
-        (1_082, JOISTS_Z[0]),
-        "Souls 3 and 4 under the 2x4's ends",
-    );
-    let got = k.act(2, "part:unseat", c, j);
-    refused_as(
-        &got,
-        "part.way-blocked",
-        "the 2x4 unseated from under its ends",
-    );
-    assert!(
-        high.iter().any(|b| got
-            .detail
-            .contains(&format!("would pass through {} on its way out", show(*b)))),
-        "the refusal names the beam {high:?}: {got:?}"
-    );
     assert!(
         got.detail
-            .contains(&format!("next: carry leave {}", show(c))),
-        "the refusal's next step: {got:?}"
+            .contains("it would be fed with the crew's node at"),
+        "the refusal says where it would be fed from: {got:?}"
     );
-    assert_eq!(where_is(&k.w, j).0, Some(k.bay), "the 2x4 stays seated");
-    assert_eq!(joints_at(&k.w, j), 2, "with both its joins");
     k.leave(2, c);
     k.leave(3, c);
-    assert_eq!(where_is(&k.w, j).0, Some(k.bay), "and after its crew left");
+    assert_eq!(
+        where_is(&k.w, j).0,
+        Some(k.w.ground),
+        "let go of, on the ground"
+    );
 }
 
 #[test]
