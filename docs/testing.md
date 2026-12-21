@@ -98,12 +98,23 @@ worse, is in the same pull request as the change that moves it, with one line sa
 ## Crowd gate
 
 `v2/tools/bench/crowd-gate/run.sh [--fast]` serves Eden 2026 in lockstep in one process, with standard, medium and
-large bodies (5 : 5 : 1), and runs three scenes of ten world-minutes (`mingle-24`, `event-60`, `indoors-12`) over three
+large bodies (5 : 5 : 1), and runs four scenes of ten world-minutes (`mingle-24`, `event-60`, `indoors-12`, and
+`gather-50`: 10, 35 and 5 bodies all called to one place, twice) over three
 seeds (`--fast`: one). It prints a table per scene against absolute bars (answers, stalls, stuck orders, bodies too
 close at rest and walking, walked length, sunk or off-ground bodies, the same digest twice) and one line,
 `crowd-gate: PASS` or `crowd-gate: FAIL`, and writes `.local/crowd-gate/crowd-gate.json`. It needs Eden's facts
-(`node v2/tools/import-eden/export/export.ts`), so it is a local and nightly command, not part of a pull request's `ci`.
+(`node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json`), so it is a local and nightly
+command, not part of a pull request's `ci`.
 The bars live in `v2/crates/worldd/tests/acts/crowd_gate.rs`; one changes only with one line saying why.
+
+Every night (`v2-crowd-gate`, a leg of its own) it runs three seeds; the table is in the run's summary and the report is
+the run's artifact `crowd-gate-<run>`. The leg does not fail for a bar that main misses already: it lists it as missed.
+It fails when the run did not finish, a scene or a bar is missing, the world had a fault, or a figure is over its limit in
+`v2/tools/bench/crowd-gate/limits.json` (`check.mjs`). A limit is the worst of several groups of three seeds on one
+commit of main: the run is deterministic, but any change to the walk sends every body another way, as another seed does.
+A change that makes a figure better records new limits in the same pull request (`check.mjs --record`). Every bar is
+read in world time from the log, so the machine's speed moves none of them; the tick's wall time (`tick p99`) does
+depend on the machine, and nothing judges it.
 
 - A walking or crowd pull request quotes the gate's table before and after the change.
 - A walking issue is filed only for a gate FAIL, or for a Soul stuck on a real or served world.
