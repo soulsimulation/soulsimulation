@@ -1614,7 +1614,7 @@ fn kept_parts(places: impl Iterator<Item = (u64, Vec<(u128, Id)>)>) -> BTreeMap<
         Some(far.get(&(a, p))?.saturating_add(*far.get(&(b, q))?))
     };
     let slots: Vec<u64> = own.keys().copied().collect();
-    // Each change shortens the whole, so this ends.
+    // Only a change that is strictly shorter is made, in the places' own order: this ends, and always the same way.
     loop {
         let mut changed = false;
         for (n, a) in slots.iter().enumerate() {
@@ -1965,6 +1965,43 @@ mod station_tests {
             kept(&[(1, 0), (2, -2_900)], &[(65, -1_900), (66, -6_100)]),
             [(65, 1), (66, 2)]
         );
+    }
+
+    /// The sharing is made of the places and the parts alone: in whatever order they are read, and so after a restart,
+    /// each place keeps the same part. Where a change of parts would be only as short, none is made, so it ends.
+    #[test]
+    fn the_stock_is_shared_the_same_whatever_order_it_is_read_in() {
+        let id = |n| Id::new(Scope([7; 16]), n).unwrap();
+        let mut places: Vec<(u64, Vec3)> = Vec::new();
+        let mut parts: Vec<(Id, Vec3)> = Vec::new();
+        // A square of places and one of parts beside it: many pairs, and many sums, are as long as each other.
+        for n in 0..16 {
+            let (x, z) = (n % 4 * 1_000, n / 4 * 1_000);
+            places.push((n as u64 + 1, Vec3::new(x, 0, z)));
+            parts.push((id(n as u64 + 100), Vec3::new(x + 5_000, 0, z)));
+        }
+        let shared = |places: &[(u64, Vec3)], parts: &[(Id, Vec3)]| {
+            let fits = |at: Vec3| parts.iter().map(|(p, q)| (gap(at, *q), *p)).collect();
+            kept_parts(places.iter().map(|(slot, at)| (*slot, fits(*at))))
+        };
+        let first = shared(&places, &parts);
+        assert_eq!(first.len(), 16);
+        for turn in 1..16 {
+            places.rotate_left(turn);
+            parts.rotate_right(turn);
+            parts.swap(0, turn);
+            assert_eq!(shared(&places, &parts), first, "order {turn}");
+        }
+        // No two places would have it shorter together by changing parts.
+        let far = |slot: u64, part: Id| {
+            let p = places.iter().find(|p| p.0 == slot).unwrap().1;
+            gap(p, parts.iter().find(|q| q.0 == part).unwrap().1)
+        };
+        for (p, a) in &first {
+            for (q, b) in &first {
+                assert!(far(*a, *p) + far(*b, *q) <= far(*a, *q) + far(*b, *p));
+            }
+        }
     }
 
     #[test]
