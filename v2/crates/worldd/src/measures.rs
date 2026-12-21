@@ -286,6 +286,8 @@ impl Queue {
     }
 }
 
+type TestTurns = Mutex<Vec<(replica::time::Micros, replica::ids::Id)>>;
+
 /// The world process's measures, shared by the clock, answers and health threads.
 #[derive(Default)]
 pub struct Measures {
@@ -295,6 +297,9 @@ pub struct Measures {
     /// The joined builds' part of a tick (#9234), in the ticks with one in the world: all of them together, their
     /// searches included, in processor time ([`worked_us`]).
     pub builds: Hist,
+    /// Only on the opt-in test clock. Drained off the clock thread, never
+    /// included in the health file or a world event.
+    pub(crate) test_turns: OnceLock<TestTurns>,
     pub queues: [Queue; 4],
     /// The last tick's phases, µs.
     last: [AtomicU64; NPHASES],
@@ -1440,6 +1445,17 @@ pub fn write_health(m: Arc<Measures>, path: PathBuf, every: Duration) {
     let tmp = path.with_extension("json.tmp");
     let _ = thread::Builder::new().name("health".into()).spawn(move || {
         loop {
+            if let Some(turns) = m.test_turns.get() {
+                let batch = std::mem::take(&mut *turns.lock().expect("test turns"));
+                let mut line = String::new();
+                for (when, crew) in batch {
+                    let _ = write!(line, " {when} {}", replica::world_model::show(crew));
+                }
+                eprintln!(
+                    "worldd: test turns {}{line}",
+                    m.written.load(Ordering::Relaxed) + 1
+                );
+            }
             let text = m.health(steady_us());
             if std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
                 m.written.fetch_add(1, Ordering::Relaxed);

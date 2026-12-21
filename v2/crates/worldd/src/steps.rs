@@ -1043,6 +1043,11 @@ impl Engine {
             .then_some(plan)
     }
 
+    /// Which search took a turn, for the served test clock (#9234).
+    pub(crate) fn build_turn(&self, now: Micros) -> Option<Id> {
+        self.asm.as_ref()?.tried_this_tick(now)
+    }
+
     /// Start the parent under the opening member's join and append only the places that still need a walk.
     /// A regular start owns its roles and never becomes a membership scope.
     /// Whether the world has a joined build now.

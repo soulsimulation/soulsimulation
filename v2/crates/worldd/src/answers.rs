@@ -8331,6 +8331,15 @@ impl Clock {
             );
             if let (Some(m), Some(from), true) = (&self.measures, from, builds) {
                 m.builds.record(measures::worked_us().saturating_sub(from));
+                if let Some(turns) = m.test_turns.get()
+                    && let Some(crew) = e.build_turn(now)
+                {
+                    let mut turns = turns.lock().expect("test turns");
+                    // More than all 3000 ticks of the test. A delayed reader
+                    // must fail the test rather than drop a turn silently.
+                    assert!(turns.len() < 4096, "test turn buffer full");
+                    turns.push((now, crew));
+                }
             }
             let (mut taken, walked) = b.take_places_by(&todo, &joins);
             e.build_places_taken(
@@ -12735,6 +12744,13 @@ pub fn start<S: Storage + 'static>(
         .spawn(move || print_audit(audit_in))
         .map_err(io)?;
     let measures = cfg.measures.then(|| Arc::new(Measures::default()));
+    if let Some(m) = &measures
+        && cfg.lockstep
+        && std::env::var_os("WORLDD_TEST_CLOCK").is_some_and(|v| v == "1")
+        && std::env::var_os("WORLDD_TEST_BUILD_TURNS").is_some_and(|v| v == "1")
+    {
+        m.test_turns.get_or_init(Default::default);
+    }
     if let (Some(m), Some(c)) = (&measures, &checkpoints) {
         let _ = m.checkpoints.set(c.progress());
     }

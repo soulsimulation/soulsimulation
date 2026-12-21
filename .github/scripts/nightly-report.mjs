@@ -82,6 +82,11 @@ export function body({ runUrl, sha, ref, event, jobs, last = null }) {
 // member_variants.rs and ci.yml's client-builds. A skipped case uses its test name in gap_rows.
 const ENGINE = 'v2-worldd-nightly', CLIENT = 'client-builds';
 const BAY = 'mars:deck_single', SHADE = 'mars:shade_site';
+// #9234 times a shade alongside ten held joists. Only this row reports
+// per-crew searches and CPU instead of the build's longest stop and stock ticks.
+const TEN = 'beside ten crews that wait';
+const turn = String.raw`\d+\.\d{2}/[1-9]\d*`;
+const crewTime = new RegExp(String.raw`^\d+\.\d{2} s, [+-]\d+\.\d{2} s vs alone, lift to answer s/turns (?:${turn} ){10}one ${turn}, build CPU ms median \d+\.\d{3} p99 \d+\.\d{3} max \d+\.\d{3}, tick max \d+\.\d{3} ms$`);
 const expected = {
   [ENGINE]: {
     [BAY]: ['join order', 'fourth a minute late', 'join from 15 m', 'stock from the plan', 'stock 0.3 m off',
@@ -89,7 +94,7 @@ const expected = {
       'stock 0.2 m off, a quarter round', 'stock 0.2 m off, half round', 'stock 0.2 m off, three quarters round',
       'stock 0.3 m off, half round', 'bay turned by 37 degrees', 'somebody walks into the way', 'somebody just beyond the place'],
     [SHADE]: ['the shade', 'the shade, its cloth behind it', 'the shade, stock from the plan',
-      'shade turned by 37 degrees', 'the shade, one leaves, a fifth joins', 'the shade, somebody in the way'],
+      'shade turned by 37 degrees', 'the shade, one leaves, a fifth joins', 'the shade, somebody in the way', TEN],
   },
   [CLIENT]: { [BAY]: ['1', '2', '3', '4', '5'], [SHADE]: ['1'] },
 };
@@ -119,8 +124,11 @@ export function builds(jobs) {
       const [first, second, places, joints, leaves, wait, ticks, time, result] = row;
       if (/^(build|plan|-+)$/.test(first)) continue;
       if (row.length !== 9 || row.some(c => !c)) { fail('incomplete row'); continue; }
-      if (engine && result === 'pass' && (!/^\d+(?:\.\d+)? s$/.test(wait) || !/^\d+$/.test(ticks))) {
-        fail('missing measurements for ' + first);
+      if (engine && result === 'pass') {
+        const measured = first === TEN
+          ? second === SHADE && places === '5/5' && crewTime.test(time)
+          : /^\d+(?:\.\d+)? s$/.test(wait) && /^\d+$/.test(ticks);
+        if (!measured) fail('missing measurements for ' + first);
       }
       const gap = engine && /NOT PROVED/.test(result);
       const plan = engine ? second : first, which = engine ? first : second;
@@ -145,9 +153,10 @@ export function builds(jobs) {
 export function night({ rows, run, url, sha, date, attempt = 1, created }) {
   const counted = rows.filter(r => !teardown(r));
   const passed = counted.filter(r => r.at(-1) === 'pass').length, gaps = counted.filter(r => /NOT PROVED/.test(r.at(-1))).length;
-  return { run: String(run), attempt: Number(attempt), created, url, sha: sha.slice(0, 9), date, passed, gaps, failed: counted.length - passed - gaps, checked: true };
+  return { run: String(run), attempt: Number(attempt), created, url, sha: sha.slice(0, 9), date, passed, gaps, failed: counted.length - passed - gaps, checked: true, required };
 }
-const clean = n => n.checked && n.passed >= required && !n.failed && !n.gaps;
+// A checked night before #9234 had 22 engine builds and six client builds.
+const clean = n => n.checked && n.passed >= (n.required ?? 28) && !n.failed && !n.gaps;
 const order = (a, b) => b.date.localeCompare(a.date) ||
   (a.created && b.created && b.created.localeCompare(a.created)) ||
   Number(b.run) - Number(a.run) || (b.attempt ?? 1) - (a.attempt ?? 1);

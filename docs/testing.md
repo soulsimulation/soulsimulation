@@ -369,11 +369,14 @@ log. The tests that fill a disk are
 runs them by that reason, each on a 64 MiB file system `ci.yml` mounts for it, and fails if one is missing or any of
 them did not run (#8759). A test over about 5 minutes is
 `#[ignore = "nightly: …"]` and runs only in the daily full run and a manual full run (`v2/tools/ci.sh` `full`, by name,
-on a leg of its own, `v2-worldd-nightly`, which only those runs have): the joined build of a bay
-in seven variants and the shade (`edit_served/member_variants.rs`, #6503), and one build beside ten crews that wait
-(`edit_served/ten_crews.rs`, #9234: its row has limits for the builds' work in a tick), each of which writes a row (places, joints,
-leaves, longest stop with no reason published, ticks with a body over loose stock) to the run's summary and, on a red
-run, to the "Nightly battery" comment. An edit_served test marked `#[ignore = "gap: #n"]` fails for that open issue and
+on a leg of its own, `v2-worldd-nightly`, which only those runs have): the joined builds of a bay
+and the shade (`edit_served/member_variants.rs`, #6503) and a shade beside ten waiting crews
+(`edit_served/ten_crews.rs`, #9234). The individual builds report places, joints, leaves, longest stop without a
+published reason and ticks with a body over loose stock. The ten-crew row instead reports the shade's elapsed
+time compared with building alone, seconds from lift to a named refusal and turns used for each crew, the
+median, 99th percentile and longest build work per tick in CPU time, and the longest whole tick in wall time.
+The opt-in test clock collects turns independently of the public health file. The rows go to the run's summary
+and the "Nightly battery" comment. An edit_served test marked `#[ignore = "gap: #n"]` fails for that open issue and
 does not run; it has a row there too, NOT PROVED with the issue's number, so a green leg is not every build proved. No test
 only reports: a leg that runs a test fails with it, and a red full run comments on the "Nightly battery" issue, naming each
 job that failed or was cut off at its time limit (`.github/scripts/nightly-report.mjs`, #9136). Ten more legs only those runs have, `v2-facts-sim-0` and `-1`, `v2-facts-worldd-0` to `-6` (`ci.sh facts-<crate>-<k>`:

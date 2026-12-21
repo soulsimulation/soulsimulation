@@ -76,11 +76,13 @@ const bay = ['join order', 'fourth a minute late', 'join from 15 m', 'stock from
   'stock 0.3 m off, half round', 'bay turned by 37 degrees', 'somebody walks into the way', 'somebody just beyond the place'];
 const shade = ['the shade', 'the shade, its cloth behind it', 'the shade, stock from the plan',
   'shade turned by 37 degrees', 'the shade, one leaves, a fifth joins', 'the shade, somebody in the way'];
+const ten = `| beside ten crews that wait | mars:shade_site | 5/5 | - | - | - | - | 35.50 s, +0.00 s vs alone, lift to answer s/turns ${'12.35/28 '.repeat(10)}one 9.00/21, build CPU ms median 0.400 p99 4.100 max 5.700, tick max 11.300 ms | pass |`;
 const engine = { id: 1, name: 'v2-worldd-nightly', conclusion: 'success', rows: [
   '| build | plan | places | joints | leaves | longest unexplained stop | ticks with a body over loose stock | world time | result |',
   '|---|---|---|---|---|---|---|---|---|',
   ...bay.map(name => `| ${name} | mars:deck_single | 13/13 | 24/24 | 4/4 | 2.9 s | 45 | 211 s | pass |`),
   ...shade.map(name => `| ${name} | mars:shade_site | 5/5 | 6/6 | 4/4 | 2.6 s | 361 | 36 s | pass |`),
+  ten,
   '| gap 5453 one beam is taken down | - | - | - | - | - | - | not run | **NOT PROVED**, fails for #5453 |',
 ] };
 const clients = { id: 2, name: 'client-builds', conclusion: 'success', rows: [
@@ -102,12 +104,12 @@ test('#6503: the bay nights: every build of both jobs in one table, and the clea
   assert.ok(text.includes('| bay turned by 37 degrees | the engine alone | 13/13 | 24/24 | 4/4 | 2.9 s | 45 | 211 s | pass |'));
   assert.ok(text.includes('| deck_single, run 1 | four real clients | 13 | 24 | 4 | - | - | 214 s | pass |'));
   assert.match(text, /gap 5453.*NOT PROVED/);
-  assert.match(text, /\| 28 \| 0 \| 0 \| yes \|/);
+  assert.match(text, /\| 29 \| 0 \| 0 \| yes \|/);
   const gap = { ...engine, rows: engine.rows.map(row => row.startsWith('| stock from the plan |')
     ? '| variant 4 the stock is laid out from the plan | - | - | - | - | - | - | not run | **NOT PROVED**, fails for #9202 |' : row) };
   const broken = say(text, 24, 24, [gap, clients]);
   assert.match(broken, /in a row: \*\*0\*\*/);
-  assert.match(broken, /\| 27 \| 0 \| 1 \| no \|/);
+  assert.match(broken, /\| 28 \| 0 \| 1 \| no \|/);
   assert.match(say(broken, 25), /in a row: \*\*1\*\*/);
 });
 
@@ -236,4 +238,17 @@ test('#9325: a kept report after the first hundred comments is updated in place'
   await keepNights({ call, repo: 'test/example', run: '22', jobs: [engine, clients] });
   assert.deepEqual(pages, [1, 2]);
   assert.ok(updated);
+});
+
+test('#9234: all ten crews take turns, and earlier checked nights keep their original roster', () => {
+  const old = [{ run: '20', date: '2026-12-20', url: 'u20', sha: '012345678', passed: 28, gaps: 0, failed: 0, checked: true }];
+  const text = say(`<!-- bay nights: ${JSON.stringify(old)} -->`, 21);
+  assert.match(text, /in a row: \*\*2\*\*/);
+  assert.ok(text.includes('lift to answer s/turns'));
+  for (const replacement of [[], [ten, ten], [ten.replace('12.35/28 ', '')], [ten.replace('12.35/28', '12.35/0')],
+    [ten.replace('5/5', '4/5')], [ten.replace('pass', 'FAIL: stopped')], [ten.replace('pass', 'pass; unexpected')],
+    [ten.replace('mars:shade_site', 'mars:deck_single')]]) {
+    const rows = engine.rows.flatMap(r => r === ten ? replacement : [r]);
+    assert.match(say(text, 22, 22, [{ ...engine, rows }, clients]), /in a row: \*\*0\*\*/);
+  }
 });

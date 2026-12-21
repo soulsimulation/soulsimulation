@@ -22,6 +22,8 @@ struct Figures {
     places: usize,
     /// For each waiting crew: from its part lifted to its [`ANSWER`], ticks.
     waits: Vec<Option<i64>>,
+    /// Distinct ticks in that interval when the crew actually spent search tries.
+    turns: Vec<usize>,
     /// Each other reason a waiting crew's build gave, in order.
     others: Vec<Vec<String>>,
     health: J,
@@ -66,7 +68,7 @@ fn world(tag: &str, crews: usize) -> Figures {
     let author = creator(0xe9);
     static_creator(&w, author.0);
     let socket = d.join("s");
-    let server = serve_clocked(&w, &socket);
+    let server = serve_clocked_env(&w, &socket, &[("WORLDD_TEST_BUILD_TURNS", "1")]);
     server.line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let at = |dx: i64, dz: i64| Vec3::new((x + dx) * 1000, 0, (z + dz) * 1000);
@@ -88,18 +90,16 @@ fn world(tag: &str, crews: usize) -> Figures {
         ops.push(op);
     }
     let ids = place(&w, &socket, author, &ops);
-    // The others, two rows of them 14 m off and more: a deck each, its first joist's place open with a block at each
-    // end of it, where its carriers would stand, and every place that joist rests on or could go to instead filled. The
-    // joist lies 7 m to the side. Something in the joist's own place would not do: as the world is served it sets the
-    // part in straight through that (`way_refuses`, off), and no crew waits.
+    // The fixed blocks beside the two feeds from member_wait (#6034).
+    // Both approaches are obstructed, but the carriers can pick up the
+    // joist and walk to the feed. The slot itself stays empty.
     let deck = pinned(
         &kinds.join("construction/deck_single.json"),
         "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
     );
     let parts = deck.get("slots").unwrap().obj().unwrap();
     let open = &parts[number(parts, "joist_1_1") as usize - 1].1;
-    let mm = |k: usize| int_of(&open.get("at_mm").unwrap().arr().unwrap()[k]).unwrap();
-    let (jx, jz) = (mm(0), mm(2));
+    let mut blocks = Vec::new();
     let mut others: Vec<(Id, Id)> = Vec::new();
     let sites: Vec<(i64, i64)> = (0..crews as i64)
         .map(|k| ((k % 5 - 2) * 14_000, -14_000 - k / 5 * 12_000))
@@ -126,9 +126,9 @@ fn world(tag: &str, crews: usize) -> Figures {
         }
         let joist = ops.len() as u64 + 1;
         for (kind, x, z) in [
-            (slot_kind(open), dx + jx - 7_000, dz + jz),
-            ("yard:block", dx + jx - 1_250, dz + jz),
-            ("yard:block", dx + jx + 1_250, dz + jz),
+            (slot_kind(open), dx + 4_700, dz + 1_178),
+            ("yard:block", dx - 2_267, dz - 1_924),
+            ("yard:block", dx + 2_267, dz - 1_924),
         ] {
             let mut op = ground(kind, x, z);
             let Op::Place { name, .. } = &mut op else {
@@ -139,6 +139,7 @@ fn world(tag: &str, crews: usize) -> Figures {
         }
         let ids = place_from(&w, &socket, author, 100 + 20 * n as u64, &ops);
         others.push((ids[&1], ids[&joist]));
+        blocks.push([ids[&(joist + 1)], ids[&(joist + 2)]]);
     }
 
     // Everybody walks to where they start: four beside the going build, one out of the way who proposes, two at each
@@ -151,10 +152,7 @@ fn world(tag: &str, crews: usize) -> Figures {
         at(-10_000, -4_000),
     ];
     for &(dx, dz) in &sites {
-        starts.extend([
-            at(dx + jx - 9_000, dz - 1_500),
-            at(dx + jx - 9_000, dz + 1_500),
-        ]);
+        starts.extend([at(dx + 6_200, dz + 1_178), at(dx + 3_200, dz + 1_178)]);
     }
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
     for (hand, to) in hands.iter_mut().zip(&starts) {
@@ -189,6 +187,7 @@ fn world(tag: &str, crews: usize) -> Figures {
     let from = world_tick(&w);
 
     // Until the going build is done and every other has said why it waits.
+    let mut carrying = vec![None; crews];
     let mut lifted: Vec<Option<i64>> = vec![None; crews];
     let mut waits: Vec<Option<i64>> = vec![None; crews];
     let mut said: Vec<Vec<String>> = vec![Vec::new(); crews];
@@ -205,12 +204,30 @@ fn world(tag: &str, crews: usize) -> Figures {
                     match ev.name.as_str() {
                         "souls:carry-track" => {
                             let load = read_id(&f[&2]).unwrap();
-                            let phase =
-                                matches!(&f[&3], Value::Text(t) if t.as_str() == "souls:lifted");
-                            if let (true, Some(n)) =
-                                (phase, others.iter().position(|(_, s)| *s == load))
-                            {
-                                lifted[n].get_or_insert(tick);
+                            let Some(n) = others.iter().position(|(_, s)| *s == load) else {
+                                continue;
+                            };
+                            let Value::Text(phase) = &f[&3] else {
+                                panic!("a carry phase")
+                            };
+                            match phase.as_str() {
+                                "souls:lifted" => {
+                                    if waits[n].is_none() {
+                                        assert!(
+                                            lifted[n].replace(tick).is_none(),
+                                            "crew {n} lifted twice"
+                                        );
+                                        carrying[n] = Some(read_id(&f[&1]).unwrap());
+                                    }
+                                }
+                                "souls:fit" | "souls:fitted" | "souls:set-down"
+                                | "souls:released" => {
+                                    assert!(
+                                        waits[n].is_some(),
+                                        "crew {n} stopped holding before its answer"
+                                    );
+                                }
+                                _ => {}
                             }
                         }
                         "souls:member-waiting" => {
@@ -223,9 +240,29 @@ fn world(tag: &str, crews: usize) -> Figures {
                             };
                             match (lifted[n], text(2).as_str()) {
                                 (_, "") => {}
-                                (Some(at), ANSWER) => {
-                                    waits[n].get_or_insert(tick - at);
+                                (Some(at), ANSWER) if waits[n].is_none() => {
+                                    assert_eq!(f.get(&4), Some(&Value::Uint(0)), "a fixed thing");
+                                    assert!(!f.contains_key(&5), "no body was blamed");
+                                    assert!(
+                                        blocks[n].contains(&read_id(&f[&6]).unwrap()),
+                                        "its own obstruction"
+                                    );
+                                    assert_ne!(
+                                        f.get(&7),
+                                        Some(&Value::Uint(1)),
+                                        "cannot be carried away"
+                                    );
+                                    assert!(text(3).contains("part.unheld"), "{}", text(3));
+                                    let (site, part) = others[n];
+                                    assert_ne!(where_is(&w, part).0, Some(w.ground));
+                                    let (copy, _) = served_copy(&w);
+                                    assert!(
+                                        in_slot(copy.tree(), site, number(parts, "joist_1_1"))
+                                            .is_none()
+                                    );
+                                    waits[n] = Some(tick - at);
                                 }
+                                (_, ANSWER) => {}
                                 (_, other) if !said[n].iter().any(|s| s == other) => {
                                     said[n].push(other.to_owned());
                                 }
@@ -266,7 +303,58 @@ fn world(tag: &str, crews: usize) -> Figures {
         assert!(Instant::now() < end, "health.json is written: {h}");
         std::thread::sleep(Duration::from_millis(200));
     };
+    // Read through the snapshot taken after the last tick. No turn writes
+    // from the clock thread, and no simulation event or public health label.
+    let mut turns = vec![0; crews];
+    let crew_names: Vec<_> = carrying
+        .iter()
+        .map(|id| id.map(replica::world_model::show))
+        .collect();
+    let mut previous = None;
+    loop {
+        let line = server.line("worldd: test turns ", 10);
+        let mut fields = line.split_whitespace().skip(3);
+        let snapshot = fields.next().unwrap().parse::<i64>().unwrap();
+        while let Some(at) = fields.next() {
+            let tick = at.parse::<i64>().unwrap() / TICK_US;
+            assert!(
+                previous.is_none_or(|p| p < tick),
+                "at most one turn in a tick"
+            );
+            previous = Some(tick);
+            let crew = fields.next().unwrap();
+            if let Some(n) = crew_names
+                .iter()
+                .position(|name| name.as_deref() == Some(crew))
+                && let Some(start) = lifted[n]
+                && tick >= start
+                && waits[n].is_none_or(|wait| tick <= start + wait)
+            {
+                turns[n] += 1;
+            }
+        }
+        if snapshot >= first + 2 {
+            break;
+        }
+    }
+    if crews > 0 && waits.iter().all(Option::is_some) {
+        let last_lift = lifted.iter().flatten().max().unwrap();
+        let first_answer = lifted
+            .iter()
+            .zip(&waits)
+            .map(|(a, b)| a.unwrap() + b.unwrap())
+            .min()
+            .unwrap();
+        assert!(*last_lift < first_answer, "all crews hold at once");
+    }
+    eprintln!(
+        "SPREAD {tag} places {places} build {:?} waits {waits:?} turns {turns:?} cpu {:?} wall {:?}",
+        done,
+        spread(&health, "builds"),
+        spread(&health, "ticks")
+    );
     Figures {
+        turns,
         build: done.unwrap_or(world_tick(&w) - from),
         places,
         waits,
@@ -288,9 +376,8 @@ fn spread(health: &J, of: &str) -> [f64; 3] {
     ["p50_us", "p99_us", "max_us"].map(|k| int_of(h.get(k).unwrap()).unwrap() as f64 / 1e3)
 }
 
-/// The builds' work in a tick with ten crews waiting, ms of processor time: the 99th of a hundred and the longest may
-/// be this. Half as much again as the most of six runs on hosted runners on 21 Dec: 49.2 and 59.7 in the debug build
-/// the nightly leg runs, 5.1 and 7.9 in a release build.
+/// CPU budgets, ms at p99 and the longest build tick. The wall time of
+/// the whole tick is reported separately.
 const WORK_MOST: [f64; 2] = if cfg!(debug_assertions) {
     [75.0, 90.0]
 } else {
@@ -312,16 +399,16 @@ impl Drop for Row {
         }
         let faults = self.faults.join("; ").replace(['|', '\n'], " ");
         super::member_variants::write_row(&format!(
-            "| beside ten crews that wait | mars:shade_site | {}/{} | - | - | - | - | {:.1} s | {}{} |",
+            "| beside ten crews that wait | mars:shade_site | {}/{} | - | - | - | - | {:.2} s{} | {} |",
             self.places.0,
             self.places.1,
             secs(self.build),
+            self.figures,
             if faults.is_empty() {
                 "pass".to_owned()
             } else {
                 format!("FAIL: {faults}")
             },
-            self.figures,
         ));
     }
 }
@@ -347,7 +434,14 @@ fn ten_crews_that_wait_and_one_build_that_goes_on() {
     let among = world("ten-crews", CREWS);
     (row.build, row.places.0) = (among.build, among.places);
     let faults = &mut row.faults;
-    for (what, f) in [("alone", &alone), ("beside ten", &among)] {
+    for (what, f) in [
+        ("alone", &alone),
+        ("beside one", &single),
+        ("beside ten", &among),
+    ] {
+        if f.turns.contains(&0) {
+            faults.push(format!("{what} a crew received no search turn"));
+        }
         if f.places != 5 {
             faults.push(format!("{what} the build filled {} of 5 places", f.places));
         }
@@ -380,19 +474,23 @@ fn ten_crews_that_wait_and_one_build_that_goes_on() {
             "the builds' work in a tick passed {WORK_MOST:?} ms"
         ));
     }
+    let answers = |f: &Figures| {
+        f.waits
+            .iter()
+            .zip(&f.turns)
+            .map(|(wait, turns)| match wait {
+                Some(ticks) => format!("{:.2}/{turns}", secs(*ticks)),
+                None => format!("missing/{turns}"),
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
     row.figures = format!(
-        "; {:.1} s alone; ten crews answered after {:.1} to {:.1} s, one after {:.1} s; the builds' work in a tick \
-         {median:.1} ms, 99th {most_do:.1}, longest {most:.1}; longest whole tick {:.1} ms{}",
-        secs(alone.build),
-        secs(waits.iter().copied().min().unwrap_or(0)),
-        secs(longest),
-        one.map_or(0.0, secs),
+        ", {:+.2} s vs alone, lift to answer s/turns {} one {}, build CPU ms median {median:.3} p99 {most_do:.3} max {most:.3}, tick max {:.3} ms",
+        secs(among.build - alone.build),
+        answers(&among),
+        answers(&single),
         spread(&among.health, "ticks")[2],
-        if cfg!(debug_assertions) {
-            ", debug build"
-        } else {
-            ""
-        },
     );
     assert!(row.faults.is_empty(), "{:?}", row.faults);
 }
