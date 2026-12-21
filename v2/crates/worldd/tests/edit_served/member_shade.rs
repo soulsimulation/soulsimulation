@@ -21,6 +21,17 @@ fn a_shade_stopped_for_good_sets_its_cloth_down_and_goes_on_when_the_thing_is_go
     );
 }
 
+/// #9197, the same on that shade: a member of the build who holds nothing stands under the held cloth as the world sets it
+/// down, and is walked off with no command of its own.
+#[test]
+fn i9197_an_idle_member_under_a_cloth_the_build_sets_down_is_walked_off() {
+    let clear = super::member_wait::waits("shade-wait-clear-idle", None);
+    super::member_wait::waits(
+        "shade-wait-fixed-refused-idle",
+        Some((super::member_wait::Blocker::Fixed, clear)),
+    );
+}
+
 /// #8717: a rail of the timber shade whose put is let begin and turned back each time
 /// ([`super::member_wait::turned_back`]).
 #[test]
