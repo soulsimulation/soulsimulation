@@ -909,7 +909,9 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             join(&mut hands[5]);
         }
         if v.walks_in.is_some() {
-            nearest = (0..4).map(|k| flat(feet[k], feet[5])).fold(nearest, i64::min);
+            nearest = (0..4)
+                .map(|k| flat(feet[k], feet[5]))
+                .fold(nearest, i64::min);
         }
         if let Some((part, (dx, dz))) = walks_in
             && let Some((crew, _)) = phases
@@ -926,7 +928,10 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                 filled: placed.len(),
                 gone: false,
             });
-            eprintln!("{name}: tick {} somebody walks into the way", now - row.from);
+            eprintln!(
+                "{name}: tick {} somebody walks into the way",
+                now - row.from
+            );
             hands[5].walk_to(w.ground, point(dx, dz));
         }
         if let Some(i) = way.as_mut().filter(|i| !i.gone) {
@@ -946,7 +951,10 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             if i.since.is_some_and(|t| now - t >= 60_000_000 / TICK_US) {
                 i.gone = true;
                 i.filled = placed.len() - i.filled;
-                eprintln!("{name}: tick {} the one in the way goes: {i:?}", now - row.from);
+                eprintln!(
+                    "{name}: tick {} the one in the way goes: {i:?}",
+                    now - row.from
+                );
                 hands[5].walk_to(w.ground, point(-10_000, -2_000));
             }
         }
