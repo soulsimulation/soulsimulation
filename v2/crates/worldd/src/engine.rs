@@ -1766,7 +1766,7 @@ fn feed_out(
     load: &Load,
     [(front, f), (_, k)]: [(Id, Vec3); 2],
     check: &TakeFrom,
-) -> Result<Option<FedOut>, (Option<NoLift>, String)> {
+) -> Result<Option<FedOut>, (Option<NoLift>, String, usize)> {
     use crate::assembly::{Carrier, PLACED};
     // Why the first way tried is not one, for the refusal of a part with no way out at all.
     let mut why: Option<String> = None;
@@ -1796,7 +1796,8 @@ fn feed_out(
         |body: Id, a: Vec3, b: Vec3| !c.carried(body) && way_is_ground(c, town, ground, body, a, b);
     let off =
         |a: Vec3, b: Vec3| (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt();
-    let mut told: Option<(i128, NoLift)> = None;
+    // The nearest way to being in place: how far its crew is from it, who is told, and how many stand in place.
+    let mut told: Option<(i128, NoLift, usize)> = None;
     for (fv, kv) in [(at(hi, f.y), at(lo, k.y)), (at(lo, f.y), at(hi, k.y))] {
         let (t, slot) = match check((fv, kv)) {
             Ok(v) => v,
@@ -1877,7 +1878,7 @@ fn feed_out(
             // Where each stands as the way out starts: a walker at its walk's end, by the seated part; one who let
             // go where it stepped off the line, or on the line where it let go; any other where it stood.
             let mut missed: Option<(i128, NoLift)> = None;
-            let mut total = 0;
+            let (mut total, mut placed) = (0, 0);
             for e in &from {
                 let here = if e.body == front { f } else { k };
                 let walks = fed.walks.iter().position(|w| w.body == e.body);
@@ -1897,6 +1898,7 @@ fn feed_out(
                     if let Some(n) = aside {
                         fed.asides[n].0.to = here;
                     }
+                    placed += 1;
                     continue;
                 }
                 total += d;
@@ -1928,16 +1930,16 @@ fn feed_out(
                     }));
                 }
                 Some((_, n)) => {
-                    if told.as_ref().is_none_or(|(least, _)| total < *least) {
-                        told = Some((total, n));
+                    if told.as_ref().is_none_or(|(least, ..)| total < *least) {
+                        told = Some((total, n, placed));
                     }
                 }
             }
         }
     }
     match (told, why) {
-        (Some((_, n)), _) => Err((Some(n), String::new())),
-        (None, Some(why)) => Err((None, why)),
+        (Some((_, n, placed)), _) => Err((Some(n), String::new(), placed)),
+        (None, Some(why)) => Err((None, why, 0)),
         (None, None) => Ok(None),
     }
 }
@@ -4636,7 +4638,8 @@ impl Engine {
                     if feeds_out
                         && let Some(l) = admitted.as_ref()
                         && take_from((f, k)).is_err()
-                        && let Ok(Some(plan)) = feed_out(
+                    {
+                        match feed_out(
                             &tree,
                             &self.loads,
                             c,
@@ -4646,9 +4649,18 @@ impl Engine {
                             l,
                             [(front, f), (back, k)],
                             &take_from,
-                        )
-                    {
-                        fed_out = Some(plan);
+                        ) {
+                            Ok(plan) => fed_out = plan,
+                            // One of its two stands in place for the feed out: the other is told where it stands.
+                            Err((Some(n), _, placed)) if placed > 0 => {
+                                let ends = ((front, f), (back, k));
+                                let asker = Some((a.body, town.ground));
+                                let t = grip_told(n, ground, ends, &[], part, asker);
+                                self.told = t.place;
+                                return Err(t.refusal);
+                            }
+                            Err(_) => {}
+                        }
                     }
                     let stand = (f, k);
                     let (f, k) = fed_out.as_ref().map_or((f, k), |p| p.ends);
@@ -4754,9 +4766,9 @@ impl Engine {
                                     &take_from,
                                 );
                                 let mut o = match fed {
-                                    Err((Some(NoLift::OffGrip(o)), _)) => o,
+                                    Err((Some(NoLift::OffGrip(o)), ..)) => o,
                                     // Fed out from nowhere: why, before its next step.
-                                    Err((None, no)) => {
+                                    Err((None, no, _)) => {
                                         let (met, next) = r
                                             .detail
                                             .split_once("; next: ")

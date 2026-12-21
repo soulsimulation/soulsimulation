@@ -1061,7 +1061,7 @@ fn a_part_with_no_clear_way_out_is_refused_naming_what_it_would_pass_through_the
             break;
         }
         refused_as(&got, "part.grip-out-of-reach", "a carrier out of place");
-        let named = got.detail.split("; fed out, ").nth(1).expect("who");
+        let named = got.detail.split("fed out, ").nth(1).expect("who");
         let (n, _) = *bodies
             .iter()
             .find(|(_, b)| named.starts_with(&show(*b)))
