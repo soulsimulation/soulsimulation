@@ -1436,18 +1436,37 @@ pub(crate) fn met_at_rest(
     ground: Id,
     meets: &dyn Fn(&Fixed) -> bool,
 ) -> Option<(Id, bool)> {
+    met_among(&at_rest(tree, ground), meets)
+}
+
+/// A thing at rest on a ground: its boxes, and whether it can be carried away.
+struct AtRest {
+    id: Id,
+    loose: bool,
+    boxes: Fixed,
+}
+
+/// Those `meets` meets one of: the least by id, and whether it can be carried away.
+fn met_among(things: &[AtRest], meets: &dyn Fn(&Fixed) -> bool) -> Option<(Id, bool)> {
+    let met = things.iter().filter(|t| meets(&t.boxes));
+    met.min_by_key(|t| t.id).map(|t| (t.id, t.loose))
+}
+
+/// All that is at rest on `ground` and takes up room there, each by itself.
+fn at_rest(tree: &Tree, ground: Id) -> Vec<AtRest> {
     use sim::ground::scene::{Scene, Terrain, carried};
-    let gh = tree.handle(ground)?;
-    let terrain = Terrain::of(tree, ground).ok()?;
+    let Some(gh) = tree.handle(ground) else {
+        return Vec::new();
+    };
+    let (Ok(terrain), Some(children)) = (Terrain::of(tree, ground), tree.children(gh)) else {
+        return Vec::new();
+    };
     let t = terrain.as_ref();
-    let mut met: Option<(Id, bool)> = None;
-    for &c in tree.children(gh)? {
+    let one = |c: replica::tree::Handle| {
         if carried(tree, c) {
-            continue;
+            return None;
         }
-        let Ok(scene) = Scene::of_child(tree, gh, c, t) else {
-            continue;
-        };
+        let scene = Scene::of_child(tree, gh, c, t).ok()?;
         let (mut quads, mut heights) = (Vec::new(), Vec::new());
         for s in &scene.solids {
             let m = s
@@ -1460,17 +1479,14 @@ pub(crate) fn met_at_rest(
                 heights.push([s.y0 - g, s.y1 - g]);
             }
         }
-        if quads.is_empty() || !meets(&Fixed::with_heights(quads, heights)) {
-            continue;
-        }
-        let Some(id) = tree.node(c).map(|n| n.id()) else {
-            continue;
-        };
-        if met.is_none_or(|(least, _)| id < least) {
-            met = Some((id, scene.solids.iter().any(|s| s.loose)));
-        }
-    }
-    met
+        (!quads.is_empty()).then_some(())?;
+        Some(AtRest {
+            id: tree.node(c)?.id(),
+            loose: scene.solids.iter().any(|s| s.loose),
+            boxes: Fixed::with_heights(quads, heights),
+        })
+    };
+    children.iter().filter_map(|c| one(*c)).collect()
 }
 
 /// Whether a body of `radius` (mm, its size class's: #7230) goes straight from `a` to `b` through none of `fixed`'s
@@ -1897,8 +1913,8 @@ fn admitted_at(
 /// How many places the search for a set-in tries in one tick, in the whole world (#9186): counted, never timed, so a
 /// replay tries the same.
 pub(crate) const TRIES: usize = 24;
-/// How many of [`TRIES`] one place to feed a part from counts for (#6034): its whole feed is judged there.
-const FEED_TRY: usize = 2;
+/// How many more of [`TRIES`] a place to feed a part from counts for once its whole feed is judged there (#6034).
+const FEED_JUDGED: usize = 3;
 /// A put whose search goes on next tick: no answer, never told to a Soul and never a build's wait. The caller asks the
 /// same put again at the next tick.
 pub(crate) const SEARCHING: &str = "part.search-goes-on";
@@ -1976,16 +1992,23 @@ impl Sought {
     }
 }
 
-/// What a search tries, in order; how many of the tick's tries one of them counts for; and how many it leaves to another
-/// search of the same crew, in every tick but the one it begins in.
+/// What a search tries, in order, and how many of the tick's tries it leaves to another search of the same crew, in
+/// every tick but the one it begins in.
 struct Tries<'a> {
     spots: &'a dyn Fn(&Sought) -> Vec<[i64; 2]>,
-    weight: usize,
     leave: usize,
 }
 
-/// One try of a search ([`admitted_at`]): a place, and the check that refused the last one.
-type TryAt<'a> = dyn Fn([i64; 2], &std::cell::Cell<usize>) -> Option<Vec3> + 'a;
+/// What a try of a search says of itself: the check that refused it ([`admitted_at`]), and how many more tries than one
+/// it counts for.
+#[derive(Debug, Default)]
+struct Tried {
+    refused: std::cell::Cell<usize>,
+    more: std::cell::Cell<usize>,
+}
+
+/// One try of a search: whether its crew would go to a place.
+type TryAt<'a> = dyn Fn([i64; 2], &Tried) -> Option<Vec3> + 'a;
 
 /// A put's search, carried over ticks (#9186). In memory alone: after a restart it begins again and ends the same.
 #[derive(Debug)]
@@ -1994,9 +2017,9 @@ struct Search {
     /// What it read as it began.
     reads: Option<Reads>,
     spots: Vec<[i64; 2]>,
-    /// The next place to try, and the check that refused the last one.
+    /// The next place to try, and what the last one said.
     next: usize,
-    refused: std::cell::Cell<usize>,
+    tried: Tried,
     /// Its answer, once it has one.
     found: Option<Option<Vec3>>,
 }
@@ -4453,15 +4476,14 @@ impl Assembly {
             stood: carriers.to_vec(),
         };
         let mut look = |tree: &Tree, leave: usize, incoming: &dyn Fn(Vec3) -> bool| {
-            let try_at = |p, refused: &std::cell::Cell<usize>| {
+            let try_at = |p, t: &Tried| {
                 admitted_at(
-                    &judged, ends, from, end, walkable, &clear, incoming, p, refused,
+                    &judged, ends, from, end, walkable, &clear, incoming, p, &t.refused,
                 )
             };
             let reads = || feed.map(|f| (f.reads)(tree));
             let tries = Tries {
                 spots: &near_spots,
-                weight: 1,
                 leave,
             };
             let (turns, searched) = &mut *turns.borrow_mut();
@@ -4488,8 +4510,11 @@ impl Assembly {
                     Err(why) => {
                         // #8717: the feed's walk beside the part, and the part's own way, were judged against the
                         // ground and what rests on it, never a body: what of that at rest stops it, by name.
+                        // Read once, however many places are asked for.
+                        let things = std::cell::OnceCell::new();
                         let met = |why| {
-                            met_at_rest(tree, ground, &|fixed| match why {
+                            let things: &Vec<AtRest> = things.get_or_init(|| at_rest(tree, ground));
+                            met_among(things, &|fixed| match why {
                                 Unfed::Walk(body, a, b) => {
                                     let room = (feed.radius)(body) + sim::ground::CUT_ROOM;
                                     !walk_clear(fixed, a, b, room)
@@ -4516,12 +4541,13 @@ impl Assembly {
                                 let about = spots_about(s.from.0, s.end.0, feed.most);
                                 along.iter().copied().chain(about).collect()
                             };
-                            let try_at = |[x, z]: [i64; 2], _: &std::cell::Cell<usize>| {
+                            let try_at = |[x, z]: [i64; 2], tried: &Tried| {
                                 let p = Vec3::new(x, from.0.y, z);
                                 let at = (p, end.1);
                                 let crew = carriers_at(&judged, from, at).ok()?;
                                 let mut stops = None;
                                 let mut goes = || {
+                                    tried.more.set(FEED_JUDGED);
                                     fed_stating(&*tree, &crew, at, end, feed, &mut stops).is_ok()
                                 };
                                 let will = match along.contains(&[x, z]) {
@@ -4540,7 +4566,6 @@ impl Assembly {
                             let reads = || Some((feed.reads)(tree));
                             let tries = Tries {
                                 spots: &spots,
-                                weight: FEED_TRY,
                                 leave: 0,
                             };
                             let (turns, searched) = &mut *turns.borrow_mut();
@@ -5863,7 +5888,7 @@ impl Assembly {
                 reads: reads(),
                 spots,
                 next: 0,
-                refused: std::cell::Cell::new(0),
+                tried: Tried::default(),
                 found: None,
             };
             searches.insert(activity, search);
@@ -5877,12 +5902,13 @@ impl Assembly {
                 s.found = Some(None);
                 break;
             };
-            if !turns.take(activity, now) || turns.left < tries.weight + leave {
+            if !turns.take(activity, now) || turns.left <= leave {
                 return None;
             }
-            turns.left -= tries.weight;
             s.next += 1;
-            s.found = try_at(p, &s.refused).map(Some);
+            s.tried.more.set(0);
+            s.found = try_at(p, &s.tried).map(Some);
+            turns.left = turns.left.saturating_sub(1 + s.tried.more.get());
         }
         s.found
     }
@@ -10219,10 +10245,10 @@ mod tests {
                 carriers: self.carriers.clone(),
                 stood: self.carriers.clone(),
             };
-            let try_at = |p, refused: &std::cell::Cell<usize>| {
+            let try_at = |p, t: &Tried| {
                 tried.set(tried.get() + 1);
                 let crew = &self.carriers;
-                admitted_at(crew, ends, from, end, &walkable, &yes, &yes, p, refused)
+                admitted_at(crew, ends, from, end, &walkable, &yes, &yes, p, &t.refused)
             };
             let reads = || {
                 Some(Reads {
@@ -10233,7 +10259,6 @@ mod tests {
             let (searches, turns) = (&mut asm.searches, &mut asm.turns);
             let tries = Tries {
                 spots: &near_spots,
-                weight: 1,
                 leave: 0,
             };
             let asks = (&tries, &try_at as &TryAt);
