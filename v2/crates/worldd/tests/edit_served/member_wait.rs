@@ -1837,8 +1837,11 @@ fn edit_more(w: &Seeded, socket: &Path, author: (Id, Actor), ops: &[Op]) {
     maker
         .set_read_timeout(Some(Duration::from_secs(60)))
         .unwrap();
+    // Each call its own numbers: one used before is answered as it was then, and nothing is edited.
+    static CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let first = 100 * CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut basis = 0;
-    for seq in 100..=120 {
+    for seq in first..=first + 20 {
         let bytes = edit_batch_intent(w, author.1, seq, basis, ops.to_vec());
         maker
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
