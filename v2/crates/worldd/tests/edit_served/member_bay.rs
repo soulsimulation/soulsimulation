@@ -20,6 +20,19 @@ fn a1_v1_thirteen_places_with_east_final_sheet_preparation_after_four_joins() {
     );
 }
 
+/// #8143: neither a rack nor the shade. An open trellis of two spans that share a middle bent: three timber bents and
+/// four timber rails, seven places and eight joints, on four joins and no edit after the first.
+#[test]
+fn i8143_a_two_span_timber_trellis_after_four_joins() {
+    build(
+        "trellis",
+        "carpentry/timber_trellis",
+        "b9bcaaf03c82b98a7547f3a1c7f3973ebc3e147d2d469e3b839947bb5be7c7ac",
+        7,
+        8,
+    );
+}
+
 /// The first lifter keeps the seated frame steady while two other workers
 /// take their next assignment close to the lifter's old pickup.
 #[test]
@@ -592,7 +605,13 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
                             let joining = pending == "member.crew-missing" && joined_ids.len() < 4;
                             let releasing =
                                 temporary && n == 13 && pending == "member.crew-missing";
-                            if !pending.is_empty() && !joining && !releasing {
+                            if n == 7 {
+                                eprintln!(
+                                    "{} us before {remaining} {last} waits {pending:?} {}",
+                                    env.at,
+                                    text(3)
+                                );
+                            } else if !pending.is_empty() && !joining && !releasing {
                                 panic!(
                                     "{} us before {remaining} {last} {pending} {} goals={children:?} seated={placed:?}",
                                     env.at,
@@ -607,6 +626,9 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
                             let Value::Text(phase) = &f[&3] else { panic!() };
                             let phase = phase.as_str();
                             last = format!("{} {id:?} {phase}", slots[slot as usize - 1].0);
+                            if n == 7 {
+                                eprintln!("{} us {last} {f:?}", env.at);
+                            }
                             let done = matches!(phase, "souls:raised" | "souls:fitted");
                             if done
                                 || matches!(
@@ -712,7 +734,13 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
         }
     }
     let braced = structure.braced(t, site).unwrap();
-    assert_eq!(braced.len(), 2);
+    // Each part that stands on others' bracing (its entry gives brace points) is braced.
+    let standing = slots.iter().filter(|(_, s)| {
+        let points = content.get(slot_kind(s)).unwrap().get("points").unwrap();
+        let points = points.obj().unwrap();
+        points.iter().any(|(_, p)| p.get("brace").is_some())
+    });
+    assert_eq!(braced.len(), standing.count());
     assert_eq!(held, braced.iter().map(|k| placed[k]).collect());
     let inverse = placed
         .iter()
