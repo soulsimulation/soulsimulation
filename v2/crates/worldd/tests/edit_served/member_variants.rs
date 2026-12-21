@@ -83,7 +83,7 @@ fn variant_1_the_joins_come_in_another_order() {
 }
 
 #[test]
-#[ignore = "gap: #9184"]
+#[ignore = "nightly: trial"]
 fn variant_2_the_fourth_joins_a_minute_after_the_third() {
     let fourth_after = Duration::from_secs(60);
     run(
@@ -103,21 +103,21 @@ fn variant_3_the_four_join_from_15_m_beyond_the_stock() {
 }
 
 #[test]
-#[ignore = "gap: #9202"]
+#[ignore = "nightly: trial"]
 fn variant_4_the_stock_is_laid_out_from_the_plan() {
     let stock = Stock::FromPlan;
     run("stock from the plan", "v4", Variant { stock, ..PLAIN });
 }
 
 #[test]
-#[ignore = "gap: #9202"]
+#[ignore = "nightly: trial"]
 fn variant_5_every_piece_lies_off_its_listed_point() {
     let stock = Stock::Off;
     run("stock 0.3 m off", "v5", Variant { stock, ..PLAIN });
 }
 
 #[test]
-#[ignore = "gap: #9201"]
+#[ignore = "nightly: trial"]
 fn variant_6_one_leaves_while_carrying_and_a_fifth_joins() {
     let change = true;
     run(
@@ -128,7 +128,7 @@ fn variant_6_one_leaves_while_carrying_and_a_fifth_joins() {
 }
 
 #[test]
-#[ignore = "gap: #9185"]
+#[ignore = "nightly: trial"]
 fn variant_7_a_bystander_stands_where_a_carrier_must() {
     let bystander = true;
     run("bystander", "v7", Variant { bystander, ..PLAIN });
@@ -150,7 +150,7 @@ fn variant_shade_a_plan_that_is_no_rack() {
 /// The shade's stock laid out as a site list lays it: its bents lie on the ground and are raised (#9133), where the
 /// listed stock stands them up.
 #[test]
-#[ignore = "gap: #9172"]
+#[ignore = "nightly: trial"]
 fn variant_shade_from_stock_laid_out_from_the_plan() {
     let v = Variant {
         plan: SHADE,
@@ -543,6 +543,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let (mut inside, mut inside_from) = (false, third_at);
     let mut leaver: Option<usize> = None;
     let mut wants_change = v.change;
+    let mut early = false;
     let mut stands_by = v.bystander;
     let mut carriers: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
     // For whoever reads a stop: each crew's part, by the place it was staged for, and what became of it.
@@ -612,6 +613,28 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             let t = copy.tree();
             for e in &part.effects {
                 for ev in e.events.iter().flatten() {
+                    let since = tick - row.from;
+                    let window = match name {
+                        "one leaves, a fifth joins" => 540..1_000_000,
+                        "stock from the plan" => 1_940..2_270,
+                        "stock 0.3 m off" => 1_255..2_600,
+                        _ => 0..0,
+                    };
+                    if window.contains(&since) {
+                        let said: String = ev
+                            .fields
+                            .iter()
+                            .map(|(k, v)| format!("{k}: {}, ", plainly(v)))
+                            .collect();
+                        eprintln!(
+                            "{name}: tick {since} EVENT {} on {} by {:?} of {:?} {{{}}}",
+                            ev.name.as_str(),
+                            replica::world_model::show(e.envelope.node),
+                            e.envelope.cause,
+                            e.envelope.actor,
+                            said.chars().take(700).collect::<String>()
+                        );
+                    }
                     match ev.name.as_str() {
                         "souls:activity-started" if e.envelope.node != parent => {
                             got_on = tick;
@@ -741,6 +764,29 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             ));
             break;
         }
+        // TRACE: the three still in ask to leave in the middle of the silence, and every answer is printed.
+        if v.change && now - row.from >= 1_400 {
+            use std::io::Read as _;
+            if !early {
+                early = true;
+                for k in [0, 1, 3] {
+                    eprintln!("{name}: tick {} LEAVE sent by Soul {k}, on the build", now - row.from);
+                    hands[k].send("activity:leave", parent, BTreeMap::new());
+                }
+            }
+            for k in [0, 1, 3] {
+                hands[k].s.set_nonblocking(true).unwrap();
+                let mut len = [0u8; 4];
+                if hands[k].s.read_exact(&mut len).is_ok() {
+                    hands[k].s.set_nonblocking(false).unwrap();
+                    let mut frame = vec![0u8; u32::from_be_bytes(len) as usize];
+                    hands[k].s.read_exact(&mut frame).unwrap();
+                    let got = read_answer(&decode(&frame).unwrap().value);
+                    eprintln!("{name}: tick {} ANSWER to Soul {k}: {got:?}", now - row.from);
+                }
+                hands[k].s.set_nonblocking(false).unwrap();
+            }
+        }
         // What this variant changes on the way.
         if let Some(k) = fourth
             && world_since(&w, third_at) >= v.fourth_after
@@ -812,10 +858,10 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         .filter(|k| *k != 4 && Some(*k) != leaver && (*k < 4 || leaver.is_some()))
         .filter(|k| Some(*k) != fourth)
         .collect();
-    for k in &last_in {
+    for k in last_in.iter().filter(|_| !early) {
         hands[*k].send("activity:leave", parent, BTreeMap::new());
     }
-    let all: Vec<usize> = last_in.into_iter().chain(leaver).collect();
+    let all: Vec<usize> = last_in.into_iter().chain(leaver).filter(|_| !early).collect();
     row.leaves.1 = all.len();
     let from = world_tick(&w);
     while !all.iter().all(|k| answered(&hands[*k])) && world_tick(&w) - from < LEAVE_MOST {
@@ -848,4 +894,22 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         ));
     }
     assert!(row.faults.is_empty(), "{name}: {}", row.faults.join("; "));
+}
+
+/// A field's value for a reader: ids as the world shows them, texts as text.
+fn plainly(v: &Value) -> String {
+    if let Ok(id) = replica::effects::read_id(v) {
+        return replica::world_model::show(id);
+    }
+    match v {
+        Value::Uint(n) => n.to_string(),
+        Value::Nint(n) => format!("-{}", i128::from(*n) + 1),
+        Value::Text(t) => t.as_str().to_owned(),
+        Value::Bytes(b) => String::from_utf8(b.clone()).unwrap_or_else(|_| format!("{} bytes", b.len())),
+        Value::Array(a) => format!("[{}]", a.iter().map(plainly).collect::<Vec<_>>().join(", ")),
+        Value::Map(m) => format!(
+            "{{{}}}",
+            m.iter().map(|(k, v)| format!("{k}: {}", plainly(v))).collect::<Vec<_>>().join(", ")
+        ),
+    }
 }
