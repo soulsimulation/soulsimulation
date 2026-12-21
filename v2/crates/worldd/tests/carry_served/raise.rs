@@ -84,6 +84,21 @@ enum Mode {
     /// #9144: the raise's ticks fail part way (a debug build's switch) until it is given up; `blocked` when a third
     /// body stands where the part would lie.
     GivenUp { blocked: bool, then: Then },
+    /// #8500: a third body walks into the arc of the part on its way up.
+    Arc(Arc),
+}
+
+/// What a body in the arc of a part does, and its crew.
+#[derive(Clone, Copy, PartialEq)]
+enum Arc {
+    /// It moves clear once it is named; then the same on the part's way down.
+    Clears,
+    /// The same, and a holder asks to leave while the lowering is stopped.
+    Leave,
+    /// It stays until the part is stopped held, then moves clear, and the crew asks `part:lower`.
+    Stays,
+    /// The same, and the crew asks `part:raise`.
+    Again,
 }
 
 /// What follows a raise given up and stopped held over a body.
@@ -155,6 +170,53 @@ async fn i9144_a_restart_while_a_part_is_held_over_a_body_keeps_it_held() {
         },
     )
     .await;
+}
+
+/// #8500: a body in the arc of a frame on its way up stops it: it does not move, the world names that body, and its
+/// crew's next ask is refused naming it. Once the body has moved clear the raise goes on by itself until the frame
+/// stands. Lowered with a body where it comes down, it stops above that body, names it, and comes down once it has left.
+/// On main the frame turns through the body both ways and nothing is said.
+#[tokio::test(flavor = "multi_thread")]
+async fn i8500_a_body_in_the_arc_is_waited_for_up_and_down() {
+    raise_and_lower("carcclears", Mode::Arc(Arc::Clears)).await;
+}
+
+/// #8500: a body that stays in the arc of a raise: its wait over, the raise turns back; the body is in the way of that
+/// too, so the frame stops held where it leans, that body named, and its crew's next lowering lays it down once it has
+/// moved clear. It never turns through the body.
+#[tokio::test(flavor = "multi_thread")]
+async fn i8500_a_body_that_stays_in_the_arc_ends_the_raise_held_and_named() {
+    raise_and_lower("carcstays", Mode::Arc(Arc::Stays)).await;
+}
+
+/// #8500: a part a body stopped held on its way down is stood up again by its crew's `part:raise`, from where it leans.
+#[tokio::test(flavor = "multi_thread")]
+async fn i8500_a_part_stopped_held_by_a_body_is_stood_up_again() {
+    raise_and_lower("carcagain", Mode::Arc(Arc::Again)).await;
+}
+
+/// #8500: a holder's leave asked while the part is stopped for a body in its arc is not refused: it is kept, its crew
+/// saying why it waits and naming the body, and is answered once that body has left and the part lies.
+#[tokio::test(flavor = "multi_thread")]
+async fn i8500_a_leave_while_a_part_waits_for_a_body_is_kept_until_it_lies() {
+    raise_and_lower("carcleave", Mode::Arc(Arc::Leave)).await;
+}
+
+/// The reasons `souls:member-waiting` said on `carry`, each with its words.
+fn waits_said(dir: &Path, carry: Id) -> Vec<(String, String)> {
+    let text = |v: Option<&Value>| match v {
+        Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
+        _ => String::new(),
+    };
+    effects(dir)
+        .iter()
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| {
+            ev.name.as_str() == "souls:member-waiting"
+                && ev.fields.get(&1) == Some(&carry.to_value())
+        })
+        .map(|ev| (text(ev.fields.get(&2)), text(ev.fields.get(&3))))
+        .collect()
 }
 
 /// The `souls:carry-track` words said of `carry` in `phase`: each one's why (field 6) and what it names in the way
@@ -345,6 +407,12 @@ async fn raise_and_lower(tag: &str, mode: Mode) {
     println!("raised by the footer, 2.4 m from the top: {far:?}");
     assert_eq!(far.map(|_| ()), Err("part.grip-out-of-reach".to_owned()));
     assert!(phases(&dir, carry).iter().all(|p| p != "souls:raise"));
+    if matches!(mode, Mode::Arc(_)) {
+        souls[2]
+            .act("eden:walk", ground, point(on(0, spec.height + 900_000)))
+            .await
+            .expect("the third stands beyond its top");
+    }
     let before = samples(&dir, carry).len();
     souls[li]
         .act("part:raise", carry, BTreeMap::from([(1, frame.to_value())]))
@@ -370,9 +438,14 @@ async fn raise_and_lower(tag: &str, mode: Mode) {
     }
     // The track: a sample a tick, the foot where it was on the plan, the top never more than 60 mm from the last.
     let top = |q: replica::pose::Quat| dir_of(q, Vec3::new(0, spec.height, 0));
+    // (#8500: a raise stopped early and laid down again has a shorter one.)
+    let least = match mode {
+        Mode::Arc(Arc::Stays | Arc::Again) => 20,
+        _ => 60,
+    };
     let checked = |track: &[(Vec3, replica::pose::Quat)], what: &str| {
         assert!(
-            track.len() >= 60,
+            track.len() >= least,
             "{what}: a track, {} samples",
             track.len()
         );
@@ -400,6 +473,96 @@ async fn raise_and_lower(tag: &str, mode: Mode) {
         );
         assert!(step <= 60_000, "{what}: no jump: {step} µm in a tick");
     };
+    let waited = |body: Id| (Some("souls:arc-blocked".to_owned()), Some(body));
+    if let Mode::Arc(how) = mode {
+        let stays = matches!(how, Arc::Stays | Arc::Again);
+        // Part way up, the third walks in under it.
+        let end = Instant::now() + Duration::from_secs(20);
+        while samples(&dir, carry).len() < before + 10 {
+            assert!(Instant::now() < end, "the raise never got part way");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        souls[2]
+            .act("eden:walk", ground, point(on(0, 900_000)))
+            .await
+            .expect("the third walks in under it");
+        said(&dir, &served, carry, "souls:raise-waits", 1, 20).await;
+        let stopped = samples(&dir, carry).len();
+        let refused = souls[0]
+            .act("part:raise", carry, BTreeMap::from([(1, frame.to_value())]))
+            .await;
+        println!("#8500 asked again while it waits: {refused:?}");
+        assert_eq!(refused.map(|_| ()), Err("raise.arc-blocked".to_owned()));
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(
+            tracks_said(&dir, carry, "souls:raise-waits"),
+            vec![waited(bodies[2])]
+        );
+        assert_eq!(samples(&dir, carry).len(), stopped, "it does not move");
+        if stays {
+            said(&dir, &served, carry, "souls:lower", 1, 40).await;
+            assert_eq!(
+                tracks_said(&dir, carry, "souls:lower"),
+                vec![(Some("souls:arc-blocked".to_owned()), None)]
+            );
+            said(&dir, &served, carry, "souls:raise-held", 1, 40).await;
+            assert_eq!(
+                tracks_said(&dir, carry, "souls:raise-held"),
+                vec![(Some("souls:lower-blocked".to_owned()), Some(bodies[2]))]
+            );
+            assert_eq!(samples(&dir, carry).len(), stopped, "held where it leans");
+            let refused = souls[0].act("part:lower", carry, BTreeMap::new()).await;
+            assert_eq!(refused.map(|_| ()), Err("raise.lower-blocked".to_owned()));
+        }
+        souls[2]
+            .act("eden:walk", ground, point(on(0, spec.height + 900_000)))
+            .await
+            .expect("the third moves clear");
+        if how == Arc::Again {
+            souls[0]
+                .act("part:raise", carry, BTreeMap::from([(1, frame.to_value())]))
+                .await
+                .expect("it is stood up again from where it leans");
+            said(&dir, &served, carry, "souls:raised", 1, 60).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            checked(&samples(&dir, carry)[before..], "stopped, then stood up");
+            let up = moves_of(&dir, frame).last().cloned().expect("stood up");
+            let y = dir_of(up.orientation, Vec3::new(0, M, 0));
+            let p = phases(&dir, carry);
+            println!("#8500 stood up again: {:?}; phases {p:?}", up.position);
+            assert_eq!(up.frame.node, ground);
+            assert!(y.y >= M - 200, "it stands: {y:?}");
+            assert!(p.iter().all(|p| p != "souls:lowered"), "{p:?}");
+            assert_eq!(
+                tracks_said(&dir, carry, "souls:raise").last(),
+                Some(&(Some("souls:raise-asked".to_owned()), None))
+            );
+            drop(served);
+            return;
+        }
+        if stays {
+            souls[0]
+                .act("part:lower", carry, BTreeMap::new())
+                .await
+                .expect("the lowering begins once the ground is clear");
+            said(&dir, &served, carry, "souls:lowered", 1, 60).await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            checked(&samples(&dir, carry)[before..], "stopped, then laid down");
+            let laid = moves_of(&dir, frame).last().cloned().expect("laid down");
+            let y = dir_of(laid.orientation, Vec3::new(0, M, 0));
+            let (p, g) = (phases(&dir, carry), grips_said(&dir, carry));
+            println!("#8500 a body that stayed: phases {p:?}; grips {g:?}");
+            assert_eq!(laid.frame.node, ground);
+            assert!(y.y.abs() <= 20_000, "it lies: {y:?}");
+            assert!(p.iter().all(|p| p != "souls:raised"), "{p:?}");
+            assert_eq!(
+                g.last().map(|g| g.0.clone()),
+                Some("souls:released".to_owned())
+            );
+            drop(served);
+            return;
+        }
+    }
     if let Mode::GivenUp { blocked, then } = mode {
         // Part way up, a third body walks onto the ground the part lay on, near where its top was: the part leans
         // away from there by now.
@@ -682,7 +845,17 @@ async fn raise_and_lower(tag: &str, mode: Mode) {
         "on its foot, where its foot lay: {:?}",
         stands.position
     );
-    // Held, never free: its crew's holds are said held, both of them.
+    // Held, never free: its crew's holds are said held, both of them. (#8500: a raise that waited is said raised just as
+    // its lifter's hands arrive, and held once they have settled.)
+    let end = Instant::now() + Duration::from_secs(20);
+    while matches!(mode, Mode::Arc(_))
+        && grips_said(&dir, carry)
+            .last()
+            .is_none_or(|g| g.0 != "souls:held")
+    {
+        assert!(Instant::now() < end, "never said held");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     let g = grips_said(&dir, carry);
     assert!(g.contains(&("souls:raise".to_owned(), 2)), "{g:?}");
     assert_eq!(g.last(), Some(&("souls:held".to_owned(), 2)), "{g:?}");
@@ -750,11 +923,30 @@ async fn raise_and_lower(tag: &str, mode: Mode) {
         assert!(Instant::now() < end, "the holders still walking");
         last = now;
     }
+    // #8500: it was waited for, went on by itself, and was never turned back; now the third stands where it comes down.
+    let arc = matches!(mode, Mode::Arc(_));
+    let ahead = 1_500_000;
+    if arc {
+        assert!(phases(&dir, carry).iter().all(|p| p != "souls:lower"));
+        assert_eq!(
+            tracks_said(&dir, carry, "souls:raise").last(),
+            Some(&(Some("souls:arc-clear".to_owned()), None))
+        );
+        souls[2]
+            .act("eden:walk", ground, point(on(0, ahead)))
+            .await
+            .expect("the third stands in front of it");
+    }
+    // Laid down toward the third (parameter 3 of `part:lower`).
+    let toward: BTreeMap<u64, Value> = match arc {
+        true => point(along).into_values().map(|v| (3, v)).collect(),
+        false => BTreeMap::new(),
+    };
     // Lowered again by the same crew: laid down about the same foot, and let go.
     let before = samples(&dir, carry).len();
     // At its last tick there the world may still carry it: refused `raise.way-blocked`, the lowering is asked once more
     // when the lifter's body has moved no more (its stance reached), as an agent would on that refusal.
-    let lowered = souls[0].act("part:lower", carry, BTreeMap::new()).await;
+    let lowered = souls[0].act("part:lower", carry, toward.clone()).await;
     if lowered.as_ref().err().map(String::as_str) == Some("raise.way-blocked") {
         println!(
             "the lowering refused raise.way-blocked while the lifter reached its stance: asked again"
@@ -772,11 +964,64 @@ async fn raise_and_lower(tag: &str, mode: Mode) {
             last = now;
         }
         souls[0]
-            .act("part:lower", carry, BTreeMap::new())
+            .act("part:lower", carry, toward)
             .await
             .expect("the lowering begins");
     } else {
         lowered.expect("the lowering begins");
+    }
+    if arc {
+        said(&dir, &served, carry, "souls:raise-waits", 2, 30).await;
+        assert_eq!(
+            tracks_said(&dir, carry, "souls:raise-waits"),
+            vec![waited(bodies[2]); 2]
+        );
+        let stopped = samples(&dir, carry);
+        // Its under side over the edge of that body nearest its foot is above that body's head.
+        let build = replica::kinds::sizes::Build::STANDARD;
+        let at = stood(&dir)[&bodies[2]];
+        let out = (i128::from(at.x - foot.x) * i128::from(along.x)
+            + i128::from(at.z - foot.z) * i128::from(along.z))
+            / i128::from(M)
+            - i128::from(build.size.radius_mm() * 1000);
+        let long = dir_of(stopped.last().unwrap().1, Vec3::new(0, M, 0));
+        let lean = (i128::from(long.x).pow(2) + i128::from(long.z).pow(2)).isqrt();
+        let over = (out * i128::from(long.y) - i128::from(spec.half_thick * M)) / lean.max(1);
+        println!(
+            "#8500 lowered over a body: {} samples, then stopped {over} µm up over it",
+            stopped.len() - before
+        );
+        assert!(stopped.len() > before, "it came down as far as it could");
+        assert!(over >= i128::from(build.height_mm * 1000), "{over} µm");
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        assert_eq!(
+            samples(&dir, carry).len(),
+            stopped.len(),
+            "it does not move"
+        );
+        if mode == Mode::Arc(Arc::Leave) {
+            souls[1]
+                .send("activity:leave", carry, BTreeMap::new())
+                .await;
+            let early = tokio::time::timeout(Duration::from_millis(1500), souls[1].answer()).await;
+            assert!(
+                early.is_err(),
+                "answered while the part still leans: {early:?}"
+            );
+            let why = waits_said(&dir, carry);
+            println!("#8500 a leave while it waits: {why:?}");
+            assert_eq!(why.len(), 1, "said once: {why:?}");
+            assert_eq!(why[0].0, "raise.arc-blocked");
+            assert!(
+                why[0].1.contains(&format!(":{} ", bodies[2].counter())),
+                "names the body: {why:?}"
+            );
+            assert_eq!(samples(&dir, carry).len(), stopped.len(), "nor moves");
+        }
+        souls[2]
+            .act("eden:walk", ground, point(on(0, spec.height + 900_000)))
+            .await
+            .expect("the third moves clear");
     }
     said(&dir, &served, carry, "souls:lowered", 1, 30).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -815,8 +1060,16 @@ async fn raise_and_lower(tag: &str, mode: Mode) {
         grips_said(&dir, carry).last().map(|g| g.0.clone()),
         Some("souls:released".to_owned())
     );
-    // Its crew may leave now.
-    for s in souls[..2].iter_mut() {
+    // Its crew may leave now; one whose leave was kept has left.
+    let mut still = 2;
+    if mode == Mode::Arc(Arc::Leave) {
+        souls[1]
+            .answer()
+            .await
+            .expect("the leave goes through once it lies");
+        still = 1;
+    }
+    for s in souls[..still].iter_mut() {
         s.act("activity:leave", carry, BTreeMap::new())
             .await
             .expect("a leave is accepted once it lies");
