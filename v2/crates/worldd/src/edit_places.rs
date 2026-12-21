@@ -293,9 +293,9 @@ fn read_where_they_rest(
 /// #8871: how many walk map lookups ([`crate::places::ground_looked`]) judging places may make in one tick, a place
 /// read again whole counting one for each of its places. A place without ground costs one for each body size the world
 /// has a walk map for, one with ground most often one. #8852: looking round a place whose step something stands across
-/// costs one more, and so does reading a building's boxes the first time since it changed. A lookup that finds no ground is the dearest: 0.1 ms in a small
-/// test world, up to 0.25 ms in Eden 2026 (release build, a shared machine), so this keeps a tick's judging near 4 ms
-/// whatever it finds. What is left waits for the next tick, in the order it came ([`GroundDue`]).
+/// costs one more, and so does reading a building's boxes the first time since it changed. A lookup that finds no
+/// ground is the dearest: 0.1 ms in a small test world, up to 0.25 ms in Eden 2026 (release build, a shared machine), so
+/// this keeps a tick's judging near 4 ms whatever it finds. What is left waits for the next tick, in the order it came ([`GroundDue`]).
 pub const GROUND_LOOKS: u32 = 16;
 
 /// #9009: how many walk map lookups judging the places this tick's intents ask for ([`judge_ground`]'s `asked`) may
@@ -475,9 +475,9 @@ impl GroundDue {
 ///
 /// A place by changed ground that nobody can stand at, or could not before, or whose step from there something solid now
 /// stands across (#8852), has its thing's places read again first, as a start reads them, so it is taken from wherever it
-/// now can be; one that still has its ground costs its lookups alone. Clear ground to board a place from is looked for at a start only ([`crate::places::register`]), so one with a
-/// boarding reach keeps its stand point and is offered or not as it was, until somebody can stand there. Nothing here is
-/// stored: a start works the same out from the same ground. Returns the things registered again or no longer offered as
+/// now can be; one that still has its ground costs its lookups alone. Clear ground to board a place from is looked for at
+/// a start only ([`crate::places::register`]), so one with a boarding reach keeps its stand point and is offered or not
+/// as it was, until somebody can stand there. Nothing here is stored: a start works the same out from the same ground. Returns the things registered again or no longer offered as
 /// they were.
 ///
 /// #8871: the places are put in `due` and judged from it, in the order they came, until the tick's walk map lookups are

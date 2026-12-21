@@ -2099,7 +2099,7 @@ impl Slots {
             detail: format!(
                 "slot {n} of {}: nobody can stand where this place is taken from, or beside it with nothing solid in the \
                  way of the step onto it; next: move the thing away from what stands next to it (a wall, a door, \
-                 another seat), or ask for another place",
+                 other furniture), or ask for another place",
                 show(thing)
             ),
         })

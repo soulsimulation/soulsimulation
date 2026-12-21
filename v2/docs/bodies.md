@@ -461,8 +461,8 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
 walk reaches within a sit's reach of a place's stand point (`places::ground_at`: that point already stepped clear,
 moved to its own side of a doorway or to ground it is boarded from), the place is not offered, not counted free and not
 chosen (`Slots::set_ground`); its thing's other places stay as they are. Named, it is refused at once
-`place-no-ground`, with the next step: move the thing away from what stands next to it (a wall, a door, another
-seat). Ground counts only where the step from it onto the place crosses nothing solid but the thing itself (#8852): a
+`place-no-ground`, with the next step: move the thing away from what stands next to it (a wall, a door, other
+furniture). Ground counts only where the step from it onto the place crosses nothing solid but the thing itself (#8852): a
 seat against a thin wall is not taken from the wall's far side, and one whose own step a wall built since stands across
 is taken from other clear ground. What could not be looked at (a
 floor no map holds, a place whose thing moves on a course) stays offered, and so does a place whose ground is sealed

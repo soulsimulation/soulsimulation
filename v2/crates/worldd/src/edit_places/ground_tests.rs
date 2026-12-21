@@ -580,7 +580,7 @@ fn i8852_a_body_in_a_place_no_longer_offered_still_gets_up() {
         let out = w
             .slots
             .lets_out(&w.town, &p, 0, Stance::Sit, nobody(), Build::STANDARD);
-        assert_eq!(out.unwrap(), Some(true), "seat {} gets up", p.place.slot);
+        assert_eq!(out.unwrap(), Some(true), "place {} is left", p.place.slot);
     }
     as_a_start_reads(&w);
 }
