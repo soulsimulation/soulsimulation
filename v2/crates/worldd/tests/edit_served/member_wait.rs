@@ -231,10 +231,7 @@ fn i9257_an_idle_member_over_the_shades_only_cloth_is_walked_off() {
         to: Vec3::ZERO,
         other: Vec3::ZERO,
     };
-    waits(
-        "shade-wait-pickup-member",
-        Some((Blocker::Pickup, nowhere)),
-    );
+    waits("shade-wait-pickup-member", Some((Blocker::Pickup, nowhere)));
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -537,7 +534,8 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let mut cursor = logged_all(&w).len();
     // The body in the way is no member: a sixth Soul walks there before anyone joins.
     // `-member`: the last of the build's own, before it joins.
-    let own = tag.contains("-pickup-member");
+    // The shade's cloth takes all four, so there it is a fifth.
+    let own = tag.contains("-pickup-member") && !shade;
     let mut stranger_hand = Hand::new(&socket, &w, w.souls[5]);
     if own {
         std::mem::swap(&mut stranger_hand, &mut crew[3]);
@@ -592,7 +590,12 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     };
     assert_eq!(looked(served_copy(&w).0.tree()), None);
 
-    if blocker == Some(Blocker::Pickup) && own && !holds {
+    if blocker == Some(Blocker::Pickup) && (own || shade) && !holds {
+        if shade {
+            stranger_hand.send("activity:join", parent, BTreeMap::new());
+            assert_eq!(socket_end(&mut stranger_hand.s).kind, 1);
+            std::mem::swap(&mut stranger_hand, &mut crew[3]);
+        }
         let asked = crew[3].sequence;
         let from = world_tick(&w);
         let seated = || in_slot(served_copy(&w).0.tree(), site, target) == Some(stock);

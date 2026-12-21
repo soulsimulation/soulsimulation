@@ -1394,18 +1394,10 @@ impl Engine {
             let points = self.slot_points();
             let places_at =
                 carry_room::places_of(tree, c, near.iter().copied(), Some(&*points), now);
-            lift_room::body_in_rise(
-                tree,
-                c,
-                ground,
-                load,
-                way,
-                &places_at,
-                near.into_iter(),
-            )
-            .ok()?
-            .map(|who| (who, false))
-            .or_else(|| Some((*on.first()?, true)))
+            lift_room::body_in_rise(tree, c, ground, load, way, &places_at, near.into_iter())
+                .ok()?
+                .map(|who| (who, false))
+                .or_else(|| Some((*on.first()?, true)))
         };
         let mut over: BTreeMap<Id, Option<(Id, bool)>> = BTreeMap::new();
         Self::select_candidate(&ready, |slot| {
