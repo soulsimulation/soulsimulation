@@ -2612,6 +2612,9 @@ const FEED_CLEAR: i64 = 200_000;
 /// between them (15 degrees): it is slid, not swung.
 const FEED_COS: i128 = 966;
 
+/// How far apart the points are at which a crew's reach is tried for a part square before its place, µm.
+const SQUARE_STEP: i64 = 50_000;
+
 /// The feed of a part from its crew's node at `from` to `to` (see the module's notes): raised straight up to `to`'s
 /// height, then slid level. A blocked load sweep may instead align position and turn to the target's lengthwise
 /// line during the first leg, or, where that is no way either, bring the part square before its place. An admitted
@@ -2687,7 +2690,8 @@ fn fed_stating<T>(
         // Two deterministic waypoints, each turned as the part is seated, in this order: the current node projected
         // onto the target's lengthwise line, its longitudinal position kept (then slid in along its own length); and
         // the current node moved along that line's direction until it is square before the place (#8550: a part that
-        // fits exactly between two others goes in only straight, never from a little to one side).
+        // fits exactly between two others goes in only straight, never from a little to one side), or, where a carrier
+        // cannot reach its hold there, the nearest point as square, nearer the place or farther, where all can.
         let (x, z) = (i128::from(from.0.x - to.0.x), i128::from(from.0.z - to.0.z));
         let along = x * i128::from(b.x) + z * i128::from(b.z);
         let norm = i128::from(b.x).pow(2) + i128::from(b.z).pow(2);
@@ -2702,7 +2706,18 @@ fn fed_stating<T>(
         let off = Vec3::new(project(b.x)?, 0, project(b.z)?);
         let in_line = (to.0.plus(off).map_err(pose)?, to.1);
         let square = Vec3::new(from.0.x, to.0.y, from.0.z);
-        let square = (square.minus(off).map_err(pose)?, to.1);
+        let square = square.minus(off).map_err(pose)?;
+        let ahead = to.0.minus(square).map_err(pose)?;
+        let ahead_far = (i128::from(ahead.x).pow(2) + i128::from(ahead.z).pow(2)).isqrt();
+        let moved = |by: i64| {
+            let part = |d: i64| i64::try_from(i128::from(d) * i128::from(by) / ahead_far.max(1));
+            let by = Vec3::new(part(ahead.x).ok()?, 0, part(ahead.z).ok()?);
+            Some((square.plus(by).ok()?, to.1))
+        };
+        let square = (0..=GRIP_REACH / SQUARE_STEP)
+            .flat_map(|k| [k * SQUARE_STEP, -k * SQUARE_STEP])
+            .filter_map(moved)
+            .find(|at| out_of_reach(carriers, *at).is_ok());
         let lined = |via, unfed: &mut Option<Unfed>| {
             out_of_reach(carriers, via)?;
             for leg in [[from, via], [via, to]] {
@@ -2716,12 +2731,12 @@ fn fed_stating<T>(
         via = match lined(in_line, unfed) {
             Ok(()) => in_line,
             // Neither: refused for the first, as a put with no such way always was.
-            Err(first) => match lined(square, &mut None) {
-                Ok(()) => {
+            Err(first) => match square.filter(|at| lined(*at, &mut None).is_ok()) {
+                Some(square) => {
                     *unfed = None;
                     square
                 }
-                Err(_) => return Err(first),
+                None => return Err(first),
             },
         };
         // Translation uses its full 3D displacement. Rotation alone still takes
@@ -6740,7 +6755,7 @@ mod tests {
             body: Id::new(replica::ids::Scope([1; 16]), n).expect("an id"),
             feet: Vec3::new(-2_000_000, 0, z),
             reach: 2_060_000,
-            grip: Vec3::new(0, 0, z),
+            grip: Vec3::new(-z, 0, 0),
         };
         let crew = [c(1, 1_197_000), c(2, -1_197_000)];
         // Its length lies along z (a quarter turn); it is held 1.96 m off and 91 mm to one side.
@@ -6752,7 +6767,7 @@ mod tests {
             let n = 1_000;
             let met = (0..=n).any(|k| {
                 let p = between(a, b, (0, n), k).unwrap().0;
-                p.x > -63_000 && p.z != 0
+                p.x > -63_000 && p.z.abs() > 10
             });
             match met {
                 true => Err(refusal(WAY_BLOCKED, "an end")),
@@ -6776,6 +6791,19 @@ mod tests {
         let square = Vec3::new(-1_961_000, 500_000, 0);
         assert!(dist(f.via.0, square) < 1_000, "{:?}", f.via.0);
         assert_eq!(f.via.1, turn);
+        // As the served crew stands: 468 mm behind and before the node, each 438 mm short of its hold along the part.
+        // Moved 91 mm along, one hold is out of reach; 50 mm nearer the place both are within it.
+        let askew = [
+            (1, 1_197_000, -468_000, 759_000),
+            (2, -1_197_000, 468_000, -759_000),
+        ];
+        let askew = askew.map(|(n, hold, x, z)| Carrier {
+            feet: from.0.plus(Vec3::new(x, -HEIGHT, z)).unwrap(),
+            ..c(n, hold)
+        });
+        let f = fed(&(), &askew, from, to, &feed).expect("brought square nearer its place");
+        let nearer = Vec3::new(-1_911_000, 500_000, 0);
+        assert!(dist(f.via.0, nearer) < 1_000, "{:?}", f.via.0);
         // From the line of its place it keeps the way it had: raised or lowered where it is, then slid in.
         let straight = (Vec3::new(-1_961_000, HEIGHT, 0), turn);
         let f = fed(&(), &crew, straight, to, &feed).expect("straight in");
@@ -6796,7 +6824,7 @@ mod tests {
             },
         )
         .expect_err("shut");
-        assert_eq!(r.name, "part.out-of-reach");
+        assert_eq!(r.name, "part.grip-out-of-reach");
     }
 
     /// FOR-FABLE 6: a 2x4 fed west over a beam, its crew in line east of the bay. It is raised, then slid; the carrier

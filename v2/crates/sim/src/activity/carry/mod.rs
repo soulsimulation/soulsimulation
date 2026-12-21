@@ -1524,7 +1524,13 @@ fn inside_by(points: &[Xz], margin: i64) -> bool {
     })
 }
 
-/// Whether two convex outlines overlap (separating axes on every edge of both); touching is not overlapping.
+/// How far one outline may be into another and still only touch it, µm (#8550): a corner is rounded to a micrometre
+/// each time it is turned, so two faces that meet exactly are a few micrometres apart or into each other wherever
+/// they do not lie along the ground's axes.
+pub const TOUCHES: i64 = 10;
+
+/// Whether two convex outlines overlap (separating axes on every edge of both); touching ([`TOUCHES`]) is not
+/// overlapping.
 pub fn overlap(a: &Quad, b: &Quad) -> bool {
     for q in [a, b] {
         for i in 0..4 {
@@ -1537,7 +1543,10 @@ pub fn overlap(a: &Quad, b: &Quad) -> bool {
                 })
             };
             let ((a0, a1), (b0, b1)) = (proj(a), proj(b));
-            if a1 <= b0 || b1 <= a0 {
+            // How far into each other along this axis, by its length: both sides squared, so no root is taken.
+            let into = (a1 - b0).min(b1 - a0).max(0);
+            let touches = i128::from(TOUCHES).pow(2) * (axis[0] * axis[0] + axis[1] * axis[1]);
+            if into * into <= touches {
                 return false;
             }
         }

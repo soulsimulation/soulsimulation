@@ -322,7 +322,7 @@ fn a_put_from_the_place_the_world_names_is_admitted() {
         .map(|w| w.parse().unwrap())
         .collect();
     // The one who leads goes as far as the part has to; the other walks with it.
-    let node = where_is(&y.w, stock).2;
+    let node = where_is(&y.w, child).2;
     let feet = body_at(&y.w, body_of(&y.w, y.w.souls[0]));
     let to = [
         (feet.x - node.x) / 1000 + named[0] - y.x,
