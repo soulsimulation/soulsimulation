@@ -68,6 +68,9 @@ struct Variant {
     /// A Soul that never joins stands at this point (mm from the plan) from the start, beside a part's way, and moves
     /// off once the world has said for this many seconds why it waits (#9201).
     stranger: Option<(i64, i64, i64)>,
+    /// A Soul that never joins waits at the first point (mm from the plan). Once a crew has lifted a part, some place
+    /// filled already, it walks to the second, into that crew's way, stays there for a minute and goes (#9242).
+    walks_in: Option<[(i64, i64); 2]>,
     /// A Soul that never joins stands where a carrier must. It moves off once the world has said for 15 s why it waits.
     bystander: bool,
 }
@@ -80,6 +83,7 @@ const PLAIN: Variant = Variant {
     far: false,
     change: false,
     stranger: None,
+    walks_in: None,
     bystander: false,
 };
 
@@ -188,6 +192,16 @@ fn variant_8_a_stranger_stands_beside_a_lifted_parts_way() {
     run("a stranger by the way", "v8", Variant { stranger, ..PLAIN });
 }
 
+/// #9242: a Soul that never joined walks into a crew's way once the crew has lifted the second frame, and stays there
+/// for a minute. The build says within 10 s who stands there; at 30 s the part is set down, the crew's hands free; the
+/// other places go on; the place is tried again once the Soul has gone, and the bay is finished.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_11_somebody_walks_into_a_crews_way_for_a_minute() {
+    let walks_in = Some([(4_500, -2_081), (2_900, -2_081)]);
+    run("somebody walks into the way", "v11", Variant { walks_in, ..PLAIN });
+}
+
 #[test]
 #[ignore = "gap: #9185"]
 fn variant_7_a_bystander_stands_where_a_carrier_must() {
@@ -236,6 +250,45 @@ fn variant_shade_from_stock_laid_out_from_the_plan() {
         ..PLAIN
     };
     run("the shade, stock from the plan", "vl", v);
+}
+
+/// What came of somebody walking into a crew's way (#9242), in ticks of the world.
+#[derive(Debug)]
+struct InWay {
+    crew: Id,
+    at: Vec3,
+    /// Since when somebody stands there.
+    since: Option<i64>,
+    /// When the build's own word first named that body.
+    named: Option<i64>,
+    /// When the crew was over, its part set down, and how many places were filled then.
+    down: Option<(i64, usize)>,
+    /// How many places were filled as it walked in; once it has gone, how many more while it stood there.
+    filled: usize,
+    gone: bool,
+}
+
+impl InWay {
+    fn faults(of: Option<&InWay>) -> Vec<String> {
+        let Some(InWay { since: Some(since), named, down, .. }) = of else {
+            return vec!["nobody came to stand in a crew's way".into()];
+        };
+        let s = |ticks: i64| ticks * TICK_US / 1_000_000;
+        let mut out = Vec::new();
+        // The world counts from when the crew came no nearer, which may be a little after somebody stood there.
+        match named {
+            Some(t) if s(t - since) <= 12 => {}
+            said => out.push(format!("who stands in the way was said {:?} s after", said.map(|t| s(t - since)))),
+        }
+        match down {
+            Some((t, _)) if s(t - since) <= 45 => {}
+            other => out.push(format!(
+                "the part was set down {:?} s after somebody stood in the way",
+                other.map(|(t, _)| s(t - since))
+            )),
+        }
+        out
+    }
 }
 
 /// One run's result, written when it goes, a panic among the ways it can. In the nightly leg (`NIGHTLY_ROWS` names a
@@ -518,6 +571,9 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     if let Some((dx, dz, _)) = v.stranger {
         go(&mut hands[5], point(dx, dz), "the stranger");
     }
+    if let Some([(dx, dz), _]) = v.walks_in {
+        go(&mut hands[5], point(dx, dz), "the one who will walk in");
+    }
     if v.bystander {
         // The first place's part, as the world lies it: where its entry stands the carrier at its far end.
         let (copy, _) = served_copy(&w);
@@ -635,6 +691,12 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let mut wants_change = v.change;
     let mut stranger = v.stranger;
     let mut first_word: Option<i64> = None;
+    let mut walks_in = v.walks_in.map(|[_, to]| to);
+    // #9242: the crew whose way was walked into, since when somebody stands there, what was said and done about it.
+    let mut way: Option<InWay> = None;
+    let mut phases: BTreeMap<Id, String> = BTreeMap::new();
+    // The nearest the one in the way ever came to one of the four, between their middles, µm.
+    let mut nearest = i64::MAX;
     let mut stands_by = v.bystander;
     let mut carriers: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
     // For whoever reads a stop: each crew's part, by the place it was staged for, and what became of it.
@@ -744,6 +806,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                             if phase.contains("souls:lift") {
                                 lifting = Some(child);
                             }
+                            phases.insert(child, phase);
                         }
                         "souls:activity-joined"
                         | "souls:activity-left"
@@ -855,6 +918,48 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             hands[k].send("activity:leave", parent, BTreeMap::new());
             leaver = Some(k);
             join(&mut hands[5]);
+        }
+        if v.walks_in.is_some() {
+            nearest = (0..4).map(|k| flat(feet[k], feet[5])).fold(nearest, i64::min);
+        }
+        let lifted = phases.iter().find(|(_, p)| p.as_str() == "souls:lifted");
+        if let Some((dx, dz)) = walks_in
+            && !placed.is_empty()
+            && let Some((crew, _)) = lifted
+        {
+            walks_in = None;
+            way = Some(InWay {
+                crew: *crew,
+                at: point(dx, dz),
+                since: None,
+                named: None,
+                down: None,
+                filled: placed.len(),
+                gone: false,
+            });
+            eprintln!("{name}: tick {} somebody walks into the way", now - row.from);
+            hands[5].walk_to(w.ground, point(dx, dz));
+        }
+        if let Some(i) = way.as_mut().filter(|i| !i.gone) {
+            if i.since.is_none() && flat(feet[5], i.at) <= sim::orders::ARRIVED {
+                i.since = Some(now);
+                eprintln!("{name}: tick {} somebody stands in the way", now - row.from);
+            }
+            let who = replica::world_model::show(bodies[5]);
+            if i.named.is_none() && reason.contains(&who) {
+                i.named = Some(now);
+            }
+            // Set down, and the crew over: its hands are free.
+            if i.down.is_none() && t.handle(i.crew).is_none() {
+                i.down = Some((now, placed.len()));
+                eprintln!("{name}: tick {} the crew is over", now - row.from);
+            }
+            if i.since.is_some_and(|t| now - t >= 60_000_000 / TICK_US) {
+                i.gone = true;
+                i.filled = placed.len() - i.filled;
+                eprintln!("{name}: tick {} the one in the way goes: {i:?}", now - row.from);
+                hands[5].walk_to(w.ground, point(-10_000, -2_000));
+            }
         }
         if stranger.is_some() && first_word.is_none() && !reason.is_empty() {
             first_word = Some(now);
@@ -988,6 +1093,10 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             "{name}: {} join(s) refused as together.too-far, each followed by the walk and one more join",
             told.get()
         );
+    }
+    if v.walks_in.is_some() {
+        eprintln!("{name}: {way:?}; the nearest {} mm", nearest / 1000);
+        row.faults.extend(InWay::faults(way.as_ref()));
     }
     if row.quiet > QUIET_MOST {
         row.faults.push(format!(
