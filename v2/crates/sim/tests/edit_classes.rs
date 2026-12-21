@@ -169,6 +169,7 @@ fn bodies(t: &Town, most: usize) -> Vec<Who> {
             has: (k as u8) & ALL,
             crossing: None,
             rise: None,
+            held_at: None,
         })
         .collect()
 }

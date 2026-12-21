@@ -377,7 +377,7 @@ fn a_prepared_slot_edit_is_refused_after_a_competing_placement() {
         "{stale:?}"
     );
     assert_eq!(
-        stale.detail, "the prepared map changed",
+        stale.detail, "the prepared map changed; next: look again (describe), then ask again",
         "the prepared decision was stale, rather than the wire basis: {stale:?}"
     );
     assert!(stale.names.is_empty());
