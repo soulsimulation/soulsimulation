@@ -8,8 +8,9 @@
 //!   that leans is climbed along its slope. Either way the feet reach a rung when the body is at its height on the
 //!   line. Holds higher than the line's top are for hands only.
 //! - **The ends.** The foot of the ladder and the landing are points of the line too: both feet are on the one at the
-//!   start and on the other at the end. Going up, one foot steps onto the landing as the body leaves the rungs and the
-//!   other as it lands.
+//!   start and on the other at the end. Between the rungs and the landing the body crosses a stride or so: going up, one
+//!   foot takes the landing half way across and the other as it lands; going down, one takes the highest rung half way
+//!   across and the other as the body is over the ladder.
 
 use replica::encode::Name;
 use replica::ids::Id;
@@ -202,6 +203,7 @@ impl Climb {
             let mut got = holds::contacts(
                 on, &body, &grips, place, from, end, up, false, reach, legs, hands, start, &at,
             );
+            let mid = when(to[hi] + (to[to.len() - 1] - to[hi]) / 2);
             if up {
                 // Both feet start on the point they are on; `contacts` gives it to one.
                 let first = got.contacts.clone();
@@ -214,7 +216,7 @@ impl Climb {
                         });
                     }
                 }
-                // One foot steps onto the landing as the body leaves the rungs: the one that has been on its rung longer.
+                // One foot takes the landing half way across: the one that has been on its rung longer.
                 let (land, last) = (way[way.len() - 1].1, u32::try_from(got.line.len() - 1).ok());
                 let since = |leg: &Name| {
                     first
@@ -228,7 +230,25 @@ impl Climb {
                         .iter_mut()
                         .find(|c| c.limb == *leg && c.at == land && c.hold == last)
                 {
-                    c.at = when(to[hi]).clamp(since(leg).unwrap_or(start), land);
+                    c.at = mid.clamp(since(leg).unwrap_or(start), land);
+                }
+                got.contacts.sort_by_key(|c| c.at);
+            } else if here > to[hi]
+                && let Some(k) = got
+                    .contacts
+                    .iter()
+                    .position(|c| c.at > start && legs.contains(&c.limb))
+            {
+                // One foot takes the highest rung half way across, the other as the body is over the ladder.
+                let first = &mut got.contacts[k];
+                first.at = first.at.min(mid);
+                let (leg, hold) = (first.limb.clone(), first.hold);
+                for other in legs.iter().filter(|l| **l != leg) {
+                    got.contacts.push(Contact {
+                        at: when(to[hi]),
+                        limb: other.clone(),
+                        hold,
+                    });
                 }
                 got.contacts.sort_by_key(|c| c.at);
             }
@@ -331,7 +351,7 @@ mod tests {
             .filter(|c| c.limb.as_str().contains("leg"))
             .map(|c| (c.at, c.hold.unwrap()))
             .collect();
-        // 1 m/s: the rungs at 0.25 to 1.3 s, one foot on the landing as it leaves the face, the other as it lands.
+        // 1 m/s: the rungs at 0.25 to 1.3 s, one foot on the landing half way across, the other as it lands.
         let want = [
             (0, 0),
             (0, 0),
@@ -339,11 +359,36 @@ mod tests {
             (600_000, 2),
             (950_000, 3),
             (1_300_000, 4),
-            (1_500_000, 5),
+            (1_950_000, 5),
             (2_400_000, 5),
         ];
         assert_eq!(feet, want);
         assert_eq!(c.lands(c.line[0], 0, S), 2_400_000);
+    }
+
+    /// Down again: over the edge backwards, both feet on the highest rung before the body goes down past it.
+    #[test]
+    fn a_climb_down_starts_with_both_feet_on_the_highest_rung() {
+        let c = Climb {
+            line: face().line.into_iter().rev().collect(),
+            holds: face().holds,
+        };
+        let l = read(&c, c.line[0], Some(S), 0);
+        let feet: Vec<_> = (l.contacts.iter())
+            .filter(|c| c.limb.as_str().contains("leg"))
+            .filter_map(|c| Some((c.at, c.hold?)))
+            .collect();
+        let want = [
+            (0, 5),
+            (0, 5),
+            (450_000, 4),
+            (900_000, 4),
+            (1_450_000, 3),
+            (1_800_000, 2),
+            (2_150_000, 1),
+            (2_400_000, 0),
+        ];
+        assert_eq!(feet, want);
     }
 
     /// Held up part-way: feet and hands stay on the rungs there, and as it goes on it starts from the one it is on.

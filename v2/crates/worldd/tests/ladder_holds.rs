@@ -305,12 +305,18 @@ fn climb(how: Ladder, up: bool) {
         );
     }
     let at = |t: i64| on.iter().min_by_key(|(n, _)| (n - t).abs()).unwrap().1;
+    // Going down off a face the feet are on its highest rung as the body comes over it, before it goes down past it.
+    let first = c.line.iter().rposition(|h| h.y < place.y - 50_000);
     let mut stepped = 0;
     for (t, limb, hold) in &c.contacts {
         let (Some(k), true) = (hold, limb.contains("leg")) else {
             continue;
         };
-        if *k == 0 || *k + 1 == c.line.len() || *t == c.start {
+        if *k == 0
+            || *k + 1 == c.line.len()
+            || *t == c.start
+            || (!up && how != Ladder::Leans && hold == &first)
+        {
             continue;
         }
         let (h, p) = (c.line[*k], at(*t));
@@ -331,7 +337,10 @@ fn climb(how: Ladder, up: bool) {
             "{what}: {limb} {off} µm from the body"
         );
     }
-    assert!(stepped >= 8, "{what}: {stepped} rungs stepped on");
+    // Every rung under the landing, less the highest going down off a face (above).
+    let under = rungs.iter().filter(|h| h.y < place.y - 50_000).count();
+    let all = under - usize::from(!up && how != Ladder::Leans);
+    assert_eq!(stepped, all, "{what}: rungs stepped on");
     // At any time each hand is on a rung in its reach over the feet, or free; once it has landed no hand holds.
     let mut hands = 0;
     for (t, p) in &on {
