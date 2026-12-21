@@ -11,14 +11,19 @@ use worldd::assembly::in_slot;
 
 /// How many crews wait at once.
 const CREWS: usize = 10;
+/// The answer each of them gets: its put's own, once its search found no other place. A crew that has not come so far
+/// says another reason (it settles, it is held up on its way), which is no answer.
+const ANSWER: &str = "part.way-blocked";
 
 /// What one run of the world came to.
 struct Figures {
     /// The going build, from its last join to its last place filled, ticks.
     build: i64,
     places: usize,
-    /// For each waiting crew: from its part lifted to the reason its build says, ticks, and that reason.
-    waits: Vec<Option<(i64, String)>>,
+    /// For each waiting crew: from its part lifted to its [`ANSWER`], ticks.
+    waits: Vec<Option<i64>>,
+    /// Each other reason a waiting crew's build gave, in order.
+    others: Vec<Vec<String>>,
     health: J,
 }
 
@@ -182,7 +187,8 @@ fn world(tag: &str, crews: usize) -> Figures {
 
     // Until the going build is done and every other has said why it waits.
     let mut lifted: Vec<Option<i64>> = vec![None; crews];
-    let mut waits: Vec<Option<(i64, String)>> = vec![None; crews];
+    let mut waits: Vec<Option<i64>> = vec![None; crews];
+    let mut said: Vec<Vec<String>> = vec![Vec::new(); crews];
     let mut cursor = 0;
     let mut done = None;
     while world_since(&w, from) < Duration::from_secs(150) {
@@ -212,10 +218,15 @@ fn world(tag: &str, crews: usize) -> Figures {
                                 Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
                                 _ => String::new(),
                             };
-                            if let (Some(at), false, None) =
-                                (lifted[n], text(2).is_empty(), &waits[n])
-                            {
-                                waits[n] = Some((tick - at, text(2)));
+                            match (lifted[n], text(2).as_str()) {
+                                (_, "") => {}
+                                (Some(at), ANSWER) => {
+                                    waits[n].get_or_insert(tick - at);
+                                }
+                                (_, other) if !said[n].iter().any(|s| s == other) => {
+                                    said[n].push(other.to_owned());
+                                }
+                                _ => {}
                             }
                         }
                         _ => {}
@@ -256,6 +267,7 @@ fn world(tag: &str, crews: usize) -> Figures {
         build: done.unwrap_or(world_tick(&w) - from),
         places,
         waits,
+        others: said,
         health,
     }
 }
@@ -315,7 +327,7 @@ fn secs(ticks: i64) -> f64 {
     ticks as f64 * TICK_US as f64 / 1e6
 }
 
-/// The build beside them ends as soon as alone (within a fiftieth), every crew has its answer within twice the time one
+/// The build beside them ends as soon as alone (within a fiftieth), every crew has its [`ANSWER`] within twice the time one
 /// waiting crew takes, and the builds' work in a tick stays under [`WORK_MOST`]. The longest whole tick is in the row
 /// and has no limit: it is the machine's time, which a shared runner also gives to others.
 #[test]
@@ -340,11 +352,18 @@ fn ten_crews_that_wait_and_one_build_that_goes_on() {
     if among.build > alone.build + alone.build / 50 {
         faults.push(format!("it took {:.1} s alone", secs(alone.build)));
     }
-    let one = single.waits[0].as_ref().map(|w| w.0);
-    let waits: Vec<i64> = among.waits.iter().flatten().map(|w| w.0).collect();
+    let one = single.waits[0];
+    let waits: Vec<i64> = among.waits.iter().flatten().copied().collect();
     let longest = waits.iter().copied().max().unwrap_or(0);
     if waits.len() < CREWS {
-        faults.push(format!("{} of {CREWS} crews had an answer", waits.len()));
+        let others: BTreeSet<&String> = (among.waits.iter().zip(&among.others))
+            .filter(|(w, _)| w.is_none())
+            .flat_map(|(_, said)| said)
+            .collect();
+        faults.push(format!(
+            "{} of {CREWS} crews had {ANSWER}, the rest said {others:?}",
+            waits.len()
+        ));
     }
     if one.is_none_or(|one| longest > 2 * one) {
         faults.push(format!(
