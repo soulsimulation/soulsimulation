@@ -212,7 +212,11 @@ mod tests {
             // 2x4 and a sheet over the top. A part above its standing reach is refused to a body, so none is asked.
             let most = crate::slots::standing_reach(h.build);
             let heights = [551, 1_050, 1_094, 1_152, 1_514, 1_644, 1_825, 1_946, 2_000];
-            for up in heights.map(|mm| mm * 1000).into_iter().filter(|up| *up <= most) {
+            for up in heights
+                .map(|mm| mm * 1000)
+                .into_iter()
+                .filter(|up| *up <= most)
+            {
                 let what = format!("{:?} at {up}", h.build.size);
                 let said = hands(h, up, near, None).unwrap_or_else(|| panic!("{what}: no hand"));
                 for p in said {
