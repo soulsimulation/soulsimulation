@@ -158,6 +158,9 @@ pub const AT_DETOUR: i64 = 100_000;
 const ROUND: [(i64, i64); 5] = [(0, 1000), (500, 866), (707, 707), (866, 500), (940, 342)];
 /// The most points one way round a body takes (#9252): once round it, at 30 degrees each.
 const ROUND_MOST: u32 = 12;
+/// The most ways round one body at rest, or steps back from it, a walk takes on a leg while the bodies at rest about it
+/// stand as they stood (#9252): then it stands before that body, and does not go to and fro.
+const TRIES: u32 = 3;
 /// How far beyond two radii a way round passes a body at rest, µm.
 pub const PASS: i64 = 100_000;
 /// A walker the mover slid along a ground edge is taken to walk along it this many ticks.
@@ -241,6 +244,9 @@ pub struct Route {
     exit: Option<Vec3>,
     /// The body its way round goes round (#9252). Set with a detour, and ends with it.
     round: Option<Round>,
+    /// Since the first way round on this leg (its number): the bodies at rest seen near, where each stood, and the ways
+    /// round it and steps back from it taken (#9252). Forgotten once one of them has moved, which may open a way.
+    tried: (usize, Vec<(Id, Vec3, u32)>),
     /// The bodies near and how many ticks in a row each has been seen at rest.
     resting: Vec<(Id, u32)>,
     /// A body it stepped back from, to find a way round once back.
@@ -322,6 +328,7 @@ impl Route {
             detour: None,
             exit: None,
             round: None,
+            tried: (0, Vec::new()),
             resting: Vec::new(),
             retry: None,
             giving: None,
@@ -1621,6 +1628,30 @@ impl Skill for Route {
                 (n.id, k.saturating_add(1))
             })
             .collect();
+        // #9252: what it tried round the bodies at rest stands while they do.
+        if !self.tried.1.is_empty() {
+            let moved =
+                self.tried.0 != self.leg
+                    || self.tried.1.iter().any(|(i, q, _)| {
+                        match near.iter().find(|n| n.id == *i) {
+                            Some(n) => n.position != *q || n.velocity != Vec3::ZERO,
+                            None => len([p.x - q.x, p.z - q.z]) < RANGE / 2,
+                        }
+                    });
+            if moved {
+                self.tried.1.clear();
+            } else {
+                for n in &near {
+                    let stands = self
+                        .resting
+                        .iter()
+                        .any(|(i, k)| *i == n.id && *k >= STANDING);
+                    if stands && !self.tried.1.iter().any(|(i, ..)| *i == n.id) {
+                        self.tried.1.push((n.id, n.position, 0));
+                    }
+                }
+            }
+        }
         // Back from a step back: a way round the body it stepped back from, from here (never back again).
         if self.detour.is_none()
             && let Some(b) = self.retry.take()
@@ -1629,6 +1660,7 @@ impl Skill for Route {
             self.detour = Some((s, self.leg, DETOUR_TICKS));
             self.exit = exit;
             self.round = Some(Round::of(b, space(&b), (p, aim), s));
+            self.try_round(&b);
         }
         // Held by a body standing ahead: after DETOUR_AFTER ticks, a way round it (A2-2). Not while it gives way: it
         // stands for the one it named, and a step back would end the giving uncounted (#6775).
@@ -1758,12 +1790,16 @@ impl Skill for Route {
                                     }
                                 }
                             }
-                            self.detour = Some((s, self.leg, DETOUR_TICKS));
-                            self.exit = exit;
-                            self.round = (!back).then(|| Round::of(*b, space(b), (p, aim), s));
-                            self.yielding = None;
-                            // Stepped back: from there it looks for a way round the same body at once.
-                            self.retry = back.then_some(*b);
+                            // #9252: each way was tried and led back here: it stands, and the world's ladder ends it.
+                            if self.tries(b.id) < TRIES {
+                                self.detour = Some((s, self.leg, DETOUR_TICKS));
+                                self.exit = exit;
+                                self.round = (!back).then(|| Round::of(*b, space(b), (p, aim), s));
+                                self.yielding = None;
+                                self.try_round(b);
+                                // Stepped back: from there it looks for a way round the same body at once.
+                                self.retry = back.then_some(*b);
+                            }
                         }
                     }
                 }
@@ -1964,7 +2000,7 @@ impl Route {
         let stays = near
             .iter()
             .all(|n| n.id != r.at.id || (n.position == b && n.velocity == Vec3::ZERO));
-        if !stays || r.points >= ROUND_MOST || len([to.x - b.x, to.z - b.z]) < r.space {
+        if !stays || len([to.x - b.x, to.z - b.z]) < r.space {
             return None;
         }
         let from = host.body();
@@ -1975,15 +2011,38 @@ impl Route {
             return None;
         }
         r.points += 1;
-        loop {
+        while r.points <= ROUND_MOST {
             if let Some(s) = self.point_round(host, p, (b, r.space), r.side, near, spacing) {
                 self.round = Some(r);
                 return Some(s);
             }
             if r.turned {
-                return None;
+                break;
             }
             (r.side, r.turned) = (-r.side, true);
+        }
+        // Once round it, or as far as it goes by either side, and no way on: it is not tried again as things stand.
+        if let Some(t) = self.tried.1.iter_mut().find(|t| t.0 == r.at.id) {
+            t.2 = TRIES;
+        }
+        None
+    }
+
+    /// The ways round body `id` and steps back from it taken on this leg as things stand (#9252).
+    fn tries(&self, id: Id) -> u32 {
+        self.tried
+            .1
+            .iter()
+            .find(|(i, ..)| *i == id)
+            .map_or(0, |(.., k)| *k)
+    }
+
+    /// One more way round `b`, or step back from it, is taken (#9252).
+    fn try_round(&mut self, b: &Near) {
+        self.tried.0 = self.leg;
+        match self.tried.1.iter_mut().find(|(i, ..)| *i == b.id) {
+            Some(t) => t.2 += 1,
+            None => self.tried.1.push((b.id, b.position, 1)),
         }
     }
 

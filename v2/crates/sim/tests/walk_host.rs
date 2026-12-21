@@ -484,6 +484,18 @@ fn a_walker_goes_round_a_row_of_standing_bodies() {
 /// beyond the body is open. The walker goes round the body, in both directions, and loses under 4 s by it.
 #[test]
 fn a_walker_goes_round_a_body_that_closes_the_way_at_a_corner() {
+    round_a_corner(&[250], 80);
+}
+
+/// #9252: the same with a second body beside the first, farther from the corner, and no room between the two.
+#[test]
+fn a_walker_goes_round_two_bodies_side_by_side_that_close_the_way_at_a_corner() {
+    round_a_corner(&[250, 800], 160);
+}
+
+/// Round the corner of a house where bodies stand, each this many mm beyond where a walker alone passes it, with at
+/// most `more` ticks lost.
+fn round_a_corner(off: &[i64], more: u64) {
     const M: i64 = 1_000_000;
     let (t, nodes) = town();
     let ground = nodes["ground"];
@@ -499,7 +511,7 @@ fn a_walker_goes_round_a_body_that_closes_the_way_at_a_corner() {
     // Alone, it passes the corner as near as the ground lets it.
     let mut alone = Walk::new(t);
     alone.add(id(1), ground, one, ground, other);
-    let (mut near, mut took) = (one, 0);
+    let (mut near, mut took) = (one, 0u64);
     while !alone.runner.runs.is_empty() && took < 600 {
         alone.tick();
         took += 1;
@@ -513,14 +525,19 @@ fn a_walker_goes_round_a_body_that_closes_the_way_at_a_corner() {
         common::dist(near, corner) / 1000
     );
     let l = common::dist(near, corner).max(1);
-    let holder = Vec3::new(
-        near.x + (near.x - corner.x) * 250_000 / l,
-        0,
-        near.z + (near.z - corner.z) * 250_000 / l,
-    );
+    let out = |mm: i64| {
+        Vec3::new(
+            near.x + (near.x - corner.x) * mm * 1000 / l,
+            0,
+            near.z + (near.z - corner.z) * mm * 1000 / l,
+        )
+    };
+    let holder = out(off[0]);
     for (from, to) in [(one, other), (other, one)] {
         let mut w = Walk::new(town().0);
-        w.stand(id(2), ground, holder);
+        for (k, mm) in off.iter().enumerate() {
+            w.stand(id(2 + k as u64), ground, out(*mm));
+        }
         w.add(id(1), ground, from, ground, to);
         let mut n = 0;
         while !w.runner.runs.is_empty() && n < 600 {
@@ -550,7 +567,7 @@ fn a_walker_goes_round_a_body_that_closes_the_way_at_a_corner() {
             "Done",
             "it arrives"
         );
-        assert!(n - took <= 80, "{n} ticks, {took} alone");
+        assert!(n - took <= more, "{n} ticks, {took} alone");
     }
 }
 

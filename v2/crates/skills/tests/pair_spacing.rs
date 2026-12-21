@@ -328,3 +328,31 @@ fn a_place_beyond_a_narrow_gap_is_approached_from_the_open_side() {
         assert!(!g.fields.contains_key(&F_SHORT));
     }
 }
+
+/// #9252: one stands in the only way on, a strip with no room to pass, far short of the goal. The walker tries a few
+/// times and then stands before it, for the world to say so: it does not go to and fro.
+#[test]
+fn a_walker_whose_only_way_is_shut_stands_and_does_not_pace() {
+    let mut ground = Ground::new(1, x(0), x(4_000_000), Some(560_000));
+    ground.width = 100_000;
+    let mut route = sent(x(20_000_000));
+    let mut moved = Vec::new();
+    for _ in 0..600 {
+        let from = ground.at;
+        assert_eq!(
+            route.step(&mut ground),
+            Progress::Going,
+            "far from its goal"
+        );
+        ground.now += TICK;
+        moved.push(gap(from, ground.at));
+    }
+    let late: i64 = moved[300..].iter().sum();
+    println!("in its last 15 s it moved {late} um, at {:?}", ground.at);
+    assert!(late <= 50_000, "it stands: {late} um in 15 s");
+    assert!(
+        ground.at.x > 3_000_000,
+        "before the one in its way: {:?}",
+        ground.at
+    );
+}
