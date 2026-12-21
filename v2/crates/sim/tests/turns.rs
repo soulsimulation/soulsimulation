@@ -1663,3 +1663,62 @@ fn i7664_two_reaching_a_links_two_ends_in_one_tick_land_two_radii_apart() {
         "two reaching the stair's two ends at once came within two radii: {nearest:?}"
     );
 }
+
+fn trial_seeds(from: u64) {
+    let t = std::time::Instant::now();
+    for seed in from..from + 10 {
+        let r = swap(seed, true, false, true);
+        println!("SEED {seed} arrived {} {}", r.arrived, r.line("swap"));
+    }
+    println!("SEEDS from {from}: {} s", t.elapsed().as_secs());
+}
+
+#[test]
+fn trial_seeds_0() {
+    trial_seeds(1);
+}
+
+#[test]
+fn trial_seeds_1() {
+    trial_seeds(11);
+}
+
+#[test]
+fn trial_seeds_2() {
+    trial_seeds(21);
+}
+
+#[test]
+fn trial_seeds_3() {
+    trial_seeds(31);
+}
+
+#[test]
+fn trial_seeds_4() {
+    trial_seeds(41);
+}
+
+#[test]
+fn trial_seeds_5() {
+    trial_seeds(51);
+}
+
+#[test]
+fn trial_seeds_6() {
+    trial_seeds(61);
+}
+
+#[test]
+fn trial_seeds_7() {
+    trial_seeds(71);
+}
+
+#[test]
+fn trial_seeds_8() {
+    trial_seeds(81);
+}
+
+#[test]
+fn trial_seeds_9() {
+    trial_seeds(91);
+}
