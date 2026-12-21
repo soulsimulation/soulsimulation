@@ -1322,6 +1322,25 @@ impl Town {
         map.may_reach(a.piece, b.piece)
     }
 
+    /// Where a walk of `body` to the point `to` of floor `node` (µm, its frame) ends (#9184): dry ground there for its
+    /// size, on the part of the map it stands on (a walk joins them, [`Map::may_reach`]; not asked of a body off the map,
+    /// one in a seat) and clear of every doorway and stair, at the ground's own height. None otherwise. Lookups alone,
+    /// no route search.
+    pub fn walk_spot(&self, body: &Body, node: Id, to: Vec3) -> Option<Vec3> {
+        let size = self.size_of(body.id);
+        let (map, _, buildings, _) = self.geometry(size).ok()?;
+        let passages = match size {
+            Size::Standard => &self.passages,
+            _ => &self.classes.get(&size)?.passages,
+        };
+        let start = map.spot_near(node_of(body), body.pose.position, AT_EDGE);
+        let end = map.spot(node, to)?;
+        let p = Vec3::new(end.at[0] * 1000, end.at[1] * 1000, end.at[2] * 1000);
+        (start.is_none_or(|s| map.may_reach(s.piece, end.piece))
+            && !in_passage_indexed(buildings, passages, self.ground, node, p, None))
+        .then_some(p)
+    }
+
     /// Keep active followers the same distance from strangers as walkers. Memberships come from the live
     /// activity tree, not this map snapshot; a shared activity exempts only that pair. This changes controller
     /// inputs, never poses. The mover probes the proposed input before it is handed to the real controller.

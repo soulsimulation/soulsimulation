@@ -3102,6 +3102,7 @@ fn an_activity_nodes_fields_each_take_their_own_number_with_the_worlds_own() {
         carry::F_LOAD,
         carry::F_SET_DOWN,
         carry::F_HELD,
+        carry::F_FLOOR,
         sim::activity::F_MEMBER_SCOPE,
         sim::activity::F_MEMBER_WAIT,
         F_PARKED_LEAVES,
