@@ -4983,6 +4983,20 @@ impl Engine {
                         _ => return Err(refusal("part-joins", "parameter 4: ids")),
                     };
                     // #9186: one crew's search goes on in a tick, each in turn; any other put is worked on at once.
+                    fn cpu() -> i64 {
+                        let t = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+                        t.tv_sec * 1_000_000 + t.tv_nsec / 1000
+                    }
+                    struct Timed(&'static str, std::time::Instant, i64);
+                    impl Drop for Timed {
+                        fn drop(&mut self) {
+                            let us = self.1.elapsed().as_micros();
+                            if us > 500 {
+                                eprintln!("TIMED {} {us} us cpu {}", self.0, cpu() - self.2);
+                            }
+                        }
+                    }
+                    let _timed = Timed("put", std::time::Instant::now(), cpu());
                     if asm.waits_turn(activity, (to, slot), from.0, &carriers, now) {
                         return Err(refusal(crate::assembly::SEARCHING, show(activity)));
                     }
