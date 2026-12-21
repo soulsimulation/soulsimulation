@@ -1972,6 +1972,8 @@ struct Search {
     refused: std::cell::Cell<usize>,
     /// Its answer, once it has one.
     found: Option<Option<Vec3>>,
+    /// The part has no place to be fed from either, as it was first asked while this search went on (#9239).
+    unfed: bool,
 }
 
 /// For how many ticks a crew that asked for its turn is waited for (#9186): one that asks only every other tick keeps
@@ -4339,19 +4341,30 @@ impl Assembly {
                                     Ok(p) => p,
                                     // #9239: a build's crew too far off for any feed does not stand and wait for a
                                     // long search: with a place to feed it from it goes there, and its put is judged
-                                    // anew where it arrives. The search is needed no more.
-                                    Err(_)
-                                        if on_plan(from.0, end.0) > i128::from(feed.most)
+                                    // anew where it arrives. The search is needed no more. Asked once a search: the
+                                    // answer is as dear as some of its tries.
+                                    Err(goes_on)
+                                        if goes_on.name == SEARCHING
+                                            && on_plan(from.0, end.0) > i128::from(feed.most)
                                             && crate::engine::steps::member_parent(
                                                 tree, activity,
                                             )
                                             .is_some()
-                                            && whence().is_some() =>
+                                            && self
+                                                .searches
+                                                .get(&activity)
+                                                .is_some_and(|s| !s.unfed) =>
                                     {
+                                        if whence().is_none() {
+                                            if let Some(s) = self.searches.get_mut(&activity) {
+                                                s.unfed = true;
+                                            }
+                                            return Err(goes_on);
+                                        }
                                         self.searches.remove(&activity);
                                         None
                                     }
-                                    Err(goes_on) => return Err(goes_on),
+                                    Err(why) => return Err(why),
                                 }
                             }
                             _ => None,
@@ -5584,6 +5597,7 @@ impl Assembly {
                 next: 0,
                 refused: std::cell::Cell::new(0),
                 found: None,
+                unfed: false,
             };
             searches.insert(activity, search);
         }
