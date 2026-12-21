@@ -1226,10 +1226,11 @@ fn i8906_a_rider_is_where_its_ride_has_it_after_a_restart_mid_ride() {
 }
 
 /// #9166: what a Soul leaves on a moving ride while the world catches up stays on its seat, as the leave had it. Two
-/// Souls board, the cable car at its valley station and the wheel at its platform, each with a bowl. The clock is then
-/// moved on in one step to when the car runs up and the gondola is away from the platform, and both leave: the leaves
-/// are taken in the first of the ticks the world owes, by the clock, and the rest of them start while both rides stood
-/// where riders get off. Before, those ticks put both bowls down there, at stops their seats had left.
+/// Souls board, the cable car at its valley station and the wheel at its platform, each with a bowl. Each in turn leaves
+/// while the world is held still from the last seconds of its ride's stand until the ride is away. Woken, the
+/// world owes the ticks of that time: it takes the leave in the first of them, by the clock, and the rest of the stand's
+/// still start while the ride stood where riders get off. Before, those ticks put the bowl down there, at a stop its
+/// seat had left.
 #[test]
 fn i9166_what_is_left_on_a_ride_while_the_world_catches_up_stays_on_its_seat() {
     use replica::schedule::F_SEAT_COURSES;
@@ -1237,6 +1238,9 @@ fn i9166_what_is_left_on_a_ride_while_the_world_catches_up_stays_on_its_seat() {
     use sim::courses::Table;
     const S: i64 = 1_000_000;
     const RIDES: [&str; 2] = ["big_wheel", "cable_car"];
+    /// How much of its stand a ride has left as the world is held, s, and for how long it is held.
+    const ENDS: i64 = 8;
+    const HELD: Duration = Duration::from_secs(11);
     // The rides' runs as a world writes them; then a new world of the same facts, its clock stepped.
     let d = scratch("i9166");
     let (dir, _, things) = seeded(&d);
@@ -1274,9 +1278,11 @@ fn i9166_what_is_left_on_a_ride_while_the_world_catches_up_stays_on_its_seat() {
         .map(|s| s * S)
         .find(|s| {
             let at = answers::now() + s;
-            left(&runs["cable_car"][&1].1, at)
-                .is_some_and(|(k, w)| k == 0 && (60..120).contains(&w))
-                && left(&runs["big_wheel"][&1].1, at).is_some_and(|(_, w)| (80..120).contains(&w))
+            let cable = left(&runs["cable_car"][&1].1, at).filter(|(k, _)| *k == 0);
+            let wheel = left(&runs["big_wheel"][&1].1, at);
+            cable.zip(wheel).is_some_and(|((_, c), (_, w))| {
+                (40..60).contains(&c) && (c + 30..c + 60).contains(&w)
+            })
         })
         .expect("a moment when both stand");
     let d = scratch("i9166-stepped");
@@ -1302,64 +1308,53 @@ fn i9166_what_is_left_on_a_ride_while_the_world_catches_up_stays_on_its_seat() {
         assert_eq!(on, *ride, "aboard the {name}");
         slot.expect("in a seat")
     };
-    let (ring, turns) = &runs["big_wheel"][&seat(&wheel)];
+    let (_, turns) = &runs["big_wheel"][&seat(&wheel)];
     let (_, line) = &runs["cable_car"][&seat(&cable)];
-    // Off its platform: between stops, or standing aloft.
-    let away = |at: i64| {
-        left(turns, at).is_none_or(|(k, _)| ring.stations[k].at.y > 3_000_000)
-            && line.at(at).expect("on its run").1 != Vec3::ZERO
-            && line.next(at, None, 1)[0].station == 1
-    };
-    let at = answers::now() + step;
-    let stand = |t: &Table| left(t, at).map_or(0, |(_, w)| w);
-    println!(
-        "#9166 the step: the wheel stands {} s more, the cable car {} s",
-        stand(turns),
-        stand(line)
-    );
-    assert!(
-        stand(turns) >= 20 && stand(line) >= 20,
-        "both stand for 400 ticks and more, all owed at the step"
-    );
-    let on = (1..1_200)
-        .find(|s| (0..=20).all(|k| away(at + (s + k) * S)))
-        .expect("a moment when both are away for 20 s");
-    let step = step + on * S;
-    std::fs::write(&file, step.to_string()).unwrap();
     let now = || answers::now() + step;
-    let gone = [wheel, cable].map(|(mut soul, _, name, ride, bowl)| {
-        std::thread::spawn(move || {
+    let hold = |how: &str| {
+        let pid = served.0.id().to_string();
+        let sent = Command::new("kill").args([how, &pid]).status();
+        assert!(sent.expect("kill").success(), "{how}");
+    };
+    let mut faults = Vec::new();
+    for ((mut soul, _, name, ride, bowl), t) in [(cable, line), (wheel, turns)] {
+        let stands = |at: i64| left(t, at).map_or(0, |(_, w)| w);
+        assert!(stands(now()) > ENDS, "the {name} stands yet");
+        let (stop, _) = left(t, now()).expect("it stands");
+        while stands(now()) > ENDS {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        hold("-STOP");
+        let from = now();
+        let leave = std::thread::spawn(move || {
             soul.act(answers::LEAVE, None, BTreeMap::new())
                 .expect("a leave is never refused");
-            (name, ride, bowl)
-        })
-    });
-    let gone = gone.map(|t| t.join().expect("left"));
-    println!("#9166 the clock {on} s on: both left at {}", now());
-    // The owed ticks run on: five seconds of the clock's, both rides away all the while.
-    let mut faults = BTreeMap::new();
-    let from = answers::now();
-    while answers::now() - from < 5 * S {
-        for (name, ride, bowl) in &gone {
-            let put = last_put(&dir, *bowl);
-            if put.is_none_or(|(on, _)| on != *ride) {
-                faults.insert(
-                    *name,
-                    format!("{name}: the bowl at {put:?}, not on its seat"),
-                );
+        });
+        std::thread::sleep(HELD);
+        hold("-CONT");
+        let woke = now();
+        leave.join().expect("left");
+        println!(
+            "#9166 the {name} stood {} s more; held {} ms",
+            stands(from),
+            (woke - from) / 1000
+        );
+        // Five seconds of the clock's, the ride away all the while.
+        while now() - woke < 5 * S {
+            let away = left(t, now()).is_none_or(|(k, _)| k != stop);
+            assert!(away, "the {name} has left where riders get off");
+            let put = last_put(&dir, bowl);
+            if put.is_none_or(|(on, _)| on != ride) {
+                faults.push(format!("{name}: the bowl at {put:?}, not on its seat"));
+                break;
             }
+            std::thread::sleep(Duration::from_millis(100));
         }
-        std::thread::sleep(Duration::from_millis(100));
     }
     println!("#9166 off their seats: {faults:?}");
-    assert!(away(now()), "read while both were away");
     drop(served);
     let _ = std::fs::remove_dir_all(&d);
-    assert!(
-        faults.is_empty(),
-        "{}",
-        faults.into_values().collect::<Vec<_>>().join("\n")
-    );
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
 }
 
 /// #9010: a bowl left on the cable car on its way up, in a world seeded without the things in `skip`: its folders, the
