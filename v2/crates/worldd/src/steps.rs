@@ -4742,8 +4742,9 @@ impl Engine {
                     body,
                     node,
                     at,
+                    kept,
                 }) if *join == m.intent => {
-                    given_up = Some((*at, off_place(*body, *node, *at)));
+                    given_up = Some((*at, off_place(*body, *node, *at, kept)));
                 }
                 _ => {}
             }
