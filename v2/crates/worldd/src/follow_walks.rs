@@ -30,21 +30,12 @@ pub const WALKS_MOST: u32 = 3;
 /// The followers the world is walking after their leaders, and how each walk ended.
 #[derive(Default)]
 pub struct Walks {
-    /// By follower: its walk (by intent), its order's intent, and the node and the point there (where its leader
-    /// stood) the walk was sent to.
-    going: BTreeMap<Id, (Id, Id, Id, Vec3)>,
+    /// By follower: its walk (by intent), its order's intent and the node the walk was sent to.
+    going: BTreeMap<Id, (Id, Id, Id)>,
     /// How each of those walks ended, as the bodies' step said, until it is read.
     ended: BTreeMap<Id, Result<(), String>>,
     /// By follower: the walks in a row that ended short of their node, and its order's intent.
     tries: BTreeMap<Id, (u32, Id)>,
-}
-
-/// A leader this far from where its follower's walk was sent, µm, has walked on.
-const MOVED_ON: i64 = 200_000;
-
-/// How far apart two points of one floor are on the plan, µm.
-fn apart(a: Vec3, c: Vec3) -> i64 {
-    (i128::from(a.x - c.x).pow(2) + i128::from(a.z - c.z).pow(2)).isqrt() as i64
 }
 
 /// Where `body` stands, when it stands on a floor: that floor's node and its point there.
@@ -76,7 +67,7 @@ impl Walks {
     /// The bodies' moves that ended this tick: those that were the world's walks after a leader are kept to read.
     pub fn ended(&mut self, ends: &[(Id, Result<(), String>)]) {
         for (id, how) in ends {
-            if self.going.values().any(|(w, ..)| w == id) {
+            if self.going.values().any(|(w, _, _)| w == id) {
                 self.ended.insert(*id, how.clone());
             }
         }
@@ -87,13 +78,11 @@ impl Walks {
     /// orders.
     pub fn keep(&mut self, b: &mut Bodies, mut mint: impl FnMut() -> Option<Id>, now: Micros) {
         let mut done: Vec<Id> = Vec::new();
-        // Followers beside their leaders whose walk ended on their leader's node, still far from it: walked again.
-        let mut again: Vec<Id> = Vec::new();
-        for (follower, (walk, order, sent, sent_at)) in std::mem::take(&mut self.going) {
+        for (follower, (walk, order, sent)) in std::mem::take(&mut self.going) {
             let how = self.ended.remove(&walk);
-            let (leader, beside) = match b.orders.open(follower) {
+            let leader = match b.orders.open(follower) {
                 Some(o) if o.intent == order && b.orders.paused(follower) => match o.what {
-                    What::Follow { leader, beside, .. } => (leader, beside.is_some()),
+                    What::Follow { leader, .. } => leader,
                     _ => continue,
                 },
                 // Ended while it walked (a cancel, its expiry, its leader gone): the walk stops where it is.
@@ -116,24 +105,14 @@ impl Walks {
                 continue;
             }
             if b.moving(follower) == Some(walk) {
-                self.going.insert(follower, (walk, order, sent, sent_at));
+                self.going.insert(follower, (walk, order, sent));
                 continue;
             }
             done.push(follower);
-            let (stood, led) = (standing(b, follower), standing(b, leader));
-            let here = stood.map(|s| s.0);
-            if here.is_some() && here == led.map(|s| s.0) {
+            let here = standing(b, follower).map(|s| s.0);
+            if here.is_some() && here == standing(b, leader).map(|s| s.0) {
                 self.tries.remove(&follower);
-                // A follower beside its leader takes its place up again near it. Its walk went to where the leader
-                // stood when it was sent; the leader walked on meanwhile and is out of the place's reach
-                // (`skills::close::LET_GO`): walked after it again, to where it stands now, as often as it walks on.
-                // A leader that has not moved is as near as a walk brings it.
-                let far = |(f, l): (Vec3, Vec3)| {
-                    apart(f, l) > skills::close::LET_GO && apart(l, sent_at) > MOVED_ON
-                };
-                if beside && stood.zip(led).is_some_and(|(f, l)| far((f.1, l.1))) {
-                    again.push(follower);
-                } else if crate::orders::unpause(b, follower).is_err() {
+                if crate::orders::unpause(b, follower).is_err() {
                     crate::orders::end(b, follower, DISPLACED, now);
                 }
             } else if let Some(Err(why)) = how {
@@ -186,7 +165,7 @@ impl Walks {
                 }
                 continue;
             };
-            if here.0 == node && !again.contains(&follower) {
+            if here.0 == node {
                 // Paused, and its leader came back onto its node: the trail again.
                 self.tries.remove(&follower);
                 if paused && crate::orders::unpause(b, follower).is_err() {
@@ -216,7 +195,7 @@ impl Walks {
             )]);
             match started.into_iter().find(|(id, _)| *id == walk) {
                 Some((_, Ok(()))) => {
-                    self.going.insert(follower, (walk, order, node, point));
+                    self.going.insert(follower, (walk, order, node));
                 }
                 Some((_, Err(r))) => crate::orders::end(b, follower, r.name, now),
                 None => crate::orders::end(b, follower, sim::orders::NO_WAY, now),
