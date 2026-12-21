@@ -1166,6 +1166,9 @@ struct Stalled {
 struct Stalls {
     stalled: BTreeMap<Id, Stalled>,
     least: BTreeMap<Id, i64>,
+    /// #8717: the crews whose put was let begin and then turned back, since when, and why it last was. A put let
+    /// begin again does not end this: one that is turned back each time is never seated.
+    turned_back: BTreeMap<Id, (Micros, Stated)>,
 }
 
 impl Stalls {
@@ -1196,7 +1199,20 @@ impl Stalls {
         now - s.since >= s.bound
     }
 
+    /// [`Assembly::turned_back`].
+    fn turned_back(&mut self, activity: Id, now: Micros, why: Stated) {
+        let since = self.turned_back.get(&activity).map_or(now, |t| t.0);
+        self.turned_back.insert(activity, (since, why));
+    }
+
+    /// [`Assembly::given_up`].
+    fn given_up(&self, activity: Id, now: Micros) -> Option<Stated> {
+        let (since, why) = self.turned_back.get(&activity)?;
+        (now - since >= Stall::of(why.tested).1).then(|| why.clone())
+    }
+
     fn ended(&mut self, activity: Id) {
+        self.turned_back.remove(&activity);
         self.stalled.remove(&activity);
         self.least.remove(&activity);
     }
@@ -5013,9 +5029,10 @@ impl Assembly {
     }
 
     /// Crew `activity`, carrying its part `distance` µm on the plan from its place, was refused its put at `now` for
-    /// `cause` with how long that may last. Whether its time is up (#8717 part 1b). The count starts with the cause and starts again only when the part is nearer its place than it has ever
-    /// been in this crew's hands by more than `nearer`; another refusal of the same cause does not start it again,
-    /// and a pass on which no put is asked does not come here.
+    /// `cause` with how long that may last. Whether its time is up (#8717 part 1b). The count starts with the cause
+    /// and starts again only when the part is nearer its place than it has ever been in this crew's hands by more than
+    /// `nearer`; another refusal of the same cause does not start it again, and a pass on which no put is asked does
+    /// not come here.
     pub(crate) fn stalls(
         &mut self,
         activity: Id,
@@ -5027,7 +5044,25 @@ impl Assembly {
         self.stalls.refused(activity, now, cause, distance, nearer)
     }
 
-    /// Crew `activity`'s put was admitted: it is stalled no more.
+    /// Crew `activity`'s put was let begin and turned back at `now` (#8717), for `why`: on its way in, or as the map
+    /// with the part in its place was made. Counted from the first time in this crew's hands.
+    pub(crate) fn turned_back(&mut self, activity: Id, now: Micros, why: Refusal) {
+        let tested = self.tested(activity, &why);
+        let why = Stated {
+            refusal: why,
+            tested,
+        };
+        self.stalls.turned_back(activity, now, why);
+    }
+
+    /// Why crew `activity`'s put was last turned back, once it has been turned back for as long as that reason may last
+    /// ([`Stall::of`]): it is not asked again.
+    pub(crate) fn given_up(&self, activity: Id, now: Micros) -> Option<Stated> {
+        self.stalls.given_up(activity, now)
+    }
+
+    /// Crew `activity`'s put was admitted: it is refused no more. One turned back later is counted apart
+    /// ([`Assembly::turned_back`]).
     pub(crate) fn unstalled(&mut self, activity: Id) {
         self.stalls.stalled.remove(&activity);
     }
@@ -5363,6 +5398,36 @@ mod tests {
         assert!(!asm.refused(back, 23 * s, at_rest, 2_200_000, spot));
         asm.ended(back);
         assert!(!asm.refused(back, 40 * s, at_rest, 2_200_000, spot));
+    }
+
+    /// #8717: a put let begin and turned back is counted from the first time in the crew's hands, whatever is let begin
+    /// between: up after its reason's own time, with the reason it was last turned back for. The crew's end clears it.
+    #[test]
+    fn a_put_turned_back_each_time_is_given_up_after_its_reasons_time() {
+        let mut asm = Stalls::default();
+        let crew = Id::new(replica::ids::Scope([0x5a; 16]), 1).expect("an id");
+        let s = 1_000_000;
+        let none = |words: &str| Stated::from(refusal("no-route", words));
+        assert_eq!(asm.given_up(crew, 90 * s), None, "never turned back");
+        for t in 0..10 {
+            asm.turned_back(crew, 5 * s + t * 6 * s, none(&t.to_string()));
+            asm.stalled.remove(&crew);
+            assert_eq!(asm.given_up(crew, 5 * s + t * 6 * s), None, "{t}");
+        }
+        assert_eq!(asm.given_up(crew, 65 * s - 1), None);
+        assert_eq!(asm.given_up(crew, 65 * s), Some(none("9")));
+        // For what is at rest and cannot be carried away the time is that reason's.
+        let post = Stated {
+            tested: Some(Tested::AtRest {
+                thing: None,
+                loose: false,
+            }),
+            ..none("a post")
+        };
+        asm.turned_back(crew, 15 * s, post.clone());
+        assert_eq!(asm.given_up(crew, 15 * s), Some(post));
+        asm.ended(crew);
+        assert_eq!(asm.given_up(crew, 90 * s), None, "another crew's hands");
     }
 
     /// #8717 part 2: a body in the way, and a thing that can be carried away, are counted for a minute, a thing that

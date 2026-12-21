@@ -50,8 +50,8 @@ in the way, as long as it lasts (field 162, `souls:member-waiting`; the record i
 [entry-format.md](../soul-actions/entry-format.md), "What a member reads while a build waits"). After 10 s of world time
 for a thing nobody can carry away, or 60 s for a body, a loose thing or a reason that names neither, the world sets the
 part down by the ordinary lowering, says which place it passed over, and goes on to its next ready place. A lowering
-that is refused keeps the part held and is the wait until it is safe. Two waits have no such end: a member who has not
-yet come to its place, and a put that is let begin and then stops part way each time.
+that is refused keeps the part held and is the wait until it is safe. A put that is let begin and turned back each time
+is counted the same way, from the first time. One wait has no such end: a member who has not yet come to its place.
 
 Check which turn paths ordinary commands and construction can reach. The turn guards in #7881
 and the joint crew and load step in #7886 cover specific failures from #5851 and #6300. Keep the

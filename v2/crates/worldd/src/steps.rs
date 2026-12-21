@@ -1016,14 +1016,21 @@ impl Engine {
         let Ok(mut tree) = self.member_tree(live) else {
             return;
         };
-        let parent = self.activities.memberships().find_map(|(a, _, ms)| {
+        let work = self.activities.memberships().find_map(|(a, _, ms)| {
             let m = ms.first()?;
             if m.intent != id || self.follower_join(&tree, m.body, m.soul) != Some((a, id)) {
                 return None;
             }
-            member_parent(&tree, a)
+            Some((a, member_parent(&tree, a)?))
         });
-        if let Some(parent) = parent {
+        if let Some((crew, parent)) = work {
+            // #8717: a crew that still holds its part (its carry is not kept while the part is on its way in) had its
+            // put turned back.
+            if let Some(asm) = self.asm.as_mut()
+                && asm.held.contains_key(&crew)
+            {
+                asm.turned_back(crew, now, r.clone());
+            }
             let wait = self.refused_wait(&tree, parent, r.clone());
             self.build_wait(&mut tree, parent, Some(wait), now);
         }
@@ -3571,13 +3578,20 @@ impl Engine {
         } else {
             let asm = self.asm.as_mut().ok_or_else(stale)?;
             asm.approaches.remove(&crew);
-            asm.unstate(crew);
-            let put = BTreeMap::from([(1, plan.to_value()), (2, Value::Uint(slot))]);
-            let Err(r) = act(self, Verb::Put, put) else {
-                if let Some(asm) = self.asm.as_mut() {
-                    asm.unstalled(crew);
-                }
-                return Ok(None);
+            // #8717: a put let begin and turned back each time is not asked for ever.
+            let given_up = asm.given_up(crew, now);
+            let r = if let Some(why) = &given_up {
+                why.refusal.clone()
+            } else {
+                asm.unstate(crew);
+                let put = BTreeMap::from([(1, plan.to_value()), (2, Value::Uint(slot))]);
+                let Err(r) = act(self, Verb::Put, put) else {
+                    if let Some(asm) = self.asm.as_mut() {
+                        asm.unstalled(crew);
+                    }
+                    return Ok(None);
+                };
+                r
             };
             // #8717 part 1b: a put refused for what is at rest and cannot be carried away is counted from its first
             // refusal, and again only when the part is nearer its place than it has been. When its time is up the
@@ -3594,9 +3608,12 @@ impl Engine {
             // minute ([`crate::assembly::STALLED_CLEARABLE`]): the body may walk off or a Soul take the thing. So is a
             // refusal that states no fact: what would clear it is not known, and no crew holds its part for good.
             let asm = self.asm.as_mut().ok_or_else(stale)?;
-            let tested = asm.tested(crew, &r);
+            let tested = match &given_up {
+                Some(why) => why.tested,
+                None => asm.tested(crew, &r),
+            };
             let cause = crate::assembly::Stall::of(tested);
-            if asm.stalls(crew, now, cause, off, skills::route::AT_SPOT) {
+            if given_up.is_some() || asm.stalls(crew, now, cause, off, skills::route::AT_SPOT) {
                 act(self, Verb::SetDown, BTreeMap::new())?;
                 // Taken is not yet going down: where the part would rest is judged off the clock first, and a member's
                 // join is no open request, so nothing runs that set-down again but this pass, which asks it again.
