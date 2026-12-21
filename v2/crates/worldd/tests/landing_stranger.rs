@@ -1859,25 +1859,34 @@ fn a_body_on_the_goal_line_after_a_hold_up_is_kept_clear_and_not_moved() {
 /// under both ends or only under its long edge.
 #[test]
 fn i9306_a_restarted_crate_balances_or_moves_clear_before_it_comes_down() {
-    for (tag, edge) in [("crate-bridged", false), ("crate-edge", true)] {
-        let mut c = Case::new_with(tag, |d, text| {
-            if edge {
-                with_boxes(
-                    d,
-                    text,
-                    &[("shelf", p(4 * M + 240_000, 8 * M), [60, 650], 300)],
-                )
-            } else {
-                with_boxes(
-                    d,
-                    text,
-                    &[
-                        ("north", p(4 * M, 8 * M + 500_000), [200, 50], 300),
-                        ("south", p(4 * M, 8 * M - 500_000), [200, 50], 300),
-                    ],
-                )
-            }
-        });
+    for (tag, ledge, blocked) in [
+        ("crate-bridged", 0, false),
+        ("crate-near-ledge", 240_000, false),
+        ("crate-edge", 290_000, false),
+        ("crate-waits", 290_000, true),
+    ] {
+        let mut c = Case::setup(
+            tag,
+            |d, text| {
+                if ledge != 0 {
+                    with_boxes(
+                        d,
+                        text,
+                        &[("shelf", p(4 * M + ledge, 8 * M), [60, 650], 300)],
+                    )
+                } else {
+                    with_boxes(
+                        d,
+                        text,
+                        &[
+                            ("north", p(4 * M, 8 * M + 500_000), [200, 50], 300),
+                            ("south", p(4 * M, 8 * M - 500_000), [200, 50], 300),
+                        ],
+                    )
+                }
+            },
+            blocked,
+        );
         let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
         c.carry(Vec3::new(4 * M, 0, 0));
         let load = c.nodes["crate"];
@@ -1888,7 +1897,16 @@ fn i9306_a_restarted_crate_balances_or_moves_clear_before_it_comes_down() {
             (at.x - target.x).abs() < 50_000 && (at.z - target.z).abs() < 50_000,
             "{at:?}"
         );
+        if blocked {
+            c.walk(2, p(4 * M - 230_000, 8 * M));
+            assert!(under(c.at(2), at));
+        }
         c.restart();
+        if blocked {
+            assert_eq!(where_is(&c.w, load).0, Some(crew));
+            assert_eq!(where_is(&c.w, crew).2, at);
+            c.walk(2, p(M, 8 * M));
+        }
         let until = Instant::now() + Duration::from_secs(10);
         let (on, slot, rest) = loop {
             let record = where_is(&c.w, load);
@@ -1903,10 +1921,15 @@ fn i9306_a_restarted_crate_balances_or_moves_clear_before_it_comes_down() {
         };
         println!("{tag}: from {at:?} to {rest:?}");
         assert_eq!((on, slot), (Some(c.w.ground), None));
-        if edge {
-            // The nearest clear floor is west of the shelf.
+        if ledge == 290_000 {
+            // The nearest clear floor is 100 mm west.
             assert_eq!(rest.y, 0);
-            assert!(rest.x + 300_000 <= target.x + 180_000);
+            assert!(rest.x + 300_000 <= target.x + ledge - 60_000);
+        } else if ledge == 240_000 {
+            // At 200 mm east the centre lies above the shelf itself.
+            assert_eq!(rest.y, 300_000);
+            assert!((rest.x - target.x - ledge).abs() < 60_000);
+            assert!((rest.z - target.z).abs() < 650_000);
         } else {
             assert_eq!(rest, Vec3::new(at.x, 300_000, at.z));
         }
