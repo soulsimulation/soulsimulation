@@ -568,18 +568,38 @@ fn a_seated_beam_blocks_the_rear_sheet_worker() {
     closing::frames(&y, site, 2);
     let parent = join(&mut y, site, &[0, 1, 2, 3], 4);
     let w = &y.w;
-    let blocked = || reason(w, "souls:crew-held-up");
-    until(w, || blocked().is_some());
-    let (child, detail) = blocked().unwrap();
+    // #6034: its way is asked before it walks: with no room for the rear worker past the seated beam it is not sent
+    // there. It sets the sheet down where it was lifted, says who and what, and does not lift it again for that place.
+    let blocked = || reason(w, "carry-load-blocked");
+    until(w, || {
+        blocked().is_some() && phase(w, stock, "souls:set-down")
+    });
+    let (_, detail) = blocked().unwrap();
     let beam = in_slot(served_copy(w).0.tree(), site, y.slots["beam_low_r"]).unwrap();
-    let ms = [0, 1].map(|i| body_of(w, y.hands[i].soul));
-    for id in [ms[1], beam] {
-        assert!(detail.contains(&replica::world_model::show(id)), "{detail}");
-    }
-    let feet = ms.map(|id| body_at(w, id));
-    pass(w, Duration::from_secs(1));
-    assert_eq!(feet, ms.map(|id| body_at(w, id)));
-    assert_eq!(where_is(w, stock).0, Some(child));
+    let rear = body_of(w, y.hands[1].soul);
+    let said = replica::world_model::show;
+    let said = format!(
+        "{} would walk into {}, seated in {}",
+        said(rear),
+        said(beam),
+        said(site)
+    );
+    assert!(detail.contains(&said), "{detail}");
+    assert!(reason(w, "souls:crew-held-up").is_none());
+    until(w, || where_is(w, stock).0 == Some(w.ground));
+    let lifts = || {
+        (logged(w).iter().flat_map(|p| &p.effects))
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| {
+                ev.name.as_str() == "souls:carry-track"
+                    && ev.fields[&2] == stock.to_value()
+                    && matches!(&ev.fields[&3], Value::Text(t) if t.as_str() == "souls:lifted")
+            })
+            .count()
+    };
+    let before = lifts();
+    pass(w, Duration::from_secs(90));
+    assert_eq!(lifts(), before, "it is not lifted again for that place");
     assert!(!phase(w, stock, "souls:fit"));
     y.leave(1, parent);
     assert_eq!(tree_members(&y.w, parent), Some(3));
