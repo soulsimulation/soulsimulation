@@ -142,12 +142,23 @@ pub(super) fn place(
     author: (Id, Actor),
     ops: &[Op],
 ) -> BTreeMap<u64, Id> {
+    edit_from(w, socket, author, 1, ops)
+}
+
+/// [`place`] by a creator who has edited before, its first number `first`.
+pub(super) fn edit_from(
+    w: &Seeded,
+    socket: &Path,
+    author: (Id, Actor),
+    first: u64,
+    ops: &[Op],
+) -> BTreeMap<u64, Id> {
     let mut maker = connect_socket(socket);
     maker
         .set_read_timeout(Some(Duration::from_secs(60)))
         .unwrap();
     let mut basis = 0;
-    for seq in 1..=20 {
+    for seq in first..first + 20 {
         let bytes = edit_batch_intent(w, author.1, seq, basis, ops.to_vec());
         maker
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())

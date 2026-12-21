@@ -1,7 +1,7 @@
 //! #7793: the shipped single bay, its two frames and four beams put in by four joins from the rack battery's yard, is
 //! taken down again by four joins: what four Souls with real clients do, on the test clock. In that yard two of the
 //! beams lay inside the bay and two beyond its east side.
-use super::member_bay::{pinned, place, slot_kind, staging};
+use super::member_bay::{edit_from, pinned, place, slot_kind, staging};
 use super::*;
 use replica::world_model::{plain, show};
 use std::collections::BTreeSet;
@@ -15,6 +15,9 @@ struct Yard {
     beams: Vec<(String, Id, Vec3)>,
     bodies: Vec<Id>,
     apart: Id,
+    /// The creator of the yard, and the number of its next edit.
+    author: (Id, Actor),
+    edits: u64,
 }
 
 fn at(dx: i64, dz: i64) -> Vec3 {
@@ -174,7 +177,96 @@ impl Yard {
             beams,
             bodies,
             apart,
+            author,
+            edits: 100,
         }
+    }
+
+    /// The creator's edit of the yard.
+    fn edit(&mut self, op: Op) -> BTreeMap<u64, Id> {
+        self.edits += 100;
+        let socket = self.w.dir.join("s");
+        edit_from(&self.w, &socket, self.author, self.edits, &[op])
+    }
+
+    /// Waits until a crew has a beam in its hands with `down` of them on the ground: the beam, its crew and which of
+    /// the four are in it.
+    fn in_hands(&self, down: usize) -> (Id, Id, Vec<usize>) {
+        let from = world_tick(&self.w);
+        loop {
+            assert!(
+                world_since(&self.w, from) < Duration::from_secs(180),
+                "a beam in its crew's hands:{}",
+                self.seen()
+            );
+            pass(&self.w, Duration::from_millis(500));
+            if self.down().len() != down {
+                continue;
+            }
+            let (copy, _) = served_copy(&self.w);
+            for (_, id, _) in &self.beams {
+                let Some(on) = place_in(copy.tree(), self.w.ground, *id).0 else {
+                    continue;
+                };
+                let crew = who(&self.w, on);
+                if on != self.w.ground && crew.len() == 2 {
+                    let hand = |b: &Id| self.bodies.iter().position(|x| x == b).unwrap();
+                    return (*id, on, crew.iter().map(hand).collect());
+                }
+            }
+        }
+    }
+
+    /// The Souls `ks` leave the take-down; both are out, and answered so, within a minute.
+    fn leave(&mut self, ks: &[usize]) {
+        for k in ks {
+            self.hands[*k].send("activity:leave", self.apart, BTreeMap::new());
+        }
+        let asked = world_tick(&self.w);
+        let out = |y: &Yard| {
+            let there = who(&y.w, y.apart);
+            ks.iter().all(|k| !there.contains(&y.bodies[*k]))
+        };
+        while !out(self) {
+            assert!(
+                world_since(&self.w, asked) < Duration::from_secs(60),
+                "Souls {ks:?} (from 0) out of the take-down:{}",
+                self.seen()
+            );
+            pass(&self.w, Duration::from_secs(1));
+        }
+        println!("{ks:?} out after {:?}", world_since(&self.w, asked));
+        for k in ks {
+            let got = socket_end(&mut self.hands[*k].s);
+            assert_eq!(got.kind, 1, "Soul {} left: {got:?}", k + 1);
+        }
+    }
+
+    /// A sheet put down over where `beam` lay, and wide of it: once its crew has tried every place beside it, the
+    /// crew says that it cannot lay it. The sheet.
+    fn covered(&mut self, beam: Id, crew: Id) -> Id {
+        let lay = self.beams.iter().find(|b| b.1 == beam).unwrap().2;
+        let (_, rules) = served_copy(&self.w);
+        let sheet = on_ground(&self.w, &rules, "mars:plywood_sheet", (lay.x, lay.z));
+        let sheet = self.edit(sheet)[&1];
+        let from = world_tick(&self.w);
+        while !self
+            .seen()
+            .contains(&format!("{} says member.lay-blocked", show(crew)))
+        {
+            assert!(
+                world_since(&self.w, from) < Duration::from_secs(240),
+                "the crew says that its ground is taken:{}",
+                self.seen()
+            );
+            pass(&self.w, Duration::from_secs(1));
+        }
+        println!(
+            "blocked after {:?}:{}",
+            world_since(&self.w, from),
+            self.seen()
+        );
+        sheet
     }
 
     /// The beams that lie on the ground in no crew's hands.
@@ -335,47 +427,10 @@ fn who(w: &Seeded, activity: Id) -> Vec<Id> {
 #[test]
 fn i7793_two_who_carry_a_beam_out_leave_and_one_who_holds_is_told_its_leave_goes_on() {
     let mut y = Yard::built("take-apart-leaves");
-    let from = world_tick(&y.w);
     // The second beam in its crew's hands, on the far side of the holders from where it lay.
-    let (beam, crew) = loop {
-        assert!(
-            world_since(&y.w, from) < Duration::from_secs(180),
-            "a second beam in its crew's hands:{}",
-            y.seen()
-        );
-        pass(&y.w, Duration::from_millis(500));
-        let down = y.down();
-        let (copy, _) = served_copy(&y.w);
-        let held = y.beams.iter().find_map(|(_, id, _)| {
-            let on = place_in(copy.tree(), y.w.ground, *id).0?;
-            (on != y.w.ground && !who(&y.w, on).is_empty()).then_some((*id, on))
-        });
-        if let Some(h) = held.filter(|_| down.len() == 1) {
-            break h;
-        }
-    };
-    let carriers = who(&y.w, crew);
-    let hand = |b: &Id| y.bodies.iter().position(|x| x == b).unwrap();
-    let ks: Vec<usize> = carriers.iter().map(hand).collect();
-    assert_eq!(ks.len(), 2, "two carry it");
+    let (beam, _, ks) = y.in_hands(1);
     println!("the leaves of {ks:?}:{}", y.seen());
-    for k in &ks {
-        y.hands[*k].send("activity:leave", y.apart, BTreeMap::new());
-    }
-    let asked = world_tick(&y.w);
-    while who(&y.w, y.apart).iter().any(|b| carriers.contains(b)) {
-        assert!(
-            world_since(&y.w, asked) < Duration::from_secs(60),
-            "both out of the take-down:{}",
-            y.seen()
-        );
-        pass(&y.w, Duration::from_secs(1));
-    }
-    println!("both out after {:?}", world_since(&y.w, asked));
-    for k in &ks {
-        let got = socket_end(&mut y.hands[*k].s);
-        assert_eq!(got.kind, 1, "Soul {} left: {got:?}", k + 1);
-    }
+    y.leave(&ks);
     pass(&y.w, Duration::from_secs(3));
     let (on, _, p) = where_is(&y.w, beam);
     println!("the beam under {:?} at {p:?}:{}", on.map(show), y.seen());
@@ -392,4 +447,40 @@ fn i7793_two_who_carry_a_beam_out_leave_and_one_who_holds_is_told_its_leave_goes
             "told {n} times that its leave goes on: {got:?}"
         );
     }
+}
+
+/// A sheet lies where a beam lay: its crew tries beside it, says that it cannot lay the beam down, and holds it. The
+/// sheet gone, the beam comes down there with nobody asking. Another beam's ground taken so, its crew can leave.
+#[test]
+fn i7793_a_beam_whose_ground_is_taken_comes_down_once_it_is_clear_and_its_crew_can_leave() {
+    let mut y = Yard::built("take-apart-taken");
+    let (beam, crew, _) = y.in_hands(0);
+    let sheet = y.covered(beam, crew);
+    y.edit(Op::Remove {
+        node: Ref::Node(sheet),
+    });
+    let cleared = world_tick(&y.w);
+    while y.down().is_empty() {
+        assert!(
+            world_since(&y.w, cleared) < Duration::from_secs(50),
+            "the beam comes down once its ground is clear:{}",
+            y.seen()
+        );
+        pass(&y.w, Duration::from_secs(1));
+    }
+    let lay = y.beams.iter().find(|b| b.1 == beam).unwrap().2;
+    let (_, _, p) = where_is(&y.w, beam);
+    let off = (i128::from(p.x - lay.x).pow(2) + i128::from(p.z - lay.z).pow(2)).isqrt() / 1000;
+    println!(
+        "down {:?} after its ground was clear, {off} mm from where it lay",
+        world_since(&y.w, cleared)
+    );
+    assert!(off <= 1_000, "{off} mm from where it lay");
+
+    let (beam, crew, ks) = y.in_hands(1);
+    y.covered(beam, crew);
+    y.leave(&ks);
+    pass(&y.w, Duration::from_secs(3));
+    let on = where_is(&y.w, beam).0;
+    assert_eq!(on, Some(y.w.ground), "the beam is down:{}", y.seen());
 }
