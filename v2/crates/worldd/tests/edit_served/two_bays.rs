@@ -2533,6 +2533,28 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
         let got = k.hands[n].act("activity:join", c, BTreeMap::from([(1, role)]));
         k.ok(&got, &format!("Soul {} joins apart from the crew", n + 1));
     }
+    // #9262: the way up past them stays open: Soul 5 climbs the same ladder, stands on the sheet's free corner and goes
+    // down again, while the two at work stay where they are.
+    k.walk(
+        &[(4, Row::at(0, out - 1_500))],
+        "Soul 5 outside frame 1, under the two",
+    );
+    let corner = BTreeMap::from([(
+        1,
+        Value::Array(vec![int(-800_000), int(19_000), int(-300_000)]),
+    )]);
+    k.hands[4].send("eden:walk", deck, corner);
+    let got = socket_end(&mut k.hands[4].s);
+    k.ok(&got, "Soul 5 climbs up beside the two at work");
+    let third = super::deck::body_on(&k.w, bodies[4]);
+    println!("the third stands at {:?}", third.1);
+    assert_eq!(third.0, deck, "Soul 5 is on the first sheet with them");
+    k.walk(&[(4, Row::at(-6_200, -6_000))], "Soul 5 goes down again");
+    let still: Vec<(Id, Vec3)> = [2, 3]
+        .iter()
+        .map(|n| super::deck::body_on(&k.w, bodies[*n]))
+        .collect();
+    assert_eq!(still, stood, "the two at work did not move for it");
     let from = parts(&k.w).len();
     let with = k.put(0, c, "sheet_1_2");
     println!(
