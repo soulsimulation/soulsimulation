@@ -12451,7 +12451,8 @@ mod one_frame_tests {
             lends: Default::default(),
         };
         let everyone = replica::world_model::Audience::Everyone;
-        let mut carry = Carry::new(id(), id(), ground, everyone, Header::read(&fixture).unwrap(), rules);
+        let header = Header::read(&fixture).unwrap();
+        let mut carry = Carry::new(id(), id(), ground, everyone, header, rules);
         carry.span = 2 * M;
         assert!(!carry.stretched(fo, ko), "2 m apart, as at the lift");
         assert!(carry.stretched(raw.1, ko), "main: read as written, torn apart");
@@ -12460,8 +12461,15 @@ mod one_frame_tests {
         let outline = [q(-M, -M), q(M, -M), q(M, M), q(-M, M)];
         let crew = [front, back];
         let under_at = |level: i64| under(&c, tree, (ground, level), &outline, &crew);
-        assert_eq!(under_at(f.y), BTreeSet::from([by]), "the one inside the door, not the one upstairs");
-        assert!(!under_at(f.y + 3 * M).contains(&by), "a load a storey up is not over it");
+        assert_eq!(
+            under_at(f.y),
+            BTreeSet::from([by]),
+            "the one inside the door, not the one upstairs"
+        );
+        assert!(
+            !under_at(f.y + 3 * M).contains(&by),
+            "a load a storey up is not over it"
+        );
         assert_eq!(beside(tree, &c, (ground, f.y), above), None);
         let at = beside(tree, &c, (ground, f.y), by).expect("beside the carry");
         let there = x.point(near).unwrap();
