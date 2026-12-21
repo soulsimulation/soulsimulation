@@ -457,7 +457,12 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     at.orientation = Quat::from_yaw_mdeg(*yaw).unwrap();
     ops.push(joist);
     // A wall along each of the four lines from the member that a place beside it is looked for on, from past the part.
-    let walls = [(4_500, 440, 0), (-4_500, 440, 0), (0, 4_000, 90_000), (0, -3_800, 90_000)];
+    let walls = [
+        (4_500, 440, 0),
+        (-4_500, 440, 0),
+        (0, 4_000, 90_000),
+        (0, -3_800, 90_000),
+    ];
     for (i, (wx, wz, yaw)) in walls.into_iter().enumerate().filter(|_| shut) {
         let mut wall = ground("yard:wall", *dx + wx, joist_z + wz);
         let Op::Place { name, at, .. } = &mut wall else {
