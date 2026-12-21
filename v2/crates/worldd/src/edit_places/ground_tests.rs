@@ -437,6 +437,12 @@ fn alcove(half: i64) -> Vec<Thing> {
     ]
 }
 
+/// Where the `i`th of 20 tables stands on the open ground away from the alcove: in two rows of ten, 3 m apart, so
+/// that no table's box overlaps another's (#8852: a seat inside a neighbour's box has no ground to be taken from).
+fn apart(i: i64) -> [i64; 2] {
+    [-13_500 + i % 10 * 3_000, -9_000 - i / 10 * 3_000]
+}
+
 /// A body that holds no place.
 fn nobody() -> Id {
     Id::new(Scope([1; 16]), 1).unwrap()
@@ -464,8 +470,10 @@ fn as_a_start_reads(w: &World) {
 
 /// #8852: a card table with a side against a wall 100 or 200 mm thick on the open ground, touching it or 100 or 200 mm
 /// off it. That side's stand point had no clear ground on the table's side of the wall, and was moved to the wall's far
-/// side, where a body stands and the place was offered from. Now that side is not offered and is refused by name; its
-/// three others are. Pulled 1 m off the wall, all four are. Opened again at each step, the world offers the same.
+/// side, where a body stands and the place was offered from. Now it is never taken from beyond the wall: it is taken
+/// from beside the table, where the step onto the seat crosses only the table, as the sit boards it, or, with no such
+/// ground, not offered and refused by name. The table's three other sides are offered; pulled 1 m off the wall, all
+/// four are. Opened again at each step, the world offers the same.
 #[test]
 fn i8852_a_tables_side_against_a_thin_wall_is_not_offered_from_beyond_it() {
     for thick in [100, 200] {
@@ -477,8 +485,18 @@ fn i8852_a_tables_side_against_a_thin_wall_is_not_offered_from_beyond_it() {
             let mut w = World::new(&things);
             let it = w.id("it");
             let said = format!("a wall {thick} mm thick, the table {gap} mm off it");
-            assert_eq!(w.offered(), [2, 3, 4], "{said}: its side is not offered");
-            refused(&w, 1);
+            let offered = w.offered();
+            assert!(offered.ends_with(&[2, 3, 4]), "{said}: {offered:?}");
+            let side = w.slots.places_of(it).find(|p| p.place.slot == 1).cloned();
+            let stand = side
+                .expect("the wall's side")
+                .stand()
+                .expect("its stand point");
+            if offered.contains(&1) {
+                assert!(stand.z > 0, "{said}: taken from {stand:?}, beyond the wall");
+            } else {
+                refused(&w, 1);
+            }
             as_a_start_reads(&w);
             assert!(w.put("it", [0, 1_840 + gap]).contains(&it));
             assert_eq!(w.offered(), [1, 2, 3, 4], "{said}, then 1 m off it");
@@ -963,7 +981,7 @@ fn a_thing_read_again_every_tick_does_not_hold_the_front() {
     things.push(wall("crate", [0, 1_700], [800, 900]));
     for i in 0..20_i64 {
         let name: &'static str = Box::leak(format!("b{i:02}").into_boxed_str());
-        things.push(table_named(name, [-14_000 + i * 1_400, -12_000], 0));
+        things.push(table_named(name, apart(i), 0));
     }
     let mut w = World::new(&things);
     let it = w.id("it");
@@ -1018,7 +1036,7 @@ fn a_place_of_a_thing_asked_for_does_not_wait_its_turn() {
     things.push(wall("crate", [0, 1_700], [800, 900]));
     for i in 0..20_i64 {
         let name: &'static str = Box::leak(format!("b{i:02}").into_boxed_str());
-        things.push(table_named(name, [-14_000 + i * 1_400, -12_000], 0));
+        things.push(table_named(name, apart(i), 0));
     }
     let mut w = World::new(&things);
     let it = w.id("it");
@@ -1090,7 +1108,7 @@ fn a_burst_of_places_asked_for_is_judged_a_share_a_tick_and_the_rest_told_to_ask
     things.push(wall("crate", [0, 1_700], [800, 900]));
     for i in 0..20_i64 {
         let name: &'static str = Box::leak(format!("b{i:02}").into_boxed_str());
-        things.push(table_named(name, [-14_000 + i * 1_400, -12_000], 0));
+        things.push(table_named(name, apart(i), 0));
     }
     let mut w = World::new(&things);
     let keys: Vec<(Id, u64)> = w
@@ -1196,7 +1214,7 @@ fn places_asked_for_every_tick_do_not_hold_a_read_again_at_the_front() {
     things.push(wall("crate", [0, 1_700], [800, 900]));
     for i in 0..20_i64 {
         let name: &'static str = Box::leak(format!("b{i:02}").into_boxed_str());
-        things.push(table_named(name, [-14_000 + i * 1_400, -12_000], 0));
+        things.push(table_named(name, apart(i), 0));
     }
     let mut w = World::new(&things);
     let it = w.id("it");
