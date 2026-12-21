@@ -1466,31 +1466,9 @@ fn a_holders_leave_waits_past_61_seconds_then_lays_down_once_the_sweep_is_clear(
 
 // --- Take-down by joined members (#5453). -----------------------------------------------------------------------------
 
-/// Keep the shipped carry's assembly mode and add a direction to this test's copy for #5453.
-/// Only the test plan admits this activity, which forms its own crew.
-fn take_apart_entry(entries: &Path) {
-    let text = std::fs::read_to_string(entries.join("carry.json")).unwrap();
-    let mut e = json::parse(&text).unwrap();
-    let json::Value::Obj(top) = &mut e else {
-        panic!("an entry")
-    };
-    for (k, v) in top.iter_mut() {
-        if k == "kind" {
-            *v = json::Value::s("mars:take_apart");
-        }
-        if k == "state" {
-            let direction = json::parse(
-                r#"{"n":62,"type":"enum","values":["in","out"],"default":"out","audience":{"rule":"everyone"}}"#,
-            )
-            .unwrap();
-            super::member_steps::set(v, "member_parts", direction);
-        }
-    }
-    top.push((
-        "children".into(),
-        json::parse(r#"{"crew":{"kind":"mars:carry_activity","most":4}}"#).unwrap(),
-    ));
-    std::fs::write(entries.join("take_apart.json"), e.to_json()).unwrap();
+/// #7793: the take-apart activity is the shipped entry (`content/kinds/construction/take_apart.json`, in the world's
+/// entries with the other construction kinds). The test's own bay plan lists it as a child, as the shipped plans do.
+pub(super) fn take_apart_entry(entries: &Path) {
     // The plan lists it as a child, as a plan lists its build: without the line the propose is refused
     // `child-not-admitted`.
     let plan = entries.join("test_deck_bay.json");
@@ -1522,13 +1500,46 @@ fn take_apart_entry(entries: &Path) {
 /// Checked: one beam lies on the ground within 1 m of its pile (the bound of the take-down by intents), joined to
 /// nothing and held by nobody; both frames are still in their places; no member sent anything but its join.
 ///
-/// The runner fills empty places from `Structure::waits`. Taking a part out for a joined member
-/// remains a gap. In the original control the proposal and the four joins were
-/// accepted and no part moved. "no seated beam was taken down within 240 s of the four joins" (10 Dec, main 8cabea650d).
+/// Before #7793 the runner only filled empty places: the proposal and the four joins were accepted and no part moved
+/// ("no seated beam was taken down within 240 s of the four joins", 10 Dec, main 8cabea650d).
+///
+/// Then the take-down goes on by the same joins: every beam comes down to its pile, and the frames stand held.
 #[test]
-#[ignore = "gap: #5453"]
 fn gap_5453_four_members_join_and_one_seated_beam_is_taken_down_to_its_pile() {
-    let mut k = Bay::serve_entries("td5453", 5, &[], take_apart_entry);
+    four_beams_down("td5453", None);
+}
+
+/// #7793: a Soul who is not of the build stands beside the first beam's end, where its crew, the beam in hand, would
+/// carry it off. The crew does not stand there with no word: the build says why, naming who is in the way. Once that
+/// Soul has walked off, the take-down goes on to all four beams, each on the ground at or near its pile (the first
+/// may be set down where its crew stood, 1 m from it).
+#[test]
+fn a_crew_kept_from_carrying_its_beam_says_why_and_goes_on_when_the_way_is_clear() {
+    four_beams_down("td7793-held-up", Some((HIGH_X[1], 1_400)));
+}
+
+/// What build `activity` says it waits for now, as a member's look reads it off its node.
+pub(super) fn build_says(w: &Seeded, activity: Id) -> Option<String> {
+    let live = served_copy(w).0;
+    let tree = live.tree();
+    let node = tree.node(tree.handle(activity)?)?;
+    match node.fields().get(&sim::activity::F_MEMBER_WAIT) {
+        Some(Value::Map(f)) => match (f.get(&2), f.get(&3)) {
+            (Some(Value::Bytes(n)), Some(Value::Bytes(d))) => Some(format!(
+                "{}: {}",
+                String::from_utf8_lossy(n),
+                String::from_utf8_lossy(d)
+            )),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Four joins take the standing test bay's four beams down. With `blocker`, the opener stands there (from the bay's
+/// middle) and not behind the members. How far from its pile each beam lies, in mm.
+fn four_beams_down(tag: &str, blocker: Option<(i64, i64)>) -> Vec<i128> {
+    let mut k = Bay::serve_entries(tag, 5, &[], take_apart_entry);
     k.frame();
     // The four members stand west of the bay, clear of its parts and piles; the opener behind them.
     let stations: Vec<(usize, Vec3)> = [-1_200, -400, 400, 1_200]
@@ -1546,6 +1557,19 @@ fn gap_5453_four_members_join_and_one_seated_beam_is_taken_down_to_its_pile() {
     let entries = got.entries.clone();
     k.ok(got, "the take-apart proposed on the standing bay");
     let activity = created_by(&k.w, &entries, "mars:take_apart_activity@");
+    if let Some((dx, dz)) = blocker {
+        k.walk(
+            &[(4, Bay::at(dx, dz))],
+            "the opener to where a carrier would stand",
+        );
+    }
+    let mut in_way = blocker.map(|_| body_of(&k.w, k.w.souls[4]));
+    // Kept from carrying it off, a crew may set its beam down where it stands, 1 m from its pile.
+    let near: i128 = if blocker.is_some() {
+        1_100_000
+    } else {
+        1_000_000
+    };
     let sent: Vec<u64> = k.hands.iter().map(|h| h.sequence).collect();
     let joins: Vec<Got> = k
         .hands
@@ -1574,9 +1598,24 @@ fn gap_5453_four_members_join_and_one_seated_beam_is_taken_down_to_its_pile() {
         if let Some(found) = down(&k) {
             break found;
         }
+        // Once the build names who is in the way, that Soul walks off.
+        if let Some(body) = in_way {
+            let says = build_says(&k.w, activity);
+            if says.as_ref().is_some_and(|s| s.contains(&show(body))) {
+                println!("held up: after {passed} s the build says {says:?}");
+                k.walk(&[(4, Bay::at(-3_700, 0))], "the opener walks off");
+                in_way = None;
+            }
+        }
         assert!(
             passed < 240,
-            "gap: #5453: no seated beam was taken down within 240 s of the four joins"
+            "gap: #5453: no seated beam was taken down within 240 s of the four joins; the build says {:?}; the \
+             beams {:?}",
+            build_says(&k.w, activity),
+            beams
+                .iter()
+                .map(|(b, _)| where_is(&k.w, *b))
+                .collect::<Vec<_>>()
         );
         pass(&k.w, Duration::from_secs(1));
         passed += 1;
@@ -1590,7 +1629,7 @@ fn gap_5453_four_members_join_and_one_seated_beam_is_taken_down_to_its_pile() {
         off / 1000
     );
     assert!(
-        off < 1_000_000,
+        off < near,
         "{} within 1 m of its pile: {} mm",
         show(beam),
         off / 1000
@@ -1598,6 +1637,48 @@ fn gap_5453_four_members_join_and_one_seated_beam_is_taken_down_to_its_pile() {
     assert_eq!(joints_at(&k.w, beam), 0, "{} joined to nothing", show(beam));
     for f in k.frames {
         assert_eq!(where_is(&k.w, f).0, Some(k.bay), "{} in its place", show(f));
+    }
+    // The other three follow, by the same joins.
+    let lying = |k: &Bay| {
+        beams
+            .iter()
+            .filter(|(b, _)| where_is(&k.w, *b).0 == Some(k.w.ground) && crews_on(&k.w, *b).0 == 0)
+            .count()
+    };
+    while lying(&k) < beams.len() {
+        assert!(
+            passed < 600,
+            "{} of the four beams down {passed} s after the four joins; the build says {:?}",
+            lying(&k),
+            build_says(&k.w, activity)
+        );
+        pass(&k.w, Duration::from_secs(1));
+        passed += 1;
+    }
+    assert!(in_way.is_none(), "the build named who was in the way");
+    println!("all four beams down after {passed} s");
+    let mut offs = Vec::new();
+    for (beam, [dx, dz]) in &beams {
+        let (_, _, at) = where_is(&k.w, *beam);
+        let pile = Bay::at(*dx, *dz);
+        let off = (i128::from(at.x - pile.x).pow(2) + i128::from(at.z - pile.z).pow(2)).isqrt();
+        offs.push(off / 1000);
+        println!("{} lies {} mm from its pile", show(*beam), off / 1000);
+        assert!(off < near, "{} within 1 m of its pile", show(*beam));
+        assert_eq!(
+            joints_at(&k.w, *beam),
+            0,
+            "{} joined to nothing",
+            show(*beam)
+        );
+    }
+    for f in k.frames {
+        assert_eq!(
+            where_is(&k.w, f).0,
+            Some(k.bay),
+            "{} still stands held",
+            show(f)
+        );
     }
     for (s, (hand, before)) in k.hands.iter().zip(&sent).take(4).enumerate() {
         assert_eq!(
@@ -1607,6 +1688,7 @@ fn gap_5453_four_members_join_and_one_seated_beam_is_taken_down_to_its_pile() {
             s + 1
         );
     }
+    offs
 }
 
 // --- Take-down without the deck, on the scripted build's own kinds (N5, 28 Nov). ---------------------------------------
