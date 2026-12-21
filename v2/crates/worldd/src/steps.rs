@@ -473,7 +473,8 @@ impl Engine {
                         let next = match next {
                             Ok(next) => next,
                             Err(r) => {
-                                let off = self.member_under_clearance(&tree, b, a, r, &mut free)?;
+                                let off =
+                                    self.member_under_clearance(&tree, b, (a, now), r, &mut free)?;
                                 return Ok((None, off));
                             }
                         };
@@ -655,9 +656,9 @@ impl Engine {
             && !private(tree, plan, part, m.soul)
     }
 
-    /// The first of `free` who is `there`, in the way of `part`, and whom the build sends off itself
-    /// ([`Engine::may_send`]), brought to the front of `free`, with the nearest place to walk to that `cut` does not
-    /// take. The one step for a part about to be lifted (#9257, #8774: a floor among them) and one set down (#9197).
+    /// The first of `free` who is `there`, in the way of `part`, whom the build sends off itself ([`Engine::may_send`])
+    /// and who has a place to walk to that `cut` does not take: brought to the front of `free`, with the nearest such
+    /// place. Where none of them has one, the first of them alone. The one step for a part about to be lifted (#9257, #8774: a floor among them) and one set down (#9197).
     fn send_off(
         &self,
         tree: &Tree,
@@ -666,8 +667,9 @@ impl Engine {
         free: &mut [&Member],
         there: impl Fn(Id) -> bool,
         cut: impl Fn(Id, Vec3) -> R<bool>,
-    ) -> R<Option<(Id, Spot)>> {
+    ) -> R<Option<(Id, Option<Spot>)>> {
         let c = &b.runner.controller;
+        let mut stuck = None;
         for i in 0..free.len() {
             let m = free[i];
             if !there(m.body) || !self.may_send(tree, c, (plan, part), m) {
@@ -675,16 +677,18 @@ impl Engine {
             }
             if let Some(place) = clear_place(b, ground, m.body, |p| cut(m.body, p))? {
                 free.swap(i, 0);
-                return Ok(Some((m.body, place)));
+                return Ok(Some((m.body, Some(place))));
             }
+            stuck.get_or_insert((m.body, None));
         }
-        Ok(None)
+        Ok(stuck)
     }
 
     /// A part a crew of this build is about to take, with an idle member of the build on it (#8774) or where it would
     /// rise (#9257): the member is sent off ([`Engine::send_off`]) and the part taken once it is clear. A part with a
     /// floor is taken from under nobody (`part.stood-on`): anybody else on it, a member at other work or asleep among
-    /// them, is given [`CROSSING`] to go by. A walk off that never gets there ends too. Then the place is passed over,
+    /// them, is given [`CROSSING`] to go by, and so is an idle one with nowhere to walk to. A walk off that never gets
+    /// there ends too. Then the place is passed over,
     /// naming who is there, and its crew let go, so the build works on its other places until a stranger has moved, or
     /// for a minute where it is a member. Anybody else where a part without a floor would rise is named by the lift.
     fn member_stock_clearance(
@@ -707,7 +711,8 @@ impl Engine {
         let Some(ground) = lies
             .filter(|n| n.slot().is_none())
             .and_then(|n| n.parent())
-            .filter(|_| !self.carries.contains_key(&crew))
+            // (its crew has it: in a carry, or in a raise, one stopped on its way among them)
+            .filter(|_| !self.carries.contains_key(&crew) && !self.raising.contains_key(&crew))
         else {
             return Ok(vec![]);
         };
@@ -745,10 +750,7 @@ impl Engine {
                 || (sent || m.linear == Vec3::ZERO) && met(id, None)
         };
         let cut = |id, p| Ok(stood_on(&floors, p, class_radius(c, id) * 1000) || met(id, Some(p)));
-        let clear = self.send_off(tree, b, (ground, plan, stock), free, there, cut)?;
-        if floors.is_empty() && clear.is_none() {
-            return Ok(vec![]);
-        }
+        let sent = self.send_off(tree, b, (ground, plan, stock), free, there, cut)?;
         let bodies = |ms: Option<&[Member]>| {
             let members = ms.unwrap_or_default();
             members.iter().map(|m| m.body).collect::<Vec<_>>()
@@ -759,10 +761,11 @@ impl Engine {
             bodies(self.activities.everyone(parent)),
         );
         let others = c.ids().filter(|id| !hands.contains(id));
-        let feet = others.filter_map(|id| stands(c, id).ok().map(|(node, at)| (id, node, at)));
-        let on = clear
+        let foot = |id| stands(c, id).ok().map(|(node, at)| (id, node, at));
+        let on = sent
             .map(|(id, _)| id)
-            .or_else(|| on_floor_of(tree, stock, feet));
+            .or_else(|| on_floor_of(tree, stock, others.filter_map(foot)));
+        let clear = sent.and_then(|(_, place)| place);
         let asm = self.asm.as_mut().ok_or_else(invalid_station)?;
         let Some(on) = on else {
             // Its hands are empty until the take, so nothing else is counted of this crew yet.
@@ -776,12 +779,12 @@ impl Engine {
             None => (Stall::Body, CROSSING),
         };
         let up = asm.stalls(crew, now, cause, i64::MAX, 0);
-        if let Some((_, place)) = clear.filter(|_| !up) {
+        if let Some(place) = clear.filter(|_| !up) {
             return Ok(vec![place]);
         }
-        let refusal = match floors.is_empty() {
-            true => part_blocked(tree, &self.closed, on, stock),
-            false => sim::structure::on_part(tree, stock, on, false),
+        let refusal = match on_floor_of(tree, stock, foot(on).into_iter()) {
+            Some(_) => sim::structure::on_part(tree, stock, on, false),
+            None => part_blocked(tree, &self.closed, on, stock),
         };
         if !up {
             return Err(refusal);
@@ -819,7 +822,7 @@ impl Engine {
         &self,
         tree: &Tree,
         b: &crate::bodies::Bodies,
-        crew: Id,
+        (crew, now): (Id, Micros),
         why: Refusal,
         free: &mut [&Member],
     ) -> R<Stations> {
@@ -837,7 +840,13 @@ impl Engine {
         let h = stands_on(tree, c, k.ground, h.body)?;
         let outline = k.landing(f, h)?;
         let holders: Vec<Id> = hands.iter().map(|m| m.body).collect();
-        let there = under(c, tree, (k.ground, (f.y + h.y) / 2), &outline, &holders);
+        let points = self.slot_points();
+        let places = carry_room::PlacesNow {
+            points: &*points,
+            now,
+        };
+        let on = (k.ground, (f.y + h.y) / 2);
+        let there = under(c, tree, on, &outline, &holders, places);
         let cut = |id, p: Vec3| {
             let r = class_radius(c, id) * 1000;
             let feet = [[-r, -r], [r, -r], [r, r], [-r, r]].map(|[x, z]| [p.x + x, p.z + z]);
@@ -845,8 +854,8 @@ impl Engine {
         };
         let there = |id| there.contains(&id);
         match self.send_off(tree, b, (k.ground, plan, k.board), free, there, cut)? {
-            Some((_, place)) => Ok(vec![place]),
-            None => Err(why),
+            Some((_, Some(place))) => Ok(vec![place]),
+            _ => Err(why),
         }
     }
 
@@ -3893,6 +3902,10 @@ impl Engine {
         }
         let back = stands(&b.runner.controller, hands.get(1).ok_or_else(stale)?.body)?.1;
         let c = &mut b.runner.controller;
+        let standing = hands
+            .iter()
+            .map(|h| (h.body, h.intent, stands(c, h.body).ok().map(|s| s.1)))
+            .collect();
         let mut act = |e: &mut Self, verb, params| {
             let a = at_member(&m, crew, verb, params);
             e.act(tree, c, &mut b.slots, &b.town, &a, now)
@@ -3959,6 +3972,12 @@ impl Engine {
             }
             (at, face)
         } else {
+            let asked = crate::assembly::Asked {
+                part: stock,
+                goal: (plan, slot),
+                held: actual.0,
+                crew: standing,
+            };
             let asm = self.asm.as_mut().ok_or_else(stale)?;
             asm.approaches.remove(&crew);
             // #8717: a put let begin and turned back each time is not asked for ever.
@@ -3967,14 +3986,32 @@ impl Engine {
                 why.refusal.clone()
             } else {
                 asm.unstate(crew);
-                let put = BTreeMap::from([(1, plan.to_value()), (2, Value::Uint(slot))]);
-                let Err(r) = act(self, Verb::Put, put) else {
-                    if let Some(asm) = self.asm.as_mut() {
-                        asm.let_begin(crew, now);
+                // #9186: a put refused after a search is asked again once a second while its crew is where it was, and
+                // while that search goes on the build says what the last one ended with. A first search that goes on
+                // says nothing yet, and nothing is counted for it.
+                if let Some(r) = asm.kept_put(crew, &asked, now, false) {
+                    r
+                } else {
+                    let put = BTreeMap::from([(1, plan.to_value()), (2, Value::Uint(slot))]);
+                    let r = act(self, Verb::Put, put);
+                    let asm = self.asm.as_mut().ok_or_else(stale)?;
+                    match r {
+                        Ok(()) => {
+                            asm.let_begin(crew, now);
+                            return Ok(None);
+                        }
+                        Err(r) if r.name == crate::assembly::SEARCHING => {
+                            match asm.kept_put(crew, &asked, now, true) {
+                                Some(r) => r,
+                                None => return Ok(None),
+                            }
+                        }
+                        Err(r) => {
+                            asm.keep_put(crew, asked, &r, now);
+                            r
+                        }
                     }
-                    return Ok(None);
-                };
-                r
+                }
             };
             // #8717 part 1b: a put refused for what is at rest and cannot be carried away is counted from its first
             // refusal, and again only when the part is nearer its place than it has been. When its time is up the

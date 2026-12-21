@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // A band in Eden's music room (#6484): three policy seats sit at the piano, the drum kit and the guitar and play,
-// then join the band stand as players; a fourth takes the stand as leader, calls a tune and counts in; two more sit
+// then join the band stand as seated players; a fourth takes the stand as leader, calls a tune and counts in; two more sit
 // down as listeners; a seventh is the bystander. Each seat first walks to the hall's door, and each act is followed to
 // its end before the next. The leader says one line the bystander hears (the check works), the bystander goes 30 m
 // away, the leader says the measured line (who hears it), the band plays, the leader ends the tune.
@@ -149,7 +149,7 @@ export async function run({ tune = 'night_train', playS = 60, withPage = true, h
     // then each joins the band
     await Promise.all(PLAYERS.map(async (p, k) => {
       const seat = seats[k], row = out.players[k];
-      row.join = await seat.cli('join', band.id, 'player');
+      row.join = await seat.cli('join', band.id, 'seated_player');
       log(`${seat.name}: ${p.kind} ${JSON.stringify(row.acts)} join ${row.join.ok}`);
     }));
     const lead = seats[LEADER];
