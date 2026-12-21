@@ -1678,6 +1678,9 @@ impl Ladder {
             .into_iter()
             .filter_map(|(s, step)| step.map(|(_, from, to)| (s, from, to)))
             .collect();
+        if moved.is_empty() {
+            return moved;
+        }
         // Asked after this tick's guard ran: each step's first tick is guarded now, as every later one is (#6188).
         let crossing = crossers(runner);
         for &(s, _, _) in &moved {
