@@ -1690,8 +1690,21 @@ fn bay_fixed(
     but: Id,
     floor: i64,
 ) -> Option<Fixed> {
+    installed(tree, loads, ground, bay, but, floor).map(|(fixed, _)| fixed)
+}
+
+/// [`bay_fixed`], and which part each of its boxes is (#8511): none for the ground's own boxes, which come first.
+fn installed(
+    tree: &Tree,
+    loads: &BTreeMap<String, Load>,
+    ground: Id,
+    bay: Id,
+    but: Id,
+    floor: i64,
+) -> Option<(Fixed, Vec<Option<Id>>)> {
     let fixed = Fixed::of(tree, ground).ok()?;
     let (mut quads, mut heights) = (fixed.quads, fixed.heights);
+    let mut parts = vec![None; quads.len()];
     let (bh, gh) = (tree.handle(bay)?, tree.handle(ground)?);
     for &c in tree.children(bh)?.iter() {
         let n = tree.node(c)?;
@@ -1717,8 +1730,78 @@ fn bay_fixed(
         let y = x.point(m).ok()?.y;
         quads.push(q);
         heights.push([y - h.y - floor, y + h.y - floor]);
+        parts.push(Some(n.id()));
     }
-    Some(Fixed::with_heights(quads, heights))
+    Some((Fixed::with_heights(quads, heights), parts))
+}
+
+/// The way of a seated part out of its place into its crew's hands, judged before anything is written (#8511,
+/// `sim::assembly`): `taken` as the unseat would take it, the part held at `slot` in its crew's node. Its track is
+/// swept against the ground's boxes and every other part seated in its assembly; the one reach test is
+/// [`crate::assembly::out_of_reach`]. With no clear way the unseat is refused `part.way-blocked`, naming the part of
+/// its own assembly it would meet (the assembly the asker's crew is working on) or where the box is, and the part
+/// keeps its seat and its joins. `next` is the crew's leave, which is always answered.
+fn way_out(
+    tree: &Tree,
+    loads: &BTreeMap<String, Load>,
+    ground: Id,
+    (crew, part): (Id, Id),
+    load: &Load,
+    taken: &crate::assembly::Taken,
+    slot: (Vec3, replica::pose::Quat),
+) -> R<()> {
+    let held = load.held_at(slot.0, slot.1)?;
+    let floor = taken.to.0.y - held.carried;
+    let bay = tree
+        .handle(part)
+        .and_then(|h| tree.node(h))
+        .and_then(|n| n.parent())
+        .ok_or_else(|| refusal("part-missing", show(part)))?;
+    let (fixed, parts) = installed(tree, loads, ground, bay, part, floor)
+        .ok_or_else(|| refusal("carry-geometry", show(ground)))?;
+    let reach = |at| crate::assembly::out_of_reach(&taken.carriers, at);
+    let ask = sim::assembly::Ask {
+        fixed: &fixed,
+        load: &held,
+        floor,
+        place: taken.from,
+        hands: taken.to,
+        reach: &reach,
+    };
+    let blocked = match sim::assembly::out(&ask) {
+        // The straight way: the take's own track.
+        Ok(legs) if legs.len() == 1 => return Ok(()),
+        // A track of more legs is clear, and nothing runs it yet: the straight way's refusal, saying so.
+        Ok(legs) => sim::assembly::Blocked {
+            met: sim::assembly::meets(&fixed, &held, floor, taken.from, taken.to)?,
+            reach: None,
+            pose: Some(refusal(
+                "part.way-blocked",
+                format!("a way of {} legs is clear", legs.len()),
+            )),
+        },
+        Err(b) => b,
+    };
+    let next = format!("next: carry leave {}", show(crew));
+    let words = match (blocked.met, blocked.reach, blocked.pose) {
+        (Some((k, at)), _, _) => match parts.get(k).copied().flatten() {
+            Some(other) => format!(
+                "{} would pass through {} on its way out, {} mm up; {next}",
+                show(part),
+                show(other),
+                (at.0.y - floor) / 1000
+            ),
+            None => format!(
+                "{} would pass through the box at ({}, {}) mm on its way out; {next}",
+                show(part),
+                fixed.quads.get(k).map_or(0, |q| q[0][0] / 1000),
+                fixed.quads.get(k).map_or(0, |q| q[0][1] / 1000)
+            ),
+        },
+        (None, Some(r), _) | (None, None, Some(r)) => format!("{}; {next}", r.detail),
+        (None, None, None) => next,
+    };
+    Err(refusal("part.way-blocked", words))
 }
 
 /// How far apart two carriers stand along the ground, µm.
@@ -4054,7 +4137,7 @@ impl Engine {
                         reach,
                         crew.as_ref(),
                     );
-                    let (check, _) = match checked {
+                    let (check, slot) = match checked {
                         Ok(v) => v,
                         // #8833: a carrier told where to stand for its grip: the place leaves with this act's
                         // refusal, a fact for the one that asked when it is the one out of reach.
@@ -4069,6 +4152,20 @@ impl Engine {
                         }
                     };
                     hands_free(c, &tree, &self.rules, part, needs(&check.carriers))?;
+                    // #8511: a seated part leaves its place on a way clear of installed material, or stays seated.
+                    if a.verb == Verb::Unseat
+                        && let Some(l) = admitted.as_ref()
+                    {
+                        way_out(
+                            &tree,
+                            &self.loads,
+                            ground,
+                            (activity, part),
+                            l,
+                            &check,
+                            slot,
+                        )?;
+                    }
                     let taken = asm.take(
                         &mut tree,
                         &self.activities,

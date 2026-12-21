@@ -3766,6 +3766,13 @@ impl Assembly {
             Some(r) => Err(r),
             None => ways_turning(&rest, ends, from.0, end.0, (from.1, end.1), walkable),
         };
+        // #8511: a part goes into a place of an assembly on a way clear of installed material: the straight set-in is
+        // swept as a feed's legs are (`feed.clear`), and one that is blocked is not taken (a resting part is fed
+        // instead, below).
+        let straight = match (straight, feed.filter(|_| bay)) {
+            (Ok(w), Some(feed)) => (feed.clear)(&*tree, from, end).map(|()| w),
+            (straight, _) => straight,
+        };
         // FOR-FABLE 6: a part that rests on others, its straight set-in not admitted, is fed over them when it can be
         // (judged where its carriers stand: a feed walks nobody to a place first).
         let rests = bay && !s.stands(pk.as_str()) && !joins.is_empty();
