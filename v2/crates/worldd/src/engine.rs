@@ -6825,7 +6825,11 @@ impl Engine {
             face_holds(c, &carriers, node);
             // #9225: each one's hands where its arm reaches as the load is now.
             let on = tree.as_ref().unwrap_or(live);
-            if let Some(holds) = self.hands_in_reach(on, c, slots, activity, node) {
+            // TRIAL ONLY: the fix off, to see the test fail.
+            if std::env::var_os("HANDS_FIX").is_some()
+                && let Some(holds) = self.hands_in_reach(on, c, slots, activity, node)
+            {
+                eprintln!("HANDS said");
                 let tr = tree.get_or_insert_with(|| live.frozen());
                 self.activities.next = tr.next();
                 let word = (now, Actor::World, Cause::World);
