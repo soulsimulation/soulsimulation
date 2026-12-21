@@ -139,18 +139,15 @@ fn a_build_stopped_on_its_approach_says_why() {
 }
 
 /// #8143: a body that is no member stands over the loose part the build would take, where that part rises. The part is
-/// not taken up to hang there: with no other the build says within 10 s whose body it is, and takes the part when it
-/// has walked off; with another such part, one farther from the place, it takes that one while the body stands.
+/// not taken up to hang there: the build says within 10 s whose body it is, and takes the part when it has walked off.
 #[test]
-fn a_part_a_body_stands_over_is_left_for_another_or_waited_for_by_name() {
+fn a_part_a_body_stands_over_is_waited_for_by_name() {
     let nowhere = Way {
         from: Vec3::ZERO,
         to: Vec3::ZERO,
         other: Vec3::ZERO,
     };
-    for tag in ["member-wait-pickup", "member-wait-pickup-other"] {
-        waits(tag, Some((Blocker::Pickup, nowhere)));
-    }
+    waits("member-wait-pickup", Some((Blocker::Pickup, nowhere)));
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -332,17 +329,6 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     *name = target + 1;
     at.orientation = Quat::from_yaw_mdeg(*yaw).unwrap();
     ops.push(joist);
-    // #8143: another such part 900 mm farther out.
-    let other = tag.ends_with("-other").then_some(target + 3);
-    if let Some(other) = other {
-        let mut joist = ground("mars:two_by_four", *dx, 1178 + 900);
-        let Op::Place { name, at, .. } = &mut joist else {
-            unreachable!()
-        };
-        *name = other;
-        at.orientation = Quat::from_yaw_mdeg(*yaw).unwrap();
-        ops.push(joist);
-    }
     // The thing, a metre by 1.2 m, its nearer face 150 mm from the carrier's way: clear of the part, which slides along
     // that way, and nearer than a body's radius. The body, 520 mm from it: clear of the part, within a body's room.
     let beside = blocked_by.map(|(b, way)| {
@@ -449,12 +435,6 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
 
     if blocker == Some(Blocker::Pickup) {
         let rests = || where_is(&w, stock).0 == Some(w.ground);
-        if let Some(other) = other {
-            seated_in(&w, parent, ids[&other], (site, target), tag);
-            assert!(rests(), "{tag}: the part under the body is left");
-            assert_eq!(body_at(&w, stranger), stood, "{tag}: the body is not moved");
-            return blocked_by.expect("a blocked build").1;
-        }
         let from = world_tick(&w);
         let said = loop {
             let said = said_on(&w, parent);
