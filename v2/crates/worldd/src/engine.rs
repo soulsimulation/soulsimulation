@@ -2140,6 +2140,11 @@ impl Engine {
         })
     }
 
+    /// The entries [`Engine::slot_points`] reads now: the same allocation until a definition changes them.
+    pub(crate) fn place_entries(&self) -> Arc<Json> {
+        Arc::clone(&self.seat_entries.read().unwrap_or_else(|e| e.into_inner()))
+    }
+
     fn update_loads(&mut self, entries: &Arc<Json>, stated: Stated) {
         let rules = [&mut self.rules, &mut self.activities.rules];
         for (rules, filled) in rules.into_iter().zip(self.held_filled.iter_mut()) {
