@@ -163,9 +163,16 @@ none). A kind *held standing* (it states `state.hold_crew` and declares no joini
 it, as to a frame or a bent, while a beam or a rail joins down to others) that says one of the two must say both
 (#9133): the entry check refuses a `foot` contact point (`points.foot`) without an int `state.raise_crew` whose
 default is 2 or more, and the reverse. One that says neither (the timber bent, until #9172) is put and carried
-standing, and no crew can lay it down. The world raises with two only for
-now: a kind whose `raise_crew` is more than two (the 6 m upright's four) is refused `raise.crew-beyond-two`, by any
-crew, until a raise takes the crew its entry says (#9152). The Soul who asks is the lifter and stands beside the part's top end; the other, the footer, stands beside its base
+standing, and no crew can lay it down. A raise takes the crew its entry says (#9152), and no more than
+the part has grips and places for: one foots it, one lifts at each post's top, and a third lifts the asker's post at the
+grip nearest the middle of its length (the 6 m upright's four). Of the others, the one standing nearest the footer's
+place foots it; each lifter has its own hold and its own line beside its post, ending a 0.5 m step behind another of the
+crew that has the place on the base line, and the world walks them all as the part turns. Every one of them is named in
+the part's holds on every tick; any one out of reach of its hold turns the raise back. A crew too small or too large,
+one out of reach (the refusal names where it stands to reach) and two on one side in the wrong order are refused by
+name (`raise.crew-too-small`, `raise.crew-too-large`, `part.grip-out-of-reach`, `raise.crew-out-of-order`); a kind that
+asks for more than it has places for is refused `raise.crew-no-places`. Standing, of two holders on one end the one
+whose hands were higher holds at the standing height and the other 0.4 m below. The Soul who asks is the lifter and stands beside the part's top end; the other, the footer, stands beside its base
 on the other side, each 0.42 m beyond a post. The world walks the lifter beside the part at 0.4 m/s and the part turns
 as far as the lifter has come, at most 0.9 degrees a tick: the foot never moves on the plan. Raised, the part stands on
 its foot with its crew holding it; a crew too small, a carrier more than 0.7 m from its hold, a part not lying (or not
@@ -590,6 +597,28 @@ to place parts. The carry's `member_steps` defaults to `assembly`. A carry on op
 members' commands. A place's optional `approach_mdeg` selects the lay before a raise, independently of
 `turn_mdeg`. Omit it or use 0 for the usual lay. Use 180000 for the opposite lay of a front-back symmetric part.
 
+**What a member reads while a build waits** ([#8717](https://github.com/soulsimulation/soulsimulation/issues/8717)). The
+build's activity node carries the reason in field 162, and the event `souls:member-waiting` says the same as it
+changes. An empty record means it is not waiting. Its fields:
+
+| Field | What it holds |
+|---|---|
+| 2 | the refusal's name, such as `site.occupied` or `part.way-blocked` |
+| 3 | the reason in words, with the ids of what is in the way |
+| 4 | what the refusal was tested against: 0 what is at rest, 1 a body. Absent when the refusal states neither |
+| 5 | the body in the way, with 4 = 1 |
+| 6 | the thing in the way, with 4 = 0, where it is one thing |
+| 7 | 1 when that thing can be carried away, with 4 = 0. Absent otherwise |
+
+A body inside a closed container is never named: the outermost such container is, as the thing in the way.
+
+The world waits 10 s for a thing that cannot be carried away and 60 s for anything else, counted from the first refusal
+for that cause, and at most 60 s over all causes. Both start again when the crew brings the part nearer. A put that is
+let begin and then turned back counts the same, and once the time is up it is asked one last time. Then the world sets
+the part down and the words begin "place N is passed over until": the thing is moved or the body has moved, or a minute
+has passed when the reason names neither or names one of the build's own members. A member who joins also has the place
+tried again.
+
 - **A place's `joins`**: `[{"to": <place>, "own": <join point>, "its": <join point>}]`, the joins its part makes: `to` is
   another place of the same plan, `own` this part's join point and `its` the other part's. Each pair is listed once, on
   the place whose kind declares the joining link (a beam lists its two frames). `its` is required toward a kind whose
@@ -850,8 +879,7 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   for `two_souls`; refused as `moves_by`, `motion_unsaid`, `needs_souls` or `no_free_hand`), `hand`
   (`{"free": true}`, one hand free; `{"empty": true}`, every hand empty; `{"holds": "<namespace:name>"}`, a kind
   the hash follows; or `{"holds_none": "<namespace:name>"}`, no hand holds that kind, whatever its revision: refused
-  `holding_kind`, the fix a form that needs the kind held and does the act's links and places with it (a card table's
-  `sit_back_in`), else one that removes it (`give_back`), else `put`. It reads hands only: a thing set down or put in a
+  `holding_kind`, the fix a form that needs the kind held and does the act's links and places with it, else one that removes it (`give_back`), else `put`. It reads hands only: a thing set down or put in a
   container is not counted, and one who holds two of the kind passes a `holds` need with either, #8880), `linked`, `unlinked` (whether the link has any end; with `"end": "actor"`, whether the actor is
   one of its ends, so "only its author takes a note down" refuses with the original's words), `most_per` (the actor is
   linked by this link to fewer than its `most_per` things of this kind under this thing's parent, the link declared
@@ -1364,6 +1392,13 @@ under the rule they break; the rest are checked on top (`tools/entry/check.mjs`,
 | `refs` | a kind that is not loaded, or kinds in a circle | no |
 | `drawn` | a part of `looks.shape` whose `role` is not in the shape language's closed list of roles (`KIT_ROLES`), so the page refuses the whole shape and the thing is not drawn | no |
 | `reach` | a place of a slot a form puts a thing at or takes one from that no stand point, slot `stand` or seat of the kind brings within 950 mm of the shoulder (700 to 1450 mm above the feet, the standard 1.75 m build), or that is above the standing reach; or put or take forms in a kind that names no stand point or seat. It is the world's own rule (`v2/crates/sim/src/slots/hand_places.rs`, `place-out-of-reach` at run time), mirrored in `tools/entry/reach.mjs` | no |
+
+An entry that passes may also have `warnings`, of the same shape: true of a correct entry, worth a look, never a
+refusal (`WARNINGS`). There is one. **`seat-holds-thing`** (#9210): an act that gives the body a place on the thing and
+also changes the thing (an amount moved, a thing made or taken away, a timer, a link passed on) holds the whole thing
+from the walk to it until it ends, so of four Souls who set off for one card table together three were refused. An act
+that only takes the place holds that place alone. The way out: let the act only seat the Soul, and make the change in an
+act of its own, offered to whoever sits there (the card table's `sit_in`, then `draw_a_hand`).
 
 A state field that no form of the kind sets to some declared value is taken as set from outside, so a need on it is not
 a dead end (the kettle's water is filled by something else). A field or value argument stands for each of its choices,
