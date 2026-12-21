@@ -32,7 +32,9 @@ fn refusal(name: &'static str, detail: String) -> Refusal {
 }
 
 /// Changes `build` to the class `to` for the body `body` standing at `at` (µm, the frame of `node`: a floor, or the
-/// open ground `ground`), or refuses it by name and leaves `build` as it was.
+/// open ground `ground`), or refuses it by name and leaves `build` as it was. It prepares the whole open ground, which
+/// takes seconds in a large town: only tests use it, as what the kept ground's answer is compared with. A served world
+/// asks [`change_size_on`].
 pub fn change_size(
     tree: &Tree,
     ground: Id,

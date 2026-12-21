@@ -696,6 +696,50 @@ fn a_gates_end_on_a_squares_line_is_met() {
     );
 }
 
+/// #5540: a yard 8 m wide with its walls all inside one square, its only way out a 1 m gate. Whether a body in it has a
+/// way out is then the gate's meet alone, and the ground the town keeps cut answers with it as a cut of its own does:
+/// a small body and a standard one may change there, a large one, too wide for the gate, may not.
+#[test]
+fn a_size_change_in_a_walled_yard_reads_the_kept_meets_of_its_gate() {
+    let yard = r#""kinds":[{"ref": "core-yard@1", "hash": "aa", "name": "core:yard", "form": "point"}],"things":[
+    {"id": "e_yard", "def": "core-yard@1", "ref": "core-yard@1", "parent": null, "pose": [8000, 0, 4000, 0],
+     "world": [8000, 0, 4000, 0], "scale_ppm": 1000000, "name": "test-yard",
+     "openings": [{"id": "gate", "kind": "door", "at": [0, 0], "yaw": 0, "width": 1000, "height": 2100, "sill": 0,
+                   "level": 0, "fromWall": true, "state": "always"}],
+     "solids": [[-2250, 0, 1750, 50, 0, 0, 2400, 5, 0], [2250, 0, 1750, 50, 0, 0, 2400, 5, 0],
+                [0, 8000, 4050, 50, 0, 0, 2400, 5, 0], [-4000, 4000, 50, 4000, 0, 0, 2400, 5, 0],
+                [4000, 4000, 50, 4000, 0, 0, 2400, 5, 0]]}]"#;
+    let (mut t, _) = town_of(empty_with(yard), b"lines-yard");
+    t.prepare_classes([Size::Small, Size::Large])
+        .expect("the classes");
+    let (basis, g) = (t.basis(), t.ground);
+    let change = |at, to| {
+        let (mut fresh, mut kept) = (Build::STANDARD, Build::STANDARD);
+        let own = change_size(&t.tree, g, g, common::id(2), at, &mut fresh, to);
+        let square = |i, j| basis.open_patch(to, (i, j));
+        let on = (g, &square as &dyn Fn(i32, i32) -> _);
+        let same = change_size_on(&t.tree, on, g, common::id(2), at, &mut kept, to);
+        assert_eq!((&same, kept), (&own, fresh), "{} at {at:?}", to.name());
+        own.map_err(|r| r.name)
+    };
+    for x in 1..16 {
+        for z in 1..16 {
+            for to in [Size::Small, Size::Standard, Size::Large] {
+                let _ = change(Vec3::new(x * M, 0, z * M), to);
+            }
+        }
+    }
+    let inside = Vec3::new(8 * M, 0, 8 * M);
+    let meets = |to| {
+        let kept = basis.open_patch(to, (0, 0)).expect("the kept square");
+        kept.meets.iter().filter(|m| m.width_left > 0).count()
+    };
+    assert!(meets(Size::Standard) > 0, "the gate is met");
+    assert_eq!(change(inside, Size::Small), Ok(()));
+    assert_eq!(change(inside, Size::Standard), Ok(()));
+    assert_eq!(change(inside, Size::Large), Err("size-no-way-out"));
+}
+
 /// Eden's map as these fixes leave it: its counts, the link ends met nowhere, and a hash of every link's kind, ends and
 /// whether it is blocked. Printed only, to compare by hand with the same run on the code before (#5603's PR).
 #[test]
