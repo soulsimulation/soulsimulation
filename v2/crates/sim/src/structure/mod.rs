@@ -261,9 +261,16 @@ fn uint(v: Option<&Value>) -> Option<u64> {
     }
 }
 
-/// The refusal of a take of `part` while `on` is on it (#8774): what is on it, by [`named`], and the next step. A thing
-/// not everyone may see is "something", as is all a closed part holds (`closed`).
+/// The refusal of a take of `part` while `on` is on it (#8774), with the next step of whoever asked for it.
 pub fn part_stood_on(tree: &Tree, part: Id, on: Id, closed: bool) -> Refusal {
+    let mut r = on_part(tree, part, on, closed);
+    r.detail.push_str("; next: ask again once nothing is on it");
+    r
+}
+
+/// What is on `part`, by [`named`], with no next step: a build says it to members who ask for nothing. A thing not
+/// everyone may see is "something", as is all a closed part holds (`closed`).
+pub fn on_part(tree: &Tree, part: Id, on: Id, closed: bool) -> Refusal {
     let node = tree.handle(on).and_then(|h| tree.node(h));
     let hidden_thing = node.is_some_and(|n| {
         n.audience() != Audience::Everyone && plain(n.kind().as_str()) != "souls:body"
@@ -275,10 +282,7 @@ pub fn part_stood_on(tree: &Tree, part: Id, on: Id, closed: bool) -> Refusal {
     };
     Refusal {
         name: "part.stood-on",
-        detail: format!(
-            "{on} is on {}; next: ask again once nothing is on it",
-            show(part)
-        ),
+        detail: format!("{on} is on {}", show(part)),
     }
 }
 
