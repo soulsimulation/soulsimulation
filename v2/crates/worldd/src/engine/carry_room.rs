@@ -36,21 +36,49 @@ pub(super) fn places_at(
     points: Option<&EntryPoints<'_>>,
     now: i64,
 ) -> PlacesAt {
-    let given = |thing: Id, slot: u64| points.and_then(|f| f(tree, thing, slot));
+    places_of(tree, c, c.ids(), points, now)
+}
+
+/// [`places_at`] for the bodies `ids` alone.
+pub(super) fn places_of(
+    tree: &Tree,
+    c: &Controller,
+    ids: impl Iterator<Item = Id>,
+    points: Option<&EntryPoints<'_>>,
+    now: i64,
+) -> PlacesAt {
     let mut out = PlacesAt::new();
-    for id in c.ids() {
+    for id in ids {
         let Some(frame) = c.body(id).map(|b| b.pose.frame) else {
             continue;
         };
         let Some(slot) = frame.slot else { continue };
-        out.entry((frame.node, slot)).or_insert_with(|| {
-            if sim::setdown::carried_away(tree, frame, now) {
-                return None;
-            }
-            sim::setdown::body_on(tree, frame, Vec3::ZERO, &given, now).ok()
-        });
+        out.entry((frame.node, slot))
+            .or_insert_with(|| place_now(tree, frame, points, now));
     }
     out
+}
+
+/// Where the place `frame` names is in its thing's frame at world time `now`, as [`PlacesAt`] has it: read for one body
+/// alone by a check that is asked now and then (who is under a load, in a turn's way, #9224), not once a tick.
+pub(super) fn place_now(
+    tree: &Tree,
+    frame: replica::pose::Frame,
+    points: Option<&EntryPoints<'_>>,
+    now: i64,
+) -> Option<Vec3> {
+    let given = |thing: Id, slot: u64| points.and_then(|f| f(tree, thing, slot));
+    if sim::setdown::carried_away(tree, frame, now) {
+        return None;
+    }
+    sim::setdown::body_on(tree, frame, Vec3::ZERO, &given, now).ok()
+}
+
+/// What tells where a body in a place is (#9224): the points the things' entries give, and the world's time.
+#[derive(Clone, Copy)]
+pub(super) struct PlacesNow<'a> {
+    pub points: &'a EntryPoints<'a>,
+    pub now: i64,
 }
 
 /// #9097: whether body `id` is held in a place whose point `places_at` has as not known (its thing away on its own

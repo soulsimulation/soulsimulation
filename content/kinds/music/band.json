@@ -42,13 +42,21 @@
     "player": {
       "n": 2,
       "from": "body",
-      "most": 12,
+      "most": 2,
+      "audience": {
+        "rule": "everyone"
+      }
+    },
+    "seated_player": {
+      "n": 3,
+      "from": "body",
+      "most": 10,
       "audience": {
         "rule": "everyone"
       }
     },
     "listener": {
-      "n": 3,
+      "n": 4,
       "from": "body",
       "most": 60,
       "audience": {
@@ -65,9 +73,47 @@
         -500
       ],
       "yaw_mdeg": 0
+    },
+    "by_in_front": {
+      "role": "stand",
+      "at_mm": [
+        -150,
+        0,
+        750
+      ],
+      "yaw_mdeg": 0
+    },
+    "by_beside": {
+      "role": "stand",
+      "at_mm": [
+        600,
+        0,
+        0
+      ],
+      "yaw_mdeg": 0
     }
   },
   "slots": {
+    "in_front": {
+      "admits": "body",
+      "most": 1,
+      "at_mm": [
+        -150,
+        0,
+        750
+      ],
+      "stand": "by_in_front"
+    },
+    "beside": {
+      "admits": "body",
+      "most": 1,
+      "at_mm": [
+        600,
+        0,
+        0
+      ],
+      "stand": "by_beside"
+    },
     "at_the_stand": {
       "admits": "body",
       "most": 1,
@@ -81,9 +127,20 @@
   },
   "geometry": {
     "bounds_mm": [
-      500,
+      1000,
       1250,
-      900
+      1300
+    ],
+    "solids_mm": [
+      [
+        0,
+        0,
+        250,
+        450,
+        0,
+        0,
+        1250
+      ]
     ]
   },
   "roles": {
@@ -91,6 +148,7 @@
       "need": "replaceable",
       "leads": [
         "player",
+        "seated_player",
         "listener"
       ],
       "places": {
@@ -103,6 +161,22 @@
     "player": {
       "need": "optional",
       "open": true,
+      "part": {
+        "act": "play_music",
+        "while": {
+          "field": "playing",
+          "is": true
+        },
+        "on_beat": true
+      },
+      "places": {
+        "in": "here",
+        "within_mm": 12000
+      }
+    },
+    "seated_player": {
+      "need": "optional",
+      "open": false,
       "part": {
         "act": "play_music",
         "while": {
@@ -135,6 +209,9 @@
       "takes": {
         "place": {
           "type": "slot",
+          "of": [
+            "at_the_stand"
+          ],
           "select": {
             "of": "free_slots",
             "in": "this",
@@ -202,14 +279,52 @@
     "join_player": {
       "who": "anyone",
       "starts": "act",
-      "needs": [],
-      "steps": [],
+      "takes": {
+        "place": {
+          "type": "slot",
+          "of": [
+            "in_front",
+            "beside"
+          ],
+          "select": {
+            "of": "free_slots",
+            "in": "this",
+            "anchor": "me",
+            "order": "nearest",
+            "rank": 1
+          }
+        }
+      },
+      "needs": [
+        {
+          "need": "slot_free",
+          "slot": {
+            "arg": "place"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "step": "walk_to",
+          "point": {
+            "arg": "place"
+          }
+        }
+      ],
       "effects": [
         {
           "change": "link",
           "link": "player",
           "from": "actor",
           "event": "joined_the_band"
+        },
+        {
+          "change": "reparent",
+          "what": "actor",
+          "into": {
+            "arg": "place"
+          },
+          "event": "stood_in_the_band"
         }
       ]
     },
@@ -226,6 +341,36 @@
           "link": "player",
           "from": "actor",
           "event": "left_the_band"
+        }
+      ]
+    },
+    "join_seated_player": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        {
+          "change": "link",
+          "link": "seated_player",
+          "from": "actor",
+          "event": "joined_the_band_seated"
+        }
+      ]
+    },
+    "leave_seated_player": {
+      "who": {
+        "link": "seated_player"
+      },
+      "starts": "act",
+      "needs": [],
+      "steps": [],
+      "effects": [
+        {
+          "change": "unlink",
+          "link": "seated_player",
+          "from": "actor",
+          "event": "left_the_band_seated"
         }
       ]
     },
@@ -523,6 +668,18 @@
         "tune_from": "tune",
         "link": "player",
         "reach_mm": 24000
+      },
+      {
+        "do": "sound",
+        "sound": "tune",
+        "field": "playing",
+        "at": {
+          "true": 700,
+          "false": 0
+        },
+        "tune_from": "tune",
+        "link": "seated_player",
+        "reach_mm": 24000
       }
     ]
   },
@@ -533,7 +690,8 @@
     "jam": "jam",
     "set_list": "set list",
     "howto_lead": "Take the stand, call a tune, count in; end the tune or give up the lead to go.",
-    "howto_play_along": "Sit at an instrument and play it, then join the band as a player; leave the band to go.",
+    "howto_play_along": "Join as a player: you are walked to a place at the stand and play from there. To play sitting at an instrument, join as a seated player. Leave the band to go.",
+    "howto_play_from_a_seat": "Sit at an instrument, then join as a seated player: you stay where you are and play along. You may join first and sit down after. Leave the band to go.",
     "howto_listen": "Sit down near the band to listen; stop listening to go.",
     "end_the_tune_first": "end the tune first",
     "already_playing": "the band is playing already",
@@ -569,6 +727,17 @@
         },
         {
           "form": "leave_player"
+        }
+      ]
+    },
+    "play_from_a_seat": {
+      "text": "howto_play_from_a_seat",
+      "steps": [
+        {
+          "form": "join_seated_player"
+        },
+        {
+          "form": "leave_seated_player"
         }
       ]
     },

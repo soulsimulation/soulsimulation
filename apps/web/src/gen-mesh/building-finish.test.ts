@@ -72,6 +72,7 @@ test('a building whose stair keeps a body clear keeps its shutters, flower boxes
   assert.equal(seed('core/cottage@4'), seed('core/cottage@3'));
   assert.equal(seed('core/cottage@5'), seed('core/cottage@4'), 'nor where its landing leaves a medium body room (#8883)');
   assert.notEqual(seed('core/cottage@4'), seed('core/cottage@1'));
+  for (const name of ['core/house', 'core/hall']) assert.equal(seed(`${name}@5`), seed(`${name}@4`), `${name}: nor the floor at its flight's foot (#9188)`);
   for (const name of ['core/tower', 'core/lighthouse']) {
     assert.equal(seed(`${name}@4`), seed(`${name}@3`), `${name}: nor a landing between its spiral flights`);
     assert.notEqual(seed(`${name}@4`), seed(`${name}@1`));
