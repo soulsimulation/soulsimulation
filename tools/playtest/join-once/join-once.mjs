@@ -254,7 +254,7 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
       log(`${seats[k].name}: leave ${id} while ${running} still dance -> left`);
     }
     await Promise.all(joining);
-    // #8219: what a member holds once it is seated (the table hand its sit-in dealt into its free hand), read from its own
+    // #8219, #9210: what a member holds once it is seated and has drawn (`draws`: the act that puts it in its hand), read from its own
     // look; the copy follows the world's stream, so read until it shows, 5 s at most
     const holdsNow = async (seat) => {
       let held = [];
@@ -262,6 +262,10 @@ export async function runCase(c, { dir, filmIt = false, bodies = null, log = () 
     };
     if (c.holds) for (const [i, seat] of seats.entries()) {
       if (c.people[i].bystander) continue;
+      if (c.draws) {
+        const drew = await seat.cli('act', `${c.draws}:${id}`, '--wait');
+        assert.equal(drew.ok, true, `${seat.name} ${c.draws}: ${drew.code ?? drew.detail ?? 'refused'}`);
+      }
       const held = await holdsNow(seat);
       report.seats[seat.name].held = { seated: held.map((h) => h.id) }; save();
       log(`${seat.name}: seated holding ${held.map((h) => h.id).join(', ') || 'nothing'}`);

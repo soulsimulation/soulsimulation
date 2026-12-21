@@ -27,7 +27,7 @@ import { KIND_COVER } from './source/kind-bounds.ts';
 import type { CoverFact } from '../gen-mesh/ground-cover-recipe.ts';
 import { kindState, type Fields } from './source/kinds-state.ts';
 import { setHeldKindResolver } from './held-kind.ts';
-import { forgetText, showText } from '../gen-mesh/kits/slide.ts';
+import { deckSlide, forgetText, showText } from '../gen-mesh/kits/slide.ts';
 import { followedText, type Follow, type FollowKind } from './followed-text.ts';
 export { heldKindOf } from './held-kind.ts';
 
@@ -111,9 +111,15 @@ const IDENT = /^[a-z][a-z0-9_]*$/;
 /** #9130: a face's `shows` as the key its words are kept under: its own text field's name, or, for a face that follows
  *  (`{"link", "field", "else"}`: field `field` of the thing its own thing's link names), `<link>.<field>` with what it
  *  follows; null when it names neither. */
-function shown(shows: unknown, state: Json): { key: string; follow?: Follow } | null {
+function shown(shows: unknown, state: Json): { key: string; follow?: Follow; slide?: number } | null {
   if (typeof shows === 'string') return obj(state[shows])?.type === 'text' ? { key: shows } : null;
   const s = obj(shows);
+  // #9129: one slide of a deck this thing holds: its words are kept under the deck's field; `slide` is the number of the
+  // int field that says which
+  if (s && !('link' in s) && typeof s.field === 'string' && obj(state[s.field])?.type === 'text') {
+    const n = typeof s.slide === 'string' ? obj(state[s.slide]) : null;
+    return { key: s.field, ...(n?.type === 'int' && typeof n.n === 'number' ? { slide: n.n } : {}) };
+  }
   if (!s || typeof s.link !== 'string' || typeof s.field !== 'string' || !IDENT.test(s.link) || !IDENT.test(s.field)) return null;
   const own = typeof s.else === 'string' ? obj(state[s.else]) : null, key = `${s.link}.${s.field}`;
   return { key, follow: { key, link: s.link, field: s.field, ...(own?.type === 'text' && typeof own.n === 'number' ? { else: own.n } : {}) } };
@@ -139,7 +145,8 @@ export function followKind(entry: Json): FollowKind {
   const textFields = Object.fromEntries(Object.entries(state).flatMap(([k, v]) => { const f = obj(v); return f?.type === 'text' && typeof f.n === 'number' && obj(f.audience)?.rule === 'everyone' ? [[k, f.n]] : []; }));
   const follows = (Array.isArray(faces) ? faces : []).flatMap((v) => { const s = shown(obj(v)?.shows, state); return s?.follow ? [s.follow] : []; })
     .filter((f, i, all) => all.findIndex((g) => g.key === f.key) === i);
-  return { ...(Object.keys(textFields).length ? { textFields } : {}), ...(follows.length ? { follows } : {}) };
+  const decks = Object.fromEntries((Array.isArray(faces) ? faces : []).flatMap((v) => { const s = shown(obj(v)?.shows, state), n = s && !s.follow ? obj(state[s.key])?.n : undefined; return s?.slide !== undefined && typeof n === 'number' ? [[n, s.slide]] : []; }));
+  return { ...(Object.keys(textFields).length ? { textFields } : {}), ...(follows.length ? { follows } : {}), ...(Object.keys(decks).length ? { decks } : {}) };
 }
 /** The def's make, palette and state from the entry's `looks.shape`, with its looks table; null when it has none. */
 function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; state: Json; tags: string[] } | null {
@@ -200,7 +207,7 @@ export function kindDef(full: string, bytes: Uint8Array): { def: StoredDef; mode
   const cover = coverFact(entry.ground);
   return { def: { ...def, budget: { tris: 0, bytes: 0, textures: 0 }, hash: hashOf(hashable), ref: `${named}@1`, by: 'v2', born: 0 }, model: upload ? upload[1] : null, ...(plan ? { plan: true as const } : {}),
     ...(cover ? { cover } : {}),
-    ...(fields && Object.keys(fields).length ? { fields } : {}), ...(Object.keys(texts).length ? { texts } : {}), ...(followed.textFields || followed.follows ? { follow: followed } : {}),
+    ...(fields && Object.keys(fields).length ? { fields } : {}), ...(Object.keys(texts).length ? { texts } : {}), ...(followed.textFields || followed.follows || followed.decks ? { follow: followed } : {}),
     points: Object.fromEntries(Object.entries(obj(entry.points) ?? {}).flatMap(([name, value]) => { const p = obj(value); return p && typeof p.role === 'string' && point(p.at_mm) ? [[name, { role: p.role, at: p.at_mm.map(mm) as [number, number, number] }]] : []; })) };
 }
 
@@ -466,7 +473,7 @@ export class CreatorKinds {
       // def or the world's own things' def, by that def's state keys (a campfire's `lit` is its def's `on`), as theirs are
       const libDef = lib ?? (!d && old ? m.resolvedDef?.(old) : undefined), kept = libDef ? thingState(n) : null, drawn = kept ? drawnState(kept, libDef) : null;
       // #5766: a thing's text fields its faces show (a slide is not its state: no def or rebuild follows it)
-      if (d?.texts) for (const [name, k] of Object.entries(d.texts)) this.onWords(eid, name, n.texts?.[k]);
+      if (d?.texts) for (const [name, k] of Object.entries(d.texts)) { const slide = d.follow?.decks?.[k]; this.onWords(eid, name, slide === undefined ? n.texts?.[k] : deckSlide(n.texts?.[k], n.fields?.[slide])); }
       const shown = d?.fields ? { ...lookState(n.fields as Fields | undefined, d.fields), ...(tint !== undefined ? { tint } : {}) }
         : drawn && Object.keys(drawn).length ? drawn : tint !== undefined ? { tint } : undefined;
       // #6895: a thing placed on an outline (`place --rect`, `--size`) is drawn on it, as the world lays its places

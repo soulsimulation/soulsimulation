@@ -1563,3 +1563,87 @@ fn loose_beam_ground_put_refuses_own_holder_then_retries() {
     assert_eq!(where_is(&y.w, stock), (Some(ground), None, landed));
     assert_eq!(yaw_in_slot(&y.w, stock).1, Quat::IDENTITY);
 }
+
+/// #8774: a load held over a Soul lets it walk off, whichever way it goes. A sheet with no floor of its own and a wide
+/// door lie on the ground, each low enough to be stepped over, and Soul 3 stands in the middle of one as a crew takes it.
+/// Held, it hung over the Soul, whose every walk ended `act.timed-out`. Now it walks out across the load, past its
+/// edge, by its own Soul's command alone. Once out it is held off as anybody beside a load is: a walk back under it
+/// ends short of the load's edge by its own width. Then the crew puts the load down.
+#[test]
+fn i8774_a_soul_under_a_held_load_walks_off_and_does_not_come_back_under_it() {
+    // Each load: its name, its bounds, and where along x its carriers stand, mm.
+    const LOADS: [(&str, [i64; 3], i64); 2] = [
+        ("bare_sheet", [1829, 19, 1219], 1_264),
+        ("wide_door", [2100, 40, 1000], 1_400),
+    ];
+    let place = |k: usize| (5_000, [3_500, -3_500][k]);
+    let mut y = Yard::serve_edited("under-held", 3, |d, facts| {
+        let entries = d.join("entries");
+        let sheet = std::fs::read_to_string(entries.join("plywood_sheet.json")).unwrap();
+        let mut f = json::parse(&facts).unwrap();
+        for (k, (name, [w, h, l], stand)) in LOADS.iter().enumerate() {
+            let mut e = json::parse(&sheet).unwrap();
+            let kind = format!("atelier:{name}");
+            super::member_steps::set(&mut e, "kind", json::Value::Str(kind.clone()));
+            let bounds = format!(r#"{{"bounds_mm":[{w},{h},{l}]}}"#);
+            super::member_steps::set(&mut e, "geometry", json::parse(&bounds).unwrap());
+            let crew = format!(r#"{{"carry_mm":[[-{stand},0,0],[{stand},0,0]]}}"#);
+            super::member_steps::set(&mut e, "crew", json::parse(&crew).unwrap());
+            std::fs::write(entries.join(format!("{name}.json")), e.to_json()).unwrap();
+            let r = format!("testworld-{name}@1");
+            let json::Value::Obj(top) = &mut f else {
+                panic!("facts")
+            };
+            for (key, rows) in top.iter_mut() {
+                let json::Value::Arr(rows) = rows else {
+                    continue;
+                };
+                let text = match key.as_str() {
+                    "kinds" => format!(
+                        r#"{{"ref":"{r}","hash":"{}","name":"{kind}","form":"point"}}"#,
+                        replica::encode::to_hex(&replica::ids::sha256(r.as_bytes()))
+                    ),
+                    "things" => format!(
+                        r#"{{"id":"{name}","def":"{r}","ref":"{r}","parent":null,"pose":[{},0,{},0],"scale_ppm":1000000,"name":"{name}"}}"#,
+                        testworld::SITE_X + place(k).0,
+                        testworld::YARD_Z + place(k).1
+                    ),
+                    _ => continue,
+                };
+                rows.push(json::parse(&text).unwrap());
+            }
+        }
+        f.to_json()
+    });
+    let ground = y.w.ground;
+    let off = |y: &Yard, (x, z): (i64, i64)| {
+        let (_, at) = super::deck::body_on(&y.w, body_of(&y.w, y.w.souls[2]));
+        (at.x / 1000 - y.x - x, at.z / 1000 - y.z - z)
+    };
+    for (k, (name, [_, _, wide], stand)) in LOADS.into_iter().enumerate() {
+        let (x, z) = place(k);
+        let load = y.id(name);
+        y.walk(
+            &[(0, (x - stand, z)), (1, (x + stand, z))],
+            "the carriers at its ends",
+        );
+        y.walk(&[(2, (x + 200, z + 100))], "Soul 3 to its middle");
+        let pair = y.crew(0, &[1]);
+        y.ok(0, "part:take", pair, Yard::part(load), "taken over Soul 3");
+        assert_ne!(where_is(&y.w, load).0, Some(ground), "{name}: held");
+        // Across the load to its far side, at a slant.
+        y.walk(&[(2, (x - 200, z - 1_700))], "Soul 3 out from under it");
+        let to = y.at(x, z);
+        y.hands[2].walk_to(ground, to);
+        let back = socket_end(&mut y.hands[2].s);
+        let (_, dz) = off(&y, (x, z));
+        println!("{name}: back under it: {back:?}, {dz} mm from its middle");
+        assert_eq!(back.kind, 2, "{name}: not under it again: {back:?}");
+        let radius = replica::kinds::sizes::Size::Standard.radius_mm();
+        assert!(-dz >= wide / 2 + radius, "{name}: {dz} mm from its middle");
+        let down = y.ground_at(x, z);
+        y.ok(0, "part:put", pair, down, "put down");
+        y.leave(0, pair);
+        y.leave(1, pair);
+    }
+}

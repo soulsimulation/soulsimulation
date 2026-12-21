@@ -248,7 +248,7 @@
             "schema": "def/1",
             "name": "core-screen_lecture",
             "version": 1,
-            "description": "A lecture: one Soul speaks at the lectern, with slides; others sit near it.",
+            "description": "A lecture: its slide text holds parts split by ---; shown says which is up.",
             "tags": [
               "hall",
               "lectern",
@@ -419,6 +419,14 @@
                   "ended"
                 ],
                 "default": "announced"
+              },
+              "shown": {
+                "type": "number",
+                "default": 0
+              },
+              "slides_left": {
+                "type": "number",
+                "default": 0
               }
             },
             "size": {

@@ -221,7 +221,7 @@ export function toldSince(before, after) {
   return (after ?? []).filter((e) => !had.has(JSON.stringify(e)));
 }
 
-/** Who holds a hand of cards, from the public stream's nodes: {name: cards in it}. A hand is given on sitting down. */
+/** Who holds a hand of cards, from the public stream's nodes: {name: cards in it}. A player draws it once it sits (#9210). */
 export function handsOf(nodes, seats) {
   const out = {};
   for (const n of nodes.values()) {
@@ -366,6 +366,9 @@ export async function perform({ seats, viewer, onPart, log = () => {}, record = 
   // ---- C. entry, one round, a late guest, an interrupted hand --------------------------------------------------------
   const seated = (seat) => async () => [{ name: 'seated', pass: viewer.node(seat.body)?.parent === pageKey(ids.table), detail: 'the public stream has the body in the table\'s seat' }];
   for (const s of [hana, idris, juno, kofi]) await step('C entry', s, ['join', ids.table], { check: seated(s) });
+  // sitting in takes the seat alone (#9210): the table then offers each its hand
+  const draws = (phase, s) => step(phase, s, ['act', `draw_a_hand:${ids.table}`, '--wait'], { moved: false, check: async (_, settle) => { await settle(); const h = handsOf(viewer.nodes, seats); return [{ name: 'five in hand', pass: h[s.name] === 5, detail: `hands ${JSON.stringify(h)}` }]; } });
+  for (const s of [hana, idris, juno, kofi]) await draws('C entry', s);
   observed.whatson = (await lena.cli('whatson')).souls?.find((r) => r.placeId === ids.table)?.souls ?? null;
   const linked = (await lena.cli('inspect', ids.table)).linked ?? {};
   observed.inspectNamesLinks = Object.values(linked).flat().every((l) => l.name && l.name !== l.id);
@@ -409,6 +412,7 @@ export async function perform({ seats, viewer, onPart, log = () => {}, record = 
     await step('C interruption', interrupted, ['leave', ids.table], { note: 'leaves while holding the turn',
       check: async (_, settle) => { await settle(1200); const t = table(), now = t.links.find((l) => l.link === 'turn')?.who; return [{ name: 'turn passed', pass: !!now && now !== interrupted.name && !t.links.some((l) => l.link === 'player' && l.who === interrupted.name), detail: `turn ${now ?? 'nobody'}, players ${t.links.filter((l) => l.link === 'player').map((l) => l.who).join(', ')}` }, within('stood up by the table', interrupted.body, ids.table, 3)]; } });
     await step('C late guest', lena, ['join', ids.table], { note: 'the freed seat', check: seated(lena) });
+    await draws('C late guest', lena);
     // a client learns of another member's act when it next compares with the world (every 5 s): read once each player
     // was told, or after 12 s. The late guest is already in the seat, so this wait does not give it more room.
     let is = [];
