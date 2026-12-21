@@ -1622,7 +1622,9 @@ impl Engine {
         else {
             return;
         };
-        let members = self.activities.members(parent).unwrap_or_default();
+        // Everyone in the build, those in a role apart from its crew too, as the check that tries the place again counts
+        // them: one left out here would count there as one who joined since.
+        let members = self.activities.everyone(parent).unwrap_or_default();
         let joins = members.iter().map(|m| m.intent).collect();
         let stood = match members.iter().any(|m| m.body == body) {
             true => None,

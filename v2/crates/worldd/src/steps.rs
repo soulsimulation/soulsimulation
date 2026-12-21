@@ -48,12 +48,16 @@ fn led_held_up(leader: Id, goal: Vec3, secs: Micros) -> Refusal {
 /// #8774: how long a body on the part a crew is about to take, whom the build does not walk off, is given to go by
 /// before the place is passed over, µs of world time.
 const CROSSING: Micros = 5_000_000;
-fn off_place(body: Id, node: Id, at: Vec3, by: Option<Id>) -> Refusal {
+fn off_place(body: Id, node: Id, at: Vec3, by: Option<Id>, sent: bool) -> Refusal {
     let shut = by.map_or_else(String::new, |id| format!(", shut in by {}", show(id)));
+    let next = match sent {
+        true => "another member is sent there",
+        false => "it is asked again when something near it moves, or another Soul joins this build",
+    };
     refusal(
         "member.place-unreachable",
         format!(
-            "{} could not reach the working place at ({}, {}) mm on {}{shut}; next: it is asked again when something near it moves, or another Soul joins this build",
+            "{} could not reach the working place at ({}, {}) mm on {}{shut}; next: {next}",
             show(body),
             at.x / 1000,
             at.z / 1000,
@@ -1058,6 +1062,7 @@ impl Engine {
                 };
                 asm.retry_skipped(&tree, plan, &joins, &body_at, now);
             }
+            let mut sent = None;
             let work = match child {
                 Some(a) => self
                     .member_landing_clearance(&tree, b, a, &mut free, now)
@@ -1139,14 +1144,18 @@ impl Engine {
                     // #9230: a place one of them could not walk to goes to another.
                     match self.reach_of(activity, &free, &work) {
                         Reach::Open => work,
-                        first => self.other_hands(
-                            (activity, first),
-                            &mut free,
-                            work,
-                            |e: &Self, order: &[&Member]| {
-                                e.build_stations(&tree, (c, now), plan, &kind, &members, order)
-                            },
-                        ),
+                        first => {
+                            let (work, said) = self.other_hands(
+                                (activity, first),
+                                &mut free,
+                                work,
+                                |e: &Self, order: &[&Member]| {
+                                    e.build_stations(&tree, (c, now), plan, &kind, &members, order)
+                                },
+                            );
+                            sent = said;
+                            work
+                        }
                     }
                 }
             };
@@ -1207,7 +1216,7 @@ impl Engine {
             let short = child
                 .and_then(|a| self.asm.as_ref()?.short(a))
                 .map(|s| BuildWait::Refused(s.refusal.clone(), s.tested))
-                .or(led.map(|r| BuildWait::Refused(r, None)));
+                .or(led.or(sent).map(|r| BuildWait::Refused(r, None)));
             self.build_wait(&mut tree, activity, short, now);
             for (m, (node, point, facing)) in free.iter().zip(places) {
                 let key = (activity, m.body);
@@ -1885,7 +1894,8 @@ impl Engine {
     }
 
     /// #9230: what stood near each member that could not walk to a place of build `activity`, read once, and whether
-    /// something there has moved since. A mark goes with its join, and once its member has walked elsewhere; not while
+    /// something there has moved since. The build's other members with nothing in hand are not among it: the build
+    /// itself walks them, and their walks would have the same member asked again without end. A mark goes with its join, and once its member has walked elsewhere; not while
     /// a walk of the build is on, so that no crew is put together anew on its way.
     fn unreached_seen(
         &mut self,
@@ -1914,6 +1924,11 @@ impl Engine {
                     let stood = c
                         .bodies()
                         .filter(|o| o.pose.frame.node == u.node && o.pose.frame.slot.is_none())
+                        .filter(|o| {
+                            o.id == u.body
+                                || self.activities.holder(o.id).is_some()
+                                || !members.iter().any(|m| m.body == o.id)
+                        })
                         .map(|o| (o.id, o.pose.position))
                         .filter(|(_, p)| apart(*p, feet).min(apart(*p, u.at)) <= SHUT_NEAR)
                         .collect();
@@ -1989,15 +2004,24 @@ impl Engine {
     /// #9230: the work of build `activity` with its places given to other members than the first order gives them,
     /// because one could not walk to its place: the first arrangement nobody of whom is known to be shut out of its
     /// place, else the first in which each such member may be asked again. `free` is left in that order. With neither,
-    /// the build's reason is the first order's, naming who cannot come where and what shuts it in.
+    /// the build's reason is the first order's, naming who cannot come where and what shuts it in. Beside work that
+    /// goes on, what the build says meanwhile.
     fn other_hands<'a>(
         &self,
         (activity, first): (Id, Reach),
         free: &mut Vec<&'a Member>,
         work: R<Work>,
         ask: impl Fn(&Self, &[&'a Member]) -> R<Work>,
-    ) -> R<Work> {
+    ) -> (R<Work>, Option<Refusal>) {
         let marks = self.unreached.get(&activity).map_or(&[][..], Vec::as_slice);
+        let who = work.as_ref().ok().and_then(|(_, places)| {
+            free.iter().zip(places).find_map(|(m, (node, at, _))| {
+                marks
+                    .iter()
+                    .find(|u| (u.join, u.node, u.at) == (m.intent, *node, *at))
+            })
+        });
+        let shut = |sent| who.map(|u| off_place(u.body, u.node, u.at, u.by, sent));
         let marked = |i: usize| marks.iter().any(|u| u.join == free[i].intent);
         let mut best = (first, free.clone(), work);
         for order in orders(free.len(), marked).into_iter().skip(1) {
@@ -2016,17 +2040,12 @@ impl Engine {
         }
         let (reach, order, work) = best;
         if reach == Reach::Shut
-            && let Ok((_, places)) = &work
-            && let Some(u) = free.iter().zip(places).find_map(|(m, (node, at, _))| {
-                marks
-                    .iter()
-                    .find(|u| (u.join, u.node, u.at) == (m.intent, *node, *at) && !u.again)
-            })
+            && let Some(r) = shut(false)
         {
-            return Err(off_place(u.body, u.node, u.at, u.by));
+            return (Err(r), None);
         }
         *free = order;
-        work
+        (work, shut(true))
     }
 
     /// A refused step of build `activity` as its wait (#8717): with what it was tested against, when one of the
@@ -2072,7 +2091,7 @@ impl Engine {
             Some(BuildWait::Refused(r, tested)) => (r.clone(), *tested),
             Some(BuildWait::Held(_, _, r)) => (r.clone(), None),
             Some(BuildWait::Off { body, node, at, .. }) => {
-                (off_place(*body, *node, *at, None), None)
+                (off_place(*body, *node, *at, None, false), None)
             }
             None => (refusal("", ""), None),
         };
@@ -2991,13 +3010,14 @@ mod station_tests {
     fn blocked_place_names_the_worker_what_shuts_it_in_and_what_it_waits_for() {
         let id = |n| Id::new(Scope([7; 16]), n).unwrap();
         let at = Vec3::new(67_000_000, 0, -26_081_000);
-        let r = off_place(id(6), id(1), at, Some(id(9)));
+        let r = off_place(id(6), id(1), at, Some(id(9)), false);
         assert_eq!(r.name, "member.place-unreachable");
         assert_eq!(
             r.detail,
             "07:6 could not reach the working place at (67000, -26081) mm on 07:1, shut in by 07:9; next: it is asked again when something near it moves, or another Soul joins this build"
         );
-        assert!(!off_place(id(6), id(1), at, None).detail.contains("shut in"));
+        let sent = off_place(id(6), id(1), at, None, true).detail;
+        assert!(!sent.contains("shut in") && sent.ends_with("another member is sent there"));
     }
 
     #[test]
@@ -5117,7 +5137,7 @@ impl Engine {
                     node,
                     at,
                 }) if *join == m.intent => {
-                    given_up = Some((*at, off_place(*body, *node, *at, None)));
+                    given_up = Some((*at, off_place(*body, *node, *at, None, false)));
                 }
                 _ => {}
             }
