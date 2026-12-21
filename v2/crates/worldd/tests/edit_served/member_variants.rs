@@ -91,14 +91,14 @@ const PLAIN: Variant = Variant {
 };
 
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "trial: not run"]
 fn variant_1_the_joins_come_in_another_order() {
     let order = [3, 1, 0, 2];
     run("join order", "v1", Variant { order, ..PLAIN });
 }
 
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "trial: not run"]
 fn variant_2_the_fourth_joins_a_minute_after_the_third() {
     let fourth_after = Duration::from_secs(60);
     run(
@@ -112,20 +112,20 @@ fn variant_2_the_fourth_joins_a_minute_after_the_third() {
 }
 
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "trial: not run"]
 fn variant_3_the_four_join_from_15_m_beyond_the_stock() {
     run("join from 15 m", "v3", Variant { far: true, ..PLAIN });
 }
 
 #[test]
-#[ignore = "gap: #9202"]
+#[ignore = "nightly: trial of a gap"]
 fn variant_4_the_stock_is_laid_out_from_the_plan() {
     let stock = Stock::FromPlan;
     run("stock from the plan", "v4", Variant { stock, ..PLAIN });
 }
 
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "trial: not run"]
 fn variant_5_every_piece_lies_off_its_listed_point() {
     let stock = Stock::Off(300, 0);
     run("stock 0.3 m off", "v5", Variant { stock, ..PLAIN });
@@ -134,32 +134,32 @@ fn variant_5_every_piece_lies_off_its_listed_point() {
 /// Every piece 0.2 m off its listed point, in each of the four ways round: which piece lies nearer whose way differs
 /// with each. Before #9244 three of the four did not finish: two stopped at 3 of 13 places, one at 12.
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "trial: not run"]
 fn variant_9_every_piece_lies_a_little_off_the_first_way_round() {
     off("stock 0.2 m off", "v9a", 0);
 }
 
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "trial: not run"]
 fn variant_9_every_piece_lies_a_little_off_the_second_way_round() {
     off("stock 0.2 m off, a quarter round", "v9b", 1);
 }
 
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "trial: not run"]
 fn variant_9_every_piece_lies_a_little_off_the_third_way_round() {
     off("stock 0.2 m off, half round", "v9c", 2);
 }
 
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "trial: not run"]
 fn variant_9_every_piece_lies_a_little_off_the_fourth_way_round() {
     off("stock 0.2 m off, three quarters round", "v9d", 3);
 }
 
 /// #9202: a beam that goes on the far side of the deck is carried round to it. As variant 5, each piece the opposite way.
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "trial: not run"]
 fn variant_10_every_piece_lies_off_the_opposite_way() {
     let stock = Stock::Off(300, 2);
     let name = "stock 0.3 m off, half round";
@@ -174,7 +174,7 @@ fn off(name: &'static str, tag: &str, turns: usize) {
 /// #9201: the one who leaves steps clear of the part it carried, of the build's places and of its loose parts, so the
 /// crew that takes the part up again is not held by its body.
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "trial: not run"]
 fn variant_6_one_leaves_while_carrying_and_a_fifth_joins() {
     let change = true;
     run(
@@ -189,7 +189,7 @@ fn variant_6_one_leaves_while_carrying_and_a_fifth_joins() {
 /// cannot walk it on. The build says so within 10 s; after 30 s the world gives the walk up and asks the set-down; the
 /// stranger moves off 40 s after the first word, and the build goes on to its end.
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "trial: not run"]
 fn variant_8_a_stranger_stands_beside_a_lifted_parts_way() {
     let stranger = Some((2_900, -2_081, 40));
     run("a stranger by the way", "v8", Variant { stranger, ..PLAIN });
@@ -199,7 +199,7 @@ fn variant_8_a_stranger_stands_beside_a_lifted_parts_way() {
 /// carrier must go, and stays there for a minute. The build says within 10 s who stands there; at 30 s the part is set
 /// down, the crew's hands free; the other places go on; the place is tried again, and the bay is finished.
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "trial: not run"]
 fn variant_11_somebody_walks_into_a_crews_way_for_a_minute() {
     let walks_in = Some(("frame_1", [(1_300, 1_444), (0, 1_444)]));
     let v = Variant { walks_in, ..PLAIN };
@@ -208,7 +208,7 @@ fn variant_11_somebody_walks_into_a_crews_way_for_a_minute() {
 
 /// #9242 on a plan that is no rack: the same as the four carry the shade's cloth, which lies 6 m from its place.
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "trial: not run"]
 fn variant_shade_somebody_walks_into_the_cloths_way_for_a_minute() {
     let v = Variant {
         plan: SHADE,
@@ -220,14 +220,14 @@ fn variant_shade_somebody_walks_into_the_cloths_way_for_a_minute() {
 }
 
 #[test]
-#[ignore = "gap: #9185"]
+#[ignore = "nightly: trial of a gap"]
 fn variant_7_a_bystander_stands_where_a_carrier_must() {
     let bystander = true;
     run("bystander", "v7", Variant { bystander, ..PLAIN });
 }
 
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "trial: not run"]
 fn variant_shade_a_plan_that_is_no_rack() {
     run(
         "the shade",
@@ -242,7 +242,7 @@ fn variant_shade_a_plan_that_is_no_rack() {
 /// #9201 on a plan that is no rack: one carrier of the shade leaves with a part in its hands and a fifth joins. The one
 /// who left steps clear of the part, and the build goes on to its end.
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "trial: not run"]
 fn variant_shade_one_leaves_while_carrying_and_a_fifth_joins() {
     let change = true;
     run(
@@ -259,7 +259,7 @@ fn variant_shade_one_leaves_while_carrying_and_a_fifth_joins() {
 /// The shade's stock laid out as a site list lays it: its bents lie on the ground and are raised (#9133), where the
 /// listed stock stands them up.
 #[test]
-#[ignore = "gap: #9172"]
+#[ignore = "nightly: trial of a gap"]
 fn variant_shade_from_stock_laid_out_from_the_plan() {
     let v = Variant {
         plan: SHADE,
