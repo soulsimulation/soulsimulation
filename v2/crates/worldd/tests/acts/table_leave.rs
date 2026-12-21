@@ -107,7 +107,8 @@ enum More {
 }
 
 /// #9214: content's band (`content/kinds/music/band.json`, read as written, as `test:circle`), its players' two
-/// places slots 1 and 2, its leader's slot 3; the table's seats are its listeners'. It stands off the table's middle, so no two seats are as near it.
+/// places slots 1 and 2, its leader's slot 3; the table's seats are its listeners'. It stands off the table's middle, so
+/// no two seats are as near it.
 pub(super) fn band() -> Id {
     id(770)
 }

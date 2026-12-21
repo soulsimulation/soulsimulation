@@ -312,12 +312,16 @@ function slidePicture(url: string, ready: () => void): HTMLImageElement | null {
  *  rebuild of the thing. While it shows words a lit face glows (unlit material); empty, it is matte (`off`). Only the
  *  live world's face is registered: a preview (God mode's ghost) or a canonical capture under the same thing's id draws
  *  the words once and never replaces the live face; it lets go of its canvas when its geometry is disposed. */
-export function slidePlane(entity: string, f: Face, index: number, live = true): THREE.Mesh {
-  const canvas = document.createElement('canvas'), texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 8;
-  const glow = new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }), matte = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.85, metalness: 0 });
+export function slidePlane(entity: string, f: Face, index: number, live = true, twin?: THREE.Mesh): THREE.Mesh {
+  // #8654: a face that shows the same words at the same size and colours as an earlier face of its thing (the other
+  // side of a board on a post) shares that face's picture: one canvas and one texture for the two
+  const shared = twin?.userData.picture2 as { canvas: HTMLCanvasElement; texture: THREE.CanvasTexture; glow: THREE.Material; matte: THREE.Material } | undefined;
+  const canvas = shared?.canvas ?? document.createElement('canvas'), texture = shared?.texture ?? new THREE.CanvasTexture(canvas);
+  if (!shared) { texture.colorSpace = THREE.SRGBColorSpace; texture.anisotropy = 8; }
+  const glow = shared?.glow ?? new THREE.MeshBasicMaterial({ map: texture, toneMapped: false }), matte = shared?.matte ?? new THREE.MeshStandardMaterial({ map: texture, roughness: 0.85, metalness: 0 });
   const plane = new THREE.Mesh<THREE.PlaneGeometry, THREE.Material>(new THREE.PlaneGeometry(f.w, f.h), matte);
   plane.position.set(...f.at); plane.rotation.set(f.pitch ?? 0, f.yaw ?? 0, 0, 'YXZ'); plane.name = 'slide-face';
+  plane.userData.picture2 = { canvas, texture, glow, matte };
   // #9129: a slide's library picture is drawn beside its words once it has loaded; until then, and when the slide
   // names no row of the list (`slide.picture-unknown`) or the picture does not load, the words have the whole face.
   const redraw = (slide: Slide | null) => {
@@ -346,7 +350,9 @@ registerMesh({
     const st = ctx.entity.state ?? {};
     const poweredOff=ctx.def.tags.includes('hand-powered-display')&&st.on===false;
     const text = typeof st.text === 'string' && st.text.trim() ? st.text.split('\n') : (ctx.def.components.sign?.lines ?? []);
-    faces.forEach((f, i) => { if (f.slide && f.shows) root.add(slidePlane(ctx.entity.id, f, i, !ctx.canonicalContext && !ctx.preview)); });
+    const same = (a: Face, b: Face) => a.shows === b.shows && a.w === b.w && a.h === b.h && a.bg === b.bg && a.ink === b.ink && a.off === b.off && !!a.lit === !!b.lit;
+    const made: [Face, THREE.Mesh][] = [];
+    faces.forEach((f, i) => { if (f.slide && f.shows) { const plane = slidePlane(ctx.entity.id, f, i, !ctx.canonicalContext && !ctx.preview, made.find(([g]) => same(g, f))?.[1]); made.push([f, plane]); root.add(plane); } });
     for (const f of faces) {
       if (f.slide) continue;
       let map: THREE.Texture;
