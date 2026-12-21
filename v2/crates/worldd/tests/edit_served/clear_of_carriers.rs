@@ -10,14 +10,11 @@ use replica::effects::{Body, Change};
 use sim::activity::carry::Load;
 use sim::activity::carry::grips::{GRIPS, Holds};
 
-/// Where the two carriers stand to release the seated part, from its seat's middle, mm: `across` its length (the
-/// same for both, so they stand to one side of it) and `along` it (one each way), the front at its − end unless
-/// `flip`.
+/// Where the two carriers stand to take the part up, from its middle, mm: `[across, along]` its length, the front at
+/// its − end and then the back.
 #[derive(Clone, Copy)]
 struct Beside {
-    across: i64,
-    along: i64,
-    flip: bool,
+    stand: [[i64; 2]; 2],
     /// The first carrier in the world's small body.
     small: bool,
 }
@@ -173,9 +170,9 @@ fn lowest(
 
 /// The run: the part seated by its own crew from its end places, then released by a crew standing as `beside` says
 /// (none: at its own end places, the control), carried a first walk, and put back. Prints what it measured; fails
-/// when the part's box is ever inside a carrier's body, or when the release is refused with the part moved or without
-/// a next step.
-fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How) {
+/// when the part's box is ever deeper in a carrier's body than where it rested. `refused`: the world refuses it from
+/// there, the part not moved, and it goes through from the two places the refusal names.
+fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How, refused: bool) {
     let small = beside.is_some_and(|b| b.small);
     let bodies_json = small.then(|| {
         format!(
@@ -240,19 +237,14 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How) {
 
     // The release's crew at its places.
     let stand = match beside {
-        Some(b) => {
-            let s = if b.flip { -1 } else { 1 };
-            [
-                (seat_x + b.across, -s * b.along),
-                (seat_x + b.across, s * b.along),
-            ]
-        }
+        Some(b) => b.stand.map(|[across, along]| (seat_x + across, along)),
         // The control: beyond the part's ends, 120 mm off its line (`shade_a_rail_set_in_by_its_crew...`).
         None => [(seat_x + 120, back - 100), (seat_x - 120, front + 100)],
     };
     y.walk(&[(0, stand[0]), (5, stand[1])], "to the release's places");
     let ids = [0, 5].map(|k| body_of(&y.w, y.w.souls[k]));
-    let feet = ids.map(|b| body_at(&y.w, b));
+    let mut feet = ids.map(|b| body_at(&y.w, b));
+    let mut rest = [0.0; 2];
     let c = y.crew(0, &[5]);
     println!(
         "#8486 {tag}: part {} lies at {:?} turned {:?}; its box {} x {} x {} mm",
@@ -271,6 +263,7 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How) {
             feet[k],
             sizes[k],
         );
+        rest[k] = at_rest.2;
         println!(
             "#8486 {tag}: carrier {k} radius {} mm height {} mm stands at ({:.0}, {:.0}) mm, {:.0} mm across and {:.0} mm along from the part's origin; before the release: plan gap {:.0} mm, height gap {:.0} mm, clearance {:.0} mm",
             sizes[k].0,
@@ -289,8 +282,9 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How) {
         How::Take => "part:take",
         How::Lift => "carry:lift",
     };
-    let got = y.act(0, verb, c, Yard::part(stock), "released");
-    if got.kind != 1 {
+    let mut got = y.act(0, verb, c, Yard::part(stock), "released");
+    assert_eq!(got.kind != 1, refused, "refused or not: {got:?}");
+    if refused {
         // Refused: nothing moved, and the words say what to do.
         println!(
             "#8486 {tag}: the release was refused {}: {}",
@@ -304,12 +298,26 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How) {
         };
         assert_eq!(where_is(&y.w, stock).0, Some(home), "still in its place");
         assert_eq!((now.pos, now.rot), (lay.pos, lay.rot), "the part not moved");
-        assert!(
-            got.detail.contains("next:"),
-            "a refusal names the next step: {got:?}"
-        );
-        assert!(beside.is_some(), "the control is released: {got:?}");
-        return;
+        assert_eq!(got.reason, "part.through-holder", "{got:?}");
+        // Its places, and only those, are what a Soul acts on: both go there and ask again.
+        let next = got.detail.split("next:").nth(1).expect("a next step");
+        let said: Vec<i64> = (next.split([' ', ',']))
+            .filter_map(|w| w.strip_prefix("x=").or(w.strip_prefix("z=")))
+            .map(|v| v.parse().unwrap())
+            .collect();
+        let [bx, bz, fx, fz] = said[..] else {
+            panic!("a place for the back and one for the front: {got:?}")
+        };
+        let to = [(fx - y.x, fz - y.z), (bx - y.x, bz - y.z)];
+        y.walk(&[(0, to[0]), (5, to[1])], "to the places the refusal names");
+        feet = ids.map(|b| body_at(&y.w, b));
+        for k in 0..2 {
+            let lies = (Vec3::ZERO, Quat::IDENTITY);
+            rest[k] = clearance(&load, (lay.pos, lay.rot), lies, feet[k], sizes[k]).2;
+            assert!(rest[k] >= 0.0, "clear of it there: {:.0} mm", rest[k]);
+        }
+        got = y.act(0, verb, c, Yard::part(stock), "released from there");
+        assert_eq!(got.kind, 1, "goes through from the places named: {got:?}");
     }
     pass(&y.w, Duration::from_secs(5));
     assert_eq!(where_is(&y.w, stock).0, Some(c), "the part rides its crew");
@@ -349,7 +357,7 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How) {
 
     // The carry's start: both walk 600 mm on, away from the seat on the side they stand.
     let away = match beside {
-        Some(b) => b.across.signum() * 600,
+        Some(_) => 600,
         None => -600,
     };
     let now = ids.map(|b| body_at(&y.w, b));
@@ -435,10 +443,11 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How) {
                 mm(node.0.y),
                 mm(node.0.z)
             );
-            if c < 0.0 {
+            // It keeps an overlap it had where it rested, and goes no deeper (1 mm: the samples are rounded).
+            if c < rest[k].min(0.0) - 1.0 {
                 failures.push(format!(
-                    "{name}: the part's box is {:.0} mm inside carrier {k}'s body",
-                    -c
+                    "{name}: the part's box is {:.0} mm inside carrier {k}'s body, {:.0} mm at rest",
+                    -c, -rest[k]
                 ));
             }
         }
@@ -452,22 +461,21 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How) {
 /// The control: the rail released by a crew beyond its ends, already clear of where it comes down.
 #[test]
 fn i8486_control_a_seated_rail_released_from_beyond_its_ends_stays_clear() {
-    released("i8486-rail-ends", true, None, How::Unseat);
+    released("i8486-rail-ends", true, None, How::Unseat, false);
 }
 
-/// The beam lying on the ground, lifted (`carry:lift`) by a crew 450 mm to one side of it.
+/// The beam lying on the ground, lifted (`carry:lift`) by a crew 450 mm to one side of it, its front in a small body.
 #[test]
 fn i8486_a_lying_beam_lifted_from_beside_it_stays_clear_of_its_carriers() {
     released(
         "i8486-beam-lift",
         false,
         Some(Beside {
-            across: 450,
-            along: 850,
-            flip: false,
-            small: false,
+            stand: [[450, -850], [450, 850]],
+            small: true,
         }),
         How::Lift,
+        false,
     );
 }
 
@@ -479,11 +487,42 @@ fn i8486_control_a_lying_beam_taken_from_beside_it_stays_clear_of_its_carriers()
         "i8486-beam-take",
         false,
         Some(Beside {
-            across: 450,
-            along: 850,
-            flip: false,
+            stand: [[450, -850], [450, 850]],
             small: false,
         }),
         How::Take,
+        false,
+    );
+}
+
+/// The beam lifted with its back carrier standing over its end, its front beside it: brought to their middle it would go
+/// deeper into both, so it rises where it lies and keeps the overlap it had.
+#[test]
+fn i8486_a_beam_one_carrier_stands_over_is_lifted_no_deeper_into_it() {
+    released(
+        "i8486-beam-over",
+        false,
+        Some(Beside {
+            stand: [[450, -850], [150, 1_200]],
+            small: false,
+        }),
+        How::Lift,
+        false,
+    );
+}
+
+/// The rail lifted by a crew so far to one side that a hand of each does not reach it straight above where it lies:
+/// refused before it moves, and lifted from the two places the refusal names.
+#[test]
+fn i8486_a_rail_out_of_reach_from_beside_it_is_lifted_from_the_places_the_refusal_names() {
+    released(
+        "i8486-rail-far",
+        true,
+        Some(Beside {
+            stand: [[620, -1_080], [620, 1_080]],
+            small: false,
+        }),
+        How::Lift,
+        true,
     );
 }

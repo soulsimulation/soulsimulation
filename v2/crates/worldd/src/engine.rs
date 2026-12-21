@@ -8924,15 +8924,15 @@ impl Engine {
                                 });
                                 return Err(through_holder(board, met, ends, places).into());
                             }
-                            let places_at =
-                                carry_room::places_at(tree, c, Some(&*self.slot_points()), now);
-                            lift_room::bodies_clear(
+                            lift_room::others_clear(
                                 tree,
                                 c,
                                 ground,
                                 &load,
                                 [from, up],
-                                &places_at,
+                                &crew,
+                                Some(&*self.slot_points()),
+                                now,
                             )?;
                             off_middle = true;
                             up
