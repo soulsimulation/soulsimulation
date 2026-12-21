@@ -48,17 +48,83 @@ fn led_held_up(leader: Id, goal: Vec3, secs: Micros) -> Refusal {
 /// #8774: how long a body on the part a crew is about to take, whom the build does not walk off, is given to go by
 /// before the place is passed over, µs of world time.
 const CROSSING: Micros = 5_000_000;
-fn off_place(body: Id, node: Id, at: Vec3) -> Refusal {
+fn off_place(body: Id, node: Id, at: Vec3, by: Option<Id>) -> Refusal {
+    let shut = by.map_or_else(String::new, |id| format!(", shut in by {}", show(id)));
     refusal(
         "member.place-unreachable",
         format!(
-            "{} could not reach the working place at ({}, {}) mm on {}. Next, leave and rejoin once the place is clear, or let another worker join.",
+            "{} could not reach the working place at ({}, {}) mm on {}{shut}; next: it is asked again when something near it moves, or another Soul joins this build",
             show(body),
             at.x / 1000,
             at.z / 1000,
             show(node)
         ),
     )
+}
+
+/// How far from a member that could not walk to its place, or from that place, a body counts as near it, µm (#9230):
+/// when one of these moves, the member is asked again.
+const SHUT_NEAR: i64 = 3_000_000;
+
+/// #9230: a working place of a build that one member could not walk to. The place goes to another free member; this one
+/// is asked again once something near it has moved, and then only when no other arrangement of the members serves.
+pub(super) struct Unreached {
+    join: Id,
+    body: Id,
+    node: Id,
+    at: Vec3,
+    /// What was near as the walk was given up, read on the build's next pass.
+    near: Option<Near>,
+    /// Something near it has moved since: it may be asked again.
+    again: bool,
+    /// What stands in its way, where that can be told.
+    by: Option<Id>,
+}
+
+/// The ground's version, and each body near a shut-in member, itself among them, with where it stood.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Near {
+    version: u64,
+    stood: Vec<(Id, Vec3)>,
+}
+
+impl Near {
+    /// Whether something has moved since: the ground's things are others, or one of these bodies stands elsewhere.
+    /// A body that only came by counts for nothing: it opens no way.
+    fn moved(&self, version: u64, at: impl Fn(Id) -> Option<Vec3>) -> bool {
+        self.version != version
+            || self
+                .stood
+                .iter()
+                .any(|(id, was)| at(*id).is_none_or(|p| apart(p, *was) > skills::route::AT_SPOT))
+    }
+}
+
+/// How an arrangement of members over the places of a piece of work stands to the walks that failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Reach {
+    /// No member of it is known to be unable to walk to its place.
+    Open,
+    /// One was, and something near it has moved since.
+    Again,
+    /// One could not, and nothing near it has moved.
+    Shut,
+}
+
+/// The orders in which `n` members are asked to take the places, `marked` those with a walk that failed: as they are,
+/// then the unmarked first, and every turn of that, so that each member stands once at each place.
+fn orders(n: usize, marked: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
+    let mut first: Vec<usize> = (0..n).collect();
+    let mut all = vec![first.clone()];
+    first.sort_by_key(|i| marked(*i));
+    for turn in 0..n {
+        let mut order = first.clone();
+        order.rotate_left(turn);
+        if !all.contains(&order) {
+            all.push(order);
+        }
+    }
+    all
 }
 
 /// Whether `effects` put a thing into a place of another, or take one out of the world or from where it was, or say
@@ -860,6 +926,7 @@ impl Engine {
             }
         }
         self.build_waits.retain(|a, _| active(a));
+        self.unreached.retain(|a, _| active(a));
         self.joined_clearances.retain(|a, _| active(a));
         if candidates.is_empty() {
             return;
@@ -976,6 +1043,8 @@ impl Engine {
                 }
                 continue;
             }
+            self.unreached_seen(&tree, b, (activity, &members), walking);
+            let c = &b.runner.controller;
             // #8717 part 1b: a passed-over place is tried again when what was in its way has moved or a member has joined,
             // or a minute on where its reason names nothing.
             if let Some(asm) = self.asm.as_mut() {
@@ -1066,7 +1135,19 @@ impl Engine {
                     }),
                 None => {
                     self.joined_clearances.remove(&activity);
-                    self.build_stations(&tree, (c, now), plan, &kind, &members, &free)
+                    let work = self.build_stations(&tree, (c, now), plan, &kind, &members, &free);
+                    // #9230: a place one of them could not walk to goes to another.
+                    match self.reach_of(activity, &free, &work) {
+                        Reach::Open => work,
+                        first => self.other_hands(
+                            (activity, first),
+                            &mut free,
+                            work,
+                            |e: &Self, order: &[&Member]| {
+                                e.build_stations(&tree, (c, now), plan, &kind, &members, order)
+                            },
+                        ),
+                    }
                 }
             };
             let c = &b.runner.controller;
@@ -1085,6 +1166,7 @@ impl Engine {
                     .iter()
                     .zip(&places)
                     .any(|(m, (n, p, _))| m.intent == *join && n == node && p == at)
+                && !self.asked_again(activity, *join, *node, *at)
             {
                 continue;
             }
@@ -1762,7 +1844,30 @@ impl Engine {
             let Some(&(_, _, _, node, at, _)) = owns(key) else {
                 return true;
             };
-            if let Ok(mut tree) = self.member_tree(live) {
+            // #9230: a place of a build, not of one of its crews, is noted as one this member could not walk to. With no
+            // crew at work it is a place to take a part up from, which another member may reach: the build says it only
+            // once nobody does.
+            let mut said = true;
+            if let Ok(tree) = self.member_tree(live)
+                && member_parent(&tree, key.0).is_none()
+            {
+                let marks = self.unreached.entry(key.0).or_default();
+                marks.retain(|u| (u.join, u.node, u.at) != (joins[key], node, at));
+                marks.push(Unreached {
+                    join: joins[key],
+                    body: key.1,
+                    node,
+                    at,
+                    near: None,
+                    again: false,
+                    by: None,
+                });
+                said = self.activities.ids().into_iter().any(|a| {
+                    member_parent(&tree, a) == Some(key.0)
+                        && (goal_of(&tree, a).is_some() || self.carries.contains_key(&a))
+                });
+            }
+            if said && let Ok(mut tree) = self.member_tree(live) {
                 self.build_wait(
                     &mut tree,
                     key.0,
@@ -1777,6 +1882,150 @@ impl Engine {
             }
             false
         });
+    }
+
+    /// #9230: what stood near each member that could not walk to a place of build `activity`, read once, and whether
+    /// something there has moved since. A mark goes with its join, and once its member has walked elsewhere; not while
+    /// a walk of the build is on, so that no crew is put together anew on its way.
+    fn unreached_seen(
+        &mut self,
+        tree: &Tree,
+        b: &crate::bodies::Bodies,
+        (activity, members): (Id, &[Member]),
+        walking: &BTreeSet<(Id, Id)>,
+    ) {
+        let Some(mut marks) = self.unreached.remove(&activity) else {
+            return;
+        };
+        let c = &b.runner.controller;
+        let at = |id: Id| c.body(id).map(|m| m.pose.position);
+        let idle = !walking.iter().any(|w| w.0 == activity);
+        marks.retain(|u| {
+            members
+                .iter()
+                .any(|m| (m.intent, m.body) == (u.join, u.body))
+        });
+        for u in &mut marks {
+            let version = b.town.versions.of(u.node);
+            match &u.near {
+                Some(near) => u.again |= idle && near.moved(version, at),
+                None => {
+                    let Some(feet) = at(u.body) else { continue };
+                    let stood = c
+                        .bodies()
+                        .filter(|o| o.pose.frame.node == u.node && o.pose.frame.slot.is_none())
+                        .map(|o| (o.id, o.pose.position))
+                        .filter(|(_, p)| apart(*p, feet).min(apart(*p, u.at)) <= SHUT_NEAR)
+                        .collect();
+                    u.near = Some(Near { version, stood });
+                    u.by = self.shuts_in(tree, c, u, feet);
+                }
+            }
+        }
+        marks.retain(|u| {
+            !idle
+                || u.near.as_ref().is_none_or(|n| {
+                    let was = n.stood.iter().find(|(id, _)| *id == u.body);
+                    was.zip(at(u.body))
+                        .is_none_or(|((_, was), p)| apart(p, *was) <= crate::bodies::ON_PLACE)
+                })
+        });
+        if !marks.is_empty() {
+            self.unreached.insert(activity, marks);
+        }
+    }
+
+    /// What `u`'s member, standing at `feet`, meets first on the straight way to its place: a thing on that ground, else
+    /// a body, as the public is told of it.
+    fn shuts_in(&self, tree: &Tree, c: &Controller, u: &Unreached, feet: Vec3) -> Option<Id> {
+        const STEP: i64 = 250_000;
+        let others: Vec<(Id, [i64; 2])> = c
+            .bodies()
+            .filter(|o| {
+                o.id != u.body && o.pose.frame.node == u.node && o.pose.frame.slot.is_none()
+            })
+            .map(|o| {
+                let p = o.pose.position;
+                (shown_as(tree, Some(&self.closed), o.id), [p.x, p.z])
+            })
+            .collect();
+        let far = apart(feet, u.at);
+        (0..far / STEP + 1).find_map(|k| {
+            let part = |a: i64, b: i64| {
+                a + (i128::from(b - a) * i128::from(k * STEP) / i128::from(far.max(1))) as i64
+            };
+            let p = Vec3::new(part(feet.x, u.at.x), feet.y, part(feet.z, u.at.z));
+            in_the_way(tree, u.node, u.body, p, u.at, &others)
+        })
+    }
+
+    /// Whether the member of `join` that could not walk to `at` may be asked again (#9230).
+    fn asked_again(&self, activity: Id, join: Id, node: Id, at: Vec3) -> bool {
+        self.unreached.get(&activity).is_some_and(|marks| {
+            marks
+                .iter()
+                .any(|u| (u.join, u.node, u.at) == (join, node, at) && u.again)
+        })
+    }
+
+    /// How `work`, its places taken by `order` one by one, stands to the walks of build `activity` that failed.
+    fn reach_of(&self, activity: Id, order: &[&Member], work: &R<Work>) -> Reach {
+        let (Some(marks), Ok((_, places))) = (self.unreached.get(&activity), work) else {
+            return Reach::Open;
+        };
+        order
+            .iter()
+            .zip(places)
+            .filter_map(|(m, (node, at, _))| {
+                marks
+                    .iter()
+                    .find(|u| (u.join, u.node, u.at) == (m.intent, *node, *at))
+            })
+            .map(|u| if u.again { Reach::Again } else { Reach::Shut })
+            .max()
+            .unwrap_or(Reach::Open)
+    }
+
+    /// #9230: the work of build `activity` with its places given to other members than the first order gives them,
+    /// because one could not walk to its place: the first arrangement nobody of whom is known to be shut out of its
+    /// place, else the first in which each such member may be asked again. `free` is left in that order. With neither,
+    /// the build's reason is the first order's, naming who cannot come where and what shuts it in.
+    fn other_hands<'a>(
+        &self,
+        (activity, first): (Id, Reach),
+        free: &mut Vec<&'a Member>,
+        work: R<Work>,
+        ask: impl Fn(&Self, &[&'a Member]) -> R<Work>,
+    ) -> R<Work> {
+        let marks = self.unreached.get(&activity).map_or(&[][..], Vec::as_slice);
+        let marked = |i: usize| marks.iter().any(|u| u.join == free[i].intent);
+        let mut best = (first, free.clone(), work);
+        for order in orders(free.len(), marked).into_iter().skip(1) {
+            let order: Vec<&Member> = order.into_iter().map(|i| free[i]).collect();
+            let Ok(work) = ask(self, &order) else {
+                continue;
+            };
+            let work = Ok(work);
+            let reach = self.reach_of(activity, &order, &work);
+            if reach < best.0 {
+                best = (reach, order, work);
+            }
+            if best.0 == Reach::Open {
+                break;
+            }
+        }
+        let (reach, order, work) = best;
+        if reach == Reach::Shut {
+            let (_, places) = work?;
+            let shut = free.iter().zip(&places).find_map(|(m, (node, at, _))| {
+                marks
+                    .iter()
+                    .find(|u| (u.join, u.node, u.at) == (m.intent, *node, *at) && !u.again)
+            });
+            return Err(shut.map_or_else(stale, |u| off_place(u.body, u.node, u.at, u.by)));
+        }
+        *free = order;
+        work
     }
 
     /// A refused step of build `activity` as its wait (#8717): with what it was tested against, when one of the
@@ -1821,7 +2070,9 @@ impl Engine {
         let (reason, tested) = match &next {
             Some(BuildWait::Refused(r, tested)) => (r.clone(), *tested),
             Some(BuildWait::Held(_, _, r)) => (r.clone(), None),
-            Some(BuildWait::Off { body, node, at, .. }) => (off_place(*body, *node, *at), None),
+            Some(BuildWait::Off { body, node, at, .. }) => {
+                (off_place(*body, *node, *at, None), None)
+            }
             None => (refusal("", ""), None),
         };
         self.activities.next = tree.next();
@@ -2736,14 +2987,49 @@ mod station_tests {
     }
 
     #[test]
-    fn blocked_place_names_the_worker_and_the_need_for_a_new_join() {
+    fn blocked_place_names_the_worker_what_shuts_it_in_and_what_it_waits_for() {
         let id = |n| Id::new(Scope([7; 16]), n).unwrap();
-        let r = off_place(id(6), id(1), Vec3::new(67_000_000, 0, -26_081_000));
+        let at = Vec3::new(67_000_000, 0, -26_081_000);
+        let r = off_place(id(6), id(1), at, Some(id(9)));
         assert_eq!(r.name, "member.place-unreachable");
         assert_eq!(
             r.detail,
-            "07:6 could not reach the working place at (67000, -26081) mm on 07:1. Next, leave and rejoin once the place is clear, or let another worker join."
+            "07:6 could not reach the working place at (67000, -26081) mm on 07:1, shut in by 07:9; next: it is asked again when something near it moves, or another Soul joins this build"
         );
+        assert!(!off_place(id(6), id(1), at, None).detail.contains("shut in"));
+    }
+
+    #[test]
+    fn i9230_every_member_is_asked_for_every_place_the_unmarked_first() {
+        assert_eq!(orders(1, |_| true), [[0]]);
+        let four = orders(4, |i| i == 0 || i == 2);
+        assert_eq!(four[..2], [vec![0, 1, 2, 3], vec![1, 3, 0, 2]]);
+        for place in 0..4 {
+            let who: BTreeSet<usize> = four.iter().map(|o| o[place]).collect();
+            assert_eq!(
+                who.len(),
+                4,
+                "each of the four stands once at place {place}"
+            );
+        }
+    }
+
+    #[test]
+    fn i9230_a_shut_in_member_is_asked_again_only_when_something_near_it_moved() {
+        let id = |n| Id::new(Scope([7; 16]), n).unwrap();
+        let there = Vec3::new(1_000_000, 0, 0);
+        let near = Near {
+            version: 4,
+            stood: vec![(id(1), Vec3::ZERO), (id(2), there)],
+        };
+        let still = |who: Id| Some(if who == id(1) { Vec3::ZERO } else { there });
+        assert!(!near.moved(4, still));
+        assert!(near.moved(5, still), "a thing on the ground is elsewhere");
+        let gone = |who: Id| (who == id(1)).then_some(Vec3::ZERO);
+        assert!(near.moved(4, gone), "a body near it is gone");
+        let off = Vec3::new(1_500_000, 0, 0);
+        let walked = |who: Id| Some(if who == id(1) { Vec3::ZERO } else { off });
+        assert!(near.moved(4, walked), "a body near it stands elsewhere");
     }
 
     /// #9070 (R88): for each shipped part with `crew.carry_mm`, laid as it is carried, the world's build stands its
@@ -4830,7 +5116,7 @@ impl Engine {
                     node,
                     at,
                 }) if *join == m.intent => {
-                    given_up = Some((*at, off_place(*body, *node, *at)));
+                    given_up = Some((*at, off_place(*body, *node, *at, None)));
                 }
                 _ => {}
             }
