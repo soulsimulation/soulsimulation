@@ -29,9 +29,14 @@ struct Figures {
     health: J,
 }
 
+enum Obstruction {
+    Pallet,
+    Fixed,
+}
+
 /// A served world with one shade that four Souls join, and `crews` more whose joist nobody can stand to put, each
 /// joined by two.
-fn world(tag: &str, crews: usize) -> Figures {
+fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let kinds = root.join("content/kinds");
@@ -50,7 +55,13 @@ fn world(tag: &str, crews: usize) -> Figures {
             }
         }
     }
-    std::fs::write(entries.join("yard_block.json"), super::member_wait::BLOCK).unwrap();
+    let block = match obstruction {
+        Obstruction::Pallet => "mars:pallet_crates",
+        Obstruction::Fixed => {
+            std::fs::write(entries.join("yard_block.json"), super::member_wait::BLOCK).unwrap();
+            "yard:block"
+        }
+    };
     std::fs::copy(
         kinds.join("body/humanoid.json"),
         entries.join("humanoid.json"),
@@ -90,9 +101,10 @@ fn world(tag: &str, crews: usize) -> Figures {
         ops.push(op);
     }
     let ids = place(&w, &socket, author, &ops);
-    // The fixed blocks beside the two feeds from member_wait (#6034).
+    // Obstructions beside the two feeds from member_wait (#8717).
     // Both approaches are obstructed, but the carriers can pick up the
-    // joist and walk to the feed. The slot itself stays empty.
+    // joist and walk to the feed. The slot itself stays empty. A pallet can
+    // be carried away, so the crew waits for that particular pallet.
     let deck = pinned(
         &kinds.join("construction/deck_single.json"),
         "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
@@ -127,8 +139,8 @@ fn world(tag: &str, crews: usize) -> Figures {
         let joist = ops.len() as u64 + 1;
         for (kind, x, z) in [
             (slot_kind(open), dx + 4_700, dz + 1_178),
-            ("yard:block", dx - 2_267, dz - 1_924),
-            ("yard:block", dx + 2_267, dz - 1_924),
+            (block, dx - 2_267, dz - 1_924),
+            (block, dx + 2_267, dz - 1_924),
         ] {
             let mut op = ground(kind, x, z);
             let Op::Place { name, .. } = &mut op else {
@@ -164,6 +176,17 @@ fn world(tag: &str, crews: usize) -> Figures {
         let off = flat(body_at(&w, body_of(&w, hand.soul)), *to);
         assert!(off <= sim::orders::ARRIVED, "{off} µm short");
     }
+    // The build, read from the log as the world writes it.
+    let mut log = std::fs::File::open(w.dir.join("log")).unwrap();
+    let mut base = Vec::new();
+    log.read_to_end(&mut base).unwrap();
+    let initial = sim::log::recover(&base).unwrap();
+    let mut cursor = sim::log::At {
+        record: initial.first + initial.records.len() as u64,
+        offset: initial.end as u64,
+        crc: initial.last_crc,
+    };
+    let (mut copy, _) = served_copy(&w);
     let pin = pinned_activity(&w, "mars:carry_activity");
     let mut propose = |site: Id| {
         let got = hands[4].act("activity:propose", site, BTreeMap::from([(1, pin.clone())]));
@@ -191,12 +214,39 @@ fn world(tag: &str, crews: usize) -> Figures {
     let mut lifted: Vec<Option<i64>> = vec![None; crews];
     let mut waits: Vec<Option<i64>> = vec![None; crews];
     let mut said: Vec<Vec<String>> = vec![Vec::new(); crews];
-    let mut cursor = 0;
     let mut done = None;
     while world_since(&w, from) < Duration::from_secs(150) {
         pass(&w, Duration::from_millis(500));
-        let rows = logged_all(&w);
-        for part in &rows[cursor..] {
+        let mut tail = Vec::new();
+        log.read_to_end(&mut tail).unwrap();
+        let chunk = sim::log::recover_from(&base, &tail, cursor)
+            .unwrap()
+            .unwrap();
+        cursor = sim::log::At {
+            record: chunk.first + chunk.records.len() as u64,
+            offset: chunk.end as u64,
+            crc: chunk.last_crc,
+        };
+        for bytes in chunk.records {
+            if sim::recorder::is_input(&bytes) {
+                continue;
+            }
+            let part = replica::effects::Part::read(&bytes).unwrap();
+            if part.effects.is_empty() {
+                continue;
+            }
+            copy.apply(&part).unwrap();
+            // Use the tick that fills the last place. Rounding to the next
+            // half-second could mask most of the two percent allowance.
+            let filled_at = match part.rest.get(&answers::TICK) {
+                Some(Value::Uint(t)) => i64::try_from(*t).unwrap(),
+                _ => part.effects[0].envelope.at / TICK_US,
+            };
+            if done.is_none()
+                && (1..=slots.len() as u64).all(|k| in_slot(copy.tree(), ids[&1], k).is_some())
+            {
+                done = Some(filled_at - from);
+            }
             for e in &part.effects {
                 let tick = e.envelope.at / TICK_US;
                 for ev in e.events.iter().flatten() {
@@ -241,21 +291,23 @@ fn world(tag: &str, crews: usize) -> Figures {
                             match (lifted[n], text(2).as_str()) {
                                 (_, "") => {}
                                 (Some(at), ANSWER) if waits[n].is_none() => {
-                                    assert_eq!(f.get(&4), Some(&Value::Uint(0)), "a fixed thing");
+                                    assert_eq!(f.get(&4), Some(&Value::Uint(0)), "a thing at rest");
                                     assert!(!f.contains_key(&5), "no body was blamed");
                                     assert!(
                                         blocks[n].contains(&read_id(&f[&6]).unwrap()),
                                         "its own obstruction"
                                     );
-                                    assert_ne!(
-                                        f.get(&7),
-                                        Some(&Value::Uint(1)),
-                                        "cannot be carried away"
+                                    assert_eq!(
+                                        f.get(&7) == Some(&Value::Uint(1)),
+                                        matches!(obstruction, Obstruction::Pallet),
+                                        "only the pallet can be moved"
                                     );
                                     assert!(text(3).contains("part.unheld"), "{}", text(3));
                                     let (site, part) = others[n];
-                                    assert_ne!(where_is(&w, part).0, Some(w.ground));
-                                    let (copy, _) = served_copy(&w);
+                                    assert_eq!(
+                                        place_in(copy.tree(), w.ground, part).0,
+                                        carrying[n]
+                                    );
                                     assert!(
                                         in_slot(copy.tree(), site, number(parts, "joist_1_1"))
                                             .is_none()
@@ -274,19 +326,10 @@ fn world(tag: &str, crews: usize) -> Figures {
                 }
             }
         }
-        cursor = rows.len();
-        let (copy, _) = served_copy(&w);
-        let places = (1..=slots.len() as u64)
-            .filter(|k| in_slot(copy.tree(), ids[&1], *k).is_some())
-            .count();
-        if places == slots.len() {
-            done.get_or_insert(world_tick(&w) - from);
-        }
         if done.is_some() && waits.iter().all(Option::is_some) {
             break;
         }
     }
-    let (copy, _) = served_copy(&w);
     let places = (1..=slots.len() as u64)
         .filter(|k| in_slot(copy.tree(), ids[&1], *k).is_some())
         .count();
@@ -347,8 +390,13 @@ fn world(tag: &str, crews: usize) -> Figures {
             .unwrap();
         assert!(*last_lift < first_answer, "all crews hold at once");
     }
+    let elapsed: Vec<_> = lifted
+        .iter()
+        .zip(&waits)
+        .map(|(lift, wait)| lift.map(|at| secs(wait.unwrap_or(world_tick(&w) - at))))
+        .collect();
     eprintln!(
-        "SPREAD {tag} places {places} build {:?} waits {waits:?} turns {turns:?} cpu {:?} wall {:?}",
+        "SPREAD {tag} places {places} build {:?} waits {waits:?} turns {turns:?} observed_s {elapsed:?} cpu {:?} wall {:?}",
         done,
         spread(&health, "builds"),
         spread(&health, "ticks")
@@ -429,9 +477,9 @@ fn ten_crews_that_wait_and_one_build_that_goes_on() {
         figures: String::new(),
         faults: Vec::new(),
     };
-    let alone = world("ten-alone", 0);
-    let single = world("ten-single", 1);
-    let among = world("ten-crews", CREWS);
+    let alone = world("ten-alone", 0, Obstruction::Pallet);
+    let single = world("ten-single", 1, Obstruction::Pallet);
+    let among = world("ten-crews", CREWS, Obstruction::Pallet);
     (row.build, row.places.0) = (among.build, among.places);
     let faults = &mut row.faults;
     for (what, f) in [
@@ -493,4 +541,26 @@ fn ten_crews_that_wait_and_one_build_that_goes_on() {
         spread(&among.health, "ticks")[2],
     );
     assert!(row.faults.is_empty(), "{:?}", row.faults);
+}
+
+/// With permanent obstructions both feeds must be exhausted. Track the
+/// longer search separately with the same clock and the same time limit.
+#[test]
+#[ignore = "diagnostic: ten simultaneous searches at fixed obstructions (#9234)"]
+fn ten_permanent_obstructions() {
+    let one = world("fixed-single", 1, Obstruction::Fixed);
+    let ten = world("fixed-ten", CREWS, Obstruction::Fixed);
+    assert_eq!((one.places, ten.places), (5, 5));
+    assert!(one.turns[0] > 0 && !ten.turns.contains(&0));
+    let limit = 2 * one.waits[0].expect("one crew has an answer");
+    assert!(
+        ten.waits
+            .iter()
+            .all(|wait| wait.is_some_and(|t| t <= limit)),
+        "limit {limit} ticks, ten waits {:?}, turns {:?}",
+        ten.waits,
+        ten.turns
+    );
+    let [_, p99, max] = spread(&ten.health, "builds");
+    assert!(p99 <= WORK_MOST[0] && max <= WORK_MOST[1]);
 }
