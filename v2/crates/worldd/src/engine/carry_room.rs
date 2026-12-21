@@ -264,10 +264,7 @@ impl Sweep {
         let (Some(sides), None) = (self.still, &self.descent) else {
             return false;
         };
-        let (Ok(d), Ok(r)) = (
-            p.feet[1].minus(p.feet[0]),
-            p.feet[0].minus(self.centres[0]),
-        ) else {
+        let (Ok(d), Ok(r)) = (p.feet[1].minus(p.feet[0]), p.feet[0].minus(self.centres[0])) else {
             return false;
         };
         let flat = |v: Vec3| (i128::from(v.x).pow(2) + i128::from(v.z).pow(2)).isqrt();
@@ -844,7 +841,13 @@ mod tests {
                 let at = |x, z| turn.rotate(Vec3::new(x, 0, z)).unwrap();
                 path(at(x, z), at(x + dx, z + dz))
             };
-            for (dx, dz) in [(70_000, 0), (-70_000, 0), (0, 70_000), (0, -70_000), (50_000, -50_000)] {
+            for (dx, dz) in [
+                (70_000, 0),
+                (-70_000, 0),
+                (0, 70_000),
+                (0, -70_000),
+                (50_000, -50_000),
+            ] {
                 let p = step(300_000, 200_000, dx, dz);
                 assert!(!still.clear(p) && still.leaves(p), "{yaw}: {dx}, {dz}");
             }
