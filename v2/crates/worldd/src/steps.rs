@@ -16,56 +16,75 @@ fn stands_at(tree: &Tree, entries: &Json, c: &Controller, body: Id, now: Micros)
     Some(Vec3::new(x, 0, z))
 }
 
-/// What kept a member off its working place once the walk to it was given up (#9185).
+/// What kept a member off its working place once the walk to it was given up (#9185), and when it is tried again: as
+/// soon as the body it names has moved, and by [`Until`].
 #[derive(Clone, PartialEq, Eq)]
-pub(super) enum KeptOff {
-    /// No walk leads there over the ground as it is: it cannot go away by itself, and is stated once.
+pub(super) struct KeptOff {
+    /// The body on the place, standing or in a seat there, else the one across the straight way to it. None when the
+    /// world sees none, or only one in a closed container, which is never named.
+    by: Option<InTheWay>,
+    until: Until,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct InTheWay {
+    body: Id,
+    /// Where it stood or sat, over the ground ([`stands_at`]).
+    stood: Vec3,
+    /// A member of the build: the world walks it, and nobody is asked to.
+    member: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Until {
+    /// No walk leads there over the ground: something at rest is there, a seat as well as a wall. Tried again once the
+    /// ground there has changed so that one does ([`leads_to`]); until then it is stated once, whatever else on that
+    /// ground changes.
     Ground,
-    /// A walk does lead there. `by`: the body that stands on the place or across the straight way to it, with where it
-    /// stood; None when none does now. `again`: when the place is tried again whether or not that body has moved.
-    Way {
-        by: Option<(Id, Vec3)>,
-        again: Micros,
-    },
+    /// A walk does lead there: tried again at this time at the latest.
+    At(Micros),
 }
 
 impl KeptOff {
-    /// Whether the body it names has moved off, or is gone: the rule a passed-over place is tried again by
-    /// ([`crate::assembly::moved_off`]).
-    fn moved(&self, body_at: impl Fn(Id) -> Option<Vec3>) -> bool {
-        let KeptOff::Way {
-            by: Some((body, was)),
-            ..
-        } = self
-        else {
-            return false;
-        };
-        crate::assembly::moved_off(*was, body_at(*body))
+    /// Whether what kept it has changed: the body it names has moved off or is gone, by the rule a passed-over place
+    /// is tried again by ([`crate::assembly::moved_off`]), or the ground `leads` there now.
+    fn changed(&self, leads: impl FnOnce() -> bool, body_at: impl Fn(Id) -> Option<Vec3>) -> bool {
+        let moved = self
+            .by
+            .is_some_and(|w| crate::assembly::moved_off(w.stood, body_at(w.body)));
+        moved || (self.until == Until::Ground && leads())
     }
 
     /// Whether its time is up.
     fn due(&self, now: Micros) -> bool {
-        matches!(self, KeptOff::Way { again, .. } if now >= *again)
+        matches!(self.until, Until::At(again) if now >= again)
     }
 
     /// The body it names, as the fact a refusal was tested against.
     fn tested(&self) -> Option<sim::activity::Tested> {
-        match self {
-            KeptOff::Way {
-                by: Some((by, _)), ..
-            } => Some(sim::activity::Tested::Body(*by)),
-            _ => None,
-        }
+        self.by.map(|w| sim::activity::Tested::Body(w.body))
     }
 }
 
-/// A working place of a build that a member was kept off with a way there (#9185): the build does what needs another
-/// place meanwhile. In memory only: after a restart the place is simply tried.
+/// A working place of a build that a member was kept off (#9185): the build does what needs another place meanwhile. In
+/// memory only: after a restart the place is simply tried. `body` was kept off it; `joins`: the build's members then,
+/// of whom another may reach it.
 pub(super) struct StationOff {
+    body: Id,
     node: Id,
     at: Vec3,
     kept: KeptOff,
+    joins: BTreeSet<Id>,
     said: Refusal,
+}
+
+/// Whether the ground leads `body` to `at` on `node` for its size, by the map as it is now: two lookups in it. Yes of a
+/// body that is gone, for the next one to find out.
+fn leads_to(b: &crate::bodies::Bodies, body: Id, node: Id, at: Vec3) -> bool {
+    b.runner
+        .controller
+        .body(body)
+        .is_none_or(|m| m.pose.frame.node == node && b.town.may_walk_to(m, at))
 }
 
 fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
@@ -76,50 +95,28 @@ fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
         at.z / 1000,
         show(node)
     );
-    let detail = match kept {
-        KeptOff::Ground => format!(
-            "{place}. Next, leave and rejoin once the place is clear, or let another worker join."
-        ),
-        KeptOff::Way {
-            by: Some((by, _)), ..
-        } => {
-            let by = show(*by);
-            format!(
-                "{place}: {by} stands in the way. The builders have nothing to do for this: the place is tried again once {by} has moved, or a minute on. Next, {by} moves away."
-            )
+    const WAIT: &str = "The builders have nothing to do for this: the place is tried again";
+    let detail = match (kept.by, kept.until) {
+        (Some(w), until) => {
+            let by = show(w.body);
+            let or = match until {
+                Until::Ground => "the ground there has changed",
+                Until::At(_) => "a minute on",
+            };
+            let next = match w.member {
+                true => String::new(),
+                false => format!(" Next, {by} moves away."),
+            };
+            format!("{place}: {by} is in the way. {WAIT} once {by} has moved, or {or}.{next}")
         }
-        KeptOff::Way { by: None, .. } => format!(
-            "{place}, though the ground leads there. The builders have nothing to do for this: the place is tried again a minute on."
+        (None, Until::Ground) => format!(
+            "{place}: no ground leads there for it. {WAIT} once the ground there has changed or a member joins or leaves. Next, clear the place, or let another worker join."
         ),
+        (None, Until::At(_)) => {
+            format!("{place}, though the ground leads there. {WAIT} a minute on.")
+        }
     };
     refusal("member.place-unreachable", detail)
-}
-
-/// What kept `body` off its place `at` on `node` as its walk there was given up (#9185), read once then: whether the
-/// ground leads there for its size, then the bodies on that ground: the nearest that stands on the place within the
-/// room the two keep, else the nearest within that room of the straight way there.
-fn kept_off(b: &crate::bodies::Bodies, body: Id, node: Id, at: Vec3, now: Micros) -> KeptOff {
-    let c = &b.runner.controller;
-    let Some(m) = c
-        .body(body)
-        .filter(|m| m.pose.frame.node == node && b.town.may_walk_to(m, at))
-    else {
-        return KeptOff::Ground;
-    };
-    let from = m.pose.position;
-    let size = body_class(c, body);
-    let nearest = |to: Vec3, met: &dyn Fn(Vec3, i64) -> bool| {
-        c.bodies()
-            .filter(|o| o.id != body && o.pose.frame.node == node && o.pose.frame.slot.is_none())
-            .map(|o| (o.id, o.pose.position))
-            .filter(|&(id, p)| met(p, size.apart_mm(body_class(c, id)) * 1000))
-            .min_by_key(|&(id, p)| (apart(p, to), id))
-    };
-    KeptOff::Way {
-        by: nearest(at, &|p, room| apart(p, at) < room)
-            .or_else(|| nearest(from, &|p, room| turning::near_chord(from, at, p, room))),
-        again: now + STATION_AGAIN,
-    }
 }
 
 /// The work `choose` gives without the working places in `off` (#9185): one that needs such a place is passed over
@@ -159,6 +156,59 @@ fn around_stations(
 }
 
 impl Engine {
+    /// What kept `body`, a member of `build`, off its place `at` on `node` as its walk there was given up (#9185), read
+    /// once then: whether the ground leads there for its size, then the bodies over that ground: the nearest on the place
+    /// within the room the two keep, else, where the ground leads there, the nearest within that room of the straight way.
+    /// Where it does not, only one in a seat there is named: it is the seat that shuts the place, and nobody on their feet.
+    fn kept_off(
+        &self,
+        tree: &Tree,
+        b: &crate::bodies::Bodies,
+        (build, body): (Id, Id),
+        (node, at): (Id, Vec3),
+        now: Micros,
+    ) -> KeptOff {
+        let c = &b.runner.controller;
+        let from = c
+            .body(body)
+            .filter(|_| leads_to(b, body, node, at))
+            .map(|m| m.pose.position);
+        let size = body_class(c, body);
+        let members = self.activities.members(build).unwrap_or_default();
+        let over: Vec<(Id, Vec3, i64)> = c
+            .bodies()
+            .filter(|o| o.id != body && (from.is_some() || o.pose.frame.slot.is_some()))
+            .filter_map(|o| {
+                let (floor, [x, z]) = feet_of(tree, &self.entries, &o.pose, now);
+                let room = size.apart_mm(body_class(c, o.id)) * 1000;
+                (floor == node).then_some((o.id, Vec3::new(x, 0, z), room))
+            })
+            .collect();
+        let nearest = |to: Vec3, met: &dyn Fn(Vec3, i64) -> bool| {
+            over.iter()
+                .filter(|(id, p, room)| {
+                    met(*p, *room) && shown_as(tree, Some(&self.closed), *id) == *id
+                })
+                .min_by_key(|(id, p, _)| (apart(*p, to), *id))
+                .map(|&(id, stood, _)| InTheWay {
+                    body: id,
+                    stood,
+                    member: members.iter().any(|m| m.body == id),
+                })
+        };
+        let on_it = nearest(at, &|p, room| apart(p, at) < room);
+        KeptOff {
+            by: on_it.or_else(|| {
+                let from = from?;
+                nearest(from, &|p, room| turning::near_chord(from, at, p, room))
+            }),
+            until: match from {
+                Some(_) => Until::At(now + STATION_AGAIN),
+                None => Until::Ground,
+            },
+        }
+    }
+
     /// Read this tick's already written effects as well as the committed world, without a second world state.
     pub(crate) fn member_tree(&self, live: &Tree) -> R<Tree> {
         let mut tree = live.frozen();
@@ -543,11 +593,14 @@ impl Engine {
                 let body_at = |id| stands_at(&tree, &self.entries, c, id, now);
                 asm.retry_skipped(&tree, plan, &joins, &body_at, now);
             }
-            // #9185: a working place a body stood in the way of is free again once that body has moved.
+            // #9185: a working place a member was kept off is worth a try again once what kept it has changed, or a
+            // member has joined or left.
             if let Some(off) = self.stations_off.get_mut(&activity) {
+                let joins: BTreeSet<Id> = members.iter().map(|m| m.intent).collect();
                 off.retain(|s| {
-                    !s.kept
-                        .moved(|id| stands_at(&tree, &self.entries, c, id, now))
+                    let leads = || leads_to(b, s.body, s.node, s.at);
+                    let at = |id| stands_at(&tree, &self.entries, c, id, now);
+                    joins == s.joins && !s.kept.changed(leads, at)
                 });
             }
             let work = match child {
@@ -627,12 +680,23 @@ impl Engine {
             assigned.extend(free.iter().take(places.len()).map(|m| m.body));
             if let Some(BuildWait::Off {
                 join,
+                body,
                 node,
                 at,
                 kept,
-                ..
             }) = self.build_waits.get(&activity)
-                && !(kept.moved(|id| stands_at(&tree, &self.entries, c, id, now)) || kept.due(now))
+                // A build with nothing in its hands goes by the places it was kept off, which a join opens again too.
+                && match child {
+                    Some(_) => {
+                        let leads = || leads_to(b, *body, *node, *at);
+                        let stands = |id| stands_at(&tree, &self.entries, c, id, now);
+                        !kept.changed(leads, stands) && !kept.due(now)
+                    }
+                    None => self.stations_off.get(&activity).is_some_and(|off| {
+                        off.iter()
+                            .any(|s| (s.node, s.at) == (*node, *at) && !s.kept.due(now))
+                    }),
+                }
                 && free
                     .iter()
                     .zip(&places)
@@ -1126,14 +1190,20 @@ impl Engine {
                 return true;
             };
             if let Ok(mut tree) = self.member_tree(live) {
-                let kept = kept_off(b, key.1, node, at, now);
+                let parent = member_parent(&tree, key.0);
+                let build = parent.unwrap_or(key.0);
+                let kept = self.kept_off(&tree, b, (build, key.1), (node, at), now);
                 // #9185: a build does what needs another place meanwhile. A crew with its part has no other.
-                if kept != KeptOff::Ground && member_parent(&tree, key.0).is_none() {
+                if parent.is_none() {
+                    let members = self.activities.members(build).unwrap_or_default();
+                    let joins = members.iter().map(|m| m.intent).collect();
                     let off = self.stations_off.entry(key.0).or_default();
                     off.retain(|s| (s.node, s.at) != (node, at));
                     off.push(StationOff {
+                        body: key.1,
                         node,
                         at,
+                        joins,
                         said: off_place(key.1, node, at, &kept),
                         kept: kept.clone(),
                     });
@@ -2015,14 +2085,18 @@ mod station_tests {
     }
 
     #[test]
-    fn blocked_place_names_the_worker_and_the_need_for_a_new_join() {
+    fn blocked_place_names_the_worker_and_that_the_ground_must_change() {
         let id = |n| Id::new(Scope([7; 16]), n).unwrap();
         let at = Vec3::new(67_000_000, 0, -26_081_000);
-        let r = off_place(id(6), id(1), at, &KeptOff::Ground);
+        let kept = KeptOff {
+            by: None,
+            until: Until::Ground,
+        };
+        let r = off_place(id(6), id(1), at, &kept);
         assert_eq!(r.name, "member.place-unreachable");
         assert_eq!(
             r.detail,
-            "07:6 could not reach the working place at (67000, -26081) mm on 07:1. Next, leave and rejoin once the place is clear, or let another worker join."
+            "07:6 could not reach the working place at (67000, -26081) mm on 07:1: no ground leads there for it. The builders have nothing to do for this: the place is tried again once the ground there has changed or a member joins or leaves. Next, clear the place, or let another worker join."
         );
     }
 
@@ -2032,15 +2106,72 @@ mod station_tests {
     fn a_place_a_body_stands_in_the_way_of_names_that_body_and_asks_no_builder_for_anything() {
         let id = |n| Id::new(Scope([7; 16]), n).unwrap();
         let at = Vec3::new(67_000_000, 0, -26_081_000);
-        let kept = |by| KeptOff::Way { by, again: 0 };
-        let r = off_place(id(6), id(1), at, &kept(Some((id(9), at))));
-        assert_eq!(r.name, "member.place-unreachable");
-        assert_eq!(
-            r.detail,
-            "07:6 could not reach the working place at (67000, -26081) mm on 07:1: 07:9 stands in the way. The builders have nothing to do for this: the place is tried again once 07:9 has moved, or a minute on. Next, 07:9 moves away."
-        );
-        let r = off_place(id(6), id(1), at, &kept(None));
-        assert!(!r.detail.contains("rejoin"), "{}", r.detail);
+        let kept = |by, until| KeptOff { by, until };
+        let there = |member| {
+            Some(InTheWay {
+                body: id(9),
+                stood: at,
+                member,
+            })
+        };
+        let place = "07:6 could not reach the working place at (67000, -26081) mm on 07:1";
+        let wait = "The builders have nothing to do for this: the place is tried again";
+        for (kept, said) in [
+            (
+                kept(there(false), Until::At(0)),
+                format!(
+                    "{place}: 07:9 is in the way. {wait} once 07:9 has moved, or a minute on. Next, 07:9 moves away."
+                ),
+            ),
+            (
+                kept(there(true), Until::At(0)),
+                format!("{place}: 07:9 is in the way. {wait} once 07:9 has moved, or a minute on."),
+            ),
+            (
+                kept(there(false), Until::Ground),
+                format!(
+                    "{place}: 07:9 is in the way. {wait} once 07:9 has moved, or the ground there has changed. Next, 07:9 moves away."
+                ),
+            ),
+            (
+                kept(None, Until::At(0)),
+                format!("{place}, though the ground leads there. {wait} a minute on."),
+            ),
+        ] {
+            let r = off_place(id(6), id(1), at, &kept);
+            assert_eq!((r.name, r.detail), ("member.place-unreachable", said));
+        }
+    }
+
+    /// #9185: a place nothing leads to is tried again once the ground leads there, never by the clock; one a body is in
+    /// the way of once that body is [`crate::assembly::moved_off`] or gone, and at its time.
+    #[test]
+    fn a_kept_off_station_is_tried_again_once_the_ground_or_the_body_has_changed() {
+        let id = |n| Id::new(Scope([7; 16]), n).unwrap();
+        let at = Vec3::new(1_000_000, 0, 0);
+        let wall = KeptOff {
+            by: None,
+            until: Until::Ground,
+        };
+        assert!(!wall.changed(|| false, |_| None) && !wall.due(Micros::MAX));
+        assert!(wall.changed(|| true, |_| None));
+        let by = Some(InTheWay {
+            body: id(9),
+            stood: at,
+            member: false,
+        });
+        for until in [Until::Ground, Until::At(60)] {
+            let sat = KeptOff { by, until };
+            assert!(!sat.changed(|| false, |_| Some(at)));
+            assert!(sat.changed(|| false, |_| Some(Vec3::new(1_200_000, 0, 0))));
+            assert!(sat.changed(|| false, |_| None));
+        }
+        let stands = KeptOff {
+            by,
+            until: Until::At(60),
+        };
+        assert!(!stands.changed(|| true, |_| Some(at)));
+        assert!(!stands.due(59) && stands.due(60));
     }
 
     /// #9185: work that needs a kept-off place gives way to the next part, then to the next place; with nothing else to
@@ -2052,9 +2183,14 @@ mod station_tests {
         let ground = id(1);
         let v = |x: i64| Vec3::new(x, 0, 0);
         let off = |x: i64, again: Micros| StationOff {
+            body: id(3),
             node: ground,
             at: v(x),
-            kept: KeptOff::Way { by: None, again },
+            kept: KeptOff {
+                by: None,
+                until: Until::At(again),
+            },
+            joins: BTreeSet::new(),
             said: refusal("member.place-unreachable", x.to_string()),
         };
         // Parts 11 and 12, for places 1 and 2, in that order; a part's station is at its own number.
@@ -3972,9 +4108,10 @@ impl Engine {
                 kept,
                 ..
             }) if (*join, *node, *at) == (m.intent, ground, point)
-                && !(kept
-                    .moved(|id| stands_at(tree, &self.entries, &b.runner.controller, id, now))
-                    || kept.due(now)) =>
+                && !(kept.changed(
+                    || leads_to(b, m.body, ground, point),
+                    |id| stands_at(tree, &self.entries, &b.runner.controller, id, now),
+                ) || kept.due(now)) =>
             {
                 return Ok(None);
             }
