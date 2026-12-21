@@ -649,7 +649,19 @@ fn shade_one_crew_sets_one_bent_down_then_carries_the_other_across_where_it_stoo
 ///   and the world set nothing down.
 #[test]
 fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_away() {
-    let d = scratch("shaderailout");
+    rail_out_from_outside("shaderailout", false);
+}
+
+/// #9169, the world refusing a part with no clear way (`WORLDD_WAY_REFUSES=1`): each rail goes in level over its
+/// posts' tops, and the second comes out again from where its crew stands on the same track the other way round (up
+/// off the posts, level out past them, down to its carriers' hands), every sample checked, and is put back.
+#[test]
+fn shade_a_rail_goes_in_and_comes_out_over_its_posts_on_a_planned_track() {
+    rail_out_from_outside("shaderailplanned", true);
+}
+
+fn rail_out_from_outside(tag: &str, refusing: bool) {
+    let d = scratch(tag);
     let (facts, slots) = shade_world(&d, true);
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let w = seed_entries(
@@ -660,7 +672,11 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
         Some(&d.join("entries")),
     );
     let socket = d.join("s");
-    let s = serve_with(&w, &socket, None);
+    let envs: &[(&str, &str)] = match refusing {
+        true => &[("WORLDD_WAY_REFUSES", "1")],
+        false => &[],
+    };
+    let s = serve_env(&w, &socket, None, envs);
     s.line("listening ", 120);
     let im = import_eden::load(&facts).unwrap();
     let site = im.nodes["shade-site"];
@@ -717,8 +733,79 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
         // the tops of the posts it comes to rest on. It goes level over them, 20 mm above its seat, then down.
         let track = super::deck::node_samples(&w, c).split_off(before);
         over_then_down(&track, slot);
+        if k == 1 && refusing {
+            // And out again from where its crew stands, the same track the other way round: up off the posts,
+            // level out past them, down to its carriers' hands. Then it is put back.
+            let before = super::deck::node_samples(&w, c).len();
+            done(
+                hands[0].act("part:unseat", c, part(rails[k])),
+                "rail 2 unseated from where its crew put it",
+            );
+            std::thread::sleep(Duration::from_secs(6));
+            assert_eq!(where_is(&w, rails[k]).0, Some(c), "rail 2 rides its crew");
+            let mut track = super::deck::node_samples(&w, c).split_off(before);
+            track.reverse();
+            over_then_down(&track, "rail 2 out");
+            done(hands[0].act("part:put", c, into(slot)), "rail 2 put back");
+            let (parent, in_slot, _) = where_is(&w, rails[k]);
+            assert_eq!(
+                (parent, in_slot),
+                (Some(site), Some(slots[slot])),
+                "rail 2 in its slot again"
+            );
+        }
     }
     let rail = rail.unwrap();
+    if refusing {
+        // #9169: from 0.9 m outside rail 1's posts' line its carriers do not reach it where it is seated. Hands are
+        // on a part before it moves: the unseat is refused, naming a carrier and where it stands for its grip, and
+        // the rail stays in its slot.
+        walk_all(
+            &mut hands,
+            g,
+            &[(0, at(-1_750, -1_920)), (3, at(-1_750, 1_920))],
+            "the rail crew 0.9 m outside rail 1's posts",
+        );
+        let seat = where_is(&w, rails[0]);
+        let got = hands[0].act("part:unseat", rail, part(rails[0]));
+        super::deck::refused_as(
+            &got,
+            "part.grip-out-of-reach",
+            "rail 1 from 0.9 m outside its posts",
+        );
+        println!("rail 1 from out of reach: {}", got.detail);
+        assert!(
+            got.detail.contains("where the part is seated")
+                && got.detail.contains("; next: stand at ("),
+            "names the carrier's place and the next step: {got:?}"
+        );
+        assert_eq!(where_is(&w, rails[0]), seat, "rail 1 stays seated");
+        // Nearer, where a put's crew stands (0.5 m outside the posts' line), it comes out over its posts' tops.
+        walk_all(
+            &mut hands,
+            g,
+            &[(0, at(-1_350, -1_750)), (3, at(-1_350, 1_750))],
+            "the rail crew 0.5 m outside rail 1's posts",
+        );
+        let before = super::deck::node_samples(&w, rail).len();
+        done(
+            hands[0].act("part:unseat", rail, part(rails[0])),
+            "rail 1 unseated from within reach",
+        );
+        std::thread::sleep(Duration::from_secs(6));
+        assert_eq!(
+            where_is(&w, rails[0]).0,
+            Some(rail),
+            "rail 1 rides its crew"
+        );
+        let mut track = super::deck::node_samples(&w, rail).split_off(before);
+        track.reverse();
+        over_then_down(&track, "rail 1 out");
+        // Refusing, the world says of nothing here that it moved with no clear way.
+        let got = no_clear_ways(&s, &[]);
+        assert!(got.is_empty(), "nothing moved with no clear way: {got:?}");
+        return;
+    }
 
     // Rail 1 (rail_l, on the posts' line 850 mm west of the site's middle) out: its crew 0.9 m outside that line.
     walk_all(
