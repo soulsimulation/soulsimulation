@@ -757,6 +757,52 @@ fn rail_out_from_outside(tag: &str, refusing: bool) {
     }
     let rail = rail.unwrap();
     if refusing {
+        // #9169: from 0.9 m outside rail 1's posts' line its carriers do not reach it where it is seated. Hands are
+        // on a part before it moves: the unseat is refused, naming a carrier and where it stands for its grip, and
+        // the rail stays in its slot.
+        walk_all(
+            &mut hands,
+            g,
+            &[(0, at(-1_750, -1_920)), (3, at(-1_750, 1_920))],
+            "the rail crew 0.9 m outside rail 1's posts",
+        );
+        let seat = where_is(&w, rails[0]);
+        let got = hands[0].act("part:unseat", rail, part(rails[0]));
+        super::deck::refused_as(
+            &got,
+            "part.grip-out-of-reach",
+            "rail 1 from 0.9 m outside its posts",
+        );
+        println!("rail 1 from out of reach: {}", got.detail);
+        assert!(
+            got.detail.contains("where the part is seated")
+                && got
+                    .detail
+                    .contains("stand nearer to that grip, then ask again"),
+            "names the carrier's place and the next step: {got:?}"
+        );
+        assert_eq!(where_is(&w, rails[0]), seat, "rail 1 stays seated");
+        // Nearer, where a put's crew stands (0.5 m outside the posts' line), it comes out over its posts' tops.
+        walk_all(
+            &mut hands,
+            g,
+            &[(0, at(-1_350, -1_750)), (3, at(-1_350, 1_750))],
+            "the rail crew 0.5 m outside rail 1's posts",
+        );
+        let before = super::deck::node_samples(&w, rail).len();
+        done(
+            hands[0].act("part:unseat", rail, part(rails[0])),
+            "rail 1 unseated from within reach",
+        );
+        std::thread::sleep(Duration::from_secs(6));
+        assert_eq!(
+            where_is(&w, rails[0]).0,
+            Some(rail),
+            "rail 1 rides its crew"
+        );
+        let mut track = super::deck::node_samples(&w, rail).split_off(before);
+        track.reverse();
+        over_then_down(&track, "rail 1 out");
         // Refusing, the world says of nothing here that it moved with no clear way.
         let got = no_clear_ways(&s, &[]);
         assert!(got.is_empty(), "nothing moved with no clear way: {got:?}");

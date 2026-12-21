@@ -1872,6 +1872,55 @@ fn met_words(fixed: &Fixed, m: &Material, k: usize) -> String {
 /// its own assembly it would meet (the assembly the asker's crew is working on) or where the box is, and the part
 /// keeps its seat and its joins. `next` is the crew's leave, which is always answered. Returns the track: one leg is
 /// the take's own straight track, more are run by [`crate::assembly::Assembly::withdraw`] once the take is committed.
+/// #9169: the first carrier of `taken` who does not reach its grip on the plan where the part is seated (the crew's
+/// node at `taken.from`), with where it stands to reach it: on its own line to that grip, [`PLACED`] inside the reach.
+fn off_seat(taken: &crate::assembly::Taken, front: Id, back: Id) -> Option<(Id, OffGrip)> {
+    use sim::activity::carry::GRIP_REACH;
+    let node = taken.from;
+    for c in &taken.carriers {
+        let mut far: Option<(i128, [i64; 2])> = None;
+        for h in c.hands.unwrap_or([c.grip; 2]) {
+            let g = node.1.rotate(h).ok()?;
+            let p = [node.0.x + g.x, node.0.z + g.z];
+            let off =
+                (i128::from(p[0] - c.feet.x).pow(2) + i128::from(p[1] - c.feet.z).pow(2)).isqrt();
+            if far.is_none_or(|f| off > f.0) {
+                far = Some((off, p));
+            }
+        }
+        let (off, grip) = far?;
+        if off <= i128::from(GRIP_REACH) {
+            continue;
+        }
+        let near = i128::from(GRIP_REACH - crate::assembly::PLACED);
+        let k = |g: i64, f: i64| g + (i128::from(f - g) * near / off) as i64;
+        let who = if c.body == front {
+            Holder::Front
+        } else if c.body == back {
+            Holder::Back
+        } else {
+            Holder::Side(c.body)
+        };
+        return Some((
+            c.body,
+            OffGrip {
+                name: "part.grip-out-of-reach",
+                words: format!(
+                    "{} stands {} mm from its grip at ({}, {}) mm where the part is seated; at most {} mm",
+                    show(c.body),
+                    off / 1000,
+                    grip[0] / 1000,
+                    grip[1] / 1000,
+                    GRIP_REACH / 1000,
+                ),
+                who,
+                to: [k(grip[0], c.feet.x), k(grip[1], c.feet.z)],
+            },
+        ));
+    }
+    None
+}
+
 fn way_out(
     tree: &Tree,
     loads: &BTreeMap<String, Load>,
@@ -4235,26 +4284,10 @@ impl Engine {
                                 )
                             };
                             match check((f, k), &crew) {
-                                // #9169: where its carriers stand they reach the part at its seat and along a clear
-                                // way out: it is taken from there, hands on it before it moves, and nobody is
-                                // stepped anywhere first.
-                                Ok((t, slot))
-                                    if crate::assembly::way_refuses()
-                                        && admitted.as_ref().is_some_and(|l| {
-                                            way_out(
-                                                &tree,
-                                                &self.loads,
-                                                ground,
-                                                (activity, part),
-                                                l,
-                                                &t,
-                                                slot,
-                                            )
-                                            .is_ok()
-                                        }) =>
-                                {
-                                    (f, k)
-                                }
+                                // #9169: where the world refuses a part with no clear way, its carriers are
+                                // judged where they stand, hands on the part before it moves: nobody is stepped
+                                // anywhere first.
+                                Ok(_) if crate::assembly::way_refuses() => (f, k),
                                 Ok((t, _)) => {
                                     let (len, (dx, dz)) =
                                         (apart(f, k).max(1), (f.x - k.x, f.z - k.z));
@@ -4391,6 +4424,40 @@ impl Engine {
                         }
                     };
                     hands_free(c, &tree, &self.rules, part, needs(&check.carriers))?;
+                    // #9169: each carrier reaches its grip where the part is seated before it moves; one who does
+                    // not is told where to stand, as a take tells it.
+                    if a.verb == Verb::Unseat
+                        && crate::assembly::way_refuses()
+                        && let Some((body, o)) = off_seat(&check, front, back)
+                    {
+                        let here = check
+                            .carriers
+                            .iter()
+                            .find(|e| e.body == body)
+                            .map(|e| e.feet);
+                        let to = here.map(|h| Vec3::new(o.to[0], h.y, o.to[1]));
+                        let clear = here
+                            .zip(to)
+                            .is_some_and(|(h, to)| way_is_ground(c, town, ground, body, h, to));
+                        if !clear {
+                            return Err(refusal(
+                                o.name,
+                                format!(
+                                    "{}; it has no straight way on the ground to within reach of that grip; next: \
+                                     carry leave {}",
+                                    o.words,
+                                    show(activity)
+                                ),
+                            ));
+                        }
+                        let sides: Vec<(Id, Vec3)> =
+                            beside.iter().map(|s| (s.body, s.feet)).collect();
+                        let ends = ((front, f), (back, k));
+                        let asker = Some((a.body, town.ground));
+                        let t = grip_told(NoLift::OffGrip(o), ground, ends, &sides, part, asker);
+                        self.told = t.place;
+                        return Err(t.refusal);
+                    }
                     // #8511: a seated part leaves its place on a way clear of installed material, or stays seated.
                     self.ways_out.remove(&activity);
                     let (mut off_middle, mut planned_out) = (false, None);
