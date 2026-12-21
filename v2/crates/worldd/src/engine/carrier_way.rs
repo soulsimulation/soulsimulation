@@ -2,6 +2,7 @@
 use super::{Engine, carry_room, feet};
 use replica::ids::Id;
 use replica::pose::Vec3;
+use replica::time::Micros;
 use replica::tree::Tree;
 use sim::controller::Controller;
 use sim::mover::Body;
@@ -18,8 +19,8 @@ impl Engine {
         tree: &Tree,
         c: &Controller,
         a: Id,
-        walker: Id,
-        to: Vec3,
+        (walker, to): (Id, Vec3),
+        now: Micros,
     ) -> Option<bool> {
         let carry = self.carries.get(&a)?;
         let [front, back, ..] = self.activities.members(a)? else {
@@ -46,11 +47,21 @@ impl Engine {
             let [f, k] = ends.map(|id| at(id, i).and_then(|m| feet(&m)));
             carry.node_at(f?, k?).ok()
         };
+        let places_at = carry_room::places_at(tree, c, Some(&*self.slot_points()), now);
         for i in 0..steps {
             let samples = [node(i)?, node(i + 1)?];
             let path = |id: Id| Some([at(id, i)?, at(id, i + 1)?]);
             let entries = (&self.loads, &self.grips);
-            if !carry_room::clear(tree, c, &path, carry, ends, Some(&samples), entries) {
+            if !carry_room::clear(
+                tree,
+                c,
+                &path,
+                carry,
+                ends,
+                Some(&samples),
+                entries,
+                &places_at,
+            ) {
                 return Some(true);
             }
         }

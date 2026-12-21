@@ -9758,7 +9758,8 @@ impl Clock {
                         // A body in the way of the load stops it as well as one in its own way.
                         let held = to.ok().and_then(|to| {
                             let c = &b.runner.controller;
-                            let load = e.carrier_way_held(self.replica.tree(), c, a, walker, to)?;
+                            let load =
+                                e.carrier_way_held(self.replica.tree(), c, a, (walker, to), now)?;
                             Some(load || b.runner.follow_way_held(&b.town, walker, to).ok()?)
                         });
                         w.held |= held == Some(true);
