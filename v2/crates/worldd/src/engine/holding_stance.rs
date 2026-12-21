@@ -26,6 +26,22 @@ pub(super) fn part_pose(tree: &Tree, part: Id, ground: Id) -> Option<Xform> {
     xform_to(tree, tree.handle(part)?, tree.handle(ground)?).ok()
 }
 
+/// A separating axis for the entire step of a round body against a fixed outline.
+/// On a normal to any edge, both endpoints must clear every corner on the same
+/// side by a radius. Projection is linear between the endpoints. Round the
+/// normal's length up and keep uncertain contacts blocked.
+fn apart_on_edge(q: &sim::activity::carry::Quad, a: Vec3, b: Vec3, radius: i64) -> bool {
+    (0..4).any(|i| {
+        let ([x, z], [u, v]) = (q[i], q[(i + 1) % 4]);
+        let (nx, nz) = (i128::from(v) - i128::from(z), i128::from(x) - i128::from(u));
+        let pad = i128::from(radius) * ((nx * nx + nz * nz).isqrt() + 1);
+        let project = |x: i64, z: i64| nx * i128::from(x) + nz * i128::from(z);
+        let (p, t) = (project(a.x, a.z), project(b.x, b.z));
+        q.iter().all(|&[x, z]| project(x, z) + pad < p.min(t))
+            || q.iter().all(|&[x, z]| project(x, z) - pad > p.max(t))
+    })
+}
+
 /// The root's actual step, enclosed by a rectangle. Keep the walking cutoff
 /// previously applied while collecting the boxes. Loads use their own height
 /// span and can meet material below this step.
@@ -37,9 +53,15 @@ fn clear(fixed: &Fixed, build: Build, a: Vec3, b: Vec3) -> bool {
         build.hover_mm.max(sim::ground::BODY_LOW) * 1000,
         (build.hover_mm + build.height_mm) * 1000,
     ];
-    fixed
-        .hit_but(&[[l, n], [h, n], [h, f], [l, f]], band, &[])
-        .is_none()
+    let bounds = [[l, n], [h, n], [h, f], [l, f]];
+    let mut apart = Vec::new();
+    while let Some(q) = fixed.hit_but(&bounds, band, &apart) {
+        if !apart_on_edge(q, a, b, r) {
+            return false;
+        }
+        apart.push(*q);
+    }
+    true
 }
 
 /// One holder's own swept body, including the other holders and workers outside its activity. A body in a place is
@@ -741,6 +763,49 @@ mod tests {
                 side.half = 300_000;
                 assert!(side.inset(hand, inner, Build::STANDARD).is_none());
             }
+        }
+    }
+
+    /// A holder rounds a partition 350 mm from its end. At 37 degrees a
+    /// world-aligned square around its 280 mm radius projects 392 mm.
+    #[test]
+    fn i9304_a_holder_rounds_a_turned_partition_but_cannot_cut_through_it() {
+        for yaw in [0, 37_000, 200_000] {
+            let turn = Quat::from_yaw_mdeg(yaw).unwrap();
+            let point = |x, z| turn.rotate(Vec3::new(x, 0, z)).unwrap();
+            let wall = [
+                [-600_000, -40_000],
+                [600_000, -40_000],
+                [600_000, 40_000],
+                [-600_000, 40_000],
+            ]
+            .map(|[x, z]| {
+                let p = point(x, z);
+                [p.x, p.z]
+            });
+            let fixed = Fixed::with_heights(vec![wall], vec![[0, 2_000_000]]);
+            let at = point(950_000, 0);
+            let bend = point(950_000, 390_000);
+            let end = point(350_000, 390_000);
+            assert!(clear(&fixed, Build::STANDARD, at, bend), "{yaw}");
+            assert!(clear(&fixed, Build::STANDARD, bend, end), "{yaw}");
+            assert!(!clear(&fixed, Build::STANDARD, at, end), "{yaw}");
+            assert!(
+                !clear(&fixed, Build::STANDARD, at, point(870_000, 0)),
+                "{yaw}"
+            );
+            let second = [
+                [935_000, 150_000],
+                [965_000, 150_000],
+                [965_000, 160_000],
+                [935_000, 160_000],
+            ]
+            .map(|[x, z]| {
+                let p = point(x, z);
+                [p.x, p.z]
+            });
+            let both = Fixed::with_heights(vec![wall, second], vec![[0, 2_000_000]; 2]);
+            assert!(!clear(&both, Build::STANDARD, at, bend), "{yaw}");
         }
     }
 
