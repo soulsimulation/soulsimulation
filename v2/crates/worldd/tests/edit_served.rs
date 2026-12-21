@@ -4092,6 +4092,8 @@ mod arrival_point;
 mod asked_places;
 #[path = "edit_served/body_family.rs"]
 mod body_family;
+#[path = "edit_served/closed_followed.rs"]
+mod closed_followed;
 #[path = "edit_served/closed_public.rs"]
 mod closed_public;
 #[path = "edit_served/creator_timed.rs"]
@@ -4161,6 +4163,8 @@ mod member_shade;
 mod member_steps;
 #[path = "edit_served/member_unloaded.rs"]
 mod member_unloaded;
+#[path = "edit_served/member_variants.rs"]
+mod member_variants;
 #[path = "edit_served/member_wait.rs"]
 mod member_wait;
 #[path = "edit_served/put_off_surface.rs"]
