@@ -397,11 +397,12 @@ within it behind or beside the seat's place is in the way too. A crossing alone 
   for that Soul: its queue ends `souls:order-target-gone`, as for a thing taken away. A queue whose Soul sees in goes
   on. Either way, every entry an order writes once its target may not be named (its waits, make-ways, take and end)
   is for its body alone, as the record is, so no public entry ties the thing to the container (#9076).
-- **Who is sent an order's entries (#9143).** An order's record, its place, its offer, its waits and its end are
-  written on its body, change nothing and name the order, not a body, in field 1. The view tier sends such an entry
-  to that body's own Soul and to no other, however near (`worldd::views::subscription`, rule 2): what a Soul asked
-  for and waits for is its own affair. They stay in the public log where their audience is everyone. A make-way
-  names the body it asks and goes to those near, as before.
+- **Who is sent an order's entries (#9143).** An order's record, its place in a line, its offer and its end
+  (`sim::orders::TO_ITS_SOUL`) are written on its body, change nothing and name the order, not a body, in field 1.
+  The view tier sends these to that body's own Soul and to no other, however near (`worldd::views::subscription`,
+  rule 2): what a Soul asked for and waits for is its own affair. They stay in the public log where their audience
+  is everyone. An order's inputs and waits are in the log only. A make-way names the body it asks and goes to
+  those near, as before.
 - **A line for a role (#9143).** `souls:queue` also waits for a role that is full: parameter 1 is then an act the
   world does not commit itself (any verb but a slot's sit or lie, here the role's own join), parameter 2 the role's
   link as the tree names it (`<namespace>:<link>`) and parameter 3 how many the link takes; both are checked against

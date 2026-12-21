@@ -1,7 +1,7 @@
-//! #9143: an entry that changes nothing and names no body in an event's field 1, written on a body, is that body's
-//! own: the view tier sends it to the body's Soul and to nobody else, however near. An order's record, the place in a
-//! line it is told, what it is offered and its end are such entries (field 1 names the order). Before, they were sent
-//! to nobody. An entry that names a body in field 1 goes to those near that body, as it did.
+//! #9143: what an order tells its own Soul (`sim::orders::TO_ITS_SOUL`: its record, the place in a line it is told,
+//! what it is offered and its end) names the order in field 1 and no body. The view tier sends such an entry to the
+//! Soul of the body it is written on and to nobody else, however near. Before, they were sent to nobody. An entry
+//! that names a body in field 1 goes to those near that body, as it did; any other that names none, to nobody.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -95,7 +95,7 @@ fn told(sequence: u64, node: Id, word: &str, one: Id, audience: Audience) -> Eff
 }
 
 #[test]
-fn i9143_an_entry_that_names_no_body_goes_to_the_soul_of_the_body_it_is_written_on_alone() {
+fn i9143_what_an_order_tells_its_soul_goes_to_the_soul_of_its_body_alone() {
     let (floor, waiter, near, order) = (id(1), id(2), id(3), id(50));
     let create = |n: Id, x: i64| Change::Create {
         node: n,
@@ -189,12 +189,21 @@ fn i9143_an_entry_that_names_no_body_goes_to_the_soul_of_the_body_it_is_written_
         [1, 1],
         "an entry that names a body is its neighbours' too"
     );
+    // Another entry on the body that names no body (an order's input, a wind-down word): nobody's, as before.
+    for (sequence, word) in [(9, "souls:order-input"), (10, "souls:idle")] {
+        let sent = got(
+            &mut hub,
+            told(sequence, waiter, word, order, Audience::Everyone),
+            word,
+        );
+        assert_eq!(sent, [0, 0], "{word} is not on the list: sent to nobody");
+    }
     // Written on a thing, naming no body: nobody's, as before.
-    let word = "test:on-a-thing";
+    let word = sim::orders::PLACE;
     let sent = got(
         &mut hub,
         told(8, floor, word, order, Audience::Everyone),
         word,
     );
-    assert_eq!(sent, [0, 0], "an entry on no body is sent to nobody");
+    assert_eq!(sent, [0, 0], "one written on no body is sent to nobody");
 }
