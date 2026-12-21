@@ -1101,10 +1101,9 @@ impl Engine {
         };
         // Who stands where each loose part would rise from where it lies, asked once a pass for the parts that come to
         // be chosen: the check its lift is held by. The bodies that are to lift it leave, and one walking goes by.
+        // `idle`: the build's other members with nothing in hand, who may be sent elsewhere; else everybody but them.
         let places_at = std::cell::OnceCell::new();
-        let mut over: BTreeMap<Id, Option<Id>> = BTreeMap::new();
-        let in_way = |part: Id, pose: (Vec3, Quat), load: &Load| -> Option<Id> {
-            let crew = &free[..free.len().min(load.crew as usize)];
+        let in_way = |part: Id, pose: (Vec3, Quat), load: &Load, idle: bool| -> Option<Id> {
             let from = load.lying(pose).ok()?;
             let up = (
                 Vec3::new(from.0.x, origin.y + load.carried, from.0.z),
@@ -1113,13 +1112,15 @@ impl Engine {
             let places_at = places_at
                 .get_or_init(|| carry_room::places_at(tree, c, Some(&*self.slot_points()), now));
             let counts = |id: Id| {
-                crew.iter().all(|m| m.body != id)
+                let at = free.iter().position(|m| m.body == id);
+                at.map_or(!idle, |k| idle && k >= load.crew as usize)
                     && c.body(id).is_some_and(|b| b.linear == Vec3::ZERO)
             };
             lift_room::body_in_rise(tree, c, ground, load, [from, up], places_at, &counts)
                 .inspect_err(|r| eprintln!("worldd: {}: {} ({})", show(part), r.name, r.detail))
                 .ok()?
         };
+        let mut over: BTreeMap<Id, (Option<Id>, bool)> = BTreeMap::new();
         Self::select_candidate(&ready, |slot| {
             // #8717 part 1b: a place passed over is not served; its reason is the build's when no other place is.
             if let Some(said) = asm.skipped(plan, slot) {
@@ -1169,20 +1170,38 @@ impl Engine {
                 })
                 .collect();
             stock.sort_unstable_by_key(|(d, id, _, _)| (*d, *id));
-            let mut blocked = None;
-            let liftable = stock.into_iter().find(|((carried, _), part, h, load)| {
-                let Some(pose) = tree.node(*h).and_then(|n| n.place()).filter(|_| *carried) else {
-                    return true;
+            // One under a member who may be sent off it is taken only when no other can be lifted.
+            let (mut picked, mut later, mut blocked) = (None, None, None);
+            for one in stock {
+                let ((carried, _), part, h, load) = one;
+                let Some(pose) = tree
+                    .node(h)
+                    .and_then(|n| n.place())
+                    .filter(|_| carried)
+                    .map(|p| (p.position, p.orientation))
+                else {
+                    picked = Some(one);
+                    break;
                 };
-                let who = *over
-                    .entry(*part)
-                    .or_insert_with(|| in_way(*part, (pose.position, pose.orientation), load));
-                if let Some(who) = who {
-                    blocked.get_or_insert_with(|| part_blocked(who, *part));
+                let (who, idle) = *over.entry(part).or_insert_with(|| {
+                    let who = in_way(part, pose, load, false);
+                    let idle = who.is_none() && in_way(part, pose, load, true).is_some();
+                    (who, idle)
+                });
+                match (who, idle) {
+                    (Some(who), _) => {
+                        blocked.get_or_insert_with(|| part_blocked(tree, who, part));
+                    }
+                    (None, true) => {
+                        later.get_or_insert(one);
+                    }
+                    (None, false) => {
+                        picked = Some(one);
+                        break;
+                    }
                 }
-                who.is_none()
-            });
-            let (_, part, h, load) = liftable.ok_or(blocked.unwrap_or(absent))?;
+            }
+            let (_, part, h, load) = picked.or(later).ok_or(blocked.unwrap_or(absent))?;
             let hands = free.get(..load.crew as usize).ok_or_else(missing)?;
             asm.goal_admits(tree, &self.rules, plan, slot, Some(part))?;
             let n = tree
@@ -1457,9 +1476,14 @@ fn invalid_station() -> Refusal {
     )
 }
 
-/// `who` stands where `part` would be lifted from.
-fn part_blocked(who: Id, part: Id) -> Refusal {
-    let (who, part) = (show(who), show(part));
+/// `who` stands where `part` would be lifted from: named only when everyone may see that body.
+fn part_blocked(tree: &Tree, who: Id, part: Id) -> Refusal {
+    let seen = tree
+        .handle(who)
+        .and_then(|h| tree.node(h))
+        .is_some_and(|n| n.audience() == replica::world_model::Audience::Everyone);
+    let who = if seen { show(who) } else { "a body".into() };
+    let part = show(part);
     refusal(
         "member.part-blocked",
         format!(
