@@ -110,6 +110,10 @@ impl Where for World<'_> {
         // #9020: the queue's own entries (its waits and its take) by the same rule as its head's make-way.
         crate::unstick::thing_shown(self.closed, self.tree, thing)
     }
+    fn kept_from(&self, thing: Id, body: Id) -> bool {
+        // #9076: by the one rule a Soul's own copy is cut by (#8812).
+        self.closed.hides_from(self.tree, thing, body)
+    }
 }
 impl World<'_> {
     /// Whether either of two bodies is kept from the other by the closed kinds' one rule.

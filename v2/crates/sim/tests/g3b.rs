@@ -419,6 +419,7 @@ fn eden_changes_cut_only_their_squares() {
                 has: HANDS,
                 crossing: None,
                 rise: None,
+                held_at: None,
             });
         }
     }
@@ -784,6 +785,7 @@ fn who(n: u64, node: Id, at: Vec3, has: u8) -> Who {
         has,
         crossing: None,
         rise: None,
+        held_at: None,
     }
 }
 
