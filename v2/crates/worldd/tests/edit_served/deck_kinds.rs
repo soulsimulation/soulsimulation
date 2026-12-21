@@ -1468,9 +1468,8 @@ fn i8774_a_soul_under_a_held_load_walks_off_and_does_not_come_back_under_it() {
         f.to_json()
     });
     let ground = y.w.ground;
-    let three = body_of(&y.w, y.w.souls[2]);
     let off = |y: &Yard, (x, z): (i64, i64)| {
-        let (_, at) = super::deck::body_on(&y.w, three);
+        let (_, at) = super::deck::body_on(&y.w, body_of(&y.w, y.w.souls[2]));
         (at.x / 1000 - y.x - x, at.z / 1000 - y.z - z)
     };
     for (k, (name, [_, _, wide], stand)) in LOADS.into_iter().enumerate() {
