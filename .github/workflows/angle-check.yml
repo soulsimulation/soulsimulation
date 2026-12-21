@@ -1,0 +1,29 @@
+name: Angle check 9304
+on:
+  push:
+    branches: [trial/9304-main-37]
+permissions:
+  contents: read
+jobs:
+  control:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      BRAIN_MODE: fake
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      SERVED_ECHO: '1'
+    defaults:
+      run:
+        working-directory: v2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: 22
+      - run: cargo fmt --check
+      - run: cargo check -p worldd --locked --tests
+      - name: Compare aligned and turned bays on the same engine
+        run: |
+          cargo test -p worldd --locked --test edit_served -- --ignored --nocapture --test-threads=1 member_variants::variant_1_the_joins_come_in_another_order member_variants::variant_11_the_bay_lies_at_an_odd_angle
