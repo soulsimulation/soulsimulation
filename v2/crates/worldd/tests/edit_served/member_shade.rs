@@ -20,3 +20,16 @@ fn a_shade_stopped_for_good_sets_its_cloth_down_and_goes_on_when_the_thing_is_go
         Some((super::member_wait::Blocker::Fixed, clear)),
     );
 }
+
+/// #8717: a rail of the timber shade whose put is let begin and turned back each time
+/// ([`super::member_wait::turned_back`]).
+#[test]
+fn a_rail_turned_back_each_time_is_set_down_and_its_place_tried_again_a_minute_later() {
+    super::member_wait::turned_back(
+        "shade-turned-back",
+        "carpentry/shade_site.json",
+        "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+        "timber_rail",
+        ["rail_l", "rail_r"],
+    );
+}
