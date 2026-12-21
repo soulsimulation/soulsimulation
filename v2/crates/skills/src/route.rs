@@ -1427,8 +1427,8 @@ impl Skill for Route {
         // long took no way (a body with no walk), and one still ahead after GIVE_MOST is not passing: either is left
         // to the way round and the world's ladder as before, and not given way to again while it stays near.
         if let Some((to, stood, all)) = self.giving {
-            // Ahead: of its leg's aim; for one that walked back (#9192), any of that party not yet past every body of
-            // its own, along the line they met on, so the party it gives way to passes whole.
+            // Ahead: of its leg's aim; for one that walked back (#9192), any of that party not yet a room past every
+            // body of its own, along the line they met on, so the party it gives way to passes whole.
             let ahead = match &self.gave {
                 None => near.iter().find(|n| {
                     n.id == to
@@ -1441,9 +1441,10 @@ impl Skill for Route {
                         && std::iter::once([0, 0])
                             .chain(g.mine.iter().map(|(_, o)| *o))
                             .any(|o| {
-                                (n.position.x - p.x - o[0]) * g.dir[0]
-                                    + (n.position.z - p.z - o[1]) * g.dir[1]
-                                    > 0
+                                // Not yet a room behind that body of its own, along the line.
+                                i128::from(n.position.x - p.x - o[0]) * i128::from(g.dir[0])
+                                    + i128::from(n.position.z - p.z - o[1]) * i128::from(g.dir[1])
+                                    > -i128::from(space(n)) * i128::from(len(g.dir))
                             })
                 }),
             };
