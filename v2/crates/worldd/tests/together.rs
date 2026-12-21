@@ -721,6 +721,18 @@ fn floor() -> Id {
         .nodes["building/floor-0"]
 }
 
+/// A point of the open ground 2.5 m outside the building's front door (#9121): a short walk from [`indoors`], through
+/// a room's door and the front door.
+fn out_front() -> Vec3 {
+    let w = testworld::generate(1, 0).expect("the test world");
+    let im = import_eden::load(&w.text).expect("the test world loads");
+    let h = |name: &str| im.tree.handle(im.nodes[name]).unwrap();
+    sim::ground::scene::xform_to(&im.tree, h("building/floor-0"), h("ground"))
+        .unwrap()
+        .point(Vec3::new(-5_000_000, 0, -8_500_000))
+        .unwrap()
+}
+
 /// Where Souls 1 and 2 stand indoors (0.135 G3): 0.6 m apart in a room of the building's ground floor, in its axes.
 fn indoors(n: u64) -> Vec3 {
     Vec3::new(if n == 1 { 200_000 } else { 800_000 }, 0, -3_000_000)
@@ -2331,7 +2343,8 @@ fn i9121_two_souls_hand_in_hand_go_out_through_a_door_and_still_hold() {
     std::thread::sleep(Duration::from_millis(1_500));
     assert_eq!(run.touches().len(), 2, "both hold a hand");
     let lefts = run.lefts();
-    let to = at(1);
+    // Near the door: an act is answered when its walk is done, and the client waits 20 s for an answer.
+    let to = out_front();
     a.act("eden:walk", Some(ground()), &[(1, walk_to(to.x, to.z))])
         .expect("Soul 1 walks out to the open ground");
     let outside = |n: u64| {
