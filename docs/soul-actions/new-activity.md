@@ -200,7 +200,7 @@ form it could not write cases for is listed under `cases_not_written`, and those
 ([Writing a case by hand](entry-format.md#writing-a-case-by-hand)). Never edit a written case to make it pass; fix
 the short file and write again.
 
-An activity whose entry was written by hand (the party, the card game, the hall lecture: no `"from"` key) is refused:
+An activity whose entry was written by hand (the party, the hall lecture: no `"from"` key) is refused:
 "an entry not written from ... is there". To change it, remove the entry (`git rm`) and write it: its join and leave
 forms become `join_<role>` and `leave_<role>`, so grep for the old form names first (tests in `v2/crates/worldd` and
 `tools/playtest/join-once`, and `tools/entry/activity.test.mjs`'s list of hand-written entries). #8131 did this for the

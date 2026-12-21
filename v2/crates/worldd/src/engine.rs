@@ -431,6 +431,8 @@ pub struct CarryJoint<'a> {
     e: &'a mut Engine,
     live: &'a Tree,
     loads: BTreeMap<Id, (Id, Option<carry_room::Sweep>)>,
+    /// #9097: where each place a body is held in is, read once a tick of the controller, when a crew is first admitted.
+    places_at: Option<carry_room::PlacesAt>,
 }
 
 impl sim::controller::Joint for CarryJoint<'_> {
@@ -439,6 +441,8 @@ impl sim::controller::Joint for CarryJoint<'_> {
         // Sample before the first crew moves. Unprocessed and refused crews
         // still occupy their old material pose in either admission order.
         self.loads.clear();
+        // One joint serves every tick the bodies catch up in: a body seated since the last is read where it is now.
+        self.places_at = None;
         // A landing prepared on a copy still occupies the live slot until commit.
         for (&key, carry) in e.carries.iter().chain(&e.carry_landings) {
             let pose = carry
@@ -564,6 +568,16 @@ impl sim::controller::Joint for CarryJoint<'_> {
         controller: &Controller,
         path: &dyn Fn(Id) -> Option<[sim::mover::Body; 2]>,
     ) -> bool {
+        if self.places_at.is_none() {
+            let points = self.e.slot_points();
+            self.places_at = Some(carry_room::places_at(
+                self.live,
+                controller,
+                Some(&*points),
+                at,
+            ));
+        }
+        let places_at = self.places_at.as_ref().expect("read above");
         let e = &mut *self.e;
         if let Some((load, ..)) = e.set_held.get(&key)
             && let Some(asm) = e.asm.as_mut()
@@ -576,12 +590,9 @@ impl sim::controller::Joint for CarryJoint<'_> {
                 .into_iter()
                 .filter(|&id| controller.body(id).is_some());
             let clear = carry_room::avoids(&self.loads, key, self.live, controller, path, moving);
-            let Some(sweep) = fit_room::Fit::new(self.live, controller, key, load).advance(
-                path,
-                step,
-                at,
-                !reversing && clear,
-            ) else {
+            let Some(sweep) = fit_room::Fit::new(self.live, controller, key, load, places_at)
+                .advance(path, step, at, !reversing && clear)
+            else {
                 return false;
             };
             self.loads.insert(key, (ground, Some(sweep)));
@@ -589,7 +600,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
         }
         if let Some(stance) = e.stance_face.get_mut(&key) {
             let walls = e.fixed.get(&stance.ground).map(|(_, _, fixed, _)| fixed);
-            return stance.admit(self.live, controller, walls, &self.loads, path);
+            return stance.admit(self.live, controller, walls, &self.loads, path, places_at);
         }
         e.joint_asked.insert(key);
         // Held at an earlier tick of this step: it stands until the engine's tick stops its carry.
@@ -645,6 +656,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
             ends,
             sample.as_ref().and_then(|r| r.as_ref().ok()),
             (&e.loads, &e.grips),
+            places_at,
         ) {
             carry.hold_lift(at);
             return false;
@@ -2129,6 +2141,11 @@ impl Engine {
             let entries = Arc::clone(&handle.read().unwrap_or_else(|e| e.into_inner()));
             crate::edit_places::point_of(t, &entries, thing, slot)
         })
+    }
+
+    /// The entries [`Engine::slot_points`] reads now: the same allocation until a definition changes them.
+    pub(crate) fn place_entries(&self) -> Arc<Json> {
+        Arc::clone(&self.seat_entries.read().unwrap_or_else(|e| e.into_inner()))
     }
 
     fn update_loads(&mut self, entries: &Arc<Json>, stated: Stated) {
@@ -3773,9 +3790,18 @@ impl Engine {
                         Some(&feed),
                         &around,
                     )?;
-                    // Before any track, grip or transfer is installed, including a straight fit.
+                    // Before any track, grip or transfer is installed, including a straight fit. #9097: each body in a
+                    // place where its entry puts it, read once for the whole check.
+                    let places_at = carry_room::places_at(
+                        &tree,
+                        bodies,
+                        Some(&|t: &Tree, thing, slot| {
+                            crate::edit_places::point_of(t, &entries, thing, slot)
+                        }),
+                        now,
+                    );
                     asm.check_fit(activity, |s| {
-                        fit_room::Fit::new(&tree, bodies, activity, &load).preview(s)
+                        fit_room::Fit::new(&tree, bodies, activity, &load, &places_at).preview(s)
                     })?;
                     if asm.feeding(activity)
                         && let Some(h) = holds_on(&tree, activity)
@@ -4237,6 +4263,7 @@ impl Engine {
                         crew,
                         board,
                         asker,
+                        now,
                     );
                     let (load, lay, facing) = match checked {
                         Ok(v) => v,
@@ -4852,6 +4879,17 @@ impl Engine {
             return Ok(());
         }
         // #5067: a part on its way up or down hangs on both its carriers: the leave waits until it stands or lies.
+        if self.raise_given_up_held(activity).is_some() {
+            return Err(refusal(
+                "raise.under-way",
+                format!(
+                    "{} holds its part where it leans: its raise was given up; next: part lower {} to lay it down, \
+                     then leave",
+                    show(activity),
+                    show(activity)
+                ),
+            ));
+        }
         if self.raise_parked(activity) {
             return Err(refusal(
                 "raise.under-way",
@@ -5207,6 +5245,7 @@ impl Engine {
             e: self,
             live,
             loads: BTreeMap::new(),
+            places_at: None,
         }
     }
 
@@ -5404,7 +5443,8 @@ impl Engine {
                 self.rules.clone(),
             );
             // #5067: a raise part way goes on down its own track until the part lies; never set down leaning.
-            let Some(mut carry) = self.raise_resumed(tr, activity, load, ground, here, carry, now)
+            let Some(mut carry) =
+                self.raise_resumed(tr, activity, load, ground, here, carry, c, now)
             else {
                 continue;
             };
@@ -5672,6 +5712,9 @@ impl Engine {
             // outlives its carry (set down, then taking another part). A step into it stops the carry, its load set
             // down where its last sample had it.
             let unread = self.read_fixed(tr, versions);
+            let points = self.slot_points();
+            // Read when a carry is first checked here: most are checked in the controller's tick.
+            let mut places_at = None;
             let mut blocked = Vec::new();
             for (activity, ends, f, k) in step {
                 // #6300: why a tick of the controller held its crew where it stood, if one did: it stops from there.
@@ -5700,6 +5743,8 @@ impl Engine {
                     let from = carry.ends().ok().flatten();
                     let to = ([f.x, f.z], [k.x, k.z]);
                     let to = carry.held_ends(to).unwrap_or(to);
+                    let places_at = &*places_at
+                        .get_or_insert_with(|| carry_room::places_at(tr, c, Some(&*points), now));
                     let done = match self.fixed.get(&carry.ground) {
                         // A new lift, or a tick without controller motion, can still move material.
                         Some(_)
@@ -5715,6 +5760,7 @@ impl Engine {
                                         ends,
                                         Some(&s),
                                         (&self.loads, &self.grips),
+                                        places_at,
                                     )
                                 }) =>
                         {
@@ -5982,11 +6028,21 @@ impl Engine {
         {
             let tr = tree.get_or_insert_with(|| live.frozen());
             // A world tick can contain zero controller steps or end between them.
+            let mut places_at = None;
             for key in s.fitting().map(|(key, _)| key).collect::<Vec<_>>() {
                 if let Some((load, ..)) = self.set_held.get(&key)
                     && let Some(step) = s.fit_step(key, now)
                 {
-                    fit_room::Fit::new(tr, c, key, load).advance(
+                    let places_at = places_at.get_or_insert_with(|| {
+                        let points = Arc::clone(&self.seat_entries);
+                        let points = move |t: &Tree, thing, slot| {
+                            let entries =
+                                Arc::clone(&points.read().unwrap_or_else(|e| e.into_inner()));
+                            crate::edit_places::point_of(t, &entries, thing, slot)
+                        };
+                        carry_room::places_at(tr, c, Some(&points), now)
+                    });
+                    fit_room::Fit::new(tr, c, key, load, places_at).advance(
                         &|id| Some([*c.body(id)?; 2]),
                         step,
                         now,
@@ -7171,6 +7227,7 @@ impl Engine {
         crew: usize,
         board: Id,
         asker: Option<(Id, Id)>,
+        now: Micros,
     ) -> Result<
         (
             Load,
@@ -7297,7 +7354,8 @@ impl Engine {
                             })));
                         }
                     }
-                    lift_room::bodies_clear(tree, c, ground, &load, [from, up])?;
+                    let places_at = carry_room::places_at(tree, c, Some(&*self.slot_points()), now);
+                    lift_room::bodies_clear(tree, c, ground, &load, [from, up], &places_at)?;
                     up
                 }
                 None => {
@@ -7385,6 +7443,7 @@ impl Engine {
         c: &Controller,
         slots: &Slots,
         activity: Id,
+        now: Micros,
     ) -> R<(Id, &'static str)> {
         let holds = crate::assembly::in_slot(tree, activity, sim::activity::carry::SLOT);
         if holds.is_some()
@@ -7441,6 +7500,7 @@ impl Engine {
                 members.len(),
                 load,
                 None,
+                now,
             )
             .map_err(Told::words_only)?;
             return Ok((load, "carry:lift"));
@@ -7519,7 +7579,7 @@ impl Engine {
             .collect();
         self.ready.retain(|a| crews.contains(a));
         for a in crews {
-            let Ok((load, step)) = self.ready_check(live, c, slots, a) else {
+            let Ok((load, step)) = self.ready_check(live, c, slots, a, now) else {
                 self.ready.remove(&a);
                 continue;
             };
@@ -11908,7 +11968,7 @@ mod joint_tests {
         let mut e = engine();
         let lift = |e: &Engine, c: &Controller, slots: &Slots, front: Id| {
             let ends = ((front, at(-37_000_000)), (back, at(-35_000_000)));
-            e.lift_check(c, &town.tree, slots, ground, ends, &[], 2, thing, None)
+            e.lift_check(c, &town.tree, slots, ground, ends, &[], 2, thing, None, 0)
                 .map_or_else(Told::words_only, |_| refusal("lifted", String::new()))
         };
         let why = lift(&e, &c, &slots, front);
@@ -11936,7 +11996,7 @@ mod joint_tests {
         let ends = ((front, at(-37_000_000)), (back, at(-35_000_000)));
         let asker = Some((front, ground));
         let t = e
-            .lift_check(&c, &town.tree, &slots, back, ends, &[], 2, thing, asker)
+            .lift_check(&c, &town.tree, &slots, back, ends, &[], 2, thing, asker, 0)
             .map(|_| ())
             .expect_err("not on that floor");
         assert_eq!(t.place, None);

@@ -399,6 +399,28 @@ impl Basis {
         self.open.tops.clone()
     }
 
+    /// The open ground's square `sq` as it is cut for the class `size`, with its meets: no pieces where nothing is cut.
+    pub fn open_patch(&self, size: Size, sq: (i32, i32)) -> Result<crate::ground::Patch, Refusal> {
+        let open = if size == self.size {
+            &self.open
+        } else {
+            let kept = self.classes.get(&size);
+            &kept
+                .ok_or_else(|| refusal("body-class-unprepared", "missing prepared class"))?
+                .open
+        };
+        let of = open.meets.iter().filter(|(s, _)| *s == sq);
+        Ok(crate::ground::Patch {
+            radius: size.radius_mm(),
+            pieces: open
+                .squares
+                .get(&sq)
+                .map(|p| p.as_ref().clone())
+                .unwrap_or_default(),
+            meets: of.map(|(_, m)| m.clone()).collect(),
+        })
+    }
+
     /// The open ground's square `sq` as last cut: its dry pieces.
     pub fn square(&self, sq: (i32, i32)) -> Option<&[Piece]> {
         self.open.squares.get(&sq).map(|p| p.as_slice())
@@ -807,7 +829,7 @@ impl RebindSurfaces {
         for before in bases {
             let key = (before.build.size, before.moved.pose.frame.node);
             let Some((surface, offset)) = self.0.get(&key) else {
-                return Err(refusal("edit.body-stale", "prepared body changed"));
+                return Err(refusal("edit.body-stale", crate::controller::BODY_MOVED));
             };
             // #8572, #8584: a body the world moves to land on this node (a step off a seat, a step down from a place it
             // stood in, a climb out) is placed where it lands, never at its point under way, which starts inside the
