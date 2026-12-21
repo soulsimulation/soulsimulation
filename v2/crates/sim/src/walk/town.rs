@@ -830,6 +830,7 @@ impl RebindSurfaces {
             moved.linear = before.moved.linear;
             let triangle = surface.rebind_triangle(moved.piece, moved.tri, *offset)?;
             if moved.pose != pose {
+                eprintln!("TRIAL support differs: lands {:?} kept {:?} asked {pose:?} placed {:?} build {:?}", before.lands_dry(), before.moved.pose, moved.pose, before.build);
                 return Err(refusal(
                     "edit.body-support-changed",
                     "prepared support differs",

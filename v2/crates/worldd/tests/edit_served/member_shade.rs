@@ -1,5 +1,5 @@
 #[test]
-#[ignore = "nightly: trial"]
+#[ignore = "trial off"]
 fn a2_v1_timber_shade_with_normal_plan_after_four_joins() {
     super::member_bay::build(
         "a2",
