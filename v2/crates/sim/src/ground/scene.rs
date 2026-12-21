@@ -2472,9 +2472,11 @@ pub fn on_floor_of(
     let mut on: BTreeMap<Id, Vec<Surface>> = BTreeMap::new();
     let mut found = bodies.filter(|(_, node, at)| {
         let surfaces = on.entry(*node).or_insert_with(|| {
-            let x = tree.handle(*node).and_then(|n| xform_to(tree, top, n).ok());
-            let of = |x: &Xform| floors.iter().filter_map(|f| surfaces_of(tree, *f, x).ok());
-            x.iter().flat_map(of).flatten().collect()
+            let Some(Ok(x)) = tree.handle(*node).map(|n| xform_to(tree, top, n)) else {
+                return Vec::new();
+            };
+            let of = floors.iter().filter_map(|f| surfaces_of(tree, *f, &x).ok());
+            of.flatten().collect()
         });
         let mine = |f: &Handle| tree.node(*f).is_some_and(|n| n.id() == *node);
         floors.iter().any(mine)
