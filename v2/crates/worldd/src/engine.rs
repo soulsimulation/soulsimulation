@@ -878,6 +878,8 @@ pub struct Engine {
     answering: BTreeMap<Id, Id>,
     /// Set-downs whose load rests (or whose carry is gone), to be answered with their receipts.
     answered: Vec<Id>,
+    /// #9110: the bodies whose own walks ended since the last tick's holds were taken ([`Engine::walk_ends_hold`]).
+    walk_ends: Vec<Id>,
     /// Each crew's lift prepared and waiting for its commit through the walkers' maps (#7128): the carry it starts
     /// and the intent and Soul that asked. The lift is written, and the carry begins, only with its map.
     carry_commits: BTreeMap<Id, (Carry, Option<(Id, Id)>)>,
@@ -2758,6 +2760,7 @@ impl Engine {
             landed: BTreeSet::new(),
             answering: BTreeMap::new(),
             answered: Vec::new(),
+            walk_ends: Vec::new(),
             carry_commits: BTreeMap::new(),
             carry_landings: BTreeMap::new(),
             landings_unmapped: BTreeSet::new(),
@@ -4887,7 +4890,7 @@ impl Engine {
                 &mut tree,
                 c,
                 t,
-                Some(a.body),
+                &[a.body],
                 a.verb == Verb::Accept,
                 (now, Actor::Soul(a.soul), Cause::Intent(a.id)),
             )?;
@@ -8055,7 +8058,7 @@ impl Engine {
         tree: &mut Tree,
         c: &Controller,
         activity: Id,
-        asker: Option<Id>,
+        askers: &[Id],
         all: bool,
         by: (Micros, Actor, Cause),
     ) -> R<()> {
@@ -8102,11 +8105,10 @@ impl Engine {
         let before = h.holds.len();
         let mut stand_at = Vec::new();
         for b in members {
-            if h.holds.iter().any(|x| x.body == b)
-                || hands_free(c, tree, &self.rules, part, std::iter::once((b, 2))).is_err()
-            {
+            if h.holds.iter().any(|x| x.body == b) {
                 continue;
             }
+            let full = hands_free(c, tree, &self.rules, part, std::iter::once((b, 2))).is_err();
             // Its end of the part: the side of the part's own frame it stands on. Its hands go on that end only when it
             // stands within a grip's reach of them on the plan ([`sim::activity::carry::GRIP_REACH`], as a lift asks):
             // a member standing farther off, or one whose place is not known, holds nothing and is named by no hold.
@@ -8132,7 +8134,7 @@ impl Engine {
             if !reaches {
                 // Out of reach: where it stands to hold its end, for the member this act or walk's end is of; at an
                 // accept, for every member, each told of itself alone, once for that accept.
-                if all || asker == Some(b) {
+                if all || askers.contains(&b) {
                     let hold = grips::Hold {
                         body: b,
                         grip: String::new(),
@@ -8142,8 +8144,18 @@ impl Engine {
                     stand_at.extend(
                         grips::stance_for(&hold, body_class(c, b))
                             .and_then(|(at, _)| x.point(at).ok())
-                            .map(|p| (b, ground, p)),
+                            .map(|p| (b, ground, p, full)),
                     );
+                }
+                continue;
+            }
+            // In reach with its hands full it holds nothing, and is named by no hold: told so as one out of reach is,
+            // the point its own place (it frees its hands where it stands).
+            if full {
+                if (all || askers.contains(&b))
+                    && let Some(m) = c.body(b)
+                {
+                    stand_at.push((b, ground, m.pose.position, true));
                 }
                 continue;
             }
@@ -8159,10 +8171,16 @@ impl Engine {
                 hands,
             });
         }
-        for (body, ground, at) in stand_at {
+        for (body, ground, at, full) in stand_at {
             self.activities.next = tree.next();
-            self.activities
-                .hold_out_of_reach(tree, activity, part, body, (ground, at), by)?;
+            self.activities.hold_out_of_reach(
+                tree,
+                activity,
+                part,
+                body,
+                (ground, at, full),
+                by,
+            )?;
         }
         if h.holds.len() == before {
             return Ok(());
@@ -8171,20 +8189,37 @@ impl Engine {
         self.activities.carry_grips(tree, activity, &h, by)
     }
 
-    /// `body`'s own walk ended at `now` (#9110): each started crew it is a member of that stands on a part of an
-    /// assembly takes its hold there if it now stands within reach with its hands free ([`Engine::hold_on_part`]),
-    /// named by its join; still out of reach, it is told where to stand. An event, never a scan: only a walk's end
-    /// asks. The entries wait in [`Engine::out`].
-    pub fn walk_ended(&mut self, live: &Tree, c: &Controller, body: Id, now: Micros) {
-        let crews: Vec<(Id, Id, Id)> = self
+    /// `body`'s own walk ended (#9110): noted, for the holds taken once this tick ([`Engine::walk_ends_hold`]).
+    pub fn walk_ended(&mut self, body: Id) {
+        if !self.walk_ends.contains(&body) {
+            self.walk_ends.push(body);
+        }
+    }
+
+    /// The holds of the bodies whose own walks ended since the last call (#9110), taken once a tick: each started crew
+    /// on a part of an assembly that one or more of them is a member of writes its holds once
+    /// ([`Engine::hold_on_part`]), naming every member now within reach with its hands free, caused by the join of
+    /// the first of them; each of them still out of reach is told where to stand. One write a crew, so two members
+    /// whose walks end in one tick both hold (#9152: each on its own copy of the tree, the second write would have
+    /// replaced the first). An event, never a scan: only a walk's end asks. The entries wait in [`Engine::out`].
+    pub fn walk_ends_hold(&mut self, live: &Tree, c: &Controller, now: Micros) {
+        let ended = std::mem::take(&mut self.walk_ends);
+        if ended.is_empty() {
+            return;
+        }
+        let crews: Vec<(Id, Id, Id, Vec<Id>)> = self
             .activities
             .memberships()
             .filter_map(|(a, _, ms)| {
-                ms.iter()
-                    .find(|m| m.body == body)
-                    .map(|m| (a, m.soul, m.intent))
+                let of: Vec<Id> = ms
+                    .iter()
+                    .map(|m| m.body)
+                    .filter(|b| ended.contains(b))
+                    .collect();
+                let first = ms.iter().find(|m| ended.contains(&m.body))?;
+                Some((a, first.soul, first.intent, of))
             })
-            .filter(|(a, _, _)| {
+            .filter(|(a, _, _, _)| {
                 // A crew on a seated part only: nothing else is read or copied for a walk's end.
                 let node = |id: Id| live.handle(id).and_then(|h| live.node(h));
                 self.activities.started(*a)
@@ -8194,14 +8229,14 @@ impl Engine {
                         .is_some_and(|p| p.slot().is_some())
             })
             .collect();
-        for (activity, soul, intent) in crews {
+        for (activity, soul, intent, of) in crews {
             let mut tree = live.frozen();
             let by = (now, Actor::Soul(soul), Cause::Intent(intent));
-            match self.hold_on_part(&mut tree, c, activity, Some(body), false, by) {
+            match self.hold_on_part(&mut tree, c, activity, &of, false, by) {
                 Ok(()) => self.collect(Some((intent, soul))),
                 Err(e) => eprintln!(
-                    "worldd: {}'s hold at its walk's end was not said: {e}",
-                    show(body)
+                    "worldd: {}'s holds at a walk's end were not said: {e}",
+                    show(activity)
                 ),
             }
         }
