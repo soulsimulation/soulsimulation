@@ -4,14 +4,18 @@
 // The first line is the title, up to SLIDE_LIMITS.lines more lines below it, each a bullet. An empty field is a dark
 // (or blank) face. #7902: a line longer than the face wraps at a word (its rows under its bullet), the body's lines
 // share one size, and what does not fit at the smallest size ends in an ellipsis (`laySlide`).
+import library from '../../../../../content/library/pictures.json' with { type: 'json' };
 
 export const SLIDE_LIMITS = Object.freeze({ chars: 600, lines: 5, lineChars: 200, rows: 8, titleRows: 3, smallest: 14 });
 /** `picture`: the id of a library picture the slide names (`picture: <id>`, #9129), drawn beside its words. */
 export type Slide = { title: string; lines: string[]; picture?: string };
 
-/** #9129: the most slides a deck holds, and the line that parts them. */
-export const DECK = Object.freeze({ slides: 10, rule: '---' });
-const LINES = /\r\n?|\n|\|/;
+/** #9129: the most slides a deck holds, and the line that parts them. How a deck is read (this, what ends a line, how a
+ *  line that names a picture starts) is content/library/pictures.json's `deck`, the one copy (#9218). */
+export const DECK = Object.freeze({ slides: library.deck.slides, rule: library.deck.slides_part_at });
+const escaped = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const LINES = new RegExp(`\\r\\n?|\\n|${escaped(library.deck.lines_part_at)}`);
+const PICTURE = new RegExp(`^${escaped(library.deck.picture_line)}\\s*(\\S+)$`, 'i');
 /** A deck's slides: the text's lines (a line ends at a line break or at `|`) parted at each line `---`, at most
  *  DECK.slides; a part with no words is no slide. A text without that line is one slide. */
 export function deckSlides(words: string): string[] {
@@ -27,7 +31,6 @@ export function deckSlide(held: string | null | undefined, shown: unknown): stri
   const n = typeof shown === 'number' && shown >= 1 ? Math.floor(shown) : typeof shown === 'bigint' && shown >= 1n ? Number(shown) : 1;
   return deckSlides(held)[n - 1];
 }
-const PICTURE = /^picture:\s*(\S+)$/i;
 
 const cut = (s: string) => (s.length > SLIDE_LIMITS.lineChars ? `${s.slice(0, SLIDE_LIMITS.lineChars - 1).trimEnd()}…` : s);
 
@@ -35,7 +38,7 @@ const cut = (s: string) => (s.length > SLIDE_LIMITS.lineChars ? `${s.slice(0, SL
 export function slideOf(words: unknown): Slide | null {
   if (typeof words !== 'string') return null;
   // A line ends at a line break or at `|`: a Soul's command line carries one line (`slide=Tides | Twice a day`).
-  const lines = words.slice(0, SLIDE_LIMITS.chars).split(/\r\n?|\n|\|/)
+  const lines = words.slice(0, SLIDE_LIMITS.chars).split(LINES)
     // control and format characters (bidi overrides, zero-width) are dropped; a tab is a space
     .map((l) => l.replace(/\t/g, ' ').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').replace(/\s+/g, ' ').trim())
     .filter(Boolean);

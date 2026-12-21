@@ -2069,6 +2069,9 @@ pub struct Withdrawal {
     pub reach: i64,
     pub span: i64,
     pub holding: Vec<Id>,
+    /// #9169: the feed this way out is, run backwards ([`fed`], admitted from where the way out ends): `legs` is
+    /// then its one pose there, the crew's node over its carriers' hands.
+    pub fed: Option<Fed>,
 }
 
 /// A take, written (#5067): the crew's node's pose where the part was taken (`from`: the part did not move), its pose
@@ -2416,6 +2419,37 @@ pub struct Feed<'a, T> {
     pub radius: &'a dyn Fn(Id) -> i64,
     /// What a search for another place to set the part in from reads of the world (#9186).
     pub reads: &'a dyn Fn(&T) -> Reads,
+}
+
+impl<'a> Feed<'a, Tree> {
+    /// A seated part's feed the other way, out of its place (#9169), which only slides: it has no straight or planned
+    /// way of its own, names nothing it met, and searches for no place, so it reads nothing for a search.
+    #[allow(clippy::type_complexity)]
+    pub fn out(
+        load: &sim::activity::carry::Load,
+        clear: &'a dyn Fn(&Tree, (Vec3, Quat), (Vec3, Quat)) -> R<()>,
+        bears: &'a dyn Fn(&Tree, (Vec3, Quat)) -> bool,
+        walk: &'a dyn Fn(&Tree, Id, Vec3, Vec3) -> bool,
+        radius: &'a dyn Fn(Id) -> i64,
+    ) -> Self {
+        Feed {
+            most: 2 * load.half_length + PUT_REACH,
+            half_length: load.half_length,
+            place: load.places()[1],
+            clear,
+            straight: &|_, _, _| Ok(()),
+            planned: &|_, _, _, _| None,
+            meets: &|_, _, _| false,
+            bears,
+            walk,
+            radius,
+            reads: &|_| Reads {
+                fixed: None,
+                ground: 0,
+                carriers: Vec::new(),
+            },
+        }
+    }
 }
 
 /// [`Feed::planned`]: what it reads, the hands' pose, the place's, and the reach test of a turn.
@@ -2845,18 +2879,11 @@ fn step_asides<T>(
 /// place both legs are clear from, with its leading carrier's place clear of where the part goes. With it, whether
 /// the crew's front is toward the slot there.
 pub fn fed_from<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>) -> Option<(Vec3, bool)> {
-    let u = to.1.rotate(Vec3::new(1 << 20, 0, 0)).ok()?;
-    let l = (i128::from(u.x).pow(2) + i128::from(u.z).pow(2))
-        .isqrt()
-        .max(1);
     let least = feed.half_length + feed.place + FEED_CLEAR;
     let mut d = least;
     while d <= feed.most {
-        for side in [1i128, -1] {
-            let k = |v: i64| (side * i128::from(v) * i128::from(d) / l) as i64;
-            let p = Vec3::new(to.0.x + k(u.x), y, to.0.z + k(u.z));
-            let via = (Vec3::new(p.x, to.0.y, p.z), to.1);
-            if (feed.clear)(t, (p, to.1), via).is_ok() && (feed.clear)(t, via, to).is_ok() {
+        for side in [1i64, -1] {
+            if let Some(p) = fed_at(t, to, y, feed, side, d) {
                 // The node's +x runs from the crew's back to its front: on the + side the back is toward the slot.
                 return Some((p, side < 0));
             }
@@ -2864,6 +2891,38 @@ pub fn fed_from<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>) -> Option<(V
         d += ADMIT_STEP;
     }
     None
+}
+
+/// [`fed_from`] on one side of the slot only (`side` 1 or -1 along the part's length as it is seated), #9169: where
+/// a part fed out that way ends over its carriers' hands.
+pub fn fed_from_side<T>(
+    t: &T,
+    to: (Vec3, Quat),
+    y: i64,
+    feed: &Feed<T>,
+    side: i64,
+) -> Option<Vec3> {
+    let mut d = feed.half_length + feed.place + FEED_CLEAR;
+    while d <= feed.most {
+        if let Some(p) = fed_at(t, to, y, feed, side, d) {
+            return Some(p);
+        }
+        d += ADMIT_STEP;
+    }
+    None
+}
+
+/// The crew's node `d` µm from the slot on `side` of it, at height `y`, when both legs of a feed from there are
+/// clear ([`fed_from`]).
+fn fed_at<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>, side: i64, d: i64) -> Option<Vec3> {
+    let u = to.1.rotate(Vec3::new(1 << 20, 0, 0)).ok()?;
+    let l = (i128::from(u.x).pow(2) + i128::from(u.z).pow(2))
+        .isqrt()
+        .max(1);
+    let k = |v: i64| (i128::from(side) * i128::from(v) * i128::from(d) / l) as i64;
+    let p = Vec3::new(to.0.x + k(u.x), y, to.0.z + k(u.z));
+    let via = (Vec3::new(p.x, to.0.y, p.z), to.1);
+    ((feed.clear)(t, (p, to.1), via).is_ok() && (feed.clear)(t, via, to).is_ok()).then_some(p)
 }
 
 /// The conjugate of a unit quaternion: its inverse turn. A half turn (w 0) is written with its other sign, its one
@@ -4945,6 +5004,14 @@ impl Assembly {
             .collect()
     }
 
+    /// #9169: crew `activity`'s way back holds this tick where its last sample has it, for `why` (asked again each
+    /// tick it still holds): both its clocks are delayed, as for a body in its way ([`Assembly::keep_returns`]).
+    pub(crate) fn hold_return(&mut self, activity: Id, why: Refusal) {
+        if let Some((s, ..)) = self.returning.get_mut(&activity) {
+            s.blocked.get_or_insert(why.into());
+        }
+    }
+
     pub(crate) fn pause_return(&mut self, activity: Id, now: Micros, stopped: Vec<Walk>) {
         if let Some((s, ..)) = self.returning.get_mut(&activity) {
             s.paused.get_or_insert((now, Vec::new())).1.extend(stopped);
@@ -5447,6 +5514,65 @@ impl Assembly {
         let Some((&hands, turns)) = w.legs.split_last() else {
             return Err(refusal("part-pose", "a way out with no legs"));
         };
+        if let Some(f) = &w.fed {
+            // The feed in, as a put would have set it going at `now` and brought it to its end: stopped there, it
+            // goes back the way it came, its walkers beside it, those who let go back at their holds as it comes
+            // within their reach.
+            let slid = now + f.rise;
+            let due = slid + f.slide;
+            let walking: Vec<Id> = f.walks.iter().map(|w| w.body).collect();
+            let asides = f
+                .asides
+                .iter()
+                .map(|(walk, t)| {
+                    let far = i128::from(dist(walk.from, walk.to));
+                    let takes = far * 1_000_000 / i128::from(walk.speed.max(1));
+                    Aside {
+                        walk: *walk,
+                        at: slid + t,
+                        there: slid + t + Micros::try_from(takes).unwrap_or(Micros::MAX / 4),
+                        out: true,
+                        back: false,
+                    }
+                })
+                .collect();
+            let s = Setting {
+                part: w.part,
+                checked: (due, w.place),
+                blocked: None,
+                explicit: false,
+                target: Target {
+                    to: w.from,
+                    place: Vec3::ZERO,
+                    turn: Quat::IDENTITY,
+                    at: w.place.0,
+                    joins: Vec::new(),
+                    hold: false,
+                },
+                due,
+                by: w.by,
+                ground: w.ground,
+                reach: w.reach,
+                start: hands,
+                t0: now,
+                end: w.place,
+                span: w.span,
+                via: Some((f.via, slid)),
+                pre: None,
+                fed: f.lets.iter().map(|(b, t)| (*b, slid + t)).collect(),
+                walked: true,
+                asides,
+                paused: None,
+                holding: w
+                    .holding
+                    .iter()
+                    .copied()
+                    .filter(|b| !walking.contains(b))
+                    .collect(),
+                walks: f.walks.clone(),
+            };
+            return self.stop(tree, now, activity, s);
+        }
         let mut at = now;
         let mut from = hands;
         let mut stops = Vec::new();
