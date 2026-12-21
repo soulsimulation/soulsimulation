@@ -200,10 +200,7 @@ impl Drop for Row {
             if self.faults.is_empty() {
                 "pass".into()
             } else {
-                format!(
-                    "FAIL: {}",
-                    self.faults.join("; ").replace(['|', '\n'], " ")
-                )
+                format!("FAIL: {}", self.faults.join("; ").replace(['|', '\n'], " "))
             }
         );
         eprintln!("{line}");
