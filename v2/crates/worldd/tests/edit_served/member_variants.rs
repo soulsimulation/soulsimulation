@@ -52,6 +52,8 @@ enum Stock {
     Off(i64, usize),
     /// Laid out from the plan by `tools/playtest/rack-bay/layout-stock.mjs`.
     FromPlan,
+    /// Where the fixture lists it, but for this place's piece, this many mm from the plan.
+    But(&'static str, i64, i64),
 }
 
 struct Variant {
@@ -228,14 +230,31 @@ fn variant_shade_one_leaves_while_carrying_and_a_fifth_joins() {
 /// The shade's stock laid out as a site list lays it: its bents lie on the ground and are raised (#9133), where the
 /// listed stock stands them up.
 #[test]
-#[ignore = "gap: #9172"]
+#[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_shade_from_stock_laid_out_from_the_plan() {
+    shade_from_plan("vl");
+}
+
+pub(super) fn shade_from_plan(tag: &str) {
     let v = Variant {
         plan: SHADE,
         stock: Stock::FromPlan,
         ..PLAIN
     };
-    run("the shade, stock from the plan", "vl", v);
+    run("the shade, stock from the plan", tag, v);
+}
+
+/// #9172: the shade's cloth lies behind it, so that its crew brings it in along the line it is fed on: two of them walk on
+/// under the frames, between their posts.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_shade_its_cloth_lies_behind_it() {
+    let v = Variant {
+        plan: SHADE,
+        stock: Stock::But("cloth", 0, 6000),
+        ..PLAIN
+    };
+    run("the shade, its cloth behind it", "vb", v);
 }
 
 /// One run's result, written when it goes, a panic among the ways it can. In the nightly leg (`NIGHTLY_ROWS` names a
@@ -474,6 +493,10 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             let (dx, dz) = [(by, 0), (0, by), (-by, 0), (0, -by)][(k + turns) % 4];
             (r.1, r.2) = (r.1 + dx, r.2 + dz);
         }
+    }
+    if let Stock::But(place, dx, dz) = v.stock {
+        let row = rows.iter_mut().find(|r| r.0 == place).expect("its place");
+        (row.1, row.2) = (dx, dz);
     }
     assert_eq!(rows.iter().map(|r| &r.0).collect::<BTreeSet<_>>().len(), n);
     eprintln!("{name}: stock {rows:?}");
