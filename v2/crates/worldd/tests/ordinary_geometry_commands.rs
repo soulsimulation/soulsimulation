@@ -30,7 +30,8 @@ use worldd::engine::{Act, Engine, Verb};
 const ENTRY: &str = include_str!("../../../../content/kinds/construction/rack_upright.json");
 const BEAM: &str = include_str!("../../../../content/kinds/construction/rack_beam.json");
 // #9006 added each a `crew` section, beside the meaning (in no pin); #9070 moved the frame's `hold_mm` into its plane.
-const BEAM_SHA: &str = "6ad4bca38a90bd8aac3801280d165656513f467e0785094bd316810efe9ef5c2";
+// #8550 lengthens the beam to its posts' faces (was 6ad4bca3); no trace changed with it.
+const BEAM_SHA: &str = "20d9db3b903096780dbbb2f12680ef9f42ddbc617ac0160ed4e5403f8d28b547";
 const ENTRY_SHA: &str = "6ded9673efef6d151356c39d622386f8d7cebc0740e3d2170b619db3054c83f0";
 // Pinned on main with the entries as they are (#7126). Main 30a18b27 recorded these traces with the 29 Nov entries
 // (rack_upright and rack_upright_12ft at b0e51597, timber_bent at 0bf31d8f): today's code, given those entries, still
@@ -70,15 +71,15 @@ const REMAINING: [Entry; 3] = [
     Entry {
         label: "rack_upright_12ft",
         bytes: include_str!("../../../../content/kinds/construction/rack_upright_12ft.json"),
-        sha: "1ca0b8db1470c4b475b192ff935f6ad1029bd773dfa61d57771475cc60b07db7",
+        sha: "9b028c4e20fe85ab73ff6ad9866d8eea41dc845de542a803b236b73093c43002",
         // Main trace with the 29 Nov entry: 73c8a3b764576afbacc6ccc294b1d0cb0fed1d461eab3be079b856a3b5e8a249
         // #7765 adds member_stand_mm. Only the entry digest changed (was 4141ae8c, trace 74221b4a).
         // #8141 adds member_raise_foot_mm (was 586208b1, trace 5bf3de84).
         // #6496 changes hold_crew and the card. Only the 32-byte entry digest differs from trace 6d488374.
         // #9070 retires member_stand_mm for its `crew` section, its places on its own y (entry was d27e85c2).
-        // #5563 adds the thin bars and `holds_mm`. Only the 32-byte entry digest differs (entry was 6abf0341, trace
-        // 45f6d21d).
-        expected_trace_sha: "c2007f7152fc62d37bb8a16f5aa2359029c3090631970e967ca30f8295368305",
+        // #8550 moves its beam seats up. Only the 32-byte entry digest differs (entry was 6abf0341, trace 45f6d21d).
+        // #5563 adds the thin bars and `holds_mm`: the same 32 bytes only (entry was a95bfc4e, trace 66af81c1).
+        expected_trace_sha: "2be61c928ebaf9e3f9272310489ddab2cd3cc7d0537946bde3f85554f9eb86f2",
     },
     Entry {
         label: "rack_upright_6m",

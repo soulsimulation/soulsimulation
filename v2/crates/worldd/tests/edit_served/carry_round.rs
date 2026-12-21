@@ -765,7 +765,7 @@ fn a_crew_walk_across_a_bay_goes_round_its_beams_and_sets_down_before_a_post() {
     let bay = c.bay.unwrap();
     let mut parts: Vec<_> = beams
         .iter()
-        .map(|b| part_box(&c.w, *b, [51, 102, 2743]))
+        .map(|b| part_box(&c.w, *b, [51, 102, 2820]))
         .collect();
     for (b, p) in beams.iter().zip(&parts) {
         println!("seated {}: {p:?}", show(*b));
@@ -923,7 +923,7 @@ fn a_second_beam_carried_into_a_bay_whose_frames_stand_gets_to_its_mouth() {
         }
     }
     for b in &seated[2..] {
-        parts.push(part_box(&c.w, *b, [51, 102, 2743]));
+        parts.push(part_box(&c.w, *b, [51, 102, 2820]));
     }
     let (f0, b0) = (body_at(&c.w, c.fb), body_at(&c.w, c.bb));
     let span = apart_mm(f0, b0) * 1000;
