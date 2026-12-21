@@ -148,6 +148,7 @@ tests_worldd_slow() { tests_worldd_files WORLDD_SLOW tests-worldd-slow; }
 tests_worldd_edit() {
   local bad=0
   step trial-check cargo check -p sim -p worldd --locked --tests || bad=1
+  step trial-cost cargo test -p sim --release --locked --test trial_cost -- --nocapture || bad=1
   step trial-room cargo test -p sim --release --locked --test room_way -- --nocapture || bad=1
   step trial-route cargo test -p worldd --release --locked --lib -- engine::route || bad=1
   SERVED_ECHO=1 step trial-rail cargo test -p worldd --release --locked --test edit_served -- --test-threads=1 a_rail_ shade_stopped rear_ || bad=1

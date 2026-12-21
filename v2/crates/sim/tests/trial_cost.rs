@@ -36,6 +36,7 @@ fn ask(load: Load, (from, to): (Ends, Ends)) -> Ask {
         standing: Vec::new(),
         seated: Vec::new(),
         ahead: 140 * MM,
+        pace: 1_400_000,
     }
 }
 
