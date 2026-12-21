@@ -98,12 +98,24 @@ worse, is in the same pull request as the change that moves it, with one line sa
 ## Crowd gate
 
 `v2/tools/bench/crowd-gate/run.sh [--fast]` serves Eden 2026 in lockstep in one process, with standard, medium and
-large bodies (5 : 5 : 1), and runs three scenes of ten world-minutes (`mingle-24`, `event-60`, `indoors-12`) over three
+large bodies (5 : 5 : 1), and runs four scenes of ten world-minutes (`mingle-24`, `event-60`, `indoors-12`, and
+`gather-50`: 10, 35 and 5 bodies all called to one place, twice) over three
 seeds (`--fast`: one). It prints a table per scene against absolute bars (answers, stalls, stuck orders, bodies too
 close at rest and walking, walked length, sunk or off-ground bodies, the same digest twice) and one line,
 `crowd-gate: PASS` or `crowd-gate: FAIL`, and writes `.local/crowd-gate/crowd-gate.json`. It needs Eden's facts
-(`node v2/tools/import-eden/export/export.ts`), so it is a local and nightly command, not part of a pull request's `ci`.
+(`node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json`), so it is a local and nightly
+command, not part of a pull request's `ci`.
 The bars live in `v2/crates/worldd/tests/acts/crowd_gate.rs`; one changes only with one line saying why.
+
+Every night (`v2-crowd-gate`, a leg of its own) it runs three seeds; the table is in the run's summary and the report is
+the run's artifact `crowd-gate-<run>`. The leg does not fail for a bar that main misses already: it lists it as missed.
+It fails when the run did not finish, a scene or a bar is missing, the world had a fault, or a figure is over its limit in
+`v2/tools/bench/crowd-gate/limits.json` (`check.mjs`). A limit is what the three worst of many recorded seeds
+give together on one commit of main: the run is deterministic, but any change to the walk sends every body another way,
+as another seed does. It is never under the bar itself, so a bar main meets fails the leg only when it is missed.
+A change that makes a figure better records new limits in the same pull request (`check.mjs --record`). Every bar is
+read in world time from the log, so the machine's speed moves none of them; the tick's wall time (`tick p99`) does
+depend on the machine, and nothing judges it.
 
 - A walking or crowd pull request quotes the gate's table before and after the change.
 - A walking issue is filed only for a gate FAIL, or for a Soul stuck on a real or served world.
@@ -300,8 +312,9 @@ quickly only the newest main commit is tested. The full battery, every leg, runs
 at 06:23 UTC (`schedule` in `ci.yml`), in its own group, `ci-daily`, which nothing cancels. A manual run
 (`gh workflow run ci.yml --ref main`) is full scope too. Main's CI blocks nothing: the merge queue doesn't read it. A
 red daily run gets a same-day fix lane: a red full run (daily, or manual with no `pr`) posts one comment on the open
-issue titled "Nightly battery", naming each failed job and the tests that failed in it (`nightly-report` in `ci.yml`,
-`.github/scripts/nightly-report.mjs`). GitHub starts the scheduled run hours late (between 14:44 and 18:29 UTC, 22 to
+issue titled "Nightly battery", one line for each failing test, those main's last red run did not have first
+(`nightly-report` in `ci.yml`, `.github/scripts/nightly-report.mjs`). The schedule's two later times stand down after a
+green full run; after a red one, one more full run goes ahead if main has moved (`release-nightly.mjs` `standDown`). GitHub starts the scheduled run hours late (between 14:44 and 18:29 UTC, 22 to
 28 Nov). Cancelled runs say nothing. The merge train's `mainCiState` (used only when the
 merge queue is off) reads the newest completed full run, daily or manual, and a red light push after it still counts.
 The release gate's CI evidence takes the fullest successful run at the exact candidate: a daily or manual run on main,
@@ -341,8 +354,11 @@ log. The tests that fill a disk are
 runs them by that reason, each on a 64 MiB file system `ci.yml` mounts for it, and fails if one is missing or any of
 them did not run (#8759). A test over about 5 minutes is
 `#[ignore = "nightly: …"]` and runs only in the daily full run and a manual full run (`v2/tools/ci.sh` `full`, by name,
-on a leg of its own, `v2-worldd-nightly`, which only those runs have): the real-grips step-out, about 15 minutes (on
-2 Dec, after edit_served's 23 minutes in one job, the nightly tests ran into its 45-minute limit). No test
+on a leg of its own, `v2-worldd-nightly`, which only those runs have): the joined build of a bay
+in seven variants and the shade (`edit_served/member_variants.rs`, #6503), each of which writes a row (places, joints,
+leaves, longest stop with no reason published, ticks with a body over loose stock) to the run's summary and, on a red
+run, to the "Nightly battery" comment. An edit_served test marked `#[ignore = "gap: #n"]` fails for that open issue and
+does not run; it has a row there too, NOT PROVED with the issue's number, so a green leg is not every build proved. No test
 only reports: a leg that runs a test fails with it, and a red full run comments on the "Nightly battery" issue, naming each
 job that failed or was cut off at its time limit (`.github/scripts/nightly-report.mjs`, #9136). Ten more legs only those runs have, `v2-facts-sim-0` and `-1`, `v2-facts-worldd-0` to `-6` (`ci.sh facts-<crate>-<k>`:
 each every second or seventh chosen test) and `v2-facts-tools` (the tools' crates' facts tests, #7648), so each leg keeps about 15 minutes under the 45-minute limit on a hosted runner;

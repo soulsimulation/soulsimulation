@@ -807,7 +807,7 @@ impl RebindSurfaces {
         for before in bases {
             let key = (before.build.size, before.moved.pose.frame.node);
             let Some((surface, offset)) = self.0.get(&key) else {
-                return Err(refusal("edit.body-stale", "prepared body changed"));
+                return Err(refusal("edit.body-stale", crate::controller::BODY_MOVED));
             };
             // #8572, #8584: a body the world moves to land on this node (a step off a seat, a step down from a place it
             // stood in, a climb out) is placed where it lands, never at its point under way, which starts inside the
