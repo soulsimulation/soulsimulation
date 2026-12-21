@@ -56,11 +56,13 @@ export function pieceAt(l: Laid, p: Piece, now: number): V3 | null {
 
 type View = { redraw(): void; dispose(): void };
 const held = new Map<string, Piece[]>(), views = new Map<string, View>();
-const clock = () => performance.now();
+const clock = () => (globalThis as any).__frameMs ?? performance.now();
 const same = (a: readonly Piece[], b: readonly LaidRow[]) => { const live = a.filter((p) => p.gone === undefined); return live.length === b.length && b.every((r) => live.some((p) => p.cell === r.cell && p.value === r.value)); };
 
 /** What `entity` holds now; the same list again changes nothing. */
 export function showLaid(entity: string, rows: readonly LaidRow[], now = clock()): void {
+  const filter = (globalThis as any).__boardFeed;
+  if (filter && filter(entity, rows, (t: number)=>showLaid(entity, rows, t))) return;
   const was = held.get(entity) ?? null;
   if (was && same(was, rows)) return;
   held.set(entity, laidAfter(was, rows, now));
@@ -76,6 +78,10 @@ export const laidHeld = (entity: string): readonly LaidRow[] => (held.get(entity
 export function laidGroup(entity: string, l: Laid, ctx: Pick<MeshCtx, 'materials' | 'tint'>, live = true): THREE.Group {
   const root = new THREE.Group(), made = new Map<string, THREE.Object3D | null>(), drawn = new Map<Piece, THREE.Object3D>();
   root.name = 'laid';
+  if (live && typeof window !== 'undefined') (window as any).__boardView = () => ({
+    live: !!root.parent, moving: !!root.userData.renderDynamic,
+    rows: root.children.map((o)=>[o.userData.cell,o.userData.value,...o.position.toArray()])
+  });
   const model = (value: number): THREE.Object3D | null => {
     const key = String(value);
     if (!made.has(key)) {
