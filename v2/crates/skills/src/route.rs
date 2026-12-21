@@ -1735,7 +1735,7 @@ impl Skill for Route {
                 _ => self.blocked = 0,
             }
         }
-        if (65_300_000..67_300_000).contains(&p.x) && (-23_600_000..-21_000_000).contains(&p.z) {
+        if near.iter().any(|n| dist(n) < 1_100_000) {
             let mm = |q: Vec3| (q.x / 1000, q.z / 1000);
             let seen: Vec<_> = near.iter().map(|n| (n.id.counter(), mm(n.position), dist(n) / 1000, space(n) / 1000, n.velocity.x / 1000, n.velocity.z / 1000)).collect();
             eprintln!(
