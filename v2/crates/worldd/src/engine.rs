@@ -7612,9 +7612,10 @@ impl Engine {
     /// last holder gone, [`Engine::holder_left`]) ends, its node removed and forgotten, for `ask`.
     /// #9110: crew `activity`, started on a standing part of an assembly (a hold crew made by an offer on it, a
     /// teardown's holders), says whose hands are on it: its holds, [`grips::HELD`], name each member whose hands are
-    /// free for it, in join order, on the end of the part nearer where it stands, at a standing body's height
-    /// ([`grips::standing`]). A member that joins later with its hands free has its hold added; one whose hands are full
-    /// holds nothing, and is named by no hold. Holds a crew already says on the part in another phase (a raise's, a
+    /// free for it and that stands within a grip's reach of its end, in join order, on the end of the part nearer where
+    /// it stands, at a standing body's height ([`grips::standing`]). A member that joins later, its hands free and in
+    /// reach, has its hold added; one whose hands are full, or that stands out of reach, holds nothing and is named by
+    /// no hold: membership alone holds nothing. Holds a crew already says on the part in another phase (a raise's, a
     /// seating's) are its own steps' and are left to them.
     fn hold_on_part(
         &mut self,
@@ -7670,19 +7671,22 @@ impl Engine {
             {
                 continue;
             }
-            // Its end of the part: the side of the part's own frame it stands on, else the end no holder has yet.
-            let side = c
-                .body(b)
-                .and_then(|m| {
-                    let x = holding_stance::part_pose(tree, part, m.pose.frame.node)?;
-                    holding_stance::inverse(x, m.pose.position)
-                })
-                .map(|l| if l.x < 0 { -1 } else { 1 })
-                .unwrap_or_else(|| match h.holds.iter().any(|x| x.hands[0].x > 0) {
-                    true => -1,
-                    false => 1,
-                });
-            let hands = grips::HOLD_HANDS.map(|y| Vec3::new(side * half.x, y, 0));
+            // Its end of the part: the side of the part's own frame it stands on. Its hands go on that end only when it
+            // stands within a grip's reach of them on the plan ([`sim::activity::carry::GRIP_REACH`], as a lift asks):
+            // a member standing farther off, or one whose place is not known, holds nothing and is named by no hold.
+            let Some((side, hands)) = c.body(b).and_then(|m| {
+                let x = holding_stance::part_pose(tree, part, m.pose.frame.node)?;
+                let side = if holding_stance::inverse(x, m.pose.position)?.x < 0 {
+                    -1
+                } else {
+                    1
+                };
+                let hands = grips::HOLD_HANDS.map(|y| Vec3::new(side * half.x, y, 0));
+                let at = [x.point(hands[0]).ok()?, x.point(hands[1]).ok()?];
+                stance_reaches(m.pose.position, &[], at).then_some((side, hands))
+            }) else {
+                continue;
+            };
             let grip = grips_of
                 .iter()
                 .filter(|g| g.at.x.signum() == side)
