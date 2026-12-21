@@ -1613,7 +1613,12 @@ impl Ladder {
                 continue;
             };
             let (order, speed, goal) = match self.walkers.get(&who) {
-                Some(w) => (w.order, w.speed, w.legs.get(w.leg).map_or(at, |l| l.to)),
+                Some(w) => {
+                    // The leg advances below, once we read the landed body. Its old
+                    // end is in the departure frame, so use the arrival leg here too.
+                    let leg = w.leg + usize::from(w.carried);
+                    (w.order, w.speed, w.legs.get(leg).map_or(at, |l| l.to))
+                }
                 None => (who, speed, at),
             };
             let thing = runner.thing_of(who);
