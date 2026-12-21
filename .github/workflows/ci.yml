@@ -10,9 +10,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: change with the longer way, ref: bd4bf79003cdc8b657b45eb76ec4cdb04d05fad1, what: loop }
-          - { name: main with the longer way, ref: fae0a8191a49d8860c428cc4aa9daf52d4c237a5, what: loop }
-          - { name: main with a shorter way, ref: 20990a16946aaf02090d51e845265bde0cb16d44, what: loop }
+          - { name: chg, ref: 37cbae65b342d8e987ef2ac147d3ed88a05c93b8, what: trace }
+          - { name: chg-long, ref: ecbb6e342dcaa22a6bc67087146a9e05af2ade86, what: trace }
+          - { name: main, ref: 0bb56592b010daadccb4f272fa8b29c14aef16c1, what: trace }
+          - { name: main-short, ref: c98f19e07eba54c66c0f6f38000e24ba5b95bc63, what: trace }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -34,4 +35,4 @@ jobs:
       - if: matrix.what == 'trace'
         working-directory: v2
         run: |
-          cargo test -p worldd --locked --test edit_served -- --ignored variant_1_the_joins variant_shade_a_plan_that_is --nocapture 2>&1 | grep "T9239\|^error\|^  *-->\|\.\.\. \|panicked\|test result\|^| " || true
+          cargo test -p worldd --locked --test edit_served -- joist_idle_clearance_recovers_from_a_displaced_grant_on_the_same_join --nocapture 2>&1 | grep "PICK\|PHASE\|SENT\|panicked\|left:\|right:\|test result\|^error" || true
