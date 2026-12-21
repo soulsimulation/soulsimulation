@@ -8773,7 +8773,7 @@ impl StandCrew {
 /// #5441 E311.5 (the strangers' stop, PR #5494): a crew of two takes a frame from its stand, the front east of it and
 /// the back west of it, past the stand's end, with no step out of the frame's plane ([`frame_legs`]' `FRAME_OUT`).
 /// The front's crew walk goes 3 m straight east along the frame's line: the back's way to its place is shut by a post
-/// and frame B's column in the stand, so it is held. Half of `carry::STRETCH` off its place the walk stops, refused
+/// and frame B's column in the stand, so it is held. [`worldd::engine::HELD_UP`] off its place the walk stops, refused
 /// `souls:crew-held-up` naming the back and the stand or the post, and the crew keeps holding the frame (before,
 /// the front walked on and 1 m over its span the carry broke off `souls:carriers-apart`, the frame set down). The front
 /// then walks the crew a metre square to the frame on its outer side and 3 m east: both done, the frame held, the
@@ -8959,9 +8959,6 @@ fn a_turn_with_a_carrier_out_of_reach_is_refused_and_its_next_brings_it_in_reach
         pass(&c.w, Duration::from_secs(1));
         let feet = [c.fb, c.bb].map(|b| body_at(&c.w, b));
         let drift = apart_mm(feet[0], feet[1]) * 1000 - span;
-        if drift < 600_000 {
-            continue;
-        }
         assert!(
             drift < STRETCH,
             "SETUP: the crew still holds it: {drift} um"
@@ -8972,6 +8969,10 @@ fn a_turn_with_a_carrier_out_of_reach_is_refused_and_its_next_brings_it_in_reach
         pass(&c.w, Duration::from_secs(1));
         assert_eq!([c.fb, c.bb].map(|b| body_at(&c.w, b)), feet, "nobody moved");
         assert_eq!(where_is(&c.w, c.fa).0, Some(c.crew), "still held");
+        // Within reach it is refused for the post beside the back, and the crew is walked on.
+        if got.reason == "carry-turn-blocked" {
+            continue;
+        }
         refused = Some(got);
         break;
     }
