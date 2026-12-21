@@ -1486,9 +1486,7 @@ fn building(
     let mut labels = Vec::new();
     for (label, dx, dz, yaw) in staging(slots, &root, slots.len() == 13) {
         let kind = slot_kind(&slots[number(slots, &label) as usize - 1].1);
-        // The shade's rail with the Soul at its end lies 2 m farther out: no other part's carriers stand there.
-        let out = tag.starts_with("shade-station") && label == "rail_l";
-        let mut op = ground(kind, dx - if out { 2_000 } else { 0 }, dz);
+        let mut op = ground(kind, dx, dz);
         let Op::Place { name, at, .. } = &mut op else {
             unreachable!()
         };
