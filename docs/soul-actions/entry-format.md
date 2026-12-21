@@ -230,7 +230,9 @@ audience each time it changes (`souls:carry-grips`): `{1: carry, 2: load, 3: pha
 the two hands taken from the grip's optional `hand_offsets_mm`, or otherwise 0.1 m either side of where the carrier
 holds along the load's length, from the carry's back toward its front. A hand its carrier's own arm does not reach as
 the load is carried, fed in or set down is said where the arm reaches: the two closer together along that line, down to
-0.1 m apart, else both at one point; field 5 then keeps the two this rule gives (#9225). `hand_offsets_mm` is exactly two three-integer
+0.1 m apart; else, on a load wide enough, the two abreast at its near edge; else both at one point. Where a carrier
+stands too far from a load over its head for any of these, its hands are said where on the load they are nearest. Field
+5 then keeps the two this rule gives (#9225). `hand_offsets_mm` is exactly two three-integer
 vectors in the entry's own frame, added to the grip's `at_mm`; the vectors sum to zero on each axis. For example,
 `[[-100, 0, 0], [100, 0, 0]]` puts the hands across a crossbar while keeping the named grip at its center. Each vector
 must convert to signed micrometres without overflow. Two zero vectors put both hands at the grip's own point: the grip
