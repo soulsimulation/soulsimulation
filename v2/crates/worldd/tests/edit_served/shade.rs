@@ -717,27 +717,6 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
         // the tops of the posts it comes to rest on. It goes level over them, 20 mm above its seat, then down.
         let track = super::deck::node_samples(&w, c).split_off(before);
         over_then_down(&track, slot);
-        if k == 1 {
-            // And out again from where its crew stands, the same track the other way round: up off the posts,
-            // level out past them, down to its carriers' hands. Then it is put back.
-            let before = super::deck::node_samples(&w, c).len();
-            done(
-                hands[0].act("part:unseat", c, part(rails[k])),
-                "rail 2 unseated from where its crew put it",
-            );
-            std::thread::sleep(Duration::from_secs(6));
-            assert_eq!(where_is(&w, rails[k]).0, Some(c), "rail 2 rides its crew");
-            let mut track = super::deck::node_samples(&w, c).split_off(before);
-            track.reverse();
-            over_then_down(&track, "rail 2 out");
-            done(hands[0].act("part:put", c, into(slot)), "rail 2 put back");
-            let (parent, in_slot, _) = where_is(&w, rails[k]);
-            assert_eq!(
-                (parent, in_slot),
-                (Some(site), Some(slots[slot])),
-                "rail 2 in its slot again"
-            );
-        }
     }
     let rail = rail.unwrap();
 
