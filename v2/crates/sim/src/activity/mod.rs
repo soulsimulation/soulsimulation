@@ -203,6 +203,19 @@ pub fn next_in_crew<'a>(
     })
 }
 
+/// #5434: how many members `kind`'s crew takes at most: its member limit less the places of its roles in `apart`.
+/// Whether a kind is a pair's or a group's, and whether its crew has room, is read from this: the places apart make
+/// no pair a group and keep no offer open.
+pub fn crew_most(kind: &ActivityKind, apart: &BTreeSet<Name>) -> usize {
+    let out: usize = kind
+        .roles
+        .iter()
+        .filter(|r| apart.contains(&r.name))
+        .map(|r| kind.places(r))
+        .sum();
+    kind.most.saturating_sub(out)
+}
+
 /// #7732: what the leave of an activity of `kind`, which has no definition at a restart, reads in its place: each of
 /// `roles` takes no claim, makes no move, has no place to stand and turns nobody; no follow (nobody's leave takes
 /// another's), no pairs, and a leave bound of zero (no move is restored to wait on). A role's link on the activity's

@@ -601,7 +601,14 @@ fn i5434_one_that_names_no_role_joins_the_crew_never_the_members_apart() {
         ..base.clone()
     })
     .collect();
+    kind.most = 10;
     let apart = BTreeSet::from([n("test:stay")]);
+    assert_eq!(
+        crate::activity::crew_most(&kind, &apart),
+        6,
+        "the crew's places"
+    );
+    assert_eq!(crate::activity::crew_most(&kind, &BTreeSet::new()), 10);
     let mut joined = |apart: &BTreeSet<_>, most: usize| {
         let mut members: Vec<Member> = Vec::new();
         while members.len() < most
