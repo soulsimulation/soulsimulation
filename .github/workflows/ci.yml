@@ -1,10 +1,10 @@
-# TRIAL, never merged: how wide a link's queue ground is (#9251), started by hand on this branch only.
+# TRIAL, never merged: the crossing and the packed stair at given commits (#9251), started by hand on this branch only.
 name: ci
 on:
   workflow_dispatch:
     inputs:
-      grounds:
-        default: '["0:900000","1300000:700000","1300000:900000","1800000:900000","2300000:900000","2300000:1100000"]'
+      refs:
+        required: true
       seeds:
         default: 1-100
       packed:
@@ -12,29 +12,35 @@ on:
 permissions:
   contents: read
 jobs:
-  ground:
+  at:
     strategy:
       fail-fast: false
       matrix:
-        ground: ${{ fromJSON(inputs.grounds) }}
+        at: ${{ fromJSON(inputs.refs) }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: A5 and the packed stair for one ground
+          path: tools
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ matrix.at[1] }}
+          path: code
+      - name: A5 and the packed stair
         shell: bash
         run: |
-          for f in knot held many; do python3 v2/trial/$f.py .; done
-          if [ "${{ matrix.ground }}" = main ]; then cp v2/trial/route.main.rs v2/crates/skills/src/route.rs; else g=${{ matrix.ground }}; export QUEUE=${g%%:*} KEEP=${g##*:}; fi
+          cd code
+          for f in knot held many; do python3 ../tools/v2/trial/$f.py .; done
           cd v2
           cargo test -p sim --release --test turns --no-run
-          SEEDS=${{ inputs.seeds }} cargo test -q -p sim --release --test turns many_a5 -- --ignored --nocapture > a.log 2>&1 &
-          PACKED=1 SEEDS=${{ inputs.packed }} cargo test -q -p sim --release --test turns many_a5 -- --ignored --nocapture > p.log 2>&1 &
+          SEEDS=${{ inputs.seeds }} cargo test -q -p sim --release --test turns zz_many -- --ignored --nocapture > a.log 2>&1 &
+          PACKED=1 SEEDS=${{ inputs.packed }} cargo test -q -p sim --release --test turns zz_many -- --ignored --nocapture > p.log 2>&1 &
           wait
           for k in a p; do
-            echo "OUT ${{ matrix.ground }} $k ends $(grep -aoE '[0-9]+ arrived and' $k.log | awk '{print $1}' | paste -sd, -)"
-            echo "OUT ${{ matrix.ground }} $k arrive $(grep -a '^MANY' $k.log | awk '{print $3}' | paste -sd, -)"
+            echo "OUT ${{ matrix.at[0] }} $k ends $(grep -aoE '[0-9]+ arrived and' $k.log | awk '{print $1}' | paste -sd, -)"
+            echo "OUT ${{ matrix.at[0] }} $k arrive $(grep -a '^MANY' $k.log | awk '{print $3}' | paste -sd, -)"
           done
-          tail -3 a.log p.log
+          grep -c '^MANY' a.log p.log

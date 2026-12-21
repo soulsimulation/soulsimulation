@@ -5,7 +5,7 @@ assert s.count(a)==1
 s=s.replace(a,'''/// A5 over the seeds SEEDS names (from-to).
 #[test]
 #[ignore = "many runs of A5"]
-fn many_a5() {
+fn zz_many() {
     let v = std::env::var("SEEDS").unwrap();
     let (a, b) = v.split_once('-').unwrap();
     for seed in a.parse().unwrap()..=b.parse::<u64>().unwrap() {
