@@ -815,6 +815,7 @@ export class V2Bridge {
       const own = n.body ? null : lookBodyOf(n.look), seeded = n.body || own || !n.soul ? null : seededLookOf(soulIdOf(n.soul));
       // A body that wears no catalogue body has the hands the world's default family names (else none are guessed).
       const hands = defaultHandsOf(n, family), worn = legacyBodyOf(n.body, this.catalogue) ?? own ?? seeded;
+      const size = n.body ? this.catalogue?.get(n.body)?.size : undefined;
       const look = hands ? { ...(worn ?? { family: 'humanoid' }), ...hands } : worn, entity = n.body || own ? entityOf(id) : entityWithLook(entityOf(id), defaultLookOf(id));
       // #8364: a reach is on the hand whose slot the world handed the thing into or out of, as the body's hands name it
       for (const g of t.gestures) if (g.slot !== undefined && !g.hand) {
@@ -822,7 +823,7 @@ export class V2Bridge {
         if (r === 'souls:hand-left' || r === 'souls:hand-right') g.hand = r === 'souls:hand-left' ? 'left' : 'right';
       }
       out.push({ node: id, entity, soul: soulIdOf(n.soul ?? id), name: nameOf(id, n), description: n.description ?? '', samples: t.samples, heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}), ...(t.holdClimbs ? { holdClimbs: t.holdClimbs } : {}),
-        ...(t.standing ? { standing: t.standing } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look: { ...look, ...(look.nativeResources ? { nativeBody: id } : {}) } } : {}), ...(t.gone !== null ? { until: t.gone } : {}) });
+        ...(t.standing ? { standing: t.standing } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look: { ...look, ...(look.nativeResources ? { nativeBody: id } : {}) } } : {}), ...(t.gone !== null ? { until: t.gone } : {}), ...(typeof size === 'string' && size !== 'standard' ? { size } : {}) });
     }
     this.nativeBodies=new Map(out.map(b=>[b.node,b.entity]));
     return out;

@@ -329,6 +329,21 @@
       "audience": {
         "rule": "everyone"
       }
+    },
+    "mic": {
+      "n": 2,
+      "from": "thing",
+      "most": 1,
+      "audience": {
+        "rule": "everyone"
+      }
+    }
+  },
+  "roles": {
+    "now": {
+      "floor": {
+        "held": "mic"
+      }
     }
   },
   "howtos": {

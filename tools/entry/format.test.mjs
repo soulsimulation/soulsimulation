@@ -289,6 +289,21 @@ test('#6092: the now line\'s floor names a role or a link of the kind; anything 
   }
 });
 
+test('#8648: the now line\'s floor may go with a held thing: a link of most 1 from a thing; anything else is refused', () => {
+  const stand = load('content/kinds/conference/conference_question.json'), toast = load('content/kinds/celebration/toast.json');
+  for (const e of [stand, toast]) {
+    assert.deepEqual(e.roles.now.floor, {held: 'mic'}, e.kind);
+    assert.deepEqual(F.validateEntry(e), [], e.kind);
+  }
+  const with_ = (floor, link = {}) => { const e = copy(stand); e.roles.now.floor = floor; Object.assign(e.links.mic, link); return e; };
+  const why = '{"held": "<link>"}, a link of most 1 from a thing';
+  refused(with_({held: 'mic'}, {most: 2}), 'roles.now.floor', why);
+  refused(with_({held: 'mic'}, {from: 'body'}), 'roles.now.floor', why);
+  const open = with_({held: 'mic'}); delete open.links.mic.most;
+  refused(open, 'roles.now.floor', why);
+  for (const floor of [{held: 'nothing'}, {held: 1}, {}, {held: 'mic', or: 'asker'}, ['microphone'], null]) refused(with_(floor), 'roles.now.floor', why);
+});
+
 test('grip hand offsets accept the native centered millimetre vectors and omission', () => {
   const entry = load(ENTRIES[0]);
   for (const pair of [undefined, [[-100, 0, 0], [100, 0, 0]], [[1, -2, 3], [-1, 2, -3]], [[0, 0, 0], [0, 0, 0]], [[Number.MAX_SAFE_INTEGER, 0, 0], [-Number.MAX_SAFE_INTEGER, 0, 0]]]) {
@@ -440,8 +455,8 @@ test('#8300: a moving part turns as its looks draw it, and a point names a part 
 test('#8880: a hand need may ask that no hand holds a kind (holds_none), alone and naming a kind', () => {
   const table = load('content/kinds/games/card_table.json');
   assert.deepEqual(F.validateEntry(table), []);
-  const p = 'forms.sit_in.needs.4';
-  const bad = (n, path, word) => { const t = copy(table); t.forms.sit_in.needs[4] = n; refused(t, path, word); };
+  const p = 'forms.draw_a_hand.needs.0';
+  const bad = (n, path, word) => { const t = copy(table); t.forms.draw_a_hand.needs[0] = n; refused(t, path, word); };
   bad({need: 'hand', holds_none: 'table hand'}, `${p}.holds_none`, 'a kind');
   bad({need: 'hand', holds_none: 'eden:table_hand', free: true}, p, 'exactly one');
 });

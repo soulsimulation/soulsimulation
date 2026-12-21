@@ -2411,9 +2411,13 @@ impl WearRequest {
             return Err(error("body-change-stale"));
         }
         let mut old = self.basis.build;
-        sim::ground::sizes::change_size(
+        // On the ground the town keeps cut for the class (#5540): a creator's edit waits behind this check, and
+        // preparing Eden's whole open ground for it took seconds.
+        let size = self.preset.build.size;
+        let square = |i, j| self.surfaces.open_patch(size, (i, j));
+        sim::ground::sizes::change_size_on(
             copy.tree(),
-            self.ground,
+            (self.ground, &square),
             self.basis.moved.pose.frame.node,
             self.basis.moved.id,
             self.basis.moved.pose.position,
@@ -4720,7 +4724,9 @@ impl Clock {
                 let (actor, sequence) = (o.actor, o.sequence);
                 self.end(id, |c| c.refused(actor, sequence, &r));
             } else if let Some(e) = self.engine.as_mut() {
-                e.member_refused(self.replica.tree(), id, &r, now);
+                let bodies = self.bodies.as_ref();
+                let at = |b| Some(bodies?.runner.controller.body(b)?.pose.position);
+                e.member_refused(self.replica.tree(), id, &r, now, &at);
             }
         }
         let mut together = Vec::new();
@@ -5158,7 +5164,9 @@ impl Clock {
                     if let Some((id, actor, sequence)) = open {
                         self.end(id, |c| c.refused(actor, sequence, &e));
                     } else if let (Some(g), Some(id)) = (self.engine.as_mut(), r.answer_intent()) {
-                        g.member_refused(self.replica.tree(), id, &e, now);
+                        let bodies = self.bodies.as_ref();
+                        let at = |b| Some(bodies?.runner.controller.body(b)?.pose.position);
+                        g.member_refused(self.replica.tree(), id, &e, now, &at);
                     }
                 }
             }
@@ -6808,7 +6816,8 @@ impl Clock {
     /// with no run to read is put down from its own stand point at once. A thing taken off the ride meanwhile only has
     /// its course ended. One no place fits rides on with its seat and is tried again half a minute on; one walkers would go
     /// round is left on the seat (its put needs the walkers' maps made again, off the clock), and asked again only as
-    /// often. Each put is written as it is chosen, so the next thing's place is chosen clear of it.
+    /// often. Each put is written as it is chosen, so the next thing's place is chosen clear of it. Where the seat stands
+    /// is read by the clock, never at the start of a tick the world owes (#9166).
     fn left_put(&mut self, now: Micros) {
         use replica::schedule::{F_COURSE, course::Course};
         // After a restart: every thing on a course that is one of its parent's seats' own.
@@ -6818,6 +6827,9 @@ impl Clock {
         {
             return;
         }
+        // #9166: where a seat stands is judged by the clock, as the leave that left the thing on it is (#9016): a tick a
+        // restarted world still owes starts where the ride has been, and would put the thing down at a stop it has left.
+        let clock = self.opened(now);
         let riding = self.aboard.clone().unwrap_or_default();
         let mut done = Vec::new();
         let mut waits = Vec::new();
@@ -6892,18 +6904,20 @@ impl Clock {
                 .bodies
                 .as_ref()
                 .filter(|_| on_course)
-                .and_then(|b| b.slots.off_at(ride, slot, now));
+                .and_then(|b| b.slots.off_at(ride, slot, clock));
             let (floor, local) = match registered {
                 Some(None) => continue,
                 Some(Some(at)) => at,
                 // A seat the places hold no run of: as the tree and its entry have it; with no run to read at all,
                 // at its own stand point.
                 None => {
-                    if on_course && own.is_some() && !sim::setdown::rests(tree, frame, &points, now)
+                    if on_course
+                        && own.is_some()
+                        && !sim::setdown::rests(tree, frame, &points, clock)
                     {
                         continue;
                     }
-                    let stand = sim::setdown::way_off(tree, frame, &points, now)
+                    let stand = sim::setdown::way_off(tree, frame, &points, clock)
                         .or_else(|| Some(points(ride, slot)?.stand));
                     let floor = tree
                         .handle(ride)
@@ -6933,7 +6947,8 @@ impl Clock {
             let planned = match (self.engine.as_mut(), self.bodies.as_mut()) {
                 (Some(e), Some(b)) => {
                     let who = buildsafe::moving(b);
-                    let mut keep = crate::setdown::stood(tree, &self.boot, &who, &b.classes(), now);
+                    let mut keep =
+                        crate::setdown::stood(tree, &self.boot, &who, &b.classes(), clock);
                     // The stand point itself, kept free for the riders who are stood there.
                     if let Ok(x) = sim::ground::scene::xform_to(
                         tree,
@@ -8516,6 +8531,10 @@ impl Clock {
             // #5067: acts held while a carry's lift or set-down ran, whose track has ended: run again, answered now.
             acts.extend(e.reruns());
             self.engine_done.extend(e.answered());
+            // #9110: the members whose walks ended take their holds, once a crew.
+            if let Some(b) = self.bodies.as_ref() {
+                e.walk_ends_hold(self.replica.tree(), &b.runner.controller, now);
+            }
         }
         // The way thread ended: every lift still waiting for a way is refused by name, and none waits again.
         if std::mem::take(&mut self.ways_gone) {
@@ -10083,6 +10102,14 @@ impl Clock {
         let held = self.bodies.as_mut().and_then(|b| b.held_off_by.remove(&id));
         let no_spot = self.bodies.as_mut().and_then(|b| b.no_spot.remove(&id));
         let said = said.or(no_spot.as_ref());
+        let Some(o) = self.open.get(&id) else { return };
+        // #9110: a walk's end is when a crew's member that walked up to its part takes its hold there.
+        if self.walks.contains_key(&id) {
+            let body = o.body;
+            if let Some(e) = self.engine.as_mut() {
+                e.walk_ended(body);
+            }
+        }
         let Some(o) = self.open.get(&id) else { return };
         let how = match self.overdue.remove(&id) {
             true => Err(TIMED_OUT.to_owned()),

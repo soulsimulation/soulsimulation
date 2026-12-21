@@ -4454,3 +4454,89 @@ fn a_member_apart_from_the_crew_is_never_its_front_back_or_side() {
         "nobody apart"
     );
 }
+
+/// #9123: a carry handed over to another floor says all it keeps in the new floor's frame, and nothing of it moves in
+/// the world. A carry on the open ground with a sample, a place it was stopped at, a way and a set-down's place aside
+/// is moved onto a building's lowest floor (60 m off and turned): each point, carried back out to the open ground, is
+/// where it was; the turn is the building's; a step aside keeps its length; its span and its ground-free state are
+/// untouched; the floor is kept on its node at the next write. Handed back, it is as it began. Not with a step
+/// unwritten (`carry-on-track`), which changes nothing. Main has no handover: a carry keeps the frame of its lift.
+#[test]
+fn a_carry_handed_over_to_another_floor_keeps_every_place_in_the_world() {
+    const M: i64 = 1_000_000;
+    let (mut tree, mut carry, _, _) = to_lift();
+    let w = testworld::generate(1, 40).expect("a world");
+    let floor = import_eden::load(&w.text).expect("the world loads").nodes["building/floor-0"];
+    let ground = carry.ground;
+    let out = xform_to(
+        &tree,
+        tree.handle(floor).unwrap(),
+        tree.handle(ground).unwrap(),
+    )
+    .unwrap();
+    let near = |a: Vec3, b: Vec3| {
+        (a.x - b.x).abs() <= 20 && (a.y - b.y).abs() <= 20 && (a.z - b.z).abs() <= 20
+    };
+    let at = Vec3::new(-58 * M, 900_000, 61 * M);
+    carry.track = vec![(0, at, Quat::IDENTITY)];
+    carry.span = 2 * M;
+    carry.stopped = Some(((Vec3::new(-57 * M, 0, 61 * M), Quat::IDENTITY), 400_000));
+    carry.way = vec![([-58 * M, 62 * M], [-58 * M, 60 * M])];
+    carry.aside = Some([3 * M, 4 * M]);
+    let before = (carry.track.clone(), carry.stopped, carry.way.clone());
+
+    carry.staged = Some(super::Staged {
+        node: (at, Quat::IDENTITY),
+        sample: (at, Quat::IDENTITY),
+        lift: None,
+    });
+    let r = carry.move_onto(&tree, floor).unwrap_err();
+    assert_eq!(r.name, "carry-on-track");
+    assert_eq!(carry.ground, ground, "nothing changed");
+    carry.staged = None;
+
+    carry.move_onto(&tree, floor).expect("handed over");
+    assert_eq!(carry.ground, floor);
+    let (_, p, q) = carry.track[0];
+    assert!(
+        near(out.point(p).unwrap(), at),
+        "the sample is where it was: {p:?}"
+    );
+    assert_ne!(q, Quat::IDENTITY, "said in the turned floor's frame");
+    let ((sp, _), h) = carry.stopped.unwrap();
+    assert!(near(out.point(sp).unwrap(), Vec3::new(-57 * M, 0, 61 * M)));
+    assert_eq!(h, 400_000);
+    let (f, _) = carry.way[0];
+    let f = out.point(Vec3::new(f[0], p.y, f[1])).unwrap();
+    assert!(
+        (f.x + 58 * M).abs() <= 20 && (f.z - 62 * M).abs() <= 20,
+        "{f:?}"
+    );
+    let a = carry.aside.unwrap();
+    let len = (i128::from(a[0]).pow(2) + i128::from(a[1]).pow(2)).isqrt() as i64;
+    assert!(
+        (len - 5 * M).abs() <= 20,
+        "a step aside keeps its length: {len}"
+    );
+    assert_ne!(a, [3 * M, 4 * M], "turned with the floor");
+    assert_eq!(carry.span, 2 * M);
+    carry.keep_floor(&mut tree, 1_000).unwrap();
+    let kept = tree
+        .node(tree.handle(carry.activity).unwrap())
+        .unwrap()
+        .fields()
+        .get(&super::F_FLOOR)
+        .cloned();
+    assert_eq!(kept, Some(Value::Array(vec![floor.to_value()])));
+
+    carry.move_onto(&tree, ground).expect("handed back");
+    let (_, p, q) = carry.track[0];
+    assert!(near(p, before.0[0].1), "{p:?} {q:?}");
+    let a = carry.aside.unwrap();
+    assert!(
+        (a[0] - 3 * M).abs() <= 20 && (a[1] - 4 * M).abs() <= 20,
+        "{a:?}"
+    );
+    assert_eq!(carry.way.len(), before.2.len());
+    assert!(carry.stopped.is_some() && before.1.is_some());
+}

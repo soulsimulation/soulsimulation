@@ -1135,12 +1135,13 @@ fn poses(dir: &Path) -> Vec<(Id, Vec3)> {
     out
 }
 
-/// #8772: in a served Eden a Soul climbs the stairs of two cottages and comes down again, and up and down its body passes through
-/// nothing the building holds: each stretch of its track with the feet between two floors is read whole, as a crossing's
-/// line is (`sim::links::swept`). By the old line it passed through each end wall.
+/// #8772: in a served Eden a Soul climbs a tower, the lighthouse and two cottages, each to its top floor, and comes down
+/// again, and on every flight, up and down, its body passes through nothing the building holds: each stretch of its
+/// track with the feet between two floors is read whole, as a crossing's line is (`sim::links::swept`). On the old
+/// stairs it passed through the first block of the next flight, and through the cottage's end wall.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
-fn i8772_a_soul_climbs_two_cottages_through_nothing() {
+fn i8772_a_soul_climbs_a_tower_the_lighthouse_and_two_cottages_through_nothing() {
     use import_eden::{F_DEF, F_LEVEL, FLOOR};
     use sim::ground::scene::{solids_under, xform_to};
     use sim::links::swept::{in_the_way, met as meets};
@@ -1179,9 +1180,11 @@ fn i8772_a_soul_climbs_two_cottages_through_nothing() {
         .unwrap();
     let mut seen = 0;
     let mut met = Vec::new();
-    // cliff-house-13, and cliff-house-21, whose foot brushed a partition too: where each stands (mm) and how many flights
-    // it has.
+    // The tower house, the harbour lighthouse, cliff-house-13, and cliff-house-21, whose foot brushed a partition too:
+    // where each stands (mm) and how many flights it has.
     for (what, def, x, z, flights) in [
+        ("the tower", "core-tower@", 69_000, 20_000, 3),
+        ("the lighthouse", "core-lighthouse@", 96_000, 188_000, 4),
         ("cliff-house-13", "core-cottage@", 269_069, 127_180, 1),
         ("cliff-house-21", "core-cottage@", 291_267, 107_292, 1),
     ] {
@@ -7279,11 +7282,9 @@ fn every_eden_seat_is_taken_and_left_from_outside() {
     let lineage = im.nodes["world"].scope();
     let only = std::env::var("SEATS_ONLY").ok();
     let wanted = |what: &str| only.as_deref().is_none_or(|o| what.contains(o));
-    let mut failed = Vec::new();
-    for (i, (what, at, today, on, off)) in SEATS.iter().enumerate() {
-        if !wanted(what) {
-            continue;
-        }
+    // One row's world, and what goes wrong in it.
+    let row = |i: usize| -> Option<String> {
+        let (what, at, today, on, off) = &SEATS[i];
         let thing = im.nodes[*today];
         let (served, mut soul, dir) = serve(&facts, at, &format!("seat{i}"), lineage);
         soul.0
@@ -7296,10 +7297,22 @@ fn every_eden_seat_is_taken_and_left_from_outside() {
         println!("SEAT {what} {today}: {on} {took:?} (ended at {end:?}); {off} {left:?}");
         drop(served);
         let _ = std::fs::remove_dir_all(&dir);
-        if took.is_err() || left.is_err() {
-            failed.push(format!("{what}: {on} {took:?}; {off} {left:?}"));
-        }
-    }
+        (took.is_err() || left.is_err()).then(|| format!("{what}: {on} {took:?}; {off} {left:?}"))
+    };
+    // Each row is a world of its own and mostly real time (a walk, a lie, a way off): three are run side by side.
+    let rows: Vec<usize> = (0..SEATS.len()).filter(|&i| wanted(SEATS[i].0)).collect();
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut failed: Vec<String> = std::thread::scope(|s| {
+        let run = || {
+            let mut failed = Vec::new();
+            while let Some(&i) = rows.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                failed.extend(row(i));
+            }
+            failed
+        };
+        let runs = [(); 3].map(|()| s.spawn(run));
+        (runs.into_iter()).flat_map(|r| r.join().unwrap()).collect()
+    });
     // The swing is sent and not waited for: `after` s on, its get_off follows on the same socket; then both answers.
     // Born 4 m off, 12 s on it swings; born 10 m off, 2 s on it is still walking there.
     for (what, at, after) in [

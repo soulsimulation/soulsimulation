@@ -439,6 +439,24 @@ fn static_creator(w: &Seeded, creator: Id) {
     .unwrap();
 }
 
+/// What the served world said it moved with no clear way into or out of its place since this was last asked (#8511,
+/// `worldd: no clear way`): each as `in` or `out`, the part by its name in `named`, and what it passed through (a
+/// part's name, else the world's words), without the height.
+fn no_clear_ways(s: &Served, named: &[(Id, &str)]) -> std::collections::BTreeSet<String> {
+    // The world writes its line before it answers the act; the reader's thread passes it on a moment later.
+    std::thread::sleep(Duration::from_millis(500));
+    s.lines
+        .try_iter()
+        .filter_map(|l| l.strip_prefix("worldd: no clear way ").map(str::to_owned))
+        .map(|l| {
+            let l = l.split(", ").next().unwrap_or("").to_owned();
+            named.iter().fold(l, |l, (id, name)| {
+                l.replace(replica::world_model::show(*id).as_str(), name)
+            })
+        })
+        .collect()
+}
+
 fn serve_with(w: &Seeded, socket: &Path, bucket: Option<&Path>) -> Served {
     serve_env(w, socket, bucket, &[])
 }
@@ -485,6 +503,10 @@ fn serve_store(w: &Seeded, socket: &Path, store: Option<&str>, envs: &[(&str, &s
                 // `SERVED_ECHO=1` shows everything the served world prints (with `--nocapture`), to read a failure.
                 // A stream that stops, or is held back, while the world goes on is always shown (#9104): a wait on it
                 // says nothing of why.
+                // #8511: each part moved with no clear way, as the world says it.
+                if l.starts_with("worldd: no clear way") {
+                    println!("served: {l}");
+                }
                 if l.starts_with("worldd: k18d-edit-stage ")
                     || l.starts_with("worldd: the public stream ")
                     || std::env::var_os("SERVED_ECHO").is_some()
@@ -1221,6 +1243,8 @@ struct Got {
     reason: String,
     /// A refusal's detail (the answer's field 8), empty when it has none.
     detail: String,
+    /// Where a refusal says to stand (its field 9).
+    stand: Option<replica::intents::Stand>,
     version: u64,
     names: BTreeMap<u64, Id>,
     entries: Vec<u64>,
@@ -1255,6 +1279,7 @@ fn read_answer(v: &Value) -> Got {
             Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
             _ => String::new(),
         },
+        stand: a.get(&9).and_then(replica::intents::Stand::from_value),
         version,
         names: match a.get(&6) {
             Some(Value::Map(names)) => names
@@ -4089,6 +4114,10 @@ mod arrival_point;
 mod asked_places;
 #[path = "edit_served/body_family.rs"]
 mod body_family;
+#[path = "edit_served/closed_followed.rs"]
+mod closed_followed;
+#[path = "edit_served/closed_links.rs"]
+mod closed_links;
 #[path = "edit_served/closed_public.rs"]
 mod closed_public;
 #[path = "edit_served/creator_timed.rs"]
@@ -4150,12 +4179,16 @@ mod live_ground;
 mod member_bay;
 #[path = "edit_served/member_frame.rs"]
 mod member_frame;
+#[path = "edit_served/member_join.rs"]
+mod member_join;
 #[path = "edit_served/member_shade.rs"]
 mod member_shade;
 #[path = "edit_served/member_steps.rs"]
 mod member_steps;
 #[path = "edit_served/member_unloaded.rs"]
 mod member_unloaded;
+#[path = "edit_served/member_variants.rs"]
+mod member_variants;
 #[path = "edit_served/member_wait.rs"]
 mod member_wait;
 #[path = "edit_served/put_off_surface.rs"]
@@ -10257,9 +10290,18 @@ fn a_frame_carried_from_the_pile_is_turned_set_down_at_its_slot_and_raised_into_
     }
     println!("turned {} degrees: {got:?}", (turn.to_degrees()).round());
     assert_eq!(got.kind, 1, "the turn: {got:?}");
-    std::thread::sleep(Duration::from_secs(5));
-    let (_, rot) = pose_of(frame);
-    let len = rot.rotate(Vec3::new(0, M, 0)).unwrap();
+    // Until the turn has ended (its length outward, and at rest there), however slowly the world runs here.
+    let from = std::time::Instant::now();
+    let mut last = None;
+    let len = loop {
+        std::thread::sleep(Duration::from_millis(250));
+        let (_, rot) = pose_of(frame);
+        let len = rot.rotate(Vec3::new(0, M, 0)).unwrap();
+        if (len.z < -990_000 && last == Some(len)) || from.elapsed() > Duration::from_secs(20) {
+            break len;
+        }
+        last = Some(len);
+    };
     let (n1, _) = pose_of(crew);
     println!("turned: its length {len:?}, the crew's node from {n0:?} to {n1:?}");
     assert!(len.z < -990_000, "its length outward, along -z: {len:?}");

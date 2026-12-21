@@ -164,6 +164,117 @@ function segmentDistance(q, a, b) {
   return Math.hypot(...[0, 1, 2].map(i => v[i] - u[i] * t));
 }
 
+/** #9130: `looks.shape.faces`, each a flat face that shows words. `shows` is one of the entry's own text fields, or
+ *  `{"link", "field", "else"}`: text field `field` of the thing at the end of this thing's own link `link` (a display
+ *  that follows a source), and, while it follows nothing, its own text field `else`. Nothing is copied: the words are
+ *  kept once, on the source, and who changes them is the source's forms. A display's own words are never written
+ *  while it follows: each form that sets `else` to words needs the link unlinked, so a viewer the source is hidden
+ *  from (who is shown no link) sees the face off, never old words. */
+/** #8654: a face that draws a live board from a template (`shows: {"board": {...}}`): whose turn it is, rows of words
+ *  and number, a list of a link's holders. It reads only fields and links of this entry whose audience is everyone, so
+ *  what is kept from some (a hand of cards) can never be drawn; its words are keys of the text table. */
+function board(b, p, state, links, text, err) {
+  if (!isObj(b)) return err(p, 'a board is an object: {"turn", "idle", "rows", "list"}');
+  only(b, ['turn', 'idle', 'rows', 'list'], p, err);
+  const words = (k, at) => { if (!(typeof k === 'string' && typeof text[k] === 'string')) err(at, 'kind.board-no-words: names an entry of the text table'); };
+  const open = (x, at, what) => { if (isObj(x) && x.audience?.rule !== 'everyone') err(at, `kind.board-not-public: ${what} is not for everyone; a board is seen by all who see its face, so it draws only what everyone may read`); };
+  const link = (name, at) => { const l = typeof name === 'string' ? links[name] : undefined; if (!isObj(l)) err(at, 'kind.board-no-link: names a link of this entry'); else open(l, at, `link "${name}"`); return isObj(l) ? l : null; };
+  const field = (name, at) => { const f = typeof name === 'string' ? state[name] : undefined; if (!isObj(f)) err(at, 'kind.board-no-field: names a field of this entry\'s state'); else open(f, at, `field "${name}"`); return isObj(f) ? f : null; };
+  if (isObj(state.board)) err(p, 'kind.board-field-name: a field named "board" and a board would share one name where a display follows them; name the field otherwise');
+  if (!('turn' in b) && !('rows' in b) && !('list' in b)) err(p, 'kind.board-empty: a board draws a turn, rows or a list');
+  if ('idle' in b) words(b.idle, `${p}.idle`);
+  if ('turn' in b) {
+    const t = b.turn, at = `${p}.turn`;
+    if (!isObj(t)) err(at, 'a turn is an object: {"link" or "field", "says", "while"}');
+    else {
+      only(t, ['link', 'field', 'says', 'while'], at, err);
+      words(t.says, `${at}.says`);
+      if (typeof text[t.says] === 'string' && !text[t.says].includes('{name}')) err(`${at}.says`, 'kind.board-turn-no-name: the words hold {name}, where the holder\'s name goes');
+      if (('link' in t) === ('field' in t)) err(at, 'one of link (a link of most 1: its holder has the turn) or field (an enum whose values name such links)');
+      const one = (name, where) => { const l = link(name, where); if (l && l.most !== 1) err(where, `kind.board-turn-many: link "${name}" takes ${l.most}; a turn has one holder (most 1)`); };
+      if ('link' in t) one(t.link, `${at}.link`);
+      if ('field' in t) {
+        const f = field(t.field, `${at}.field`);
+        if (f && !(f.type === 'enum' && Array.isArray(f.values) && f.values.every(v => isObj(links[v])))) err(`${at}.field`, `kind.board-turn-not-links: "${t.field}" is an enum whose every value names a link of this entry (the side to move)`);
+        else if (f) f.values.forEach(v => one(v, `${at}.field`));
+      }
+      if ('while' in t) {
+        if (!isObj(t.while)) err(`${at}.while`, '{"field": <enum field>, "is": <value>}: the turn is drawn only then');
+        else { only(t.while, ['field', 'is'], `${at}.while`, err); const f = field(t.while.field, `${at}.while.field`); if (f && !(f.type === 'enum' && f.values?.includes(t.while.is))) err(`${at}.while.is`, 'a value of that enum field'); }
+      }
+    }
+  }
+  if ('rows' in b) {
+    if (!(Array.isArray(b.rows) && b.rows.length >= 1 && b.rows.length <= 4)) err(`${p}.rows`, 'one to four rows, each {"says", "field"}');
+    else b.rows.forEach((r, i) => {
+      const at = `${p}.rows.${i}`;
+      if (!isObj(r)) return err(at, 'a row is {"says", "field"}');
+      only(r, ['says', 'field'], at, err); words(r.says, `${at}.says`);
+      const f = field(r.field, `${at}.field`);
+      if (f && f.type !== 'int') err(`${at}.field`, `kind.board-row-not-number: "${r.field}" is ${f.type}; a row shows an int field`);
+    });
+  }
+  if ('list' in b) {
+    const at = `${p}.list`;
+    if (!isObj(b.list)) err(at, 'a list is {"says", "link"}');
+    else { only(b.list, ['says', 'link'], at, err); words(b.list.says, `${at}.says`); link(b.list.link, `${at}.link`); }
+  }
+}
+
+function faces(entry, state, links, forms, err) {
+  const list = entry.looks?.shape?.faces;
+  if (list === undefined) return;
+  if (!Array.isArray(list)) return err('looks.shape.faces', 'a list of faces');
+  const own = (name, at) => {
+    if (!(typeof name === 'string' && isObj(state[name]))) err(at, 'kind.face-no-field: names a text field of this entry\'s state');
+    else if (state[name].type !== 'text') err(at, `kind.face-field-not-text: "${name}" is ${state[name].type}; a face shows a text field`);
+  };
+  list.forEach((f, i) => {
+    const p = `looks.shape.faces.${i}`;
+    if (!isObj(f)) return err(p, 'a face is an object');
+    const s = f.shows;
+    if (typeof s === 'string') return own(s, `${p}.shows`);
+    if (!isObj(s)) return err(`${p}.shows`, 'a text field of this entry, {"field", "slide"}: one slide of a deck it holds, or {"link", "field"}: a text field of the thing its link names');
+    // #8654: a live board. An entry has one board: a second face (its other side) shows the same one.
+    if ('board' in s) {
+      only(s, ['board'], `${p}.shows`, err);
+      if (list.some((g, j) => j < i && isObj(g?.shows) && 'board' in g.shows && JSON.stringify(g.shows.board) !== JSON.stringify(s.board))) return err(`${p}.shows`, 'kind.board-differs: an entry has one board; every face that shows it gives the same board');
+      return board(s.board, `${p}.shows.board`, state, links, isObj(entry.text) ? entry.text : {}, err);
+    }
+    // #9129: a deck. The text field holds the slides in order, a line `---` between them; the int field says which is
+    // shown (1 the first; 0 or 1 of a text without that line shows it whole). A face that follows this field on
+    // this thing (#9130) draws the same slide: which slide is the source's fact, never the display's.
+    if (!('link' in s)) {
+      only(s, ['field', 'slide'], `${p}.shows`, err);
+      own(s.field, `${p}.shows.field`);
+      const n = typeof s.slide === 'string' ? state[s.slide] : undefined;
+      if (!isObj(n)) err(`${p}.shows.slide`, 'kind.face-no-slide-field: names an int field of this entry\'s state: which slide of the deck is shown');
+      else if (n.type !== 'int' || n.unit !== 'count' || n.min !== 0) err(`${p}.shows.slide`, `kind.face-slide-not-count: "${s.slide}" is the number of the slide shown: an int in unit count with a min of 0`);
+      else if (isObj(state[s.field]) && JSON.stringify(n.audience) !== JSON.stringify(state[s.field].audience)) err(`${p}.shows.slide`, `kind.face-slide-audience: "${s.slide}" is for the same audience as "${s.field}": who reads the deck reads which slide is shown`);
+      list.forEach((g, j) => { if (j < i && isObj(g?.shows) && !('link' in g.shows) && g.shows.field === s.field && g.shows.slide !== s.slide) err(`${p}.shows.slide`, `kind.face-slide-differs: face ${j} shows "${s.field}" by "${g.shows.slide}"; a deck has one slide shown`); });
+      return;
+    }
+    only(s, ['link', 'field', 'else'], `${p}.shows`, err);
+    const l = typeof s.link === 'string' ? links[s.link] : undefined;
+    if (!isObj(l)) err(`${p}.shows.link`, 'kind.face-no-link: names a link of this entry (from "thing", most 1, for everyone): the thing whose field the face shows');
+    else {
+      if (l.from !== 'thing') err(`${p}.shows.link`, `kind.face-link-not-thing: link "${s.link}" is from ${l.from}; a face follows a thing`);
+      if (l.most !== 1) err(`${p}.shows.link`, `kind.face-link-many: link "${s.link}" takes ${l.most}; a face follows one thing (most 1)`);
+      if (l.audience?.rule !== 'everyone') err(`${p}.shows.link`, `kind.face-link-not-public: link "${s.link}" is not for everyone; what a face follows is seen by all who see the face`);
+    }
+    if (!(typeof s.field === 'string' && IDENT.test(s.field))) err(`${p}.shows.field`, 'names a text field of the followed thing\'s kind, lower_snake_case');
+    if ('else' in s) {
+      own(s.else, `${p}.shows.else`);
+      for (const [name, form] of Object.entries(forms)) {
+        if (!isObj(form) || !Array.isArray(form.effects)) continue;
+        const writes = form.effects.some(e => isObj(e) && e.change === 'set' && e.field === s.else && e.to !== null);
+        const free = Array.isArray(form.needs) && form.needs.some(n => isObj(n) && n.need === 'unlinked' && n.link === s.link && !('end' in n));
+        if (writes && !free) err(`forms.${name}.needs`, `kind.face-own-while-linked: it writes "${s.else}", which a face shows only while link "${s.link}" is unlinked; add {"need": "unlinked", "link": "${s.link}"}`);
+      }
+    }
+  });
+}
+
 export function validateEntry(entry) {
   const errors = [];
   const err = (path, reason) => errors.push({path, reason});
@@ -316,6 +427,7 @@ export function validateEntry(entry) {
   }
   for (const [key, v] of Object.entries(text)) if (typeof v !== 'string' || !IDENT.test(key)) err(`text.${key}`, 'text is a table of name to words');
   if (entry.looks !== undefined && !isObj(entry.looks)) err('looks', 'an object (its table is SA-D1a\'s)');
+  faces(entry, state, links, forms, err);
   if (entry.card !== undefined) card(entry.card, text, points, slots, err);
   crew(entry, err);
   for (const [name, h] of Object.entries(section(entry, 'howtos', err))) {
@@ -1111,7 +1223,7 @@ function fieldIs(entry, w, p, err, own = null) {
 
 /** An activity's "now" line (SA-G1b, #2873), `roles.now`: a member of the activity's own section (17), so `now` is never a
  *  role's name. The role or link whose ends have the floor (a link that is no role: a panel's floor, one speaker at a time,
- *  #6092), the enum field that is its stage, and the timed field counting down to its end. Each part is optional; no other
+ *  #6092), or the holder of a linked thing (`{"held": "<link>"}`, a microphone's, #8648), the enum field that is its stage, and the timed field counting down to its end. Each part is optional; no other
  *  key. */
 function nowLine(entry, err) {
   const n = isObj(entry.roles) ? entry.roles.now : undefined;
@@ -1120,7 +1232,10 @@ function nowLine(entry, err) {
   const state = isObj(entry.state) ? entry.state : {};
   only(n, ['floor', 'stage', 'ends'], 'roles.now', err);
   const links = isObj(entry.links) ? entry.links : {};
-  if (n.floor !== undefined && !(n.floor !== 'now' && (n.floor in entry.roles || isObj(links[n.floor])))) err('roles.now.floor', 'names a role or a link of this kind');
+  // #8648: or whoever holds the thing at the end of a link: `{"held": "<link>"}`
+  const held = isObj(n.floor) && Object.keys(n.floor).length === 1 && typeof n.floor.held === 'string' && isObj(links[n.floor.held]) ? links[n.floor.held] : undefined;
+  const named = typeof n.floor === 'string' && n.floor !== 'now' && (n.floor in entry.roles || isObj(links[n.floor]));
+  if (n.floor !== undefined && !named && !(held?.from === 'thing' && held.most === 1)) err('roles.now.floor', 'names a role or a link of this kind, or is {"held": "<link>"}, a link of most 1 from a thing: whoever holds that thing has the floor');
   if (n.stage !== undefined && state[n.stage]?.type !== 'enum') err('roles.now.stage', 'names an enum field of this kind');
   if (n.ends !== undefined && state[n.ends]?.type !== 'timed') err('roles.now.ends', 'names a timed field of this kind, counting down');
 }
