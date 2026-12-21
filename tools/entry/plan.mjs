@@ -76,8 +76,10 @@ function buildChild(kinds) {
  *  It gets no low beam there: storey 1's two levels brace the frame, and a beam half a metre over the first deck would
  *  cross the floor the upper sheets' carriers stand on. The tall frame's ladder to the second deck is on its front
  *  face only, since it starts at the ground and a deck beside that face would lie across it: the first frame stands a
- *  half turn round, so the row's two end frames have it on their outer faces (the frames between have it through a
- *  deck; nobody is sent up those). */
+ *  half turn round, so the row's two end frames have it on their outer faces. A frame between two bays still has
+ *  it through the first deck of the bay its front faces, and the world's route may pick that one. Open until a
+ *  served world shows it: which ladder a Soul is routed up, and whether an outer ladder, whose top is past the
+ *  frame from the deck, reaches the second deck at all. */
 export function deckRow({bays, storeys = 1, deckMm = 1800, stair = storeys === 1 ? {bay: 1, side: 'l'} : null, joined = false,
   kind = joined ? undefined : `mars:deck_row_${bays}${storeys === 1 ? '' : `_storey_${storeys}`}`, kinds = libraryKinds()}) {
   if (!(Number.isSafeInteger(bays) && bays >= 1)) fail('bays is a whole number from 1');
