@@ -770,10 +770,13 @@ fn disconnect(y: &mut Yard, crew: Id, soul: Id) {
 #[test]
 fn explicit_put_whose_search_outlasts_its_deadline_says_the_world_is_still_looking() {
     let (mut y, crew, site, stock, slot) = prepare_put("put-looking", false);
-    y.walk(
-        &[(0, (-8_450, 850)), (5, (-7_550, -850))],
-        "out of reach of the seat, the beam in hand",
-    );
+    // Beyond a standing frame, the beam in hand: the straight way to every place by the seat crosses it.
+    for x in [-4_000, -500] {
+        y.walk(
+            &[(0, (x - 450, 5_850)), (5, (x + 450, 4_150))],
+            "round to the frame's far side",
+        );
+    }
     let expiry = (world_tick(&y.w) + 3) * TICK_US;
     put_until(&mut y.hands[0], crew, (site, slot), expiry);
     pass(&y.w, Duration::from_secs(1));
