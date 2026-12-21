@@ -189,6 +189,20 @@ fn variant_6_one_leaves_while_carrying_and_a_fifth_joins() {
     );
 }
 
+/// #9230: every piece lies 300 mm off its listed point, each pushed a quarter turn on from variant 5's. The Soul that
+/// holds the first frame then stands where the low beam must pass. Its hold changes hands: the beam's crew sets the
+/// beam down, one of its two takes the hold at the frame's other end, the first holder lets go and steps clear, and the
+/// beam goes in.
+#[test]
+#[ignore = "gap: #9202"]
+fn variant_5b_a_holder_stands_in_the_way_of_a_low_beam() {
+    let v = Variant {
+        stock: Stock::Off(300, 1),
+        ..PLAIN
+    };
+    run("stock 0.3 m off, a turn on", "v5b", v);
+}
+
 /// #9230: the Soul that holds the first frame alone asks to leave while two carry the second. The fourth, free, is
 /// sent to the frame's other end and takes the hold over; the leave is answered within 30 s; a fifth joins and the bay
 /// is built to its end.

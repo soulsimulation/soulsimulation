@@ -5,6 +5,13 @@ use super::*;
 /// How long a crew that holds its part may have a carrier still on its way to its place by it before its build says
 /// so, µs of world time (#8717): the carrier goes on, and the build says why it waits.
 const SETTLING_SAID: Micros = 5_000_000;
+/// How long a crew whose put is refused for a member that only holds a seated part keeps its own part in its hands
+/// while no member is free to take that hold over, µs of world time (#9230): then it sets its part down, and one of
+/// its own takes the hold.
+const HOLDER_IN_WAY: Micros = 5_000_000;
+/// How long a hold stays asked to change hands after the last put refused for its holder, µs (#9230): a put that then
+/// goes in by another way ends the ask.
+const HOLD_ASKED_FOR: Micros = 1_000_000;
 /// How far off a standing part's plane, beside its end, a member stands to take a hold over where the end's own
 /// stance is taken, µm (#9230): within a grip's reach of the hands on that end.
 const HOLD_BESIDE: i64 = 600_000;
@@ -973,7 +980,13 @@ impl Engine {
             // or a minute on where its reason names nothing.
             if let Some(asm) = self.asm.as_mut() {
                 let joins = members.iter().map(|m| m.intent).collect();
-                let body_at = |id| c.body(id).map(|m| m.pose.position);
+                // #9230: a holder released since the place was passed over for it counts as moved.
+                let released = std::mem::take(&mut self.holds_released);
+                let body_at = |id| {
+                    c.body(id)
+                        .filter(|_| !released.contains(&id))
+                        .map(|m| m.pose.position)
+                };
                 asm.retry_skipped(&tree, plan, &joins, &body_at, now);
             }
             let work = match child {
@@ -4181,6 +4194,8 @@ impl Engine {
         busy: &impl Fn(Id, Id) -> bool,
         (todo, joins, assigned): Walks<'_>,
     ) {
+        self.holders_in_way
+            .retain(|crew, _| self.carries.contains_key(crew));
         let leaving = |e: &Self, tree: &Tree, m: &Member| {
             parked_leaves(tree, parent)
                 .is_ok_and(|v| v.iter().any(|l| (l.body, l.soul) == (m.body, m.soul)))
@@ -4201,20 +4216,58 @@ impl Engine {
                 .map(<[Member]>::to_vec)
                 .unwrap_or_default();
             let holder = |body: Id| h.holds.iter().any(|g| g.body == body);
+            // Whose hold is asked for by a put refused for it: while that is said again, or once its crew has set
+            // its part down for it.
+            if self
+                .holds_asked
+                .get(&a)
+                .is_some_and(|(body, last, sticky)| {
+                    !holder(*body) || (!sticky && now - last > HOLD_ASKED_FOR)
+                })
+            {
+                self.holds_asked.remove(&a);
+            }
+            let asked = self.holds_asked.get(&a).map(|x| x.0);
             let Some(from) = crew
                 .iter()
-                .find(|m| holder(m.body) && leaving(self, tree, m))
+                .find(|m| holder(m.body) && (leaving(self, tree, m) || asked == Some(m.body)))
                 .cloned()
             else {
                 self.hand_overs.remove(&a);
                 continue;
             };
-            // Somebody else who stays holds it already: the leave goes through by itself.
+            let goes = leaving(self, tree, &from);
+            // Somebody else who stays holds it already. A leave goes through by itself. A holder in the way lets go
+            // now, as a holder no longer needed does.
             if crew
                 .iter()
                 .any(|m| m.body != from.body && holder(m.body) && !leaving(self, tree, m))
             {
                 self.hand_overs.remove(&a);
+                if !goes {
+                    let ask = Ask {
+                        soul: from.soul,
+                        intent: from.intent,
+                        at: now,
+                    };
+                    let mut tr = tree.frozen();
+                    let start = self.activities.stream.len();
+                    let left =
+                        self.leave_member(&mut tr, &mut b.runner.controller, ask, from.body, a);
+                    if left.is_ok() {
+                        let by = (now, Actor::Soul(from.soul), Cause::Intent(from.intent));
+                        self.drop_grip(&mut tr, a, from.body, now, by);
+                        self.collect(None);
+                        *tree = tr;
+                        self.holds_asked.remove(&a);
+                        // It holds nothing now and is an idle member: the place passed over for it is tried again
+                        // at once, and the build walks an idle member out of a part's way as it always does.
+                        self.holds_released.insert(from.body);
+                    } else {
+                        self.activities.stream.truncate(start);
+                        self.activities.next = tree.next();
+                    }
+                }
                 continue;
             }
             let c = &b.runner.controller;
@@ -4324,6 +4377,10 @@ impl Engine {
                         .min_by_key(|(d, m, _, _)| (*d, m.intent))
                         .map(|(_, m, side, at)| (m.clone(), side, at));
                     let Some((m, side, at)) = free else {
+                        // A holder in the way has its reason said already: the put refused for it names it.
+                        if !goes {
+                            continue;
+                        }
                         wanted.get_or_insert_with(|| {
                             refusal(
                                 "member.holder-wanted",
@@ -5030,8 +5087,40 @@ impl Engine {
                 None => asm.tested(crew, &r),
             };
             let cause = crate::assembly::Stall::of(tested);
+            // #9230: the body in the way is a member that only holds a seated part of this build. It will not walk
+            // off by itself, so its hold is asked to change hands ([`Engine::hand_overs`]): a free member takes it at
+            // once; with none free for [`HOLDER_IN_WAY`], this crew sets its part down, and one of its two does.
+            let in_way = match tested {
+                Some(sim::activity::Tested::Body(body)) => self
+                    .activities
+                    .holder(body)
+                    .filter(|a| {
+                        self.kept_hold(tree, parent, *a)
+                            .is_some_and(|h| h.holds.iter().any(|g| g.body == body))
+                    })
+                    .map(|a| (a, body)),
+                _ => None,
+            };
+            let held_up = match in_way {
+                Some((a, body)) => {
+                    let sticky = self.holds_asked.get(&a).is_some_and(|x| x.0 == body && x.2);
+                    self.holds_asked.insert(a, (body, now, sticky));
+                    let since = self.holders_in_way.entry(crew).or_insert((body, now));
+                    if since.0 != body {
+                        *since = (body, now);
+                    }
+                    now - since.1 >= HOLDER_IN_WAY
+                }
+                None => {
+                    self.holders_in_way.remove(&crew);
+                    false
+                }
+            };
             let asm = self.asm.as_mut().ok_or_else(stale)?;
-            if given_up.is_some() || asm.stalls(crew, now, cause, off, skills::route::AT_SPOT) {
+            if given_up.is_some()
+                || held_up
+                || asm.stalls(crew, now, cause, off, skills::route::AT_SPOT)
+            {
                 // Refused where it is, the crew holds on: a put given up may have its way clear by now, so it is asked
                 // again. Not while its landing is still being judged, which is no refusal.
                 if let Err(why) = act(self, Verb::SetDown, BTreeMap::new()) {
@@ -5050,9 +5139,15 @@ impl Engine {
                 // Where the body in the way stood at that refusal, when the reason names one (#8717 part 2). One of the
                 // build's own members, in this crew or not, is not waited for: the world itself walks
                 // one with empty hands out of the way where it can, and nothing sends another anywhere.
+                // #9230: but a member that only holds is: its hold changes hands and it steps clear, and the place is
+                // tried again once it has.
+                if let Some((a, body)) = in_way {
+                    self.holds_asked.insert(a, (body, now, true));
+                }
+                self.holders_in_way.remove(&crew);
                 let stood = match (tested, given_up) {
                     (Some(sim::activity::Tested::Body(body)), _)
-                        if members.iter().any(|m| m.body == body) =>
+                        if members.iter().any(|m| m.body == body) && in_way.is_none() =>
                     {
                         None
                     }
