@@ -1325,9 +1325,7 @@ impl Ladder {
         {
             return Rest::Room;
         }
-        let near = |p: Vec3| {
-            about.is_none_or(|(c, most)| len(c, p) <= most.max(len(c, at)))
-        };
+        let near = |p: Vec3| about.is_none_or(|(c, most)| len(c, p) <= most.max(len(c, at)));
         let goal = about.map_or(at, |(c, _)| c);
         if self
             .step_out(runner, town, (who, order, speed), goal, &taken, near)

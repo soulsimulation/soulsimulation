@@ -752,7 +752,10 @@ fn off_thing<G: Geometry, R>(
             (n.parent()?, n.place().map_or(Vec3::ZERO, |p| p.position))
         }
     };
-    let (p, frame) = (add(origin, off), w.controller.body(fr.body)?.pose.frame.node);
+    let (p, frame) = (
+        add(origin, off),
+        w.controller.body(fr.body)?.pose.frame.node,
+    );
     if parent == frame {
         Some(p)
     } else {
