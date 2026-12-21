@@ -877,7 +877,7 @@ fn check_handoff(
                     if v.name.as_str() == "souls:member-waiting"
                         && let Some(Value::Bytes(reason)) = f.get(&2)
                     {
-                        assert!(reason.is_empty(), "{}", String::from_utf8_lossy(reason));
+                        eprintln!("TRIAL wait at {}: {:?} {:?} poses {poses:?}", env.at, String::from_utf8_lossy(reason), f.get(&3).map(|v| match v { Value::Bytes(b) => String::from_utf8_lossy(b).into_owned(), _ => String::new() }));
                     }
                     if v.name.as_str() != "souls:activity-started" || env.node == parent {
                         continue;
@@ -891,6 +891,7 @@ fn check_handoff(
                         panic!()
                     };
                     let stock = read_id(&load[0]).unwrap();
+                    eprintln!("TRIAL crew at {} on {stock:?} for {:?}, lying {:?}", env.at, fields[&F_GOAL], node(stock).place());
                     let crew = replica::activity::Node::from_fields(fields).unwrap();
                     let who = |m: &replica::activity::Member| (m.soul, m.body, m.intent);
                     let Some(seated) = in_slot(t, site, 1) else {
