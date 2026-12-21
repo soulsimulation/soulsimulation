@@ -1283,3 +1283,136 @@ fn places_asked_for_every_tick_do_not_hold_a_read_again_at_the_front() {
     w.judge(&none, false);
     as_a_start_reads(&w);
 }
+
+/// R2's reading aids, never to be committed: a wall put between a standing table's side and the ground it is taken from.
+#[test]
+fn r2_a_wall_put_between_a_seat_and_its_ground() {
+    for thick in [100, 200] {
+        for gap in [0, 100, 200, 300, 400] {
+            let things = [
+                wall("thin", [0, -9_000], [4_000, thick / 2]),
+                table([0, 840 + gap], 0),
+            ];
+            let mut w = World::new(&things);
+            let it = w.id("it");
+            let show = |w: &World, what: &str| {
+                let p = w.slots.places_of(it).find(|p| p.place.slot == 1).cloned().unwrap();
+                let s = p.stand().unwrap();
+                eprintln!(
+                    "R2W thick {thick} gap {gap} {what}: offered {:?}, side 1's seat z {} mm, stand ({}, {}) mm{}",
+                    w.offered(), p.point.z / 1000, s.x / 1000, s.z / 1000,
+                    if s.z < -thick * 500 - 1 { "  BEYOND A WALL AT 0" } else { "" }
+                );
+            };
+            show(&w, "wall far off     ");
+            w.put("thin", [0, -thick / 2]);
+            show(&w, "wall put there   ");
+            show(&w.opened_again(), "then opened again");
+            w.put("thin", [0, -9_000]);
+            show(&w, "wall away again  ");
+        }
+    }
+}
+
+#[test]
+#[ignore = "R2's list"]
+fn r2_eden_list() {
+    use std::sync::Arc;
+    let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").unwrap()).unwrap();
+    let mut found = Vec::new();
+    entries_in(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds")), &mut found);
+    let kinds: Vec<(String, Json)> = found.iter().map(|(k, _, v)| (k.clone(), v.clone())).collect();
+    let texts: Vec<(String, String)> = found.iter().map(|(k, t, _)| (k.clone(), t.clone())).collect();
+    let prepared = crate::courses::facts(&text, &kinds, |_| {}).expect("the courses step");
+    let im = import_eden::load_with(&prepared, &texts).expect("Eden loads");
+    let names: BTreeMap<Id, String> = im.nodes.iter().map(|(n, i)| (*i, n.clone())).collect();
+    let header = import_eden::header(im.nodes["world"], &im.rules).unwrap();
+    let doors = sim::links::Doors::new(header, im.rules, im.tree.to_state().next);
+    let mut town = Town::new(im.tree, im.nodes["ground"], doors).unwrap();
+    let standard = replica::kinds::sizes::Size::Standard;
+    town.prepare_classes(replica::kinds::sizes::Size::ALL.into_iter().filter(|s| *s != standard)).unwrap();
+    town.set_entry(Vec3::ZERO);
+    let places = crate::places::register(&mut town, &kinds).0;
+    let offered: Vec<bool> = places.iter()
+        .map(|p| crate::places::ground_at(&mut town, p) != crate::places::Ground::Nothing).collect();
+    let rises: Vec<bool> = {
+        let split = town.split(1);
+        let shared = split.shared;
+        use sim::mover::Floors;
+        let build = sim::controller::Build::STANDARD;
+        places.iter().map(|p| {
+            let Some(floor) = shared.for_build(build).and_then(|f| f.get(&p.floor)) else { return true };
+            let around = Arc::new(sim::slots::Around {
+                own: crate::places::footprint(shared.tree, p.thing, p.floor),
+                places: places.iter().filter(|o| o.thing == p.thing).cloned().collect(),
+            });
+            sim::slots::rises_out(&shared, floor, p, 0, sim::controller::Stance::Sit, p.thing, build, false, around)
+                .unwrap_or(false)
+        }).collect()
+    };
+    let view = town.view();
+    let tree = view.tree;
+    let under = |thing: Id, top: Id| tree.handle(thing).zip(tree.handle(top))
+        .and_then(|(h, f)| sim::ground::scene::solids_under(tree, h, f).ok()).unwrap_or_default();
+    // Raw boxes, never grown: does the step from `a` to `b` meet one (sampled every 10 mm), and is `b` in it.
+    let within = |s: &sim::ground::scene::Solid, p: [i64; 2]| {
+        let (mut l, mut r) = (true, true);
+        for i in 0..4 {
+            let (a, b) = (s.ring[i], s.ring[(i + 1) % 4]);
+            let c = i128::from(b[0] - a[0]) * i128::from(p[1] - a[1]) - i128::from(b[1] - a[1]) * i128::from(p[0] - a[0]);
+            l &= c >= 0;
+            r &= c <= 0;
+        }
+        l || r
+    };
+    let mut cache: BTreeMap<Id, Vec<sim::ground::scene::Solid>> = BTreeMap::new();
+    for (i, p) in places.iter().enumerate() {
+        let top = view.buildings().iter().find(|b| b.floors.contains_key(&p.floor)).map_or(p.floor, |b| b.thing);
+        let floor_y = p.point.y - p.place.height;
+        let own = under(p.thing, top);
+        let all = cache.entry(top).or_insert_with(|| under(top, top));
+        let near: Vec<_> = all.iter().filter(|s| {
+            s.y1 > floor_y + 220_000 && s.y0 < floor_y + 1_750_000
+                && s.ring.iter().map(|c| c[0]).min().unwrap() < p.point.x + 2_500_000
+                && s.ring.iter().map(|c| c[0]).max().unwrap() > p.point.x - 2_500_000
+                && s.ring.iter().map(|c| c[1]).min().unwrap() < p.point.z + 2_500_000
+                && s.ring.iter().map(|c| c[1]).max().unwrap() > p.point.z - 2_500_000
+                && !own.iter().any(|o| o.ring == s.ring && o.y0 == s.y0 && o.y1 == s.y1)
+        }).cloned().collect();
+        let to = [p.point.x, p.point.z];
+        // The first box met on the way from `a`, stopping at the thing's own; boxes the seat lies in are passed.
+        let met = |a: [i64; 2]| {
+            let n = ((((a[0] - to[0]) as f64).hypot((a[1] - to[1]) as f64)) / 10_000.0).ceil().max(1.0) as i64;
+            for k in 0..=n {
+                let at = [a[0] + (to[0] - a[0]) * k / n, a[1] + (to[1] - a[1]) * k / n];
+                if own.iter().any(|s| within(s, at)) { return None; }
+                if let Some(j) = near.iter().position(|s| within(s, at) && !within(s, to)) { return Some(j); }
+            }
+            None
+        };
+        let stand = p.stand().unwrap();
+        let kind = tree.handle(p.thing).and_then(|h| tree.node(h)).map(|n| n.kind().as_str().split('@').next().unwrap().to_owned()).unwrap();
+        let key = format!("{} {} {kind}", names.get(&p.thing).cloned().unwrap_or_default(), p.place.slot);
+        eprintln!(
+            "R2P|{key}|seat {},{}|stand {},{}|{} mm|offered {}|rises {}|met {}",
+            to[0] / 1000, to[1] / 1000, stand.x / 1000, stand.z / 1000,
+            sim::spots::flat(stand, p.point) / 1000, offered[i], rises[i],
+            met([stand.x, stand.z]).map_or("nothing".into(), |j| format!("{:?} y {}..{}", near[j].ring.map(|c| c.map(|v| v / 1000)), (near[j].y0 - floor_y) / 1000, (near[j].y1 - floor_y) / 1000)),
+        );
+        if !offered[i] {
+            // Every standable point round it on a 50 mm grid, with whether the raw step is clear.
+            let (mut clear, mut stands) = (Vec::new(), 0);
+            for a in -32..=32_i64 { for b in -32..=32_i64 {
+                let q = Vec3::new(p.point.x + a * 50_000, floor_y, p.point.z + b * 50_000);
+                let Some(q) = view.stand_near(p.floor, q, 1, None) else { continue };
+                stands += 1;
+                if met([q.x, q.z]).is_none() {
+                    clear.push((sim::spots::flat(q, p.point) / 1000, view.in_passage(p.floor, q), view.sealed(p.floor, q), q.x / 1000, q.z / 1000));
+                }
+            } }
+            clear.sort();
+            eprintln!("R2N|{key}|{stands} standable within 1.6 m; raw step clear from {}: nearest {:?}; nearest out of a passage {:?}",
+                clear.len(), clear.first(), clear.iter().find(|c| !c.1));
+        }
+    }
+}
