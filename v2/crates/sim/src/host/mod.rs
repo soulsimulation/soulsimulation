@@ -2437,7 +2437,6 @@ impl Runner {
         // Wading ground and water, the standard class's only (#3225).
         let wet = [crate::gaits::Ground::Wading, crate::gaits::Ground::Water]
             .map(|g| town.surfaces_on(replica::kinds::sizes::Size::Standard, g));
-        std::mem::swap(&mut self.controller.staying, &mut self.staying);
         let stepped = self.controller.step_in(
             move |_, size, ground| {
                 if ground != crate::gaits::Ground::Dry {
@@ -2458,7 +2457,6 @@ impl Runner {
             joint,
             Some(&town.tree),
         );
-        std::mem::swap(&mut self.controller.staying, &mut self.staying);
         refused.extend(stepped.refused);
         for (&who, &(_, order)) in &self.asks {
             if !self.granted.contains_key(&who) && self.controller.return_timed_out(who, order) {
