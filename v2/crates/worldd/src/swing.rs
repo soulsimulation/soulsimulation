@@ -112,7 +112,7 @@ pub fn swung(
 }
 
 /// Point `p` of node `from`'s frame in the frame `to` stands at in the root's.
-fn into(tree: &Tree, from: Id, p: Vec3, to: &Xform) -> Option<Vec3> {
+pub(crate) fn into(tree: &Tree, from: Id, p: Vec3, to: &Xform) -> Option<Vec3> {
     let h = tree.handle(from)?;
     let world = xform_to(tree, h, tree.root()).ok()?.point(p).ok()?;
     let [w, x, y, z] = to.rot.parts();

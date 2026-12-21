@@ -8,12 +8,16 @@
 // `kind.face-own-while-linked`), and one without draws the words of the one linked thing that has some. So one hop only:
 // a display that follows a following display finds no words there, and a loop finds none anywhere.
 
+import { deckSlide } from '../gen-mesh/kits/slide.ts';
+
 /** A following face: the key its words are kept under (`<link>.<field>`), the link, the source's field, and the number
  *  of the display's own text field it shows while it follows nothing (none: off). */
 export type Follow = { key: string; link: string; field: string; else?: number };
 /** What the page knows of a kind for this: its text fields by name, and its following faces. */
-export type FollowKind = { textFields?: Record<string, number>; follows?: Follow[] };
-type NodeLike = { id: string; kind: string; links?: [string, string][]; texts?: Record<number, string | null>; gone?: true };
+/** `decks` (#9129): each text field that holds a deck, by its number, with the number of the int field that says which
+ *  slide is shown: a face that follows the field draws that slide, as the source's own face does. */
+export type FollowKind = { textFields?: Record<string, number>; follows?: Follow[]; decks?: Record<number, number> };
+type NodeLike = { id: string; kind: string; links?: [string, string][]; texts?: Record<number, string | null>; fields?: Record<number, unknown>; gone?: true };
 
 /** Why a following face is off, or what it shows: `shown` (a linked thing's words), `display.own` (its own, with a link
  *  at it: it is followed, or was tied without clearing). */
@@ -43,7 +47,7 @@ export function followedText(n: NodeLike, f: Follow, nodeOf: (id: string) => Nod
     const kind = kindOf(source.kind), k = kind?.textFields?.[f.field];
     if (k === undefined) continue;
     named++;
-    const words = source.texts?.[k];
+    const slide = kind?.decks?.[k], words = slide === undefined ? source.texts?.[k] : deckSlide(source.texts?.[k], source.fields?.[slide]);
     if (words !== undefined) having.push({ id, words });
     // empty, and tied to another thing through a following face of its own: it follows, and is not read through
     else if (kind?.follows?.some((g) => ends(source, linkType(source.kind, g.link)).some((o) => o !== n.id))) follows = id;

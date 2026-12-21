@@ -242,8 +242,8 @@ impl Source for Withheld<'_> {
             .iter()
             .map(|h| {
                 // A record rewritten for an asker is served from those made; the real one it replaces never is.
-                if let Some(b) = self.withhold.made(self.asker, h) {
-                    return Ok(b.clone());
+                if let Some(b) = self.withhold.made(tree, self.asker, h) {
+                    return Ok(b);
                 }
                 if self.redaction.is_some_and(|r| r.replaced(h)) {
                     return Ok(Vec::new());
@@ -453,6 +453,254 @@ mod tests {
                 full.record(k).is_some(),
                 "the creator's copy holds the building's children"
             );
+        }
+    }
+
+    /// #9213: a thing in the open lists a link to a token beside it, one to a floor of a closed building and one to
+    /// another thing in the open. A Soul's copy never names the floor, and names the token until it is put in the
+    /// building and again once it is taken out; the link to the thing in the open stays throughout, and the creator's
+    /// copy holds all of it. A copy from before the token was hidden, two whose syncs the hiding came in the middle of
+    /// (the open thing changed too, so the record each asks for is an older one) and one begun after end the same.
+    #[test]
+    fn a_link_to_a_thing_in_a_closed_container_is_left_out_of_a_souls_copy_while_it_is_inside() {
+        use replica::effects::{
+            Body, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest, TransferRec,
+        };
+        use replica::encode::Name;
+        use replica::pose::{Frame, Pose, Quat, Support, Vec3};
+        use replica::world_model::{Audience, End};
+        let generated = testworld::generate(1, 8).expect("the synthetic world");
+        let mut im = import_eden::load(&generated.text).expect("the imported world");
+        let building = im.nodes["building"];
+        let root = im.tree.node(im.tree.root()).unwrap().id();
+        let header = import_eden::header(root, &im.rules).unwrap();
+        let b = im.tree.handle(building).unwrap();
+        let ground = im.tree.node(b).unwrap().parent().unwrap();
+        let kind = plain(im.tree.node(b).unwrap().kind().as_str()).to_owned();
+        let named = |h| im.tree.node(h).unwrap().id();
+        let floor = named(im.tree.children(b).unwrap()[0]);
+        let mut beside = im
+            .tree
+            .children(im.tree.handle(ground).unwrap())
+            .unwrap()
+            .iter()
+            .map(|h| named(*h))
+            .filter(|id| *id != building);
+        let [open, other, token] =
+            [(); 3].map(|()| beside.next().expect("three things in the open"));
+        let id = |n: u64| Id::new(root.scope(), 9_213_000 + n).unwrap();
+        let link = |n, a, b, owner| Change::Link {
+            link: id(n),
+            ty: Name::new("eden:tag").unwrap(),
+            ends: [a, b],
+            owner,
+            audience: Audience::Everyone,
+        };
+        let entry = |node, body| Effect {
+            envelope: Envelope {
+                sequence: 0,
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node,
+            },
+            body,
+            events: None,
+            rest: Rest::new(),
+        };
+        let changes = |node, cs: Vec<Change>| {
+            let rec = |change| ChangeRec {
+                change,
+                rest: Rest::new(),
+            };
+            entry(node, Body::Changes(cs.into_iter().map(rec).collect()))
+        };
+        // The token carried from where it is into `to`: a leave and an arrive.
+        let carried = |n, to| {
+            let pose = Pose {
+                frame: Frame {
+                    node: to,
+                    slot: None,
+                },
+                position: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: to,
+                    height: 0,
+                },
+            };
+            let leave = TransferRec::Leave {
+                transfer: id(n),
+                node: token,
+                lineage: header.lineage,
+                zone: header.zone,
+                pose,
+            };
+            let arrive = TransferRec::Arrive {
+                transfer: id(n),
+                carried: Vec::new(),
+            };
+            [
+                entry(token, Body::Transfer(leave)),
+                entry(to, Body::Transfer(arrive)),
+            ]
+        };
+        let apply = |tree: &mut Tree, kept: &mut Records, mut effects: Vec<Effect>| {
+            for (n, e) in (tree.next()..).zip(&mut effects) {
+                e.envelope.sequence = n;
+            }
+            let effects = effects.iter().map(Effect::to_value).collect();
+            let part = Value::Map(BTreeMap::from([
+                (1, Value::Bytes(header.hash().to_bytes())),
+                (2, Value::Array(effects)),
+            ]));
+            let part = Part::read(&encode(&part).unwrap()).unwrap();
+            tree.apply(&header, &part).expect("applied");
+            kept.keep(&tree.seal().expect("sealed"));
+        };
+        let has = |bytes: &[u8], id: Id| {
+            let id = encode(&id.to_value()).unwrap();
+            bytes.windows(id.len()).any(|w| w == id)
+        };
+        // How many records of a copy name `id`.
+        let naming = |copy: &sync::Copy, id: Id| {
+            let held = copy.reach().unwrap();
+            let named = |h: &&Vec<u8>| copy.record(h).is_some_and(|r| has(r, id));
+            held.iter().filter(named).count()
+        };
+        // One sync of `copy` for `asker` at `version`, from the top.
+        let sync = |tree: &Tree,
+                    kept: &Records,
+                    w: &mut Withhold,
+                    version,
+                    asker,
+                    copy: &mut sync::Copy| {
+            let served = Served {
+                tree,
+                records: kept,
+            };
+            let mut read = |h: &[u8]| Some(kept_record(kept, tree, h));
+            w.prepare(tree, version, asker, &mut read);
+            let mut src = Withheld {
+                served,
+                withhold: w,
+                redaction: w.redaction(asker),
+                asker,
+            };
+            copy.sync(&[root], &mut src).expect("the sync finishes");
+        };
+
+        let mut kept = Records::default();
+        kept.keep(&im.tree.seal().unwrap());
+        let ties = vec![
+            link(1, open, floor, End::First),
+            link(2, floor, open, End::Second),
+            link(4, open, other, End::First),
+            link(5, open, token, End::First),
+        ];
+        let its_own = changes(floor, vec![link(3, floor, open, End::First)]);
+        apply(&mut im.tree, &mut kept, vec![changes(open, ties), its_own]);
+        let rule = parse(r#"{"closed": {"audience": {"rule": "creator"}, "fields": []}}"#).unwrap();
+        let mut w = Withhold::new(Closed::of(&[(kind, rule)]));
+        let soul = Some(Actor::Soul(Id::new(Scope([9; 16]), 1).unwrap()));
+        let creator = Some(Actor::Creator(Id::new(Scope([9; 16]), 2).unwrap()));
+        // What a Soul's copy and the creator's say of each link, with the token in the open or inside.
+        let look = |tree: &Tree, copy: &sync::Copy, full: &sync::Copy, token_seen: bool| {
+            for (n, seen) in [
+                (1, false),
+                (2, false),
+                (3, false),
+                (4, true),
+                (5, token_seen),
+            ] {
+                assert_eq!(naming(copy, id(n)), usize::from(seen), "link {n}");
+                assert_eq!(naming(full, id(n)), 1, "the creator's link {n}");
+            }
+            assert_eq!(naming(copy, floor), 0, "the floor is named nowhere");
+            assert_eq!(naming(copy, token) > 0, token_seen, "the token");
+            assert!(tree.handle(token).is_some());
+        };
+        let (mut before, mut cut, mut late, mut full) = Default::default();
+        sync(&im.tree, &kept, &mut w, 1, soul, &mut before);
+        sync(&im.tree, &kept, &mut w, 1, creator, &mut full);
+        look(&im.tree, &before, &full, true);
+        // Two other syncs begin: each is told the top's hash, and asks for the rest after the token is put away.
+        let begin = |tree: &Tree, kept: &Records, w: &Withhold, copy: &mut sync::Copy| {
+            let mut src = Withheld {
+                served: Served {
+                    tree,
+                    records: kept,
+                },
+                withhold: w,
+                redaction: w.redaction(soul),
+                asker: soul,
+            };
+            let top = src.hashes(&[root]).unwrap();
+            let top = top.into_iter().map(|h| h.map(Hash::to_bytes)).collect();
+            sync::Copy::compare(copy, &[root], top)
+        };
+        let finish =
+            |tree: &Tree, kept: &Records, w: &Withhold, copy: &mut sync::Copy, mut half| {
+                let mut src = Withheld {
+                    served: Served {
+                        tree,
+                        records: kept,
+                    },
+                    withhold: w,
+                    redaction: w.redaction(soul),
+                    asker: soul,
+                };
+                loop {
+                    let asked = copy.ask(&mut half, usize::MAX);
+                    if asked.is_empty() {
+                        break;
+                    }
+                    let got = src.records(&asked).unwrap();
+                    assert!(
+                        !got.iter().any(|r| has(r, token)),
+                        "a record from before the token was hidden is not given after"
+                    );
+                    copy.take(&mut half, &asked, got).unwrap();
+                }
+                copy.finish(half).unwrap();
+            };
+        let half = begin(&im.tree, &kept, &w, &mut cut);
+        let last = begin(&im.tree, &kept, &w, &mut late);
+
+        let mut hide = carried(6, building).to_vec();
+        hide.push(changes(open, vec![link(7, open, other, End::First)]));
+        apply(&mut im.tree, &mut kept, hide);
+        // The first goes on before the Soul's redaction is made again: the record it asks for is one of its current
+        // redaction, older than the tree. The second goes on after, and asks for a past one.
+        finish(&im.tree, &kept, &w, &mut cut, half);
+        sync(&im.tree, &kept, &mut w, 2, soul, &mut before);
+        sync(&im.tree, &kept, &mut w, 2, creator, &mut full);
+        look(&im.tree, &before, &full, false);
+        finish(&im.tree, &kept, &w, &mut late, last);
+        let mut after = sync::Copy::default();
+        sync(&im.tree, &kept, &mut w, 2, soul, &mut cut);
+        sync(&im.tree, &kept, &mut w, 2, soul, &mut late);
+        sync(&im.tree, &kept, &mut w, 2, soul, &mut after);
+        for copy in [&before, &cut, &late] {
+            assert_eq!(copy.roots(), after.roots());
+            assert_eq!(copy.reach().unwrap(), after.reach().unwrap());
+        }
+
+        apply(&mut im.tree, &mut kept, carried(8, ground).to_vec());
+        for (asker, copy) in [
+            (soul, &mut before),
+            (soul, &mut cut),
+            (soul, &mut late),
+            (soul, &mut after),
+            (creator, &mut full),
+        ] {
+            sync(&im.tree, &kept, &mut w, 3, asker, copy);
+        }
+        look(&im.tree, &before, &full, true);
+        for copy in [&cut, &late, &after] {
+            assert_eq!(copy.roots(), before.roots());
+            assert_eq!(copy.reach().unwrap(), before.reach().unwrap());
         }
     }
 
