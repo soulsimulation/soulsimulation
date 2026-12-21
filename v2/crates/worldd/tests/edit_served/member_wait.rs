@@ -150,6 +150,21 @@ fn a_part_a_body_stands_over_is_waited_for_by_name() {
     waits("member-wait-pickup", Some((Blocker::Pickup, nowhere)));
 }
 
+/// #8143: the same with a member of the build that is not to lift the part. Nothing sends it off, so the place waits
+/// and says whose body it is; the part is taken when that member has left and walked away.
+#[test]
+fn a_part_an_idle_member_stands_over_is_waited_for_by_name() {
+    let nowhere = Way {
+        from: Vec3::ZERO,
+        to: Vec3::ZERO,
+        other: Vec3::ZERO,
+    };
+    waits(
+        "member-wait-pickup-member",
+        Some((Blocker::Pickup, nowhere)),
+    );
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Blocker {
     Thing,
@@ -390,7 +405,9 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let parent = created_by(&w, &got.entries, "mars:carry_activity@");
     let mut cursor = logged_all(&w).len();
     // The body in the way is no member: a sixth Soul walks there before anyone joins.
-    let mut stranger_hand = Hand::new(&socket, &w, w.souls[5]);
+    // `-member`: the last of the build's own, before it joins.
+    let own = tag.ends_with("-member");
+    let mut stranger_hand = Hand::new(&socket, &w, w.souls[if own { 3 } else { 5 }]);
     let stranger_at = match (blocker, beside) {
         (Some(Blocker::Body), Some(at)) => at,
         // Where the crew's second carrier would come to stand with the part lifted.
@@ -461,6 +478,10 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             assert_eq!(said_on(&w, parent).as_ref(), Some(&said), "{tag}");
         }
         assert_eq!(body_at(&w, stranger), stood, "{tag}: the body is not moved");
+        if own {
+            let got = stranger_hand.act("activity:leave", parent, BTreeMap::new());
+            assert_eq!(got.kind, 1, "{tag}: {got:?}");
+        }
         stranger_hand.walk_to(w.ground, point(-10_000_000, -2_000_000));
         seated_in(&w, parent, stock, (site, target), tag);
         return blocked_by.expect("a blocked build").1;
