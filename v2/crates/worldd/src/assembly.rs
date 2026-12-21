@@ -1514,6 +1514,7 @@ fn others(
     closed: &dyn Fn(&str) -> bool,
     around: &Around,
 ) -> Option<Vec<Other>> {
+        let _span = crate::assembly::Span9239::new("others");
     let g = tree.handle(ground)?;
     let (mut out, mut stack) = (Vec::new(), vec![(g, None)]);
     while let Some((h, within)) = stack.pop() {
@@ -2851,17 +2852,23 @@ pub fn fed_from<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>) -> Option<(V
     r
 }
 /// A span of the builds' work, written as it ends.
-pub struct Span9239(std::time::Instant, String);
+pub struct Span9239(std::time::Instant, i64, String);
+/// The processor time this thread has used, µs.
+pub fn cpu_9239() -> i64 {
+    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) };
+    t.tv_sec as i64 * 1_000_000 + t.tv_nsec as i64 / 1000
+}
 impl Span9239 {
     pub fn new(name: impl Into<String>) -> Self {
-        Span9239(std::time::Instant::now(), name.into())
+        Span9239(std::time::Instant::now(), cpu_9239(), name.into())
     }
 }
 impl Drop for Span9239 {
     fn drop(&mut self) {
         let us = self.0.elapsed().as_micros();
-        if us > 200 {
-            note_9239(&format!("SPAN {us} {}", self.1.replace(' ', "_")));
+        if us > 150 {
+            note_9239(&format!("SPAN {us} {} {}", cpu_9239() - self.1, self.2.replace(' ', "_")));
         }
     }
 }
@@ -3397,6 +3404,7 @@ impl Assembly {
     }
 
     fn aim(&mut self, tree: &Tree, activity: Id, ground: Id) -> R<()> {
+        let _span = crate::assembly::Span9239::new("aim");
         self.seating.ground = ground;
         self.seating.audience = tree
             .handle(activity)
@@ -4063,6 +4071,7 @@ impl Assembly {
         feed: Option<&Feed<Tree>>,
         around: &Around,
     ) -> R<(Vec<Effect>, Vec<Walk>)> {
+        let _span = crate::assembly::Span9239::new("put");
         self.approaches.remove(&activity);
         self.searched = None;
         let part = *self
@@ -4566,6 +4575,7 @@ impl Assembly {
         // nor counted as standing where it goes (#5528): left out here, each judged just below; everyone is counted
         // again when its track ends ([`Assembly::due`]).
         let walking: Vec<Id> = carriers.iter().map(|c| c.body).collect();
+        let _check = Span9239::new("from-check_by-on");
         self.seating
             .check_by(
                 tree,
@@ -5282,6 +5292,7 @@ impl Assembly {
         now: Micros,
         radius: &dyn Fn(Id) -> i64,
     ) {
+        let _span = crate::assembly::Span9239::new("due");
         let ended: Vec<Id> = self
             .setting
             .iter()

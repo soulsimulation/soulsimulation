@@ -1888,6 +1888,7 @@ fn bay_fixed(
     but: Id,
     floor: i64,
 ) -> Option<Fixed> {
+        let _span = crate::assembly::Span9239::new("bay_fixed");
     let fixed = Fixed::of(tree, ground).ok()?;
     let (mut quads, mut heights) = (fixed.quads, fixed.heights);
     let (bh, gh) = (tree.handle(bay)?, tree.handle(ground)?);
