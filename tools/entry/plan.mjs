@@ -6,6 +6,10 @@
 //   node tools/entry/plan.mjs --check         say whether those files are as this writes them; exit 1 if not
 //   node tools/entry/plan.mjs --bays <n> [--deck-mm <mm>] [--stair <bay>:<l|r> | --stair none] [--kind <ns:name>]
 //                                             print one row's entry
+//   node tools/entry/plan.mjs --bays <n> --storeys 2 [--kind <ns:name>]
+//                                             print a row of two storeys on the 6.1 m frame (#9142): storey 1 as the
+//                                             one-storey row has it, then storey 2's high beams, joists and sheets;
+//                                             no stair (the frames' ladders reach both decks)
 //   Add --joined --kind <creator:name> to admit a build activity under a kind in your own namespace.
 //
 // A row of n bays has n + 1 frames: each bay's beams meet the frame before it at its front seats and the frame after it
@@ -25,12 +29,12 @@ import {joinErrors, loadDir, validateEntry} from './format.mjs';
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const DIR = 'content/kinds/construction';
 
-export const PARTS = Object.freeze({frame: 'mars:rack_upright_12ft', beam: 'mars:deck_beam', joist: 'mars:two_by_four', sheet: 'mars:plywood_sheet', flight: 'mars:stair_flight'});
+export const PARTS = Object.freeze({frame: 'mars:rack_upright_12ft', tall: 'mars:rack_upright_6m', beam: 'mars:deck_beam', joist: 'mars:two_by_four', sheet: 'mars:plywood_sheet', flight: 'mars:stair_flight'});
 /** One bay's layout, mm, as `mars:deck_bay` lays it out: frames 2.896 m apart, beams at ±572 (the frame's posts), the
  *  joists' and sheets' places along the bay from its middle, the stair's place along it. */
 export const BAY = Object.freeze({length: 2896, side: 572, joists: [-1172, -572, -2, 578, 1178], sheets: [-612, 607], stair: -717});
 /** The library's rows, written by `node tools/entry/plan.mjs`. */
-export const ROWS = Object.freeze([{bays: 2, file: `${DIR}/deck_row_2.json`}, {bays: 3, file: `${DIR}/deck_row_3.json`}]);
+export const ROWS = Object.freeze([{bays: 2, file: `${DIR}/deck_row_2.json`}, {bays: 3, file: `${DIR}/deck_row_3.json`}, {bays: 2, storeys: 2, file: `${DIR}/deck_row_2_storey_2.json`}]);
 /** The plans whose ground marks this writes besides the rows (their places are their own). */
 export const MARKED = Object.freeze([`${DIR}/rack_bay.json`, `${DIR}/deck_bay.json`]);
 
@@ -66,10 +70,19 @@ function buildChild(kinds) {
   return {kind, most: 1};
 }
 
-/** One row of deck bays as a plan entry. `stair` is `{bay, side}` or null. Joined rows use a creator's own namespace. */
-export function deckRow({bays, deckMm = 1800, stair = {bay: 1, side: 'l'}, joined = false,
-  kind = joined ? undefined : `mars:deck_row_${bays}`, kinds = libraryKinds()}) {
+/** One row of deck bays as a plan entry. `stair` is `{bay, side}` or null. Joined rows use a creator's own namespace.
+ *  With `storeys` 2 the frames are the tall kind and each bay gets a second deck on the frame's fourth beam level: its
+ *  two high beams, joists and sheets, every one after all of storey 1 (the upper sheets are laid from the deck below).
+ *  It gets no low beam there: storey 1's two levels brace the frame, and a beam half a metre over the first deck would
+ *  cross the floor the upper sheets' carriers stand on. The tall frame's ladder to the second deck is on its front
+ *  face only, since it starts at the ground and a deck beside that face would lie across it: the first frame stands a
+ *  half turn round, so the row's two end frames have it on their outer faces. An interior frame still has a
+ *  ladder through a first deck. The plan does not control which ladder a walker takes. */
+export function deckRow({bays, storeys = 1, deckMm = 1800, stair = storeys === 1 ? {bay: 1, side: 'l'} : null, joined = false,
+  kind = joined ? undefined : `mars:deck_row_${bays}${storeys === 1 ? '' : `_storey_${storeys}`}`, kinds = libraryKinds()}) {
   if (!(Number.isSafeInteger(bays) && bays >= 1)) fail('bays is a whole number from 1');
+  if (storeys !== 1 && storeys !== 2) fail('storeys is 1 or 2');
+  if (storeys === 2 && stair) fail('a row of two storeys has no stair: its frames\' ladders reach both decks');
   if (joined) {
     if (typeof kind !== 'string') fail('joined rows require an explicit kind in your own namespace');
     const ns = kind.split(':')[0];
@@ -77,9 +90,13 @@ export function deckRow({bays, deckMm = 1800, stair = {bay: 1, side: 'l'}, joine
       fail(`${ns}: is reserved or in the library; use your own namespace for joined rows`);
     }
   }
-  const [frame, beam, joist, sheet, flight] = ['frame', 'beam', 'joist', 'sheet', 'flight'].map(p => ({kind: PARTS[p], entry: need(kinds, PARTS[p])}));
+  const [frame, beam, joist, sheet, flight] = [storeys === 2 ? 'tall' : 'frame', 'beam', 'joist', 'sheet', 'flight'].map(p => ({kind: PARTS[p], entry: need(kinds, PARTS[p])}));
   if (stair && !(Number.isSafeInteger(stair.bay) && stair.bay >= 1 && stair.bay <= bays && ['l', 'r'].includes(stair.side))) fail(`the stair goes on a bay from 1 to ${bays}, side l or r`);
   const levels = [...new Set(joints(frame.entry).map(([, p]) => p.at_mm[1]))].sort((a, b) => a - b);
+  if (storeys === 2) {
+    if (levels.length < 4) fail(`${frame.kind} seats beams at ${levels.join(', ')} mm; two storeys take four levels`);
+    deckMm = levels[1];
+  }
   if (!levels.includes(deckMm) || deckMm === levels[0]) fail(`${frame.kind} seats beams at ${levels.join(', ')} mm; the deck goes on one above the lowest`);
   const low = levels[0];
   // the beam's end toward the frame before it (-z) and toward the frame after it (+z)
@@ -87,20 +104,24 @@ export function deckRow({bays, deckMm = 1800, stair = {bay: 1, side: 'l'}, joine
   const joistY = deckMm + beam.entry.geometry.bounds_mm[1], sheetY = joistY + joist.entry.geometry.bounds_mm[1];
   const z0 = -bays * BAY.length / 2, frameZ = i => z0 + (i - 1) * BAY.length, mid = b => frameZ(b) + BAY.length / 2;
   const slots = {};
+  // the frame before a bay, as that bay's beams meet it: frame 1 of two storeys stands a half turn round, so the face
+  // toward the bay is its back and its left post is on the row's right
+  const turned = i => storeys === 2 && i === 1;
+  const before = (i, side, y) => turned(i) ? seat(frame, 'back', side === 'l' ? 'r' : 'l', y) : seat(frame, 'front', side, y);
   const place = (name, part, at_mm, extra = {}) => { slots[name] = {admits: 'thing', kinds: [part.kind], most: 1, at_mm, ...extra}; };
   // The middle frame lies toward -z before its near neighbour stands. Each loose frame is
   // brought to its foot when called for, not laid among all the other frames at the start.
   // Brace bay 1 before the last frame arrives, freeing its holders for the next bay.
   if (bays === 2) {
-    for (const i of [2, 1]) place(`frame_${i}`, frame, [0, 0, frameZ(i)]);
+    for (const i of [2, 1]) place(`frame_${i}`, frame, [0, 0, frameZ(i)], turned(i) ? {turn_mdeg: 180000} : {});
   } else {
-    for (let i = 1; i <= bays + 1; i++) place(`frame_${i}`, frame, [0, 0, frameZ(i)]);
+    for (let i = 1; i <= bays + 1; i++) place(`frame_${i}`, frame, [0, 0, frameZ(i)], turned(i) ? {turn_mdeg: 180000} : {});
   }
   for (let b = 1; b <= bays; b++) {
     if (bays === 2 && b === 2) place('frame_3', frame, [0, 0, frameZ(3)]);
     for (const [level, y] of [['low', low], ['high', deckMm]]) for (const side of ['l', 'r']) {
       place(`beam_${b}_${level}_${side}`, beam, [side === 'l' ? -BAY.side : BAY.side, y, mid(b)], {joins: [
-        {to: `frame_${b}`, own: ends[-1], its: seat(frame, 'front', side, y)},
+        {to: `frame_${b}`, own: ends[-1], its: before(b, side, y)},
         {to: `frame_${b + 1}`, own: ends[1], its: seat(frame, 'back', side, y)},
       ]});
     }
@@ -110,6 +131,19 @@ export function deckRow({bays, deckMm = 1800, stair = {bay: 1, side: 'l'}, joine
   const reach = (sheet.entry.geometry.bounds_mm[2] + joist.entry.geometry.bounds_mm[2]) / 2;
   for (let b = 1; b <= bays; b++) BAY.sheets.forEach((z, k) => place(`sheet_${b}_${k + 1}`, sheet, [0, sheetY, mid(b) + z], {
     joins: BAY.joists.map((jz, j) => [jz, j]).filter(([jz]) => Math.abs(jz - z) < reach).map(([, j]) => ({to: `joist_${b}_${j + 1}`}))}));
+  if (storeys === 2) {
+    // storey 2, after every place of storey 1: on the frame's fourth level, as far over the first deck as that is over the ground's beams
+    const upper = levels[3], rise = upper - deckMm;
+    for (let b = 1; b <= bays; b++) for (const side of ['l', 'r']) {
+      place(`beam_${b}_upper_${side}`, beam, [side === 'l' ? -BAY.side : BAY.side, upper, mid(b)], {joins: [
+        {to: `frame_${b}`, own: ends[-1], its: before(b, side, upper)},
+        {to: `frame_${b + 1}`, own: ends[1], its: seat(frame, 'back', side, upper)},
+      ]});
+    }
+    for (let b = 1; b <= bays; b++) BAY.joists.forEach((z, k) => place(`joist_${b}_${k + 1}_upper`, joist, [0, joistY + rise, mid(b) + z], {joins: [{to: `beam_${b}_upper_l`}, {to: `beam_${b}_upper_r`}]}));
+    for (let b = 1; b <= bays; b++) BAY.sheets.forEach((z, k) => place(`sheet_${b}_${k + 1}_upper`, sheet, [0, sheetY + rise, mid(b) + z], {
+      joins: BAY.joists.map((jz, j) => [jz, j]).filter(([jz]) => Math.abs(jz - z) < reach).map(([, j]) => ({to: `joist_${b}_${j + 1}_upper`}))}));
+  }
   // the flight's middle, beside the deck's edge: the joists' half length and its own, whole mm
   const x = Math.trunc((joist.entry.geometry.bounds_mm[0] + flight.entry.geometry.bounds_mm[0]) / 2);
   if (stair) {
@@ -118,7 +152,8 @@ export function deckRow({bays, deckMm = 1800, stair = {bay: 1, side: 'l'}, joine
     place('stair', flight, [stair.side === 'l' ? -x : x, 0, mid(stair.bay) + BAY.stair], {turn_mdeg: stair.side === 'l' ? 0 : 180000, joins: [{to: `beam_${stair.bay}_high_${stair.side}`}]});
   }
   const word = ['', 'one', 'two', 'three', 'four', 'five', 'six'][bays] ?? String(bays);
-  const card = bays === 1 ? `A deck bay: two 12 ft frames, four beams, five joists, two sheets, ${stair ? 'a stair' : 'no stair'}.`
+  const card = storeys === 2 ? `${word[0].toUpperCase()}${word.slice(1)} deck ${bays === 1 ? 'bay' : 'bays in a row'} of two storeys on 6.1 m frames, no stair.`
+    : bays === 1 ? `A deck bay: two 12 ft frames, four beams, five joists, two sheets, ${stair ? 'a stair' : 'no stair'}.`
     : `${word[0].toUpperCase()}${word.slice(1)} deck bays in a row, a frame shared between each two, ${stair ? 'one stair' : 'no stair'}.`;
   const entry = {
     format: 'souls-entry/1', kind, owner: 'thing', slots,
@@ -169,7 +204,7 @@ export const write = e => JSON.stringify(e, null, 1).replace(/\[\s*(-?\d+(?:,\s*
  *  (expanded, or a list of numbers on one line), and gains or renews its `looks`, before its `motion`. */
 export function library(root = ROOT) {
   const kinds = libraryKinds(root), out = new Map();
-  for (const {bays, file} of ROWS) out.set(file, write(deckRow({bays, kinds})));
+  for (const {bays, storeys, file} of ROWS) out.set(file, write(deckRow({bays, storeys, kinds})));
   for (const file of MARKED) {
     const text = readFileSync(join(root, file), 'utf8'), e = JSON.parse(text);
     const plain = text === JSON.stringify(e, null, 1) + '\n', looks = {shape: groundMarks(e, kinds)};
@@ -190,7 +225,8 @@ export function main(argv = process.argv.slice(2), root = ROOT) {
     const s = arg(argv, '--stair'), [bay, side] = s && s !== 'none' ? s.split(':') : [];
     const stair = s === 'none' ? null : s ? {bay: Number(bay), side} : undefined;
     const bays = Number(arg(argv, '--bays'));
-    process.stdout.write(write(deckRow({bays, deckMm: arg(argv, '--deck-mm') ? Number(arg(argv, '--deck-mm')) : undefined, stair, joined, kind: arg(argv, '--kind'), kinds: libraryKinds(root)})));
+    const storeys = arg(argv, '--storeys') ? Number(arg(argv, '--storeys')) : undefined;
+    process.stdout.write(write(deckRow({bays, storeys, deckMm: arg(argv, '--deck-mm') ? Number(arg(argv, '--deck-mm')) : undefined, stair, joined, kind: arg(argv, '--kind'), kinds: libraryKinds(root)})));
     return 0;
   }
   const check = argv.includes('--check');

@@ -10,7 +10,7 @@
     "none",
     "front_back"
    ],
-   "default": "front_back",
+   "default": "none",
    "audience": {
     "rule": "everyone"
    }
@@ -41,16 +41,21 @@
    "audience": {
     "rule": "everyone"
    }
+  },
+  "brace_levels": {
+   "n": 32,
+   "type": "int",
+   "unit": "count",
+   "default": 2,
+   "audience": {
+    "rule": "everyone"
+   }
   }
  },
  "points": {
   "stand_front": {
    "role": "stand",
-   "at_mm": [
-    0,
-    0,
-    500
-   ]
+   "at_mm": [0, 0, 500]
   },
   "foot": {
    "role": "contact",
@@ -58,76 +63,513 @@
   },
   "grip_foot": {
    "role": "grip",
-   "at_mm": [
-    0,
-    300,
-    0
-   ],
+   "at_mm": [0, 300, 0],
    "hand_offsets_mm": [[-100, 0, 0], [100, 0, 0]]
   },
   "grip_1": {
    "role": "grip",
-   "at_mm": [
-    0,
-    1399,
-    0
-   ]
+   "at_mm": [0, 1399, 0]
   },
   "grip_2": {
    "role": "grip",
-   "at_mm": [
-    0,
-    2498,
-    0
-   ]
+   "at_mm": [0, 2498, 0]
   },
   "grip_3": {
    "role": "grip",
-   "at_mm": [
-    0,
-    3598,
-    0
-   ]
+   "at_mm": [0, 3598, 0]
   },
   "grip_4": {
    "role": "grip",
-   "at_mm": [
-    0,
-    4697,
-    0
-   ]
+   "at_mm": [0, 4697, 0]
   },
   "grip_top": {
    "role": "grip",
-   "at_mm": [
-    0,
-    5965,
-    0
-   ],
+   "at_mm": [0, 5965, 0],
    "hand_offsets_mm": [[-100, 0, 0], [100, 0, 0]]
+  },
+  "seat_front_l_0": {
+   "role": "joint",
+   "brace": "left",
+   "connector": "beam_seat",
+   "mates": "beam_end",
+   "at_mm": [-572, 500, 38],
+   "yaw_mdeg": 0
+  },
+  "seat_front_r_0": {
+   "role": "joint",
+   "brace": "right",
+   "connector": "beam_seat",
+   "mates": "beam_end",
+   "at_mm": [572, 500, 38],
+   "yaw_mdeg": 0
+  },
+  "seat_back_l_0": {
+   "role": "joint",
+   "brace": "left",
+   "connector": "beam_seat",
+   "mates": "beam_end",
+   "at_mm": [-572, 500, -38],
+   "yaw_mdeg": 180000
+  },
+  "seat_back_r_0": {
+   "role": "joint",
+   "brace": "right",
+   "connector": "beam_seat",
+   "mates": "beam_end",
+   "at_mm": [572, 500, -38],
+   "yaw_mdeg": 180000
+  },
+  "seat_front_l_1": {
+   "role": "joint",
+   "brace": "left",
+   "connector": "beam_seat",
+   "mates": "beam_end",
+   "at_mm": [-572, 1800, 38],
+   "yaw_mdeg": 0
+  },
+  "seat_front_r_1": {
+   "role": "joint",
+   "brace": "right",
+   "connector": "beam_seat",
+   "mates": "beam_end",
+   "at_mm": [572, 1800, 38],
+   "yaw_mdeg": 0
+  },
+  "seat_back_l_1": {
+   "role": "joint",
+   "brace": "left",
+   "connector": "beam_seat",
+   "mates": "beam_end",
+   "at_mm": [-572, 1800, -38],
+   "yaw_mdeg": 180000
+  },
+  "seat_back_r_1": {
+   "role": "joint",
+   "brace": "right",
+   "connector": "beam_seat",
+   "mates": "beam_end",
+   "at_mm": [572, 1800, -38],
+   "yaw_mdeg": 180000
+  },
+  "seat_front_l_2": {
+   "role": "joint",
+   "brace": "left",
+   "connector": "beam_seat",
+   "mates": "beam_end",
+   "at_mm": [-572, 2510, 38],
+   "yaw_mdeg": 0
+  },
+  "seat_front_r_2": {
+   "role": "joint",
+   "brace": "right",
+   "connector": "beam_seat",
+   "mates": "beam_end",
+   "at_mm": [572, 2510, 38],
+   "yaw_mdeg": 0
+  },
+  "seat_back_l_2": {
+   "role": "joint",
+   "brace": "left",
+   "connector": "beam_seat",
+   "mates": "beam_end",
+   "at_mm": [-572, 2510, -38],
+   "yaw_mdeg": 180000
+  },
+  "seat_back_r_2": {
+   "role": "joint",
+   "brace": "right",
+   "connector": "beam_seat",
+   "mates": "beam_end",
+   "at_mm": [572, 2510, -38],
+   "yaw_mdeg": 180000
+  },
+  "seat_front_l_3": {
+   "role": "joint",
+   "brace": "left",
+   "connector": "beam_seat",
+   "mates": "beam_end",
+   "at_mm": [-572, 3840, 38],
+   "yaw_mdeg": 0
+  },
+  "seat_front_r_3": {
+   "role": "joint",
+   "brace": "right",
+   "connector": "beam_seat",
+   "mates": "beam_end",
+   "at_mm": [572, 3840, 38],
+   "yaw_mdeg": 0
+  },
+  "seat_back_l_3": {
+   "role": "joint",
+   "brace": "left",
+   "connector": "beam_seat",
+   "mates": "beam_end",
+   "at_mm": [-572, 3840, -38],
+   "yaw_mdeg": 180000
+  },
+  "seat_back_r_3": {
+   "role": "joint",
+   "brace": "right",
+   "connector": "beam_seat",
+   "mates": "beam_end",
+   "at_mm": [572, 3840, -38],
+   "yaw_mdeg": 180000
   }
  },
  "geometry": {
   "under": "open",
-  "bounds_mm": [
-   1219,
-   6096,
-   76
+  "bounds_mm": [1219, 6096, 76],
+  "solids_mm": [[-572, 0, 38, 38, 0, 0, 6096], [572, 0, 38, 38, 0, 0, 6096], [0, 0, 534, 19, 0, 0, 6096]],
+  "ladders": [
+   {
+    "face": "back",
+    "at_mm": -286,
+    "bottom_mm": 0,
+    "top_mm": 1800,
+    "width_mm": 520,
+    "run_mm": 330,
+    "holds_mm": [[-286, 338, -19], [-286, 633, -12], [-286, 935, -12], [-286, 1237, -12], [-286, 1539, -12], [-286, 1848, -19], [-286, 2143, -12], [-286, 2445, -12], [-286, 2747, -12], [-286, 3049, -12], [-286, 3358, -19], [-286, 3653, -12], [-286, 3955, -12], [-286, 4257, -12], [-286, 4559, -12], [-286, 4868, -19], [-286, 5140, -12], [-286, 5419, -12], [-286, 5698, -12], [-286, 5984, -19]]
+   },
+   {
+    "face": "front",
+    "at_mm": -286,
+    "bottom_mm": 0,
+    "top_mm": 1800,
+    "width_mm": 520,
+    "run_mm": 330,
+    "holds_mm": [[-286, 338, 19], [-286, 633, 12], [-286, 935, 12], [-286, 1237, 12], [-286, 1539, 12], [-286, 1848, 19], [-286, 2143, 12], [-286, 2445, 12], [-286, 2747, 12], [-286, 3049, 12], [-286, 3358, 19], [-286, 3653, 12], [-286, 3955, 12], [-286, 4257, 12], [-286, 4559, 12], [-286, 4868, 19], [-286, 5140, 12], [-286, 5419, 12], [-286, 5698, 12], [-286, 5984, 19]]
+   },
+   {
+    "face": "front",
+    "at_mm": 286,
+    "bottom_mm": 0,
+    "top_mm": 3840,
+    "width_mm": 520,
+    "run_mm": 330,
+    "holds_mm": [[286, 338, 19], [286, 633, 12], [286, 935, 12], [286, 1237, 12], [286, 1539, 12], [286, 1848, 19], [286, 2143, 12], [286, 2445, 12], [286, 2747, 12], [286, 3049, 12], [286, 3358, 19], [286, 3653, 12], [286, 3955, 12], [286, 4257, 12], [286, 4559, 12], [286, 4868, 19], [286, 5140, 12], [286, 5419, 12], [286, 5698, 12], [286, 5984, 19]]
+   }
   ]
  },
  "looks": {
   "shape": {
    "round": 10,
-   "palette": {"steel": "#3f6fa8"},
-   "tags": ["rack", "upright", "frame"],
+   "palette": {
+    "steel": "#3f6fa8"
+   },
+   "tags": [
+    "rack",
+    "upright",
+    "frame"
+   ],
    "shapes": [
-    {"kind": "box", "at": [-572, 3048, 0], "size": [76, 6096, 76], "tint": "steel"},
-    {"kind": "box", "at": [572, 3048, 0], "size": [76, 6096, 76], "tint": "steel"},
-    {"kind": "box", "at": [0, 319, 0], "size": [1144, 38, 38], "tint": "steel"},
-    {"kind": "box", "at": [0, 1829, 0], "size": [1144, 38, 38], "tint": "steel"},
-    {"kind": "box", "at": [0, 3339, 0], "size": [1144, 38, 38], "tint": "steel"},
-    {"kind": "box", "at": [0, 4849, 0], "size": [1144, 38, 38], "tint": "steel"},
-    {"kind": "box", "at": [0, 5965, 0], "size": [1144, 38, 38], "tint": "steel"}
+    {
+     "kind": "box",
+     "at": [
+      -572,
+      3048,
+      0
+     ],
+     "size": [
+      76,
+      6096,
+      76
+     ],
+     "tint": "steel"
+    },
+    {
+     "kind": "box",
+     "at": [
+      572,
+      3048,
+      0
+     ],
+     "size": [
+      76,
+      6096,
+      76
+     ],
+     "tint": "steel"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      319,
+      0
+     ],
+     "size": [
+      1144,
+      38,
+      38
+     ],
+     "tint": "steel"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      1829,
+      0
+     ],
+     "size": [
+      1144,
+      38,
+      38
+     ],
+     "tint": "steel"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      3339,
+      0
+     ],
+     "size": [
+      1144,
+      38,
+      38
+     ],
+     "tint": "steel"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      4849,
+      0
+     ],
+     "size": [
+      1144,
+      38,
+      38
+     ],
+     "tint": "steel"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      5965,
+      0
+     ],
+     "size": [
+      1144,
+      38,
+      38
+     ],
+     "tint": "steel"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      621,
+      0
+     ],
+     "size": [
+      1144,
+      24,
+      24
+     ],
+     "tint": "steel"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      923,
+      0
+     ],
+     "size": [
+      1144,
+      24,
+      24
+     ],
+     "tint": "steel"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      1225,
+      0
+     ],
+     "size": [
+      1144,
+      24,
+      24
+     ],
+     "tint": "steel"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      1527,
+      0
+     ],
+     "size": [
+      1144,
+      24,
+      24
+     ],
+     "tint": "steel"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      2131,
+      0
+     ],
+     "size": [
+      1144,
+      24,
+      24
+     ],
+     "tint": "steel"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      2433,
+      0
+     ],
+     "size": [
+      1144,
+      24,
+      24
+     ],
+     "tint": "steel"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      2735,
+      0
+     ],
+     "size": [
+      1144,
+      24,
+      24
+     ],
+     "tint": "steel"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      3037,
+      0
+     ],
+     "size": [
+      1144,
+      24,
+      24
+     ],
+     "tint": "steel"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      3641,
+      0
+     ],
+     "size": [
+      1144,
+      24,
+      24
+     ],
+     "tint": "steel"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      3943,
+      0
+     ],
+     "size": [
+      1144,
+      24,
+      24
+     ],
+     "tint": "steel"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      4245,
+      0
+     ],
+     "size": [
+      1144,
+      24,
+      24
+     ],
+     "tint": "steel"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      4547,
+      0
+     ],
+     "size": [
+      1144,
+      24,
+      24
+     ],
+     "tint": "steel"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      5128,
+      0
+     ],
+     "size": [
+      1144,
+      24,
+      24
+     ],
+     "tint": "steel"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      5407,
+      0
+     ],
+     "size": [
+      1144,
+      24,
+      24
+     ],
+     "tint": "steel"
+    },
+    {
+     "kind": "box",
+     "at": [
+      0,
+      5686,
+      0
+     ],
+     "size": [
+      1144,
+      24,
+      24
+     ],
+     "tint": "steel"
+    }
    ]
   }
  },
@@ -144,7 +586,7 @@
   "ever": true
  },
  "text": {
-  "card": "A 6.1 m rack frame: four to six carry it flat; one holds it standing."
+  "card": "Four carry and raise a 6.1 m rack frame. It seats beams at four levels."
  },
  "card": {
   "text": "card"
