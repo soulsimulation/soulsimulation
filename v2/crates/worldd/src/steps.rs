@@ -5188,7 +5188,15 @@ impl Engine {
             .collect();
         let mut act = |e: &mut Self, c: &mut Controller, verb, params| {
             let a = at_member(&m, crew, verb, params);
-            e.act(tree, c, &mut b.slots, &b.town, &a, now)
+            e.act(tree, c, &mut b.slots, &b.town, &a, now).map_err(|r| {
+                // A joiner issues no carry commands. This build retries the same spot
+                // while holding, just as when a body is in the way (#9306).
+                if r.name == sim::activity::carry::UNBALANCED {
+                    refusal(r.name, "the load would tip here. The crew is holding it and will try again when the ground below is clear.")
+                } else {
+                    r
+                }
+            })
         };
         // #9201: the walk given up, the part is set down where it is and its place passed over, as a stalled put's is
         // (#8717 part 1b). A set-down refused (a body where the part would rest) leaves the crew holding: that refusal

@@ -2402,6 +2402,8 @@ pub fn node_way(
 /// How far a load's underside may be from the top of a box and still rest on it, µm: within a millimetre (a joist on
 /// the beam it slides over, [`node_bears`]); a load that far into a box from above is on it, not in it ([`depth_in`]).
 pub const RESTS_ON: i64 = 1_000;
+/// A set-down refused before motion because the load would tip at this spot.
+pub const UNBALANCED: &str = "carry.unbalanced";
 
 /// Whether `load`, its carry's node at `node`, rests on a fixed box: one under its outline whose top is where its
 /// underside is, within [`RESTS_ON`] (a joist on the beam it slides over).
@@ -4088,7 +4090,7 @@ impl Carry {
         // beside it only on a break-off, never on the crew's behalf here.
         if requested && top > 0 && !borne_at_top(&fixed, top, resting_outline(load, (c, q))?) {
             return refuse(
-                "carry.unbalanced",
+                UNBALANCED,
                 format!(
                     "the load would tip here. Move it over level ground. next: carry to {crew} <x,z>, then carry set-down {crew}",
                     crew = replica::world_model::show(self.activity)

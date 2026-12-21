@@ -6488,7 +6488,7 @@ impl Engine {
         // turn by its landing's own guard, off the clock, before the load goes down (a Soul it would cut off too). The
         // first clear one is where it goes down; while one is out, the load is kept held.
         let rule = if !borne && in_way.is_empty() {
-            "carry.unbalanced"
+            sim::activity::carry::UNBALANCED
         } else {
             replica::edit::BURIES
         };

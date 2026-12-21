@@ -844,7 +844,12 @@ fn i9306_a_stopped_walk_waits_for_support_and_tries_again_when_the_joist_goes() 
         "#9306 sides {a:?} {b:?}, joist {spot:?}, build {parent:?}, crew {crew:?}, held {:?}, refusal {why:?}",
         where_is(&y.w, stock)
     );
-    assert_eq!(why.unwrap().0, parent);
+    let (on, detail) = why.unwrap();
+    assert_eq!(on, parent);
+    assert!(
+        detail.contains("will try again") && !detail.contains("next: "),
+        "{detail}"
+    );
     assert_eq!(where_is(&y.w, stock).0, Some(crew));
     assert!(!phase(&y.w, stock, "souls:set-down"));
     edit(Op::Remove {
