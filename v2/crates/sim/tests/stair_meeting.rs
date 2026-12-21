@@ -52,7 +52,8 @@ fn frame(node: Id) -> Frame {
 }
 
 /// Every meeting of two bodies of `size` in `cottage`, one for each of [`STARTS`]: what goes wrong. `close` counts those
-/// that come inside [`ROOM`].
+/// that come inside [`ROOM`]. One town for all of them (loading Eden is most of a meeting's time): a meeting has a runner
+/// and two bodies of its own, and leaves nothing in the town that a later one reads.
 fn meetings(
     text: &str,
     (what, x, z): (&str, i64, i64),
@@ -60,42 +61,42 @@ fn meetings(
     close: &AtomicUsize,
 ) -> Vec<String> {
     let mut out = Vec::new();
-    for (n, start) in STARTS.into_iter().enumerate() {
-        let im = import_eden::load(text).expect("Eden loads");
-        let ids: Vec<Id> = im.nodes.values().copied().collect();
-        let (mut t, _) = common::town_of(im, b"souls/stair-meeting/1");
-        t.prepare_classes([size]).unwrap();
-        let h = (ids.iter())
-            .filter_map(|&n| t.tree.handle(n))
-            .find(|&h| {
-                t.tree.node(h).is_some_and(|n| {
-                    matches!(n.fields().get(&F_DEF), Some(Value::Bytes(d)) if d.starts_with(b"core-cottage@"))
-                        && n.place().is_some_and(|p| {
-                            (p.position.x / 1000 - x).abs() < 50 && (p.position.z / 1000 - z).abs() < 50
-                        })
-                })
+    let im = import_eden::load(text).expect("Eden loads");
+    let ids: Vec<Id> = im.nodes.values().copied().collect();
+    let (mut t, _) = common::town_of(im, b"souls/stair-meeting/1");
+    t.prepare_classes([size]).unwrap();
+    let h = (ids.iter())
+        .filter_map(|&n| t.tree.handle(n))
+        .find(|&h| {
+            t.tree.node(h).is_some_and(|n| {
+                matches!(n.fields().get(&F_DEF), Some(Value::Bytes(d)) if d.starts_with(b"core-cottage@"))
+                    && n.place().is_some_and(|p| {
+                        (p.position.x / 1000 - x).abs() < 50 && (p.position.z / 1000 - z).abs() < 50
+                    })
             })
-            .unwrap_or_else(|| panic!("{what}"));
-        let mut floors: BTreeMap<u64, Id> = BTreeMap::new();
-        for &c in t.tree.children(h).unwrap() {
-            let n = t.tree.node(c).unwrap();
-            if let Some(Value::Uint(l)) = n.fields().get(&F_LEVEL)
-                && plain(n.kind().as_str()) == FLOOR
-            {
-                floors.insert(*l, n.id());
-            }
+        })
+        .unwrap_or_else(|| panic!("{what}"));
+    let mut floors: BTreeMap<u64, Id> = BTreeMap::new();
+    for &c in t.tree.children(h).unwrap() {
+        let n = t.tree.node(c).unwrap();
+        if let Some(Value::Uint(l)) = n.fields().get(&F_LEVEL)
+            && plain(n.kind().as_str()) == FLOOR
+        {
+            floors.insert(*l, n.id());
         }
-        let (f0, f1) = (floors[&0], floors[&1]);
-        // The place nearest the middle of a floor that its ground gives a body of this size, on a 50 mm lattice.
-        let middle = |f: Id| -> Vec3 {
-            let ground = &t.surfaces_for(size).unwrap()[&f];
-            (-70..=70i64)
-                .flat_map(|i| (-70..=70i64).map(move |j| Vec3::new(i * 50_000, 0, j * 50_000)))
-                .filter(|p| ground.place(id(1), frame(f), *p, Quat::IDENTITY).is_ok())
-                .min_by_key(|p| dist(*p, Vec3::ZERO))
-                .unwrap_or_else(|| panic!("{what}: a standing point for {size:?}"))
-        };
-        let (low, high) = (middle(f0), middle(f1));
+    }
+    let (f0, f1) = (floors[&0], floors[&1]);
+    // The place nearest the middle of a floor that its ground gives a body of this size, on a 50 mm lattice.
+    let middle = |f: Id| -> Vec3 {
+        let ground = &t.surfaces_for(size).unwrap()[&f];
+        (-70..=70i64)
+            .flat_map(|i| (-70..=70i64).map(move |j| Vec3::new(i * 50_000, 0, j * 50_000)))
+            .filter(|p| ground.place(id(1), frame(f), *p, Quat::IDENTITY).is_ok())
+            .min_by_key(|p| dist(*p, Vec3::ZERO))
+            .unwrap_or_else(|| panic!("{what}: a standing point for {size:?}"))
+    };
+    let (low, high) = (middle(f0), middle(f1));
+    for (n, start) in STARTS.into_iter().enumerate() {
         let mut r = Runner::new(TICK);
         let mut ladder = Ladder::new();
         let build = Build {

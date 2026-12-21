@@ -532,6 +532,7 @@ fn creator_edit(w: &Commands, ops: Vec<replica::edit::Op>) -> Result<(), replica
                 has: sim::routes::ALL,
                 crossing: None,
                 rise: None,
+                held_at: None,
             }
         })
         .collect();
@@ -771,6 +772,7 @@ fn creator_pose_guard_preserves_world_and_soul_movement_and_removal_authority() 
             has: sim::routes::ALL,
             crossing: None,
             rise: None,
+            held_at: None,
         })
         .collect();
     for node in [id(3), w.crew] {

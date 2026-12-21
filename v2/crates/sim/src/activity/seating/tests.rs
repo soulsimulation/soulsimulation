@@ -577,7 +577,58 @@ impl W {
                 .start(&mut self.tree, &mut self.c, a, act)
                 .expect("started");
         }
+        // #9110: a crew started on a standing part says its holds on it, as the world writes them.
+        let standing = self
+            .tree
+            .handle(place)
+            .and_then(|h| self.tree.node(h))
+            .is_some_and(|n| n.slot().is_some());
+        if standing && self.acts.started(act) {
+            self.hold(act, place, crate::activity::carry::grips::HELD);
+        }
         act
+    }
+
+    /// #9110: crew `act`'s holds on `part` in `phase`, naming every member (B18 counts only the members its holds
+    /// name), unless it says holds on `part` already: as the world writes them when a crew takes a part up or starts
+    /// holding one standing.
+    fn hold(&mut self, act: Id, part: Id, phase: &str) {
+        use crate::activity::carry::grips::{F_GRIPS, Hold, Holds};
+        let said = self
+            .tree
+            .handle(act)
+            .and_then(|h| self.tree.node(h))
+            .and_then(|n| n.fields().get(&F_GRIPS).and_then(Holds::read));
+        if said.is_some_and(|h| h.load == part) {
+            return;
+        }
+        let holds = Holds {
+            load: part,
+            phase: phase.to_owned(),
+            since: self.t,
+            until: None,
+            holds: self
+                .acts
+                .members(act)
+                .unwrap_or_default()
+                .iter()
+                .map(|m| Hold {
+                    body: m.body,
+                    grip: "foot".to_owned(),
+                    at: Vec3::ZERO,
+                    hands: [Vec3::new(0, 1_050_000, 0), Vec3::new(0, 1_350_000, 0)],
+                })
+                .collect(),
+        };
+        self.sync();
+        self.acts
+            .carry_grips(
+                &mut self.tree,
+                act,
+                &holds,
+                (self.t, Actor::World, Cause::World),
+            )
+            .expect("its holds");
     }
 
     /// Soul `k` leaves `act` (B5's leave, guarded by B18).
@@ -695,6 +746,7 @@ impl W {
         inside: Quat,
         target: &Target,
     ) -> Res<usize> {
+        self.hold(act, part, crate::activity::carry::grips::CARRY);
         let turn = yaw_toward([across.x, across.z]).expect("a turn");
         let lift = v(from.x, HEIGHT, from.z);
         let grips = [
@@ -902,6 +954,7 @@ fn a1_to_a4_two_frames_and_two_beams_seated_held_released_and_taken_back_to_the_
         let act = w.crew(ground, &ks);
         let from = w.place_of(f);
         let target = w.in_bay(slot, vec![], true);
+        w.hold(act, f, crate::activity::carry::grips::CARRY);
         let mut m = w.mint.clone();
         named(
             w.seating
@@ -1161,6 +1214,7 @@ fn a5_a_crew_with_a_side_moves_a_part() {
     assert_eq!(w.acts.members(act).map(<[_]>::len), Some(3));
     assert!(w.acts.started(act), "a crew of three starts");
     let t = w.in_bay("upright_a", vec![], true);
+    w.hold(act, fa, crate::activity::carry::grips::CARRY);
     let mut m = w.mint.clone();
     let r = named(
         w.seating
@@ -1181,6 +1235,7 @@ fn a5_each_refusal_is_returned_before_anyone_moves() {
     let ground = w.ground;
     let (fa, fb, b1) = (w.frames[0], w.frames[1], w.beams[0]);
     let check = |w: &mut W, act, part, target: &Target, reach| {
+        w.hold(act, part, crate::activity::carry::grips::CARRY);
         let before = (w.tree.to_state(), w.seating.parts.len());
         let mut m = w.mint.clone();
         let r = named(
