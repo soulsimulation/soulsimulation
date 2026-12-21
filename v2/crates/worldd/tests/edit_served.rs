@@ -11137,39 +11137,6 @@ fn heading_walk(front: Vec3, back: Vec3) -> BTreeMap<u64, Value> {
     ])
 }
 
-/// A walk's end as Soul `soul`'s gateway answered it (`got`): its receipt, or, when the answer is the gateway's own
-/// `act.timed-out` (its wall clock: 10 s with no word from a world slowed by a busy machine, FOR-FABLE 24), the walk's
-/// end as the world writes it ([`walk_end`]): done as a receipt is (at its point, as near as the crowd allows, or at a
-/// point moved off a passage), never a distance of the test's own, so a walk held off its point by a body standing
-/// there passes as its receipt would. Any other answer or end fails.
-fn walked(w: &Seeded, soul: Id, got: &Got, _at: Vec3, what: &str) {
-    if got.kind == 1 {
-        return;
-    }
-    assert!(
-        got.kind == 2 && got.reason == "act.timed-out",
-        "{what}: {got:?}"
-    );
-    println!("{what}: the gateway timed the walk out; waiting on the world: {got:?}");
-    let body = body_of(w, soul);
-    let t0 = Instant::now();
-    loop {
-        if let Some(how) = walk_end(w, body) {
-            println!("{what}: the world ended the walk {how}");
-            assert!(
-                ["done", answers::DONE_SHORT, answers::GOAL_MOVED].contains(&how.as_str()),
-                "{what}: the world ended the walk {how}"
-            );
-            return;
-        }
-        assert!(
-            t0.elapsed() < Duration::from_secs(90),
-            "{what}: the world has not ended the walk"
-        );
-        std::thread::sleep(Duration::from_millis(200));
-    }
-}
-
 /// How the world ended body `body`'s last walk (`souls:move-ended` after its last `souls:move-started`, field 2), once
 /// it has.
 fn walk_end(w: &Seeded, body: Id) -> Option<String> {
@@ -11536,29 +11503,6 @@ async fn carry_in(
     println!("{what}: {got:?}");
     assert_eq!(got.kind, 1, "{what}");
     c
-}
-
-/// The `name` bay stands on its joints: its two frames and two beams in it, nobody holding them.
-fn stands(w: &Seeded, bay: Id, name: &str) {
-    let (parts_in, held) = bay_holds(w, bay);
-    println!("the {name} bay stands: {parts_in} parts in it, {held} crews holding them");
-    assert_eq!(
-        (parts_in, held),
-        (4, 0),
-        "the {name} bay stands on its joints, nobody holding it"
-    );
-}
-
-/// How many parts are in `bay`, and how many crews hold them, as the served world has it.
-fn bay_holds(w: &Seeded, bay: Id) -> (usize, usize) {
-    let (copy, _) = served_copy(w);
-    let t = copy.tree();
-    let kids: Vec<_> = t.children(t.handle(bay).unwrap()).unwrap().to_vec();
-    let held = kids
-        .iter()
-        .map(|h| t.children(*h).unwrap_or(&[]).len())
-        .sum();
-    (kids.len(), held)
 }
 
 // Keep each returning carrier beyond the tip from the first take.
