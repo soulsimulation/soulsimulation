@@ -279,6 +279,8 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
     )
     .unwrap();
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    // Trial (#9142): 4 m north, so no part lies alone past z = -32 m, where the test world's open ground ends.
+    let z = if n == 22 { z + 4_000 } else { z };
     let w = seed_entries(
         &d,
         &testworld::generate(1, 0).unwrap().text,
@@ -306,8 +308,6 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
     }
     let content = J::Obj(content);
     let structure = sim::structure::Structure::from_entries(&content);
-    // Trial (#9142): 4 m north, so no part lies alone past z = -32 m, where the test world's open ground ends.
-    let z = if n == 22 { z + 4_000 } else { z };
     let author = creator(0xe3);
     static_creator(&w, author.0);
     let socket = d.join("s");
