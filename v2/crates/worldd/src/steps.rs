@@ -442,7 +442,7 @@ impl Engine {
                     }),
                 None => {
                     self.joined_clearances.remove(&activity);
-                    self.build_stations(&tree, c, plan, &kind, &members, &free)
+                    self.build_stations(&tree, (c, now), plan, &kind, &members, &free)
                 }
             };
             let c = &b.runner.controller;
@@ -1050,7 +1050,7 @@ impl Engine {
     fn build_stations(
         &self,
         tree: &Tree,
-        c: &Controller,
+        (c, now): (&Controller, Micros),
         plan: Id,
         kind: &Name,
         members: &[Member],
