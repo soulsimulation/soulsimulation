@@ -57,7 +57,7 @@
 //!   the other is bound for, then one that carries a load, then one with a walk, then the lowest id. Both sides must
 //!   be able to work out the same answer from what they both see: a walk's own grant for the link ahead is not in the
 //!   order, since the other cannot see it and may hold one too. The one that gives way walks back along its own
-//!   last 3 m ([`TRAIL`]), never into the mouth of the link it landed from, to the first place with room beside the
+//!   last 3 m ([`TRAIL`]), never to where that way began (a link's mouth, the place it set out from), to the first place with room beside the
 //!   other's line, steps in and stands there until that party has passed whole; with no such place it steps to the
 //!   edge of the ground beside the line and stands on it, and is squeezed past unless it carries a load, as wide of
 //!   it as the ground leaves. The one that goes first waits for it ([`FIRSTS`]). A step is judged once, by the guard; only the
@@ -175,6 +175,9 @@ pub const DETOUR_TICKS: u32 = 60;
 pub const AT_DETOUR: i64 = 100_000;
 /// A giver's place at the edge of the ground is reached within this, µm (#9192).
 const AT_EDGE: i64 = 500;
+/// The line two met on runs from where the walk was this far back, µm (#9192): its last step or two may be a step
+/// aside from the other already.
+const LINE_BACK: i64 = 1_000_000;
 /// How far beyond two radii a way round passes a body at rest, µm.
 pub const PASS: i64 = 100_000;
 /// A walker the mover slid along a ground edge is taken to walk along it this many ticks.
@@ -246,6 +249,8 @@ struct Gave {
     theirs: Vec<Id>,
     /// Its party carries a load: a carrier is never squeezed past through its load, so it names nobody.
     load: bool,
+    /// Where it stood a tick ago, on its step to the edge: one that no longer moves is as near the edge as it gets.
+    was: Option<Vec3>,
 }
 
 /// N7's walk along `legs` (planned by the world for the intent), at free speed `speed`, ticks of `tick`.
@@ -308,6 +313,9 @@ pub struct Route {
     /// The bodies near that gave way to this one, and whether each still does (#9191): one that gave way in vain (this
     /// one's goal is beside it, say) is given way to in turn, whichever id is the lower.
     offered: Vec<(Id, bool)>,
+    /// The bodies that came head-on at this one while they stayed near (#9192): one that then steps aside to wait
+    /// for it to give way has still come through, so both go on reading the same order.
+    met: Vec<Id>,
     /// Each body near, where it was first seen since it came near.
     seen: Vec<(Id, Vec3)>,
     /// The line of the ground edge it slid along lately, and the ticks it is still taken to be there.
@@ -394,6 +402,7 @@ impl Route {
             firsts: None,
             rounded: Vec::new(),
             offered: Vec::new(),
+            met: Vec::new(),
             seen: Vec::new(),
             slide: None,
             short: false,
@@ -1272,16 +1281,18 @@ impl Skill for Route {
             };
             let there = self.detour.is_none_or(|(s, l, left)| {
                 l != self.leg || left == 0 || len([s.x - p.x, s.z - p.z]) <= at
-            });
+            }) || (g.aside == Aside::Edge && g.was == Some(p));
+            g.was = (g.aside == Aside::Edge).then_some(p);
             if there {
                 let next = match g.aside {
                     Aside::Back(k) => match self.room_beside(host, p, &g, &near, space) {
                         Some(s) => Some((s, Aside::In)),
-                        // Never back into the mouth of the link it landed from: the other may be bound there.
+                        // Never back to where its way began, the mouth of the link it landed from or the place it
+                        // set out from: the other may be bound there.
                         None => (self.trail.len().checked_sub(k + 1))
                             .and_then(|i| self.trail.get(i))
                             .filter(|t| {
-                                self.landed
+                                (self.trail.first())
                                     .is_none_or(|l| len([t.x - l.x, t.z - l.z]) > MOUTH / 2)
                             })
                             .map(|t| (*t, Aside::Back(k + 1)))
@@ -1513,6 +1524,7 @@ impl Skill for Route {
             }
         }
         self.vain.retain(|id| near.iter().any(|n| n.id == *id));
+        self.met.retain(|id| near.iter().any(|n| n.id == *id));
         let was = std::mem::take(&mut self.seen);
         self.seen = near
             .iter()
@@ -2033,8 +2045,12 @@ impl Skill for Route {
                         // one load), by a strict order read from what both see ([`crate::right_of_way`]). Asked here
                         // only, where the walk is left with no step. A party came head-on when any of it did.
                         let (mine, theirs) = (host.party(body), host.party(b.id));
-                        let head_on =
-                            came(b) || near.iter().any(|n| theirs.with.contains(&n.id) && came(n));
+                        let head_on = came(b)
+                            || near.iter().any(|n| theirs.with.contains(&n.id) && came(n))
+                            || self.met.contains(&b.id);
+                        if head_on && !self.met.contains(&b.id) {
+                            self.met.push(b.id);
+                        }
                         let lowest = |of: &[Id], id: Id| of.iter().copied().fold(id, std::cmp::min);
                         // Let in by a link: its own grant; or it landed from a link and still stands in its mouth, the
                         // other coming toward where it landed. The other: carried now, or first seen where this
@@ -2108,7 +2124,11 @@ impl Skill for Route {
                             // when it has none.
                             let dir = (self.trail.iter().rev())
                                 .map(|t| [p.x - t.x, p.z - t.z])
-                                .find(|d| len(*d) >= TRAIL_STEP / 2)
+                                .find(|d| len(*d) >= LINE_BACK)
+                                .or_else(|| {
+                                    (self.trail.first().map(|t| [p.x - t.x, p.z - t.z]))
+                                        .filter(|d| len(*d) >= TRAIL_STEP / 2)
+                                })
                                 .unwrap_or([b.position.x - p.x, b.position.z - p.z]);
                             self.gave = Some(Gave {
                                 aside: Aside::Back(0),
@@ -2120,6 +2140,7 @@ impl Skill for Route {
                                     .collect(),
                                 theirs: theirs.with.iter().copied().chain([b.id]).collect(),
                                 load: mine.load,
+                                was: None,
                             });
                         } else if waits_first {
                             // It stands: the other walks back.
@@ -2488,8 +2509,8 @@ impl Route {
 }
 
 /// The place at the edge of the ground beside the line of the party this walk gives way to (#9192), from where it
-/// stands at `p`: square to the line, as far out as a straight walk reaches, up to that party's room; the farther of
-/// the two sides, its own on a tie. None when neither side has a step.
+/// stands at `p`: square to the line, as far out as a straight walk reaches, up to that party's room, on its own side
+/// of that line. None when it has no step that way: it is on the edge.
 fn edge_beside(
     host: &mut dyn Host,
     p: Vec3,
@@ -2504,10 +2525,10 @@ fn edge_beside(
         .map(spacing)
         .max()
         .unwrap_or(UNKNOWN);
-    let right = i128::from(p.x - g.line.x) * i128::from(r[0])
-        + i128::from(p.z - g.line.z) * i128::from(r[1])
-        >= 0;
-    let own = if right { 1 } else { -1 };
+    let off = (i128::from(p.x - g.line.x) * i128::from(r[0])
+        + i128::from(p.z - g.line.z) * i128::from(r[1]))
+        / i128::from(l);
+    let own = if off >= 0 { 1 } else { -1 };
     let at = |out: i64| Vec3::new(p.x + r[0] * out / l, p.y, p.z + r[1] * out / l);
     // How far out that side is reached: halved ten times, to under a thousandth of the room.
     let mut far = |side: i64| {
@@ -2525,7 +2546,13 @@ fn edge_beside(
         }
         lo
     };
-    let (a, b) = (far(own), far(-own));
+    // Its own side of their line, never across it: already on that edge it stands where it is. On the line itself,
+    // the side with more ground.
+    let a = far(own);
+    if off.abs() >= i128::from(AT_DETOUR) {
+        return (a > AT_EDGE).then(|| at(own * a));
+    }
+    let b = far(-own);
     let (side, out) = if b > a { (-own, b) } else { (own, a) };
     (out > AT_EDGE).then(|| at(side * out))
 }
