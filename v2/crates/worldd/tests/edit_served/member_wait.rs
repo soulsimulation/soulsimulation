@@ -126,6 +126,19 @@ fn a_shade_stopped_for_good_sets_its_cloth_down_and_goes_on_when_the_thing_is_go
     waits("shade-wait-fixed", Some((Blocker::Fixed, clear)));
 }
 
+/// #8717, a body that is no member stands where the part itself goes, not beside the way: here a foot of the shade's
+/// first bent. The refusal names that body and the wait has the same end: the place is passed over and the
+/// bent goes to the plan's other place while the body still stands there.
+#[test]
+fn a_body_standing_where_the_part_goes_is_named_and_waited_for_a_minute() {
+    let nowhere = Way {
+        from: Vec3::ZERO,
+        to: Vec3::ZERO,
+        other: Vec3::ZERO,
+    };
+    waits("shade-wait-occupied", Some((Blocker::Body, nowhere)));
+}
+
 /// A body that is no member of the build stands beside that way, and later walks off. A member who holds nothing
 /// leaves during the wait.
 #[test]
@@ -230,12 +243,14 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let kinds = root.join("content/kinds");
     // The deck, or the timber shade: which place is left open, and how many of the plan's first places its part rests on.
     let shade = tag.starts_with("shade-");
+    // The body stands where the part itself goes.
+    let occupied = tag.contains("-occupied");
     let (file, hash, label, under) = if shade {
         (
             "carpentry/shade_site.json",
             "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
-            "cloth",
-            4,
+            if occupied { "bent_a" } else { "cloth" },
+            if occupied { 0 } else { 4 },
         )
     } else {
         (
@@ -310,8 +325,10 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     // Every other place that stock could fill is filled as well, so one place is open. With a second one ready the
     // build takes the part there as soon as this place is passed over, which is a case of its own.
     let open = slot_kind(&slots.iter().find(|v| v.0 == label).unwrap().1);
-    // #8717 part 3: the joist's place at the far end is left open as well.
-    let next = tag.ends_with("-next").then(|| number(slots, "joist_1_5"));
+    // #8717 part 3: the joist's place at the far end is left open as well, or the shade's second bent, which stands
+    // only while its crew holds it.
+    let next = (occupied || tag.ends_with("-next"))
+        .then(|| number(slots, if shade { "bent_b" } else { "joist_1_5" }));
     for (i, (_, slot)) in slots.iter().enumerate() {
         if i as u64 + 1 == target || Some(i as u64 + 1) == next || slot_kind(slot) != open {
             continue;
@@ -347,6 +364,9 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     // that way, and nearer than a body's radius. The body, 520 mm from it: clear of the part, within a body's room.
     // On the shade the thing is a post under the open place, taller than it: the part's way in ends in it from any side.
     let beside = blocked_by.map(|(b, way)| {
+        if occupied {
+            return point(-850_000, -1_500_000);
+        }
         if shade {
             return point(0, 0);
         }
@@ -464,6 +484,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let mut said: Vec<Wait> = Vec::new();
     let mut blocked: Option<Wait> = None;
     let mut blocked_at = 0;
+    let mut blocked_on = 0;
     let mut cleared = false;
     let mut fitted = false;
     let mut walked = 0usize;
@@ -534,6 +555,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                             {
                                 blocked = Some(wait.clone());
                                 blocked_at = world_tick(&w);
+                                blocked_on = e.envelope.at;
                             }
                             said.push(wait);
                         }
@@ -688,7 +710,12 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             }
             Blocker::Body => {
                 assert_eq!(looked(live.tree()).as_ref(), Some(wait), "{said:?}");
-                assert_eq!(wait.name, "part.way-blocked", "{wait:?}");
+                let name = if occupied {
+                    "site.occupied"
+                } else {
+                    "part.way-blocked"
+                };
+                assert_eq!(wait.name, name, "{wait:?}");
                 assert_eq!(wait.tested, Some(1), "tested against a body: {wait:?}");
                 assert_eq!(wait.body, Some(stranger), "the body in the way: {wait:?}");
                 assert_eq!(wait.thing, None, "{wait:?}");
@@ -697,10 +724,35 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     "never the carrier who would have walked"
                 );
                 let it = replica::world_model::show(stranger);
+                let part = replica::world_model::show(stock);
                 assert!(
-                    wait.words.ends_with(&format!("needs room to pass {it}")),
+                    if occupied {
+                        let there = format!("{it} stands where {part} would be");
+                        wait.words.starts_with(&there)
+                    } else {
+                        wait.words.ends_with(&format!("needs room to pass {it}"))
+                    },
                     "{wait:?}"
                 );
+                if occupied {
+                    // The place is passed over a minute from the first refusal, and the held part goes on to the other.
+                    seated_in(&w, parent, stock, (site, next.expect("open")), tag);
+                    let over = format!("place {target} is passed over until {it} has moved");
+                    let said = waits_since(&w, cursor, parent);
+                    let (at, over) = said
+                        .iter()
+                        .find(|(_, s)| s.words.starts_with(&over))
+                        .unwrap_or_else(|| panic!("{tag}: passed over: {said:?}"));
+                    let after = at - blocked_on;
+                    eprintln!("{tag}: passed over {after} us after the refusal");
+                    assert!((60_000_000..80_000_000).contains(&after), "{after}");
+                    assert_eq!((over.tested, over.body), (Some(1), Some(stranger)));
+                    let live = served_copy(&w).0;
+                    assert_eq!(in_slot(live.tree(), site, target), None);
+                    assert_eq!(body_at(&w, stranger), stood, "the body was not moved");
+                    replayed_state(&w, &live);
+                    return blocked_by.expect("a blocked build").1;
+                }
                 if tag.ends_with("-stays") {
                     let passed =
                         passed_over_in(&w, parent, stock, &mut || world_since(&w, blocked_at), tag);
