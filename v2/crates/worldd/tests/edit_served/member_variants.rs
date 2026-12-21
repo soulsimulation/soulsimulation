@@ -131,6 +131,15 @@ fn variant_shade_a_plan_that_is_no_rack() {
     run("the shade", "vs", Variant { plan: SHADE, ..PLAIN });
 }
 
+/// The shade's stock laid out as a site list lays it: its bents lie on the ground and are raised (#9133), where the
+/// listed stock stands them up.
+#[test]
+#[ignore = "nightly: a whole joined build (#6503)"]
+fn variant_shade_from_stock_laid_out_from_the_plan() {
+    let (plan, stock) = (SHADE, Stock::FromPlan);
+    run("the shade, stock from the plan", "vl", Variant { plan, stock, ..PLAIN });
+}
+
 /// One run's result, written when it goes, a panic among the ways it can: to stderr, and to the file `NIGHTLY_ROWS`
 /// names, which `ci.sh` prints for the run's summary and the nightly report.
 struct Row {
