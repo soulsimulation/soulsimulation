@@ -8709,6 +8709,11 @@ impl Clock {
         let mut acts = Vec::new();
         if let Some(e) = self.engine.as_mut() {
             for (ask, way) in std::mem::take(&mut self.ways_back) {
+                // #7793: a take-apart crew's own way, no lift's.
+                if ask.back_to.is_some() {
+                    e.lay_way_back(&ask, way);
+                    continue;
+                }
                 if !self.open.contains_key(&ask.intent) {
                     e.way_late(ask.intent);
                     continue;
@@ -8727,6 +8732,9 @@ impl Clock {
         }
         // The way thread ended: every lift still waiting for a way is refused by name, and none waits again.
         if std::mem::take(&mut self.ways_gone) {
+            if let Some(e) = self.engine.as_mut() {
+                e.lay_ways_gone();
+            }
             let waiting = self
                 .engine
                 .as_ref()
@@ -8817,12 +8825,17 @@ impl Clock {
             .unwrap_or_default();
         for ask in asked {
             let id = ask.intent;
+            let crews = ask.back_to.is_some();
             if self.ways.as_ref().is_some_and(|tx| tx.send(ask).is_ok()) {
                 self.outstanding += 1;
                 self.ways_out += 1;
                 continue;
             }
             if let Some(e) = self.engine.as_mut() {
+                if crews {
+                    e.lay_ways_gone();
+                    continue;
+                }
                 e.way_late(id);
             }
             if let Some(o) = self.open.get(&id) {

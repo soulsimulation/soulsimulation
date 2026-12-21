@@ -743,6 +743,8 @@ impl sim::controller::Joint for CarryJoint<'_> {
 pub(crate) struct LayTries {
     /// How many it has given up.
     pub(crate) tried: usize,
+    /// Why the last was given up.
+    pub(crate) why: Option<Refusal>,
     /// All given up: when, and what stood or lay round them then, each where it was.
     pub(crate) blocked: Option<(Micros, Vec<(Id, Vec3)>)>,
 }
@@ -837,6 +839,8 @@ pub struct Engine {
     pub(crate) told_walks: BTreeMap<Id, (Vec3, Vec3, Micros)>,
     /// #7793: by take-apart crew, the places for laying its part down it has given up.
     pub(crate) lay_tries: BTreeMap<Id, LayTries>,
+    /// #7793: by take-apart crew, its way to where its part is laid.
+    pub(crate) lay_ways: BTreeMap<Id, LayWay>,
     /// The crews whose take is on its track into their hands (#5067): their holds are said in the phase `souls:lift`
     /// until the track ends (`souls:lifted`), then `souls:carry`, the part in their hands.
     take_lifting: BTreeSet<Id>,
@@ -1053,6 +1057,10 @@ pub fn on_plan(place: [i64; 2], h: [i64; 2]) -> [i64; 2] {
 /// up to this; one beyond is no heading.
 pub const HEADING_MOST: i64 = 1 << 40;
 
+/// How much narrower than a body the room is that a take-apart crew's way keeps for one standing beside it, µm (#7793):
+/// what the search's own square of a carrier is wider than a body.
+const BODY_CLOSE: i64 = turn::BODY_HALF - sim::ground::HUMAN_RADIUS * 1000;
+
 /// How near a pose of a carry's way (0.135 R2) its front's walk must go to turn the crew to that pose, µm: half the
 /// way's lattice step.
 pub const WAY_POSE_NEAR: i64 = turn::STEP / 2;
@@ -1103,19 +1111,41 @@ pub struct WayAsk {
     pub front: [i64; 2],
     pub back: [i64; 2],
     pub to: [i64; 2],
+    /// Where the back goes, when the whole pose is asked for (#7793, a take-apart crew's way to where its part is
+    /// laid): `intent` is then the crew.
+    pub back_to: Option<[i64; 2]>,
+}
+
+/// How many poses a take-apart crew's way may try (#7793): it goes round the assembly it takes down, a longer way than
+/// through a door, and nobody waits for its answer.
+const LAY_BUDGET: usize = 20_000;
+
+/// #7793: a take-apart crew's way to where its part is laid.
+pub(crate) struct LayWay {
+    /// Where its front and its back go.
+    pub(crate) to: ([i64; 2], [i64; 2]),
+    /// None while it is searched, off the clock.
+    pub(crate) way: Option<Way>,
+    /// Which of its poses the crew walks to next.
+    pub(crate) next: usize,
 }
 
 impl WayAsk {
     /// The sweep and the search, off the clock.
     pub fn search(&self) -> Way {
+        if let Some(back) = self.back_to {
+            let (from, to) = ((self.front, self.back), (self.to, back));
+            return turn::way_between(&self.load, &self.fixed, from, to, LAY_BUDGET);
+        }
         self.load
             .way_to(&self.fixed, self.front, self.back, self.to)
     }
 
     /// Whether `other` asks the same search.
     fn same(&self, other: &WayAsk) -> bool {
-        (self.intent, self.load, self.front, self.back, self.to)
-            == (other.intent, other.load, other.front, other.back, other.to)
+        (self.intent, self.load, self.front, self.back)
+            == (other.intent, other.load, other.front, other.back)
+            && (self.to, self.back_to) == (other.to, other.back_to)
             && *self.fixed == *other.fixed
     }
 }
@@ -3511,6 +3541,7 @@ impl Engine {
             held_said: BTreeMap::new(),
             told_walks: BTreeMap::new(),
             lay_tries: BTreeMap::new(),
+            lay_ways: BTreeMap::new(),
             joining: None,
             library: crate::moves::library().unwrap_or_else(|r| {
                 eprintln!("worldd: no moves for activities: {r}");
@@ -3705,6 +3736,89 @@ impl Engine {
     /// The way searches asked since the last call, in order, to be searched off the clock.
     pub fn ways_asked(&mut self) -> Vec<WayAsk> {
         std::mem::take(&mut self.asked)
+    }
+
+    /// A take-apart crew's way come back (#7793), or given up (`way` an error): kept for its next pass, dropped when it
+    /// goes elsewhere by now. Whether `ask` was a crew's.
+    pub fn lay_way_back(&mut self, ask: &WayAsk, way: Way) -> bool {
+        let Some(back) = ask.back_to else {
+            return false;
+        };
+        if let Some(l) = self.lay_ways.get_mut(&ask.intent)
+            && l.to == (ask.to, back)
+        {
+            l.way = Some(way);
+        }
+        true
+    }
+
+    /// The way thread ended: a crew still waiting for its way goes straight.
+    pub fn lay_ways_gone(&mut self) {
+        for l in self.lay_ways.values_mut() {
+            l.way.get_or_insert(Ok(None));
+        }
+    }
+
+    /// #7793: asks, off the clock, for take-apart crew `crew`'s way with its part from its carriers' feet at `from` to
+    /// `to` (each its front and its back), past the ground's fixed things, the parts seated on it and every body on it
+    /// that is not of the crew, each where it stands now.
+    pub(crate) fn ask_lay_way(
+        &mut self,
+        tree: &Tree,
+        c: &Controller,
+        crew: Id,
+        from: (Vec3, Vec3),
+        to: (Vec3, Vec3),
+    ) -> R<()> {
+        let carry = self
+            .carries
+            .get(&crew)
+            .ok_or_else(|| refusal("part.not-held", show(crew)))?;
+        let (load, ground) = (carry.load, carry.ground);
+        let (fixed, _) =
+            fixed_seated(tree, &self.loads, ground).map_err(|e| refusal("carry-geometry", e))?;
+        let hands = self.activities.members(crew).unwrap_or(&[]);
+        let floor = (from.0.y + from.1.y) / 2;
+        let (mut quads, mut heights) = (Vec::new(), Vec::new());
+        for m in c.bodies() {
+            if hands.iter().any(|h| h.body == m.id) {
+                continue;
+            }
+            let Ok(p) = stands_on(tree, c, ground, m.id) else {
+                continue;
+            };
+            // As wide as a body is less what the search keeps a carrier's own clear by, so one a body stands close to
+            // is not walled in.
+            let r = class_radius(c, m.id) - BODY_CLOSE;
+            quads.push([
+                [p.x - r, p.z - r],
+                [p.x + r, p.z - r],
+                [p.x + r, p.z + r],
+                [p.x - r, p.z + r],
+            ]);
+            heights.push([p.y - floor, p.y - floor + sim::ground::BODY_HIGH * 1000]);
+        }
+        let xz = |v: Vec3| [v.x, v.z];
+        let to = (xz(to.0), xz(to.1));
+        self.asked.push(WayAsk {
+            intent: crew,
+            load,
+            fixed: Arc::new(fixed.seen_from(floor).with(&quads, &heights)),
+            front: xz(from.0),
+            back: xz(from.1),
+            to: to.0,
+            back_to: Some(to.1),
+        });
+        let next = 0;
+        self.lay_ways.insert(
+            crew,
+            LayWay {
+                to,
+                way: None,
+                next,
+            },
+        );
+        Ok(())
     }
 
     /// A way come back for `ask`: the lift waiting for it, to be run again, which reads the way; none when the lift
@@ -5887,6 +6001,7 @@ impl Engine {
                                 front: xz(f),
                                 back: xz(k),
                                 to: xz(to),
+                                back_to: None,
                             };
                             match found {
                                 Some((asked, way)) if asked.same(&ask) => way?,

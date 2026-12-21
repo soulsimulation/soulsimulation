@@ -457,6 +457,7 @@ impl Engine {
         self.build_waits.retain(|a, _| active(a));
         self.told_walks.retain(|a, _| self.activities.started(*a));
         self.lay_tries.retain(|a, _| self.activities.started(*a));
+        self.lay_ways.retain(|a, _| self.activities.started(*a));
         self.joined_clearances.retain(|a, _| active(a));
         if candidates.is_empty() {
             return;
@@ -562,6 +563,7 @@ impl Engine {
                     eprintln!("worldd: a part taken down was not taken off its crew: {r}");
                 }
                 self.lay_tries.remove(&a);
+                self.lay_ways.remove(&a);
                 self.told_walks.remove(&a);
                 self.collect(None);
                 continue;
@@ -3929,18 +3931,24 @@ fn at_member(m: &Member, crew: Id, verb: Verb, params: BTreeMap<u64, Value>) -> 
     }
 }
 
-fn guide(carry: &Carry, center: Vec3, turn: Quat) -> R<(Vec3, Quat)> {
+/// Where a crew's front and its back stand with the crew's node at `center`, turned `turn`.
+fn ends_at(carry: &Carry, center: Vec3, turn: Quat) -> R<(Vec3, Vec3)> {
     let end = |d| {
         turn.rotate(carry.place_from_node([d, 0])?)
             .map_err(|_| invalid_station())
     };
-    let front = end(carry.span / 2)?;
-    let back = end(-carry.span / 2)?;
-    let at = Vec3::new(center.x, 0, center.z)
-        .plus(front)
-        .map_err(|_| invalid_station())?;
+    let on = |d| {
+        Vec3::new(center.x, 0, center.z)
+            .plus(end(d)?)
+            .map_err(|_| invalid_station())
+    };
+    Ok((on(carry.span / 2)?, on(-carry.span / 2)?))
+}
+
+fn guide(carry: &Carry, center: Vec3, turn: Quat) -> R<(Vec3, Quat)> {
+    let (front, back) = ends_at(carry, center, turn)?;
     let axis = front.minus(back).map_err(|_| invalid_station())?;
-    Ok((at, sim::activity::carry::yaw_toward([axis.x, axis.z])?))
+    Ok((front, sim::activity::carry::yaw_toward([axis.x, axis.z])?))
 }
 
 impl Engine {
@@ -4160,6 +4168,15 @@ impl Engine {
         now - since > TOLD_WALK_WAIT
     }
 
+    /// #7793: take-apart crew `crew` gives up the place it was to lay its part at, the `tried`th, for `why`.
+    fn next_lay_place(&mut self, crew: Id, tried: usize, why: Option<Refusal>) {
+        let kept = self.lay_tries.entry(crew).or_default();
+        kept.tried = tried + 1;
+        kept.why = why.or_else(|| kept.why.take());
+        self.told_walks.remove(&crew);
+        self.lay_ways.remove(&crew);
+    }
+
     /// #7793: what stands or lies on `ground` within [`LAY_NEAR`] of `at`, each where it is: things on it, and bodies
     /// other than the crew `hands`.
     fn lies_round(
@@ -4318,6 +4335,7 @@ impl Engine {
             })?;
         let (center, turn) = carry.load.lying((lay.position, lay.orientation))?;
         let (at, face) = guide(carry, center, turn)?;
+        let (_, behind) = ends_at(carry, center, turn)?;
         // Where it lay, or beside it: a place the crew is not getting to in ten seconds (another part lies there
         // now, or beside it) is given up for the next one across the part's line, 250 mm further each side in turn.
         // All given up, the first is tried again once something that was there has moved or gone, or a minute on.
@@ -4335,12 +4353,17 @@ impl Engine {
             if now - *since >= crate::assembly::STALLED_CLEARABLE || !was.iter().all(there) {
                 self.lay_tries.remove(&crew);
                 self.told_walks.remove(&crew);
+                self.lay_ways.remove(&crew);
             }
+            let why = match self.lay_tries.get(&crew).and_then(|t| t.why.as_ref()) {
+                Some(r) => format!(" ({}: {})", r.name, r.detail),
+                None => String::new(),
+            };
             return Err(refusal(
                 "member.lay-blocked",
                 format!(
                     "{} cannot be laid where it lay, nor up to {} mm beside it: its crew holds it, and tries again once \
-                     something there has moved, or a minute on",
+                     something there has moved, or a minute on{why}",
                     show(stock),
                     LAY_BESIDE.iter().copied().max().unwrap_or(0)
                 ),
@@ -4353,6 +4376,7 @@ impl Engine {
         let across = |d: i64| (i128::from(d) * i128::from(off) * 1000 / long) as i64;
         let shift = [across(-along[1]), across(along[0])];
         let at = Vec3::new(at.x + shift[0], front.y, at.z + shift[1]);
+        let behind = Vec3::new(behind.x + shift[0], front.y, behind.z + shift[1]);
         if apart(front, at) <= skills::route::AT_SPOT {
             let point = [
                 lay.position.x + shift[0],
@@ -4365,21 +4389,56 @@ impl Engine {
             let c = &mut b.runner.controller;
             if let Err(r) = self.act(tree, c, &mut b.slots, &b.town, &a, now) {
                 if self.takes_held_up(crew, at, front, now) {
-                    self.lay_tries.entry(crew).or_default().tried = tried + 1;
-                    self.told_walks.remove(&crew);
+                    self.next_lay_place(crew, tried, Some(r.clone()));
                 }
                 return Err(r);
             }
             return Ok(None);
         }
+        // The way there with the part in hand: straight, or pose by pose round what stands between, searched off the
+        // clock. Searched anew for another place, and after a walk that came no nearer.
+        let there = ([at.x, at.z], [behind.x, behind.z]);
+        if self.lay_ways.get(&crew).is_none_or(|l| l.to != there) {
+            let c = &b.runner.controller;
+            let back = stands(c, hands.get(1).ok_or_else(stale)?.body)?.1;
+            self.ask_lay_way(tree, c, crew, (front, back), (at, behind))?;
+            return Ok(None);
+        }
+        let Some(l) = self.lay_ways.get_mut(&crew) else {
+            return Err(stale());
+        };
+        let (at, face) = match &l.way {
+            None => return Ok(None),
+            Some(Err(r)) => {
+                let r = r.clone();
+                self.next_lay_place(crew, tried, Some(r));
+                return Ok(None);
+            }
+            Some(Ok(None)) => (at, face),
+            Some(Ok(Some(way))) => {
+                let on = |(f, _): &([i64; 2], [i64; 2])| Vec3::new(f[0], front.y, f[1]);
+                while way
+                    .get(l.next)
+                    .is_some_and(|p| apart(front, on(p)) <= crate::bodies::ON_PLACE)
+                {
+                    l.next += 1;
+                }
+                match way.get(l.next) {
+                    Some(p) => {
+                        let axis = [p.0[0] - p.1[0], p.0[1] - p.1[1]];
+                        (on(p), sim::activity::carry::yaw_toward(axis)?)
+                    }
+                    None => (at, face),
+                }
+            }
+        };
         check_delta(front, at)?;
         let params = BTreeMap::from([(CREW_WALK, crew.to_value())]);
         if let Some(r) = self.bound(tree, m.body, "carry:walk", Some(ground), &params) {
             return Err(r);
         }
         if self.takes_held_up(crew, at, front, now) {
-            self.lay_tries.entry(crew).or_default().tried = tried + 1;
-            self.told_walks.remove(&crew);
+            self.next_lay_place(crew, tried, None);
             return Ok(None);
         }
 
