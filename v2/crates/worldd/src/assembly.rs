@@ -641,7 +641,7 @@ pub fn ways_turning(
     walkable: &dyn Fn(Id, Vec3, Vec3) -> bool,
 ) -> R<Vec<Walk>> {
     out_of_reach(carriers, (from, turn))?;
-    let turn = end_turn;
+    let (held_turn, turn) = (turn, end_turn);
     let (dx, dz) = (to.x - from.x, to.z - from.z);
     let far = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt();
     if far <= i128::from(WALK_LEAST) {
@@ -682,9 +682,13 @@ pub fn ways_turning(
             }
             // One walks beside the part only where it reaches its hold from there (#9131): a walk beside a part that
             // ends above its walker's reach is no way of holding it. One that does not is judged as one who stands.
+            // Where the set-in itself tilts the part (stood on its end, say), only its rise is asked, with the turn it
+            // is held at: what the tilt adds to one end's height is not judged here, as before.
             _ => {
                 let there = Carrier { feet: beside, ..*c };
-                walkable(c.body, c.feet, beside) && out_of_reach(&[there], (to, turn)).is_ok()
+                let reaches = |q| out_of_reach(&[there], (to, q)).is_ok();
+                walkable(c.body, c.feet, beside)
+                    && (reaches(turn) || tilted(c.grip, held_turn, turn)? && reaches(held_turn))
             }
         };
         if walks_it {
@@ -732,6 +736,18 @@ pub fn ways_turning(
         }
     }
     Ok(walks)
+}
+
+/// Whether turning the node from `a` to `b` moves hold `grip` (the node's frame) up or down by more than
+/// [`WALK_LEAST`]: the set-in tilts the part, it does not only bring it to another height.
+fn tilted(grip: Vec3, a: Quat, b: Quat) -> R<bool> {
+    let up = |q: Quat| {
+        let g = q
+            .rotate(grip)
+            .map_err(|e| refusal("part-pose", format!("{e:?}")))?;
+        Ok(g.y)
+    };
+    Ok((up(b)? - up(a)?).abs() > WALK_LEAST)
 }
 
 /// The farthest a carrier steps toward its hold where a set-in ends, µm (#5528): a crew walk ends within 0.3 m of its
@@ -2226,10 +2242,10 @@ pub struct Feed<'a, T> {
     pub walk: &'a dyn Fn(&T, Id, Vec3, Vec3) -> bool,
     /// A body's radius, mm: its size class's (#7584), so a step aside keeps the room of the two bodies it passes.
     pub radius: &'a dyn Fn(Id) -> i64,
-    /// #9131: the members of the part's activity apart from its crew, each where it stands, and the part's grips in
-    /// its node's frame, µm: one apart takes a grip nobody holds once it reaches one ([`crate::held_way`]).
+    /// #9131: the members of the part's activity apart from its crew, each where it stands, and the part's grips: one
+    /// apart takes a grip nobody holds once it reaches one ([`crate::held_way`]).
     pub apart: &'a [crate::held_way::Stands],
-    pub grips: &'a [Vec3],
+    pub grips: &'a [crate::held_way::Grip],
 }
 
 /// [`Feed::planned`]: what it reads, the hands' pose, the place's, and the reach test of a turn.
@@ -2340,6 +2356,27 @@ fn fed_stating<T>(
     }
     let mut via = (Vec3::new(from.0.x, to.0.y, from.0.z), from.1);
     out_of_reach(carriers, from)?;
+    // A carrier out of reach where the first leg ends is said before what is in the part's way, unless one apart
+    // reaches a grip there (#9131): then who holds it is judged tick by tick, below.
+    let taken_over = |at: (Vec3, Quat)| {
+        feed.apart.iter().any(|a| {
+            feed.grips.iter().any(|g| {
+                let c = Carrier {
+                    body: a.body,
+                    feet: a.feet,
+                    reach: a.reach,
+                    grip: g.at,
+                    hands: g.hands,
+                };
+                out_of_reach(&[c], at).is_ok()
+            })
+        })
+    };
+    let reached = |at| match out_of_reach(carriers, at) {
+        Err(r) if !taken_over(at) => Err(r),
+        _ => Ok(()),
+    };
+    reached(via)?;
     let mut rise = match (via.0.y - from.0.y).abs() {
         0 => 0,
         up => set_in_time(up),
@@ -2369,6 +2406,7 @@ fn fed_stating<T>(
                 .map_err(pose)?,
             to.1,
         );
+        reached(via)?;
         for leg in [[from, via], [via, to]] {
             if let Err(blocked) = (feed.clear)(t, leg[0], leg[1]) {
                 *unfed = (blocked.name == WAY_BLOCKED).then_some(Unfed::Load(leg));
@@ -2450,12 +2488,14 @@ fn fed_stating<T>(
             reach: c.reach,
             grip: Some(c.grip),
             hands: c.hands,
+            spare: 0,
         })
         .chain(feed.apart.iter().map(|a| crate::held_way::Member {
             body: a.body,
             reach: a.reach,
             grip: None,
             hands: None,
+            spare: a.spare,
         }))
         .collect();
     let feet = |body: Id, k: usize| {
@@ -7148,6 +7188,20 @@ mod tests {
             admitted_from(&short, ends, (from, turn), (to, turn), &open),
             None,
             "no place is promised"
+        );
+        // A set-in that stands the part on its end lifts one end's hold 0.9 m by the tilt alone: judged by the part's
+        // own rise, as before, so two of 2.06 m are admitted to a middle at 1.2 m and refused one at 2.1 m.
+        let [w, _, s, _] = Quat::from_yaw_mdeg(90_000).expect("a quarter turn").parts();
+        let up = Quat::new(w, s, 0, 0).expect("the same about x");
+        let two = [c(1, 900_000, 2_060_000), c(2, -900_000, 2_060_000)];
+        let stood = |y| {
+            let to = Vec3::new(1_000_000, y, 0);
+            ways_turning(&two, ends, from, to, (turn, up), &open).map(|w| w.len())
+        };
+        assert_eq!(stood(1_200_000), Ok(2));
+        assert_eq!(
+            stood(2_100_000).map_err(|r| r.name),
+            Err("part.grip-out-of-reach")
         );
         // Two who reach 2.06 m walk beside it as before.
         let tall = [c(1, 900_000, 2_060_000), c(2, -900_000, 2_060_000)];
