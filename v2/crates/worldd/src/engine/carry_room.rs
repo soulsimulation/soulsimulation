@@ -36,9 +36,20 @@ pub(super) fn places_at(
     points: Option<&EntryPoints<'_>>,
     now: i64,
 ) -> PlacesAt {
+    places_of(tree, c, c.ids(), points, now)
+}
+
+/// [`places_at`] for the bodies `ids` alone.
+pub(super) fn places_of(
+    tree: &Tree,
+    c: &Controller,
+    ids: impl Iterator<Item = Id>,
+    points: Option<&EntryPoints<'_>>,
+    now: i64,
+) -> PlacesAt {
     let given = |thing: Id, slot: u64| points.and_then(|f| f(tree, thing, slot));
     let mut out = PlacesAt::new();
-    for id in c.ids() {
+    for id in ids {
         let Some(frame) = c.body(id).map(|b| b.pose.frame) else {
             continue;
         };

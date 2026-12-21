@@ -208,7 +208,11 @@ impl Activities {
         }
         // #6373: the first accept takes the role one more member would, with the asker in its own.
         let Some(other) = k
-            .next_role(|r| usize::from(r == role))
+            .next_role(|r| match self.apart.contains(r) {
+                // #5434: a role apart from the crew is taken by name only, never by an accept.
+                true => usize::MAX,
+                false => usize::from(r == role),
+            })
             .map(|r| r.name.clone())
         else {
             return refuse("activity-full", kind.as_str());
@@ -276,7 +280,7 @@ impl Activities {
         ]);
         if let Some(thing) = given {
             fields.insert(6, thing.to_value());
-        } else if k.most > 2 && asked.len() > 1 {
+        } else if super::crew_most(k, &self.apart) > 2 && asked.len() > 1 {
             // A group's offer to several: how long each accept keeps it open, µs, and the latest it stays open.
             fields.insert(7, at(k.proposal_lasts));
             fields.insert(8, at(latest));
@@ -449,7 +453,7 @@ impl Activities {
             return self.give(tree, mint, c, due, ask, body, offer, &o, thing);
         }
         let k = &self.kinds[&o.kind];
-        if o.taken && k.most > 2 {
+        if o.taken && super::crew_most(k, &self.apart) > 2 {
             return self.join_offer(tree, mint, c, due, ask, body, offer, &o);
         }
         let expires = ask.at.saturating_add(k.proposal_lasts);
@@ -618,8 +622,8 @@ impl Activities {
         }
         let link = minted(mint)?;
         // #6373: each later accept takes the role one more member would.
-        let held = |r: &Name| l.node.members.iter().filter(|m| m.role == *r).count();
-        let Some(role) = k.next_role(held).map(|r| r.name.clone()) else {
+        let next = super::next_in_crew(k, &self.apart, &l.node.members);
+        let Some(role) = next.map(|r| r.name.clone()) else {
             return refuse(
                 "activity-full",
                 format!("{}: {} members", show(offer), l.node.members.len()),
@@ -723,11 +727,10 @@ impl Activities {
         let k = self.kinds.get(&o.kind)?;
         let lasts = k.proposal_lasts;
         // Only a group forms from several accepts; a pair kind's offer to several makes a pair of each.
-        let room = self
-            .live
-            .get(&offer)
-            .is_some_and(|l| l.node.members.len() + 1 < k.most);
-        let waiting = k.most > 2
+        // #5434: the crew's places and the crew's members: a place apart from the crew keeps no offer open.
+        let most = super::crew_most(k, &self.apart);
+        let room = self.members(offer).is_some_and(|ms| ms.len() + 1 < most);
+        let waiting = most > 2
             && room
             && o.asked
                 .iter()

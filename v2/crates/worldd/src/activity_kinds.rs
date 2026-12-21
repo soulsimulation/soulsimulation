@@ -374,12 +374,22 @@ pub fn served_activities(
             Some(Json::Int(n)) => *n,
             _ => 1,
         };
-        let roles: Vec<(String, i128)> = a
+        // #5434: a role apart from the activity's crew (the entry's `crew: false`) is taken by name only: said so, and
+        // not among the places an offer asks for.
+        let apart = |r: &str| {
+            entry
+                .get("roles")
+                .and_then(|l| l.get(r))
+                .and_then(|l| l.get("crew"))
+                == Some(&Json::Bool(false))
+        };
+        let roles: Vec<(String, i128, bool)> = a
             .roles
             .iter()
             .map(|r| {
                 let n = r.name.as_str();
-                (n.to_owned(), most(n.split_once(':').map_or(n, |(_, r)| r)))
+                let own = n.split_once(':').map_or(n, |(_, r)| r);
+                (n.to_owned(), most(own), apart(own))
             })
             .collect();
         let card = entry
@@ -403,8 +413,8 @@ pub fn served_activities(
         let offerer = a.offerer().map(|r| r.name.as_str().to_owned());
         let asks: i128 = roles
             .iter()
-            .filter(|(n, _)| Some(n) != offerer.as_ref())
-            .map(|(_, m)| m)
+            .filter(|(n, _, apart)| Some(n) != offerer.as_ref() && !apart)
+            .map(|(_, m, _)| m)
             .sum();
         let mut o = vec![
             ("kind".to_owned(), Json::s(kind)),
@@ -419,7 +429,17 @@ pub fn served_activities(
                 Json::Arr(
                     roles
                         .iter()
-                        .map(|(n, m)| Json::object([("role", Json::s(n)), ("most", Json::Int(*m))]))
+                        .map(|(n, m, apart)| {
+                            let said = [("role", Json::s(n)), ("most", Json::Int(*m))];
+                            match apart {
+                                true => Json::object([
+                                    ("role", Json::s(n)),
+                                    ("most", Json::Int(*m)),
+                                    ("crew", Json::Bool(false)),
+                                ]),
+                                false => Json::object(said),
+                            }
+                        })
                         .collect(),
                 ),
             ),

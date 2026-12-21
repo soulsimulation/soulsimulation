@@ -35,6 +35,14 @@
    "audience": {
     "rule": "everyone"
    }
+  },
+  "stay": {
+   "n": 4,
+   "from": "body",
+   "most": 4,
+   "audience": {
+    "rule": "everyone"
+   }
   }
  },
  "slots": {
@@ -78,6 +86,15 @@
    "places": {
     "in": "here",
     "within_mm": 4000
+   }
+  },
+  "stay": {
+   "need": "optional",
+   "turns": false,
+   "crew": false,
+   "places": {
+    "in": "here",
+    "within_mm": 10000
    }
   }
  },
