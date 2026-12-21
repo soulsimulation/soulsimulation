@@ -172,6 +172,7 @@ impl<'a> Fit<'a> {
             }
             let member = body(id).ok_or_else(|| blocked(id))?;
             if s.to_surface()
+                && !s.brought_over(samples)
                 && !sweep.clear(member)
                 && self.turn_clear(s, samples, member) != Some(true)
             {
@@ -213,16 +214,17 @@ impl<'a> Fit<'a> {
     /// the rise of a feed and every short sideways step. Bodies outside the crew stand as observed.
     pub(super) fn preview(&self, s: &Setting) -> Result<(), Stated> {
         let c = self.c;
-        let path = |id| {
-            let a = *c.body(id)?;
-            let mut b = a;
-            if let Some(w) = s.paths().find(|w| w.body == id) {
-                b.pose.position = super::root_at(c, id, w.to).ok()?;
-            }
-            Some([a, b])
-        };
         let mut from = s.start;
-        for to in s.legs() {
+        for (leg, to) in s.legs().enumerate() {
+            let path = |id| {
+                let a = *c.body(id)?;
+                let mut b = a;
+                if let Some(w) = s.paths().find(|w| w.body == id) {
+                    b.pose.position = super::root_at(c, id, w.to).ok()?;
+                }
+                // #9261: a crew that steps back has done so before its part comes down.
+                Some([if s.stepped && leg > 0 { b } else { a }, b])
+            };
             self.room(&path, s, [from, to], false)?;
             from = to;
         }
