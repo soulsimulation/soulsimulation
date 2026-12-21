@@ -105,6 +105,20 @@ fn supported_sized(
             json::parse(&format!("[{},0,{z},0]", x - 4_000)).unwrap(),
         );
     }
+    if tag == "loose-put-probe" {
+        let mut extra = things
+            .iter()
+            .find(|t| t.get("id").and_then(json::Value::str) == Some(stock))
+            .unwrap()
+            .clone();
+        set(&mut extra, "id", json::Value::s("extra-beam"));
+        set(
+            &mut extra,
+            "pose",
+            json::parse(&format!("[{},0,{z},0]", x - 3200)).unwrap(),
+        );
+        things.push(extra);
+    }
     let facts = facts.to_json();
     let nodes = served_nodes(&d, &facts);
     let w = seed_entries(

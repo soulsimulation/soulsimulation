@@ -276,6 +276,19 @@ impl Yard {
         let mut said = false;
         loop {
             let reason = super::teardown::build_says(&self.w, self.apart);
+            if where_is(&self.w, beam).0 == Some(self.w.ground) {
+                let (copy, _) = served_copy(&self.w);
+                let tree = copy.tree();
+                for id in [beam, block] {
+                    let n = tree.node(tree.handle(id).unwrap()).unwrap();
+                    let pos = n.place().unwrap();
+                    let solids =
+                        replica::kinds::solid::now(n.fields(), pos.position, pos.orientation)
+                            .unwrap();
+                    println!("joined {} {:?} {:?}", show(id), pos, solids);
+                }
+                panic!("laid despite blocked pile");
+            }
             // A new route or another spot beside the pile must not buy another ten silent seconds.
             let feet = body_at(&self.w, leader);
             if (feet.x - stood.0.x).abs() + (feet.z - stood.0.z).abs() >= 100_000 {

@@ -870,3 +870,37 @@ fn explicit_put_whose_search_outlasts_its_deadline_says_the_world_is_still_looki
     unseated(&y, site, stock, slot);
     assert_eq!(where_is(&y.w, stock).0, Some(crew));
 }
+
+#[test]
+fn loose_put_probe() {
+    let (mut y, crew, _, stock, _) = prepare_put("loose-put-probe", false);
+    let block = y.id("extra-beam");
+    let p = y.at(-3200, 0);
+    let to = BTreeMap::from([
+        (1, y.w.ground.to_value()),
+        (
+            3,
+            Value::Array(vec![
+                replica::sky::int(p.x),
+                replica::sky::int(0),
+                replica::sky::int(p.z),
+            ]),
+        ),
+    ]);
+    let got = y.hands[0].act("part:put", crew, to);
+    println!("direct put {got:?}");
+    let (copy, _) = served_copy(&y.w);
+    let tree = copy.tree();
+    for id in [stock, block] {
+        let n = tree.node(tree.handle(id).unwrap()).unwrap();
+        let pos = n.place().unwrap();
+        let solids = replica::kinds::solid::now(n.fields(), pos.position, pos.orientation).unwrap();
+        println!(
+            "direct {} {:?} {:?}",
+            replica::world_model::show(id),
+            pos,
+            solids
+        );
+    }
+    assert_ne!(where_is(&y.w, stock), where_is(&y.w, block));
+}
