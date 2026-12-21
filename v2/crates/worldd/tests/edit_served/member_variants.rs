@@ -5,6 +5,9 @@
 //! Every run writes one row, passed or not ([`Row`]): places filled, joints made, leaves answered, the longest time the
 //! build stood still with no reason published on its node, and the ticks in which a body's middle was over stock lying
 //! loose (what #8555 waits on: a count, not a bar).
+//!
+//! A variant that fails is marked `gap: #n` with its open issue: the nightly table says NOT PROVED for it (ci.sh
+//! `gap_rows`). Whoever fixes the issue runs it by name with `--ignored` and marks it `nightly` again once it passes.
 use super::member_bay::{field, number, pinned, place, slot_kind, staging};
 use super::member_unloaded::flat;
 use super::*;
@@ -80,7 +83,7 @@ fn variant_1_the_joins_come_in_another_order() {
 }
 
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "gap: #9184"]
 fn variant_2_the_fourth_joins_a_minute_after_the_third() {
     let fourth_after = Duration::from_secs(60);
     run(
@@ -100,21 +103,21 @@ fn variant_3_the_four_join_from_15_m_beyond_the_stock() {
 }
 
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "gap: #8717"]
 fn variant_4_the_stock_is_laid_out_from_the_plan() {
     let stock = Stock::FromPlan;
     run("stock from the plan", "v4", Variant { stock, ..PLAIN });
 }
 
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "gap: #8717"]
 fn variant_5_every_piece_lies_off_its_listed_point() {
     let stock = Stock::Off;
     run("stock 0.3 m off", "v5", Variant { stock, ..PLAIN });
 }
 
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "gap: #8717"]
 fn variant_6_one_leaves_while_carrying_and_a_fifth_joins() {
     let change = true;
     run(
@@ -125,7 +128,7 @@ fn variant_6_one_leaves_while_carrying_and_a_fifth_joins() {
 }
 
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "gap: #9185"]
 fn variant_7_a_bystander_stands_where_a_carrier_must() {
     let bystander = true;
     run("bystander", "v7", Variant { bystander, ..PLAIN });
@@ -147,7 +150,7 @@ fn variant_shade_a_plan_that_is_no_rack() {
 /// The shade's stock laid out as a site list lays it: its bents lie on the ground and are raised (#9133), where the
 /// listed stock stands them up.
 #[test]
-#[ignore = "nightly: a whole joined build (#6503)"]
+#[ignore = "gap: #9172"]
 fn variant_shade_from_stock_laid_out_from_the_plan() {
     let v = Variant {
         plan: SHADE,
