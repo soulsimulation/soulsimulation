@@ -314,7 +314,7 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
         let p = node.place().unwrap();
         assert_eq!(p.support, at.support);
         let mut expected = (at.position, at.orientation);
-        if plain(kind.as_str()) == "mars:rack_upright_12ft" {
+        if lies(&root, plain(kind.as_str())) {
             expected = Load::of(content.get(plain(kind.as_str())).unwrap())
                 .unwrap()
                 .resting(at.position, at.orientation)
