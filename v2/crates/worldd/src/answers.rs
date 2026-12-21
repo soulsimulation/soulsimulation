@@ -2759,9 +2759,9 @@ fn ground_put_clear(copy: &Replica, ground: Id, r: &crate::assembly::Ready, part
         return Ok(());
     }
     let found =
-        safety::overlaps(copy.tree(), copy.header(), ground, part).map_err(|detail| Refusal {
+        safety::overlaps(copy.tree(), copy.header(), ground, part).map_err(|_| Refusal {
             name: "part.unsafe-check",
-            detail,
+            detail: "the solids at this place could not be checked".into(),
         })?;
     if safety::refused(&found, |_| false).is_some() {
         // A shared wait must not disclose another object's identity or position.

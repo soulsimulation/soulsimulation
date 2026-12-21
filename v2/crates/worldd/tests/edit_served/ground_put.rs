@@ -2,7 +2,14 @@
 use super::*;
 use replica::effects::{Body, TransferRec};
 
-fn ground_put(tag: &str, kind: &str, other: &str, station: i64, shift: i64, blocked: bool) {
+#[derive(PartialEq, Eq)]
+enum Outcome {
+    Allowed,
+    ClearAndRetry,
+    Leave,
+}
+
+fn ground_put(tag: &str, kind: &str, other: &str, station: i64, shift: i64, outcome: Outcome) {
     let d = scratch(tag);
     // Load both families of parts. The ground itself has no plan or slots.
     let _ = super::super::shade::shade_world(&d, false);
@@ -29,6 +36,7 @@ fn ground_put(tag: &str, kind: &str, other: &str, station: i64, shift: i64, bloc
     fields.insert(replica::who_may::F_ACCESS, Value::Uint(2));
     let ids = super::super::member_bay::place(&w, &socket, author, &[stock, pile]);
     let (stock, pile) = (ids[&1], ids[&2]);
+    assert!(replica::who_may::private_to(served_copy(&w).0.tree(), pile, w.souls[0]).is_some());
     let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
     let mut y = Yard {
         w,
@@ -59,7 +67,7 @@ fn ground_put(tag: &str, kind: &str, other: &str, station: i64, shift: i64, bloc
     let ground = y.w.ground;
     let placed = |dx| (Some(ground), None, y.at(dx, 0));
     assert_eq!(where_is(&y.w, pile), placed(-3800));
-    if !blocked {
+    if outcome == Outcome::Allowed {
         assert_eq!(got.kind, 1, "{got:?}");
         assert_eq!(where_is(&y.w, stock), placed(target));
         return;
@@ -72,24 +80,51 @@ fn ground_put(tag: &str, kind: &str, other: &str, station: i64, shift: i64, bloc
     assert!(!got.detail.contains(&replica::world_model::show(pile)));
     pass(&y.w, Duration::from_secs(5));
     assert_eq!(where_is(&y.w, stock).0, Some(crew));
-    assert!(
-        !logged_all(&y.w)[before..]
-            .iter()
-            .flat_map(|p| &p.effects)
-            .any(
-                |e| matches!(&e.body, Body::Transfer(TransferRec::Leave{node,..}) if *node==stock)
-            )
+    let log = logged_all(&y.w);
+    let moved = log[before..].iter().flat_map(|p| &p.effects).any(
+        |e| matches!(&e.body, Body::Transfer(TransferRec::Leave { node, .. }) if *node == stock),
     );
-    y.ok(
-        0,
-        "part:put",
-        crew,
-        y.ground_at(-4000, 0),
-        "retry on clear ground",
-    );
-    assert_eq!(where_is(&y.w, stock), (Some(ground), None, y.at(-4000, 0)));
+    assert!(!moved, "a refused put must not transfer the held part");
+    if outcome == Outcome::ClearAndRetry {
+        super::super::member_wait::edit_more(
+            &y.w,
+            &socket,
+            author,
+            &[Op::Remove {
+                node: Ref::Node(pile),
+            }],
+        );
+        y.ok(
+            0,
+            "part:put",
+            crew,
+            y.ground_at(target, 0),
+            "retry after the pile clears",
+        );
+        assert_eq!(where_is(&y.w, stock), (Some(ground), None, y.at(target, 0)));
+    }
     y.leave(0, crew);
     y.leave(1, crew);
+    if outcome == Outcome::Leave {
+        pass(&y.w, Duration::from_secs(3));
+        assert_eq!(where_is(&y.w, pile), (Some(ground), None, y.at(-3800, 0)));
+        let (on, slot, p) = where_is(&y.w, stock);
+        assert_eq!((on, slot, p.y), (Some(ground), None, 0));
+        let (copy, _) = served_copy(&y.w);
+        let outlines = [stock, pile].map(|id| {
+            let t = copy.tree();
+            let n = t.node(t.handle(id).unwrap()).unwrap();
+            let at = n.place().unwrap();
+            let boxes =
+                replica::kinds::solid::now(n.fields(), at.position, at.orientation).unwrap();
+            assert_eq!(boxes.len(), 1);
+            boxes[0].ring
+        });
+        assert!(
+            !sim::activity::carry::overlap(&outlines[0], &outlines[1]),
+            "{outlines:?}"
+        );
+    }
 }
 
 #[test]
@@ -100,9 +135,10 @@ fn i9320_no_beam_through_a_private_beam() {
         "mars:deck_beam",
         1885,
         0,
-        true,
+        Outcome::ClearAndRetry,
     );
 }
+
 #[test]
 fn i9320_no_shade_rail_through_another() {
     ground_put(
@@ -111,9 +147,10 @@ fn i9320_no_shade_rail_through_another() {
         "mars:timber_rail",
         2000,
         0,
-        true,
+        Outcome::ClearAndRetry,
     );
 }
+
 #[test]
 fn i9320_a_beam_can_touch_the_one_beside_it() {
     ground_put(
@@ -122,9 +159,10 @@ fn i9320_a_beam_can_touch_the_one_beside_it() {
         "mars:deck_beam",
         1885,
         50,
-        false,
+        Outcome::Allowed,
     );
 }
+
 #[test]
 fn i9320_a_flat_sheet_stays_below_the_threshold() {
     ground_put(
@@ -133,6 +171,18 @@ fn i9320_a_flat_sheet_stays_below_the_threshold() {
         "mars:plywood_sheet",
         1885,
         0,
-        false,
+        Outcome::Allowed,
+    );
+}
+
+#[test]
+fn i9320_both_carriers_leave_while_the_pile_is_taken() {
+    ground_put(
+        "leave-taken",
+        "mars:deck_beam",
+        "mars:deck_beam",
+        1885,
+        0,
+        Outcome::Leave,
     );
 }
