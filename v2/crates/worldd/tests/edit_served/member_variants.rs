@@ -206,6 +206,27 @@ fn variant_11_somebody_walks_into_a_crews_way_for_a_minute() {
     run("somebody walks into the way", "v11", v);
 }
 
+#[test]
+#[ignore = "nightly: trial"]
+fn trial_spot_0() {
+    let walks_in = Some(("frame_1", [(1_300, 1750), (0, 1750)]));
+    run("spot 0", "vt0", Variant { walks_in, ..PLAIN });
+}
+
+#[test]
+#[ignore = "nightly: trial"]
+fn trial_spot_1() {
+    let walks_in = Some(("frame_1", [(1_300, 1650), (250, 1650)]));
+    run("spot 1", "vt1", Variant { walks_in, ..PLAIN });
+}
+
+#[test]
+#[ignore = "nightly: trial"]
+fn trial_spot_2() {
+    let walks_in = Some(("frame_1", [(1_300, 1950), (0, 1950)]));
+    run("spot 2", "vt2", Variant { walks_in, ..PLAIN });
+}
+
 /// #9242 on a plan that is no rack: the same as the four carry the shade's cloth, which lies 6 m from its place.
 #[test]
 #[ignore = "nightly: a whole joined build (#6503)"]
@@ -956,6 +977,13 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             nearest = (0..4)
                 .map(|k| flat(feet[k], feet[5]))
                 .fold(nearest, i64::min);
+        }
+        for (c, crew) in &carriers {
+            if t.handle(*c).is_some() {
+                let m = |p: Vec3| ((p.x / 1000 - x), (p.z / 1000 - z));
+                let at: Vec<_> = crew.iter().filter_map(|b| bodies.iter().position(|x| x == b)).map(|k| (k, m(feet[k]))).collect();
+                println!("PROBE {name}: {} {} {:?} {at:?} other {:?} waits {reason:?}", now - row.from, crews.get(c).map_or("", String::as_str), phases.get(c), m(feet[5]));
+            }
         }
         if let Some((part, (dx, dz))) = walks_in
             && let Some((crew, _)) = phases
