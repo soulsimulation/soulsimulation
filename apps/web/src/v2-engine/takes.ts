@@ -534,6 +534,12 @@ export function chunkOf(bodies: readonly Body[], fromTick: number, frame: Frame,
       if (k < ticks && nextHold !== (hold ?? null)) { changes.push([k, b.entity, 'handHold', held]); hold = nextHold; }
       // E205: on a ladder and just off it, the drawing turns to face it and back (climbHeading)
       const climbed = climbs.length && !seatHere ? climbHeading(climbs, b.samples, t, b.heading, drawn) : null;
+      if (b.seatMoves?.some(x=>x.kind==='rise'&&t>=x.start&&t<=riseLand(x)+200000)) {
+        const key=t/50000;
+        const trace=((globalThis as any).__trace??={});
+        trace[key]={p:p.slice(),heading,handoff,standing,drawn,speed:m.speed,seat:seatHere?.heading};
+        if (k===0 && !trace.body) trace.body={heading:b.heading,samples:b.samples.map(x=>[x.at/50000,x.p,x.seat?.heading]),turns:b.turns,stands:b.standing,moves:b.seatMoves};
+      }
       track.push([k, Math.round(p[0]), Math.round(p[1]), Math.round(p[2]), Math.round((climbed ?? drawn) * ANG_Q)]);
       if (k === 0) { changes.push([0, b.entity, 'present', true], [0, b.entity, 'level', 0]); if (b.look) changes.push([0, b.entity, 'body', b.look]); if (b.size) changes.push([0, b.entity, 'bodySize', b.size]); }
       // #5064: a juggle is one record on the body from its start until its hands are down (juggle.ts draws the balls

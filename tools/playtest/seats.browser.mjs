@@ -76,7 +76,7 @@ try {
     }
 
     const lines=[];
-    for(let tick=fromTick;tick<=toTick;tick++){
+    for(const tick of [fromTick,toTick-24,toTick-12,toTick]){
       const result=await page.evaluate(async tick=>{
         window.__trialTrack.fromTick=tick;
         const handle=window.__soulsShot;
@@ -99,6 +99,6 @@ try {
       lines.push('file '+file,'option framerate 20','duration 0.050');
       console.log('tick',tick,JSON.stringify(result.points));
     }
-    writeFileSync('screens/take.txt',lines.join('\n')+'\n');
+    writeFileSync('screens/trace.json',JSON.stringify(await page.evaluate(()=>window.__trace)));
   }
 } finally { await browser.close(); }
