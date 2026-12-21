@@ -10516,6 +10516,12 @@ fn a_soul_walks_between_the_posts_of_a_live_placed_frame() {
         .cloned();
     drop(copy);
     println!("the live-placed frame's solids: {solids:?}");
+    {
+        let (copy, _) = served_copy(&w);
+        let t = copy.tree();
+        let n = t.node(t.handle(frame).unwrap()).unwrap();
+        println!("DBG frame place {:?} parent {:?} slot {:?}", n.place(), n.parent(), n.slot());
+    }
     let mut hand = Hand::new(&socket, &w, w.souls[0]);
     // To 3 m in front of the frame, then straight through it to 3 m behind: its way crosses the frame's line between
     // the posts (572 mm either side of its middle, 38 mm thick), not round an end of one box 1219 mm wide.
