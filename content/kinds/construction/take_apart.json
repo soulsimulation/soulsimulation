@@ -1,0 +1,126 @@
+{
+ "format": "souls-entry/1",
+ "kind": "mars:take_apart",
+ "owner": "thing",
+ "state": {
+  "member_steps": {
+   "n": 61,
+   "type": "enum",
+   "values": [
+    "none",
+    "assembly",
+    "moves"
+   ],
+   "default": "assembly",
+   "audience": {
+    "rule": "everyone"
+   }
+  },
+  "member_parts": {
+   "n": 62,
+   "type": "enum",
+   "values": [
+    "in",
+    "out"
+   ],
+   "default": "out",
+   "audience": {
+    "rule": "everyone"
+   }
+  }
+ },
+ "links": {
+  "front": {
+   "n": 1,
+   "from": "body",
+   "most": 1,
+   "audience": {
+    "rule": "everyone"
+   }
+  },
+  "back": {
+   "n": 2,
+   "from": "body",
+   "most": 1,
+   "audience": {
+    "rule": "everyone"
+   }
+  },
+  "side": {
+   "n": 3,
+   "from": "body",
+   "most": 4,
+   "audience": {
+    "rule": "everyone"
+   }
+  }
+ },
+ "slots": {
+  "load": {
+   "admits": "thing",
+   "most": 1,
+   "at_mm": [
+    0,
+    0,
+    0
+   ]
+  }
+ },
+ "geometry": {
+  "bounds_mm": [
+   600,
+   1000,
+   600
+  ]
+ },
+ "roles": {
+  "front": {
+   "need": "required",
+   "turns": false,
+   "places": {
+    "in": "here",
+    "within_mm": 4000
+   }
+  },
+  "back": {
+   "need": "required",
+   "turns": false,
+   "places": {
+    "in": "here",
+    "within_mm": 4000
+   }
+  },
+  "side": {
+   "need": "optional",
+   "turns": false,
+   "places": {
+    "in": "here",
+    "within_mm": 4000
+   }
+  }
+ },
+ "motion": {
+  "how": "fixed"
+ },
+ "loose": {
+  "ever": true
+ },
+ "text": {
+  "card": "Joined members take an assembly apart: each part that nothing rests on goes back to where it lay.",
+  "construction": "construction",
+  "take_apart": "take apart"
+ },
+ "card": {
+  "text": "card",
+  "category": "construction",
+  "synonyms": [
+   "take_apart"
+  ]
+ },
+ "children": {
+  "crew": {
+   "kind": "mars:carry_activity",
+   "most": 4
+  }
+ }
+}

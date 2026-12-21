@@ -1466,31 +1466,9 @@ fn a_holders_leave_waits_past_61_seconds_then_lays_down_once_the_sweep_is_clear(
 
 // --- Take-down by joined members (#5453). -----------------------------------------------------------------------------
 
-/// Keep the shipped carry's assembly mode and add a direction to this test's copy for #5453.
-/// Only the test plan admits this activity, which forms its own crew.
+/// #7793: the take-apart activity is the shipped entry (`content/kinds/construction/take_apart.json`, in the world's
+/// entries with the other construction kinds). The test's own bay plan lists it as a child, as the shipped plans do.
 fn take_apart_entry(entries: &Path) {
-    let text = std::fs::read_to_string(entries.join("carry.json")).unwrap();
-    let mut e = json::parse(&text).unwrap();
-    let json::Value::Obj(top) = &mut e else {
-        panic!("an entry")
-    };
-    for (k, v) in top.iter_mut() {
-        if k == "kind" {
-            *v = json::Value::s("mars:take_apart");
-        }
-        if k == "state" {
-            let direction = json::parse(
-                r#"{"n":62,"type":"enum","values":["in","out"],"default":"out","audience":{"rule":"everyone"}}"#,
-            )
-            .unwrap();
-            super::member_steps::set(v, "member_parts", direction);
-        }
-    }
-    top.push((
-        "children".into(),
-        json::parse(r#"{"crew":{"kind":"mars:carry_activity","most":4}}"#).unwrap(),
-    ));
-    std::fs::write(entries.join("take_apart.json"), e.to_json()).unwrap();
     // The plan lists it as a child, as a plan lists its build: without the line the propose is refused
     // `child-not-admitted`.
     let plan = entries.join("test_deck_bay.json");
@@ -1522,11 +1500,11 @@ fn take_apart_entry(entries: &Path) {
 /// Checked: one beam lies on the ground within 1 m of its pile (the bound of the take-down by intents), joined to
 /// nothing and held by nobody; both frames are still in their places; no member sent anything but its join.
 ///
-/// The runner fills empty places from `Structure::waits`. Taking a part out for a joined member
-/// remains a gap. In the original control the proposal and the four joins were
-/// accepted and no part moved. "no seated beam was taken down within 240 s of the four joins" (10 Dec, main 8cabea650d).
+/// Before #7793 the runner only filled empty places: the proposal and the four joins were accepted and no part moved
+/// ("no seated beam was taken down within 240 s of the four joins", 10 Dec, main 8cabea650d).
+///
+/// Then the take-down goes on by the same joins: every beam comes down to its pile, and the frames stand held.
 #[test]
-#[ignore = "gap: #5453"]
 fn gap_5453_four_members_join_and_one_seated_beam_is_taken_down_to_its_pile() {
     let mut k = Bay::serve_entries("td5453", 5, &[], take_apart_entry);
     k.frame();
@@ -1598,6 +1576,44 @@ fn gap_5453_four_members_join_and_one_seated_beam_is_taken_down_to_its_pile() {
     assert_eq!(joints_at(&k.w, beam), 0, "{} joined to nothing", show(beam));
     for f in k.frames {
         assert_eq!(where_is(&k.w, f).0, Some(k.bay), "{} in its place", show(f));
+    }
+    // The other three follow, by the same joins.
+    let lying = |k: &Bay| {
+        beams
+            .iter()
+            .filter(|(b, _)| where_is(&k.w, *b).0 == Some(k.w.ground) && crews_on(&k.w, *b).0 == 0)
+            .count()
+    };
+    while lying(&k) < beams.len() {
+        assert!(
+            passed < 600,
+            "{} of the four beams down {passed} s after the four joins",
+            lying(&k)
+        );
+        pass(&k.w, Duration::from_secs(1));
+        passed += 1;
+    }
+    println!("all four beams down after {passed} s");
+    for (beam, [dx, dz]) in &beams {
+        let (_, _, at) = where_is(&k.w, *beam);
+        let pile = Bay::at(*dx, *dz);
+        let off = (i128::from(at.x - pile.x).pow(2) + i128::from(at.z - pile.z).pow(2)).isqrt();
+        println!("{} lies {} mm from its pile", show(*beam), off / 1000);
+        assert!(off < 1_000_000, "{} within 1 m of its pile", show(*beam));
+        assert_eq!(
+            joints_at(&k.w, *beam),
+            0,
+            "{} joined to nothing",
+            show(*beam)
+        );
+    }
+    for f in k.frames {
+        assert_eq!(
+            where_is(&k.w, f).0,
+            Some(k.bay),
+            "{} still stands held",
+            show(f)
+        );
     }
     for (s, (hand, before)) in k.hands.iter().zip(&sent).take(4).enumerate() {
         assert_eq!(
