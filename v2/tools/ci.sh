@@ -150,17 +150,33 @@ tests_worldd_edit() { step tests-worldd-edit cargo test -p worldd --locked --tes
 # by name, on their own leg (worldd-nightly): on 2 Dec edit_served took 23 minutes and these three over 18 more, so in
 # the worldd-edit job they ran into its 45-minute limit. `--include-ignored` would also run the tests ignored for a gap
 # or a facts file CI lacks.
-tests_worldd_nightly() {
-  local attrs names
-  # None marked is nothing to run (#7578 removed the last one); marked tests whose names are not read is a fault.
-  attrs=$(cat crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs | grep -c '#\[ignore = "nightly' || true)
-  [[ $attrs -gt 0 ]] || { echo "v2: no edit_served test is marked nightly; nothing to run"; return 0; }
-  names=$(grep -h -A3 '#\[ignore = "nightly' crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs |
-    sed -n 's/^.*fn \([a-z0-9_]*\)(.*$/\1/p')
-  [[ $(printf '%s\n' "$names" | grep -c .) == "$attrs" ]] ||
-    { echo "v2: $attrs edit_served tests marked nightly, but their names were not all read" >&2; return 1; }
-  # shellcheck disable=SC2086 # one filter per name
-  step tests-worldd-nightly nightly_tests $names
+tests_worldd_nightly() { # TRIAL BRANCH ONLY: never merged
+  local F="#9248|test result|panicked|assert|^error|FAILED|left:|right:"
+  echo "== fmt"; cargo fmt --all -- --check || true
+  echo "== lints"; cargo clippy -p sim -p skills -p worldd --all-targets --locked -- -D warnings 2>&1 | grep -aE "^(error|warning)" -A12 | head -150 || true
+  echo "== own"; cargo test -p worldd --locked --test acts -- i9248 --nocapture 2>&1 | grep -aE "$F" -A3 || true
+  echo "== acts"; cargo test -p worldd --locked --test acts 2>&1 | grep -aE "test result|panicked|FAILED|^error" -A4 || true
+  echo "== seats, moves, sim"; cargo test -p worldd --locked --test seat_tracks --test class_seats --test moves --test orders --test rise_clear 2>&1 | grep -aE "test result|panicked|FAILED|^error" -A4 || true
+  cargo test -p sim --locked 2>&1 | grep -aE "test result: F|panicked|FAILED|^error" -A4 || true
+  echo "== a Soul stays on the stair, ten seeds"; cat >> crates/sim/tests/turns.rs <<'P'
+
+#[test]
+fn trial_945() {
+    let mut all = 0;
+    for seed in 1..=10 { let r = swap(seed, true, true, false); println!("STAYER seed {seed}: {}", r.arrived); all += r.arrived; }
+    println!("STAYER all {all}");
+}
+P
+  cargo test -p sim --release --locked --test turns -- trial_945 --nocapture 2>&1 | grep -aE "STAYER|^error" -A3 || true
+  echo "== without the rules"
+  python3 - <<'P'
+p='crates/worldd/src/acts.rs'; s=open(p).read()
+for a,b in [("forms.apart = true;","forms.apart = false;"),("self.blocked.insert(body, closed_by(&by).unwrap_or(thing));","self.blocked.insert(body, { let _ = closed_by(&by); thing });"),
+  ("let _ = b.step_out_blocked(body, Vec3::new(to[0], y, to[1]), &way);","let _ = b.step_out_blocked(body, Vec3::new(to[0], y, to[1]), &way[..0]);")]:
+  assert s.count(a)==1,a; s=s.replace(a,b)
+open(p,'w').write(s)
+P
+  cargo test -p worldd --locked --test acts -- i9248 --nocapture 2>&1 | grep -aE "$F" -A3 || true
 }
 # The tests named in the arguments. One that measures writes its row to the log as it ends, passed or not
 # (`nightly row: `, member_variants.rs, #6503), under the heading said first here, and nightly-report.mjs puts the rows in
