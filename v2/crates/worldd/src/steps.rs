@@ -48,6 +48,23 @@ fn off_place(body: Id, node: Id, at: Vec3) -> Refusal {
     )
 }
 
+/// Whether `effects` put a thing into a place of another, or take one out of the world or from where it was, or say
+/// whose hands a load is on: what a body's hands hold, or are on, may be other after them (#9223).
+pub(super) fn changes_hands(effects: &[Effect]) -> bool {
+    use replica::effects::{Body, Change, TransferRec};
+    use sim::activity::carry::grips::F_GRIPS;
+    effects.iter().any(|e| match &e.body {
+        Body::Transfer(TransferRec::Leave { .. }) => true,
+        Body::Changes(changes) => changes.iter().any(|c| match &c.change {
+            Change::Create { pose, .. } => pose.frame.slot.is_some(),
+            Change::Reparent { .. } | Change::Remove { .. } => true,
+            Change::Set { field, .. } => *field == F_GRIPS,
+            _ => false,
+        }),
+        _ => false,
+    })
+}
+
 /// The nearest place on `ground` beside body `id` that it may walk to and that `cut` does not take, no other body within
 /// its room there, and the way it faces as it goes (#9197). None where there is none within the rings searched.
 fn clear_place(
@@ -83,16 +100,38 @@ fn clear_place(
 }
 
 impl Engine {
-    /// Read this tick's already written effects as well as the committed world, without a second world state.
+    /// Read this tick's already written effects as well as the committed world, without a second world state: the
+    /// forms' first, as they are written ([`Engine::forms_wrote`]).
     pub(crate) fn member_tree(&self, live: &Tree) -> R<Tree> {
         let mut tree = live.frozen();
-        for original in &self.out {
-            let mut e = original.clone();
-            e.envelope.sequence = tree.next();
-            let part = replica::effects::Part::of_effects(self.header.hash().to_bytes(), vec![e])?;
-            tree.apply(&self.header, &part)?;
+        if !self.forms_out.is_empty() && self.applied_to(&mut tree, self.forms_out.clone()).is_err()
+        {
+            // One the world would refuse is written by its own intent's part (`Clock::write_forms`), and so is it read
+            // here: it stands in no other act's way.
+            let mut groups: Vec<(Cause, Vec<Effect>)> = Vec::new();
+            for e in &self.forms_out {
+                match groups.iter_mut().find(|(c, _)| *c == e.envelope.cause) {
+                    Some((_, g)) => g.push(e.clone()),
+                    None => groups.push((e.envelope.cause, vec![e.clone()])),
+                }
+            }
+            for (_, group) in groups {
+                let _ = self.applied_to(&mut tree, group);
+            }
+        }
+        for e in &self.out {
+            self.applied_to(&mut tree, vec![e.clone()])?;
         }
         Ok(tree)
+    }
+
+    /// `effects` applied to `tree` as one part, numbered from its next sequence; refused, nothing changes.
+    fn applied_to(&self, tree: &mut Tree, mut effects: Vec<Effect>) -> R<()> {
+        for (e, n) in effects.iter_mut().zip(tree.next()..) {
+            e.envelope.sequence = n;
+        }
+        let part = replica::effects::Part::of_effects(self.header.hash().to_bytes(), effects)?;
+        tree.apply(&self.header, &part)
     }
 
     /// The place walk `key` (activity, body) started, published as that member's step (`souls:member-step`) with
