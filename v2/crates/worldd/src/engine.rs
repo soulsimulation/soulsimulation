@@ -12768,7 +12768,10 @@ mod hand_over_tests {
         let level = Some([was, body(front, floor, inside)]);
         assert!(may_cross(tree, &carry, carry.activity, level, floor));
         // A floor's node is at its building's origin: a body upstairs has its storey's height in its own y.
-        let up = Some([was, body(front, upper, Vec3::new(inside.x, 3 * M, inside.z))]);
+        let up = Some([
+            was,
+            body(front, upper, Vec3::new(inside.x, 3 * M, inside.z)),
+        ]);
         assert!(!may_cross(tree, &carry, carry.activity, up, upper));
         assert!(!may_cross(tree, &carry, carry.activity, None, floor));
     }
