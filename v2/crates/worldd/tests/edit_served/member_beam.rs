@@ -573,7 +573,10 @@ fn a_rail_on_its_way_round_a_bent_is_seated_after_a_restart() {
 }
 
 fn rail_round_a_bent(tag: &str, restart: bool) {
-    let spare = Some([-2_400, 700]);
+    let spare = std::env::var("SPARE").map_or(Some([-2_400, 700]), |v| {
+        let (x, z) = v.split_once(',').unwrap();
+        Some([x.parse().unwrap(), z.parse().unwrap()])
+    });
     let (mut y, site, stock, slot) = supported_for(tag, true, false, false, spare, |_| {});
     // The one who held the second bent stands where this crew comes to: out of its way, west of the yard's stock.
     y.walk(&[(4, (-7_500, 4_500))], "clear the way round");
@@ -609,7 +612,19 @@ fn rail_round_a_bent(tag: &str, restart: bool) {
         }
         return;
     }
-    until(&y.w, || seated(&y.w));
+    let from_at = Instant::now();
+    while !seated(&y.w) && from_at.elapsed() < Duration::from_secs(45) {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    println!(
+        "SPARE {spare:?}: seated {} in {:?}, lifts {}, set-downs {}, part {:?}",
+        seated(&y.w),
+        from_at.elapsed(),
+        times(&y.w, "souls:lift"),
+        times(&y.w, "souls:set-down"),
+        where_is(&y.w, stock)
+    );
+    assert!(seated(&y.w), "not seated");
     assert_eq!(times(&y.w, "souls:lift"), 1, "lifted once");
     assert_eq!(times(&y.w, "souls:set-down"), 0, "never set down");
     let front = [0, 5].map(|i| step_points(&y.w, body_of(&y.w, y.hands[i].soul)).len());
