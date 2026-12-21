@@ -1211,3 +1211,78 @@ fn a_frame_raised_while_the_world_catches_up_30_s_is_raised_once() {
 fn a_frame_raised_while_the_world_catches_up_10_min_is_raised_once() {
     raised_once_while_catching_up("ms-catch600", Duration::from_secs(600));
 }
+
+/// PROBE (#9201): all a build says, second by second, while a body of no build stands where its crew's walk ends.
+#[test]
+fn probe_9201_a_body_where_a_crews_walk_ends() {
+    let mut ends: Vec<Vec3> = Vec::new();
+    {
+        let (mut y, site, stock, _) = prepared("p9201-clear", "s1", 4_700, S1_Z, 2, None, false);
+        join(&mut y, site, &[0, 1], 2);
+        until(&y.w, || phase(&y.w, stock, "souls:lifted"));
+        until(&y.w, || phase(&y.w, stock, "souls:fit"));
+        for i in [0, 1] {
+            let at = body_at(&y.w, body_of(&y.w, y.hands[i].soul));
+            println!(
+                "P9201 hand {i} feeds from ({}, {})",
+                at.x / 1000 - y.x,
+                at.z / 1000 - y.z
+            );
+            ends.push(at);
+        }
+        ends.push(v3(
+            (ends[0].x + ends[1].x) / 2,
+            0,
+            (ends[0].z + ends[1].z) / 2,
+        ));
+    }
+    for (n, end) in ends.into_iter().enumerate() {
+        for (k, (dx, dz)) in [(0, 0), (0, 500), (0, -500)].into_iter().enumerate() {
+            let (mut y, site, stock, _) =
+                prepared(&format!("p9201-{n}{k}"), "s1", 4_700, S1_Z, 2, None, false);
+            y.walk(
+                &[(2, (end.x / 1000 - y.x + dx, end.z / 1000 - y.z + dz))],
+                "where the walk ends",
+            );
+            let from = logged(&y.w).len();
+            let begun = world_tick(&y.w);
+            join(&mut y, site, &[0, 1], 2);
+            let mut told: Vec<String> = Vec::new();
+            for _ in 0..120 {
+                pass(&y.w, Duration::from_secs(1));
+                for ev in (logged(&y.w)[from..].iter().flat_map(|p| &p.effects))
+                    .flat_map(|e| e.events.iter().flatten())
+                {
+                    let line = match ev.name.as_str() {
+                        "souls:member-waiting" => match (&ev.fields[&2], &ev.fields[&3]) {
+                            (Value::Bytes(n), Value::Bytes(w)) => {
+                                format!(
+                                    "{}: {}",
+                                    String::from_utf8_lossy(n),
+                                    String::from_utf8_lossy(w)
+                                )
+                            }
+                            _ => continue,
+                        },
+                        "souls:carry-track" if ev.fields[&2] == stock.to_value() => {
+                            format!("the sheet: {:?}", ev.fields[&3])
+                        }
+                        _ => continue,
+                    };
+                    if !told.contains(&line) {
+                        println!("P9201 {n}{k} {:?}: {line}", world_since(&y.w, begun));
+                        told.push(line);
+                    }
+                }
+            }
+            let three = body_of(&y.w, y.w.souls[2]);
+            println!(
+                "P9201 {n}{k} END: {} stands at {:?}, seated {}, {} said",
+                replica::world_model::show(three),
+                body_at(&y.w, three),
+                in_slot(served_copy(&y.w).0.tree(), site, y.slots["s1"]) == Some(stock),
+                told.len()
+            );
+        }
+    }
+}
