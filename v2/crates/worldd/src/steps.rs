@@ -4400,11 +4400,14 @@ impl Engine {
                 given_up = Some((goal, led_held_up(m.body, goal, LED_GIVEN_UP / 1_000_000)));
             }
             // #9242: the leader stands at its place and another of the crew does not come to its own, for as long: the
-            // same is owed. A crew that has settled is counted no more.
+            // same is owed. A crew that has settled is counted no more, and a carrier that comes on is waited for.
             if given_up.is_none()
-                && let Some(waited) = self.asm.as_ref().and_then(|a| a.settling_for(crew, now))
-                && waited >= LED_GIVEN_UP
                 && let Some(mover) = hands.iter().find(|h| h.body != m.body)
+                && let Some(at) = c.body(mover.body).map(|p| p.pose.position)
+                && let Some(waited) = self
+                    .asm
+                    .as_mut()
+                    .and_then(|a| a.stuck(crew, (at, LED_NEARER), now, LED_GIVEN_UP))
             {
                 given_up = Some((front, unsettled(mover.body, waited)));
             }
