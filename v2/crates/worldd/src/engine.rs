@@ -2224,16 +2224,16 @@ type Here = ((Vec3, replica::pose::Quat), Option<i64>);
 /// The bodies outside `holders` that stand inside `outline` (a load's on the plan, in `ground`'s frame), each by its
 /// own class's radius (#7129: where a load would land on a body that does not hold it): those on `ground`, and (#9122)
 /// those on another node that stand there beside the carriers' floor at `level` ([`beside_in`]: just inside a doorway),
-/// each read in `ground`'s frame, one in a place where the thing's entry puts it too (#9224, `seats`).
+/// each read in `ground`'s frame, one in a place where the thing's entry puts it too (#9224, `places`).
 fn under(
     c: &Controller,
     tree: &Tree,
     on: (Id, i64),
     outline: &sim::activity::carry::Quad,
     holders: &[Id],
-    seats: carry_room::Seats<'_>,
+    places: carry_room::PlacesNow<'_>,
 ) -> BTreeSet<Id> {
-    let on = (&Onto::seated(on.0, seats), on.1);
+    let on = (&Onto::with_places(on.0, places), on.1);
     c.ids()
         .filter(|id| !holders.contains(id))
         .filter(|id| {
@@ -2386,7 +2386,7 @@ struct Onto<'a> {
     at: std::cell::OnceCell<Option<sim::ground::scene::Xform>>,
     /// #9224: how a body in a place is placed ([`carry_room::place_now`]); none for a reader of a crew's own carriers,
     /// who stand, and of bodies in no place.
-    seats: Option<carry_room::Seats<'a>>,
+    places: Option<carry_room::PlacesNow<'a>>,
 }
 
 impl<'a> Onto<'a> {
@@ -2395,14 +2395,14 @@ impl<'a> Onto<'a> {
         Onto {
             ground,
             at: std::cell::OnceCell::new(),
-            seats: None,
+            places: None,
         }
     }
 
     /// For the bodies round a carry, some of them seated (#9224).
-    fn seated(ground: Id, seats: carry_room::Seats<'a>) -> Self {
+    fn with_places(ground: Id, places: carry_room::PlacesNow<'a>) -> Self {
         Onto {
-            seats: Some(seats),
+            places: Some(places),
             ..Onto::of(ground)
         }
     }
@@ -2423,7 +2423,7 @@ fn point_in(tree: &Tree, on: &Onto<'_>, m: &sim::mover::Body, p: Vec3) -> Option
     let frame = m.pose.frame;
     let p = match frame.slot {
         Some(slot) => {
-            let at = match on.seats {
+            let at = match on.places {
                 Some(s) => carry_room::place_now(tree, frame, Some(s.points), s.now)?,
                 None => sim::ground::scene::slot_point(tree, tree.handle(frame.node)?, slot)?,
             };
@@ -4926,6 +4926,7 @@ impl Engine {
                         .insert(activity, (carry, Some((a.id, a.soul))));
                 } else {
                     let waits = self.waits_for_break_off(activity);
+                    let points = self.slot_points();
                     let Some(carry) = self.carries.get_mut(&activity) else {
                         // #5373: a load the crew has set down already (asked again, or set down as its carry broke
                         // off), out of its hands and lying on the ground its carriers stand on, is already done.
@@ -4961,8 +4962,8 @@ impl Engine {
                         (ground, level),
                         &carry.landing(f, k)?,
                         &holders,
-                        carry_room::Seats {
-                            points: &*self.slot_points(),
+                        carry_room::PlacesNow {
+                            points: &*points,
                             now,
                         },
                     );
@@ -5108,11 +5109,11 @@ impl Engine {
             Ok(Some(outline)) => {
                 let on = (carry.ground, level_of(carry, here));
                 let points = self.slot_points();
-                let seats = carry_room::Seats {
+                let places = carry_room::PlacesNow {
                     points: &*points,
                     now,
                 };
-                under(c, tree, on, &outline, &holders, seats)
+                under(c, tree, on, &outline, &holders, places)
             }
             _ => BTreeSet::new(),
         }
@@ -5261,11 +5262,11 @@ impl Engine {
         let t: &Tree = tree;
         // Every body counts where it is set down, its own carriers' too; with no map of the ground, nowhere is clear.
         let points = self.slot_points();
-        let seats = carry_room::Seats {
+        let places = carry_room::PlacesNow {
             points: &*points,
             now: by.0,
         };
-        let bodies = |q: &sim::activity::carry::Quad| under(c, t, (ground, level), q, &[], seats);
+        let bodies = |q: &sim::activity::carry::Quad| under(c, t, (ground, level), q, &[], places);
         let entries = Arc::clone(&self.entries);
         let with = (&*entries, by.0);
         let rests = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
@@ -11097,11 +11098,11 @@ impl Engine {
         let crew = self.activities.members(activity).unwrap_or(&[]);
         let closed = Some(&self.closed);
         let points = self.slot_points();
-        let seats = carry_room::Seats {
+        let places = carry_room::PlacesNow {
             points: &*points,
             now,
         };
-        let on = (&Onto::seated(on.0, seats), on.1);
+        let on = (&Onto::with_places(on.0, places), on.1);
         c.ids()
             .filter(|id| !crew.iter().any(|m| m.body == *id))
             .filter_map(|id| Some((shown_as(tree, closed, id), beside_in(tree, c, on, id)?)))
@@ -11123,11 +11124,11 @@ impl Engine {
         let crew = self.activities.members(activity).unwrap_or(&[]);
         let closed = crate::closed::Closed::of(self.entries.obj().unwrap_or(&[]));
         let points = self.slot_points();
-        let seats = carry_room::Seats {
+        let places = carry_room::PlacesNow {
             points: &*points,
             now,
         };
-        let on = (&Onto::seated(on.0, seats), on.1);
+        let on = (&Onto::with_places(on.0, places), on.1);
         c.ids()
             .filter(|id| !crew.iter().any(|m| m.body == *id))
             .filter(|id| !closed.hides_from(tree, *id, viewer))
@@ -13149,11 +13150,11 @@ mod one_frame_tests {
         let points = |_: &Tree, thing, slot| {
             given(thing, slot).map(|at| sim::setdown::Given { at, stand: at })
         };
-        let seats = carry_room::Seats {
+        let places = carry_room::PlacesNow {
             points: &points,
             now: 0,
         };
-        let under_at = |level: i64| under(&c, tree, (ground, level), &outline, &crew, seats);
+        let under_at = |level: i64| under(&c, tree, (ground, level), &outline, &crew, places);
         assert_eq!(
             under_at(f.y),
             BTreeSet::from([by]),
@@ -13170,7 +13171,7 @@ mod one_frame_tests {
             b.pose.frame.slot = Some(slot);
             b.pose.support = Support::Slot;
             c.add(family(), b).expect("added");
-            let found = under(&c, tree, (ground, f.y), &outline, &crew, seats);
+            let found = under(&c, tree, (ground, f.y), &outline, &crew, places);
             assert_eq!(found.contains(&who), slot == 9, "place {slot}");
         }
         let on = Onto::of(ground);
