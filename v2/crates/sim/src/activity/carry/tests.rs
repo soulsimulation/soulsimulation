@@ -4294,6 +4294,27 @@ mod on_its_own_floor {
                     .unwrap();
                 assert_eq!(recovered.hoist.unwrap().rest.1.y, UP + 300_000);
             }
+            if !can_rest {
+                let aside = board
+                    .clear_aside(here, &fixed, |_| BTreeSet::new(), |_, _| true)
+                    .unwrap();
+                if depth == 1 {
+                    let mut recovered = board.planning_copy();
+                    recovered.aside = Some(aside.expect("can slide clear of the shelf"));
+                    recovered
+                        .release(&im.tree, 2, ground, here, "souls:world-restarted")
+                        .unwrap();
+                    let at = recovered.hoist.unwrap().rest.1;
+                    assert!(at.y == UP || at.y == UP + 300_000);
+                    if at.y == UP {
+                        assert!(
+                            (at.z - 3 * M).abs() >= 300_000 || (at.x - 3 * M).abs() >= 1_150_000
+                        );
+                    }
+                } else {
+                    assert!(aside.is_none());
+                }
+            }
             board.load.carried = h;
             let result = board.set_down(&im.tree, 2, ground, f, b, None, transfer);
             assert_eq!(result.is_ok(), can_rest, "x={x} depth={depth}: {result:?}");
