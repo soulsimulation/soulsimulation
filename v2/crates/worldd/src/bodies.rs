@@ -4816,6 +4816,17 @@ mod map_tests {
     /// a size other than the standard one is checked against every edit), then `then` done before it is confirmed: what
     /// the check says.
     fn said_after(then: impl FnOnce(&mut Bodies, Id)) -> replica::edit::Refused {
+        prepared(|bodies, body, maps| {
+            bodies.check_map(maps).expect("nothing has changed yet");
+            then(bodies, body);
+            bodies.check_map(maps).unwrap_err()
+        })
+    }
+
+    /// The far body and the edit's maps prepared with it ([`said_after`]'s world), handed to `then`.
+    fn prepared<T>(
+        then: impl FnOnce(&mut Bodies, Id, &mut crate::buildsafe::PreparedMaps) -> T,
+    ) -> T {
         let imported = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
         let (ground, floor) = (imported.nodes["ground"], imported.nodes["building/floor-0"]);
         let rules = imported.rules;
@@ -4885,7 +4896,7 @@ mod map_tests {
             stamp: Arc::clone(&bodies.form_map),
             basis: bodies.town.basis(),
         };
-        let maps = crate::buildsafe::PreparedMaps::prepare_classes(
+        let mut maps = crate::buildsafe::PreparedMaps::prepare_classes(
             &live,
             &planned,
             None,
@@ -4901,9 +4912,18 @@ mod map_tests {
             1,
             "the far body is one it is checked against"
         );
-        bodies.check_map(&maps).expect("nothing has changed yet");
-        then(&mut bodies, body);
-        bodies.check_map(&maps).unwrap_err()
+        then(&mut bodies, body, &mut maps)
+    }
+
+    /// #8744: an edit prepared again off the clock (B12b) for bodies that are no longer the ones it was prepared with
+    /// says so, and the next step, as the commit's own check does. Before, "affected bodies changed", with no step.
+    #[test]
+    fn i8744_an_edit_prepared_again_for_other_bodies_says_to_ask_again() {
+        let e = prepared(|_, _, maps| maps.reprepare(&[]).unwrap_err());
+        assert_eq!(
+            (e.name, e.detail.as_str()),
+            ("edit.body-stale", sim::controller::BODY_MOVED)
+        );
     }
 
     #[test]

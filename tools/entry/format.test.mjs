@@ -258,6 +258,24 @@ test('E301.4: a place\'s joins, a join point\'s brace and brace_levels are accep
   refused(flat, 'state.brace_levels', 'from 1');
 });
 
+test('#9133: a kind held standing that is raised names both its foot and how many raise it', () => {
+  const kinds = new Map(F.loadDir(root + 'content/kinds').map(p => JSON.parse(readFileSync(p, 'utf8'))).map(e => [e.kind, e]));
+  const standing = [...kinds.values()].filter(e => e.state?.hold_crew !== undefined && e.links === undefined).map(e => e.kind).sort();
+  assert.deepEqual(standing, ['mars:rack_upright', 'mars:rack_upright_12ft', 'mars:rack_upright_6m', 'mars:timber_bent'], 'held standing');
+  for (const k of standing) assert.deepEqual(F.validateEntry(kinds.get(k)), [], k);
+  // the timber bent says neither yet (#9172): it is put and carried standing, and passes
+  assert.equal(kinds.get('mars:timber_bent').points.foot, undefined);
+  assert.equal(kinds.get('mars:timber_bent').state.raise_crew, undefined);
+  // a part a plan joins to it (the timber rail: it declares its joining link) is not held standing
+  assert.deepEqual(F.validateEntry(kinds.get('mars:timber_rail')), []);
+  const footless = copy(kinds.get('mars:rack_upright_12ft')); delete footless.points.foot;
+  refused(footless, 'points.foot', 'names its foot');
+  const crewless = copy(kinds.get('mars:rack_upright_6m')); delete crewless.state.raise_crew;
+  refused(crewless, 'state.raise_crew', 'how many raise');
+  const one = copy(kinds.get('mars:rack_upright_12ft')); one.state.raise_crew.default = 1;
+  refused(one, 'state.raise_crew', '2 or more');
+});
+
 test('#6092: the now line\'s floor names a role or a link of the kind; anything else is refused', () => {
   const panel = load('content/kinds/hall/panel.json');
   assert.equal(panel.roles.now.floor, 'floor');
@@ -269,6 +287,21 @@ test('#6092: the now line\'s floor names a role or a link of the kind; anything 
     const bad = copy(panel); bad.roles.now.floor = floor;
     refused(bad, 'roles.now.floor', 'a role or a link');
   }
+});
+
+test('#8648: the now line\'s floor may go with a held thing: a link of most 1 from a thing; anything else is refused', () => {
+  const stand = load('content/kinds/conference/conference_question.json'), toast = load('content/kinds/celebration/toast.json');
+  for (const e of [stand, toast]) {
+    assert.deepEqual(e.roles.now.floor, {held: 'mic'}, e.kind);
+    assert.deepEqual(F.validateEntry(e), [], e.kind);
+  }
+  const with_ = (floor, link = {}) => { const e = copy(stand); e.roles.now.floor = floor; Object.assign(e.links.mic, link); return e; };
+  const why = '{"held": "<link>"}, a link of most 1 from a thing';
+  refused(with_({held: 'mic'}, {most: 2}), 'roles.now.floor', why);
+  refused(with_({held: 'mic'}, {from: 'body'}), 'roles.now.floor', why);
+  const open = with_({held: 'mic'}); delete open.links.mic.most;
+  refused(open, 'roles.now.floor', why);
+  for (const floor of [{held: 'nothing'}, {held: 1}, {}, {held: 'mic', or: 'asker'}, ['microphone'], null]) refused(with_(floor), 'roles.now.floor', why);
 });
 
 test('grip hand offsets accept the native centered millimetre vectors and omission', () => {

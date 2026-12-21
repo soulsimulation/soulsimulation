@@ -8,8 +8,9 @@
 //! compared square by square with a whole cut of the same tree, and at the end 500 routes on the map as installed are
 //! compared with a map built whole from the committed tree.
 //!
-//! G2b (#3488): `eden_guard_judges_only_what_a_change_can_affect` (same command, `--test g3b eden_guard`) runs G2's
-//! guard on the town and the whole-world guard for each of the 220 changes and compares their verdicts.
+//! G2b (#3488): `eden_guard_judges_only_what_a_change_can_affect` and `eden_guard_judges_a4s_changes_alike` (same
+//! command, `--test g3b eden_guard`) run G2's guard on the town and the whole-world guard for each of the 220 changes,
+//! 120 and 100, and compare their verdicts.
 
 // Times its own runs: the wall-clock rule (K7) binds the engine, not this test.
 #![allow(clippy::disallowed_methods)]
@@ -419,6 +420,7 @@ fn eden_changes_cut_only_their_squares() {
                 has: HANDS,
                 crossing: None,
                 rise: None,
+                held_at: None,
             });
         }
     }
@@ -784,6 +786,7 @@ fn who(n: u64, node: Id, at: Vec3, has: u8) -> Who {
         has,
         crossing: None,
         rise: None,
+        held_at: None,
     }
 }
 
@@ -846,15 +849,28 @@ fn guarded(
     }
 }
 
-/// G2b on Eden (#3488): G2's guard for each of G3b's 220 changes (this file's 120, then A4's 100), with 20 walkers,
-/// cuts only what the change can affect and judges as the whole-world guard does: each change's verdict, for the
-/// walkers and up to 16 bodies near the thing changed, is compared with the whole-world guard's. Both are timed.
-/// The whole-world guard, about 4 s a change on a fast machine, judges each change on a copy of the tree as it stood
-/// on threads of its own (one per core up to 8, `G2B_THREADS` to set them), every change still judged (#7130).
-/// `G2B_ON_ONLY=1` times the guard on the town alone.
+/// G2b on Eden (#3488): G2's guard for this file's 120 changes, with 20 walkers, cuts only what the change can affect
+/// and judges as the whole-world guard does ([`guards_agree`]).
 #[test]
 #[ignore = "needs the exported Eden facts file"]
 fn eden_guard_judges_only_what_a_change_can_affect() {
+    guards_agree(false);
+}
+
+/// The same for A4's 100, on a fresh Eden: a test of its own, so the nightly's two legs share the whole-world guard's
+/// 12 to 28 minutes (next to the one above in cargo's order, it runs on the other leg: `ci.sh` tests_facts).
+#[test]
+#[ignore = "needs the exported Eden facts file"]
+fn eden_guard_judges_a4s_changes_alike() {
+    guards_agree(true);
+}
+
+/// G2b (#3488) on this file's 120 changes, or on A4's 100: each change's verdict, for the walkers and up to 16 bodies
+/// near the thing changed, is compared with the whole-world guard's. Both are timed.
+/// The whole-world guard, about 4 s a change on a fast machine, judges each change on a copy of the tree as it stood
+/// on threads of its own (one per core up to 8, `G2B_THREADS` to set them), every change still judged (#7130).
+/// `G2B_ON_ONLY=1` times the guard on the town alone.
+fn guards_agree(a4: bool) {
     let (mut g, mut times) = (Guarded::default(), Times::default());
     let walkers_on = |starts: &[Vec3], ground: Id| -> Vec<Who> {
         starts
@@ -887,40 +903,15 @@ fn eden_guard_judges_only_what_a_change_can_affect() {
             }
         }
         let oracle = (!only_on).then_some(&to_whole);
-        // This file's 120: 100 on the open ground, then one inside each of 20 buildings.
+        // Each set's own draws, as when the two were one test: this file's things are shuffled by a draw of their own,
+        // A4's by the one that placed its walkers.
         let mut t = eden();
         let ground = t.ground;
-        let (_, _, starts) = walkers(&mut t, &mut draw(0x0034_49a4));
-        let bodies = walkers_on(&starts, ground);
-        let mut things = open_things(&t);
-        let mut next = draw(0x3449);
-        for k in (1..things.len()).rev() {
-            things.swap(k, next() % (k + 1));
-        }
-        for (node, set_down) in changes(&things) {
-            let p = if set_down {
-                moved(&t, node)
-            } else {
-                crate_box(&t, node)
-            };
-            guarded(&mut t, &p, node, &bodies, &mut g, &mut times, oracle);
-        }
-        let mut done = 0;
-        for floors in building_floors(&t) {
-            let Some(thing) = inside_thing(&t, &floors) else {
-                continue;
-            };
-            let p = crate_box(&t, thing);
-            guarded(&mut t, &p, thing, &bodies, &mut g, &mut times, oracle);
-            done += 1;
-            if done == 20 {
-                break;
-            }
-        }
-        // A4's 100, on a fresh Eden with its walkers: set-downs and creator's edits in turn.
-        let mut t = eden();
         let mut next = draw(0x0034_49a4);
         let (_, _, starts) = walkers(&mut t, &mut next);
+        if !a4 {
+            next = draw(0x3449);
+        }
         let bodies = walkers_on(&starts, ground);
         let mut things = open_things(&t);
         for k in (1..things.len()).rev() {
@@ -933,6 +924,21 @@ fn eden_guard_judges_only_what_a_change_can_affect() {
                 crate_box(&t, node)
             };
             guarded(&mut t, &p, node, &bodies, &mut g, &mut times, oracle);
+        }
+        // This file's 100 on the open ground (A4's 100 too), then one inside each of 20 buildings.
+        if !a4 {
+            let mut done = 0;
+            for floors in building_floors(&t) {
+                let Some(thing) = inside_thing(&t, &floors) else {
+                    continue;
+                };
+                let p = crate_box(&t, thing);
+                guarded(&mut t, &p, thing, &bodies, &mut g, &mut times, oracle);
+                done += 1;
+                if done == 20 {
+                    break;
+                }
+            }
         }
         // No change is sent after this: each thread ends when it finds none waiting.
         drop(to_whole);
@@ -979,7 +985,7 @@ fn eden_guard_judges_only_what_a_change_can_affect() {
             "A3: every change judged by the whole-world guard"
         );
     }
-    assert_eq!(n, 220, "G3b's 220 changes");
+    assert_eq!(n, if a4 { 100 } else { 120 }, "G3b's 220 changes");
 }
 
 /// One thread of [`eden_guard_judges_only_what_a_change_can_affect`]'s whole-world guard: each change waiting is judged
