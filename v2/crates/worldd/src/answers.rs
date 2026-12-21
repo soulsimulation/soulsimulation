@@ -4089,6 +4089,8 @@ impl Clock {
             && self
                 .forms
                 .takes_role(self.replica.tree(), *t, intent.verb.as_str(), link.as_str())
+            // A thing kept from this body is refused by the hiding rule, which says nothing of who waits there.
+            && !self.forms.hides_from(self.replica.tree(), *t, body)
         {
             if let Some((_, r)) = crate::orders::line_refuses(b, self.replica.tree(), body, *t) {
                 let answer = self.refused(actor, sequence, &r);
