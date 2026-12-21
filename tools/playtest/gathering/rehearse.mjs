@@ -12,8 +12,9 @@
 // The room is the reading hall of the committed district template (`worlds/templates/eden-district.json`). The stock
 // is what that world already holds (the houses' kitchen chairs) plus two things the scenario's setup stores outside
 // the room before the world starts: one card table on the square, and a notice board on the commons (a calendar item
-// is a notice taken from a board). Five Souls: a host, a helper who agrees, a helper who declines, a guest and a late
-// guest. The host's one intention is the line in `INTENTION`; everything after it is the script's reading of it.
+// is a notice taken from a board). Six Souls: a host, a helper who agrees, a helper who declines, a guest, a late
+// guest and a guest who says no. The host's one intention is the line in `INTENTION`; everything after it is the
+// script's reading of it.
 //
 // What it records, per step: who sent which words, the world's answer (done, refused with its reason, or not sent),
 // and what a viewer of the public stream saw meanwhile (where each body was in each part of the stream, by
@@ -51,6 +52,7 @@ export const CAST = [
   { label: 'juno', name: 'Juno', role: 'helper who declines' },
   { label: 'kofi', name: 'Kofi', role: 'guest' },
   { label: 'lena', name: 'Lena', role: 'late guest' },
+  { label: 'mira', name: 'Mira', role: 'guest who says no' },
 ];
 
 /** The scenario's world: the district as committed, the card table's entry, and the two stored things. Metres. */
@@ -278,9 +280,9 @@ export function stepper({ viewer, tracks, names = new Map(), rows, record = () =
   return { step, caughtUp };
 }
 
-/** Runs the script over five paired seats and a public-stream viewer. → {rows, room, observed} */
+/** Runs the script over six paired seats and a public-stream viewer. → {rows, room, observed} */
 export async function perform({ seats, viewer, onPart, log = () => {}, record = () => {} }) {
-  const [hana, idris, juno, kofi, lena] = seats;
+  const [hana, idris, juno, kofi, lena, mira] = seats;
   const bySoul = new Map(seats.map((s) => [s.soul.replace(/^s_/, ''), s]));
   const names = new Map(seats.map((s) => [s.body, s.name]));
   const rows = [], began = Date.now();
@@ -336,17 +338,19 @@ export async function perform({ seats, viewer, onPart, log = () => {}, record = 
       for (const until = Date.now() + 20_000; Date.now() < until && !got.length;) got.push(...((await guest.cli('wait', '2')).wakes ?? []).filter((w) => w.invitation?.event === item));
       return got;
     };
-    for (const s of [idris, juno, kofi]) await step('A invite', hana, ['invite', s.name, '--to', String(item)], { moved: false, check: async () => {
+    for (const s of [idris, juno, kofi, mira]) await step('A invite', hana, ['invite', s.name, '--to', String(item)], { moved: false, check: async () => {
       const at = where(hana.body), to = where(s.body), far = at && to ? `${round(Math.hypot(at[0] - to[0], at[1] - to[1]))} m from the host` : 'not in the public stream', got = await told(s), tries = String(got[0]?.try ?? '');
       return [{ name: 'told once', pass: got.length === 1, detail: `${got.length} invitation(s) in ${s.name}'s own \`wait\`, ${far}` },
         { name: 'both answers', pass: ['interest', 'not-coming'].every((a) => tries.includes(`calendar ${a} ${item}`)), detail: 'coming and not coming, each with its command' }];
     } });
     for (const s of [idris, juno, kofi]) await step('A reply', s, ['calendar', 'interest', String(item)], { moved: false });
+    await step('A reply', mira, ['calendar', 'not-coming', String(item)], { moved: false });
     const onList = async (seat) => ((await seat.cli('calendar')).items ?? []).find((i) => i.id === item);
     // the host reads each answer; the late guest, who was not asked, reads who is coming and nothing of who was asked
     let guests = [];
-    for (const until = Date.now() + 20_000; Date.now() < until; await sleep(500)) { guests = (await onList(hana))?.guests ?? []; if (guests.length === 3 && guests.every((g) => g.answer === 'coming')) break; }
-    await step('A answers', hana, ['calendar'], { moved: false, check: async () => [{ name: 'the host reads them', pass: guests.length === 3 && guests.every((g) => g.answer === 'coming'), detail: guests.map((g) => g.answer).join(', ') || 'no guest is listed' }] });
+    const answered = () => guests.length === 4 && guests.every((g) => g.answer === (g.name === mira.name ? 'declined' : 'coming'));
+    for (const until = Date.now() + 20_000; Date.now() < until; await sleep(500)) { guests = (await onList(hana))?.guests ?? []; if (answered()) break; }
+    await step('A answers', hana, ['calendar'], { moved: false, check: async () => [{ name: 'the host reads them', pass: answered(), detail: guests.map((g) => `${g.name} ${g.answer}`).join(', ') || 'no guest is listed' }] });
     const listed = await onList(lena);
     observed.calendar = listed ? { title: listed.title ?? null, by: listed.by ?? null, coming: listed.coming ?? null, startsInMinutes: listed.startsInMinutes ?? null } : null;
     await step('A answers', lena, ['calendar'], { moved: false, check: async () => [{ name: 'nothing of who was asked', pass: !!listed && !('guests' in listed) && !('invited' in listed), detail: listed ? `it reads ${listed.coming ?? 0} coming` : 'the event is not in its calendar' }] });
