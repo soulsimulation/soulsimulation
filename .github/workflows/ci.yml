@@ -218,9 +218,6 @@ jobs:
     # 21 Nov, job wall time in minutes, p95/max): v2 10.0/29.6 (a cold cargo build) -> 45;
     # packages 9.2/9.3 and web 8.0/8.1 -> 20; types-web, client-cli
     # and soul-tools all under 2.3 -> 15, room for a cold install. Re-measure before tightening.
-    # A `report` leg (ci-scope.mjs: v2-worldd-rack, #6397) only reports: its failure does not fail qualify, so ci-ok,
-    # which reads qualify's result, does not count it.
-    continue-on-error: ${{ matrix.report || false }}
     timeout-minutes: ${{ matrix.kind == 'launcher' && 40 || matrix.kind == 'v2' && 45 || matrix.kind == 'decoder' && 30 || matrix.kind == 'mars-engine' && 30 || matrix.kind == 'packages' && 20 || matrix.kind == 'web' && 20 || 15 }}
     strategy:
       fail-fast: false
@@ -876,8 +873,8 @@ jobs:
           echo "install and tsc: $(( $(date +%s) - start )) s"
 
   # A red full run (the daily run on main, a manual run with no `pr`) posts one comment on the "Nightly battery" issue,
-  # naming each failed job and the tests that failed in it (.github/scripts/nightly-report.mjs, #5536). Green or
-  # cancelled, nothing is posted. It stays above ci-ok: ci-scope.test.mjs reads ci-ok's script to the end of the file.
+  # naming each failed or cut-off job and the tests that failed in it (.github/scripts/nightly-report.mjs, #5536). A
+  # green run, and one that stood down, post nothing. It stays above ci-ok: ci-scope.test.mjs reads ci-ok's script to the end of the file.
   nightly-report:
     needs: [ci-ok]
     if: always() && needs.ci-ok.result == 'failure' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
