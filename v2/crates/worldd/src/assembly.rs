@@ -1153,22 +1153,43 @@ impl Stall {
     }
 }
 
-/// A crew that cannot go on: why, since when (a tick's start), and how long that may last.
+/// A crew that cannot go on (#8717): why, since when (a tick's start), and how long that may last.
 struct Stalled {
     cause: Stall,
     since: Micros,
     bound: Micros,
+    /// Since when it is refused for whatever cause, its part no nearer its place: at most [`STALLED_CLEARABLE`].
+    refused: Micros,
+    /// Its put was let begin after its time was up: the last one asked.
+    last: bool,
+    /// Why that last put was turned back, and where the body it names stood then: it is not asked again.
+    given_up: Option<(Stated, Option<Vec3>)>,
 }
 
-/// The crews that cannot go on, since when and why, and the least distance each crew's part has been from its place
-/// since the crew took it, µm on the plan: never reset while the crew is.
+impl Stalled {
+    fn new(cause: Stall, bound: Micros, now: Micros) -> Self {
+        Self {
+            cause,
+            since: now,
+            bound,
+            refused: now,
+            last: false,
+            given_up: None,
+        }
+    }
+
+    /// Whether its time is up: its cause's, or the one limit over all causes, so causes that take turns end too.
+    fn up(&self, now: Micros) -> bool {
+        now - self.since >= self.bound || now - self.refused >= STALLED_CLEARABLE
+    }
+}
+
+/// The crews that cannot go on, and the least distance each crew's part has been from its place since the crew took
+/// it, µm on the plan: never reset while the crew is.
 #[derive(Default)]
 struct Stalls {
     stalled: BTreeMap<Id, Stalled>,
     least: BTreeMap<Id, i64>,
-    /// #8717: the crews whose put was let begin and then turned back, since when, and why it last was. A put let
-    /// begin again does not end this: one that is turned back each time is never seated.
-    turned_back: BTreeMap<Id, (Micros, Stated)>,
 }
 
 impl Stalls {
@@ -1177,42 +1198,56 @@ impl Stalls {
         &mut self,
         activity: Id,
         now: Micros,
-        (cause, bound): (Stall, Micros),
+        cause: (Stall, Micros),
         distance: i64,
         nearer: i64,
     ) -> bool {
         let least = self.least.entry(activity).or_insert(i64::MAX);
         let came_nearer = *least != i64::MAX && distance < least.saturating_sub(nearer);
         *least = (*least).min(distance);
-        let s = self.stalled.entry(activity).or_insert(Stalled {
-            cause,
-            since: now,
-            bound,
-        });
-        if s.cause != cause || came_nearer {
-            *s = Stalled {
-                cause,
-                since: now,
-                bound,
-            };
+        if came_nearer {
+            self.stalled.remove(&activity);
         }
-        now - s.since >= s.bound
+        self.counted(activity, now, cause)
+    }
+
+    /// One refusal for `cause`, whether the put was refused as asked or turned back: another cause starts its own time
+    /// again and never the limit over all of them. Whether the time is up.
+    fn counted(&mut self, activity: Id, now: Micros, (cause, bound): (Stall, Micros)) -> bool {
+        let s = self
+            .stalled
+            .entry(activity)
+            .or_insert_with(|| Stalled::new(cause, bound, now));
+        if s.cause != cause {
+            (s.cause, s.since, s.bound) = (cause, now, bound);
+        }
+        s.up(now)
+    }
+
+    /// [`Assembly::let_begin`].
+    fn let_begin(&mut self, activity: Id, now: Micros) {
+        if let Some(s) = self.stalled.get_mut(&activity) {
+            s.last = s.up(now);
+        }
     }
 
     /// [`Assembly::turned_back`].
-    fn turned_back(&mut self, activity: Id, now: Micros, why: Stated) {
-        let since = self.turned_back.get(&activity).map_or(now, |t| t.0);
-        self.turned_back.insert(activity, (since, why));
+    fn turned_back(&mut self, activity: Id, now: Micros, why: Stated, stood: Option<Vec3>) {
+        let up = self.counted(activity, now, Stall::of(why.tested));
+        if let Some(s) = self.stalled.get_mut(&activity) {
+            if s.last && up {
+                s.given_up = Some((why, stood));
+            }
+            s.last = false;
+        }
     }
 
     /// [`Assembly::given_up`].
-    fn given_up(&self, activity: Id, now: Micros) -> Option<Stated> {
-        let (since, why) = self.turned_back.get(&activity)?;
-        (now - since >= Stall::of(why.tested).1).then(|| why.clone())
+    fn given_up(&self, activity: Id) -> Option<(Stated, Option<Vec3>)> {
+        self.stalled.get(&activity)?.given_up.clone()
     }
 
     fn ended(&mut self, activity: Id) {
-        self.turned_back.remove(&activity);
         self.stalled.remove(&activity);
         self.least.remove(&activity);
     }
@@ -1230,7 +1265,7 @@ struct Skipped {
     /// #8717 part 2: the body in the way, with where it stood on the pass the part's lowering began, as the body
     /// controller has it.
     stood: Option<(Id, Vec3)>,
-    /// #8717: when it is tried again whatever has changed, where the reason names nothing to wait for.
+    /// #8717: when it is tried again whatever has changed, where nothing's move is waited for.
     again: Option<Micros>,
 }
 
@@ -5029,10 +5064,10 @@ impl Assembly {
     }
 
     /// Crew `activity`, carrying its part `distance` µm on the plan from its place, was refused its put at `now` for
-    /// `cause` with how long that may last. Whether its time is up (#8717 part 1b). The count starts with the cause
-    /// and starts again only when the part is nearer its place than it has ever been in this crew's hands by more than
-    /// `nearer`; another refusal of the same cause does not start it again, and a pass on which no put is asked does
-    /// not come here.
+    /// `cause` with how long that may last. Whether its time is up (#8717): the cause's own, or a minute over all
+    /// causes. The cause's time starts with it and starts again with another cause; both start again when the part is
+    /// nearer its place than it has ever been in this crew's hands by more than `nearer`. Another refusal of the same
+    /// cause starts neither again, and a pass on which no put is asked does not come here.
     pub(crate) fn stalls(
         &mut self,
         activity: Id,
@@ -5044,25 +5079,41 @@ impl Assembly {
         self.stalls.refused(activity, now, cause, distance, nearer)
     }
 
+    /// Crew `activity`'s put was let begin at `now` (#8717): once its time is up, that is the last one asked. It ends no
+    /// count: one turned back each time is never seated.
+    pub(crate) fn let_begin(&mut self, activity: Id, now: Micros) {
+        self.stalls.let_begin(activity, now);
+    }
+
     /// Crew `activity`'s put was let begin and turned back at `now` (#8717), for `why`: on its way in, or as the map
-    /// with the part in its place was made. Counted from the first time in this crew's hands.
-    pub(crate) fn turned_back(&mut self, activity: Id, now: Micros, why: Refusal) {
+    /// with the part in its place was made. Counted with the puts refused as asked ([`Assembly::stalls`]). `body_at`:
+    /// where a body stands now.
+    pub(crate) fn turned_back(
+        &mut self,
+        activity: Id,
+        now: Micros,
+        why: Refusal,
+        body_at: &dyn Fn(Id) -> Option<Vec3>,
+    ) {
         let tested = self.tested(activity, &why);
+        let stood = match tested {
+            Some(Tested::Body(body)) => body_at(body),
+            _ => None,
+        };
         let why = Stated {
             refusal: why,
             tested,
         };
-        self.stalls.turned_back(activity, now, why);
+        self.stalls.turned_back(activity, now, why, stood);
     }
 
-    /// Why crew `activity`'s put was last turned back, once it has been turned back for as long as that reason may last
-    /// ([`Stall::of`]): it is not asked again.
-    pub(crate) fn given_up(&self, activity: Id, now: Micros) -> Option<Stated> {
-        self.stalls.given_up(activity, now)
+    /// Why crew `activity`'s last put was turned back, and where the body it names stood then, once its time is up: it
+    /// is not asked again.
+    pub(crate) fn given_up(&self, activity: Id) -> Option<(Stated, Option<Vec3>)> {
+        self.stalls.given_up(activity)
     }
 
-    /// Crew `activity`'s put was admitted: it is refused no more. One turned back later is counted apart
-    /// ([`Assembly::turned_back`]).
+    /// Crew `activity` is counted no more: its carry is broken off, and that sets the part down.
     pub(crate) fn unstalled(&mut self, activity: Id) {
         self.stalls.stalled.remove(&activity);
     }
@@ -5070,8 +5121,9 @@ impl Assembly {
     /// Place `slot` of `plan` is passed over (#8717 part 1b): `reason` was its crew's refusal when the world set its
     /// part down, `joins` the build's members then. What the build says of it from now on is returned: it names what
     /// would have it tried again.
-    /// `stood`: where the body the reason names stands now (#8717 part 2), as the body controller has it. With neither
-    /// a thing nor a body named it is tried again [`TRIED_AGAIN_AFTER`] `now`.
+    /// `stood`: where the body the reason names stood at that refusal (#8717 part 2), as the body controller has it.
+    /// None for one of the crew's own carriers: nothing sends it anywhere, so its move is not waited for. With neither
+    /// a thing nor such a body it is tried again [`TRIED_AGAIN_AFTER`] `now`.
     pub(crate) fn skip(
         &mut self,
         tree: &Tree,
@@ -5095,7 +5147,7 @@ impl Assembly {
             (None, Some((body, _))) => format!("{} has moved or a member joins", show(body)),
             (None, None) => "a minute has passed or a member joins".to_owned(),
         };
-        // With nothing named, nothing's move would say that the place is worth another try: a minute does.
+        // With nothing waited for, nothing's move would say that the place is worth another try: a minute does.
         let again = (thing.is_none() && stood.is_none()).then(|| now + TRIED_AGAIN_AFTER);
         let said = Stated {
             refusal: Refusal {
@@ -5137,9 +5189,8 @@ impl Assembly {
     /// The places of `plan` to be tried again (#8717 part 1b) are passed over no more: one whose named thing is gone
     /// or is not where it was (its parent, slot or pose), one whose body in the way (part 2) is gone or stands
     /// [`MOVED_OFF`] or more from where it stood (`body_at`: where a body stands now), and any when a member has joined
-    /// since (`joins`: the
-    /// build's members now). One whose reason names neither a thing nor a body is tried again a minute on, so no place
-    /// is given up for good. Never by the ground's version. A plan that is gone keeps nothing.
+    /// since (`joins`: the build's members now). One whose reason names neither a thing nor a body, or one of its own
+    /// crew, is tried again a minute on, so no place is given up for good. Never by the ground's version. A plan that is gone keeps nothing.
     pub(crate) fn retry_skipped(
         &mut self,
         tree: &Tree,
@@ -5387,51 +5438,95 @@ mod tests {
         assert!(!asm.refused(back, 4 * s, at_rest, 2_500_000, spot));
         assert!(!asm.refused(back, 8 * s, at_rest, 2_000_000 - spot, spot));
         assert!(asm.refused(back, 10 * s, at_rest, 2_200_000, spot));
-        // Another cause ends the count; the least distance stays.
+        // Another cause starts its own time; the least distance stays.
         let unstated = Stall::of(None);
         assert!(!asm.refused(back, 11 * s, unstated, 2_200_000, spot));
         assert!(!asm.refused(back, 12 * s, at_rest, 2_200_000, spot));
         assert!(!asm.refused(back, 21 * s, at_rest, 2_200_000, spot));
         assert!(asm.refused(back, 22 * s, at_rest, 2_200_000, spot));
-        // An admitted put, or the crew's end, clears it.
-        asm.stalled.remove(&back);
-        assert!(!asm.refused(back, 23 * s, at_rest, 2_200_000, spot));
+        // The crew's end clears it.
         asm.ended(back);
         assert!(!asm.refused(back, 40 * s, at_rest, 2_200_000, spot));
+        // Two causes that take turns end a minute after the first refusal, and not when the part came nearer since.
+        for nearer_at in [None, Some(30)] {
+            let turns = mint.mint().expect("an id");
+            let end = nearer_at.unwrap_or(0) + 60;
+            for t in 0..end {
+                let cause = if t % 2 == 0 { at_rest } else { unstated };
+                let far = if nearer_at.is_some_and(|n| t >= n) {
+                    2_000_000
+                } else {
+                    3_000_000
+                };
+                assert!(!asm.refused(turns, t * s, cause, far, spot), "{t} s");
+            }
+            let far = if nearer_at.is_some() {
+                2_000_000
+            } else {
+                3_000_000
+            };
+            assert!(asm.refused(turns, end * s, at_rest, far, spot));
+        }
     }
 
-    /// #8717: a put let begin and turned back is counted from the first time in the crew's hands, whatever is let begin
-    /// between: up after its reason's own time, with the reason it was last turned back for. The crew's end clears it.
+    /// #8717: a put let begin and turned back is counted as one refused as asked is. Once its time is up it is asked once
+    /// more, and given up only when that one is turned back too, for that one's reason and with where the body it names
+    /// stood then.
     #[test]
-    fn a_put_turned_back_each_time_is_given_up_after_its_reasons_time() {
-        let mut asm = Stalls::default();
-        let crew = Id::new(replica::ids::Scope([0x5a; 16]), 1).expect("an id");
+    fn a_put_turned_back_each_time_is_asked_once_more_when_its_time_is_up() {
+        let mut mint = Minter::new(replica::ids::Scope([0x5a; 16]));
+        let mut id = || mint.mint().expect("an id");
+        let (crew, body) = (id(), id());
         let s = 1_000_000;
-        let none = |words: &str| Stated::from(refusal("no-route", words));
-        assert_eq!(asm.given_up(crew, 90 * s), None, "never turned back");
-        for t in 0..10 {
-            asm.turned_back(crew, 5 * s + t * 6 * s, none(&t.to_string()));
-            asm.stalled.remove(&crew);
-            assert_eq!(asm.given_up(crew, 5 * s + t * 6 * s), None, "{t}");
-        }
-        assert_eq!(asm.given_up(crew, 65 * s - 1), None);
-        assert_eq!(asm.given_up(crew, 65 * s), Some(none("9")));
-        // For what is at rest and cannot be carried away the time is that reason's.
-        let post = Stated {
-            tested: Some(Tested::AtRest {
-                thing: None,
-                loose: false,
-            }),
-            ..none("a post")
+        let at = Some(Vec3::new(1, 0, 2));
+        let why = |tested| Stated {
+            refusal: refusal("no-route", "x"),
+            tested,
         };
-        asm.turned_back(crew, 15 * s, post.clone());
-        assert_eq!(asm.given_up(crew, 15 * s), Some(post));
+        let post = why(Some(Tested::AtRest {
+            thing: None,
+            loose: false,
+        }));
+        let (none, walker) = (why(None), why(Some(Tested::Body(body))));
+        // Every six seconds from 5 s: let begin, and turned back a second later.
+        let mut asm = Stalls::default();
+        for t in (5..65).step_by(6) {
+            asm.let_begin(crew, (t - 1) * s);
+            asm.turned_back(crew, t * s, none.clone(), None);
+            assert_eq!(asm.given_up(crew), None, "{t} s");
+        }
+        // Its time is up at 65 s, but the put turned back then was asked before.
+        asm.let_begin(crew, 64 * s);
+        asm.turned_back(crew, 65 * s, none.clone(), None);
+        assert_eq!(asm.given_up(crew), None, "not the last one asked");
+        asm.let_begin(crew, 66 * s);
+        assert_eq!(asm.given_up(crew), None, "asked once more");
+        asm.turned_back(crew, 67 * s, walker.clone(), at);
+        assert_eq!(asm.given_up(crew), Some((walker.clone(), at)));
         asm.ended(crew);
-        assert_eq!(asm.given_up(crew, 90 * s), None, "another crew's hands");
+        assert_eq!(asm.given_up(crew), None, "another crew's hands");
+        // A post after a passer-by has its own ten seconds, not the passer-by's.
+        asm.turned_back(crew, 0, walker, at);
+        for t in [15, 24] {
+            asm.let_begin(crew, (t - 1) * s);
+            asm.turned_back(crew, t * s, post.clone(), None);
+            assert_eq!(asm.given_up(crew), None, "{t} s");
+        }
+        asm.let_begin(crew, 25 * s);
+        asm.turned_back(crew, 26 * s, post.clone(), None);
+        assert_eq!(asm.given_up(crew), Some((post.clone(), None)));
+        // One count: refused as asked for a time, then let begin and turned back.
+        let mixed = id();
+        for t in 0..10 {
+            assert!(!asm.refused(mixed, t * s, Stall::of(post.tested), 3 * s, 50_000));
+        }
+        asm.let_begin(mixed, 10 * s);
+        asm.turned_back(mixed, 11 * s, post.clone(), None);
+        assert_eq!(asm.given_up(mixed), Some((post, None)));
     }
 
     /// #8717 part 2: a body in the way, and a thing that can be carried away, are counted for a minute, a thing that
-    /// cannot for ten seconds, and a refusal that states no fact for a minute too. A change of cause starts the count again.
+    /// cannot for ten seconds, and a refusal that states no fact for a minute too: at most a minute over all of them.
     #[test]
     fn a_body_or_a_thing_that_can_be_carried_away_is_counted_for_a_minute() {
         let mut mint = Minter::new(replica::ids::Scope([0x57; 16]));
@@ -5461,19 +5556,19 @@ mod tests {
             }
             assert!(asm.refused(crew, 60 * s, Stall::of(tested), 3_000_000, spot));
         }
-        // A thing that can be carried away for 30 s, then a body: counted from the body's first refusal.
+        // A thing that can be carried away for 30 s, then a body: a minute in all, not a minute more.
         let mut asm = Stalls::default();
         let crew = mint.mint().expect("an id");
         for t in 0..30 {
             assert!(!asm.refused(crew, t * s, Stall::of(loose), 3_000_000, spot));
         }
-        for t in 30..90 {
+        for t in 30..60 {
             assert!(
                 !asm.refused(crew, t * s, Stall::of(body_in_the_way), 3_000_000, spot),
                 "{t} s"
             );
         }
-        assert!(asm.refused(crew, 90 * s, Stall::of(body_in_the_way), 3_000_000, spot));
+        assert!(asm.refused(crew, 60 * s, Stall::of(body_in_the_way), 3_000_000, spot));
     }
 
     /// #8717 part 2: a place passed over for a body says it waits for that body to move, and keeps where it stood.
@@ -5547,6 +5642,40 @@ mod tests {
             0,
         );
         assert!(w.asm.skipped(plan, slot).is_none(), "it has walked off");
+    }
+
+    /// #8717: a place passed over for one of the crew's own carriers, which nothing sends anywhere, names that carrier
+    /// and is tried again a minute later, not once the carrier has moved.
+    #[test]
+    fn a_place_passed_over_for_the_crews_own_carrier_is_tried_again_a_minute_later() {
+        let at = Vec3::new(8_000_000, 0, 3_000_000);
+        let mut w = PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor);
+        let (plan, slot) = (w.ground, 7);
+        let own = w.bodies[0];
+        let reason = Stated {
+            refusal: refusal(OCCUPIED, format!("{} would stand where it goes", show(own))),
+            tested: Some(Tested::Body(own)),
+        };
+        let joins = std::collections::BTreeSet::from([own]);
+        let from = 5_000_000;
+        let said = w
+            .asm
+            .skip(&w.tree, (plan, slot), reason, joins.clone(), None, from);
+        assert!(
+            said.detail.starts_with(&format!(
+                "place {slot} is passed over until a minute has passed or a member joins: {}",
+                show(own)
+            )),
+            "{said:?}"
+        );
+        assert_eq!(w.asm.skipped_fact(&said), Some(Tested::Body(own)));
+        for (now, over) in [
+            (from + TRIED_AGAIN_AFTER - 1, true),
+            (from + TRIED_AGAIN_AFTER, false),
+        ] {
+            w.asm.retry_skipped(&w.tree, plan, &joins, &|_| None, now);
+            assert_eq!(w.asm.skipped(plan, slot).is_some(), over, "{now}");
+        }
     }
 
     /// #8717: the fact belongs to one refusal. Another refusal given to the same crew, by name or by words, states

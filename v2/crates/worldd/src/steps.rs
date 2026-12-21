@@ -1012,7 +1012,14 @@ impl Engine {
 
     /// A joined worker has already received the join receipt. Publish late
     /// physical refusals on the worker's current construction scope.
-    pub(crate) fn member_refused(&mut self, live: &Tree, id: Id, r: &Refusal, now: Micros) {
+    pub(crate) fn member_refused(
+        &mut self,
+        live: &Tree,
+        id: Id,
+        r: &Refusal,
+        now: Micros,
+        body_at: &dyn Fn(Id) -> Option<Vec3>,
+    ) {
         let Ok(mut tree) = self.member_tree(live) else {
             return;
         };
@@ -1029,7 +1036,7 @@ impl Engine {
             if let Some(asm) = self.asm.as_mut()
                 && asm.held.contains_key(&crew)
             {
-                asm.turned_back(crew, now, r.clone());
+                asm.turned_back(crew, now, r.clone(), body_at);
             }
             let wait = self.refused_wait(&tree, parent, r.clone());
             self.build_wait(&mut tree, parent, Some(wait), now);
@@ -3579,15 +3586,15 @@ impl Engine {
             let asm = self.asm.as_mut().ok_or_else(stale)?;
             asm.approaches.remove(&crew);
             // #8717: a put let begin and turned back each time is not asked for ever.
-            let given_up = asm.given_up(crew, now);
-            let r = if let Some(why) = &given_up {
+            let given_up = asm.given_up(crew);
+            let r = if let Some((why, _)) = &given_up {
                 why.refusal.clone()
             } else {
                 asm.unstate(crew);
                 let put = BTreeMap::from([(1, plan.to_value()), (2, Value::Uint(slot))]);
                 let Err(r) = act(self, Verb::Put, put) else {
                     if let Some(asm) = self.asm.as_mut() {
-                        asm.unstalled(crew);
+                        asm.let_begin(crew, now);
                     }
                     return Ok(None);
                 };
@@ -3609,7 +3616,7 @@ impl Engine {
             // refusal that states no fact: what would clear it is not known, and no crew holds its part for good.
             let asm = self.asm.as_mut().ok_or_else(stale)?;
             let tested = match &given_up {
-                Some(why) => why.tested,
+                Some((why, _)) => why.tested,
                 None => asm.tested(crew, &r),
             };
             let cause = crate::assembly::Stall::of(tested);
@@ -3625,9 +3632,17 @@ impl Engine {
                     .members(parent)
                     .map(|ms| ms.iter().map(|m| m.intent).collect())
                     .unwrap_or_default();
-                // Where the body in the way stands now, when the reason names one (#8717 part 2).
-                let stood = match tested {
-                    Some(sim::activity::Tested::Body(body)) => {
+                let own: Vec<Id> = self
+                    .activities
+                    .members(crew)
+                    .map(|ms| ms.iter().map(|m| m.body).collect())
+                    .unwrap_or_default();
+                // Where the body in the way stood at that refusal, when the reason names one (#8717 part 2). One of the
+                // crew's own is not waited for: nothing sends it anywhere.
+                let stood = match (tested, given_up) {
+                    (Some(sim::activity::Tested::Body(body)), _) if own.contains(&body) => None,
+                    (_, Some((_, stood))) => stood,
+                    (Some(sim::activity::Tested::Body(body)), None) => {
                         b.runner.controller.body(body).map(|m| m.pose.position)
                     }
                     _ => None,
