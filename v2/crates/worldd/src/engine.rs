@@ -2035,18 +2035,7 @@ fn feed_out(
             walkable(body, a, b) && walks_beside(fx, a, b, class_radius(c, body))
         };
         let radius = |b: Id| class_radius(c, b);
-        let feed = crate::assembly::Feed {
-            most: 2 * held.half_length + crate::assembly::PUT_REACH,
-            half_length: held.half_length,
-            place: held.places()[1],
-            clear: &clear,
-            straight: &|_, _, _| Ok(()),
-            planned: &|_, _, _, _| None,
-            meets: &|_, _, _| false,
-            bears: &bears,
-            walk: &walk,
-            radius: &radius,
-        };
+        let feed = crate::assembly::Feed::out(&held, &clear, &bears, &walk, &radius);
         for side in [1, -1] {
             let Some(p) = crate::assembly::fed_from_side(tree, t.from, t.to.0.y, &feed, side)
             else {

@@ -2419,6 +2419,36 @@ pub struct Feed<'a, T> {
     pub reads: &'a dyn Fn(&T) -> Reads,
 }
 
+impl<'a> Feed<'a, Tree> {
+    /// A seated part's feed the other way, out of its place (#9169), which only slides: it has no straight or planned
+    /// way of its own, names nothing it met, and searches for no place, so it reads nothing for a search.
+    pub fn out(
+        load: &sim::activity::carry::Load,
+        clear: &'a dyn Fn(&Tree, (Vec3, Quat), (Vec3, Quat)) -> R<()>,
+        bears: &'a dyn Fn(&Tree, (Vec3, Quat)) -> bool,
+        walk: &'a dyn Fn(&Tree, Id, Vec3, Vec3) -> bool,
+        radius: &'a dyn Fn(Id) -> i64,
+    ) -> Self {
+        Feed {
+            most: 2 * load.half_length + PUT_REACH,
+            half_length: load.half_length,
+            place: load.places()[1],
+            clear,
+            straight: &|_, _, _| Ok(()),
+            planned: &|_, _, _, _| None,
+            meets: &|_, _, _| false,
+            bears,
+            walk,
+            radius,
+            reads: &|_| Reads {
+                fixed: None,
+                ground: 0,
+                carriers: Vec::new(),
+            },
+        }
+    }
+}
+
 /// [`Feed::planned`]: what it reads, the hands' pose, the place's, and the reach test of a turn.
 pub type PlannedWay<'a, T> = dyn Fn(&T, (Vec3, Quat), (Vec3, Quat), &dyn Fn((Vec3, Quat)) -> R<()>) -> Option<Vec<(Vec3, Quat)>>
     + 'a;
