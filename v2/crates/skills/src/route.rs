@@ -885,6 +885,13 @@ impl Skill for Route {
                     (d < a).then_some(d + a + ROOM)
                 })
                 .fold(BESIDE, i64::max);
+            let taken = near.iter().any(|n| {
+                n.velocity == Vec3::ZERO
+                    && mark_of(&*host, n.id).is_none()
+                    && len([leg.to.x - n.position.x, leg.to.z - n.position.z])
+                        < space(n).max(host.apart(n.id).unwrap_or(0))
+            });
+            let beside = if taken { CROWDED } else { beside };
             (beside, self.short_within.min(beside))
         } else {
             (CROWDED, self.short_within)
