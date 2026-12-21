@@ -2314,6 +2314,17 @@ impl Setting {
             .collect()
     }
 
+    /// #9274: the times its way in is judged at from `now` on: `now`, each tick of the track after it, and its end.
+    fn ticks_from(&self, now: Micros) -> impl Iterator<Item = Micros> {
+        let tick = sim::activity::carry::HOIST_TICK;
+        let (t0, due) = (self.t0, self.due);
+        let next = ((now - t0).max(-1)).div_euclid(tick) + 1;
+        std::iter::once(now)
+            .chain((next..).map(move |k| t0 + k * tick))
+            .take_while(move |t| *t < due)
+            .chain([due])
+    }
+
     /// #9131: the members apart from the crew who hold the part at `at` on its way in ([`Setting::taken`]).
     fn takes(&self, at: Micros) -> Vec<Id> {
         self.taken
@@ -5352,6 +5363,73 @@ impl Assembly {
             .get(&activity)
             .map(|s| s.taken.iter().map(|t| (t.0, t.1)).collect())
             .unwrap_or_default()
+    }
+
+    /// #9274: the members apart from crew `activity` who hold its part on its way in at `now` or are due to later.
+    pub fn due_to_hold(&self, activity: Id, now: Micros) -> Vec<Id> {
+        let still = |t: &&(Id, Vec3, Micros, Option<Micros>)| t.3.is_none_or(|until| now < until);
+        self.setting
+            .get(&activity)
+            .map(|s| s.taken.iter().filter(still).map(|t| t.0).collect())
+            .unwrap_or_default()
+    }
+
+    /// #9274: crew `activity`'s part goes on its way in from `now` without `gone`, apart from its crew `carriers`, who
+    /// holds it no more: the way is judged again without it ([`crate::held_way::without`]; `bears`: whether the part,
+    /// its node there, rests on a fixed part). Where it holds, `gone` is off the way. Else refused `part.unheld`, saying
+    /// where the part would be held by too few, and the way is as it was.
+    pub fn goes_on_without(
+        &mut self,
+        activity: Id,
+        gone: Id,
+        carriers: &[Id],
+        now: Micros,
+        bears: &dyn Fn((Vec3, Quat)) -> bool,
+    ) -> R<()> {
+        let Some(s) = self.setting.get_mut(&activity) else {
+            return Ok(());
+        };
+        let let_go = |b: &Id| s.fed.iter().find(|l| l.0 == *b).map(|l| l.1);
+        let holds: Vec<crate::held_way::Due> = carriers
+            .iter()
+            .map(|b| crate::held_way::Due {
+                body: *b,
+                from: s.t0,
+                until: let_go(b),
+            })
+            .chain(s.taken.iter().map(|t| crate::held_way::Due {
+                body: t.0,
+                from: t.2,
+                until: t.3,
+            }))
+            .collect();
+        let borne = |t: Micros| bears(s.on(t));
+        crate::held_way::without(&holds, gone, carriers.len(), s.ticks_from(now), &borne).map_err(
+            |(t, n)| {
+                let at = s.on(t).0;
+                refusal(
+                    crate::held_way::UNHELD,
+                    format!(
+                        "{} holds the part no more; without it, with the part at ({}, {}, {}) mm, {n} of the {} it needs \
+                         would hold it",
+                        show(gone),
+                        at.x / 1000,
+                        at.y / 1000,
+                        at.z / 1000,
+                        carriers.len()
+                    ),
+                )
+            },
+        )?;
+        s.taken.retain(|t| t.0 != gone);
+        Ok(())
+    }
+
+    /// Where crew `activity`'s part, on its way in, was held as its track started, and the ground and the node it is
+    /// set in on.
+    pub fn setting_from(&self, activity: Id) -> Option<(Vec3, Id, Id)> {
+        let s = self.setting.get(&activity)?;
+        Some((s.start.0, s.ground, s.target.to.node))
     }
 
     /// Where each crew's node is on its set-in track or its way back at `now` (#5067 item 3).

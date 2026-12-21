@@ -19,6 +19,13 @@ fn fixtures() -> PathBuf {
 /// The folder of entries: the construction kinds (the carry), the carpentry kinds, the test deck kinds and the body.
 /// Returns the facts and the site's slot numbers, by name.
 pub(super) fn deck_world(d: &Path) -> (String, BTreeMap<String, u64>) {
+    deck_world_with(d, None)
+}
+
+/// [`deck_world`]; with `fed` (#9274), the back joist lies `fed.0` mm from the site's middle, outside the frame, to be
+/// fed in over the near rail, and a low stand (0.3 m, over a step) stands at each of `fed.1` on the joist's line: a
+/// carrier can not walk through it, and the joist passes over it.
+fn deck_world_with(d: &Path, fed: Option<([i64; 2], &[i64])>) -> (String, BTreeMap<String, u64>) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
@@ -78,19 +85,25 @@ pub(super) fn deck_world(d: &Path) -> (String, BTreeMap<String, u64>) {
         ("testworld-test-joist@1", "mars:test_joist"),
         ("testworld-test-sheet@1", "mars:test_sheet"),
         ("testworld-test-flight@1", "mars:test_flight"),
+        ("testworld-frame-stand@1", "mars:frame_stand"),
     ];
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
-    let things = [
+    let [jx, jz] = fed.map_or([0, FED_LINE], |f| f.0);
+    let mut things = vec![
         ("deck-site", 0, [x, 0, z, 0]),
         ("timber-bent-1", 1, [x, 0, z - 1_500, 0]),
         ("timber-bent-2", 1, [x, 0, z + 1_500, 0]),
         ("timber-rail-1", 2, [x - 1_350, 0, z, 0]),
         ("timber-rail-2", 2, [x + 1_350, 0, z, 0]),
-        ("joist-back", 3, [x, 0, z - 900, 0]),
+        ("joist-back", 3, [x + jx, 0, z + jz, 0]),
         ("joist-front", 3, [x, 0, z + 900, 0]),
         ("sheet", 4, [x, 0, z, 0]),
         ("flight", 5, [x + 3_500, 0, z + 500, 0]),
     ];
+    let on_line = fed.map_or(&[][..], |f| f.1);
+    for (id, dx) in ["stand-1", "stand-2"].into_iter().zip(on_line) {
+        things.push((id, 6, [x + dx, 0, z + FED_LINE, 0]));
+    }
     let quad = |x0: i64, x1: i64, z0: i64, z1: i64| {
         json::Value::Arr(vec![
             ints(&[x0, z0]),
@@ -124,7 +137,7 @@ pub(super) fn deck_world(d: &Path) -> (String, BTreeMap<String, u64>) {
                 }
             }
             ("things", json::Value::Arr(a)) => {
-                for (id, r, pose) in things {
+                for &(id, r, pose) in &things {
                     let mut t = vec![
                         ("id".into(), json::Value::s(id)),
                         ("def".into(), json::Value::s(refs[r].0)),
@@ -182,6 +195,9 @@ pub(super) fn deck_world(d: &Path) -> (String, BTreeMap<String, u64>) {
     (f.to_json(), numbers)
 }
 
+/// The back joist's line along the site, mm from its middle ([`deck_world_with`]).
+const FED_LINE: i64 = -900;
+
 /// The seated sheet's top above the ground, mm: its slot's height and its own 18 mm.
 const DECK_TOP: i64 = 2_056;
 
@@ -210,8 +226,13 @@ impl Deck {
     }
 
     pub fn serve(tag: &str, souls: u64) -> Deck {
+        Deck::serve_with(tag, souls, None)
+    }
+
+    /// [`Deck::serve`] on [`deck_world_with`]'s world.
+    fn serve_with(tag: &str, souls: u64, fed: Option<([i64; 2], &[i64])>) -> Deck {
         let d = scratch(tag);
-        let (facts, slots) = deck_world(&d);
+        let (facts, slots) = deck_world_with(&d, fed);
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
         let w = seed_entries(
             &d,
@@ -1321,6 +1342,131 @@ fn a_member_apart_takes_the_end_a_carrier_let_go_and_the_part_is_seated() {
     let samples = node_samples(&k.w, c);
     let (last, high) = (samples.last().unwrap(), samples.iter().map(|p| p.y).max());
     assert_eq!(Some(last.y), high, "it never came down again");
+}
+
+/// #9274, on the timber deck, which is no rack: Souls 3 and 4 feed a joist in over the near rail; a stand on its line
+/// under the frame, and one outside it when `both`, keep a carrier from walking beside it. Soul 1 stands under the frame
+/// beside the line, joined apart from the crew, takes the end the carrier under the frame lets go, and leaves as soon
+/// as it is said to hold. Returns the world, the crew, the joist, and the put's answer.
+fn left_mid_way(tag: &str, both: bool) -> (Deck, Id, Got) {
+    const PLACE: i64 = 1_250;
+    let stands: &[i64] = if both { &[0, FED_X] } else { &[0] };
+    let mut k = Deck::serve_with(tag, 4, Some(([FED_X, FED_LINE - 1_200], stands)));
+    k.frame();
+    let j = k.joists[0];
+    k.walk(
+        &[
+            (0, Deck::at(-300, FED_LINE + 450)),
+            (1, Deck::at(-4_000, 1_000)),
+        ],
+        "Soul 1 under the frame beside the joist's line, Soul 2 off west",
+    );
+    k.walk(
+        &[
+            (2, Deck::at(FED_X + PLACE, FED_LINE - 1_200)),
+            (3, Deck::at(FED_X - PLACE, FED_LINE - 1_200)),
+        ],
+        "Souls 3 and 4 to the joist's ends",
+    );
+    let c = k.crew(2, &[3]);
+    let got = k.take(2, c, j);
+    k.ok(got, "the joist taken");
+    k.walk(
+        &[
+            (2, Deck::at(FED_X + PLACE, FED_LINE)),
+            (3, Deck::at(FED_X - PLACE, FED_LINE)),
+        ],
+        "the joist carried onto its line",
+    );
+    if both {
+        // Nobody holds it to its place without Soul 1.
+        let rails = k.rails;
+        let got = k.put(2, c, "joist_back", Some(&rails));
+        refused_as(&got, "part.unheld", "the joist put with nobody apart");
+    }
+    let role = Value::Text(Name::new("mars:stay").unwrap());
+    let got = k.hands[0].act("activity:join", c, BTreeMap::from([(1, role)]));
+    k.ok(got, "Soul 1 joins apart from the crew");
+    let put = BTreeMap::from([
+        (1, k.site.to_value()),
+        (2, Value::Uint(k.slots["joist_back"])),
+        (
+            4,
+            Value::Array(k.rails.iter().map(|r| r.to_value()).collect()),
+        ),
+    ]);
+    k.hands[2].send("part:put", c, put);
+    let apart = body_of(&k.w, k.w.souls[0]);
+    let until = std::time::Instant::now() + Duration::from_secs(60);
+    while !holders_said(&k.w, c).iter().any(|h| h.contains(&apart)) {
+        assert!(
+            std::time::Instant::now() < until,
+            "Soul 1 is said to hold it: {:?}",
+            holders_said(&k.w, c)
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let left = k.leave(0, c);
+    k.ok(left, "Soul 1 leaves mid-way");
+    let got = socket_end(&mut k.hands[2].s);
+    println!("{tag}: the put ends {got:?}");
+    println!("held by, word by word: {:?}", holders_said(&k.w, c));
+    (k, c, got)
+}
+
+/// How far east of the site's middle the joist of [`left_mid_way`] is held as it is fed in, mm.
+const FED_X: i64 = 2_300;
+
+/// #9274: one apart who holds a part on its way in leaves, and the others hold it by the same rule: the joist rests on
+/// the near rail and the carrier outside walks it in. The way goes on, the leaver's hold is no longer said, and the
+/// joist is seated. Before, the joist went back.
+#[test]
+fn a_spare_holder_apart_leaves_mid_way_and_the_part_is_seated() {
+    let (k, c, got) = left_mid_way("deck-left-spare", false);
+    k.ok(got, "the joist fed in");
+    assert_eq!(joints_at(&k.w, k.joists[0]), 2, "it rests on both rails");
+    let apart = body_of(&k.w, k.w.souls[0]);
+    let said = holders_said(&k.w, c);
+    let took = said.iter().position(|h| h.contains(&apart)).unwrap();
+    assert!(
+        said[took + 1..]
+            .iter()
+            .any(|h| h == &[body_of(&k.w, k.w.souls[2])]),
+        "then the one who walks it in, alone: {said:?}"
+    );
+    let samples = node_samples(&k.w, c);
+    let high = samples.iter().map(|p| p.y).max();
+    assert_eq!(
+        samples.last().map(|p| p.y),
+        high,
+        "it never came down again"
+    );
+}
+
+/// #9274: the same leave where nobody else would hold the joist to its place: no carrier can walk beside it. The way is
+/// refused `part.unheld`, naming the leaver, and the joist goes back into its carriers' hands: nobody dropped it.
+#[test]
+fn a_needed_holder_apart_leaves_mid_way_and_the_part_comes_back_to_its_carriers() {
+    let (mut k, c, got) = left_mid_way("deck-left-needed", true);
+    refused_as(&got, "part.unheld", "the joist without Soul 1");
+    let apart = body_of(&k.w, k.w.souls[0]);
+    assert!(
+        got.detail.contains(&show(apart)),
+        "it names Soul 1: {got:?}"
+    );
+    assert!(got.detail.contains("holds the part no more"), "{got:?}");
+    // The way back takes as long as the way there.
+    std::thread::sleep(Duration::from_secs(8));
+    let samples = node_samples(&k.w, c);
+    println!("the crew's node: {samples:?}");
+    assert_eq!(where_is(&k.w, k.joists[0]).0, Some(c), "it rides its crew");
+    let mut last = holders_said(&k.w, c).pop().expect("who holds it");
+    last.sort();
+    let mut crew = [2, 3].map(|n| body_of(&k.w, k.w.souls[n]));
+    crew.sort();
+    assert_eq!(last, crew, "both carriers hold it again");
+    done(k.leave(3, c), "Soul 4 leaves");
+    done(k.leave(2, c), "Soul 3 leaves");
 }
 
 /// FOR-FABLE 6, in a served world by Souls' intents, each on its own connection: a 2x4 brought into a standing bay.

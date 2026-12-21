@@ -13,8 +13,10 @@
 //! - Reach is one function for both ([`out_of_reach`]): each member's feet in the crew's ground's frame, height
 //!   included, so a hold half a metre under the feet is out of reach as one above the standing reach is.
 //! - The way is admitted when at every tick the holders number at least the load's crew, or the load bears on a
-//!   support there and at least one holds. Else `part.unheld`: where the load is, how many hold of how many, who lost
-//!   its hold and why.
+//!   support there and at least one holds ([`enough`]). Else `part.unheld`: where the load is, how many hold of how
+//!   many, who lost its hold and why.
+//! - One who holds by the way's judgment, now or later on it, and leaves is taken off it, and the rest of the way is
+//!   judged again by the same rule with the holds that are left ([`without`], #9274). Nobody takes its grip in its place.
 //!
 //! Nothing here names a kind or a role, moves a body or reads a tree: the caller gives where the load's node is at
 //! each tick, where each member's feet are then, and whether the load bears there.
@@ -22,6 +24,7 @@
 use replica::effects::Refusal;
 use replica::ids::Id;
 use replica::pose::{Quat, Vec3};
+use replica::time::Micros;
 use replica::world_model::show;
 
 use crate::assembly::{Carrier, out_of_reach};
@@ -86,6 +89,41 @@ impl Hold {
     pub fn at(&self, k: usize) -> bool {
         self.from <= k && self.until.is_none_or(|u| k < u)
     }
+}
+
+/// Whether `n` holders are enough for a load of `crew` that `bears` on a support or does not.
+fn enough(n: usize, crew: usize, bears: impl FnOnce() -> bool) -> bool {
+    n >= crew || (n >= 1 && bears())
+}
+
+/// One member's hold on a way under way, on the world's clock: from `from` until `until`, the first time it holds no
+/// more (None: to the way's end).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Due {
+    pub body: Id,
+    pub from: Micros,
+    pub until: Option<Micros>,
+}
+
+/// #9274: whether a way under way still holds with no hold of `gone` in it: at each of `times`, its ticks from now to
+/// its end, the holds left are enough for `crew` ([`enough`]; `bears`: whether the load bears on a support where it is
+/// then). Else the first time they are not, and how many hold there.
+pub fn without(
+    holds: &[Due],
+    gone: Id,
+    crew: usize,
+    times: impl IntoIterator<Item = Micros>,
+    bears: &dyn Fn(Micros) -> bool,
+) -> Result<(), (Micros, usize)> {
+    let there =
+        |h: &&Due, t: Micros| h.body != gone && h.from <= t && h.until.is_none_or(|u| t < u);
+    for t in times {
+        let n = holds.iter().filter(|h| there(h, t)).count();
+        if !enough(n, crew, || bears(t)) {
+            return Err((t, n));
+        }
+    }
+    Ok(())
 }
 
 /// A way, as its caller reads it: ticks `0..=last`.
@@ -208,7 +246,7 @@ pub fn held(members: &[Member], way: &Way) -> R<Vec<Hold>> {
             }
         }
         let n = now.iter().flatten().count();
-        if n >= way.crew || (n >= 1 && (way.bears)(k)) {
+        if enough(n, way.crew, || (way.bears)(k)) {
             continue;
         }
         // What to do next is said once: by the one who let go, where its reach says it.
@@ -401,6 +439,43 @@ mod tests {
                 ]
             );
         }
+    }
+
+    /// #9274, the hand-up again: two below hold until 1000, those above from 800 to the end at 2000, 100 apart. With
+    /// three above where two are needed, one leaves at any time and the way stands. With two, one leaves and the way is
+    /// refused at the first tick the two below are gone, or at once when they are gone already. Where the load bears
+    /// on a support from there on, the one left is enough; with none left it is not.
+    #[test]
+    fn a_way_is_judged_again_without_the_one_who_left() {
+        let due = |n: u64, from: Micros, until: Option<Micros>| Due {
+            body: id(n),
+            from,
+            until,
+        };
+        let below = [due(1, 0, Some(1_000)), due(2, 0, Some(1_000))];
+        let above = |n: u64| (3..3 + n).map(|n| due(n, 800, None));
+        let way = |stays: u64, gone: u64, now: Micros, borne: bool| {
+            let holds: Vec<Due> = below.into_iter().chain(above(stays)).collect();
+            let times = (now..=2_000).step_by(100);
+            without(&holds, id(gone), 2, times, &|t| borne && t >= 1_000)
+        };
+        for now in [500, 900, 1_500] {
+            assert_eq!(way(3, 5, now, false), Ok(()), "a spare one, at {now}");
+            let from = now.max(1_000);
+            assert_eq!(
+                way(2, 4, now, false),
+                Err((from, 1)),
+                "a needed one, at {now}"
+            );
+            assert_eq!(way(2, 4, now, true), Ok(()), "borne, one holds, at {now}");
+            assert_eq!(
+                way(1, 3, now, true),
+                Err((from, 0)),
+                "borne, nobody, at {now}"
+            );
+        }
+        // One who left and is not on the way changes nothing.
+        assert_eq!(way(2, 9, 500, false), Ok(()));
     }
 
     /// #9131: a feed judges its holds by this rule. The same crate, raised from its carriers' hands (grips at 1.05 m)
