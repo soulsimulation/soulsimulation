@@ -407,7 +407,10 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     // The body in the way is no member: a sixth Soul walks there before anyone joins.
     // `-member`: the last of the build's own, before it joins.
     let own = tag.ends_with("-member");
-    let mut stranger_hand = Hand::new(&socket, &w, w.souls[if own { 3 } else { 5 }]);
+    let mut stranger_hand = Hand::new(&socket, &w, w.souls[5]);
+    if own {
+        std::mem::swap(&mut stranger_hand, &mut crew[3]);
+    }
     let stranger_at = match (blocker, beside) {
         (Some(Blocker::Body), Some(at)) => at,
         // Where the crew's second carrier would come to stand with the part lifted.
@@ -424,6 +427,9 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let stranger = body_of(&w, stranger_hand.soul);
     assert!(flat(body_at(&w, stranger), stranger_at) <= sim::orders::ARRIVED);
     let stood = body_at(&w, stranger);
+    if own {
+        std::mem::swap(&mut stranger_hand, &mut crew[3]);
+    }
     let joiners = 4;
     for hand in crew.iter_mut().take(joiners) {
         hand.send("activity:join", parent, BTreeMap::new());
@@ -479,6 +485,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         }
         assert_eq!(body_at(&w, stranger), stood, "{tag}: the body is not moved");
         if own {
+            std::mem::swap(&mut stranger_hand, &mut crew[3]);
             let got = stranger_hand.act("activity:leave", parent, BTreeMap::new());
             assert_eq!(got.kind, 1, "{tag}: {got:?}");
         }
