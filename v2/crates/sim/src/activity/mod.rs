@@ -17,7 +17,7 @@
 //!   while it has a free place: proposed and not past its expiry (its kind's `proposal_lasts`, unchanged; a lapsed one
 //!   is proposed again), or started, when the joiner's role claims are taken at once, as a group offer's later accept's
 //!   are ([`Activities::claim_joiner`]). worldd refuses a joiner farther than its role's distance from the opener
-//!   ([`Activities::join_reach`]).
+//!   ([`Activities::join_reach`]) and, where the activity works on an assembly, from that assembly's places too (#9184).
 //! - **Only the activity aims a move at its members.** [`Activities::aim`] starts a B2 move by one member at
 //!   another's body only when both are members of the same started activity; anything else is refused
 //!   (`target-outside-activity`) and changes nothing. A move whose claims meet the activity's own claim on the actor
@@ -1380,7 +1380,8 @@ impl Activities {
         )
     }
 
-    /// Who a join naming `place` in `activity` must stand near, and how near, µm (#5372, the kind's distance): its
+    /// Who a join naming `place` in `activity` must stand near, and how near, µm (#5372, the kind's distance; as near to
+    /// the assembly it works on does as well, worldd's `WorkSite`, #9184): its
     /// opener (the first member) and twice the `within` of the role it would take (the largest of its kind's roles'
     /// when that role states none: a lecture's speaker), as a dance's accept is checked. None when it has no member
     /// yet, its kind states no `within`, or the join is refused anyway (a proposal past its expiry at `now` too).
@@ -2045,6 +2046,7 @@ impl Activities {
     /// The world's word that member `body` of crew `activity` holds nothing of `part` yet (#9110): it stands out of a
     /// grip's reach of its end. `souls:hold-out-of-reach`, `{1: activity, 2: part, 3: body, 4: ground, 5: [x, y, z]}`:
     /// the point on `ground` (µm) where it stands to hold its end; its hold is taken when its walk ends within reach.
+    /// `full`: its hands are full too (`6: souls:hands-full`), so it frees them first: a hold is taken with both hands.
     /// Said at the crew's node to its audience.
     pub fn hold_out_of_reach(
         &mut self,
@@ -2052,14 +2054,14 @@ impl Activities {
         activity: Id,
         part: Id,
         body: Id,
-        (ground, at): (Id, Vec3),
+        (ground, at, full): (Id, Vec3, bool),
         by: (Micros, Actor, Cause),
     ) -> R<()> {
         let audience = self
             .live
             .get(&activity)
             .map_or(Audience::Everyone, |l| l.audience);
-        let fields = BTreeMap::from([
+        let mut fields = BTreeMap::from([
             (1, activity.to_value()),
             (2, part.to_value()),
             (3, body.to_value()),
@@ -2077,6 +2079,9 @@ impl Activities {
                 ),
             ),
         ]);
+        if full {
+            fields.insert(6, Value::Text(name("souls:hands-full")));
+        }
         self.emit(
             tree,
             activity,

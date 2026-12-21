@@ -166,7 +166,30 @@ tests_worldd_nightly() {
   [[ $(printf '%s\n' "$names" | grep -c .) == "$attrs" ]] ||
     { echo "v2: $attrs edit_served tests marked nightly, but their names were not all read" >&2; return 1; }
   # shellcheck disable=SC2086 # one filter per name
-  step tests-worldd-nightly cargo test -p worldd --locked --test edit_served -- --ignored $names
+  step tests-worldd-nightly nightly_tests $names
+}
+# The tests named in the arguments. One that measures writes its row to the log as it ends, passed or not
+# (`nightly row: `, member_variants.rs, #6503), under the heading said first here, and nightly-report.mjs puts the rows in
+# a red run's comment, one cut off at its time limit too. The same rows go to the run's summary. It ends as cargo did.
+# A test marked `gap: #n` fails for that open issue and does not run here: its row says NOT PROVED, so that a green leg
+# is not read as every build proved.
+nightly_tests() {
+  local rc=0 head="| build | plan | places | joints | leaves | longest unexplained stop | ticks with a body over loose stock | world time | result |"
+  head+=$'\n'$(sed 's/[^|][^|]*/---/g' <<< "$head")
+  NIGHTLY_ROWS=$(mktemp "${TMPDIR:-/tmp}/nightly-rows.XXXXXX"); export NIGHTLY_ROWS
+  sed 's/^/nightly row: /' <<< "$head"
+  gap_rows | tee "$NIGHTLY_ROWS" | sed 's/^/nightly row: /'
+  cargo test -p worldd --locked --test edit_served -- --ignored "$@" || rc=$?
+  { echo "$head"; sort "$NIGHTLY_ROWS"; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  rm -f "$NIGHTLY_ROWS"
+  return "$rc"
+}
+gap_rows() {
+  cat crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs | awk '
+    /#\[ignore = "gap: #/ { if (n != "") exit 1; n = $0; sub(/.*gap: /, "", n); sub(/".*/, "", n) }
+    n != "" && /fn [a-z0-9_]+\(/ { f = $0; sub(/.*fn /, "", f); sub(/\(.*/, "", f); gsub(/_/, " ", f)
+      print "| " f " | - | - | - | - | - | - | not run | **NOT PROVED**, fails for " n " |"; n = "" }
+    END { if (n != "") exit 1 }' || { echo "v2: an edit_served test marked gap has no name that was read" >&2; return 1; }
 }
 # The served slot exits (#5669, #5695): each test a served world of its own, one at a time, about 14 minutes in all.
 # Daily and manual full runs only, on a leg of its own (worldd-slots): on the worldd leg, after its 30 minutes of tests,
