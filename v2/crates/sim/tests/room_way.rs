@@ -88,9 +88,7 @@ fn e6034_a_joist_beside_a_post_has_a_way_round_it() {
             .any(|w| way(&fixed, &load, w[0], w[1], &[]).is_err()),
         "straight on it is refused"
     );
-    let t = std::time::Instant::now();
     let found = room_way(&ask(load, (from, to)), &fixed, BUDGET).expect("a way");
-    println!("found in {:?}: {found:?}", t.elapsed());
     assert_eq!((found[0], found[found.len() - 1]), (from, to));
     assert!(found.len() > 2 && found.len() <= 7, "{} poses", found.len());
     walked(&fixed, &load, &found);
