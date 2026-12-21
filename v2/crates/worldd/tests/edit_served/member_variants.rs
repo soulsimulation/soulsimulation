@@ -715,14 +715,14 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                             let Some(k) = bodies.iter().position(|b| *b == hold.body) else { continue };
                             let at = hold.hands.map(|p| body_steps::in_world(t, h.load, p));
                             let far = at.map(|p| p.map(|p| flat(p, feet[k]) / 1000));
-                            eprintln!(
+                            said(format!(
                                 "{name}: tick {} HANDS {} {:?} soul {k} feet {:?} hands {:?} flat {far:?}",
                                 tick - row.from,
                                 staged.get(&h.load).unwrap_or(&"?"),
                                 h.phase,
                                 mm(feet[k]),
                                 at.map(|p| p.map(mm)),
-                            );
+                            ));
                         }
                     }
                 }
@@ -734,12 +734,12 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                     {
                         for (k, at) in feet.iter().enumerate() {
                             if over(boxes, p, *at) {
-                                eprintln!(
+                                said(format!(
                                     "{name}: tick {} OVER soul {k} {} feet {:?}",
                                     tick - row.from,
                                     staged.get(id).unwrap_or(&"?"),
                                     mm(*at)
-                                );
+                                ));
                             }
                         }
                     }
@@ -892,4 +892,9 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         ));
     }
     assert!(row.faults.is_empty(), "{name}: {}", row.faults.join("; "));
+}
+
+/// TRIAL ONLY: straight to the job's log, past a passing test's captured output.
+fn said(line: String) {
+    let _ = std::io::stderr().write_all(format!("{line}\n").as_bytes());
 }
