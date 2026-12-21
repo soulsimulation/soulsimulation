@@ -51,16 +51,20 @@ fn frame(node: Id) -> Frame {
     Frame { node, slot: None }
 }
 
-/// Every meeting of two bodies of `size` in `cottage`, one for each of [`STARTS`]: what goes wrong. `close` counts those
-/// that come inside [`ROOM`].
+/// Every meeting of two bodies of `size` in `cottage`, one for each of [`STARTS`] that `only` names (all of them when it
+/// names none): what goes wrong. `close` counts those that come inside [`ROOM`]; `floor` is the nearest the two may come.
 fn meetings(
     text: &str,
     (what, x, z): (&str, i64, i64),
     size: Size,
     close: &AtomicUsize,
+    (only, floor): (Option<i64>, i64),
 ) -> Vec<String> {
     let mut out = Vec::new();
     for (n, start) in STARTS.into_iter().enumerate() {
+        if only.is_some_and(|o| o != start) {
+            continue;
+        }
         let im = import_eden::load(text).expect("Eden loads");
         let ids: Vec<Id> = im.nodes.values().copied().collect();
         let (mut t, _) = common::town_of(im, b"souls/stair-meeting/1");
@@ -151,7 +155,7 @@ fn meetings(
             ticks * TICK / 1_000_000
         );
         close.fetch_add(usize::from(inside > 0), Ordering::Relaxed);
-        if met < PASSING || both != [true; 2] {
+        if met < floor || both != [true; 2] {
             out.push(format!(
                 "{what}, {size:?}, {start} ticks: {} mm apart at the nearest, arrived {both:?}, {:?}",
                 met / 1000,
@@ -182,7 +186,7 @@ fn i8772_two_bodies_meet_on_a_cottages_stair() {
                     while let Some(&(cottage, size)) =
                         jobs.get(next.fetch_add(1, Ordering::Relaxed))
                     {
-                        out.extend(meetings(&text, cottage, size, &close));
+                        out.extend(meetings(&text, cottage, size, &close, (None, PASSING)));
                     }
                     out
                 })
@@ -199,4 +203,24 @@ fn i8772_two_bodies_meet_on_a_cottages_stair() {
         close <= CLOSE,
         "{close} meetings inside the room, {CLOSE} on the line before"
     );
+}
+
+/// #9192: the meeting that stood for good once a turned step was refused (#8875, PR 9145), replayed: `cliff-house-25`,
+/// medium bodies, the one coming down setting out 100 ticks after the one going up. Each asks a step along the upper
+/// floor's wall that the wall turns toward the other. Both arrive, and neither comes inside the walk's room: the one
+/// that has no right of way gives it, and the other passes.
+#[test]
+#[ignore = "needs Eden's exported facts file"]
+fn i9192_a_meeting_between_a_wall_and_a_body_is_replayed() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../.local/import-eden/eden-2026.facts.json"
+    );
+    let text = std::fs::read_to_string(path).expect("export Eden's facts first");
+    let cottage = (COTTAGES.iter())
+        .find(|c| c.0 == "cliff-house-25")
+        .expect("the cottage");
+    let close = AtomicUsize::new(0);
+    let out = meetings(&text, *cottage, Size::Medium, &close, (Some(100), ROOM));
+    assert!(out.is_empty(), "{out:#?}");
 }
