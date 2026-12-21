@@ -6070,9 +6070,11 @@ impl Engine {
         self.collect(None);
     }
 
-    /// The bodies kept off a crew whose load is kept held, as they stand where it would come down (#9219).
-    pub(super) fn kept_from(&self, crew: Id) -> Option<&BTreeSet<Id>> {
-        self.kept.get(&crew).and(self.waiting_said.get(&crew))
+    /// The bodies kept off a crew whose load is kept held, as they stand where it would come down (#9219): none while its
+    /// landing is judged.
+    pub(super) fn kept_from(&self, crew: Id) -> Option<BTreeSet<Id>> {
+        self.kept.get(&crew)?;
+        Some(self.waiting_said.get(&crew).cloned().unwrap_or_default())
     }
 
     /// The bodies outside `activity`'s crew standing where its load would rest if member `body` left now (#7250): its
