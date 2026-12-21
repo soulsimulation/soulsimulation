@@ -14,7 +14,7 @@
 // held (a book picked up from a table is not also drawn on the table), and drawn again, where v2 has it, once it is
 // set down. A thing the stream no longer holds (eaten, put away) is removed from the layer too.
 import { TICK_US } from './takes.ts';
-import { forgetText, showText } from '../gen-mesh/kits/slide.ts';
+import { deckSlide, forgetText, showText } from '../gen-mesh/kits/slide.ts';
 import { GROUND_PALETTES } from '@souls/ground';
 
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
@@ -26,7 +26,7 @@ type Msg = { t: 'part'; p: { nodes: NodeLike[]; removed: string[] } } | { t: 'sn
 /** A content kind's state fields a look can read, by the entry's own name (`lit`, `on`, `open`, `fruit`): its field
  *  number `n`, its type, its default (a bool as 0 or 1; what a node that never set it holds) and an enum's values
  *  (the build's `kind-state.json` from `content/kinds`: kind-bounds.ts). */
-export type KindFields = Record<string, [n: number, type: string, dflt?: number | string | null, values?: string[]]>;
+export type KindFields = Record<string, [n: number, type: string, dflt?: number | string | null, values?: string[], slide?: number]>;
 /** Without the build's table (tests, a page built before it): doors, lamps, fires and a radio. */
 const FALLBACK: Record<string, KindFields> = {
   door: { open: [6, 'bool'] },
@@ -86,7 +86,8 @@ function kindFields(n: NodeLike, kinds?: Record<string, KindFields>): Record<str
   const defs = pick(kinds ?? TABLE, plain) ?? pick({}, FALLBACK);
   if (!defs) return null;
   // #5766: a text field the kind's faces show (the table lists only those) goes to the faces drawn for its old entity
-  if (n.origin) for (const [key, [f, type]] of Object.entries(defs)) if (type === 'text') showText(n.origin, key, n.texts?.[f]);
+  // #9129: of a deck (the table names the int field that says which slide), the slide shown
+  if (n.origin) for (const [key, [f, type, , , slide]] of Object.entries(defs)) if (type === 'text') showText(n.origin, key, slide === undefined ? n.texts?.[f] : deckSlide(n.texts?.[f], fields[slide]));
   let out: Record<string, boolean | number | string> | null = null;
   // a field the node does not hold is its entry's default (a campfire never lit is out), where the table has one
   // #5436: an enum with an `off` value says whether the thing runs (a television's `showing`, a record player's

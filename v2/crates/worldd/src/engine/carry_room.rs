@@ -268,6 +268,43 @@ impl Sweep {
         dot(r, d) >= sides.iter().map(|v| dot(*v, d).abs()).sum::<i128>()
     }
 
+    /// #8774: a body that already overlaps a load held still and level may take a step that brings it no nearer the
+    /// load's outline on the plan: any step while it is under the load, and one away from it or along it from beside its
+    /// edge. One clear of the load as the step begins stays clear ([`Sweep::clear`]).
+    fn leaves(&self, p: Path) -> bool {
+        let (Some(sides), None) = (self.still, &self.descent) else {
+            return false;
+        };
+        let (Ok(d), Ok(r)) = (p.feet[1].minus(p.feet[0]), p.feet[0].minus(self.centres[0])) else {
+            return false;
+        };
+        let flat = |v: Vec3| (i128::from(v.x).pow(2) + i128::from(v.z).pow(2)).isqrt();
+        let level = |v: &&Vec3| i128::from(v.y).abs() * 1000 <= flat(**v);
+        if sides.iter().filter(level).count() != 2 {
+            return false;
+        }
+        let stands = Path {
+            feet: [p.feet[0]; 2],
+            ..p
+        };
+        if self.clear(stands) {
+            return false;
+        }
+        // The way out from the nearest point of the outline, one part along each side: none while it is under the load.
+        let away: i128 = sides
+            .iter()
+            .filter(level)
+            .map(|v| {
+                let v = Vec3::new(v.x, 0, v.z);
+                let half = flat(v).max(1);
+                let off = dot(r, v);
+                let past = (off.abs() / half - half).max(0);
+                past * off.signum() * dot(d, v) / half
+            })
+            .sum();
+        away >= 0
+    }
+
     /// Check a crossing against both the material and each carrier at rest.
     /// Moving crews subsequently check their joint sweeps against the admitted steps.
     pub(super) fn passes(
@@ -292,7 +329,7 @@ impl Sweep {
         let Some(walker) = body_path(tree, ground, c, &path, me, None) else {
             return false;
         };
-        (self.clear(walker) || self.opens(walker))
+        (self.clear(walker) || self.opens(walker) || self.leaves(walker))
             && crew.all(|id| {
                 body_path(tree, ground, c, &path, id, None)
                     .is_some_and(|other| apart(walker, other))
@@ -793,6 +830,62 @@ mod tests {
         assert!(!sweep.clear(path(bystander, bystander)));
         let away = Vec3::new(1_200_000, 0, 693_000);
         assert!(sweep.clear(path(away, away)));
+    }
+
+    /// #8774: a body under a board held still may step off any way; from beside its edge, away or along; one clear of it
+    /// may not come under it, and none of this holds for a load that moves or leans.
+    #[test]
+    fn i8774_a_body_under_a_held_load_may_leave_and_one_beside_it_may_not_enter() {
+        // 2.4 m along x, 1.2 m along z, 40 mm thick, held 1 m up; a standard body keeps its radius from it.
+        let load = Load {
+            half: Vec3::new(1_200_000, 20_000, 600_000),
+            middle: Vec3::ZERO,
+            ..Load::board()
+        };
+        let origin = (Vec3::ZERO, Quat::IDENTITY);
+        let r = Size::Standard.radius_mm() * 1000;
+        for yaw in [0, 30_000] {
+            let turn = Quat::from_yaw_mdeg(yaw).unwrap();
+            let held = (Vec3::new(0, 1_000_000, 0), turn);
+            let still = Sweep::new(&load, origin, [held; 2]).unwrap();
+            let step = |x, z, dx, dz| {
+                let at = |x, z| turn.rotate(Vec3::new(x, 0, z)).unwrap();
+                path(at(x, z), at(x + dx, z + dz))
+            };
+            for (dx, dz) in [
+                (70_000, 0),
+                (-70_000, 0),
+                (0, 70_000),
+                (0, -70_000),
+                (50_000, -50_000),
+            ] {
+                let p = step(300_000, 200_000, dx, dz);
+                assert!(!still.clear(p) && still.leaves(p), "{yaw}: {dx}, {dz}");
+            }
+            let beside = 600_000 + r / 2;
+            for (dx, dz, may) in [
+                (0, 70_000, true),
+                (50_000, 50_000, true),
+                (0, -70_000, false),
+                (50_000, -50_000, false),
+            ] {
+                let p = step(0, beside, dx, dz);
+                assert_eq!(still.leaves(p), may, "{yaw}: beside, {dx}, {dz}");
+            }
+            // Clear of it, a step under it is refused, and one that stays clear needs no leave.
+            let near = 600_000 + r + 20_000;
+            let p = step(0, near, 0, -70_000);
+            assert!(!still.clear(p) && !still.opens(p) && !still.leaves(p));
+            assert!(still.clear(step(0, near, 70_000, 0)));
+            // The load moves, or leans.
+            let on = (held.0.plus(Vec3::new(50_000, 0, 0)).unwrap(), turn);
+            let moving = Sweep::new(&load, origin, [held, on]).unwrap();
+            assert!(!moving.leaves(step(300_000, 200_000, 0, 70_000)));
+        }
+        let lean = Quat::new(1_050_277_989, 223_243_478, 0, 0).unwrap();
+        let leaning = (Vec3::new(0, 1_000_000, 0), lean);
+        let sweep = Sweep::new(&load, origin, [leaning; 2]).unwrap();
+        assert!(!sweep.leaves(path(Vec3::ZERO, Vec3::new(0, 0, 70_000))));
     }
 
     #[test]

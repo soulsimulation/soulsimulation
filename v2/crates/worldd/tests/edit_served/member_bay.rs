@@ -34,16 +34,18 @@ fn a_retained_holder_does_not_keep_its_old_pickup() {
     );
 }
 
-fn install_presets(w: &Seeded, roster: [&str; 4]) -> Catalogue {
+pub(super) fn install_presets(w: &Seeded, roster: [&str; 4]) -> Catalogue {
     let text = format!(
         r#"{{"format":"souls/bodies/1","bodies":[
           {{"preset":"medium","hash":"{}","size":"medium","height":2000,"hover":0}},
           {{"preset":"large","hash":"{}","size":"large","height":2500,"hover":0}},
-          {{"preset":"floater","hash":"{}","size":"large","height":1450,"hover":1450}}
+          {{"preset":"floater","hash":"{}","size":"large","height":1450,"hover":1450}},
+          {{"preset":"tall","hash":"{}","size":"standard","height":2000,"hover":0}}
         ]}}"#,
         "61".repeat(32),
         "62".repeat(32),
-        "63".repeat(32)
+        "63".repeat(32),
+        "64".repeat(32)
     );
     let catalogue = Catalogue::read(&text).unwrap();
     std::fs::write(w.dir.join("bodies.json"), text).unwrap();
