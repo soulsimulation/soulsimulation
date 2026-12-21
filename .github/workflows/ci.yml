@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       grounds:
-        default: '["main","1300000","1600000","1800000","2000000","2300000"]'
+        default: '["0:900000","1300000:700000","1300000:900000","1800000:900000","2300000:900000","2300000:1100000"]'
       seeds:
         default: 1-100
       packed:
@@ -27,7 +27,7 @@ jobs:
         shell: bash
         run: |
           for f in knot held many; do python3 v2/trial/$f.py .; done
-          if [ "${{ matrix.ground }}" = main ]; then cp v2/trial/route.main.rs v2/crates/skills/src/route.rs; else export QUEUE=${{ matrix.ground }}; fi
+          if [ "${{ matrix.ground }}" = main ]; then cp v2/trial/route.main.rs v2/crates/skills/src/route.rs; else g=${{ matrix.ground }}; export QUEUE=${g%%:*} KEEP=${g##*:}; fi
           cd v2
           cargo test -p sim --release --test turns --no-run
           SEEDS=${{ inputs.seeds }} cargo test -q -p sim --release --test turns many_a5 -- --ignored --nocapture > a.log 2>&1 &

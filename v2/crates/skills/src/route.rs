@@ -99,7 +99,10 @@ pub const CROWD: usize = 3;
 /// How near a wide link's near end the bodies crowding its mouth stand, µm.
 pub const CROWD_AT: i64 = 1_500_000;
 /// A walker without leave keeps this far from a narrow link's near end, µm: its mouth is for the walker let in.
-pub const KEEP: i64 = 400_000;
+fn keep() -> i64 {
+    static G: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *G.get_or_init(|| std::env::var("KEEP").map_or(400_000, |v| v.parse().unwrap()))
+}
 /// A walker without leave stands behind a waiting body for the same link this near and nearer the end, µm.
 pub const BEHIND: i64 = 700_000;
 /// A granted standing spot is reached within this, µm (N9).
@@ -803,7 +806,7 @@ impl Skill for Route {
         let wait = narrow && !granted
             || leg
                 .link
-                .is_some_and(|l| gap < KEEP && coming(&*host, l, leg.to));
+                .is_some_and(|l| gap < keep() && coming(&*host, l, leg.to));
         // #8383: taking a place in a shape (ON_SPOT) needs both bodies' room throughout the
         // approach. Link turns and free walks in a crowd keep their own passing policy.
         // The guard must see even the widest pair before either can spend its half of the gap.
@@ -934,7 +937,7 @@ impl Skill for Route {
                             .map(|(o, d, _)| (o, d))
                     })
             };
-            if gap < KEEP
+            if gap < keep()
                 && let Some((o, norm)) = out
             {
                 // In the mouth without leave (a grant it lost, or a push): it steps back out of it, so the walker
@@ -1035,7 +1038,7 @@ impl Skill for Route {
                             let back = self
                                 .apart_step
                                 .is_some_and(|w| w[0] * s[0] + w[1] * s[1] < 0);
-                            *s != [0, 0] && g >= KEEP && g <= most && !closes && !back
+                            *s != [0, 0] && g >= keep() && g <= most && !closes && !back
                         })
                         .unwrap_or([0, 0]);
                     self.apart_step = (step != [0, 0]).then_some(step);
