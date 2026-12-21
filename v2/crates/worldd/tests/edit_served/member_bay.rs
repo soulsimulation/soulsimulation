@@ -34,16 +34,18 @@ fn a_retained_holder_does_not_keep_its_old_pickup() {
     );
 }
 
-fn install_presets(w: &Seeded, roster: [&str; 4]) -> Catalogue {
+pub(super) fn install_presets(w: &Seeded, roster: [&str; 4]) -> Catalogue {
     let text = format!(
         r#"{{"format":"souls/bodies/1","bodies":[
           {{"preset":"medium","hash":"{}","size":"medium","height":2000,"hover":0}},
           {{"preset":"large","hash":"{}","size":"large","height":2500,"hover":0}},
-          {{"preset":"floater","hash":"{}","size":"large","height":1450,"hover":1450}}
+          {{"preset":"floater","hash":"{}","size":"large","height":1450,"hover":1450}},
+          {{"preset":"tall","hash":"{}","size":"standard","height":2000,"hover":0}}
         ]}}"#,
         "61".repeat(32),
         "62".repeat(32),
-        "63".repeat(32)
+        "63".repeat(32),
+        "64".repeat(32)
     );
     let catalogue = Catalogue::read(&text).unwrap();
     std::fs::write(w.dir.join("bodies.json"), text).unwrap();
@@ -789,6 +791,16 @@ fn check_handoff(
             let part = Part::read(&bytes).unwrap();
             if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
                 for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    // The raise begins while its frame is still held above the ground: nobody climbs beside it.
+                    if members.iter().any(|m| m.body == id) {
+                        let stood = poses.get(&id).map_or(pose.position.y, |p: &Vec3| p.y);
+                        assert_eq!(
+                            pose.position.y,
+                            stood,
+                            "{} leaves the ground",
+                            replica::world_model::show(id)
+                        );
+                    }
                     poses.insert(id, pose.position);
                 }
             }

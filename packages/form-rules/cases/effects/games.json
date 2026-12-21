@@ -247,7 +247,7 @@
     },
     {
       "name": "cards_sit_in_draw_play_lay_down_leave",
-      "about": "A Soul sits in at the card table, takes up a hand, draws two cards, plays one onto the table, lays the hand down and leaves.",
+      "about": "A Soul sits in at the card table, draws the table's hand, takes up a placed hand, draws two cards, plays one onto the table, lays the hand down and leaves.",
       "state": {
         "actor": "b1",
         "nodes": {
@@ -260,12 +260,26 @@
       "do": [
         {
           "act": {"this": "t1", "form": "sit_in", "args": {"seat": "south"}},
-          "receipt": "rc1",
+          "receipt": "rc0",
           "expect": {
             "verdict": "yes",
             "changes": [
               {"change": "link", "node": "t1", "link": "player", "n": 1, "end": "b1"},
-              {"change": "reparent", "node": "b1", "to": {"node": "t1", "slot": "south"}},
+              {"change": "reparent", "node": "b1", "to": {"node": "t1", "slot": "south"}}
+            ],
+            "events": [
+              {"event": "eden:joined_the_game", "node": "t1", "changes": [0]},
+              {"event": "eden:sat_down", "node": "t1", "changes": [1]}
+            ],
+            "timers": []
+          }
+        },
+        {
+          "act": {"this": "t1", "form": "draw_a_hand"},
+          "receipt": "rc1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
               {"change": "set", "node": "t1", "field": "cards", "n": 28, "to": 47},
               {
                 "change": "create",
@@ -276,10 +290,8 @@
               }
             ],
             "events": [
-              {"event": "eden:joined_the_game", "node": "t1", "changes": [0]},
-              {"event": "eden:sat_down", "node": "t1", "changes": [1]},
-              {"event": "eden:dealt_a_hand", "node": "t1", "changes": [2]},
-              {"event": "eden:was_dealt_a_hand", "node": "t1", "changes": [3]}
+              {"event": "eden:drew_a_hand", "node": "t1", "changes": [0]},
+              {"event": "eden:drew_a_hand", "node": "t1", "changes": [1]}
             ],
             "timers": []
           }
