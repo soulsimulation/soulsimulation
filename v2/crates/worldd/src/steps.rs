@@ -20,6 +20,8 @@ pub(super) const LED_GIVEN_UP: Micros = 30_000_000;
 const LED_NEAR: i64 = 1_000_000;
 /// How much nearer its place a leader has to come for that to count as progress, µm.
 const LED_NEARER: i64 = 100_000;
+/// A first sample well before the settling notice. Renew it when the lead makes progress.
+const LED_SAMPLE: Micros = 1_000_000;
 
 /// Distance left to a carried place once the leader stops, using the offset
 /// the accepted Follow ends at (including a turn or an extended span).
@@ -544,9 +546,9 @@ pub const F_MEMBER_ACTIVITY: u64 = 158;
 type Spot = (Id, Vec3, Quat);
 type Stations = Vec<Spot>;
 type Work = (Option<(Id, u64)>, Stations);
-/// The planned lying pose. A reverse approach carries the geometry and
-/// slot for checking the actual path again when the crew arrives.
-type RaiseLay = ((Vec3, Quat), Option<(Fixed, Vec3)>);
+/// The planned lying pose. A reverse approach carries the slot
+/// position for checking the actual path again when the crew arrives.
+type RaiseLay = ((Vec3, Quat), Option<Vec3>);
 type Carried<'a> = (&'a Carry, &'a [Member], (Id, u64));
 
 type Place = (Id, Id, Id, Id, Vec3, Quat);
@@ -559,6 +561,22 @@ const STEP_CLEAR_WORK: i64 = sim::activity::carry::GRIP_REACH + 500_000;
 /// The step of that search, µm, and how far out it looks at most.
 const STEP_CLEAR_PITCH: i64 = 250_000;
 const STEP_CLEAR_MOST: i64 = 8_000_000;
+
+/// Moving a little within the blocked route does not open it.
+fn retry_after_clearance(was: Vec3, now: Option<Vec3>, clear: impl FnOnce() -> bool) -> bool {
+    now.is_none_or(|at| apart(was, at) >= HELD_CLEAR) && clear()
+}
+
+#[test]
+fn i9306_retry_a_walk_only_after_its_obstruction_has_cleared() {
+    let was = Vec3::ZERO;
+    let moved = Some(Vec3::new(HELD_CLEAR * 2, 0, 0));
+    assert!(!retry_after_clearance(was, Some(was), || true));
+    assert!(!retry_after_clearance(was, moved, || false));
+    assert!(!retry_after_clearance(was, None, || false));
+    assert!(retry_after_clearance(was, moved, || true));
+    assert!(retry_after_clearance(was, None, || true));
+}
 
 /// A led walk's stall after what is seen `now`: its goal, the nearest its leader has come to it and since when it has
 /// come no nearer. A new goal, or [`LED_NEARER`] nearer than the nearest so far, starts the count again (#9201). A
@@ -1343,14 +1361,32 @@ impl Engine {
             let led = child.and_then(|a| {
                 let (goal, _, since) = *self.led_stalls.get(&a)?;
                 let front = self.activities.members(a)?.first()?.body;
-                (led_stalled(since, now) >= Stalled::Said).then(|| {
-                    if !self.led_near.contains_key(&a) {
-                        let near = self.beside_way(&tree, c, a, activity);
-                        self.led_near.insert(a, near);
-                    }
-                    let near = self.led_near[&a].map(|(id, _)| id);
-                    beside_its_way(led_held_up(front, goal, LED_SAID / 1_000_000), near)
-                })
+                if now - since < LED_SAMPLE {
+                    return None;
+                }
+                // A stopped lead settles like a stopped follower if the same
+                // bystander stays beside the way. Ignore passing bodies.
+                if !self.led_near.contains_key(&a) {
+                    let near = self.beside_way(&tree, c, a, activity);
+                    self.led_near.insert(a, near);
+                }
+                let seen = self.led_near[&a];
+                let near = seen.filter(|&(id, at)| {
+                    c.body(id).is_some_and(|p| {
+                        p.linear == Vec3::ZERO && apart(at, p.pose.position) < LED_NEARER
+                    }) && shown_as(&tree, Some(&self.closed), id) == id
+                });
+                let secs = if led_stalled(since, now) >= Stalled::Said {
+                    LED_SAID
+                } else if now - since >= SETTLING_SAID && near.is_some() {
+                    SETTLING_SAID
+                } else {
+                    return None;
+                };
+                Some(beside_its_way(
+                    led_held_up(front, goal, secs / 1_000_000),
+                    near.map(|p| p.0),
+                ))
             });
             let short = child
                 .and_then(|a| self.asm.as_ref()?.short(a))
@@ -4962,7 +4998,17 @@ impl Engine {
         if !spec.symmetric || entry.1.get("approach_mdeg").is_some() {
             return Ok(normal);
         }
-        let fixed = Fixed::of(tree, ground).map_err(|_| invalid_station())?;
+        // This is a proposed walk only. The joint carry already reads the
+        // current walls and seated parts. Check afresh at set-down below.
+        let read;
+        let fixed = if let Some((_, _, fixed, _)) = self.fixed.get(&ground) {
+            fixed
+        } else {
+            read = fixed_seated(tree, &self.loads, ground)
+                .map_err(|_| invalid_station())?
+                .0;
+            &read
+        };
         let at_lay = load.lying((p, lie))?;
         let here = fixed.seen_from(at.y);
         let top = sim::activity::carry::rest_top(&here, load, at_lay, &[])?;
@@ -4985,7 +5031,7 @@ impl Engine {
         if !geo.clear_to(&here, at) {
             return Ok(normal);
         }
-        Ok(((other, reverse), Some((fixed, at))))
+        Ok(((other, reverse), Some(at)))
     }
 
     fn member_part(
@@ -5180,7 +5226,7 @@ impl Engine {
         if self
             .led_stalls
             .get(&crew)
-            .is_none_or(|l| led_stalled(l.2, now) < Stalled::Said)
+            .is_none_or(|l| now - l.2 < LED_SAMPLE)
             && given_up.is_none()
         {
             self.led_near.remove(&crew);
@@ -5313,7 +5359,25 @@ impl Engine {
         // (#8717 part 1b). A set-down refused (a body where the part would rest) leaves the crew holding: that refusal
         // is the build's wait, asked again each pass.
         if let Some((_, why)) = given_up {
-            act(self, c, Verb::SetDown, BTreeMap::new())?;
+            if let Err(r) = act(self, c, Verb::SetDown, BTreeMap::new()) {
+                // An upright stalled over a single edge still needs its hands.
+                // Once the recorded obstruction really clears, retry the walk
+                // from here under all the ordinary checks, with those same hands.
+                if r.name == sim::activity::carry::UNBALANCED
+                    && !unsettles
+                    && self.raise_specs.contains_key(kind)
+                    && self.led_stalls.contains_key(&crew)
+                    && let Some((id, was)) = self.led_near.get(&crew).copied().flatten()
+                    && retry_after_clearance(was, c.body(id).map(|p| p.pose.position), || {
+                        self.beside_way(tree, c, crew, parent).is_none()
+                    })
+                {
+                    self.led_stalls.remove(&crew);
+                    self.led_near.remove(&crew);
+                    self.led.remove(&crew);
+                }
+                return Err(r);
+            }
             if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
                 // Its landing is judged for the very pose it was asked at ([`Engine::judge_landing`]). A carrier that
                 // walks on the spot moves the part a little each tick, and no verdict would ever fit (#9242): it stops.
@@ -5419,8 +5483,9 @@ impl Engine {
                 && admitted.is_ok()
                 && (opposite.is_none() || geo.same_approach(&proposed))
             {
-                if let Some((fixed, slot)) = opposite
-                    && !geo.clear_to(&fixed.seen_from(geo.foot.y), slot)
+                if let Some(slot) = opposite
+                    && !fixed_seated(tree, &self.loads, ground)
+                        .is_ok_and(|(fixed, _)| geo.clear_to(&fixed.seen_from(geo.foot.y), slot))
                 {
                     return Err(refusal(
                         "raise.way-blocked",
