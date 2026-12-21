@@ -32,6 +32,9 @@ export function failedTests(log) {
   return [...seen];
 }
 
+/** The table a job log carries (`nightly row: | ... |`, ci.sh nightly_rows), as Markdown lines. */
+export const rowsIn = log => log.split('\n').map(l => l.match(/nightly row: (\|.*\|)\s*$/)?.[1]).filter(Boolean);
+
 const KEYS = /<!-- failed: (\[.*\]) -->/;
 
 /** What failed, one row a failing test: { key, line }. A test is one failure whichever job ran it (the facts legs share
@@ -60,13 +63,14 @@ function listed(rows) {
   return [...seen].flatMap(([job, lines]) => lines.length > MAX_TESTS ? [...lines.slice(0, MAX_TESTS), `- ${job}: and ${lines.length - MAX_TESTS} more`] : lines);
 }
 
-/** The comment for a red run: `jobs` is [{ name, url, tests }], `last` is [lastRed]'s answer. */
+/** The comment for a red run: `jobs` is [{ name, url, tests, rows }], `last` is [lastRed]'s answer. */
 export function body({ runUrl, sha, ref, event, jobs, last = null }) {
   const rows = failures(jobs), fresh = rows.filter(r => !last?.keys.has(r.key)), old = rows.filter(r => last?.keys.has(r.key));
   const lines = [`**Red** ${event} run of \`ci\` on \`${ref}\` at ${sha.slice(0, 9)}: ${runUrl}`, ''];
   if (last) lines.push(`**New since [main's last red run](${last.url}):**${fresh.length ? '' : ' nothing'}`, '');
   lines.push(...listed(fresh));
   if (old.length) lines.push(...(fresh.length ? [''] : []), '**Failed in that run too:**', '', ...listed(old));
+  for (const j of jobs) if (j.rows?.length) lines.push('', `${j.name}:`, '', ...j.rows);
   lines.push('', 'A red nightly run gets a fix the same day (AGENTS.md, Checks).');
   lines.push(`<!-- failed: ${JSON.stringify([...new Set(rows.map(r => r.key))]).replaceAll('>', '\\u003e')} -->`);
   return lines.join('\n');
@@ -86,9 +90,9 @@ async function main() {
   if (!red.length) { console.log('nightly-report: no failed job; nothing posted'); return; }
   const named = [];
   for (const j of red) {
-    let tests = [];
-    try { tests = failedTests(await (await call(`/repos/${repo}/actions/jobs/${j.id}/logs`)).text()); } catch (e) { console.log(`nightly-report: ${j.name}: no log (${e.message})`); }
-    named.push({ name: j.name + (j.conclusion === 'failure' ? '' : CUT_OFF), url: j.html_url, tests });
+    let tests = [], rows = [];
+    try { const log = await (await call(`/repos/${repo}/actions/jobs/${j.id}/logs`)).text(); tests = failedTests(log); rows = rowsIn(log); } catch (e) { console.log(`nightly-report: ${j.name}: no log (${e.message})`); }
+    named.push({ name: j.name + (j.conclusion === 'failure' ? '' : CUT_OFF), url: j.html_url, tests, rows });
   }
   const q = encodeURIComponent(`repo:${repo} is:issue is:open in:title "${TITLE}"`);
   const found = (await (await call(`/search/issues?q=${q}&per_page=20`)).json()).items.find(i => i.title === TITLE);
