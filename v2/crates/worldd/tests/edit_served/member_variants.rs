@@ -83,7 +83,7 @@ fn variant_1_the_joins_come_in_another_order() {
 }
 
 #[test]
-#[ignore = "gap: #9184"]
+#[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_2_the_fourth_joins_a_minute_after_the_third() {
     let fourth_after = Duration::from_secs(60);
     run(
