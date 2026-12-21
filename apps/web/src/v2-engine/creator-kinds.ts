@@ -215,7 +215,10 @@ export function kindDef(full: string, bytes: Uint8Array): { def: StoredDef; mode
   const make = upload ? { kind: 'mesh' as const, asset: upload[2] } : own ? own.make
     : { kind: 'gen' as const, gen: 'kit/2', args: { shapes: shapes.length ? shapes : [{ kind: 'box', at: [0, box[1] / 2, 0], size: box, color: '#b8a58a' }] } };
   const colours = own ? { ...palette, ...own.palette } : palette;
-  const card = obj(entry.text)?.card, named = boxed ? `${name}-box` : name;
+  // The layer caches definitions by ref. A late world appearance can replace a build's board
+  // for the same kind and revision, so both the kind and the actual entry identify the mesh.
+  const card = obj(entry.text)?.card;
+  const named = boxed ? `${name}-box` : obj(own?.make.args)?.laid ? `v2-laid-${hashOf([full, entry]).slice(0, 32)}` : name;
   let def;
   try {
     def = defSchema.parse({ schema: 'def/1', name: named, version: 1, description: typeof card === 'string' ? card.slice(0, 4000) : '', form: 'point', make,

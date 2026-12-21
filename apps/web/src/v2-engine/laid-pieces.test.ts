@@ -156,3 +156,19 @@ test('#9293: the bound board controls the pieces, winner and text of an existing
   assert.equal(entity().def, 'core-chess-table@1');
   p.forget();
 });
+
+test('#9293: a late appearance replaces the build mesh for the same revision and origin', () => {
+  const p = page('e_b01dfe11');
+  p.feed(OPENING);
+  const first = p.entities.get(p.eid)!.def;
+  const revised = structuredClone(chess) as Json & { looks: { shape: { laid: { first: number[] } } } };
+  revised.looks.shape.laid.first[1] += 10;
+  p.bind(revised);
+  const d = p.feed(OPENING);
+  const second = p.entities.get(p.eid)!.def;
+  assert.notEqual(first, second);
+  assert.ok(d?.defs.some(x => x.ref === second));
+  assert.equal(p.feed(OPENING), undefined);
+  assert.equal(laidHeld(p.eid).length, 32);
+  p.forget();
+});
