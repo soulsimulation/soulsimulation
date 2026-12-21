@@ -215,10 +215,7 @@ async fn i9130_a_followed_thing_put_in_a_closed_container_leaves_no_link_in_publ
             },
         )
     };
-    for (at, b) in entries
-        .iter()
-        .filter(|(at, b)| inside(*at) && has(b, mug))
-    {
+    for (at, b) in entries.iter().filter(|(at, b)| inside(*at) && has(b, mug)) {
         tells.push(format!(
             "the public stream names the mug {} us after it was hidden: {}",
             at - hid,
