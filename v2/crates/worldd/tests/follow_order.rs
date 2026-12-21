@@ -468,8 +468,10 @@ fn a_follower_beside_a_leader_that_stops_just_inside_a_doorway_comes_to_it() {
 }
 
 /// #9121: a follower beside a leader that keeps walking catches it up. The leader walks 20 m on past the doorway
-/// without stopping; no later than 8 s after it came through, its follower is within a hand's reach of it (1.5 m,
-/// its place 0.8 m beside it), and stays so for as long as the leader walks. Before, each walk after the leader went
+/// without stopping; no later than 8 s after it came through, its follower is back beside it by its own skill, the
+/// world's walk over, within a hand's reach of it (1.5 m, its place 0.8 m beside it), and stays so for as long as
+/// the leader walks. (While the world still walks it after the leader it may pass within reach and fall back again:
+/// that is not counted as caught up.) Before, each walk after the leader went
 /// at the leader's own pace to where it had been, so the two stayed metres apart until the leader stood.
 #[test]
 fn a_follower_beside_a_leader_that_keeps_walking_past_a_doorway_catches_it_up() {
@@ -496,7 +498,8 @@ fn a_follower_beside_a_leader_that_keeps_walking_past_a_doorway_catches_it_up() 
         } else {
             i64::MAX
         };
-        if caught.is_none() && gap <= 1_500_000 && landed.is_some() {
+        let own = !b.orders.paused(id(2)) && b.moving(id(2)).is_none();
+        if caught.is_none() && gap <= 1_500_000 && landed.is_some() && own {
             caught = Some(now);
         }
         if caught.is_some() {
