@@ -5039,7 +5039,8 @@ type Open = (Option<i128>, Id, u64, Option<i128>);
 /// A body's seat the caller left out that the form selects from the free slots `in` its node's `parent` or `here`
 /// (E14b: a lecture's attendee on a bench of its hall): the things [`ranked_things`] ranks by the select's anchor,
 /// order, rank and `kind`, those with a free seat only, and that thing's free slot whose stand point is nearest the
-/// body (C19's pick). Two open that rank the same, on different things equally far from the anchor, go to the one
+/// body (C19's pick). A seat that is `taken` is not free: another is on its way to it, or its cabin is away, as for the
+/// act's own thing (#9214: two who came to listen at one moment were given one seat, and the second refused). Two open that rank the same, on different things equally far from the anchor, go to the one
 /// nearer the body; equally near both, the choice is not the world's: refused `arg-ambiguous`, naming the argument.
 /// None free is refused by name, as on the act's own thing. `None` for a select of the node's own slots (`in`:
 /// `this`, or none), which [`Acts::start`]'s own pick takes.
@@ -5053,6 +5054,7 @@ fn other_seat(
     node: Id,
     body: Id,
     key: &str,
+    taken: &dyn Fn(Id, u64) -> bool,
     now: Micros,
 ) -> Option<R<(Id, u64)>> {
     if !matches!(
@@ -5078,7 +5080,7 @@ fn other_seat(
         .into_iter()
         .filter(|(_, t)| replica::who_may::private_to(tree, *t, soul).is_none())
         .filter_map(|(far, t)| {
-            let s = b.slots.free(c, body, t)?;
+            let s = b.slots.free_unless(c, body, t, &|s| taken(t, s))?;
             let near = b
                 .slots
                 .place_in(t, s)
@@ -6468,7 +6470,19 @@ impl Acts {
                     }
                     if !all.contains_key(key)
                         && let Some(chosen) = take.get("select").and_then(|select| {
-                            other_seat(tree, &self.kinds, &near, b, select, *node, body, key, now)
+                            let taken = |t: Id, s: u64| self.seat_reserved(b, t, s, body, now);
+                            other_seat(
+                                tree,
+                                &self.kinds,
+                                &near,
+                                b,
+                                select,
+                                *node,
+                                body,
+                                key,
+                                &taken,
+                                now,
+                            )
                         })
                     {
                         match chosen {

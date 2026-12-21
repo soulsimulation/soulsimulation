@@ -3,7 +3,8 @@
 //! evaluator ([`replica::rules::decide_parts`], the function the client's check and a page run in WASM) over the
 //! world's own live state: the tree's fields, links and slots, the bodies' seats and hands. An unmet need is refused
 //! by its reason's name (`not_linked`, `slot_taken`, ...), with words from the need in the detail ([`words`], #8188),
-//! before any effect, walk or reservation. A resend of an intent already accepted is not checked again: its run, or its receipt, stands.
+//! before any effect, walk or reservation. What the form needs of the thing's own fields and links is decided once more
+//! as the body's walk to its place ends ([`still`], #9214). A resend of an intent already accepted is not checked again: its run, or its receipt, stands.
 //!
 //! This module only states the world as R2's input (`{kinds, act, state, asker}`, the asker the world, who sees
 //! everything); it decides nothing itself. What it states:
@@ -468,7 +469,13 @@ pub fn still(
     }
     check(tree, bodies, kinds, out, body, node, &e, form, args, now).map_err(|r| Refusal {
         name: r.name,
-        detail: format!("it changed while you were on your way: {}", r.detail),
+        detail: match r.detail.contains("; next: ") {
+            true => format!("it changed while you were on your way: {}", r.detail),
+            false => format!(
+                "it changed while you were on your way: {}; next: look at it again and ask for what it offers now",
+                r.detail
+            ),
+        },
     })
 }
 

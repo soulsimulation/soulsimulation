@@ -1279,6 +1279,12 @@ from the walk to it until it ends, so of four Souls who set off for one card tab
 that only takes the place holds that place alone. The way out: let the act only seat the Soul, and make the change in an
 act of its own, offered to whoever sits there (the card table's `sit_in`, then `draw_a_hand`).
 
+While a body is still on its way to a place it only takes, an act by another at the same thing goes ahead unless it
+could make that walk end wrong (#9214): it moves, takes or removes the thing, takes or fills that place, or writes a
+field or a link that the walker's act needs or writes. So a leader calls a tune while the listeners walk to their seats.
+What an act needs of the thing's fields and links is decided when it is asked and again as its walk ends; if it no
+longer holds, the act ends with the need's own reason and nothing of it done.
+
 A state field that no form of the kind sets to some declared value is taken as set from outside, so a need on it is not
 a dead end (the kettle's water is filled by something else). A field or value argument stands for each of its choices,
 so a `set` through one reaches each field it lists, with each value it lists.

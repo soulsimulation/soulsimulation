@@ -164,6 +164,11 @@ impl Touch {
         Some(())
     }
 
+    /// Whether the act moves, takes or removes any thing at all.
+    pub fn moves_things(&self) -> bool {
+        self.moves || !self.things.is_empty()
+    }
+
     /// Whether the act needs anything of its thing's fields or links.
     pub fn needs_state(&self) -> bool {
         !self.needs.is_empty()

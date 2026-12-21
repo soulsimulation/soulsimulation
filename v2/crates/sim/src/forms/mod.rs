@@ -32,8 +32,11 @@
 //!   that only takes seats (#4575, [`slots_taken`]: a bench's `sit`, a boat's `board`) holds those seats and not its
 //!   whole thing, so two Souls sit on one bench at once; the second racing for the same seat is refused
 //!   `place-taken`, and a form that holds the whole thing (a carry) and a seat's run refuse each other
-//!   `thing-reserved`. A seat's form that also sets a field of its thing (a ride's `under_way`) still holds only its
-//!   seats, so four Souls board one balloon at once. The log's reservation link is the same either way. However
+//!   `thing-reserved` (but see below, while the seat's body is still walking). A seat's form that also sets a field of its thing (a ride's `under_way`) still holds only its
+//!   seats, so four Souls board one balloon at once. A form that only links the actor to the thing holds it shared too
+//!   ([`own_links_only`]). While a body is still on its way to its place, another's act that takes no place is refused
+//!   for it only when it could make the walk end wrong ([`touch`], #9214), and what the walker's act needs of the thing
+//!   is asked again as it gets there ([`Forms::arrivals`]). The log's reservation link is the same either way. However
 //!   a run ends, one entry removes the reservation and names the ending (a `souls:form-ended` event with its name),
 //!   and the world ends the run's walk, move and timers with it: no path frees one alone. Ending never undoes an
 //!   effect.
@@ -3017,32 +3020,55 @@ impl Forms {
 
     /// #8297: every thing a run has in use, for what the world itself writes (no run is its own).
     pub fn in_use(&self) -> Vec<Id> {
-        self.in_use_but(None)
+        self.in_use_but(&|_| false)
     }
 
-    /// Every thing a run but `run` has in use. A thing another run holds a seat of, or holds shared as its seat run's
-    /// own (#4575), is in use as one it holds whole is.
-    fn in_use_but(&self, run: Option<RunId>) -> Vec<Id> {
+    /// Every thing another run has in use as `run` writes its effects. One a body only walks to a place of is not, when
+    /// what `run` does could not make that walk end wrong (#9214, [`touch`]).
+    fn in_use_against(&self, run: RunId) -> Vec<Id> {
+        let own = self.runs.get(&run);
+        let clear = |r: RunId| {
+            r == run
+                || own.zip(self.runs.get(&r)).is_some_and(|(own, other)| {
+                    on_its_way(other)
+                        && own
+                            .noted
+                            .touch
+                            .as_ref()
+                            .zip(other.noted.touch.as_ref())
+                            .is_some_and(|(act, walker)| {
+                                // (a thing moved takes along what stands on it, a seat among them)
+                                !act.moves_things()
+                                    && !act.spoils(own.node, walker, other.node, &other.slots_held)
+                            })
+                })
+        };
+        self.in_use_but(&clear)
+    }
+
+    /// Every thing a run has in use, but those runs `clear` leaves out. A thing a run holds a seat of, or holds shared as
+    /// its seat run's own (#4575), is in use as one it holds whole is.
+    fn in_use_but(&self, clear: &dyn Fn(RunId) -> bool) -> Vec<Id> {
         self.reserved
             .iter()
-            .filter(|(_, r)| Some(**r) != run)
+            .filter(|(_, r)| !clear(**r))
             .map(|(t, _)| *t)
             .chain(
                 self.slot_runs
                     .iter()
-                    .filter(|(_, rs)| rs.iter().any(|r| Some(*r) != run))
+                    .filter(|(_, rs)| rs.iter().any(|r| !clear(*r)))
                     .map(|((t, _), _)| *t),
             )
             .chain(
                 self.sharing
                     .iter()
-                    .filter(|(_, rs)| rs.iter().any(|r| Some(*r) != run))
+                    .filter(|(_, rs)| rs.iter().any(|r| !clear(*r)))
                     .map(|(t, _)| *t),
             )
             .chain(
                 self.committing
                     .iter()
-                    .filter(|(r, _)| Some(**r) != run)
+                    .filter(|(r, _)| !clear(**r))
                     .flat_map(|(_, held)| held.moved.iter().copied()),
             )
             .collect()
@@ -3072,7 +3098,7 @@ impl Forms {
             .claims(fr.body)
             .map(|b| hands(b.family()))
             .unwrap_or_default();
-        let reserved = self.in_use_but(Some(run));
+        let reserved = self.in_use_against(run);
         // #8725: the things whose places bodies use, none taken or put from under its body.
         let used = used(controller);
         let (len, mut keys) = (self.out.len(), Vec::new());
