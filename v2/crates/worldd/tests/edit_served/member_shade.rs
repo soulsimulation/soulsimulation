@@ -9,6 +9,19 @@ fn a2_v1_timber_shade_with_normal_plan_after_four_joins() {
     );
 }
 
+/// #9202: both loose rails lie west of the site, so the east rail's place, the farther one, is filled before the west
+/// rail's, which the plan lists first. The shade is finished all the same.
+#[test]
+fn a_shade_with_its_rails_to_the_west_fills_the_east_rails_place_first() {
+    super::member_bay::build(
+        "a2-rails-west",
+        "carpentry/shade_site",
+        "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+        5,
+        6,
+    );
+}
+
 /// #8717, the same on an assembly that is not a rack: the cloth of a timber shade, laid by four over its two rails. The
 /// thing that cannot be carried away is a post through the cloth's place, so no way in is clear of it; all else is as in
 /// [`super::member_wait::a_build_stopped_for_good_sets_its_part_down_and_goes_on_when_the_thing_is_gone`].
