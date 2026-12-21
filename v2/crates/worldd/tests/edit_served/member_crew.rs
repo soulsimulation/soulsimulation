@@ -102,6 +102,10 @@ fn by_four(
         (x / 1000 - 4, z / 1000 - 5),
         Some(&entries),
     );
+    // Set out 4 m north of the yard's middle. The test world has no terrain, so its open ground ends with the 16 m
+    // square that its outermost thing reaches: a part lying alone past z = -32 m would take the ground from under its own
+    // back carrier as it is taken up, and that take is refused `edit.would-bury` (#6290).
+    let z = z + 4_000;
     let author = creator(0xe9);
     static_creator(&w, author.0);
     let socket = d.join("s");
