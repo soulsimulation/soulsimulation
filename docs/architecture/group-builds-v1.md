@@ -55,10 +55,12 @@ counted with the others. Another cause starts its own time again, but all of the
 the part last came nearer its place. A put whose time is up is asked once more before the place is passed over. One wait
 has no such end: a member who has not yet come to its place.
 
-A member kept off its working place by a body standing there or in the way is such a wait too, and nobody joins again
-for it (#9185). The build names that body, does what needs another working place, and tries this one again once the body
-has moved, or a minute on when it has nothing else to do. Where the ground itself leads nowhere, it is said once and not
-tried again.
+Looking for another place to set a part in from is bounded for the whole world (#9186). One crew's put is worked on in a
+tick, each crew in turn, and it tries a fixed number of places; the search goes on at the next tick. A put is asked again
+at the next tick while its search goes on, so its answer may come some ticks later than its asking. A build's crew that
+was refused after a search is asked again once a second while it stands where it was, and the search itself is made again
+only when the ground, the boxes about the place or its carriers changed. A restart begins the search again and ends at
+the same answer.
 
 Check which turn paths ordinary commands and construction can reach. The turn guards in #7881
 and the joint crew and load step in #7886 cover specific failures from #5851 and #6300. Keep the

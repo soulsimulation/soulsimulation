@@ -3813,6 +3813,10 @@ impl Engine {
         }
         let back = stands(&b.runner.controller, hands.get(1).ok_or_else(stale)?.body)?.1;
         let c = &mut b.runner.controller;
+        let standing = hands
+            .iter()
+            .map(|h| (h.body, h.intent, stands(c, h.body).ok().map(|s| s.1)))
+            .collect();
         let mut act = |e: &mut Self, verb, params| {
             let a = at_member(&m, crew, verb, params);
             e.act(tree, c, &mut b.slots, &b.town, &a, now)
@@ -3883,10 +3887,7 @@ impl Engine {
                 part: stock,
                 goal: (plan, slot),
                 held: Some(actual),
-                crew: hands
-                    .iter()
-                    .map(|h| (h.body, h.intent, stands(c, h.body).ok().map(|s| s.1)))
-                    .collect(),
+                crew: standing,
             };
             let asm = self.asm.as_mut().ok_or_else(stale)?;
             asm.approaches.remove(&crew);
