@@ -107,6 +107,24 @@ impl Index {
         self.parts.values().map(|p| &*p.scene)
     }
 
+    /// #8852: the boxes of each child's part of the scene whose bounds meet `bb` (x and z, µm: least, then most), but
+    /// `skip`'s, in the open ground's frame: the boxes that stand near a point on it, read without the tree.
+    pub fn solids_near(
+        &self,
+        bb: [i64; 4],
+        skip: Id,
+    ) -> impl Iterator<Item = &super::scene::Solid> {
+        self.parts
+            .iter()
+            .filter(move |(k, p)| {
+                **k != skip
+                    && p.bb.is_some_and(|b| {
+                        b[0] <= bb[2] && bb[0] <= b[2] && b[1] <= bb[3] && bb[1] <= b[3]
+                    })
+            })
+            .flat_map(|(_, p)| p.scene.solids.iter())
+    }
+
     /// The child of the ground whose part of the scene holds the doorway `link` (a step off one of its floors, a
     /// doorway it places), if one does (#8213).
     pub fn holder(&self, link: Id) -> Option<Id> {
