@@ -5,7 +5,7 @@
 # Needs node and Chrome or Chromium (or $CHROME) on PATH, as ubuntu-latest has. Runs from any directory.
 #
 # CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-long, worldd-slow,
-# worldd-edit, worldd-nightly, worldd-slots, wasm, client, facts-sim-0 to -1, facts-worldd-0 to -6, facts-tools or crowd-gate (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-slots, crowd-gate and the facts legs only in
+# worldd-edit-0, worldd-edit-1, worldd-nightly, worldd-slots, wasm, client, facts-sim-0 to -1, facts-worldd-0 to -6, facts-tools or crowd-gate (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-slots, crowd-gate and the facts legs only in
 # the daily and manual full runs). No argument
 # (or `all`) runs every leg in turn, the same checks as the legs together.
 # `ci.sh quick` is the pre-push check, not a CI leg: format, no-kind-names and Clippy on the crates the branch changed,
@@ -14,7 +14,7 @@
 # tests start, and the Rust test that writes a file a later step reads (rules: rust leg; hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
-case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit | worldd-nightly | worldd-slots | wasm | client | facts-sim-[01] | facts-worldd-[0-6] | facts-tools | crowd-gate | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit-[01] | worldd-nightly | worldd-slots | wasm | client | facts-sim-[01] | facts-worldd-[0-6] | facts-tools | crowd-gate | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 cd "$(dirname "$0")/.."
 
 step() {
@@ -82,13 +82,14 @@ step arch node tools/arch/check.mjs
 # No document or skill names a path that is gone (V3, #4039): a self-test, then docs/ and .claude/ on X8's delete list.
 step no-dead-paths node tools/ci/no-dead-paths.mjs
 }
-# `cargo test --workspace`, in six parts that run on six runners: sim's tests, worldd's tests in four parts, and
-# every other package's. worldd's tests/edit_served.rs runs on its own leg (worldd-edit): on 29 Nov it took about
-# 23 of worldd's 38 minutes. The files in WORLDD_LONG, about 16 minutes of tests on 7 Dec, run on worldd-long: with them
+# `cargo test --workspace`, in seven parts that run on seven runners: sim's tests, worldd's tests in five parts, and
+# every other package's. worldd's tests/edit_served.rs runs in two halves on legs of its own (worldd-edit-0, -1): on
+# 29 Nov it took about 23 of worldd's 38 minutes, and on 21 Dec, alone, 31 to 39, with two runs cancelled at 45 on slow
+# runners and no test failed (#9266). The files in WORLDD_LONG, about 16 minutes of tests on 7 Dec, run on worldd-long: with them
 # the worldd leg's tests took 30 minutes on 7 Dec (three new files since 6 Dec, about 2.5 minutes) and, with the slot
 # exits after them, the job passed its 45-minute limit (#6793). The files in WORLDD_SLOW, about 19 minutes of tests on
 # 20 Dec, run on worldd-slow: with them the worldd job took 42 to 44 minutes of its 45 and one was cancelled at the
-# limit (#8947); without them its tests take about 14. Together the four parts run every target `cargo test -p worldd`
+# limit (#8947); without them its tests take about 14. Together the five parts run every target `cargo test -p worldd`
 # runs: the library, the binary, every file in tests/ (found by name, so a new one runs in the worldd leg with no edit
 # here) and the doc tests. A file moves to a list by its time in the worldd job's log (`finished in`).
 WORLDD_LONG=(carry_served serve acts moves restart_crew_walk)
@@ -145,7 +146,28 @@ tests_worldd_files() {
 }
 tests_worldd_long() { tests_worldd_files WORLDD_LONG tests-worldd-long; }
 tests_worldd_slow() { tests_worldd_files WORLDD_SLOW tests-worldd-slow; }
-tests_worldd_edit() { step tests-worldd-edit cargo test -p worldd --locked --test edit_served; }
+# The names on standard input that half <0 or 1> runs: every second one, so a new test needs no list and the tests of one
+# file, which lie together, are shared out. The two halves hold each name once.
+half_of() { awk -v k="$1" 'NR % 2 != k'; }
+# Half <0 or 1> of tests/edit_served.rs, by full name as the binary lists them, the ignored ones too (they count as
+# ignored, as in the whole suite). The step fails unless both halves together are the whole list and this one ran as
+# many as it holds. Each half builds the binary itself: about 1.5 minutes from the cache, and neither waits for the other.
+tests_worldd_edit() {
+  local all mine n log
+  step build-worldd-edit cargo test -p worldd --locked --test edit_served --no-run
+  all=$(cargo test -p worldd --locked --test edit_served -- --list --format terse | sed -n 's/: test$//p')
+  mine=$(half_of "$1" <<<"$all")
+  n=$(grep -c . <<<"$mine")
+  echo "v2: worldd-edit-$1 runs $n of the $(grep -c . <<<"$all") tests of edit_served"
+  [[ $({ half_of 0 <<<"$all"; half_of 1 <<<"$all"; } | sort) == "$(sort <<<"$all")" ]] ||
+    { echo "v2: the halves of edit_served are not the whole of it" >&2; return 1; }
+  log=$(mktemp)
+  # shellcheck disable=SC2086 # one filter per name
+  step "tests-worldd-edit-$1" cargo test -p worldd --locked --test edit_served -- --exact $mine | tee "$log"
+  [[ $(sed -n 's/^test result: ok\. \([0-9]*\) passed; 0 failed; \([0-9]*\) ignored;.*/\1 \2/p' "$log" | awk '{ print $1 + $2 }') == "$n" ]] ||
+    { echo "v2: worldd-edit-$1: not all of its $n tests were run or counted as ignored" >&2; return 1; }
+  rm -f "$log"
+}
 # The tests over about 5 minutes are `#[ignore = "nightly: ..."]` and run only in the daily full run (`full`, below),
 # by name, on their own leg (worldd-nightly): on 2 Dec edit_served took 23 minutes and these three over 18 more, so in
 # the worldd-edit job they ran into its 45-minute limit. `--include-ignored` would also run the tests ignored for a gap
@@ -664,7 +686,7 @@ if on sim; then tests_sim; wasm_pkg; hatch; fi
 if on worldd; then tests_worldd; tests_worldd_disk; fi
 if on worldd-long; then tests_worldd_long; fi
 if on worldd-slow; then tests_worldd_slow; fi
-if on worldd-edit; then tests_worldd_edit; fi
+for k in 0 1; do if on "worldd-edit-$k"; then tests_worldd_edit "$k"; fi; done
 if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly; fi
 if on worldd-slots && [[ -n $full ]]; then tests_worldd_slots; fi
 # Both in release (#6365): in a debug build on 48 cores sim's lib tests alone took 12 minutes and worldd's eden.rs 52.
