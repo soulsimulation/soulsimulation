@@ -3729,7 +3729,7 @@ impl Engine {
                 // The fifth order: a holder's kept leave waits while its crew's part is on its way, or its own safe step
                 // waits for its commit; it is asked again each tick ([`Engine::holder_leave_step`]).
                 // Its part stopped for a body in its arc (#8500) is asked down below instead, so the reason is said.
-                let stopped = self.raise_waits_for(activity).is_some();
+                let stopped = self.raise_waits_for(&tree, activity).is_some();
                 if self.kept_leaves.contains(&a.id) && self.crew_busy(activity) && !stopped {
                     self.keep_parked_leave(&mut tree, request, a, now)?;
                     self.leave_waits.insert(a.id, request);

@@ -52,7 +52,6 @@ use replica::pose::{Quat, Vec3};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::{plain, show};
-use sim::activity::Tested;
 use sim::activity::carry::Carry;
 use sim::activity::carry::grips::{self, HAND_HALF, Hold, Holds};
 #[cfg(test)]
@@ -672,7 +671,7 @@ impl Engine {
             return self.raise_again(tree, c, a, activity, up, now);
         }
         // #8500: it waits for a body: its crew is told which.
-        if let Some(s) = self.raise_waits_for(activity) {
+        if let Some(s) = self.raise_waits_for(tree, activity) {
             return Err(s.refusal);
         }
         if self.carries.contains_key(&activity) || self.raising.contains_key(&activity) {
@@ -1338,6 +1337,7 @@ impl Engine {
     /// Says crew `activity`'s part stopped held where it leans because `body` stands where it would lie (#9144):
     /// [`RAISE_HELD`] why [`LOWER_BLOCKED`], naming the body.
     fn held_over(&mut self, tree: &mut Tree, activity: Id, ra: &Raising, body: Id, now: Micros) {
+        let body = self.named(tree, body);
         eprintln!(
             "worldd: {} was not laid down: {} stands where it would lie",
             show(ra.part),
@@ -1411,7 +1411,11 @@ impl Engine {
                 ));
             }
             if let Some(body) = in_the_way(c, ra) {
-                return Err(lower_blocked(ra, activity, body));
+                return Err(lower_blocked(
+                    ra,
+                    activity,
+                    super::shown_as(tree, Some(&self.closed), body),
+                ));
             }
         }
         // #8500: nor is a lowering begun that a body stops at once (one seated under it, or its footer): it would only
@@ -1424,7 +1428,11 @@ impl Engine {
             lifters.retain(|b| *b != ra.footer);
             let met = body_in_arc(tree, c, ra.ground, &geo.spec, samples, &places, &lifters)?;
             if let Some(body) = met {
-                return Err(lower_blocked(ra, activity, body));
+                return Err(lower_blocked(
+                    ra,
+                    activity,
+                    super::shown_as(tree, Some(&self.closed), body),
+                ));
             }
         }
         if up {
@@ -1569,22 +1577,32 @@ impl Engine {
             .map(|ra| ra.part)
     }
 
-    /// Why crew `activity`'s part waits on its way (#8500): a refusal naming the body in its arc, with that body as what
-    /// it was tested against, once it is said.
-    pub(super) fn raise_waits_for(&self, activity: Id) -> Option<Stated> {
+    /// Why crew `activity`'s part waits on its way (#8500): a refusal naming the body in its arc (or the closed
+    /// container it is in), and that as what it was tested against, once it is said.
+    pub(super) fn raise_waits_for(&self, tree: &Tree, activity: Id) -> Option<Stated> {
         let ra = self.raising.get(&activity)?;
         let body = ra.blocked.filter(|b| b.said)?.body;
-        let words = format!(
-            "{} waits on its way {}: {} is where it turns through; next: {} moves clear, and it goes on by itself",
-            show(ra.part),
-            if ra.up { "up" } else { "down" },
-            show(body),
-            show(body)
-        );
-        Some(Stated {
-            refusal: refusal(ARC_BLOCKED_REFUSAL, words),
-            tested: Some(Tested::Body(body)),
-        })
+        let words = |who: String| {
+            format!(
+                "{} waits on its way {}: {who} is where it turns through; next: {who} moves clear, and it goes on by itself",
+                show(ra.part),
+                if ra.up { "up" } else { "down" },
+            )
+        };
+        let name = ARC_BLOCKED_REFUSAL;
+        Some(crate::assembly::in_the_way(
+            name,
+            tree,
+            &self.closed,
+            body,
+            words,
+        ))
+    }
+
+    /// `body` as the world names it where it is in a part's way: itself, or the outermost closed container it is in
+    /// (#8998).
+    fn named(&self, tree: &Tree, body: Id) -> Id {
+        super::shown_as(tree, Some(&self.closed), body)
     }
 
     /// #8500: a raise turned back for `body` in its arc is not asked again at once by the build it is for: the place is
@@ -1713,6 +1731,7 @@ impl Engine {
         (phase, why, body): (&'static str, &'static str, Option<Id>),
         now: Micros,
     ) {
+        let body = body.map(|b| self.named(tree, b));
         let until = match body {
             Some(_) => now,
             None => now + ra.geo.time(),
@@ -2579,8 +2598,6 @@ mod not_at_slot_tests {
     use super::*;
     use replica::ids::Scope;
 
-    /// #9085: with six-digit ids, a negative turn and a five-digit distance, `raise.not-at-slot`'s words are over the
-    /// 240 bytes an answer carries; the answer keeps the step, with the turn to lay the part at, whole.
     /// #8500: a plain post (no rack's part) tilts about its foot past bodies on open ground. Raised and lowered with its
     /// two carriers at their places it meets nobody. A third body 1.5 m out along it is met before the post comes down to
     /// its head, and is named; one 1 m off its side is not met; a carrier that stands in its line is named too.
@@ -2734,10 +2751,11 @@ mod not_at_slot_tests {
             let part = e.carries[&activity].board;
             // A place its ground's entry gives a point for, 5 m off, 0.45 m up; and one nothing gives a point for.
             let on = tree.node(tree.handle(ground).unwrap()).unwrap();
+            let kind = plain(on.kind().as_str()).to_owned();
             let entry = format!(
                 r#"{{"{}":{{"points":{{"by":{{"at_mm":[5000,0,600]}}}},"slots":{{"by":{{"admits":"body",
                     "at_mm":[5000,450,0],"stand":"by"}}}}}}}}"#,
-                plain(on.kind().as_str())
+                kind
             );
             *e.seat_entries.write().unwrap() =
                 std::sync::Arc::new(replica::rules::json::parse(&entry).unwrap());
@@ -2847,9 +2865,43 @@ mod not_at_slot_tests {
                 assert!(!e.raise_parked(activity), "it goes down");
                 break;
             }
+            if !known {
+                continue;
+            }
+            // Somebody in a closed container is never named (#8998): the container is, here the one the seat is on.
+            e.closed.insert(kind);
+            let names = |words: &str| (words.contains(&show(ground)), words.contains(&show(third)));
+            let asked = e.raise_act(&mut tree, &c, &Slots::default(), &town, &a, 0);
+            assert_eq!(names(&asked.unwrap_err().detail), (true, false));
+            let mut ra = e.raising.remove(&activity).unwrap();
+            ra.parked = false;
+            ra.blocked = Some(Blocked {
+                body: third,
+                ticks: SAID_AFTER,
+                said: true,
+                sent: false,
+            });
+            let word = (RAISE_WAITS, ARC_BLOCKED, Some(third));
+            e.say_arc(&mut tree, activity, &ra, word, 0);
+            e.held_over(&mut tree, activity, &ra, third, 0);
+            e.raising.insert(activity, ra);
+            let waits = e.raise_waits_for(&tree, activity).unwrap();
+            assert_eq!(names(&waits.refusal.detail), (true, false));
+            let tested = sim::activity::Tested::AtRest {
+                thing: Some(ground),
+                loose: false,
+            };
+            assert_eq!(waits.tested, Some(tested));
+            let said: Vec<_> = (e.activities.stream.iter())
+                .flat_map(|e| e.events.iter().flatten())
+                .filter_map(|v| v.fields.get(&7).cloned())
+                .collect();
+            assert_eq!(said, [ground.to_value(), ground.to_value()]);
         }
     }
 
+    /// #9085: with six-digit ids, a negative turn and a five-digit distance, `raise.not-at-slot`'s words are over the
+    /// 240 bytes an answer carries; the answer keeps the step, with the turn to lay the part at, whole.
     #[test]
     fn i9085_a_long_not_at_slot_keeps_its_turn() {
         let id = |n| Id::new(Scope([0xab; 16]), n).unwrap();

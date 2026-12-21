@@ -1036,7 +1036,17 @@ fn i8500_a_build_does_not_raise_again_under_a_body_that_stays() {
             said(&y)
         );
     }
-    pass(&y.w, Duration::from_secs(45));
+    pass(&y.w, Duration::from_secs(5));
+    let from = logged_all(&y.w).len();
+    pass(&y.w, Duration::from_secs(40));
+    // While nothing changes the build writes nothing: its wait was said when its part lay.
+    let again = logged_all(&y.w)[from..]
+        .iter()
+        .flat_map(|p| &p.effects)
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|v| v.name.as_str() == "souls:member-waiting")
+        .count();
+    assert_eq!(again, 0, "a wait written again though nothing changed");
     let once = words(&y);
     let passed = said(&y).expect("the build says why it goes no further");
     println!("#8500 45 s on: {once:?}; the build says {passed:?}");
