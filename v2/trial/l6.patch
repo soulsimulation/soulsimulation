@@ -1,0 +1,468 @@
+diff --git a/v2/crates/replica/src/host.rs b/v2/crates/replica/src/host.rs
+index e24c94d55a..dd4c7c5ece 100644
+--- a/v2/crates/replica/src/host.rs
++++ b/v2/crates/replica/src/host.rs
+@@ -235,6 +235,12 @@ pub trait Host {
+     fn apart(&self, _other: Id) -> Option<i64> {
+         None
+     }
++    /// Whether a body standing at `at` (µm, the frame of the floor the body stands on) stands in the way of a link: near
++    /// one of its ends there, or on its line (a doorway, a stair, a ladder; #9251); with `more`, that much farther from
++    /// its ends too, µm. `false` when the world does not say.
++    fn in_passage(&self, _at: Vec3, _more: i64) -> bool {
++        false
++    }
+     /// Position after one step on the body's current surface, without moving it or planning a path.
+     /// None if the world cannot preview that step.
+     fn step_position(&self, _input: ControllerInput, _dt: Micros) -> Option<Vec3> {
+diff --git a/v2/crates/sim/src/host/mod.rs b/v2/crates/sim/src/host/mod.rs
+index 25227213f3..55a4f064c7 100644
+--- a/v2/crates/sim/src/host/mod.rs
++++ b/v2/crates/sim/src/host/mod.rs
+@@ -156,6 +156,11 @@ pub trait Geometry {
+     fn step_position(&self, _body: Id, _input: ControllerInput, _dt: Micros) -> Option<Vec3> {
+         None
+     }
++    /// Whether a body at `at` of the floor `body` stands on is in the way of a link ([`Host::in_passage`], #9251);
++    /// `false` by default.
++    fn in_passage(&self, _body: Id, _at: Vec3, _more: i64) -> bool {
++        false
++    }
+     /// How far apart `body` and `other` keep at rest, µm ([`Host::apart`], #7359); `None` by default.
+     fn apart(&self, _body: Id, _other: Id) -> Option<i64> {
+         None
+@@ -455,6 +460,11 @@ impl<G: Geometry> Host for WorldHost<'_, G> {
+         self.geometry.step_position(self.body, input, dt)
+     }
+ 
++    fn in_passage(&self, at: Vec3, more: i64) -> bool {
++        self.count();
++        self.geometry.in_passage(self.body, at, more)
++    }
++
+     fn apart(&self, other: Id) -> Option<i64> {
+         self.count();
+         self.geometry.apart(self.body, other)
+@@ -1255,6 +1265,12 @@ impl Geometry for Here<'_> {
+         )
+     }
+ 
++    fn in_passage(&self, body: Id, at: Vec3, more: i64) -> bool {
++        self.controller
++            .body(body)
++            .is_some_and(|b| self.town.in_passage_by(crate::walk::node_of(b), at, more))
++    }
++
+     fn apart(&self, body: Id, other: Id) -> Option<i64> {
+         // A pair taking its places for a touch keeps the ordinary passing guard;
+         // its roles set the distance between them, as in the spot tables (#5605).
+diff --git a/v2/crates/sim/src/walk/town.rs b/v2/crates/sim/src/walk/town.rs
+index 76a7c40d2b..e4a41a07ca 100644
+--- a/v2/crates/sim/src/walk/town.rs
++++ b/v2/crates/sim/src/walk/town.rs
+@@ -5031,11 +5031,18 @@ impl<'a> View<'a> {
+     /// answer as testing every link of every building, as a link with no end on `node` is in no passage there (#8943).
+     /// No building is skipped by its box on the open ground, as [`in_passage`] with no boxes skips none.
+     pub fn in_passage(&self, node: Id, p: Vec3) -> bool {
++        self.in_passage_by(node, p, 0)
++    }
++
++    /// [`View::in_passage`], and `more` µm farther from each link's ends (#9251: the ground where those who wait for it
++    /// stand).
++    pub fn in_passage_by(&self, node: Id, p: Vec3, more: i64) -> bool {
++        let clears = (CLEARS.0 + more, CLEARS.1);
+         let links = self.passages.on.get(&node).map_or(&[][..], |v| &v[..]);
+         links.iter().any(|&(bi, li)| {
+             let b = &self.buildings[bi as usize];
+             let l = &b.links[li as usize];
+-            link_passage(b, l, self.ground, node, p, None, false, CLEARS) != Lies::Clear
++            link_passage(b, l, self.ground, node, p, None, false, clears) != Lies::Clear
+         })
+     }
+ 
+diff --git a/v2/crates/sim/tests/turns.rs b/v2/crates/sim/tests/turns.rs
+index 14aa6006d1..4b97d93b67 100644
+--- a/v2/crates/sim/tests/turns.rs
++++ b/v2/crates/sim/tests/turns.rs
+@@ -468,6 +468,74 @@ fn a5_a_body_staying_on_the_stair_is_left_out_and_passed() {
+     assert_eq!(w.pose.position, at, "it stays");
+ }
+ 
++/// How many walkers have arrived and stand within 1.5 m of one of the stair's ends (#9251): nearer it than any place
++/// they were sent to, so each stopped short there.
++fn by_the_ends(r: &Run) -> usize {
++    let line =
++        &r.t.buildings
++            .iter()
++            .find_map(|b| b.link(r.stair))
++            .unwrap()
++            .line;
++    let ends = [line[0], line[line.len() - 1]];
++    r.c.controller
++        .bodies()
++        .filter(|b| arrived(&r.c, b.id).is_some())
++        .filter(|b| ends.iter().any(|e| dist(*e, b.pose.position) < 1_500_000))
++        .count()
++}
++
++/// A5 over seeds 1 to `seeds`, four at a time: how many walkers arrive in all, and how many of them rest by the stair's
++/// ends. One line for each seed that leaves someone over.
++fn many_a5(seeds: u64) -> (usize, usize) {
++    let next = std::sync::atomic::AtomicU64::new(1);
++    let work = || {
++        let (mut arrive, mut ends) = (0, 0);
++        loop {
++            let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++            if seed > seeds {
++                return (arrive, ends);
++            }
++            let r = swap(seed, true, true, false);
++            if r.arrived < 100 {
++                println!("seed {seed}: {} of 100 arrive", r.arrived);
++            }
++            arrive += r.arrived;
++            ends += by_the_ends(&r);
++        }
++    };
++    std::thread::scope(|s| {
++        let all: Vec<_> = (0..4).map(|_| s.spawn(work)).collect();
++        all.into_iter()
++            .map(|t| t.join().unwrap())
++            .fold((0, 0), |a, b| (a.0 + b.0, a.1 + b.1))
++    })
++}
++
++/// #9251: a guard against a collapse of the stair under load. Before, walkers counted as arrived where the crowd held
++/// them, up to 3 m short of their places, by the stair's ends, and shut in whoever was let in next: 919 of these
++/// thousand arrived, 62 of them resting by the ends. Now 993 and 2. Any change to the walk sends every body another way,
++/// so ten seeds swing by some tens: the closer bar is the nightly run's, below.
++#[test]
++fn i9251_ten_seeds_of_the_stair() {
++    let (arrive, ends) = many_a5(10);
++    println!("stair, ten seeds: {arrive} of 1000 arrive, {ends} of them rest by the stair's ends");
++    assert!(arrive >= 950, "{arrive} of 1000 arrive");
++    assert!(ends < 20, "{ends} rest by the stair's ends");
++}
++
++/// #9251: the same over a hundred seeds, at least 9800 of ten thousand (9204 before). The nightly run writes the last
++/// line in its summary (`v2/tools/ci.sh crowd-gate`).
++#[test]
++#[ignore = "a hundred seeds of A5: nightly, ci.sh crowd-gate (#9251)"]
++fn i9251_a_hundred_seeds_of_the_stair() {
++    let (arrive, ends) = many_a5(100);
++    println!(
++        "stair, a hundred seeds: {arrive} of 10000 arrive, {ends} of them rest by the stair's ends"
++    );
++    assert!(arrive >= 9800, "{arrive} of 10000 arrive");
++}
++
+ /// #6263 A1 and A2: a crossing of a link taken in turns lands only on a free spot. A body stands still by its own order
+ /// where the stair lands a walker, and the stair's end has no other spot: the walker is not let in (the owner counts the
+ /// body in the end's room, review of #6263) and waits at the stair's foot, never carried; once that body walks off, the
+diff --git a/v2/crates/sim/tests/unstick.rs b/v2/crates/sim/tests/unstick.rs
+index d04eef64f4..09459ecb85 100644
+--- a/v2/crates/sim/tests/unstick.rs
++++ b/v2/crates/sim/tests/unstick.rs
+@@ -373,9 +373,31 @@ fn a1_the_eight_scenes_end_within_20_s() {
+         // starting up or down toward them unseen (#6719): 25.6 s.
+         let bound = match s.name {
+             "two groups swap rooms through one door" => 22_000_000,
+-            "a stair opening onto a narrow door" => 26_000_000,
++            // 28 s since #9251: 701 no longer ends in the doorway behind 700, 25.65 s; 700 makes way and 701 goes on
++            // to its own place, 27.2 s. The places below are what the time buys.
++            "a stair opening onto a narrow door" => 28_000_000,
+             _ => 20_000_000,
+         };
++        // #9251: all four stand at their own places, and nobody in the narrow door (its ends 2.44 and 1.56 m left of
++        // the middle, on the corridor's line).
++        if s.name == "a stair opening onto a narrow door" {
++            for (who, goal) in [
++                (700, v(1_000_000, 0)),
++                (701, v(2_000_000, 0)),
++                (710, v(-5_500_000, -2_000_000)),
++                (711, v(-4_500_000, -2_000_000)),
++            ] {
++                let p = body_of(&s, id(who)).pose.position;
++                let off = (p.x - goal.x).pow(2) + (p.z - goal.z).pow(2);
++                assert!(
++                    off <= 300_000_i64.pow(2),
++                    "{who} at {p:?}, not at its place"
++                );
++                let in_door =
++                    p.y > 0 && (-3_100_000..=-900_000).contains(&p.x) && p.z.abs() < 700_000;
++                assert!(!in_door, "{who} in the narrow door at {p:?}");
++            }
++        }
+         assert!(last <= bound, "{}: ended at {last} us", s.name);
+         // 0.132 A2-3: where still bodies are the only way, the world steps them aside and every walker arrives. A
+         // still body in a doorway has no way aside on legal ground (its spots are through the door's walls), so it is
+@@ -973,3 +995,51 @@ fn s7557_stepping_back_ends_a_walk_only_near_its_goal() {
+         }
+     }
+ }
++
++/// #9251: the place beyond the stair is full: one stands at the walker's goal upstairs, by the stair's head, and six
++/// round them, all by their own order. The walk never counts as arrived where it shuts the stair, and it does not go on
++/// for good either: its order ends, as near as the crowd allows or by a name that says why, and the walker is off the
++/// stair. (An order the ladder ends by name ends where its walker stands, which may be in the way: #9193.)
++#[test]
++fn i9251_a_walk_to_a_full_place_beyond_the_stair_ends() {
++    for far in [1_600_000, 1_800_000, 2_000_000, 2_300_000] {
++        let (mut s, n) = Scene::new("a full place beyond the stair");
++        let (f0, f1) = (n["building/floor-0"], n["building/floor-1"]);
++        // The stair's head is at x -3.259 m, z 0.
++        let goal = v(-3_259_000, far);
++        let round = [
++            (0, 0),
++            (600, 0),
++            (-600, 0),
++            (300, 520),
++            (-300, 520),
++            (300, -520),
++            (-300, -520),
++        ];
++        for (k, (dx, dz)) in round.into_iter().enumerate() {
++            let at = Vec3::new(goal.x + dx * 1000, 0, goal.z + dz * 1000);
++            s.still(800 + k as u64, f1, at);
++            s.c.stay(id(800 + k as u64));
++        }
++        s.walker(1, f0, v(-6_000_000, 2_000_000), f1, goal);
++        assert!(s.refused.is_empty(), "planned: {:?}", s.refused);
++        let (ends, last) = run(&mut s, true);
++        let b = *body_of(&s, id(1));
++        let p = b.pose.position;
++        let shuts = s.t.view().in_passage(sim::walk::node_of(&b), p);
++        println!(
++            "#9251 goal {} mm from the stair: {:?}, at ({}, {}, {}) mm, in the way {shuts}",
++            far / 1000,
++            ends[0].1,
++            p.x / 1000,
++            p.y / 1000,
++            p.z / 1000
++        );
++        assert!(!matches!(ends[0].1, End::Stuck), "its order ends");
++        assert!(last <= 25_000_000, "it ends at {last} us");
++        assert!(p.y > 2_900_000, "off the stair, upstairs: {p:?}");
++        if matches!(ends[0].1, End::Arrived(_)) {
++            assert!(!shuts, "done where it shuts the stair: {p:?}");
++        }
++    }
++}
+diff --git a/v2/crates/skills/src/route.rs b/v2/crates/skills/src/route.rs
+index 1e416fcf84..d28d46edb0 100644
+--- a/v2/crates/skills/src/route.rs
++++ b/v2/crates/skills/src/route.rs
+@@ -33,7 +33,9 @@
+ //!   link whose mouth is crowded ([`CROWD`] within [`CROWD_AT`]) is marked waiting for too, and taken in turns while
+ //!   anyone waits for it or is inside it (0.133 A2-4, #6719).
+ //! - **As near as the crowd allows.** Held near its goal (within [`CROWDED`]) by a body at rest nearer it, the walk is
+-//!   done short of it and says so: [`F_SHORT`] on its body, which the world names in the walk's `done` (A2-4). A walk
++//!   done short of it and says so: [`F_SHORT`] on its body, which the world names in the walk's `done` (A2-4). On the
++//!   ground where a link's queue stands ([`QUEUE_GROUND`] beyond its passage) only beside its goal, and never in the
++//!   passage itself: one that stopped there would shut in whoever is let in next (#9251). A walk
+ //!   to its own granted spot (N9) ends short only when a body at rest stands on that spot (within two radii of it), or
+ //!   once held so [`CROWD_TICKS`] ticks in all: a way round and the world's ladder have had their turn first. So
+ //!   does a form's walk before a step that needs its place within reach, held farther off than it may end short at
+@@ -126,6 +128,11 @@ pub const CROWDED: i64 = 3_000_000;
+ /// rooms and slack off that body, and a room more for the tick it is held in. A walk may always end short this near
+ /// ([`Route::short_within`] is never less), or one whose goal is taken could never end (#7261).
+ pub const BESIDE: i64 = 3 * ROOM + SLACK;
++/// How much farther than its passage (`Host::in_passage`) the ground of a link's queue reaches from its ends, µm: about
++/// where those stand who wait for it. The crowd ends a walk short there only beside its goal (#9251). Measured over 100
++/// seeds of a hundred walkers changing places over a stair, and 200 with none staying on it: 1.3 m brings 9836 of 10 000
++/// across, this 9883, 2 m 9874 (and the second crowd loses there); with none 9204.
++pub const QUEUE_GROUND: i64 = 1_600_000;
+ /// How far apart the points a walk looks at for room to stand are, µm, out to [`RANGE`] (#7557): the nearest point
+ /// outside every room at rest, sixteen ways round, one ring at a time.
+ pub const OUT_STEP: i64 = 25_000;
+@@ -857,10 +864,27 @@ impl Skill for Route {
+             .collect();
+         self.kept_off
+             .retain(|id| rooms.iter().any(|(i, ..)| i == id));
++        // #9251: how far from its goal the crowd may end it short. On the ground where those stand who wait for a link
++        // ([`QUEUE_GROUND`] farther from its ends than its passage), only beside its goal: one that stopped short there
++        // would shut in whoever is let in next. Beside is as near as a body standing on the goal lets it.
++        let queue = leg.link.is_none()
++            && self.leg + 1 == self.legs.len()
++            && host.in_passage(p, QUEUE_GROUND);
++        let (crowded, short_within) = if queue {
++            let beside = near
++                .iter()
++                .filter(|n| n.velocity.x == 0 && n.velocity.z == 0)
++                .filter(|n| len([leg.to.x - n.position.x, leg.to.z - n.position.z]) < space(n))
++                .map(|n| space(n) + ROOM)
++                .fold(BESIDE, i64::max);
++            (beside, self.short_within.min(beside))
++        } else {
++            (CROWDED, self.short_within)
++        };
+         // Never where a doorway's mouth is (one standing there would shut it, A2-2): there it passes as before.
+         let ending = leg.link.is_none()
+             && self.leg + 1 == self.legs.len()
+-            && gap <= CROWDED.max(self.short_within)
++            && gap <= crowded.max(short_within)
+             && self
+                 .landed
+                 .is_none_or(|l| len([p.x - l.x, p.z - l.z]) >= MOUTH);
+@@ -870,7 +894,10 @@ impl Skill for Route {
+         let in_room = rooms
+             .iter()
+             .any(|(_, q, a)| len([p.x - q.x, p.z - q.z]) < *a);
+-        let inside = ending && in_room;
++        // #9251: where it stands in the way of a link (a doorway, a stair, a ladder), its goal clear of it: it never comes
++        // to rest there, as never inside a room at rest.
++        let in_way = ending && host.in_passage(p, 0) && !host.in_passage(leg.to, 0);
++        let inside = ending && in_room || in_way;
+         let rest_of = |id: Id| rooms.iter().find(|(i, ..)| *i == id).map(|(.., a)| *a);
+         let at_goal = leg.link.is_none()
+             && self.leg + 1 == self.legs.len()
+@@ -1214,7 +1241,7 @@ impl Skill for Route {
+                 walk(host, [0, 0]);
+                 return Progress::Done;
+             }
+-            Some(_) if self.out && inside => {
++            Some(_) if self.out && inside && !in_way => {
+                 (self.detour, self.exit, self.out) = (None, None, false);
+                 let _ = host.emit(
+                     vec![Change::Set {
+@@ -1437,11 +1464,11 @@ impl Skill for Route {
+         // round going along them or not) ends short where it is next held once so kept CROWD_TICKS ticks in all: a way
+         // round has had its turn, and the step after it judges its own reach from there (done, or refused by name),
+         // never a run held for a minute.
+-        let far = gap > self.short_within.max(BESIDE);
++        let far = gap > short_within.max(BESIDE);
+         if far
+             && last
+             && !in_mouth
+-            && gap <= CROWDED
++            && gap <= crowded
+             && near.iter().any(|n| {
+                 n.velocity.x == 0
+                     && n.velocity.z == 0
+@@ -1453,7 +1480,7 @@ impl Skill for Route {
+         }
+         // #7557: where it would come to rest (done at its goal, or ended short), inside a room at rest.
+         let mut to_rest = at_goal && inside;
+-        if last && !in_mouth && gap <= CROWDED.max(self.short_within) && len(step) * 4 < len(want) {
++        if last && !in_mouth && gap <= crowded.max(short_within) && len(step) * 4 < len(want) {
+             let stride = self.speed * self.tick / 1_000_000;
+             let to_goal = |q: Vec3| len([leg.to.x - q.x, leg.to.z - q.z]);
+             // #7557: one it is kept off holds it from its room at rest, wherever it stands from the goal.
+@@ -1562,7 +1589,7 @@ impl Skill for Route {
+                 }
+                 None => {
+                     self.cramped += 1;
+-                    if !self.out || self.cramped >= CROWD_TICKS {
++                    if !in_way && (!self.out || self.cramped >= CROWD_TICKS) {
+                         let _ = host.emit(
+                             vec![Change::Set {
+                                 node: body,
+@@ -1944,7 +1971,11 @@ impl Route {
+                         .find(|(i, ..)| *i == n.id)
+                         .map_or(2 * self.room + SLACK, |(.., a)| a + SLACK)
+                 };
+-                if outside(s) && clear_by(p, s, near, room) && reaches(host, s) {
++                if outside(s)
++                    && !host.in_passage(s, 0)
++                    && clear_by(p, s, near, room)
++                    && reaches(host, s)
++                {
+                     return Some(s);
+                 }
+             }
+diff --git a/v2/crates/skills/tests/pair_spacing.rs b/v2/crates/skills/tests/pair_spacing.rs
+index 78b0ca6f59..057558b8f4 100644
+--- a/v2/crates/skills/tests/pair_spacing.rs
++++ b/v2/crates/skills/tests/pair_spacing.rs
+@@ -32,6 +32,8 @@ struct Ground {
+     second: Option<Near>,
+     apart: Option<i64>,
+     width: i64,
++    /// Where a link ends on this ground, if one does (#9251).
++    link: Option<Vec3>,
+     fields: BTreeMap<u64, Value>,
+     now: Micros,
+ }
+@@ -49,6 +51,7 @@ impl Ground {
+             },
+             apart,
+             width: i64::MAX,
++            link: None,
+             fields: BTreeMap::new(),
+             now: 0,
+         }
+@@ -91,6 +94,9 @@ impl Host for Ground {
+         assert!(other == self.other.id || self.second.is_some_and(|n| n.id == other));
+         self.apart
+     }
++    fn in_passage(&self, at: Vec3, more: i64) -> bool {
++        self.link.is_some_and(|l| gap(at, l) < 700_000 + more)
++    }
+     fn set_timer(&mut self, _: Micros, _: Name) -> Id {
+         unreachable!()
+     }
+@@ -328,3 +334,64 @@ fn a_place_beyond_a_narrow_gap_is_approached_from_the_open_side() {
+         assert!(!g.fields.contains_key(&F_SHORT));
+     }
+ }
++
++/// #9251: a body at rest shuts the only way, 1.7 m short of the goal. Away from any link the walk ends there, as near as
++/// the crowd allows. On the ground where those stand who wait for a link it does not: it would shut in whoever is let in
++/// next.
++#[test]
++fn i9251_the_crowd_ends_no_walk_short_where_a_links_queue_stands() {
++    let min = Size::Standard.apart_mm(Size::Standard) * 1000;
++    for (link, short) in [
++        (None, true),
++        (Some(x(-1_000_000)), false),
++        (Some(x(-6_000_000)), true),
++    ] {
++        let mut route = sent(x(2_800_000));
++        let mut g = Ground::new(1, x(0), x(1_100_000), Some(min));
++        (g.width, g.link) = (50_000, link);
++        let mut end = Progress::Going;
++        for _ in 0..240 {
++            end = route.step(&mut g);
++            if end != Progress::Going {
++                break;
++            }
++            g.now += TICK;
++        }
++        let ended = end == Progress::Done && g.fields.contains_key(&F_SHORT);
++        assert_eq!(ended, short, "{link:?}: {end:?} at {:?}", g.at);
++    }
++}
++
++/// #9251: its goal taken by a body at rest, a walk ends beside it, at a link too, however large the two are.
++#[test]
++fn i9251_a_walk_whose_goal_is_taken_ends_beside_it_at_a_link_too() {
++    for (a, b) in [
++        (Size::Standard, Size::Standard),
++        (Size::Medium, Size::Medium),
++        (Size::Large, Size::Large),
++    ] {
++        let min = a.apart_mm(b) * 1000;
++        let goal = x(2_000_000);
++        for spot_within in [ON_SPOT, AT_SPOT] {
++            let mut route = sent(goal);
++            route.spot_within = spot_within;
++            let mut g = Ground::new(1, x(0), goal, Some(min));
++            (g.width, g.link) = (50_000, Some(x(1_500_000)));
++            let mut end = Progress::Going;
++            for _ in 0..240 {
++                end = route.step(&mut g);
++                if end != Progress::Going {
++                    break;
++                }
++                g.now += TICK;
++            }
++            assert_eq!(
++                end,
++                Progress::Done,
++                "{a:?} {b:?} {spot_within}: at {:?}",
++                g.at
++            );
++            assert!(g.fields.contains_key(&F_SHORT));
++        }
++    }
++}
