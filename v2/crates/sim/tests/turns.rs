@@ -1667,7 +1667,7 @@ fn i7664_two_reaching_a_links_two_ends_in_one_tick_land_two_radii_apart() {
 fn trial_seeds(from: u64) {
     let t = std::time::Instant::now();
     for seed in from..from + 10 {
-        let r = swap(seed, true, false, true);
+        let r = swap(seed, true, false, false);
         println!("SEED {seed} arrived {} {}", r.arrived, r.line("swap"));
     }
     println!("SEEDS from {from}: {} s", t.elapsed().as_secs());
