@@ -161,9 +161,9 @@ function meetingCast({ refusal = 'already_linked', can = 'unknown', current = tr
       if (verb === 'act') {
         if (form.startsWith('take_the_lectern:')) { parents[index] = 'lectern'; lecture.phase = 'speaking'; }
         if (form.startsWith('attend:')) parents[index] = words.find(w => w.startsWith('seat=')).slice(5).split('/')[0];
-        if (form === 'rise' || form.startsWith('step_down:') || form.startsWith('post_question:')) parents[index] = 'ground';
+        if (form === 'rise' || form.startsWith('step_down:')) parents[index] = 'ground';
         if (form.startsWith('post_question:')) {
-          if (question.pending || failRepost && posts > 0) {
+          if (question.pending && !question.answered || failRepost && posts > 0) {
             if (mutateDuplicate) question.words = 'unexpected-replacement';
             return { ok: false, phase: 'refused', reason: refusal, code: refusal, sequence: ++sequence,
               ...(missingTerminal ? {} : { receipt: { sequence: wrongSequence ? sequence + 1 : sequence, answers: [{ answer: 'refused', reason: refusal, at: '2026-01-01T00:00:00.000Z' }] } }) };
@@ -220,9 +220,10 @@ test('full existing meeting observes command-start before sit, seated wave with 
   assert(cast.events.indexOf('observe:Person1:attend-done') > firstSit);
   const stages = cast.events.filter(e => e.startsWith('observe:'));
   assert.equal(stages.filter(e => e.endsWith(':rise-done')).length, 8);
-  assert(stages.indexOf('observe:Person1:question-refused') < stages.indexOf('observe:Person1:question-recovered'));
+  assert(stages.indexOf('observe:Person1:question-refused') < stages.indexOf('observe:Person2:question-recovered'));
+  assert.deepEqual(cast.calls.filter(c => c.words[1] === 'mark_answered:question').map(c => c.index), [1, 2]);
   assert.equal(stages.at(-1), 'observe:undefined:conference-clean');
-  assert.deepEqual(cast.question, { words: null, pending: 0, answered: 0 });
+  assert.deepEqual(cast.question, { words: 'text-reference-2', pending: 1, answered: 1 });
   assert.equal(cast.calls.filter(c => c.words[0] === 'act' && c.words[1] === 'post_question:question').length, 3,
     'unknown can reaches native duplicate refusal, then a real new post proves recovery');
   for (let i = 0; i < 5; i++) assert(cast.calls.some(c => c.index === i && c.words[0] === 'together' && c.words[1] === 'leave' && c.words[2] === 'round-of-applause'));
@@ -249,7 +250,7 @@ test('a definite local refusal remains local; advisory yes still requires the na
     const cast = meetingCast({ can, current });
     await performConference({ ...cast, lecture: 'lectern', question: 'question', benches: ['left', 'right'] });
     assert.equal(cast.calls.filter(c => c.words[0] === 'act' && c.words[1] === 'post_question:question').length, can === 'no' && current ? 2 : 3);
-    assert.deepEqual(cast.question, { words: null, pending: 0, answered: 0 });
+    assert.deepEqual(cast.question, { words: 'text-reference-2', pending: 1, answered: 1 });
   }
 });
 
