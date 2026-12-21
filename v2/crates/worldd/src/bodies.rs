@@ -3815,7 +3815,13 @@ impl Bodies {
         let to = ladder
             .step_back(&mut self.runner, &self.town, body, body, WALK, goal, None)
             .or_else(|| {
-                ladder.step_back_along(&mut self.runner, &self.town, (body, body, WALK), way)
+                ladder.step_back_along(
+                    &mut self.runner,
+                    &self.town,
+                    (body, body, WALK),
+                    goal,
+                    way,
+                )
             })?;
         Some((from, to))
     }
