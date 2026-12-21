@@ -300,8 +300,9 @@ quickly only the newest main commit is tested. The full battery, every leg, runs
 at 06:23 UTC (`schedule` in `ci.yml`), in its own group, `ci-daily`, which nothing cancels. A manual run
 (`gh workflow run ci.yml --ref main`) is full scope too. Main's CI blocks nothing: the merge queue doesn't read it. A
 red daily run gets a same-day fix lane: a red full run (daily, or manual with no `pr`) posts one comment on the open
-issue titled "Nightly battery", naming each failed job and the tests that failed in it (`nightly-report` in `ci.yml`,
-`.github/scripts/nightly-report.mjs`). GitHub starts the scheduled run hours late (between 14:44 and 18:29 UTC, 22 to
+issue titled "Nightly battery", one line for each failing test, those main's last red run did not have first
+(`nightly-report` in `ci.yml`, `.github/scripts/nightly-report.mjs`). The schedule's two later times stand down after a
+green full run; after a red one, one more full run goes ahead if main has moved (`release-nightly.mjs` `standDown`). GitHub starts the scheduled run hours late (between 14:44 and 18:29 UTC, 22 to
 28 Nov). Cancelled runs say nothing. The merge train's `mainCiState` (used only when the
 merge queue is off) reads the newest completed full run, daily or manual, and a red light push after it still counts.
 The release gate's CI evidence takes the fullest successful run at the exact candidate: a daily or manual run on main,
