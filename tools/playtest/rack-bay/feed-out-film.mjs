@@ -78,10 +78,10 @@ try {
   let got = await ask();
   for (let i = 0; i < 5 && got.ok !== true; i++) {
     say('refused', got);
-    const text = JSON.stringify(got), who = /fed out, ([0-9a-f]{32}[.-]\d+)/.exec(text)?.[1], p = /next: stand at \((-?\d+), (-?\d+)\) mm/.exec(text);
-    if (!p) throw Error('no place named');
-    const s = who && cid(who) === cid(b.body) ? b : a;
-    say('walks', s === a ? 'Ada' : 'Bo', p[1], p[2], (await s.cli('walk', `${p[1] / 1000},${p[2] / 1000}`, '--wait')).ok);
+    const text = String(got.detail), who = /(Ada|Bo) \([0-9a-f.-]+\) stands/.exec(text)?.[1], p = /next: stand at \((-?\d+), (-?\d+)\) mm/.exec(text);
+    if (!who || !p) throw Error('nobody or no place named');
+    const s = who === 'Bo' ? b : a;
+    say('walks', who, p[1], p[2], (await s.cli('walk', `${p[1] / 1000},${p[2] / 1000}`, '--wait')).ok);
     got = await ask();
   }
   say('unseat', got);
