@@ -46,23 +46,24 @@ whose ends do not both stand clear is not crossed, and says why (`link-end-off-g
 | Doorway | `souls:walk` | hands, to open a shut door | A building's openings; a gate standing on the open ground |
 | Stairs | `souls:stairs` | legs | A building's `stairs`; `geometry.stairs` |
 | Ramp | `souls:walk` | legs | A building's `stairs` rows of kind `ramp` |
-| Ladder | `souls:climb` | free hands | A building's `stairs` rows of kind `ladder`; `geometry.ladders`, the rungs up a thing's front or back face |
+| Ladder | `souls:climb` | free hands and the climb ability (`link-needs-hands`, `link-needs-climb`) | A building's `stairs` rows of kind `ladder`; `geometry.ladders`, the rungs up a thing's front or back face |
 | Step | `souls:walk` | legs | Derived: the open edge of a floor within a step of what lies beyond |
 | Wade, swim | `souls:wade`, `souls:swim` | the ability | Derived: a shore of the open ground |
 | Boarding | `souls:walk` | legs | A moving frame at one of its stops (`v2/crates/sim/src/links/boarding.rs`) |
 
 - A floor with no room whose top is one to two steps high gets a tread along its open edges, so it is stepped onto. A
-  higher one is reached only by its own stairs, ramp or ladder; a walk to the top of one with none is refused
-  `walk.top-too-high`.
-- The top of a flight or a ladder with no floor of its own to land on lands on another thing's floor at its height. That
-  is how a rack frame's rungs reach the deck built on it.
+  higher one is reached only by stairs, a ramp or a ladder, its own or one that lands on it; a walk to the top of one
+  with none is refused `walk.top-too-high`.
+- The top of a flight or a ladder with no floor of its own to land on lands on another thing's floor within a step
+  of its height. That is how a rack frame's rungs reach the deck built on it.
 
 ## Climbing into a place
 
-Some places are climbed into rather than stood beside: the top of a stepladder, an upper bunk. Their slot declares
+Some places are climbed into rather than stood beside, as the top of a stepladder is. Their slot declares
 `holds_mm`, foot to top, and may declare `grips_mm`, which only hands take. The world moves the body through each hold
 into the place and back down (`v2/crates/sim/src/slots/holds.rs`), and the move's record says which hold each hand and
-foot is on and when. `content/kinds/carpentry/ladder.json` is one.
+foot is on and when. `content/kinds/carpentry/ladder.json` is the one kind that
+declares them today; an upper bunk could, and does not.
 
 ## What holds an assembly up
 
@@ -70,12 +71,12 @@ foot is on and when. `content/kinds/carpentry/ladder.json` is one.
 
 - **held** by at least the crew its kind asks for (`hold_crew`);
 - or, for a part that stands (a frame, a post), **braced**: each brace its kind names is joined at `brace_levels` or
-  more different heights;
+  more different heights, each time to a part that is also joined to another standing part;
 - or, for a part that rests on others (a beam, a joist, a sheet), **joined** to as many held-up parts as its link's
   `most`.
 
-A change that would leave a part hanging is refused `support.none` or `support.holders`. A part somebody stands on is not
-taken out: `part.stood-on`.
+A change that would leave a part hanging is refused `support.none` or `support.holders`. A part that
+somebody stands on, or that a thing was left on, is not taken out: `part.stood-on`.
 
 ## The whole-body check along a link
 
