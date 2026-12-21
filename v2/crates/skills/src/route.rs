@@ -116,6 +116,10 @@ pub const ROOM: i64 = 150_000;
 /// Kept on top of two radii, µm: for the mover's rounding and for the part of a step it slides along a ground edge,
 /// which the guard does not see (#4215).
 pub const SLACK: i64 = 15_000;
+/// How far a step taken may lie off the line of the step asked by rounding alone, µm.
+const ROUNDING: i128 = 3;
+/// What a slide's guard keeps over the room its step is checked by, µm, so that the mover's rounding never fails it.
+const HAIR: i64 = 10;
 /// A walker whose step the guard cut to under a quarter for this many ticks in a row yields (#4215).
 pub const HOLD: u32 = 10;
 /// A walker held this near its goal, µm, by a body at rest nearer the goal has arrived: the crowd there is as
@@ -598,14 +602,28 @@ fn guard_taken(
         return step;
     }
     match host.step_position(walking(step), tick) {
-        Some(q) => surface_step(host, p, step, Some(q), tick, near, |_| room + SLACK),
+        Some(q) => {
+            let rooms = (|_: &Near| room + HAIR, |_: &Near| room);
+            surface_step(host, p, step, Some(q), tick, near, rooms)
+        }
         None => step,
     }
 }
 
+/// Whether the mover turned a displacement `asked` into another way (`moved`), µm: off its line by more than the few
+/// µm both are rounded by, or back along it.
+fn turned_from(asked: [i64; 2], moved: [i64; 2]) -> bool {
+    let l = i128::from(len(asked).max(1));
+    let [ax, az, mx, mz] = [asked[0], asked[1], moved[0], moved[1]].map(i128::from);
+    (ax * mz - az * mx).abs() > ROUNDING * l || ax * mx + az * mz < -ROUNDING * l
+}
+
 /// A first step against an edge can slide before the walk knows its direction (#8383).
-/// Check the actual displacement against each half-gap. Try the measured slide once,
-/// then wait if the surface still diverts the step into another body.
+/// A step the mover takes as asked (or shorter, the same way) was judged by the guard and stands. One it turns is
+/// checked as taken against each half-gap: the measured slide is tried once, then the walk waits if the surface still
+/// diverts the step into another body. A half-gap spent to its last µm, or a body already inside its room (no half
+/// left), leaves nothing for the mover's rounding: judged again as taken, an unturned step was refused (#8875).
+/// The slide is guarded by `room`, and what is taken is checked by `least`, a little less, for the same rounding.
 fn surface_step(
     host: &dyn Host,
     p: Vec3,
@@ -613,7 +631,7 @@ fn surface_step(
     preview: Option<Vec3>,
     tick: Micros,
     near: &[Near],
-    room: impl Fn(&Near) -> i64 + Copy,
+    (room, least): (impl Fn(&Near) -> i64, impl Fn(&Near) -> i64 + Copy),
 ) -> [i64; 2] {
     let actual = |v| {
         let q = host.step_position(walking(v), tick)?;
@@ -622,19 +640,13 @@ fn surface_step(
     let safe = |moved| {
         // A displacement in µm is the velocity for a whole second. The surface
         // already applied its rounding, so the check needs no extra slack.
-        guard_by(
-            [p.x, p.z],
-            moved,
-            1_000_000,
-            near,
-            |n| room(n) - SLACK,
-            None,
-        ) == moved
+        guard_by([p.x, p.z], moved, 1_000_000, near, least, None) == moved
     };
     let Some(moved) = preview.map(|q| [q.x - p.x, q.z - p.z]) else {
         return [0, 0];
     };
-    if safe(moved) {
+    let asked = [step[0] * tick / 1_000_000, step[1] * tick / 1_000_000];
+    if !turned_from(asked, moved) || safe(moved) {
         return step;
     }
     let along = guard_by([p.x, p.z], step, tick, near, room, Some(moved));
@@ -1404,14 +1416,14 @@ impl Skill for Route {
         if step != [0, 0] && near.iter().any(|n| dist(n) <= clearance(n) + 2 * stride) {
             let preview = host.step_position(walking(step), self.tick);
             if !spaces.is_empty() {
-                step = surface_step(host, p, step, preview, self.tick, &near, clearance);
+                let rooms = (clearance, |n: &Near| clearance(n) - SLACK);
+                step = surface_step(host, p, step, preview, self.tick, &near, rooms);
             } else if preview.is_some() {
                 // #8875: an ordinary walk keeps its half of the gap in the step the mover takes, not only the one asked:
                 // along a wall the mover takes off the part of a step that points into it, which the guard counted as
                 // moving away from a body ahead. A world that cannot preview a step walks the step asked.
-                step = surface_step(host, p, step, preview, self.tick, &near, |n| {
-                    clearance(n) + SLACK
-                });
+                let rooms = (|n: &Near| clearance(n) + HAIR, clearance);
+                step = surface_step(host, p, step, preview, self.tick, &near, rooms);
             }
         }
         // Held: the guard cut its step to under half (read at the leg's end next tick, A2-2).

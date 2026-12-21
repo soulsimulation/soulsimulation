@@ -34,6 +34,8 @@ struct Ground {
     width: i64,
     fields: BTreeMap<u64, Value>,
     now: Micros,
+    /// The world gives no preview of a step.
+    blind: bool,
 }
 
 impl Ground {
@@ -51,7 +53,18 @@ impl Ground {
             width: i64::MAX,
             fields: BTreeMap::new(),
             now: 0,
+            blind: false,
         }
+    }
+
+    /// Where the mover takes a step: as asked, cut at the edge.
+    fn taken(&self, input: ControllerInput, dt: Micros) -> Vec3 {
+        let v = input.velocity;
+        Vec3::new(
+            self.at.x + v.x * dt / 1_000_000,
+            0,
+            (self.at.z + v.z * dt / 1_000_000).clamp(-self.width, self.width),
+        )
     }
 }
 
@@ -99,15 +112,10 @@ impl Host for Ground {
         unreachable!()
     }
     fn step_position(&self, input: ControllerInput, dt: Micros) -> Option<Vec3> {
-        let v = input.velocity;
-        Some(Vec3::new(
-            self.at.x + v.x * dt / 1_000_000,
-            0,
-            (self.at.z + v.z * dt / 1_000_000).clamp(-self.width, self.width),
-        ))
+        (!self.blind).then(|| self.taken(input, dt))
     }
     fn control(&mut self, input: ControllerInput) {
-        self.at = self.step_position(input, TICK).unwrap();
+        self.at = self.taken(input, TICK);
     }
     fn cross(&mut self, _: Id, _: i64) {
         unreachable!()
@@ -433,4 +441,34 @@ fn two_walkers_meeting_along_a_wall_keep_their_room() {
         }
     }
     println!("#8875 two along the wall: nearest {closest} µm");
+}
+
+/// #8875: on open ground the mover takes every step as asked, so reading its preview changes no walk: a walker with a
+/// body at every place round it, at the guard's last half-gap or already inside its room, steps as it does in a world
+/// with no preview. (Judged again as taken, a step along the very edge of a room was refused over the mover's last µm.)
+#[test]
+fn on_open_ground_the_preview_changes_no_step() {
+    let mut stopped = 0;
+    for far in (290_000..=420_000i64).step_by(1_300) {
+        for k in 0..72i64 {
+            let turn = k as f64 * std::f64::consts::TAU / 72.0 + 0.013;
+            let other = Vec3::new(
+                (far as f64 * turn.cos()) as i64,
+                0,
+                (far as f64 * turn.sin()) as i64,
+            );
+            let end = |blind| {
+                let mut g = Ground::new(1, Vec3::ZERO, other, None);
+                g.blind = blind;
+                let to = Vec3::new(3_000_000, 0, 700_000);
+                let mut route = Route::new(vec![Leg { to, link: None }], SPEED, TICK);
+                let _ = route.step(&mut g);
+                g.at
+            };
+            let (seen, blind) = (end(false), end(true));
+            assert_eq!(seen, blind, "a body at {other:?}");
+            stopped += usize::from(seen == Vec3::ZERO);
+        }
+    }
+    println!("#8875 open ground: {stopped} first steps are a wait either way");
 }
