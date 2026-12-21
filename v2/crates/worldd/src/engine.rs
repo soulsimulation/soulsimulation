@@ -10805,7 +10805,7 @@ impl Engine {
     /// #7793: whether `part`, set down straight under crew `activity`'s node as it is now, would be borne on both sides
     /// of its middle: on its carriers' floor, or on fixed boxes at the height it would rest at
     /// ([`sim::activity::carry::rest_top`]) that reach, along its length, to either side of its middle. One resting
-    /// on a single box off its middle would tip: it is not let go there. Not judged (no load, no geometry): borne.
+    /// on a single box off its middle would tip: it is not let go there. Missing geometry cannot establish support.
     fn borne_where_held(
         loads: &BTreeMap<String, Load>,
         tree: &Tree,
@@ -10820,25 +10820,22 @@ impl Engine {
             .and_then(|n| n.place())
             .map(|p| (p.position, p.orientation))
         else {
-            return true;
+            return false;
         };
         let held = tree.handle(part).and_then(|h| tree.node(h)).and_then(|n| {
             let l = loads.for_kind(n.kind().as_str())?;
             let p = n.place()?;
-            Some(l.held_at(p.position, p.orientation).unwrap_or(Load {
-                turn: p.orientation,
-                ..*l
-            }))
+            l.held_at(p.position, p.orientation).ok()
         });
         let Some(load) = held else {
-            return true;
+            return false;
         };
         let Some((fixed, _)) = installed(tree, loads, ground, activity) else {
-            return true;
+            return false;
         };
         let (Ok(top), Ok(q)) = (rest_top(&fixed, &load, at, &[]), resting_outline(&load, at))
         else {
-            return true;
+            return false;
         };
         borne_at_top(&fixed, top, q)
     }
