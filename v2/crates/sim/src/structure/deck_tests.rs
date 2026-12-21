@@ -9,7 +9,7 @@ use replica::effects::Change;
 use replica::ids::Id;
 use replica::world_model::{Audience, show};
 
-use super::shade_tests::{FLOOR, WALKER, World, accepted, n, pose, refused, shade_with};
+use super::shade_tests::{FLOOR, HOLD, WALKER, World, accepted, n, pose, refused, shade_with};
 
 const JOIST: &str = include_str!("fixtures/test_joist.json");
 const SHEET: &str = include_str!("fixtures/test_sheet.json");
@@ -322,16 +322,17 @@ fn make(node: Id, kind: &str, on: Id, audience: Audience) -> Change {
     }
 }
 
-/// #8774: who stands on a part is named only when the one who takes it can see them: "someone" for a body not everyone
-/// may see, and "something" for what a closed part holds, whoever it is. The next step is last each time, and once the
+/// #8774: what is on a part is named only when the one who takes it can see it: "someone" for a body not everyone may
+/// see, "something" for such a thing, and "something" for what a closed part holds, whoever it is. The next step is last each time, and once the
 /// body is off the sheet comes out.
 #[test]
 fn deck_who_stands_on_a_part_is_named_only_when_they_can_be_seen() {
     let closed = SHEET.replacen('{', r#"{"closed": {"audience": {"rule": "owner"}},"#, 1);
-    for (entry, everyone, says) in [
-        (SHEET, true, None),
-        (SHEET, false, Some("someone")),
-        (closed.as_str(), true, Some("something")),
+    for (entry, kind, everyone, says) in [
+        (SHEET, WALKER, true, None),
+        (SHEET, WALKER, false, Some("someone")),
+        (SHEET, HOLD, false, Some("something")),
+        (closed.as_str(), WALKER, true, Some("something")),
     ] {
         let (mut w, sheet, floor) = deck_with_a_floor(entry);
         let (body, other) = (w.id(), w.id());
@@ -341,7 +342,7 @@ fn deck_who_stands_on_a_part_is_named_only_when_they_can_be_seen() {
             Audience::Of(other)
         };
         accepted(
-            w.write_for(floor, audience, vec![make(body, WALKER, floor, audience)]),
+            w.write_for(floor, audience, vec![make(body, kind, floor, audience)]),
             "a body onto the sheet",
         );
         let who = says.map_or_else(|| show(body), str::to_owned);

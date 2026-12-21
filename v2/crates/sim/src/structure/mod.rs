@@ -67,7 +67,7 @@ use replica::ids::Id;
 use replica::kinds::Kinds;
 use replica::pose::Frame;
 use replica::tree::Tree;
-use replica::world_model::{named, plain, show};
+use replica::world_model::{Audience, named, plain, show};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
@@ -258,6 +258,27 @@ fn uint(v: Option<&Value>) -> Option<u64> {
     match v {
         Some(Value::Uint(n)) => Some(*n),
         _ => None,
+    }
+}
+
+/// The refusal of a take of `part` while `on` is on it (#8774): what is on it, by [`named`], and the next step. A thing
+/// not everyone may see is "something", as is all a closed part holds (`closed`).
+pub fn part_stood_on(tree: &Tree, part: Id, on: Id, closed: bool) -> Refusal {
+    let node = tree.handle(on).and_then(|h| tree.node(h));
+    let hidden_thing = node.is_some_and(|n| {
+        n.audience() != Audience::Everyone && plain(n.kind().as_str()) != "souls:body"
+    });
+    let on = if closed || hidden_thing {
+        "something".to_owned()
+    } else {
+        named(tree, &BTreeSet::from([on]))
+    };
+    Refusal {
+        name: "part.stood-on",
+        detail: format!(
+            "{on} is on {}; next: ask again once nothing is on it",
+            show(part)
+        ),
     }
 }
 
@@ -779,18 +800,7 @@ impl Structure {
                 // Who takes the part sees the part, and so what is on it, but not what a closed part holds.
                 let closed =
                     node(part).is_some_and(|n| self.closed.contains(plain(n.kind().as_str())));
-                let on = if closed {
-                    "something".to_owned()
-                } else {
-                    named(tree, &BTreeSet::from([on]))
-                };
-                return Err(Refusal {
-                    name: "part.stood-on",
-                    detail: format!(
-                        "{on} is on {}; next: ask again once nothing is on it",
-                        show(part)
-                    ),
-                });
+                return Err(part_stood_on(tree, part, on, closed));
             }
         }
         Ok(())

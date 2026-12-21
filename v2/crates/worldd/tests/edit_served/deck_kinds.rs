@@ -525,13 +525,13 @@ fn hand_panel(name: &str, top_mm: i64) -> String {
     )
 }
 
-/// #8774, what the world does today with a loose thing and a body: nobody stands on a plywood sheet lying loose (a crew
-/// of two takes it) or a panel one Soul picks up, as a walk onto either is refused `no-surface` (neither is part of an
-/// assembly, whose seated sheet is walked on: `part.stood-on`, `deck_bay_two_sheets_…`); so neither is ever taken from
-/// under anyone. A body beside the sheet or the panel, or under a canopy's floor, never stops its take. Every answer is
-/// printed before any is checked.
+/// #8774: a loose thing is not taken from under a body, however it got there. A walk onto a plywood sheet or a panel
+/// lying on the ground, the thing named, is refused `no-surface`; one to the ground under it ends on it, as on open
+/// ground (its floor is ground cover). A crew's take of the sheet and a Soul's pick-up of the panel are then refused
+/// `part.stood-on`, naming the body and the next step, and done once it has stepped off, a body beside the thing. One
+/// under a canopy's floor is not on it. Every answer is printed before any is checked.
 #[test]
-fn i8774_nobody_stands_on_a_loose_sheet_and_one_beside_or_under_it_never_stops_its_take() {
+fn i8774_a_loose_sheet_or_panel_is_not_taken_from_under_a_soul_and_one_beside_or_under_it_is() {
     let mut y = Yard::serve_edited("stoodon", 3, |d, facts| {
         let entries = d.join("entries");
         for (name, top) in [("panel", 40), ("canopy", 2_400)] {
@@ -577,14 +577,18 @@ fn i8774_nobody_stands_on_a_loose_sheet_and_one_beside_or_under_it_never_stops_i
     };
     let (sheet, panel, canopy) = (y.id("plywood-sheet"), y.id("panel"), y.id("canopy"));
 
-    // A crew's sheet, its floor 19 mm up: Soul 3 is refused a walk onto it, so its take is never from under anyone.
+    // A crew's sheet, its floor 19 mm up.
     y.walk(
         &[(0, (5_000 - 1_264, 0)), (1, (5_000 + 1_264, 0))],
         "Souls 1 and 2 at the sheet's ends",
     );
     let onto_sheet = onto(&mut y, 2, sheet, 19, "Soul 3 onto the sheet");
-    y.walk(&[(2, (5_000, 1_300))], "Soul 3 beside the sheet");
+    y.walk(&[(2, (5_000, 0))], "Soul 3 to the ground under the sheet");
+    let three = body_of(&y.w, y.w.souls[2]);
     let pair = y.crew(0, &[1]);
+    let crew_on = y.act(0, "part:take", pair, Yard::part(sheet), "the sheet, Soul 3 on it");
+    let stayed = (super::deck::body_on(&y.w, three), where_is(&y.w, sheet).0);
+    y.walk(&[(2, (5_000, 1_300))], "Soul 3 beside the sheet");
     let crew_beside = y.act(
         0,
         "part:take",
@@ -599,6 +603,8 @@ fn i8774_nobody_stands_on_a_loose_sheet_and_one_beside_or_under_it_never_stops_i
 
     // One Soul's panel, its floor 40 mm up: the same.
     let onto_panel = onto(&mut y, 2, panel, 40, "Soul 3 onto the panel");
+    y.walk(&[(2, (5_000, 3_000))], "Soul 3 to the ground under the panel");
+    let hand_on = pick_up(&mut y, 0, panel, "the panel, Soul 3 on it");
     y.walk(&[(2, (5_000, 4_300))], "Soul 3 beside the panel");
     let hand_beside = pick_up(&mut y, 0, panel, "the panel, Soul 3 beside it");
 
@@ -609,6 +615,8 @@ fn i8774_nobody_stands_on_a_loose_sheet_and_one_beside_or_under_it_never_stops_i
     for (what, got) in [
         ("Soul 3 onto the sheet", &onto_sheet),
         ("Soul 3 onto the panel", &onto_panel),
+        ("a crew's take, Soul 3 on the sheet", &crew_on),
+        ("a pick-up, Soul 3 on the panel", &hand_on),
         ("a crew's take, Soul 3 beside the sheet", &crew_beside),
         ("a pick-up, Soul 3 beside the panel", &hand_beside),
         ("a pick-up, Soul 3 under the canopy", &under),
@@ -621,6 +629,24 @@ fn i8774_nobody_stands_on_a_loose_sheet_and_one_beside_or_under_it_never_stops_i
     ] {
         super::deck::refused_as(got, "no-surface", what);
     }
+    println!("#8774 after the refused take: {stayed:?}");
+    for (what, got, thing) in [
+        ("the sheet, a body on it", &crew_on, sheet),
+        ("the panel, a body on it", &hand_on, panel),
+    ] {
+        super::deck::refused_as(got, "part.stood-on", what);
+        assert_eq!(
+            got.detail,
+            format!(
+                "{} is on {}; next: ask again once nothing is on it",
+                replica::world_model::show(three),
+                replica::world_model::show(thing)
+            ),
+            "{what}"
+        );
+    }
+    assert_eq!(stayed.0.0, y.w.ground, "the body where it was");
+    assert_ne!(stayed.1, Some(pair), "the sheet stays");
     for (what, got) in [
         ("the sheet, a body beside it", &crew_beside),
         ("the panel, a body beside it", &hand_beside),
