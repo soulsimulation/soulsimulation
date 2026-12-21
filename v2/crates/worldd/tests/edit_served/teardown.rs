@@ -906,7 +906,7 @@ fn teardown_5_the_low_beams_come_out_while_the_frames_are_held() {
 /// Stage 6: each frame lowered by its holders and laid on the ground. It was a gap: `part lower` was refused
 /// `raise.no-foot` for the deck frame, whose fixture named no `foot` (#9133: a kind held standing names one).
 #[test]
-fn gap_6_part_lower_is_refused_the_deck_frame_names_no_foot() {
+fn teardown_6_each_frame_is_lowered_by_its_holders_and_laid_down() {
     let (mut k, crews) = Bay::down_to("td6", 6);
     k.frames_down(crews.unwrap());
 }
@@ -915,7 +915,7 @@ fn gap_6_part_lower_is_refused_the_deck_frame_names_no_foot() {
 /// (a frame by its foot, where it stood).
 /// It waited on gap 6 (no frame could be lowered and laid down; #9133).
 #[test]
-fn gap_7_everything_back_at_its_pile_waits_on_the_frames_being_laid_down() {
+fn teardown_7_everything_lies_back_at_its_pile() {
     let (k, _) = Bay::down_to("td7", 7);
     let piles: Vec<(Id, [i64; 2])> = [
         (k.flight, [STAIR_AT[0] - FLIGHT_OFF, STAIR_AT[1]]),
