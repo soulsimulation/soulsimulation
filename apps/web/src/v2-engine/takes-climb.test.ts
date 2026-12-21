@@ -204,4 +204,15 @@ test('#5563: a paused climb keeps its recorded rungs until the next record super
   const resume = t0 + 40 * TICK_US;
   const next: HoldClimb = { ...c, start: resume, contacts: [{ at: resume, limb: 'souls:leg-left' }] };
   assert.deepEqual(ladderClimbs([c, pause, next]).map(x => x.off), [t0, resume, resume]);
+
+  // A cut replaces the pause at its original start. Its release ends the record
+  // even if the original prediction had several more seconds to run.
+  const cut = { ...pause, contacts: [...pause.contacts, { at: t0 + 2 * TICK_US, limb: 'souls:leg-left' }] };
+  const later = climber('later');
+  later.holdClimbs = [c, cut];
+  later.samples = later.samples.map(x => ({ ...x, at: x.at + 30 * TICK_US }));
+  const legacy = chunkOf([later], FROM + 30, frame, 40, [], ladders).take as unknown as Take;
+  const again = sampleTake(legacy, legacy.dt * 10).entities.later;
+  assert.match(again.state.on as string, /^ladder:link\.7\|/);
+  assert.equal(again.state.holdLine ?? null, null);
 });

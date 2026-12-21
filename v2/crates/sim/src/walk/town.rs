@@ -6104,7 +6104,8 @@ impl Town {
             }
         }
         let hold = self.read_link(link).is_none();
-        let climb = (ladder && !holds.is_empty()).then(|| Climb {
+        // A ladder shorter than the first rung still has its foot and landing.
+        let climb = ladder.then(|| Climb {
             line: line.clone(),
             holds,
         });

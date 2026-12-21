@@ -138,9 +138,10 @@ impl Climb {
         let to = along(&line);
         let (lo, hi) = rise(&line)?;
         let (top, place) = (line[hi].y, *line.last()?);
-        let foot = (lo..hi)
-            .rev()
-            .find(|&k| self.holds.first().is_none_or(|h| line[k].y < h.y))?;
+        let foot = match self.holds.first() {
+            Some(h) => (lo..hi).rev().find(|&k| line[k].y < h.y)?,
+            None => lo,
+        };
         // Each point the feet take, where the body is on the line then, and where the foot goes: the ladder's foot, then
         // each rung under the landing. The rungs above are the hands'.
         let mut feet = vec![(line[foot], line[foot])];
@@ -156,7 +157,7 @@ impl Climb {
                     };
                     feet.push((Vec3::new(at(a.x, b.x), h.y, at(a.z, b.z)), h));
                 }
-                None if h.y > top - UNDER_TOP => grips.push(h),
+                None if h.y >= top - UNDER_TOP => grips.push(h),
                 None => {}
             }
         }
@@ -401,6 +402,37 @@ mod tests {
             .map(|h| (h.y / 1_000, h.z / 1_000))
             .collect();
         assert_eq!(holds, [(250, 400), (600, 400), (950, 400), (1_300, 400)]);
+    }
+
+    #[test]
+    fn a_rung_exactly_fifty_mm_below_the_landing_is_for_hands_only() {
+        let mut c = face();
+        let rung = mm([0, 1450, 400]);
+        c.holds.push(rung);
+        let l = read(&c, c.line[0], Some(S), 0);
+        let grip = l.line.iter().position(|p| *p == rung).unwrap() as u32;
+        let takers: Vec<_> = l.contacts.iter().filter(|x| x.hold == Some(grip)).collect();
+        assert!(!takers.is_empty());
+        assert!(takers.iter().all(|x| x.limb.as_str().contains("hand")));
+    }
+
+    #[test]
+    fn a_short_ladder_publishes_just_its_foot_and_landing_in_both_directions() {
+        let line = [[0, 0, 0], [0, 200, 0], [0, 200, 400]].map(mm);
+        let mut c = Climb {
+            holds: rungs(&line, 200_000),
+            line: line.to_vec(),
+        };
+        assert!(c.holds.is_empty());
+        for _ in 0..2 {
+            let l = read(&c, c.line[0], Some(S), 0);
+            assert_eq!(l.line, [line[0], line[2]]);
+            let final_holds = held(&l, S);
+            for foot in ["souls:leg-left", "souls:leg-right"] {
+                assert_eq!(final_holds[foot], c.up().then_some(1));
+            }
+            c.line.reverse();
+        }
     }
 
     #[test]
