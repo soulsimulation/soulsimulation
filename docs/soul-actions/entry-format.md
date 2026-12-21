@@ -159,7 +159,13 @@ turn within 15 degrees.
 Raised and lowered (#5067, `sim::activity::carry::raise`): a part whose entry names a point `foot` at its origin (role
 `contact`) and whose height is its longest side is tilted up about that foot by a crew of two, from lying to standing,
 and laid down again (`part:raise`, `part:lower`); `state.raise_crew`'s default is how many it takes (two when it says
-none). The Soul who asks is the lifter and stands beside the part's top end; the other, the footer, stands beside its base
+none). A kind *held standing* (it states `state.hold_crew` and declares no joining link of its own: other parts join to
+it, as to a frame or a bent, while a beam or a rail joins down to others) that says one of the two must say both
+(#9133): the entry check refuses a `foot` contact point (`points.foot`) without an int `state.raise_crew` whose
+default is 2 or more, and the reverse. One that says neither (the timber bent, until #9172) is put and carried
+standing, and no crew can lay it down. The world raises with two only for
+now: a kind whose `raise_crew` is more than two (the 6 m upright's four) is refused `raise.crew-beyond-two`, by any
+crew, until a raise takes the crew its entry says (#9152). The Soul who asks is the lifter and stands beside the part's top end; the other, the footer, stands beside its base
 on the other side, each 0.42 m beyond a post. The world walks the lifter beside the part at 0.4 m/s and the part turns
 as far as the lifter has come, at most 0.9 degrees a tick: the foot never moves on the plan. Raised, the part stands on
 its foot with its crew holding it; a crew too small, a carrier more than 0.7 m from its hold, a part not lying (or not
