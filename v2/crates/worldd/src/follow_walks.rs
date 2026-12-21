@@ -37,6 +37,9 @@ pub struct Walks {
     ended: BTreeMap<Id, Result<(), String>>,
     /// By follower: the walks in a row that ended short of their node, and its order's intent.
     tries: BTreeMap<Id, (u32, Id)>,
+    /// By follower beside its leader: where its leader stood when its last walk after it on their own floor ended
+    /// and left it out of its place's reach. No walk brings it nearer a leader that still stands there.
+    short: BTreeMap<Id, Vec3>,
 }
 
 /// A leader this far from where its follower's walk was sent, µm, has walked on.
@@ -133,6 +136,15 @@ impl Walks {
                 };
                 if beside && stood.zip(led).is_some_and(|(f, l)| far((f.1, l.1))) {
                     again.push(follower);
+                } else if beside
+                    && let Some((f, l)) = stood.zip(led)
+                    && apart(f.1, l.1) > skills::close::LET_GO
+                {
+                    // As near as a walk brings it, and still out of its place's reach: its skill says so.
+                    self.short.insert(follower, l.1);
+                    if crate::orders::unpause(b, follower).is_err() {
+                        crate::orders::end(b, follower, DISPLACED, now);
+                    }
                 } else if crate::orders::unpause(b, follower).is_err() {
                     crate::orders::end(b, follower, DISPLACED, now);
                 }
@@ -159,18 +171,25 @@ impl Walks {
         }
         self.tries
             .retain(|f, (_, o)| b.orders.open(*f).is_some_and(|x| x.intent == *o));
-        let open: Vec<(Id, Id, Id, replica::effects::Actor)> = b
+        let open: Vec<(Id, Id, Id, replica::effects::Actor, bool)> = b
             .orders
             .opened()
             // A place at an offset is a carry crew's: its way through a door is its carry's, not a walk of its own.
             .filter_map(|o| match o.what {
                 What::Follow {
-                    leader, at: None, ..
-                } if !self.going.contains_key(&o.body) => Some((o.body, leader, o.intent, o.actor)),
+                    leader,
+                    at: None,
+                    beside,
+                    ..
+                } if !self.going.contains_key(&o.body) => {
+                    Some((o.body, leader, o.intent, o.actor, beside.is_some()))
+                }
                 _ => None,
             })
             .collect();
-        for (follower, leader, order, actor) in open {
+        self.short
+            .retain(|f, _| open.iter().any(|o| o.0 == *f) || self.going.contains_key(f));
+        for (follower, leader, order, actor, beside) in open {
             let paused = b.orders.paused(follower);
             // Paused with no walk of the world's: any move or skill of its own ends the follow.
             if paused && !done.contains(&follower) && own_act(b, follower, None) {
@@ -186,7 +205,22 @@ impl Walks {
                 }
                 continue;
             };
-            if here.0 == node && !again.contains(&follower) {
+            // A follower beside its leader, on its leader's floor and out of its place's reach
+            // (`skills::close::LET_GO`): its leader went where it cannot follow by walking straight (through a door
+            // of one floor, round a wall). It is walked after it by the town's route, as onto another floor, before
+            // its skill lets go. Not when its last such walk left it this far from a leader that has not moved since.
+            let gap = apart(here.1, point);
+            if here.0 == node && gap <= skills::close::LET_GO {
+                self.short.remove(&follower);
+            }
+            let out = beside
+                && here.0 == node
+                && gap > skills::close::LET_GO
+                && self
+                    .short
+                    .get(&follower)
+                    .is_none_or(|at| apart(*at, point) > MOVED_ON);
+            if here.0 == node && !again.contains(&follower) && !out {
                 // Paused, and its leader came back onto its node: the trail again.
                 self.tries.remove(&follower);
                 if paused && crate::orders::unpause(b, follower).is_err() {
