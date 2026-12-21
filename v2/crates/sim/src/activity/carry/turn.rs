@@ -31,7 +31,9 @@ use std::collections::{BTreeMap, BinaryHeap};
 
 use replica::pose::{Quat, Vec3};
 
-use super::{Fixed, Load, Quad, R, SWEEP_STEP, len, pose_refusal, refuse, scale, way};
+use super::{
+    Fixed, Load, Quad, R, SWEEP_STEP, len, outline, overlap, pose_refusal, refuse, scale, way,
+};
 use crate::ground::scene::Xz;
 
 /// The lattice's step for the carry's middle, µm.
@@ -132,10 +134,76 @@ pub fn search(
     to: Xz,
     budget: usize,
 ) -> (R<Vec<Ends>>, usize) {
+    search_for(load, fixed, (front, back), to, &Want::default(), budget)
+}
+
+/// What a search asks beside the way itself (#6034).
+#[derive(Clone, Debug)]
+pub struct Want {
+    /// The heading the carry ends at, within half a lattice turn; any without.
+    pub facing: Option<Xz>,
+    /// Outlines that do not count: what the load touched where it was lifted.
+    pub but: Vec<Quad>,
+    /// Where bodies stand still.
+    pub standing: Vec<Xz>,
+    /// How much the load is grown each way, um.
+    pub margin: i64,
+}
+
+impl Default for Want {
+    fn default() -> Self {
+        Want {
+            facing: None,
+            but: Vec::new(),
+            standing: Vec::new(),
+            margin: MARGIN,
+        }
+    }
+}
+
+/// [`search`] with a [`Want`].
+pub fn search_for(
+    load: &Load,
+    fixed: &Fixed,
+    ends: Ends,
+    to: Xz,
+    want: &Want,
+    budget: usize,
+) -> (R<Vec<Ends>>, usize) {
     crate::commit::off_clock();
     let mut tried = 0usize;
-    let r = search_counted(load, fixed, (front, back), to, budget, &mut tried);
+    let r = search_counted(load, fixed, ends, to, want, budget, &mut tried);
     (r, tried)
+}
+
+/// Whether the load and its carriers keep clear of the bodies `standing` as the carriers go from `a` to `b`.
+fn standing_clear(load: &Load, standing: &[Xz], a: Ends, b: Ends) -> bool {
+    if standing.is_empty() {
+        return true;
+    }
+    let Ok((held, _)) = load.as_held() else {
+        return false;
+    };
+    let moved = |p: Xz, q: Xz| len([q[0] - p[0], q[1] - p[1]]);
+    let n = moved(a.0, b.0).max(moved(a.1, b.1)).div_euclid(SWEEP_STEP) + 1;
+    let between = |p: Xz, q: Xz, k: i64| {
+        let d = scale([q[0] - p[0], q[1] - p[1]], k, n);
+        [p[0] + d[0], p[1] + d[1]]
+    };
+    (0..=n).all(|k| {
+        let (f, r) = (between(a.0, b.0, k), between(a.1, b.1, k));
+        let q = outline(f, r, &held);
+        standing.iter().all(|&s| {
+            let c = 280_000;
+            let body = [
+                [s[0] - c, s[1] - c],
+                [s[0] + c, s[1] - c],
+                [s[0] + c, s[1] + c],
+                [s[0] - c, s[1] + c],
+            ];
+            !overlap(&q, &body) && moved(f, s) >= 575_000 && moved(r, s) >= 575_000
+        })
+    })
 }
 
 fn search_counted(
@@ -143,12 +211,13 @@ fn search_counted(
     fixed: &Fixed,
     (front, back): Ends,
     to: Xz,
+    want: &Want,
     budget: usize,
     tried: &mut usize,
 ) -> R<Vec<Ends>> {
-    let h = load.half;
+    let (h, but, margin) = (load.half, &want.but[..], want.margin);
     let fat = Load {
-        half: Vec3::new(h.x + MARGIN, h.y + MARGIN, h.z + MARGIN),
+        half: Vec3::new(h.x + margin, h.y + margin, h.z + margin),
         ..*load
     };
     let c0 = [(front[0] + back[0]) / 2, (front[1] + back[1]) / 2];
@@ -170,8 +239,20 @@ fn search_counted(
         let c = [c0[0] + s.0 * STEP, c0[1] + s.1 * STEP];
         off_segment(c, back, front).min(off_segment(c, front, to)) <= band
     };
-    let fits = |e: Ends| way(fixed, &fat, e, e, &[]).is_ok() && bodies_clear(fixed, e, e);
-    let goal = |e: Ends| len([e.0[0] - to[0], e.0[1] - to[1]]) <= STEP;
+    let fits = |e: Ends| {
+        way(fixed, &fat, e, e, but).is_ok()
+            && bodies_clear(fixed, e, e)
+            && standing_clear(load, &want.standing, e, e)
+    };
+    // Within half a lattice turn: cos(7.5 degrees), millionths.
+    let faces = |e: Ends| {
+        want.facing.is_none_or(|h| {
+            let v = [e.0[0] - e.1[0], e.0[1] - e.1[1]];
+            let dot = i128::from(v[0]) * i128::from(h[0]) + i128::from(v[1]) * i128::from(h[1]);
+            dot * 1_000_000 >= 991_400 * i128::from(len(v)) * i128::from(len(h))
+        })
+    };
+    let goal = |e: Ends| len([e.0[0] - to[0], e.0[1] - to[1]]) <= STEP && faces(e);
     let guess = |e: Ends| GREED * len([e.0[0] - to[0], e.0[1] - to[1]]);
 
     let start: State = (0, 0, 0);
@@ -247,8 +328,9 @@ fn search_counted(
             let there = ends(n);
             let ok = *fit.entry(n).or_insert_with(|| fits(there));
             if !ok
-                || way(fixed, &fat, here, there, &[]).is_err()
+                || way(fixed, &fat, here, there, but).is_err()
                 || !bodies_clear(fixed, here, there)
+                || !standing_clear(load, &want.standing, here, there)
             {
                 continue;
             }

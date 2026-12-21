@@ -3659,6 +3659,141 @@ impl Engine {
         if let Some(r) = self.bound(tree, m.body, "carry:walk", Some(ground), &params) {
             return Err(r);
         }
+        self.trial_6034(c_of(b), crew, point, face);
         Ok(Some(ApproachWalk::Lead(m, ground, point, face)))
     }
+}
+
+fn c_of(b: &crate::bodies::Bodies) -> &Controller {
+    &b.runner.controller
+}
+
+impl Engine {
+    /// TRIAL ONLY (#6034): whether the load has a way from where its carriers stand to the walk's goal.
+    fn trial_6034(&self, c: &Controller, crew: Id, point: Vec3, face: Quat) {
+        use sim::activity::carry::turn::{Want, search_for};
+        let Some(carry) = self.carries.get(&crew) else {
+            return;
+        };
+        let Some((_, _, fixed, _)) = self.fixed.get(&carry.ground) else {
+            eprintln!("T6034 crew {crew:?}: no fixed geometry read");
+            return;
+        };
+        let Ok(Some(ends)) = carry.ends() else { return };
+        let Ok(axis) = face.rotate(Vec3::new(1_000_000, 0, 0)) else {
+            return;
+        };
+        let (h, span) = ([axis.x, axis.z], carry.span);
+        let l = (((h[0] as f64).powi(2) + (h[1] as f64).powi(2)).sqrt()).max(1.0);
+        let to = [point.x, point.z];
+        let back = [
+            to[0] - (h[0] as f64 / l * span as f64) as i64,
+            to[1] - (h[1] as f64 / l * span as f64) as i64,
+        ];
+        let mine: Vec<Id> = self
+            .activities
+            .members(crew)
+            .into_iter()
+            .flatten()
+            .map(|m| m.body)
+            .collect();
+        let around: Vec<(u64, [i64; 2])> = c
+            .bodies()
+            .filter(|b| !mine.contains(&b.id) && b.pose.frame.node == carry.ground)
+            .map(|b| (b.id.counter(), [b.pose.position.x, b.pose.position.z]))
+            .filter(|(_, p)| (p[0] - to[0]).abs() < 6_000_000 && (p[1] - to[1]).abs() < 6_000_000)
+            .collect();
+        let load = carry.load;
+        let mm =
+            |e: ([i64; 2], [i64; 2])| [e.0[0] / 1000, e.0[1] / 1000, e.1[0] / 1000, e.1[1] / 1000];
+        eprintln!(
+            "T6034 crew {crew:?} part {:?} from {:?} to {:?} straight {:?} others {:?} half {:?} fixed {}",
+            carry.board,
+            mm(ends),
+            mm((to, back)),
+            swing(fixed, &load, ends, (to, back)),
+            around
+                .iter()
+                .map(|(i, p)| (*i, p[0] / 1000, p[1] / 1000))
+                .collect::<Vec<_>>(),
+            load.half,
+            fixed.quads.len()
+        );
+        let near: Vec<_> = fixed
+            .quads
+            .iter()
+            .zip(&fixed.heights)
+            .filter(|(q, _)| {
+                q.iter()
+                    .any(|p| (p[0] - to[0]).abs() < 5_000_000 && (p[1] - to[1]).abs() < 5_000_000)
+            })
+            .map(|(q, s)| {
+                (
+                    q.map(|p| [p[0] / 1000, p[1] / 1000]),
+                    [s[0] / 1000, s[1] / 1000],
+                )
+            })
+            .collect();
+        eprintln!("T6034 fixed near {near:?}");
+        let fixed = fixed.clone();
+        let standing: Vec<[i64; 2]> = around.iter().map(|(_, p)| *p).collect();
+        let _ = std::thread::spawn(move || {
+            for (name, margin, facing, bodies) in [
+                ("as the lift asks it", 100_000, false, false),
+                ("facing the place", 100_000, true, false),
+                ("facing, bodies still", 100_000, true, true),
+                ("facing, bodies still, own outline", 0, true, true),
+            ] {
+                let mut fat = load;
+                fat.half = Vec3::new(load.half.x + margin, load.half.y + margin, load.half.z + margin);
+                let but = match fat.as_held() {
+                    Ok((held, band)) => {
+                        let q = sim::activity::carry::outline(ends.0, ends.1, &held);
+                        let mut but: Vec<sim::activity::carry::Quad> = Vec::new();
+                        while let Some(f) = fixed.hit_but(&q, band, &but) {
+                            but.push(*f);
+                        }
+                        but
+                    }
+                    Err(_) => Vec::new(),
+                };
+                let want = Want {
+                    facing: facing.then_some(h),
+                    but: but.clone(),
+                    standing: if bodies { standing.clone() } else { Vec::new() },
+                    margin,
+                };
+                for budget in [200, 20_000] {
+                    let t = std::time::Instant::now();
+                    let (r, n) = search_for(&load, &fixed, ends, to, &want, budget);
+                    let took = t.elapsed();
+                    eprintln!("T6034 {name}: began in {} boxes, budget {budget}, {n} poses, {took:?}: {:?}", but.len(),
+                        r.map(|w| w.into_iter().map(mm).collect::<Vec<_>>()).map_err(|e| format!("{}: {}", e.name, e.detail)));
+                }
+            }
+        })
+        .join();
+    }
+}
+
+/// TRIAL ONLY: the first point at which the load, carried straight from `a` to `b` with its heading blended, meets a
+/// box; none when it is clear.
+fn swing(
+    fixed: &sim::activity::carry::Fixed,
+    load: &sim::activity::carry::Load,
+    a: ([i64; 2], [i64; 2]),
+    b: ([i64; 2], [i64; 2]),
+) -> Option<String> {
+    let at = |k: i64| {
+        let l = |p: i64, q: i64| p + (q - p) * k / 60;
+        (
+            [l(a.0[0], b.0[0]), l(a.0[1], b.0[1])],
+            [l(a.1[0], b.1[0]), l(a.1[1], b.1[1])],
+        )
+    };
+    (0..60).find_map(|k| {
+        sim::activity::carry::way(fixed, load, at(k), at(k + 1), &[])
+            .err()
+            .map(|r| format!("{k} of 60: {}", r.detail))
+    })
 }
