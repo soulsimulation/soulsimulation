@@ -98,12 +98,15 @@ the floor at its top. A thing whose facts give their own `floors` or `stairs` ke
   origin when left out) at height `top_mm`. Like any floor it is cut back at each edge by a body's radius and a margin
   (341 mm for a standard body), so a place to stand needs about 0.9 m each way. Lying within a step of the ground it is ground cover; seated in a bay's slot it
   is a floor where it sits; carried it is no floor at all.
-- `"while_joined": true` makes it a standing place. It is ground only while a part joined to the thing, beside it in
-  the same parent (a beam beside a frame in its bay), sits at the floor's height in the thing's frame, within half that
-  part's own height (its walk boxes'; with none, exactly). It is also ground only while nothing else in that parent
-  lies over it within a standing body's height (1.8 m): another part's walk box, or another part's floor (a sheet's
-  top). A rack frame declares none (N14): a beam beside it is nothing to stand on, so its ladders lead onto the deck
-  built on it, or nowhere. A standing place is declared only 1.8 m or more
+- `"while_joined": true` makes it a standing place. It is ground only while a part seated beside the thing in the same
+  assembly (a slot of the same parent) lies under the place's middle, seen from above, with that part's top at the
+  place's height, within 10 mm. A part level with the place but on another side of the thing, or one whose top is higher
+  or lower, does not make it ground. Only the middle is asked: a body may still stand at the place's edge, past the
+  part, so declare a place over a narrow part no larger than the body needs. It is also ground only while nothing else
+  in that parent lies over it within a standing body's height (1.8 m): another part's walk box, or another part's floor
+  (a sheet's top). A rack frame declares none (N14,
+  [#9140](https://github.com/soulsimulation/soulsimulation/issues/9140)): between a bay's beams there is nothing under
+  the feet, so its ladders lead onto the deck built on it, or nowhere. A standing place is declared only 1.8 m or more
   above the ground or the thing's floor under it, so nobody walks under a floor they cannot fit beneath; a ladder may
   still reach a lower level (a step stood on from the ladder).
 - `stairs`: `[{"from_mm": [x, z], "to_mm": [x, z], "bottom_mm", "top_mm", "width_mm"}]`, a flight from its foot to its
@@ -741,6 +744,7 @@ deck is prepared, because it does not read the words. `node tools/entry/deck.mjs
 of sending and names what is wrong (`deck.picture-unknown`, `deck.count-differs`, `deck.too-many-slides`,
 `deck.too-long`, `deck.empty`, `deck.picture-twice`). The rule and the list are that one library file (its `deck` and its
 rows), and each world serves them to its clients after its entries (`souls-slides/1`, #9218).
+
 **A face that draws a live board** (#8654): `"shows": {"board": {...}}` draws, from what the thing publishes, who has
 the turn and how a game stands, so that someone watching can tell. The board has up to three parts and reads nothing
 else: `"turn": {"link": "<link>", "says": "<text key>"}` names the one holder of a link of `most` 1, or
