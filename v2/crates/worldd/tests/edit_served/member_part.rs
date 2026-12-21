@@ -1036,7 +1036,25 @@ fn i8500_a_build_does_not_raise_again_under_a_body_that_stays() {
             said(&y)
         );
     }
+    pass(&y.w, Duration::from_secs(2));
+    let waits = |y: &Yard| {
+        logged_all(&y.w)
+            .iter()
+            .flat_map(|p| &p.effects)
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| {
+                ev.name.as_str() == "souls:member-waiting"
+                    && ev.fields.get(&1) == Some(&build.to_value())
+            })
+            .count()
+    };
+    let (w0, t0) = (waits(&y), world_tick(&y.w));
     pass(&y.w, Duration::from_secs(45));
+    println!(
+        "#R2 the build wrote its wait {} times in {} ticks while nothing changed",
+        waits(&y) - w0,
+        world_tick(&y.w) - t0
+    );
     let once = words(&y);
     let passed = said(&y).expect("the build says why it goes no further");
     println!("#8500 45 s on: {once:?}; the build says {passed:?}");
