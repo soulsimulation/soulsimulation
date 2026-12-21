@@ -361,18 +361,24 @@ struct Blocked {
     said: bool,
 }
 
-/// #8500: the first body the material of `load`, a part riding its crew's node unturned at its foot, would meet as that
-/// node goes from `from` to `to` on `ground`, each body where it stands now: the sweep a carry's every step is judged
-/// by. A body whose place cannot be read on `ground` is taken to be in the way, as a step takes it.
+/// #8500: the first body a part of `spec`, riding its crew's node unturned at its foot, would meet as that node goes
+/// from `from` to `to` on `ground`, each body where it stands now: the sweep a carry's every step is judged by, of the
+/// box the raise turns (its own entry's, so it is the same after a restart, when the crew's carry has no load yet). A
+/// body whose place cannot be read on `ground` is taken to be in the way, as a step takes it.
 fn body_in_arc(
     tree: &Tree,
     c: &Controller,
     ground: Id,
-    load: &sim::activity::carry::Load,
+    spec: &sim::activity::carry::raise::Spec,
     [from, to]: [(Vec3, Quat); 2],
     places_at: Option<&carry_room::PlacesAt>,
 ) -> R<Option<Id>> {
-    let sweep = carry_room::Sweep::new(load, (Vec3::ZERO, Quat::IDENTITY), [from, to])
+    let load = sim::activity::carry::Load {
+        half: Vec3::new(spec.half_width, spec.height / 2, spec.half_thick),
+        middle: Vec3::new(0, spec.height / 2, 0),
+        ..sim::activity::carry::Load::board()
+    };
+    let sweep = carry_room::Sweep::new(&load, (Vec3::ZERO, Quat::IDENTITY), [from, to])
         .ok_or_else(|| refusal("carry-pose", "the part's turn cannot be read"))?;
     let still = |b: Id| Some([*c.body(b)?; 2]);
     Ok(c.ids().find(|&id| {
@@ -1269,14 +1275,14 @@ impl Engine {
         ra: &mut Raising,
         now: Micros,
     ) -> R<bool> {
-        let found = match &ra.carry {
-            Some(carry) if ra.r != ra.goal() => {
+        let found = match ra.r == ra.goal() {
+            false => {
                 let next = ra.geo.spec.toward(ra.r, ra.goal());
                 let samples = [ra.geo.node(ra.r)?, ra.geo.node(next)?];
                 let places = carry_room::places_at(tree, c, Some(&*self.slot_points()), now);
-                body_in_arc(tree, c, ra.ground, &carry.load, samples, Some(&places))?
+                body_in_arc(tree, c, ra.ground, &ra.geo.spec, samples, Some(&places))?
             }
-            _ => None,
+            true => None,
         };
         let Some(body) = found else {
             if ra.blocked.take().is_some_and(|b| b.said) {
@@ -2163,6 +2169,14 @@ mod not_at_slot_tests {
         )
         .unwrap();
         let (load, spec) = (Load::of(&entry).unwrap(), Spec::of(&entry).unwrap());
+        // The box judged is the one a carry of the same entry has.
+        assert_eq!(
+            (load.half, load.middle),
+            (
+                Vec3::new(spec.half_width, spec.height / 2, spec.half_thick),
+                Vec3::new(0, spec.height / 2, 0)
+            )
+        );
         let square = vec![
             [-20_000, 0, -20_000],
             [20_000, 0, -20_000],
@@ -2224,7 +2238,7 @@ mod not_at_slot_tests {
             while r != goal {
                 let next = spec.toward(r, goal);
                 let samples = [geo.node(r).unwrap(), geo.node(next).unwrap()];
-                if let Some(b) = body_in_arc(tree, &c, ground, &load, samples, None).unwrap() {
+                if let Some(b) = body_in_arc(tree, &c, ground, &spec, samples, None).unwrap() {
                     return (r, Some(b));
                 }
                 r = next;

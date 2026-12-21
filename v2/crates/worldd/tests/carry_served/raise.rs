@@ -385,9 +385,14 @@ async fn raise_and_lower(tag: &str, mode: Mode) {
     }
     // The track: a sample a tick, the foot where it was on the plan, the top never more than 60 mm from the last.
     let top = |q: replica::pose::Quat| dir_of(q, Vec3::new(0, spec.height, 0));
+    // (#8500: a raise stopped early and laid down again has a shorter one.)
+    let least = match mode {
+        Mode::Arc { stays: true } => 20,
+        _ => 60,
+    };
     let checked = |track: &[(Vec3, replica::pose::Quat)], what: &str| {
         assert!(
-            track.len() >= 60,
+            track.len() >= least,
             "{what}: a track, {} samples",
             track.len()
         );
@@ -744,7 +749,15 @@ async fn raise_and_lower(tag: &str, mode: Mode) {
         "on its foot, where its foot lay: {:?}",
         stands.position
     );
-    // Held, never free: its crew's holds are said held, both of them.
+    // Held, never free: its crew's holds are said held, both of them, once their hands have settled on it.
+    let end = Instant::now() + Duration::from_secs(20);
+    while grips_said(&dir, carry)
+        .last()
+        .is_none_or(|g| g.0 != "souls:held")
+    {
+        assert!(Instant::now() < end, "never said held");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     let g = grips_said(&dir, carry);
     assert!(g.contains(&("souls:raise".to_owned(), 2)), "{g:?}");
     assert_eq!(g.last(), Some(&("souls:held".to_owned(), 2)), "{g:?}");
