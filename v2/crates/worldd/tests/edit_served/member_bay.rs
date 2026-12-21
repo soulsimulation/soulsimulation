@@ -648,7 +648,7 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
                                 eprintln!("  load {:?}", part.place());
                                 for m in &ms {
                                     let at = latest.get(&m.body).map(|p| p.position);
-                                    eprintln!("  body {} {at:?}", m.body.counter);
+                                    eprintln!("  body {} {at:?}", m.body.counter());
                                 }
                             }
                             let done = matches!(phase, "souls:raised" | "souls:fitted");
