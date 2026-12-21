@@ -221,7 +221,10 @@ fn i7767_six_joins_build_two_bays() {
         pass(&w, Duration::from_millis(250));
     }
     for (why, (n, most)) in waits {
-        eprintln!("waited {n} times, at most {} ms: {why}", most * TICK_US / 1000);
+        eprintln!(
+            "waited {n} times, at most {} ms: {why}",
+            most * TICK_US / 1000
+        );
     }
     // Every joint the entry declares, once each, and no other; the three frames are braced.
     let t = copy.tree();
