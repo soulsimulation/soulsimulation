@@ -2641,6 +2641,33 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
     // toward the second's place. The flight is not in: landing on this sheet, its passage would leave none of it to
     // stand on (it goes in when the deck is whole).
     let deck = floor_of(&k.w, k.nodes["sheet_1_1"]);
+    {
+        use sim::walk::town::{Town,in_passage};
+        let (copy,rules) = served_copy(&k.w);
+        let tree=copy.tree().frozen();
+        let header=import_eden::header(k.nodes["world"], &rules).unwrap();
+        let next=tree.to_state().next;
+        let mut town=Town::new_on(tree,k.w.ground,sim::links::Doors::new(header,rules,next),4).unwrap();
+        for b in &town.buildings {
+            for link in &b.links {
+                for (side,e) in link.ends.iter().enumerate() {
+                    if let Some(e)=e && e.floor==deck {
+                        println!("T9262 end {side} {:?} own={} a={:?} b={:?} mid={:?} line={:?}",link.kind,b.floors.contains_key(&deck),e.a,e.b,e.middle(),link.line);
+                    }
+                }
+            }
+        }
+        for z in -6..=6 {
+            let mut cells=String::new();
+            for x in -18..=18 {
+                let p=Vec3::new(x*50_000,19_000,z*50_000);
+                let open=town.view().stand_near(deck,p,0,None);
+                cells.push(if open.is_none(){'.'}else if in_passage(&town.buildings,&[],k.w.ground,deck,p){'-'}else{'+'});
+            }
+            println!("T9262 z_mm={} x=-900..900 step 50 {cells}",z*50);
+        }
+    }
+
     let out = k.plan.z("frame_1");
     k.walk(
         &[(2, Row::at(0, out - 1_500)), (3, Row::at(0, out - 2_500))],
