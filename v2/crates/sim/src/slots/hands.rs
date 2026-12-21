@@ -97,11 +97,11 @@ pub fn in_slot(tree: &Tree, parent: Id, slot: u64) -> Option<Id> {
         .map(|n| n.id())
 }
 
-/// The hands a thing of kind `kind` (full name) occupies when held: 1 or 2, or none when it is not held in a hand. A
+/// The hands a thing of kind `kind` (full or plain name, any pin: [`Rules::hands_of_kind`]) occupies when held: 1 or 2, or none when it is not held in a hand. A
 /// thing in the tree is asked by node, [`Rules::hands_of`] (#8935): by the entry it goes by, a borrowed one included;
 /// this is for a kind with no node yet (one an entry makes).
 pub fn occupies(rules: &Rules, kind: &str) -> Option<u8> {
-    rules.kinds.get(kind).and_then(|k| k.hands)
+    rules.hands_of_kind(kind)
 }
 
 /// `body`'s hands that are free, as the tree stands (#8867): the one answer to whether a body has a hand free. A hand is

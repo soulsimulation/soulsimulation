@@ -615,6 +615,18 @@ impl Orders {
 
     /// [`Orders::entry`], for `audience`.
     fn entry_for(&mut self, o: &Order, at: Micros, ev: Event, audience: Audience) {
+        // #9056: a text a world refuses (rule 10, `text-not-a-name`: a bare refusal name) would make it refuse the tick's
+        // whole batch of order effects, dropping every other order's end, take and input with it, and no sim test
+        // commits a batch to see that. Every text an order effect logs is a name, and a sim test that writes one that
+        // is not fails here.
+        debug_assert_eq!(
+            std::iter::once(&Value::Text(ev.name.clone()))
+                .chain(ev.fields.values())
+                .find_map(replica::effects::not_a_name),
+            None,
+            "a text in {} that a world refuses (#9056)",
+            ev.name.as_str()
+        );
         self.log.push(Effect {
             envelope: Envelope {
                 sequence: self.sequence,

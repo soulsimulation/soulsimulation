@@ -1306,3 +1306,45 @@ fn random_histories_never_stop_the_public_copy_nor_part_it_from_the_world() {
         }
     }
 }
+
+/// #8870 (2): a damaged record, two things each made inside the other, ends with the state's named refusal: the
+/// archiver's walk up the containers ends at a node it passed (#8907) and never hangs. What came before it stays
+/// archived: the archiver flushes and its index is the one made again from its store.
+#[test]
+fn a_record_of_two_things_each_inside_the_other_is_refused_by_name() {
+    let mut log = Log::new();
+    let ground = log.ground;
+    let room = log.make("souls:room", ground, Audience::Everyone, god());
+    let (a, b) = (log.id(), log.id());
+    let inside = |node: Id, parent: Id| Change::Create {
+        node,
+        kind: log.kinds["souls:cup"].clone(),
+        pose: pose(parent, None),
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let both = changes(vec![inside(a, b), inside(b, a)]);
+    log.part(vec![(
+        room,
+        god(),
+        Audience::Everyone,
+        both,
+        says("souls:made", 2),
+    )]);
+    let store = Memory::default();
+    let kind = log.kinds["souls:place"].clone();
+    let mut archiver = Archiver::open(&store, PREFIX, &log.header, log.ground, kind)
+        .expect("opens")
+        .keeping(closed());
+    archiver.push(0, log.parts[0].clone()).expect("the room");
+    let refused = archiver
+        .push(1, log.parts[1].clone())
+        .expect_err("the damaged record");
+    println!("#8870: two things each made inside the other: {refused:?}");
+    assert_eq!(refused.name, "not-own-node", "{refused:?}");
+    archiver.flush().expect("what came before is archived");
+    let fetched = fetch(&store, PREFIX).expect("fetched");
+    let again = rebuild_views_with_redactions(&fetched, Redactions::default(), closed())
+        .expect("made again");
+    assert!(!again.is_empty(), "the room's part is indexed");
+}

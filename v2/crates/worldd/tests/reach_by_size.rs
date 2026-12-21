@@ -308,9 +308,18 @@ impl Drop for Served {
 /// A seeded and served world of [`facts`] with one Soul per act, each of whose bodies may put on `class`: the server,
 /// its socket's path, the Souls' bodies, the world's lineage and its things by id.
 fn world(class: &str, height: i64) -> (Served, PathBuf, Vec<Id>, Scope, BTreeMap<String, Id>) {
+    world_in("r6521", class, height)
+}
+
+/// [`world`] in a scratch folder of its own, named by `tag`: tests that run at once never share one.
+fn world_in(
+    tag: &str,
+    class: &str,
+    height: i64,
+) -> (Served, PathBuf, Vec<Id>, Scope, BTreeMap<String, Id>) {
     let text = facts();
     let im = import_eden::load(&text).expect("the world loads");
-    let d = scratch(&format!("r6521{}", &class[..2]));
+    let d = scratch(&format!("{tag}{}", &class[..2]));
     let (served, socket, souls) = serve(&d, &text, ACTS.len() as u64, "0,0", class, height);
     let mut things: BTreeMap<String, Id> = THINGS
         .iter()
@@ -705,6 +714,126 @@ fn i8843_a_small_soul_out_of_reach_is_told_where_to_stand() {
         out.iter().all(|(_, done)| *done),
         "a small Soul told where to stand, and done from there:\n{}",
         out.iter()
+            .map(|(o, _)| o.as_str())
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+}
+
+/// #9095: a Soul of each class out of reach of a set-down `next_to` a long thing (the bench, 1.5 m long) is told a
+/// point to stand at, walks there, and the put is done from there. It holds the kettle and asks from about 10.4 m off at
+/// an angle. The bug shows only when the points straight out from the spot are blocked (here another Soul stands in
+/// front of the bench) and points round the side are tried: from each of those, the spot beside the bench slides about
+/// 200 mm along it, so the stand-point search's 50 mm match rejected every one and the answer named no point ("walk
+/// nearer to that place"), for any body size. From a point straight out the spot does not move, and main finds it.
+#[test]
+fn i9095_a_set_down_next_to_a_long_thing_out_of_reach_names_where_to_stand() {
+    // About 11 m north of the bench, a little east of its middle; the other Soul 0.9 m out from its long side.
+    let (from, by) = ([-7_400, -3_100], [-7_400, -12_900]);
+    let runs: Vec<(String, bool)> = std::thread::scope(|sc| {
+        let worlds: Vec<_> = [("standard", 1_750), ("small", 1_300)]
+            .into_iter()
+            .map(|(class, height)| {
+                sc.spawn(move || {
+                    let (served, socket, souls, lineage, things) = world_in("i9095", class, height);
+                    let a = Act {
+                        ask: "take a kettle",
+                        acts: &[("eden:take", "kettle")],
+                        start: ACTS[5].start,
+                        beside: false,
+                    };
+                    let body = souls[0];
+                    let out = (|| {
+                        one(&socket, lineage, body, class, &a, &things)
+                            .map_err(|e| format!("SETUP: {e}"))?;
+                        let mut s = connect(&socket);
+                        let walk = |s: &mut UnixStream, seq: u64, [x, z]: [i64; 2]| {
+                            let to = Value::Array(vec![int(x), int(0), int(z)]);
+                            act(
+                                s,
+                                lineage,
+                                body,
+                                seq,
+                                "eden:walk",
+                                Some(things["ground"]),
+                                BTreeMap::from([(1, to)]),
+                            )
+                        };
+                        walk(&mut s, 100, [from[0] * 1000, from[1] * 1000])
+                            .map_err(|e| format!("SETUP: never at {from:?}: {e}"))?;
+                        // Another Soul stands in front of the bench, on the asker's line to it: no point straight
+                        // out from the spot is free, so the search tries points round it, from each of which the
+                        // spot beside the bench lies a little further along it.
+                        let mut t = connect(&socket);
+                        let to = Value::Array(vec![int(by[0] * 1000), int(0), int(by[1] * 1000)]);
+                        act(
+                            &mut t,
+                            lineage,
+                            souls[1],
+                            1,
+                            "eden:walk",
+                            Some(things["ground"]),
+                            BTreeMap::from([(1, to)]),
+                        )
+                        .map_err(|e| format!("SETUP: the other Soul never at {by:?}: {e}"))?;
+                        let p = BTreeMap::from([
+                            (1, Value::Text(Name::new("place:next_to").unwrap())),
+                            (2, things["bench"].to_value()),
+                        ]);
+                        let put = |s: &mut UnixStream, seq: u64| {
+                            act(
+                                s,
+                                lineage,
+                                body,
+                                seq,
+                                worldd::setdown::VERB,
+                                Some(things["kettle"]),
+                                p.clone(),
+                            )
+                        };
+                        let far = put(&mut s, 101);
+                        let at = far
+                            .as_ref()
+                            .err()
+                            .and_then(|e| e.split("stand at (").nth(1))
+                            .and_then(|e| e.split(')').next())
+                            .ok_or_else(|| format!("from afar {far:?}, no point named"))?
+                            .to_owned();
+                        let mm: Vec<i64> = at
+                            .split(", ")
+                            .map(|n| n.parse().expect("whole mm"))
+                            .collect();
+                        // It names where the put lands from there, a little along the bench.
+                        let says = far
+                            .as_ref()
+                            .err()
+                            .is_some_and(|e| e.contains("it is put down at ("));
+                        let walked = walk(&mut s, 102, [mm[0] * 1000, mm[1] * 1000]);
+                        let near = put(&mut s, 103);
+                        let line = format!("told {far:?}; walked {walked:?}; put {near:?}");
+                        match says && walked.is_ok() && near.is_ok() {
+                            true => Ok(line),
+                            false => Err(line),
+                        }
+                    })();
+                    drop(served);
+                    let _ = std::fs::remove_dir_all(socket.parent().unwrap());
+                    match out {
+                        Ok(o) => (format!("{class}: {o}"), true),
+                        Err(e) => (format!("{class}: {e}"), false),
+                    }
+                })
+            })
+            .collect();
+        worlds.into_iter().map(|r| r.join().unwrap()).collect()
+    });
+    for (o, _) in &runs {
+        println!("#9095 | {o}");
+    }
+    assert!(
+        runs.iter().all(|(_, done)| *done),
+        "each class told where to stand, and the put done from there:\n{}",
+        runs.iter()
             .map(|(o, _)| o.as_str())
             .collect::<Vec<_>>()
             .join("\n")
