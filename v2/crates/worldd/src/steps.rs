@@ -3390,6 +3390,10 @@ impl Engine {
         let c = &b.runner.controller;
         let stale = || refusal("member.work-changed", show(crew));
         let parent = member_parent(tree, crew).ok_or_else(stale)?;
+        // #8500: its part waits on its way for a body in its arc: that is the build's wait, naming the body.
+        if let Some(r) = self.raise_waits_for(crew) {
+            return Err(r);
+        }
         // #9144: a part whose raise was given up and stopped held where it leans (a body stood where it would lie) is
         // laid down by the build, since no joined Soul asks it: asked on each pass as its first member would. Refused
         // while the body still stands there (`raise.lower-blocked`), that is the build's wait.
