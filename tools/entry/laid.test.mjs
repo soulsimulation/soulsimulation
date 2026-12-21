@@ -21,6 +21,21 @@ test('#9293: the chess table lays its pieces out on the squares of its own shape
     const c = n % laid.columns, r = Math.floor(n / laid.columns), at = laid.first.map((v, i) => v + c * laid.column[i] + r * laid.row[i]);
     assert.equal(cream.has(`${at[0]},${at[2]}`), (c + r) % 2 === 1, `square ${n}`);
   }
+  // Check both winner markers upright and folded against the rim.
+  const edge = laid.columns * Math.abs(laid.column[0]) / 2;
+  const [top] = shapes;
+  for (const {part, at: angles} of e.looks.table) {
+    const {at, size, pivot} = shapes.find(s => s.role === part);
+    for (const turn of Object.values(angles)) {
+      const a = turn * Math.PI / 180000;
+      for (const dx of [-1, 1]) for (const dy of [-1, 1]) {
+        const x = at[0] + dx * size[0] / 2 - pivot[0], y = at[1] + dy * size[1] / 2 - pivot[1];
+        const distance = Math.abs(pivot[0] + x * Math.cos(a) - y * Math.sin(a));
+        assert.ok(distance >= edge && distance <= top.size[0] / 2, part);
+        assert.ok(pivot[1] + x * Math.sin(a) + y * Math.cos(a) >= top.at[1] + top.size[1] / 2, part);
+      }
+    }
+  }
   // who looks along +z from white's seat has +x at the left hand
   assert.ok(e.slots.white_seat.at_mm[2] < laid.first[2] && laid.first[0] > 0);
   for (const [, form] of Object.entries(e.forms)) for (const x of form.effects ?? []) if (x.field === 'pieces') for (const r of x.to) assert.ok(laid.values[r.piece], `piece ${r.piece} is drawn`);
