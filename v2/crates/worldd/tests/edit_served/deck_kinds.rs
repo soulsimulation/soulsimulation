@@ -561,24 +561,21 @@ fn i8774_a_thing_somebody_stands_on_is_not_taken_and_the_refusal_names_them() {
         }
         f.to_json()
     });
-    let floor_of = |y: &Yard, thing: Id| {
+    // A walk onto the thing's top, as a Soul walks onto a deck's sheet: the thing named, the point in its frame. The
+    // body stands on the thing or on a floor node it holds.
+    let onto = |y: &mut Yard, k: usize, thing: Id, top_mm: i64| {
+        let at = Value::Array(vec![int(0), int(top_mm * 1_000), int(0)]);
+        y.ok(k, "eden:walk", thing, BTreeMap::from([(1, at)]), "onto it");
+        let body = body_of(&y.w, y.w.souls[k]);
+        let on = super::deck::body_on(&y.w, body).0;
         let (copy, _) = served_copy(&y.w);
         let t = copy.tree();
-        let kids = t.children(t.handle(thing).unwrap()).unwrap();
-        kids.iter()
-            .filter_map(|h| t.node(*h))
-            .find(|n| {
-                replica::world_model::plain(n.kind().as_str()) == sim::ground::scene::FLOOR
-            })
-            .expect("its own floor")
-            .id()
-    };
-    let onto = |y: &mut Yard, k: usize, thing: Id, top_mm: i64| {
-        let floor = floor_of(y, thing);
-        let at = Value::Array(vec![int(0), int(top_mm * 1_000), int(0)]);
-        y.ok(k, "eden:walk", floor, BTreeMap::from([(1, at)]), "onto it");
-        let body = body_of(&y.w, y.w.souls[k]);
-        assert_eq!(super::deck::body_on(&y.w, body).0, floor, "on its floor");
+        let up = |n: &Id| t.handle(*n).and_then(|h| t.node(h)?.parent());
+        assert!(
+            std::iter::successors(Some(on), up).take(8).any(|n| n == thing),
+            "on it: {}",
+            replica::world_model::show(on)
+        );
         body
     };
     let pick_up = |y: &mut Yard, k: usize, thing: Id, what: &str| {
