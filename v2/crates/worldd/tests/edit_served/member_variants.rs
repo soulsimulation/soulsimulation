@@ -72,7 +72,7 @@ struct Variant {
     /// (#9230).
     holder_leaves: bool,
     /// With `holder_leaves`: only three have joined, so nobody is free to take the hold. The world says so on the build
-    /// within 10 s, naming the holder; told for 5 s, a fourth Soul joins (#9230).
+    /// within 10 s, naming the holder; 2 s after that word a fourth Soul joins (#9230).
     nobody_free: bool,
     /// A Soul that never joins stands at this point (mm from the plan) from the start, beside a part's way, and moves
     /// off once the world has said for this many seconds why it waits (#9201).
@@ -207,7 +207,8 @@ fn variant_9_a_lone_holder_leaves_and_a_free_member_takes_its_hold() {
 }
 
 /// #9230: the same with three joined, so that nobody is free while two carry the second frame. The build says within
-/// 10 s that a member is wanted for the hold and names who holds; told for 5 s, another Soul joins and the hold goes on.
+/// 10 s that a member is wanted for the hold and names who holds; 2 s after that word a fourth Soul joins, the hold
+/// changes hands, and the bay is built to its end.
 #[test]
 #[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_9_a_lone_holder_leaves_and_nobody_is_free() {
@@ -989,9 +990,9 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         if let Some((body, since)) = unsaid {
             let wanted = reason.starts_with("member.holder-wanted")
                 && reason.contains(&replica::world_model::show(body));
-            if wanted && said_since.is_some_and(|t| now - t >= 5_000_000 / TICK_US) {
+            if wanted && said_since.is_some_and(|t| now - t >= 2_000_000 / TICK_US) {
                 unsaid = None;
-                eprintln!("{name}: told {reason:?} for 5 s: a fourth Soul joins");
+                eprintln!("{name}: told {reason:?} for 2 s: a fourth Soul joins");
                 let k = fourth.take().expect("the fourth has not joined");
                 join(&mut hands[k]);
                 handed = leaver.map(|k| (k, world_tick(&w)));
