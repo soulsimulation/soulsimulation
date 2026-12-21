@@ -1884,8 +1884,11 @@ fn sweep_met(path: &[Xz], fixed: &Fixed, load: &Load, span: i64) -> R<Result<u64
 /// Whether `load` may be carried from carriers at `from` to carriers at `to` (each `(front, back)` on the open ground's
 /// plan, µm) without meeting fixed geometry (0.135 C7): its outline between them at every [`SWEEP_STEP`] of either
 /// end on the way, both ends moving together, clear of `fixed` but the outlines in `but` and those wholly above or
-/// below it, as it is held ([`Load::as_held`]); else `carry-load-blocked`, naming where.
+/// below it, as it is held ([`Load::as_held`]); else `carry-load-blocked`, naming where. A load held askew is wider so
+/// than it is: where that meets something its own outline is asked ([`askew`], #6034), no corner of it more than half a
+/// [`SWEEP_STEP`] from where it was asked before.
 pub fn way(fixed: &Fixed, load: &Load, from: (Xz, Xz), to: (Xz, Xz), but: &[Quad]) -> R<()> {
+    let real = load;
     let (load, band) = load.as_held()?;
     let moved = |a: Xz, b: Xz| len([b[0] - a[0], b[1] - a[1]]);
     let far = moved(from.0, to.0).max(moved(from.1, to.1));
@@ -1896,11 +1899,52 @@ pub fn way(fixed: &Fixed, load: &Load, from: (Xz, Xz), to: (Xz, Xz), but: &[Quad
     };
     for k in 1..=n {
         let q = outline(between(from.0, to.0, k), between(from.1, to.1, k), &load);
-        if let Some((f, span)) = fixed.hit_span(&q, band, but) {
-            return refuse("carry-load-blocked", met_words("load", &q, band, f, span));
+        let Some((f, span)) = fixed.hit_span(&q, band, but) else {
+            continue;
+        };
+        let blocked =
+            |q: &Quad, f, span| refuse("carry-load-blocked", met_words("load", q, band, f, span));
+        // Its corner swings further than its carriers walk, by as much as it is further from the middle than they are.
+        let reach = len([real.half.x, real.half.z]);
+        let half = len([from.0[0] - from.1[0], from.0[1] - from.1[1]]).max(2) / 2;
+        let more = 2 * (1 + reach.div_euclid(half));
+        for j in 1..=more {
+            let i = (k - 1) * more + j;
+            let at = |a: Xz, b: Xz| {
+                let d = scale([b[0] - a[0], b[1] - a[1]], i, n * more);
+                [a[0] + d[0], a[1] + d[1]]
+            };
+            let Some(own) = askew(real, at(from.0, to.0), at(from.1, to.1))? else {
+                return blocked(&q, f, span);
+            };
+            if let Some((f, span)) = fixed.hit_span(&own, band, but) {
+                return blocked(&own, f, span);
+            }
         }
     }
     Ok(())
+}
+
+/// The own outline ([`level_outline`]) of a load held askew, its node between `front` and `back` (#6034). None for one
+/// that lies along or across that line, whose bounds are its outline, and for one turned off level.
+fn askew(load: &Load, front: Xz, back: Xz) -> R<Option<Quad>> {
+    let (held, _) = load.as_held()?;
+    let h = load.half;
+    let lies = |x: i64, z: i64| (held.half_length - x).abs() + (held.half_width - z).abs() <= 2;
+    if lies(h.x, h.z) || lies(h.z, h.x) {
+        return Ok(None);
+    }
+    let on = |p: Xz| Vec3::new(p[0], 0, p[1]);
+    level_outline(load, Carry::pose_at(on(front), on(back), load.carried)?)
+}
+
+/// The outline a carry's step reads of `load` with its node between `front` and `back`: its own when it is held askew
+/// ([`askew`]), else its bounds as it is held ([`Load::as_held`]).
+pub(crate) fn held_outline(load: &Load, front: Xz, back: Xz) -> R<Quad> {
+    match askew(load, front, back)? {
+        Some(own) => Ok(own),
+        None => Ok(outline(front, back, &load.as_held()?.0)),
+    }
 }
 
 /// The outline on the plan of `load`'s own material with its carry's node at `(p, q)` (its position and turn on its
@@ -2276,8 +2320,7 @@ pub fn step_way(
     but: &mut Vec<Quad>,
 ) -> R<()> {
     way(fixed, load, from, to, but)?;
-    let (plan, _) = load.as_held()?;
-    let now = fixed.hits(&outline(to.0, to.1, &plan));
+    let now = fixed.hits(&held_outline(load, to.0, to.1)?);
     but.retain(|q| now.contains(q));
     Ok(())
 }
@@ -3539,13 +3582,12 @@ impl Carry {
         // Where its carriers last had the node ([`Carry::ends`] reads its ends there), else where they have it now.
         let here = self.last().unwrap_or((c, q));
         let from = self.ends_at(here)?;
-        let (plan, _) = self.load.as_held()?;
         // #5067: on a lift's track the node's sample is the lift's, toward where its carriers have the frame now.
         let lift = self.hoist.filter(|h| h.phase == Phase::Lift);
         let [was, (p, o)] = self.step_samples(at, (c, q))?;
         let mut first = None;
         if self.began_in.is_none() {
-            let boxes = fixed.hits(&outline(from.0, from.1, &plan));
+            let boxes = fixed.hits(&held_outline(&self.load, from.0, from.1)?);
             let mut deep = Vec::with_capacity(boxes.len());
             for f in &boxes {
                 deep.push(depth_in(fixed, &self.load, was, f)?);
