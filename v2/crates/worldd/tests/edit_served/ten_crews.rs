@@ -202,6 +202,9 @@ fn world(tag: &str, crews: usize) -> Figures {
                     match ev.name.as_str() {
                         "souls:carry-track" => {
                             let load = read_id(&f[&2]).unwrap();
+                            if others.first().is_some_and(|(_, s)| *s == load) {
+                                eprintln!("TRACK {}: {:?}", (tick - from) as f64 / 20.0, f[&3]);
+                            }
                             let phase =
                                 matches!(&f[&3], Value::Text(t) if t.as_str() == "souls:lifted");
                             if let (true, Some(n)) =
@@ -218,6 +221,9 @@ fn world(tag: &str, crews: usize) -> Figures {
                                 Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
                                 _ => String::new(),
                             };
+                            if n == 0 {
+                                eprintln!("SAID {} lifted {:?}: {} | {}", (tick - from) as f64 / 20.0, lifted[n].map(|t| (t - from) as f64 / 20.0), text(2), text(3));
+                            }
                             match (lifted[n], text(2).as_str()) {
                                 (_, "") => {}
                                 (Some(at), ANSWER) => {
@@ -250,6 +256,9 @@ fn world(tag: &str, crews: usize) -> Figures {
     let places = (1..=slots.len() as u64)
         .filter(|k| in_slot(copy.tree(), ids[&1], *k).is_some())
         .count();
+    if let Some((site, joist)) = others.first() {
+        eprintln!("END joist on {:?}, its site {site:?}, place 1..: {:?}", where_is(&w, *joist).0, (1..=13u64).map(|k| in_slot(copy.tree(), *site, k).is_some()).collect::<Vec<_>>());
+    }
     // `health.json` is written every two seconds of the machine's own time: the next one but one holds every tick.
     let read = || std::fs::read_to_string(w.dir.join("health.json")).unwrap_or_default();
     let written = |h: &str| json::parse(h).ok().and_then(|h| int_of(h.get("written")?));
