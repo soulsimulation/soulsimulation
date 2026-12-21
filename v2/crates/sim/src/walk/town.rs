@@ -4987,10 +4987,7 @@ impl<'a> View<'a> {
         });
         // A step aside from the way it is on counts as open only where it is sent to that point itself: whatever lies
         // loose there is stepped on (#8555).
-        let aside = lines
-            .get_mut(body.id)
-            .is_some_and(|l| l.node == node && l.steps_aside(p, to))
-            && self.clear(body, [to.x, to.z], 0)?;
+        let aside = false;
         let mut l = match plans {
             _ if aside => Line::new(body, to, vec![p, [to.x, to.z]], true),
             None => self.search(body, to)?,
