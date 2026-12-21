@@ -2,7 +2,7 @@
 //! post, both ways of proving that there is none, a body that stands still, and a load that is no rack part.
 
 use replica::rules::json::parse;
-use sim::activity::carry::room::{BUDGET, NoWay, Standing, led, room_way};
+use sim::activity::carry::room::{Ask, BUDGET, Standing, led, room_way};
 use sim::activity::carry::turn::Ends;
 use sim::activity::carry::{Fixed, Load, Quad, way};
 
@@ -17,6 +17,22 @@ fn load(kind: &str) -> Load {
 
 fn ends(front: [i64; 2], back: [i64; 2]) -> Ends {
     (front.map(|v| v * MM), back.map(|v| v * MM))
+}
+
+/// A crew of two at `from` with `load` between them, sent to `to`.
+fn ask(load: Load, (from, to): (Ends, Ends)) -> Ask {
+    let d = [from.0[0] - from.1[0], from.0[1] - from.1[1]].map(|v| v as f64);
+    Ask {
+        load,
+        span: d[0].hypot(d[1]) as i64,
+        held: None,
+        sides: Vec::new(),
+        radius: 280 * MM,
+        from,
+        to,
+        began: Vec::new(),
+        standing: Vec::new(),
+    }
 }
 
 fn rect(x0: i64, z0: i64, x1: i64, z1: i64) -> Quad {
@@ -70,7 +86,7 @@ fn e6034_a_joist_beside_a_post_has_a_way_round_it() {
         "straight on it is refused"
     );
     let t = std::time::Instant::now();
-    let found = room_way(&load, &fixed, (from, to), &[], &[], BUDGET).expect("a way");
+    let found = room_way(&ask(load, (from, to)), &fixed, BUDGET).expect("a way");
     println!("found in {:?}: {found:?}", t.elapsed());
     assert_eq!((found[0], found[found.len() - 1]), (from, to));
     assert!(found.len() > 2 && found.len() <= 7, "{} poses", found.len());
@@ -84,7 +100,7 @@ fn e6034_a_clear_way_is_one_walk() {
     let from = ends([1082, 0], [-1082, 0]);
     let to = ends([5000, 4000], [5000, 1836]);
     let to = (to.0, [to.1[0] - 400 * MM, to.1[1]]);
-    let found = room_way(&load, &Fixed::new(Vec::new()), (from, to), &[], &[], BUDGET);
+    let found = room_way(&ask(load, (from, to)), &Fixed::new(Vec::new()), BUDGET);
     assert_eq!(found, Ok(vec![from, to]));
 }
 
@@ -96,12 +112,11 @@ fn e6034_a_refusal_says_whether_it_is_proven() {
     let from = ends([1082, 0], [-1082, 0]);
     let to = ends([1082, 8000], [-1082, 8000]);
     let ask = |quads: Vec<Quad>, budget: usize| {
-        room_way(&load, &Fixed::new(quads), (from, to), &[], &[], budget)
+        room_way(&ask(load, (from, to)), &Fixed::new(quads), budget)
     };
-    let Err(NoWay { refusal, proven }) = ask(vec![rect(-100, 7900, 100, 8100)], BUDGET) else {
+    let Err(refusal) = ask(vec![rect(-100, 7900, 100, 8100)], BUDGET) else {
         panic!("a post where it goes");
     };
-    assert!(proven);
     assert_eq!(refusal.name, "carry-load-blocked");
     assert!(
         refusal.detail.contains("(-100, 7900) mm"),
@@ -117,17 +132,15 @@ fn e6034_a_refusal_says_whether_it_is_proven() {
             rect(2100, -900, 2200, 900),
         ]
     };
-    let Err(NoWay { refusal, proven }) = ask(yard(), BUDGET) else {
+    let Err(refusal) = ask(yard(), BUDGET) else {
         panic!("a closed yard");
     };
-    assert!(proven, "{}", refusal.detail);
     assert_eq!(refusal.name, "carry-load-blocked");
     assert!(refusal.detail.contains("straight on"), "{}", refusal.detail);
 
-    let Err(NoWay { refusal, proven }) = ask(yard(), 3) else {
+    let Err(refusal) = ask(yard(), 3) else {
         panic!("a closed yard, given up");
     };
-    assert!(!proven);
     assert_eq!(refusal.name, "carry-unproven");
 }
 
@@ -149,15 +162,10 @@ fn e6034_a_body_that_stands_still_is_gone_round() {
             load: 280 * MM,
             carrier: 560 * MM,
         };
-        let found = room_way(
-            &load,
-            &Fixed::new(Vec::new()),
-            (from, to),
-            &[],
-            &[body],
-            BUDGET,
-        )
-        .unwrap_or_else(|n| panic!("{kind}: {n:?}"));
+        let mut ask = ask(load, (from, to));
+        ask.standing.push(body);
+        let found = room_way(&ask, &Fixed::new(Vec::new()), BUDGET)
+            .unwrap_or_else(|n| panic!("{kind}: {n:?}"));
         assert!(found.len() > 2, "{kind}: not through the body");
         for w in found.windows(2) {
             for (p, q) in led(w[0], w[1], 200).unwrap() {
@@ -197,6 +205,27 @@ fn e6034_a_crew_close_to_a_post_and_a_holder_moves_off() {
         load: 280 * MM,
         carrier: 560 * MM,
     };
-    let found = room_way(&load, &fixed, (from, to), &[], &[holder], BUDGET);
+    let mut ask = ask(load, (from, to));
+    ask.standing.push(holder);
+    let found = room_way(&ask, &fixed, BUDGET);
     assert_eq!(found, Ok(vec![from, to]));
+}
+
+/// A rail taken from opposite sides (#8143's trellis: its carriers stand 0.45 m off either side of it, so it lies
+/// across their line) is asked for where it is held, not on its carriers' line.
+#[test]
+fn e6034_a_load_held_off_its_carriers_line_is_asked_for_where_it_is() {
+    let mut a = ask(
+        load("two_by_four.json"),
+        (ends([500, 0], [-500, 0]), ends([500, 4000], [-500, 4000])),
+    );
+    // Held 1 m ahead of its carriers' middle, across their line: it runs from z -914 to 914 at x 1000.
+    let quarter = replica::pose::Quat::from_yaw_mdeg(90_000).unwrap();
+    a.held = Some((replica::pose::Vec3::new(1000 * MM, 0, 0), quarter));
+    let beside = Fixed::new(vec![rect(-50, 2000, 50, 2100)]);
+    let ahead = Fixed::new(vec![rect(950, 2000, 1050, 2100)]);
+    let straight = Ok(vec![a.from, a.to]);
+    assert_ne!(room_way(&a, &ahead, BUDGET), straight, "the rail meets it");
+    let between = room_way(&a, &beside, BUDGET);
+    assert_eq!(between, straight, "nothing of the crew passes there");
 }
