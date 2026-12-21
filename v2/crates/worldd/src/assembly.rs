@@ -1772,6 +1772,25 @@ pub(crate) fn admitted_clear_from(
     clear: &dyn Fn(Vec3) -> bool,
     incoming: &dyn Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
+    let to = (to, end_turn);
+    admitted_near(
+        carriers, ends, from, to, walkable, clear, walkable, incoming,
+    )
+}
+
+/// [`admitted_clear_from`], the crew brought there by a way of its own: `brought` says whether a carrier who stands at the
+/// first may be at the second.
+#[allow(clippy::too_many_arguments)]
+fn admitted_near(
+    carriers: &[Carrier],
+    ends: [Id; 2],
+    from: (Vec3, Quat),
+    (to, end_turn): (Vec3, Quat),
+    walkable: &dyn Fn(Id, Vec3, Vec3) -> bool,
+    clear: &dyn Fn(Vec3) -> bool,
+    brought: &dyn Fn(Id, Vec3, Vec3) -> bool,
+    incoming: &dyn Fn(Vec3) -> bool,
+) -> Option<Vec3> {
     // Moving the whole crew keeps every carrier's reach where the set-in starts: one out of reach there is not helped.
     if out_of_reach(carriers, from).is_err() {
         return None;
@@ -1808,7 +1827,7 @@ pub(crate) fn admitted_clear_from(
         if carriers
             .iter()
             .zip(&moved)
-            .any(|(before, after)| !walkable(before.body, before.feet, after.feet))
+            .any(|(before, after)| !brought(before.body, before.feet, after.feet))
         {
             return None;
         }
@@ -2639,9 +2658,15 @@ fn step_asides<T>(
 
 /// Where the part would be fed from, nearest its slot, on the line of its length as it is seated (the crew's node at
 /// `to` then, at height `y` as it is carried): from either end, every [`ADMIT_STEP`] out to `feed.most`, the first
-/// place both legs are clear from, with its leading carrier's place clear of where the part goes. With it, whether
-/// the crew's front is toward the slot there.
-pub fn fed_from<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>) -> Option<(Vec3, bool)> {
+/// place both legs are clear from, with its leading carrier's place clear of where the part goes, that is `admitted`.
+/// With it, whether the crew's front is toward the slot there.
+pub fn fed_from<T>(
+    t: &T,
+    to: (Vec3, Quat),
+    y: i64,
+    feed: &Feed<T>,
+    admitted: &dyn Fn((Vec3, Quat)) -> bool,
+) -> Option<(Vec3, bool)> {
     let u = to.1.rotate(Vec3::new(1 << 20, 0, 0)).ok()?;
     let l = (i128::from(u.x).pow(2) + i128::from(u.z).pow(2))
         .isqrt()
@@ -2653,7 +2678,10 @@ pub fn fed_from<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>) -> Option<(V
             let k = |v: i64| (side * i128::from(v) * i128::from(d) / l) as i64;
             let p = Vec3::new(to.0.x + k(u.x), y, to.0.z + k(u.z));
             let via = (Vec3::new(p.x, to.0.y, p.z), to.1);
-            if (feed.clear)(t, (p, to.1), via).is_ok() && (feed.clear)(t, via, to).is_ok() {
+            if (feed.clear)(t, (p, to.1), via).is_ok()
+                && (feed.clear)(t, via, to).is_ok()
+                && admitted((p, to.1))
+            {
                 // The node's +x runs from the crew's back to its front: on the + side the back is toward the slot.
                 return Some((p, side < 0));
             }
@@ -2661,6 +2689,19 @@ pub fn fed_from<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>) -> Option<(V
         d += ADMIT_STEP;
     }
     None
+}
+
+/// The carriers of a crew whose node stands at `from` as they would stand about it at `at`.
+fn carriers_at(carriers: &[Carrier], from: (Vec3, Quat), at: (Vec3, Quat)) -> R<Vec<Carrier>> {
+    let off = |e| refusal("part-pose", format!("{e:?}"));
+    let turn = at.1.then(conj(from.1)?).map_err(off)?;
+    let moved = |c: &Carrier| {
+        let d = Vec3::new(c.feet.x - from.0.x, 0, c.feet.z - from.0.z);
+        let d = turn.rotate(d).map_err(off)?;
+        let feet = Vec3::new(at.0.x + d.x, c.feet.y, at.0.z + d.z);
+        Ok(Carrier { feet, ..*c })
+    };
+    carriers.iter().map(moved).collect()
 }
 
 /// The conjugate of a unit quaternion: its inverse turn. A half turn (w 0) is written with its other sign, its one
@@ -4119,8 +4160,41 @@ impl Assembly {
                             );
                             return Err(r);
                         }
+                        // A crew the world itself brings there (#6034) is sent only where its feed would be admitted,
+                        // its carriers standing about the part as they do now; where there is no such place, to where
+                        // the part goes straight in, by whatever way leads there.
+                        let brought = crate::engine::steps::member_parent(tree, activity).is_some();
+                        let feeds = |at: (Vec3, Quat)| {
+                            !brought
+                                || carriers_at(&judged, from, at)
+                                    .is_ok_and(|crew| fed(&*tree, &crew, at, end, feed).is_ok())
+                        };
+                        let whence = fed_from(&*tree, end, from.0.y, feed, &feeds);
+                        if brought
+                            && whence.is_none()
+                            && r.name == "part.out-of-reach"
+                            && let Some(p) = admitted_near(
+                                &judged,
+                                ends,
+                                from,
+                                end,
+                                walkable,
+                                &clear,
+                                &|body, _, at| walkable(body, at, at),
+                                &|p| (feed.clear)(&*tree, (p, from.1), (p, from.1)).is_ok(),
+                            )
+                        {
+                            admit(p);
+                            r.detail = format!(
+                                "{}; {ADMITTED_AT} x={} z={} mm",
+                                r.detail,
+                                p.x / 1000,
+                                p.z / 1000
+                            );
+                            return Err(r);
+                        }
                         // Where it would work comes first: a refusal's detail is cut short where it is long.
-                        let whence = match fed_from(&*tree, end, from.0.y, feed) {
+                        let whence = match whence {
                             Some((p, front)) => {
                                 if let (Some(slot), Some(members)) = (slot, acts.members(activity))
                                     && crate::engine::steps::member_parent(tree, activity).is_some()
@@ -6326,7 +6400,7 @@ mod tests {
         // Where from: on the line of its length, its leading carrier 0.2 m clear of its end; with the east side shut,
         // from the west, the crew's front toward the slot.
         assert_eq!(
-            fed_from(&(), to, HEIGHT, &feed),
+            fed_from(&(), to, HEIGHT, &feed, &|_| true),
             Some((Vec3::new(2_196_000, HEIGHT, 0), false))
         );
         let west = Feed {
@@ -6337,9 +6411,21 @@ mod tests {
             ..Feed { ..feed }
         };
         assert_eq!(
-            fed_from(&(), to, HEIGHT, &west),
+            fed_from(&(), to, HEIGHT, &west, &|_| true),
             Some((Vec3::new(-2_196_000, HEIGHT, 0), true))
         );
+        // #6034: asked for a crew that is brought there, only where its own feed is admitted with it about the part as it
+        // stands about it now.
+        let brought = |feed: &Feed<()>| {
+            let there = |at| {
+                let crew = carriers_at(&crew, from, at).unwrap();
+                fed(&(), &crew, at, to, feed).is_ok()
+            };
+            fed_from(&(), to, HEIGHT, feed, &there)
+        };
+        let (at, front) = brought(&feed).expect("a place to feed it from");
+        assert!(at.x > 0 && !front, "{at:?}");
+        assert_eq!(brought(&bare), None, "nothing would bear it");
     }
 
     #[test]
