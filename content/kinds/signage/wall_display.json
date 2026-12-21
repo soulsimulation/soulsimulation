@@ -53,7 +53,7 @@
     "media": "media",
     "led_wall": "led wall",
     "video_wall": "video wall",
-    "follows_notice": "It is showing another thing's words now; its own are shown when it follows nothing.",
+    "follows_notice": "It is tied to another screen's words now: it shows its own only when it follows nothing and nothing follows it.",
     "howto_present": "From where you stand, point at the wall to show words on it, then clear it. While it follows a talk it shows the talk's slide."
   },
   "card": { "text": "card", "category": "media", "synonyms": ["led_wall", "video_wall"] },

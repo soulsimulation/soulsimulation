@@ -558,6 +558,61 @@
     "expect": {
       "verdict": "yes"
     }
+  },
+  {
+    "name": "television_show_while_another_follows_it",
+    "act": {
+      "this": "t2",
+      "form": "show",
+      "args": {
+        "words": "w_soup"
+      }
+    },
+    "state": {
+      "actor": "b1",
+      "nodes": {
+        "room": {
+          "loose": [
+            "b1",
+            "t1",
+            "t2"
+          ]
+        },
+        "b1": {
+          "hands": {
+            "left": null,
+            "right": null
+          }
+        },
+        "t1": {
+          "kind": "eden:television",
+          "links": {
+            "follows": [
+              "t2"
+            ]
+          }
+        },
+        "t2": {
+          "kind": "eden:television",
+          "links": {
+            "follows": [
+              "t1"
+            ]
+          }
+        }
+      }
+    },
+    "asker": {
+      "sees": [
+        "public"
+      ]
+    },
+    "expect": {
+      "verdict": "no",
+      "need": 0,
+      "reason": "already_linked",
+      "says": "follows_notice"
+    }
   }
 ]
 }

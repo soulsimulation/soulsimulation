@@ -65,7 +65,7 @@
   },
   "text": {
     "card": "A projector and screen: show words on it, or it shows those of what it follows.",
-    "follows_notice": "It is showing another thing's words now; its own are shown when it follows nothing.",
+    "follows_notice": "It is tied to another screen's words now: it shows its own only when it follows nothing and nothing follows it.",
     "media": "media",
     "projector": "projector",
     "slide_screen": "slide screen",
