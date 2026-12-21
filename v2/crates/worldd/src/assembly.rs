@@ -2665,6 +2665,37 @@ pub fn fed_from<T>(
     None
 }
 
+/// How far apart the places are that [`fed_about`] looks at, µm.
+const ABOUT_STEP: i64 = 250_000;
+
+/// [`fed_from`] where no place along the part's length is admitted: the nearest to a crew whose node is at `from` of the
+/// places all round the slot, out to `feed.most`, that is `admitted` (#6034). A feed slides its part from any side: a
+/// wide one between posts goes in over a corner.
+fn fed_about(
+    from: Vec3,
+    to: (Vec3, Quat),
+    most: i64,
+    admitted: &dyn Fn((Vec3, Quat)) -> bool,
+) -> Option<(Vec3, bool)> {
+    let u = to.1.rotate(Vec3::new(1 << 20, 0, 0)).ok()?;
+    let n = most / ABOUT_STEP;
+    let far = |a: Vec3, b: Vec3| i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2);
+    let mut spots: Vec<(i128, i64, i64)> = (-n..=n)
+        .flat_map(|i| (-n..=n).map(move |k| (i * ABOUT_STEP, k * ABOUT_STEP)))
+        .map(|(dx, dz)| Vec3::new(to.0.x + dx, from.y, to.0.z + dz))
+        .filter(|p| far(*p, to.0) <= i128::from(most).pow(2))
+        .map(|p| (far(p, from), p.x, p.z))
+        .collect();
+    spots.sort_unstable();
+    let p = spots
+        .into_iter()
+        .map(|(_, x, z)| Vec3::new(x, from.y, z))
+        .find(|p| admitted((*p, to.1)))?;
+    let ahead =
+        i128::from(to.0.x - p.x) * i128::from(u.x) + i128::from(to.0.z - p.z) * i128::from(u.z);
+    Some((p, ahead > 0))
+}
+
 /// The carriers of a crew whose node stands at `from` as they would stand about it at `at`.
 fn carriers_at(carriers: &[Carrier], from: (Vec3, Quat), at: (Vec3, Quat)) -> R<Vec<Carrier>> {
     let off = |e| refusal("part-pose", format!("{e:?}"));
@@ -4190,14 +4221,34 @@ impl Assembly {
                                         || stops.and_then(met).is_some()
                                 })
                         };
+                        let about = |at: (Vec3, Quat)| {
+                            carriers_at(&judged, from, at).is_ok_and(|crew| {
+                                crew.iter()
+                                    .all(|c| (feed.walk)(tree, c.body, c.feet, c.feet))
+                                    && fed(tree, &crew, at, end, feed).is_ok()
+                            })
+                        };
+                        let asked = std::cell::Cell::new(0);
+                        let feeds = |at| {
+                            asked.set(asked.get() + 1);
+                            feeds(at)
+                        };
+                        let about = |at| {
+                            asked.set(asked.get() + 1);
+                            about(at)
+                        };
                         let began = std::time::Instant::now();
-                        let found = fed_from(&*tree, end, from.0.y, feed, &feeds);
+                        let place = fed_from(&*tree, end, from.0.y, feed, &feeds).or_else(|| {
+                            let most = Some(feed.most).filter(|_| brought)?;
+                            fed_about(from.0, end, most, &about)
+                        });
                         eprintln!(
-                            "FEEDCOST {} us, checked {brought}, found {}",
+                            "FEEDCOST {} us, asked {}, brought {brought}, from {:?}, found {place:?}",
                             began.elapsed().as_micros(),
-                            found.is_some()
+                            asked.get(),
+                            from.0
                         );
-                        let whence = match found {
+                        let whence = match place {
                             Some((p, front)) => {
                                 if let (Some(slot), Some(members)) = (slot, acts.members(activity))
                                     && crate::engine::steps::member_parent(tree, activity).is_some()

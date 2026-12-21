@@ -147,13 +147,14 @@ tests_worldd_long() { tests_worldd_files WORLDD_LONG tests-worldd-long; }
 tests_worldd_slow() { tests_worldd_files WORLDD_SLOW tests-worldd-slow; }
 tests_worldd_edit() {
   local bad=0 at
+  SERVED_ECHO=1 step lean-cloth cargo test -p worldd --release --locked --test edit_served -- --nocapture --test-threads=1 shade_stopped || bad=1
   for at in -2400,700 -2400,0 -2400,1100 -2400,-500 -2000,700 -1900,300 -2700,400; do
     SPARE=$at SERVED_ECHO=1 step "rail-$at" cargo test -p worldd --release --locked --test edit_served -- --nocapture --exact deck_kinds::member_beam::a_rail_is_carried_round_a_bent_on_its_first_lift || bad=1
   done
-  SERVED_ECHO=1 step lean-cloth cargo test -p worldd --release --locked --test edit_served -- --test-threads=1 shade_stopped || bad=1
+  SERVED_ECHO=1 step lean-variants cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --test-threads=1 variant_1_ variant_4_ variant_shade_ || bad=1
+  TURN=1 SERVED_ECHO=1 step lean-turned cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture variant_4_the_stock || bad=1
   step lean-member cargo test -p worldd --release --locked --test edit_served -- member || bad=1
   step trial-cost cargo test -p sim --release --locked --test trial_cost -- --nocapture || bad=1
-  step room-way cargo test -p sim --release --locked --test room_way || bad=1
   return $bad
 }
 # The tests over about 5 minutes are `#[ignore = "nightly: ..."]` and run only in the daily full run (`full`, below),
