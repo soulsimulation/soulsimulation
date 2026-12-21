@@ -1773,6 +1773,11 @@ impl Crew<'_> {
 }
 
 impl Setting {
+    /// Whether its way back is stopped, waiting for what is in the way to leave ([`Assembly::pause_return`]).
+    pub(crate) fn stopped(&self) -> bool {
+        self.paused.is_some()
+    }
+
     pub(crate) fn to_surface(&self) -> bool {
         self.target.to.slot.is_none()
     }

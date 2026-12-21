@@ -241,15 +241,14 @@ type Taking = (
 /// (#5571, [`with_seated`]), and those parts alone.
 type FixedRead = (sim::ground::Versions, Vec<(Id, Micros)>, Fixed, Seated);
 
-/// The middle of the part `part` in crew `crew`'s hands, its crew's node at `(p, q)`, and its material's outline and
-/// vertical band there ([`sim::host::Carried::outline`]); none when it is not in that crew's hands.
-#[allow(clippy::type_complexity)]
+/// The material outline and vertical band of the part `part` in crew `crew`'s hands, its crew's node at `(p, q)`
+/// ([`sim::host::Carried::outline`]); none when it is not in that crew's hands.
 fn held_outline(
     tree: &Tree,
     (crew, part): (Id, Id),
     load: &Load,
     (p, q): (Vec3, replica::pose::Quat),
-) -> Option<(Vec3, ([[i64; 2]; 4], [i64; 2]))> {
+) -> Option<([[i64; 2]; 4], [i64; 2])> {
     let node = tree.node(tree.handle(part)?)?;
     if node.parent() != Some(crew) {
         return None;
@@ -265,8 +264,7 @@ fn held_outline(
         turn: slot.orientation,
         ..*load
     };
-    let outline = sim::activity::carry::outline_at(&load, (centre, q), 0).ok()?;
-    Some((centre, outline))
+    sim::activity::carry::outline_at(&load, (centre, q), 0).ok()
 }
 
 /// How a crew held its part as a seating's track took it up ([`Engine`]'s `set_held`): the load as it was held, its
@@ -10329,8 +10327,7 @@ impl Engine {
                     .map(|s| s.sample)
                     .or_else(|| carry.hoist.map(|h| h.at))
                     .unwrap_or((c1, q1));
-                let (_, (ring, mut band)) =
-                    held_outline(tree, (*a, carry.board), &carry.load, (p, q))?;
+                let (ring, mut band) = held_outline(tree, (*a, carry.board), &carry.load, (p, q))?;
                 // Once the load is above its landing the approach sees the
                 // remaining descent, even before the underside reaches it.
                 if let Some(h) = carry.hoist.filter(|_| carry.lowering())
@@ -10345,33 +10342,30 @@ impl Engine {
         // #8776: a part being set in, or on its way back from it, is still in its crew's hands, at the pose the step's
         // own check keeps occupied ([`CarryJoint`]). A put that a body in the way turns back is asked again and again:
         // were the part left out while each try lasts, a walker going round the crew would head back at it on every
-        // try. It is told as standing: a set-in goes slowly, and the way round is found anew each tick.
+        // try. It is told as standing: a set-in goes slowly, and the way round is found anew each tick. Its points are
+        // its own outline's: a part held across its carriers' line has bounds that reach over a body beside it.
+        // A part whose way back is stopped is left out: the body it waits for stands nearer than a walker keeps from
+        // a load, and has to be free to walk off. The step's check still lets nobody into the part.
         for (key, s) in self.asm.iter().flat_map(|asm| asm.fitting()) {
-            let Some((load, ..)) = self.set_held.get(&key) else {
+            let Some((load, ..)) = self.set_held.get(&key).filter(|_| !s.stopped()) else {
                 continue;
             };
-            let (p, q) = s.checked.1;
-            let (Ok((plan, _)), Ok(d), Some((centre, outline))) = (
-                load.as_held(),
-                q.rotate(Vec3::new(1 << 20, 0, 0)),
-                held_outline(tree, (key, s.part), load, (p, q)),
-            ) else {
+            let Some(outline) = held_outline(tree, (key, s.part), load, s.checked.1) else {
                 continue;
             };
-            let l = apart(Vec3::new(d.x, 0, d.z), Vec3::ZERO).max(1);
-            let h = [d.x, d.z].map(|v| {
-                i64::try_from(i128::from(v) * i128::from(plan.half_length) / i128::from(l))
-                    .unwrap_or(0)
-            });
+            let [a, b, c1, d] = outline.0;
+            let mid = |p: [i64; 2], q: [i64; 2]| [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+            let (ab, bc) = (sim::reach::flat(a, b), sim::reach::flat(b, c1));
+            let (ends, across) = match ab >= bc {
+                true => ((mid(b, c1), mid(d, a)), bc),
+                false => ((mid(a, b), mid(c1, d)), ab),
+            };
             let mut visible = sim::host::Carried::new(
                 s.part,
                 s.ground,
-                (
-                    [centre.x + h[0], centre.z + h[1]],
-                    [centre.x - h[0], centre.z - h[1]],
-                ),
-                plan.half_width,
-                p.y - load.carried,
+                ends,
+                across / 2,
+                s.checked.1.0.y - load.carried,
                 Vec3::ZERO,
                 s.workers()
                     .into_iter()
