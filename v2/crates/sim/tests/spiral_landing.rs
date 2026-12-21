@@ -5,8 +5,8 @@
 //! all along the stair and on the landings; both arrive.
 //!
 //! The two walkers do come inside each other's room: the wall beside a landing turns a walker's step toward the other.
-//! That is #9192's to end; here it is counted, and may happen no more often than it does today ([`CLOSE`]). One
-//! carried along a flight keeps its room from the third, who stands by the opening (#9112).
+//! That is #9192's to end; here it is counted, and may happen no more often and no nearer than it does today ([`CLOSE`],
+//! [`NEAREST`]). One carried along a flight keeps its room from the third, who stands by the opening (#9112).
 //!
 //! What holds a body there is the floor's own ground: a floor is cut a body's radius and `ground::MARGIN` inside its
 //! outline (`sim::ground`), open rail or not, and the mover never leaves that ground; on a flight a body is carried
@@ -41,8 +41,11 @@ const SEAM: f64 = 150_000.0;
 /// slack (`skills::route`).
 const ROOM: i64 = 2 * skills::route::ROOM + skills::route::SLACK - 1_000;
 
-/// How many of the meetings came inside [`ROOM`] when the test was written. Not a goal: #9192 is to bring it to none.
-const CLOSE: usize = 42;
+/// How many of the meetings come inside [`ROOM`]. Not a goal: #9192 is to bring it to none. It was 42 before #9112: on the
+/// tower the two now wait for the third, who stands by the opening, and so ten more of them meet on the landing.
+const CLOSE: usize = 52;
+/// How near the two come in the nearest of those meetings, before #9112 and since: none may be nearer.
+const NEAREST: i64 = 260_000;
 
 /// How far `p` lies from `ring`'s edge, µm, and whether it is inside.
 fn edge(ring: &[[i64; 2]], p: Vec3) -> (f64, bool) {
@@ -367,6 +370,12 @@ fn faults_of(
                 passed / 1000
             ));
         }
+        if met < NEAREST {
+            out.insert(format!(
+                "{what}, {size:?}: two walkers {} mm apart",
+                met / 1000
+            ));
+        }
         if met < ROOM {
             close.fetch_add(1, Ordering::Relaxed);
             println!(
@@ -421,7 +430,7 @@ fn i8772_nobody_steps_off_the_side_between_two_spiral_flights() {
     println!("CLOSE {close}");
     assert!(
         close <= CLOSE,
-        "{close} meetings inside the room, {CLOSE} when the test was written"
+        "{close} meetings inside the room, {CLOSE} at most"
     );
 }
 
