@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { failedTests, body } from './nightly-report.mjs';
+import { failedTests, body, redJobs } from './nightly-report.mjs';
 
 test('failed tests are read from cargo, node TAP and node spec lines, once each', () => {
   const log = [
@@ -25,4 +25,15 @@ test('the comment names each failed job and its tests, a long list cut at 20', (
   assert.match(text, /- \[packages\]\(u2\): no test named/);
   assert.match(text, /`t19`, and 3 more/);
   assert.doesNotMatch(text, /`t20`/);
+});
+
+test('#9136: a job that failed or was cut off at its time limit is named; ci-ok, a green run and one that stood down are not', () => {
+  const job = (name, conclusion) => ({ name, conclusion });
+  // The daily run of 17 Dec: one leg ran into its 45-minute limit, which GitHub calls cancelled, and nothing was posted.
+  const cut = [job('scope', 'success'), job('v2-sim', 'success'), job('v2-facts-sim-1', 'cancelled'), job('group-check', 'skipped'), job('ci-ok', 'failure')];
+  assert.deepEqual(redJobs(cut).map(j => j.name), ['v2-facts-sim-1']);
+  const failed = [job('scope', 'success'), job('v2-worldd-nightly', 'failure'), job('web-0', 'timed_out'), job('ci-ok', 'failure')];
+  assert.deepEqual(redJobs(failed).map(j => j.name), ['v2-worldd-nightly', 'web-0']);
+  assert.deepEqual(redJobs([job('scope', 'success'), job('repo', 'success'), job('ci-ok', 'success')]), []);
+  assert.deepEqual(redJobs([job('scope', 'cancelled'), job('repo', 'cancelled'), job('smoke', 'cancelled'), job('ci-ok', 'failure')]), []);
 });
