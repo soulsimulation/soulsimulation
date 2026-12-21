@@ -1733,11 +1733,12 @@ impl Engine {
         }
     }
 
-    /// Pick stock for the first ready place that can be served. Within that place prefer the nearest
-    /// loose admitted part on the members' ground that nobody else stands over (#8143): one a body stands
-    /// over cannot be lifted now, so the next is taken, and with no other the place waits, naming the body. One
-    /// somebody stands on, on a floor it holds, is taken when there is no other: they are walked off it, or named
-    /// ([`Engine::member_stock_clearance`]).
+    /// Pick stock for the first ready place that can be served. Within that place prefer the loose admitted part on the
+    /// members' ground nearest to the place itself (#7767), wherever its builders stand: a part fetched from beyond the
+    /// build leaves the place there with one that has to come past what stands. Of two as near, the one nearer to the
+    /// first free builder. One that somebody else stands over cannot be lifted now, so the next is taken, and with no
+    /// other the place waits, naming the body (#8143). One somebody stands on, on a floor it holds, is taken when there
+    /// is no other: they are walked off it, or named ([`Engine::member_stock_clearance`]).
     /// Re-read the plan and the stock on every pass.
     fn build_stations(
         &self,
@@ -1834,6 +1835,10 @@ impl Engine {
             .or_else(|| Some((*on.first()?, true)))
         };
         let mut over: BTreeMap<Id, Option<(Id, bool)>> = BTreeMap::new();
+        let places = tree
+            .handle(plan)
+            .and_then(|h| sim::ground::scene::slot_points(tree, h, gh).ok())
+            .unwrap_or_default();
         Self::select_candidate(&ready, |slot| {
             // #8717 part 1b: a place passed over is not served; its reason is the build's when no other place is.
             if let Some(said) = asm.skipped(plan, slot) {
@@ -1846,6 +1851,11 @@ impl Engine {
                 .and_then(|k| k.slots.get(&slot))
                 .ok_or_else(|| refusal("slot.unknown", slot.to_string()))?;
             let mut absent = refusal("member.part-missing", format!("place {slot}"));
+            // A place whose plan gives it no point is measured from its first builder.
+            let to = places
+                .iter()
+                .find(|(s, _)| *s == slot)
+                .map_or(origin, |(_, at)| *at);
             let mut stock: Vec<_> = tree
                 .children(gh)
                 .unwrap_or(&[])
@@ -1866,26 +1876,23 @@ impl Engine {
                         return None;
                     }
                     let pos = n.place()?.position;
-                    let distance = (i128::from(origin.x) - i128::from(pos.x))
-                        .unsigned_abs()
-                        .pow(2)
-                        .saturating_add(
-                            (i128::from(origin.z) - i128::from(pos.z))
-                                .unsigned_abs()
-                                .pow(2),
-                        );
+                    let from = |at: Vec3| {
+                        let sq =
+                            |a: i64, b: i64| (i128::from(a) - i128::from(b)).unsigned_abs().pow(2);
+                        sq(at.x, pos.x).saturating_add(sq(at.z, pos.z))
+                    };
                     // After a lay the carry's ordinary goal is over. Prefer stock already
                     // admitted for this raise over a second pickup.
                     let ready = self
                         .raise_here(tree, ground, (plan, slot), n.id(), origin)
                         .is_ok_and(|v| v.is_some());
-                    Some(((!ready, distance), n.id(), *h, load))
+                    Some(((!ready, from(to), from(origin)), n.id(), *h, load))
                 })
                 .collect();
             stock.sort_unstable_by_key(|(d, id, _, _)| (*d, *id));
             let (mut picked, mut stood_on, mut blocked) = (None, None, None);
             for one in stock {
-                let ((carried, _), part, h, load) = one;
+                let ((carried, ..), part, h, load) = one;
                 let who = tree
                     .node(h)
                     .and_then(|n| n.place())

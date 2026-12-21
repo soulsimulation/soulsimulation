@@ -871,11 +871,29 @@ fn i8774_a_member_with_an_act_of_its_own_on_the_sheet_does_not_hold_up_the_other
     assert_eq!(y.hands[2].sequence, asked, "with no command of its own");
 }
 
-/// #8143: somebody who did not join stands on the loose sheet nearest to its place. The build takes the other, on the far
-/// side of the bay, no place is passed over for it, and the one who stands there is not moved.
+/// #7767: two loose sheets fit the place, and the first free builder stands beside the farther one. The build brings the
+/// one nearest to the place.
 #[test]
-fn i8143_a_sheet_somebody_stands_on_is_left_for_another() {
-    let (mut y, site, stock, _) = prepared("i8143-on", "s1", 4_700, S1_Z, 2, None, false);
+fn i7767_a_place_takes_the_part_nearest_to_itself_not_to_its_builder() {
+    let (mut y, site, stock, _) = prepared("i7767-near", "s1", 4_700, S1_Z, 2, None, false);
+    let farther = another(&y, stock, -6_500);
+    y.walk(
+        &[(0, (-6_500, S1_Z + 1_500)), (1, (-6_500, S1_Z - 1_500))],
+        "both builders beside the farther sheet",
+    );
+    join(&mut y, site, &[0, 1], 2);
+    let slot = y.slots["s1"];
+    until(&y.w, || {
+        in_slot(served_copy(&y.w).0.tree(), site, slot).is_some()
+    });
+    let (copy, _) = served_copy(&y.w);
+    assert_eq!(in_slot(copy.tree(), site, slot), Some(stock));
+    assert_eq!(where_is(&y.w, farther).0, Some(y.w.ground));
+}
+
+/// A second loose part of the kind of `stock`, which is the only one, put on the ground `x` mm along from the bay by a
+/// creator's edit.
+fn another(y: &Yard, stock: Id, x: i64) -> Id {
     let (copy, _) = served_copy(&y.w);
     let loose = || {
         let (copy, _) = served_copy(&y.w);
@@ -890,13 +908,13 @@ fn i8143_a_sheet_somebody_stands_on_is_left_for_another() {
     };
     assert_eq!(loose(), [stock]);
     let t = copy.tree();
-    let sheet = Op::Place {
+    let part = Op::Place {
         name: 1,
         kind: t.node(t.handle(stock).unwrap()).unwrap().kind().clone(),
         parent: Ref::Node(y.w.ground),
         at: Spot {
             slot: None,
-            position: y.at(-4_900, S1_Z),
+            position: y.at(x, S1_Z),
             orientation: Quat::IDENTITY,
             support: Support::Surface {
                 surface: y.w.ground,
@@ -907,8 +925,16 @@ fn i8143_a_sheet_somebody_stands_on_is_left_for_another() {
         fields: BTreeMap::new(),
     };
     let socket = y.w.dir.parent().unwrap().join("s");
-    super::super::member_wait::edit_more(&y.w, &socket, creator(0xe3), &[sheet]);
-    let other = loose().into_iter().find(|id| *id != stock).unwrap();
+    super::super::member_wait::edit_more(&y.w, &socket, creator(0xe3), &[part]);
+    loose().into_iter().find(|id| *id != stock).unwrap()
+}
+
+/// #8143: somebody who did not join stands on the loose sheet nearest to its place. The build takes the other, on the far
+/// side of the bay, no place is passed over for it, and the one who stands there is not moved.
+#[test]
+fn i8143_a_sheet_somebody_stands_on_is_left_for_another() {
+    let (mut y, site, stock, _) = prepared("i8143-on", "s1", 4_700, S1_Z, 2, None, false);
+    let other = another(&y, stock, -4_900);
     y.walk(&[(2, (4_700, S1_Z))], "Soul 3 onto the nearer sheet");
     let three = body_of(&y.w, y.w.souls[2]);
     let stood = body_at(&y.w, three);
