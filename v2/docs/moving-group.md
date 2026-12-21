@@ -129,6 +129,15 @@ is not done yet, nor is a crew taking a part out of its place on a floor (`crew-
 step would stand it, whatever node it stands on, and the bodies round it, those on its floor and those on another
 node within 1.5 m of its carriers' level (just inside a doorway), each carried into that frame. Positions written on
 two nodes are never compared as they are written.
+
+**Handover (#9123).** At the tick every one of a carry's carriers (its ends and its sides) stands on another floor
+than the one it works on, the carry is handed over to that floor: its track, the place it was last stopped at, its way
+and the outlines it began in are said in the new floor's frame in one transform, so nothing moves in the world; what it
+keeps from its carriers (span, sides' places, the hold off them) is no frame's and stays. The floor is kept on its node
+at once, so a set-down, a break-off and a restart land on that floor. Not while the node is on a lift's or a
+set-down's track. A member's step onto another floor is one the joint may take (a floor that stays put, level with the
+crew within 0.25 m), but the door stays held (`souls:crew-held-up`) until a crew's other members can follow through
+it (#9177): until then no served crew is split, and none is handed over.
 A load a restart set down (#5665) leaves no walk running: the front's walk, sent again by its gateway after the
 restart, is refused (`in-a-crew` while the load goes down, `crew.load-set-down` once it is down), each saying the load
 was set down by the world, with `try: activity:leave <crew>`; the crew's own next lift, take, put or set-down ends that.
