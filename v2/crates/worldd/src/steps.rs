@@ -4045,7 +4045,7 @@ enum ApproachWalk {
     Passage(crate::assembly::Walk, Refusal),
 }
 
-/// How much further from its plan than a crew a free thing may lie and still shut its way round, µm.
+/// How much further from its plan than a crew a thing may lie and still shut its way round, µm.
 const ABOUT_WAY: i64 = 5_000_000;
 
 enum ClearancePath {
@@ -4887,9 +4887,10 @@ impl Engine {
         Ok(asm.skip_no_way(tree, place, reason, joins, stood, about))
     }
 
-    /// What may shut the ways between `crew`, its leader's body `front`, and `plan`: the free things as near the plan as
-    /// the crew is, or up to [`ABOUT_WAY`] further, and the bodies on their ground that stand holding something.
-    fn about_way(
+    /// What may shut the ways between `crew`, its leader's body `front`, and `plan`: every thing at rest on their ground as
+    /// near the plan as the crew is, or up to [`ABOUT_WAY`] further, whatever its kind (a table that one body carries off
+    /// shuts a way as a crate does), and the bodies there that stand holding something.
+    pub(super) fn about_way(
         &self,
         tree: &Tree,
         c: &Controller,
@@ -4906,7 +4907,8 @@ impl Engine {
         let gh = tree.handle(ground).ok_or_else(stale)?;
         let things = (tree.children(gh).unwrap_or(&[]).iter())
             .filter_map(|h| tree.node(*h))
-            .filter(|n| n.slot().is_none() && self.loads.contains_key(plain(n.kind().as_str())))
+            .filter(|n| n.slot().is_none() && n.id() != plan)
+            .filter(|n| c.body(n.id()).is_none() && self.activities.everyone(n.id()).is_none())
             .filter(|n| n.place().is_some_and(|p| apart(p.position, site) <= far))
             .map(|n| n.id());
         let bodies = (self.standing(tree, c, crew, ground).into_iter())

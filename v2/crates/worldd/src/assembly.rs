@@ -1347,7 +1347,7 @@ struct Skipped {
 /// in the straight way. The place is tried again once one of these has moved.
 #[derive(Debug)]
 pub(crate) struct About {
-    /// The free things near the way, where each lay.
+    /// The things at rest near the way, where each lay.
     things: BTreeMap<Id, Option<Rested>>,
     /// The bodies that stood holding something, where each stood.
     bodies: Vec<(Id, Vec3)>,
@@ -1376,6 +1376,11 @@ impl About {
             moved: false,
             since: now,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn watched(&self) -> Vec<Id> {
+        self.things.keys().copied().collect()
     }
 
     /// Whether one of them has moved since, but by the crews of `plan`.
@@ -6391,7 +6396,7 @@ impl Assembly {
     /// [`MOVED_OFF`] or more from where it stood (`body_at`: where a body stands now), and any when a member has joined
     /// since (`joins`: the build's members now). One whose reason names neither a thing nor a body, or one of the
     /// build's own members, is tried again a minute on. One its crew had no way to (#6034) is tried again once anything
-    /// free about its way has moved, but by the build's own crews, or another place is filled or emptied: only a way that
+    /// at rest about its way has moved, but by the build's own crews, or another place is filled or emptied: only a way that
     /// stays as closed as it was is not tried again. Never by the ground's version. A plan that is gone keeps nothing.
     pub(crate) fn retry_skipped(
         &mut self,

@@ -711,6 +711,37 @@ mod tests {
         assert!(e.routes_asked().is_empty());
     }
 
+    /// Every thing at rest about the way of a crew that has none is watched, one that is no load as well: not a body, not
+    /// an activity, not the plan itself, and not the part the crew holds.
+    #[test]
+    fn whatever_lies_about_a_closed_way_is_watched() {
+        let (e, tree, c, crew, errand) = crew(&[]);
+        let ground = errand.goal.0;
+        let front = e.activities.members(crew).unwrap()[0].body;
+        let watched = |plan| {
+            let about = e.about_way(&tree, &c, crew, (front, plan), 0);
+            about.unwrap().watched()
+        };
+        let on_ground = tree.children(tree.handle(ground).unwrap()).unwrap();
+        let of_kind = |kind: &str| {
+            (on_ground.iter())
+                .filter_map(|h| tree.node(*h))
+                .find(|n| n.kind().as_str().starts_with(kind))
+                .unwrap()
+                .id()
+        };
+        assert!(e.loads.is_empty(), "nothing here is a load");
+        // The crew stands 1.5 m from the middle of the ground: a square lies there, a hall stands 62 m off.
+        let near = watched(ground);
+        assert!(near.contains(&of_kind("testworld:square")));
+        assert!(!near.contains(&of_kind("testworld:hall")), "far off");
+        assert!(!near.contains(&crew) && !near.contains(&errand.part));
+        assert!(near.iter().all(|t| c.body(*t).is_none()), "no body");
+        let plan = of_kind("mars:frame_stand");
+        let far = watched(plan);
+        assert!(far.contains(&of_kind("mars:rack_beam")) && !far.contains(&plan));
+    }
+
     /// #9201: a walk of the way that a body holds up is neither sent again nor searched again: the crew holds, and the
     /// walk is given up once it has held for as long as on a straight walk. The body gone by, it is sent again.
     #[test]
