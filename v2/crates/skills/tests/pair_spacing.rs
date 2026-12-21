@@ -39,9 +39,17 @@ struct Ground {
     /// Where a link ends on this ground, if one does (#9251).
     link: Option<Vec3>,
     /// How many times the walk has asked whether a point is in the way of it.
-    asked: std::cell::Cell<usize>,
+    asked_link: std::cell::Cell<usize>,
     fields: BTreeMap<u64, Value>,
     now: Micros,
+    /// The times the way to a point was asked.
+    asked: std::cell::Cell<u32>,
+    /// The way on from beside the middle line, short of this x, leads back to that line first.
+    gate: Option<i64>,
+    /// The way to a point on the middle line is answered a tick after it is asked for, as a world does that looks for
+    /// ways off its clock: until then with the walker's own place. The point asked for last, when, and whether its way
+    /// is known.
+    late: Option<std::cell::Cell<(Vec3, Micros, bool)>>,
 }
 
 impl Ground {
@@ -59,9 +67,12 @@ impl Ground {
             width: i64::MAX,
             wall: i64::MIN,
             link: None,
-            asked: std::cell::Cell::new(0),
+            asked_link: std::cell::Cell::new(0),
             fields: BTreeMap::new(),
             now: 0,
+            asked: Default::default(),
+            gate: None,
+            late: None,
         }
     }
 }
@@ -84,11 +95,30 @@ impl Host for Ground {
     }
     fn ask(&self, q: &Ask) -> Option<Answer> {
         match q {
-            Ask::Toward { to, .. } => Some(Answer::Point(Vec3::new(
-                to.x.max(self.wall),
-                0,
-                to.z.clamp(-self.width, self.width),
-            ))),
+            Ask::Toward { to, .. } => {
+                self.asked.set(self.asked.get() + 1);
+                if let Some(late) = self.late.as_ref().filter(|_| to.z == 0) {
+                    let (goal, at, known) = late.get();
+                    let same = goal == *to && self.now - at <= TICK;
+                    let known = same && (known || at < self.now);
+                    late.set((*to, self.now, known));
+                    if !known {
+                        return Some(Answer::Point(self.at));
+                    }
+                }
+                if self
+                    .gate
+                    .is_some_and(|x| self.at.x < x && to.x > x + 1_000_000)
+                    && self.at.z.abs() > 200_000
+                {
+                    return Some(Answer::Point(Vec3::new(self.at.x - 1_200_000, 0, 0)));
+                }
+                Some(Answer::Point(Vec3::new(
+                    to.x.max(self.wall),
+                    0,
+                    to.z.clamp(-self.width, self.width),
+                )))
+            }
             Ask::Near { radius } => Some(Answer::Near(
                 std::iter::once(self.other)
                     .chain(self.second)
@@ -103,7 +133,7 @@ impl Host for Ground {
         self.apart
     }
     fn in_passage(&self, at: Vec3, more: i64) -> bool {
-        self.asked.set(self.asked.get() + 1);
+        self.asked_link.set(self.asked_link.get() + 1);
         self.link.is_some_and(|l| gap(at, l) < 700_000 + more)
     }
     fn set_timer(&mut self, _: Micros, _: Name) -> Id {
@@ -443,11 +473,97 @@ fn i9251_a_walk_held_in_a_links_way_never_ends_there_stepping_back() {
                 }
                 g.now += TICK;
             }
-            let asked = g.asked.get() / ticks;
+            let asked = g.asked_link.get() / ticks;
             if asked > 45 {
                 wrong.push(format!("{what}: {asked} asks a tick"));
             }
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// #9252: one stands in the only way on, a strip with no room to pass, far short of the goal. The walker tries a few
+/// times and then stands before it, for the world to say so: it does not go to and fro.
+#[test]
+fn a_walker_whose_only_way_is_shut_stands_and_does_not_pace() {
+    let mut ground = Ground::new(1, x(0), x(4_000_000), Some(560_000));
+    ground.width = 100_000;
+    let mut route = sent(x(20_000_000));
+    let mut moved = Vec::new();
+    for _ in 0..600 {
+        let from = ground.at;
+        assert_eq!(
+            route.step(&mut ground),
+            Progress::Going,
+            "far from its goal"
+        );
+        ground.now += TICK;
+        moved.push(gap(from, ground.at));
+    }
+    let late: i64 = moved[300..].iter().sum();
+    println!("in its last 15 s it moved {late} um, at {:?}", ground.at);
+    assert!(late <= 50_000, "it stands: {late} um in 15 s");
+    assert!(
+        ground.at.x > 3_000_000,
+        "before the one in its way: {:?}",
+        ground.at
+    );
+}
+
+/// #9252: the same way shut, with another body beside it that moves on every tick, so what was tried never stands. A way
+/// is still looked for only once in [`DETOUR_AFTER`] ticks held, not on every tick.
+#[test]
+fn bodies_that_keep_moving_do_not_make_a_walker_search_on_every_tick() {
+    let mut asked = [0; 2];
+    for (n, moves) in [false, true].into_iter().enumerate() {
+        let mut ground = Ground::new(1, x(0), x(4_000_000), Some(560_000));
+        ground.width = 100_000;
+        let mut route = sent(x(20_000_000));
+        for t in 0..600 {
+            if moves {
+                let side = if t % 2 == 0 { 20_000 } else { 0 };
+                ground.second = Some(Near {
+                    id: id(9),
+                    position: Vec3::new(4_600_000 + side, 0, 0),
+                    velocity: Vec3::new(400_000, 0, 0),
+                });
+            }
+            assert_eq!(route.step(&mut ground), Progress::Going);
+            ground.now += TICK;
+        }
+        asked[n] = ground.asked.get();
+    }
+    println!(
+        "asked the way in 600 ticks: all still {}, one moving {}",
+        asked[0], asked[1]
+    );
+    // One a tick for the way itself; a search asks of 24 points beside the body at the most.
+    let most = 600 + 600 / DETOUR_AFTER * 30;
+    assert!(asked[1] <= most, "{} asks, at most {most}", asked[1]);
+}
+
+/// #9252: two stand side by side across the middle of a way, and from beside it the ground's way on leads back to the
+/// middle first, as between two sheets lying there. Followed, it would lead to where the two held it. It is not followed
+/// until the walker is past them, also where the way on is answered a tick late.
+#[test]
+fn a_way_on_that_leads_back_is_not_followed_until_the_body_is_passed() {
+    for (me, late) in [(1, false), (2, false), (1, true), (2, true)] {
+        let mut ground = Ground::new(me, x(0), Vec3::new(4_000_000, 0, -300_000), Some(560_000));
+        ground.late = late.then(Default::default);
+        ground.second = Some(Near {
+            id: id(9),
+            position: Vec3::new(4_000_000, 0, 300_000),
+            velocity: Vec3::ZERO,
+        });
+        ground.gate = Some(4_000_000);
+        let mut route = sent(x(8_000_000));
+        let mut ticks = 0;
+        while route.step(&mut ground) == Progress::Going && ticks < 600 {
+            ground.now += TICK;
+            ticks += 1;
+        }
+        println!("{ticks} ticks, late answers {late}, at {:?}", ground.at);
+        assert!(gap(ground.at, x(8_000_000)) <= ON_SPOT, "{:?}", ground.at);
+        assert!(ticks <= 115 + 80, "8 m are 115 ticks: {ticks}");
+    }
 }
