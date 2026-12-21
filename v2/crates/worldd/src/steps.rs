@@ -4706,18 +4706,19 @@ impl Engine {
                             })
                         })
                     };
+                    // Given up only once the walk asked again from where the crew stands is the same walk (below):
+                    // another approach from here is walked first.
                     match by {
                         Some((id, p, _)) if clear((id, p)) => {
                             self.held_by.remove(&crew);
+                            self.held_over.remove(&crew);
                             self.build_waits.remove(&crew);
                         }
-                        Some((id, _, since)) if now - since < LED_SAID => {
-                            self.held_by.insert(crew, (id, Some(since)));
-                        }
-                        _ => {
+                        _ if self.held_over.remove(&crew) => {
                             self.held_by.remove(&crew);
                             given_up = Some((*at, r.clone()));
                         }
+                        _ => {}
                     }
                 }
                 Some(BuildWait::Off {
@@ -5060,6 +5061,16 @@ impl Engine {
                 return Ok(None);
             }
             Some(BuildWait::Held(join, at, _)) if (*join, *at) == (m.intent, point) => {
+                // #9201: the same walk again would be held up again. For a body that may go by the crew holds up to
+                // [`LED_SAID`]; else, and after that, the walk is given up on the next pass.
+                match self.held_by.get(&crew).copied() {
+                    Some((id, since)) if now - since.unwrap_or(now) < LED_SAID => {
+                        self.held_by.insert(crew, (id, Some(since.unwrap_or(now))));
+                    }
+                    _ => {
+                        self.held_over.insert(crew);
+                    }
+                }
                 return Ok(None);
             }
             _ => {}
