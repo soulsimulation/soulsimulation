@@ -1814,7 +1814,24 @@ fn feed_out(
             continue;
         };
         let fx = &fixed;
-        let clear = |_: &Tree, a, b| sim::activity::carry::node_way(fx, &held, floor, a, b);
+        // Each leg is swept as a way out of a place is (#8511): seated, the part touches what bears it, and what
+        // it is seated in is not in its way.
+        let Some((material, _)) = installed(tree, loads, ground, part) else {
+            continue;
+        };
+        let material = material.seen_from(floor);
+        let seat = t.from;
+        let clear = |_: &Tree, a: (Vec3, replica::pose::Quat), b: (Vec3, replica::pose::Quat)| {
+            let (place, hands) = if b == seat { (b, a) } else { (a, b) };
+            match sim::assembly::straight(&material, &held, floor, place, hands)? {
+                None => Ok(()),
+                Some(_) => Err(crate::assembly::way_blocked(
+                    None,
+                    "would pass through what is installed on its way out",
+                )
+                .refusal),
+            }
+        };
         let bears =
             |_: &Tree, at| sim::activity::carry::node_bears(fx, &held, floor, at).unwrap_or(false);
         let walk = |_: &Tree, body: Id, a: Vec3, b: Vec3| {
