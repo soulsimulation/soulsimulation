@@ -316,6 +316,9 @@ pub struct Route {
     /// The bodies that came head-on at this one while they stayed near (#9192): one that then steps aside to wait
     /// for it to give way has still come through, so both go on reading the same order.
     met: Vec<Id>,
+    /// The still bodies it squeezes past (#9192): each stood between it and a wall, with no way round it and nobody to
+    /// give way; until that body moves or is no longer near.
+    squeezes: Vec<Id>,
     /// Each body near, where it was first seen since it came near.
     seen: Vec<(Id, Vec3)>,
     /// The line of the ground edge it slid along lately, and the ticks it is still taken to be there.
@@ -403,6 +406,7 @@ impl Route {
             rounded: Vec::new(),
             offered: Vec::new(),
             met: Vec::new(),
+            squeezes: Vec::new(),
             seen: Vec::new(),
             slide: None,
             short: false,
@@ -1525,6 +1529,9 @@ impl Skill for Route {
         }
         self.vain.retain(|id| near.iter().any(|n| n.id == *id));
         self.met.retain(|id| near.iter().any(|n| n.id == *id));
+        self.squeezes.retain(|id| {
+            (near.iter()).any(|n| n.id == *id && n.velocity.x == 0 && n.velocity.z == 0)
+        });
         let was = std::mem::take(&mut self.seen);
         self.seen = near
             .iter()
@@ -1580,6 +1587,7 @@ impl Skill for Route {
         let goal = (leg.link.is_none() && self.leg + 1 == self.legs.len()).then_some(leg.to);
         let squeezed = |n: &Near| {
             given.contains(&n.id)
+                || self.squeezes.contains(&n.id)
                 || (past.as_ref().is_some_and(|ids| ids.contains(&n.id))
                     && n.velocity.x == 0
                     && n.velocity.z == 0
@@ -1719,7 +1727,15 @@ impl Skill for Route {
                 Some((v, q)) if v == step => q,
                 _ => host.step_position(walking(step), self.tick),
             };
-            match turned_into(p, step, q, self.tick, &near, keeps) {
+            // Past a body it squeezes past, the turned step keeps the least a squeeze keeps.
+            let turned = |n: &Near| {
+                if self.squeezes.contains(&n.id) {
+                    keeps(n).min(tries(apart(n))[2])
+                } else {
+                    keeps(n)
+                }
+            };
+            match turned_into(p, step, q, self.tick, &near, turned) {
                 Some(id) => {
                     let k = self.walled.filter(|(i, _)| *i == id).map_or(0, |(_, k)| k);
                     self.walled = Some((id, k + 1));
@@ -2144,6 +2160,16 @@ impl Skill for Route {
                             });
                         } else if waits_first {
                             // It stands: the other walks back.
+                        } else if way.is_none()
+                            && walled.is_some()
+                            && b.velocity.x == 0
+                            && b.velocity.z == 0
+                        {
+                            // Between a wall and a body that stands, no way round it and nobody to give way: only
+                            // now a squeeze past it, as wide of it as the ground leaves.
+                            if !self.squeezes.contains(&b.id) {
+                                self.squeezes.push(b.id);
+                            }
                         } else if let Some((s, back, exit)) = way {
                             // #7557: stepping back again from the same body at rest on its last leg, no nearer its
                             // goal: the crowd at rest is as near as it gets. It ends here, or walks out of the rooms
