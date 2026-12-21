@@ -419,7 +419,7 @@ fn a_blocked_return_keeps_an_ordinary_leave_until_the_load_is_safe() {
 }
 
 #[test]
-fn a_blocked_return_defers_a_disconnected_carriers_departure() {
+fn a_blocked_return_is_given_up_before_its_disconnected_carrier_is_gone() {
     blocked_return("fit-block-gone", Departure::Gone, false);
 }
 
@@ -610,7 +610,7 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
     if matches!(departure, Departure::Long) {
         // #7793: held where it is for a minute, the way back is given up there: the beam is set down where it is,
         // at rest on the ground and level, by name, clear of the one who stood in its way; its crew is free again.
-        pass(&y.w, Duration::from_secs(60));
+        pass(&y.w, Duration::from_secs(70));
         let (parent, _, at) = where_is(&y.w, stock);
         let whys: Vec<String> = logged(&y.w)
             .iter()
@@ -626,6 +626,10 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
             paused.0
         );
         assert_eq!(parent, Some(y.w.ground), "set down on the ground");
+        assert!(
+            (0..300_000).contains(&at.y),
+            "at rest on the ground, not under it and not in the air: {at:?}"
+        );
         assert!(
             whys.iter().any(|w| w.contains("way-back-held")),
             "the world says why: {whys:?}"
@@ -643,13 +647,6 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
             BTreeMap::new(),
             "a carrier leaves",
         );
-        y.ok(
-            0,
-            "activity:leave",
-            crew,
-            BTreeMap::new(),
-            "the other leaves",
-        );
         return;
     }
     match departure {
@@ -658,6 +655,31 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
         Departure::Gone => {
             disconnect(&mut y, crew, soul);
             pass(&y.w, Duration::from_micros(worldd::away::GONE_AFTER as u64));
+            // #7793: a way back is held a minute at most, and a Soul is gone after two: the beam is set down where
+            // it was held, by name, before its disconnected carrier is taken out. Nothing is left waiting on it.
+            let (parent, _, at) = where_is(&y.w, stock);
+            let said = logged(&y.w)
+                .iter()
+                .flat_map(|p| p.effects.iter())
+                .flat_map(|e| e.events.iter().flatten())
+                .any(|ev| {
+                    ev.name.as_str() == "souls:carry-set-down"
+                        && ev.fields.get(&3)
+                            == Some(&Value::Text(Name::new("souls:way-back-held").unwrap()))
+                });
+            println!(
+                "gone: the beam under {parent:?} at {at:?}; crew members {:?}; leaves kept {}",
+                tree_members(&y.w, crew),
+                pending(&y).len()
+            );
+            assert_eq!(parent, Some(y.w.ground), "set down on the ground");
+            assert!(
+                (0..300_000).contains(&at.y),
+                "at rest on the ground: {at:?}"
+            );
+            assert!(said, "the world said why");
+            assert!(pending(&y).is_empty(), "no leave is kept waiting");
+            return;
         }
     }
     pass(&y.w, Duration::from_secs(35));

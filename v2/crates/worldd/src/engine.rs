@@ -793,6 +793,8 @@ pub struct Engine {
     fed_outs: std::collections::BTreeSet<Id>,
     /// #7793: by take-apart crew, the place one of it was last told to stand at, where it stood then, and since when.
     pub(crate) told_walks: BTreeMap<Id, (Vec3, Vec3, Micros)>,
+    /// #7793: by take-apart crew, how many places for laying its part down it has given up.
+    pub(crate) lay_tries: BTreeMap<Id, usize>,
     /// The crews whose take is on its track into their hands (#5067): their holds are said in the phase `souls:lift`
     /// until the track ends (`souls:lifted`), then `souls:carry`, the part in their hands.
     take_lifting: BTreeSet<Id>,
@@ -3387,6 +3389,7 @@ impl Engine {
             ways_out: BTreeMap::new(),
             fed_outs: std::collections::BTreeSet::new(),
             told_walks: BTreeMap::new(),
+            lay_tries: BTreeMap::new(),
             joining: None,
             library: crate::moves::library().unwrap_or_else(|r| {
                 eprintln!("worldd: no moves for activities: {r}");
@@ -7931,8 +7934,11 @@ impl Engine {
                 self.header.clone(),
                 self.rules.clone(),
             );
-            let at = given_up.unwrap_or(s.start);
-            carry.track.push((now, at.0, at.1));
+            // Given up on its way (#7793), its node is not at the height it is carried at: it has no sample, and goes
+            // down from where it is to its carriers' floor.
+            if given_up.is_none() {
+                carry.track.push((now, s.start.0, s.start.1));
+            }
             carry.span = s.span;
             // Its side carriers keep their places, as they kept their grips (#5067).
             carry.sides = self.set_sides.remove(&activity).unwrap_or_default();
@@ -7977,10 +7983,11 @@ impl Engine {
                 Some(_) => "souls:way-back-held",
                 None => "souls:carriers-apart",
             };
-            let Some(mut carry) = self.kept_over(c, tree, carry, None, why, w) else {
+            let here = given_up.map(|at| (at, Some(s.start.0.y - carry.load.carried)));
+            let Some(mut carry) = self.kept_over(c, tree, carry, here, why, w) else {
                 continue;
             };
-            match self.broke_off(&mut carry, tree, now, None, why, Some(s.by)) {
+            match self.broke_off(&mut carry, tree, now, here, why, Some(s.by)) {
                 Ok(()) => {
                     if carry.lowering() {
                         self.carries.insert(activity, carry);

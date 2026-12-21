@@ -341,6 +341,9 @@ struct ClearanceRejection {
 /// How long a take-apart's crew is walked to a place it was told before the build says it is not getting there.
 const TOLD_WALK_WAIT: Micros = 10_000_000;
 
+/// How far beside where it lay a part taken down is laid, in mm across its line, tried in this order.
+const LAY_BESIDE: [i64; 7] = [0, 250, -250, 500, -500, 750, -750];
+
 impl ClearanceRejection {
     /// Called only after the new chord passed the current static and body checks.
     fn can_retry(&self, ground_version: u64) -> bool {
@@ -411,6 +414,7 @@ impl Engine {
         }
         self.build_waits.retain(|a, _| active(a));
         self.told_walks.retain(|a, _| self.activities.started(*a));
+        self.lay_tries.retain(|a, _| self.activities.started(*a));
         self.joined_clearances.retain(|a, _| active(a));
         if candidates.is_empty() {
             return;
@@ -515,6 +519,8 @@ impl Engine {
                 ) {
                     eprintln!("worldd: a part taken down was not taken off its crew: {r}");
                 }
+                self.lay_tries.remove(&a);
+                self.told_walks.remove(&a);
                 self.collect(None);
                 continue;
             }
@@ -3975,6 +3981,21 @@ impl Engine {
     /// asked as each member in turn; one told where to stand walks there, and the refusal is the build's wait
     /// otherwise. Its part in hand: the crew walks to where the part lay ([`sim::activity::carry::origin`]) and
     /// puts it on the ground there. The withdrawal and the put are the engine's own, judged as any crew's.
+    /// Whether take-apart crew `crew`, bound for `point` with its first member at `feet`, has been bound there from
+    /// the same place for more than [`TOLD_WALK_WAIT`]. Another place or another point starts the count again.
+    fn takes_held_up(&mut self, crew: Id, point: Vec3, feet: Vec3, now: Micros) -> bool {
+        let (_, _, since) = *self
+            .told_walks
+            .entry(crew)
+            .and_modify(|t| {
+                if t.0 != point || apart(t.1, feet) > crate::bodies::ON_PLACE {
+                    *t = (point, feet, now);
+                }
+            })
+            .or_insert((point, feet, now));
+        now - since > TOLD_WALK_WAIT
+    }
+
     fn member_takes(
         &mut self,
         tree: &Tree,
@@ -4019,13 +4040,33 @@ impl Engine {
             }
             return Ok(Some(ApproachWalk::Lead(m, ground, goal, face)));
         }
-        if hands.iter().any(|h| {
-            busy(crew, h.body)
-                || b.asking(h.body)
-                || b.moving(h.body).is_some()
-                || c.body(h.body).is_none_or(|p| p.linear != Vec3::ZERO)
-                || c.input(h.body).is_none_or(|v| v.velocity != Vec3::ZERO)
-        }) {
+        let asked = hands
+            .iter()
+            .any(|h| busy(crew, h.body) || b.asking(h.body) || b.moving(h.body).is_some());
+        if asked
+            || hands.iter().any(|h| {
+                c.body(h.body).is_none_or(|p| p.linear != Vec3::ZERO)
+                    || c.input(h.body).is_none_or(|v| v.velocity != Vec3::ZERO)
+            })
+        {
+            // Its part in hand, no walk of it under way, and its first member no nearer anything for ten seconds
+            // (one of it is kept from its place in the carry): the crew sets the part down where it is. The engine
+            // judges where it lands as for any crew, and a refusal is the build's wait. Never a crew standing with
+            // a part in hand and no word.
+            // Counted while none of the crew moves: from the sum of where its members stand.
+            let all = hands
+                .iter()
+                .filter_map(|h| stands(c, h.body).ok())
+                .fold(Vec3::ZERO, |a, (_, p)| Vec3::new(a.x + p.x, 0, a.z + p.z));
+            if !asked
+                && self.carries.contains_key(&crew)
+                && self.takes_held_up(crew, Vec3::ZERO, all, now)
+            {
+                let a = at_member(&m, crew, Verb::SetDown, BTreeMap::new());
+                let c = &mut b.runner.controller;
+                self.act(tree, c, &mut b.slots, &b.town, &a, now)?;
+                self.told_walks.remove(&crew);
+            }
             return Ok(None);
         }
         let n = tree
@@ -4066,16 +4107,7 @@ impl Engine {
                         check_delta(feet, point)?;
                         // Told the same place for ten seconds and no nearer it: the build says so, by the refusal
                         // that names who stands where. Never a walk asked over and over with no word.
-                        let (_, _, since) = *self
-                            .told_walks
-                            .entry(crew)
-                            .and_modify(|t| {
-                                if t.0 != point || apart(t.1, feet) > crate::bodies::ON_PLACE {
-                                    *t = (point, feet, now);
-                                }
-                            })
-                            .or_insert((point, feet, now));
-                        if now - since > TOLD_WALK_WAIT {
+                        if self.takes_held_up(crew, point, feet, now) {
                             return Err(told.refusal);
                         }
                         let face = sim::activity::carry::yaw_toward([middle.x - x, middle.z - z])?;
@@ -4096,13 +4128,43 @@ impl Engine {
             })?;
         let (center, turn) = carry.load.lying((lay.position, lay.orientation))?;
         let (at, face) = guide(carry, center, turn)?;
-        let at = Vec3::new(at.x, front.y, at.z);
+        // Where it lay, or beside it: a place the crew is not getting to in ten seconds (another part lies there
+        // now, or beside it) is given up for the next one across the part's line, 250 mm further each side in turn.
+        let tried = self.lay_tries.get(&crew).copied().unwrap_or(0);
+        let Some(off) = LAY_BESIDE.get(tried).copied() else {
+            return Err(refusal(
+                "member.lay-blocked",
+                format!(
+                    "{} cannot be laid where it lay, nor up to {} mm beside it: its crew holds it",
+                    show(stock),
+                    LAY_BESIDE.iter().copied().max().unwrap_or(0)
+                ),
+            ));
+        };
+        let along = [at.x - center.x, at.z - center.z];
+        let long = (i128::from(along[0]).pow(2) + i128::from(along[1]).pow(2))
+            .isqrt()
+            .max(1);
+        let across = |d: i64| (i128::from(d) * i128::from(off) * 1000 / long) as i64;
+        let shift = [across(-along[1]), across(along[0])];
+        let at = Vec3::new(at.x + shift[0], front.y, at.z + shift[1]);
         if apart(front, at) <= skills::route::AT_SPOT {
-            let point = [lay.position.x, front.y, lay.position.z].map(replica::sky::int);
+            let point = [
+                lay.position.x + shift[0],
+                front.y,
+                lay.position.z + shift[1],
+            ]
+            .map(replica::sky::int);
             let put = BTreeMap::from([(1, ground.to_value()), (3, Value::Array(point.to_vec()))]);
             let a = at_member(&m, crew, Verb::Put, put);
             let c = &mut b.runner.controller;
-            self.act(tree, c, &mut b.slots, &b.town, &a, now)?;
+            if let Err(r) = self.act(tree, c, &mut b.slots, &b.town, &a, now) {
+                if self.takes_held_up(crew, at, front, now) {
+                    self.lay_tries.insert(crew, tried + 1);
+                    self.told_walks.remove(&crew);
+                }
+                return Err(r);
+            }
             return Ok(None);
         }
         check_delta(front, at)?;
@@ -4110,6 +4172,12 @@ impl Engine {
         if let Some(r) = self.bound(tree, m.body, "carry:walk", Some(ground), &params) {
             return Err(r);
         }
+        if self.takes_held_up(crew, at, front, now) {
+            self.lay_tries.insert(crew, tried + 1);
+            self.told_walks.remove(&crew);
+            return Ok(None);
+        }
+
         Ok(Some(ApproachWalk::Lead(m, ground, at, face)))
     }
 

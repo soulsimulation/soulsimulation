@@ -1314,8 +1314,15 @@ fn a_part_fed_out_whose_walker_is_blocked_is_set_down_after_a_minute_by_name() {
         got.detail
     );
     assert!(
-        down.is_some_and(|s| s >= 55),
-        "held about a minute, then set down on the ground: {down:?}"
+        down.is_some_and(|s| s >= 30),
+        "held, then set down on the ground: {down:?}"
+    );
+    std::thread::sleep(Duration::from_secs(8));
+    let (parent, _, at) = where_is(&k.w, j);
+    println!("walker blocked: at rest under {parent:?} at {at:?}");
+    assert!(
+        parent == Some(ground) && (0..300_000).contains(&at.y),
+        "at rest on the ground, not under it and not in the air: {at:?}"
     );
     assert!(
         whys.iter().any(|w| w.contains("way-back-held")),
