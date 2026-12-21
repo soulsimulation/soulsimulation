@@ -2011,8 +2011,8 @@ impl Route {
     }
 
     /// On its way round a body (#9252), at one of its points `p`: the next one, while the world's way on to `to` still
-    /// passes too near that body, as it does from every place where the shortest way leads between the body and a wall.
-    /// None once the way on is clear of it, once it has moved, when it stands on `to` itself (no way round leads there),
+    /// passes too near that body, as it does from every place where the shortest way leads between the body and a wall, or
+    /// leads back the way it came round it. None once the way on is clear of it, once it has moved, when it stands on `to` itself (no way round leads there),
     /// or when there is no way on round it by either side.
     fn on_round(
         &mut self,
@@ -2033,7 +2033,11 @@ impl Route {
         let Some(Answer::Point(aim)) = host.ask(&Ask::Toward { from, to }) else {
             return None;
         };
-        if clear_by(p, aim, &[r.at], |_| r.space) {
+        // A way on that leads back round it the way it came leads to where it was held, unless it is the end itself.
+        let on = [r.side * (p.z - b.z), -r.side * (p.x - b.x)];
+        let back = aim != to && (aim.x - p.x) * on[0] + (aim.z - p.z) * on[1] < 0;
+        let clear = clear_by(p, aim, &[r.at], |_| r.space);
+        if clear && !back {
             return None;
         }
         r.points += 1;
@@ -2048,7 +2052,8 @@ impl Route {
             (r.side, r.turned) = (-r.side, true);
         }
         // Once round it, or as far as it goes by either side, and no way on: it is not tried again as things stand.
-        if let Some(t) = self.tried.1.iter_mut().find(|t| t.0 == r.at.id) {
+        // One that leads back clear of it is taken then.
+        if !clear && let Some(t) = self.tried.1.iter_mut().find(|t| t.0 == r.at.id) {
             t.2 = TRIES;
         }
         None
