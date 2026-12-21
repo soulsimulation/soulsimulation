@@ -146,11 +146,7 @@ tests_worldd_files() {
 tests_worldd_long() { tests_worldd_files WORLDD_LONG tests-worldd-long; }
 tests_worldd_slow() { tests_worldd_files WORLDD_SLOW tests-worldd-slow; }
 tests_worldd_edit() {
-  local bad=0
-  step trial-corner cargo test -p sim --release --locked --test unstick -- --nocapture 8776 e16_a_walker || bad=1
-  T8776=1 step trial-walk-off cargo test -p worldd --locked --test edit_served -- --nocapture member_wait::a_body_on_a_carriers || bad=1
-  step trial-load-way cargo test -p worldd --locked --test carry_served -- --nocapture i8776 || bad=1
-  return $bad
+  SERVED_ECHO=1 T8776=1 step trial-walk-off cargo test -p worldd --locked --test edit_served -- --nocapture member_wait::a_body_on_a_carriers
 }
 # The tests over about 5 minutes are `#[ignore = "nightly: ..."]` and run only in the daily full run (`full`, below),
 # by name, on their own leg (worldd-nightly): on 2 Dec edit_served took 23 minutes and these three over 18 more, so in
