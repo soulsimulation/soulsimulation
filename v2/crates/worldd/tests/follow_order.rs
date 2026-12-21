@@ -460,7 +460,10 @@ fn stops_inside(to: Vec3) -> (i64, i64) {
 #[test]
 fn a_follower_beside_a_leader_that_stops_just_inside_a_doorway_comes_to_it() {
     let (inside, gap) = stops_inside(Vec3::new(2 * M, 0, -17 * M));
-    assert!((2 * M..=5 * M).contains(&inside), "about 3 m in: {inside} µm");
+    assert!(
+        (2 * M..=5 * M).contains(&inside),
+        "about 3 m in: {inside} µm"
+    );
     assert!(gap <= 1_500_000, "beside its leader: {gap} µm");
 }
 
