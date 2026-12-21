@@ -25,9 +25,10 @@ import { planPlaces } from './plan-entry.ts';
 import { outlineParam, placedDef, shapeOf } from './source/stream-scene.ts';
 import { KIND_COVER } from './source/kind-bounds.ts';
 import type { CoverFact } from '../gen-mesh/ground-cover-recipe.ts';
-import { kindState, type Fields } from './source/kinds-state.ts';
+import { kindState, listOf, type Fields } from './source/kinds-state.ts';
 import { setHeldKindResolver } from './held-kind.ts';
 import { deckSlide, forgetText, showText } from '../gen-mesh/kits/slide.ts';
+import { forgetLaid, showLaid, type Laid, type LaidRow } from '../gen-mesh/kits/laid.ts';
 import { boardOf, boardWords } from './board-words.ts';
 import { nameOf } from './doing.ts';
 /** A link's Soul end as the stream writes it (`<scope>.<n>`), as a body names its Soul (`soul-<scope>-<n>`). */
@@ -144,6 +145,21 @@ export function textFaces(entry: Json): TextFace[] {
     return [out];
   });
 }
+/** #9293: the entry's `looks.shape.laid` in metres, and the list field it reads, or null: none, or one the entry check would
+ *  refuse (a list that is not for everyone is never drawn). */
+export function laidOf(entry: Json): { laid: Laid; field: { n: number; type: string; of: Json }; cell: string; look: string } | null {
+  const shape = obj(obj(entry.looks)?.shape), l = obj(shape?.laid), f = l && typeof l.field === 'string' ? obj(obj(entry.state)?.[l.field]) : null, of = obj(f?.of);
+  if (!l || !f || !of || f.type !== 'list' || typeof f.n !== 'number' || obj(f.audience)?.rule !== 'everyone') return null;
+  if (typeof l.cell !== 'string' || typeof l.look !== 'string' || !of[l.cell] || !of[l.look]) return null;
+  if (typeof l.columns !== 'number' || l.columns < 1 || !point(l.first) || !point(l.column) || !point(l.row)) return null;
+  const looks = obj(l.looks) ?? {}, values: Laid['values'] = {}, m = (p: number[]) => p.map(mm) as [number, number, number];
+  try {
+    for (const [k, v] of Object.entries(obj(l.values) ?? {})) { const o = obj(v), shapes = o && looks[String(o.look)]; if (Array.isArray(shapes) && typeof o!.tint === 'string') values[k] = { shapes: inMetres(shapes) as unknown[], tint: o!.tint, ...(typeof o!.yaw === 'number' ? { yaw: inMetres(o!.yaw, 'yaw') as number } : {}) }; }
+  } catch { return null; }
+  return { laid: { columns: l.columns, first: m(l.first), column: m(l.column), row: m(l.row), values }, field: { n: f.n, type: 'list', of }, cell: l.cell, look: l.look };
+}
+/** Whether the entry's own shape shows what the thing holds (words on a face, a list laid out): no other model of it can. */
+export const showsItself = (entry: Json): boolean => textFaces(entry).length > 0 || laidOf(entry) !== null;
 /** #9130: what the page knows of an entry for faces that follow: its text fields for everyone, by name, and its own
  *  following faces (followed-text.ts). */
 export function followKind(entry: Json): FollowKind {
@@ -152,8 +168,8 @@ export function followKind(entry: Json): FollowKind {
   const follows = (Array.isArray(faces) ? faces : []).flatMap((v) => { const s = shown(obj(v)?.shows, state); return s?.follow ? [s.follow] : []; })
     .filter((f, i, all) => all.findIndex((g) => g.key === f.key) === i);
   const decks = Object.fromEntries((Array.isArray(faces) ? faces : []).flatMap((v) => { const s = shown(obj(v)?.shows, state), n = s && !s.follow ? obj(state[s.key])?.n : undefined; return s?.slide !== undefined && typeof n === 'number' ? [[n, s.slide]] : []; }));
-  const board = boardOf(entry);
-  return { ...(Object.keys(textFields).length ? { textFields } : {}), ...(follows.length ? { follows } : {}), ...(Object.keys(decks).length ? { decks } : {}), ...(board ? { board } : {}) };
+  const board = boardOf(entry), l = laidOf(entry), laid = l && { field: l.field, cell: l.cell, look: l.look };
+  return { ...(laid ? { laid } : {}), ...(Object.keys(textFields).length ? { textFields } : {}), ...(follows.length ? { follows } : {}), ...(Object.keys(decks).length ? { decks } : {}), ...(board ? { board } : {}) };
 }
 /** The def's make, palette and state from the entry's `looks.shape`, with its looks table; null when it has none. */
 function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; state: Json; tags: string[] } | null {
@@ -171,7 +187,10 @@ function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; 
   const tags = Array.isArray(shape.tags) ? shape.tags.filter((t): t is string => typeof t === 'string') : [];
   // #5766: text faces draw through the sign mesh (`tag:sign-text`), which reads them from the args' `faces`
   const faces = textFaces(entry);
-  if (faces.length) { args = { ...args, faces }; if (!tags.includes('sign-text')) tags.push('sign-text'); }
+  const laid = laidOf(entry);
+  if (faces.length) args = { ...args, faces };
+  if (laid) args = { ...args, laid: laid.laid };
+  if ((faces.length || laid) && !tags.includes('sign-text')) tags.push('sign-text');
   return { make: { kind: 'gen', gen: 'kit/2', args }, palette, state, tags };
 }
 
@@ -214,7 +233,7 @@ export function kindDef(full: string, bytes: Uint8Array): { def: StoredDef; mode
   const cover = coverFact(entry.ground);
   return { def: { ...def, budget: { tris: 0, bytes: 0, textures: 0 }, hash: hashOf(hashable), ref: `${named}@1`, by: 'v2', born: 0 }, model: upload ? upload[1] : null, ...(plan ? { plan: true as const } : {}),
     ...(cover ? { cover } : {}),
-    ...(fields && Object.keys(fields).length ? { fields } : {}), ...(Object.keys(texts).length ? { texts } : {}), ...(followed.textFields || followed.follows || followed.decks || followed.board ? { follow: followed } : {}),
+    ...(fields && Object.keys(fields).length ? { fields } : {}), ...(Object.keys(texts).length ? { texts } : {}), ...(followed.textFields || followed.follows || followed.decks || followed.board || followed.laid ? { follow: followed } : {}),
     points: Object.fromEntries(Object.entries(obj(entry.points) ?? {}).flatMap(([name, value]) => { const p = obj(value); return p && typeof p.role === 'string' && point(p.at_mm) ? [[name, { role: p.role, at: p.at_mm.map(mm) as [number, number, number] }]] : []; })) };
 }
 
@@ -276,13 +295,16 @@ export class CreatorKinds {
   private readonly onModel: (sha: string, url: string) => void;
   /** #5766: where a thing's text field goes (its faces: slide.ts `showText`), as its node holds it. */
   private readonly onWords: (entity: string, field: string, held: string | null | undefined) => void;
+  /** #9293: where a thing's laid list goes (laid.ts `showLaid`). */
+  private readonly onLaid: (entity: string, rows: readonly LaidRow[]) => void;
   /** #5508: whether plans are drawn (`kindDef`'s `plan`). No viewer sees one (Gene, 29 Nov); its creator does while God
    *  Mode's Build is open (use-v2-souls.ts), where a thing is picked by what is drawn (god-ui/BuildBar.tsx). */
   showPlans = false;
-  constructor(uploadUrl: (hash: string) => string = (h) => `/v2/uploads/${h}`, onModel: (sha: string, url: string) => void = () => {}, onWords: (entity: string, field: string, held: string | null | undefined) => void = showText) {
+  constructor(uploadUrl: (hash: string) => string = (h) => `/v2/uploads/${h}`, onModel: (sha: string, url: string) => void = () => {}, onWords: (entity: string, field: string, held: string | null | undefined) => void = showText, onLaid: (entity: string, rows: readonly LaidRow[]) => void = showLaid) {
     this.uploadUrl = uploadUrl;
     this.onModel = onModel;
     this.onWords = onWords;
+    this.onLaid = onLaid;
   }
 
   /** Every node the stream has shown, by id (read only: the panel's Build picks and places from it). */
@@ -294,7 +316,7 @@ export class CreatorKinds {
       sourcesChanged ||= this.nodes.get(id)?.defBodies !== undefined;
       const o = this.nodes.get(id)?.origin;
       if (o && !o.includes('/')) this.gone.add(o);
-      if (this.nodes.has(id)) forgetText(entityId(id)); // #5766: its slide's words and faces go with it
+      if (this.nodes.has(id)) { forgetLaid(this.entityOf(id)); forgetText(entityId(id)); } // #5766: its slide's words and faces go with it
       this.nodes.delete(id); this.followers?.delete(id);
       const full = this.definers.get(id);
       if (full === undefined) continue;
@@ -309,7 +331,7 @@ export class CreatorKinds {
     for (const n of nodes) {
       sourcesChanged ||= this.nodes.get(n.id)?.defBodies !== n.defBodies;
       this.nodes.set(n.id, n);
-      if (this.followers) { const k = this.followOf(n.kind); if (k?.follows || k?.board) this.followers.add(n.id); else this.followers.delete(n.id); }
+      if (this.followers) { const k = this.followOf(n.kind); if (k?.follows || k?.board || k?.laid) this.followers.add(n.id); else this.followers.delete(n.id); }
       if (n.kind.split('@')[0] !== DEFINITION || !n.defines || !n.entry || (this.definers.get(n.id) === n.defines && same(this.read.get(n.id), n.entry))) continue;
       // #7092: a revision the world's appearance binds keeps the world's own entry; the page's build look of that name
       // (take-parts.ts: its bounds, or its looks file without points) never replaces it
@@ -397,7 +419,19 @@ export class CreatorKinds {
   private followers: Set<string> | null = null;
   addFollows(entries: Record<string, unknown>): void {
     this.followers = null;
+    this.selfs.clear();
+    for (const [kind, e] of Object.entries(entries)) if (e && typeof e === 'object' && showsItself(e as Record<string, unknown>)) this.showing.set(kind, new TextEncoder().encode(JSON.stringify(e)));
     for (const [kind, e] of Object.entries(entries)) { const f = e && typeof e === 'object' ? followKind(e as Record<string, unknown>) : undefined; if (f) this.looked.set(kind, f); }
+  }
+  /** #9293: the content kinds whose entry's own shape shows what the thing holds (`showsItself`), by plain name, from the
+   *  build's looks file, and their defs by the full name a node gives. */
+  private readonly showing = new Map<string, Uint8Array>();
+  private readonly selfs = new Map<string, Drawn | null>();
+  private selfDrawn(kind: string): Drawn | undefined {
+    const entry = this.showing.get(kind.split('@')[0]);
+    if (!entry) return undefined;
+    if (!this.selfs.has(kind)) this.selfs.set(kind, kindDef(kind, entry));
+    return this.selfs.get(kind) ?? undefined;
   }
   private entityOf(id: string): string { const n = this.nodes.get(id); return n?.origin && layerDraws(n) ? n.origin : entityId(id); }
 
@@ -446,18 +480,25 @@ export class CreatorKinds {
     // #8654: and a board draws what the stream holds of its own thing: its links' holders by their bodies' names
     let names: Map<string, string> | null = null;
     const holder = (end: string) => { if (!names) { names = new Map(); for (const b of this.nodes.values()) if (b.soul && !b.gone) names.set(b.soul, nameOf(b.id, b)); } return names.get(soulKey(end)) ?? names.get(this.nodes.get(end)?.soul ?? '') ?? null; };
-    for (const id of this.followers ??= new Set([...this.nodes].flatMap(([i, n]) => { const k = this.followOf(n.kind); return k?.follows || k?.board ? [i] : []; }))) {
+    for (const id of this.followers ??= new Set([...this.nodes].flatMap(([i, n]) => { const k = this.followOf(n.kind); return k?.follows || k?.board || k?.laid ? [i] : []; }))) {
       const n = this.nodes.get(id), kind = !n || n.gone ? undefined : this.followOf(n.kind);
       if (n && kind?.follows) for (const f of kind.follows) this.onWords(this.entityOf(id), f.key, followedText(n, f, (o) => this.nodes.get(o), (k) => this.followOf(k), holder).words);
       if (n && kind?.board) this.onWords(this.entityOf(id), 'board', boardWords(n, kind.board, holder));
+      if (n && kind?.laid) { const { field, cell, look } = kind.laid; this.onLaid(this.entityOf(id), listOf(n.fields as Fields | undefined, field as never).map((r) => ({ cell: Number(r[cell]), value: Number(r[look]) }))); }
     }
     const live = new Set<string>();
     for (const [id, n] of this.nodes) {
       if (n.gone || (only && !only.has(id))) continue; // #8850 `gone`: out of the world for now (take-parts.ts)
-      if (layerDraws(n)) continue; // the world's own scene: the layer has it, and world-state.ts moves it
+      const self = this.selfDrawn(n.kind);
+      if (layerDraws(n)) { // the world's own scene: the layer has it, and world-state.ts moves it
+        // #9293: but a thing whose entry shows what it holds is drawn by that entry, where the layer has it
+        const e = self && n.origin ? (m.entities.get(n.origin) as { def?: string } | undefined) : undefined;
+        if (e && e.def !== self!.def.ref) { if (need(self!.def)) defs.push(self!.def); upserts.push({ ...e, id: n.origin, def: self!.def.ref }); }
+        continue;
+      }
       // W2 (0.135): a kind neither defined by a creator nor shown by the world's own things draws by its library def,
       // else by its content entry's own shape
-      const own = this.defs.get(n.kind), old = own ? undefined : this.oldDefs.get(plain(n.kind));
+      const own = this.defs.get(n.kind) ?? self, old = own ? undefined : this.oldDefs.get(plain(n.kind));
       const tint = tintState(n.tint); // R4: a creator's tint, as world-state.ts gives the world's own things theirs
       const eid = entityId(id);
       // a road or an area a creator lays (`place --path | --area`): world-frame geometry along its line or outline, as an
