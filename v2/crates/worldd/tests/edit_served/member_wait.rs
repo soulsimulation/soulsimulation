@@ -172,9 +172,10 @@ fn a_build_goes_on_when_a_bystander_leaves_a_builders_station() {
     station_kept("station-goes", DECK, "sheet_1_2", true, 0);
 }
 
-/// #9185: a Soul sits on a stool that stands where a carrier must stand, so the ground itself leads nowhere there. The
-/// build names the sitter and asks nobody to join again. The sitter gets up and goes, the stool is taken away, and the
-/// build finishes with the joins it had.
+/// #9185: a Soul sits on a stool that stands where a carrier must stand. The build names the sitter (#8143: the room
+/// round one in a seat reaches the part itself) and asks nobody to join again. The sitter gets up and goes; the stool
+/// stays, so the ground itself leads nowhere there, and the build says that. The stool is taken away, and the build
+/// finishes with the joins it had.
 #[test]
 fn a_build_goes_on_when_a_sitter_and_its_stool_are_gone_from_a_builders_station() {
     station_kept("station-stool", DECK, "sheet_1_2", true, 0);
@@ -1899,7 +1900,10 @@ pub(super) fn station_kept(
     let (w, parent) = (&b.w, b.parent);
     let by = body_of(w, b.opener.soul);
     let stands = body_at(w, by);
-    let named = format!("{} is in the way", replica::world_model::show(by));
+    let named = match stool {
+        true => format!("{} stands where", replica::world_model::show(by)),
+        false => format!("{} is in the way", replica::world_model::show(by)),
+    };
     let filled = || {
         let live = served_copy(w).0;
         (1..=slots.len() as u64)
@@ -1936,7 +1940,7 @@ pub(super) fn station_kept(
     for (at, s) in waits_since(w, 0, parent) {
         eprintln!("{tag}: {at} {s:?}");
         assert!(!s.words.contains("rejoin"), "{tag}: {s:?}");
-        if s.words.contains(&named) {
+        if s.words.contains(&named) && !stool {
             assert_eq!((s.tested, s.body), (Some(1), Some(by)), "{tag}: {s:?}");
         }
     }
@@ -1953,6 +1957,13 @@ pub(super) fn station_kept(
         b.opener.walk_to(w.ground, off);
         assert_eq!(socket_end(&mut b.opener.s).kind, 1);
         if let Some(node) = stool_in(w) {
+            until("the shut place is said", 120, &mut || {
+                said_on(w, parent).is_some_and(|s| {
+                    s.name == "member.place-unreachable"
+                        && s.words.contains("no ground leads there")
+                })
+            });
+            assert_eq!(filled(), slots.len() - 1, "{tag}: only its place waits");
             let node = Ref::Node(node);
             edit_more(w, &b.socket, b.author, &[Op::Remove { node }]);
         }
