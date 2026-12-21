@@ -1922,8 +1922,6 @@ struct Sought {
     /// asked.
     carriers: Vec<Carrier>,
     stood: Vec<Carrier>,
-    /// Whether its crew comes round to a place it has no straight way to ([`round_from`]): a build's does.
-    round: bool,
 }
 
 impl Sought {
@@ -1953,6 +1951,8 @@ struct Search {
     /// crew coming round to it ([`round_from`]).
     next: usize,
     refused: std::cell::Cell<usize>,
+    /// Whether its crew comes round, asked once no place has a straight way to it.
+    round: Option<bool>,
     /// Its answer, once it has one.
     found: Option<Option<Vec3>>,
 }
@@ -4204,8 +4204,6 @@ impl Assembly {
                 ends,
                 carriers: judged.clone(),
                 stood: carriers.to_vec(),
-                // #9202: a Soul's own put is told only of a place with a straight way to it.
-                round: crate::engine::steps::member_parent(tree, activity).is_some(),
             };
             let try_at = |p, round: bool, refused: &std::cell::Cell<usize>| {
                 let start = |at| match round {
@@ -4218,8 +4216,23 @@ impl Assembly {
                 )
             };
             let reads = || feed.map(|f| (f.reads)(tree));
-            Self::look(searches, turns, (activity, now), sought, &reads, &try_at)
-                .ok_or_else(|| refusal(SEARCHING, show(activity)))
+            // #9202: a build's crew comes round only where the part cannot be fed in from either end of its place. A
+            // Soul's own put is told only of a place with a straight way to it.
+            let rounds = || {
+                crate::engine::steps::member_parent(tree, activity).is_some()
+                    && feed
+                        .filter(|_| rests)
+                        .is_none_or(|f| fed_from(tree, end, from.0.y, f).is_none())
+            };
+            Self::look(
+                searches,
+                turns,
+                (activity, now),
+                sought,
+                &reads,
+                (&rounds, &try_at),
+            )
+            .ok_or_else(|| refusal(SEARCHING, show(activity)))
         };
         let mut feeding = None;
         let mut unfed = None;
@@ -5352,7 +5365,7 @@ impl Assembly {
         (activity, now): (Id, Micros),
         sought: Sought,
         reads: &dyn Fn() -> Option<Reads>,
-        try_at: &TryAt,
+        (rounds, try_at): (&dyn Fn() -> bool, &TryAt),
     ) -> Option<Option<Vec3>> {
         let stood = sought.stood.clone();
         let same = searches
@@ -5366,6 +5379,7 @@ impl Assembly {
                 spots,
                 next: 0,
                 refused: std::cell::Cell::new(0),
+                round: None,
                 found: None,
             };
             searches.insert(activity, search);
@@ -5375,7 +5389,7 @@ impl Assembly {
         s.sought.stood = stood;
         while s.found.is_none() {
             let n = s.spots.len();
-            let round = s.next >= n && s.sought.round;
+            let round = s.next >= n && n > 0 && *s.round.get_or_insert_with(rounds);
             let Some(&p) = s.spots.get(if round { s.next - n } else { s.next }) else {
                 s.found = Some(None);
                 break;
@@ -9526,6 +9540,8 @@ mod tests {
         from: (Vec3, Quat),
         end: (Vec3, Quat),
         shut: i64,
+        /// What stands between, from one x to another across the whole ground, and whether the crew comes round it.
+        between: Option<([i64; 2], bool)>,
     }
 
     impl Hunt {
@@ -9546,10 +9562,14 @@ mod tests {
                 from: (Vec3::ZERO, Quat::IDENTITY),
                 end: (feet(3_000_000), Quat::IDENTITY),
                 shut,
+                between: None,
             }
         }
 
-        fn walkable(&self, _: Id, _: Vec3, to: Vec3) -> bool {
+        fn walkable(&self, _: Id, a: Vec3, to: Vec3) -> bool {
+            if let Some(([w, e], _)) = self.between {
+                return a.x.max(to.x) <= w || a.x.min(to.x) >= e;
+            }
             self.shut != i64::MAX && dist(to, self.end.0) >= self.shut
         }
 
@@ -9593,12 +9613,15 @@ mod tests {
                 ends,
                 carriers: self.carriers.clone(),
                 stood: self.carriers.clone(),
-                round: false,
             };
-            let try_at = |p, _: bool, refused: &std::cell::Cell<usize>| {
+            let try_at = |p, round: bool, refused: &std::cell::Cell<usize>| {
                 tried.set(tried.get() + 1);
                 let crew = &self.carriers;
-                let coming: Coming = (&|_| Some(from.0), &|_, _| true);
+                let start = |at| match round {
+                    true => round_from(end.0, at),
+                    false => Some(from.0),
+                };
+                let coming: Coming = (&start, &|_, _| true);
                 admitted_at(crew, ends, from, end, &walkable, &yes, coming, p, refused)
             };
             let reads = || {
@@ -9607,8 +9630,16 @@ mod tests {
                     ..UNREAD
                 })
             };
+            let rounds = || self.between.is_some_and(|(_, round)| round);
             let (searches, turns) = (&mut asm.searches, &mut asm.turns);
-            let found = Assembly::look(searches, turns, (crew, now), sought, &reads, &try_at);
+            let found = Assembly::look(
+                searches,
+                turns,
+                (crew, now),
+                sought,
+                &reads,
+                (&rounds, &try_at),
+            );
             asm.put_ended(crew, Some(found.map_or(SEARCHING, |_| "part.out-of-reach")));
             found
         }
@@ -9621,6 +9652,20 @@ mod tests {
             let mut asked: Vec<i64> = crate::engine::coarse_to_fine(n).collect();
             asked.sort_unstable();
             assert_eq!(asked, (0..=n).collect::<Vec<_>>());
+        }
+    }
+
+    /// #9202: with something between a crew and its place there is no straight way to any place beside it. A build's crew
+    /// is sent to the far side, where it has room to come straight on; a Soul's own put is told of none.
+    #[test]
+    fn a_crew_comes_round_to_a_place_with_something_between() {
+        let crew = Id::new(replica::ids::Scope([0x75; 16]), 1).unwrap();
+        for (round, at) in [(true, Some(Vec3::new(3_500_000, 0, 0))), (false, None)] {
+            let mut hunt = Hunt::new(0);
+            hunt.between = Some(([1_200_000, 2_600_000], round));
+            let (mut asm, tried) = (PutWorld::new().asm, std::cell::Cell::new(0));
+            let found = (1..=200).find_map(|k| hunt.tick(&mut asm, crew, k * 50_000, 1, &tried));
+            assert_eq!(found, Some(at), "after {} places", tried.get());
         }
     }
 
