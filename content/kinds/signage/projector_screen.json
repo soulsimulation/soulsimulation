@@ -64,7 +64,7 @@
     }
   },
   "text": {
-    "card": "A projector and its screen: show words on the screen, then clear it.",
+    "card": "A projector and screen: show words on it, or it shows those of what it follows.",
     "follows_notice": "It is showing another thing's words now; its own are shown when it follows nothing.",
     "media": "media",
     "projector": "projector",

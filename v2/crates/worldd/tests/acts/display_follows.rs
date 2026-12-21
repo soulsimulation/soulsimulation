@@ -152,7 +152,8 @@ fn bodies_with(furniture: &Part) -> Result<Bodies, replica::effects::Refusal> {
     base.tree.apply(&header, &part)?;
     base.doors.header = header;
     base.doors.next = base.tree.next();
-    let town = Town::new(base.tree, ground, base.doors).expect("the same town with the hall's things");
+    let town =
+        Town::new(base.tree, ground, base.doors).expect("the same town with the hall's things");
     let planner = town.copy().expect("independent planner town");
     let frame = Frame {
         node: ground,
@@ -357,7 +358,10 @@ fn words(arg: &str, text: &str) -> BTreeMap<u64, Value> {
         1,
         Value::Array(vec![Value::Array(vec![
             Value::Bytes(arg.as_bytes().to_vec()),
-            Value::Map(BTreeMap::from([(23, Value::Bytes(text.as_bytes().to_vec()))])),
+            Value::Map(BTreeMap::from([(
+                23,
+                Value::Bytes(text.as_bytes().to_vec()),
+            )])),
         ])]),
     )])
 }
@@ -373,7 +377,11 @@ fn i9130_a_television_follows_the_lecture_and_only_the_speaker_changes_what_both
     assert_eq!(replica::world_model::plain(ty.as_str()), "eden:follows");
     assert_eq!(ends, [television(), lecture()]);
     assert_eq!(owner, replica::world_model::End::First);
-    assert_eq!(audience, Audience::Everyone, "the public stream carries the link");
+    assert_eq!(
+        audience,
+        Audience::Everyone,
+        "the public stream carries the link"
+    );
 
     // The speaker shows a slide: one field written on the lecture, for everyone; nothing on the television.
     let receipt = speaker
@@ -398,7 +406,11 @@ fn i9130_a_television_follows_the_lecture_and_only_the_speaker_changes_what_both
 
     // A listener changes it neither at the lecture nor through the television, each refused by name.
     assert_eq!(
-        listener.act("eden:show_slide", Some(lecture()), words("slide", "Not the speaker's")),
+        listener.act(
+            "eden:show_slide",
+            Some(lecture()),
+            words("slide", "Not the speaker's")
+        ),
         Err("not-permitted".into()),
         "only the speaker shows a slide"
     );
@@ -412,11 +424,18 @@ fn i9130_a_television_follows_the_lecture_and_only_the_speaker_changes_what_both
         words("slide", "Not the speaker's"),
     );
     println!("#9130 show_slide at the television: {through:?}");
-    assert!(through.is_err(), "a display has no form that writes its source");
+    assert!(
+        through.is_err(),
+        "a display has no form that writes its source"
+    );
     // Its own words are not written while it follows, by anyone: a viewer the source is hidden from sees it off.
     for client in [&mut listener, &mut speaker] {
         assert_eq!(
-            client.act("eden:show", Some(television()), words("words", "Soup at noon")),
+            client.act(
+                "eden:show",
+                Some(television()),
+                words("words", "Soup at noon")
+            ),
             Err("already_linked".into()),
             "its own show is refused while it follows"
         );
