@@ -2084,6 +2084,8 @@ mod reopened;
 mod seat_held;
 #[path = "acts/seat_out_of_reach.rs"]
 mod seat_out_of_reach;
+#[path = "acts/seated_hearing.rs"]
+mod seated_hearing;
 #[path = "acts/shipped_hatch.rs"]
 mod shipped_hatch;
 #[path = "acts/sloped_ground.rs"]
