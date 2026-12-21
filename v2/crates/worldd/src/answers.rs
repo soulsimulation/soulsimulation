@@ -10574,6 +10574,16 @@ impl Clock {
     }
 
     fn tick(&mut self, n: i64, now: Micros) {
+        struct Timed(std::time::Instant);
+        impl Drop for Timed {
+            fn drop(&mut self) {
+                let us = self.0.elapsed().as_micros();
+                if us > 3000 {
+                    eprintln!("TIMED tick {us} us");
+                }
+            }
+        }
+        let _timed = Timed(std::time::Instant::now());
         let on = self.measures.is_some();
         let mark = || on.then(measures::steady_us);
         let mut at = [None; measures::NPHASES + 1];
