@@ -46,6 +46,9 @@ use worldd::bodies::Bodies;
 use worldd::checkers::Rules;
 
 mod body_steps;
+/// #9283: only a missing holds field can take the kind's rungs.
+#[path = "setdown/moved_rungs.rs"]
+mod moved_rungs;
 /// #8886: a put in a place on a raised deck rests on the deck; reach between floors counts height.
 #[path = "setdown/put_on_a_floor.rs"]
 mod put_on_a_floor;
@@ -585,6 +588,7 @@ fn bodies_on(
         floor: ground,
         more: Vec::new(),
         turns: Vec::new(),
+        yaw: 0,
     })?;
     Ok(b)
 }
@@ -2478,6 +2482,7 @@ mod makes {
                 floor: ground(),
                 more: Vec::new(),
                 turns: Vec::new(),
+                yaw: 0,
             };
             let entry = entries.get("test:rack").unwrap();
             let one = BTreeMap::from([(1, place)]);
@@ -2573,6 +2578,7 @@ mod makes {
             floor: ground(),
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         };
         let entry = entries.get("test:rack").unwrap();
         let one = BTreeMap::from([(1, place)]);
@@ -3359,6 +3365,7 @@ fn raced(
             floor: on,
             more: Vec::new(),
             turns: Vec::new(),
+            yaw: 0,
         })?;
         Ok(b)
     }));

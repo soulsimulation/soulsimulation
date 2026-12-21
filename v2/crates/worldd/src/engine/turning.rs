@@ -16,8 +16,10 @@
 //!   `carry-turn-walking`, it is a wait: asked again once that body has moved away, the turn goes ahead. Bodies count
 //!   where they are when the turn is asked; one that walks into the way after the turn has begun is not stopped by it.
 //!   #8419 checks actual body sizes and the material sweep along the supported preview before the turn.
-//! - **Measured, not refused** (#6502): the farthest any carrier's hand is from its feet on the plan as the turn
-//!   begins, in the turn's log line, until one reach rule for hands is settled.
+//! - **Refused before anything moves, out of reach** (`part.grip-out-of-reach`, #6502): when a carrier stands farther
+//!   than [`GRIP_REACH`] from its hold on the plan as the turn begins (its crew drifted apart as it walked), measured
+//!   as a lift measures it. The whole turn is rigid, so the distance at its start is the distance all through. A load
+//!   whose kind keeps no holds is not refused.
 //! - **Refused before anything moves, off support** (`carry-turn-blocked`, #7758): when a carrier's own walk round
 //!   the load, as its controller will step it tick by tick, would leave the surface it stands on, change its support,
 //!   cross a step between two supported places, or not land exactly where its arc ends. Checked on a copy of the
@@ -31,7 +33,7 @@ use replica::pose::{Quat, Vec3};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::show;
-use sim::activity::carry::{Fixed, HOIST_TICK, outline};
+use sim::activity::carry::{Fixed, GRIP_REACH, HOIST_TICK, outline};
 use sim::controller::{Controller, LANDING_ROOM, Track};
 use sim::walk::town::Town;
 
@@ -170,42 +172,78 @@ pub(super) fn check_turn_room(
     Ok(())
 }
 
-/// The farthest any of `members`' hands is from its feet on the plan as the turn begins, µm (#6502): each hold kept on
-/// `activity`'s node ([`super::holds_on`]), its hands in the load's frame, the load where the crew's node holds it now.
-/// None for a load whose kind keeps no holds.
-fn reach_at_start(
+/// The one of `members` farthest from where it holds the load on the plan as the turn begins, how far, µm, and its hold's
+/// point there (#6502): each hold kept on `activity`'s node ([`super::holds_on`]), measured to the middle of its two
+/// hands as a lift measures it (`Hold::middle`), the load where the crew's node holds it now. None for a load whose
+/// kind keeps no holds.
+fn farthest_hold(
     tree: &Tree,
     c: &Controller,
     activity: Id,
     node: (Vec3, Quat),
     members: &[Id],
-) -> Option<i64> {
+) -> Option<(Id, i64, Vec3)> {
     let holds = super::holds_on(tree, activity)?;
     let load = tree
         .handle(holds.load)
         .and_then(|n| tree.node(n))
         .filter(|n| n.parent() == Some(activity))
         .and_then(|n| n.place())?;
-    let mut most = None;
+    let mut most: Option<(Id, i64, Vec3)> = None;
     for h in holds.holds.iter().filter(|h| members.contains(&h.body)) {
         let feet = c.body(h.body)?.pose.position;
-        for hand in &h.hands {
-            let o = load.orientation.rotate(*hand).ok()?;
-            let o = Vec3::new(
-                load.position.x + o.x,
-                load.position.y + o.y,
-                load.position.z + o.z,
-            );
-            let g = node.1.rotate(o).ok()?;
-            let (dx, dz) = (
-                i128::from(node.0.x + g.x - feet.x),
-                i128::from(node.0.z + g.z - feet.z),
-            );
-            let off = i64::try_from((dx * dx + dz * dz).isqrt()).unwrap_or(i64::MAX);
-            most = Some(most.map_or(off, |m: i64| m.max(off)));
+        let o = load.orientation.rotate(h.middle()).ok()?;
+        let add = |a: Vec3, b: Vec3| {
+            Some(Vec3::new(
+                a.x.checked_add(b.x)?,
+                a.y.checked_add(b.y)?,
+                a.z.checked_add(b.z)?,
+            ))
+        };
+        let o = add(load.position, o)?;
+        let at = add(node.0, node.1.rotate(o).ok()?)?;
+        let (dx, dz) = (i128::from(at.x - feet.x), i128::from(at.z - feet.z));
+        let off = i64::try_from((dx * dx + dz * dz).isqrt()).unwrap_or(i64::MAX);
+        if most.is_none_or(|m| off > m.1) {
+            most = Some((h.body, off, at));
         }
     }
     most
+}
+
+/// How far inside [`GRIP_REACH`] of its hold the place told to a carrier out of reach is, µm.
+const REACH_ROOM: i64 = 50_000;
+
+/// #6502: the refusal of a turn whose carrier `who` stands `off` µm from its hold at `at`, beyond [`GRIP_REACH`]: its
+/// crew sets the load down (straight down), it walks to the point told, on its own side of its hold and within reach,
+/// and they take the load again.
+fn out_of_reach(
+    activity: Id,
+    load: Id,
+    (who, off, at): (Id, i64, Vec3),
+    feet: Vec3,
+) -> super::Refusal {
+    let near = |hold: i64, foot: i64| {
+        let d =
+            i128::from(foot - hold) * i128::from(GRIP_REACH - REACH_ROOM) / i128::from(off.max(1));
+        hold + i64::try_from(d).unwrap_or(0)
+    };
+    refusal(
+        "part.grip-out-of-reach",
+        format!(
+            "{} stands {} mm from its grip; at most {} mm; next: carry set-down {}, then {} walk to {},{}, then part \
+             take {} {}, then the same turn",
+            show(who),
+            off / 1000,
+            GRIP_REACH / 1000,
+            show(activity),
+            show(who),
+            super::metres(near(at.x, feet.x)),
+            super::metres(near(at.z, feet.z)),
+            show(activity),
+            show(load),
+        ),
+    )
 }
 
 /// Whether `body`'s walk on `track` stays supported the whole way (#7758), refused `carry-turn-blocked` naming why if
@@ -422,6 +460,15 @@ impl Engine {
                 ),
             ));
         }
+        // #6502: every carrier within reach of its hold, the crew standing.
+        let farthest = carry
+            .track
+            .last()
+            .and_then(|(_, p, q)| farthest_hold(tree, c, activity, (*p, *q), &members));
+        if let Some(far) = farthest.filter(|f| f.1 > GRIP_REACH) {
+            let (_, feet) = stands(c, far.0)?;
+            return Err(out_of_reach(activity, carry.board, far, feet));
+        }
         // The load as it is held, at every tick of the turn, against its ground's fixed geometry.
         let fixed = Fixed::of(tree, ground).map_err(|e| refusal("carry-geometry", e))?;
         let (plan, band) = carry.load.as_held()?;
@@ -567,18 +614,13 @@ impl Engine {
             }
             from = to;
         }
-        // #6502, measured before any turn refuses on it: the farthest hand from its feet as the turn begins.
-        let reach = carry
-            .track
-            .last()
-            .and_then(|(_, p, q)| reach_at_start(tree, c, activity, (*p, *q), &members));
         eprintln!(
-            "worldd: {} turns {} degrees in {ticks} ticks; farthest hand from its feet at the start {}",
+            "worldd: {} turns {} degrees in {ticks} ticks; farthest carrier from its hold at the start {}",
             show(activity),
             turn / 1000,
-            reach.map_or_else(
+            farthest.map_or_else(
                 || "none (no holds)".to_owned(),
-                |r| format!("{} mm", r / 1000)
+                |(_, r, _)| format!("{} mm", r / 1000)
             )
         );
         // A walk the front led is over: the world walks every carrier now.

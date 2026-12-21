@@ -60,6 +60,7 @@ use crate::ground::{
     HUMAN_RADIUS, Meet, OpenGround, Piece, Terrain, Versions, changed, exits, grounds,
 };
 use crate::host::Links;
+use crate::links::climb::{Climb, KindHolds};
 use crate::links::turns::{Facts, ROOM, Turns, narrow};
 use crate::links::{
     Building, Doors, END_ON_EDGE, End, F_OPEN, Kind, Open, SquareMeet, back, ground_doors,
@@ -181,10 +182,15 @@ fn follower_steps(p: Vec3, want: Vec3, tick: Micros, near: &[(Vec3, i64)]) -> Ve
     candidates
 }
 
-/// A crossing the controller carries: the end it went in by, and where the body stood when it began.
+/// The track a crossing carries a body along, and its ladder if the link is one (#5563).
+type Way = (Track, Option<Climb>);
+
+/// A crossing the controller carries: the end it went in by, where the body stood when it began, and its ladder.
 struct Crossing {
     from: u8,
     start: Vec3,
+    /// The ladder it is on, if the link is one (#5563).
+    climb: Option<Climb>,
 }
 
 /// What finding the next corner cost (#3167): the calls, the searches and the straight-walk checks, counted always;
@@ -282,6 +288,9 @@ pub struct Town {
     recut: Recut,
     /// Who may wade or swim, who stands in the water, and the open ground's wet surfaces (#3225).
     pub water: Water,
+    /// The holds a ladder's kind gives it now, set by the world with its entries (#9283); without it, or where it says
+    /// none, those its row was written with.
+    pub kind_holds: Option<Arc<KindHolds>>,
 }
 
 /// What a rebuild off the clock thread reads besides the tree (#3276): the open ground as cut (each square's pieces,
@@ -1184,6 +1193,7 @@ impl Town {
             stale: BTreeMap::new(),
             recut: Recut::default(),
             water: Water::default(),
+            kind_holds: None,
         })
     }
 
@@ -3186,6 +3196,7 @@ impl Town {
             stale: BTreeMap::new(),
             recut: Recut::default(),
             water: Water::default(),
+            kind_holds: None,
         }
     }
 
@@ -3243,6 +3254,7 @@ impl Town {
             stale: BTreeMap::new(),
             recut: Recut::default(),
             water: Water::default(),
+            kind_holds: None,
         };
         Ok((town, planner))
     }
@@ -5926,7 +5938,7 @@ impl Town {
         cause: Cause,
         speed: i64,
         at: Micros,
-    ) -> Result<(u8, Option<Track>), Refusal> {
+    ) -> Result<(u8, Option<Way>), Refusal> {
         let size = self.size_of(body.id);
         let (map, surfaces, buildings, link_at) = self.geometry(size)?;
         let l = find_link(link_at, buildings, link)
@@ -5946,6 +5958,10 @@ impl Town {
         if near == 1 {
             line.reverse();
         }
+        // A ladder's rungs, taken into the frame the line is followed in with it (#5563).
+        let ladder = l.kind == Kind::Ladder;
+        let own = (self.kind_holds.as_ref().filter(|_| ladder)).and_then(|f| f(&self.tree, link));
+        let mut holds = own.unwrap_or_else(|| l.holds.clone());
         let door = l.door;
         // The line is in the building's frame; on the open ground it is followed placed there. Between frames it
         // ends where the body stands on the far side: the far end's middle, on its piece (it may lie on the
@@ -6014,11 +6030,11 @@ impl Town {
                 arrive = Some(stand);
             }
             if here == self.ground {
-                for p in &mut line {
+                for p in line.iter_mut().chain(&mut holds) {
                     *p = place.point(*p).map_err(out)?;
                 }
             } else if let Some(ph) = &own {
-                for p in &mut line {
+                for p in line.iter_mut().chain(&mut holds) {
                     *p = place.point(*p).and_then(|w| back(ph, w)).map_err(out)?;
                 }
             }
@@ -6033,7 +6049,7 @@ impl Town {
                 from.point(p).and_then(|w| back(&ph, w))
             };
             if !b.floors.contains_key(&here) {
-                for p in &mut line {
+                for p in line.iter_mut().chain(&mut holds) {
                     *p = to_here(*p, &b.place).map_err(out)?;
                 }
             }
@@ -6095,17 +6111,25 @@ impl Town {
             }
         }
         let hold = self.read_link(link).is_none();
-        Ok((
-            near as u8,
-            Some(Track {
-                link: Some(link),
-                line,
-                speed,
-                to,
-                arrive,
-                hold,
-            }),
-        ))
+        // A ladder shorter than the first rung still has its foot and landing.
+        let climb = ladder.then(|| Climb {
+            line: line.clone(),
+            holds,
+        });
+        let track = Track {
+            link: Some(link),
+            line,
+            speed,
+            to,
+            arrive,
+            hold,
+        };
+        Ok((near as u8, Some((track, climb))))
+    }
+
+    /// The ladder `body` crosses, if the crossing the controller last began for it is one (#5563).
+    pub fn climb_of(&self, body: Id) -> Option<&Climb> {
+        self.crossings.get(&body)?.climb.as_ref()
     }
 
     /// A link taken in turns as the walk skill reads it (T9b A3): [`F_TURNS`], and [`F_GRANTED`] the walker its
@@ -6174,11 +6198,12 @@ impl Links for Town {
         }
         // The world opens a shut door for the walker: its own rule, the walker as the acting Soul.
         let (from, track) = self.track_of(body, link, Cause::World, speed, at)?;
-        if track.is_some() {
+        Ok(track.map(|(track, climb)| {
             let start = body.pose.position;
-            self.crossings.insert(body.id, Crossing { from, start });
-        }
-        Ok(track)
+            self.crossings
+                .insert(body.id, Crossing { from, start, climb });
+            track
+        }))
     }
 
     fn in_turns(&self, link: Id) -> bool {
@@ -6387,6 +6412,7 @@ mod prepared_transport_tests {
                 line: vec![Vec3::ZERO, Vec3::new(100_000, 0, 100_000)],
                 door: None,
                 blocked: None,
+                holds: Vec::new(),
             }],
             floors: BTreeMap::from([(
                 floor,
@@ -6503,6 +6529,7 @@ mod passage_tests {
             line,
             door: None,
             blocked: None,
+            holds: Vec::new(),
         }
     }
 

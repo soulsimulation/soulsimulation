@@ -112,20 +112,28 @@ the floor at its top. A thing whose facts give their own `floors` or `stairs` ke
 - `stairs`: `[{"from_mm": [x, z], "to_mm": [x, z], "bottom_mm", "top_mm", "width_mm"}]`, a flight from its foot to its
   top. A top with no floor of the thing at its height lands on the floor it meets there (a deck's sheet), as a roof
   stair's does.
-- `ladders`: `[{"face", "at_mm", "bottom_mm", "top_mm", "width_mm", "run_mm"}]`, a ladder up the `front` (+z) or `back`
+- `ladders`: `[{"face", "at_mm", "bottom_mm", "top_mm", "width_mm", "run_mm", "holds_mm"}]`, a ladder up the `front` (+z) or `back`
   (-z) face. It sits `at_mm` along x (default 0), its foot `run_mm` out from the face (default 600), 600 mm wide unless
   `width_mm` says. It is climbed up the rungs: straight up at its foot to `top_mm`, then across to the face (N14). Its
   top lands on the floor of the thing nearest it at `top_mm`; with none there, on another thing's floor its top meets
   within a step of that height, carried across past the face (a deck built on a rack frame: the 12 ft frame's ladders
   stand 0.33 m out and reach the 1.8 m beam level, 0.21 m under the deck's top), as a stair's does. With neither, it
   leads nowhere, and a Soul's client refuses a climb up it as `climb.nothing-to-stand-on`. It is climbed as any
-  ladder: a track, with free hands.
+  ladder: a track, with free hands, and drawn with hands and feet on its rungs (#5563). `holds_mm` (optional) are
+  those rungs, `[[x, y, z]]` foot to top in the thing's frame, on the drawn bars; each is higher than the one below by
+  600 mm at most, the first over `bottom_mm`, `top_mm` over the last under it. One over `top_mm` is for hands only.
+  A saved ladder with no holds field uses the current rungs only if one ladder matches its path, direction,
+  levels, heights and width (#9283). An explicit list, even an empty one, takes precedence. This also preserves
+  older copies of the kind's rungs because the row does not distinguish them from custom rungs.
+  With none given the first rung is 250 mm up and the next each 350 mm, on the face, whatever is drawn there.
 
 A body on a stair or a ladder is carried along the link's line (FOR-FABLE 8). The tick's record writes its row every
 tick it moves, as a walk's: `[body, pose, [link, along]]`, its place on the line (in the frame of the floor it set out
 from), the link's id, and how far along the line it is, in millionths: 0 where it set out (the foot going up, the top
 going down), toward 1,000,000 at the far end; the tick it lands writes its row off the link. Its node's motion samples
-carry the same place at least every 200 ms, as a walk's do. A restart reads no row on a link: it stands the body where
+carry the same place at least every 200 ms, as a walk's do. On a ladder it also writes a `souls:form-move` record
+(`souls:climb`, its target the link) as it steps on, with field 11, the line of its rungs and each limb's contacts, as a
+climb into a place writes (`v2/docs/bodies.md`). A restart reads no row on a link: it stands the body where
 its last row off the link has it.
 
 A part with someone on its floor cannot be taken out of its bay (`part.stood-on`), and nor can a part under it
