@@ -783,28 +783,8 @@ impl Engine {
             }
             let c = &b.runner.controller;
             if child.is_some_and(|a| self.working(c, a, now)) {
-                // #9201: a begun lift a body holds is said on the build too, past [`SETTLING_SAID`]; no fact stated,
-                // the carry's own word says the same (`souls:lift-waiting`).
-                if let Some(a) = child
-                    && self
-                        .lift_held_for(a, now)
-                        .is_some_and(|t| t >= SETTLING_SAID)
-                {
-                    let part = self.carries.get(&a).map_or(a, |k| k.board);
-                    let held = refusal(
-                        "member.lift-held",
-                        format!(
-                            "{}'s lift of {} waits for a body to stand clear of it",
-                            show(a),
-                            show(part)
-                        ),
-                    );
-                    self.build_wait(
-                        &mut tree,
-                        activity,
-                        Some(BuildWait::Refused(held, None)),
-                        now,
-                    );
+                if let Some(a) = child {
+                    self.lift_waits(&mut tree, c, (activity, a), now);
                 }
                 continue;
             }
@@ -950,7 +930,8 @@ impl Engine {
             let short = child
                 .and_then(|a| self.asm.as_ref()?.short(a))
                 .map(|s| BuildWait::Refused(s.refusal.clone(), s.tested))
-                .or(led.map(|r| BuildWait::Refused(r, None)));
+                .or(led.map(|r| BuildWait::Refused(r, None)))
+                .or_else(|| self.kept_lift(&tree, child?));
             self.build_wait(&mut tree, activity, short, now);
             for (m, (node, point, facing)) in free.iter().zip(places) {
                 let key = (activity, m.body);
@@ -1596,6 +1577,100 @@ impl Engine {
             }
             false
         });
+    }
+
+    /// Crew `crew` of build `parent` lifts its part, or its part goes down. A lift a body holds is said on the build past
+    /// [`SETTLING_SAID`], naming the body (#9201), and is counted as a put refused for one is, in the same count (#9219,
+    /// [`crate::assembly::Assembly::stalls`]): held for that long, the world ends it, the part goes down where it was
+    /// taken up and its place is passed over until that body has moved. A lift that goes on ends the count, so one held
+    /// by whoever only goes by costs nothing. An ordinary carry is never ended here: it is no build's.
+    fn lift_waits(
+        &mut self,
+        tree: &mut Tree,
+        c: &Controller,
+        (parent, crew): (Id, Id),
+        now: Micros,
+    ) {
+        use sim::activity::Tested;
+        let Some(held) = self.lift_held_for(crew, now) else {
+            if self.carries.get(&crew).is_some_and(Carry::lifting)
+                && let Some(asm) = self.asm.as_mut()
+            {
+                asm.unstalled(crew);
+            }
+            return;
+        };
+        let part = self.carries.get(&crew).map_or(crew, |k| k.board);
+        let by = self.lift_held_by(crew);
+        // One in a closed container is not named: the container is.
+        let shown = by.map(|id| shown_as(tree, Some(&self.closed), id));
+        let who = shown.map_or_else(|| "something".to_owned(), show);
+        let tested = by.filter(|_| by == shown).map(Tested::Body);
+        let members = self.activities.members(parent).unwrap_or_default();
+        let member = members.iter().any(|m| Some(m.body) == by);
+        let joins = members.iter().map(|m| m.intent).collect();
+        let cause = crate::assembly::Stall::of(tested);
+        let goal = goal_of(tree, crew);
+        let Some(asm) = self.asm.as_mut() else { return };
+        // The part has not left where it lay, so it has no distance from its place.
+        let up = asm.stalls(crew, now, cause, i64::MAX, 0);
+        if up && let Some(place) = goal {
+            let reason = crate::assembly::Stated {
+                refusal: refusal(
+                    "member.lift-held",
+                    format!(
+                        "{}'s lift of {} was held by {who} for {} s and is set down again",
+                        show(crew),
+                        show(part),
+                        held / 1_000_000
+                    ),
+                ),
+                tested,
+            };
+            // As for a put (#8717 part 2): one of the build's own members is not waited for.
+            let stood = by
+                .filter(|_| !member)
+                .and_then(|id| c.body(id))
+                .map(|m| m.pose.position);
+            asm.unstalled(crew);
+            let said = asm.skip(tree, place, reason, joins, stood, now);
+            self.end_lift(c, tree, crew, now);
+            self.build_wait(tree, parent, Some(BuildWait::Refused(said, tested)), now);
+        } else if held >= SETTLING_SAID {
+            let next = match shown {
+                Some(_) if !member => format!(" Next, {who} moves away."),
+                _ => String::new(),
+            };
+            let said = refusal(
+                "member.lift-held",
+                format!(
+                    "{}'s lift of {} waits for {who} to stand clear of it.{next}",
+                    show(crew),
+                    show(part)
+                ),
+            );
+            self.build_wait(tree, parent, Some(BuildWait::Refused(said, tested)), now);
+        }
+    }
+
+    /// What the build says while its crew `crew`, its carry broken off, still holds its part (#9219): who stands where
+    /// the part would come down.
+    fn kept_lift(&self, tree: &Tree, crew: Id) -> Option<BuildWait> {
+        let part = self.carries.get(&crew)?.board;
+        let on = *self.kept_from(crew)?.first()?;
+        let shown = shown_as(tree, Some(&self.closed), on);
+        let said = refusal(
+            replica::edit::BURIES,
+            format!(
+                "{} cannot set {} down: {} is where it would rest. Next, {} moves away.",
+                show(crew),
+                show(part),
+                show(shown),
+                show(shown)
+            ),
+        );
+        let tested = (shown == on).then_some(sim::activity::Tested::Body(on));
+        Some(BuildWait::Refused(said, tested))
     }
 
     /// A refused step of build `activity` as its wait (#8717): with what it was tested against, when one of the
