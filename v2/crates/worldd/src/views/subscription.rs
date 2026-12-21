@@ -9,6 +9,11 @@
 //!    is sent of it changes with the level: `full` every entry of a body in the set, on the tick it is read; `sampled`
 //!    one entry a body a world second, and every one that is not a plain motion sample or hands motion off; `outline`
 //!    who entered and left the set; `counts` nothing of it.
+//!    An entry is of the bodies it changes; one that changes nothing, of the first body an event names in field 1 (a
+//!    move's start and end). What an order tells its own Soul (`sim::orders::TO_ITS_SOUL`: its record, its place in
+//!    a line, what it is offered, its end) names the order there and no body: it is the entry of the body it is
+//!    written on, sent to that body's Soul alone, whoever stands near (#9143). Any other entry that names no body
+//!    is sent to nobody as an entry.
 //! 3. **The rest of a scope's node** is sent once a world second: counts by cell at `full`, `sampled` and `outline`,
 //!    the node's one count at `counts`. Each node's is encoded once for every subscriber. The counts by cell go as
 //!    the cells that changed since the last world second ([`Kind::Changes`]); the whole table ([`Kind::Cells`]) only
@@ -1115,6 +1120,8 @@ impl Hub {
                     bodies.push((b, true));
                 }
             }
+            // #9143: whether the entry is of no body by what it changes or names, and how many are addressed so far.
+            let (of_none, addressed) = (bodies.is_empty(), said.len());
             // #9226: what its values and events name in a closed container is told to nobody it is hidden from.
             let named = self
                 .inside
@@ -1232,6 +1239,20 @@ impl Hub {
                     None,
                     None,
                 ));
+            }
+            // #9143: what an order tells its own Soul (its record, its place in a line, what it is offered, its end)
+            // names the order in field 1, so it is no body's above and was sent to nobody. It is its body's entry,
+            // for that body's own Soul alone, whoever stands near. Only these: another entry on a body that names
+            // nobody stays unsent (#8306 chose the words a body's Soul is sent).
+            if of_none
+                && said.len() == addressed
+                && let Some(own) = self.own_alone(e, &readers)
+            {
+                let bytes = copies(&|e| map(vec![(1, Value::Uint(1)), (2, e.to_value())]))?;
+                by_body
+                    .entry(e.envelope.node)
+                    .or_default()
+                    .push((index, bytes, true, Some(own)));
             }
         }
         let new_second = self.second != Some(second);
@@ -1397,6 +1418,32 @@ impl Hub {
             }
         }
         Some((heard, souls))
+    }
+
+    /// Who reads an entry of an order that tells its own Soul something ([`sim::orders::TO_ITS_SOUL`]: its record, its
+    /// place in a line, what it is offered, its end), written on its body with no changes, when it is nobody's by
+    /// [`Hub::bodies_of`] (#9143): that body and its one Soul, of those `readers` lets read it. `None` for any other
+    /// entry, which stays nobody's.
+    fn own_alone(&self, e: &Effect, readers: &Readers) -> Readers {
+        let body = e.envelope.node;
+        let told = matches!(&e.body, Body::Changes(cs) if cs.is_empty())
+            && e.events
+                .iter()
+                .flatten()
+                .any(|ev| sim::orders::TO_ITS_SOUL.contains(&ev.name.as_str()));
+        if !told || !self.places.is_body(body) {
+            return None;
+        }
+        let mut own = BTreeSet::from([body]);
+        if let Some(owners) = self.body_owners.get(&body)
+            && owners.len() == 1
+        {
+            own.extend(owners.values().copied());
+        }
+        Some(Arc::new(match readers {
+            None => own,
+            Some(r) => own.intersection(r).copied().collect(),
+        }))
     }
 
     /// The bodies an entry is of, each once, and whether `sampled` keeps it in any second for that body (all but a
