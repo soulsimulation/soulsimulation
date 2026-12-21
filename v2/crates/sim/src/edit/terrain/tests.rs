@@ -450,6 +450,7 @@ fn who(b: &crate::mover::Body) -> Who {
         has: HANDS,
         crossing: None,
         rise: None,
+        held_at: None,
     }
 }
 
@@ -758,6 +759,7 @@ fn a3_a_terrain_edit_under_a_soul_is_refused_by_name() {
         has: HANDS,
         crossing: None,
         rise: None,
+        held_at: None,
     };
     let r = e
         .run(
