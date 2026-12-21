@@ -787,8 +787,8 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
     );
     let set_down = set_downs(&w);
     assert!(set_down.is_empty(), "nothing set down: {set_down:?}");
-    // #8511: from 0.9 m outside its posts' line its carriers reach no planned track, so rail 1 still comes straight
-    // down past the top of the post it rested on; the world says so, and nothing else here moves with no clear way.
+    // #8511: from 0.9 m outside its posts' line rail 1 comes straight down clear of its posts: nothing here moves
+    // with no clear way.
     let got = no_clear_ways(
         &s,
         &[
@@ -799,12 +799,10 @@ fn shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_
         ],
     );
     println!("no clear way: {got:#?}");
-    let want: std::collections::BTreeSet<String> =
-        RAIL_UNCLEAR.iter().map(|l| (*l).to_owned()).collect();
-    assert_eq!(got, want, "the parts moved with no clear way");
+    assert!(got.is_empty(), "nothing moved with no clear way: {got:?}");
 }
 
-/// [`shade_a_rail_unseated_from_outside_its_posts_comes_down_clear_and_is_carried_away`]'s list (#8511).
+/// [`rail_in_then_out`]'s list (#8511): a rail taken down from crooked ends.
 const RAIL_UNCLEAR: [&str; 1] = ["out: rail-1 would pass through bent-1 on its way out"];
 
 /// #8511: `track`, a crew node's samples from its carriers' hands to its part's seat (a way out is given the other
@@ -1043,6 +1041,21 @@ fn rail_in_then_out(name: &str, block: bool) {
         "nothing set down: {:?}",
         set_downs(&w)
     );
+    // #8511: taken down from crooked ends the rail comes straight past the top of a post it rested on; the world
+    // says so, and nothing else here moves with no clear way.
+    let got = no_clear_ways(
+        &s,
+        &[
+            (bents[0], "bent-1"),
+            (bents[1], "bent-2"),
+            (rails[0], "rail-1"),
+            (rails[1], "rail-2"),
+        ],
+    );
+    println!("no clear way: {got:#?}");
+    let want: std::collections::BTreeSet<String> =
+        RAIL_UNCLEAR.iter().map(|l| (*l).to_owned()).collect();
+    assert_eq!(got, want, "the parts moved with no clear way");
 }
 
 /// #5528, the same rule on an assembly that is not a rack: a creator places a second shade site 8 m east of the first
