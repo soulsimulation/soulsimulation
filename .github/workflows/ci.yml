@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: spans, ref: 4465f2f931a9c729979715a57efcc39c5c1508ee, what: spans }
+          - { name: spans, ref: cb19efc33a3a4e2ecb9e93cedbd3da55e7c733ff, what: spans }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
