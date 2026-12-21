@@ -637,6 +637,19 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         let mut past = None;
         while !seated() && past.is_none() && world_since(&w, from) < Duration::from_secs(90) {
             pass(&w, Duration::from_millis(250));
+            {
+                let rel = |p: Vec3| ((p.x - x * 1000) / 1000, p.y / 1000, (p.z - z * 1000) / 1000);
+                let copy = served_copy(&w);
+                let st = copy.0.tree().node(copy.0.tree().handle(stock).unwrap()).unwrap();
+                println!(
+                    "#DIAG {tag} {:?} crew {:?} stock {:?} in {:?} said {:?}",
+                    world_since(&w, from),
+                    bodies.map(|b| rel(body_at(&w, b))),
+                    st.place().map(|p| rel(p.position)),
+                    st.parent().map(replica::world_model::show),
+                    said_on(&w, parent).map(|s| (s.name, s.words))
+                );
+            }
             past = said_on(&w, parent).filter(|s| s.words.contains("is passed over until"));
         }
         let (end, took) = (body_at(&w, stranger), world_since(&w, from));
