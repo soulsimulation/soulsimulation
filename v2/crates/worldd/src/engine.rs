@@ -2829,6 +2829,21 @@ impl Engine {
         self.rerun.push(a);
     }
 
+    /// Asks act `id`, whose deadline passed, no more: whether it was a put whose search goes on (#9186). The search is
+    /// kept: the same put sent again goes on with it.
+    pub fn put_late(&mut self, id: Id) -> bool {
+        let asm = self.asm.as_ref();
+        let late = |a: &Act| {
+            a.id == id
+                && a.verb == Verb::Put
+                && a.target
+                    .is_some_and(|t| asm.is_some_and(|m| m.searching(t)))
+        };
+        let before = self.rerun.len();
+        self.rerun.retain(|a| !late(a));
+        self.rerun.len() < before
+    }
+
     /// The acts held while a carry's node was on a lift's or a set-down's track that has ended since the last call
     /// (#5067), in order: each to be run again and answered then.
     pub fn reruns(&mut self) -> Vec<Act> {
@@ -4026,8 +4041,8 @@ impl Engine {
                         None => None,
                         _ => return Err(refusal("part-joins", "parameter 4: ids")),
                     };
-                    // #9186: one crew's put is worked on in a tick, each in turn.
-                    if !asm.turn(activity, now) {
+                    // #9186: one crew's search goes on in a tick, each in turn; any other put is worked on at once.
+                    if asm.waits_turn(activity, (to, slot), from.0, &carriers, now) {
                         return Err(refusal(crate::assembly::SEARCHING, show(activity)));
                     }
                     let reach = slots.shared_reach(&[front, back]);

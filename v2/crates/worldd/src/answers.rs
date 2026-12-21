@@ -2850,6 +2850,9 @@ pub const TIMED_OUT: &str = "act.timed-out";
 /// (`sim::unstick::UNREACHABLE_NEXT`).
 pub const TIMED_OUT_NEXT: &str = "its walk had not arrived by the act's deadline; next: walk again, ask those in the way to make way, or walk by \
      another way";
+/// What a put says when its deadline passes while the world still searches for it (#9186).
+pub const STILL_LOOKING: &str = "the world is still looking for a place its crew can set the part in from; next: stand where you are and ask the \
+     same put again: it goes on from where it is";
 /// How an act its own Soul stopped ends (#3705, a `souls:cancel` naming it), and the walk it drove with it.
 pub const STOPPED: &str = "act.stopped";
 /// How a crew's walk ends when one of its carriers is held up off its place (#5441, `Engine::held_up`): the walk
@@ -10373,7 +10376,15 @@ impl Clock {
                 None => {}
             }
             self.stop_put(id, now);
-            self.end(id, |c| c.refusal(actor, sequence, TIMED_OUT));
+            let detail = match self.engine.as_mut().is_some_and(|e| e.put_late(id)) {
+                true => STILL_LOOKING,
+                false => "",
+            };
+            let why = Refusal {
+                name: TIMED_OUT,
+                detail: detail.to_owned(),
+            };
+            self.end(id, |c| c.refused(actor, sequence, &why));
         }
         // 1. The clock's mapping, when this start applies one (E7b, #3516); then the world node's sky: its timers due
         // in this tick, each at its due time (E6, #3369).

@@ -1860,6 +1860,25 @@ fn unshifted(a: Vec3, b: Vec3) -> bool {
         .all(|(a, b)| (a - b).abs() <= SHIFTED)
 }
 
+/// Whether `b` is turned as `a` was: a point a metre off on either axis of the ground is [`unshifted`].
+fn unturned(a: Quat, b: Quat) -> bool {
+    let axes = [Vec3::new(1_000_000, 0, 0), Vec3::new(0, 0, 1_000_000)];
+    axes.iter().all(|v| {
+        a.rotate(*v)
+            .ok()
+            .zip(b.rotate(*v).ok())
+            .is_some_and(|(a, b)| unshifted(a, b))
+    })
+}
+
+/// Whether `b` are the carriers `a` were, each where it was.
+fn same_carriers(a: &[Carrier], b: &[Carrier]) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .zip(b)
+            .all(|(a, b)| Carrier { feet: b.feet, ..*a } == *b && unshifted(a.feet, b.feet))
+}
+
 /// What a search is for: another crew's place, pose or carriers is another search.
 #[derive(Clone, Debug)]
 struct Sought {
@@ -1868,22 +1887,21 @@ struct Sought {
     from: (Vec3, Quat),
     end: (Vec3, Quat),
     ends: [Id; 2],
+    /// Its carriers as the search has them, each walked to its place by the part, and as they stood when it was last
+    /// asked.
     carriers: Vec<Carrier>,
+    stood: Vec<Carrier>,
 }
 
 impl Sought {
-    /// Whether `o` is for the same place with the crew where it was. How the part is turned follows from where its
-    /// carriers stand.
+    /// Whether `o` is for the same place, turned as it was, with the crew where it was. How the part itself is turned
+    /// follows from where its carriers stand.
     fn same(&self, o: &Sought) -> bool {
         (self.part, self.goal, self.ends) == (o.part, o.goal, o.ends)
             && unshifted(self.from.0, o.from.0)
             && unshifted(self.end.0, o.end.0)
-            && self.carriers.len() == o.carriers.len()
-            && self
-                .carriers
-                .iter()
-                .zip(&o.carriers)
-                .all(|(a, b)| Carrier { feet: b.feet, ..*a } == *b && unshifted(a.feet, b.feet))
+            && unturned(self.end.1, o.end.1)
+            && same_carriers(&self.carriers, &o.carriers)
     }
 }
 
@@ -1904,52 +1922,52 @@ struct Search {
     found: Option<Option<Vec3>>,
 }
 
-/// Whose put is worked on this tick (#9186): one crew's in the whole world, each in turn, so ten that wait cost a tick
-/// what one does.
+/// For how many ticks a crew that asked for its turn is waited for (#9186): one that asks only every other tick keeps
+/// its place, and one that asks no more holds up nobody for long.
+const WAITED_FOR: u64 = 4;
+
+/// Whose search goes on this tick (#9186): one crew's in the whole world, each once a round, so ten that search cost a
+/// tick what one does. A put that needs no search takes no turn.
 #[derive(Debug, Default)]
 struct Turns {
     now: Option<Micros>,
-    /// Those who asked at the tick before and had no answer yet, and those of this one.
-    before: std::collections::BTreeSet<Id>,
-    asking: std::collections::BTreeSet<Id>,
-    /// The last one served.
-    served: Option<Id>,
-    used: bool,
-    /// The tries left this tick.
+    tick: u64,
+    /// Those whose search goes on, by the tick each last asked at.
+    waits: BTreeMap<Id, u64>,
+    /// Those who had their turn this round.
+    had: std::collections::BTreeSet<Id>,
+    /// Whose turn this tick is, and the tries left of it.
+    whose: Option<Id>,
     left: usize,
 }
 
 impl Turns {
-    /// Whether crew `crew`'s put is worked on at `now`.
+    /// Whether crew `crew`'s search goes on at `now`: the first to ask in a tick that had no turn this round. A round
+    /// ends when everyone who waits had one.
     fn take(&mut self, crew: Id, now: Micros) -> bool {
-        use std::ops::Bound::{Excluded, Unbounded};
         if self.now != Some(now) {
             self.now = Some(now);
-            self.before = std::mem::take(&mut self.asking);
-            (self.used, self.left) = (false, TRIES);
+            self.tick += 1;
+            (self.whose, self.left) = (None, TRIES);
+            let since = self.tick.saturating_sub(WAITED_FOR);
+            self.waits.retain(|_, asked| *asked >= since);
         }
-        if self.used && self.served == Some(crew) {
-            return true;
+        self.waits.insert(crew, self.tick);
+        if self.whose.is_none() {
+            if self.waits.keys().all(|c| self.had.contains(c)) {
+                self.had.clear();
+            }
+            if self.had.insert(crew) {
+                self.whose = Some(crew);
+            }
         }
-        self.asking.insert(crew);
-        if self.used {
-            return false;
-        }
-        // The next after the last one served; round to the first.
-        let next = self
-            .served
-            .and_then(|s| self.before.range((Excluded(s), Unbounded)).next())
-            .or_else(|| self.before.first());
-        if next.is_some_and(|n| *n != crew) {
-            return false;
-        }
-        (self.used, self.served) = (true, Some(crew));
-        true
+        self.whose == Some(crew)
     }
 
     /// Crew `crew`'s put has its answer: it asks no more.
     fn answered(&mut self, crew: Id) {
-        self.asking.remove(&crew);
+        self.waits.remove(&crew);
+        self.had.remove(&crew);
     }
 }
 
@@ -4151,6 +4169,7 @@ impl Assembly {
                 end,
                 ends,
                 carriers: judged.clone(),
+                stood: carriers.to_vec(),
             };
             let try_at = |p, refused: &std::cell::Cell<usize>| {
                 admitted_at(
@@ -4158,7 +4177,7 @@ impl Assembly {
                 )
             };
             let reads = || feed.map(|f| (f.reads)(tree));
-            Self::look(searches, &mut turns.left, activity, sought, &reads, &try_at)
+            Self::look(searches, turns, (activity, now), sought, &reads, &try_at)
                 .ok_or_else(|| refusal(SEARCHING, show(activity)))
         };
         let mut feeding = None;
@@ -5243,10 +5262,31 @@ impl Assembly {
         out
     }
 
-    /// The crew's activity ended: whatever it held stays where it is.
-    /// Whether crew `activity`'s put is worked on at `now` ([`Turns`]): when not, it is asked again at the next tick.
-    pub(crate) fn turn(&mut self, activity: Id, now: Micros) -> bool {
-        self.turns.take(activity, now)
+    /// Whether crew `activity`'s put for `goal`, its part held at `from` by `carriers`, has nothing to do at `now` but
+    /// wait: its search goes on, with the crew where it was, and it is another's turn ([`Turns`]). Any other put is
+    /// worked on at once.
+    pub(crate) fn waits_turn(
+        &mut self,
+        activity: Id,
+        goal: (Id, Option<u64>),
+        from: Vec3,
+        carriers: &[Carrier],
+        now: Micros,
+    ) -> bool {
+        let going = self.searches.get(&activity).is_some_and(|s| {
+            s.found.is_none()
+                && s.sought.goal == goal
+                && unshifted(s.sought.from.0, from)
+                && same_carriers(&s.sought.stood, carriers)
+        });
+        going && !self.turns.take(activity, now)
+    }
+
+    /// Whether crew `activity`'s search has no answer yet.
+    pub(crate) fn searching(&self, activity: Id) -> bool {
+        self.searches
+            .get(&activity)
+            .is_some_and(|s| s.found.is_none())
     }
 
     /// Crew `activity`'s put came back with the refusal named `name` (none: it goes in).
@@ -5260,17 +5300,19 @@ impl Assembly {
         }
     }
 
-    /// Goes on with crew `activity`'s search for `sought`, at most `left` places this tick: its answer once it has one
-    /// (the first place in order that `try_at` admits, or that there is none), else none yet. A search under way goes on
-    /// whatever else changes, so one always ends; ended, it is made again only when what it read is not as it was.
+    /// Goes on with crew `activity`'s search for `sought` at `now`, when it is its turn, for the tries this tick has
+    /// left: its answer once it has one (the first place in order that `try_at` admits, or that there is none), else
+    /// none yet. A search under way goes on whatever else changes, so one always ends; ended, it is made again only when
+    /// what it read is not as it was.
     fn look(
         searches: &mut BTreeMap<Id, Search>,
-        left: &mut usize,
-        activity: Id,
+        turns: &mut Turns,
+        (activity, now): (Id, Micros),
         sought: Sought,
         reads: &dyn Fn() -> Option<Reads>,
         try_at: &TryAt,
     ) -> Option<Option<Vec3>> {
+        let stood = sought.stood.clone();
         let same = searches
             .get(&activity)
             .is_some_and(|s| s.sought.same(&sought) && (s.found.is_none() || s.reads == reads()));
@@ -5287,15 +5329,17 @@ impl Assembly {
             searches.insert(activity, search);
         }
         let s = searches.get_mut(&activity)?;
+        // The crew may have walked since, its places by the part the same.
+        s.sought.stood = stood;
         while s.found.is_none() {
             let Some(&p) = s.spots.get(s.next) else {
                 s.found = Some(None);
                 break;
             };
-            if *left == 0 {
+            if !turns.take(activity, now) || turns.left == 0 {
                 return None;
             }
-            *left -= 1;
+            turns.left -= 1;
             s.next += 1;
             s.found = try_at(p, &s.refused).map(Some);
         }
@@ -8007,7 +8051,6 @@ mod tests {
         /// Asked again each tick while its search goes on (#9186), as the world asks it.
         fn put_at(&mut self, span: i64, feet: [i64; 2], at: Vec3) -> R<Vec<Walk>> {
             loop {
-                assert!(self.asm.turn(self.crew, self.now), "no other crew asks");
                 let r = self.put_once(span, feet, at);
                 self.asm
                     .put_ended(self.crew, r.as_ref().err().map(|r| r.name));
@@ -9492,12 +9535,12 @@ mod tests {
             version: u64,
             tried: &std::cell::Cell<usize>,
         ) -> Option<Option<Vec3>> {
-            if !asm.turn(crew, now) {
-                return None;
-            }
             let walkable = |b, p, q| self.walkable(b, p, q);
             let yes = |_| true;
             let (ends, from, end) = (self.ends(), self.from, self.end);
+            if asm.waits_turn(crew, (crew, Some(1)), from.0, &self.carriers, now) {
+                return None;
+            }
             let sought = Sought {
                 part: crew,
                 goal: (crew, Some(1)),
@@ -9505,6 +9548,7 @@ mod tests {
                 end,
                 ends,
                 carriers: self.carriers.clone(),
+                stood: self.carriers.clone(),
             };
             let try_at = |p, refused: &std::cell::Cell<usize>| {
                 tried.set(tried.get() + 1);
@@ -9517,8 +9561,8 @@ mod tests {
                     ..UNREAD
                 })
             };
-            let left = &mut asm.turns.left;
-            let found = Assembly::look(&mut asm.searches, left, crew, sought, &reads, &try_at);
+            let (searches, turns) = (&mut asm.searches, &mut asm.turns);
+            let found = Assembly::look(searches, turns, (crew, now), sought, &reads, &try_at);
             asm.put_ended(crew, Some(found.map_or(SEARCHING, |_| "part.out-of-reach")));
             found
         }
@@ -9581,9 +9625,14 @@ mod tests {
                 let mut nudged = Hunt::new(shut);
                 nudged.carriers[1].feet.z += 38;
                 nudged.from.0.z += 19;
+                nudged.end.1 = Quat::from_yaw_mdeg(1).unwrap();
                 let was = tried.get();
                 let found = nudged.tick(&mut asm, crew, 1_000_000_000, 2, &tried);
                 assert_eq!((found, tried.get() - was), (Some(whole), 0));
+                // Its place turned about where it is: another search.
+                nudged.end.1 = Quat::from_yaw_mdeg(90_000).unwrap();
+                nudged.tick(&mut asm, crew, 1_000_050_000, 2, &tried);
+                assert!(tried.get() > was, "a turned place is searched for");
             }
         }
     }
@@ -9633,6 +9682,59 @@ mod tests {
             ends.iter().max().unwrap() - ends.iter().min().unwrap() < 10,
             "{ends:?}"
         );
+    }
+
+    /// #9186: a put that needs no search takes no turn: ten crews whose parts go in are answered in the tick they ask in,
+    /// while another crew's search has that tick's turn and all its tries.
+    #[test]
+    fn puts_that_go_in_at_once_wait_for_no_search() {
+        let mut w = PutWorld::new();
+        let hunt = Hunt::new(i64::MAX);
+        let scope = replica::ids::Scope([0x74; 16]);
+        let searching = Id::new(scope, 11).unwrap();
+        let tried = std::cell::Cell::new(0);
+        assert_eq!(hunt.tick(&mut w.asm, searching, w.now, 1, &tried), None);
+        assert_eq!(w.asm.turns.left, 0, "the tick's tries are spent");
+        for n in 1..=10 {
+            let crew = Id::new(scope, n).unwrap();
+            let (goal, held) = ((crew, Some(1)), hunt.from.0);
+            assert!(!w.asm.waits_turn(crew, goal, held, &hunt.carriers, w.now));
+        }
+        let now = w.now;
+        let put = w.put(1_800_000, [900_000, 900_000]);
+        assert!(put.is_ok(), "{put:?}");
+        assert_eq!(w.now, now, "in the tick it was asked in");
+        // The search has its turn at the next tick as before.
+        let before = tried.get();
+        hunt.tick(&mut w.asm, searching, now + 50_000, 1, &tried);
+        assert_eq!(tried.get() - before, TRIES);
+    }
+
+    /// #9186: crews that ask only every other tick, out of step with each other, each have their turns.
+    #[test]
+    fn crews_that_ask_every_other_tick_starve_nobody() {
+        let scope = replica::ids::Scope([0x74; 16]);
+        let [a, b, c] = [1, 2, 3].map(|n| Id::new(scope, n).unwrap());
+        for asks in [
+            vec![[Some(a), None], [Some(b), None]],
+            vec![[Some(a), Some(b)], [Some(c), None]],
+        ] {
+            let mut turns = Turns::default();
+            let mut had: BTreeMap<Id, usize> = BTreeMap::new();
+            for t in 0..60 {
+                let mut served = 0;
+                for crew in asks[t % 2].iter().flatten() {
+                    if turns.take(*crew, 50_000 * t as i64) {
+                        *had.entry(*crew).or_default() += 1;
+                        served += 1;
+                    }
+                }
+                assert!(served <= 1, "one a tick");
+            }
+            let crews = asks.iter().flatten().flatten().count();
+            assert_eq!(had.len(), crews, "{had:?}");
+            assert!(had.values().all(|n| *n >= 60 / 4 - 1), "{had:?}");
+        }
     }
 
     /// #9186: a build's refused put is asked again a second later while its crew is where it was, at once when it is
