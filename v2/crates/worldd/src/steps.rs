@@ -5192,7 +5192,7 @@ impl Engine {
                 // A joiner issues no carry commands. This build retries the same spot
                 // while holding, just as when a body is in the way (#9306).
                 if r.name == sim::activity::carry::UNBALANCED {
-                    refusal(r.name, "the load would tip here. The crew is holding it and will try again when the ground below is clear.")
+                    r
                 } else {
                     r
                 }

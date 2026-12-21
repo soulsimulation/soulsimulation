@@ -4089,10 +4089,17 @@ impl Carry {
         // A requested set-down is at this spot. The world chooses a place
         // beside it only on a break-off, never on the crew's behalf here.
         if requested && top > 0 && !borne_at_top(&fixed, top, resting_outline(load, (c, q))?) {
+            let ring = resting_outline(load, (c, q))?;
+            let contacts: Vec<_> = fixed
+                .near(bounds(&ring))
+                .into_iter()
+                .filter(|&i| fixed.heights[i][1] == top && overlap(&ring, &fixed.quads[i]))
+                .map(|i| fixed.quads[i])
+                .collect();
             return refuse(
                 UNBALANCED,
                 format!(
-                    "the load would tip here. Move it over level ground. next: carry to {crew} <x,z>, then carry set-down {crew}",
+                    "centre {c:?}, outline {ring:?}, top {top}, supports {contacts:?}. Move it over level ground. next: carry to {crew} <x,z>, then carry set-down {crew}",
                     crew = replica::world_model::show(self.activity)
                 ),
             );
