@@ -1057,6 +1057,16 @@ impl Engine {
         busy: impl Fn(Id, Id) -> bool,
         walking: &BTreeSet<(Id, Id)>,
     ) {
+        struct Timed(std::time::Instant);
+        impl Drop for Timed {
+            fn drop(&mut self) {
+                let us = self.0.elapsed().as_micros();
+                if us > 1000 {
+                    eprintln!("TIMED builds {us} us");
+                }
+            }
+        }
+        let _timed = Timed(std::time::Instant::now());
         self.step_clear_places(live, queued, b, now, todo, joins);
         let candidates: Vec<_> = self
             .activities
@@ -1695,6 +1705,16 @@ impl Engine {
         now: Micros,
         clearance: &mut JoinedClearance,
     ) -> R<Option<(Id, Vec3, Quat)>> {
+        struct Timed(std::time::Instant);
+        impl Drop for Timed {
+            fn drop(&mut self) {
+                let us = self.0.elapsed().as_micros();
+                if us > 200 {
+                    eprintln!("TIMED aside {us} us");
+                }
+            }
+        }
+        let _timed = Timed(std::time::Instant::now());
         let c = &b.runner.controller;
         let Some((carry, hands, (plan, _))) = self.working_part(tree, c, clearance.child, now)
         else {
@@ -5318,7 +5338,12 @@ impl Engine {
             goal: (plan, slot),
             lifted: carry.track.first().map_or(0, |s| s.0),
         };
-        match self.on_route(tree, &b.runner.controller, crew, errand, (front, back), now) {
+        let route_began = std::time::Instant::now();
+        let next = self.on_route(tree, &b.runner.controller, crew, errand, (front, back), now);
+        if route_began.elapsed().as_micros() > 500 {
+            eprintln!("TIMED route {} us", route_began.elapsed().as_micros());
+        }
+        match next {
             Next::Free => {}
             Next::Wait => return Ok(None),
             Next::Go(point, face) => return Ok(Some(ApproachWalk::Leg(m, ground, point, face))),

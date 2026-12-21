@@ -540,6 +540,7 @@ for (const r of out.rows) console.log([r.place, r.atMm[0], r.atMm[2], r.yawMdeg]
 }
 
 fn run(name: &'static str, tag: &str, v: Variant) {
+    eprintln!("TIMED row-{tag}");
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../..")
