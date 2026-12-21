@@ -28,7 +28,7 @@
    "n": 29,
    "type": "int",
    "unit": "count",
-   "default": 4,
+   "default": 2,
    "audience": {
     "rule": "everyone"
    }
@@ -37,7 +37,7 @@
    "n": 30,
    "type": "int",
    "unit": "count",
-   "default": 4,
+   "default": 2,
    "audience": {
     "rule": "everyone"
    }
