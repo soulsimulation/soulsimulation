@@ -3543,6 +3543,7 @@ impl Lines<'_> {
             Lines::Part(kept, new) => {
                 if let Ok(i) = kept.binary_search_by_key(&id, |e| e.0) {
                     kept[i].1.to = nowhere;
+                    kept[i].1.points.clear();
                 }
                 new.retain(|e| e.0 != id);
             }
@@ -3583,9 +3584,8 @@ pub const OFF_LINE: i64 = 1_000_000;
 pub const CHECK: u32 = 20;
 /// Whether a walker still goes round what lies there as it should is asked once in this many of its corner calls.
 const LEAVE: u32 = 4;
-/// A straight way no longer than this, µm, is walked straight, whatever lies on it (#8555): a step aside past somebody
-/// (at most twice the range of a push, and a little) counts as open only where the walker is sent to it itself.
-const SHORT: i64 = 2_500_000;
+/// How far a step aside past somebody goes at most, µm: twice the range of a push, and a little.
+const ASIDE: i64 = 2_500_000;
 /// How near the points asked for a walk of [`View::walks`] must land and end, µm: a walk up or down a slope covers a
 /// little less level ground than it was sent.
 const ON_POINT: i64 = 5_000;
@@ -3603,7 +3603,7 @@ pub struct Line {
     /// Corner calls until the next straight-walk check.
     check: u32,
     /// Its straight stretch past the edge of the piece it was searched on, where it has one with another way.
-    past: Option<Past>,
+    past: Option<Box<Past>>,
     /// A straight stretch past an edge its walker was refused ([`Past::stretch`]): a line that offers it again goes
     /// by the next piece's own line ([`Line::reroute`]).
     refused: Option<[[i64; 2]; 2]>,
@@ -3671,6 +3671,15 @@ impl Line {
         self.points = past.by_route;
         self.refused = Some(refused);
         true
+    }
+
+    /// Whether `to` is a step aside for its walker at `p`: near, and not where this line leads, whose end it has not
+    /// reached. A line kept for what it remembers alone leads nowhere ([`Lines::forget`]).
+    fn steps_aside(&self, p: [i64; 2], to: Vec3) -> bool {
+        !self.points.is_empty()
+            && self.to != to
+            && dist2_xz(p, [to.x, to.z]) <= sq(ASIDE)
+            && dist2_xz(p, [self.to.x, self.to.z]) > sq(AT_CORNER)
     }
 
     /// Moves on past the corners `p` has reached or gone past. Why the line no longer serves, if it does not: `p` is
@@ -4976,7 +4985,12 @@ impl<'a> View<'a> {
             Why::End => s.lines_end += 1,
             Why::Blocked => s.lines_blocked += 1,
         });
+        // A step aside from the way it is on counts as open only where it is sent to that point itself: whatever lies
+        // loose there is stepped on (#8555).
+        let aside = lines.get_mut(body.id).is_some_and(|l| l.node == node && l.steps_aside(p, to))
+            && self.clear(body, [to.x, to.z], 0)?;
         let mut l = match plans {
+            _ if aside => Line::new(body, to, vec![p, [to.x, to.z]], true),
             None => self.search(body, to)?,
             Some(plans) => match plans.found.get(&body.id).filter(|(t, _)| *t == to) {
                 Some((_, Ok(l))) if l.node == node => l.clone(),
@@ -4990,8 +5004,7 @@ impl<'a> View<'a> {
                     // A straight way that runs along something lying there is the planner's to lead round (#8555).
                     let along = || {
                         let end = [to.x, to.z];
-                        dist2_xz(p, end) > sq(SHORT)
-                            && super::lying::runs_along(&self.lying_about(body, &[p, end]), p, end)
+                        super::lying::runs_along(&self.lying_about(body, &[p, end]), p, end)
                     };
                     if !self.clear(body, [to.x, to.z], 0)? || along() {
                         plans.asked.borrow_mut().push((*body, to));
@@ -5503,10 +5516,7 @@ impl<'a> View<'a> {
         let line = |points: Vec<[i64; 2]>, whole: bool| Line::new(body, to, points, whole);
         if self.clear(body, [to.x, to.z], 0)? {
             let mut points = vec![p, [to.x, to.z]];
-            let mut led = Vec::new();
-            if dist2_xz(p, [to.x, to.z]) > sq(SHORT) {
-                (_, led) = self.round_lying(body, &mut points, None);
-            }
+            let (_, led) = self.round_lying(body, &mut points, None);
             let mut l = line(points, true);
             l.led = led;
             return Ok(l);
@@ -5588,7 +5598,7 @@ impl<'a> View<'a> {
         self.round(body, &mut points);
         let (past, led) = self.round_lying(body, &mut points, past);
         let mut l = line(points, whole);
-        (l.past, l.led) = (past, led);
+        (l.past, l.led) = (past.map(Box::new), led);
         Ok(l)
     }
 
