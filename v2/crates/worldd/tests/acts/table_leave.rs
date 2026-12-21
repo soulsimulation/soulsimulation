@@ -800,6 +800,59 @@ impl Game {
         }
     }
 
+    /// #9143: what the view tier sends the Soul of each of `bodies` of the whole log, each subscribed as its own body
+    /// (the audience a gateway gives a Soul) at the level and with a budget that keeps every entry: the events of
+    /// the entries it is sent, each with the node its entry is written on. The tier is seeded with the world as
+    /// built and reads every part, as the served world's does.
+    pub(super) fn views(&self, bodies: &[Id]) -> Vec<Vec<(Id, String, BTreeMap<u64, Value>)>> {
+        use worldd::views::subscription::{Hub, Request, Scope as Held};
+        let mut hub = Hub::new();
+        hub.seed(self.initial.tree());
+        let subs: Vec<usize> = bodies
+            .iter()
+            .map(|b| {
+                hub.subscribe_as(
+                    Request {
+                        scopes: vec![Held::Follow(*b)],
+                        level: replica::views::Level::Full,
+                        budget: 100_000_000,
+                    },
+                    BTreeSet::from([*b]),
+                )
+                .expect("subscribed")
+            })
+            .collect();
+        let mut out = vec![Vec::new(); bodies.len()];
+        for rec in recover(&self.store.0.lock().unwrap().bytes)
+            .unwrap()
+            .records
+        {
+            if sim::recorder::is_input(&rec) {
+                continue;
+            }
+            hub.tick(&Part::read(&rec).unwrap()).expect("a part");
+            for (k, sub) in subs.iter().enumerate() {
+                for o in hub.drain(*sub) {
+                    let Value::Map(mut item) = decode(&o.bytes).unwrap().value else {
+                        continue;
+                    };
+                    if item.get(&1) != Some(&Value::Uint(1)) {
+                        continue;
+                    }
+                    let e = Effect::read(item.remove(&2).expect("its entry")).expect("an entry");
+                    for ev in e.events.iter().flatten() {
+                        out[k].push((
+                            e.envelope.node,
+                            ev.name.as_str().to_owned(),
+                            ev.fields.clone(),
+                        ));
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Every event named `name` the log holds: the node it is written on, its fields, and its entry's sequence.
     pub(super) fn events(&self, name: &str) -> Vec<(Id, BTreeMap<u64, Value>, u64)> {
         let mut out = Vec::new();
