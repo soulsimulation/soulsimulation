@@ -483,6 +483,13 @@ async fn hoist_crews_of_two_four_and_six_lift_and_set_down_on_tracks() {
         })
         .collect();
     let im = import_eden::load_with(&facts, &entries).unwrap();
+    let plain = import_eden::load(&facts).unwrap();
+    for name in ["yard-beam-4", "tall-upright", "loose-rail"] {
+        let old = plain.nodes[name];
+        let current = im.nodes[name];
+        let holder = im.nodes.iter().find(|(_, id)| **id == old);
+        println!("LOOKUP {name} plain {old:?} served {current:?} old holder {holder:?}");
+    }
     let (ground, beam, rail, tall) = (
         im.nodes["ground"],
         im.nodes["yard-beam-4"],
