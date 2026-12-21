@@ -5673,25 +5673,42 @@ impl Acts {
     fn about_from_state(&mut self, tree: &Tree, b: &Bodies) {
         for body in b.runner.controller.ids().collect::<Vec<_>>() {
             for l in ends_at(tree, body, soul_of_body(tree, body)) {
-                let Some(ty) = tree.link(l.link).map(|(ty, ..)| ty.as_str().to_owned()) else {
-                    continue;
-                };
-                let Some(entry) = tree
-                    .handle(l.other)
-                    .and_then(|h| tree.node(h))
-                    .and_then(|n| entry_in(&self.kinds, tree, &n))
+                let Some((
+                    ty,
+                    [_, target],
+                    replica::world_model::End::Second,
+                    replica::world_model::Audience::Everyone,
+                )) = tree.link(l.link)
                 else {
                     continue;
                 };
-                let within = ty.split_once(':').and_then(|(_, n)| link_within(&entry, n));
-                if let Some(within) = within {
+                if target != l.other {
+                    continue;
+                }
+                let Some(node) = tree.handle(target).and_then(|h| tree.node(h)) else {
+                    continue;
+                };
+                let Some(entry) = entry_as_written(&self.kinds, tree, &node) else {
+                    continue;
+                };
+                let Some((_, name)) = ty.as_str().split_once(':') else {
+                    continue;
+                };
+                let Some(kind) = entry.get("kind").and_then(Json::str) else {
+                    continue;
+                };
+                if let Some(within) = link_within(&entry, name)
+                    && replica::audience::link_type(kind, name) == ty.as_str()
+                    && !self
+                        .about
+                        .iter()
+                        .any(|a| a.body == body && a.node == target && a.ty == ty.as_str())
+                {
                     self.about.push(AboutLink {
                         body,
                         node: l.other,
-                        membership: ty
-                            .split_once(':')
-                            .and_then(|(_, n)| membership::Membership::read(&entry, n)),
-                        ty,
+                        membership: membership::Membership::read(&entry, name),
+                        ty: ty.as_str().to_owned(),
                         within,
                     });
                 }
@@ -5706,9 +5723,8 @@ impl Acts {
         self.about.retain(|a| {
             let held = ends_at(tree, a.body, soul_of_body(tree, a.body)).find(|l| {
                 l.other == a.node
-                    && tree
-                        .link(l.link)
-                        .is_some_and(|(ty, ..)| ty.as_str() == a.ty)
+                    && matches!(tree.link(l.link), Some((ty,[_,target],replica::world_model::End::Second,replica::world_model::Audience::Everyone))
+                        if target == a.node && ty.as_str() == a.ty)
             });
             let Some(link) = held.map(|l| l.link) else {
                 return forms.at_node(a.body) == Some(a.node);
@@ -5721,7 +5737,7 @@ impl Acts {
             } else if a
                 .membership
                 .as_ref()
-                .is_some_and(|m| m.ended(tree, a.node, link, a.body))
+                .is_some_and(|m| m.ended(&self.kinds, tree, a.node, link, a.body))
             {
                 "souls:membership-ended"
             } else {

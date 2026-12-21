@@ -3,16 +3,23 @@
 //! new holder of the same role after a restart can take their place.
 use super::{Acts, Json, entry_as_written};
 use replica::effects::{Body, Change, ChangeRec, Effect, Rest};
-use replica::encode::Value;
-use replica::ids::{COUNTER_LIMIT, Id};
+use replica::encode::{Name, Value};
+use replica::ids::Id;
 use replica::tree::Tree;
 use replica::world_model::{Audience, End};
 
-#[derive(Clone, Debug)]
+/// The sole public link of this type, its role, and the lead role if different.
+/// Empty when unbound. No entry using this rule may define its own field here.
+pub(super) const F_WHILE_MEMBER: u64 = 165;
+
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Membership {
     roles: Vec<String>,
     lead: String,
-    fields: [u64; 2],
+}
+
+fn tag() -> Value {
+    Value::Text(Name::new("souls:while-member").unwrap())
 }
 
 fn public(def: &Json) -> bool {
@@ -54,24 +61,12 @@ impl Membership {
         {
             return None;
         }
-        let field = |key| {
-            let f = entry.get("state")?.get(rule.get(key)?.str()?)?;
-            if !public(f)
-                || f.get("type")?.str()? != "int"
-                || f.get("unit")?.str()? != "count"
-                || !matches!(f.get("default")?, Json::Int(-1))
-                || !matches!(f.get("min")?, Json::Int(-1))
-                || !matches!(f.get("max")?, Json::Int(n) if u64::try_from(*n) == Ok(COUNTER_LIMIT - 1))
-            {
-                return None;
-            }
-            let Json::Int(n) = f.get("n")? else {
-                return None;
-            };
-            u64::try_from(*n).ok()
-        };
-        let fields = [field("member_field")?, field("lead_field")?];
-        (fields[0] != fields[1]).then_some(Self {
+        if entry.get("state").and_then(Json::obj).unwrap_or_default().iter()
+            .any(|(_, f)| matches!(f.get("n"),Some(Json::Int(n)) if u64::try_from(*n) == Ok(F_WHILE_MEMBER)))
+            || entry.get("links")?.obj()?.iter().filter(|(_,l)| l.get("while_member").is_some()).count() != 1 {
+            return None;
+        }
+        Some(Self {
             roles: rule
                 .get("roles")?
                 .arr()?
@@ -79,13 +74,12 @@ impl Membership {
                 .map(|r| r.str().map(str::to_owned))
                 .collect::<Option<_>>()?,
             lead: rule.get("lead")?.str()?.to_owned(),
-            fields,
         })
     }
 
     // Only consider the activity's own public role links. The lead must be present
     // and unique. An unbound question remains unbound for its entire lifetime.
-    fn held(&self, kinds: &Json, tree: &Tree, body: Id, link: Id) -> [Option<Id>; 2] {
+    fn held(&self, kinds: &Json, tree: &Tree, body: Id, link: Id) -> Option<Saved> {
         unique(tree.links_at(body).iter().filter_map(|r| {
             if r.audience != Audience::Everyone || !public_owner(tree, r.link, r.other) {
                 return None;
@@ -109,42 +103,161 @@ impl Membership {
                     && tree.ty(l).as_str() == lead
                     && public_owner(tree, l.link, r.other)
             }))?;
-            Some((r.link, leader.link))
+            Some(Saved {
+                link,
+                body,
+                activity: r.other,
+                member: r.link,
+                lead: (leader.link != r.link).then_some(leader.link),
+                role: tree.ty(r).clone(),
+                floor: tree.ty(leader).clone(),
+            })
         }))
-        .map(|(member, lead)| counters(link, member, lead))
-        .unwrap_or_default()
     }
 
-    pub(super) fn ended(&self, tree: &Tree, node: Id, link: Id, body: Id) -> bool {
+    pub(super) fn ended(&self, kinds: &Json, tree: &Tree, node: Id, link: Id, body: Id) -> bool {
         let Some(owner) = tree.handle(node).and_then(|h| tree.node(h)) else {
             return false;
         };
-        let [member, lead] = self.fields.map(|field| {
-            let Value::Uint(n) = owner.fields().get(&field)? else {
-                return None;
-            };
-            Id::new(link.scope(), *n)
-        });
-        let Some(member) = member else { return false };
-        let Some((_, [who, activity], End::Second, Audience::Everyone)) = tree.link(member) else {
-            return true;
+        if owner.audience() != Audience::Everyone
+            || !matches!(tree.link(link),Some((_,[who,target],End::Second,Audience::Everyone)) if who == body && target == node)
+        {
+            return false;
+        }
+        let Some(row) = owner.fields().get(&F_WHILE_MEMBER).and_then(Saved::read) else {
+            return false;
         };
-        who != body || lead.is_some_and(|leader| !public_owner(tree, leader, activity))
+        if !row.matches(link, body) {
+            return false;
+        }
+        if let Some(activity) = tree.handle(row.activity).and_then(|h| tree.node(h)) {
+            if activity.audience() != Audience::Everyone {
+                return false;
+            }
+            let Some(entry) = entry_as_written(kinds, tree, &activity) else {
+                return false;
+            };
+            if !self
+                .roles
+                .iter()
+                .any(|r| role(&entry, r).as_deref() == Some(row.role.as_str()))
+                || role(&entry, &self.lead).as_deref() != Some(row.floor.as_str())
+            {
+                return false;
+            }
+        }
+        // A surviving edge has to be the original public one. A mismatched
+        // or hidden edge cannot establish that somebody left an activity.
+        let valid = |id, ty: &Name, actor: Option<Id>| match tree.link(id) {
+            None => Some(false),
+            Some((t, [who, target], End::Second, Audience::Everyone))
+                if target == row.activity && t == ty && actor.is_none_or(|b| b == who) =>
+            {
+                Some(true)
+            }
+            _ => None,
+        };
+        let member = valid(row.member, &row.role, Some(body));
+        let lead = row
+            .lead
+            .map_or(Some(true), |id| valid(id, &row.floor, None));
+        matches!(
+            (member, lead),
+            (Some(false), Some(_)) | (Some(_), Some(false))
+        )
     }
 }
 
-/// The watched link provides the scope. Even a fork with reused counter values
-/// cannot bind a link from a different scope. The leader may be the member.
-fn counters(link: Id, member: Id, lead: Id) -> [Option<Id>; 2] {
-    if member.scope() != link.scope() || lead.scope() != link.scope() {
-        return [None, None];
+fn local(name: &Name) -> Option<&str> {
+    name.as_str().split_once(':').map(|(_, n)| n)
+}
+
+/// Engine data. Store IDs in their ordinary representation, including scope.
+/// A post may be newer than its activity, even across several restarts.
+#[derive(Debug, PartialEq)]
+struct Saved {
+    link: Id,
+    body: Id,
+    activity: Id,
+    member: Id,
+    lead: Option<Id>,
+    role: Name,
+    floor: Name,
+}
+
+impl Saved {
+    fn matches(&self, link: Id, body: Id) -> bool {
+        self.link == link && self.body == body
     }
-    [Some(member), (lead != member).then_some(lead)]
+
+    fn value(self) -> Value {
+        let mut ids = vec![
+            tag(),
+            self.link.to_value(),
+            self.body.to_value(),
+            self.activity.to_value(),
+            Value::Text(self.role),
+            Value::Text(self.floor),
+            self.member.to_value(),
+        ];
+        ids.extend(self.lead.map(Id::to_value));
+        Value::Array(ids)
+    }
+
+    fn read(value: &Value) -> Option<Self> {
+        use replica::effects::read_id;
+        let Value::Array(row) = value else {
+            return None;
+        };
+        let [
+            Value::Text(tag),
+            link,
+            body,
+            activity,
+            Value::Text(role),
+            Value::Text(floor),
+            member,
+            rest @ ..,
+        ] = row.as_slice()
+        else {
+            return None;
+        };
+        if tag.as_str() != "souls:while-member" {
+            return None;
+        }
+        let member = read_id(member).ok()?;
+        let lead = match rest {
+            [] if role == floor => None,
+            [other] if role != floor && read_id(other).ok()? != member => {
+                Some(read_id(other).ok()?)
+            }
+            _ => return None,
+        };
+        Some(Self {
+            link: read_id(link).ok()?,
+            body: read_id(body).ok()?,
+            activity: read_id(activity).ok()?,
+            member,
+            lead,
+            role: role.clone(),
+            floor: floor.clone(),
+        })
+    }
+}
+
+/// None means the field belongs to older content. Only touch a field that
+/// is absent, carries our empty marker, or contains a complete record.
+fn prior(value: Option<&Value>) -> Option<Option<Saved>> {
+    match value {
+        None => Some(None),
+        Some(Value::Array(v)) if v.as_slice() == [tag()] => Some(None),
+        Some(other) => Saved::read(other).map(Some),
+    }
 }
 
 impl Acts {
     /// On a new link, sample membership once against the tree at commit. Clear its
-    /// counters on every unlink, including the world's own expiry.
+    /// saved roles on every unlink, including the world's own expiry.
     pub(crate) fn record_membership(&self, tree: &Tree, effects: &mut [Effect]) {
         if self.about.is_empty() {
             return;
@@ -155,21 +268,21 @@ impl Acts {
             };
             let mut sets = Vec::new();
             for c in changes.iter() {
-                let (ty, body, node, made) = match &c.change {
+                let (ty, body, node, link, made) = match &c.change {
                     Change::Link {
                         link,
                         ty,
                         ends: [body, node],
                         owner: End::Second,
                         audience: Audience::Everyone,
-                    } => (ty, *body, *node, Some(*link)),
+                    } => (ty, *body, *node, *link, true),
                     Change::Unlink { link } => {
                         let Some((ty, [body, node], End::Second, Audience::Everyone)) =
                             tree.link(*link)
                         else {
                             continue;
                         };
-                        (ty, body, node, None)
+                        (ty, body, node, *link, false)
                     }
                     _ => continue,
                 };
@@ -184,21 +297,38 @@ impl Acts {
                 else {
                     continue;
                 };
-                let ids = made
-                    .map(|id| rule.held(&self.kinds, tree, body, id))
-                    .unwrap_or_default();
-                for (field, id) in rule.fields.into_iter().zip(ids) {
-                    sets.push(ChangeRec {
-                        change: Change::Set {
-                            node,
-                            field,
-                            // Counters occupy the full unsigned 53-bit range. -1 means absent.
-                            to: id.map_or(Value::Nint(0), |id| Value::Uint(id.counter())),
-                            by: None,
-                        },
-                        rest: Rest::new(),
-                    });
+                let Some(owner) = tree.handle(node).and_then(|h| tree.node(h)) else {
+                    continue;
+                };
+                if owner.audience() != Audience::Everyone {
+                    continue;
                 }
+                let Some(entry) = entry_as_written(&self.kinds, tree, &owner) else {
+                    continue;
+                };
+                if local(ty).and_then(|n| Membership::read(&entry, n)).as_ref() != Some(rule) {
+                    continue;
+                }
+                let old = owner.fields().get(&F_WHILE_MEMBER);
+                // An unfamiliar value can be legacy entry state. Never replace it.
+                let Some(saved) = prior(old) else { continue };
+                let next = if made {
+                    rule.held(&self.kinds, tree, body, link)
+                } else {
+                    None
+                };
+                if next.is_none() && !saved.is_some_and(|s| made || s.matches(link, body)) {
+                    continue;
+                }
+                sets.push(ChangeRec {
+                    change: Change::Set {
+                        node,
+                        field: F_WHILE_MEMBER,
+                        to: next.map_or_else(|| Value::Array(vec![tag()]), Saved::value),
+                        by: None,
+                    },
+                    rest: Rest::new(),
+                });
             }
             changes.extend(sets);
         }
@@ -208,7 +338,7 @@ impl Acts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use replica::ids::Scope;
+    use replica::ids::{COUNTER_LIMIT, Scope};
     use replica::rules::json::parse;
 
     #[test]
@@ -222,15 +352,28 @@ mod tests {
         }
         let id = |s, n| Id::new(Scope([s; 16]), n).unwrap();
         let posted = id(1, 42);
-        let member = id(1, 0);
-        let lead = id(1, COUNTER_LIMIT - 1);
-        assert_eq!(counters(posted, member, lead), [Some(member), Some(lead)]);
-        assert_eq!(counters(posted, lead, lead), [Some(lead), None]);
-        assert_eq!(counters(posted, id(2, 0), lead), [None, None]);
-        assert_eq!(
-            counters(posted, member, id(2, COUNTER_LIMIT - 1)),
-            [None, None]
-        );
+        let member = id(2, 0);
+        let lead = id(3, COUNTER_LIMIT - 1);
+        let row = Saved {
+            link: posted,
+            body: id(1, 1),
+            activity: id(2, 1),
+            member,
+            lead: Some(lead),
+            role: Name::new("test:guest").unwrap(),
+            floor: Name::new("test:host").unwrap(),
+        }
+        .value();
+        let record = Saved::read(&row).unwrap();
+        assert_eq!(record.member, member);
+        assert_eq!(record.lead, Some(lead));
+        assert!(!record.matches(id(2, 42), id(1, 1)));
+        assert!(!record.matches(posted, id(2, 1)));
+        assert!(Saved::read(&Value::Array(vec![lead.to_value()])).is_none());
+        assert!(prior(Some(&Value::Uint(1))).is_none());
+        assert!(prior(Some(&Value::Array(vec![]))).is_none());
+        assert_eq!(prior(Some(&Value::Array(vec![tag()]))), Some(None));
+        assert_eq!(prior(None), Some(None));
         assert_eq!(unique([member, lead].into_iter()), None);
     }
 }

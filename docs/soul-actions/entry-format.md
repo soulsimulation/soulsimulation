@@ -527,15 +527,17 @@ this kind under one parent, not across the world: one signature per Soul per gue
 minutes, the world takes the link down and leaves the thing's fields as they are (a question stays up when its asker has
 gone, and is nobody's). It is for a Soul that is about a thing without a place at it; a role's place says its own. A public body link with `most: 1` and `within_mm` can also follow an activity.
 For example, a question stand uses
-`"while_member": {"roles":["listener","speaker"],"lead":"speaker","member_field":"asked_as","lead_field":"asked_under"}`.
+`"while_member": {"roles":["listener","speaker"],"lead":"speaker"}`.
 When the link is made, the world looks for exactly one matching public role held by that body in a public activity.
 The activity's `roles.now.floor` must name the specified lead role with one public holder. Losing either the original role
 or that lead ends the link. A replacement speaker starts a different talk, even on the same stand after a restart.
 
-Give each such link two separate public `int` fields in unit `count`, minimum and default −1, maximum 9007199254740991.
-These save the original role and lead link counters in the new link's scope. The lead field stays −1 when they are the
-same link. The world resets both on unlink. A missing or ambiguous match, a different scope, or an old record with no
-counters keeps the distance and absence rules alone. Joining a talk later never attaches an existing question to it.
+One link type per kind may follow an activity. A kind using it leaves field 165 for the world. At the instant of
+posting, the world writes `[souls:while-member, link, body, activity, role type, lead type, role link, lead link?]`
+in the same public effect. The IDs include their minting scope, even across restarts. The last ID is omitted if
+the member is the lead. Unlinking leaves only the tag. An unrelated old value in field 165 is left alone.
+A missing or ambiguous match, or an older question with no saved roles, keeps the distance and absence rules alone.
+Joining a talk later never attaches an existing question to it.
 
 A record that points at a Soul or a thing is never a list item:
 it is a child node, declared in `children` (section 11) with a bound, and the Soul is a link on it. A sign-up sheet has up to 20

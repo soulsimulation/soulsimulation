@@ -74,18 +74,17 @@ test('A4: a closed fridge gives its stock field the container\'s audience', () =
   rejects(open, 'state.stock.audience', 'who may see it');
 });
 
-test('#9221 a public link follows a role only with two dedicated public counters', () => {
-  const counter = n => ({ n, type: 'int', unit: 'count', min: -1, max: Number.MAX_SAFE_INTEGER, default: -1, audience: { rule: 'everyone' } });
-  const make = () => ({ ...base(), kind: 'test:sign', state: { member: counter(1), lead: counter(2) },
+test('#9221 only a single distance-limited public body link can follow an activity', () => {
+  const make = () => ({ ...base(), kind: 'test:sign',
     links: { helper: { n: 1, from: 'body', most: 1, within_mm: 4000, audience: { rule: 'everyone' },
-      while_member: { roles: ['guest'], lead: 'host', member_field: 'member', lead_field: 'lead' } } } });
+      while_member: { roles: ['guest'], lead: 'host' } } } });
   assert.deepEqual(F.validateEntry(make()), []);
   for (const change of [
-    e => { e.state.member.audience = { rule: 'owner' }; },
-    e => { e.state.lead.max = 100; },
+    e => { e.links.helper.audience = { rule: 'owner' }; },
+    e => { e.links.helper.from = 'soul'; },
     e => { e.links.helper.most = 2; },
     e => { e.links.helper.while_member.roles = []; },
-    e => { e.links.helper.while_member.member_field = 'lead'; },
+    e => { e.state.open = { n: 165, type: 'bool', default: false, audience: { rule: 'everyone' } }; },
     e => { delete e.links.helper.within_mm; },
   ]) {
     const e = make();

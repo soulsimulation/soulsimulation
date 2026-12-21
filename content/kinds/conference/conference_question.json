@@ -345,8 +345,6 @@
     "category": "conference"
   },
   "state": {
-    "asked_as": { "n": 32, "type": "int", "unit": "count", "min": -1, "max": 9007199254740991, "default": -1, "audience": { "rule": "everyone" } },
-    "asked_under": { "n": 33, "type": "int", "unit": "count", "min": -1, "max": 9007199254740991, "default": -1, "audience": { "rule": "everyone" } },
     "carry_crew": { "n": 31, "type": "int", "unit": "count", "default": 2, "audience": { "rule": "everyone" } },
     "words": {
       "n": 28,
@@ -379,7 +377,7 @@
       "from": "body",
       "most": 1,
       "within_mm": 30000,
-      "while_member": { "roles": ["listener", "speaker"], "lead": "speaker", "member_field": "asked_as", "lead_field": "asked_under" },
+      "while_member": { "roles": ["listener", "speaker"], "lead": "speaker" },
       "audience": {
         "rule": "everyone"
       }

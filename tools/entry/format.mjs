@@ -309,7 +309,7 @@ export function validateEntry(entry) {
   if (entry.vehicle !== undefined) vehicle(entry, err);
   if (entry.ride !== undefined) ride(entry, err);
   if (entry.vehicle !== undefined && entry.ride !== undefined) err('ride', 'a kind is a vehicle (steered) or a ride (a set trip), not both');
-  const savedRoles = new Set();
+  let watchesRole = false;
   for (const [name, l] of Object.entries(links)) {
     const p = `links.${name}`;
     if (!isObj(l)) { err(p, 'a link type is an object'); continue; }
@@ -325,19 +325,15 @@ export function validateEntry(entry) {
       const w = l.while_member, at = p + '.while_member';
       if (!isObj(w)) err(at, 'names the roles and fields that keep a link with an activity');
       else {
-        only(w, ['roles', 'lead', 'member_field', 'lead_field'], at, err);
+        only(w, ['roles', 'lead'], at, err);
         if (!(l.within_mm && l.most === 1 && l.from === 'body' && l.audience?.rule === 'everyone'))
           err(at, 'requires one public body link with a distance');
         const role = n => typeof n === 'string' && /^[a-z][a-z0-9_]*$/.test(n);
         if (!(Array.isArray(w.roles) && w.roles.length && w.roles.every(role) && role(w.lead)))
           err(at, 'name the roles to follow and their lead');
-        const counters = [w.member_field, w.lead_field];
-        if (counters[0] === counters[1] || !counters.every(n => {
-          const f = state[n];
-          return typeof n === 'string' && !savedRoles.has(n) && f?.type === 'int' && f.unit === 'count' && f.default === -1 && f.min === -1 &&
-            f.max === Number.MAX_SAFE_INTEGER && f.audience?.rule === 'everyone';
-        })) err(at, 'name two separate public count fields for each link, each from -1 to 9007199254740991 and initially -1');
-        else for (const n of counters) savedRoles.add(n);
+        if (watchesRole || Object.values(state).some(f => f?.n === 165))
+          err(at, 'only one link may follow a role and its entry must leave field 165 free');
+        watchesRole = true;
       }
     }
     audience(l, p, links, err);

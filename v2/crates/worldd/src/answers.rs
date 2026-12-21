@@ -8044,6 +8044,7 @@ impl Clock {
                     .filter(|(_, l)| !taken.contains(l))
                     .filter_map(plain),
             );
+            self.forms.record_membership(tree, &mut effects);
             if let Err(r) = self.try_own(effects) {
                 eprintln!(
                     "worldd: leave-unwritten: things left by another act keep what they gave, their links only taken down: {r}"

@@ -194,12 +194,26 @@ fn at_talk(who: Id, sequence: u64, verb: &str) -> Vec<u8> {
     intent_bytes(who, sequence, verb, Some(hall_lecture()), BTreeMap::new())
 }
 
-fn counters(r: &Replica) -> [Option<u64>; 2] {
+fn saved_roles(r: &Replica) -> [Option<Id>; 2] {
     let tree = r.tree();
     let n = tree.node(tree.handle(stand()).unwrap()).unwrap();
-    [32, 33].map(|key| match n.fields().get(&key) {
-        Some(Value::Uint(id)) => Some(*id),
-        _ => None,
+    let Some(Value::Array(row)) = n.fields().get(&165) else {
+        return [None; 2];
+    };
+    if row.len() == 1 {
+        return [None; 2];
+    }
+    assert_eq!(row[0], Value::Text(name("souls:while-member")));
+    let posted = replica::effects::read_id(&row[1]).unwrap();
+    let (_, ends, _, _) = tree
+        .link(posted)
+        .expect("the stand still holds that question");
+    assert_eq!(ends[1], stand());
+    assert_eq!(row[2], ends[0].to_value());
+    assert_eq!(row[3], hall_lecture().to_value());
+    [6, 7].map(|index| {
+        row.get(index)
+            .map(|id| replica::effects::read_id(id).unwrap())
     })
 }
 
@@ -210,7 +224,10 @@ fn i9221_two_people_ask_and_mark_at_one_stand_in_a_conference() {
     let (posted, t) = send(&world, t, ask(w2(), 2, 1));
     posted.expect("listener posts");
     let r = replay(&initial, &store);
-    assert!(counters(&r).iter().all(Option::is_some), "member and lead");
+    assert!(
+        saved_roles(&r).iter().all(Option::is_some),
+        "member and lead"
+    );
     let (marked, t) = send(&world, t, at_stand(w2(), 3, "eden:mark_answered"));
     marked.expect("first answer");
     let (down, t) = send(&world, t, at_stand(w1(), 2, "eden:take_down_question"));
@@ -221,13 +238,13 @@ fn i9221_two_people_ask_and_mark_at_one_stand_in_a_conference() {
     let r = replay(&initial, &store);
     println!("#9221 first answer {:?}", shown(&r));
     assert_eq!(shown(&r), (vec![], Some(words(1)), true, true));
-    assert_eq!(counters(&r), [None, None]);
+    assert_eq!(saved_roles(&r), [None, None]);
     let (posted, t) = send(&world, t, ask(w1(), 3, 2));
     posted.expect("another Soul posts");
     let r = replay(&initial, &store);
     assert_eq!(shown(&r), (vec![w1()], Some(words(2)), true, false));
     assert!(
-        matches!(counters(&r), [Some(_), None]),
+        matches!(saved_roles(&r), [Some(_), None]),
         "speaker is the lead"
     );
     let (marked, _) = send(&world, t, at_stand(w1(), 4, "eden:mark_answered"));
@@ -235,27 +252,37 @@ fn i9221_two_people_ask_and_mark_at_one_stand_in_a_conference() {
     let r = replay(&initial, &store);
     println!("#9221 second answer {:?}", shown(&r));
     assert_eq!(shown(&r), (vec![], Some(words(2)), true, true));
-    assert_eq!(counters(&r), [None, None]);
+    assert_eq!(saved_roles(&r), [None, None]);
     world.stop();
 }
 
 #[test]
 fn i9221_leaving_or_ending_the_talk_frees_a_nearby_question_across_restart() {
-    for (tag, end) in [("near-leave", false), ("near-end", true)] {
+    for (tag, end, restart) in [
+        ("near-leave", false, true),
+        ("near-end", true, true),
+        ("leave-now", false, false),
+        ("end-now", true, false),
+    ] {
         let (world, store, initial, _) = conference(tag, Mem::default());
         let t = assemble(&world);
         let (posted, t) = send(&world, t, ask(w2(), 2, 1));
         posted.expect("listener posted");
-        let (down, _) = send(&world, t, at_stand(w1(), 2, "eden:take_down_question"));
+        let (down, t) = send(&world, t, at_stand(w1(), 2, "eden:take_down_question"));
         down.expect_err("listener is still here");
-        world.stop();
-        let (world, store, _, _) = conference(tag, store);
-        let (_, t, _) = run_to(&world, 0, None);
-        tell(&world, vec![(w1(), true), (w2(), true)], true);
+        let (world, store, t) = if restart {
+            world.stop();
+            let (world, store, _, _) = conference(tag, store);
+            let (_, t, _) = run_to(&world, 0, None);
+            tell(&world, vec![(w1(), true), (w2(), true)], true);
+            (world, store, t)
+        } else {
+            (world, store, t)
+        };
         let (_, t, _) = run_to(&world, t + 20, None);
         let r = replay(&initial, &store);
         assert_eq!(shown(&r).0, vec![w2()]);
-        assert!(counters(&r).iter().all(Option::is_some));
+        assert!(saved_roles(&r).iter().all(Option::is_some));
         let verb = if end {
             at_talk(w1(), 3, "eden:step_down")
         } else {
@@ -274,7 +301,7 @@ fn i9221_leaving_or_ending_the_talk_frees_a_nearby_question_across_restart() {
         println!("#9221 {tag} {:?} {why:?}", shown(&r));
         assert_eq!(why, vec![Some(Value::Text(name("souls:membership-ended")))]);
         assert_eq!(shown(&r), (vec![], Some(words(1)), true, false));
-        assert_eq!(counters(&r), [None, None]);
+        assert_eq!(saved_roles(&r), [None, None]);
         let seq = if end { 5 } else { 3 };
         let (down, t) = send(&world, t, at_stand(w1(), seq, "eden:take_down_question"));
         down.expect("no longer held");
@@ -332,4 +359,35 @@ fn i9221_two_link_limits_are_independent_even_when_the_second_refuses() {
         assert_eq!(caller.other, if full { w2() } else { w1() });
         world.stop();
     }
+}
+
+#[test]
+fn i9221_an_existing_talk_takes_a_new_question_after_restart() {
+    let tag = "new-post-after-restart";
+    let (world, store, initial, _) = conference(tag, Mem::default());
+    assemble(&world);
+    world.stop();
+    let (world, store, _, _) = conference(tag, store);
+    let (_, t, _) = run_to(&world, 0, None);
+    tell(&world, vec![(w1(), true), (w2(), true)], true);
+    let (posted, t) = send(&world, t + 20, ask(w2(), 2, 1));
+    posted.expect("listener posts into a talk in progress");
+    let r = replay(&initial, &store);
+    let roles = saved_roles(&r);
+    let asker = r
+        .tree()
+        .links_at(stand())
+        .iter()
+        .find(|l| r.tree().ty(l).as_str() == "eden:asker")
+        .unwrap();
+    for role in roles {
+        assert_ne!(role.unwrap().scope(), asker.link.scope());
+    }
+    let (ended, t) = send(&world, t, at_talk(w1(), 2, "eden:step_down"));
+    ended.expect("speaker ends the talk");
+    run_to(&world, t + 5, None);
+    let r = replay(&initial, &store);
+    assert_eq!(shown(&r), (vec![], Some(words(1)), true, false));
+    assert_eq!(saved_roles(&r), [None, None]);
+    world.stop();
 }
