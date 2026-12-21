@@ -238,10 +238,9 @@ fn variant_11_somebody_walks_into_a_crews_way_for_a_minute() {
 }
 
 /// #9242: as variant 11, but that Soul stands 0.5 m farther on, where the frame would not rest: at 30 s it is set down,
-/// the crew's hands free, its place passed over and tried again. A gap: all that is seen, but then the crew of the second
-/// frame lifts it and sets it down again and again.
+/// the crew's hands free, its place passed over and tried again. The second frame must go up and the bay finish.
 #[test]
-#[ignore = "gap: #6034"]
+#[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_12_somebody_stands_just_beyond_a_crews_place_for_a_minute() {
     let walks_in = Some(("frame_1", [(1_300, 1_950), (0, 1_950)]));
     let v = Variant { walks_in, ..PLAIN };
