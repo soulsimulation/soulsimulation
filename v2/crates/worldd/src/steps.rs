@@ -4529,7 +4529,12 @@ impl Engine {
             goal: (plan, slot),
             lifted: carry.track.first().map_or(0, |s| s.0),
         };
-        match self.on_route(tree, &b.runner.controller, crew, errand, (front, back), now) {
+        let route_began = std::time::Instant::now();
+        let next = self.on_route(tree, &b.runner.controller, crew, errand, (front, back), now);
+        if route_began.elapsed().as_micros() > 500 {
+            eprintln!("TIMED route {} us", route_began.elapsed().as_micros());
+        }
+        match next {
             Next::Free => {}
             Next::Wait => return Ok(None),
             Next::Go(point, face) => return Ok(Some(ApproachWalk::Leg(m, ground, point, face))),

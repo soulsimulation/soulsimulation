@@ -5986,6 +5986,16 @@ impl Assembly {
             true => (TRIES, tries.leave),
             false => (TRIES_BEGUN, 0),
         };
+        struct Told(std::time::Instant, bool, usize);
+        impl Drop for Told {
+            fn drop(&mut self) {
+                let us = self.0.elapsed().as_micros();
+                if us > 300 {
+                    eprintln!("LOOK {us} us begun {} from {}", !self.1, self.2);
+                }
+            }
+        }
+        let _told = Told(std::time::Instant::now(), same, s.next);
         while s.found.is_none() {
             let n = s.spots.len();
             let round = s.next >= n && n > 0 && *s.round.get_or_insert_with(tries.rounds);
