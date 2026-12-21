@@ -48,7 +48,7 @@ try {
 
   const seats = [];
   for (const [i, label] of ['Ada', 'Bo', 'Cy', 'Di'].entries()) {
-    const s = await addSeat(label), p = [[X(3436), Z(500)], [X(5964), Z(500)], [X(0), Z(-4396)], [X(0), Z(-5396)]][i];
+    const s = await addSeat(label), p = [[X(5964), Z(500)], [X(3436), Z(500)], [X(0), Z(-4396)], [X(0), Z(-5396)]][i];
     seats.push(s);
     must(await s.cli('walk', p.join(','), '--wait'), `walk ${label}`);
   }
@@ -63,7 +63,7 @@ try {
   await sleep(1000);
   for (const [s, x] of [[c, -500000], [d, 500000]]) must(await act(s, 'eden:walk', floor, { 1: [x, 19000, 250000] }), 'climb');
   await where('above');
-  await Promise.all([a.cli('walk', `${X(3436)},${Z(-841)}`, '--wait'), b.cli('walk', `${X(5964)},${Z(-841)}`, '--wait')]);
+  await Promise.all([a.cli('walk', `${X(5964)},${Z(-841)}`, '--wait'), b.cli('walk', `${X(3436)},${Z(-841)}`, '--wait')]);
   const crew = must(await a.cli('carry', 'offer', cid(b.body)), 'offer').crew;
   must(await b.cli('carry', 'accept', crew), 'accept');
   say('take', must(await a.cli('part', 'take', crew, sheet), 'take').ok);
@@ -72,7 +72,7 @@ try {
   say('from its pile', got);
   const p = /fed with the crew's node at x=(-?\d+) z=(-?\d+) mm/.exec(String(got.detail));
   if (got.ok === true || !p) throw Error('no place named');
-  say('walks', await Promise.all([[a, -1.264], [b, 1.264]].map(async ([s, o]) => (await s.cli('walk', `${p[1] / 1000 + o},${p[2] / 1000}`, '--wait')).ok)));
+  say('walks', await Promise.all([[a, 1.264], [b, -1.264]].map(async ([s, o]) => (await s.cli('walk', `${p[1] / 1000 + o},${p[2] / 1000}`, '--wait')))).map(w => w.ok === true || w));
   for (const s of [c, d]) must(await act(s, 'activity:join', cid(crew), { 1: 'mars:stay' }), 'join apart');
   await where('before the put');
   const shot = Date.now(), done = put().then(r => { say('put answered', (Date.now() - shot) / 1000, r); return r; });
