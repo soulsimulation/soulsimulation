@@ -1779,13 +1779,14 @@ fn admitted_at(
         })
         .collect();
     let at = Vec3::new(x, from.0.y, z);
-    if !incoming(at) {
+    if !{ let _s = crate::measures::Span::new("s1_incoming"); incoming(at) } {
         return None;
     }
     // With a margin: every carrier who stands to the end (walks for no one) is [`ADMIT_MARGIN`] inside its reach
     // there, judged with its feet that much further off its grip, so a walk that ends a few centimetres off still
     // reaches.
-    let walks = ways_turning(&moved, ends, at, to, (from.1, end_turn), walkable).ok()?;
+    let walks = { let _s = crate::measures::Span::new("s2_ways"); ways_turning(&moved, ends, at, to, (from.1, end_turn), walkable).ok() }?;
+    let s3 = crate::measures::Span::new("s3_clear");
     if moved.iter().any(|c| {
         !clear(
             walks
@@ -1796,6 +1797,8 @@ fn admitted_at(
     }) {
         return None;
     }
+    drop(s3);
+    let _s4 = crate::measures::Span::new("s4_reach");
     let standing: Vec<Carrier> = moved
         .iter()
         .filter(|c| !walks.iter().any(|w| w.body == c.body))
@@ -1817,6 +1820,7 @@ fn admitted_at(
     out_of_reach(&standing, (to, end_turn)).ok()?;
     // This advice translates the existing crew to the candidate before the set-in.
     // Each real carrier must be able to make that incoming movement too.
+    let _s5 = crate::measures::Span::new("s5_walk");
     carriers
         .iter()
         .zip(&moved)
