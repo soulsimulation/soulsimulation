@@ -151,7 +151,7 @@ tests_worldd_edit() { step tests-worldd-edit cargo test -p worldd --locked --tes
 # the worldd-edit job they ran into its 45-minute limit. `--include-ignored` would also run the tests ignored for a gap
 # or a facts file CI lacks.
 tests_worldd_nightly() { # TRIAL BRANCH ONLY: never merged
-  local k F="LEAN|bare_sheet|wide_door|test result|panicked|assert|^error|FAILED"
+  local k F="WHO|LEAN|bare_sheet|wide_door|test result|panicked|assert|^error|FAILED"
   echo "== fmt"; cargo fmt --all -- --check || true
   echo "== sizes"
   for k in 1 2 3; do cargo test -p worldd --locked --test edit_served -- i8774_a_soul_under --nocapture 2>&1 | grep -aE "$F" -A3 || true; done
