@@ -1260,8 +1260,12 @@ fn rows_of(w: &Seeded, body: Id) -> Vec<(Id, Vec3)> {
 /// Exploring #8508 (prints only): ordinary walks round installed low beams.
 #[tokio::test(flavor = "multi_thread")]
 async fn i8508_explore_walks_round_installed_beams() {
-    for (tag, parts) in [("beams", 6usize), ("whole", 13)] {
-        let mut site = Site::serve_souls(&format!("i8508-{tag}"), 1).await;
+    for (tag, parts, stander) in [
+        ("whole", 13usize, None),
+        ("whole-east", 13, Some((1_264, -612))),
+        ("whole-near", 13, Some((1_350, -1_500))),
+    ] {
+        let mut site = Site::serve_souls(&format!("i8508-{tag}"), 2).await;
         let ops: Vec<Op> = BUILT[..parts]
             .iter()
             .enumerate()
@@ -1271,12 +1275,20 @@ async fn i8508_explore_walks_round_installed_beams() {
         assert_eq!(got.kind, 1, "accepted: {got:?}");
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
         let g = site.w.ground;
+        if let Some((dx, dz)) = stander {
+            let mut other = Hand::new(&site.socket, &site.w, site.w.souls[1]);
+            other.walk_to(g, v3((x + dx) * 1000, 0, (z + dz) * 1000));
+            println!(
+                "#8508 {tag}: the other stands {:?}",
+                socket_end(&mut other.s)
+            );
+        }
         let mut hand = Hand::new(&site.socket, &site.w, site.w.souls[0]);
         for (dx, dz) in [
-            (1_264, -612),
+            (1_264, 200),
             (-1_264, -612),
-            (1_264, -612),
-            (938, -612),
+            (1_264, 200),
+            (938, 100),
             (-1_264, -612),
             (-938, -612),
             (1_264, -612),
