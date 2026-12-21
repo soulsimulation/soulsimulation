@@ -1251,6 +1251,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 );
                 away = true;
             }
+            Blocker::Pickup => unreachable!("judged before the part is lifted"),
             Blocker::Approach => {
                 assert_eq!(looked(live.tree()).as_ref(), Some(wait), "{said:?}");
                 assert_eq!(wait.name, "member.crew-settling", "{wait:?}");
@@ -1400,6 +1401,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             assert!(away && fitted, "{said:?}");
             assert_eq!(in_slot(live.tree(), site, target), Some(stock));
         }
+        Blocker::Pickup => unreachable!("judged before the part is lifted"),
         Blocker::Approach => {
             assert!(!fitted);
             assert!(
