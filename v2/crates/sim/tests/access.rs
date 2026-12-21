@@ -11,8 +11,15 @@
 //! added.
 //!
 //! It prints, by world and kind, the floors, those reached and those cut off, for each size and reading. A floor cut
-//! off fails it unless [`ALLOWED`] holds it with its reason; an entry of that list no floor needs any more fails it too,
-//! so the list only shrinks.
+//! off fails it unless [`ALLOWED`] holds it with its reason and the exact number of such floors for that size and
+//! reading: one more fails it, and so does one fewer, so a gap that closes in part is taken off the list.
+//!
+//! **A floor counts as reached when a body reaches one part of it.** Walls and things divide a floor into parts, and a
+//! part no body reaches does not fail the sweep. Each floor reached in part is printed, with how many of its parts each
+//! size does not reach and the largest of them.
+//!
+//! In CI the two-world test, which only the daily run has the facts for, adds the floors with parts a standard body does
+//! not reach, by world, kind and level, to the run's summary.
 //!
 //! `cargo test -p sim --release --test access -- --ignored --nocapture`, with Eden's and the Mars campus's exported
 //! facts (as `chiba_crossings.rs` reads them). The library's kinds alone, and the sweep's own test, need no facts.
@@ -60,8 +67,8 @@ struct Allowed {
     /// The floors' levels in it.
     levels: &'static [i64],
     cut: Cut,
-    /// The most such floors a size and a reading may count: a further one fails.
-    most: usize,
+    /// How many such floors each of its sizes and readings counts, no more and no fewer.
+    count: usize,
     sizes: &'static [Size],
     /// The readings it is cut off in: by the crossings' ends, with the room check.
     readings: &'static [Reading],
@@ -79,9 +86,9 @@ const READINGS: [Reading; 2] = [Reading::Ends, Reading::Room];
 /// A flat roof, which nobody is meant to reach.
 const ROOF: &str = "a flat roof: it holds no room, and no flight leads to it";
 const LANDING: &str = "a flight's landing 500 mm deep, less than a body and its clearance: its top lands on the floor it meets";
-/// A way walked by a medium body is 900 mm wide or more (twice its 390 mm and the 60 mm clearance).
-const NARROW: &str = "the only way in or up is narrower than the 900 mm a medium body needs";
-const HEAD: &str = "a medium body has no ground at an end of the first flight";
+// A medium body needs 900 mm of width and of depth: twice its radius, 390 mm, and the clearance, 60 mm.
+const FOOT: &str = "880 mm of floor between the foot of the first flight and the wall: a medium body needs 900 mm (#9188)";
+const TOWER: &str = "flights 821 mm wide, and landings as little as 780 mm: a medium body needs 900 mm (#9188, and #8772 for the stair)";
 /// Only while the whole-body room check is asked for: it is off in every world (#9127).
 const SPIRAL: &str = "each spiral flight passes through the first block of the next (#8772)";
 const BESIDE: &str =
@@ -91,8 +98,8 @@ const BESIDE: &str =
 #[rustfmt::skip]
 const ALLOWED: &[Allowed] = &[
     allowed("the library", "mars-stair_flight", &[1], Cut::NoPlace, 1, &SIZES, &READINGS, LANDING),
-    allowed("the library", "eden-house", &[1], Cut::Shut, 1, &[Size::Medium], &READINGS, HEAD),
-    allowed("the library", "eden-tower", &[1, 2], Cut::Shut, 2, &[Size::Medium], &[Reading::Ends], NARROW),
+    allowed("the library", "eden-house", &[1], Cut::Shut, 1, &[Size::Medium], &READINGS, FOOT),
+    allowed("the library", "eden-tower", &[1, 2], Cut::Shut, 2, &[Size::Medium], &[Reading::Ends], TOWER),
     allowed("the library", "eden-tower", &[1, 2], Cut::Shut, 2, &SIZES, &[Reading::Room], SPIRAL),
     allowed("the library", "eden-lighthouse", &[1, 2, 3, 4], Cut::Shut, 4, &SIZES, &[Reading::Room], SPIRAL),
     allowed("the library", "eden-shop", &[1], Cut::Shut, 1, &[Size::Medium], &[Reading::Room], BESIDE),
@@ -103,23 +110,24 @@ const ALLOWED: &[Allowed] = &[
     allowed("Eden", "core-townhouse", &[3, 4], Cut::NoWay, 6, &SIZES, &READINGS, ROOF),
     allowed("Eden", "core-stair-flight", &[1], Cut::NoPlace, 5, &SIZES, &READINGS, LANDING),
     allowed("Eden", "core-mars-tool-library-stair", &[1], Cut::NoPlace, 2, &SIZES, &READINGS, LANDING),
-    allowed("Eden", "core-tower", &[1, 2, 3, 4], Cut::Shut, 25, &[Size::Medium], &[Reading::Ends], NARROW),
-    allowed("Eden", "core-tower", &[1, 2, 3, 4], Cut::Shut, 28, &SIZES, &[Reading::Room], SPIRAL),
+    allowed("Eden", "core-tower", &[1, 2, 3, 4], Cut::Shut, 25, &[Size::Medium], &[Reading::Ends], TOWER),
+    allowed("Eden", "core-tower", &[1, 2, 3, 4], Cut::Shut, 27, &[Size::Small, Size::Standard], &[Reading::Room], SPIRAL),
+    allowed("Eden", "core-tower", &[1, 2, 3, 4], Cut::Shut, 28, &[Size::Medium], &[Reading::Room], SPIRAL),
     allowed("Eden", "core-lighthouse", &[1, 2, 3, 4], Cut::Shut, 4, &SIZES, &[Reading::Room], SPIRAL),
-    allowed("Eden", "core-house", &[1], Cut::Shut, 16, &[Size::Medium], &READINGS, HEAD),
-    allowed("Eden", "core-townhouse", &[1, 2, 3], Cut::Shut, 58, &[Size::Medium], &READINGS, NARROW),
-    allowed("Eden", "core-hall", &[1, 2], Cut::Shut, 16, &[Size::Medium], &[Reading::Ends], HEAD),
+    allowed("Eden", "core-house", &[1], Cut::Shut, 16, &[Size::Medium], &READINGS, FOOT),
+    allowed("Eden", "core-townhouse", &[1, 2, 3], Cut::Shut, 58, &[Size::Medium], &READINGS, "flights 790 mm wide: a medium body needs 900 mm (#9188)"),
+    allowed("Eden", "core-hall", &[1, 2], Cut::Shut, 16, &[Size::Medium], &[Reading::Ends], FOOT),
     allowed("Eden", "core-hall", &[1, 2], Cut::Shut, 24, &[Size::Medium], &[Reading::Room], BESIDE),
     allowed("Eden", "core-shop", &[1, 2], Cut::Shut, 20, &[Size::Medium], &[Reading::Room], BESIDE),
     allowed("Eden", "core-barn", &[1], Cut::Shut, 1, &[Size::Medium], &[Reading::Room], BESIDE),
-    allowed("Eden", "core-cottage", &[0, 1], Cut::Shut, 2, &[Size::Medium], &READINGS, "one cottage, at x 6 m, z -302 m: a medium body has no ground at an end of its outer door"),
-    allowed("Eden", "core-bridge", &[0], Cut::Shut, 2, &[Size::Medium], &READINGS, "two bridges: a medium body has steps along the deck and none onto it from the ground"),
+    allowed("Eden", "core-cottage", &[0, 1], Cut::Shut, 2, &[Size::Medium], &READINGS, "the mountain restaurant: a medium body has no ground at the outer end of its front door; the cause is not traced (#9188)"),
+    allowed("Eden", "core-bridge", &[0], Cut::Shut, 2, &[Size::Medium], &READINGS, "two bridges: the first plank is less than the 900 mm deep a medium body needs (#9188)"),
     allowed("the Mars campus", "core-mars-tool-library-stair", &[1], Cut::NoPlace, 1, &SIZES, &READINGS, LANDING),
-    allowed("the Mars campus", "core-mars-tool-camp", &[0], Cut::Shut, 1, &[Size::Medium], &READINGS, "all of its steps but one are narrower than the 900 mm a medium body needs"),
-    allowed("the Mars campus", "core-mars-tool-camp", &[2], Cut::NoWay, 1, &[Size::Standard, Size::Medium], &READINGS, "the tool library's loft and terrace: the flight beside it, a thing of its own, meets it for a small body only"),
-    allowed("the Mars campus", "mars-fidelity-chiba", &[4, 5, 7, 8], Cut::Shut, 4, &[Size::Medium], &READINGS, NARROW),
-    allowed("the Mars campus", "mars-fidelity-chiba", &[1, 2, 3, 6], Cut::NoPlace, 4, &[Size::Medium], &READINGS, "strips a medium body with its clearance does not fit on"),
-    allowed("the Mars campus", "mars-fidelity-showers", &[0], Cut::Shut, 1, &[Size::Medium], &READINGS, NARROW),
+    allowed("the Mars campus", "core-mars-tool-camp", &[0], Cut::Shut, 1, &[Size::Medium], &READINGS, "the workshop's low deck: all of its steps but one are narrower than 900 mm, and that one does not lead up from the ground (#9188)"),
+    allowed("the Mars campus", "core-mars-tool-camp", &[2], Cut::NoWay, 1, &[Size::Standard, Size::Medium], &READINGS, "the tool library's loft and terrace: 600 mm of open ground between the foot of its flight and the workshop deck's entrance tread; a standard body needs 680 mm, a medium one 900 (#9188)"),
+    allowed("the Mars campus", "mars-fidelity-chiba", &[4, 5, 7, 8], Cut::Shut, 4, &[Size::Medium], &READINGS, "flights 680 mm wide: a medium body needs 900 mm (#9188)"),
+    allowed("the Mars campus", "mars-fidelity-chiba", &[1, 2, 3, 6], Cut::NoPlace, 4, &[Size::Medium], &READINGS, "strips a medium body with its clearance does not fit on (#9188)"),
+    allowed("the Mars campus", "mars-fidelity-showers", &[0], Cut::Shut, 1, &[Size::Medium], &READINGS, "a doorway 840 mm wide: a medium body needs 900 mm (#9188)"),
 ];
 
 #[allow(clippy::too_many_arguments)]
@@ -128,7 +136,7 @@ const fn allowed(
     kind: &'static str,
     levels: &'static [i64],
     cut: Cut,
-    most: usize,
+    count: usize,
     sizes: &'static [Size],
     readings: &'static [Reading],
     why: &'static str,
@@ -138,7 +146,7 @@ const fn allowed(
         kind,
         levels,
         cut,
-        most,
+        count,
         sizes,
         readings,
         why,
@@ -158,6 +166,18 @@ struct Asked {
     cut_off: Option<(Cut, String)>,
     /// The parts of the floor walls and things divide it into, and those of them a body reaches.
     parts: [usize; 2],
+    /// The largest part a body does not reach: the ground its middle may stand on, in tenths of a square metre.
+    largest: i64,
+}
+
+/// The ground of a piece, in tenths of a square metre.
+fn area(p: &Piece) -> i64 {
+    let twice = |t: &[u32; 3]| {
+        let v = t.map(|k| p.vertices[k as usize].map(i64::from));
+        ((v[1][0] - v[0][0]) * (v[2][2] - v[0][2]) - (v[1][2] - v[0][2]) * (v[2][0] - v[0][0]))
+            .abs()
+    };
+    p.triangles.iter().map(twice).sum::<i64>() / 200_000
 }
 
 /// The middle of a piece's largest triangle: a place a body of its size stands, µm.
@@ -261,17 +281,20 @@ fn asked(im: Import, reading: Reading) -> Vec<Asked> {
     let mut out = Vec::new();
     for (floor, thing, kind, at, level) in floors(&t) {
         for size in SIZES {
-            let spots: Vec<Vec3> = (t.surfaces_for(size).unwrap().get(&floor).iter())
+            let spots: Vec<(Vec3, i64)> = (t.surfaces_for(size).unwrap().get(&floor).iter())
                 .flat_map(|s| s.pieces())
-                .filter_map(|p| Some(middle(p)?.1))
-                .filter(|p| stand(&t, size, floor, *p).is_some())
+                .filter_map(|p| Some((middle(p)?.1, area(p))))
+                .filter(|(p, _)| stand(&t, size, floor, *p).is_some())
                 .collect();
             let mut why = None;
-            let mut reached = 0;
-            for &p in &spots {
+            let (mut reached, mut largest) = (0, 0);
+            for &(p, wide) in &spots {
                 match there_and_back(&mut t, size, start, floor, p) {
                     Ok(()) => reached += 1,
-                    Err(e) => why = why.or(Some(e)),
+                    Err(e) => {
+                        why = why.or(Some(e));
+                        largest = largest.max(wide);
+                    }
                 }
             }
             let cut_off = if spots.is_empty() {
@@ -295,6 +318,7 @@ fn asked(im: Import, reading: Reading) -> Vec<Asked> {
                 reading,
                 cut_off,
                 parts: [spots.len(), reached],
+                largest,
             });
         }
     }
@@ -381,13 +405,7 @@ fn judged(world: &str, rows: &[Asked], allowed: &[Allowed]) -> Vec<String> {
             r.size, r.reading, r.at
         );
         match entry {
-            Some(k) => {
-                let n = held.entry((k, r.size, r.reading)).or_default();
-                *n += 1;
-                if *n > allowed[k].most {
-                    wrong.push(format!("cut off, one more than the list holds: {of}"));
-                }
-            }
+            Some(k) => *held.entry((k, r.size, r.reading)).or_default() += 1,
             None => wrong.push(format!("cut off: {of}")),
         }
     }
@@ -427,15 +445,21 @@ fn judged(world: &str, rows: &[Asked], allowed: &[Allowed]) -> Vec<String> {
     }
     for (k, a) in allowed.iter().enumerate().filter(|(_, a)| a.world == world) {
         println!(
-            "  allowed: {} levels {:?}, {:?}, at most {}, {:?}, {:?}: {}",
-            a.kind, a.levels, a.cut, a.most, a.sizes, a.readings, a.why
+            "  allowed: {} levels {:?}, {:?}, {} each for {:?}, {:?}: {}",
+            a.kind, a.levels, a.cut, a.count, a.sizes, a.readings, a.why
         );
         for &s in a.sizes {
             for &r in a.readings {
-                if !held.contains_key(&(k, s, r)) {
+                let n = held.get(&(k, s, r)).copied().unwrap_or_default();
+                if n != a.count {
+                    let next = match n {
+                        0 => "all are reached now: take it off the list",
+                        _ if n < a.count => "some are reached now: take them off the list",
+                        _ => "more are cut off than the list holds",
+                    };
                     wrong.push(format!(
-                        "{world}: {} levels {:?}, {:?}, {s:?}, {r:?} are reached now: take it off the list",
-                        a.kind, a.levels, a.cut
+                        "{world}: {} levels {:?}, {:?}, {s:?}, {r:?}: {n} cut off, the list holds {}; {next}",
+                        a.kind, a.levels, a.cut, a.count
                     ));
                 }
             }
@@ -444,13 +468,74 @@ fn judged(world: &str, rows: &[Asked], allowed: &[Allowed]) -> Vec<String> {
     wrong
 }
 
-/// `world`, read both ways side by side, and what is wrong with it.
-fn swept(world: &str, load: &(dyn Fn() -> Import + Sync), allowed: &[Allowed]) -> Vec<String> {
+/// Prints each floor of `world` some size reaches a part of and not all (one cut off is [`judged`]'s): how many of its parts, for each reading and size,
+/// and the largest of them. Returns, for the run's summary, those a standard body does not reach as the world runs
+/// today, by kind and level.
+fn unreached(world: &str, rows: &[Asked]) -> Vec<String> {
+    let mut by: BTreeMap<(&str, i64, &str), BTreeMap<(Reading, Size), &Asked>> = BTreeMap::new();
+    for r in (rows.iter()).filter(|r| r.cut_off.is_none() && r.parts[1] < r.parts[0]) {
+        let of = by.entry((&r.kind, r.level, &r.at)).or_default();
+        of.insert((r.reading, r.size), r);
+    }
+    println!(
+        "\n{world}: floors with a part not reached (parts not reached/parts, the largest such part's ground)"
+    );
+    let mut sums: BTreeMap<(&str, i64), [i64; 3]> = BTreeMap::new();
+    for ((kind, level, at), of) in &by {
+        let each: Vec<String> = (of.iter())
+            .map(|((r, s), a)| {
+                let [all, reached] = a.parts;
+                let m2 = (a.largest / 10, a.largest % 10);
+                format!("{r:?} {s:?} {}/{all} {}.{} m2", all - reached, m2.0, m2.1)
+            })
+            .collect();
+        println!("  {kind} level {level} at {at}: {}", each.join(", "));
+        if let Some(a) = of.get(&(Reading::Ends, Size::Standard)) {
+            let n = sums.entry((kind, *level)).or_default();
+            n[0] += 1;
+            n[1] += (a.parts[0] - a.parts[1]) as i64;
+            n[2] = n[2].max(a.largest);
+        }
+    }
+    (sums.into_iter())
+        .map(|((kind, level), [floors, parts, m])| {
+            format!(
+                "| {world} | {kind} | {level} | {floors} | {parts} | {}.{} |",
+                m / 10,
+                m % 10
+            )
+        })
+        .collect()
+}
+
+/// Adds `rows`, the lines of [`unreached`], to the run's summary where CI has one.
+fn summary(rows: &[String]) {
+    let Some(path) = std::env::var_os("GITHUB_STEP_SUMMARY") else {
+        return;
+    };
+    let mut out = String::from(
+        "### Floors a standard body reaches in part (#9119; they do not fail the sweep)\n\n\
+         | World | Kind | Level | Floors | Parts not reached | Largest, m2 |\n|---|---|---|---|---|---|\n",
+    );
+    for r in rows {
+        out += r;
+        out.push('\n');
+    }
+    let file = std::fs::OpenOptions::new().append(true).open(path);
+    std::io::Write::write_all(&mut file.expect("the run's summary"), out.as_bytes()).unwrap();
+}
+
+/// `world`, read both ways side by side: what is wrong with it, and its parts not reached ([`unreached`]).
+fn swept(
+    world: &str,
+    load: &(dyn Fn() -> Import + Sync),
+    allowed: &[Allowed],
+) -> (Vec<String>, Vec<String>) {
     let rows: Vec<Asked> = std::thread::scope(|s| {
         let jobs = READINGS.map(|r| s.spawn(move || asked(load(), r)));
         jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
     });
-    judged(world, &rows, allowed)
+    (judged(world, &rows, allowed), unreached(world, &rows))
 }
 
 fn ints(v: &[i64]) -> Json {
@@ -605,8 +690,9 @@ fn with_floors() -> Vec<(String, Json)> {
     out
 }
 
-/// What is wrong with the library's kinds, each alone on open ground.
-fn library() -> Vec<String> {
+/// What is wrong with the library's kinds, each alone on open ground, and its parts not reached ([`unreached`]). Each
+/// kind's floors swept are on the levels its entry declares: a storey that comes out empty fails.
+fn library() -> (Vec<String>, Vec<String>) {
     let kinds = with_floors();
     assert!(
         kinds.len() >= 17,
@@ -617,14 +703,38 @@ fn library() -> Vec<String> {
         .flat_map(|(_, e)| READINGS.map(|r| asked(alone(e), r)))
         .flatten()
         .collect();
-    let seen: BTreeSet<&str> = rows.iter().map(|r| r.kind.as_str()).collect();
-    for (file, _) in kinds
-        .iter()
-        .filter(|(_, e)| !seen.contains(def_of(e).as_str()))
-    {
-        println!("{file}: alone on the ground it is ground cover, walked as the open ground");
+    let mut wrong = judged("the library", &rows, ALLOWED);
+    for (file, e) in &kinds {
+        let def = def_of(e);
+        let swept: BTreeSet<i64> = (rows.iter().filter(|r| r.kind == def))
+            .map(|r| r.level)
+            .collect();
+        let declared = levels(e);
+        if swept.is_empty() && GROUND_COVER.contains(&file.as_str()) {
+            println!("{file}: alone on the ground it is ground cover, walked as the open ground");
+        } else if swept != declared {
+            wrong.push(format!(
+                "{file} declares floors on levels {declared:?}, and {swept:?} were swept"
+            ));
+        }
     }
-    judged("the library", &rows, ALLOWED)
+    (wrong, unreached("the library", &rows))
+}
+
+/// The kinds whose floor is ground cover where one stands alone: walked as the open ground, with no crossing.
+const GROUND_COVER: [&str; 1] = ["construction/plywood_sheet.json"];
+
+/// The levels the entry `e` declares floors on: its building's, and one for each floor of its geometry, from 1 up.
+fn levels(e: &Json) -> BTreeSet<i64> {
+    let rows = |k: &str| -> Vec<Json> {
+        let of = e.get(k).and_then(|g| g.get("floors"));
+        of.map_or(Vec::new(), |r| r.arr().to_vec())
+    };
+    let own = rows("building").into_iter().map(|f| {
+        let level = f.get("level").and_then(Json::int);
+        level.expect("a building's floor has a level")
+    });
+    own.chain(1..=rows("geometry").len() as i64).collect()
 }
 
 fn exported(file: &str) -> String {
@@ -636,22 +746,25 @@ fn exported(file: &str) -> String {
 
 #[test]
 fn every_floor_of_every_library_kind_is_reached_and_left() {
-    let wrong = library();
+    let (wrong, _) = library();
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]
 #[ignore = "needs Eden's and the Mars campus's exported facts files"]
 fn every_floor_of_every_kind_and_world_is_reached_and_left() {
-    let mut wrong = library();
+    let (mut wrong, mut parts) = library();
     for (world, file) in [
         ("Eden", "eden-2026.facts.json"),
         ("the Mars campus", "mars-two.facts.json"),
     ] {
         let facts = exported(file);
         let load = || import_eden::load(&facts).expect("the world loads");
-        wrong.extend(swept(world, &load, ALLOWED));
+        let (more, rows) = swept(world, &load, ALLOWED);
+        wrong.extend(more);
+        parts.extend(rows);
     }
+    summary(&parts);
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
@@ -673,7 +786,7 @@ fn loft(solids: &str) -> Json {
 #[test]
 fn a_loft_whose_ladder_stands_in_a_wall_is_found() {
     let sweep =
-        |solids: &str, allowed: &[Allowed]| swept("a yard", &|| alone(&loft(solids)), allowed);
+        |solids: &str, allowed: &[Allowed]| swept("a yard", &|| alone(&loft(solids)), allowed).0;
     // 5 m wide and 5 m deep, over the ladder's foot 600 mm out from the loft's front. A foot in less than about a metre
     // of wall is carried out to the ground beyond it, as a flight's foot is out of its own box.
     let wall = "[0, 4000, 2500, 2500, 0, 0, 2800, 1, 0]";
@@ -682,7 +795,7 @@ fn a_loft_whose_ladder_stands_in_a_wall_is_found() {
         kind: "test-loft",
         levels: &[1],
         cut: Cut::Shut,
-        most: 1,
+        count: 1,
         sizes: &SIZES,
         readings: &READINGS,
         why: "its ladder's foot stands in a wall",
