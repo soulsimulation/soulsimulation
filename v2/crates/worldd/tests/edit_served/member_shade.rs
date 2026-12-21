@@ -13,12 +13,10 @@ fn a2_v1_timber_shade_with_normal_plan_after_four_joins() {
 /// rail's, which the plan lists first. The shade is finished all the same.
 #[test]
 fn a_shade_with_its_rails_to_the_west_fills_the_east_rails_place_first() {
-    super::member_bay::build(
-        "a2-rails-west",
-        "carpentry/shade_site",
+    super::member_wait::far_side_first(
+        "carpentry/shade_site.json",
         "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
-        5,
-        6,
+        ["rail_l", "rail_r"],
     );
 }
 

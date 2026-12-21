@@ -208,12 +208,7 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
     let kinds = root.join("content/kinds");
     let plan = pinned(&kinds.join(format!("{file}.json")), hash);
     let slots = plan.get("slots").unwrap().obj().unwrap();
-    let mut rows = staging(slots, &root, n == 13);
-    // #9202: every loose rail lies on the west side of the site.
-    let west = tag.ends_with("-rails-west");
-    for (k, r) in (1..).zip(rows.iter_mut().filter(|r| west && r.0.starts_with("rail"))) {
-        r.1 = -1_350 - 500 * k;
-    }
+    let rows = staging(slots, &root, n == 13);
     assert_eq!((slots.len(), rows.len()), (n, n));
     assert_eq!(rows.iter().map(|r| &r.0).collect::<BTreeSet<_>>().len(), n);
     let entries = d.join("entries");
@@ -468,7 +463,6 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
     let mut release = super::member_steps::SupportRelease::default();
     let mut saw_release_wait = false;
     let mut placed = BTreeMap::new();
-    let mut order = Vec::new();
     let mut assigned = BTreeMap::new();
     let mut phases = BTreeMap::<Id, Vec<String>>::new();
     let mut held = BTreeSet::new();
@@ -673,7 +667,6 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
                     assert_eq!(plain(p.kind().as_str()), slot_kind(s));
                     assert_eq!(p.place().unwrap().support, Support::Slot);
                     placed.insert(k, id);
-                    order.push(label.as_str());
                     remaining = slots
                         .iter()
                         .enumerate()
@@ -721,10 +714,6 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
     let braced = structure.braced(t, site).unwrap();
     assert_eq!(braced.len(), 2);
     assert_eq!(held, braced.iter().map(|k| placed[k]).collect());
-    if west {
-        let at = |label| order.iter().position(|l| *l == label);
-        assert!(at("rail_r") < at("rail_l"), "the far side first: {order:?}");
-    }
     let inverse = placed
         .iter()
         .map(|(k, id)| (*id, *k))
