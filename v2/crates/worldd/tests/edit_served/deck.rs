@@ -984,12 +984,12 @@ pub(super) fn named_place(detail: &str, words: &str) -> (i64, i64) {
 }
 
 /// #8511, the world refusing a part with no clear way (`WORLDD_WAY_REFUSES=1`). A 2x4 fed over the near beam is
-/// seated on both 1.8 m beams. Its crew under its ends, the unseat is refused `part.way-blocked`, naming the beam it
-/// would pass through; it stays seated with both its joins, and the refusal's next step, the crew's leave, is
-/// answered.
+/// seated on both 1.8 m beams. Its crew under its ends, the unseat is refused, naming the beam it would pass through
+/// and where one of its crew stands to feed it out; it stays seated with both its joins. Each walks where it is
+/// told, and the 2x4 is fed out (#9169): level off the beams, one holding it and walking it out, the other taking
+/// hold as it comes within reach, then down into their hands.
 #[test]
-fn a_part_unseated_with_no_clear_way_is_refused_naming_what_it_would_pass_through_and_stays_seated()
-{
+fn a_part_with_no_clear_way_out_is_refused_naming_what_it_would_pass_through_then_fed_out() {
     let mut k = Bay::serve_env("deck-way-refused", 4, true, &[("WORLDD_WAY_REFUSES", "1")]);
     k.frame();
     k.walk(
@@ -1032,9 +1032,10 @@ fn a_part_unseated_with_no_clear_way_is_refused_naming_what_it_would_pass_throug
     let got = k.act(2, "part:unseat", c, j);
     refused_as(
         &got,
-        "part.way-blocked",
+        "part.grip-out-of-reach",
         "the 2x4 unseated from under its ends",
     );
+    println!("from under its ends: {}", got.detail);
     assert!(
         high.iter().any(|b| got
             .detail
@@ -1042,16 +1043,131 @@ fn a_part_unseated_with_no_clear_way_is_refused_naming_what_it_would_pass_throug
         "the refusal names the beam {high:?}: {got:?}"
     );
     assert!(
-        got.detail
-            .contains(&format!("next: carry leave {}", show(c))),
-        "the refusal's next step: {got:?}"
+        got.detail.contains("; fed out, ") && got.detail.contains("; next: stand at ("),
+        "and where one of its crew stands to feed it out: {got:?}"
     );
     assert_eq!(where_is(&k.w, j), seat, "the 2x4 stays seated where it was");
     assert_eq!(joints_at(&k.w, j), 2, "with both its joins");
-    // The next step it names is answered.
-    k.leave(2, c);
-    k.leave(3, c);
-    assert_eq!(where_is(&k.w, j), seat, "and after its crew left");
+
+    // #9169: each one out of place walks to where the world says it stands; then the 2x4 is fed out, the feed in
+    // run backwards. One holds it at its outer end and walks it out over the near beam; the other waits outside and
+    // takes hold as it comes within reach; then it is lowered into their hands.
+    let bodies = [2usize, 3].map(|n| (n, body_of(&k.w, k.w.souls[n])));
+    let before = node_samples(&k.w, c).len();
+    let words_before = holds_words(&k.w, c).len();
+    let mut got = got;
+    for _ in 0..4 {
+        if got.kind == 1 {
+            break;
+        }
+        refused_as(&got, "part.grip-out-of-reach", "a carrier out of place");
+        let named = got.detail.split("; fed out, ").nth(1).expect("who");
+        let (n, _) = *bodies
+            .iter()
+            .find(|(_, b)| named.starts_with(&show(*b)))
+            .unwrap_or_else(|| panic!("one of the crew is named: {got:?}"));
+        let place = got
+            .detail
+            .split("next: stand at (")
+            .nth(1)
+            .expect("a place");
+        let mut nums = place
+            .split(')')
+            .next()
+            .expect("its end")
+            .split(", ")
+            .map(|n| n.parse::<i64>().expect("whole mm"));
+        let (px, pz) = (nums.next().unwrap(), nums.next().unwrap());
+        k.walk(
+            &[(n, Bay::at(px - testworld::SITE_X, pz - testworld::YARD_Z))],
+            "a carrier to where it stands for the feed out",
+        );
+        got = k.act(2, "part:unseat", c, j);
+        println!("asked again: {} {}", got.kind, got.detail);
+    }
+    k.ok(got, "the 2x4 fed out");
+    std::thread::sleep(Duration::from_secs(12));
+    assert_eq!(where_is(&k.w, j).0, Some(c), "the 2x4 rides its crew");
+    // Sample by sample: level at its seat's height while it slides off the beams, then straight down into its
+    // carriers' hands; and at every sample two hold it, or one holds it while it is still at its seat's height.
+    let track = node_samples(&k.w, c).split_off(before);
+    let first = *track.first().expect("a track");
+    let last = *track.last().expect("a track");
+    println!(
+        "fed out: {} samples from {first:?} to {last:?}",
+        track.len()
+    );
+    assert!(track.len() > 20, "a track, not a jump: {}", track.len());
+    assert!(
+        first.y - last.y > 500_000,
+        "it ends lower, in its carriers' hands: {first:?} {last:?}"
+    );
+    let far =
+        |p: &Vec3| (i128::from(p.x - last.x).pow(2) + i128::from(p.z - last.z).pow(2)).isqrt();
+    for (n, p) in track.iter().enumerate() {
+        assert!(
+            (p.y - first.y).abs() <= 1_000 || far(p) <= 1_000,
+            "sample {n} is level at its seat's height or straight over its carriers' hands: {p:?}"
+        );
+    }
+    let held = holds_at_samples(&k.w, c);
+    let held = &held[held.len() - track.len()..];
+    let mut fewest = usize::MAX;
+    for (n, (p, hands)) in held.iter().enumerate() {
+        fewest = fewest.min(*hands);
+        assert!(
+            *hands >= 2 || (*hands == 1 && (p.y - first.y).abs() <= 1_000),
+            "sample {n} at {p:?}: {hands} of its crew hold it"
+        );
+    }
+    println!(
+        "fed out: fewest holding {fewest}; {} words of who holds it",
+        holds_words(&k.w, c).len() - words_before
+    );
+    assert_eq!(fewest, 1, "one held it while the other waited outside");
+    assert_eq!(held.last().map(|h| h.1), Some(2), "both hold it at the end");
+    let got = no_clear_ways(&k._s, &[]);
+    assert!(got.is_empty(), "nothing moved with no clear way: {got:?}");
+}
+
+/// Every word of who holds crew `crew`'s part, in order: how many hold it.
+fn holds_words(w: &Seeded, crew: Id) -> Vec<usize> {
+    use sim::activity::carry::grips::{GRIPS, Holds};
+    logged(w)
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.name.as_str() == GRIPS && ev.fields.get(&1) == Some(&crew.to_value()))
+        .filter_map(|ev| Holds::read(&Value::Map(ev.fields.clone())))
+        .map(|h| h.holds.len())
+        .collect()
+}
+
+/// Each motion sample of crew node `crew`, in order, with how many of its crew were last said to hold its part.
+fn holds_at_samples(w: &Seeded, crew: Id) -> Vec<(Vec3, usize)> {
+    use replica::effects::{Body, Change};
+    use sim::activity::carry::grips::{GRIPS, Holds};
+    let (mut out, mut hands) = (Vec::new(), 0);
+    for e in logged(w).iter().flat_map(|p| p.effects.iter()) {
+        for ev in e.events.iter().flatten() {
+            if ev.name.as_str() == GRIPS
+                && ev.fields.get(&1) == Some(&crew.to_value())
+                && let Some(h) = Holds::read(&Value::Map(ev.fields.clone()))
+            {
+                hands = h.holds.len();
+            }
+        }
+        if let Body::Changes(cs) = &e.body {
+            for c in cs {
+                if let Change::Motion(h) = &c.change
+                    && h.node == crew
+                {
+                    out.push((h.pose.position, hands));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// FOR-FABLE 6, in a served world by Souls' intents, each on its own connection: a 2x4 brought into a standing bay.
