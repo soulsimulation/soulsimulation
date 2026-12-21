@@ -108,6 +108,15 @@ pub const OFFER: Micros = 20_000_000;
 pub const LAPSED: &str = "souls:order-offer-lapsed";
 /// #9143: the Soul of a body in a line for a role has been away too long: its order's end, by name.
 pub const AWAY: &str = "souls:order-away";
+/// #9143: what an order tells the Soul whose order it is, and nobody else: its record, its place in a line, what it
+/// is offered and its end. Each names the order, not a body, in field 1, so a view sends it by this list
+/// (`worldd::views::subscription`). An order's other entries (its inputs, its waits) are for the log.
+pub const TO_ITS_SOUL: [&str; 4] = [
+    crate::host::restart::ORDER,
+    crate::host::restart::ORDER_ENDED,
+    PLACE,
+    TAKE,
+];
 /// #9143: a body's place in a line for a role, written when it joins and when it changes: `{1: intent, 2: place}`,
 /// 1 the head.
 pub const PLACE: &str = "souls:order-place";

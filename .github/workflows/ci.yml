@@ -892,10 +892,15 @@ jobs:
 
   # A red full run (the daily run on main, a manual run with no `pr`) posts one comment on the "Nightly battery" issue,
   # naming each failed or cut-off job and the tests that failed in it (.github/scripts/nightly-report.mjs, #5536). A
-  # green run, and one that stood down, post nothing. It stays above ci-ok: ci-scope.test.mjs reads ci-ok's script to the end of the file.
+  # green run, and one that stood down, post no such comment. The daily run, red or green, also keeps the one comment that
+  # counts the clean nights of the bay builds (#6503). It stays above ci-ok: ci-scope.test.mjs reads ci-ok's script to the end of the file.
   nightly-report:
     needs: [ci-ok]
+<<<<<<< HEAD
     if: false && needs.ci-ok.result == 'failure' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
+=======
+    if: always() && (needs.ci-ok.result == 'failure' || github.event_name == 'schedule') && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.pr == ''))
+>>>>>>> origin/main
     runs-on: ${{ vars.CI_LIGHT_RUNNER && (startsWith(vars.CI_LIGHT_RUNNER, '[') && fromJSON(vars.CI_LIGHT_RUNNER) || vars.CI_LIGHT_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
