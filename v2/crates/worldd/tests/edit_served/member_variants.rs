@@ -166,6 +166,8 @@ struct Row {
     from: i64,
     now: i64,
     faults: Vec<String>,
+    /// What a passed run met on the way that a reader should know.
+    notes: Vec<String>,
     known: u32,
 }
 
@@ -189,7 +191,8 @@ impl Drop for Row {
             self.in_stock,
             s(self.now - self.from),
             if self.faults.is_empty() {
-                "pass".into()
+                let notes = self.notes.join("; ");
+                format!("pass{}{notes}", if notes.is_empty() { "" } else { ": " })
             } else {
                 let known = match self.known {
                     0 => String::new(),
@@ -339,6 +342,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         from: 0,
         now: 0,
         faults: Vec::new(),
+        notes: Vec::new(),
         known: v.known,
     };
     let entries = d.join("entries");
@@ -398,6 +402,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     eprintln!("{name}: stock {rows:?}");
     let (_, rules) = served_copy(&w);
     let ground = |k: &str, dx, dz| on_ground(&w, &rules, k, ((x + dx) * 1000, (z + dz) * 1000));
+    let labels: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
     let mut ops = vec![ground(field(&plan, "kind"), 0, 0)];
     for (label, dx, dz, yaw) in rows {
         let kind = slot_kind(&slots[number(slots, &label) as usize - 1].1);
@@ -473,10 +478,32 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let got = hands[4].act("activity:propose", site, BTreeMap::from([(1, pin)]));
     assert_eq!(got.kind, 1, "proposed: {got:?}");
     let parent = created_by(&w, &got.entries, "mars:carry_activity@");
-    let join = |hand: &mut Hand| {
+    // A join. A Soul told that it stands too far from the build's first member does what that says: it walks over, to
+    // 5 m from it, and joins again (twice at most). The row says how often.
+    let told = std::cell::Cell::new(0);
+    let join = |hand: &mut Hand| loop {
         hand.send("activity:join", parent, BTreeMap::new());
         let got = socket_end(&mut hand.s);
+        if got.kind == 2 && got.reason == "together.too-far" && told.get() < 2 {
+            told.set(told.get() + 1);
+            let (copy, _) = served_copy(&w);
+            let t = copy.tree();
+            let node = t.node(t.handle(parent).unwrap()).unwrap();
+            let crew = replica::activity::Node::from_fields(node.fields()).unwrap();
+            let (first, own) = (
+                body_at(&w, crew.members[0].body),
+                body_at(&w, body_of(&w, hand.soul)),
+            );
+            let d = flat(first, own);
+            eprintln!("{name}: told {:?}: walks over and joins again", got.detail);
+            let to = |a: i64, b: i64| a + (b - a) * 5_000 / (d / 1000);
+            hand.walk_to(w.ground, v3(to(first.x, own.x), 0, to(first.z, own.z)));
+            let got = socket_end(&mut hand.s);
+            assert_eq!(got.kind, 1, "walked over: {got:?}");
+            continue;
+        }
         assert_eq!(got.kind, 1, "joined: {got:?}");
+        break;
     };
     let mut to_join = v.order.to_vec();
     let mut fourth = (!v.fourth_after.is_zero()).then(|| to_join.pop().unwrap());
@@ -515,6 +542,13 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let mut wants_change = v.change;
     let mut stands_by = v.bystander;
     let mut carriers: BTreeMap<Id, Vec<Id>> = BTreeMap::new();
+    // For whoever reads a stop: each crew's part, by the place it was staged for, and what became of it.
+    let staged: BTreeMap<Id, &str> = labels
+        .iter()
+        .enumerate()
+        .map(|(k, l)| (ids[&(k as u64 + 2)], l.as_str()))
+        .collect();
+    let mut crews: BTreeMap<Id, String> = BTreeMap::new();
     let mut busy = true;
     let began = Instant::now();
     while !(placed.len() == n && !busy) {
@@ -585,20 +619,33 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                             let fields = node.fields();
                             if fields.get(&F_MEMBER_ACTIVITY) == Some(&parent.to_value()) {
                                 let crew = replica::activity::Node::from_fields(fields).unwrap();
-                                last = format!(
-                                    "a crew of {} for {:?}",
-                                    crew.members.len(),
-                                    fields.get(&F_LOAD)
-                                );
-                                let crew = crew.members.iter().map(|m| m.body).collect();
+                                let Value::Array(load) = &fields[&F_LOAD] else {
+                                    panic!("a carry's load")
+                                };
+                                let part = replica::effects::read_id(&load[0])
+                                    .ok()
+                                    .and_then(|id| staged.get(&id));
+                                let crew: Vec<Id> = crew.members.iter().map(|m| m.body).collect();
+                                let who: Vec<_> = crew
+                                    .iter()
+                                    .map(|b| bodies.iter().position(|x| x == b).unwrap_or(9))
+                                    .collect();
+                                last = format!("{} taken by {who:?}", part.unwrap_or(&"a part"));
+                                crews.insert(e.envelope.node, last.clone());
+                                eprintln!("{name}: tick {} {last}", tick - row.from);
                                 carriers.insert(e.envelope.node, crew);
                             }
                         }
                         "souls:carry-track" => {
                             got_on = tick;
                             let child = replica::effects::read_id(&ev.fields[&1]).unwrap();
-                            let phase = format!("{:?}", ev.fields.get(&3));
-                            last = format!("{child:?} {phase}");
+                            let phase = match ev.fields.get(&3) {
+                                Some(Value::Text(t)) => t.as_str().to_owned(),
+                                other => format!("{other:?}"),
+                            };
+                            let of = crews.get(&child).map_or("a carry", String::as_str);
+                            last = format!("{of}, {phase}");
+                            eprintln!("{name}: tick {} {last}", tick - row.from);
                             if phase.contains("souls:lift") {
                                 lifting = Some(child);
                             }
@@ -673,13 +720,21 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         let stopped = now - last_place > STOPPED;
         if stopped || began.elapsed() > REAL_MOST {
             row.faults.push(format!(
-                "{} with {} of {n} places filled, at {last}, waiting on {reason:?}",
+                "{} with {} of {n} places filled, at {last}, waiting on {reason:?}, {:.0} s after the last place; feet (m from the plan) {}",
                 if stopped {
                     "stopped"
                 } else {
                     "out of real time"
                 },
-                placed.len()
+                placed.len(),
+                (now - last_place) as f64 * TICK_US as f64 / 1e6,
+                feet.iter()
+                    .map(|p| {
+                        let m = |a: i64, o: i64| (a / 1000 - o) as f64 / 1000.0;
+                        format!("{:.1},{:.1}", m(p.x, x), m(p.z, z))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
             ));
             break;
         }
@@ -773,6 +828,12 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         }
     }
     row.now = world_tick(&w);
+    if told.get() > 0 {
+        row.notes.push(format!(
+            "a late join was refused {} time(s) as too far from the first builder, who had moved with the work",
+            told.get()
+        ));
+    }
     if row.quiet > QUIET_MOST {
         row.faults.push(format!(
             "stood still {:.1} s with no reason given, at {}",
