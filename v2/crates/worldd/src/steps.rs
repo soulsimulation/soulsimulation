@@ -1591,7 +1591,7 @@ impl Engine {
         (parent, crew): (Id, Id),
         now: Micros,
     ) {
-        use sim::activity::Tested;
+        use crate::assembly::{STALLED_CLEARABLE, Stall};
         let Some(held) = self.lift_held_for(crew, now) else {
             if self.carries.get(&crew).is_some_and(Carry::lifting)
                 && let Some(asm) = self.asm.as_mut()
@@ -1602,54 +1602,50 @@ impl Engine {
         };
         let part = self.carries.get(&crew).map_or(crew, |k| k.board);
         let by = self.lift_held_by(crew);
-        // One in a closed container is not named: the container is.
-        let shown = by.map(|id| shown_as(tree, Some(&self.closed), id));
-        let who = shown.map_or_else(|| "something".to_owned(), show);
-        let tested = by.filter(|_| by == shown).map(Tested::Body);
         let members = self.activities.members(parent).unwrap_or_default();
         let member = members.iter().any(|m| Some(m.body) == by);
         let joins = members.iter().map(|m| m.intent).collect();
-        let cause = crate::assembly::Stall::of(tested);
+        let why = |words: &dyn Fn(String) -> String| {
+            let name = "member.lift-held";
+            match by {
+                Some(by) => crate::assembly::in_the_way(name, tree, &self.closed, by, words),
+                None => refusal(name, words("something".to_owned())).into(),
+            }
+        };
+        let (crew_id, part) = (show(crew), show(part));
+        let ended = why(&|who| {
+            let s = held / 1_000_000;
+            format!("{crew_id}'s lift of {part} was held by {who} for {s} s and is set down again")
+        });
+        let waits = why(&|who| {
+            let next = match by {
+                Some(_) if !member => format!(" Next, {who} moves away."),
+                _ => String::new(),
+            };
+            format!("{crew_id}'s lift of {part} waits for {who} to stand clear of it.{next}")
+        });
+        let cause = match by {
+            Some(_) => Stall::Body,
+            None => Stall::Unstated,
+        };
         let goal = goal_of(tree, crew);
         let Some(asm) = self.asm.as_mut() else { return };
         // The part has not left where it lay, so it has no distance from its place.
-        let up = asm.stalls(crew, now, cause, i64::MAX, 0);
+        let up = asm.stalls(crew, now, (cause, STALLED_CLEARABLE), i64::MAX, 0);
         if up && let Some(place) = goal {
-            let reason = crate::assembly::Stated {
-                refusal: refusal(
-                    "member.lift-held",
-                    format!(
-                        "{}'s lift of {} was held by {who} for {} s and is set down again",
-                        show(crew),
-                        show(part),
-                        held / 1_000_000
-                    ),
-                ),
-                tested,
-            };
             // As for a put (#8717 part 2): one of the build's own members is not waited for.
             let stood = by
                 .filter(|_| !member)
                 .and_then(|id| c.body(id))
                 .map(|m| m.pose.position);
+            let tested = ended.tested;
             asm.unstalled(crew);
-            let said = asm.skip(tree, place, reason, joins, stood, now);
+            let said = asm.skip(tree, place, ended, joins, stood, now);
             self.end_lift(c, tree, crew, now);
             self.build_wait(tree, parent, Some(BuildWait::Refused(said, tested)), now);
         } else if held >= SETTLING_SAID {
-            let next = match shown {
-                Some(_) if !member => format!(" Next, {who} moves away."),
-                _ => String::new(),
-            };
-            let said = refusal(
-                "member.lift-held",
-                format!(
-                    "{}'s lift of {} waits for {who} to stand clear of it.{next}",
-                    show(crew),
-                    show(part)
-                ),
-            );
-            self.build_wait(tree, parent, Some(BuildWait::Refused(said, tested)), now);
+            let wait = BuildWait::Refused(waits.refusal, waits.tested);
+            self.build_wait(tree, parent, Some(wait), now);
         }
     }
 
@@ -1658,19 +1654,15 @@ impl Engine {
     fn kept_lift(&self, tree: &Tree, crew: Id) -> Option<BuildWait> {
         let part = self.carries.get(&crew)?.board;
         let on = *self.kept_from(crew)?.first()?;
-        let shown = shown_as(tree, Some(&self.closed), on);
-        let said = refusal(
-            replica::edit::BURIES,
-            format!(
-                "{} cannot set {} down: {} is where it would rest. Next, {} moves away.",
-                show(crew),
-                show(part),
-                show(shown),
-                show(shown)
-            ),
-        );
-        let tested = (shown == on).then_some(sim::activity::Tested::Body(on));
-        Some(BuildWait::Refused(said, tested))
+        let on =
+            crate::assembly::in_the_way(replica::edit::BURIES, tree, &self.closed, on, |who| {
+                format!(
+                    "{} cannot set {} down: {who} is where it would rest. Next, {who} moves away.",
+                    show(crew),
+                    show(part)
+                )
+            });
+        Some(BuildWait::Refused(on.refusal, on.tested))
     }
 
     /// A refused step of build `activity` as its wait (#8717): with what it was tested against, when one of the
