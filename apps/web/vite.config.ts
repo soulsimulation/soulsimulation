@@ -246,6 +246,20 @@ function checkChunks(): Plugin {
 //   react chunk (same requests). A change to a module in it still renames it and its importers, as before.
 // What is eager vs lazy does not change. checkChunks fails the build if phase one would load a phase-two chunk.
 type ModuleGraph = { getModuleInfo(id: string): { code: string | null; importers: readonly string[]; importedIds: readonly string[]; dynamicallyImportedIds: readonly string[]; dynamicImporters: readonly string[] } | null };
+/** #8654: what a board face reads of its entry beyond its state: the links it names and the words of its text table
+ *  it uses, for the page's looks file (board-words.ts `boardOf`). Nothing for an entry with no board. */
+function boardFacts(e: { links?: unknown; text?: unknown; looks?: { shape?: unknown } }): { links?: unknown; text?: Record<string, string> } {
+  const faces = (e.looks?.shape as { faces?: { shows?: { board?: unknown } }[] } | undefined)?.faces ?? [];
+  const b = faces.map((f) => f?.shows?.board).find((x) => x && typeof x === 'object');
+  if (!b) return {};
+  const keys = new Set<string>();
+  // a board's words are under `says` and `idle`; the other strings name fields and links
+  const walk = (v: unknown) => { if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if ((k === 'says' || k === 'idle') && typeof x === 'string') keys.add(x); else walk(x); } };
+  walk(b);
+  const text = Object.fromEntries(Object.entries((e.text ?? {}) as Record<string, unknown>).filter(([k, v]) => keys.has(k) && typeof v === 'string')) as Record<string, string>;
+  return { links: e.links ?? {}, text };
+}
+
 function vendorGroups() {
   const pkg = (id: string) => id.match(/\/node_modules\/(?:\.pnpm\/[^/]+\/node_modules\/)?((?:@[^/]+\/)?[^/]+)\//)?.[1];
   const isReact = (id: string) => ['react', 'react-dom', 'scheduler'].includes(pkg(id) ?? '');
@@ -357,7 +371,7 @@ export function kindBounds(): Plugin {
           const pick = decks.has(k) ? (e.state as Record<string, { n?: unknown }>)[decks.get(k)!]?.n : undefined;
           (state[e.kind] ??= {})[k] = [f.n, f.type, d, ...(Array.isArray(f.values) ? [f.values] : typeof pick === 'number' ? [[]] : []), ...(typeof pick === 'number' ? [pick] : [])];
         }
-        if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(plan ? { slots: plan } : {}), ...(pagePoints(e.points) ? { points: pagePoints(e.points) } : {}), geometry: { bounds_mm: e.geometry.bounds_mm }, looks: { shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
+        if (Array.isArray(e.looks?.shape?.shapes)) looks[e.kind] = { format: 'souls-entry/1', kind: e.kind, state: e.state ?? {}, ...(plan ? { slots: plan } : {}), ...(pagePoints(e.points) ? { points: pagePoints(e.points) } : {}), geometry: { bounds_mm: e.geometry.bounds_mm }, ...boardFacts(e), looks: { shape: e.looks.shape, ...(e.looks.table ? { table: e.looks.table } : {}) } };
       }
       const url = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-looks.json', source: JSON.stringify(looks) })}` : 'null';
       const stateUrl = build ? `import.meta.ROLLUP_FILE_URL_${this.emitFile({ type: 'asset', name: 'kind-state.json', source: JSON.stringify(state) })}` : 'null';
