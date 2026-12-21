@@ -28,7 +28,7 @@ import { REPO_ROOT } from '../../lib/paths.mjs';
 import { hideSignIn, liveSession, naiveFolder, personEnv, seatSettings, walkHome } from '../../first-day/agent.mjs';
 import { sleep } from '../lib/clock.mjs';
 import { cameraOf, FILM_BEFORE, quietMinutes, readCast, soon } from './cast.mjs';
-import { runSteps } from './steps.mjs';
+import { runSteps, setOut, whereIs } from './steps.mjs';
 import { seatRow, tableOf } from './table.mjs';
 
 /** The machine is quiet below this 1-minute load average (#6391): a run that reached it does not count. */
@@ -102,7 +102,7 @@ async function post({ eden, cast, things, dir }) {
 }
 
 /** One seat's chat: every event it prints kept with its time, its lines sent at theirs. */
-function chatOf({ seat, home, startAt, endAt, live, model, capUsd, things, dir, log }) {
+function chatOf({ seat, home, startAt, endAt, live, model, capUsd, things, where, dir, log }) {
   const file = join(dir, 'seats', `${seat.soul}.jsonl`), events = [], cwd = naiveFolder(REPO_ROOT);
   const keep = (e) => { const row = JSON.parse(hideSignIn(JSON.stringify({ ...e, at: Date.now() }))); events.push(row); appendFileSync(file, JSON.stringify(row) + '\n'); };
   let usd = 0;
@@ -113,7 +113,7 @@ function chatOf({ seat, home, startAt, endAt, live, model, capUsd, things, dir, 
   let env = home.env, bin = 'claude';
   if (!live) {
     const brief = join(dir, 'seats', `${seat.soul}.stand-in.json`);
-    writeFileSync(brief, JSON.stringify({ soul: seat.soul, startAt, endAt, things, steps: seat.stand_in, listens: seat.listens === true }));
+    writeFileSync(brief, JSON.stringify({ soul: seat.soul, startAt, endAt, things, steps: setOut(seat.stand_in, where), listens: seat.listens === true }));
     bin = STAND_IN; env = { ...env, REHEARSAL_STAND_IN: brief };
   }
   const chat = liveSession({ cwd, model: live ? model : null, bin, env, flags: FLAGS, onBetween: seen });
@@ -143,7 +143,8 @@ export async function rehearse({ cast, live = false, model = 'sonnet', maxUsd = 
     run.client = eden.release.version ?? null;
     const nodes = (await eden.god('describe')).nodes ?? [], things = thingsIn(nodes, cast.things), first = Object.keys(cast.things)[0];
     run.things = things;
-    run.where = Object.fromEntries(Object.entries(things).map(([name, id]) => [name, nodes.find((n) => String(n.id) === id)?.at ?? null]));
+    writeFileSync(join(dir, 'nodes.json'), JSON.stringify(nodes));   // the town as it stood, to place a camera or a thing by
+    const where = run.where = Object.fromEntries(Object.entries(things).map(([name, id]) => [name, whereIs(nodes, id)]));
     const homes = [], homeFor = {};
     for (const names of cast.homes) { const h = await homeOf({ eden, names, index: homes.length, live, log: say }); homes.push(h); for (const n of names) homeFor[n] = h; }
     const theirs = ['Looker', ...(cast.scripted ?? []).map((s) => s.soul)];   // the kit's own Souls: one that only looks
@@ -157,7 +158,7 @@ export async function rehearse({ cast, live = false, model = 'sonnet', maxUsd = 
 
     // the scene's own set-up, by the world's creator, before the event is posted
     for (const words of cast.setup ?? []) {
-      const a = await eden.god(...words.map((w) => w.replace(/\{(\w+)\}/g, (_, k) => things[k])));
+      const a = await eden.god(...words.map((w) => w.replace(/\{(\w+)\}/g, (_, k) => things[k] ?? String(nodes.find((n) => String(n.id) === things[k.replace(/_in$/, '')]).parent))));
       if (a?.ok !== true) throw Error(`set-up "${words.join(' ')}": ${JSON.stringify(a).slice(0, 400)}`);
     }
     const startAt = await post({ eden, cast, things, dir }), endAt = startAt + cast.lasts_min * MIN;
@@ -178,8 +179,8 @@ export async function rehearse({ cast, live = false, model = 'sonnet', maxUsd = 
     }, 5000));
 
     const capUsd = live ? maxUsd / cast.seats.length : 0;
-    for (const seat of cast.seats) chats.push(chatOf({ seat, home: homeFor[seat.soul], startAt, endAt, live, model, capUsd, things, dir, log: say }));
-    const scripted = (s) => runSteps({ steps: s.steps, startAt: s.after ? endAt + cast.after_min * MIN : startAt, endAt: s.after ? Infinity : endAt, things, run: (words) => homeFor[s.soul].cli(...words, '--soul', s.soul) })
+    for (const seat of cast.seats) chats.push(chatOf({ seat, home: homeFor[seat.soul], startAt, endAt, live, model, capUsd, things, where, dir, log: say }));
+    const scripted = (s) => runSteps({ steps: setOut(s.steps, where), startAt: s.after ? endAt + cast.after_min * MIN : startAt, endAt: s.after ? Infinity : endAt, things, run: (words) => homeFor[s.soul].cli(...words, '--soul', s.soul) })
       .then((did) => { run.scripted.push({ soul: s.soul, part: s.part, did: did.map((d) => ({ s: Math.round((d.at - startAt) / 1000), did: d.words.map((w) => w.replace(/\{(\w+)\}/, '$1')).join(' '), code: d.code, tries: d.tries })) }); save(); });
     const members = Promise.all((cast.scripted ?? []).filter((s) => !s.after).map(scripted));
     const filming = film ? (async () => {

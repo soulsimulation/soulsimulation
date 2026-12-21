@@ -33,8 +33,8 @@ async function main() {
       done(code);
       children.delete(p);
       print({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content: out.slice(0, 20_000) }] } });
-      let answer = null;
-      for (const l of out.trim().split('\n').reverse()) { try { answer = JSON.parse(l); break; } catch { /* not an answer */ } }
+      const lines = out.trim().split('\n').flatMap((l) => { try { return [JSON.parse(l)]; } catch { return []; } });
+      const answer = words[0] === 'next' ? { ok: true, lines } : lines.at(-1) ?? null;   // `next` prints one line for each thing it hands
       ok(answer ?? { ok: false, code: 'no-json' });
     });
   });

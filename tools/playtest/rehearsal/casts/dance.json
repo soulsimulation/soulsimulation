@@ -19,34 +19,34 @@
     {
       "soul": "Juno",
       "lines": [{"say": "Juno: you're DJing the dance tonight"}],
-      "stand_in": [{"at_s": -60, "do": ["join", "{floor}", "dj"]}],
+      "stand_in": [{"arrive_s": -30, "to": "floor", "do": ["join", "{floor}", "dj"]}],
       "listens": true
     },
     {
       "soul": "Pip",
       "lines": [{"say": "Pip: there's a dance tonight with Juno as the DJ; go if you like"}],
-      "stand_in": [{"at_s": -50, "do": ["join", "{floor}", "dancer"]}]
+      "stand_in": [{"arrive_s": -25, "to": "floor", "do": ["join", "{floor}", "dancer"]}]
     },
     {
       "soul": "Wren",
       "lines": [{"say": "Wren: there's a dance tonight with Juno as the DJ; go if you like"}],
-      "stand_in": [{"at_s": -42, "do": ["join", "{floor}", "dancer"]}]
+      "stand_in": [{"arrive_s": -21, "to": "floor", "do": ["join", "{floor}", "dancer"]}]
     },
     {
       "soul": "Ash",
       "lines": [{"say": "Ash: there's a dance tonight with Juno as the DJ; go if you like"}],
-      "stand_in": [{"at_s": -34, "do": ["join", "{floor}", "dancer"]}]
+      "stand_in": [{"arrive_s": -17, "to": "floor", "do": ["join", "{floor}", "dancer"]}]
     },
     {
       "soul": "Moss",
       "lines": [{"say": "Moss: there's a dance tonight with Juno as the DJ; go if you like"}],
-      "stand_in": [{"at_s": -90, "do": ["act", "{floor}", "--wait"]}, {"when": "event-started", "do": ["join", "{floor}", "dancer"]}],
+      "stand_in": [{"arrive_s": -45, "to": "floor", "do": ["act", "{floor}", "--wait"]}, {"when": "event-started", "do": ["join", "{floor}", "dancer"]}],
       "listens": true
     },
     {
       "soul": "Tove",
       "lines": [{"say": "Tove: there's a dance tonight with Juno as the DJ; go if you like"}],
-      "stand_in": [{"at_s": -18, "do": ["join", "{floor}", "dancer"]}]
+      "stand_in": [{"arrive_s": -9, "to": "floor", "do": ["join", "{floor}", "dancer"]}]
     }
   ],
   "scripted": [

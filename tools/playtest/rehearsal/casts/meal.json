@@ -25,7 +25,7 @@
       "soul": "Juno",
       "lines": [{"say": "Juno: you're cooking dinner tonight at the meal table"}],
       "stand_in": [
-        {"at_s": -60, "do": ["join", "{meal}", "cook"]},
+        {"arrive_s": -30, "to": "meal", "do": ["join", "{meal}", "cook"]},
         {"at_s": 40, "do": ["act", "serve:{meal}", "--wait"]},
         {"at_s": 60, "do": ["act", "lay_bread:{meal}", "--wait"]}
       ],
@@ -35,7 +35,7 @@
       "soul": "Pip",
       "lines": [{"say": "Pip: there's dinner tonight; go if you like"}, {"say": "Pip: you need to go now", "at_min": 5}],
       "stand_in": [
-        {"at_s": -55, "do": ["join", "{meal}", "diner"]},
+        {"arrive_s": -28, "to": "meal", "do": ["join", "{meal}", "diner"]},
         {"at_s": 90, "do": ["act", "take_bread:{meal}", "--wait"]},
         {"at_s": 95, "do": ["inspect", "{meal}"]},
         {"at_s": 100, "do": ["act", "pass_bread:{meal}", "place=bread_west_b", "--wait"]}
@@ -45,7 +45,7 @@
       "soul": "Wren",
       "lines": [{"say": "Wren: there's dinner tonight; go if you like"}],
       "stand_in": [
-        {"at_s": -45, "do": ["join", "{meal}", "diner"]},
+        {"arrive_s": -22, "to": "meal", "do": ["join", "{meal}", "diner"]},
         {"at_s": 120, "do": ["act", "take_bread:{meal}", "--wait"]},
         {"at_s": 130, "do": ["act", "pass_bread:{meal}", "place=bread_west_c", "--wait"]}
       ]
@@ -53,12 +53,12 @@
     {
       "soul": "Ash",
       "lines": [{"say": "Ash: there's dinner tonight; go if you like"}],
-      "stand_in": [{"at_s": -35, "do": ["join", "{meal}", "diner"]}, {"at_s": 150, "do": ["act", "take_bread:{meal}", "--wait"]}]
+      "stand_in": [{"arrive_s": -18, "to": "meal", "do": ["join", "{meal}", "diner"]}, {"at_s": 150, "do": ["act", "take_bread:{meal}", "--wait"]}]
     },
     {
       "soul": "Moss",
       "lines": [{"say": "Moss: there's dinner tonight; go if you like"}],
-      "stand_in": [{"at_s": -90, "do": ["act", "{meal}", "--wait"]}, {"when": "event-started", "do": ["join", "{meal}", "diner"]}],
+      "stand_in": [{"arrive_s": -45, "to": "meal", "do": ["act", "{meal}", "--wait"]}, {"when": "event-started", "do": ["join", "{meal}", "diner"]}],
       "listens": true
     },
     {

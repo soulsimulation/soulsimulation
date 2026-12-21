@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { cameraOf, castErrors, castNames, quietMinutes, readCast, soon } from './cast.mjs';
-import { runSteps } from './steps.mjs';
+import { runSteps, setOut, whereIs } from './steps.mjs';
 import { commandsOf, seatRow, tableOf } from './table.mjs';
 import { thingsIn } from './rehearse.mjs';
 
@@ -80,7 +80,8 @@ test('a dry run brings the event nearer, a programme with all its parts', () => 
 
 test('steps: in their order, again while the thing is busy, a turn only when the listener says so', async () => {
   let t = 0;
-  const sent = [], busy = ['thing-reserved', 'thing-reserved'], heard = [{ ok: true }, { note: 'your turn' }, { note: "turn: Pip's turn" }, { note: 'your turn' }];
+  const sent = [], busy = ['thing-reserved', 'thing-reserved'], mine = { what: 'your-turn', activity: T },
+    heard = [{ ok: true }, { lines: [{ what: 'event-started' }, mine] }, { lines: [{ what: 'turn', activity: T }, { what: 'your-move', activity: T, try: `your move: \`act deal:${T}\`` }] }, { what: 'your-turn', activity: 'another' }, mine];
   const run = async (words) => {
     sent.push(words.join(' '));
     if (words[0] === 'next') return heard.shift() ?? { ok: true };
@@ -117,4 +118,13 @@ test('a cast\'s thing is the one of its kind nearest to where the cast says', ()
   const nodes = [{ id: 'a-1', kind: 'eden:card_table@x', at: [0, 0, 0] }, { id: 'a-2', kind: 'eden:card_table@x', at: [107, 0, 7] }];
   assert.deepEqual(thingsIn(nodes, { cards: { kind: 'eden:card_table', near: [106, 7] } }), { cards: 'a-2' });
   assert.throws(() => thingsIn(nodes, { band: { kind: 'eden:band' } }), /no eden:band/);
+});
+
+test('a step with arrive_s sets out as long before it as the walk there is expected to take', () => {
+  const nodes = [{ id: 'g', at: [0, 0, 0] }, { id: 'h', parent: 'g', at: [100, 0, 60] }, { id: 'b', parent: 'h', at: [1, 0, -1] }];
+  assert.deepEqual(whereIs(nodes, 'b'), [101, 59]);
+  const steps = [{ arrive_s: -30, to: 'band', do: ['join', '{band}'] }, { at_s: 15, do: ['look'] }];
+  assert.deepEqual(setOut(steps, { band: [101, 59] }).map((s) => s.at_s), [-30 - Math.ceil(117 / 1.1), 15]);
+  const bad = { ...readCast('band') }; bad.seats = [{ ...bad.seats[0], stand_in: [{ arrive_s: -30, to: 'nowhere', do: ['look'] }] }, ...bad.seats.slice(1)];
+  assert.match(castErrors(bad).join('; '), /arrive_s and to/);
 });

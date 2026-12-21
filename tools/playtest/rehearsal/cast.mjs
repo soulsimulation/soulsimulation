@@ -12,16 +12,17 @@
 //                                                             // (its parts together); how long the kit watches after it
 //   "things": {"meal": {"kind": "eden:shared_meal", "near": [x, z]?}},          // the first is where a member is counted
 //   "event": {"text": "...", "place": "meal", "at": [x, y, z]?},                // or "programme": {title, parts: [{title, place, in_min, for_min}]}
-//   "setup": [["place", "eden:bread_roll", "--in", "{meal}", "--slot", "9"]],      // the creator's commands before the event is posted; optional
+//   "setup": [["place", "eden:bread_roll", "--in", "{meal}", "--slot", "9"]],      // the creator's commands before the event is posted; optional; `{meal_in}`: what the meal stands in
 //   "homes": [["Juno", "Pip", "Wren"], ["Ash", "Moss", "Tove"]],                // one owner's homes, three Souls each
 //   "seats": [{"soul": "Juno", "lines": [{"say": "Juno: ...", "at_min": -15?}], "stand_in": [step, ...]}],
 //   "scripted": [{"soul": "Dov", "part": "a diner", "steps": [step, ...], "after": false?}],
 //   "camera": {"from": [x, y, z], "at": [x, y, z], "fov": 55, "then": [{"at_s": 480, "from", "at", "fov"}, ...]?}   // then: cuts, in seconds from the event's start
 // }
 // A line's `at_min` counts from the event's start (default: as it is posted). A step is one command of the Soul's client,
-// `{"at_s": 5, "do": ["act", "serve:{meal}"]}` (seconds from the event's start, `{name}` a thing's id), again while the
+// `{"at_s": 5, "do": ["act", "serve:{meal}"]}` (seconds from the event's start, `{name}` a thing's id), or `{"arrive_s": -30,
+// "to": "meal", "do": [...]}`, sent as long before that as the walk there is expected to take; again while the
 // world says `again` (codes); `{"at_s": 5, "until_s": 400, "turns": [[...], ...]}` sends the next command each time its
-// listener says the turn is its; `{"when": "event-started", "do": [...]}` is sent once its listener's lines say that (a seat
+// listener says the turn is its (`think_s`: so long after); `{"when": "event-started", "do": [...]}` is sent once its listener's lines say that (a seat
 // with `"listens": true`: its fake chat keeps the client's listener running; a live seat decides that itself). A scripted Soul with `after` acts once the take is over (a check, not a member).
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -36,7 +37,7 @@ const num = (v) => Number.isFinite(v);
 const stepErrors = (steps, where, things) => (steps ?? []).flatMap((s, i) => {
   const at = `${where}[${i}]`, words = s.do ? [s.do] : s.turns ?? [];
   return [
-    ...(num(s.at_s) || (s.when && s.do) ? [] : [`${at}: at_s, seconds from the event's start`]),
+    ...(num(s.at_s) || (s.when && s.do) || (num(s.arrive_s) && s.to in things) ? [] : [`${at}: at_s, seconds from the event's start; or arrive_s and to, one of the things`]),
     ...(!!s.do === !!s.turns || !words.length || !words.every((w) => Array.isArray(w) && w.length && w.every((x) => typeof x === 'string')) ? [`${at}: "do", one command's words, or "turns", a list of them`] : []),
     ...(s.turns && !num(s.until_s) ? [`${at}: "turns" needs until_s`] : []),
     ...words.flat().flatMap((w) => [...String(w).matchAll(/\{(\w+)\}/g)].filter((m) => !(m[1] in things)).map((m) => `${at}: no thing named ${m[1]}`)),
@@ -72,7 +73,7 @@ export function castErrors(c) {
     why.push(...stepErrors(s.stand_in, `${s.soul} stand_in`, things));
   }
   for (const s of scripted) why.push(...stepErrors(s.steps, `${s.soul} steps`, things));
-  why.push(...stepErrors((c.setup ?? []).map((words) => ({ at_s: 0, do: words })), 'setup', things));
+  why.push(...stepErrors((c.setup ?? []).map((words) => ({ at_s: 0, do: words })), 'setup', { ...things, ...Object.fromEntries(Object.keys(things).map((k) => [`${k}_in`, true])) }));
   const v = (p) => Array.isArray(p) && p.length === 3 && p.every(num);
   const views = [c.camera ?? {}, ...(c.camera?.then ?? [])];
   if (!views.every((x) => v(x.from) && v(x.at) && x.fov > 5)) why.push('camera: from, at, fov');

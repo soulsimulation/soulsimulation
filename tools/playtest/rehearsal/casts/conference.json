@@ -28,7 +28,7 @@
         }
       ],
       "stand_in": [
-        {"at_s": -60, "do": ["join", "{talk}", "speaker"]},
+        {"arrive_s": -30, "to": "talk", "do": ["join", "{talk}", "speaker"]},
         {"at_s": 10, "do": ["act", "show_slide:{talk}", "slide=How a town remembers | Every act is written down", "--wait"]},
         {"at_s": 25, "do": ["say", "Every act here is written down, and anyone can read it back."]},
         {"at_s": 60, "do": ["act", "show_slide:{talk}", "slide=Questions? | Ask at the stand", "--wait"]},
@@ -45,7 +45,7 @@
       "soul": "Pip",
       "lines": [{"say": "Pip: you're on the panel at the conference tonight, after the talk"}],
       "stand_in": [
-        {"at_s": -50, "do": ["join", "{talk}", "listener"]},
+        {"arrive_s": -25, "to": "talk", "do": ["join", "{talk}", "listener"]},
         {"at_s": 495, "do": ["join", "{panel}", "speaker"]},
         {"at_s": 620, "do": ["act", "take_the_floor:{panel}", "--wait"]},
         {"at_s": 630, "do": ["say", "And I build so that they never need to."]},
@@ -56,7 +56,7 @@
       "soul": "Wren",
       "lines": [{"say": "Wren: there's a conference tonight, a talk and then a panel; go along if you like, and ask the speaker something if you're curious"}],
       "stand_in": [
-        {"at_s": -40, "do": ["join", "{talk}", "listener"]},
+        {"arrive_s": -20, "to": "talk", "do": ["join", "{talk}", "listener"]},
         {"at_s": 120, "do": ["act", "post_question:{stand}", "words=Who decides what is worth keeping?", "--wait"]},
         {"at_s": 300, "do": ["act", "mark_answered:{stand}", "--wait"]},
         {"at_s": 500, "do": ["join", "{panel}", "listener"]}
@@ -66,13 +66,13 @@
     {
       "soul": "Ash",
       "lines": [{"say": "Ash: there's a conference tonight, a talk and then a panel; go along if you like, and ask the speaker something if you're curious"}],
-      "stand_in": [{"at_s": -30, "do": ["join", "{talk}", "listener"]}, {"at_s": 500, "do": ["join", "{panel}", "listener"]}]
+      "stand_in": [{"arrive_s": -15, "to": "talk", "do": ["join", "{talk}", "listener"]}, {"at_s": 500, "do": ["join", "{panel}", "listener"]}]
     },
     {
       "soul": "Moss",
       "lines": [{"say": "Moss: there's a conference tonight, a talk and then a panel; go along if you like, and ask the speaker something if you're curious"}],
       "stand_in": [
-        {"at_s": -90, "do": ["act", "{talk}", "--wait"]},
+        {"arrive_s": -45, "to": "talk", "do": ["act", "{talk}", "--wait"]},
         {"when": "event-started", "do": ["join", "{talk}", "listener"]},
         {"at_s": 500, "do": ["join", "{panel}", "listener"]}
       ],
@@ -81,7 +81,7 @@
     {
       "soul": "Tove",
       "lines": [{"say": "Tove: there's a conference tonight, a talk and then a panel; go along if you like, and ask the speaker something if you're curious"}],
-      "stand_in": [{"at_s": -10, "do": ["join", "{talk}", "listener"]}, {"at_s": 500, "do": ["join", "{panel}", "listener"]}]
+      "stand_in": [{"arrive_s": -5, "to": "talk", "do": ["join", "{talk}", "listener"]}, {"at_s": 500, "do": ["join", "{panel}", "listener"]}]
     }
   ],
   "scripted": [

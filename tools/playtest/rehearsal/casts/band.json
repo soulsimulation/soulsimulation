@@ -19,37 +19,37 @@
       "soul": "Juno",
       "lines": [{"say": "Juno: you're leading the band tonight, and the tunes are yours to choose"}],
       "stand_in": [
-        {"at_s": -60, "do": ["join", "{band}", "leader"]},
+        {"arrive_s": -30, "to": "band", "do": ["join", "{band}", "leader"]},
         {"at_s": 15, "do": ["act", "call_tune:{band}", "tune=waltz", "--wait"]},
         {"at_s": 25, "do": ["act", "count_in:{band}", "--wait"]},
         {"at_s": 180, "do": ["act", "call_tune:{band}", "tune=low_tide", "--wait"], "again": ["not-permitted"]},
         {"at_s": 190, "do": ["act", "count_in:{band}", "--wait"]}
       ]
     },
-    {"soul": "Pip", "lines": [{"say": "Pip: you're playing in the band tonight"}], "stand_in": [{"at_s": -50, "do": ["join", "{band}", "player"]}]},
+    {"soul": "Pip", "lines": [{"say": "Pip: you're playing in the band tonight"}], "stand_in": [{"arrive_s": -25, "to": "band", "do": ["join", "{band}", "player"]}]},
     {
       "soul": "Wren",
       "lines": [{"say": "Wren: you're playing in the band tonight"}],
-      "stand_in": [{"at_s": -40, "do": ["join", "{band}", "player"]}],
+      "stand_in": [{"arrive_s": -20, "to": "band", "do": ["join", "{band}", "player"]}],
       "listens": true
     },
     {
       "soul": "Ash",
       "lines": [{"say": "Ash: there's a band playing tonight; go and listen if you like"}],
-      "stand_in": [{"at_s": -30, "do": ["join", "{band}", "listener"]}]
+      "stand_in": [{"arrive_s": -15, "to": "band", "do": ["join", "{band}", "listener"]}]
     },
     {
       "soul": "Moss",
       "lines": [{"say": "Moss: there's a band playing tonight; go and listen if you like"}],
-      "stand_in": [{"at_s": -90, "do": ["act", "{band}", "--wait"]}, {"when": "event-started", "do": ["join", "{band}", "listener"]}],
+      "stand_in": [{"arrive_s": -45, "to": "band", "do": ["act", "{band}", "--wait"]}, {"when": "event-started", "do": ["join", "{band}", "listener"]}],
       "listens": true
     },
     {
       "soul": "Tove",
       "lines": [{"say": "Tove: there's a band playing tonight; go and listen if you like"}],
-      "stand_in": [{"at_s": -10, "do": ["join", "{band}", "listener"]}]
+      "stand_in": [{"arrive_s": -5, "to": "band", "do": ["join", "{band}", "listener"]}]
     }
   ],
   "scripted": [],
-  "camera": {"from": [98.9, 2.3, 59.0], "at": [101.5, 0.7, 59.0], "fov": 70}
+  "camera": {"from": [98.7, 2.7, 55.7], "at": [100.7, 0.7, 59.8], "fov": 75}
 }
