@@ -2496,6 +2496,18 @@ const FEED_CLEAR: i64 = 200_000;
 /// between them (15 degrees): it is slid, not swung.
 const FEED_COS: i128 = 966;
 
+/// Whether a part's node held at the turn `held` is near enough ([`FEED_COS`]) to the turn `seated` it goes in at to be
+/// fed from there.
+pub fn turned_as_seated(held: Quat, seated: Quat) -> R<bool> {
+    let ax = |q: Quat| {
+        q.rotate(Vec3::new(1 << 20, 0, 0))
+            .map_err(|e| refusal("part-pose", format!("{e:?}")))
+    };
+    let (a, b) = (ax(held)?, ax(seated)?);
+    let dot = i128::from(a.x) * i128::from(b.x) + i128::from(a.z) * i128::from(b.z);
+    Ok(dot * 1000 >= FEED_COS << 40)
+}
+
 /// The feed of a part from its crew's node at `from` to `to` (see the module's notes): raised straight up to `to`'s
 /// height, then slid level. A blocked load sweep may instead align position and turn to the target's lengthwise
 /// line during the first leg. An admitted original feed retains its complete plan. Each leg is swept by
@@ -2544,10 +2556,8 @@ fn fed_stating<T>(
         ));
     }
     let pose = |e| refusal("part-pose", format!("{e:?}"));
-    let ax = |q: Quat| q.rotate(Vec3::new(1 << 20, 0, 0)).map_err(pose);
-    let (a, b) = (ax(from.1)?, ax(to.1)?);
-    let dot = i128::from(a.x) * i128::from(b.x) + i128::from(a.z) * i128::from(b.z);
-    if dot * 1000 < FEED_COS << 40 {
+    let b = to.1.rotate(Vec3::new(1 << 20, 0, 0)).map_err(pose)?;
+    if !turned_as_seated(from.1, to.1)? {
         return Err(refusal(
             "part.feed-turned",
             "the part is not held as it is seated: a feed slides it without turning it",

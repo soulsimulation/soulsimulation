@@ -182,7 +182,7 @@ fn variant_shade_a_plan_that_is_no_rack() {
 /// The shade's stock laid out as a site list lays it: its bents lie on the ground and are raised (#9133), where the
 /// listed stock stands them up.
 #[test]
-#[ignore = "gap: #9172"]
+#[ignore = "nightly: a whole joined build (#6503)"]
 fn variant_shade_from_stock_laid_out_from_the_plan() {
     let v = Variant {
         plan: SHADE,

@@ -2032,7 +2032,7 @@ fn feed_out(
         let bears =
             |_: &Tree, at| sim::activity::carry::node_bears(fx, &held, floor, at).unwrap_or(false);
         let walk = |_: &Tree, body: Id, a: Vec3, b: Vec3| {
-            walkable(body, a, b) && walks_beside(fx, a, b, class_radius(c, body))
+            walkable(body, a, b) && walks_beside(&material, a, b, class_radius(c, body))
         };
         let radius = |b: Id| class_radius(c, b);
         let feed = crate::assembly::Feed::out(&held, &clear, &bears, &walk, &radius);
@@ -4880,10 +4880,11 @@ impl Engine {
                         })
                     };
                     // A carrier walks beside a fed part over ground, and through no part of the holder at a body's
-                    // height, its body of its own size class's radius (#7584).
+                    // height, its body of its own size class's radius (#7584). #9172: a seated part is its own boxes
+                    // there ([`installed`]), so a carrier walks on between the posts of an open one.
                     let walk = |t: &Tree, body: Id, a: Vec3, b: Vec3| {
                         walkable(body, a, b)
-                            && geometry(t).as_ref().is_some_and(|fx| {
+                            && installed_at(t).is_some_and(|(fx, _)| {
                                 walks_beside(fx, a, b, class_radius(bodies, body))
                             })
                     };
