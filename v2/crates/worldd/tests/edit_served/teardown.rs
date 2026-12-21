@@ -1519,7 +1519,7 @@ fn a_crew_kept_from_carrying_its_beam_says_why_and_goes_on_when_the_way_is_clear
 }
 
 /// What build `activity` says it waits for now, as a member's look reads it off its node.
-fn build_says(w: &Seeded, activity: Id) -> Option<String> {
+pub(super) fn build_says(w: &Seeded, activity: Id) -> Option<String> {
     let live = served_copy(w).0;
     let tree = live.tree();
     let node = tree.node(tree.handle(activity)?)?;
