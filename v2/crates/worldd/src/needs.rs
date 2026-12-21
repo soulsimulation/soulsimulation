@@ -33,7 +33,7 @@
 
 use std::collections::BTreeMap;
 
-use replica::effects::{Body, Change, Effect, Refusal};
+use replica::effects::{Effect, Refusal};
 use replica::encode::Value as Cbor;
 use replica::ids::Id;
 use replica::pose::Vec3;
