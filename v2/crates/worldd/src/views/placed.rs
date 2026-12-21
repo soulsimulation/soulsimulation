@@ -8,12 +8,14 @@
 //! - **What.** The place's point in its thing's own axes, so the hub carries it to the floor by the poses it follows and
 //!   a thing that moved takes its places with it.
 //! - **Cost.** A point is read from its entry once, when it is first asked for, and kept while a body is in the place
-//!   and the entries are the same; a seat that runs round its thing is read each time, at that tick's world time.
+//!   and what it is read from is the same: the entries, and the thing's own fields (its size, the places it lists). A
+//!   seat that runs round its thing is read each time, at that tick's world time.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use replica::effects::{Actor, Effect};
+use replica::encode::Value;
 use replica::ids::Id;
 use replica::pose::{Frame, Vec3};
 use replica::rules::json::Value as Json;
@@ -38,6 +40,8 @@ pub fn measured(effects: &[Effect]) -> bool {
 pub struct Placed {
     /// The entries the points were read from: other ones, and every point is read again.
     from: Option<Arc<Json>>,
+    /// The fields each thing had when its places' points were read: others, and its places are read again.
+    fields: BTreeMap<Id, BTreeMap<u64, Value>>,
     at: Arc<PlacesAt>,
 }
 
@@ -59,6 +63,8 @@ impl Placed {
         };
         let given = |thing: Id, slot: u64| points.and_then(|f| f(tree, thing, slot));
         let mut at = PlacesAt::new();
+        // Each thing met, and whether its places' points can be kept.
+        let mut things: BTreeMap<Id, bool> = BTreeMap::new();
         for body in bodies {
             let Some(n) = tree.handle(body).and_then(|h| tree.node(h)) else {
                 continue;
@@ -66,6 +72,16 @@ impl Placed {
             let (Some(node), Some(slot)) = (n.parent(), n.slot()) else {
                 continue;
             };
+            let Some(thing) = tree.handle(node).and_then(|h| tree.node(h)) else {
+                continue;
+            };
+            let same = *things.entry(node).or_insert_with(|| {
+                if same && self.fields.get(&node) == Some(thing.fields()) {
+                    return true;
+                }
+                self.fields.insert(node, thing.fields().clone());
+                false
+            });
             at.entry((node, slot)).or_insert_with(|| {
                 let frame = Frame {
                     node,
@@ -77,6 +93,7 @@ impl Placed {
                 }
             });
         }
+        self.fields.retain(|id, _| things.contains_key(id));
         self.from = entries.cloned();
         if *self.at != at {
             self.at = Arc::new(at);

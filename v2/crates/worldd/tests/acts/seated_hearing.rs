@@ -380,3 +380,62 @@ fn i9150_a_soul_on_a_sofa_is_heard_from_its_own_seat() {
         BTreeSet::from([w1(), w2(), hears])
     );
 }
+
+/// A place's point is read once and kept, and read again when its thing is not as it was: a bench a creator made
+/// shorter under a seated Soul is measured by the place it has now, never by the one it had.
+#[test]
+fn i9150_a_place_is_read_again_when_its_thing_changes() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use worldd::views::placed::Placed;
+    let world = |lists: Option<u64>| {
+        let (_, mut bench) = create(bar(), BAR, ground(), Vec3::ZERO);
+        if let Change::Create { fields, .. } = &mut bench {
+            fields.extend(lists.map(|west_mm| {
+                let row = vec![
+                    Value::Uint(1),
+                    Value::Nint(west_mm - 1),
+                    Value::Uint(450),
+                    Value::Uint(0),
+                ];
+                let slots = Value::Array(vec![Value::Array(row)]);
+                (sim::ground::scene::F_SLOTS, slots)
+            }));
+        }
+        let (_, mut seated) = create(w1(), BODY, bar(), Vec3::ZERO);
+        if let Change::Create { pose, .. } = &mut seated {
+            pose.frame.slot = Some(1);
+            pose.support = Support::Slot;
+        }
+        let floor = create(ground(), OPEN_GROUND, zone_place(), Vec3::ZERO);
+        let changes = vec![floor, (ground(), bench), (bar(), seated)];
+        world_of(zone_place(), changes)
+    };
+    let at = |x| Some(Vec3::new(x, 450_000, 0));
+    let entries = Arc::new(Json::Null);
+    let asked = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&asked);
+    let by_entry = move |_: &replica::tree::Tree, _: Id, _: u64| {
+        count.fetch_add(1, Ordering::Relaxed);
+        let at = Vec3::new(-3_000_000, 450_000, 0);
+        Some(sim::setdown::Given { at, stand: at })
+    };
+    let mut placed = Placed::default();
+    let mut read = |r: &Replica, entries: &Arc<Json>| {
+        let sat = [w1()].into_iter();
+        let all = placed.read(r.tree(), sat, Some(entries), Some(&by_entry), 0);
+        assert_eq!(all.len(), 1);
+        all[&(bar(), 1)]
+    };
+    let plain = world(None);
+    assert_eq!(read(&plain, &entries), at(-3_000_000));
+    assert_eq!(read(&plain, &entries), at(-3_000_000));
+    assert_eq!(asked.load(Ordering::Relaxed), 1, "read once and kept");
+    assert_eq!(
+        read(&plain, &Arc::new(Json::Null)),
+        at(-3_000_000),
+        "by other entries"
+    );
+    assert_eq!(asked.load(Ordering::Relaxed), 2, "read again");
+    assert_eq!(read(&world(Some(2_500)), &entries), at(-2_500_000));
+    assert_eq!(read(&world(Some(2_000)), &entries), at(-2_000_000));
+}
