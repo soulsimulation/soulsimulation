@@ -154,10 +154,24 @@ fn check_turn_room(c: &Controller, ground: Id, paths: &[(Id, Vec<Vec3>)]) -> R<(
     Ok(())
 }
 
+/// #6502, temporary: one line in the file the environment names, with the world it is of.
+pub(super) fn hand_log(line: &str) {
+    use std::io::Write as _;
+    if let Some(path) = std::env::var_os("HAND_LOG")
+        && let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+    {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        let _ = f.write_all(format!("{line} | {}\n", args.join(" ")).as_bytes());
+    }
+}
+
 /// The farthest any of `members`' hands is from its feet on the plan as the turn begins, µm (#6502): each hold kept on
 /// `activity`'s node ([`super::holds_on`]), its hands in the load's frame, the load where the crew's node holds it now.
 /// None for a load whose kind keeps no holds.
-fn reach_at_start(
+pub(super) fn reach_at_start(
     tree: &Tree,
     c: &Controller,
     activity: Id,
@@ -548,6 +562,11 @@ impl Engine {
             .track
             .last()
             .and_then(|(_, p, q)| reach_at_start(tree, c, activity, (*p, *q), &members));
+        eprintln!(
+            "worldd: HAND turn {} {}",
+            show(activity),
+            reach.unwrap_or(-1) / 1000
+        );
         eprintln!(
             "worldd: {} turns {} degrees in {ticks} ticks; farthest hand from its feet at the start {}",
             show(activity),

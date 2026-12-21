@@ -5533,6 +5533,31 @@ impl Engine {
                     let thing = in_the_way(tr, carry.ground, *activity, o.at, o.place, &others);
                     offs.insert(*activity, (o, thing));
                 } else {
+                    // #6502, temporary: the farthest hand from its feet over the whole carry, and how far the crew has
+                    // drifted from its places at the lift; said each time either grows by 10 mm.
+                    if let Some(node) = carry.track.last().map(|(_, p, q)| (*p, *q)) {
+                        let all: Vec<Id> = carriers.clone().unwrap_or_default();
+                        let far = turning::reach_at_start(tr, c, *activity, node, &all)
+                            .unwrap_or(-1)
+                            / 1000;
+                        let (dx, dz) = ((f.x - k.x) as f64, (f.z - k.z) as f64);
+                        let drift = (dx.hypot(dz) as i64 - carry.span).abs() / 1000;
+                        static MOST: std::sync::Mutex<std::collections::BTreeMap<Id, (i64, i64)>> =
+                            std::sync::Mutex::new(std::collections::BTreeMap::new());
+                        if let Ok(mut most) = MOST.lock() {
+                            let m = most.entry(*activity).or_insert((-1, -1));
+                            if far >= m.0 + 10 || drift >= m.1 + 10 {
+                                *m = (m.0.max(far), m.1.max(drift));
+                                let half = carry.load.half_length / 1000;
+                                let who = all.len();
+                                let id = show(*activity);
+                                turning::hand_log(&format!(
+                                    "walk {id} half {half} crew {who} hand {} drift {}",
+                                    m.0, m.1
+                                ));
+                            }
+                        }
+                    }
                     step.push((*activity, [fb, kb], f, k));
                 }
             }
