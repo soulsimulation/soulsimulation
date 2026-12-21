@@ -427,6 +427,8 @@ pub struct Assembly {
     stalls: Stalls,
     /// The places passed over, by plan and place ([`Assembly::skip`]).
     skipped: BTreeMap<(Id, u64), Skipped>,
+    /// The loose parts a crew had to set down short of their place, and when ([`Assembly::set_down_short`]).
+    short_of: BTreeMap<Id, Micros>,
     /// Each crew whose carriers have not all come to their places by its part (#8717, [`Assembly::settling`]).
     sent: BTreeMap<Id, Settling>,
     setting: BTreeMap<Id, Setting>,
@@ -3435,6 +3437,7 @@ impl Assembly {
             stated: BTreeMap::new(),
             stalls: Stalls::default(),
             skipped: BTreeMap::new(),
+            short_of: BTreeMap::new(),
             sent: BTreeMap::new(),
             setting: BTreeMap::new(),
             committing: BTreeMap::new(),
@@ -6071,6 +6074,17 @@ impl Assembly {
         refusal
     }
 
+    /// A crew has set `part` down where it stood, its place given up for now (#9242). It lies on the build's own
+    /// ground, where the next part may have to turn or be walked round, so it is the first to be taken up again.
+    pub(crate) fn set_down_short(&mut self, part: Id, now: Micros) {
+        self.short_of.insert(part, now);
+    }
+
+    /// When a crew set `part` down short of its place, if it lies there still: the one that has lain longest first.
+    pub(crate) fn lies_short(&self, part: Id) -> Option<Micros> {
+        self.short_of.get(&part).copied()
+    }
+
     /// What the build says of place `slot` of `plan` while it is passed over.
     pub(crate) fn skipped(&self, plan: Id, slot: u64) -> Option<&Stated> {
         self.skipped.get(&(plan, slot)).map(|s| &s.said)
@@ -6097,6 +6111,10 @@ impl Assembly {
         body_at: &dyn Fn(Id) -> Option<Vec3>,
         now: Micros,
     ) {
+        self.short_of.retain(|part, _| {
+            let n = tree.handle(*part).and_then(|h| tree.node(h));
+            n.is_some_and(|n| n.slot().is_none())
+        });
         self.skipped.retain(|(p, slot), s| {
             if tree.handle(*p).is_none() {
                 return false;
@@ -6549,6 +6567,22 @@ mod tests {
             0,
         );
         assert!(w.asm.skipped(plan, slot).is_none(), "it has walked off");
+    }
+
+    /// #9242: a part set down short of its place is known as that while it is loose, the one that has lain longest
+    /// before the other, and no more once it is gone.
+    #[test]
+    fn a_part_set_down_short_of_its_place_is_kept_while_it_is_loose() {
+        let at = Vec3::new(8_000_000, 0, 3_000_000);
+        let mut w = PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor);
+        let (plan, gone) = (w.ground, Id { counter: 9_999, ..w.ground });
+        w.asm.set_down_short(w.bodies[0], 5);
+        w.asm.set_down_short(w.bodies[1], 3);
+        w.asm.set_down_short(gone, 1);
+        w.asm
+            .retry_skipped(&w.tree, plan, &[].into(), &|_| None, 10);
+        assert_eq!(w.asm.lies_short(gone), None);
+        assert_eq!(w.bodies.map(|b| w.asm.lies_short(b)), [Some(5), Some(3)]);
     }
 
     /// #8717: a place passed over for one of the build's own members, whose move is not waited for, names that member

@@ -1776,7 +1776,8 @@ impl Engine {
         }
     }
 
-    /// Pick stock for the first ready place that can be served. Within that place prefer the nearest
+    /// Pick stock for the first ready place that can be served. Within that place prefer one a crew had to set down
+    /// short of its place (#9242, [`crate::assembly::Assembly::set_down_short`]), then the nearest
     /// loose admitted part on the members' ground that nobody else stands over (#8143): one a body stands
     /// over cannot be lifted now, so the next is taken, and with no other the place waits, naming the body. One
     /// somebody stands on, on a floor it holds, is taken when there is no other: they are walked off it, or named
@@ -1922,13 +1923,15 @@ impl Engine {
                     let ready = self
                         .raise_here(tree, ground, (plan, slot), n.id(), origin)
                         .is_ok_and(|v| v.is_some());
-                    Some(((!ready, distance), n.id(), *h, load))
+                    // #9242: a part a crew had to set down on the build's ground is in the way of the rest.
+                    let short = asm.lies_short(n.id()).unwrap_or(Micros::MAX);
+                    Some(((!ready, short, distance), n.id(), *h, load))
                 })
                 .collect();
             stock.sort_unstable_by_key(|(d, id, _, _)| (*d, *id));
             let (mut picked, mut stood_on, mut blocked) = (None, None, None);
             for one in stock {
-                let ((carried, _), part, h, load) = one;
+                let ((carried, ..), part, h, load) = one;
                 let who = tree
                     .node(h)
                     .and_then(|n| n.place())
@@ -4519,6 +4522,7 @@ impl Engine {
                 .unwrap_or_default();
             let asm = self.asm.as_mut().ok_or_else(stale)?;
             asm.settled(crew);
+            asm.set_down_short(stock, now);
             let reason = crate::assembly::Stated {
                 refusal: beside_its_way(why, near.map(|(id, _)| id)),
                 tested: near.map(|(body, _)| sim::activity::Tested::Body(body)),
@@ -4611,6 +4615,7 @@ impl Engine {
                     tested: None,
                 };
                 let asm = self.asm.as_mut().ok_or_else(stale)?;
+                asm.set_down_short(stock, now);
                 return Err(asm.skip(tree, (plan, slot), reason, joins, None, now));
             }
             (at, face)
