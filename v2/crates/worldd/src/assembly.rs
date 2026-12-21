@@ -265,6 +265,9 @@ pub struct Setting {
     /// A fed set-in's turn ([`Feed`]): the node raised to here, at this time, before it slides to `end`. None for a
     /// straight set-in.
     pub via: Option<((Vec3, Quat), Micros)>,
+    /// A turn of the track before `via`, and when the node is there (#8511): the third leg of a part's way out of its
+    /// place ([`Assembly::withdraw`]), which runs this track backwards. None for every set-in.
+    pub(crate) pre: Option<((Vec3, Quat), Micros)>,
     /// The carriers a fed set-in's slide takes out of reach, and when each lets go (the part borne from then on).
     pub fed: Vec<(Id, Micros)>,
     /// Whether the walks beside a fed part's slide have been started ([`Assembly::slides`]).
@@ -503,9 +506,20 @@ pub fn authored_hands(grips: &[Grip], h: &grips::Hold) -> bool {
     d == o || d == o.map(|v| -v)
 }
 
+/// How far below its feet a member reaches a hold, µm (#5434): one standing on a level above the load (a deck, a
+/// loft) bends to it this far and no farther.
+pub const HOLD_BELOW: i64 = 500_000;
+
+/// The reach of a member whose standing reach is `reach` (#5434): its own while it stands on a floor; none at all
+/// (every hold is out of reach, [`out_of_reach`]) while it does not: seated, lying, on a ladder or a stair's run.
+pub fn reach_standing(stands: bool, reach: i64) -> i64 {
+    if stands { reach } else { i64::MIN }
+}
+
 /// `part.grip-out-of-reach`, naming the first of `carriers` that would not reach where it holds the part with the crew's
 /// node at `node` (on the crew's ground, µm): more than [`GRIP_REACH`] from it on the plan, or it more than the
-/// carrier's standing reach above its feet.
+/// carrier's standing reach above its feet, or (#5434) [`HOLD_BELOW`] or more below them. A carrier's feet are given
+/// in the crew's ground's frame, height included, whatever level it stands on.
 pub fn out_of_reach(carriers: &[Carrier], node: (Vec3, Quat)) -> R<()> {
     for c in carriers {
         for grip in c.hands.unwrap_or([c.grip; 2]) {
@@ -523,6 +537,28 @@ pub fn out_of_reach(carriers: &[Carrier], node: (Vec3, Quat)) -> R<()> {
             } else {
                 off > i128::from(GRIP_REACH)
             };
+            if c.reach == i64::MIN {
+                return Err(refusal(
+                    "part.grip-out-of-reach",
+                    format!(
+                        "{} does not stand on a floor (seated, lying or on a ladder), so it reaches no hold; next: \
+                         stand first",
+                        show(c.body)
+                    ),
+                ));
+            }
+            if up <= -HOLD_BELOW {
+                return Err(refusal(
+                    "part.grip-out-of-reach",
+                    format!(
+                        "{} would stand {} mm from its grip, {} mm above it; a hold is less than {} mm below the feet",
+                        show(c.body),
+                        off / 1000,
+                        -up / 1000,
+                        HOLD_BELOW / 1000
+                    ),
+                ));
+            }
             if beyond || up > c.reach {
                 return Err(refusal(
                     "part.grip-out-of-reach",
@@ -1067,6 +1103,22 @@ fn along(a: Vec3, b: Vec3, step: i64) -> Vec<Vec3> {
 /// The name of a refusal for a way that is not clear. Written here and nowhere else in the engine's source but where
 /// [`tests::a_blocked_way_is_named_in_one_place`] lists it (#8717).
 pub const WAY_BLOCKED: &str = "part.way-blocked";
+/// Whether a part with no clear track into or out of its place is refused (#8511): on where the world is served
+/// with `WORLDD_WAY_REFUSES=1`, else off. A part that has a clear track always takes it (straight; up, across and
+/// down; held off its carriers' middle; fed). One that has none is refused `part.way-blocked` when this is on, naming
+/// what is in the way, and stays where it is; when it is off it moves straight, as before #8511, and the world says
+/// so each time ([`way_unclear`]). It goes on for good once a part can be fed out of its place, and one as wide as
+/// its supports are apart fed in, with its crew walking beside it.
+pub fn way_refuses() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("WORLDD_WAY_REFUSES").is_some_and(|v| v == "1"))
+}
+
+/// The world's line for a part moved with no clear track ([`way_refuses`] off): which way (`in` or `out`), the part,
+/// and what it passes through. Never silent: a served test holds the list of these.
+pub fn way_unclear(dir: &str, part: Id, words: &str) {
+    eprintln!("worldd: no clear way {dir}: {} {words}", show(part));
+}
 
 /// A refusal with what it was tested against, stated where it is made (#8717): the fact is never read back from the
 /// refusal's name or words.
@@ -1792,6 +1844,25 @@ pub(crate) fn admitted_clear_from(
     })
 }
 
+/// What [`Assembly::withdraw`] runs: the part and the place it leaves (`from`), the crew's node where the part was
+/// seated (`place`), its planned track from there into its carriers' hands (`legs`), who asked, the crew's ground,
+/// reach and span, and its carriers, held to their reach on the way.
+#[derive(Clone, Debug)]
+pub struct Withdrawal {
+    pub part: Id,
+    pub from: Frame,
+    pub place: (Vec3, Quat),
+    pub legs: Vec<(Vec3, Quat)>,
+    pub by: (Id, Id),
+    pub ground: Id,
+    pub reach: i64,
+    pub span: i64,
+    pub holding: Vec<Id>,
+    /// #9169: the feed this way out is, run backwards ([`fed`], admitted from where the way out ends): `legs` is
+    /// then its one pose there, the crew's node over its carriers' hands.
+    pub fed: Option<Fed>,
+}
+
 /// A take, written (#5067): the crew's node's pose where the part was taken (`from`: the part did not move), its pose
 /// between its carriers at carrying height (`to`: where its carry's track takes it), where the part lay on the crew's
 /// ground (`lay`), and each carrier with its hold in the node's frame.
@@ -1900,13 +1971,21 @@ impl Setting {
     }
 
     pub(crate) fn legs(&self) -> impl Iterator<Item = (Vec3, Quat)> {
-        self.via.map(|v| v.0).into_iter().chain([self.end])
+        self.pre
+            .map(|v| v.0)
+            .into_iter()
+            .chain(self.via.map(|v| v.0))
+            .chain([self.end])
     }
 
     /// Where its node is on its way in at `at`: on the straight track, or a fed part's two legs.
     fn on(&self, at: Micros) -> (Vec3, Quat) {
         let way = match self.via {
-            Some((via, tm)) if at <= tm => between(self.start, via, (self.t0, tm), at),
+            Some((via, tm)) if at <= tm => match self.pre {
+                Some((pre, tp)) if at <= tp => between(self.start, pre, (self.t0, tp), at),
+                Some((pre, tp)) => between(pre, via, (tp, tm), at),
+                None => between(self.start, via, (self.t0, tm), at),
+            },
             Some((via, tm)) => between(via, self.end, (tm, self.due), at),
             None => between(self.start, self.end, (self.t0, self.due), at),
         };
@@ -2110,6 +2189,14 @@ pub struct Feed<'a, T> {
     pub place: i64,
     /// Whether the part's node may go from one pose to another without meeting anything (`part.way-blocked`).
     pub clear: &'a dyn Fn(&T, (Vec3, Quat), (Vec3, Quat)) -> R<()>,
+    /// Whether the part's node may go straight from its carriers' hands (first) into its place (second), #8511: the
+    /// way out of the place judged the other way round (`sim::assembly::straight`), so what the part is seated in
+    /// there is not in its way (`part.way-blocked`).
+    pub straight: &'a dyn Fn(&T, (Vec3, Quat), (Vec3, Quat)) -> R<()>,
+    /// The planned track from the hands (first) into the place (second) when the straight way is blocked
+    /// (`sim::assembly::into`: a rise, across, a lowering), the poses after the hands, the last one the place; the
+    /// reach test is asked at each turn. None when no such track is clear.
+    pub planned: &'a PlannedWay<'a, T>,
     /// Whether that way meets a box of these alone (#8717): it names what [`Feed::clear`] refused and admits nothing.
     pub meets: &'a dyn Fn(&Fixed, (Vec3, Quat), (Vec3, Quat)) -> bool,
     /// Whether the part, its node there, rests on a fixed part under it.
@@ -2120,6 +2207,10 @@ pub struct Feed<'a, T> {
     /// A body's radius, mm: its size class's (#7584), so a step aside keeps the room of the two bodies it passes.
     pub radius: &'a dyn Fn(Id) -> i64,
 }
+
+/// [`Feed::planned`]: what it reads, the hands' pose, the place's, and the reach test of a turn.
+pub type PlannedWay<'a, T> = dyn Fn(&T, (Vec3, Quat), (Vec3, Quat), &dyn Fn((Vec3, Quat)) -> R<()>) -> Option<Vec<(Vec3, Quat)>>
+    + 'a;
 
 /// A fed set-in, admitted: its turn (the node raised, and how long that takes), how long its slide takes, who walks
 /// beside the slide and who lets go when (µs after the slide starts).
@@ -2544,18 +2635,11 @@ fn step_asides<T>(
 /// place both legs are clear from, with its leading carrier's place clear of where the part goes. With it, whether
 /// the crew's front is toward the slot there.
 pub fn fed_from<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>) -> Option<(Vec3, bool)> {
-    let u = to.1.rotate(Vec3::new(1 << 20, 0, 0)).ok()?;
-    let l = (i128::from(u.x).pow(2) + i128::from(u.z).pow(2))
-        .isqrt()
-        .max(1);
     let least = feed.half_length + feed.place + FEED_CLEAR;
     let mut d = least;
     while d <= feed.most {
-        for side in [1i128, -1] {
-            let k = |v: i64| (side * i128::from(v) * i128::from(d) / l) as i64;
-            let p = Vec3::new(to.0.x + k(u.x), y, to.0.z + k(u.z));
-            let via = (Vec3::new(p.x, to.0.y, p.z), to.1);
-            if (feed.clear)(t, (p, to.1), via).is_ok() && (feed.clear)(t, via, to).is_ok() {
+        for side in [1i64, -1] {
+            if let Some(p) = fed_at(t, to, y, feed, side, d) {
                 // The node's +x runs from the crew's back to its front: on the + side the back is toward the slot.
                 return Some((p, side < 0));
             }
@@ -2563,6 +2647,38 @@ pub fn fed_from<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>) -> Option<(V
         d += ADMIT_STEP;
     }
     None
+}
+
+/// [`fed_from`] on one side of the slot only (`side` 1 or -1 along the part's length as it is seated), #9169: where
+/// a part fed out that way ends over its carriers' hands.
+pub fn fed_from_side<T>(
+    t: &T,
+    to: (Vec3, Quat),
+    y: i64,
+    feed: &Feed<T>,
+    side: i64,
+) -> Option<Vec3> {
+    let mut d = feed.half_length + feed.place + FEED_CLEAR;
+    while d <= feed.most {
+        if let Some(p) = fed_at(t, to, y, feed, side, d) {
+            return Some(p);
+        }
+        d += ADMIT_STEP;
+    }
+    None
+}
+
+/// The crew's node `d` µm from the slot on `side` of it, at height `y`, when both legs of a feed from there are
+/// clear ([`fed_from`]).
+fn fed_at<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>, side: i64, d: i64) -> Option<Vec3> {
+    let u = to.1.rotate(Vec3::new(1 << 20, 0, 0)).ok()?;
+    let l = (i128::from(u.x).pow(2) + i128::from(u.z).pow(2))
+        .isqrt()
+        .max(1);
+    let k = |v: i64| (i128::from(side) * i128::from(v) * i128::from(d) / l) as i64;
+    let p = Vec3::new(to.0.x + k(u.x), y, to.0.z + k(u.z));
+    let via = (Vec3::new(p.x, to.0.y, p.z), to.1);
+    ((feed.clear)(t, (p, to.1), via).is_ok() && (feed.clear)(t, via, to).is_ok()).then_some(p)
 }
 
 /// The conjugate of a unit quaternion: its inverse turn. A half turn (w 0) is written with its other sign, its one
@@ -3922,9 +4038,53 @@ impl Assembly {
             Some(r) => Err(r),
             None => ways_turning(&rest, ends, from.0, end.0, (from.1, end.1), walkable),
         };
+        let rests = bay && !s.stands(pk.as_str()) && !joins.is_empty();
+        // #8511: a part goes into a place of an assembly on a way clear of installed material: the straight set-in is
+        // swept as a feed's legs are (`feed.clear`), and one that is blocked is not taken (a resting part is fed
+        // instead, below).
+        // A blocked straight way with no feed to try is refused after the checks of the place itself (its support,
+        // its crew), which say more.
+        let mut swept = None;
+        // A blocked straight way whose crew all stand (nobody walks beside the part) goes on the planned track
+        // instead: up, across and down, every carrier reaching its grip at each turn.
+        let mut planned = None;
+        // [`way_refuses`] off: the straight way's walks, kept for a part that cannot be fed either, and what a part
+        // that goes straight with no clear track passes through.
+        let (mut unswept, mut unclear) = (None, None);
+        let straight = match (straight, feed.filter(|_| bay)) {
+            (Ok(w), Some(feed)) => match (feed.straight)(&*tree, from, end) {
+                Ok(()) => Ok(w),
+                Err(r) => {
+                    let reach = |at| out_of_reach(&rest, at);
+                    let legs = match w.is_empty() {
+                        true => (feed.planned)(&*tree, from, end, &reach),
+                        false => None,
+                    };
+                    match legs {
+                        Some(legs) => {
+                            planned = Some((legs, r));
+                            Ok(w)
+                        }
+                        // A part that rests on others is fed when it can be (below); straight is what is left.
+                        None if rests => {
+                            unswept = Some(w);
+                            Err(r)
+                        }
+                        None if !way_refuses() => {
+                            unclear = Some(r);
+                            Ok(w)
+                        }
+                        None => {
+                            swept = Some(r);
+                            Ok(w)
+                        }
+                    }
+                }
+            },
+            (straight, _) => straight,
+        };
         // FOR-FABLE 6: a part that rests on others, its straight set-in not admitted, is fed over them when it can be
         // (judged where its carriers stand: a feed walks nobody to a place first).
-        let rests = bay && !s.stands(pk.as_str()) && !joins.is_empty();
         // #8717: a thing at rest that the part would meet at its place itself, whichever way it is brought there: it
         // stops every put there, however far off the crew stands. Read only for a refusal with no nearer cause.
         let at_its_place = |tree: &Tree| {
@@ -3949,6 +4109,10 @@ impl Assembly {
                         let w = f.walks.clone();
                         feeding = Some(f);
                         w
+                    }
+                    Err(_) if !way_refuses() && unswept.is_some() => {
+                        unclear = Some(r);
+                        unswept.take().unwrap_or_default()
                     }
                     Err(why) => {
                         // A straight set-in admitted from nearby keeps its own answer, as before the feed (the client
@@ -3998,10 +4162,17 @@ impl Assembly {
                             }
                             None => "no place beside it is clear to feed it from".to_owned(),
                         };
-                        r.detail = format!(
-                            "{whence}; not fed from here: {} ({}); not set in: {}",
-                            why.name, why.detail, r.detail
-                        );
+                        // What a straight way would pass through is short and comes before the feed's own reason.
+                        r.detail = match r.name == WAY_BLOCKED {
+                            true => format!(
+                                "{whence}; not set in: {}; not fed from here: {} ({})",
+                                r.detail, why.name, why.detail
+                            ),
+                            false => format!(
+                                "{whence}; not fed from here: {} ({}); not set in: {}",
+                                why.name, why.detail, r.detail
+                            ),
+                        };
                         // #8717: the feed's walk beside the part, and the part's own way, were judged against the
                         // ground and what rests on it, never a body. The fact is kept with this refusal as it is
                         // returned; its name and words stay.
@@ -4140,6 +4311,12 @@ impl Assembly {
                     self.place_refused(tree, (activity, part), &target, &radius, &walking, r);
                 Self::state(&mut self.stated, activity, stated)
             })?;
+        if let Some(r) = swept {
+            return Err(r);
+        }
+        if let Some(r) = &unclear {
+            way_unclear("in", part, &r.detail);
+        }
         // #5528: the crew's own carriers hold the part and the set-in track is theirs: none counts as standing where
         // it goes. One that would end there is walked to its place beside the part (`places`, as a crew walk keeps
         // it); one whose place is there too, or that cannot walk or reach from it, is stepped just clear below (#5612).
@@ -4368,6 +4545,29 @@ impl Assembly {
             }
         }
         let via = feeding.as_ref().map(|f| (f.via, now + f.rise));
+        // #8511: a planned track's turns, each leg at a set-in's pace. Its crew stands: a walk found since (a
+        // carrier stepped to its place or clear of the part) is not timed to a track of several legs, so it is refused.
+        let (via, pre, span) = match planned {
+            Some((_, r)) if !walks.is_empty() => {
+                if way_refuses() {
+                    return Err(r);
+                }
+                way_unclear("in", part, &r.detail);
+                (via, None, span)
+            }
+            Some((legs, _)) => {
+                let (mut at, mut here, mut stops) = (now, from, Vec::new());
+                for leg in &legs {
+                    at += set_in_time(dist(here.0, leg.0));
+                    stops.push((*leg, at));
+                    here = *leg;
+                }
+                stops.pop();
+                let via = stops.pop();
+                (via, stops.pop(), at - now)
+            }
+            None => (via, None, span),
+        };
         let lets = feeding
             .as_ref()
             .map(|f| f.lets.iter().map(|(b, t)| (*b, now + f.rise + t)).collect())
@@ -4416,6 +4616,7 @@ impl Assembly {
                 holding: rest.iter().map(|c| c.body).collect(),
                 walks: walks.clone(),
                 via,
+                pre,
                 fed: lets,
                 walked,
                 asides,
@@ -4509,6 +4710,14 @@ impl Assembly {
             .iter()
             .filter_map(|(&key, s)| Some((key, s.blocked.clone()?, s.ground, s.paths().collect())))
             .collect()
+    }
+
+    /// #9169: crew `activity`'s way back holds this tick where its last sample has it, for `why` (asked again each
+    /// tick it still holds): both its clocks are delayed, as for a body in its way ([`Assembly::keep_returns`]).
+    pub(crate) fn hold_return(&mut self, activity: Id, why: Refusal) {
+        if let Some((s, ..)) = self.returning.get_mut(&activity) {
+            s.blocked.get_or_insert(why.into());
+        }
     }
 
     pub(crate) fn pause_return(&mut self, activity: Id, now: Micros, stopped: Vec<Walk>) {
@@ -4995,6 +5204,128 @@ impl Assembly {
         )?;
         self.returning.insert(activity, (s, now + span, here, now));
         Ok(effects)
+    }
+
+    /// A part's way out of its place (#8511): crew `activity` has just taken `w.part` where it was seated, its node at
+    /// `w.place`, and `w.legs` is the planned track from there into its carriers' hands (`sim::assembly::out`: two or
+    /// three legs, the last pose their hands'). It runs on the track a refused set-in goes back on ([`Assembly::stop`]):
+    /// the same samples, body checks, holds and hand-back to the crew's carry ([`Assembly::returned`]), so a part leaves
+    /// its place exactly as one that was never seated comes back from it. Each leg takes a set-in's time.
+    pub(crate) fn withdraw(
+        &mut self,
+        tree: &mut Tree,
+        now: Micros,
+        activity: Id,
+        w: Withdrawal,
+    ) -> R<Vec<Effect>> {
+        // The way in, which the way back replays: from the hands through the turns to the place.
+        let Some((&hands, turns)) = w.legs.split_last() else {
+            return Err(refusal("part-pose", "a way out with no legs"));
+        };
+        if let Some(f) = &w.fed {
+            // The feed in, as a put would have set it going at `now` and brought it to its end: stopped there, it
+            // goes back the way it came, its walkers beside it, those who let go back at their holds as it comes
+            // within their reach.
+            let slid = now + f.rise;
+            let due = slid + f.slide;
+            let walking: Vec<Id> = f.walks.iter().map(|w| w.body).collect();
+            let asides = f
+                .asides
+                .iter()
+                .map(|(walk, t)| {
+                    let far = i128::from(dist(walk.from, walk.to));
+                    let takes = far * 1_000_000 / i128::from(walk.speed.max(1));
+                    Aside {
+                        walk: *walk,
+                        at: slid + t,
+                        there: slid + t + Micros::try_from(takes).unwrap_or(Micros::MAX / 4),
+                        out: true,
+                        back: false,
+                    }
+                })
+                .collect();
+            let s = Setting {
+                part: w.part,
+                checked: (due, w.place),
+                blocked: None,
+                explicit: false,
+                target: Target {
+                    to: w.from,
+                    place: Vec3::ZERO,
+                    turn: Quat::IDENTITY,
+                    at: w.place.0,
+                    joins: Vec::new(),
+                    hold: false,
+                },
+                due,
+                by: w.by,
+                ground: w.ground,
+                reach: w.reach,
+                start: hands,
+                t0: now,
+                end: w.place,
+                span: w.span,
+                via: Some((f.via, slid)),
+                pre: None,
+                fed: f.lets.iter().map(|(b, t)| (*b, slid + t)).collect(),
+                walked: true,
+                asides,
+                paused: None,
+                holding: w
+                    .holding
+                    .iter()
+                    .copied()
+                    .filter(|b| !walking.contains(b))
+                    .collect(),
+                walks: f.walks.clone(),
+            };
+            return self.stop(tree, now, activity, s);
+        }
+        let mut at = now;
+        let mut from = hands;
+        let mut stops = Vec::new();
+        for turn in turns.iter().rev() {
+            at += set_in_time(dist(from.0, turn.0));
+            stops.push((*turn, at));
+            from = *turn;
+        }
+        let due = at + set_in_time(dist(from.0, w.place.0));
+        let via = stops.pop();
+        let pre = stops.pop();
+        if !stops.is_empty() {
+            return Err(refusal("part-pose", "a way out of more than three legs"));
+        }
+        let s = Setting {
+            part: w.part,
+            checked: (due, w.place),
+            blocked: None,
+            explicit: false,
+            target: Target {
+                to: w.from,
+                place: Vec3::ZERO,
+                turn: Quat::IDENTITY,
+                at: w.place.0,
+                joins: Vec::new(),
+                hold: false,
+            },
+            due,
+            by: w.by,
+            ground: w.ground,
+            reach: w.reach,
+            start: hands,
+            t0: now,
+            end: w.place,
+            span: w.span,
+            via,
+            pre,
+            fed: Vec::new(),
+            walked: true,
+            asides: Vec::new(),
+            paused: None,
+            holding: w.holding,
+            walks: Vec::new(),
+        };
+        self.stop(tree, now, activity, s)
     }
 
     /// The crews' nodes back where their set-in started by `now`, written on `tree`: each handed from its return track
@@ -5888,6 +6219,8 @@ mod tests {
             half_length: 914_000,
             place: 1_082_000,
             clear: &clear,
+            straight: &clear,
+            planned: &|_, _, _, _| None,
             meets: &|_, _, _| false,
             bears: &borne,
             walk: &ground,
@@ -6351,6 +6684,8 @@ mod tests {
                     half_length: 914_000,
                     place: 1_082_000,
                     clear: &|_, _, _| Ok(()),
+                    straight: &|_, _, _| Ok(()),
+                    planned: &|_, _, _, _| None,
                     meets: &|_, _, _| false,
                     bears: &|_, _| true,
                     walk: &|_: &(), _, _, p| p.z > 0 && p.z <= width,
@@ -6459,6 +6794,8 @@ mod tests {
             half_length: 900_000,
             place: 1_000_000,
             clear: &|_, _, _| Ok(()),
+            straight: &|_, _, _| Ok(()),
+            planned: &|_, _, _, _| None,
             meets: &|_, _, _| false,
             bears: &|_, _| true,
             walk: &open,
@@ -7693,8 +8030,11 @@ mod tests {
         }
 
         fn put_at(&mut self, span: i64, feet: [i64; 2], at: Vec3) -> R<Vec<Walk>> {
+            // Held at its carrying height over the middle of its two carriers' levels, as a carry holds it
+            // (`Carry::pose_at`): on a slope neither carrier's hold is far below its feet (#5434).
+            let level = (self.rise[0] + self.rise[1]) / 2;
             let node = (
-                Vec3::new(5_000_000, sim::activity::carry::STAND_LIFT, 0),
+                Vec3::new(5_000_000, level + sim::activity::carry::STAND_LIFT, 0),
                 self.turn,
             );
             let end = [1, -1];
@@ -8342,8 +8682,8 @@ mod tests {
         refused_as_before(&mut w, "a box in the way");
     }
 
-    /// #5612: every other body counts, whatever its height. With the back's ground 2 m above the front's (a slope), a
-    /// body beside the back where it would step stops the put, on the back's level or on the front's, 2 m below it,
+    /// #5612: every other body counts, whatever its height. With the back's ground 0.4 m above the front's (a slope), a
+    /// body beside the back where it would step stops the put, on the back's level or on the front's, 0.4 m below it,
     /// and so does one of any height far above or below either carrier. Height leaves nobody out on purpose: the two
     /// carriers stand at different heights and each one's changes as it walks, so a body judged out by one carrier's
     /// (as it once was, by the first's) could be where the other steps. What that costs is a refusal where a body is
@@ -8373,7 +8713,9 @@ mod tests {
                 Ok(walks) => panic!("{why}: the put goes in, stepping onto it: {walks:?}"),
             }
         };
-        let high = 2_000_000;
+        // #5434: the part ends on the front's level, and a hold is less than 0.5 m under its holder's feet: the back
+        // stands 0.4 m up, not 2 m. A body's own height is still any (below).
+        let high = 400_000;
         put([0, high], Vec3::new(20_000_000, 0, 20_000_000), 1_750).expect("nobody near");
         refused([0, 0], 0, 1_750);
         refused([0, high], high, 1_750);
@@ -8890,6 +9232,8 @@ mod tests {
             half_length: 1_397_000,
             place: 1_697_000,
             clear: &|_: &(), _, _| Ok(()),
+            straight: &|_, _, _| Ok(()),
+            planned: &|_, _, _, _| None,
             meets: &|_, _, _| false,
             bears: &|_: &(), _| true,
             walk: &|_: &(), _, _, _| true,

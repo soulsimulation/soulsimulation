@@ -41,14 +41,17 @@ enum InWay {
 }
 
 /// Each body `c` holds outside the crew (`ids`), where `body` has it: apart from every crew member's path and clear of
-/// the part's `sweep`. A body in a place is where `places_at` has it (#9097); one whose place is not known (its thing
-/// away on its own course, a place nothing gives a point for) is left out, as a carry's step leaves it out.
+/// the part's `sweep`, or, one that stands still ([`stands`]), clear of it `in_pieces` (#9202): the whole of a long
+/// slide taken at once covers ground the part never comes over. A body in a place is where `places_at` has it (#9097);
+/// one whose place is not known (its thing away on its own course, a place nothing gives a point for) is left out, as
+/// a carry's step leaves it out.
 fn others(
     body: &dyn Fn(Id) -> Option<super::carry_room::Path>,
     c: &Controller,
     ids: &[Id],
     crew: &[(Id, super::carry_room::Path)],
     sweep: &Sweep,
+    in_pieces: &dyn Fn(super::carry_room::Path) -> bool,
     places_at: &PlacesAt,
 ) -> Result<(), InWay> {
     for id in c.ids().filter(|id| !ids.contains(id)) {
@@ -59,11 +62,40 @@ fn others(
         if let Some(&(walker, _)) = crew.iter().find(|(_, p)| !apart(*p, other)) {
             return Err(InWay::Crew(walker, id));
         }
-        if !sweep.clear(other) {
+        if !(sweep.clear(other) || stands(c, id) && in_pieces(other)) {
             return Err(InWay::Part(id));
         }
     }
     Ok(())
+}
+
+/// Whether body `id` stands on its own feet and goes nowhere, as one that holds a standing part does. A walker is only
+/// observed where it is now, one the world walks goes on along its track, and one in a place goes where its thing goes.
+fn stands(c: &Controller, id: Id) -> bool {
+    c.body(id)
+        .is_some_and(|m| m.linear == Vec3::ZERO && m.pose.frame.slot.is_none())
+        && c.input(id).is_some_and(|i| i.velocity == Vec3::ZERO)
+        && !c.carried(id)
+}
+
+/// Whether a part is clear of `body`'s whole path in each of 16 pieces of its way between two poses of its crew's node,
+/// `sweep` the room it takes between two of them. None where a piece cannot be read.
+fn clear_in_pieces(
+    sweep: &dyn Fn([Motion; 2]) -> Option<Sweep>,
+    [from, to]: [Motion; 2],
+    body: super::carry_room::Path,
+) -> Option<bool> {
+    let mut a = from;
+    for k in 1..=16 {
+        let b = sim::activity::carry::between(from, to, (0, 16), k).ok()?;
+        let mut piece = sweep([a, b])?;
+        piece.reserve(0)?;
+        if !piece.clear(body) {
+            return Some(false);
+        }
+        a = b;
+    }
+    Some(true)
 }
 
 pub(super) struct Fit<'a> {
@@ -109,17 +141,8 @@ impl<'a> Fit<'a> {
         if from.1 == to.1 {
             return Some(false);
         }
-        let mut a = from;
-        for k in 1..=16 {
-            let b = sim::activity::carry::between(from, to, (0, 16), k).ok()?;
-            let mut arc = sweep(self.tree, self.key, s, self.load, [a, b])?;
-            arc.reserve(0)?;
-            if !arc.clear(member) {
-                return Some(false);
-            }
-            a = b;
-        }
-        Some(true)
+        let sweep = |leg| sweep(self.tree, self.key, s, self.load, leg);
+        clear_in_pieces(&sweep, [from, to], member)
     }
 
     fn room(
@@ -165,7 +188,9 @@ impl<'a> Fit<'a> {
             }
             crew.push((id, member));
         }
-        match others(&body, c, &ids, &crew, &sweep, places_at) {
+        let piece = |leg| self::sweep(tree, key, s, load, leg);
+        let in_pieces = |other| clear_in_pieces(&piece, samples, other) == Some(true);
+        match others(&body, c, &ids, &crew, &sweep, &in_pieces, places_at) {
             Ok(()) => Ok(sweep),
             // Where that body is was not read, so nothing says that it is in the way.
             Err(InWay::Unread(id)) => Err(Stated {
@@ -350,7 +375,7 @@ mod tests {
         let fit = |places_at: &PlacesAt| {
             let path = |id| Some([*c.body(id)?; 2]);
             let body = |id| body_path(tree, ground, &c, &path, id, Some(places_at));
-            others(&body, &c, &[], &[], &sweep, places_at)
+            others(&body, &c, &[], &[], &sweep, &|_| false, places_at)
         };
         let at = |p: Option<Vec3>| PlacesAt::from([((ground, 1), p)]);
         assert_eq!(
@@ -371,7 +396,15 @@ mod tests {
         let body = |id| body_path(tree, ground, &with_walker, &path, id, Some(&here));
         let crew = [(walker, body(walker).unwrap())];
         assert_eq!(
-            others(&body, &with_walker, &[walker], &crew, &sweep, &here),
+            others(
+                &body,
+                &with_walker,
+                &[walker],
+                &crew,
+                &sweep,
+                &|_| false,
+                &here
+            ),
             Err(InWay::Crew(walker, sitter))
         );
         assert_eq!(
@@ -385,5 +418,94 @@ mod tests {
             "6 m off"
         );
         assert_eq!(fit(&at(None)), Ok(()), "where it is is not known");
+    }
+
+    /// #9202: a beam slid 1.8 m to its place past a Soul who stands beside its line, holding a frame up. The whole slide
+    /// taken at once covers the Soul; in pieces the beam is never nearer than a body's room. The same Soul walking, and
+    /// one the beam would touch in its last piece alone, are in the way.
+    #[test]
+    fn i9202_a_long_slide_is_judged_in_pieces_past_a_body_that_stands_still() {
+        let generated = testworld::generate(1, 0).expect("the synthetic world");
+        let imported = import_eden::load(&generated.text).expect("the imported world");
+        let (tree, ground) = (&imported.tree, imported.nodes["ground"]);
+        let entry = replica::rules::json::parse(
+            r#"{"geometry":{"bounds_mm":[2743,89,38]},"points":{
+                "near":{"role":"grip","at_mm":[-700,45,0],"hand_offsets_mm":[[-100,0,0],[100,0,0]]},
+                "far":{"role":"grip","at_mm":[700,45,0],"hand_offsets_mm":[[-100,0,0],[100,0,0]]}}}"#,
+        )
+        .unwrap();
+        let load = Load::of(&entry).unwrap();
+        let square = vec![
+            [-20_000, 0, -20_000],
+            [20_000, 0, -20_000],
+            [20_000, 0, 20_000],
+            [-20_000, 0, 20_000],
+        ];
+        let floor = Surface::new(
+            ground,
+            vec![Piece {
+                outline: vec![square.clone()],
+                vertices: square,
+                triangles: vec![[0, 2, 1], [0, 3, 2]],
+                ground: sim::gaits::Ground::Dry,
+            }],
+        );
+        let leg = |s: &str| Resource {
+            name: Name::new(s).unwrap(),
+            class: Class::Locomotion,
+            slot: None,
+        };
+        let family = Family {
+            name: Name::new("souls:humanoid").unwrap(),
+            resources: vec![leg("souls:leg-left"), leg("souls:leg-right")],
+        };
+        let soul = Id::new(replica::ids::Scope([0x92; 16]), 1).unwrap();
+        let standing = |x: i64, z: i64, speed: i64| {
+            let on = Frame {
+                node: ground,
+                slot: None,
+            };
+            let at = Vec3::new(x * 1000, 0, z * 1000);
+            let mut m = floor
+                .place_built(soul, on, at, Quat::IDENTITY, Build::STANDARD)
+                .unwrap();
+            m.linear = Vec3::new(speed, 0, 0);
+            let mut c = Controller::new();
+            c.add_built(family.clone(), m, Build::STANDARD).unwrap();
+            c
+        };
+        let lying = |x: i64, z: i64| {
+            let at = Vec3::new(x * 1000, 0, z * 1000);
+            load.lying((at, Quat::IDENTITY)).unwrap()
+        };
+        let way = [lying(300, 2_400), lying(0, 572)];
+        let sweep = |leg| Sweep::new(&load, load.held().unwrap(), leg);
+        let none = PlacesAt::default();
+        let judged = |c: &Controller, whole: bool| {
+            let path = |id| Some([*c.body(id)?; 2]);
+            let body = |id| body_path(tree, ground, c, &path, id, Some(&none));
+            let pieces = |other| !whole && clear_in_pieces(&sweep, way, other) == Some(true);
+            others(&body, c, &[], &[], &sweep(way).unwrap(), &pieces, &none)
+        };
+        let holder = standing(1_800, 300, 0);
+        assert_eq!(judged(&holder, true), Err(InWay::Part(soul)), "at once");
+        assert_eq!(judged(&holder, false), Ok(()), "in pieces");
+        let walker = standing(1_800, 300, 1_000_000);
+        assert_eq!(judged(&walker, false), Err(InWay::Part(soul)), "walking");
+        // 100 mm past the beam's end and 200 mm before its last line: touched only as it comes to rest.
+        let near = standing(1_472, 353, 0);
+        assert_eq!(judged(&near, false), Err(InWay::Part(soul)), "touched");
+        let path = |id| Some([*near.body(id)?; 2]);
+        let there = body_path(tree, ground, &near, &path, soul, Some(&none)).unwrap();
+        let mut from = way[0];
+        let touched: Vec<i64> = (1..=16)
+            .filter(|k| {
+                let to = sim::activity::carry::between(way[0], way[1], (0, 16), *k).unwrap();
+                let piece = sweep([from, to]).unwrap();
+                from = to;
+                !piece.clear(there)
+            })
+            .collect();
+        assert_eq!(touched, [16], "in one piece alone");
     }
 }

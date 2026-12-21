@@ -66,7 +66,9 @@ prove interrupted pending operations or crash replay.
    planned walk, `worldd::follow_walks`, #7183), a place beside it, or a place at an offset from it on the
    plan, `[x, z]` µm, parameter 4, as a carry's crew keeps its places from its front, turning toward the offset at the
    leader's goal as it nears it, `[goal x, goal z, x, z]`, parameter 5; a place at most 20 m away) and standing in a queue (`souls:queue`, its target, and
-   the act taken at its head as a parameter: "queue for this seat and sit"), and taking part in an activity.
+   the act taken at its head as a parameter: "queue for this seat and sit"; or, #9143, a line for a role: the act is
+   one the Soul sends itself, with the role's link and how many it takes as parameters 2 and 3, `sim::orders`), and
+   taking part in an activity.
    A Soul that joins a started activity asks for that activity's moves until it leaves. Each move the world gives
    it names its join as the cause. Leave is always accepted. Joined construction may keep it pending until the
    next physically safe operation checkpoint through general activity/entry semantics, not whole-building
@@ -117,7 +119,12 @@ prove interrupted pending operations or crash replay.
    to <id>, reach 20000 mm`; an aimed move at a thing it does not see adds `, not in sight`, or past 60 m `, sight 60000
    mm`). An aimed move at a thing seen beyond its reach, within 60 m, is made from afar (#5063): its act's end
    (`souls:act-ended`, which the receipt names) carries its words in field 8, `look: from afar, 31200 mm to <id>, reach
-   20000 mm`. A client acts on the reason; the detail is for reading. A refusal whose next step is to stand
+   20000 mm`. A client acts on the reason; the detail is for reading. The world decides by every link and every member there is,
+   and says only what the asker's copy has (#9226): an id, in 8 or in 6, of a node a closed container keeps from the
+   asking Soul is not told; 8 says `something you cannot see` for it (`role-taken`: `eden:one by something you cannot
+   see`), and the refusal stands. In a refusal that says something is not there (`…-missing`, `…-gone`,
+   `…-unknown`) an id the asker gave in its own request is said back as given, hidden or not, as one that never was is:
+   the words never tell which. A holder is not said, whatever ids the asker sent along. A refusal whose next step is to stand
    somewhere says where as a fact too (#8833), `9: {1: node, 2: [x, y, z], 3: 1, 4: 1}`, left out when it has none: the
    node to stand on (the open ground, a floor of a building, a deck, the floor of a thing that moves; it says the
    storey and the building by being that node), the point in that node's own frame, µm (true while a moving thing
