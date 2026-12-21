@@ -184,7 +184,10 @@ next step would pass, its own crew included, it stands still, says `souls:carry-
 `souls:arc-blocked` naming that body (field 7) once a second has passed, and goes on by itself when the body has moved
 clear (its phase again, why `souls:arc-clear`); a crew that asks meanwhile is refused `raise.arc-blocked`, and a build
 gives the same as its wait. After 10 s a raise turns back (`souls:lower` why `souls:arc-blocked`) and a lowering stops
-held where it leans (`souls:raise-held` why `souls:lower-blocked`, naming the body) until `part lower` is asked again.
+held where it leans (`souls:raise-held` why `souls:lower-blocked`, naming the body) until its crew asks `part lower`
+again, refused `raise.lower-blocked` while the body is still there, or `part raise`, which stands it up again
+(`souls:raise` why `souls:raise-asked`). A member's leave asked while it waits is kept, its crew's
+`souls:member-waiting` saying `raise.arc-blocked` and the body, and is answered once the part lies.
 A raise whose ticks fail in a row is given up: `souls:carry-track`
 `souls:raise-given-up` why `souls:raise-ticks-failed`, then `souls:carry-grips` `souls:released`, the part where its
 last sample had it. Another slot named is refused `raise.not-at-slot`, a holder out of reach
