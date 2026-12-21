@@ -1272,7 +1272,6 @@ async fn i8508_explore_walks_round_installed_beams() {
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
         let g = site.w.ground;
         let mut hand = Hand::new(&site.socket, &site.w, site.w.souls[0]);
-        let body = body_of(&site.w, site.w.souls[0]);
         for (dx, dz) in [
             (1_264, -612),
             (-1_264, -612),
@@ -1293,7 +1292,7 @@ async fn i8508_explore_walks_round_installed_beams() {
             let t0 = Instant::now();
             hand.walk_to(g, v3((x + dx) * 1000, 0, (z + dz) * 1000));
             let e = socket_end(&mut hand.s);
-            let (_, p) = body_on(&site.w, body);
+            let (_, p) = body_on(&site.w, body_of(&site.w, site.w.souls[0]));
             println!(
                 "#8508 {tag}: to ({dx}, {dz}): kind {} {:?} {:?} in {:.1} s, stands ({}, {})",
                 e.kind,
