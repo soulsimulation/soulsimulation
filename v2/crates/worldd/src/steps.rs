@@ -21,6 +21,26 @@ const LED_NEAR: i64 = 1_000_000;
 /// How much nearer its place a leader has to come for that to count as progress, µm.
 const LED_NEARER: i64 = 100_000;
 
+/// `mover` carries its crew's part and has not come to its place by it, `waited` µs since.
+fn unsettled(mover: Id, waited: Micros) -> Refusal {
+    refusal(
+        "member.crew-settling",
+        format!(
+            "{} holds its crew's part and has not come to its place by it for {} s",
+            show(mover),
+            waited / 1_000_000
+        ),
+    )
+}
+
+/// `r` with who stands beside the way it tells of, where somebody does (#9242): a fact, not a cause.
+fn beside_its_way(mut r: Refusal, near: Option<Id>) -> Refusal {
+    if let Some(id) = near {
+        r.detail = format!("{}; {} stands beside its way", r.detail, show(id));
+    }
+    r
+}
+
 fn led_held_up(leader: Id, goal: Vec3, secs: Micros) -> Refusal {
     refusal(
         "member.crew-held-up",
@@ -586,6 +606,27 @@ impl Engine {
                 .is_some_and(|s| s.build == a && s.join == id)
     }
 
+    /// The body of no member of build `parent` that stands nearest the way of crew `crew`'s part to its place, within
+    /// [`LED_NEAR`] of the room the part takes, and where (#9201).
+    fn beside_way(
+        &self,
+        tree: &Tree,
+        c: &sim::controller::Controller,
+        crew: Id,
+        parent: Id,
+    ) -> Option<(Id, Vec3)> {
+        let (ground, ways) = self.carried_way(tree, crew)?;
+        let (way, half) = *ways.first()?;
+        let members = self.activities.members(parent).unwrap_or_default();
+        c.bodies()
+            .filter(|o| o.pose.frame.node == ground && o.pose.frame.slot.is_none())
+            .filter(|o| !members.iter().any(|m| m.body == o.id))
+            .map(|o| (off_way(o.pose.position, way), o.id, o.pose.position))
+            .filter(|(off, id, _)| *off <= half + class_radius(c, *id) * 1000 + LED_NEAR)
+            .min_by_key(|(off, id, _)| (*off, *id))
+            .map(|(_, id, at)| (id, at))
+    }
+
     /// #9201: what one who leaves crew `activity` of a joined build steps clear of ([`StepClear`]): the ground, and
     /// each stretch with how far from it. First what the crew carries: from the part's middle now to its place, by
     /// half the part's length. Then the build's places, and each loose thing on the ground that one of its places
@@ -987,8 +1028,10 @@ impl Engine {
             let led = child.and_then(|a| {
                 let (goal, _, since) = *self.led_stalls.get(&a)?;
                 let front = self.activities.members(a)?.first()?.body;
-                (led_stalled(since, now) >= Stalled::Said)
-                    .then(|| led_held_up(front, goal, LED_SAID / 1_000_000))
+                (led_stalled(since, now) >= Stalled::Said).then(|| {
+                    let near = self.beside_way(&tree, c, a, activity).map(|(id, _)| id);
+                    beside_its_way(led_held_up(front, goal, LED_SAID / 1_000_000), near)
+                })
             });
             let short = child
                 .and_then(|a| self.asm.as_ref()?.short(a))
@@ -4356,6 +4399,15 @@ impl Engine {
             {
                 given_up = Some((goal, led_held_up(m.body, goal, LED_GIVEN_UP / 1_000_000)));
             }
+            // #9242: the leader stands at its place and another of the crew does not come to its own, for as long: the
+            // same is owed. A crew that has settled is counted no more.
+            if given_up.is_none()
+                && let Some(waited) = self.asm.as_ref().and_then(|a| a.settling_for(crew, now))
+                && waited >= LED_GIVEN_UP
+                && let Some(mover) = hands.iter().find(|h| h.body != m.body)
+            {
+                given_up = Some((front, unsettled(mover.body, waited)));
+            }
         } else {
             self.led_stalls.remove(&crew);
             self.led_near.remove(&crew);
@@ -4363,17 +4415,7 @@ impl Engine {
         // Who stood nearest the part's way as the walk was given up, of those that are no members of the build: no
         // cause is claimed, the place is tried again once that body has moved.
         if given_up.is_some() && !self.led_near.contains_key(&crew) {
-            let near = self.carried_way(tree, crew).and_then(|(ground, ways)| {
-                let (way, half) = *ways.first()?;
-                let members = self.activities.members(parent).unwrap_or_default();
-                c.bodies()
-                    .filter(|o| o.pose.frame.node == ground && o.pose.frame.slot.is_none())
-                    .filter(|o| !members.iter().any(|m| m.body == o.id))
-                    .map(|o| (off_way(o.pose.position, way), o.id, o.pose.position))
-                    .filter(|(off, id, _)| *off <= half + class_radius(c, *id) * 1000 + LED_NEAR)
-                    .min_by_key(|(off, id, _)| (*off, *id))
-                    .map(|(_, id, at)| (id, at))
-            });
+            let near = self.beside_way(tree, c, crew, parent);
             self.led_near.insert(crew, near);
         } else if given_up.is_none() {
             self.led_near.remove(&crew);
@@ -4411,23 +4453,19 @@ impl Engine {
             // #8717: the crew holds its part, its leader's walk is over, and a carrier is still on its way to its
             // place by the part. Past [`SETTLING_SAID`] the build says so, the reason alone. The carrier goes on all
             // the same: saying is not giving up. Whenever that is not so, nothing is kept of it.
-            let still = |id: Id| c.body(id).filter(|p| p.linear != Vec3::ZERO);
+            // #9242: one that a body in its way holds stands, and is on its way all the same.
+            let moves = |h: &&Member| c.body(h.body).is_some_and(|p| p.linear != Vec3::ZERO);
+            let mover = hands.iter().find(moves).or(hands.get(1)).map(|h| h.body);
+            let near = self.beside_way(tree, c, crew, parent).map(|(id, _)| id);
             if carry.is_some()
                 && !walking.contains(&(crew, m.body))
-                && let Some(mover) = hands.iter().find_map(|h| still(h.body))
+                && let Some(mover) = mover
                 && let Some(asm) = self.asm.as_mut()
             {
                 let waited = asm.settling(crew, now);
                 if waited >= SETTLING_SAID && asm.short(crew).is_none() {
                     // No fact is stated: what keeps the carrier from its place is not tested here.
-                    let refusal = refusal(
-                        "member.crew-settling",
-                        format!(
-                            "{} holds its crew's part and has not come to its place by it for {} s",
-                            show(mover.id),
-                            waited / 1_000_000
-                        ),
-                    );
+                    let refusal = beside_its_way(unsettled(mover, waited), near);
                     let tested = None;
                     asm.say_short(crew, crate::assembly::Stated { refusal, tested });
                 }
@@ -4436,7 +4474,10 @@ impl Engine {
             }
             return Ok(None);
         }
-        if let Some(asm) = self.asm.as_mut() {
+        // Given up, the count stands until the part goes down: a set-down refused is asked again on the next pass.
+        if given_up.is_none()
+            && let Some(asm) = self.asm.as_mut()
+        {
             asm.settled(crew);
         }
         let back = stands(&b.runner.controller, hands.get(1).ok_or_else(stale)?.body)?.1;
@@ -4466,8 +4507,9 @@ impl Engine {
                 .map(|ms| ms.iter().map(|m| m.intent).collect())
                 .unwrap_or_default();
             let asm = self.asm.as_mut().ok_or_else(stale)?;
+            asm.settled(crew);
             let reason = crate::assembly::Stated {
-                refusal: why,
+                refusal: beside_its_way(why, near.map(|(id, _)| id)),
                 tested: near.map(|(body, _)| sim::activity::Tested::Body(body)),
             };
             return Err(asm.skip(

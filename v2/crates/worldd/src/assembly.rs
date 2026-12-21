@@ -5918,6 +5918,11 @@ impl Assembly {
         now - s.since
     }
 
+    /// For how long crew `activity` has not settled, when it is counted.
+    pub(crate) fn settling_for(&self, activity: Id, now: Micros) -> Option<Micros> {
+        self.sent.get(&activity).map(|s| now - s.since)
+    }
+
     /// What the build says while crew `activity` has not settled.
     pub(crate) fn say_short(&mut self, activity: Id, said: Stated) {
         if let Some(s) = self.sent.get_mut(&activity) {
