@@ -223,6 +223,9 @@ whose `motion.how` is `two_souls` gives that crew a grip each, the outermost at 
 gate refuses one that does not (rule `crew`, #8802). Before the
 lift, a crew too small, a carrier more than 0.7 m from its grip, and (when the lift names where the front goes) a way
 too narrow for the load are refused by name (`carry-crew-too-small`, `carry-grip-out-of-reach`, `carry-load-blocked`).
+A load that lies is lifted through none of its own carriers (an overlap it has where it lies may stay, never grow): one they stand in
+the way of rises straight up from where it lies and is held there when every hand reaches it, else the lift is refused
+`part.through-holder` with where to stand.
 A straight way that clips is searched for one that turns the load (0.135 R2: through a door narrower than its length,
 carried in line, each move checked as a step is); no such way is `carry-load-blocked`, a search past its small budget
 (a door near the lift, a few milliseconds) `carry-unproven`. The sweep and the search run off the world's clock, so
