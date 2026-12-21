@@ -1,0 +1,104 @@
+#!/usr/bin/env node
+// The nightly's reading of the crowd gate's report (#8114). The gate's own verdict is against its bars, which main does
+// not all meet yet; this one asks whether the run is whole and whether main got worse than it was when the limits were
+// recorded (limits.json). It prints one row (every bar of every scene), the bars missed, and one `not ok` line for each
+// fault, which the nightly's report on the "Nightly battery" issue names.
+//
+//   node check.mjs <crowd-gate.json> [--limits <limits.json>] [--commit <sha>] [--summary <file>]
+//   node check.mjs --record <limits.json> --commit <sha> <crowd-gate.json> <crowd-gate.json> ...
+//
+// Fails (exit 1) when the report is missing or unread, holds another number of seeds than the limits, lacks a scene or
+// a bar, has a fault or a panic, or a figure is over its limit. A bar main missed already is listed as missed, never as
+// passed, and fails nothing while its figure stays within its limit.
+//
+// `--record`: the reports are of one commit over different seeds, the nightly's own seeds first. The run is
+// deterministic, so the same commit gives the same figures to the last digit and needs no margin; but a change to the
+// engine that does no harm still sends every body another way, which is what another seed does. So a figure's limit is
+// the worst of the recorded reports, and its margin is what seeds alone move it by.
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+export const FORMAT = 'souls-crowd-gate-limits/1';
+export const BARS = [1, 2, 3, 4, 5, 6, 7, 8];
+/** Short names for the row's head; the report holds each bar's full text. */
+const NAMES = ['no answer', 'stall s', 'stuck %', 'rest < 540 mm', 'walk < 300 mm', 'way p99 / max', 'off ground', 'same digest'];
+
+const round = (n) => Math.round(n * 100) / 100;
+const figures = (bar) => bar.figures.map(round);
+
+/** The limits from reports of one commit, the nightly's seeds first. */
+export function record(reports, commit) {
+  const scenes = {};
+  for (const s of reports[0].scenes) {
+    const same = reports.map((r) => r.scenes.find((x) => x.scene === s.scene));
+    const bars = {};
+    for (const b of s.bars) {
+      const all = same.map((x) => figures(x.bars.find((y) => y.bar === b.bar)));
+      bars[b.bar] = { main: all[0], limit: all[0].map((_, i) => Math.max(...all.map((f) => f[i]))) };
+    }
+    scenes[s.scene] = { seeds: s.seeds, bars };
+  }
+  return { format: FORMAT, commit, reports: reports.length, scenes };
+}
+
+/** What a report says against the limits: `faults` (each fails the leg), `missed` (bars not met, over a limit or not)
+ * and `rows` (one cell a bar for each scene of the limits). */
+export function check(report, limits) {
+  const faults = [], missed = [], rows = [];
+  for (const [scene, want] of Object.entries(limits.scenes)) {
+    const got = report?.scenes?.find((s) => s.scene === scene);
+    if (!got) { faults.push(`${scene}: the scene is missing from the report`); rows.push([scene, ...BARS.map(() => 'missing')]); continue; }
+    if (got.seeds !== want.seeds) faults.push(`${scene}: ${got.seeds} seeds run, the limits are for ${want.seeds}`);
+    if (got.faults !== 0 || got.panicked !== 0) faults.push(`${scene}: ${got.faults} faults and ${got.panicked} panics in the world`);
+    rows.push([scene, ...BARS.map((n) => {
+      const bar = got.bars.find((b) => b.bar === n), w = want.bars[n];
+      if (!bar || !w || !Array.isArray(bar.figures) || bar.figures.length !== w.limit.length || !bar.figures.every(Number.isFinite)) {
+        faults.push(`${scene} bar ${n}: no figure`); return 'missing';
+      }
+      const f = figures(bar), worse = f.some((x, i) => x > w.limit[i]);
+      if (worse) faults.push(`${scene} bar ${n} (${bar.what}): ${f.join(' / ')}, over the limit ${w.limit.join(' / ')} (main was ${w.main.join(' / ')} at ${limits.commit.slice(0, 9)})`);
+      if (!bar.pass) missed.push(`${scene} bar ${n} (${bar.what}): ${bar.measured}, the bar is ${bar.limit}`);
+      return `${n === 8 ? (bar.pass ? 'same' : 'differs') : f.join(' / ')}${bar.pass ? '' : ' ✗'}${worse ? ' worse' : ''}`;
+    })]);
+  }
+  return { faults, missed, rows };
+}
+
+/** The table and the lists, as the run's summary shows them. */
+export function page({ faults, missed, rows }, { commit = '', at = '' } = {}) {
+  const head = ['night', 'commit', 'scene', ...BARS.map((n, i) => `${n} ${NAMES[i]}`)];
+  const line = (cells) => `| ${cells.join(' | ')} |`;
+  return ['### Crowd gate', '', line(head), line(head.map(() => '---')), ...rows.map((r) => line([at, commit.slice(0, 9), ...r])), '',
+    '✗: the bar is not met. "worse": over what main gave when the limits were recorded.', '',
+    missed.length ? `Bars not met: ${missed.length}` : 'Every bar is met.', ...missed.map((m) => `- ${m}`), '',
+    faults.length ? `Fails the leg: ${faults.length}` : 'Nothing is missing, and no figure is over its limit.', ...faults.map((f) => `- ${f}`), ''].join('\n');
+}
+
+function read(file) {
+  try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; }
+}
+
+function main(argv) {
+  const opt = {}, files = [];
+  for (let i = 0; i < argv.length; i++) {
+    if (['--limits', '--commit', '--summary', '--record'].includes(argv[i])) opt[argv[i].slice(2)] = argv[++i];
+    else files.push(argv[i]);
+  }
+  if (opt.record) {
+    if (!files.length || !opt.commit) throw new Error('--record <limits.json> --commit <sha> <report> ...');
+    writeFileSync(opt.record, `${JSON.stringify(record(files.map((f) => JSON.parse(readFileSync(f, 'utf8'))), opt.commit), null, 1)}\n`);
+    return 0;
+  }
+  const limits = JSON.parse(readFileSync(opt.limits ?? fileURLToPath(new URL('limits.json', import.meta.url)), 'utf8'));
+  if (limits.format !== FORMAT) throw new Error(`the limits are ${limits.format}, not ${FORMAT}`);
+  const report = files[0] && read(files[0]);
+  const result = check(report, limits);
+  if (!report) result.faults = ['the run left no report: it did not finish'];
+  const text = page(result, { commit: opt.commit, at: new Date().toISOString().slice(0, 10) });
+  console.log(text);
+  if (opt.summary) appendFileSync(opt.summary, `${text}\n`);
+  result.faults.forEach((f, i) => console.log(`not ok ${i + 1} - crowd-gate ${f}`));
+  return result.faults.length ? 1 : 0;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] || '').href) process.exitCode = main(process.argv.slice(2));

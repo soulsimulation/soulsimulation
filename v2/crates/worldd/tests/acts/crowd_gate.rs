@@ -2217,7 +2217,7 @@ fn reported(runs: &[Measured]) -> String {
 /// The scenes the gate runs, in order.
 const SCENES: [&str; 4] = ["mingle-24", "event-60", "indoors-12", "gather-50"];
 
-/// The gate: every scene over its seeds (`CROWD_GATE_SEEDS`, 3; `--fast` gives 1), the first seed of each run twice
+/// The gate: every scene over its seeds (`CROWD_GATE_SEEDS`, 3; `--fast` gives 1; from `CROWD_GATE_SEED_FROM`, 0), the first seed of each run twice
 /// for bar 8. Prints a table per scene and `crowd-gate: PASS` or `crowd-gate: FAIL`; writes JSON to
 /// `CROWD_GATE_OUT` (`.local/crowd-gate/`). Run by `v2/tools/bench/crowd-gate/run.sh`.
 #[test]
@@ -2227,6 +2227,10 @@ fn crowd_gate() {
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(3);
+    let from: u64 = std::env::var("CROWD_GATE_SEED_FROM")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
     let scenes: Vec<String> = std::env::var("CROWD_GATE_SCENES")
         .map(|s| s.split(',').map(str::to_owned).collect())
         .unwrap_or_else(|_| SCENES.map(str::to_owned).to_vec());
@@ -2246,7 +2250,7 @@ fn crowd_gate() {
     for scene in &scenes {
         let mut runs = Vec::new();
         let mut digests = Vec::new();
-        for seed in 0..seeds {
+        for seed in from..from + seeds {
             if pair_traced().is_some_and(|p| p.0 != seed) {
                 continue;
             }
@@ -2258,7 +2262,7 @@ fn crowd_gate() {
                 m.digest,
                 t0.elapsed().as_secs_f64()
             );
-            if seed == 0 && pair_traced().is_none() {
+            if seed == from && pair_traced().is_none() {
                 let again = run_scene(&e, scene, seed);
                 digests.push((seed, m.digest.clone(), again.digest.clone()));
             }
@@ -2305,9 +2309,11 @@ fn crowd_gate() {
             })
             .collect();
         json_scenes.push(format!(
-            "{{\"scene\": {}, \"seeds\": {}, \"bars\": [{}], \"reported\": {}, \"overlaps\": [{}]}}",
+            "{{\"scene\": {}, \"seeds\": {}, \"faults\": {}, \"panicked\": {}, \"bars\": [{}], \"reported\": {}, \"overlaps\": [{}]}}",
             json_str(scene),
             runs.len(),
+            runs.iter().map(|m| m.faults).sum::<u64>(),
+            runs.iter().map(|m| m.panicked).sum::<u64>(),
             bars_json.join(", "),
             json_str(reported(&runs).trim()),
             near.iter()

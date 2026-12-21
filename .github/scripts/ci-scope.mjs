@@ -142,6 +142,9 @@ export const JOBS = [
   // #6397), full runs only. `report`: ci.yml lets the job fail and ci-ok does not count it, and the nightly report names
   // no failure of it (REPORT_ONLY in nightly-report.mjs); each test's result is a line in the run's summary.
   { name: 'v2-worldd-rack', kind: 'v2', leg: 'worldd-rack', assets: false, steps: [], fullOnly: true, report: true },
+  // The crowd gate (#8114: `ci.sh crowd-gate`), full runs only: four crowd scenes on Eden, one row of every bar a night.
+  // It fails when the run is not whole or a figure is over its recorded limit, never for a bar main missed already.
+  { name: 'v2-crowd-gate', kind: 'v2', leg: 'crowd-gate', pnpm: true, assets: false, steps: [], fullOnly: true },
   // The tests that read a world's exported facts file (#6365: `ci.sh facts-sim-<k>`, `facts-worldd-<k>`, sim's in two
   // parts and worldd's in seven, and `facts-tools` for the tools' crates (#7648), so each leg keeps about 15 minutes under the 45-minute limit), each on its own runner. `pnpm`: the leg
   // exports the facts with the workspace's packages, so it runs the install the v2 legs skip.

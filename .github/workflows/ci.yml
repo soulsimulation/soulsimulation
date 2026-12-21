@@ -295,7 +295,7 @@ jobs:
       # them 3 to 7 minutes to restore for nothing (#7648).
       - name: Restore cargo cache
         id: cargo-cache
-        if: (matrix.kind == 'v2' && !startsWith(matrix.leg, 'facts-worldd-') && matrix.leg != 'facts-tools') || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
+        if: (matrix.kind == 'v2' && !startsWith(matrix.leg, 'facts-worldd-') && matrix.leg != 'facts-tools' && matrix.leg != 'crowd-gate') || matrix.kind == 'decoder' || matrix.kind == 'ops-tools'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -572,6 +572,18 @@ jobs:
             ~/.cargo/git/db
             v2/target
           key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+      # #8114: the night's crowd figures (every bar of four scenes) and the gate's log, kept for the next comparison.
+      - name: Keep the crowd gate's table
+        if: always() && matrix.leg == 'crowd-gate'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: crowd-gate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            .local/crowd-gate/crowd-gate.json
+            .local/crowd-gate/crowd-gate.log
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 90
       - name: Retain synthetic join failure diagnostics
         if: failure() && matrix.kind == 'v2'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
