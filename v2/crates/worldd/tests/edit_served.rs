@@ -8952,10 +8952,15 @@ fn a_turn_with_a_carrier_out_of_reach_is_refused_and_its_next_brings_it_in_reach
     let span = apart_mm(body_at(&c.w, c.fb), body_at(&c.w, c.bb)) * 1000;
     let turn = BTreeMap::from([(3, Value::Array(vec![int(984_808), int(0), int(173_648)]))]);
     let mut refused = None;
-    for _ in 0..6 {
+    for k in 0..6 {
+        // Held up once, then on by a little at a time, so that the drift ends well short of where the hold breaks.
+        let on = if k == 0 { 3 * M } else { M / 10 };
         let f = body_at(&c.w, c.fb);
-        let (end, _) = c.led(v3(f.x + 3 * M, 0, f.z), span);
-        assert_eq!(end.reason, "souls:crew-held-up", "SETUP: {end:?}");
+        let (end, _) = c.led(v3(f.x + on, 0, f.z), span);
+        assert!(
+            k > 0 || end.reason == "souls:crew-held-up",
+            "SETUP: {end:?}"
+        );
         pass(&c.w, Duration::from_secs(1));
         let feet = [c.fb, c.bb].map(|b| body_at(&c.w, b));
         let drift = apart_mm(feet[0], feet[1]) * 1000 - span;

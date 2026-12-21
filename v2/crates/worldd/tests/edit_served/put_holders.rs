@@ -215,11 +215,15 @@ fn put_holders_carriers_off_their_places_out_of_reach_are_walked_to_them() {
     let stretch = |c: &StandCrew| apart_mm(body_at(&c.w, c.fb), body_at(&c.w, c.bb)) * 1000 - span;
     let turn = BTreeMap::from([(3, Value::Array(vec![int(984_808), int(0), int(173_648)]))]);
     let mut out = None;
-    for _ in 0..6 {
+    for k in 0..6 {
+        // Held up once, then on by a little at a time: a walk is stopped a whole step late, and one step more than the
+        // turn's reach asks for would end the hold.
+        let on = if k == 0 { 3 * M } else { M / 10 };
         let f = body_at(&c.w, c.fb);
-        let (end, _) = c.led(v3(f.x + 3 * M, 0, f.z), span);
+        let (end, _) = c.led(v3(f.x + on, 0, f.z), span);
         println!("the front's crew walk east again: {end:?}");
-        assert_eq!(end.reason, "souls:crew-held-up", "{end:?}");
+        assert!(k > 0 || end.reason == "souls:crew-held-up", "{end:?}");
+        assert_eq!(where_is(&c.w, c.fa).0, Some(c.crew), "still held: {end:?}");
         pass(&c.w, Duration::from_secs(1));
         c.hands[1].send("carry:turn", c.crew, turn.clone());
         let got = socket_end(&mut c.hands[1].s);
