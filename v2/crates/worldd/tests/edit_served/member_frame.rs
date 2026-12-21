@@ -61,9 +61,10 @@ fn setup_stock(
     start: (i64, i64),
     only_bents: bool,
 ) -> Build {
-    setup_hold(tag, shade, ground, most, start, only_bents, None, false)
+    setup_hold(tag, shade, ground, most, start, only_bents, None)
 }
-/// [`setup_stock`] with `hold`, when given, as the stock's entry's `crew.hold_mm` (#9091).
+/// [`setup_stock`] with `hold`, when given: the stock's entry's `crew.hold_mm` (#9091), and whether the site's bay is
+/// turned a half turn ([`frame_world`]).
 fn setup_hold(
     tag: &str,
     shade: bool,
@@ -71,8 +72,7 @@ fn setup_hold(
     most: i64,
     start: (i64, i64),
     only_bents: bool,
-    hold: Option<[[i64; 3]; 2]>,
-    turned: bool,
+    hold: Option<([[i64; 3]; 2], bool)>,
 ) -> Build {
     let d = scratch(tag);
     let (facts, file, site, stock) = if shade {
@@ -84,7 +84,7 @@ fn setup_hold(
         )
     } else {
         (
-            frame_world(&d, turned),
+            frame_world(&d, hold.is_some_and(|(_, turned)| turned)),
             "rack_bay.json",
             "site-bay",
             "yard-frame-1",
@@ -123,7 +123,7 @@ fn setup_hold(
         .unwrap(),
     );
     std::fs::write(plan, e.to_json()).unwrap();
-    if let Some([l, r]) = hold {
+    if let Some(([l, r], _)) = hold {
         let path = entries.join(if shade {
             "timber_bent.json"
         } else {
@@ -299,7 +299,7 @@ fn held_where_said(
     let hold = [[-along, 0, out], [along, 0, out]];
     // The shade's bents alone, with no rail or cloth near to come in: a holder makes room for an incoming carrier
     // (`holding_stance`'s inset) before it holds where it is told.
-    let b = setup_hold(tag, shade, false, 1, (64, -31), shade, Some(hold), turned);
+    let b = setup_hold(tag, shade, false, 1, (64, -31), shade, Some((hold, turned)));
     let (b, child) = reach(b, half_width, Some(hold));
     let w = &b.w;
     let (_, holders) = grips_said(w, child, |p, h| {
