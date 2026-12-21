@@ -301,7 +301,11 @@ at 06:23 UTC (`schedule` in `ci.yml`), in its own group, `ci-daily`, which nothi
 (`gh workflow run ci.yml --ref main`) is full scope too. Main's CI blocks nothing: the merge queue doesn't read it. A
 red daily run gets a same-day fix lane: a red full run (daily, or manual with no `pr`) posts one comment on the open
 issue titled "Nightly battery", naming each failed job and the tests that failed in it (`nightly-report` in `ci.yml`,
-`.github/scripts/nightly-report.mjs`). GitHub starts the scheduled run hours late (between 14:44 and 18:29 UTC, 22 to
+`.github/scripts/nightly-report.mjs`). Each
+full run also builds a bay five times and the shade once through real clients (job `client-builds`,
+`tools/playtest/rack-bay/nightly.mjs`, #9120): four released Soul clients with fake minds on a local world each send
+`look`, one `join`, wait, and one `leave`. A run fails on an empty place, a missing joint, a client error or more than
+six minutes, and writes a row with its time, client errors and refusals by code to the run's summary. GitHub starts the scheduled run hours late (between 14:44 and 18:29 UTC, 22 to
 28 Nov). Cancelled runs say nothing. The merge train's `mainCiState` (used only when the
 merge queue is off) reads the newest completed full run, daily or manual, and a red light push after it still counts.
 The release gate's CI evidence takes the fullest successful run at the exact candidate: a daily or manual run on main,
