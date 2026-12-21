@@ -2962,7 +2962,7 @@ impl Slots {
         if r.stance == Stance::Sit
             && let Some(d) = moves.driver(instance)
         {
-            c.set(r.body, d, Part::Facing(at.sat_facing()?))?;
+            c.face_now(r.body, d, at.sat_facing()?)?;
         }
         let from = match &climb {
             Some((pts, to)) => self.climb_on(c, moves, at, r, pts, *to, instance, now),
@@ -4570,20 +4570,6 @@ impl Slots {
         self.give_way(c, at, floors, key, now)
     }
 
-    /// A body stood up from a sit faces the way its seat faces (P4d D5), under `driver`, so its first step does not turn
-    /// it back to the way it faced before it sat; a body that lay keeps its facing.
-    fn face_seat(&self, c: &mut Controller, at: &PlaceAt, body: Id, driver: Driver) -> R<()> {
-        let sat = self
-            .by_body
-            .get(&body)
-            .and_then(|k| self.held.get(k))
-            .is_some_and(|h| h.stance == Stance::Sit);
-        if sat {
-            c.set(body, driver, Part::Facing(at.sat_facing()?))?;
-        }
-        Ok(())
-    }
-
     /// Hands `body` from its seat `at` onto the floor under `driver`, standing: at the stand point or the first point
     /// out from it ([`rise_point`]); else it climbs out ([`climb_point`], E11d): handed onto the floor's frame at the
     /// seat's point and carried by the world at walking speed in a straight line to the floor, never appearing there
@@ -4966,10 +4952,25 @@ impl Slots {
                 ),
             );
         };
-        let placed = floor.place_built(body, frame, risen.to(), at.facing, build)?;
+        // The first floor pose is recorded at handoff, before the mover next applies its input.
+        // A sitter must face its seat's way in both records. A body that lay or stood keeps the old rule.
+        let sat = self
+            .by_body
+            .get(&body)
+            .and_then(|k| self.held.get(k))
+            .is_some_and(|h| h.stance == Stance::Sit);
+        let facing = if sat { at.sat_facing()? } else { at.facing };
+        let placed = floor.place_built(body, frame, risen.to(), facing, build)?;
         if ask {
             return Ok(None);
         }
+        let stand = |c: &mut Controller, from| {
+            let h = c.stand(body, driver, from, now)?;
+            if sat {
+                c.set(body, driver, Part::Facing(facing))?;
+            }
+            Ok::<_, Refusal>(h)
+        };
         let edge = || {
             Climb::of(&ground, here, &rise.around.own, &|_| false, build)
                 .first_on(placed.pose.position)
@@ -4980,7 +4981,7 @@ impl Slots {
             Risen::Down(_) => {
                 let mut from = placed;
                 from.pose.position = here.point;
-                let h = c.stand(body, driver, from, now)?;
+                let h = stand(c, from)?;
                 let down = self.climb_down(c, at, body, here.point, placed.pose.position, now)?;
                 self.down.insert(body, down);
                 Ok(Some(h))
@@ -4988,7 +4989,7 @@ impl Slots {
             Risen::Steps { .. } if stood => {
                 let mut from = placed;
                 from.pose.position = here.point;
-                let h = c.stand(body, driver, from, now)?;
+                let h = stand(c, from)?;
                 c.carry_out(
                     body,
                     step_down_track(at.floor, here.point, edge(), placed.pose.position),
@@ -5002,15 +5003,13 @@ impl Slots {
                 );
                 let len = (dx * dx + dz * dz).isqrt();
                 if !step_off || len < i128::from(STEP_OFF_MIN) || !way {
-                    let h = c.stand(body, driver, placed, now)?;
-                    self.face_seat(c, at, body, driver)?;
+                    let h = stand(c, placed)?;
                     return Ok(Some(h));
                 }
                 let mut from = placed;
                 from.pose.position.x = here.point.x;
                 from.pose.position.z = here.point.z;
-                let h = c.stand(body, driver, from, now)?;
-                self.face_seat(c, at, body, driver)?;
+                let h = stand(c, from)?;
                 c.glide(
                     body,
                     crate::controller::Glide {
@@ -5024,8 +5023,7 @@ impl Slots {
                 Ok(Some(h))
             }
             Risen::Beside(_) => {
-                let h = c.stand(body, driver, placed, now)?;
-                self.face_seat(c, at, body, driver)?;
+                let h = stand(c, placed)?;
                 Ok(Some(h))
             }
             Risen::Climbs(_) => {
@@ -5037,8 +5035,7 @@ impl Slots {
                 }
                 let from = up.pose.position;
                 let to = placed.pose.position;
-                let h = c.stand(body, driver, up, now)?;
-                self.face_seat(c, at, body, driver)?;
+                let h = stand(c, up)?;
                 let track = if stood {
                     step_down_track(at.floor, from, edge(), to)
                 } else {
