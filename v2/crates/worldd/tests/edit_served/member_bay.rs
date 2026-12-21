@@ -34,6 +34,56 @@ fn a_retained_holder_does_not_keep_its_old_pickup() {
     );
 }
 
+// #8145: the same two builds with bodies of other classes, measured: every wait is written down and nothing about how
+// the crew went is asserted. The log's own body rows give the distance between each two workers.
+std::thread_local! {
+    static MEASURED: std::cell::Cell<Option<[&'static str; 4]>> = const { std::cell::Cell::new(None) };
+}
+
+const MEDIUM: [&str; 4] = ["medium"; 4];
+const MIXED: [&str; 4] = ["floater", "medium", "large", "medium"];
+
+fn measured(tag: &str, roster: [&'static str; 4]) {
+    MEASURED.set(Some(roster));
+    if tag.contains("shade") {
+        build(
+            tag,
+            "carpentry/shade_site",
+            "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+            5,
+            6,
+        );
+    } else {
+        build(
+            tag,
+            "construction/deck_single",
+            "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+            13,
+            24,
+        );
+    }
+}
+
+#[test]
+fn i8145_deck_medium() {
+    measured("i8145-deck-medium", MEDIUM);
+}
+
+#[test]
+fn i8145_deck_mixed() {
+    measured("i8145-deck-mixed", MIXED);
+}
+
+#[test]
+fn i8145_shade_medium() {
+    measured("i8145-shade-medium", MEDIUM);
+}
+
+#[test]
+fn i8145_shade_mixed() {
+    measured("i8145-shade-mixed", MIXED);
+}
+
 fn install_presets(w: &Seeded, roster: [&str; 4]) -> Catalogue {
     let text = format!(
         r#"{{"format":"souls/bodies/1","bodies":[
@@ -238,8 +288,9 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
         (x / 1000 - 4, z / 1000 - 5),
         Some(&entries),
     );
-    let roster = ["floater", "medium", "large", "medium"];
-    let presets = handoff.then(|| install_presets(&w, roster));
+    let measured = MEASURED.get();
+    let roster = measured.unwrap_or(["floater", "medium", "large", "medium"]);
+    let presets = (handoff || measured.is_some()).then(|| install_presets(&w, roster));
     let content = seeded_entries(&w);
     let activity = worldd::activity_kinds::activity_kinds(&content)
         .unwrap()
@@ -404,8 +455,19 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
             assert_eq!(catalogue.build_of(actual).unwrap(), expected.build);
             assert_eq!(n.place().unwrap().support, expected.build.support(w.ground));
         }
-        return check_handoff(&w, &mut log, &base, cursor, &mut copy, (parent, site), &ms);
+        if measured.is_none() {
+            return check_handoff(&w, &mut log, &base, cursor, &mut copy, (parent, site), &ms);
+        }
+        // With it on, the run below is measured.
     }
+    let sizes = roster.map(|p| match p {
+        "medium" => replica::kinds::sizes::Size::Medium,
+        _ => replica::kinds::sizes::Size::Large,
+    });
+    let mut at: [Option<Vec3>; 4] = [None; 4];
+    // Of each two workers: the least distance less what their classes keep, that distance, and when.
+    let mut nearest = BTreeMap::<(usize, usize), (i64, i64, i64)>::new();
+    let mut waits = Vec::<(i64, String, String)>::new();
     let mut proposals = BTreeMap::new();
     let mut leads = BTreeMap::new();
     let mut feet = vec![foreman];
@@ -426,6 +488,10 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
         let body = t.node(t.handle(m.body).unwrap()).unwrap();
         assert_eq!((body.parent(), body.slot()), (Some(w.ground), None));
         let p = body.place().unwrap().position;
+        if measured.is_some() {
+            eprintln!("{tag}: {:?} starts at {p:?}", m.body);
+            continue;
+        }
         assert_eq!(p, point(dx, dz));
         let diameter = 2 * sim::ground::HUMAN_RADIUS * 1000;
         assert!(feet.iter().all(|q| flat(*q, p) > diameter));
@@ -487,6 +553,29 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
                 continue;
             }
             let part = Part::read(&bytes).unwrap();
+            if measured.is_some()
+                && let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES)
+            {
+                for (id, p, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    if let Some(i) = ms.iter().position(|m| m.body == id) {
+                        at[i] = Some(p.position);
+                    }
+                }
+                for i in 0..4 {
+                    for j in i + 1..4 {
+                        let (Some(a), Some(b)) = (at[i], at[j]) else {
+                            continue;
+                        };
+                        let far = flat(a, b) as i64 / 1000;
+                        let over = far - sizes[i].apart_mm(sizes[j]);
+                        let now = world_tick(&w);
+                        let e = nearest.entry((i, j)).or_insert((over, far, now));
+                        if over < e.0 {
+                            *e = (over, far, now);
+                        }
+                    }
+                }
+            }
             if part.effects.is_empty() {
                 continue;
             }
@@ -499,6 +588,14 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
                 let env = e.envelope;
                 let temporary = release
                     .observe(e, parent, &ms)
+                    .or_else(|why| {
+                        if measured.is_some() {
+                            eprintln!("{tag}: {} {why}", env.at);
+                            Ok(false)
+                        } else {
+                            Err(why)
+                        }
+                    })
                     .unwrap_or_else(|why| panic!("{} us before {remaining} {last} {why}", env.at));
                 saw_release_wait |= temporary;
                 assert!(!matches!(env.actor, Actor::Creator(_)));
@@ -558,8 +655,11 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
                             assert_eq!(plan, &site.to_value());
                             assert!(stock.contains(&id));
                             if let Some(goal) = assigned.insert(id, *slot) {
-                                assert_eq!(goal, *slot);
-                                assert_eq!(phases[&id], ["souls:lift", "souls:set-down"]);
+                                assert!(measured.is_some() || goal == *slot);
+                                assert!(
+                                    measured.is_some()
+                                        || phases[&id] == ["souls:lift", "souls:set-down"]
+                                );
                             }
                             let crew = replica::activity::Node::from_fields(fields).unwrap();
                             assert_eq!(actor().intent, crew.members[0].intent);
@@ -590,7 +690,16 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
                             let joining = pending == "member.crew-missing" && joined_ids.len() < 4;
                             let releasing =
                                 temporary && n == 13 && pending == "member.crew-missing";
-                            if !pending.is_empty() && !joining && !releasing {
+                            if measured.is_some() {
+                                if !pending.is_empty() {
+                                    eprintln!(
+                                        "{tag}: wait {} before {remaining} [{last}] {pending} {}",
+                                        env.at,
+                                        text(3)
+                                    );
+                                    waits.push((env.at, pending.clone(), text(3)));
+                                }
+                            } else if !pending.is_empty() && !joining && !releasing {
                                 panic!(
                                     "{} us before {remaining} {last} {pending} {} goals={children:?} seated={placed:?}",
                                     env.at,
@@ -642,6 +751,9 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
                                         held.insert(h.load);
                                     }
                                 }
+                                grips::RETURN if measured.is_some() => {
+                                    eprintln!("{tag}: {} {last} turned back", env.at);
+                                }
                                 grips::RETURN => {
                                     panic!("{} us {last} reversed, {placed:?}", env.at)
                                 }
@@ -655,6 +767,11 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
             for (idx, (label, s)) in slots.iter().enumerate() {
                 let k = idx as u64 + 1;
                 let id = in_slot(t, site, k);
+                if let (Some(_), Some(got), None) = (measured, placed.get(&k), id) {
+                    eprintln!("{tag}: {label} {got:?} came out again");
+                    placed.remove(&k);
+                    continue;
+                }
                 if let Some(old) = placed.get(&k) {
                     assert_eq!(id, Some(*old), "{label}");
                     continue;
@@ -674,6 +791,24 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
                     eprintln!("{} {label} {id:?} {last}", part.effects[0].envelope.at);
                 }
             }
+        }
+        if measured.is_some()
+            && (placed.len() == n || world_since(&w, progress) >= Duration::from_secs(90))
+        {
+            let first = waits.iter().find(|w| w.1 != "member.crew-missing");
+            eprintln!(
+                "{tag}: TABLE placed {} of {n}, next {remaining}, at {last}",
+                placed.len()
+            );
+            eprintln!("{tag}: TABLE first wait {first:?}");
+            eprintln!("{tag}: TABLE last wait {:?}", waits.last());
+            for ((i, j), (over, far, when)) in &nearest {
+                eprintln!(
+                    "{tag}: TABLE {} {} and {} {}: nearest {far} mm, {over} mm over their classes' least, at {when}",
+                    roster[*i], i, roster[*j], j
+                );
+            }
+            return;
         }
         if placed.len() == n && children.keys().all(|id| copy.tree().handle(*id).is_none()) {
             break;
