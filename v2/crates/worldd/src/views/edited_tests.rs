@@ -457,12 +457,7 @@ fn a_public_thing_in_a_private_room_is_not_told_nor_is_the_room_near() {
 
 /// The world's own entry of transfer record `t`.
 fn transfer(w: &mut World, t: TransferRec) -> Effect {
-    let mut e = w.effect(
-        Actor::World,
-        Cause::World,
-        Audience::Everyone,
-        Vec::new(),
-    );
+    let mut e = w.effect(Actor::World, Cause::World, Audience::Everyone, Vec::new());
     e.body = Body::Transfer(t);
     e
 }
