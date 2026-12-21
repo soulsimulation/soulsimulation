@@ -273,7 +273,8 @@ function stateBytes(entry) {
  * #9210: the acts that give the body a place on the thing and do more to it than that. The world holds only the place
  * for an act that takes a place and nothing else, so several Souls come to one thing at once; for one that does more
  * it holds the whole thing from the walk on, and whoever asks meanwhile is refused. The world's own reading of the
- * same two lists is `slots_taken` (v2/crates/sim/src/forms/mod.rs).
+ * same two lists is `slots_taken` (v2/crates/sim/src/forms/mod.rs). An act in `stages` is not read: it uses its thing
+ * over all of them, so it holds the whole of it by its own nature (no shipped kind seats a body by one).
  */
 export function warnings(entry) {
   const out = [];
