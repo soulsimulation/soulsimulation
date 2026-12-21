@@ -124,3 +124,11 @@ test('#8013: up a line with a hand still holding at the top, the body climbs: dr
   assert.equal(e.activity, 'climb-up');
   assert.ok(e.state.holdLine, 'still drawn on the line: hands on the holds the world names');
 });
+
+test('#5563: a body held up part-way up a ladder stays drawn on its rungs until it goes on', () => {
+  const c = climb(), held: HoldClimb = { ...c, ladder: true, contacts: [{ at: S, limb: 'souls:leg-left', hold: 1 }, { at: S, limb: 'souls:leg-right', hold: 1 }] };
+  assert.deepEqual(onLineAt([held], S + 9_000_000), { up: true }, 'its feet on a rung, no hand in reach of one');
+  assert.ok(holdLineAt([held], S + 9_000_000));
+  const landed: HoldClimb = { ...held, contacts: held.contacts.map((x) => ({ ...x, hold: 3 })) };
+  assert.equal(holdLineAt([landed], S + 9_000_000), null, 'both feet on the landing: off the line');
+});

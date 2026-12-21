@@ -348,6 +348,7 @@ fn a_creators_seat_by_a_door_between_two_rooms_is_taken_from_its_own_side() {
                 floor,
                 more: Vec::new(),
                 turns: Vec::new(),
+                yaw: 0,
             };
             let mut edit = super::Projection(
                 vec![(

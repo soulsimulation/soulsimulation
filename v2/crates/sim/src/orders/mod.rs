@@ -108,6 +108,16 @@ pub const OFFER: Micros = 20_000_000;
 pub const LAPSED: &str = "souls:order-offer-lapsed";
 /// #9143: the Soul of a body in a line for a role has been away too long: its order's end, by name.
 pub const AWAY: &str = "souls:order-away";
+/// #9143: what an order tells the Soul whose order it is, and nobody else: its record, its place in a line, what it
+/// is offered and its end. Each names the order, not a body, in field 1, so a view sends it by this list
+/// (`worldd::views::subscription`), whatever the level of that Soul's view (#9271). An order's other entries (its
+/// inputs, its waits) are for the log.
+pub const TO_ITS_SOUL: [&str; 4] = [
+    crate::host::restart::ORDER,
+    crate::host::restart::ORDER_ENDED,
+    PLACE,
+    TAKE,
+];
 /// #9143: a body's place in a line for a role, written when it joins and when it changes: `{1: intent, 2: place}`,
 /// 1 the head.
 pub const PLACE: &str = "souls:order-place";
@@ -127,7 +137,7 @@ pub const TAKE: &str = "souls:order-take";
 /// in it, `place-way-taken`, or crossing it, `place-way-crossing`): it waits at the head of its line and is offered the
 /// slot again each tick, once the way is clear. `{1: intent, 2: slot's thing, 3: the refusal's name (`souls:` before
 /// it, as `souls:place-way-taken`: a world takes text only as a namespaced name), 4: its words}`,
-/// written when the reason changes: the order's last reason, for its Soul's agent to read why it waits. Where the thing
+/// written when the reason changes: the order's last reason, for the log ([`TO_ITS_SOUL`]). Where the thing
 /// may not be named ([`Where::thing_named`], #9020), 2 is left out and the words begin with who is in the way.
 pub const WAITS: &str = "souls:order-waits";
 /// A body standing still in the way of a queue's head is told so (#8853): the stalled walk's event, written where

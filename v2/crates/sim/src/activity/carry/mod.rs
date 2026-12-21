@@ -95,12 +95,15 @@
 //! set-down; walking on after a restart; the gathering walk to the ends (the carriers start at their places); a crew
 //! carried from one floor onto another (through a doorway, up a stair).
 
+pub mod clear;
 pub mod grips;
 pub mod raise;
+pub mod room;
 #[cfg(test)]
 mod tall_tests;
 #[cfg(test)]
 mod tests;
+pub mod trail;
 pub mod turn;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -278,7 +281,9 @@ pub fn origin_laid(
 /// walks a few centimetres off its place still stands on ground when the part is seated beside it (at [`REACH`],
 /// 0.35 m, a rack beam seated at hip height left a side carrier 10 mm of ground), and 0.25 m inside [`GRIP_REACH`].
 pub const SIDE_REACH: i64 = 450_000;
-/// The farthest a carrier may stand from its grip on the plan at the lift, µm: a touch's reach (0.134).
+/// The farthest a carrier may stand from where it holds its load on the plan, µm: a touch's reach (0.134). The one reach
+/// for a carrier's hands (#6502): a lift, a take and a turn refuse beyond it, and a walking crew's [`STRETCH`] is
+/// derived from it.
 pub const GRIP_REACH: i64 = 700_000;
 /// How many grips a load has between its ends, at most, that carriers take (0.135 C5): a crew of six, less its front
 /// and its back.
@@ -692,6 +697,14 @@ impl Load {
         let m = lay.1.rotate(self.middle).map_err(pose_refusal)?;
         let q = lay.1.then(inverse(self.turn)?).map_err(pose_refusal)?;
         Ok((Vec3::new(lay.0.x + m.x, lay.0.y + m.y, lay.0.z + m.z), q))
+    }
+
+    /// The load held in the carry's slot turned as it lies (`lay`) while the carry's node is turned to its carriers'
+    /// line (`line`), as a take holds one (#8486): so its carriers keep their places along that line, whatever the angle
+    /// between it and the load.
+    pub fn held_as_it_lies(&self, lay: Quat, line: Quat) -> R<Load> {
+        let turn = inverse(line)?.then(lay).map_err(pose_refusal)?;
+        Ok(Load { turn, ..*self })
     }
 
     /// The load an entry states, read once at a world's start (#7136): `None` for an entry that states none ([`states_load`]),
@@ -1775,13 +1788,35 @@ impl Fixed {
     /// [`Fixed::hit_but`] with the heights of the outline met (µm above the floor): what a refusal says was compared.
     pub fn hit_span(&self, q: &Quad, band: [i64; 2], but: &[Quad]) -> Option<(&Quad, [i64; 2])> {
         let b = bounds(q);
+        // Reuse the cell query's bounds when two successive edges already
+        // supply both axes of the overlap test. An interval that only touches
+        // separates too. Read each fixed outline as it stands on this call.
+        let axes = |p: &Quad| {
+            (p[0][0] == p[1][0] && p[1][1] == p[2][1]) || (p[0][1] == p[1][1] && p[1][0] == p[2][0])
+        };
+        let aligned = axes(q);
+        let meets_plan = |f: &Quad| {
+            if aligned || axes(f) {
+                let a = bounds(f);
+                if a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1] {
+                    return false;
+                }
+            }
+            overlap(q, f)
+        };
         for i in b[0].div_euclid(CELL)..=b[2].div_euclid(CELL) {
             for j in b[1].div_euclid(CELL)..=b[3].div_euclid(CELL) {
                 for &k in self.cells.get(&(i, j)).into_iter().flatten() {
                     let f = &self.quads[k as usize];
                     let [lo, hi] = self.heights[k as usize];
                     let meets = lo < band[1] && hi > band[0];
-                    if meets && overlap(q, f) && !but.contains(f) {
+                    if !meets {
+                        continue;
+                    }
+                    let hit = meets_plan(f);
+                    #[cfg(test)]
+                    assert_eq!(hit, overlap(q, f));
+                    if hit && !but.contains(f) {
                         return Some((f, [lo, hi]));
                     }
                 }
@@ -2307,9 +2342,28 @@ pub fn node_way(
         i128::from(load.half_length) * 2
     };
     let n = i64::try_from((far + swing) / i128::from(SWEEP_STEP) + 1).unwrap_or(i64::MAX);
+    // Equal turns stay equal throughout `between`. For a level load the rotated corners
+    // have zero rise, so keep their offsets and do the same checked additions at each sample.
+    let offsets = if from.1 == to.1 {
+        level_outline(load, (Vec3::ZERO, from.1))?
+    } else {
+        None
+    };
     for k in 0..=n {
         let at = between(from, to, (0, n), k)?;
-        let (q, band) = outline_at(load, at, floor)?;
+        let (q, band) = if let Some(corners) = &offsets {
+            let mut quad = *corners;
+            for v in &mut quad {
+                let p = at.0.plus(Vec3::new(v[0], 0, v[1])).map_err(pose_refusal)?;
+                *v = [p.x, p.z];
+            }
+            let middle = at.0.y + load.above - floor;
+            (quad, [middle - load.half.y, middle + load.half.y])
+        } else {
+            outline_at(load, at, floor)?
+        };
+        #[cfg(test)]
+        assert_eq!((q, band), outline_at(load, at, floor)?);
         if let Some(f) = fixed.hit_but(&q, band, &[]) {
             return refuse(
                 "part.way-blocked",
@@ -2623,8 +2677,11 @@ pub struct Staged {
 }
 
 /// How far the carriers may drift from their span at the lift before the carry breaks off, µm (0.135 C3): a partner
-/// who stops (or whose connection is gone) while the other walks on.
-pub const STRETCH: i64 = 1_000_000;
+/// who stops (or whose connection is gone) while the other walks on. Derived from the one reach (#6502): the load rides
+/// midway between its ends, so each end is moved off its hold by half the drift, and an end that stood [`REACH`] from
+/// its hold at the lift is [`GRIP_REACH`] from it when the carry breaks off. One that stood farther off, or a side, can
+/// pass that sooner: a turn refuses it.
+pub const STRETCH: i64 = 2 * (GRIP_REACH - REACH);
 
 /// #8784: where crew `activity`'s node is, when that is not `floor`, the floor its carriers work on: the node it is in
 /// (the open ground that holds `floor`) and the move from `floor`'s frame to that node's. None when the node is on
@@ -3312,6 +3369,12 @@ impl Carry {
     /// carriers' line. A take's node is not, however far off that line its part lay.
     pub fn held_across(&self) -> bool {
         self.across
+    }
+
+    /// Its load, just lifted `kept` ([`Carry::lift_as`]), is held beside its carriers' line and not across it (#8486):
+    /// off their middle and along their line, as a take's is.
+    pub fn held_beside(&mut self) {
+        self.across = false;
     }
 
     /// [`Carry::lift`] with the choice of where the node goes stated (#8446): `kept` false brings it to its carriers'

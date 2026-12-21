@@ -156,6 +156,7 @@ fn judge_place(
     let (floor, point, facing) = view.on_floor(s.thing, s.at)?;
     let mut place = PlaceAt {
         turns: s.turns.clone(),
+        yaw: s.yaw,
         thing: s.thing,
         place: replica::moves::Place {
             slot: s.slot,
@@ -1277,6 +1278,7 @@ mod tests {
                 y0: y0.min(y1),
                 y1: y0.max(y1),
                 loose: self.int(0, 3) == 0,
+                lying: false,
             }
         }
 
@@ -1399,6 +1401,7 @@ mod tests {
                 y0: b.y0,
                 y1: b.y1,
                 loose: false,
+                lying: false,
             }
         };
         let (line, point) = (read(1_000, 0), read(0, 0));
@@ -1438,6 +1441,7 @@ mod tests {
             y0: 0,
             y1: 1_000_000,
             loose: false,
+            lying: false,
         };
         let at = |x: i64, z: i64| Vec3::new(x * 1_000, 0, z * 1_000);
 

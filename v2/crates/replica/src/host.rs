@@ -235,6 +235,12 @@ pub trait Host {
     fn apart(&self, _other: Id) -> Option<i64> {
         None
     }
+    /// Whether a body standing at `at` (µm, the frame of the floor the body stands on) stands in the way of a link: near
+    /// one of its ends there, or on its line (a doorway, a stair, a ladder; #9251); with `more`, that much farther from
+    /// its ends too, µm. `false` when the world does not say.
+    fn in_passage(&self, _at: Vec3, _more: i64) -> bool {
+        false
+    }
     /// Position after one step on the body's current surface, without moving it or planning a path.
     /// None if the world cannot preview that step.
     fn step_position(&self, _input: ControllerInput, _dt: Micros) -> Option<Vec3> {

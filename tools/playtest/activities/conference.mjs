@@ -143,8 +143,7 @@ async function main() {
       said[`asked-${k}`] = true;
       for (const until = Date.now() + 60_000; !said[`answered-${k}`] && Date.now() < until;) await sleep(1000);
       const mark = await actAt(me, k, `mark_answered:${stand.id}`);
-      const clear = await actAt(me, k, `withdraw_question:${stand.id}`);
-      did(k, `${me.name} marks it answered: ${mark.code ?? 'marked'}, and clears the stand: ${clear.code ?? 'cleared'}`);
+      did(k, `${me.name} marks it answered: ${mark.code ?? 'marked'}`);
     };
     /** A panellist's turns: take the floor, speak, yield; the moderator opens it between the rounds. */
     const panel = async (me, k, at) => {

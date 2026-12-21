@@ -4,6 +4,8 @@
 // it (cargo's `test … FAILED`, node's `not ok` and `✖`), read from the job's log. A green run posts nothing (#5536).
 // What main's last red comment did not name comes first, then what it named too, one line each (#5540).
 // GitHub ends a job at its time limit as `cancelled`, so a cancelled job is named too (#9136).
+// The daily run on main, red or green, also keeps one comment on that issue up to date (#6503): every bay build of the
+// night in one table, whichever job ran it, and for how many nights in a row all of them passed.
 // About 3 + one per failed job REST calls a night. Reads GH_TOKEN, GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_SHA,
 // GITHUB_REF_NAME; uses fetch, not the gh CLI, as ci-scope.mjs does on the light runners.
 import { pathToFileURL } from 'node:url';
@@ -76,6 +78,125 @@ export function body({ runUrl, sha, ref, event, jobs, last = null }) {
   return lines.join('\n');
 }
 
+// The nightly reporter checks out only .github/scripts. Keep this checklist in sync with
+// member_variants.rs and ci.yml's client-builds. A skipped case uses its test name in gap_rows.
+const ENGINE = 'v2-worldd-nightly', CLIENT = 'client-builds';
+const BAY = 'mars:deck_single', SHADE = 'mars:shade_site';
+const expected = {
+  [ENGINE]: {
+    [BAY]: ['join order', 'fourth a minute late', 'join from 15 m', 'stock from the plan', 'stock 0.3 m off',
+      'one leaves, a fifth joins', 'bystander', 'a stranger by the way', 'stock 0.2 m off',
+      'stock 0.2 m off, a quarter round', 'stock 0.2 m off, half round', 'stock 0.2 m off, three quarters round',
+      'stock 0.3 m off, half round', 'bay turned by 37 degrees', 'somebody walks into the way', 'somebody just beyond the place'],
+    [SHADE]: ['the shade', 'the shade, its cloth behind it', 'the shade, stock from the plan',
+      'shade turned by 37 degrees', 'the shade, one leaves, a fifth joins', 'the shade, somebody in the way'],
+  },
+  [CLIENT]: { [BAY]: ['1', '2', '3', '4', '5'], [SHADE]: ['1'] },
+};
+const gaps = new Map([
+  ['variant 4 the stock is laid out from the plan', 'stock from the plan'],
+  ['variant 11 somebody walks into a crews way for a minute', 'somebody walks into the way'],
+  ['variant 12 somebody stands just beyond a crews place for a minute', 'somebody just beyond the place'],
+  ['variant shade somebody walks into a rails way for a minute', 'the shade, somebody in the way'],
+]);
+const required = Object.values(expected).flatMap(plans => Object.values(plans).flat()).length;
+const NIGHTS = /<!-- bay nights: (\[.*\]) -->/, KEPT = 14;
+const teardown = ([name, by]) => by === 'the engine alone' && /^gap 5453\b/.test(name);
+// A result's own words may hold a bar: they stay one cell.
+const cells = row => { const c = row.split(/(?<!\\)\|/).slice(1, -1).map(c => c.trim()); return [...c.slice(0, 8), c.slice(8).join(' \\| ')]; };
+
+/** Show every build, including known gaps. A successful job must account for each expected case exactly once. */
+export function builds(jobs) {
+  return Object.entries(expected).flatMap(([name, plans]) => {
+    const matching = jobs.filter(j => j.name === name);
+    const [job] = matching;
+    const rows = [], engine = name === ENGINE;
+    const missing = new Set(Object.entries(plans).flatMap(([plan, cases]) => cases.map(c => engine ? c : plan + ' ' + c)));
+    const fail = why => rows.push([name, '-', '-', '-', '-', '-', '-', '-', 'FAIL: ' + why]);
+    if (matching.length > 1) fail('duplicate job');
+    for (const line of job?.rows ?? []) {
+      const row = cells(line);
+      const [first, second, places, joints, leaves, wait, ticks, time, result] = row;
+      if (/^(build|plan|-+)$/.test(first)) continue;
+      if (row.length !== 9 || row.some(c => !c)) { fail('incomplete row'); continue; }
+      if (engine && result === 'pass' && (!/^\d+(?:\.\d+)? s$/.test(wait) || !/^\d+$/.test(ticks))) {
+        fail('missing measurements for ' + first);
+      }
+      const gap = engine && /NOT PROVED/.test(result);
+      const plan = engine ? second : first, which = engine ? first : second;
+      let key = gaps.get(first);
+      if (!gap) {
+        key = engine ? which : plan + ' ' + which;
+        if (!Object.hasOwn(plans, plan) || !plans[plan].includes(which)) key = null;
+      }
+      if (key && !missing.delete(key)) fail('duplicate build ' + key);
+      // Only engine logs have wait and stock counts. Client time occupies column six.
+      rows.push(engine
+        ? [first, 'the engine alone', places, joints, leaves, wait, ticks, time, result]
+        : [`${plan.replace(/^mars:/, '')}, run ${second}`, 'four real clients', places, joints, leaves, '-', '-', row[5], result]);
+    }
+    if (job?.conclusion !== 'success') fail(job?.conclusion ?? 'no completed job');
+    if (missing.size) fail('missing ' + [...missing].join(', '));
+    return rows;
+  });
+}
+
+/** Taking down a beam is tracked separately from building a bay. */
+export function night({ rows, run, url, sha, date, attempt = 1, created }) {
+  const counted = rows.filter(r => !teardown(r));
+  const passed = counted.filter(r => r.at(-1) === 'pass').length, gaps = counted.filter(r => /NOT PROVED/.test(r.at(-1))).length;
+  return { run: String(run), attempt: Number(attempt), created, url, sha: sha.slice(0, 9), date, passed, gaps, failed: counted.length - passed - gaps, checked: true };
+}
+const clean = n => n.checked && n.passed >= required && !n.failed && !n.gaps;
+const order = (a, b) => b.date.localeCompare(a.date) ||
+  (a.created && b.created && b.created.localeCompare(a.created)) ||
+  Number(b.run) - Number(a.run) || (b.attempt ?? 1) - (a.attempt ?? 1);
+
+function table(now, rows) {
+  const lines = [`The builds of ${now.date} (run ${now.run}, attempt ${now.attempt}):`, '',
+    '| build | by | places | joints | leaves | longest unexplained stop | ticks with a body over loose stock | world time | result |',
+    '|---|---|---|---|---|---|---|---|---|'];
+  for (const r of rows) {
+    const line = `| ${r.map(c => c.length > 400 ? c.slice(0, 399) + '…' : c).join(' | ')} |`;
+    if (lines.join('\n').length + line.length > 30000) { lines.push('', 'See the run for the remaining rows. All rows count above.'); break; }
+    lines.push(line);
+  }
+  return lines.join('\n');
+}
+
+/** The run's creation time orders the scheduled runs of one UTC date, with run IDs for ties and old records. Keep at most four runs per date, latest retry of each.
+ * Old counts have no job-completeness evidence. Keep them visible without extending a streak. */
+export function nightsBody({ old, now, rows }) {
+  const kept = NIGHTS.exec(old ?? '');
+  const dates = new Map(), seen = new Set();
+  for (const n of [now, ...(kept ? JSON.parse(kept[1]) : [])].sort(order)) {
+    if (seen.has(n.run)) continue;
+    seen.add(n.run);
+    if (!dates.has(n.date)) {
+      if (dates.size === KEPT) break;
+      dates.set(n.date, []);
+    }
+    if (dates.get(n.date).length < 4) dates.get(n.date).push(n);
+  }
+  const nights = [...dates.values()], latest = nights[0][0];
+  let streak = 0;
+  for (const [n] of nights) {
+    if (!clean(n) || Date.parse(latest.date) - Date.parse(n.date) !== streak * 86400000) break;
+    streak++;
+  }
+  const link = n => `[${n.run}](${n.url})${n.attempt > 1 ? ' attempt ' + n.attempt : ''} at ${n.sha}`;
+  const verdict = n => clean(n) ? 'yes' : (n.checked || n.failed || n.gaps ? 'no' : 'unverified');
+  const detail = latest === now ? table(now, rows) : old.match(/^The builds of [\s\S]*?(?=\n\n<!-- bay nights:)/m)?.[0] ?? 'See the latest run for details.';
+  return [`**Bay builds, night by night.** Clean nights in a row: **${streak}${streak === KEPT ? ' or more' : ''}**.`,
+    'The last scheduled run on main each UTC day counts. Both jobs must succeed and prove every build. Earlier reports lack this check. Taking down a beam (#5453) is separate.', '',
+    '| night | run and main commit | passed | failed | known gaps | clean | earlier runs |', '|---|---|---|---|---|---|---|',
+    ...nights.map(([n, ...earlier]) => `| ${n.date} | ${link(n)} | ${n.passed} | ${n.failed} | ${n.gaps} | ${verdict(n)} | ${earlier.map(link).join(', ') || '-'} |`),
+    '', detail, '', `<!-- bay nights: ${JSON.stringify(nights.flat()).replaceAll('>', '\\u003e')} -->`].join('\n');
+}
+
+export const scheduled = (event, ref, jobs) => event === 'schedule' && ref === 'main' &&
+  !jobs.some(j => j.name === 'scope' && j.conclusion === 'cancelled');
+
 async function main() {
   const api = process.env.GITHUB_API_URL || 'https://api.github.com', repo = process.env.GITHUB_REPOSITORY;
   const headers = { authorization: `Bearer ${process.env.GH_TOKEN}`, accept: 'application/vnd.github+json' };
@@ -86,8 +207,12 @@ async function main() {
   };
   const run = process.env.GITHUB_RUN_ID;
   const { jobs } = await (await call(`/repos/${repo}/actions/runs/${run}/jobs?per_page=100`)).json();
+  if (scheduled(process.env.GITHUB_EVENT_NAME, process.env.GITHUB_REF_NAME, jobs)) {
+    // The nights' comment never keeps the red run's comment from being posted.
+    try { await keepNights({ call, repo, run, jobs }); } catch (e) { console.log(`nightly-report: the bay nights were not kept: ${e.message}`); process.exitCode = 1; }
+  }
   const red = redJobs(jobs);
-  if (!red.length) { console.log('nightly-report: no failed job; nothing posted'); return; }
+  if (!red.length) { console.log('nightly-report: no failed job; no red comment'); return; }
   const named = [];
   for (const j of red) {
     let tests = [], rows = [];
@@ -107,6 +232,33 @@ async function main() {
     const i = await (await post(`/repos/${repo}/issues`, { title: TITLE, body: `Each red full run of \`ci\` (the daily run on main, a manual run with no \`pr\`) comments here, naming its failed jobs and tests (.github/scripts/nightly-report.mjs, #5536).\n\n${text}` })).json();
     console.log(`nightly-report: ${red.length} failed job(s); opened ${i.html_url}`);
   }
+}
+
+export async function keepNights({ call, repo, run, jobs }) {
+  const info = await (await call(`/repos/${repo}/actions/runs/${run}`)).json();
+  if (!scheduled(info.event, info.head_branch, jobs)) return;
+  const said = [];
+  for (const j of jobs.filter(j => Object.hasOwn(expected, j.name))) {
+    let rows = [];
+    try { rows = rowsIn(await (await call(`/repos/${repo}/actions/jobs/${j.id}/logs`)).text()); }
+    catch { console.log(`nightly-report: ${j.name}: no bay log`); }
+    said.push({ name: j.name, conclusion: j.conclusion, rows });
+  }
+  const rows = builds(said), url = `${process.env.GITHUB_SERVER_URL || 'https://github.com'}/${repo}/actions/runs/${run}`;
+  const q = encodeURIComponent(`repo:${repo} is:issue is:open in:title "${TITLE}"`);
+  const found = (await (await call(`/search/issues?q=${q}&per_page=20`)).json()).items.find(i => i.title === TITLE);
+  if (!found) { console.log('nightly-report: no issue to keep the bay nights on'); return; }
+  const month = new Date(Date.now() - 30 * 86_400_000).toISOString();
+  let old;
+  for (let page = 1; ; page++) {
+    const comments = await (await call(`/repos/${repo}/issues/${found.number}/comments?per_page=100&since=${month}&page=${page}`)).json();
+    old = comments.filter(c => c.user?.login === 'github-actions[bot]' && NIGHTS.test(c.body)).at(-1) ?? old;
+    if (comments.length < 100) break;
+  }
+  const now = night({ rows, run, url, sha: info.head_sha, date: info.created_at.slice(0, 10), created: info.created_at, attempt: info.run_attempt });
+  const c = await (await call(old ? `/repos/${repo}/issues/comments/${old.id}` : `/repos/${repo}/issues/${found.number}/comments`,
+    { method: old ? 'PATCH' : 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ body: nightsBody({ old: old?.body, now, rows }) }) })).json();
+  console.log(`nightly-report: the bay nights: ${c.html_url}`);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) await main();

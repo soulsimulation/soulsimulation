@@ -14,6 +14,7 @@
 //! `cargo test -p worldd --test acts line_role -- --nocapture`.
 use super::table_leave::{Game, member, question_stand, seated, stand_at, table_at};
 use super::*;
+use replica::views::Level;
 
 const PLAYER: (&str, u64) = ("test:player", 4);
 const ASKER: (&str, u64) = ("test:asker", 1);
@@ -207,10 +208,108 @@ fn i9143_a_place_that_frees_at_a_full_table_goes_to_the_first_in_line_then_the_s
     assert_eq!(holding(&g, wheel(), ":player", 7), [2, 3, 4, 5]);
     assert_eq!(ends(&g, 5), [sim::orders::DONE]);
 
+    // What each of the two who waited is sent, read from the view tier and not from the log: its own order's record,
+    // its places, its offer and its end, and nothing of the other's order, though the two stood 1.1 m apart.
+    let views = g.views(&[member(4), member(5)], Level::Full);
+    for (k, other, told) in [(4, 5, vec![1]), (5, 4, vec![2, 1])] {
+        let (view, near) = &views[k - 4];
+        let own = |name: &str| -> Vec<&BTreeMap<u64, Value>> {
+            view.iter()
+                .filter(|(node, n, _)| *node == member(k) && n == name)
+                .map(|(_, _, f)| f)
+                .collect()
+        };
+        let places: Vec<u64> = own(sim::orders::PLACE)
+            .iter()
+            .filter_map(|f| match f.get(&2) {
+                Some(Value::Uint(n)) => Some(*n),
+                _ => None,
+            })
+            .collect();
+        println!(
+            "#9143 view of {k}: places {places:?}, offers {}, orders {}, ends {}",
+            own(sim::orders::TAKE).len(),
+            own("souls:order").len(),
+            own("souls:order-ended").len()
+        );
+        assert_eq!(places, told, "{k} is sent its places");
+        assert_eq!(own(sim::orders::TAKE).len(), 1, "{k} is sent its offer");
+        assert_eq!(own("souls:order").len(), 1, "{k}: its order's record");
+        assert_eq!(own("souls:order-ended").len(), 1, "{k}: its end");
+        let others: Vec<&String> = view
+            .iter()
+            .filter(|(node, n, _)| *node == member(other) && n.starts_with("souls:order"))
+            .map(|(_, n, _)| n)
+            .collect();
+        assert!(
+            others.is_empty(),
+            "{k} is sent nothing of {other}'s order: {others:?}"
+        );
+        assert!(
+            near.contains(&member(other)),
+            "{other} was in the interest set of {k}: near enough to be sent what is for all near it"
+        );
+    }
+
     // Nobody waits: a place that frees is anyone's.
     leaves(&mut g, 2);
     sit_in(&mut g, 6, 200).expect("no line, no refusal");
     assert_eq!(holding(&g, wheel(), ":player", 7), [3, 4, 5, 6]);
+    g.world.stop();
+}
+
+/// #9271: in a crowd a view is lowered to `outline` or `counts`, which send no entry. One who waits is sent what its
+/// own order tells it all the same: its record, its place, its offer (read here before it answers: it takes the place
+/// on what its view told it) and its end; and nothing of the order of the one behind it.
+#[test]
+fn i9271_one_who_waits_in_a_crowd_hears_its_offer_and_takes_the_place() {
+    let mut g = full_table(&[4, 5]);
+    let told = |g: &Game, level: Level, k: usize| -> Vec<(String, BTreeMap<u64, Value>)> {
+        let (seen, _) = g.views(&[member(k)], level).remove(0);
+        let (own, others): (Vec<_>, Vec<_>) = seen
+            .into_iter()
+            .filter(|(_, n, _)| n.starts_with("souls:order"))
+            .partition(|(node, _, _)| *node == member(k));
+        assert!(
+            others.is_empty(),
+            "{k} at {level:?} is sent another's: {others:?}"
+        );
+        own.into_iter().map(|(_, n, f)| (n, f)).collect()
+    };
+    let names = |of: &[(String, BTreeMap<u64, Value>)]| -> Vec<String> {
+        of.iter().map(|(n, _)| n.clone()).collect()
+    };
+    leaves(&mut g, 0);
+    let (order, place, take, end) = (
+        "souls:order",
+        sim::orders::PLACE,
+        sim::orders::TAKE,
+        "souls:order-ended",
+    );
+    for level in [Level::Outline, Level::Counts] {
+        let head = told(&g, level, 4);
+        println!("#9271 the head's view at {level:?}: {head:?}");
+        assert_eq!(names(&head), [order, place, take], "{level:?}");
+        let (_, offer) = &head[2];
+        assert_eq!(offer.get(&2), Some(&wheel().to_value()), "the thing");
+        assert!(offer.contains_key(&5), "and until when");
+        assert_eq!(names(&told(&g, level, 5)), [order, place], "{level:?}");
+    }
+    head_sits(&mut g, 4, 120);
+    assert_eq!(holding(&g, wheel(), ":player", 7), [1, 2, 3, 4]);
+    // Its order's end too; the one behind it is told its new place. The same at every level: nothing twice.
+    for level in [Level::Full, Level::Sampled, Level::Outline, Level::Counts] {
+        assert_eq!(
+            names(&told(&g, level, 4)),
+            [order, place, take, end],
+            "{level:?}"
+        );
+        assert_eq!(
+            names(&told(&g, level, 5)),
+            [order, place, place],
+            "{level:?}"
+        );
+    }
     g.world.stop();
 }
 

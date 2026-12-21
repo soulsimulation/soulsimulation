@@ -309,16 +309,35 @@ export function validateEntry(entry) {
   if (entry.vehicle !== undefined) vehicle(entry, err);
   if (entry.ride !== undefined) ride(entry, err);
   if (entry.vehicle !== undefined && entry.ride !== undefined) err('ride', 'a kind is a vehicle (steered) or a ride (a set trip), not both');
+  let watchesRole = false;
   for (const [name, l] of Object.entries(links)) {
     const p = `links.${name}`;
     if (!isObj(l)) { err(p, 'a link type is an object'); continue; }
-    only(l, ['n', 'from', 'most', 'most_per', 'per', 'audience'], p, err);
+    only(l, ['n', 'from', 'most', 'most_per', 'per', 'within_mm', 'while_member', 'audience'], p, err);
     if (!(LINK_ENDS.includes(l.from) || (typeof l.from === 'string' && KIND.test(l.from)))) err(`${p}.from`, `must be one of ${LINK_ENDS.join(', ')}, or a kind "namespace:name"`);
     if (l.most !== undefined && !(isInt(l.most) && l.most > 0)) err(`${p}.most`, 'how many may be linked at the from end to one of these, a whole number above zero');
     if (l.most_per !== undefined && !(isInt(l.most_per) && l.most_per > 0)) err(`${p}.most_per`, 'how many of these one from end may be linked to, a whole number above zero');
     // `per`: most_per counted among the things of this kind under one parent (one per Soul per guestbook), not world-wide.
     if (l.per !== undefined && !PER.includes(l.per)) err(`${p}.per`, `one of ${PER.join(', ')}: where most_per is counted`);
     else if (l.per !== undefined && l.most_per === undefined) err(`${p}.per`, 'scopes most_per; declare most_per too');
+    if (l.within_mm !== undefined && !(isInt(l.within_mm) && l.within_mm > 0 && ['body', 'soul'].includes(l.from)
+      && name !== 'owner' && l.audience?.rule === 'everyone'))
+      err(`${p}.within_mm`, 'positive whole millimetres on a public body or Soul link other than owner');
+    if (l.while_member !== undefined) {
+      const w = l.while_member, at = p + '.while_member';
+      if (!isObj(w)) err(at, 'names the roles and fields that keep a link with an activity');
+      else {
+        only(w, ['roles', 'lead'], at, err);
+        if (!(l.within_mm && l.most === 1 && l.from === 'body' && l.audience?.rule === 'everyone'))
+          err(at, 'requires one public body link with a distance');
+        const role = n => typeof n === 'string' && /^[a-z][a-z0-9_]*$/.test(n);
+        if (!(Array.isArray(w.roles) && w.roles.length && w.roles.every(role) && role(w.lead)))
+          err(at, 'name the roles to follow and their lead');
+        if (watchesRole || Object.values(state).some(f => f?.n === 165))
+          err(at, 'only one link may follow a role and its entry must leave field 165 free');
+        watchesRole = true;
+      }
+    }
     audience(l, p, links, err);
     if (name === SOUL_LINK && !(entry.owner === 'family' && l.from === 'soul' && l.most === 1)) err(p, 'the soul link is a body\'s link to its Soul: declared by a body\'s family (owner "family"), from "soul", most 1');
   }
