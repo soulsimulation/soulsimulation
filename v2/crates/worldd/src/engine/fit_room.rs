@@ -62,7 +62,7 @@ fn others(
         if let Some(&(walker, _)) = crew.iter().find(|(_, p)| !apart(*p, other)) {
             return Err(InWay::Crew(walker, id));
         }
-        if !sweep.clear(other) && !(stands(c, id) && in_pieces(other)) {
+        if !(sweep.clear(other) || stands(c, id) && in_pieces(other)) {
             return Err(InWay::Part(id));
         }
     }
@@ -70,11 +70,12 @@ fn others(
 }
 
 /// Whether body `id` stands on its own feet and goes nowhere, as one that holds a standing part does. A walker is only
-/// observed where it is now, and one in a place goes where its thing goes.
+/// observed where it is now, one the world walks goes on along its track, and one in a place goes where its thing goes.
 fn stands(c: &Controller, id: Id) -> bool {
     c.body(id)
         .is_some_and(|m| m.linear == Vec3::ZERO && m.pose.frame.slot.is_none())
         && c.input(id).is_some_and(|i| i.velocity == Vec3::ZERO)
+        && !c.carried(id)
 }
 
 /// Whether a part is clear of `body`'s whole path in each of 16 pieces of its way between two poses of its crew's node,
