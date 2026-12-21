@@ -997,8 +997,18 @@ fn i9096_released_holds_or_holds_on_another_load_hold_nothing() {
 /// #9110: hold `act`'s holds on `part`, [`HELD`](crate::activity::carry::grips::HELD), naming `bodies`, as a world writes
 /// them when a hold crew starts on a standing part: B18 counts only the members its holds name.
 pub(super) fn held_by(act: Id, part: Id, bodies: &[Id]) -> Change {
-    use crate::activity::carry::grips::{F_GRIPS, HELD, Hold, Holds};
-    let holds = Holds {
+    Change::Set {
+        node: act,
+        field: crate::activity::carry::grips::F_GRIPS,
+        to: Value::Map(held(part, bodies).fields(act).expect("fields")),
+        by: None,
+    }
+}
+
+/// #9110: holds on `part`, held, naming `bodies` ([`held_by`]).
+pub(super) fn held(part: Id, bodies: &[Id]) -> crate::activity::carry::grips::Holds {
+    use crate::activity::carry::grips::{HELD, Hold, Holds};
+    Holds {
         load: part,
         phase: HELD.to_owned(),
         since: 0,
@@ -1012,11 +1022,5 @@ pub(super) fn held_by(act: Id, part: Id, bodies: &[Id]) -> Change {
                 hands: [Vec3::new(0, 1_050_000, 0), Vec3::new(0, 1_350_000, 0)],
             })
             .collect(),
-    };
-    Change::Set {
-        node: act,
-        field: F_GRIPS,
-        to: Value::Map(holds.fields(act).expect("fields")),
-        by: None,
     }
 }

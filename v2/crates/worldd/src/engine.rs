@@ -7572,8 +7572,7 @@ impl Engine {
         let Some(part) = n.parent().filter(|_| crew) else {
             return Ok(());
         };
-        let Some(p) = node(part).filter(|p| p.place().is_some_and(|x| x.frame.slot.is_some()))
-        else {
+        let Some(p) = node(part).filter(|p| p.slot().is_some()) else {
             return Ok(());
         };
         let kind = p.kind().as_str().to_owned();
