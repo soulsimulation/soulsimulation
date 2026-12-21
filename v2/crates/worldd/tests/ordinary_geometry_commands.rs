@@ -30,6 +30,7 @@ use worldd::engine::{Act, Engine, Verb};
 const ENTRY: &str = include_str!("../../../../content/kinds/construction/rack_upright.json");
 const BEAM: &str = include_str!("../../../../content/kinds/construction/rack_beam.json");
 // #9006 added each a `crew` section, beside the meaning (in no pin); #9070 moved the frame's `hold_mm` into its plane.
+// #8550 lengthens the beam to its posts' faces (was 6ad4bca3); no trace changed with it.
 const BEAM_SHA: &str = "20d9db3b903096780dbbb2f12680ef9f42ddbc617ac0160ed4e5403f8d28b547";
 const ENTRY_SHA: &str = "6ded9673efef6d151356c39d622386f8d7cebc0740e3d2170b619db3054c83f0";
 // Pinned on main with the entries as they are (#7126). Main 30a18b27 recorded these traces with the 29 Nov entries
@@ -76,7 +77,8 @@ const REMAINING: [Entry; 3] = [
         // #8141 adds member_raise_foot_mm (was 586208b1, trace 5bf3de84).
         // #6496 changes hold_crew and the card. Only the 32-byte entry digest differs from trace 6d488374.
         // #9070 retires member_stand_mm for its `crew` section, its places on its own y (entry was d27e85c2).
-        expected_trace_sha: "45f6d21db09e39dbd7a4009c1ab1c61fa46e0fa8eb5bad23bfb01af2decf1bbc",
+        // #8550 moves its beam seats up. Only the 32-byte entry digest differs (entry was 6abf0341, trace 45f6d21d).
+        expected_trace_sha: "66af81c18c95ccf077a2e3ae387d2e09aacfbf6a152822660806e64b1aad9fe7",
     },
     Entry {
         label: "rack_upright_6m",
