@@ -176,6 +176,19 @@ fn linked_members(tree: &Tree, activity: Id, kind: &ActivityKind) -> Vec<Member>
         .collect()
 }
 
+/// #5434: the crew among `members` (in the order they joined) when some are of a role in `apart`: every other member,
+/// in that order, so its first is the front, its second the back and the rest its sides, whenever one apart joined.
+/// None when nobody is apart: the crew is every member.
+pub fn crew_of(members: &[Member], apart: &BTreeSet<Name>) -> Option<Vec<Member>> {
+    members.iter().any(|m| apart.contains(&m.role)).then(|| {
+        members
+            .iter()
+            .filter(|m| !apart.contains(&m.role))
+            .cloned()
+            .collect()
+    })
+}
+
 /// #7732: what the leave of an activity of `kind`, which has no definition at a restart, reads in its place: each of
 /// `roles` takes no claim, makes no move, has no place to stand and turns nobody; no follow (nobody's leave takes
 /// another's), no pairs, and a leave bound of zero (no move is restored to wait on). A role's link on the activity's
@@ -510,6 +523,11 @@ pub struct Activities {
     shifted: BTreeMap<Id, i64>,
     /// The member leading each hold that walks hand in hand (0.135 R1), by activity.
     leaders: BTreeMap<Id, Id>,
+    /// #5434: the roles whose members are apart from their activity's crew ([`Activities::set_apart`]), and, for each
+    /// live activity that has such a member, how many members it had when this was read and its crew then
+    /// ([`Activities::recrew`]).
+    apart: BTreeSet<Name>,
+    crews: BTreeMap<Id, (usize, Vec<Member>)>,
     /// Activities started, or another joined after they started (a group's later accept), since [`Activities::turns`]
     /// last ran, and members of placed activities left where they stand ([`Activities::pending_places`]), by
     /// (activity, body): who turns to face its activity's middle (#423). Each is read once.
@@ -663,6 +681,8 @@ impl Activities {
             shifted: BTreeMap::new(),
             stands: BTreeMap::new(),
             leaders: BTreeMap::new(),
+            apart: BTreeSet::new(),
+            crews: BTreeMap::new(),
             to_face: Vec::new(),
             unplaced: Vec::new(),
             unrestored: Vec::new(),
@@ -672,9 +692,50 @@ impl Activities {
         }
     }
 
-    /// The members of `activity`, in the order they joined.
+    /// The crew of `activity`, in the order they joined: its members, but those of a role apart from the crew (#5434,
+    /// [`Activities::set_apart`]: one who takes a load from another level). The one reading of who is first, second and
+    /// beside in an activity that carries, and of how many carry: nobody apart is ever one of them. Every member when
+    /// the activity has none apart, which is every activity of a kind with no such role. Read as of the last
+    /// [`Activities::recrew`]; after a join or a leave not yet read so, every member.
     pub fn members(&self, activity: Id) -> Option<&[Member]> {
+        let all = self.everyone(activity)?;
+        match self.crews.get(&activity) {
+            Some((n, crew)) if *n == all.len() => Some(crew),
+            _ => Some(all),
+        }
+    }
+
+    /// Every member of `activity`, in the order they joined, those apart from its crew too (#5434): who is in it, who
+    /// may leave it, whom it holds.
+    pub fn everyone(&self, activity: Id) -> Option<&[Member]> {
         self.live.get(&activity).map(|l| l.node.members.as_slice())
+    }
+
+    /// #5434: the roles whose members are apart from their activity's crew, as the world's entries state them (a role's
+    /// `crew: false`), each by its full name. They are members in every other way.
+    pub fn set_apart(&mut self, roles: BTreeSet<Name>) {
+        self.apart = roles;
+        self.recrew();
+    }
+
+    /// Whether `role`'s members are apart from their activity's crew (#5434).
+    pub fn is_apart(&self, role: &Name) -> bool {
+        self.apart.contains(role)
+    }
+
+    /// Reads each live activity's crew again ([`Activities::members`]), after members joined or left. Costs nothing
+    /// in a world whose entries state no role apart.
+    pub fn recrew(&mut self) {
+        self.crews.clear();
+        if self.apart.is_empty() {
+            return;
+        }
+        for (id, l) in &self.live {
+            let all = &l.node.members;
+            if let Some(crew) = crew_of(all, &self.apart) {
+                self.crews.insert(*id, (all.len(), crew));
+            }
+        }
     }
 
     /// The other body this member is walking into position to touch. A shared activity

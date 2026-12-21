@@ -4397,3 +4397,60 @@ fn a_carry_keeps_its_floor_on_its_node_and_clears_one_another_carry_left() {
     carry.keep_floor(&mut tree, 2_000).unwrap();
     assert_eq!(said(&tree), Some(Vec::new()), "the one left is cleared");
 }
+
+/// #5434: who is a crew's front, back and sides when a member apart from the crew (one who takes the load from
+/// another level) is among its members. Whenever it joined (first, between the ends, last), the crew is every other
+/// member in the order they joined: the one apart is never first, second or a side, and the crew's size leaves it
+/// out. With nobody apart there is nothing to leave out. The same reading for a crate handed up to a loft: two below
+/// and one above are a crew of two. Main has no such reading: a member is a carrier by its place in the list.
+#[test]
+fn a_member_apart_from_the_crew_is_never_its_front_back_or_side() {
+    use replica::activity::Member;
+    let mut mint = Minter::new(Scope([0x54; 16]));
+    let mut id = || mint.mint().expect("an id");
+    let mut member = |role: &str| Member {
+        role: n(role),
+        body: id(),
+        soul: id(),
+        link: id(),
+        intent: id(),
+    };
+    let (front, back, side, stay, other) = (
+        member("souls:carry-front"),
+        member("souls:carry-back"),
+        member("souls:carry-side"),
+        member("test:stay"),
+        member("test:stay"),
+    );
+    let apart = std::collections::BTreeSet::from([n("test:stay")]);
+    let crew = |joined: &[&Member]| {
+        let all: Vec<Member> = joined.iter().map(|m| (*m).clone()).collect();
+        crate::activity::crew_of(&all, &apart)
+            .unwrap_or(all)
+            .into_iter()
+            .map(|m| m.body)
+            .collect::<Vec<Id>>()
+    };
+    let want = vec![front.body, back.body, side.body];
+    for joined in [
+        vec![&stay, &front, &back, &side],
+        vec![&front, &stay, &back, &side],
+        vec![&front, &back, &stay, &side, &other],
+        vec![&front, &back, &side, &stay],
+        vec![&front, &back, &side],
+    ] {
+        assert_eq!(crew(&joined), want);
+    }
+    // Two below and one above: a crew of two, whatever the order.
+    assert_eq!(crew(&[&front, &stay, &back]), vec![front.body, back.body]);
+    assert_eq!(
+        crew(&[&stay]),
+        Vec::<Id>::new(),
+        "one apart alone carries nothing"
+    );
+    let all = vec![front.clone(), back.clone()];
+    assert!(
+        crate::activity::crew_of(&all, &apart).is_none(),
+        "nobody apart"
+    );
+}

@@ -1386,6 +1386,31 @@ fn carry_ground(tree: &Tree, rules: &Rules, kind: &Name, place: Id) -> Id {
     place
 }
 
+/// #5434: the roles whose members are apart from their activity's crew, by full name (`<namespace>:<role>`, as
+/// `activity_kinds` names a role): each role of an entry that states `crew: false`. Such a member takes a crew's load
+/// from where it stands, on another level; it is never the crew's front, back or side and is not counted in its size
+/// ([`Activities::members`]). No kind and no role is named here: the entries say which.
+fn apart_roles(entries: &Json) -> BTreeSet<Name> {
+    let mut out = BTreeSet::new();
+    for (_, e) in entries.obj().unwrap_or(&[]) {
+        let (Some(kind), Some(roles)) = (
+            e.get("kind").and_then(Json::str),
+            e.get("roles").and_then(Json::obj),
+        ) else {
+            continue;
+        };
+        let ns = kind.split_once(':').map_or("world", |(n, _)| n);
+        for (role, v) in roles {
+            if v.get("crew") == Some(&Json::Bool(false))
+                && let Some(name) = Name::new(&format!("{ns}:{role}"))
+            {
+                out.insert(name);
+            }
+        }
+    }
+    out
+}
+
 /// #8784: the one node every one of `members` with a body stands on (where [`stands`] reads it: a seated or riding one
 /// on the node its place is on); None when they stand on several, or none has a body.
 fn one_node(c: &Controller, members: &[replica::activity::Member]) -> Option<Id> {
@@ -2324,6 +2349,8 @@ impl Engine {
         self.activities.slot_points = Some(self.slot_points());
         self.held_boxes = crate::assembly::held_box_kinds(entries);
         self.closed = crate::assembly::closed_kinds(entries);
+        // #5434: the roles apart from their activity's crew, as the entries state them.
+        self.activities.set_apart(apart_roles(entries));
         self.loads = stated.loads;
         self.grips = stated.grips;
         self.raise_specs = stated.raises;
@@ -2946,7 +2973,7 @@ impl Engine {
                     Left::Again => {}
                     _ if self
                         .activities
-                        .members(activity)
+                        .everyone(activity)
                         .is_some_and(|ms| ms.iter().any(|x| x.soul == m.soul)) => {}
                     _ => {
                         self.withdraw_kept.remove(&(activity, m.soul));
@@ -2985,6 +3012,7 @@ impl Engine {
             Activities::restore(self.header.clone(), self.rules.clone(), kinds, live, c)?;
         // #8935: the activities' rules are now a copy of the engine's, with the hands `held_in_hands` filled there.
         self.held_filled[1] = self.held_filled[0].clone();
+        self.activities.set_apart(apart_roles(&self.entries));
         // #6370: an activity that could not take its claims again ends alone at the first tick; a node that did not
         // read is left in the tree, its linked members let go from the first tick as from a withdrawn kind's (#7728,
         // [`Engine::withdraw_members`]). Each is named here.
@@ -3063,7 +3091,10 @@ impl Engine {
             .then(|| self.member_tree(live))
             .transpose()?;
         self.told = None;
+        // #5434: each activity's crew as its members are now, before the act and after it.
+        self.activities.recrew();
         let r = self.act_on(current.as_ref().unwrap_or(live), c, slots, town, a, now);
+        self.activities.recrew();
         // #8833: the place to stand this act's own refusal named, if it named one: made as it was refused, and gone
         // with this call.
         let place = self.told.take();
@@ -3145,7 +3176,7 @@ impl Engine {
             )
             && self
                 .activities
-                .members(activity)
+                .everyone(activity)
                 .is_some_and(|ms| ms.iter().any(|m| m.body == a.body))
         {
             let held = crate::assembly::in_slot(live, activity, sim::activity::carry::SLOT);
@@ -3195,7 +3226,7 @@ impl Engine {
         if matches!(a.verb, Verb::Join | Verb::Accept)
             && let Some(child) = a.target
             && steps::member_parent(&tree, child).is_some()
-            && !e.members(child).is_some_and(|ms| {
+            && !e.everyone(child).is_some_and(|ms| {
                 ms.iter()
                     .any(|m| (m.soul, m.body, m.intent) == (a.soul, a.body, a.id))
             })
@@ -3268,11 +3299,30 @@ impl Engine {
                 let activity = target("join-needs-an-activity")?;
                 // A resent join is answered from the node (#5372), before the checks below.
                 let resent = e
-                    .members(activity)
+                    .everyone(activity)
                     .is_some_and(|ms| ms.iter().any(|m| m.intent == a.id));
                 // 0.135 C5: nobody joins a crew while its load is lifted; a replacement joins at a set-down. #7128:
                 // nor while its lift or landing is being written, so a landing's holders are the crew it was lifted by.
+                // #5434: but one of a role apart from the crew (it takes the load from another level) joins a crew
+                // that is lifted: it is no carrier, and the lift's holders stay the crew it was lifted by. Not while
+                // the crew's part is on a way in or back (`crew.setting-in`): who holds along that way is settled as
+                // it begins.
+                let stay = e.is_apart(&role);
                 if !resent
+                    && stay
+                    && (self.set_held.contains_key(&activity)
+                        || self.walk_back.iter().any(|(crew, ..)| *crew == activity))
+                {
+                    return Err(refusal(
+                        "crew.setting-in",
+                        format!(
+                            "{} is setting its part in; next: join when the part is seated or back in its hands",
+                            show(activity)
+                        ),
+                    ));
+                }
+                if !resent
+                    && !stay
                     && carrying(
                         &self.carries,
                         &self.carry_commits,
@@ -3291,6 +3341,14 @@ impl Engine {
                     // seat stands on.
                     let at = |b: Id| join_place(&*c, &*slots, b);
                     let apart = match (at(opener), at(a.body)) {
+                        // #5434: one apart from the crew stands on another level: how far it is from the opener in
+                        // the opener's floor's frame, height included.
+                        _ if stay => c.body(opener).zip(c.body(a.body)).and_then(|(o, m)| {
+                            let ground = sim::index::place_of(o).0;
+                            let (p, q) = (feet_on(&tree, ground, o)?, feet_on(&tree, ground, m)?);
+                            let d = [q.x - p.x, q.y - p.y, q.z - p.z].map(i128::from);
+                            Some((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).isqrt())
+                        }),
                         (Some((n0, p0)), Some((n1, p1))) if n0 == n1 => {
                             let (dx, dz) = (i128::from(p1[0] - p0[0]), i128::from(p1[1] - p0[1]));
                             Some((dx * dx + dz * dz).isqrt())
@@ -3474,7 +3532,7 @@ impl Engine {
                 if self.carry_commits.contains_key(&activity)
                     && self
                         .activities
-                        .members(activity)
+                        .everyone(activity)
                         .is_some_and(|m| m.iter().any(|m| m.body == a.body))
                 {
                     self.carry_commits.remove(&activity);
@@ -3492,7 +3550,7 @@ impl Engine {
                 if self.raising.contains_key(&activity)
                     && self
                         .activities
-                        .members(activity)
+                        .everyone(activity)
                         .is_some_and(|m| m.iter().any(|m| m.body == a.body))
                 {
                     let step = self.raise_parked(activity).then_some(Verb::Lower);
@@ -3501,7 +3559,7 @@ impl Engine {
                 // A return can wait for another worker to move. Keep a member's leave
                 // on the original request until the load is safely back in the crew's hands.
                 if self.asm.as_ref().is_some_and(|s| s.returning(activity))
-                    && self.activities.members(activity).is_some_and(|members| {
+                    && self.activities.everyone(activity).is_some_and(|members| {
                         members.iter().any(|m| m.body == a.body && m.soul == a.soul)
                     })
                 {
@@ -4739,7 +4797,7 @@ impl Engine {
         };
         let member = self
             .activities
-            .members(activity)
+            .everyone(activity)
             .is_some_and(|m| m.iter().any(|m| m.body == body));
         if !member || side_goes_on(carry, body).is_some() {
             return BTreeSet::new();
@@ -5046,7 +5104,7 @@ impl Engine {
         // One who is not a member of the carry leaves nothing it holds.
         if !self
             .activities
-            .members(activity)
+            .everyone(activity)
             .is_some_and(|m| m.iter().any(|m| m.body == body))
         {
             return Ok(());
@@ -5279,7 +5337,18 @@ impl Engine {
             .filter_map(|(ground, carrier)| {
                 // #9122: where it stands, in the crew's ground's frame, whatever node it stands on.
                 let feet = stands_on(tree, c, ground, carrier.body).ok()?;
-                Some(crate::assembly::Carrier { feet, ..carrier })
+                // #5434: one that does not stand on a floor (seated, or carried along a link: a ladder, a stair's
+                // run) reaches nothing.
+                let stands = c.body(carrier.body).is_some_and(|m| {
+                    m.pose.frame.slot.is_none()
+                        && matches!(m.pose.support, replica::pose::Support::Surface { .. })
+                }) && !c.carried(carrier.body);
+                let reach = crate::assembly::reach_standing(stands, carrier.reach);
+                Some(crate::assembly::Carrier {
+                    feet,
+                    reach,
+                    ..carrier
+                })
             })
             .collect()
     }
@@ -5466,6 +5535,7 @@ impl Engine {
         now: Micros,
     ) {
         let versions = &town.versions;
+        self.activities.recrew();
         self.landed.clear();
         if !self.steered.is_empty() {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
@@ -6701,7 +6771,7 @@ impl Engine {
         for activity in self.activities.ids() {
             let member = self
                 .activities
-                .members(activity)
+                .everyone(activity)
                 .is_some_and(|m| m.iter().any(|m| m.body == body));
             if !member {
                 continue;
@@ -6893,7 +6963,7 @@ impl Engine {
         let mut again = false;
         let Some(m) = self
             .activities
-            .members(activity)
+            .everyone(activity)
             .and_then(|ms| ms.iter().find(|m| m.soul == soul))
             .cloned()
         else {
@@ -8897,7 +8967,7 @@ impl Engine {
     /// the node it is under (a part it holds where it stands). `None` when `body` is no member of it. A member is
     /// never asked the hiding rule about these ([`Act::named`]): laying down what it holds stays free.
     pub fn held_by_crew_of(&self, tree: &Tree, activity: Id, body: Id) -> Option<Vec<Id>> {
-        let members = self.activities.members(activity)?;
+        let members = self.activities.everyone(activity)?;
         if !members.iter().any(|m| m.body == body) {
             return None;
         }
@@ -9399,7 +9469,7 @@ impl Engine {
         };
         let Some(m) = self
             .activities
-            .members(activity)
+            .everyone(activity)
             .and_then(|ms| ms.iter().find(|m| m.body == follower).cloned())
         else {
             return;
@@ -9588,7 +9658,7 @@ impl Engine {
     /// Whether `body` is a member of `activity` now.
     fn member(&self, activity: Id, body: Id) -> bool {
         self.activities
-            .members(activity)
+            .everyone(activity)
             .is_some_and(|m| m.iter().any(|m| m.body == body))
     }
 
@@ -9877,7 +9947,7 @@ impl Engine {
         };
         let Some(soul) = self
             .activities
-            .members(activity)
+            .everyone(activity)
             .and_then(|m| m.iter().find(|m| m.body == body))
             .map(|m| m.soul)
         else {
@@ -10006,7 +10076,7 @@ impl Engine {
             .ids()
             .into_iter()
             .filter(|a| self.is_crew(live, *a))
-            .filter_map(|a| self.activities.members(a))
+            .filter_map(|a| self.activities.everyone(a))
             .flat_map(|m| m.iter().map(|m| m.body))
             .collect();
         for (_, leader, follower, _, beside) in self.following() {
@@ -12479,6 +12549,68 @@ mod one_frame_tests {
             (at[0] - there.x).abs() <= 10 && (at[1] - there.z).abs() <= 10,
             "placed where it is: {at:?} {there:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod apart_tests {
+    use super::*;
+    use crate::assembly::{Carrier, HOLD_BELOW, out_of_reach, reach_standing};
+
+    /// #5434: the roles apart from a crew are the ones the entries say (`crew: false`), by full name. Content's carry
+    /// states one, its `stay`; no other role of it is apart.
+    #[test]
+    fn the_entries_say_which_roles_are_apart_from_the_crew() {
+        let path = format!(
+            "{}/../../../content/kinds/construction/carry.json",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let carry = replica::rules::json::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let other = replica::rules::json::parse(
+            r#"{"kind":"test:talk","roles":{"a":{"need":"required"},"b":{"crew":true}}}"#,
+        )
+        .unwrap();
+        let entries = Json::Obj(vec![("carry".into(), carry), ("talk".into(), other)]);
+        let stay = Name::new("mars:stay").unwrap();
+        assert_eq!(apart_roles(&entries), BTreeSet::from([stay]));
+    }
+
+    /// #5434: how far down a member reaches, and who reaches nothing. A member standing on a deck 2.4 m up, 0.3 m
+    /// from a hold: a hold 0.4 m below its feet is reached; one 0.5 m below, and one 1 m below, are refused
+    /// `part.grip-out-of-reach` (main: any hold below the feet passed). One that does not stand on a floor (seated, on
+    /// a ladder) reaches no hold at any height. A member on the ground under the same hold reaches it as before.
+    #[test]
+    fn a_hold_half_a_metre_below_the_feet_is_out_of_reach_and_one_not_standing_reaches_nothing() {
+        const M: i64 = 1_000_000;
+        let body = Id::new(Scope([0x54; 16]), 1).unwrap();
+        let on_deck = |reach: i64| Carrier {
+            body,
+            feet: Vec3::new(300_000, 2_400_000, 0),
+            reach,
+            grip: Vec3::ZERO,
+            hands: None,
+        };
+        let hold_at = |y: i64| (Vec3::new(0, y, 0), replica::pose::Quat::IDENTITY);
+        let stands = on_deck(reach_standing(true, 2 * M));
+        assert!(out_of_reach(&[stands], hold_at(2_400_000 - 400_000)).is_ok());
+        assert!(out_of_reach(&[stands], hold_at(2_400_000 + M)).is_ok());
+        for below in [HOLD_BELOW, M] {
+            let r = out_of_reach(&[stands], hold_at(2_400_000 - below)).unwrap_err();
+            assert_eq!(r.name, "part.grip-out-of-reach");
+            assert!(r.detail.contains("below the feet"), "{}", r.detail);
+        }
+        let seated = on_deck(reach_standing(false, 2 * M));
+        for y in [2_000_000, 2_400_000, 3_000_000] {
+            let r = out_of_reach(&[seated], hold_at(y)).unwrap_err();
+            assert_eq!(r.name, "part.grip-out-of-reach");
+            assert!(r.detail.contains("reaches no hold"), "{}", r.detail);
+        }
+        let below = Carrier {
+            feet: Vec3::new(300_000, 0, 0),
+            ..stands
+        };
+        assert!(out_of_reach(&[below], hold_at(1_900_000)).is_ok());
+        assert!(out_of_reach(&[below], hold_at(2_100_000)).is_err());
     }
 }
 
