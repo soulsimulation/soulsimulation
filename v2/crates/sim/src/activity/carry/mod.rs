@@ -1871,7 +1871,40 @@ fn sweep_met(path: &[Xz], fixed: &Fixed, load: &Load, span: i64) -> R<Result<u64
 /// end on the way, both ends moving together, clear of `fixed` but the outlines in `but` and those wholly above or
 /// below it, as it is held ([`Load::as_held`]); else `carry-load-blocked`, naming where.
 pub fn way(fixed: &Fixed, load: &Load, from: (Xz, Xz), to: (Xz, Xz), but: &[Quad]) -> R<()> {
+    way_by(fixed, load, from, to, but, true)
+}
+
+/// TRIAL (#6034): how many outlines of the load's own material [`way`] has asked for.
+pub static OWN_ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The own outline of a load held askew, its carriers' node between `front` and `back`; none for one that lies along
+/// or across their line (its bounds are its outline) or that is turned off level.
+fn askew(load: &Load, front: Xz, back: Xz) -> R<Option<Quad>> {
+    let node = Carry::pose_at(
+        Vec3::new(front[0], 0, front[1]),
+        Vec3::new(back[0], 0, back[1]),
+        load.carried,
+    )?;
+    level_outline(load, node)
+}
+
+/// [`way`], by the load's own outline where its bounds meet something and it is held askew (`own`), or by its bounds
+/// alone.
+pub fn way_by(
+    fixed: &Fixed,
+    load: &Load,
+    from: (Xz, Xz),
+    to: (Xz, Xz),
+    but: &[Quad],
+    own: bool,
+) -> R<()> {
+    let real = load;
     let (load, band) = load.as_held()?;
+    // Its bounds are wider than itself only when it is held askew: more than a micrometre on both sides.
+    let h = real.half;
+    let square = (load.half_length - h.x).abs() + (load.half_width - h.z).abs() <= 2
+        || (load.half_length - h.z).abs() + (load.half_width - h.x).abs() <= 2;
+    let own = own && !square;
     let moved = |a: Xz, b: Xz| len([b[0] - a[0], b[1] - a[1]]);
     let far = moved(from.0, to.0).max(moved(from.1, to.1));
     let n = far.div_euclid(SWEEP_STEP) + 1;
@@ -1882,7 +1915,27 @@ pub fn way(fixed: &Fixed, load: &Load, from: (Xz, Xz), to: (Xz, Xz), but: &[Quad
     for k in 1..=n {
         let q = outline(between(from.0, to.0, k), between(from.1, to.1, k), &load);
         if let Some((f, span)) = fixed.hit_span(&q, band, but) {
-            return refuse("carry-load-blocked", met_words("load", &q, band, f, span));
+            if !own {
+                return refuse("carry-load-blocked", met_words("load", &q, band, f, span));
+            }
+            // Its far corner swings further than its carriers walk: as many more samples since the last one.
+            let reach = len([real.half.x, real.half.z]);
+            let half = len([from.0[0] - from.1[0], from.0[1] - from.1[1]]).max(2) / 2;
+            let more = 1 + reach.div_euclid(half);
+            for j in 1..=more {
+                let i = (k - 1) * more + j;
+                let at = |a: Xz, b: Xz| {
+                    let d = scale([b[0] - a[0], b[1] - a[1]], i, n * more);
+                    [a[0] + d[0], a[1] + d[1]]
+                };
+                OWN_ASKED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(q) = askew(real, at(from.0, to.0), at(from.1, to.1))? else {
+                    return refuse("carry-load-blocked", met_words("load", &q, band, f, span));
+                };
+                if let Some((f, span)) = fixed.hit_span(&q, band, but) {
+                    return refuse("carry-load-blocked", met_words("load", &q, band, f, span));
+                }
+            }
         }
     }
     Ok(())
@@ -2260,7 +2313,7 @@ pub fn step_way(
 ) -> R<()> {
     way(fixed, load, from, to, but)?;
     let (plan, _) = load.as_held()?;
-    let now = fixed.hits(&outline(to.0, to.1, &plan));
+    let now = fixed.hits(&askew(load, to.0, to.1)?.unwrap_or(outline(to.0, to.1, &plan)));
     but.retain(|q| now.contains(q));
     Ok(())
 }
@@ -3326,7 +3379,9 @@ impl Carry {
         let [was, (p, o)] = self.step_samples(at, (c, q))?;
         let mut first = None;
         if self.began_in.is_none() {
-            let boxes = fixed.hits(&outline(from.0, from.1, &plan));
+            let boxes = fixed.hits(
+                &askew(&self.load, from.0, from.1)?.unwrap_or(outline(from.0, from.1, &plan)),
+            );
             let mut deep = Vec::with_capacity(boxes.len());
             for f in &boxes {
                 deep.push(depth_in(fixed, &self.load, was, f)?);

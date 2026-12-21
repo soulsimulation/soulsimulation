@@ -160,7 +160,12 @@ tests_worldd_nightly() {
   [[ $(printf '%s\n' "$names" | grep -c .) == "$attrs" ]] ||
     { echo "v2: $attrs edit_served tests marked nightly, but their names were not all read" >&2; return 1; }
   # shellcheck disable=SC2086 # one filter per name
-  step tests-worldd-nightly cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture i8143_a_two_span
+  local bad=0
+  step trial-own cargo test -p sim --release --locked --test t6034_own_outline -- --nocapture --test-threads=1 || bad=1
+  step trial-sim cargo test -p sim --release --locked --lib activity:: || bad=1
+  step trial-served cargo test -p worldd --release --locked --test carry_served || bad=1
+  step tests-worldd-nightly cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture i8143_a_two_span || bad=1
+  return $bad
 }
 # The served slot exits (#5669, #5695): each test a served world of its own, one at a time, about 14 minutes in all.
 # Daily and manual full runs only, on a leg of its own (worldd-slots): on the worldd leg, after its 30 minutes of tests,
