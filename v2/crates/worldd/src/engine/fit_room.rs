@@ -326,7 +326,25 @@ mod tests {
             resources: vec![leg("souls:leg-left"), leg("souls:leg-right")],
         };
         let mut c = Controller::new();
-        c.add_built(family, seated, Build::STANDARD).unwrap();
+        c.add_built(family.clone(), seated, Build::STANDARD)
+            .unwrap();
+        let mut with_walker = Controller::new();
+        with_walker
+            .add_built(family.clone(), seated, Build::STANDARD)
+            .unwrap();
+        let walker = Id::new(replica::ids::Scope([0x97; 16]), 2).unwrap();
+        let standing = floor
+            .place_built(
+                walker,
+                on_ground,
+                Vec3::ZERO,
+                Quat::IDENTITY,
+                Build::STANDARD,
+            )
+            .unwrap();
+        with_walker
+            .add_built(family, standing, Build::STANDARD)
+            .unwrap();
         let lying = load.lying((Vec3::ZERO, Quat::IDENTITY)).unwrap();
         let sweep = Sweep::new(&load, load.held().unwrap(), [lying, lying]).unwrap();
         let fit = |places_at: &PlacesAt| {
@@ -339,6 +357,22 @@ mod tests {
             fit(&Default::default()),
             Err(InWay::Unread(sitter)),
             "read as before: held up wherever it sits"
+        );
+        // #8717: one of the crew walks up to it as well: it is named as in the way of that member, who is not to blame.
+        let here = at(Some(Vec3::ZERO));
+        let path = |id| {
+            let to = *with_walker.body(id)?;
+            let mut from = to;
+            if id == walker {
+                from.pose.position.x += 3_000_000;
+            }
+            Some([from, to])
+        };
+        let body = |id| body_path(tree, ground, &with_walker, &path, id, Some(&here));
+        let crew = [(walker, body(walker).unwrap())];
+        assert_eq!(
+            others(&body, &with_walker, &[walker], &crew, &sweep, &here),
+            Err(InWay::Crew(walker, sitter))
         );
         assert_eq!(
             fit(&at(Some(Vec3::ZERO))),

@@ -5981,6 +5981,11 @@ mod tests {
         assert_eq!(c.body(back).unwrap().pose.position, step.from);
         assert_eq!(world.asm.refused.len(), 1);
         assert_eq!(world.asm.refused[0].2.name, WAY_BLOCKED);
+        // #8717: the refusal states who came in the way, never the member who would have moved.
+        let why = world.asm.refused[0].2.clone();
+        let tested = world.asm.tested(world.crew, &why);
+        assert_eq!(tested, Some(Tested::Body(visitor)), "{why:?}");
+        assert!(why.detail.ends_with(&show(visitor)), "{why:?}");
         assert_eq!(world.asm.stopped.len(), 1);
         assert!(!world.asm.setting.contains_key(&world.crew));
 
