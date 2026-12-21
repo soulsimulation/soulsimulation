@@ -1247,6 +1247,13 @@ impl Stalls {
         self.stalled.get(&activity)?.given_up.clone()
     }
 
+    /// [`Assembly::ask_again`]: its time stays up, so the next put let begin is again the last one asked.
+    fn ask_again(&mut self, activity: Id) {
+        if let Some(s) = self.stalled.get_mut(&activity) {
+            s.given_up = None;
+        }
+    }
+
     fn ended(&mut self, activity: Id) {
         self.stalled.remove(&activity);
         self.least.remove(&activity);
@@ -5113,6 +5120,11 @@ impl Assembly {
         self.stalls.given_up(activity)
     }
 
+    /// Crew `activity`'s set-down was refused, so it still holds its part: a put given up is asked again.
+    pub(crate) fn ask_again(&mut self, activity: Id) {
+        self.stalls.ask_again(activity);
+    }
+
     /// Crew `activity` is counted no more: its carry is broken off, and that sets the part down.
     pub(crate) fn unstalled(&mut self, activity: Id) {
         self.stalls.stalled.remove(&activity);
@@ -5122,7 +5134,7 @@ impl Assembly {
     /// part down, `joins` the build's members then. What the build says of it from now on is returned: it names what
     /// would have it tried again.
     /// `stood`: where the body the reason names stood at that refusal (#8717 part 2), as the body controller has it.
-    /// None for one of the crew's own carriers: nothing sends it anywhere, so its move is not waited for. With neither
+    /// None for one of the build's own members: nothing sends it anywhere, so its move is not waited for. With neither
     /// a thing nor such a body it is tried again [`TRIED_AGAIN_AFTER`] `now`.
     pub(crate) fn skip(
         &mut self,
@@ -5189,8 +5201,8 @@ impl Assembly {
     /// The places of `plan` to be tried again (#8717 part 1b) are passed over no more: one whose named thing is gone
     /// or is not where it was (its parent, slot or pose), one whose body in the way (part 2) is gone or stands
     /// [`MOVED_OFF`] or more from where it stood (`body_at`: where a body stands now), and any when a member has joined
-    /// since (`joins`: the build's members now). One whose reason names neither a thing nor a body, or one of its own
-    /// crew, is tried again a minute on, so no place is given up for good. Never by the ground's version. A plan that is gone keeps nothing.
+    /// since (`joins`: the build's members now). One whose reason names neither a thing nor a body, or one of the
+    /// build's own members, is tried again a minute on, so no place is given up for good. Never by the ground's version. A plan that is gone keeps nothing.
     pub(crate) fn retry_skipped(
         &mut self,
         tree: &Tree,
@@ -5503,6 +5515,12 @@ mod tests {
         assert_eq!(asm.given_up(crew), None, "asked once more");
         asm.turned_back(crew, 67 * s, walker.clone(), at);
         assert_eq!(asm.given_up(crew), Some((walker.clone(), at)));
+        // Its set-down is refused: it is asked again at once, and given up again only when that one is turned back.
+        asm.ask_again(crew);
+        assert_eq!(asm.given_up(crew), None, "its set-down was refused");
+        asm.let_begin(crew, 68 * s);
+        asm.turned_back(crew, 69 * s, walker.clone(), at);
+        assert_eq!(asm.given_up(crew), Some((walker.clone(), at)));
         asm.ended(crew);
         assert_eq!(asm.given_up(crew), None, "another crew's hands");
         // A post after a passer-by has its own ten seconds, not the passer-by's.
@@ -5644,10 +5662,10 @@ mod tests {
         assert!(w.asm.skipped(plan, slot).is_none(), "it has walked off");
     }
 
-    /// #8717: a place passed over for one of the crew's own carriers, which nothing sends anywhere, names that carrier
-    /// and is tried again a minute later, not once the carrier has moved.
+    /// #8717: a place passed over for one of the build's own members, which nothing sends anywhere, names that member
+    /// and is tried again a minute later, not once the member has moved.
     #[test]
-    fn a_place_passed_over_for_the_crews_own_carrier_is_tried_again_a_minute_later() {
+    fn a_place_passed_over_for_a_member_of_the_build_is_tried_again_a_minute_later() {
         let at = Vec3::new(8_000_000, 0, 3_000_000);
         let mut w = PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor);
         let (plan, slot) = (w.ground, 7);

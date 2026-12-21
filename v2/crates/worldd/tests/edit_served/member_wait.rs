@@ -98,6 +98,15 @@ fn a_body_that_stays_in_the_way_is_waited_for_a_minute_and_the_place_tried_again
     waits("member-wait-body-stays", Some((Blocker::Body, clear)));
 }
 
+/// #8717, the body beside the way is a member of the build and none of the crew that holds the part: it joins while they
+/// wait. It holds nothing and nothing sends it anywhere, so its move is not waited for: the build says the place is passed
+/// over until a minute has passed, and takes the part up again a minute on, with that member still where it stood.
+#[test]
+fn a_member_outside_the_crew_who_stays_in_the_way_has_the_place_tried_again_a_minute_later() {
+    let clear = waits("member-wait-clear-l", None);
+    waits("member-wait-member-stays", Some((Blocker::Body, clear)));
+}
+
 /// #8717 part 2, a thing that can be carried away stands beside the way and nobody takes it: a minute of world time
 /// from the first refusal the part is set down and the place passed over until that thing is moved. It is not taken up
 /// again while the thing stands. When the thing is taken away the place is tried again and the part is seated.
@@ -742,6 +751,33 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     assert_eq!(in_slot(live.tree(), site, target), None);
                     assert_eq!(body_at(&w, stranger), stood, "the body was not moved");
                     replayed_state(&w, &live);
+                    return blocked_by.expect("a blocked build").1;
+                }
+                if tag.ends_with("-member-stays") {
+                    let got = stranger_hand.act("activity:join", parent, BTreeMap::new());
+                    assert_eq!(got.kind, 1, "{got:?}");
+                    let passed =
+                        passed_over_in(&w, parent, stock, &mut || world_since(&w, blocked_at), tag);
+                    assert!(
+                        passed
+                            .words
+                            .contains("is passed over until a minute has passed"),
+                        "{passed:?}"
+                    );
+                    assert_eq!((passed.tested, passed.body), (Some(1), Some(stranger)));
+                    let from = world_tick(&w);
+                    while where_is(&w, stock).0 == Some(w.ground) {
+                        assert_eq!(body_at(&w, stranger), stood, "nothing sent it anywhere");
+                        assert!(
+                            world_since(&w, from) < Duration::from_secs(90),
+                            "{tag}: taken up again a minute on: {:?}",
+                            said_on(&w, parent)
+                        );
+                        pass(&w, Duration::from_millis(250));
+                    }
+                    let after = world_since(&w, from);
+                    eprintln!("{tag}: taken up again {after:?} after it was passed over");
+                    assert!(after >= Duration::from_secs(50), "{after:?}");
                     return blocked_by.expect("a blocked build").1;
                 }
                 if tag.ends_with("-stays") {
