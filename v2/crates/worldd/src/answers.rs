@@ -12542,6 +12542,7 @@ pub fn start<S: Storage + 'static>(
                         // #8844: a body seated in a place its thing lists no point for is where the engine's entries
                         // put it, as they are at each tick: a kind a creator re-places is read at once.
                         b.runner.slot_points = c.engine.as_ref().map(Engine::slot_points);
+                        b.runner.controller.slot_points = b.runner.slot_points.clone();
                         let at = body_start;
                         b.begin(at);
                         // A free-running clock waits at most a tenth of a tick for each planner batch (K18b); a
@@ -18725,6 +18726,7 @@ mod commit_verdict_tests {
                 has: sim::routes::HANDS,
                 crossing: None,
                 rise: None,
+                held_at: None,
             })
             .collect();
         let maps = PartMaps {

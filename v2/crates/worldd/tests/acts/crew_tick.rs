@@ -201,6 +201,7 @@ fn started(world: fn() -> Replica, at: Vec<(Id, Vec3)>, store: Mem, tick_us: u64
             path: std::path::PathBuf::new(),
         },
         sequences: BTreeMap::new(),
+        seated: false,
     }
 }
 
