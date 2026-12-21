@@ -28,13 +28,16 @@ import type { CoverFact } from '../gen-mesh/ground-cover-recipe.ts';
 import { kindState, type Fields } from './source/kinds-state.ts';
 import { setHeldKindResolver } from './held-kind.ts';
 import { deckSlide, forgetText, showText } from '../gen-mesh/kits/slide.ts';
+import { boardOf, boardWords } from './board-words.ts';
+/** A link's Soul end as the stream writes it (`<scope>.<n>`), as a body names its Soul (`soul-<scope>-<n>`). */
+const soulKey = (end: string) => `soul-${end.replace('.', '-')}`;
 import { followedText, type Follow, type FollowKind } from './followed-text.ts';
 export { heldKindOf } from './held-kind.ts';
 
 /** The reader's node record, the fields read here (v2/web/src/source/source.ts NodeRec). */
 type NodeLike = { id: string; kind: string; parent: string | null; pos?: [number, number, number]; rot?: [number, number, number, number];
   def?: string; defBodies?: [string,string][]; slot?: number | null; slots?: number[][]; soul?: string | null; origin?: string; defines?: string; entry?: Uint8Array; tint?: [string, number][];
-  line?: number[][]; lineWidth?: number; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null>; links?: [string, string][]; solids?: number[][]; gone?: true };
+  line?: number[][]; lineWidth?: number; outline?: number[][]; fields?: Record<number, unknown>; texts?: Record<number, string | null>; links?: [string, string][]; solids?: number[][]; gone?: true; name?: string | null };
 type Msg = { t: 'part'; p: { nodes: NodeLike[]; removed: string[] } } | { t: 'snapshot'; s: { nodes: NodeLike[]; removed: string[] } } | { t: string };
 type Json = Record<string, unknown>;
 
@@ -114,6 +117,8 @@ const IDENT = /^[a-z][a-z0-9_]*$/;
 function shown(shows: unknown, state: Json): { key: string; follow?: Follow; slide?: number } | null {
   if (typeof shows === 'string') return obj(state[shows])?.type === 'text' ? { key: shows } : null;
   const s = obj(shows);
+  // #8654: a live board: its words are kept under `board` (board-words.ts makes them)
+  if (s && obj(s.board)) return { key: 'board' };
   // #9129: one slide of a deck this thing holds: its words are kept under the deck's field; `slide` is the number of the
   // int field that says which
   if (s && !('link' in s) && typeof s.field === 'string' && obj(state[s.field])?.type === 'text') {
@@ -146,7 +151,8 @@ export function followKind(entry: Json): FollowKind {
   const follows = (Array.isArray(faces) ? faces : []).flatMap((v) => { const s = shown(obj(v)?.shows, state); return s?.follow ? [s.follow] : []; })
     .filter((f, i, all) => all.findIndex((g) => g.key === f.key) === i);
   const decks = Object.fromEntries((Array.isArray(faces) ? faces : []).flatMap((v) => { const s = shown(obj(v)?.shows, state), n = s && !s.follow ? obj(state[s.key])?.n : undefined; return s?.slide !== undefined && typeof n === 'number' ? [[n, s.slide]] : []; }));
-  return { ...(Object.keys(textFields).length ? { textFields } : {}), ...(follows.length ? { follows } : {}), ...(Object.keys(decks).length ? { decks } : {}) };
+  const board = boardOf(entry);
+  return { ...(Object.keys(textFields).length ? { textFields } : {}), ...(follows.length ? { follows } : {}), ...(Object.keys(decks).length ? { decks } : {}), ...(board ? { board } : {}) };
 }
 /** The def's make, palette and state from the entry's `looks.shape`, with its looks table; null when it has none. */
 function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; state: Json; tags: string[] } | null {
@@ -202,12 +208,12 @@ export function kindDef(full: string, bytes: Uint8Array): { def: StoredDef; mode
   const fields = own ? Object.fromEntries(pictured(entry.state)) : undefined;
   // #5766: the text fields its faces show, by name, with their numbers (a node's `texts` are by number)
   const followed = followKind(entry), following = new Set((followed.follows ?? []).map((f) => f.key));
-  const texts = own ? Object.fromEntries(textFaces(entry).filter((f) => !following.has(f.shows)).map((f) => [f.shows, Number((obj(entry.state)![f.shows] as Json).n)])) : {};
+  const texts = own ? Object.fromEntries(textFaces(entry).filter((f) => !following.has(f.shows) && f.shows !== 'board').map((f) => [f.shows, Number((obj(entry.state)![f.shows] as Json).n)])) : {};
   const plan = !upload && (!shapes.length || g.frame === true) && planPlaces(entry) !== null;
   const cover = coverFact(entry.ground);
   return { def: { ...def, budget: { tris: 0, bytes: 0, textures: 0 }, hash: hashOf(hashable), ref: `${named}@1`, by: 'v2', born: 0 }, model: upload ? upload[1] : null, ...(plan ? { plan: true as const } : {}),
     ...(cover ? { cover } : {}),
-    ...(fields && Object.keys(fields).length ? { fields } : {}), ...(Object.keys(texts).length ? { texts } : {}), ...(followed.textFields || followed.follows || followed.decks ? { follow: followed } : {}),
+    ...(fields && Object.keys(fields).length ? { fields } : {}), ...(Object.keys(texts).length ? { texts } : {}), ...(followed.textFields || followed.follows || followed.decks || followed.board ? { follow: followed } : {}),
     points: Object.fromEntries(Object.entries(obj(entry.points) ?? {}).flatMap(([name, value]) => { const p = obj(value); return p && typeof p.role === 'string' && point(p.at_mm) ? [[name, { role: p.role, at: p.at_mm.map(mm) as [number, number, number] }]] : []; })) };
 }
 
@@ -302,7 +308,7 @@ export class CreatorKinds {
     for (const n of nodes) {
       sourcesChanged ||= this.nodes.get(n.id)?.defBodies !== n.defBodies;
       this.nodes.set(n.id, n);
-      if (this.followers) { if (this.followOf(n.kind)?.follows) this.followers.add(n.id); else this.followers.delete(n.id); }
+      if (this.followers) { const k = this.followOf(n.kind); if (k?.follows || k?.board) this.followers.add(n.id); else this.followers.delete(n.id); }
       if (n.kind.split('@')[0] !== DEFINITION || !n.defines || !n.entry || (this.definers.get(n.id) === n.defines && same(this.read.get(n.id), n.entry))) continue;
       // #7092: a revision the world's appearance binds keeps the world's own entry; the page's build look of that name
       // (take-parts.ts: its bounds, or its looks file without points) never replaces it
@@ -436,9 +442,13 @@ export class CreatorKinds {
     }
     // #9130: a face that follows another thing (a foyer screen, a talk) draws that thing's words as this stream holds
     // them, whichever of the two the layer draws; one lookup a thing a pass, one redraw a face whose words changed
-    for (const id of this.followers ??= new Set([...this.nodes].flatMap(([i, n]) => (this.followOf(n.kind)?.follows ? [i] : [])))) {
-      const n = this.nodes.get(id), follows = !n || n.gone ? undefined : this.followOf(n.kind)?.follows;
-      if (n && follows) for (const f of follows) this.onWords(this.entityOf(id), f.key, followedText(n, f, (o) => this.nodes.get(o), (k) => this.followOf(k)).words);
+    // #8654: and a board draws what the stream holds of its own thing: its links' holders by their bodies' names
+    let names: Map<string, string> | null = null;
+    const nameOf = (end: string) => { if (!names) { names = new Map(); for (const b of this.nodes.values()) if (b.soul && b.name && !b.gone) names.set(b.soul, b.name); } return names.get(soulKey(end)) ?? names.get(this.nodes.get(end)?.soul ?? '') ?? null; };
+    for (const id of this.followers ??= new Set([...this.nodes].flatMap(([i, n]) => { const k = this.followOf(n.kind); return k?.follows || k?.board ? [i] : []; }))) {
+      const n = this.nodes.get(id), kind = !n || n.gone ? undefined : this.followOf(n.kind);
+      if (n && kind?.follows) for (const f of kind.follows) this.onWords(this.entityOf(id), f.key, followedText(n, f, (o) => this.nodes.get(o), (k) => this.followOf(k), nameOf).words);
+      if (n && kind?.board) this.onWords(this.entityOf(id), 'board', boardWords(n, kind.board, nameOf));
     }
     const live = new Set<string>();
     for (const [id, n] of this.nodes) {

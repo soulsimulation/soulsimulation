@@ -176,7 +176,8 @@ test('#5881: one lecture with any aid beside it: each aid shows and clears from 
       for (const f of [show, clear]) assert.deepEqual(f.steps, [{ step: 'move', move: 'point', at: f.steps[0].at, from: 'here' }]);
       assert.deepEqual(show.effects[0], { change: 'set', field, to: { arg: 'words' }, event: 'shown' });
       assert.deepEqual(clear.effects, [{ change: 'set', field, to: null, event: 'cleared' }]);
-      assert.equal(e.looks.shape.faces.filter((f) => f.shows === field).length, 1, `${e.kind} draws ${field}`);
+      // #9130: a display's face may follow a linked thing and show its own words (`else`) while it follows nothing
+      assert.equal(e.looks.shape.faces.filter((f) => f.shows === field || f.shows?.else === field).length, 1, `${e.kind} draws ${field}`);
       assert.deepEqual(speaker.then.slice(0, 2), ['act', 'show:{aid}']);
       assert.deepEqual(speaker.beforeLeave, ['act', 'clear:{aid}', '--wait']);
     }
