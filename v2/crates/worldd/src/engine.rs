@@ -5727,9 +5727,8 @@ impl Engine {
                     let from = carry.ends().ok().flatten();
                     let to = ([f.x, f.z], [k.x, k.z]);
                     let to = carry.held_ends(to).unwrap_or(to);
-                    let places_at = &*places_at.get_or_insert_with(|| {
-                        carry_room::places_at(tr, c, Some(&*points), now)
-                    });
+                    let places_at = &*places_at
+                        .get_or_insert_with(|| carry_room::places_at(tr, c, Some(&*points), now));
                     let done = match self.fixed.get(&carry.ground) {
                         // A new lift, or a tick without controller motion, can still move material.
                         Some(_)
