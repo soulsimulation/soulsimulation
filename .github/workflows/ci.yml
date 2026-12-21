@@ -10,7 +10,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: both, ref: e6d5f18942873fb03a7731360a1dcbb94238cc3e, what: both }
+          - { name: ten, ref: 4c544a5c93391aa66654493cbdd230434c4425b1, what: ten }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -63,3 +63,7 @@ jobs:
           }
           cargo test --release -p worldd --locked --test edit_served --no-run 2>&1 | tail -1; run head
           git checkout -q e397717dbdb9313b576ee352a0d4d532df652535; cargo test --release -p worldd --locked --test edit_served --no-run 2>&1 | tail -1; run before
+      - if: matrix.what == 'ten'
+        working-directory: v2
+        run: |
+          timeout 2400 cargo test --release -p worldd --locked --test edit_served -- --ignored ten_crews_that --nocapture 2>&1 | grep -A5 "^error\|^ten-\|^alone\|^among\|panicked\|^test " | cut -c1-1500 || true
