@@ -5,7 +5,7 @@
 use replica::ids::Id;
 use replica::pose::{Quat, Vec3};
 
-use super::{Load, R, SWEEP_STEP, Xz, between, refusal};
+use super::{Load, R, SWEEP_STEP, Xz, between, pose_refusal};
 
 /// How far apart the levels are at which a leaning load is read against a body, µm.
 const LEVEL: i64 = 100_000;
@@ -25,13 +25,12 @@ pub struct Stands {
 /// The corners of `load`'s box with its carry's node at `node`; two that differ in one bit of their index are the
 /// ends of an edge.
 fn corners(load: &Load, node: (Vec3, Quat)) -> R<[Vec3; 8]> {
-    let pose = |e| refusal("part-pose", format!("{e:?}"));
     let (slot, turn) = load.held()?;
-    let q = node.1.then(turn).map_err(pose)?;
+    let q = node.1.then(turn).map_err(pose_refusal)?;
     let middle = (node.1.rotate(slot))
         .and_then(|v| node.0.plus(v))
         .and_then(|p| p.plus(q.rotate(load.middle)?))
-        .map_err(pose)?;
+        .map_err(pose_refusal)?;
     let mut out = [middle; 8];
     for (k, corner) in out.iter_mut().enumerate() {
         let side = |bit: usize, v: i64| if k & bit == 0 { v } else { -v };
@@ -39,7 +38,7 @@ fn corners(load: &Load, node: (Vec3, Quat)) -> R<[Vec3; 8]> {
         *corner = q
             .rotate(Vec3::new(side(1, h.x), side(2, h.y), side(4, h.z)))
             .and_then(|v| middle.plus(v))
-            .map_err(pose)?;
+            .map_err(pose_refusal)?;
     }
     Ok(out)
 }
