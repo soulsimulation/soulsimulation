@@ -558,6 +558,7 @@ mod tests {
             let part = Part::read(&encode(&part).unwrap()).unwrap();
             tree.apply(&header, &part).expect("applied");
             kept.keep(&tree.seal().expect("sealed"));
+            part
         };
         let has = |bytes: &[u8], id: Id| {
             let id = encode(&id.to_value()).unwrap();
@@ -600,7 +601,47 @@ mod tests {
             link(5, open, token, End::First),
         ];
         let its_own = changes(floor, vec![link(3, floor, open, End::First)]);
-        apply(&mut im.tree, &mut kept, vec![changes(open, ties), its_own]);
+        // #9226: fields that name the floor, which is inside, and the token: rows as an activity's members are, enough
+        // of them for a record of their own (`tree::FIELD_APART`), pairs, one thing alone and a thing with a number.
+        let rows = |named: &[Id]| {
+            let row = |id: &Id| Value::Array(vec![Value::Uint(7), id.to_value(), root.to_value()]);
+            Value::Array(named.iter().map(row).collect())
+        };
+        let many: Vec<Id> = (0..40).map(|n| [root, open][n % 2]).collect();
+        let with = |more: &[Id]| [many.as_slice(), more].concat();
+        let pairs = |a: Value| Value::Array(vec![Value::Array(vec![a, root.to_value()])]);
+        let set = |field, to| Change::Set {
+            node: other,
+            field,
+            to,
+            by: None,
+        };
+        let fields = [
+            set(201, rows(&with(&[floor, token]))),
+            set(202, pairs(token.to_value())),
+            set(203, Value::Array(vec![token.to_value()])),
+            set(204, Value::Array(vec![token.to_value(), Value::Uint(3)])),
+            set(205, rows(&[floor])),
+            set(206, floor.to_value()),
+        ];
+        let first = vec![
+            changes(open, ties),
+            its_own,
+            changes(other, fields.to_vec()),
+        ];
+        apply(&mut im.tree, &mut kept, first);
+        // What `copy` has of the field `n` that names them.
+        let field = |copy: &sync::Copy, n: u64| {
+            let held = copy.reach().unwrap();
+            let of = |h: &Vec<u8>| match decode(copy.record(h)?).ok()?.value {
+                Value::Map(m) if m.get(&1) == Some(&other.to_value()) => match m.get(&6)? {
+                    Value::Map(f) => f.get(&n).cloned(),
+                    _ => None,
+                },
+                _ => None,
+            };
+            held.iter().find_map(of)
+        };
         let rule = parse(r#"{"closed": {"audience": {"rule": "creator"}, "fields": []}}"#).unwrap();
         let mut w = Withhold::new(Closed::of(&[(kind, rule)]));
         let soul = Some(Actor::Soul(Id::new(Scope([9; 16]), 1).unwrap()));
@@ -619,6 +660,28 @@ mod tests {
             }
             assert_eq!(naming(copy, floor), 0, "the floor is named nowhere");
             assert_eq!(naming(copy, token) > 0, token_seen, "the token");
+            let seen = |v: Value| token_seen.then_some(v);
+            let named = token.to_value();
+            let of = |n| field(copy, n);
+            let ids = if token_seen {
+                rows(&with(&[token]))
+            } else {
+                rows(&many)
+            };
+            assert_eq!(
+                of(201),
+                Some(ids),
+                "the rows but those that name one inside"
+            );
+            let first = seen(named.clone()).unwrap_or(Value::Uint(0));
+            assert_eq!(of(202), Some(pairs(first)), "a free place in the pair");
+            let alone = seen(named.clone()).into_iter().collect();
+            assert_eq!(of(203), Some(Value::Array(alone)), "none, as a list");
+            let with_number = seen(Value::Array(vec![named, Value::Uint(3)]));
+            assert_eq!(of(204), with_number, "all of it or nothing");
+            assert_eq!(of(205), Some(rows(&[])));
+            assert_eq!(of(206), None);
+            assert_eq!(field(full, 206), Some(floor.to_value()), "the creator's");
             assert!(tree.handle(token).is_some());
         };
         let (mut before, mut cut, mut late, mut full) = Default::default();
@@ -670,7 +733,13 @@ mod tests {
 
         let mut hide = carried(6, building).to_vec();
         hide.push(changes(open, vec![link(7, open, other, End::First)]));
-        apply(&mut im.tree, &mut kept, hide);
+        // A field written in the same part, naming both again: the index of what fields name follows it.
+        hide.push(changes(
+            other,
+            vec![set(203, Value::Array(vec![token.to_value()]))],
+        ));
+        let part = apply(&mut im.tree, &mut kept, hide);
+        w.applied(&im.tree, &part);
         // The first goes on before the Soul's redaction is made again: the record it asks for is one of its current
         // redaction, older than the tree. The second goes on after, and asks for a past one.
         finish(&im.tree, &kept, &w, &mut cut, half);
@@ -687,7 +756,8 @@ mod tests {
             assert_eq!(copy.reach().unwrap(), after.reach().unwrap());
         }
 
-        apply(&mut im.tree, &mut kept, carried(8, ground).to_vec());
+        let part = apply(&mut im.tree, &mut kept, carried(8, ground).to_vec());
+        w.applied(&im.tree, &part);
         for (asker, copy) in [
             (soul, &mut before),
             (soul, &mut cut),
