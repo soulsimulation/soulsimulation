@@ -10486,8 +10486,10 @@ fn i9074_a_large_soul_wears_a_named_preset_and_walks_upstairs() {
             )])),
         )])
     };
-    soul.act(skills::wear::VERB, None, wear("bulky"))
-        .expect("wears the large preset");
+    let t9 = Instant::now();
+    let r9 = soul.act(skills::wear::VERB, None, wear("bulky"));
+    println!("BULKY {r9:?} in {} ms", t9.elapsed().as_millis());
+    r9.expect("wears the large preset");
     let first = soul.act_said("eden:walk", Some(up), BTreeMap::new(), 300_000_000);
     println!("large, upstairs: {first:?}");
     let (name, words) = first.expect_err("a large body cannot go up the stair");

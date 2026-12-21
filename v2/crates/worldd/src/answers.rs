@@ -13625,8 +13625,10 @@ fn edit_checker(
                     }
                     CheckJob::Wear(request) => {
                         let request = *request;
+                        let w0 = measures::steady_us();
                         let copy = publisher.wait_for(request.version, Duration::from_secs(1));
                         let result = request.check(&copy);
+                        measures::trace(&format!("WEAR\t{w0}\t{}", measures::steady_us()));
                         if events
                             .send(Event::Worn(Box::new((request, result))))
                             .is_err()

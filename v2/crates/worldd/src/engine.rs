@@ -363,6 +363,7 @@ fn fixed_seated(
     loads: &BTreeMap<String, Load>,
     ground: Id,
 ) -> Result<(Fixed, Seated), String> {
+        let _span = crate::measures::Span::new("fixed_seated");
     let fixed = Fixed::of(tree, ground)?;
     let s = seated(tree, loads, ground, fixed.level())?;
     Ok((with_seated(&fixed, &s), s))
@@ -1673,6 +1674,7 @@ fn way_is_ground(
     a: Vec3,
     b: Vec3,
 ) -> bool {
+        let _span = crate::measures::Span::new("way_is_ground");
     let floor = c
         .build(body)
         .and_then(|build| town.surfaces_for(build.size))
@@ -1718,6 +1720,7 @@ fn bay_fixed(
     but: Id,
     floor: i64,
 ) -> Option<Fixed> {
+        let _span = crate::measures::Span::new("bay_fixed");
     let fixed = Fixed::of(tree, ground).ok()?;
     let (mut quads, mut heights) = (fixed.quads, fixed.heights);
     let (bh, gh) = (tree.handle(bay)?, tree.handle(ground)?);
@@ -3789,6 +3792,7 @@ impl Engine {
                             Some(carry.place_from_node(p).map(|o| (m.body, o)))
                         })
                         .collect::<Result<_, _>>()?;
+                    let _put = crate::measures::Span::new("ASM_PUT");
                     let (effects, walks) = asm.put(
                         &mut tree,
                         &self.activities,

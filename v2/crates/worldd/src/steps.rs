@@ -438,6 +438,7 @@ impl Engine {
         busy: impl Fn(Id, Id) -> bool,
         walking: &BTreeSet<(Id, Id)>,
     ) {
+        let _span = crate::measures::Span::new("member_builds");
         let candidates: Vec<_> = self
             .activities
             .memberships()
@@ -695,6 +696,7 @@ impl Engine {
         free: &mut [&Member],
         now: Micros,
     ) -> R<Stations> {
+        let _span = crate::measures::Span::new("member_landing_clearance");
         use sim::ground::scene::{cut_at, xform_to};
         let c = &b.runner.controller;
         let Some((load, hands, (plan, slot))) = self.working_part(tree, c, child, now) else {
@@ -783,6 +785,7 @@ impl Engine {
         walks: &BTreeSet<(Id, Id)>,
         now: Micros,
     ) -> R<Option<(Id, Vec3, Quat)>> {
+        let _span = crate::measures::Span::new("joined_approach_clearance");
         let mut clearance = self
             .joined_clearances
             .remove(&parent)
@@ -812,6 +815,7 @@ impl Engine {
         now: Micros,
         clearance: &mut JoinedClearance,
     ) -> R<Option<(Id, Vec3, Quat)>> {
+        let _span = crate::measures::Span::new("joined_clearance_place");
         let c = &b.runner.controller;
         let Some((carry, hands, (plan, _))) = self.working_part(tree, c, clearance.child, now)
         else {
@@ -1190,6 +1194,11 @@ impl Engine {
             return;
         }
         let (reason, tested) = said.unwrap_or_else(|| (refusal("", ""), None));
+        *crate::measures::WAITS.lock().unwrap() = match &next {
+            Some(BuildWait::Refused(r, _)) | Some(BuildWait::Held(_, _, r)) => r.name.to_owned(),
+            Some(BuildWait::Off { .. }) => "off".to_owned(),
+            None => String::new(),
+        };
         self.activities.next = tree.next();
         if self
             .activities
@@ -1250,6 +1259,7 @@ impl Engine {
         (members, free): (&[Member], &[&Member]),
         avoid: &BTreeSet<(u64, Id)>,
     ) -> R<Work> {
+        let _span = crate::measures::Span::new("build_stations");
         let missing = || refusal("member.crew-missing", "waiting for the required members");
         let roles = &self
             .kinds
@@ -3565,6 +3575,7 @@ impl Engine {
         part: Id,
         feet: Vec3,
     ) -> R<Option<Raise>> {
+        let _span = crate::measures::Span::new("raise_here");
         let node = tree
             .handle(part)
             .and_then(|h| tree.node(h))
@@ -3656,6 +3667,7 @@ impl Engine {
         busy: &impl Fn(Id, Id) -> bool,
         walking: &BTreeSet<(Id, Id)>,
     ) -> R<Option<ApproachWalk>> {
+        let _span = crate::measures::Span::new("member_part");
         let c = &b.runner.controller;
         let stale = || refusal("member.work-changed", show(crew));
         let parent = member_parent(tree, crew).ok_or_else(stale)?;
