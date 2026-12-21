@@ -1409,7 +1409,9 @@ impl Skill for Route {
                 // #8875: an ordinary walk keeps its half of the gap in the step the mover takes, not only the one asked:
                 // along a wall the mover takes off the part of a step that points into it, which the guard counted as
                 // moving away from a body ahead. A world that cannot preview a step walks the step asked.
-                step = surface_step(host, p, step, preview, self.tick, &near, |n| clearance(n) + SLACK);
+                step = surface_step(host, p, step, preview, self.tick, &near, |n| {
+                    clearance(n) + SLACK
+                });
             }
         }
         // Held: the guard cut its step to under half (read at the leg's end next tick, A2-2).
