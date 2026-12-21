@@ -419,8 +419,9 @@ impl Engine {
                                     ClearancePath::Travel(m.body, *ground, *at)
                                 }
                                 ApproachWalk::Passage(w, _) => ClearancePath::Passage(*w),
-                                // No one straight way to clear: its walk waits.
-                                ApproachWalk::Leg(..) => ClearancePath::Continue,
+                                ApproachWalk::Leg(m, ground, at, q) => {
+                                    ClearancePath::Leg(m.body, *ground, *at, *q)
+                                }
                             };
                             let request = self.joined_approach_clearance(
                                 &tree,
@@ -648,7 +649,7 @@ impl Engine {
         };
         let (ground, passage) = match path {
             ClearancePath::Continue => (carry.ground, None),
-            ClearancePath::Travel(_, g, _) => (g, None),
+            ClearancePath::Travel(_, g, _) | ClearancePath::Leg(_, g, ..) => (g, None),
             ClearancePath::Passage(w) => (carry.ground, Some(w)),
         };
         let eligible = |m: &Member| {
@@ -714,7 +715,7 @@ impl Engine {
         if !carry.way.is_empty()
             || carry.ground != ground
             || hands.len() < 2
-            || matches!(path,ClearancePath::Travel(leader,_,_) if hands[0].body != leader)
+            || matches!(path, ClearancePath::Travel(leader, ..) | ClearancePath::Leg(leader, ..) if hands[0].body != leader)
         {
             return Ok(None);
         }
@@ -731,26 +732,47 @@ impl Engine {
         };
         let front = crew[0].1;
         let back = crew[1].1;
-        let delta = match path {
+        // The crew's walk in straight pieces, one where its heading stays.
+        let pieces = match path {
             ClearancePath::Travel(_, _, goal) => {
-                goal.minus(front).map_err(|_| invalid_station())?
+                let delta = goal.minus(front).map_err(|_| invalid_station())?;
+                if delta.y != 0 || delta == Vec3::ZERO {
+                    return Ok(None);
+                }
+                let (centre, face) = carry.node_at(front, back)?;
+                let goal_centre = centre.plus(delta).map_err(|_| invalid_station())?;
+                let samples = carry.step_samples(now, (goal_centre, face))?;
+                let moved = |&(id, at): &(Id, Vec3)| Some((id, [at, at.plus(delta).ok()?]));
+                let crew = crew.iter().map(moved).collect::<Option<Vec<_>>>();
+                vec![(crew.ok_or_else(invalid_station)?, samples)]
             }
-            ClearancePath::Passage(w) if crew.contains(&(w.body, w.from)) => Vec3::ZERO,
+            ClearancePath::Leg(_, _, goal, face) => {
+                super::route::pieces(carry, &crew, goal, face).ok_or_else(invalid_station)?
+            }
+            ClearancePath::Passage(w) if crew.contains(&(w.body, w.from)) => {
+                let samples = carry.step_samples(now, carry.node_at(front, back)?)?;
+                vec![(
+                    crew.iter().map(|&(id, at)| (id, [at; 2])).collect(),
+                    samples,
+                )]
+            }
             ClearancePath::Passage(_) | ClearancePath::Continue => return Ok(None),
         };
-        if delta.y != 0 || (passage.is_none() && delta == Vec3::ZERO) {
+        let (Some(first), Some(last)) = (pieces.first(), pieces.last()) else {
             return Ok(None);
-        }
-        let (centre, face) = carry.node_at(front, back)?;
-        let goal_centre = centre.plus(delta).map_err(|_| invalid_station())?;
-        let samples = carry.step_samples(now, (goal_centre, face))?;
-        let from = samples[0];
-        let translated = |id, feet| {
-            carry_room::walk_clearance(tree, c, carry, samples, &crew, delta, (id, feet))
         };
-        let current = |id, feet| {
-            carry_room::walk_clearance(tree, c, carry, [from; 2], &crew, Vec3::ZERO, (id, feet))
+        let still: carry_room::Piece = (
+            crew.iter().map(|&(id, at)| (id, [at; 2])).collect(),
+            [first.1[0]; 2],
+        );
+        // Whether every piece leaves the worker room; not known where one is not.
+        let passed = |id, feet| {
+            pieces.iter().try_fold(true, |clear, piece| {
+                let this = carry_room::walk_clearance(tree, c, carry, piece, (id, feet))?;
+                Some(clear && this)
+            })
         };
+        let current = |id, feet| carry_room::walk_clearance(tree, c, carry, &still, (id, feet));
         let mut waiting = None;
         for i in 0..free.len() {
             let m = free[i];
@@ -774,13 +796,10 @@ impl Engine {
             // A worker waiting through the ensuing Put also leaves room for the
             // crew to approach its holds and retreat after release.
             let room_to_fit = |point| {
-                crew.iter().all(|&(id, feet)| {
-                    feet.plus(delta).is_ok_and(|end| {
-                        c.build(id).is_some_and(|carrier| {
-                            apart(end, point)
-                                >= crate::assembly::PUT_REACH
-                                    + build.size.apart_mm(carrier.size) * 1000
-                        })
+                last.0.iter().all(|&(id, [_, end])| {
+                    c.build(id).is_some_and(|carrier| {
+                        apart(end, point)
+                            >= crate::assembly::PUT_REACH + build.size.apart_mm(carrier.size) * 1000
                     })
                 })
             };
@@ -803,7 +822,7 @@ impl Engine {
                 if clears_passage(at) {
                     continue;
                 }
-            } else if translated(m.body, [at; 2]) != Some(false) && (!rejected || room_to_fit(at)) {
+            } else if passed(m.body, [at; 2]) != Some(false) && (!rejected || room_to_fit(at)) {
                 continue;
             }
             // The very first search can already be boxed in.
@@ -834,7 +853,7 @@ impl Engine {
                 }
                 if !clears_passage(point)
                     || !room_to_fit(point)
-                    || translated(m.body, [point; 2]) != Some(true)
+                    || passed(m.body, [point; 2]) != Some(true)
                     || current(m.body, [at, point]) != Some(true)
                     || surface.check_level_chord(body, point).is_err()
                     || body_blocks(m.body, at, point)
@@ -3170,6 +3189,8 @@ enum ApproachWalk {
 enum ClearancePath {
     Continue,
     Travel(Id, Id, Vec3),
+    /// One walk of a crew's way ([`ApproachWalk::Leg`]): its leader to the point, the carry headed so there.
+    Leg(Id, Id, Vec3, Quat),
     Passage(crate::assembly::Walk),
 }
 

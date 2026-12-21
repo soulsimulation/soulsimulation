@@ -251,3 +251,19 @@ fn a_carrier_keeps_off_a_seated_part_as_its_walk_does() {
     assert_eq!(stopped_by(&near, &fixed), Some(Stop::Carrier(0, beam)));
     assert!(walk_clear(&asked(to(2_800), from), &fixed));
 }
+
+/// A post keeps a carrier as far off as the walkers' ground is cut round it, for no walk of its own takes it nearer;
+/// but where the crew is sent to stand nearer, it may come as near as that, and never nearer than its body.
+#[test]
+fn a_carrier_keeps_the_walkers_room_off_a_post() {
+    let post = rect(1_900, 3_000, 2_000, 3_100);
+    let fixed = Fixed::with_heights(vec![post], vec![[0, 1_800 * MM]]);
+    let load = load("pallet_crates.json");
+    let to = |x: i64, z: i64| ends([x, z], [x - 3_000, z]);
+    let from = |x: i64| to(x, 0);
+    let clear = |x: i64, end: Ends| walk_clear(&ask(load, (from(x), end)), &fixed);
+    assert!(clear(1_560, to(1_560, 6_000)));
+    assert!(!clear(1_561, to(1_561, 6_000)), "past it in its cut");
+    assert!(clear(1_600, to(1_600, 3_050)), "to stand 300 mm from it");
+    assert!(!clear(1_621, to(1_621, 3_050)), "into it");
+}
