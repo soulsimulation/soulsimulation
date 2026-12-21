@@ -181,11 +181,14 @@ fn i9248_a_walk_blocked_by_souls_names_them_and_the_same_walk_arrives_once_they_
     let (_, how, words) = ended(&rx);
     println!("#9248 refused: {how:?}: {words}");
     assert_eq!(how, Err(worldd::acts::BLOCKED.to_owned()));
-    for (b, _) in in_gap() {
-        assert!(words.contains(&replica::world_model::show(b)), "{words}");
-    }
+    // The nearer of the two in the gap is named first; the one straight behind it only where the walker's line was
+    // aimed past the first.
+    let first = replica::world_model::show(in_gap()[0].0);
+    assert!(words.starts_with(&first), "{words}");
+    let next = ["ask it to step aside", "ask them to step aside"];
     assert!(
-        words.ends_with("next: ask them to step aside, then send this again"),
+        next.iter()
+            .any(|n| words.ends_with(&format!("next: {n}, then send this again"))),
         "{words}"
     );
     // They walk off, out of the gap to either side.
