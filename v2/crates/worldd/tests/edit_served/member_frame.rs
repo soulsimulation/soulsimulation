@@ -286,8 +286,8 @@ fn member_frame() {
 /// not `HOLD_STAND` beyond its edge in its plane) is taken there (#9070) and held there once seated: each holder as far
 /// along the part's x as it says, and `out` off its plane outside what it is seated in. `outside` says which way that
 /// is on the world's z for the place this part goes into (the plan stands square to the world's axes, its places on
-/// its z): -1 for one on the world's - z of the plan's middle, +1 for one on its + z. Before, the holding stance walked its holders back to
-/// `stance_for`'s place, HOLD_STAND beyond the edge, on the plane.
+/// its z): -1 for one on the world's - z of the plan's middle, +1 for one on its + z. Before, the holding stance
+/// walked its holders back to `stance_for`'s place, HOLD_STAND beyond the edge, on the plane.
 fn held_where_said(
     tag: &str,
     shade: bool,
