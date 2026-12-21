@@ -402,6 +402,9 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             go(hand, to, "a member to 15 m beyond the stock");
         }
     }
+    if !v.bystander {
+        go(&mut hands[5], point(-10_000, -5_500), "the sixth, out of the way");
+    }
     if v.bystander {
         // The first place's part, as the world lies it: where its entry stands the carrier at its far end.
         let (copy, _) = served_copy(&w);
