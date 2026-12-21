@@ -376,8 +376,40 @@ fn refused_approach_preserves_contacts_clear_walk_and_actual_release() {
         "unheld helper reaches the other frame edge",
     );
     let helper = body_of(&b.w, b.w.souls[0]);
+    // #9110: membership alone is not a grip. Soul 4 joins the other frame's crew from where it stands, out of a
+    // grip's reach of the frame: it is a member, and no hold names it.
+    b.walk(
+        &[(3, Bay::at(-3_000, 1_547))],
+        "Soul 4 two metres out from the other frame",
+    );
+    let far = body_of(&b.w, b.w.souls[3]);
+    let joined = b.hands[3].act("activity:join", crews[1], BTreeMap::new());
+    b.ok(
+        joined,
+        "a Soul out of reach joins; membership alone is not a grip",
+    );
+    let (copy, _) = served_copy(&b.w);
+    let node = copy
+        .tree()
+        .node(copy.tree().handle(crews[1]).unwrap())
+        .unwrap();
+    assert!(
+        copy.tree()
+            .links_at(crews[1])
+            .iter()
+            .any(|e| copy.tree().ty(e).as_str() == replica::activity::MEMBER && e.other == far)
+    );
+    let contacts = Holds::read(&node.fields()[&grips::F_GRIPS]).unwrap();
+    assert_eq!(contacts.phase, grips::HELD);
+    assert_eq!(
+        contacts.holds.iter().map(|h| h.body).collect::<Vec<_>>(),
+        vec![bodies[1]]
+    );
+    // #9110: the helper stands at the frame's free end with its hands free, so joining the crew that holds the frame
+    // puts its hands on that end: its hold is added, within a grip's reach of where it stands, and the first holder's
+    // is as it was.
     let joined = b.hands[0].act("activity:join", crews[0], BTreeMap::new());
-    b.ok(joined, "helper joins; membership alone is not a grip");
+    b.ok(joined, "helper in reach joins and takes hold of its end");
     let (joined, _) = served_copy(&b.w);
     let node = joined
         .tree()
@@ -387,8 +419,35 @@ fn refused_approach_preserves_contacts_clear_walk_and_actual_release() {
     assert_eq!(contacts.phase, grips::HELD);
     assert_eq!(
         contacts.holds.iter().map(|h| h.body).collect::<Vec<_>>(),
-        vec![bodies[0]]
+        vec![bodies[0], helper]
     );
+    {
+        let rows = body_rows(&logged(&b.w));
+        // The frame still stands seated: its own pose on the ground.
+        let t = joined.tree();
+        let xform = sim::ground::scene::xform_to(
+            t,
+            t.handle(b.frames[0]).unwrap(),
+            t.handle(b.w.ground).unwrap(),
+        )
+        .unwrap();
+        let pose = rows[&helper];
+        for hand in contacts.of(helper).unwrap().hands {
+            let at = xform.pos.plus(xform.rot.rotate(hand).unwrap()).unwrap();
+            let reach = (i128::from(at.x - pose.position.x).pow(2)
+                + i128::from(at.z - pose.position.z).pow(2))
+            .isqrt();
+            assert!(
+                reach <= i128::from(sim::activity::carry::GRIP_REACH),
+                "the joined helper's hold is {reach} um from where it stands"
+            );
+        }
+        assert_ne!(
+            contacts.of(helper).unwrap().hands[0].x.signum(),
+            contacts.of(bodies[0]).unwrap().hands[0].x.signum(),
+            "each holder on its own end"
+        );
+    }
     let taken = b.act(0, "part:unseat", crews[0], b.frames[0]);
     b.ok(
         taken,
@@ -717,7 +776,7 @@ fn plan(a: Vec3, b: Vec3) -> i64 {
 }
 
 // Ground geometry deliberately reads F_SLOTS only. A carried rider's published frame uses F_RIDES instead.
-fn carried_pose(
+pub(super) fn carried_pose(
     tree: &replica::tree::Tree,
     load: Id,
     ground: Id,

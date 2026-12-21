@@ -83,6 +83,7 @@ export function useV2Souls(stream: string, worldId: string | undefined): Souls {
       const enc = new TextEncoder();
       const entries = new Map(Object.entries(all).map(([k, e]) => [k, enc.encode(JSON.stringify(e))]));
       parts.addLooks(entries);
+      kinds.addFollows(all); // #9130: a face that follows a thing, where the world's own scene draws either
       setKindEntries(entries); // #6832: the soundscape reads a thing's looks table by its kind (camera/world-facts.ts)
     }).catch(() => {});
     // each kind's state fields, which name a thing's fields so its old def draws them (a fire lit or out, a lamp on or off)

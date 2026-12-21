@@ -295,6 +295,7 @@ fn built(rack: &Rack, build: &Build) -> (Replica, Header, Assembly, Minter) {
             fields: BTreeMap::from([(F_STATE, Value::Uint(2))]),
         });
         let mut links = Vec::new();
+        let mut bodies = Vec::new();
         for _ in 0..build.holders[k] {
             let (body, link) = (id(), id());
             changes.push(Change::Link {
@@ -305,7 +306,9 @@ fn built(rack: &Rack, build: &Build) -> (Replica, Header, Assembly, Minter) {
                 audience: Audience::Everyone,
             });
             links.push(link);
+            bodies.push(body);
         }
+        changes.push(super::shade_tests::held_by(act, *f, &bodies));
         holds[k] = Some((act, links));
     }
     let (mut beams, mut joints) = (Vec::new(), Vec::new());
@@ -816,7 +819,7 @@ fn family() -> Family {
 }
 
 /// A hold: two roles, each taking its body's hands.
-/// With `stay`, a third role, `test:stay` (#5434: apart from the crew where the structure is told so).
+/// With `stay`, a third role, `test:stay` (#5434: apart from the crew).
 fn hold_with(stay: bool) -> ActivityKind {
     let role = |r: &str| {
         Value::Map(BTreeMap::from([
@@ -957,10 +960,15 @@ fn leave_with(crew: u64, stay: bool) -> Result<(), (String, String, Id)> {
     }
     acts.start(&mut tree, &mut c, ask(0, 3_000), act)
         .expect("started");
+    // #9110: its holds name both, as a world writes them when a hold crew starts on a standing part.
+    acts.carry_grips(
+        &mut tree,
+        act,
+        &super::shade_tests::held(frame, &bodies[..2]),
+        (3_000, Actor::World, Cause::World),
+    )
+    .expect("held");
     acts.structure = rack.structure;
-    if stay {
-        acts.structure.apart.insert("test:stay".to_owned());
-    }
     let (mut moves, mut due) = (Moves::new(), DueList::new());
     let before = tree.to_state();
     let r = acts.leave(
@@ -989,8 +997,7 @@ fn leave_with(crew: u64, stay: bool) -> Result<(), (String, String, Id)> {
 
 /// #5434: a frame held by two with a third member apart from the crew (it would take a load from another level). One
 /// of the two holders leaves: refused `support.holders`, as with no third member, because one apart holds nothing up.
-/// Before, every membership link of a hold that had said no holds counted, so the third made up the crew and the
-/// leave went through with one pair of hands on the frame.
+/// The holders of a part are those its holds name (#9110), and no hold names one apart from the crew.
 #[test]
 fn i5434_a_member_apart_from_the_crew_does_not_hold_a_frame_up() {
     let (name, detail, _) = leave_with(2, true).expect_err("refused");
@@ -1213,6 +1220,7 @@ fn t4_each_empty_slots_waits_agree_with_the_rule_on_a_put_there() {
                     audience: Audience::Everyone,
                     fields: BTreeMap::from([(F_STATE, Value::Uint(2))]),
                 });
+                let mut bodies = Vec::new();
                 for _ in 0..2 {
                     let (body, link) = (mint.mint().expect("an id"), mint.mint().expect("an id"));
                     changes.push(Change::Link {
@@ -1222,7 +1230,9 @@ fn t4_each_empty_slots_waits_agree_with_the_rule_on_a_put_there() {
                         owner: End::Second,
                         audience: Audience::Everyone,
                     });
+                    bodies.push(body);
                 }
+                changes.push(super::shade_tests::held_by(act, part, &bodies));
             }
             for f in seated(pk) {
                 changes.push(Change::Link {

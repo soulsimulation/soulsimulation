@@ -60,7 +60,7 @@ mod shade_tests;
 mod tests;
 
 use crate::activity::carry::grips::{F_GRIPS, Holds};
-use replica::activity::{F_MEMBERS, F_STATE, MEMBER};
+use replica::activity::{F_STATE, MEMBER};
 use replica::effects::{Actor, Body, Change, Effect, Refusal, TransferRec};
 use replica::encode::Value;
 use replica::ids::Id;
@@ -212,9 +212,6 @@ impl Plan {
 /// without joining kinds: then no change is checked.
 #[derive(Clone, Debug, Default)]
 pub struct Structure {
-    /// #5434: the activity roles whose members are apart from their activity's crew, by full name (an entry's role
-    /// that states `crew: false`): such a member takes a load from another level and holds no standing part up.
-    apart: BTreeSet<String>,
     roles: BTreeMap<String, Role>,
     /// The joining kinds' plain names, by their number ([`Role`]'s `kind`).
     names: Vec<String>,
@@ -247,34 +244,10 @@ struct Assembly {
     /// activity → (the part it holds, started, membership link → its member's body)
     acts: BTreeMap<Id, (Id, bool, BTreeMap<Id, Id>)>,
     /// activity → the bodies its holds name on the part it holds ([`F_GRIPS`], not released; #9084): only those of its
-    /// members hold the part; released or on another load, none (#9096). An activity that has said no holds counts
-    /// every member.
+    /// members hold the part; released or on another load, none (#9096); none said, none (#9110).
     hands: BTreeMap<Id, BTreeSet<Id>>,
     /// activity → the holders its kept hold stands for ([`F_KEPT`]).
     kept: BTreeMap<Id, u64>,
-    /// activity → the membership links of its members apart from its crew (#5434): never counted as holders.
-    apart: BTreeMap<Id, BTreeSet<Id>>,
-}
-
-/// #5434: the roles the entries state apart from their activity's crew (`crew: false`), each `<namespace>:<role>`.
-fn apart_roles(entries: &replica::rules::json::Value) -> BTreeSet<String> {
-    use replica::rules::json::Value as J;
-    let mut out = BTreeSet::new();
-    for (_, e) in entries.obj().unwrap_or(&[]) {
-        let (Some(kind), Some(roles)) = (
-            e.get("kind").and_then(J::str),
-            e.get("roles").and_then(J::obj),
-        ) else {
-            continue;
-        };
-        let ns = kind.split_once(':').map_or("world", |(n, _)| n);
-        for (role, v) in roles {
-            if v.get("crew") == Some(&J::Bool(false)) {
-                out.insert(format!("{ns}:{role}"));
-            }
-        }
-    }
-    out
 }
 
 fn uint(v: Option<&Value>) -> Option<u64> {
@@ -364,7 +337,6 @@ impl Structure {
         };
         let mut s = Structure {
             takes: std::sync::Arc::new(replica::tree::Rules::of_kinds(kinds.admits())),
-            apart: apart_roles(entries),
             ..Structure::default()
         };
         for k in defs.iter().filter(|k| k.joins()) {
@@ -854,7 +826,6 @@ impl Structure {
                 let Some(n) = tree.node(a) else { continue };
                 if let Some((started, members)) = Self::act(tree, n.id()) {
                     b.acts.insert(n.id(), (p, started, members));
-                    self.apart_of(&mut b, n.id(), n.fields().get(&F_MEMBERS));
                     b.hands_of(n.id(), n.fields().get(&F_GRIPS));
                     b.kept
                         .insert(n.id(), uint(n.fields().get(&F_KEPT)).unwrap_or(0));
@@ -862,36 +833,6 @@ impl Structure {
             }
         }
         b
-    }
-
-    /// #5434: reads which of activity `act`'s members are apart from its crew, from its members' list `members` (each
-    /// `[role, body, soul, link, intent]`): their membership links. Nothing to read in a world with no such role.
-    fn apart_of(&self, b: &mut Assembly, act: Id, members: Option<&Value>) {
-        if self.apart.is_empty() {
-            return;
-        }
-        let links: BTreeSet<Id> = match members {
-            Some(Value::Array(ms)) => ms
-                .iter()
-                .filter_map(|m| match m {
-                    Value::Array(m) => match m.as_slice() {
-                        [Value::Text(role), _, _, link, _]
-                            if self.apart.contains(role.as_str()) =>
-                        {
-                            replica::effects::read_id(link).ok()
-                        }
-                        _ => None,
-                    },
-                    _ => None,
-                })
-                .collect(),
-            _ => BTreeSet::new(),
-        };
-        if links.is_empty() {
-            b.apart.remove(&act);
-        } else {
-            b.apart.insert(act, links);
-        }
     }
 
     /// Whether `node` is an activity as the tree holds it: started, and its membership links.
@@ -1233,21 +1174,9 @@ impl Structure {
                     // An activity comes to a part (B19: a carry becomes a hold), with its members.
                     b.acts.insert(*node, (pose.frame.node, a.0, a.1));
                     let n = tree.handle(*node).and_then(|h| tree.node(h));
-                    self.apart_of(
-                        b,
-                        *node,
-                        n.as_ref().and_then(|n| n.fields().get(&F_MEMBERS)),
-                    );
                     b.hands_of(*node, n.as_ref().and_then(|n| n.fields().get(&F_GRIPS)));
                     let kept = n.as_ref().and_then(|n| uint(n.fields().get(&F_KEPT)));
                     b.kept.insert(*node, kept.unwrap_or(0));
-                }
-            }
-            Change::Set {
-                node, field, to, ..
-            } if *field == F_MEMBERS => {
-                if b.acts.contains_key(node) {
-                    self.apart_of(b, *node, Some(to));
                 }
             }
             Change::Set {
@@ -1322,19 +1251,16 @@ impl Assembly {
     }
 
     /// #9084: who holds `part`: each started activity on it counts its members whose hands are on it (its holds name
-    /// them; every member while it has none), and the holders its kept hold stands for. A member whose hands are
+    /// them; none while it says no holds, #9110), and the holders its kept hold stands for. A member whose hands are
     /// elsewhere, a helper that joined holding a joist, holds nothing: no remaining holder is invented.
     fn holders(&self, part: Id) -> usize {
         self.acts
             .iter()
             .filter(|(_, a)| a.0 == part && a.1)
             .map(|(id, a)| {
-                let on = match (self.hands.get(id), self.apart.get(id)) {
-                    (Some(hands), _) => a.2.values().filter(|b| hands.contains(b)).count(),
-                    // #5434: a member apart from the crew holds nothing up.
-                    (None, Some(apart)) => a.2.keys().filter(|l| !apart.contains(l)).count(),
-                    (None, None) => a.2.len(),
-                };
+                let on = self.hands.get(id).map_or(0, |hands| {
+                    a.2.values().filter(|b| hands.contains(b)).count()
+                });
                 on + self.kept.get(id).copied().unwrap_or(0) as usize
             })
             .sum()
@@ -1342,15 +1268,13 @@ impl Assembly {
 
     /// #9084, #9096: activity `act`'s holds, its field [`F_GRIPS`] `grips`, read by
     /// [`crate::activity::carry::grips::holders_of`]: the bodies they name while on the part it holds and not released;
-    /// released or on another load, nobody; none said, every member counts.
+    /// released or on another load, nobody; none said, nobody (#9110).
     fn hands_of(&mut self, act: Id, grips: Option<&Value>) {
         let on = self.acts.get(&act).and_then(|a| {
             crate::activity::carry::grips::holders_of(grips.and_then(Holds::read).as_ref(), a.0)
         });
-        match on {
-            Some(on) => self.hands.insert(act, on),
-            None => self.hands.remove(&act),
-        };
+        // #9110: none said, nobody.
+        self.hands.insert(act, on.unwrap_or_default());
     }
 
     /// The parts a part is joined down to: a bearing part's standing parts, a resting part's parts under it.

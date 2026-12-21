@@ -15,6 +15,7 @@ use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
+use import_eden::Import;
 use replica::effects::Actor;
 use replica::encode::{Name, Value, decode, encode};
 use replica::ids::{Id, Scope, Version};
@@ -133,33 +134,21 @@ fn metres(p: Vec3) -> String {
     format!("({:.2}, {:.2}, {:.2}) m", m(p.x), m(p.y), m(p.z))
 }
 
-#[test]
-#[ignore = "needs the Mars template's facts file and a built worldd (see the module doc)"]
-fn a_soul_walks_out_of_mimos_from_each_of_its_floors() {
+/// One Soul in a served Mars of its own walks into Mimos's `room`, on the floor `on`, and out of it to the dojo, then to
+/// the camp tracks: what goes wrong.
+fn in_and_out(facts: &str, im: &Import, room: &str, on: Id) -> Vec<String> {
     let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
-    let facts = std::env::var("MARS_FACTS")
-        .unwrap_or_else(|_| format!("{root}/.local/import-eden/mars-two.facts.json"));
-    let im = import_eden::load(&std::fs::read_to_string(&facts).expect("the Mars facts file"))
-        .expect("Mars loads");
     let node = |key: String| *im.nodes.get(&key).unwrap_or_else(|| panic!("no {key}"));
     let (ground, dojo, tracks) = (
         node("ground".into()),
         node(DOJO.into()),
         node(TRACKS.into()),
     );
-    let floor = |level: u8| node(format!("{MIMOS}/floor-{level}"));
-    // Each room of Mimos and the floor it is on: the raised main room, the lounge and the tea room.
-    let rooms = [
-        ("main", floor(1)),
-        ("main-south", floor(0)),
-        ("floor", floor(0)),
-    ];
-
-    let dir = std::env::temp_dir().join(format!("mars-w8-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("mars-w8-{room}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let worldd = env!("CARGO_BIN_EXE_worldd");
     let seeded = Command::new(worldd)
-        .args(["seed", "--facts", &facts, "--dir"])
+        .args(["seed", "--facts", facts, "--dir"])
         .arg(&dir)
         .args(["--entries", &format!("{root}/content/kinds")])
         .args(["--souls", "0", "--at", "-6.0,-30.0"])
@@ -195,59 +184,86 @@ fn a_soul_walks_out_of_mimos_from_each_of_its_floors() {
     soul.act(JOIN, None).expect("born by the entry");
 
     let mut failed = Vec::new();
-    for (room, on) in rooms {
-        for (name, to) in [("the dojo", dojo), ("the camp tracks", tracks)] {
-            let walked_in = soul.walk(node(format!("{MIMOS}/{room}")));
-            let before = track(&dir);
-            let (at, from) = *before.last().expect("the body's place");
-            println!(
-                "in to Mimos {room}: {walked_in:?}; on its floor: {}; at {}",
-                at == on,
-                metres(from)
-            );
-            if walked_in.is_err() || at != on {
-                failed.push(format!(
-                    "in to {room}: {walked_in:?}, on its floor: {}",
-                    at == on
-                ));
-                continue;
+    for (name, to) in [("the dojo", dojo), ("the camp tracks", tracks)] {
+        let walked_in = soul.walk(node(format!("{MIMOS}/{room}")));
+        let before = track(&dir);
+        let (at, from) = *before.last().expect("the body's place");
+        println!(
+            "in to Mimos {room}: {walked_in:?}; on its floor: {}; at {}",
+            at == on,
+            metres(from)
+        );
+        if walked_in.is_err() || at != on {
+            failed.push(format!(
+                "in to {room}: {walked_in:?}, on its floor: {}",
+                at == on
+            ));
+            continue;
+        }
+        let walked_out = soul.walk(to);
+        let after = track(&dir);
+        let (end, there) = *after.last().unwrap();
+        // The walk out, from the world's records: the longest move between two records on one node, and each
+        // change of node (a link crossed).
+        let path = &after[before.len() - 1..];
+        let mut longest = 0i64;
+        let mut crossed = 0;
+        for w in path.windows(2) {
+            if w[0].0 == w[1].0 {
+                let (dx, dz) = (w[1].1.x - w[0].1.x, w[1].1.z - w[0].1.z);
+                longest = longest.max((dx * dx + dz * dz).isqrt());
+            } else {
+                crossed += 1;
             }
-            let walked_out = soul.walk(to);
-            let after = track(&dir);
-            let (end, there) = *after.last().unwrap();
-            // The walk out, from the world's records: the longest move between two records on one node, and each
-            // change of node (a link crossed).
-            let path = &after[before.len() - 1..];
-            let mut longest = 0i64;
-            let mut crossed = 0;
-            for w in path.windows(2) {
-                if w[0].0 == w[1].0 {
-                    let (dx, dz) = (w[1].1.x - w[0].1.x, w[1].1.z - w[0].1.z);
-                    longest = longest.max((dx * dx + dz * dz).isqrt());
-                } else {
-                    crossed += 1;
-                }
-            }
-            println!(
-                "  out from Mimos {room} to {name}: {walked_out:?}; from {} to {} on the open ground: {}; {} records, \
-                 {crossed} changes of node, longest move between two records {} mm",
-                metres(from),
-                metres(there),
+        }
+        println!(
+            "  out from Mimos {room} to {name}: {walked_out:?}; from {} to {} on the open ground: {}; {} records, \
+             {crossed} changes of node, longest move between two records {} mm",
+            metres(from),
+            metres(there),
+            end == ground,
+            path.len(),
+            longest / 1000
+        );
+        if walked_out.is_err() || end != ground || longest > 500_000 {
+            failed.push(format!(
+                "out from {room} to {name}: {walked_out:?}, on the ground: {}, longest move {} mm",
                 end == ground,
-                path.len(),
                 longest / 1000
-            );
-            if walked_out.is_err() || end != ground || longest > 500_000 {
-                failed.push(format!(
-                    "out from {room} to {name}: {walked_out:?}, on the ground: {}, longest move {} mm",
-                    end == ground,
-                    longest / 1000
-                ));
-            }
+            ));
         }
     }
     drop(served);
     let _ = std::fs::remove_dir_all(&dir);
+    failed
+}
+
+#[test]
+#[ignore = "needs the Mars template's facts file and a built worldd (see the module doc)"]
+fn a_soul_walks_out_of_mimos_from_each_of_its_floors() {
+    let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+    let facts = std::env::var("MARS_FACTS")
+        .unwrap_or_else(|_| format!("{root}/.local/import-eden/mars-two.facts.json"));
+    let im = import_eden::load(&std::fs::read_to_string(&facts).expect("the Mars facts file"))
+        .expect("Mars loads");
+    let floor = |level: u8| {
+        let key = format!("{MIMOS}/floor-{level}");
+        *im.nodes.get(&key).unwrap_or_else(|| panic!("no {key}"))
+    };
+    // Each room of Mimos and the floor it is on: the raised main room, the lounge and the tea room.
+    let rooms = [
+        ("main", floor(1)),
+        ("main-south", floor(0)),
+        ("floor", floor(0)),
+    ];
+    // The walks take real time and need nothing of each other: a world for each room, the three side by side.
+    let failed: Vec<String> = std::thread::scope(|s| {
+        let runs = rooms.map(|(room, on)| {
+            let (facts, im) = (&facts, &im);
+            s.spawn(move || in_and_out(facts, im, room, on))
+        });
+        (runs.into_iter()).flat_map(|r| r.join().unwrap()).collect()
+    });
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
