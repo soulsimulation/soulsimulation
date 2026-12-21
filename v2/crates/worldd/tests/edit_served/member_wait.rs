@@ -259,7 +259,7 @@ fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let w = seed_entries(
         &d,
         &testworld::generate(1, 0).unwrap().text,
-        6,
+        std::env::var("TRIAL_SOULS").map_or(6, |v| v.parse().unwrap()),
         (x / 1000 - 4, z / 1000 - 5),
         Some(&entries),
     );
