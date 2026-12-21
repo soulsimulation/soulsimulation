@@ -625,6 +625,38 @@ const STEP_CLEAR_WORK: i64 = sim::activity::carry::GRIP_REACH + 500_000;
 const STEP_CLEAR_PITCH: i64 = 250_000;
 const STEP_CLEAR_MOST: i64 = 8_000_000;
 
+/// On a fresh assignment the first worker stays when a part needs just one holder.
+/// Keep that worker at the same end of the slot if an interchangeable part was
+/// seated the other way round. Compare in the plan's frame, allowing one mm at a metre.
+fn holder_ends(interchangeable: bool, slot: Quat, part: Quat) -> [i64; 2] {
+    let axis = Vec3::new(1_000_000, 0, 0);
+    if interchangeable
+        && let (Ok(left), Ok(right)) = (slot.rotate(Vec3::new(-axis.x, 0, 0)), part.rotate(axis))
+        && apart(left, right) <= 1000
+        && (left.y - right.y).abs() <= 1000
+    {
+        [1, -1]
+    } else {
+        [-1, 1]
+    }
+}
+
+#[test]
+fn i7793_a_free_standing_screen_keeps_its_first_holder_at_the_same_end_of_a_turned_slot() {
+    let yaw = |m| Quat::from_yaw_mdeg(m).unwrap();
+    let slot = yaw(37_000);
+    let other = yaw(-143_000);
+    assert_eq!(holder_ends(true, slot, slot), [-1, 1]);
+    assert_eq!(holder_ends(true, slot, other), [1, -1]);
+    assert_eq!(holder_ends(false, slot, other), [-1, 1]);
+    assert_eq!(holder_ends(true, slot, yaw(-120_000)), [-1, 1]);
+    let end = |q: Quat| {
+        let side = holder_ends(true, slot, q)[0];
+        q.rotate(Vec3::new(side * 700_000, 0, 0)).unwrap()
+    };
+    assert!(apart(end(slot), end(other)) <= 1);
+}
+
 /// Two holders going to opposite ends of a standing part. If exactly one new stance would close
 /// the other's direct approach, let the other pass first. Never move a holder already in place.
 fn holder_to_wait(feet: [Vec3; 2], to: [Vec3; 2], room: i64) -> Option<usize> {
@@ -3101,9 +3133,31 @@ impl Engine {
             let hands = free.get(..2).ok_or_else(missing)?;
             let half = self.loads.get(plain(k)).ok_or_else(kept_up)?.half;
             let world = sim::ground::scene::xform_to(tree, ph, gh).map_err(|_| unread())?;
+            let plan_h = tree.handle(plan).ok_or_else(unread)?;
+            let pk = tree.node(plan_h).ok_or_else(unread)?.kind().as_str();
+            let interchangeable = self.hold_count(k) == 1
+                && asm.symmetric.contains(plain(k))
+                && self
+                    .entries
+                    .get(plain(k))
+                    .is_some_and(|e| e.get("crew").and_then(|c| c.get("hold_mm")).is_none())
+                && self
+                    .entries
+                    .get(plain(pk))
+                    .and_then(|e| e.get("slots"))
+                    .and_then(Json::obj)
+                    .and_then(|s| s.get(usize::try_from(slot.checked_sub(1)?).ok()?))
+                    .is_some_and(|(_, entry)| entry.get("approach_mdeg").is_none());
+            let ends = if interchangeable {
+                let seat = crate::assembly::slot_turn(&asm.slot_turns, pk, slot)?;
+                let part = sim::ground::scene::xform_to(tree, ph, plan_h).map_err(|_| unread())?;
+                holder_ends(interchangeable, seat, part.rot)
+            } else {
+                [-1, 1]
+            };
             let places = hands
                 .iter()
-                .zip([-1, 1])
+                .zip(ends)
                 .map(|(m, side)| {
                     let (floor, feet) = stands(c, m.body)?;
                     if floor != ground {
