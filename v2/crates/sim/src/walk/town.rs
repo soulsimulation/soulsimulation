@@ -174,6 +174,9 @@ fn follower_steps(p: Vec3, want: Vec3, tick: Micros, near: &[(Vec3, i64)]) -> Ve
     candidates
 }
 
+/// The track a crossing carries a body along, and its ladder if the link is one (#5563).
+type Way = (Track, Option<Climb>);
+
 /// A crossing the controller carries: the end it went in by, where the body stood when it began, and its ladder.
 struct Crossing {
     from: u8,
@@ -5712,7 +5715,7 @@ impl Town {
         cause: Cause,
         speed: i64,
         at: Micros,
-    ) -> Result<(u8, Option<(Track, Option<Climb>)>), Refusal> {
+    ) -> Result<(u8, Option<Way>), Refusal> {
         let size = self.size_of(body.id);
         let (map, surfaces, buildings, link_at) = self.geometry(size)?;
         let l = find_link(link_at, buildings, link)
