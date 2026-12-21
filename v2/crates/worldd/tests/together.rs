@@ -2313,6 +2313,66 @@ fn r1_two_souls_walk_hand_in_hand_until_either_lets_go() {
     run.stop();
 }
 
+/// #9121: hand in hand through a doorway. Souls 1 and 2 hold hands in a room of the building's ground floor; Soul 1
+/// walks out of the building to the open ground west of the square. The world walks Soul 2 after it through the
+/// doors, and when Soul 1 has arrived both stand on the open ground within 1.5 m of each other, still holding hands:
+/// no hand came free and nobody left (main: Soul 2's place is lost once Soul 1 is through the first door, and the
+/// hold ends for both).
+#[test]
+fn i9121_two_souls_hand_in_hand_go_out_through_a_door_and_still_hold() {
+    let run = serve_indoors("hand-in-hand-door");
+    let (mut a, mut b) = (run.client(1), run.client(2));
+    let len = |a: Vec3, b: Vec3| {
+        ((((a.x - b.x) as i128).pow(2) + ((a.z - b.z) as i128).pow(2)).isqrt()) as i64
+    };
+    let hold = run.created(&a.offer(HOLD_AT, 2).expect("Soul 1 offers to hold hands"));
+    b.act("activity:accept", Some(hold), &[])
+        .expect("Soul 2 accepts");
+    std::thread::sleep(Duration::from_millis(1_500));
+    assert_eq!(run.touches().len(), 2, "both hold a hand");
+    let lefts = run.lefts();
+    let to = at(1);
+    a.act("eden:walk", Some(ground()), &[(1, walk_to(to.x, to.z))])
+        .expect("Soul 1 walks out to the open ground");
+    let outside = |n: u64| {
+        run.last_pose(n)
+            .filter(|p| p.frame.node == ground())
+            .map(|p| p.position)
+    };
+    let mut together = None;
+    for _ in 0..180 {
+        std::thread::sleep(Duration::from_millis(500));
+        if let (Some(l), Some(f)) = (outside(1), outside(2))
+            && len(l, to) <= 1_000_000
+            && len(l, f) <= 1_500_000
+        {
+            together = Some(len(l, f));
+            break;
+        }
+        assert!(
+            run.ended().is_empty(),
+            "a hand came free on the way: Soul 1 at {:?}, Soul 2 at {:?}",
+            run.last_pose(1).map(|p| (p.frame.node, p.position)),
+            run.last_pose(2).map(|p| (p.frame.node, p.position)),
+        );
+    }
+    let gap = together.unwrap_or_else(|| {
+        panic!(
+            "not together outside within 90 s: Soul 1 at {:?}, Soul 2 at {:?}",
+            run.last_pose(1).map(|p| (p.frame.node, p.position)),
+            run.last_pose(2).map(|p| (p.frame.node, p.position)),
+        )
+    });
+    std::thread::sleep(Duration::from_millis(1_000));
+    println!(
+        "#9121: out through the door hand in hand; {} mm apart on the open ground",
+        gap / 1000
+    );
+    assert!(run.ended().is_empty(), "both still hold hands");
+    assert_eq!(run.lefts(), lefts, "nobody left");
+    run.stop();
+}
+
 /// 0.135 R1: a hold walking hand in hand does not outlast a restart. After the leader's walk (an act is answered once
 /// its walk is done), with Soul 2's order beside it open, the world stops; after it starts again from its log, the
 /// hold ends for both at once (its hands came apart: moves are not stored), Soul 2's order beside Soul 1, which the

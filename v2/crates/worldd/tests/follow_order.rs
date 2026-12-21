@@ -411,6 +411,66 @@ fn a_follower_beside_its_leader_goes_through_a_doorway_and_back_out_with_it() {
     assert!(step <= 200_000, "walked, never placed: {step} µm in a tick");
 }
 
+/// #9121: the follower takes its place again wherever its leader stops past the doorway. The leader walks from the
+/// open ground to `to` in the hall and stands; when both stand still the follower is on the hall's floor within 1.5 m
+/// of it and the follow goes on. A leader that stops soon is not left with its follower at the door, and one that
+/// walks far on is walked after again and again, never let go of.
+fn stops_inside(to: Vec3) -> (i64, i64) {
+    let (mut b, _, hall) = world(
+        (false, Vec3::new(2 * M, 0, 36 * M)),
+        (false, Vec3::new(1_200_000, 0, 36 * M)),
+        Size::Standard,
+    );
+    let mut walks = Walks::default();
+    let (mut now, mut next) = (0, 1_000);
+    let beside = BTreeMap::from([(3, Value::Uint(800_000))]);
+    worldd::orders::accept(&mut b, &follow(beside), id(2), id(100), now).unwrap();
+    walk(&mut b, 11, hall, to);
+    let mut landed = None;
+    while now < 120_000_000 {
+        tick(&mut b, &mut walks, &mut now, &mut next);
+        assert_eq!(ended(&b), None, "the follow goes on");
+        let (l, f) = (at(&b, id(1)), at(&b, id(2)));
+        if l.0 == hall && landed.is_none() {
+            landed = Some(l.1);
+        }
+        let still = b.moving(id(1)).is_none() && b.moving(id(2)).is_none();
+        if still && f.0 == hall && !b.orders.paused(id(2)) {
+            break;
+        }
+    }
+    for _ in 0..80 {
+        tick(&mut b, &mut walks, &mut now, &mut next);
+    }
+    let (l, f) = (at(&b, id(1)), at(&b, id(2)));
+    let inside = apart(landed.expect("the leader came into the hall"), l.1);
+    println!(
+        "the leader stopped {} mm past the doorway; by {} ms its follower is {} mm from it",
+        inside / 1000,
+        now / 1000,
+        apart(l.1, f.1) / 1000
+    );
+    assert_eq!(ended(&b), None, "the follow goes on");
+    assert_eq!((l.0, f.0), (hall, hall), "both on the hall's floor");
+    assert!(b.moving(id(1)).is_none(), "the leader arrived");
+    assert!(!b.orders.paused(id(2)), "the follow is taken up again");
+    (inside, apart(l.1, f.1))
+}
+
+#[test]
+fn a_follower_beside_a_leader_that_stops_just_inside_a_doorway_comes_to_it() {
+    let (inside, gap) = stops_inside(Vec3::new(2 * M, 0, -17 * M));
+    assert!((2 * M..=5 * M).contains(&inside), "about 3 m in: {inside} µm");
+    assert!(gap <= 1_500_000, "beside its leader: {gap} µm");
+}
+
+#[test]
+fn a_follower_beside_a_leader_that_walks_far_on_past_a_doorway_comes_to_it() {
+    let (inside, gap) = stops_inside(Vec3::new(13 * M, 0, -2 * M));
+    assert!(inside >= 15 * M, "far on: {inside} µm");
+    assert!(gap <= 1_500_000, "beside its leader: {gap} µm");
+}
+
 /// A way the follower cannot take. The leader is in the hall; the follower, outside, is a giant (2.6 m across), and
 /// every doorway into the hall is narrower (2.4 m at most). Its walk after the leader is refused (no place for its
 /// body near the leader, `souls:spot-none-free`): the follow ends by that reason, the follower stands where it was, its
