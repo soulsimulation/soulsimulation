@@ -519,13 +519,14 @@ impl Withhold {
     }
 
     /// A record made for `asker`, by its hash: from its current redaction, which is never let go while current, else
-    /// from the past ones kept. A past one that `asker` may not see now (it lists a link to a thing hidden since,
-    /// #9213) is answered empty, as a real one is.
+    /// from the past ones kept. One that `asker` may not see now (it lists a link to a thing hidden since, #9213) is
+    /// answered empty, as a real one is: its current redaction too can be older than the tree, between a sync's hashes
+    /// and the next.
     pub(crate) fn made(&self, tree: &Tree, asker: Option<Actor>, hash: &[u8]) -> Option<Vec<u8>> {
-        if let Some(b) = self.redaction(asker).and_then(|r| r.records.get(hash)) {
-            return Some(b.clone());
-        }
-        let past = self.made.get(hash)?;
+        let past = self
+            .redaction(asker)
+            .and_then(|r| r.records.get(hash))
+            .or_else(|| self.made.get(hash))?;
         if self.withholds_record(tree, asker, past) {
             return Some(Vec::new());
         }

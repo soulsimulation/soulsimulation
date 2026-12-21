@@ -459,8 +459,8 @@ mod tests {
     /// #9213: a thing in the open lists a link to a token beside it, one to a floor of a closed building and one to
     /// another thing in the open. A Soul's copy never names the floor, and names the token until it is put in the
     /// building and again once it is taken out; the link to the thing in the open stays throughout, and the creator's
-    /// copy holds all of it. A copy from before the token was hidden, one whose sync the hiding came in the middle of
-    /// (the open thing changed too, so the record it asks for is an older one) and one begun after end the same.
+    /// copy holds all of it. A copy from before the token was hidden, two whose syncs the hiding came in the middle of
+    /// (the open thing changed too, so the record each asks for is an older one) and one begun after end the same.
     #[test]
     fn a_link_to_a_thing_in_a_closed_container_is_left_out_of_a_souls_copy_while_it_is_inside() {
         use replica::effects::{
@@ -621,60 +621,68 @@ mod tests {
             assert_eq!(naming(copy, token) > 0, token_seen, "the token");
             assert!(tree.handle(token).is_some());
         };
-        let (mut before, mut cut, mut full) = Default::default();
+        let (mut before, mut cut, mut late, mut full) = Default::default();
         sync(&im.tree, &kept, &mut w, 1, soul, &mut before);
         sync(&im.tree, &kept, &mut w, 1, creator, &mut full);
         look(&im.tree, &before, &full, true);
-        // The other's sync begins: it is told the top's hash, and asks for the rest after the token is put away.
-        let mut half = {
+        // Two other syncs begin: each is told the top's hash, and asks for the rest after the token is put away.
+        let begin = |tree: &Tree, kept: &Records, w: &Withhold, copy: &mut sync::Copy| {
             let mut src = Withheld {
                 served: Served {
-                    tree: &im.tree,
-                    records: &kept,
+                    tree,
+                    records: kept,
                 },
-                withhold: &w,
+                withhold: w,
                 redaction: w.redaction(soul),
                 asker: soul,
             };
             let top = src.hashes(&[root]).unwrap();
             let top = top.into_iter().map(|h| h.map(Hash::to_bytes)).collect();
-            sync::Copy::compare(&mut cut, &[root], top)
+            sync::Copy::compare(copy, &[root], top)
         };
+        let finish =
+            |tree: &Tree, kept: &Records, w: &Withhold, copy: &mut sync::Copy, mut half| {
+                let mut src = Withheld {
+                    served: Served {
+                        tree,
+                        records: kept,
+                    },
+                    withhold: w,
+                    redaction: w.redaction(soul),
+                    asker: soul,
+                };
+                loop {
+                    let asked = copy.ask(&mut half, usize::MAX);
+                    if asked.is_empty() {
+                        break;
+                    }
+                    let got = src.records(&asked).unwrap();
+                    assert!(
+                        !got.iter().any(|r| has(r, token)),
+                        "a record from before the token was hidden is not given after"
+                    );
+                    copy.take(&mut half, &asked, got).unwrap();
+                }
+                copy.finish(half).unwrap();
+            };
+        let half = begin(&im.tree, &kept, &w, &mut cut);
+        let last = begin(&im.tree, &kept, &w, &mut late);
 
         let mut hide = carried(6, building).to_vec();
         hide.push(changes(open, vec![link(7, open, other, End::First)]));
         apply(&mut im.tree, &mut kept, hide);
+        // The first goes on before the Soul's redaction is made again: the record it asks for is one of its current
+        // redaction, older than the tree. The second goes on after, and asks for a past one.
+        finish(&im.tree, &kept, &w, &mut cut, half);
         sync(&im.tree, &kept, &mut w, 2, soul, &mut before);
         sync(&im.tree, &kept, &mut w, 2, creator, &mut full);
         look(&im.tree, &before, &full, false);
-        {
-            let mut src = Withheld {
-                served: Served {
-                    tree: &im.tree,
-                    records: &kept,
-                },
-                withhold: &w,
-                redaction: w.redaction(soul),
-                asker: soul,
-            };
-            loop {
-                let asked = cut.ask(&mut half, usize::MAX);
-                if asked.is_empty() {
-                    break;
-                }
-                let got = src.records(&asked).unwrap();
-                assert!(
-                    !got.iter().any(|r| has(r, token)),
-                    "a record from before the token was hidden is not given after"
-                );
-                cut.take(&mut half, &asked, got).unwrap();
-            }
-            cut.finish(half).unwrap();
-        }
+        finish(&im.tree, &kept, &w, &mut late, last);
         let mut after = sync::Copy::default();
         sync(&im.tree, &kept, &mut w, 2, soul, &mut cut);
+        sync(&im.tree, &kept, &mut w, 2, soul, &mut late);
         sync(&im.tree, &kept, &mut w, 2, soul, &mut after);
-        for copy in [&before, &cut] {
+        for copy in [&before, &cut, &late] {
             assert_eq!(copy.roots(), after.roots());
             assert_eq!(copy.reach().unwrap(), after.reach().unwrap());
         }
@@ -683,13 +691,14 @@ mod tests {
         for (asker, copy) in [
             (soul, &mut before),
             (soul, &mut cut),
+            (soul, &mut late),
             (soul, &mut after),
             (creator, &mut full),
         ] {
             sync(&im.tree, &kept, &mut w, 3, asker, copy);
         }
         look(&im.tree, &before, &full, true);
-        for copy in [&cut, &after] {
+        for copy in [&cut, &late, &after] {
             assert_eq!(copy.roots(), before.roots());
             assert_eq!(copy.reach().unwrap(), before.reach().unwrap());
         }
