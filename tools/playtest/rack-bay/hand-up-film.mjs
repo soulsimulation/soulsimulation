@@ -72,7 +72,8 @@ try {
   say('from its pile', got);
   const p = /fed with the crew's node at x=(-?\d+) z=(-?\d+) mm/.exec(String(got.detail));
   if (got.ok === true || !p) throw Error('no place named');
-  say('walks', await Promise.all([[a, 1.264], [b, -1.264]].map(async ([s, o]) => (await s.cli('walk', `${p[1] / 1000 + o},${p[2] / 1000}`, '--wait')))).map(w => w.ok === true || w));
+  const went = await Promise.all([[a, 1.264], [b, -1.264]].map(([s, o]) => s.cli('walk', `${p[1] / 1000 + o},${p[2] / 1000}`, '--wait')));
+  say('walks', went.map(w => w.ok === true || w));
   for (const s of [c, d]) must(await act(s, 'activity:join', cid(crew), { 1: 'mars:stay' }), 'join apart');
   await where('before the put');
   const shot = Date.now(), done = put().then(r => { say('put answered', (Date.now() - shot) / 1000, r); return r; });
