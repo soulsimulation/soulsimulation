@@ -1002,6 +1002,23 @@ impl Engine {
             (Some(_), Some((_, to, _, _))) => to,
             _ => ra.geo.node(ra.r)?,
         };
+        // #9144: a part given up is only laid down, and only onto clear ground: said before its crew's reach is judged.
+        if ra.given_up {
+            if up {
+                return Err(refusal(
+                    GIVEN_UP_REFUSAL,
+                    format!(
+                        "{}'s raise was given up; it is only laid down now; next: part lower {} {}",
+                        show(ra.part),
+                        show(activity),
+                        show(ra.part)
+                    ),
+                ));
+            }
+            if let Some(body) = in_the_way(c, ra) {
+                return Err(lower_blocked(ra, activity, body));
+            }
+        }
         if up {
             let named = match (a.params.get(&4), a.params.get(&5)) {
                 (Some(_), Some(Value::Uint(k))) => {
@@ -1042,23 +1059,6 @@ impl Engine {
                 }
             }
         }
-        // #9144: a part given up is only laid down, and only onto clear ground.
-        if let Some(ra) = self.raising.get(&activity).filter(|ra| ra.given_up) {
-            if up {
-                return Err(refusal(
-                    GIVEN_UP_REFUSAL,
-                    format!(
-                        "{}'s raise was given up; it is only laid down now; next: part lower {} {}",
-                        show(ra.part),
-                        show(activity),
-                        show(ra.part)
-                    ),
-                ));
-            }
-            if let Some(body) = in_the_way(c, ra) {
-                return Err(lower_blocked(ra, activity, body));
-            }
-        }
         let Some(mut ra) = self.raising.remove(&activity) else {
             return Err(refusal("part.held", show(activity)));
         };
@@ -1071,6 +1071,9 @@ impl Engine {
             unslide(&mut ra, now);
             self.turned_back(tree, activity, &mut ra, "souls:lower-asked", now);
             self.raising.insert(activity, ra);
+            // No commit goes out for it (its take was written when it was raised): answered here, with the
+            // lowering's first entries, or it would wait for an answer that never comes (#9144).
+            self.answered.push(a.id);
             self.collect(Some((a.id, a.soul)));
             return Ok(());
         }
@@ -1205,11 +1208,34 @@ impl Engine {
     fn give_up(
         &mut self,
         tree: &mut Tree,
-        c: &Controller,
+        c: &mut Controller,
         activity: Id,
         ra: &mut Raising,
         now: Micros,
     ) {
+        // Its crew stops where it stands: the world's walk beside the part ends with the raise, so nobody is walked
+        // on past a part that no longer follows, out of reach of the hold it is said to keep.
+        for body in [ra.lifter, ra.footer] {
+            if !c.carried(body) {
+                continue;
+            }
+            let stop = stands(c, body)
+                .and_then(|(_, at)| super::root_at(c, body, at))
+                .map(|at| Track {
+                    link: None,
+                    line: vec![at],
+                    speed: PACE,
+                    to: ra.ground,
+                    arrive: None,
+                    hold: false,
+                });
+            if let Err(e) = stop.and_then(|track| c.carry_on(body, track)) {
+                eprintln!(
+                    "worldd: {} was not stopped beside its given-up part: {e}",
+                    show(body)
+                );
+            }
+        }
         let word = self.member_recovery_word(tree, activity, ra.lifter, now);
         self.activities.next = tree.next();
         if let Err(e) = self.activities.carry_track(
