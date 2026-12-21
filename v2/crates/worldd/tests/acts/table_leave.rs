@@ -831,8 +831,10 @@ impl Game {
                 continue;
             }
             hub.tick(&Part::read(&rec).unwrap()).expect("a part");
+            if std::env::var("DBG9143").is_ok() { for sub in &subs { eprintln!("DBG interest {:?} granted {:?} held {:?}", hub.interest(*sub).map(|s| s.len()), hub.granted(*sub), hub.held(*sub)); } }
             for (k, sub) in subs.iter().enumerate() {
                 for o in hub.drain(*sub) {
+                    if std::env::var("DBG9143").is_ok() { eprintln!("DBG out {:?} {} B", o.kind, o.bytes.len()); }
                     let Value::Map(mut item) = decode(&o.bytes).unwrap().value else {
                         continue;
                     };
