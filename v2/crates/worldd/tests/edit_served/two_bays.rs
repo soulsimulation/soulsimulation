@@ -2764,23 +2764,25 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
     for (name,id) in &k.nodes { if id.counter()==54 {println!("T9262 collision {name} {}",show(*id));} }
     for (i,id) in bodies.iter().enumerate() {println!("T9262 body {} {}",i+1,show(*id));}
     // Souls 1 and 2 take the second sheet at its pile; the put from there says where it is fed from.
+    let dx = if std::env::var_os("SWAP").is_some(){-1264}else{1264};
     let z = k.plan.z("sheet_1_2");
     k.walk(
         &[
-            (0, Row::at(JOIST_PILE - 1_264, z)),
-            (1, Row::at(JOIST_PILE + 1_264, z)),
+            (0, Row::at(JOIST_PILE - dx, z)),
+            (1, Row::at(JOIST_PILE + dx, z)),
         ],
         "Souls 1 and 2 to the second sheet's ends",
     );
     let c = k.crew(0, &[1]);
     let sheet = k.nodes["sheet_1_2"];
     k.take(0, c, sheet, "the second sheet taken");
+    println!("T9262 take p={:?} a={:?} b={:?}",part_pose(&k.w,sheet).rot,body_at(&k.w,bodies[0]),body_at(&k.w,bodies[1]));
     let far = k.put(0, c, "sheet_1_2");
     println!("from its pile: {} {} {}", far.kind, far.reason, far.detail);
     let (fx, fz) = named_place(&far.detail, worldd::assembly::FED_FROM);
     let (hx, hz) = (fx - testworld::SITE_X, fz - testworld::YARD_Z);
     k.walk(
-        &[(0, Row::at(hx - 1_264, hz)), (1, Row::at(hx + 1_264, hz))],
+        &[(0, Row::at(hx - dx, hz)), (1, Row::at(hx + dx, hz))],
         "the second sheet carried to where it is fed from",
     );
     for n in [2, 3] {
