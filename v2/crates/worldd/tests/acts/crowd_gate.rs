@@ -864,6 +864,10 @@ fn pick_thing(places: &Places, size: Size, from: Vec3, rng: &mut Mix) -> Option<
     Some((n.clone(), p))
 }
 
+/// The bands a walking pair's distance falls in, in 80ths of its room (the sum of the two radii), each up to its number
+/// (#9191): three tenths, nine sixteenths (315 mm for two standard bodies), three quarters, the whole room.
+const BANDS: [i64; 4] = [24, 45, 60, 80];
+
 /// Two classes' pairs nearer than their two radii: distinct pairs at rest and the nearest, mm; pair-ticks with one
 /// walking and the nearest, mm.
 #[derive(Clone, Copy)]
@@ -872,6 +876,9 @@ struct Overlap {
     rest_mm: i64,
     walk: usize,
     walk_mm: i64,
+    /// The walking pair-ticks by [`BANDS`], both walking and one walking by a still body: those on one level, neither
+    /// body sitting down or rising (a seat's own move, no walk's).
+    bands: [[usize; 4]; 2],
 }
 
 impl Default for Overlap {
@@ -881,6 +888,7 @@ impl Default for Overlap {
             rest_mm: i64::MAX,
             walk: 0,
             walk_mm: i64::MAX,
+            bands: [[0; 4]; 2],
         }
     }
 }
@@ -1705,6 +1713,12 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
                         let o = m.overlaps.entry(pair).or_default();
                         o.walk += 1;
                         o.walk_mm = o.walk_mm.min(d / 1000);
+                        let level = (pos[a].y - pos[b].y).abs() <= LEVEL_APART_UM;
+                        let walks = |k: usize| !matches!(doing(k, t), Some(Verb::Sit | Verb::Rise));
+                        if level && walks(a) && walks(b) {
+                            let k = BANDS.iter().position(|&of| d * 80 < radii * of);
+                            o.bands[usize::from(moving[a] != moving[b])][k.unwrap_or(3)] += 1;
+                        }
                     }
                 }
             }
@@ -2138,6 +2152,9 @@ fn overlaps(runs: &[Measured]) -> Vec<String> {
         e.rest_mm = e.rest_mm.min(o.rest_mm);
         e.walk += o.walk;
         e.walk_mm = e.walk_mm.min(o.walk_mm);
+        for (e, o) in e.bands.iter_mut().flatten().zip(o.bands.iter().flatten()) {
+            *e += o;
+        }
     }
     let near = |mm: i64| match mm {
         i64::MAX => "-".to_owned(),
@@ -2158,6 +2175,15 @@ fn overlaps(runs: &[Measured]) -> Vec<String> {
             )
         })
         .collect();
+    out.extend(all.iter().map(|((a, b), o)| {
+        format!(
+            "{} and {} walking, pair-ticks to 3/10, 9/16, 3/4 and all of the room: both walking {:?}, by a still one {:?}",
+            a.name(),
+            b.name(),
+            o.bands[0],
+            o.bands[1]
+        )
+    }));
     let (pairs, waiting) = runs.iter().fold((0, 0), |(p, w), m| {
         (p + m.rest_pairs.len(), w + m.rest_waiting)
     });

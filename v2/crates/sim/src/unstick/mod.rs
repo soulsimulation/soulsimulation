@@ -113,9 +113,13 @@ pub const NEAR: i64 = 1_200_000;
 /// A still body stepped aside stands at least this far across the walker's line, µm: two standard bodies' radii and
 /// 0.1 m, so a walker passes it.
 pub const CLEAR: i64 = (2 * crate::ground::HUMAN_RADIUS + 100) * 1000;
-/// Two bodies' own room together, µm: the walk's room, both radii and slack (`skills::route`, #4215). A still body
-/// stepped aside closes on no body inside it ([`Ladder::stepping_aside`], #6178).
-pub const APART: i64 = 2 * skills::route::ROOM + skills::route::SLACK;
+/// [`passing`] for two standard bodies, µm.
+pub const APART: i64 = passing(Size::Standard, Size::Standard);
+/// What two bodies of these classes keep while one passes, µm: the walk's passing distance (`skills::passing`, #9191).
+/// A still body stepped aside closes on no body inside it ([`Ladder::stepping_aside`], #6178).
+pub const fn passing(a: Size, b: Size) -> i64 {
+    skills::passing::passing(Some(a.apart_mm(b) * 1000))
+}
 /// The walks planned on changed ground are all planned again within this, µs (G3's bar is 2 s).
 pub const REPLAN_WITHIN: Micros = 1_000_000;
 
@@ -159,7 +163,7 @@ pub fn away(at: Vec3, line: (Vec3, Vec3), apart: i64) -> i64 {
 /// it, the nearer side first, then each side a [`CLEAR`] further, up to three; a point whose straight way from `at`
 /// stays on legal ground ([`legal_way`], #6187), at least the pair's both radii from every body in `taken` (each place
 /// with its body's class, the stepping body of class `size`: [`Size::apart_mm`], #6376), whose
-/// straight way there passes none nearer than [`APART`] or than it stands (#6182), and one `walks` says the body could
+/// straight way there passes none nearer than [`passing`] or than it stands (#6182), and one `walks` says the body could
 /// walk to from where it stands (#5628: never across a fence or a wall into ground no walk leaves,
 /// `Town::may_walk_to`). None when no such point is found: the body is not moved, and the walker waits or goes round
 /// as for any blocked way.
@@ -174,7 +178,7 @@ pub fn aside(
     let (nx, nz, lat, n) = on_the_way(at, line)?;
     spots(at, (nx, nz, lat, n)).find(|&to| {
         free(to, size, taken)
-            && passes(at, to, at, taken)
+            && passes(at, to, (at, size), taken)
             && legal_way(world, node, at, to)
             && walks(to)
     })
@@ -184,14 +188,14 @@ pub fn aside(
 pub const LEG_MAX: i64 = 3 * CLEAR / 2;
 
 /// The way a still body at `at` on `node` steps out of the walker's `line` (#6196): [`aside`]'s one straight step
-/// when there is one, else two legs. A body in a ring's gap has no straight way aside that keeps [`APART`] from the
+/// when there is one, else two legs. A body in a ring's gap has no straight way aside that keeps [`passing`] from the
 /// bodies either side of it (#6187's review: 459 mm from each, a spot 660 mm across is 294 mm from one, and the way to
 /// one 1,320 mm across passes 176 mm from one). Its first leg goes out of the gap, a half [`CLEAR`] to [`LEG_MAX`]
 /// along the walker's line, onward first and then turned each side by 30° more to straight back ([`BACK_TURNS`]); the
 /// second goes from there across the line to a spot [`aside`] would take. A first leg that already ends a [`CLEAR`]
 /// from the walker's whole line, on a free spot, is the way alone (a body at a link's far end in a narrow passage steps
 /// on along it, away from the end). Each leg stays on legal ground
-/// ([`legal_way`]), passes no place in `taken` nearer than [`APART`] or than the body stands at `at`, never closes on
+/// ([`legal_way`]), passes no place in `taken` nearer than [`passing`] or than the body stands at `at`, never closes on
 /// one faster than the guard lets a step aside close ([`guarded`], #6178), and `walks` says the body could walk it
 /// (from, to); its end is the pair's both radii from every place in `taken` ([`free`]). With neither, a body at a wide step's end
 /// steps through it to the next tread ([`through`], #6179). The points to walk through in order, None when none is
@@ -222,8 +226,8 @@ pub fn way_aside(
                 at.z + (rz * d / n128) as i64,
             );
             let leg = |a: Vec3, b: Vec3| {
-                passes(a, b, at, taken)
-                    && guarded(a, b, taken)
+                passes(a, b, (at, size), taken)
+                    && guarded(a, b, size, taken)
                     && legal_way(world, node, a, b)
                     && walks(a, b)
             };
@@ -257,7 +261,7 @@ pub fn way_aside(
 /// either side), steps across to the far end's same place, as a crossing of that link would carry it, and from there
 /// stands at that place or a [`CLEAR`], two or three along the far tread: the first spot the pair's both radii from
 /// every place in `taken` ([`free`]), a [`CLEAR`] from the walker's whole line, and [`turns::ROOM`] from the far end's middle (it keeps
-/// the room of the end it lands by). Each leg passes no place in `taken` nearer than [`APART`] or than the body stands,
+/// the room of the end it lands by). Each leg passes no place in `taken` nearer than [`passing`] or than the body stands,
 /// and closes on none faster than the guard allows ([`guarded`]); the legs on a tread stay on legal ground and `walks`
 /// says the body could walk them. The whole way stays within [`away`]'s reach. None when no such way is found.
 fn through(
@@ -273,8 +277,8 @@ fn through(
     let reach = 4 * CLEAR + LEG_MAX;
     let mid = |a: Vec3, b: Vec3| Vec3::new((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2);
     let on = |a: Vec3, b: Vec3| {
-        passes(a, b, at, taken)
-            && guarded(a, b, taken)
+        passes(a, b, (at, size), taken)
+            && guarded(a, b, size, taken)
             && legal_way(world, node, a, b)
             && walks(a, b)
     };
@@ -308,7 +312,7 @@ fn through(
             continue;
         }
         // The step across: over the riser, which is no tread's legal ground, as the link's crossing goes.
-        if !(passes(p, q, at, taken) && guarded(p, q, taken)) {
+        if !(passes(p, q, (at, size), taken) && guarded(p, q, size, taken)) {
             continue;
         }
         // Along the far tread: the far end's direction.
@@ -389,12 +393,12 @@ fn free(to: Vec3, size: Size, taken: &[(Vec3, Size)]) -> bool {
         .all(|&(t, other)| len(t, to) >= size.apart_mm(other) * 1000)
 }
 
-/// Whether the straight way from `a` to `b` passes no place in `taken` nearer than [`APART`], or than the body stood
+/// Whether the straight way from `a` to `b` passes no place in `taken` nearer than [`passing`], or than the body stood
 /// from it at `at`, where its step aside began (#6182).
-fn passes(a: Vec3, b: Vec3, at: Vec3, taken: &[(Vec3, Size)]) -> bool {
+fn passes(a: Vec3, b: Vec3, (at, size): (Vec3, Size), taken: &[(Vec3, Size)]) -> bool {
     taken
         .iter()
-        .all(|&(t, _)| to_segment(a, b, t) >= len(t, at).min(APART))
+        .all(|&(t, other)| to_segment(a, b, t) >= len(t, at).min(passing(size, other)))
 }
 
 /// A way aside is checked against the guard in steps of this, µm ([`guarded`]): longer than a walking step aside's
@@ -403,8 +407,8 @@ pub const GUARD_STEP: i64 = 100_000;
 
 /// Whether the guard would let a step aside walk the straight way from `a` to `b` past the places in `taken` (#6178,
 /// [`Ladder::stepping_aside`]): in steps of [`GUARD_STEP`], none closes on a place by more than half the gap beyond
-/// [`APART`], nor at all inside it. A way the guard would cut short leaves the body on the walker's way.
-fn guarded(a: Vec3, b: Vec3, taken: &[(Vec3, Size)]) -> bool {
+/// [`passing`], nor at all inside it. A way the guard would cut short leaves the body on the walker's way.
+fn guarded(a: Vec3, b: Vec3, size: Size, taken: &[(Vec3, Size)]) -> bool {
     let n = (len(a, b) + GUARD_STEP - 1) / GUARD_STEP;
     let at = |i: i64| {
         Vec3::new(
@@ -415,9 +419,9 @@ fn guarded(a: Vec3, b: Vec3, taken: &[(Vec3, Size)]) -> bool {
     };
     (0..n).all(|i| {
         let (p, next) = (at(i), at(i + 1));
-        taken.iter().all(|&(t, _)| {
+        taken.iter().all(|&(t, other)| {
             let (was, will) = (len(t, p), len(t, next));
-            will >= was || was - will <= ((was - APART) / 2).max(0)
+            will >= was || was - will <= ((was - passing(size, other)) / 2).max(0)
         })
     })
 }
@@ -443,10 +447,12 @@ const BACK_TURNS: [(i64, i64); 12] = [
     (-1000, 0),
 ];
 
-/// How near a body [`back_out`]'s way passes another, µm: one radius and slack, as the shoulder turn squeezes past
-/// still bodies (`skills::route`, E16). A walker refused in the middle of a crowd (#5605's probe) is ringed by bodies
-/// nearer than both radii, so no way out keeps them.
-pub const BACK_SQUEEZE: i64 = skills::route::ROOM + skills::route::SLACK;
+/// How near a body [`back_out`]'s way passes another, µm: as near as the shoulder turn's last try squeezes past a still
+/// one (`skills::passing`, E16). A walker refused in the middle of a crowd (#5605's probe) is ringed by bodies nearer
+/// than both radii, so no way out keeps them.
+pub const fn back_squeeze(a: Size, b: Size) -> i64 {
+    skills::passing::least(Some(a.apart_mm(b) * 1000))
+}
 
 /// How near `p` the segment from `a` to `b` comes, on the plan, µm.
 /// A step aside's way is checked on legal ground at least this often, µm ([`legal_way`]).
@@ -490,7 +496,7 @@ fn to_segment(a: Vec3, b: Vec3, p: Vec3) -> i64 {
 /// as a walk answered done does: the smallest step, up to [`BACK_MAX`] by [`BACK_STEP`]s, away from `goal` (the end
 /// it could not reach) first and then turned each side ([`BACK_TURNS`]); a point on legal ground that `walks` says it
 /// could walk to (#5628), whose straight way there never comes nearer a place in `taken` than it is now, or than
-/// [`BACK_SQUEEZE`] if it is farther. None when it has that room already, or no such point is found: it stays where it
+/// [`back_squeeze`] if it is farther. None when it has that room already, or no such point is found: it stays where it
 /// is.
 pub fn back_out(
     world: &impl Unstick,
@@ -520,7 +526,8 @@ pub fn back_out(
             let (rx, rz) = ((ux * c - uz * s) / 1000, (ux * s + uz * c) / 1000);
             let to = Vec3::new(at.x + (rx * d / n) as i64, at.y, at.z + (rz * d / n) as i64);
             if taken.iter().all(|&(t, other)| {
-                len(t, to) >= apart(other) && to_segment(at, to, t) >= len(t, at).min(BACK_SQUEEZE)
+                len(t, to) >= apart(other)
+                    && to_segment(at, to, t) >= len(t, at).min(back_squeeze(size, other))
             }) && world.legal(node, to)
                 && walks(to)
             {
@@ -1820,7 +1827,7 @@ impl Ladder {
 
     /// Each still body being stepped aside, guarded as the walk guards a step (#4215): its next tick's step along its
     /// track (both legs of a way in two, #6196) closes on each body near it on its level by at most half the gap beyond
-    /// two bodies' room ([`APART`]), and not at all when already inside it. A step the guard holds ends the step aside
+    /// two bodies' room ([`passing`]), and not at all when already inside it. A step the guard holds ends the step aside
     /// where the body stands when that is legal ground, else back at the last legal point it stood on this step
     /// (#6187): its track cut short along its own way, no other move. That way back is guarded too: held, it ends
     /// where the body stands (#6196). A step cut short is recorded again on its walker, where the body stops (#6188).
@@ -1856,17 +1863,21 @@ impl Ladder {
             return;
         }
         let (n, here) = crate::index::place_of(&b);
+        let size = size_of(runner, s);
         let held = runner
             .controller
             .near()
             .bodies_within(n, here, NEAR)
             .into_iter()
             .filter(|&(id, _)| id != s)
-            .filter_map(|(id, _)| runner.controller.body(id).map(|o| o.pose.position))
-            .filter(|o| (o.y - p.y).abs() < skills::route::LEVEL)
-            .any(|o| {
+            .filter_map(|(id, _)| {
+                let at = runner.controller.body(id)?.pose.position;
+                Some((at, size_of(runner, id)))
+            })
+            .filter(|(o, _)| (o.y - p.y).abs() < skills::route::LEVEL)
+            .any(|(o, other)| {
                 let (was, will) = (len(o, p), len(o, next));
-                will < was && was - will > ((was - APART) / 2).max(0)
+                will < was && was - will > ((was - passing(size, other)) / 2).max(0)
             });
         if held {
             // On its way back, or on legal ground (where `last` is), it stops where it stands.
@@ -2272,12 +2283,13 @@ mod tests {
 
     /// #5711: a walker refused 325 mm short of a crowd's front row, the way to its goal through it, steps straight back
     /// by the least step that gives it both radii from every body, passing none nearer than it is or than
-    /// [`BACK_SQUEEZE`]; with a body behind it too, it turns aside; ringed, it squeezes out between two; with that room
+    /// [`back_squeeze`]; with a body behind it too, it turns aside; ringed, it squeezes out between two; with that room
     /// already, or none within reach it may walk to, it stays.
     #[test]
     fn a_refused_walker_steps_back_out_of_a_crowds_room() {
         let node = Id::new(replica::ids::Scope([7; 16]), 4).unwrap();
         let apart = STANDARD;
+        let squeeze = back_squeeze(Size::Standard, Size::Standard);
         let goal = Vec3::new(0, 0, 0);
         let out = |at: Vec3, goal: Vec3, taken: &[Vec3], walks: fn(Vec3) -> bool| {
             back_out(
@@ -2296,9 +2308,9 @@ mod tests {
             Vec3::new(560_000, 0, 1_000_000),
         ];
         let ok_from = |at: Vec3, to: Vec3, taken: &[Vec3]| {
-            taken.iter().all(|&t| {
-                len(t, to) >= apart && to_segment(at, to, t) >= len(t, at).min(BACK_SQUEEZE)
-            })
+            taken
+                .iter()
+                .all(|&t| len(t, to) >= apart && to_segment(at, to, t) >= len(t, at).min(squeeze))
         };
         let ok = |to: Vec3, taken: &[Vec3]| ok_from(at, to, taken);
         let to = out(at, goal, &front, |_| true).expect("a step back");

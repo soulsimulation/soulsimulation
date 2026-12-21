@@ -19,6 +19,7 @@ use replica::pose::Vec3;
 use sim::controller::Controller;
 use sim::host::Runner;
 use sim::index::{Index, Layers, Rect};
+use sim::unstick::{Ladder, Rung};
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -189,7 +190,9 @@ fn a2_thing_queries_match_a_scan() {
 }
 
 /// Every walker's position and velocity, tick by tick: its effect stream, walked by the walk skill through the host's
-/// runner on the test world's open ground, its neighbours read from the controller's index (split or fixed).
+/// runner on the test world's open ground, its neighbours read from the controller's index (split or fixed). The world's
+/// ladder steps with it, as in any world (#9191): a walker the crowd at rest has caged, no gap round it two passing
+/// distances wide, is let out by it. It ends 2 of the 128 by name (1 on the walk before #9191), never more.
 fn walk_crowd(split: bool) -> Vec<Vec<(Vec3, Vec3)>> {
     let (mut t, _) = common::town(b"souls/index-test/1");
     let ground = t.ground;
@@ -197,6 +200,7 @@ fn walk_crowd(split: bool) -> Vec<Vec<(Vec3, Vec3)>> {
     if !split {
         c.controller = Controller::with_index(Index::fixed());
     }
+    let mut ladder = Ladder::new();
     let mut r = Rng(5);
     // 64 walkers packed 0.2 m apart in one 2 m square (over the split mark), each bound for a seeded spot 20 m off,
     // and 64 more coming the other way through them.
@@ -214,21 +218,26 @@ fn walk_crowd(split: bool) -> Vec<Vec<(Vec3, Vec3)>> {
             r.range(-6_000_000, 6_000_000),
         );
         let body = common::stand(&t, id(10 + k), ground, at);
-        common::walk(&mut c, &mut t, body, 1_400_000, ground, goal)
+        let legs = common::walk(&mut c, &mut t, body, 1_400_000, ground, goal)
             .unwrap_or_else(|e| panic!("no plan: {}: {}", e.name, e.detail));
+        ladder.add(body.id, body.id, 1_400_000, ground, goal, legs);
     }
     let mut out = vec![Vec::new(); 128];
     for _ in 0..1_200 {
         if c.runs.is_empty() {
             break;
         }
-        c.tick(&mut t)
+        ladder
+            .step(&mut c, &mut t)
             .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
         for (k, b) in c.controller.bodies().enumerate() {
             out[k].push((b.pose.position, b.linear));
         }
     }
     assert!(c.runs.is_empty(), "the crowd arrives");
+    let ended = |r: &&sim::unstick::Record| matches!(r.rung, Rung::Ended { .. });
+    let ended = ladder.log.iter().filter(ended).count();
+    assert!(ended <= 2, "{ended} of 128 give up");
     let ix = c.controller.near();
     if split {
         assert!(ix.splits > 0, "the crowded square split");
