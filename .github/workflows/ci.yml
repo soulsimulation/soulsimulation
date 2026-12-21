@@ -10,8 +10,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: unit, ref: 35fd4e7acfb4f2940e866385f08c79e5399b3450, what: unit }
-          - { name: lifts, ref: 35fd4e7acfb4f2940e866385f08c79e5399b3450, what: lifts }
+          - { name: lifts, ref: 196912c003dfc583fba3fb2d831465027a41dee9, what: lifts }
+          - { name: ten-control, ref: 23666cd80f3ec35332aa6c716a397c61548dee04, what: tenrow }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
