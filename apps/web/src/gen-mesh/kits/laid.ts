@@ -3,18 +3,13 @@
 // The world's list is the only source: the page keeps what it was last given, to slide what went from one cell to another,
 // and nothing here knows a game. Fed by creator-kinds.ts, drawn by the sign mesh (sign.mesh.ts), which may build the
 // same thing again at any time (its state changed too), so what is under way is kept here by the thing, not in a build.
-import * as THREE from 'three';
-import { kitArgs } from '@souls/generators';
-import { buildKit } from '../kit.mesh.ts';
-import type { MeshCtx } from '../registry.ts';
-
 type V3 = [number, number, number];
 /** An entry's `laid` as the page draws it, metres. `values`: a record's `look` number to the shapes it is drawn with. */
 export type Laid = { columns: number; first: V3; column: V3; row: V3; values: Record<string, { shapes: unknown[]; tint: string; yaw?: number }> };
 /** A record: the cell it is in and what is there. */
 export type LaidRow = { cell: number; value: number };
 /** One thing laid: in `cell`, since `at` on its way there `from` another; `gone`: taken, and drawn until then. */
-type Piece = LaidRow & { from?: number; at: number; gone?: number };
+export type Piece = LaidRow & { from?: number; at: number; gone?: number };
 
 /** How long a piece takes from cell to cell, ms, and how high it is lifted on the way, m. */
 export const SLIDE_MS = 700, LIFT = 0.05;
@@ -71,46 +66,9 @@ export function forgetLaid(entity: string): void { held.delete(entity); views.ge
 /** For checks: what is held for a thing. */
 export const laidHeld = (entity: string): readonly LaidRow[] => (held.get(entity) ?? []).filter((p) => p.gone === undefined).map(({ cell, value }) => ({ cell, value }));
 
-/** The group of `entity`'s pieces, kept as the world has them while it is drawn. `live` false (a preview, a recorded
- *  capture): as they are now, once. */
-export function laidGroup(entity: string, l: Laid, ctx: Pick<MeshCtx, 'materials' | 'tint'>, live = true): THREE.Group {
-  const root = new THREE.Group(), made = new Map<string, THREE.Object3D | null>(), drawn = new Map<Piece, THREE.Object3D>();
-  root.name = 'laid';
-  const model = (value: number): THREE.Object3D | null => {
-    const key = String(value);
-    if (!made.has(key)) {
-      const v = l.values[key], shapes = v?.shapes.map((s) => ({ ...(s as object), tint: v.tint })), args = shapes ? kitArgs.safeParse({ shapes }) : null;
-      made.set(key, args?.success ? buildKit(args.data, ctx) : null);
-    }
-    return made.get(key)!;
-  };
-  let frame = 0;
-  const draw = () => {
-    frame = 0;
-    const now = clock(), pieces = held.get(entity) ?? [];
-    let moving = false;
-    for (const [p, o] of drawn) if (!pieces.includes(p)) { root.remove(o); drawn.delete(p); }
-    for (const p of pieces) {
-      const at = pieceAt(l, p, now);
-      let o = drawn.get(p);
-      if (!at) { if (o) { root.remove(o); drawn.delete(p); } continue; }
-      if (!o) { const m = model(p.value); if (!m) continue; o = m.clone(); o.rotation.y = l.values[p.value].yaw ?? 0; o.userData.cell = p.cell; o.userData.value = p.value; drawn.set(p, o); root.add(o); }
-      // the layer stops looking at a thing that stands still (WorldEntityLayer `freeze`), so what moves on it is placed here
-      o.position.set(...at); o.updateMatrix(); o.updateMatrixWorld(true);
-      moving ||= p.gone !== undefined || (p.from !== undefined && now < p.at + SLIDE_MS);
-    }
-    if (moving && live) root.userData.renderDynamic = true; else delete root.userData.renderDynamic; // merged with what stands still only when it does
-    if (moving && live && typeof requestAnimationFrame === 'function') frame = requestAnimationFrame(draw);
-  };
-  if (live) {
-    views.get(entity)?.dispose();
-    views.set(entity, { redraw: () => { if (!frame) draw(); }, dispose: () => {
-      if (frame) cancelAnimationFrame(frame);
-      frame = 0;
-      root.clear();
-      for (const m of made.values()) m?.traverse((o) => (o as THREE.Mesh).geometry?.dispose()); // every piece of a value shares its geometry
-    } });
-  }
-  draw();
-  return root;
+/** Keep the last list across mesh rebuilds. Replace only the drawing that observes it. */
+export const piecesOf = (entity: string): readonly Piece[] => held.get(entity) ?? [];
+export function watchLaid(entity: string, view: View): void {
+  views.get(entity)?.dispose();
+  views.set(entity, view);
 }

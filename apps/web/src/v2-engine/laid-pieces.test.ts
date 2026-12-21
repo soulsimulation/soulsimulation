@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 import { CreatorKinds, entityId, kindDef, laidOf } from './creator-kinds.ts';
-import { laidAfter, laidGroup, laidHeld, pieceAt, SLIDE_MS, showLaid, forgetLaid, type LaidRow } from '../gen-mesh/kits/laid.ts';
+import { laidGroup } from '../gen-mesh/kits/laid.mesh.ts';
+import { laidAfter, laidHeld, pieceAt, SLIDE_MS, showLaid, forgetLaid, type LaidRow } from '../gen-mesh/kits/laid.ts';
 import { wordsOf } from '../gen-mesh/kits/slide.ts';
 import { meshFor, type MeshCtx } from '../gen-mesh/registry.ts';
 
