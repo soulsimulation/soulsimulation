@@ -6,7 +6,8 @@
 //   node tools/entry/plan.mjs --check         say whether those files are as this writes them; exit 1 if not
 //   node tools/entry/plan.mjs --bays <n> [--deck-mm <mm>] [--stair <bay>:<l|r> | --stair none] [--kind <ns:name>]
 //                                             print one row's entry
-//   Add --joined --kind <creator:name> to admit a build activity under a kind in your own namespace.
+//   Add --joined --kind <creator:name> to admit a build activity under a kind in your own namespace. The library's
+//   rows admit one always (#7767): Souls each join once and the world builds the row.
 //
 // A row of n bays has n + 1 frames: each bay's beams meet the frame before it at its front seats and the frame after it
 // at its back seats, so a frame between two bays is one place that both bays' beams join. Each bay has a low and a high
@@ -66,7 +67,8 @@ function buildChild(kinds) {
   return {kind, most: 1};
 }
 
-/** One row of deck bays as a plan entry. `stair` is `{bay, side}` or null. Joined rows use a creator's own namespace. */
+/** One row of deck bays as a plan entry. `stair` is `{bay, side}` or null. Joined rows use a creator's own namespace; a
+ *  row under one of the library's own kinds ([`ROWS`]) admits a build activity as they do. */
 export function deckRow({bays, deckMm = 1800, stair = {bay: 1, side: 'l'}, joined = false,
   kind = joined ? undefined : `mars:deck_row_${bays}`, kinds = libraryKinds()}) {
   if (!(Number.isSafeInteger(bays) && bays >= 1)) fail('bays is a whole number from 1');
@@ -126,7 +128,7 @@ export function deckRow({bays, deckMm = 1800, stair = {bay: 1, side: 'l'}, joine
     motion: {how: 'fixed'}, loose: {ever: true}, text: {card}, card: {text: 'card'},
   };
   entry.looks = {shape: groundMarks(entry, kinds)};
-  if (joined) {
+  if (joined || ROWS.some(row => kind === `mars:deck_row_${row.bays}`)) {
     entry.children = {build: buildChild(kinds)};
     const [error] = [...validateEntry(entry), ...joinErrors(entry, kinds)];
     if (error) fail(`${error.path}: ${error.reason}`);

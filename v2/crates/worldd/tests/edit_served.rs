@@ -4150,6 +4150,8 @@ mod live_ground;
 mod member_bay;
 #[path = "edit_served/member_frame.rs"]
 mod member_frame;
+#[path = "edit_served/member_row.rs"]
+mod member_row;
 #[path = "edit_served/member_shade.rs"]
 mod member_shade;
 #[path = "edit_served/member_steps.rs"]

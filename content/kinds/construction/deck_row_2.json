@@ -510,5 +510,11 @@
     }
    ]
   }
+ },
+ "children": {
+  "build": {
+   "kind": "mars:carry_activity",
+   "most": 1
+  }
  }
 }

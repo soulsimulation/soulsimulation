@@ -121,7 +121,7 @@ test('E301.5: each plan draws a flat mark where each standing part\'s foot goes,
   }
 });
 
-test('joined rows use the published build child and preserve every legacy place and stock pose', () => {
+test('joined rows and the library rows use the published build child and keep every place and stock pose', () => {
   const build = entry('mars:deck_single').children.build;
   assert.deepEqual(build, {kind: 'mars:carry_activity', most: 1});
   assert.deepEqual(entry('mars:shade_site').children.build, build);
@@ -132,7 +132,8 @@ test('joined rows use the published build child and preserve every legacy place 
     [3, {bay: 3, side: 'r'}],
   ]) {
     const options = {bays, stair, kinds};
-    const legacy = P.deckRow(options);
+    const {children: own, ...legacy} = P.deckRow(options);
+    assert.deepEqual(own, {build}, 'a row of the library is built by Souls who each join once (#7767)');
     const joinedKind = `test:deck_row_${bays}`;
     const joined = P.deckRow({...options, joined: true, kind: joinedKind});
     const {kind, children, ...layout} = joined;
@@ -147,6 +148,12 @@ test('joined rows use the published build child and preserve every legacy place 
     assert.equal(stock.ok, true, JSON.stringify(stock));
     assert.deepEqual(stock, layoutStock(legacy, origin, {kindEntries: kinds}));
   }
+});
+
+test('the served two-bay build stages its loose parts where the stock layout puts them (#7767)', () => {
+  const stock = layoutStock(entry('mars:deck_row_2'), [0, 0, 0], {kindEntries: kinds});
+  assert.equal(stock.ok, true, JSON.stringify(stock));
+  assert.deepEqual(JSON.parse(readFileSync(root + 'tools/playtest/rack-bay/fixtures/two-bay-row-stock.json', 'utf8')), stock.rows);
 });
 
 test('joined generation requires a creator namespace and refuses incompatible geometry', () => {
@@ -178,7 +185,7 @@ test('joined generation requires the published assembly activity source', () => 
   assert.throws(() => P.deckRow(options), /member_steps.default assembly/);
 });
 
-test('the command prints legacy bytes by default and accepts a custom kind for a joined row', () => {
+test('the command prints the library bytes by default and accepts a custom kind for a joined row', () => {
   const run = (...args) => execFileSync(process.execPath, [fileURLToPath(new URL('./plan.mjs', import.meta.url)), ...args], {encoding: 'utf8'});
   assert.equal(run('--bays', '2'), readFileSync(root + P.ROWS[0].file, 'utf8'));
   assert.equal(run('--bays', '2', '--joined', '--kind', 'test:joined_row'),
