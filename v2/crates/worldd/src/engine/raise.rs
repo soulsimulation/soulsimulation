@@ -473,9 +473,9 @@ impl Engine {
             .and_then(|g| g.iter().max_by_key(|g| g.at.y))
             .map_or(("foot".to_owned(), Vec3::ZERO), |g| (g.name.clone(), g.at));
         let n = members.len() as u64;
-        // #9133: a part its entry says more than two raise (the 6 m upright's four) is not raised by two, and no crew of
-        // its own size can turn it yet: a footer and a lifter are all a raise has (#9152). Said as it is, at any size,
-        // so no next step is offered that cannot succeed.
+        // #9133: a part its entry says more than two raise is not raised by two, and no crew of its own size can turn
+        // it yet: a footer and a lifter are all a raise has (#9152). Said as it is, at any size, so no next step is
+        // offered that cannot succeed.
         if spec.crew > 2 {
             return Err(refusal(
                 "raise.crew-beyond-two",
