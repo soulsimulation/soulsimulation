@@ -36,7 +36,7 @@ export const ACTIVITIES_DIR = join(ROOT, 'content/activities');
 export const KINDS_DIR = join(ROOT, 'content/kinds');
 export const CASES_DIR = join(ROOT, 'packages/form-rules/cases');
 
-const TOP = ['format', 'kind', 'owner', 'card', 'category', 'synonyms', 'state', 'points', 'slots', 'geometry', 'roles', 'forms', 'motion', 'loose', 'looks', 'text'];
+const TOP = ['format', 'kind', 'owner', 'card', 'category', 'synonyms', 'state', 'links', 'points', 'slots', 'geometry', 'roles', 'forms', 'motion', 'loose', 'looks', 'text'];
 /** A role's keys carried into the entry as written (format.mjs `roles` checks them). */
 const CARRIED = ['need', 'least', 'turns', 'open', 'part', 'turn', 'leads', 'move', 'on_beat', 'follows'];
 const ROLE = [...CARRIED, 'most', 'places', 'join', 'leave', 'howto'];
@@ -70,6 +70,11 @@ export function shortErrors(s) {
       const placed = new Set(Object.values(isObj(s.roles) ? s.roles : {}).flatMap((r) => (isObj(r?.places?.slots) ? Object.keys(r.places.slots) : [])));
       for (const k of Object.keys(s.slots)) if (placed.has(k)) err(`slots.${k}`, 'a role\'s place has this name already; name it apart');
     }
+  }
+  // #8648: links that are no role's (the thing whose holder has the floor); each role's is written from the role
+  if (s.links !== undefined) {
+    if (!isObj(s.links)) err('links', 'an object: each link of the thing\'s own that is no role\'s, by its name');
+    else for (const k of Object.keys(s.links)) if (isObj(s.roles) && k in s.roles) err(`links.${k}`, 'a role\'s link is written from the role; name this one apart');
   }
   if (!isObj(s.roles) || !Object.keys(s.roles).some((r) => !NOT_ROLES.includes(r))) { err('roles', 'an object of at least one role'); return errors; }
   const verbs = new Set();
@@ -223,7 +228,7 @@ export function expand(s, {from} = {}) {
     kind: s.kind,
     owner: s.owner ?? 'thing',
     ...(s.state !== undefined && {state: s.state}),
-    links,
+    links: {...links, ...s.links},
     points: {...points, ...s.points},
     slots: {...slots, ...s.slots},
     geometry: s.geometry,
