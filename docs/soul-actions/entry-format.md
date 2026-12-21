@@ -639,8 +639,7 @@ tried again.
 
 `member.place-unreachable` with 4 = 1 says a body (5) stands or sits on a builder's working place, or stands in the way
 to it. The builders have nothing to do for it: the place is tried again once that body has moved, or a minute on. Where
-the ground leads nowhere (a wall, a chair or a box there), it is tried again once that ground has changed or a member
-joins or leaves.
+the ground leads nowhere (a wall, a chair or a box there), it is tried again once that ground has changed, a Soul named as sitting there has moved, or a member joins or leaves.
 
 - **A place's `joins`**: `[{"to": <place>, "own": <join point>, "its": <join point>}]`, the joins its part makes: `to` is
   another place of the same plan, `own` this part's join point and `its` the other part's. Each pair is listed once, on
