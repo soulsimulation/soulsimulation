@@ -348,8 +348,9 @@ mod tests {
     }
 
     #[test]
-    fn a_part_across_a_body_is_held_on_both_sides_of_it() {
-        // A beam 0.45 m before a standard body and 1.87 m up, held 0.2 m off its middle, as it is raised to its place.
+    fn a_part_across_a_body_is_held_by_the_hand_whose_shoulder_is_near_enough() {
+        // A beam 0.45 m before a standard body and 1.87 m up, held 0.2 m off its middle, as it is raised to its place:
+        // it faces its grip, so its far shoulder is too far from the beam, and one hand holds.
         let h = bodies()[1];
         let place = |p: Vec3| Some(Vec3::new(450_000, 1_870_000, p.x));
         let on = |p: Vec3| p.x.abs() <= 1_800_000;
@@ -360,7 +361,10 @@ mod tests {
         let there = said.map(|p| place(p).expect("a place"));
         let ahead = Vec3::new(450_000, 0, 200_000);
         assert!(Reach::new(h, ahead).both(there, 0), "{said:?}");
-        assert!(said[1].x - said[0].x >= BREADTH, "{said:?}");
+        assert_eq!(said[0], said[1], "one hand");
+        // Held straight before it, each hand is within reach of its own shoulder.
+        let usual = [at(-100_000), at(100_000)];
+        assert_eq!(within(h, usual, usual, &place, &on), Some(usual));
     }
 
     #[test]
