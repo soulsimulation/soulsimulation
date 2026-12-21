@@ -1724,9 +1724,14 @@ pub(crate) fn admitted_clear_from(
     clear: &dyn Fn(Vec3) -> bool,
     incoming: &dyn Fn(Vec3) -> bool,
 ) -> Option<Vec3> {
+    let refused = std::cell::Cell::new(0);
     admission_spots(carriers, from, to.0)
         .into_iter()
-        .find_map(|p| admitted_at(carriers, ends, from, to, walkable, clear, incoming, p))
+        .find_map(|p| {
+            admitted_at(
+                carriers, ends, from, to, walkable, clear, incoming, p, &refused,
+            )
+        })
 }
 
 /// The places [`admitted_clear_from`] tries (x and z, µm), nearest `from` first.
@@ -1757,7 +1762,8 @@ fn admission_spots(carriers: &[Carrier], from: (Vec3, Quat), to: Vec3) -> Vec<[i
 }
 
 /// Whether the set-in would be admitted with the crew's node at `[x, z]`, and that place. Every check only refuses, so
-/// their order changes no answer: the cheap ones come first and the crew's own ways there last (#9186).
+/// their order changes no answer (#9186): the one that refused the place before (`refused`) is asked first, as places
+/// beside each other are mostly refused for the same thing.
 #[allow(clippy::too_many_arguments)]
 fn admitted_at(
     carriers: &[Carrier],
@@ -1768,6 +1774,7 @@ fn admitted_at(
     clear: &dyn Fn(Vec3) -> bool,
     incoming: &dyn Fn(Vec3) -> bool,
     [x, z]: [i64; 2],
+    refused: &std::cell::Cell<usize>,
 ) -> Option<Vec3> {
     let _span = crate::measures::Span::new("admitted_at");
     let d = (x - from.0.x, z - from.0.z);
@@ -1779,49 +1786,56 @@ fn admitted_at(
         })
         .collect();
     let at = Vec3::new(x, from.0.y, z);
-    if !incoming(at) {
-        return None;
-    }
-    // With a margin: every carrier who stands to the end (walks for no one) is [`ADMIT_MARGIN`] inside its reach
-    // there, judged with its feet that much further off its grip, so a walk that ends a few centimetres off still
-    // reaches.
-    let walks = ways_turning(&moved, ends, at, to, (from.1, end_turn), walkable).ok()?;
-    if moved.iter().any(|c| {
-        !clear(
-            walks
-                .iter()
-                .find(|w| w.body == c.body)
-                .map_or(c.feet, |w| w.to),
-        )
-    }) {
-        return None;
-    }
-    let standing: Vec<Carrier> = moved
-        .iter()
-        .filter(|c| !walks.iter().any(|w| w.body == c.body))
-        .map(|c| {
-            let g = end_turn.rotate(c.grip).unwrap_or(c.grip);
-            let grip = [to.x + g.x, to.z + g.z];
-            let (dx, dz) = (
-                i128::from(c.feet.x - grip[0]),
-                i128::from(c.feet.z - grip[1]),
-            );
-            let d = (dx * dx + dz * dz).isqrt().max(1);
-            let k = |v: i128| (v * (d + i128::from(ADMIT_MARGIN)) / d) as i64;
-            Carrier {
-                feet: Vec3::new(grip[0] + k(dx), c.feet.y, grip[1] + k(dz)),
-                ..*c
-            }
-        })
-        .collect();
-    out_of_reach(&standing, (to, end_turn)).ok()?;
     // This advice translates the existing crew to the candidate before the set-in.
     // Each real carrier must be able to make that incoming movement too.
-    carriers
-        .iter()
-        .zip(&moved)
-        .all(|(before, after)| walkable(before.body, before.feet, after.feet))
-        .then_some(at)
+    let arrives = || {
+        let mut crew = carriers.iter().zip(&moved);
+        crew.all(|(before, after)| walkable(before.body, before.feet, after.feet))
+    };
+    let set_in = || {
+        // With a margin: every carrier who stands to the end (walks for no one) is [`ADMIT_MARGIN`] inside its reach
+        // there, judged with its feet that much further off its grip, so a walk that ends a few centimetres off still
+        // reaches.
+        let Ok(walks) = ways_turning(&moved, ends, at, to, (from.1, end_turn), walkable) else {
+            return false;
+        };
+        let walk = |c: &Carrier| walks.iter().find(|w| w.body == c.body);
+        if moved
+            .iter()
+            .any(|c| !clear(walk(c).map_or(c.feet, |w| w.to)))
+        {
+            return false;
+        }
+        let standing: Vec<Carrier> = moved
+            .iter()
+            .filter(|c| walk(c).is_none())
+            .map(|c| {
+                let g = end_turn.rotate(c.grip).unwrap_or(c.grip);
+                let grip = [to.x + g.x, to.z + g.z];
+                let (dx, dz) = (
+                    i128::from(c.feet.x - grip[0]),
+                    i128::from(c.feet.z - grip[1]),
+                );
+                let d = (dx * dx + dz * dz).isqrt().max(1);
+                let k = |v: i128| (v * (d + i128::from(ADMIT_MARGIN)) / d) as i64;
+                Carrier {
+                    feet: Vec3::new(grip[0] + k(dx), c.feet.y, grip[1] + k(dz)),
+                    ..*c
+                }
+            })
+            .collect();
+        out_of_reach(&standing, (to, end_turn)).is_ok()
+    };
+    let comes = || incoming(at);
+    let checks: [&dyn Fn() -> bool; 3] = [&arrives, &set_in, &comes];
+    let first = refused.get();
+    for k in std::iter::once(first).chain((0..checks.len()).filter(|k| *k != first)) {
+        if !checks[k]() {
+            refused.set(k);
+            return None;
+        }
+    }
+    Some(at)
 }
 
 /// How many places the search for a set-in tries in one tick, in the whole world (#9186): counted, never timed, so a
@@ -1888,8 +1902,9 @@ struct Search {
     /// What it read as it began.
     reads: Option<Reads>,
     spots: Vec<[i64; 2]>,
-    /// The next place to try.
+    /// The next place to try, and the check that refused the last one.
     next: usize,
+    refused: std::cell::Cell<usize>,
     /// Its answer, once it has one.
     found: Option<Option<Vec3>>,
 }
@@ -4139,7 +4154,11 @@ impl Assembly {
                 ends,
                 carriers: judged.clone(),
             };
-            let try_at = |p| admitted_at(&judged, ends, from, end, walkable, &clear, incoming, p);
+            let try_at = |p, refused: &std::cell::Cell<usize>| {
+                admitted_at(
+                    &judged, ends, from, end, walkable, &clear, incoming, p, refused,
+                )
+            };
             let reads = || feed.map(|f| (f.reads)(tree));
             Self::look(searches, &mut turns.left, activity, sought, &reads, &try_at)
                 .ok_or_else(|| refusal(SEARCHING, show(activity)))
@@ -5242,7 +5261,7 @@ impl Assembly {
         activity: Id,
         sought: Sought,
         reads: &dyn Fn() -> Option<Reads>,
-        try_at: &dyn Fn([i64; 2]) -> Option<Vec3>,
+        try_at: &dyn Fn([i64; 2], &std::cell::Cell<usize>) -> Option<Vec3>,
     ) -> Option<Option<Vec3>> {
         let same = searches
             .get(&activity)
@@ -5254,6 +5273,7 @@ impl Assembly {
                 reads: reads(),
                 spots,
                 next: 0,
+                refused: std::cell::Cell::new(0),
                 found: None,
             };
             searches.insert(activity, search);
@@ -5269,7 +5289,7 @@ impl Assembly {
             }
             *left -= 1;
             s.next += 1;
-            s.found = try_at(p).map(Some);
+            s.found = try_at(p, &s.refused).map(Some);
         }
         s.found
     }
@@ -9491,9 +9511,10 @@ mod tests {
                 ends,
                 carriers: self.carriers.clone(),
             };
-            let try_at = |p| {
+            let try_at = |p, refused: &std::cell::Cell<usize>| {
                 tried.set(tried.get() + 1);
-                admitted_at(&self.carriers, ends, from, end, &walkable, &yes, &yes, p)
+                let crew = &self.carriers;
+                admitted_at(crew, ends, from, end, &walkable, &yes, &yes, p, refused)
             };
             let reads = || {
                 Some(Reads {
