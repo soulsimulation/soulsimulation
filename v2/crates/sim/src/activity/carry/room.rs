@@ -9,6 +9,9 @@
 //!   there no way leads there, and that is proven.
 //! - **One walk** straight there is tried first ([`led`]: the front goes straight, the heading turns with it). Else the
 //!   search of [`super::turn`] over the same lattice, its way then shortened to the fewest such walks found clear.
+//! - **Its estimate knows the way round.** How far the middle has yet to go past the boxes the load meets, by a flood from
+//!   the end ([`Room::left`]), and how far the crew has yet to turn, whichever is more. The front's distance alone, which
+//!   a turn through a door asks for, fills the whole pocket before a post that stands between the carriers first.
 //! - **Two tries:** with [`turn::MARGIN`] of room round the load, then with none.
 //! - **Two names for no way.** `carry-load-blocked` is proven: every pose the crew can reach was tried, or its end is
 //!   not clear. `carry-unproven` is not: the search gave up, or left its band.
@@ -467,10 +470,19 @@ impl<'a> Room<'a> {
         }
         let lattice = Lattice::new(from)?;
         let band = lattice.half + ROOM;
-        let guess = |e: Ends| GREED * len([e.0[0] - to.0[0], e.0[1] - to.0[1]]);
+        let left = self.left(&lattice, band)?;
+        let ahead = [to.0[0] - to.1[0], to.0[1] - to.1[1]];
+        let guess = |s: State, e: Ends| {
+            // Where the flood did not come, further than anywhere it did.
+            let far = left.get(&(s.0, s.1)).copied().unwrap_or(4 * band);
+            // The chord its front has yet to turn through, both ends at one middle.
+            let h = [e.0[0] - e.1[0], e.0[1] - e.1[1]];
+            let turn = len([ahead[0] - h[0], ahead[1] - h[1]]) / 2;
+            GREED * far.max(turn)
+        };
         let start: State = (0, 0, 0);
         let mut best: BTreeMap<State, (i64, Option<State>)> = BTreeMap::from([(start, (0, None))]);
-        let mut open = BinaryHeap::from([Reverse((guess(from), 0i64, start))]);
+        let mut open = BinaryHeap::from([Reverse((guess(start, from), 0i64, start))]);
         let (mut tried, mut cut) = (0usize, false);
         while let Some(Reverse((_, g, s))) = open.pop() {
             if best.get(&s).is_some_and(|b| b.0 < g) {
@@ -510,7 +522,7 @@ impl<'a> Room<'a> {
                     continue;
                 }
                 best.insert(n, (ng, Some(s)));
-                open.push(Reverse((ng + guess(there), ng, n)));
+                open.push(Reverse((ng + guess(n, there), ng, n)));
             }
         }
         // What the straight way meets says more than a count of poses: it names the box.
@@ -530,6 +542,49 @@ impl<'a> Room<'a> {
                 if cut { " found" } else { "" },
             ),
         })
+    }
+
+    /// How far each step of the lattice's middle is from where the crew is sent, µm, going round the boxes its load meets:
+    /// the middle comes no nearer one than half the load's thin side. An estimate only: nothing is proven by it.
+    fn left(&self, lattice: &Lattice, band: i64) -> R<BTreeMap<(i64, i64), i64>> {
+        const DIAG: i64 = STEP * 1_414_214 / 1_000_000;
+        let (from, to) = (self.ask.from, self.ask.to);
+        let (_, high) = self.ask.load.as_held()?;
+        let half = self.ask.load.half;
+        // Held off its carriers' middle, the load's own middle is that far from the lattice's.
+        let thin = (half.x.min(half.y).min(half.z) - len(self.off)).max(0);
+        let shut = |c: Xz| {
+            let near = (self.fixed).near([c[0] - thin, c[1] - thin, c[0] + thin, c[1] + thin]);
+            near.into_iter().any(|n| {
+                let ([lo, hi], f) = (self.fixed.heights[n], &self.fixed.quads[n]);
+                let met = lo < high[1] && hi > high[0] && !self.near.contains(f);
+                met && quad_distance(f, c) < thin.max(1)
+            })
+        };
+        let end = lattice.nearest([(to.0[0] + to.1[0]) / 2, (to.0[1] + to.1[1]) / 2]);
+        let mut best = BTreeMap::from([(end, 0i64)]);
+        let mut open = BinaryHeap::from([Reverse((0i64, end))]);
+        while let Some(Reverse((d, (i, j)))) = open.pop() {
+            if best.get(&(i, j)).is_some_and(|b| *b < d) {
+                continue;
+            }
+            for (a, b) in (-1..=1).flat_map(|a| (-1..=1).map(move |b| (a, b))) {
+                let n = (i + a, j + b);
+                let far = d + if a != 0 && b != 0 { DIAG } else { STEP };
+                if best.get(&n).is_some_and(|b| *b <= far) {
+                    continue;
+                }
+                let c = lattice.middle_of((n.0, n.1, 0));
+                if off_segment(c, from.1, from.0).min(off_segment(c, from.0, to.0)) > band
+                    || shut(c)
+                {
+                    continue;
+                }
+                best.insert(n, far);
+                open.push(Reverse((far, n)));
+            }
+        }
+        Ok(best)
     }
 
     /// `poses`, each reached from the last, as fewer walks: from each, the farthest one that one walk reaches.

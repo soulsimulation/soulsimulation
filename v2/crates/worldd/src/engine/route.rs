@@ -38,6 +38,9 @@ use skills::route::AT_SPOT;
 const TRIES: u32 = 3;
 /// How far the back of a crew may be from its place at a pose for the crew to stand at it, µm.
 const BACK_NEAR: i64 = 3 * AT_SPOT;
+/// The same at the last pose, before the crew has turned there: a part is set in at its own heading, and a back that far
+/// aside is a crew askew, µm.
+const SQUARE: i64 = 10_000;
 
 /// A crew's way to be searched off the clock: asked by crew `crew` as its `number`th question of the engine.
 pub struct CrewAsk {
@@ -69,8 +72,8 @@ pub(super) struct Errand {
 enum State {
     /// The way thread has question `number`.
     Asked(u64),
-    /// Walking the way: its poses, and the next to go to.
-    Walking(Vec<Ends>, usize),
+    /// Walking the way: its poses, the next to go to, and whether the crew has turned where it stands for that one.
+    Walking(Vec<Ends>, usize, bool),
     /// Proven that there is none, with what the search read.
     Blocked(Stated, Option<Vec3>, Read),
     /// Nothing asked: walked to its end, or the search gave up.
@@ -139,7 +142,7 @@ impl Engine {
         }
         r.unproven = false;
         r.state = match way {
-            Ok(poses) => State::Walking(poses, 1),
+            Ok(poses) => State::Walking(poses, 1, false),
             Err(why) if why.refusal.name == "carry-load-blocked" => {
                 let stood = match why.tested {
                     Some(Tested::Body(who)) => r.read.2.iter().find(|s| s.0 == who),
@@ -331,13 +334,17 @@ impl Engine {
                 self.route_over(crew);
                 return Next::Free;
             }
-            State::Walking(poses, next) => {
+            State::Walking(poses, next, turned) => {
                 let near = |a, b, by| sim::reach::flat(a, b) <= by;
-                while poses
-                    .get(*next)
-                    .is_some_and(|e| near(e.0, ends.0, AT_SPOT) && near(e.1, ends.1, BACK_NEAR))
-                {
-                    *next += 1;
+                while let Some(e) = poses.get(*next) {
+                    let aside = match *next + 1 == poses.len() && !*turned {
+                        true => SQUARE,
+                        false => BACK_NEAR,
+                    };
+                    if !near(e.0, ends.0, AT_SPOT) || !near(e.1, ends.1, aside) {
+                        break;
+                    }
+                    (*next, *turned) = (*next + 1, false);
                 }
                 match poses.get(*next) {
                     Some(e) => *e,
@@ -356,7 +363,14 @@ impl Engine {
                 .is_some_and(|(ask, fixed, _)| room::walk_clear(&ask, &fixed));
         let h = [to.0[0] - to.1[0], to.0[1] - to.1[1]];
         match sim::activity::carry::yaw_toward(h) {
-            Ok(_) if clear && sim::reach::flat(to.0, ends.0) <= AT_SPOT => Next::Turn(h),
+            Ok(_) if clear && sim::reach::flat(to.0, ends.0) <= AT_SPOT => {
+                if let Some(State::Walking(.., turned)) =
+                    self.routes.get_mut(&crew).map(|r| &mut r.state)
+                {
+                    *turned = true;
+                }
+                Next::Turn(h)
+            }
             Ok(face) if clear => Next::Go(Vec3::new(to.0[0], at.0.y, to.0[1]), face),
             _ => {
                 self.route_over(crew);
@@ -607,6 +621,31 @@ mod tests {
             Next::Free
         ));
         assert!(e.routes_asked().is_empty());
+    }
+
+    /// A crew that stands at the last pose askew turns there once before its part is put; where the turn leaves it, it
+    /// goes on.
+    #[test]
+    fn a_crew_askew_at_the_end_of_its_way_turns_once() {
+        let (mut e, tree, c, crew, errand) = crew(&[[600_000, 2_500_000]]);
+        let _ = sent(&mut e, &tree, &c, crew, errand);
+        let asked = e.routes_asked();
+        let end = asked[0].ask.to;
+        e.route_back(&tree, &asked[0], Ok(vec![asked[0].ask.from, end]));
+        let at = |aside: i64| {
+            (
+                Vec3::new(end.0[0], 0, end.0[1]),
+                Vec3::new(end.1[0], 0, end.1[1] + aside),
+            )
+        };
+        let Next::Turn(h) = e.on_route(&tree, &c, crew, errand, at(80_000)) else {
+            panic!("askew");
+        };
+        assert_eq!(h, [end.0[0] - end.1[0], end.0[1] - end.1[1]]);
+        assert!(matches!(
+            e.on_route(&tree, &c, crew, errand, at(20_000)),
+            Next::Free
+        ));
     }
 
     /// A post put on the way since it was found: the crew is not sent into it, and its way is asked again, three times a

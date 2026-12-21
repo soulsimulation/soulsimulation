@@ -135,6 +135,12 @@ impl Lattice {
         })
     }
 
+    /// The step of the middle nearest `p`.
+    pub(super) fn nearest(&self, p: Xz) -> (i64, i64) {
+        let at = |i: usize| (p[i] - self.middle[i] + STEP / 2).div_euclid(STEP);
+        (at(0), at(1))
+    }
+
     pub(super) fn middle_of(&self, s: State) -> Xz {
         [self.middle[0] + s.0 * STEP, self.middle[1] + s.1 * STEP]
     }
