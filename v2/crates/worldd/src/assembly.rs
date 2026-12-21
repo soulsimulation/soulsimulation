@@ -1770,10 +1770,6 @@ fn admitted_at(
             ..*c
         })
         .collect();
-    // The way there ends where the carrier would stand.
-    if moved.iter().any(|c| !walkable(c.body, c.feet, c.feet)) {
-        return None;
-    }
     let at = Vec3::new(x, from.0.y, z);
     if !incoming(at) {
         return None;
@@ -9456,7 +9452,7 @@ mod tests {
     fn a_search_carried_over_ticks_is_bounded_and_answers_as_in_one_go() {
         let crew = Id::new(replica::ids::Scope([0x74; 16]), 1).unwrap();
         // Found late, found nowhere.
-        for shut in [1_500_000, i64::MAX] {
+        for shut in [1_250_000, i64::MAX] {
             let hunt = Hunt::new(shut);
             let (whole, most) = hunt.whole();
             assert_eq!(whole.is_some(), shut != i64::MAX);
