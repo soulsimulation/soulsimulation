@@ -10,7 +10,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: main-rows, ref: 6004b8a1d970af0e534ebc6acfc367dedb994b7d, what: rows }
+          - { name: head-4s, ref: 9b568d0440c01e6330d71f119ee9271ebe60a8d4, what: taken }
+          - { name: main-10s, ref: 32285657d05c03b2a09c00e95852cdbac7b67314, what: taken }
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -41,3 +42,6 @@ jobs:
       - if: matrix.what == 'clear'
         working-directory: v2
         run: cargo test -p sim --locked --lib carry::clear -- --nocapture; cargo test -p worldd --locked --test carry_served
+      - if: matrix.what == 'taken'
+        working-directory: v2
+        run: cargo test -p worldd --locked --test edit_served -- joist_way_taken --nocapture
