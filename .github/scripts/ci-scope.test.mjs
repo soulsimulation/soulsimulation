@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { FULL_EVENTS, JOBS, V2_LEGS, V2_PATHS, changedFiles, ciRunsAt, deferredOnly, deferredReceipt, greenAtHead, greenCommand, lightOnly, jobsFor, runnerFor, smokeFor, bundleFor, windowFor, windowed } from './ci-scope.mjs';
 import { SCOPE_RULES, scopeFor } from '../../tools/test-harness/release-gate.mjs';
 import { BROWSER, LEFT_OUT, MEDIA, NIGHTLY, playtestSet, playtestTestFiles } from './playtest-tests.mjs';
@@ -922,4 +922,19 @@ test('the release bundle check runs on what the release bundle reads or installs
   assert.equal(bundleFor([]), true);
   assert.deepEqual(unscopedFiles(['v2/tools/ops/release/prepare.sh', 'v2/tools/ops/release/bundle-check.sh'], 'pull_request'), [],
     'the bundle check counts as checking the release scripts');
+});
+
+test('#6503: the nightly worldd leg ends as cargo did, and prints the rows its tests wrote either way', () => {
+  const v2 = fileURLToPath(new URL('../../v2', import.meta.url)), dir = mkdtempSync(join(tmpdir(), 'nightly-leg-'));
+  const pick = ['step', 'tests_worldd_nightly', 'nightly_tests', 'nightly_rows'].map(f => `/^${f}()/,/^}/p`).join(';');
+  const run = code => spawnSync('bash', ['-c', `set -euo pipefail; eval "$(sed -n '${pick}' tools/ci.sh)"
+    cargo() { echo '| a | row |' >> "$NIGHTLY_ROWS"; return ${code}; }
+    tests_worldd_nightly`], { cwd: v2, encoding: 'utf8', env: { PATH: process.env.PATH, TMPDIR: dir } });
+  try {
+    for (const code of [0, 101]) {
+      const r = run(code);
+      assert.equal(r.status, code, r.stderr);
+      assert.match(r.stdout, /^nightly row: \| build \|.*\nnightly row: \|---.*\nnightly row: \| a \| row \|$/m);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

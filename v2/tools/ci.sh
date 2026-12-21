@@ -160,7 +160,23 @@ tests_worldd_nightly() {
   [[ $(printf '%s\n' "$names" | grep -c .) == "$attrs" ]] ||
     { echo "v2: $attrs edit_served tests marked nightly, but their names were not all read" >&2; return 1; }
   # shellcheck disable=SC2086 # one filter per name
-  step tests-worldd-nightly cargo test -p worldd --locked --test edit_served -- --ignored $names
+  step tests-worldd-nightly nightly_tests $names
+}
+# The tests named in the arguments, then the rows they wrote: a test that measures appends its row to $NIGHTLY_ROWS,
+# passed or not (member_variants.rs, #6503). It ends as cargo did.
+nightly_tests() {
+  local rc=0
+  NIGHTLY_ROWS=$(mktemp "${TMPDIR:-/tmp}/nightly-rows.XXXXXX"); export NIGHTLY_ROWS
+  cargo test -p worldd --locked --test edit_served -- --ignored "$@" || rc=$?
+  nightly_rows "$NIGHTLY_ROWS" "| build | plan | places | joints | leaves | longest unexplained stop | ticks with a body over loose stock | world time | result |"
+  rm -f "$NIGHTLY_ROWS"
+  return "$rc"
+}
+# The rows a run wrote ($1), under their heading ($2): a table in the run's summary, and one `nightly row: ` line each in
+# the log, which nightly-report.mjs puts in a red run's comment. Nothing when no test wrote one.
+nightly_rows() {
+  [[ -s $1 ]] || return 0
+  { echo "$2"; echo "$2" | sed 's/[^|][^|]*/---/g'; sort "$1"; } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}" | sed 's/^/nightly row: /'
 }
 # The served slot exits (#5669, #5695): each test a served world of its own, one at a time, about 14 minutes in all.
 # Daily and manual full runs only, on a leg of its own (worldd-slots): on the worldd leg, after its 30 minutes of tests,

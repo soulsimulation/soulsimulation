@@ -341,8 +341,10 @@ log. The tests that fill a disk are
 runs them by that reason, each on a 64 MiB file system `ci.yml` mounts for it, and fails if one is missing or any of
 them did not run (#8759). A test over about 5 minutes is
 `#[ignore = "nightly: …"]` and runs only in the daily full run and a manual full run (`v2/tools/ci.sh` `full`, by name,
-on a leg of its own, `v2-worldd-nightly`, which only those runs have): the real-grips step-out, about 15 minutes (on
-2 Dec, after edit_served's 23 minutes in one job, the nightly tests ran into its 45-minute limit). No test
+on a leg of its own, `v2-worldd-nightly`, which only those runs have): the joined build of a bay
+in seven variants and the shade (`edit_served/member_variants.rs`, #6503), each of which writes a row (places, joints,
+leaves, longest stop with no reason published, ticks with a body over loose stock) to the run's summary and, on a red
+run, to the "Nightly battery" comment. No test
 only reports: a leg that runs a test fails with it, and a red full run comments on the "Nightly battery" issue, naming each
 job that failed or was cut off at its time limit (`.github/scripts/nightly-report.mjs`, #9136). Ten more legs only those runs have, `v2-facts-sim-0` and `-1`, `v2-facts-worldd-0` to `-6` (`ci.sh facts-<crate>-<k>`:
 each every second or seventh chosen test) and `v2-facts-tools` (the tools' crates' facts tests, #7648), so each leg keeps about 15 minutes under the 45-minute limit on a hosted runner;

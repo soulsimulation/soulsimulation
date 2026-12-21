@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { failedTests, body, redJobs } from './nightly-report.mjs';
+import { failedTests, body, redJobs, rows } from './nightly-report.mjs';
 
 test('failed tests are read from cargo, node TAP and node spec lines, once each', () => {
   const log = [
@@ -36,4 +36,15 @@ test('#9136: a job that failed or was cut off at its time limit is named; ci-ok,
   assert.deepEqual(redJobs(failed).map(j => j.name), ['v2-worldd-nightly', 'web-0']);
   assert.deepEqual(redJobs([job('scope', 'success'), job('repo', 'success'), job('ci-ok', 'success')]), []);
   assert.deepEqual(redJobs([job('scope', 'cancelled'), job('repo', 'cancelled'), job('smoke', 'cancelled'), job('ci-ok', 'failure')]), []);
+});
+
+test('#6503: a red run\'s comment carries the rows its job printed, the failed ones among them', () => {
+  const log = ['2026-12-21T12:50:45.7684002Z nightly row: | build | places | result |', '2026-12-21T12:50:45.7684002Z nightly row: |---|---|---|',
+    '2026-12-21T12:50:45.7684002Z nightly row: | join order | 13/13 | pass |', '2026-12-21T12:50:45.7684002Z | bystander | 4/13 | FAIL |',
+    '2026-12-21T12:50:45.7684002Z nightly row: | bystander | 4/13 | FAIL: stopped |', ''].join('\n');
+  const table = ['| build | places | result |', '|---|---|---|', '| join order | 13/13 | pass |', '| bystander | 4/13 | FAIL: stopped |'];
+  assert.deepEqual(rows(log), table);
+  const text = body({ runUrl: 'u', sha: '0123456789', ref: 'main', event: 'schedule', jobs: [{ name: 'v2-worldd-nightly', url: 'u1', tests: ['variant_7'], rows: rows(log) }, { name: 'web-0', url: 'u2', tests: [], rows: [] }] });
+  assert.ok(text.includes(`\n\nv2-worldd-nightly:\n\n${table.join('\n')}\n`), text);
+  assert.doesNotMatch(text, /web-0:\n/);
 });

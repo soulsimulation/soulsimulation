@@ -30,13 +30,17 @@ export function failedTests(log) {
   return [...seen];
 }
 
-/** The comment for a red run: `jobs` is [{ name, url, tests }]. */
+/** The table a job log carries (`nightly row: | ... |`, ci.sh nightly_rows), as Markdown lines. */
+export const rows = log => log.split('\n').map(l => l.match(/nightly row: (\|.*\|)\s*$/)?.[1]).filter(Boolean);
+
+/** The comment for a red run: `jobs` is [{ name, url, tests, rows }]. */
 export function body({ runUrl, sha, ref, event, jobs }) {
   const lines = [`**Red** ${event} run of \`ci\` on \`${ref}\` at ${sha.slice(0, 9)}: ${runUrl}`, ''];
   for (const j of jobs) {
     const more = j.tests.length > MAX_TESTS ? `, and ${j.tests.length - MAX_TESTS} more` : '';
     lines.push(`- [${j.name}](${j.url}): ${j.tests.length ? j.tests.slice(0, MAX_TESTS).map(t => `\`${t}\``).join(', ') + more : 'no test named in the log (a step failed; open the job)'}`);
   }
+  for (const j of jobs) if (j.rows?.length) lines.push('', `${j.name}:`, '', ...j.rows);
   lines.push('', 'A red nightly run gets a fix the same day (AGENTS.md, Checks).');
   return lines.join('\n');
 }
@@ -55,9 +59,9 @@ async function main() {
   if (!red.length) { console.log('nightly-report: no failed job; nothing posted'); return; }
   const named = [];
   for (const j of red) {
-    let tests = [];
-    try { tests = failedTests(await (await call(`/repos/${repo}/actions/jobs/${j.id}/logs`)).text()); } catch (e) { console.log(`nightly-report: ${j.name}: no log (${e.message})`); }
-    named.push({ name: j.name + (j.conclusion === 'failure' ? '' : ' (cut off before it ended: its time limit, or a cancel)'), url: j.html_url, tests });
+    let tests = [], table = [];
+    try { const log = await (await call(`/repos/${repo}/actions/jobs/${j.id}/logs`)).text(); tests = failedTests(log); table = rows(log); } catch (e) { console.log(`nightly-report: ${j.name}: no log (${e.message})`); }
+    named.push({ name: j.name + (j.conclusion === 'failure' ? '' : ' (cut off before it ended: its time limit, or a cancel)'), url: j.html_url, tests, rows: table });
   }
   const text = body({ runUrl: `${process.env.GITHUB_SERVER_URL || 'https://github.com'}/${repo}/actions/runs/${run}`, sha: process.env.GITHUB_SHA, ref: process.env.GITHUB_REF_NAME, event: process.env.GITHUB_EVENT_NAME, jobs: named });
   const q = encodeURIComponent(`repo:${repo} is:issue is:open in:title "${TITLE}"`);
