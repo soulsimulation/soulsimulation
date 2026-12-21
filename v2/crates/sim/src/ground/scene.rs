@@ -1291,8 +1291,9 @@ pub fn slot_points(tree: &Tree, h: Handle, frame: Handle) -> Result<Vec<(u64, Ve
         let Some(n) = r.first().and_then(int).and_then(|n| u64::try_from(n).ok()) else {
             continue;
         };
-        if let Some(p) = slot_point(tree, h, n) {
-            out.push((n, x.point(p)?));
+        let at = |k: usize| r.get(k).and_then(um);
+        if let (Some(px), Some(py), Some(pz)) = (at(1), at(2), at(3)) {
+            out.push((n, x.point(Vec3::new(px, py, pz))?));
         }
     }
     Ok(out)

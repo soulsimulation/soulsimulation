@@ -63,6 +63,7 @@ fn full(plain: &str, n: u8) -> String {
 
 const PLACE: &str = "souls:place";
 const WALKER: &str = "test:walker";
+const BODY: &str = "souls:body";
 const VESSEL: &str = "test:vessel";
 const RACK: &str = "test:rack";
 const PLANK: &str = "test:plank";
@@ -129,6 +130,8 @@ fn kinds() -> Vec<(&'static str, String)> {
         "test:tray",
         // #8809: a board whose cells take mosaic tiles alone.
         "eden:mosaic_board",
+        // #9150: a Soul's body by the name the view tier follows bodies by.
+        BODY,
     ]
     .iter()
     .enumerate()
@@ -338,6 +341,7 @@ fn tree_rules() -> TreeRules {
                 k("place", &["body", "thing", PAIR, CARRY], &[], None),
             ),
             (fullname(WALKER), k("family", &[], &[1, 2], None)),
+            (fullname(BODY), k("family", &[], &[1, 2], None)),
             (fullname(VESSEL), k("thing", &[], &[], Some(1))),
             (fullname(RACK), k("thing", &[], &[1, 2, 3], None)),
             (fullname(PLANK), k("thing", &[], &[], Some(2))),
@@ -2042,6 +2046,8 @@ mod crowd_gate;
 mod crowd_seat_reach;
 #[path = "acts/crowded_take.rs"]
 mod crowded_take;
+#[path = "acts/display_follows.rs"]
+mod display_follows;
 #[path = "acts/door_swing.rs"]
 mod door_swing;
 #[path = "acts/effect_refused.rs"]
@@ -2084,6 +2090,8 @@ mod reopened;
 mod seat_held;
 #[path = "acts/seat_out_of_reach.rs"]
 mod seat_out_of_reach;
+#[path = "acts/seated_hearing.rs"]
+mod seated_hearing;
 #[path = "acts/shipped_hatch.rs"]
 mod shipped_hatch;
 #[path = "acts/sloped_ground.rs"]

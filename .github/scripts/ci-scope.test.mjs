@@ -1,12 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { FULL_EVENTS, JOBS, V2_LEGS, V2_PATHS, changedFiles, ciRunsAt, deferredOnly, deferredReceipt, greenAtHead, greenCommand, lightOnly, jobsFor, runnerFor, smokeFor, bundleFor, windowFor, windowed } from './ci-scope.mjs';
 import { SCOPE_RULES, scopeFor } from '../../tools/test-harness/release-gate.mjs';
 import { BROWSER, LEFT_OUT, MEDIA, NIGHTLY, playtestSet, playtestTestFiles } from './playtest-tests.mjs';
-import { REPORT_ONLY } from './nightly-report.mjs';
 import { FAST_SECONDS, LAUNCHER_NAMED, OPS_PATHS, REPO_TESTS, launcherFastFiles, repoTestImports, unscopedFiles, deletedFiles } from './ci-scope.mjs';
 import { legDurations, legTestFiles } from './test-legs.mjs';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -16,7 +15,7 @@ import { dirname, join } from 'node:path';
 const names = files => jobsFor(files).include.map(j => j.name);
 /** Full scope from a diff: every job but the path-only ones (the kinds' case files, F1). */
 const FULL = JOBS.filter(j => !j.pathsOnly && !j.fullOnly).map(j => j.name);
-// Every job a diff can select: all but the full-run-only ones (v2-worldd-nightly, v2-worldd-slots, v2-worldd-rack, the facts legs).
+// Every job a diff can select: all but the full-run-only ones (v2-worldd-nightly, v2-worldd-slots, the facts legs).
 const BY_DIFF = JOBS.filter(j => !j.fullOnly).map(j => j.name);
 /** BY_DIFF less the pick-up check, the playtest, decoder and floaters tests, which only their own paths select (K36b, #6669, #5744, #8771). */
 const BY_DIFF_NO_PIN = BY_DIFF.filter(n => n !== 'pickup' && n !== 'playtest' && n !== 'decoder' && n !== 'floaters');
@@ -578,6 +577,24 @@ test('ci.yml: the window reaches the scope step, and a deferred run fails ci-ok'
   assert.match(ok, /if: needs\.scope\.outputs\.deferred == 'true'[\s\S]*?exit 1/);
 });
 
+test('#9120: client-builds runs on the daily and manual full runs only, five bays and the shade, and its failure fails ci-ok', () => {
+  const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
+  const job = workflow.slice(workflow.indexOf('\n  client-builds:'), workflow.indexOf('\n  release-bundle:'));
+  assert.match(job, /if: needs\.scope\.outputs\.any == 'true' && \(github\.event_name == 'schedule' \|\| \(github\.event_name == 'workflow_dispatch' && inputs\.pr == ''\)\)/);
+  assert.doesNotMatch(job, /continue-on-error/);
+  const step = job.slice(job.indexOf('- name: Five bays'));
+  const script = step.slice(step.indexOf('        run: |\n') + 15).split('\n').filter(l => l.startsWith('          ')).map(l => l.slice(10)).join('\n');
+  // a failed bay run fails the step, and the shade still runs
+  const run = bad => spawnSync('bash', ['-e', '-c', `node() { echo "$*"; [[ "$*" != *${bad}* ]]; }\n${script}`], { encoding: 'utf8' });
+  for (const [bad, code] of [['nothing', 0], ['deck_single', 1], ['shade_site', 1]]) {
+    const r = run(bad);
+    assert.equal(r.status, code, bad);
+    assert.deepEqual(r.stdout.trim().split('\n').map(l => l.replace(/^\S+ /, '')), ['--plan mars:deck_single --runs 5', '--plan mars:shade_site --runs 1']);
+  }
+  const ok = workflow.slice(workflow.indexOf('\n  ci-ok:'));
+  assert.match(ok, /case "\$\{CLIENT_BUILDS:-\}" in failure\|cancelled\)[^\n]*exit 1;; esac/);
+});
+
 test('ci.yml: a merge group runs no test again; ci-ok there waits only for group-check (F1, B1-8)', () => {
   const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
   const scope = workflow.slice(workflow.indexOf('\n  scope:'), workflow.indexOf('\n  repo:'));
@@ -661,8 +678,8 @@ test('low-risk: a merge group of two allowlist PRs is scoped; one with an unmapp
   assert.deepEqual([mixed.scope, mixed.matrix, mixed.smoke], ['full', JOBS.filter(j => !j.heavy && !j.fullOnly && BY_DIFF_NO_PIN.includes(j.name)).map(j => j.name), 'false'], 'an unmapped path outside the smoke paths selects no smoke');
 });
 
-test('v2-worldd-nightly, v2-worldd-slots, v2-worldd-rack and the facts legs run only in the daily and manual full runs, the runs where ci.sh runs their tests', () => {
-  for (const leg of ['v2-worldd-nightly', 'v2-worldd-slots', 'v2-worldd-rack', 'v2-facts-sim-0', 'v2-facts-sim-1', ...[0, 1, 2, 3, 4, 5, 6].map(k => `v2-facts-worldd-${k}`), 'v2-facts-tools']) {
+test('v2-worldd-nightly, v2-worldd-slots and the facts legs run only in the daily and manual full runs, the runs where ci.sh runs their tests', () => {
+  for (const leg of ['v2-worldd-nightly', 'v2-worldd-slots', 'v2-facts-sim-0', 'v2-facts-sim-1', ...[0, 1, 2, 3, 4, 5, 6].map(k => `v2-facts-worldd-${k}`), 'v2-facts-tools']) {
     for (const event of ['schedule', 'workflow_dispatch']) assert.ok(run('--files', '', '--event', event).matrix.includes(leg), event);
     for (const event of ['pull_request', 'merge_group', 'push', 'request']) assert.ok(!run('--files', '', '--event', event, '--labels', '["ci:run"]').matrix.includes(leg), event);
     for (const f of ['v2/crates/worldd/tests/edit_served.rs', 'v2/crates/sim/tests/routes.rs', 'v2/tools/import-eden/export/export.ts', '.github/workflows/ci.yml']) assert.ok(!names([f]).includes(leg), f);
@@ -671,24 +688,31 @@ test('v2-worldd-nightly, v2-worldd-slots, v2-worldd-rack and the facts legs run 
   for (const leg of ['v2-facts-sim-0', 'v2-facts-sim-1', ...[0, 1, 2, 3, 4, 5, 6].map(k => `v2-facts-worldd-${k}`), 'v2-facts-tools']) assert.equal(JOBS.find(j => j.name === leg).pnpm, true, leg);
 });
 
-test('v2-worldd-rack only reports (#6397): ci.yml lets it fail, ci-ok reads it only through qualify, the nightly report skips it', () => {
-  assert.deepEqual(JOBS.filter(j => j.report).map(j => j.name), ['v2-worldd-rack']);
-  assert.deepEqual(REPORT_ONLY, JOBS.filter(j => j.report).map(j => j.name));
-  const rack = run('--files', '', '--event', 'schedule');
-  assert.ok(rack.matrix.includes('v2-worldd-rack'));
+test('#9136: no job may only report: none is marked to, and qualify, whose result ci-ok reads, lets none fail quietly', () => {
+  assert.deepEqual(JOBS.filter(j => 'report' in j).map(j => j.name), []);
   const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
   const qualify = /^  qualify:[\s\S]*?(?=^  \S)/m.exec(workflow)?.[0] ?? '';
-  assert.match(qualify, /^    continue-on-error: \$\{\{ matrix\.report \|\| false \}\}$/m);
-  assert.doesNotMatch(workflow.slice(workflow.indexOf('\n  ci-ok:')), /rack/, 'ci-ok names no rack job of its own');
-  // ci.sh: the leg runs only in a full run, picks its tests by the `rack` reason, and fails only on the build.
+  assert.match(qualify, /^    timeout-minutes:/m);
+  assert.doesNotMatch(qualify, /^\s*(?:- )?continue-on-error:/m);
+  // Every reason ci.sh picks tests by runs in a leg that fails with them: none ends in `|| true`.
   const ci = readFileSync(fileURLToPath(new URL('../../v2/tools/ci.sh', import.meta.url)), 'utf8');
-  assert.match(ci, /^if on worldd-rack && \[\[ -n \$full \]\]; then tests_worldd_rack; fi$/m);
-  const fn = /^tests_worldd_rack\(\) \{[\s\S]*?^\}/m.exec(ci)?.[0] ?? '';
-  assert.match(fn, /#\\\[ignore = "rack/);
-  assert.match(fn, /step tests-worldd-rack-build cargo test -p worldd --locked --test edit_served --no-run\n/);
-  assert.match(fn, /\|\| true\n/);
+  assert.doesNotMatch(ci, /cargo test[^\n]*\|\| true/);
+  assert.doesNotMatch(ci, /^\s*step tests-[^\n]*(?:\n[^\n]*)?\|\| true$/m);
 });
 
+
+test('v2-crowd-gate runs in the full runs only, exports facts, keeps its table, and can fail (#8114)', () => {
+  for (const event of ['schedule', 'workflow_dispatch']) assert.ok(run('--files', '', '--event', event).matrix.includes('v2-crowd-gate'), event);
+  for (const event of ['pull_request', 'merge_group', 'push', 'request']) assert.ok(!run('--files', '', '--event', event).matrix.includes('v2-crowd-gate'), event);
+  const job = JOBS.find(j => j.name === 'v2-crowd-gate');
+  assert.deepEqual([job.pnpm, job.fullOnly, job.report], [true, true, undefined]);
+  const ci = readFileSync(fileURLToPath(new URL('../../v2/tools/ci.sh', import.meta.url)), 'utf8');
+  assert.match(ci, /^if on crowd-gate && \[\[ -n \$full \]\]; then crowd_gate; fi$/m);
+  // The check is the leg's last command, with nothing after it to hide its exit.
+  assert.match(/^crowd_gate\(\) \{[\s\S]*?^\}/m.exec(ci)?.[0] ?? '', /\n  node tools\/bench\/crowd-gate\/check\.mjs [^|;]*\n\}$/);
+  const workflow = readFileSync(fileURLToPath(new URL('../workflows/ci.yml', import.meta.url)), 'utf8');
+  assert.match(workflow, /if: always\(\) && matrix\.leg == 'crowd-gate'\n        uses: actions\/upload-artifact@/);
+});
 
 // A label run at a head whose newest ci run passed: only scope and ci-ok run (18 Nov). The green step used the gh CLI,
 // which the light self-hosted runners lack, so it always answered nothing and every label re-ran the light legs.
@@ -842,7 +866,7 @@ test('a merge group compiles what it changed: v2 with cargo check, the web app w
   assert.match(job, /self-hosted/);
   assert.doesNotMatch(job, /cargo test|node --test|pnpm test/, 'compile only');
   const ok = workflow.slice(workflow.indexOf('\n  ci-ok:'));
-  assert.match(ok, /needs: \[scope, repo, client-moved, qualify, smoke, release-bundle, group-check\]/, 'ci-ok waits for it');
+  assert.match(ok, /needs: \[scope, repo, client-moved, qualify, smoke, client-builds, release-bundle, group-check\]/, 'ci-ok waits for it');
   assert.match(ok, /merge_group \]; then [^\n]*test "\$GROUP" = success/, 'a merge group passes only when the group compiles');
 });
 
@@ -929,4 +953,28 @@ test('the release bundle check runs on what the release bundle reads or installs
   assert.equal(bundleFor([]), true);
   assert.deepEqual(unscopedFiles(['v2/tools/ops/release/prepare.sh', 'v2/tools/ops/release/bundle-check.sh'], 'pull_request'), [],
     'the bundle check counts as checking the release scripts');
+});
+
+test('#6503: the nightly worldd leg ends as cargo did, and gives the rows its tests wrote either way', () => {
+  const v2 = fileURLToPath(new URL('../../v2', import.meta.url)), dir = mkdtempSync(join(tmpdir(), 'nightly-leg-'));
+  const pick = ['step', 'tests_worldd_nightly', 'nightly_tests', 'gap_rows'].map(f => `/^${f}()/,/^}/p`).join(';');
+  const run = code => spawnSync('bash', ['-c', `set -euo pipefail; eval "$(sed -n '${pick}' tools/ci.sh)"
+    cargo() { echo '| b | row |' >> "$NIGHTLY_ROWS"; echo '| a | row |' >> "$NIGHTLY_ROWS"; echo CARGO; return ${code}; }
+    tests_worldd_nightly`], { cwd: v2, encoding: 'utf8', env: { PATH: process.env.PATH, TMPDIR: dir, GITHUB_STEP_SUMMARY: join(dir, `summary-${code}`) } });
+  const served = join(v2, 'crates/worldd/tests/edit_served');
+  const gaps = [join(v2, 'crates/worldd/tests/edit_served.rs'), ...readdirSync(served).filter(f => f.endsWith('.rs')).map(f => join(served, f))]
+    .flatMap(f => [...readFileSync(f, 'utf8').matchAll(/#\[ignore = "gap: (#\d+)"\]\n(?:#\[.*\n)*fn (\w+)/g)].map(([, issue, name]) => ({ issue, name: name.replaceAll('_', ' ') })));
+  try {
+    for (const code of [0, 101]) {
+      const r = run(code);
+      assert.equal(r.status, code, r.stderr);
+      assert.match(r.stdout, /^nightly row: \| build \|.*\nnightly row: \|(---\|){9}\n(nightly row: \| .*NOT PROVED.* \|\n)*CARGO$/m, 'the heading comes before the tests, which write their rows as they end');
+      const summary = readFileSync(join(dir, `summary-${code}`), 'utf8');
+      assert.match(summary, /^\| build \|.*\n\|(---\|){9}\n\| a \| row \|\n\| b \| row \|\n/);
+      for (const text of [r.stdout, summary]) {
+        assert.equal(text.match(/NOT PROVED/g)?.length ?? 0, gaps.length, 'a test marked gap is a row, never silence');
+        for (const g of gaps) assert.ok(text.includes(`| ${g.name} | - | - | - | - | - | - | not run | **NOT PROVED**, fails for ${g.issue} |`), g.name);
+      }
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });

@@ -134,7 +134,8 @@ prove interrupted pending operations or crash replay.
    It is in the answer alone, which goes to its asker; no event carries it. Today a set-down
    out of reach carries one (as its place is chosen, and again as it is written, where the body stood), a rider's set-down
    while its seat runs (the ride and the stand point of the stop it gets off at next, in the ride's own axes, with 4), and a crew's lift or take whose asker is the carrier out of reach of its
-   grip (the other carrier's answer has the words alone).
+   grip (the other carrier's answer has the words alone), and a join of an activity on an assembly from too far off
+   (`together.too-far`: ground beside the assembly, within the join's distance of its nearest place, with 3).
    Bytes refused before an actor and a sequence are read get `{3: 5, 4: reason}`. How an act
    ends later (done, failed, timed out) is I4's. A form's act is due by its run's start plus its steps' own time (its
    walk, moves and pauses, C20), a walk's by its planned route's time from when it is planned (C29), and a sit's, a
@@ -175,7 +176,10 @@ kind's `proposal_lasts`, unchanged), or started, when the joiner's role claims a
 not joined while its load is lifted (`carry-lifted`). A join at a full role is refused `role-taken` naming who holds
 it and the free places (`free: mars:back, mars:side (4)`), one at a full activity `activity-full`. A joiner stands within its
 role's `within` (else the largest of its kind's roles') twice over of the activity's first member, on one floor, or is
-refused `together.too-far`; one resting in a seat or a standing slot (a speaker at a lectern) is at its seat, on the floor
+refused `together.too-far`; an activity on an assembly (a build on its plan) is joined from as near to the assembly as
+well, whichever is nearer (#9184): on the plan to the nearest of its places, filled or open, on the floor it stands on, its
+opener being one who walks about with the work, and that refusal names where to stand beside it (answer field 9); one
+resting in a seat or a standing slot (a speaker at a lectern) is at its seat, on the floor
 the seat stands on (E106), and one riding a seat that moves is read in the ride's frame. A lapsed proposal is gone and is proposed again.
 
 While a crew's load is lifted (#5373) its carriers are bound to it: a walk names the crew in parameter 4 (it leads the
@@ -223,10 +227,10 @@ member of an activity: at the same two minutes it stands up by the world's rise,
 rise to the seat's stand point), and the form's links end as the seat is left, as at any rise. Its seat is then free. A
 seat of the form's own thing (a sleeper in its tent) and a plain sit or lie, which links nothing, are left to the
 wind-down, so a Soul asleep in its tent or its bed stays asleep. A body its form handed into a standing slot and linked
-(#5774: a speaker at a lectern, a dealer at a card game's deck, a player at a pool table's side, a Soul on a stage spot)
+(#5774: a speaker at a lectern, a DJ at a dance floor's deck, a player at a pool table's side, a Soul on a stage spot)
 steps off it the same way at the same two minutes, by the slot's own step down (#5669), and its links end with the hold.
 A seated member of a role near its thing (`places: {"in": "here", "within_mm"}`: a lecture's listener, a party's
-guest, a meal's diner, a card game's player, #7943) keeps its links when it stands up off its seat while it stays in
+guest, #7943) keeps its links when it stands up off its seat while it stays in
 the thing's place within `within_mm` (the role's place as its part reads it: the same place, measured from what the
 thing stands on), so it may stand to use something there and sit back down (its join again keeps the one link it
 holds). It loses them when it goes beyond that, told at the thing `souls:activity-ended` why `souls:out-of-reach`, by
@@ -240,7 +244,7 @@ place in one of the thing's own forms (a pool table's `rack`, a pétanque `gathe
 several places (a pétanque circle) only the body that leaves loses them.
 Once off, the world walks the body about 1 m on, away from the slot's thing (else to its left or right, else it stays),
 by the walk every walk intent takes, so it is not left where the next Soul stands to take the slot (a lectern's or a
-card game's deck's stand point is the slot's own point). A Soul that acts again before that walk starts keeps control and is not
+dance floor's deck's stand point is the slot's own point). A Soul that acts again before that walk starts keeps control and is not
 walked. A gone speaker no longer keeps the lectern, and the lecture can pass to another speaker or lapse. The hold is
 read back from the world after a restart too; a restart between the step off and the walk on leaves the body standing
 where it stepped off.

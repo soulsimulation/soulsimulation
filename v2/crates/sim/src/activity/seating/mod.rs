@@ -398,7 +398,7 @@ impl Seating {
         let mut out: Vec<Entry> = Vec::new();
         // The crew's node on the ground where the carry starts: moved off the part it held, or its mover's sample.
         let held = tree.node(ah).and_then(|n| n.parent()) == Some(part);
-        let pose = on(
+        let mut pose = on(
             self.ground,
             frame.0,
             frame.1,
@@ -407,6 +407,33 @@ impl Seating {
                 height: 0,
             },
         );
+        // #8784: a crew's node lives on the open ground, and a crew on a floor works in the floor's frame: its node's
+        // sample is said in its parent's. One held in the part's place would arrive on that floor, which takes no
+        // crew: not done yet, said so.
+        let on_floor = tree
+            .handle(self.ground)
+            .and_then(|g| tree.node(g))
+            .is_some_and(|g| {
+                replica::world_model::plain(g.kind().as_str()) == crate::ground::scene::FLOOR
+            });
+        if held && on_floor {
+            return refuse(
+                "crew-on-floor",
+                format!(
+                    "{} would take {} out of its place standing on {}, a building's floor; a crew takes a part out \
+                     of its place on the open ground only for now; next: leave it in its place (leave the crew)",
+                    show(activity),
+                    show(part),
+                    show(self.ground)
+                ),
+            );
+        }
+        if !held
+            && let Some((parent, x)) =
+                crate::activity::carry::node_frame(tree, activity, self.ground)
+        {
+            pose = crate::activity::carry::onto(&x, parent, pose)?;
+        }
         if held {
             let id = minted(mint)?;
             out.push((activity, a, leave(&self.header, id, activity, pose)));

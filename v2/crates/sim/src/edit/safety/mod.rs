@@ -110,6 +110,11 @@ pub struct Who {
     /// Where it would rise from, for a body held in a place as the world's seats hold it (#8000): its place is judged
     /// by that rise. None for a body in no place, or one read off the tree, judged as before.
     pub rise: Option<Arc<Rise>>,
+    /// Where it sits or lies, for a body in a place (#9097): its thing's floor and the point there, µm, as
+    /// [`crate::setdown::body_on`] reads it with the thing's entry, however far its thing's origin is. None for a body in
+    /// no place, one whose place is not known (its thing away on its own course, a place nothing gives a point for),
+    /// or one read off the tree; one held by a seat is then judged where [`Self::rise`] has it.
+    pub held_at: Option<(Id, Vec3)>,
 }
 
 /// The ground on one side of the change: the route map, each ability mask's parts, each mask's part with the most
@@ -985,15 +990,15 @@ impl Guard {
             // there, named with that place (its floor and point there, its slot). Held by no seat, in a slot its thing
             // lists no point for, on a thing near a new box: where it is is not known, and it is in use too, saying
             // so; never passed over.
+            // #9097: where it is, by the place's entry, for a body held by a seat or by none.
             let u = &s.unlisted;
-            let here = w
-                .rise
-                .as_ref()
-                .map(|r| &r.here)
-                .filter(|h| h.thing == frame.node);
-            let on = here.and_then(|h| {
-                let p = u.frames.get(&h.floor)?.as_ref()?.point(h.point).ok()?;
-                Some((h, p))
+            let here = w.held_at.or_else(|| {
+                let h = &w.rise.as_ref()?.here;
+                (h.thing == frame.node).then_some((h.floor, h.point))
+            });
+            let on = here.and_then(|(floor, point)| {
+                let p = u.frames.get(&floor)?.as_ref()?.point(point).ok()?;
+                Some(((floor, point), p))
             });
             let in_use = |node, at, place_unknown| {
                 Some(Unsafe {
@@ -1007,7 +1012,9 @@ impl Guard {
                 })
             };
             match on {
-                Some((h, p)) if meets(&u.new, p) => return in_use(h.floor, h.point, false),
+                Some(((floor, point), p)) if meets(&u.new, p) => {
+                    return in_use(floor, point, false);
+                }
                 Some(_) => {}
                 None if u
                     .listed

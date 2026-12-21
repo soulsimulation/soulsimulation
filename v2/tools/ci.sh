@@ -5,7 +5,7 @@
 # Needs node and Chrome or Chromium (or $CHROME) on PATH, as ubuntu-latest has. Runs from any directory.
 #
 # CI runs it as parallel legs, one per runner: `ci.sh <leg>` with leg rust, sim, worldd, worldd-long, worldd-slow,
-# worldd-edit, worldd-nightly, worldd-slots, worldd-rack, wasm, client, facts-sim-0 to -1, facts-worldd-0 to -6 or facts-tools (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-slots, worldd-rack and the facts legs only in
+# worldd-edit, worldd-nightly, worldd-slots, wasm, client, facts-sim-0 to -1, facts-worldd-0 to -6, facts-tools or crowd-gate (ci-scope.mjs JOBS, the v2-* names; worldd-nightly, worldd-slots, crowd-gate and the facts legs only in
 # the daily and manual full runs). No argument
 # (or `all`) runs every leg in turn, the same checks as the legs together.
 # `ci.sh quick` is the pre-push check, not a CI leg: format, no-kind-names and Clippy on the crates the branch changed,
@@ -14,7 +14,7 @@
 # tests start, and the Rust test that writes a file a later step reads (rules: rust leg; hatch: sim leg).
 set -euo pipefail
 leg=${1:-all}
-case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit | worldd-nightly | worldd-slots | worldd-rack | wasm | client | facts-sim-[01] | facts-worldd-[0-6] | facts-tools | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
+case "$leg" in all | rust | sim | worldd | worldd-long | worldd-slow | worldd-edit | worldd-nightly | worldd-slots | wasm | client | facts-sim-[01] | facts-worldd-[0-6] | facts-tools | crowd-gate | quick) ;; *) echo "ci.sh: unknown leg '$leg'" >&2; exit 2 ;; esac
 cd "$(dirname "$0")/.."
 
 step() {
@@ -160,50 +160,30 @@ tests_worldd_nightly() {
   [[ $(printf '%s\n' "$names" | grep -c .) == "$attrs" ]] ||
     { echo "v2: $attrs edit_served tests marked nightly, but their names were not all read" >&2; return 1; }
   # shellcheck disable=SC2086 # one filter per name
-  step tests-worldd-nightly cargo test -p worldd --locked --test edit_served -- --ignored $names
+  step tests-worldd-nightly nightly_tests $names
 }
-# The rack tests set aside from the blocking set (#6397): `#[ignore = "rack: ..."]`, picked by that reason as the nightly
-# tests are by theirs, in the daily and manual full runs only, on a leg ci-ok does not count (worldd-rack; ci.yml lets
-# it fail). It fails only when the build does: a failing test is reported, one line per test in the run's summary
-# (passed, or failed with the panic's first line), and the leg ends green. The rack lane brings a test back to the
-# blocking set by changing its reason back to `nightly:`.
-tests_worldd_rack() {
-  local names log line
-  names=$(grep -h -A3 '#\[ignore = "rack' crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs |
-    sed -n 's/^.*fn \([a-z0-9_]*\)(.*$/\1/p')
-  if [[ -z $names ]]; then
-    line="worldd rack tests: none set aside"
-    echo "v2: $line"; [[ -z ${GITHUB_STEP_SUMMARY:-} ]] || echo "$line" >>"$GITHUB_STEP_SUMMARY"
-    return 0
-  fi
-  step tests-worldd-rack-build cargo test -p worldd --locked --test edit_served --no-run
-  log=$(mktemp)
-  # shellcheck disable=SC2086 # one filter per name
-  step tests-worldd-rack bash -c 'cargo test -p worldd --locked --test edit_served --no-fail-fast -- --ignored "${@:2}" 2>&1 |
-    tee "$1"' _ "$log" $names || true
-  { echo "### worldd rack tests (reported, not blocking; #6397)"; echo; rack_results "$log" $names; } |
-    tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
-  rm -f "$log"
+# The tests named in the arguments. One that measures writes its row to the log as it ends, passed or not
+# (`nightly row: `, member_variants.rs, #6503), under the heading said first here, and nightly-report.mjs puts the rows in
+# a red run's comment, one cut off at its time limit too. The same rows go to the run's summary. It ends as cargo did.
+# A test marked `gap: #n` fails for that open issue and does not run here: its row says NOT PROVED, so that a green leg
+# is not read as every build proved.
+nightly_tests() {
+  local rc=0 head="| build | plan | places | joints | leaves | longest unexplained stop | ticks with a body over loose stock | world time | result |"
+  head+=$'\n'$(sed 's/[^|][^|]*/---/g' <<< "$head")
+  NIGHTLY_ROWS=$(mktemp "${TMPDIR:-/tmp}/nightly-rows.XXXXXX"); export NIGHTLY_ROWS
+  sed 's/^/nightly row: /' <<< "$head"
+  gap_rows | tee "$NIGHTLY_ROWS" | sed 's/^/nightly row: /'
+  cargo test -p worldd --locked --test edit_served -- --ignored "$@" || rc=$?
+  { echo "$head"; sort "$NIGHTLY_ROWS"; } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+  rm -f "$NIGHTLY_ROWS"
+  return "$rc"
 }
-# One line per name from cargo's output in $1: passed; failed, with the panic's first line (the message after
-# `panicked at <file>:<line>:<col>:`); or no result, when the run ended before the test did.
-rack_results() {
-  local log=$1 name
-  shift
-  for name in "$@"; do
-    awk -v n="$name" '
-      $0 ~ "^test (.*::)?" n " \\.\\.\\. ok$" { r = "passed" }
-      $0 ~ "^test (.*::)?" n " \\.\\.\\. FAILED$" { r = "failed" }
-      $0 ~ "^---- (.*::)?" n " stdout ----$" { inside = 1; next }
-      inside && /^---- / { inside = 0 }
-      inside && msg == "" && after { msg = $0 }
-      inside && msg == "" && / panicked at / { after = 1; at = $0; sub(/.* panicked at /, "", at); sub(/:$/, "", at) }
-      END {
-        if (r == "failed") printf "- `%s`: failed: %s (%s)\n", n, (msg == "" ? "no panic message" : msg), at
-        else if (r == "passed") printf "- `%s`: passed\n", n
-        else printf "- `%s`: no result (the run ended before it did)\n", n
-      }' "$log"
-  done
+gap_rows() {
+  cat crates/worldd/tests/edit_served.rs crates/worldd/tests/edit_served/*.rs | awk '
+    /#\[ignore = "gap: #/ { if (n != "") exit 1; n = $0; sub(/.*gap: /, "", n); sub(/".*/, "", n) }
+    n != "" && /fn [a-z0-9_]+\(/ { f = $0; sub(/.*fn /, "", f); sub(/\(.*/, "", f); gsub(/_/, " ", f)
+      print "| " f " | - | - | - | - | - | - | not run | **NOT PROVED**, fails for " n " |"; n = "" }
+    END { if (n != "") exit 1 }' || { echo "v2: an edit_served test marked gap has no name that was read" >&2; return 1; }
 }
 # The served slot exits (#5669, #5695): each test a served world of its own, one at a time, about 14 minutes in all.
 # Daily and manual full runs only, on a leg of its own (worldd-slots): on the worldd leg, after its 30 minutes of tests,
@@ -290,6 +270,17 @@ tests_facts() {
   [[ $ran == "$n" ]] || { echo "v2: facts-$crate: $n tests chosen, $ran ran" >&2; return 1; }
 }
 
+# The crowd gate (#8114; docs/testing.md#crowd-gate), daily and manual full runs only, on a leg of its own: with one
+# more thing to do, two of the facts legs were cut off at 45 minutes on 20 Dec. The table goes to the run's summary and
+# the report is kept (ci.yml). Its bars are not all met on main yet, so run.sh's own verdict fails nothing here; the leg
+# fails when the run did not finish, a scene or a bar is missing, or a figure is over its recorded limit (check.mjs).
+crowd_gate() {
+  step export-eden-facts bash -c 'cd .. && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json'
+  step crowd-gate bash -c 'tools/bench/crowd-gate/run.sh || echo "v2: run.sh ended with $?"'
+  node tools/bench/crowd-gate/check.mjs ../.local/crowd-gate/crowd-gate.json --commit "$(git rev-parse HEAD)" \
+    ${GITHUB_STEP_SUMMARY:+--summary "$GITHUB_STEP_SUMMARY"}
+}
+
 small_node() {
 # The entries runner (tools/entry/v2, its own workspace over v2's crates; #7672): it builds, and its tests run with none
 # skipped. A crate change that breaks it fails here; the kinds leg, which has no Rust, only skips them.
@@ -348,6 +339,8 @@ step log-sync cargo run -p log-crash --locked --quiet -- sync target/log-sync 10
 step driver-loads node --test tools/driver/loads.test.mjs
 # Away at scale's bench (#5888): its owner-message schedules, arms, the stub's reading of the turn prompt, its table.
 step away-scale node --test tools/bench/away-scale/away-scale.test.mjs
+# The crowd gate's nightly check (#8114): a run that is not whole, or worse than the recorded limits, fails.
+step crowd-gate-check node --test tools/bench/crowd-gate/check.test.mjs
 }
 
 # The WASM build: one artifact (wasm-bindgen --target web) that Node loads with initSync and a page with init().
@@ -668,7 +661,6 @@ if on worldd-slow; then tests_worldd_slow; fi
 if on worldd-edit; then tests_worldd_edit; fi
 if on worldd-nightly && [[ -n $full ]]; then tests_worldd_nightly; fi
 if on worldd-slots && [[ -n $full ]]; then tests_worldd_slots; fi
-if on worldd-rack && [[ -n $full ]]; then tests_worldd_rack; fi
 # Both in release (#6365): in a debug build on 48 cores sim's lib tests alone took 12 minutes and worldd's eden.rs 52.
 for k in 0 1; do if on "facts-sim-$k" && [[ -n $full ]]; then tests_facts sim "$k/2" --release; fi; done
 # The template publish test's Eden case, which needs Eden's facts (the client leg has none and skips it; #7684): here on
@@ -690,6 +682,7 @@ for k in 0 1 2 3 4 5 6; do if on "facts-worldd-$k" && [[ -n $full ]]; then tests
 if on facts-tools && [[ -n $full ]]; then for c in templates import-world import-eden bench; do tests_facts "$c" 0/1 --release; done
   # an edited world's import by the runbook's command, with the crate built above (#8840)
   step import-world-runbook node --test tools/import-world/test/import-world.test.ts; fi
+if on crowd-gate && [[ -n $full ]]; then crowd_gate; fi
 if on wasm; then wasm_pkg; wasm_loads; wasm_goldens; replica_equal; facts; fi
 if on client; then
   wasm_pkg; ops_health; web_steps; client_steps; driver_served
