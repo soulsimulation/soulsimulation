@@ -32,6 +32,7 @@ pub mod edited;
 pub mod index;
 pub mod interest;
 pub mod names;
+pub mod placed;
 pub mod served;
 pub mod subscription;
 #[cfg(test)]

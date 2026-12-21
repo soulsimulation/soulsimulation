@@ -7,6 +7,7 @@ the eleven trunk contracts in [TRUNK.md](../../v2/docs/TRUNK.md), among them the
 RNG), and every change applies or is refused with a named reason. This page holds the two contracts written here
 rather than under `v2/docs`: taking part, which binds it ([AGENTS.md](../../AGENTS.md#engine-invariants)), and
 replay.
+What a Soul can stand on and climb, and what holds an assembly up, is one model too: [support and access](support-and-access.md).
 
 ## Taking part in an activity
 
