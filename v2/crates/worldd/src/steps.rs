@@ -29,7 +29,7 @@ fn follow_gap(
     at: Vec3,
     here: Vec3,
     occupied: bool,
-) -> Option<i64> {
+) -> Option<(i64, Vec3)> {
     let sim::orders::What::Follow {
         leader,
         at: Some(offset),
@@ -45,7 +45,7 @@ fn follow_gap(
     let [dx, dz] = turn.map_or(*offset, |(_, end)| end);
     let goal = at.plus(Vec3::new(dx, 0, dz)).ok()?;
     let gap = apart(here, goal);
-    (gap > skills::close::THERE).then_some(gap)
+    (gap > skills::close::THERE).then_some((gap, goal))
 }
 
 #[test]
@@ -62,7 +62,7 @@ fn i9242_only_a_follower_short_of_its_own_place_counts() {
     assert_eq!(gap(500_000, false), None);
     assert_eq!(gap(500_000 - skills::close::THERE, false), None);
     assert_eq!(gap(0, true), None);
-    assert_eq!(gap(0, false), Some(500_000));
+    assert_eq!(gap(0, false), Some((500_000, Vec3::new(0, 0, 500_000))));
 }
 
 /// `mover` carries its crew's part and has not come to its place by it, `waited` µs since.
@@ -5066,6 +5066,26 @@ impl Engine {
                 order == ended && matches!(why, skills::close::NO_WAY | skills::close::LOST_PLACE)
             })
         };
+        if let Some(asm) = self.asm.as_mut() {
+            asm.failed_follow(crew, failed, |body, goal| {
+                let from = c.body(body)?.pose.position;
+                let radius = class_radius(c, body);
+                let members = self.activities.everyone(parent).unwrap_or_default();
+                c.bodies()
+                    .filter(|o| o.pose.frame.node == ground && o.pose.frame.slot.is_none())
+                    .filter(|o| !members.iter().any(|m| m.body == o.id))
+                    .map(|o| {
+                        (
+                            off_way(o.pose.position, [from, goal]),
+                            o.id,
+                            o.pose.position,
+                        )
+                    })
+                    .filter(|(off, id, _)| *off <= (radius + class_radius(c, *id)) * 1000)
+                    .min_by_key(|(off, id, _)| (*off, *id))
+                    .map(|(_, id, at)| (id, at))
+            });
+        }
         let occupied = |body| busy(crew, body) || b.asking(body) || b.moving(body).is_some();
         let waiting = hands.iter().any(|h| {
             occupied(h.body)
@@ -5079,7 +5099,7 @@ impl Engine {
             if carry.is_some() && !walking.contains(&(crew, m.body)) {
                 for h in hands.iter().skip(1) {
                     if let Some(order) = b.orders.open(h.body)
-                        && let Some(gap) = follow_gap(
+                        && let Some((gap, goal)) = follow_gap(
                             &order.what,
                             m.body,
                             front,
@@ -5087,14 +5107,14 @@ impl Engine {
                             occupied(h.body),
                         )
                     {
-                        gaps.push((h.body, order.intent, gap));
+                        gaps.push((h.body, order.intent, gap, goal));
                     } else if !occupied(h.body)
                         && b.orders.open(h.body).is_none()
-                        && let Some((order, gap)) =
+                        && let Some((order, gap, goal)) =
                             self.asm.as_ref().and_then(|a| a.last_follow(crew, h.body))
                         && failed(h.body, order)
                     {
-                        gaps.push((h.body, order, gap));
+                        gaps.push((h.body, order, gap, goal));
                     }
                 }
             }
@@ -5296,7 +5316,6 @@ impl Engine {
                 crew,
                 tested,
                 |id| c.body(id).map(|p| p.pose.position),
-                failed,
                 LED_GIVEN_UP,
                 now,
             );

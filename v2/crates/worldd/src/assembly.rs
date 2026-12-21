@@ -1208,6 +1208,8 @@ pub(crate) enum Stall {
     Loose,
     /// For a body in the way (part 2): it may walk off, so it is waited for longer.
     Body,
+    /// A shorter wait carried over from a Follow applies to this blocker alone.
+    PutBody(Id),
     /// For a reason that states neither. What would clear it is not known, so it is waited for as long as a body is.
     Unstated,
 }
@@ -1232,7 +1234,7 @@ impl Stall {
         match tested {
             Some(Tested::AtRest { loose: false, .. }) => (Stall::AtRest, STALLED_AT_REST),
             Some(Tested::AtRest { loose: true, .. }) => (Stall::Loose, STALLED_CLEARABLE),
-            Some(Tested::Body(_)) => (Stall::Body, STALLED_CLEARABLE),
+            Some(Tested::Body(body)) => (Stall::PutBody(body), STALLED_CLEARABLE),
             None => (Stall::Unstated, STALLED_CLEARABLE),
         }
     }
@@ -1382,7 +1384,9 @@ fn rested(tree: &Tree, thing: Id) -> Option<Rested> {
 struct Settling {
     // One count per follower. A carrier who arrives or takes its own act drops out.
     gaps: BTreeMap<Id, (i64, Micros)>,
-    orders: BTreeMap<Id, Id>,
+    orders: BTreeMap<Id, (Id, Vec3)>,
+    // A failed order is checked once, even if nobody was in its way.
+    failures: BTreeMap<Id, Option<(Id, Vec3)>>,
     said: Option<SettlingWait>,
 }
 
@@ -6173,25 +6177,51 @@ impl Assembly {
     pub(crate) fn settling(
         &mut self,
         activity: Id,
-        gaps: &[(Id, Id, i64)],
+        gaps: &[(Id, Id, i64, Vec3)],
         nearer: i64,
         now: Micros,
     ) -> Option<(Id, Micros)> {
         let s = self.sent.entry(activity).or_default();
+        s.failures
+            .retain(|order, _| gaps.iter().any(|g| g.1 == *order));
         s.orders.clear();
         let current: Vec<_> = gaps
             .iter()
-            .map(|&(body, order, gap)| {
-                s.orders.insert(body, order);
+            .map(|&(body, order, gap, goal)| {
+                s.orders.insert(body, (order, goal));
                 (body, gap)
             })
             .collect();
         s.observe(&current, nearer, now)
     }
 
-    pub(crate) fn last_follow(&self, activity: Id, body: Id) -> Option<(Id, i64)> {
+    pub(crate) fn last_follow(&self, activity: Id, body: Id) -> Option<(Id, i64, Vec3)> {
         let s = self.sent.get(&activity)?;
-        Some((*s.orders.get(&body)?, s.gaps.get(&body)?.0))
+        let &(order, goal) = s.orders.get(&body)?;
+        Some((order, s.gaps.get(&body)?.0, goal))
+    }
+
+    /// Record who stood across the remaining step when the observed order failed.
+    /// A put may be judged later, after somebody else has come along.
+    pub(crate) fn failed_follow(
+        &mut self,
+        activity: Id,
+        failed: impl Fn(Id, Id) -> bool,
+        in_way: impl Fn(Id, Vec3) -> Option<(Id, Vec3)>,
+    ) {
+        let Some(s) = self.sent.get_mut(&activity) else {
+            return;
+        };
+        if s.said.is_some() {
+            return;
+        }
+        for (&body, &(order, goal)) in &s.orders {
+            if failed(body, order) {
+                s.failures
+                    .entry(order)
+                    .or_insert_with(|| in_way(body, goal));
+            }
+        }
     }
 
     pub(crate) fn say_short(
@@ -6225,8 +6255,7 @@ impl Assembly {
         &mut self,
         activity: Id,
         tested: Option<Tested>,
-        at: impl FnOnce(Id) -> Option<Vec3>,
-        failed: impl Fn(Id, Id) -> bool,
+        at: impl Fn(Id) -> Option<Vec3>,
         limit: Micros,
         now: Micros,
     ) -> bool {
@@ -6236,29 +6265,21 @@ impl Assembly {
         let Some(Tested::Body(blocker)) = tested else {
             return false;
         };
+        let same = |(id, was)| blocker == id && !moved_off(was, at(id));
+        // An order can fail before the five-second notice. Only count its wait if
+        // the same body stood across its remaining path when that order failed.
         let since = match s.said {
-            Some(w)
-                if w.near
-                    .is_some_and(|(id, was)| blocker == id && !moved_off(was, at(id))) =>
-            {
-                w.since
-            }
-            // A blocked Follow can end in three seconds, before the five-second notice.
-            // Count only a failure of the very order whose gap was being observed.
-            None => {
-                let Some(t) = s
-                    .orders
-                    .iter()
-                    .filter(|&(&body, &order)| failed(body, order))
-                    .map(|(body, _)| s.gaps[body].1)
-                    .min()
-                else {
-                    return false;
-                };
-                t
-            }
-            _ => return false,
+            Some(w) => w.near.filter(|p| same(*p)).map(|_| w.since),
+            None => s
+                .orders
+                .iter()
+                .filter_map(|(body, (order, _))| {
+                    let seen = (*s.failures.get(order)?)?;
+                    same(seen).then_some(s.gaps[body].1)
+                })
+                .min(),
         };
+        let Some(since) = since else { return false };
         let Some(stall) = self.stalls.stalled.get_mut(&activity) else {
             return false;
         };
@@ -6660,7 +6681,7 @@ mod tests {
         ] {
             let asm = &mut w.asm;
             asm.unstalled(crew);
-            asm.settling(crew, &[(mover, crew, 300_000)], 100_000, 0);
+            asm.settling(crew, &[(mover, crew, 300_000, Vec3::ZERO)], 100_000, 0);
             asm.say_short(
                 crew,
                 mover,
@@ -6671,14 +6692,7 @@ mod tests {
             let cause = Stall::of(tested);
             let sec = 1_000_000;
             assert!(!asm.stalls(crew, 8 * sec, cause, 900_000, 50_000));
-            assert!(!asm.after_follow(
-                crew,
-                tested,
-                |_| Some(pos),
-                |_, _| false,
-                30 * sec,
-                8 * sec
-            ));
+            assert!(!asm.after_follow(crew, tested, |_| Some(pos), 30 * sec, 8 * sec));
             assert!(!asm.stalls(crew, 30 * sec - 1, cause, 900_000, 50_000));
             assert_eq!(
                 asm.stalls(crew, 30 * sec, cause, 900_000, 50_000),
@@ -6699,22 +6713,34 @@ mod tests {
         let [mover, body] = w.bodies;
         let asm = &mut w.asm;
         let sec = 1_000_000;
-        for failed in [false, true] {
+        for (failed, seen, put, continues) in [
+            (true, Some(body), body, true),
+            (false, Some(body), body, false),
+            (true, None, body, false),
+            (true, Some(body), mover, false),
+        ] {
             asm.unstalled(crew);
-            asm.settling(crew, &[(mover, crew, 300_000)], 100_000, 2 * sec);
-            let tested = Some(Tested::Body(body));
+            asm.settling(
+                crew,
+                &[(mover, crew, 300_000, Vec3::ZERO)],
+                100_000,
+                2 * sec,
+            );
+            let ended = |b, o| failed && (b, o) == (mover, crew);
+            asm.failed_follow(crew, ended, |_, _| seen.map(|id| (id, Vec3::ZERO)));
+            asm.failed_follow(crew, ended, |_, _| panic!("already checked"));
+            let tested = Some(Tested::Body(put));
             let cause = Stall::of(tested);
             assert!(!asm.stalls(crew, 5 * sec, cause, 900_000, 50_000));
-            assert!(!asm.after_follow(
-                crew,
-                tested,
-                |_| None,
-                |b, o| failed && (b, o) == (mover, crew),
-                30 * sec,
-                5 * sec
-            ));
+            assert!(!asm.after_follow(crew, tested, |_| Some(Vec3::ZERO), 30 * sec, 5 * sec));
             assert!(!asm.stalls(crew, 32 * sec - 1, cause, 900_000, 50_000));
-            assert_eq!(asm.stalls(crew, 32 * sec, cause, 900_000, 50_000), failed);
+            assert_eq!(
+                asm.stalls(crew, 32 * sec, cause, 900_000, 50_000),
+                continues
+            );
+            let other = Stall::of(Some(Tested::Body(mover)));
+            assert!(!asm.stalls(crew, 65 * sec - 1, other, 900_000, 50_000));
+            assert!(asm.stalls(crew, 65 * sec, other, 900_000, 50_000));
         }
     }
 
@@ -6857,7 +6883,10 @@ mod tests {
             thing: Some(thing),
             loose: false,
         });
-        assert_eq!(Stall::of(body_in_the_way), (Stall::Body, STALLED_CLEARABLE));
+        assert_eq!(
+            Stall::of(body_in_the_way),
+            (Stall::PutBody(body), STALLED_CLEARABLE)
+        );
         assert_eq!(Stall::of(loose), (Stall::Loose, STALLED_CLEARABLE));
         assert_eq!(Stall::of(fixed), (Stall::AtRest, STALLED_AT_REST));
         assert_eq!(Stall::of(None), (Stall::Unstated, STALLED_CLEARABLE));
