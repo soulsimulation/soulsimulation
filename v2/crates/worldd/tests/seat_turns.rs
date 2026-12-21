@@ -13,6 +13,9 @@
 //! row's own +x is the body's front; in the seat its pose is the seat's frame, unturned, and the page faces it by the
 //! seat's row (`apps/web/src/v2-engine/bridge.ts`), so the row the thing carries is read as the page reads it.
 //!
+//! Seated, the drummer points at the table, which lies to its right: its right hand (the world's own reading of the way
+//! a body in a slot faces; before, its left).
+//!
 //! `cargo test -p worldd --test seat_turns -- --nocapture` from `v2/` (one world).
 
 use std::collections::BTreeMap;
@@ -31,9 +34,8 @@ use replica::rules::json::{self, Value as Json};
 use replica::tree::Tree;
 use worldd::answers::{self, JOIN};
 
-#[allow(dead_code)]
 mod body_steps;
-use body_steps::{in_world, parts};
+use body_steps::parts;
 mod world_child;
 use world_child::SpawnWorld;
 
@@ -43,12 +45,17 @@ struct Client(UnixStream, Id, u64, Scope);
 impl Client {
     /// `verb` at `target`, done.
     fn done(&mut self, verb: &str, target: Option<Id>) {
+        self.done_with(verb, target, BTreeMap::new());
+    }
+
+    /// `verb` at `target` with `parameters`, done.
+    fn done_with(&mut self, verb: &str, target: Option<Id>, parameters: BTreeMap<u64, Value>) {
         self.2 += 1;
         let i = Intent {
             actor: replica::effects::Actor::Soul(self.1),
             verb: Name::new(verb).unwrap(),
             target: target.map(Target::Node),
-            parameters: BTreeMap::new(),
+            parameters,
             sequence: self.2,
             basis: Version {
                 lineage: self.3,
@@ -161,10 +168,7 @@ fn world() -> String {
         ))
         .unwrap()
     };
-    let (table, drums) = (
-        entry("games/card_table.json"),
-        entry("music/drum_kit.json"),
-    );
+    let (table, drums) = (entry("games/card_table.json"), entry("music/drum_kit.json"));
     for (k, v) in top.iter_mut() {
         match (k.as_str(), v) {
             ("kinds", Json::Arr(a)) => a.extend(["card_table", "drum_kit"].map(kind)),
@@ -280,6 +284,36 @@ fn turns(dir: &Path, tree: &Tree, thing: Id, body: Id) -> Vec<Turn> {
     out
 }
 
+/// The hands of each `souls:point` record of `body` in the log, in order.
+fn point_hands(dir: &Path, body: Id) -> Vec<String> {
+    let text = |v: &Value| match v {
+        Value::Text(n) => n.as_str().to_owned(),
+        Value::Bytes(b) => String::from_utf8_lossy(b).into_owned(),
+        v => panic!("not text: {v:?}"),
+    };
+    let mut hands = Vec::new();
+    for p in parts(dir) {
+        for ev in p.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+            let Some(Value::Map(r)) = ev.fields.get(&3) else {
+                continue;
+            };
+            // A record with field 9 tells how a move already recorded ended.
+            if ev.name.as_str() != "souls:form-move"
+                || ev.fields.get(&2) != Some(&body.to_value())
+                || r.get(&2).map(text).as_deref() != Some("souls:point")
+                || r.contains_key(&9)
+            {
+                continue;
+            }
+            let Some(Value::Array(limbs)) = r.get(&4) else {
+                panic!("limbs: {r:?}")
+            };
+            hands.extend(limbs.iter().map(text).filter(|l| l.starts_with("souls:hand")));
+        }
+    }
+    hands
+}
+
 /// How far `r` is turned from facing the middle of `thing` out of its seat `seat`, degrees.
 fn off(tree: &Tree, thing: Id, seat: u64, r: &Turn) -> f64 {
     let (turn, rows) = seats(tree, thing);
@@ -336,6 +370,12 @@ fn i9310_a_sitter_faces_its_things_middle_from_sitting_down_to_standing_up() {
         p.done("eden:sit_in", Some(table));
     }
     drummer[0].done("eden:play", Some(drums));
+    let toward = Value::Array(vec![Value::Bytes(b"toward".to_vec()), table.to_value()]);
+    drummer[0].done_with(
+        "eden:point",
+        Some(born[4]),
+        BTreeMap::from([(1, Value::Array(vec![toward]))]),
+    );
     for p in players.iter_mut() {
         p.done("eden:leave", Some(table));
     }
@@ -345,7 +385,11 @@ fn i9310_a_sitter_faces_its_things_middle_from_sitting_down_to_standing_up() {
 
     let (mut taken, mut wrong) = (Vec::new(), Vec::new());
     for (k, &body) in born.iter().enumerate() {
-        let (what, thing) = if k < 4 { ("table", table) } else { ("drums", drums) };
+        let (what, thing) = if k < 4 {
+            ("table", table)
+        } else {
+            ("drums", drums)
+        };
         let rows = turns(&dir, &im.tree, thing, body);
         let seat = rows.iter().find_map(|r| r.seat).expect("it sat");
         let (down, up) = (
@@ -381,9 +425,20 @@ fn i9310_a_sitter_faces_its_things_middle_from_sitting_down_to_standing_up() {
     taken.sort_unstable();
     assert_eq!(
         taken,
-        [("drums", 1), ("table", 1), ("table", 2), ("table", 3), ("table", 4)],
+        [
+            ("drums", 1),
+            ("table", 1),
+            ("table", 2),
+            ("table", 3),
+            ("table", 4)
+        ],
         "every seat was sat in"
     );
+    let hands = point_hands(&dir, born[4]);
+    println!("the drummer's point at the table, to its right: {hands:?}");
+    if hands != ["souls:hand-right"] {
+        wrong.push(format!("the drummer points to its right with {hands:?}"));
+    }
     assert!(
         wrong.is_empty(),
         "turned from the middle:\n{}",
