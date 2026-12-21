@@ -1500,7 +1500,7 @@ impl Engine {
     ) {
         // Its crew stops where it stands: the world's walk beside the part ends with the raise, so nobody is walked
         // on past a part that no longer follows, out of reach of the hold it is said to keep.
-        for body in [ra.lifter, ra.footer] {
+        for body in ra.bodies() {
             if !c.carried(body) {
                 continue;
             }

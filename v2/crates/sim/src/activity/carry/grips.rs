@@ -77,20 +77,20 @@ pub const HOLD_BELOW: i64 = 400_000;
 /// The holds of a standing part's holders ([`HELD`], after a put or a raise; #5067, E209): each holder keeps its end
 /// (the side of the part its hands are on now) and holds it there, in the part's own plane, as it is held when carried
 /// standing ([`assign`]): both hands on that end's outer edge at [`HOLD_HANDS`] above its foot, the lower first. `half`
-/// is half the part in its own frame, its plane its x and y. Of two holders on one end (#9152) the one whose hands
-/// are higher now keeps that place, and the other's are [`HOLD_BELOW`] under it, so their hands never cross.
+/// is half the part in its own frame, its plane its x and y. In a crew of more than two (#9152), of two holders on one end
+/// the one whose hands are higher now keeps that place, and the other's are [`HOLD_BELOW`] under it, so their hands
+/// never cross; a crew of two is held as it always was.
 pub fn standing(holds: &[Hold], half: Vec3) -> Vec<Hold> {
     let minus = |h: &Hold| h.hands[0].x + h.hands[1].x < 0;
     let up = |h: &Hold| h.hands[0].y + h.hands[1].y;
     holds
         .iter()
-        .enumerate()
-        .map(|(k, h)| {
-            // How many on its end are above it now: higher hands, or as high and earlier in the crew.
+        .map(|h| {
+            // How many on its end hold higher than it now, in a crew of more than two. A crew of two keeps the one
+            // standing height it always had, on one end or two.
             let above = holds
                 .iter()
-                .enumerate()
-                .filter(|(j, o)| *j != k && minus(o) == minus(h) && (up(o), k) > (up(h), *j))
+                .filter(|o| holds.len() > 2 && minus(o) == minus(h) && up(o) > up(h))
                 .count() as i64;
             let x = half.x * if minus(h) { -1 } else { 1 };
             Hold {
