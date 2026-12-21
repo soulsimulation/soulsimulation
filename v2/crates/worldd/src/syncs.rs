@@ -754,4 +754,51 @@ mod tests {
             ])
         );
     }
+
+    /// TRIAL BRANCH ONLY: what a Soul's redaction and whole sync of Eden cost.
+    #[test]
+    #[ignore = "a measure"]
+    fn i9213_eden_sync_cost() {
+        fn walk(d: &std::path::Path, out: &mut Vec<(String, String)>) {
+            for f in std::fs::read_dir(d).unwrap().flatten() {
+                let p = f.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().is_some_and(|e| e == "json") {
+                    let t = std::fs::read_to_string(&p).unwrap();
+                    if let Some(k) = parse(&t).ok().and_then(|v| Some(v.get("kind")?.str()?.to_owned())) {
+                        out.push((k, t));
+                    }
+                }
+            }
+        }
+        let mut texts = Vec::new();
+        walk(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../content/kinds")), &mut texts);
+        let kinds: Vec<_> = texts.iter().map(|(k, t)| (k.clone(), parse(t).unwrap())).collect();
+        let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").unwrap()).unwrap();
+        let prepared = crate::courses::facts(&text, &kinds, |_| {}).unwrap();
+        let mut im = import_eden::load_with(&prepared, &texts).unwrap();
+        im.tree.chunk_children(true);
+        let mut kept = Records::default();
+        kept.keep(&im.tree.seal().unwrap());
+        let closed = Closed::of(&kinds);
+        let inside = closed.hidden(&im.tree);
+        let ties: usize = inside.iter().map(|n| im.tree.links_at(*n).len()).sum();
+        println!("nodes {} links {}; inside closed containers {} nodes with {ties} link ends", im.tree.counts().0, im.tree.counts().1, inside.len());
+        for round in 0..5 {
+            let mut w = Withhold::new(closed.clone());
+            let soul = Some(Actor::Soul(Id::new(Scope([9; 16]), 1).unwrap()));
+            let root = im.tree.node(im.tree.root()).unwrap().id();
+            w.prepare(&im.tree, 0, None, &mut |_| None);
+            let t = Instant::now();
+            let mut read = |h: &[u8]| Served { tree: &im.tree, records: &kept }.records(&[h.to_vec()]).ok().and_then(|mut v| v.pop());
+            w.prepare(&im.tree, 1, soul, &mut read);
+            let made = t.elapsed();
+            let mut src = Withheld { served: Served { tree: &im.tree, records: &kept }, withhold: &w, redaction: w.redaction(soul), asker: soul };
+            let t = Instant::now();
+            let mut copy = sync::Copy::default();
+            let s = copy.sync(&[root], &mut src).unwrap();
+            println!("round {round}: redaction {made:?}, whole sync {:?}, {} records, {} bytes", t.elapsed(), s.fetched, s.got);
+        }
+    }
 }
