@@ -16,6 +16,9 @@
 //!   (`eden:join_the_party`, the form the client's `join` sends): it ends seated, and then leaves
 //!   (`eden:leave_the_party`): it rises.
 //!
+//! - Served (#9137): at a full card table and a full meal table, each seat a Soul leaves is taken by the next one while
+//!   the one who left stands still.
+//!
 //! `cargo test -p worldd --test class_seats -- --nocapture` from `v2/` (the served test: four worlds at once, about
 //! half a minute).
 
@@ -967,4 +970,175 @@ fn i8729_a_body_too_large_for_a_place_is_told_why_and_what_next() {
     ] {
         assert!(e.contains(words), "the refusal says \"{words}\": {e}");
     }
+}
+
+/// #9137: two tables with their own seats, 12 m apart, and a bench: Eden's card table for four at (-6, 3) m and its
+/// shared meal for six at (6, 3) m, exported as [`party_facts`] is (`tools/playtest/join-once`'s `writeScene`) and put
+/// on its ground.
+fn turnover_facts() -> String {
+    let text = party_facts();
+    let two = include_str!("fixtures/turnover-tables.facts.json").trim();
+    let start = text.find(r#""kinds":["#).unwrap();
+    let end = text.find(r#","doors":"#).unwrap();
+    format!(
+        "{}{}{}",
+        &text[..start],
+        &two[1..two.len() - 1],
+        &text[end..]
+    )
+}
+
+/// Every event of the served world's log under `dir`: its name and the world time it was written at, µs, in log order.
+fn events(dir: &Path) -> Vec<(String, i64)> {
+    let bytes = std::fs::read(dir.join("log")).unwrap();
+    let mut out = Vec::new();
+    for r in sim::log::recover(&bytes).unwrap().records {
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        let Ok(p) = replica::effects::Part::read(&r) else {
+            continue;
+        };
+        for e in &p.effects {
+            for ev in e.events.iter().flatten() {
+                out.push((ev.name.as_str().to_owned(), e.envelope.at));
+            }
+        }
+    }
+    out
+}
+
+/// #9137: the seat turnover of a gathering, at the table `thing` of [`turnover_facts`] at (`x`, 3) m with `seats`
+/// seats. One Soul more than it seats: all but one sit down (`join`), so it is full. Then, `seats` times, one seated
+/// gets up (`leave`) and stands still where its rise left it, and the one without a seat joins, naming none: it is
+/// given the freed one. Each is seated within 10 s of the leave, no sit waits on a body in its way, nobody is asked
+/// to move, and the one who left has not moved.
+fn turnover(
+    thing: &str,
+    x: i64,
+    seats: u32,
+    join: &str,
+    leave: &str,
+) -> Result<Vec<String>, String> {
+    let text = turnover_facts();
+    let im = import_eden::load(&text).expect("the scene loads");
+    let d = scratch(&format!("c9137{seats}"));
+    let at = format!("{},-2", x / 1_000_000);
+    let (served, socket, first) = serve(&d, &text, &at, "standard", 1_750, seats + 1);
+    let lineage = im.nodes["world"].scope();
+    let (ground, table) = (im.nodes["ground"], im.nodes[thing]);
+    let dir = d.join("w");
+    let mut s = connect(&socket);
+    let who = |k: u32| Id::new(first.scope(), u64::from(k) + 1).unwrap();
+    // The first walk is that Soul's intent 1; every act after it is numbered on from here.
+    let mut seq = 1;
+    let mut said = Vec::new();
+    let out = (|| {
+        let mut act_of = |s: &mut UnixStream, k: u32, verb: &str| {
+            seq += 1;
+            act(s, lineage, who(k), seq, verb, Some(table), BTreeMap::new())
+        };
+        let seated = |k: u32| {
+            last_row(&dir, |(b, pose, stance)| {
+                *b == who(k) && pose.support == Support::Slot && *stance == Some(Stance::Sit)
+            })
+            .map(|(_, pose, _)| pose.frame.slot)
+            .map_err(|e| format!("{k} joined, but is not seated: {e}"))
+        };
+        for k in 0..seats {
+            act_of(&mut s, k, join).map_err(|e| format!("{k} never sat down: {e}"))?;
+            seated(k)?;
+        }
+        walk_to(
+            &mut s,
+            lineage,
+            ground,
+            who(seats),
+            1,
+            x - 2_600_000,
+            500_000,
+        )
+        .map_err(|e| format!("the one without a seat never came near: {e}"))?;
+        let mut next = seats;
+        for k in 0..seats {
+            let slot = seated(k)?;
+            act_of(&mut s, k, leave).map_err(|e| format!("{k} never got up: {e}"))?;
+            let stood = |b: Id| {
+                last_row(&dir, |(r, pose, _)| {
+                    *r == b && pose.support != Support::Slot
+                })
+                .map(|(_, pose, _)| (pose.position.x, pose.position.z))
+            };
+            let before = stood(who(k))?;
+            act_of(&mut s, next, join)
+                .map_err(|e| format!("{next} not seated in {slot:?}, {k} at {before:?}: {e}"))?;
+            let given = seated(next)?;
+            if given != slot {
+                return Err(format!(
+                    "{next} was given {given:?}, not the freed {slot:?}"
+                ));
+            }
+            let after = stood(who(k))?;
+            if after != before {
+                return Err(format!("{k} moved from {before:?} to {after:?}"));
+            }
+            let all = events(&dir);
+            let when = |what: &str| {
+                all.iter()
+                    .rev()
+                    .find(|(n, _)| n.ends_with(what))
+                    .map(|e| e.1)
+                    .ok_or(format!("no {what} in the log"))
+            };
+            let took = when(":sat_down")? - when(":stood_up")?;
+            said.push(format!(
+                "slot {slot:?}: {k} left it and stands at {before:?}; {next} sat in it {} ms later",
+                took / 1000
+            ));
+            if !(0..=10_000_000).contains(&took) {
+                return Err(format!("{next} sat down {took} µs after {k} stood up"));
+            }
+            next = k;
+        }
+        let asked = |n: &&(String, i64)| n.0.ends_with(":make-way") || n.0.ends_with("way-waits");
+        match events(&dir).iter().filter(asked).count() {
+            0 => Ok(()),
+            n => Err(format!("{n} sits waited on a body in the way")),
+        }
+    })();
+    drop(served);
+    let _ = std::fs::remove_dir_all(&d);
+    out.map_err(|e| format!("{thing}: {e}\n{}", said.join("\n")))
+        .map(|()| said)
+}
+
+/// #9137: on the card gathering's main (19 Dec) the one who got up stood on its seat's stand point, and the next one's
+/// join of that seat was refused `place-way-taken` for as long as it stood there.
+#[test]
+fn a_seat_left_at_a_full_table_is_taken_by_the_next_while_the_one_who_left_stands_still() {
+    let tables = [
+        ("e_5f056e19", -6_000_000, 4, "eden:sit_in", "eden:leave"),
+        (
+            "e_b859319b",
+            6_000_000,
+            6,
+            "eden:join_diner",
+            "eden:leave_diner",
+        ),
+    ];
+    let ends: Vec<_> = std::thread::scope(|sc| {
+        let runs: Vec<_> = tables
+            .iter()
+            .map(|&(t, x, n, join, leave)| sc.spawn(move || turnover(t, x, n, join, leave)))
+            .collect();
+        runs.into_iter().map(|r| r.join().unwrap()).collect()
+    });
+    let mut wrong = Vec::new();
+    for end in ends {
+        match end {
+            Ok(said) => println!("TURNOVER\n{}", said.join("\n")),
+            Err(e) => wrong.push(e),
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
