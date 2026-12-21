@@ -131,7 +131,7 @@ export function namedLocations(nodes: ReadonlyMap<string, NamedNode> | null, que
 }
 
 /** #7967: a gathering is a thing this many bodies or more may join at once (its entry's links from bodies, `KIND_JOINS`):
- *  a party (13), a shared meal, a card game, a dance floor; not a bench, a bed or a see-saw. */
+ *  a party (13), a shared meal, a card table, a dance floor; not a bench, a bed or a see-saw. */
 export const GATHERING_BODIES = 6;
 const plainKind = (n: NamedNode) => plain(typeof n.fields?.[27] === 'string' ? (n.fields[27] as string) : n.kind);   // an imported thing borrows an entry (field 27)
 /** Where a node stands (m, the world's x and z): a thing where it is placed; a body (placedOf leaves bodies out) at its
