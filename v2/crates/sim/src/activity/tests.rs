@@ -1529,6 +1529,7 @@ fn an_activity_nodes_fields_each_take_their_own_number() {
         super::carry::F_LOAD,
         super::carry::F_SET_DOWN,
         super::carry::F_HELD,
+        super::carry::F_FLOOR,
         super::F_MEMBER_SCOPE,
         super::F_MEMBER_WAIT,
     ]);
