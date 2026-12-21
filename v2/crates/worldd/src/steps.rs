@@ -85,6 +85,14 @@ pub(super) struct Unreached {
     by: Option<Id>,
 }
 
+impl Unreached {
+    /// Whether this is that place for the member of `join`. A place beside a part shifts a little with who else is to
+    /// lift it, so one within a place's own slack is the same.
+    fn is(&self, join: Id, node: Id, at: Vec3) -> bool {
+        (self.join, self.node) == (join, node) && apart(self.at, at) <= crate::bodies::ON_PLACE
+    }
+}
+
 /// The ground's version, and each body near a shut-in member, itself among them, with where it stood.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Near {
@@ -1861,7 +1869,7 @@ impl Engine {
                 && member_parent(&tree, key.0).is_none()
             {
                 let marks = self.unreached.entry(key.0).or_default();
-                marks.retain(|u| (u.join, u.node, u.at) != (joins[key], node, at));
+                marks.retain(|u| !u.is(joins[key], node, at));
                 marks.push(Unreached {
                     join: joins[key],
                     body: key.1,
@@ -1976,11 +1984,9 @@ impl Engine {
 
     /// Whether the member of `join` that could not walk to `at` may be asked again (#9230).
     fn asked_again(&self, activity: Id, join: Id, node: Id, at: Vec3) -> bool {
-        self.unreached.get(&activity).is_some_and(|marks| {
-            marks
-                .iter()
-                .any(|u| (u.join, u.node, u.at) == (join, node, at) && u.again)
-        })
+        self.unreached
+            .get(&activity)
+            .is_some_and(|marks| marks.iter().any(|u| u.is(join, node, at) && u.again))
     }
 
     /// How `work`, its places taken by `order` one by one, stands to the walks of build `activity` that failed.
@@ -1991,11 +1997,7 @@ impl Engine {
         order
             .iter()
             .zip(places)
-            .filter_map(|(m, (node, at, _))| {
-                marks
-                    .iter()
-                    .find(|u| (u.join, u.node, u.at) == (m.intent, *node, *at))
-            })
+            .filter_map(|(m, (node, at, _))| marks.iter().find(|u| u.is(m.intent, *node, *at)))
             .map(|u| if u.again { Reach::Again } else { Reach::Shut })
             .max()
             .unwrap_or(Reach::Open)
@@ -2015,11 +2017,9 @@ impl Engine {
     ) -> (R<Work>, Option<Refusal>) {
         let marks = self.unreached.get(&activity).map_or(&[][..], Vec::as_slice);
         let who = work.as_ref().ok().and_then(|(_, places)| {
-            free.iter().zip(places).find_map(|(m, (node, at, _))| {
-                marks
-                    .iter()
-                    .find(|u| (u.join, u.node, u.at) == (m.intent, *node, *at))
-            })
+            free.iter()
+                .zip(places)
+                .find_map(|(m, (node, at, _))| marks.iter().find(|u| u.is(m.intent, *node, *at)))
         });
         let shut = |sent| who.map(|u| off_place(u.body, u.node, u.at, u.by, sent));
         let marked = |i: usize| marks.iter().any(|u| u.join == free[i].intent);
