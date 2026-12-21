@@ -1728,7 +1728,8 @@ pub(super) fn station_kept(
             let at = Vec3::new(middle.x + dx, 0, middle.z + dz);
             if stool {
                 // Clear of the part's end, its front away from it, near enough to shut the working place.
-                let [dx, dz] = Load::stand_at([0, 0], axis, [load.places()[1] + 210_000, 0]);
+                let away: i64 = std::env::var("AWAY").map_or(330_000, |v| v.parse().unwrap());
+                let [dx, dz] = Load::stand_at([0, 0], axis, [load.places()[1] + away, 0]);
                 let (_, rules) = served_copy(w);
                 let mut op = on_ground(w, &rules, "eden:stool", (middle.x + dx, middle.z + dz));
                 let Op::Place { at, .. } = &mut op else {
@@ -1739,6 +1740,11 @@ pub(super) fn station_kept(
                 edit(&[op]);
                 let got = opener.act("eden:sit", stool_in(w).unwrap(), BTreeMap::new());
                 assert_eq!(got.kind, 1, "{tag}: it sits down: {got:?}");
+                eprintln!(
+                    "{tag}: sits at {:?}, the part's middle {middle:?}, its end {:?}, the place {at:?}",
+                    body_at(w, body_of(w, opener.soul)),
+                    load.half_length
+                );
                 return;
             }
             opener.walk_to(w.ground, at);
