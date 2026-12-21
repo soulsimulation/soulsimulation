@@ -1297,6 +1297,8 @@ struct Held {
     kind: Rc<str>,
     parent: Option<Id>,
     doorway: bool,
+    /// #9050: the entry it borrows (field 27), whose places it has too.
+    borrows: Option<Rc<str>>,
     /// The fields asked for by number, as the copy holds them (the fields a rows operation merges into).
     fields: BTreeMap<u64, Value>,
     /// A `souls:kind` node's full name and record (#3697).
@@ -1321,6 +1323,8 @@ struct SeenNode {
     owned: Vec<Id>,
     /// The link its field 7 names.
     link: Option<Id>,
+    /// #9050: the entry it borrows (field 27).
+    borrows: Option<Rc<str>>,
     definition: Option<(String, Vec<u8>)>,
     /// The record the definition's entry was read from, when it is a big field: the definition counts while that
     /// record is held, as [`Copy::field`] reads it.
@@ -1375,6 +1379,13 @@ fn seen_of(copy: &Copy, m: &BTreeMap<u64, Value>) -> Result<(Seen, bool), String
         Some(Value::Map(fields)) => fields.get(&7).and_then(|v| read_id(v).ok()),
         _ => None,
     };
+    let borrows = match m.get(&6) {
+        Some(Value::Map(fields)) => match fields.get(&crate::tree::F_BORROWS) {
+            Some(Value::Text(e)) => Some(Rc::from(e.as_str())),
+            _ => None,
+        },
+        _ => None,
+    };
     let (mut definition, mut entry_record, mut keep) = (None, None, true);
     if let Some(Value::Map(fields)) = m.get(&6)
         && defined::is_definition(&kind)
@@ -1397,6 +1408,7 @@ fn seen_of(copy: &Copy, m: &BTreeMap<u64, Value>) -> Result<(Seen, bool), String
         below: hashes(m.get(&10)),
         owned,
         link,
+        borrows,
         definition,
         entry_record,
     };
@@ -1468,6 +1480,7 @@ fn held(
                     kind: n.kind.clone(),
                     parent: n.parent,
                     doorway: false,
+                    borrows: n.borrows.clone(),
                     fields,
                     definition,
                 };
@@ -1568,6 +1581,14 @@ fn ref_text(r: Ref) -> String {
 
 type Why = (&'static str, String);
 
+/// A field's text, if it is text (#9050: field 27, the entry a thing borrows).
+fn text_of(v: Option<&Value>) -> Option<String> {
+    match v {
+        Some(Value::Text(t)) => Some(t.as_str().to_owned()),
+        _ => None,
+    }
+}
+
 /// Checks a batch (the JSON [`wire_edit`] takes) on the copy alone, asking the world nothing (G7, #2796): the
 /// structure checks of `edit::check`, by its refusal names, with the world's kinds text (empty: the kinds are not
 /// known here, and only the nodes are checked). Answers JSON `{"ok": true, "kinds": bool}` or `{"ok": false, "code":
@@ -1640,6 +1661,9 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
     let mut definitions_gone: Vec<(usize, String)> = Vec::new();
     // Each name placed so far, with its kind and parent, and every node the batch has removed.
     let mut new: BTreeMap<u64, (String, Ref)> = BTreeMap::new();
+    // #9050: field 27 (the entry a thing borrows) as the batch has left it so far, where a place or a set wrote it; a
+    // held node the batch has not written borrows what `nodes` holds. `edit::check` reads it so.
+    let mut borrows_now: BTreeMap<Ref, Option<String>> = BTreeMap::new();
     let mut links = BTreeSet::new();
     let mut doorways: BTreeSet<Ref> = nodes
         .iter()
@@ -1682,6 +1706,18 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                 None => Some(&pk.children),
             };
             if list.is_some_and(|l| takes(l, plain(child), &ck.owner)) {
+                return Ok(());
+            }
+            // #9050: a slot the parent borrows (field 27) takes what the entry's slot lists, as the world's write and
+            // commit judge it (`tree::Rules`'s slot list): its own slot's list and the borrowed entry's.
+            let borrows = match (borrows_now.get(&at), at) {
+                (Some(b), _) => b.as_deref(),
+                (None, Ref::Node(id)) => nodes.get(&id).and_then(|h| h.borrows.as_deref()),
+                (None, Ref::New(_)) => None,
+            };
+            if let (Some(s), Some(entry)) = (slot, borrows)
+                && crate::tree::lent_takes(kinds, entry, s, child, &ck.owner)
+            {
                 return Ok(());
             }
             let d = format!(
@@ -1994,6 +2030,10 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                 ..
             } => {
                 new.insert(*name, (kind.as_str().to_owned(), *parent));
+                borrows_now.insert(
+                    Ref::New(*name),
+                    text_of(placed.get(&crate::tree::F_BORROWS)),
+                );
                 if placed.get(&7).is_some_and(|v| read_id(v).is_ok()) {
                     doorways.insert(Ref::New(*name));
                 }
@@ -2002,6 +2042,13 @@ pub fn edit_check(copy: &WasmCopy, ops: &str, kinds: &str) -> String {
                         fields.insert((Ref::New(*name), *f), v.clone());
                     }
                 }
+            }
+            Op::Set {
+                node,
+                field: crate::tree::F_BORROWS,
+                to,
+            } => {
+                borrows_now.insert(*node, text_of(Some(to)));
             }
             Op::Set { node, field: 7, to } => {
                 if read_id(to).is_ok() {

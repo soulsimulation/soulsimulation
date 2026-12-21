@@ -250,6 +250,7 @@ fn setdown_with(
         tree,
         rules: &rules,
         ground: &mut flat,
+        sized: None,
         outlines: &outline,
         header: &h,
         mint: &mut mint,
