@@ -1447,6 +1447,13 @@ impl Skill for Route {
         {
             step = surface_step(host, p, step, self.tick, &near, clearance);
         }
+        if body.counter()==0 && p.y==19_000 {
+            for n in &near {
+                if dist(n)<850_000 {
+                    eprintln!("T9334 guard id={} link={} approach={approach} shoulder={shoulder} squeeze={} distance={} room={room} clearance={} spaced={} pos={:?} want={want:?} step={step:?}", n.id.counter(),leg.link.is_some(),squeezed(n),dist(n),clearance(n),!spaces.is_empty(),p);
+                }
+            }
+        }
         // Held: the guard cut its step to under half (read at the leg's end next tick, A2-2).
         self.short = len(step) * 2 < len(want);
         // Judged over a window of HOLD ticks: a walker that got under a quarter of its free way, while a lower id
