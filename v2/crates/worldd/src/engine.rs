@@ -6297,6 +6297,7 @@ impl Engine {
                                 .unwrap();
                             let mut reasons = BTreeMap::new();
                             let mut admitted = vec![];
+                            let landing = planned.landing(f, k).unwrap();
                             for &d in &all {
                                 let mut plan = planned.planning_copy();
                                 let check = (|| -> R<()> {
@@ -6317,7 +6318,19 @@ impl Engine {
                                     Ok(())
                                 })();
                                 match check {
-                                    Ok(()) => admitted.push(d),
+                                    Ok(()) => {
+                                        let target = landing.map(|[x, z]| [x + d[0], z + d[1]]);
+                                        let clear = under(
+                                            c,
+                                            &tree,
+                                            (ground, level),
+                                            &target,
+                                            &holders,
+                                            places,
+                                        )
+                                        .is_empty();
+                                        admitted.push((d, clear));
+                                    }
                                     Err(e) => *reasons.entry(e.name).or_insert(0) += 1,
                                 }
                             }
@@ -6328,7 +6341,7 @@ impl Engine {
                                 small,
                                 all.len(),
                                 admitted.len(),
-                                admitted.first()
+                                admitted
                             );
                             eprintln!(
                                 "CHECK landing {now} {:?} from {:?} to {:?}",

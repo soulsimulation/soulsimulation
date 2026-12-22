@@ -1708,7 +1708,12 @@ fn i9385_rail_on_holders() {
         if !moved && world_tick(w) as u64 >= after {
             let foot = body_at(w, bodies[4]);
             eprintln!("CHECK walk {} {:?}", world_tick(w), foot);
-            y.hands[4].walk_to(w.ground, Vec3::new(65_000_000, 0, -16_000_000));
+            let dx: i64 = std::env::var("DX").unwrap().parse().unwrap();
+            let dz: i64 = std::env::var("DZ").unwrap().parse().unwrap();
+            y.hands[4].walk_to(
+                w.ground,
+                Vec3::new(foot.x + dx * 1000, 0, foot.z + dz * 1000),
+            );
             moved = true;
         }
         if permits && asked.is_none() && world_tick(w) > 1600 {
