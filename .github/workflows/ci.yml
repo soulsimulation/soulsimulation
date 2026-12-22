@@ -28,6 +28,7 @@ jobs:
           mkdir -p ../.local
           rc=0
           cargo test -p worldd --locked --release --test edit_served --no-run
+          SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served -- i9363_ --ignored --nocapture
           rev=changed
             for SUPPLIED in shared common; do
               export SUPPLIED READY_AT=0

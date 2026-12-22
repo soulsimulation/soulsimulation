@@ -2074,7 +2074,26 @@ impl Engine {
         now: Micros,
     ) -> Option<(usize, Spot)> {
         let parent = scope.0;
+        let c = &b.runner.controller;
         let old = self.joined_clearances.remove(&parent);
+        // Reaching the edge of the passage can already let the carrier
+        // through. Keep only a walk still in progress under this same join.
+        // A displaced grant or a second attempt needs new evidence below.
+        if let Some(record) = old.as_ref()
+            && let (Some(need), Some(walk)) = (&record.crossing, &record.walk)
+            && walks.contains(&(parent, walk.body))
+            && b.moving(walk.body) == Some(walk.join)
+            && let Some(index) = free
+                .iter()
+                .position(|m| (m.body, m.intent) == (walk.body, walk.join))
+            && c.body(walk.body)
+                .is_some_and(|p| p.pose.frame.node == walk.ground)
+            && self.may_send(tree, c, (scope.1, need.stock), free[index])
+        {
+            let spot = (walk.ground, walk.point, walk.face);
+            self.joined_clearances.insert(parent, old?);
+            return Some((index, spot));
+        }
         let (index, child, need) =
             self.crossed_passage(tree, &b.runner.controller, scope, free, now)?;
         let path = ClearancePath::Passage(need.walk);
