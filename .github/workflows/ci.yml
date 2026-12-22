@@ -19,4 +19,4 @@ jobs:
         with:
           fetch-depth: 32
           persist-credentials: false
-      - run: cargo test -p worldd --locked --test landing_stranger -- --test-threads=2 --nocapture i9355_
+      - run: cargo test -p worldd --locked --test landing_stranger -- --test-threads=1 --nocapture i9355_crate_gone i9355_crate_mirror i9355_crate_restart

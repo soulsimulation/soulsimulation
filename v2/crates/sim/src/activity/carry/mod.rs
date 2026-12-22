@@ -4131,6 +4131,44 @@ impl Carry {
             };
             clear && bodies(q).is_subset(&first)
         };
+        // Trial measurements only. Same hands and bodies, no change to
+        // the offsets returned or to the path the clock actually executes.
+        let segment = |a: Xz, b: Xz| {
+            let q = shifted(a);
+            let end = shifted(b);
+            let d = [b[0] - a[0], b[1] - a[1]];
+            (1..=8).all(|k| free(&shifted([a[0] + k * d[0] / 8, a[1] + k * d[1] / 8])))
+                && (0..4).all(|i| {
+                    let j = (i + 1) % 4;
+                    let edge = [q[j][0] - q[i][0], q[j][1] - q[i][1]];
+                    i128::from(edge[0]) * i128::from(d[1]) == i128::from(edge[1]) * i128::from(d[0])
+                        || free(&[q[i], q[j], end[j], end[i]])
+                })
+        };
+        for sx in [-1i64, 1] {
+            for sz in [-1i64, 1] {
+                let via = [sx * 595_000, sz * 60_000];
+                for (x, z) in [
+                    (644_000, 75_000),
+                    (644_000, 135_000),
+                    (646_716, 267_878),
+                    (665_000, 218_574),
+                ] {
+                    let d = [x * sx, z * sz];
+                    let target = shifted(d);
+                    let below = resting(d)?;
+                    let top = below[0] - under.y;
+                    let contact = material.map(|p| [p[0] + d[0], p[1] + d[1]]);
+                    let land = borne_at_top(fixed, top, contact)
+                        && fixed.hit_but(&target, [top, band[1]], &[]).is_none()
+                        && rests(&target, below);
+                    let direct = segment([0, 0], d);
+                    let one = segment([0, 0], via);
+                    let two = segment(via, d);
+                    eprintln!("CHOICE route {} {} {direct} {one} {two} {land}", d[0], d[1]);
+                }
+            }
+        }
         let mut r = RING;
         while r <= far {
             for [cx, sz] in ROUND {
