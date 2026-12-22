@@ -2,6 +2,10 @@
 //! a member's join remains the cause of each world-authored move until that member leaves.
 use super::*;
 
+#[path = "raise_room.rs"]
+mod raise_room;
+pub(super) use raise_room::RaiseRoom;
+
 /// How long a crew that holds its part may have a carrier still on its way to its place by it before its build says
 /// so, µs of world time (#8717): the carrier goes on, and the build says why it waits.
 const SETTLING_SAID: Micros = 5_000_000;
@@ -1007,11 +1011,14 @@ impl Engine {
         self.build_parent(tree, parent)?;
         let carry = self.carries.get(&activity)?;
         let (f, b) = carry.ends().ok()??;
-        let (plan, slot) = goal_of(tree, activity)?;
+        let (plan, slot) = self.member_job(tree, activity)?;
         let gh = tree.handle(carry.ground)?;
         let site = tree.node(tree.handle(plan)?)?;
         let places = sim::ground::scene::slot_points(tree, tree.handle(plan)?, gh).ok()?;
-        let to = places.iter().find(|(k, _)| *k == slot)?.1;
+        let to = self
+            .raise_room
+            .shift(activity)
+            .map_or(places.iter().find(|(k, _)| *k == slot)?.1, |s| s.at);
         let from = Vec3::new((f[0] + b[0]) / 2, to.y, (f[1] + b[1]) / 2);
         let half = (((f[0] - b[0]) as i128).pow(2) + ((f[1] - b[1]) as i128).pow(2)) as u128;
         let mut ways = vec![([from, to], half.isqrt() as i64 / 2)];
@@ -1164,6 +1171,7 @@ impl Engine {
         }
         self.build_waits.retain(|a, _| active(a));
         self.joined_clearances.retain(|a, _| active(a));
+        self.raise_room.retain(active, &self.carries);
         self.stations_off.retain(|a, _| active(a));
         self.routes_kept();
         if candidates.is_empty() {
@@ -1203,6 +1211,7 @@ impl Engine {
                 continue;
             }
 
+            self.finish_clearance(&mut tree, &b.runner.controller, activity, now);
             // A retained support may have no remaining placement goal. Its departure
             // still owns the scope until the physical checkpoint and leave have committed.
             let explicit = |act: &Act| {
@@ -1235,7 +1244,8 @@ impl Engine {
                 .collect();
             let child = self.activities.ids().into_iter().find(|&child| {
                 member_parent(&tree, child) == Some(activity)
-                    && (goal_of(&tree, child).is_some() || self.carries.contains_key(&child))
+                    && (self.member_job(&tree, child).is_some()
+                        || self.carries.contains_key(&child))
             });
             // #8500: a part that waits on its way for a body in its arc is still its crew's work, and the build's wait
             // while it lasts, naming the body.
@@ -1268,6 +1278,7 @@ impl Engine {
                     joins == s.joins && !s.kept.changed(leads, at)
                 });
             }
+            let mut clearance = None;
             let work = match child {
                 Some(a) => self
                     .member_landing_clearance(&tree, b, a, &mut free, now)
@@ -1351,7 +1362,50 @@ impl Engine {
                     self.joined_clearances.remove(&activity);
                     let off = self.stations_off.get(&activity);
                     around_stations(off.map_or(&[][..], Vec::as_slice), now, |avoid| {
-                        self.build_stations(&tree, (c, now), plan, &kind, (&members, &free), avoid)
+                        self.build_stations(
+                            &tree,
+                            (c, now),
+                            plan,
+                            &kind,
+                            (&members, &free),
+                            avoid,
+                            None,
+                        )
+                    })
+                    .and_then(|work| {
+                        let Some((part, slot)) = work.0 else {
+                            return Ok(work);
+                        };
+                        let Some(stage) = self.before_raise(
+                            &tree,
+                            (activity, plan),
+                            (part, slot),
+                            &members,
+                            &b.town.versions,
+                            now,
+                        )?
+                        else {
+                            return Ok(work);
+                        };
+                        let staged = around_stations(
+                            self.stations_off
+                                .get(&activity)
+                                .map_or(&[][..], Vec::as_slice),
+                            now,
+                            |avoid| {
+                                self.build_stations(
+                                    &tree,
+                                    (c, now),
+                                    plan,
+                                    &kind,
+                                    (&members, &free),
+                                    avoid,
+                                    Some((stage.part, stage.waiting)),
+                                )
+                            },
+                        )?;
+                        clearance = Some(stage);
+                        Ok(staged)
                     })
                 }
             };
@@ -1409,6 +1463,7 @@ impl Engine {
                     (activity, places[0].0, plan, slot, stock),
                     &free[..places.len()],
                     now,
+                    clearance,
                 );
                 self.build_wait(
                     &mut tree,
@@ -1615,7 +1670,8 @@ impl Engine {
         use sim::activity::{Tested, carry};
         use sim::ground::scene::{floors_held, on_floor_of, stood_on};
         let c = &b.runner.controller;
-        let (Some(stock), Some((_, slot))) = (named_load(tree, crew), goal_of(tree, crew)) else {
+        let (Some(stock), Some((_, slot))) = (named_load(tree, crew), self.member_job(tree, crew))
+        else {
             return Ok(vec![]);
         };
         let lies = tree.handle(stock).and_then(|h| tree.node(h));
@@ -2082,6 +2138,7 @@ impl Engine {
 
     /// Prepare on a disposable tree. Until start succeeds there are no claims, and on
     /// refusal neither a partial crew nor its proposal can be seen by the next build.
+    #[allow(clippy::too_many_arguments)]
     fn start_work(
         &mut self,
         tree: &mut Tree,
@@ -2090,6 +2147,7 @@ impl Engine {
         (parent, ground, plan, slot, part): (Id, Id, Id, u64, Id),
         hands: &[&Member],
         now: Micros,
+        clearance: Option<raise_room::Shift>,
     ) -> R<()> {
         use sim::activity::carry::{F_GOAL, F_LOAD};
         let revision = self
@@ -2119,14 +2177,14 @@ impl Engine {
             .propose(&mut tr, &mut self.mint, first, kind, ground)?;
         let result = (|| {
             let mark = self.activities.stream.len();
-            let fields = vec![
-                (F_MEMBER_ACTIVITY, parent.to_value()),
-                (
+            let mut fields = vec![(F_MEMBER_ACTIVITY, parent.to_value())];
+            if clearance.is_none() {
+                fields.push((
                     F_GOAL,
                     Value::Array(vec![plan.to_value(), Value::Uint(slot)]),
-                ),
-                (F_LOAD, Value::Array(vec![part.to_value()])),
-            ];
+                ));
+            }
+            fields.push((F_LOAD, Value::Array(vec![part.to_value()])));
             self.set_goal(&mut tr, now, child, fields)?;
             for e in &mut self.activities.stream[mark..] {
                 e.envelope.cause = Cause::Intent(first.intent);
@@ -2147,7 +2205,11 @@ impl Engine {
             return Err(r);
         }
         *tree = tr;
-        self.goals.insert(child, false);
+        if let Some(shift) = clearance {
+            self.raise_room.start(child, shift);
+        } else {
+            self.goals.insert(child, false);
+        }
         self.collect(None);
         Ok(())
     }
@@ -2424,6 +2486,7 @@ impl Engine {
     /// somebody stands on, on a floor it holds, is taken when there is no other: they are walked off it, or named
     /// ([`Engine::member_stock_clearance`]).
     /// Re-read the plan and the stock on every pass.
+    #[allow(clippy::too_many_arguments)]
     fn build_stations(
         &self,
         tree: &Tree,
@@ -2432,6 +2495,7 @@ impl Engine {
         kind: &Name,
         (members, free): (&[Member], &[&Member]),
         avoid: &BTreeSet<(u64, Id)>,
+        clearance: Option<(Id, u64)>,
     ) -> R<Work> {
         let missing = || refusal("member.crew-missing", "waiting for the required members");
         let roles = &self
@@ -2513,7 +2577,7 @@ impl Engine {
             other.map(|who| (who, false)).or(sent)
         };
         let mut over: BTreeMap<Id, Option<(Id, bool)>> = BTreeMap::new();
-        Self::select_candidate(&ready, |slot| {
+        let mut consider = |slot| {
             // #8717 part 1b: a place passed over is not served; its reason is the build's when no other place is.
             if let Some(said) = asm.skipped(plan, slot) {
                 return Err(said.refusal.clone());
@@ -2532,7 +2596,11 @@ impl Engine {
                 .filter_map(|h| {
                     let n = tree.node(*h)?;
                     let k = plain(n.kind().as_str());
-                    if n.slot().is_some() || !allowed.contains(k) || claims.contains(&n.id()) {
+                    if clearance.is_some_and(|(id, _)| n.id() != id)
+                        || n.slot().is_some()
+                        || !allowed.contains(k)
+                        || claims.contains(&n.id())
+                    {
                         return None;
                     }
                     // #9185: no part whose crew's place for it is kept off, while another part will do.
@@ -2740,7 +2808,14 @@ impl Engine {
                 })
                 .collect::<R<_>>()?;
             Ok((Some((part, slot)), places))
-        })
+        };
+        match clearance {
+            Some((_, slot)) if ready.get(&slot).is_some_and(|needs| !needs.is_empty()) => {
+                consider(slot)
+            }
+            Some(_) => Err(raise_room::wait()),
+            None => Self::select_candidate(&ready, consider),
+        }
     }
 
     /// A rejected candidate does not hide a later supported placement. Keep the first refusal if none work.
@@ -4161,7 +4236,7 @@ impl Engine {
         let (plan, parents) = self.scope(tree, parent)?;
         let members = self.activities.members(crew)?;
         let carry = self.carries.get(&crew)?;
-        let goal = goal_of(tree, crew)?;
+        let goal = self.member_job(tree, crew)?;
         let holds = holds_on(tree, crew)?;
         if goal.0 != plan
             || busy
@@ -4919,7 +4994,7 @@ impl Engine {
             // Leave a completed child in place for a direct request addressed to it this tick.
             if member_parent(tree, a) != Some(parent)
                 || queued.iter().any(|act| act.target == Some(a))
-                || goal_of(tree, a).is_some()
+                || self.member_job(tree, a).is_some()
                 || self.working(&b.runner.controller, a, now)
                 || self.carries.contains_key(&a)
                 || self.raising.contains_key(&a)
@@ -5015,15 +5090,14 @@ impl Engine {
         }
     }
 
-    fn member_raise_lay(
+    fn raise_origin(
         &self,
         tree: &Tree,
         ground: Id,
         (plan, slot): (Id, u64),
         kind: &str,
         spec: Spec,
-        load: &Load,
-    ) -> R<RaiseLay> {
+    ) -> R<(Vec3, Vec3, Quat, bool)> {
         let (ph, gh) = tree
             .handle(plan)
             .zip(tree.handle(ground))
@@ -5069,11 +5143,29 @@ impl Engine {
             .plus(Vec3::new(off.x, spec.half_thick, off.z))
             .map_err(|_| invalid_station())?;
         check_delta(at, p)?;
+        Ok((
+            at,
+            p,
+            lie,
+            spec.symmetric && entry.1.get("approach_mdeg").is_none(),
+        ))
+    }
+
+    fn member_raise_lay(
+        &self,
+        tree: &Tree,
+        ground: Id,
+        (plan, slot): (Id, u64),
+        kind: &str,
+        spec: Spec,
+        load: &Load,
+    ) -> R<RaiseLay> {
+        let (at, p, lie, reverse) = self.raise_origin(tree, ground, (plan, slot), kind, spec)?;
         let normal = ((p, lie), None);
         // A symmetric part can stand either way. Keep a declared approach
         // and any balanced lay unchanged. Otherwise try its opposite on
         // clear floor before asking the crew to walk and turn (#9306).
-        if !spec.symmetric || entry.1.get("approach_mdeg").is_some() {
+        if !reverse {
             return Ok(normal);
         }
         // This is a proposed walk only. The joint carry already reads the
@@ -5100,7 +5192,7 @@ impl Engine {
             return Ok(normal);
         }
         let other = at
-            .plus(Vec3::new(-off.x, spec.half_thick, -off.z))
+            .plus(Vec3::new(at.x - p.x, spec.half_thick, at.z - p.z))
             .map_err(|_| invalid_station())?;
         let reverse = Quat::from_yaw_mdeg(180_000)
             .and_then(|q| q.then(lie))
@@ -5123,7 +5215,7 @@ impl Engine {
     ) -> R<Option<ApproachWalk>> {
         let c = &b.runner.controller;
         let stale = || refusal("member.work-changed", show(crew));
-        let parent = member_parent(tree, crew).ok_or_else(stale)?;
+        let parent = member_parent(tree, crew).ok_or_else(||refusal("member.work-changed","line 5218"))?;
         // #9144: a part whose raise was given up and stopped held where it leans (a body stood where it would lie) is
         // laid down by the build, since no joined Soul asks it: asked on each pass as its first member would. Refused
         // while the body still stands there (`raise.lower-blocked`), that is the build's wait.
@@ -5132,7 +5224,7 @@ impl Engine {
                 .activities
                 .members(crew)
                 .and_then(|ms| ms.first().cloned())
-                .ok_or_else(stale)?;
+                .ok_or_else(||refusal("member.work-changed","line 5227"))?;
             let a = at_member(
                 &m,
                 crew,
@@ -5161,9 +5253,10 @@ impl Engine {
             }
             return Ok(None);
         }
-        let (plan, _) = self.scope(tree, parent).ok_or_else(stale)?;
-        let hands = self.activities.members(crew).ok_or_else(stale)?;
-        let (goal, slot) = goal_of(tree, crew).ok_or_else(stale)?;
+        let (plan, _) = self.scope(tree, parent).ok_or_else(||refusal("member.work-changed","line 5256"))?;
+        let hands = self.activities.members(crew).ok_or_else(||refusal("member.work-changed","line 5257"))?;
+        let (goal, slot) = self.member_job(tree, crew).ok_or_else(||refusal("member.work-changed","line 5258"))?;
+        let clearance = self.raise_room.shift(crew);
         // #8717 part 1b: the world has asked this crew's part set down and its place is passed over. Nothing more is
         // asked of the crew for that place while it is: no put, no second set-down as the part goes down, and the part
         // is not taken up again. The build says why.
@@ -5176,15 +5269,15 @@ impl Engine {
         let stock = carry
             .map(|k| k.board)
             .or_else(|| named_load(tree, crew))
-            .ok_or_else(stale)?;
+            .ok_or_else(||refusal("member.work-changed","line 5272"))?;
         if hands.iter().any(|h| private(tree, plan, stock, h.soul)) {
             return Err(refusal("object.private", ""));
         }
         let node = |id| tree.node(tree.handle(id)?);
-        let n = node(stock).ok_or_else(stale)?;
+        let n = node(stock).ok_or_else(||refusal("member.work-changed","line 5277"))?;
         let kind = plain(n.kind().as_str());
-        let load = self.loads.get(kind).ok_or_else(stale)?;
-        let asm = self.asm.as_ref().ok_or_else(stale)?;
+        let load = self.loads.get(kind).ok_or_else(||refusal("member.work-changed","line 5279"))?;
+        let asm = self.asm.as_ref().ok_or_else(||refusal("member.work-changed","line 5280"))?;
         let raise = if carry.is_none() {
             self.raise_here(tree, ground, (plan, slot), stock, front)?
         } else {
@@ -5202,15 +5295,20 @@ impl Engine {
                     })
             })
         {
-            return Err(stale());
+            return Err(refusal("member.work-changed","line 5298"));
         }
         asm.goal_admits(tree, &self.rules, plan, slot, Some(stock))?;
-        let waits = asm.structure().waits(tree, plan).ok_or_else(stale)?;
-        if !waits.get(&slot).is_some_and(Vec::is_empty) {
+        let waits = asm.structure().waits(tree, plan).ok_or_else(||refusal("member.work-changed","line 5301"))?;
+        if let Some(shift) = &clearance {
+            if carry.is_none() && !self.check_pickup(tree, crew, shift, parent) {
+                self.raise_room.cancel(crew);
+                return Err(raise_room::wait());
+            }
+        } else if !waits.get(&slot).is_some_and(Vec::is_empty) {
             return Err(refusal("member.support-missing", show(stock)));
         }
         if carry.is_some() && self.working_part(tree, c, crew, now).is_none() {
-            return Err(stale());
+            return Err(refusal("member.work-changed","line 5298"));
         }
         // #9201: the leader's walk with the part lifted, counted while it comes no nearer its place. Given up (by this
         // count, by the place walker, or held up), nothing more walks: the world asks the ordinary set-down below.
@@ -5320,7 +5418,7 @@ impl Engine {
                 .filter(|l| l.walk == m.intent && l.front == m.body)
             && let Some(goal) = led.goal
         {
-            let (_, axis) = led.turn.ok_or_else(stale)?;
+            let (_, axis) = led.turn.ok_or_else(||refusal("member.work-changed","line 5421"))?;
             let face = sim::activity::carry::yaw_toward(axis)?;
             // The child actually started this lead under the current join.
             // Its followers move with the part, leaving the pickup behind.
@@ -5390,7 +5488,7 @@ impl Engine {
                     }
                 }
             }
-            let asm = self.asm.as_mut().ok_or_else(stale)?;
+            let asm = self.asm.as_mut().ok_or_else(||refusal("member.work-changed","line 5491"))?;
             if let Some((mover, waited)) = asm.settling(crew, &gaps, LED_NEARER, now) {
                 if waited >= SETTLING_SAID && asm.short(crew).is_none() {
                     let near = self
@@ -5509,7 +5607,7 @@ impl Engine {
                     }),
             };
             let joins = self.build_joins(parent);
-            let asm = self.asm.as_mut().ok_or_else(stale)?;
+            let asm = self.asm.as_mut().ok_or_else(||refusal("member.work-changed","line 5491"))?;
             asm.settled(crew);
             let reason = crate::assembly::Stated {
                 refusal: why,
@@ -5526,7 +5624,7 @@ impl Engine {
         }
         let Some(carry) = carry else {
             if n.parent() != Some(ground) || n.slot().is_some() {
-                return Err(stale());
+                return Err(refusal("member.work-changed","line 5298"));
             }
             let mut params = BTreeMap::from([(1, stock.to_value())]);
             let verb = if raise.is_some() {
@@ -5572,7 +5670,7 @@ impl Engine {
             }
         }
         let c = &mut b.runner.controller;
-        let carry = self.carries.get(&crew).ok_or_else(stale)?;
+        let carry = self.carries.get(&crew).ok_or_else(||refusal("member.work-changed","line 5673"))?;
         let (center, turn) = carry.node_at(front, back)?;
         let load = &carry.load;
         let orientation = turn.then(load.turn).map_err(|_| invalid_station())?;
@@ -5582,7 +5680,16 @@ impl Engine {
             .and_then(|p| p.minus(orientation.rotate(load.middle)?))
             .map_err(|_| invalid_station())?;
         let actual = (pos, orientation);
-        let (point, face) = if let Some(&spec) = self.raise_specs.get(kind)
+        let (point, face) = if let Some(shift) = clearance {
+            let (point, face) = guide(carry, shift.at, turn)?;
+static N:std::sync::atomic::AtomicU32=std::sync::atomic::AtomicU32::new(0);
+if N.fetch_add(1,std::sync::atomic::Ordering::Relaxed)<60{eprintln!("RAISE GOAL {now} {front:?} {point:?} {center:?}");}
+            if apart(point, front) <= skills::route::AT_SPOT {
+                act(self, c, Verb::SetDown, BTreeMap::new())?;
+                return Ok(None);
+            }
+            (point, face)
+        } else if let Some(&spec) = self.raise_specs.get(kind)
             && load.lies_along(actual.1)?.is_some()
         {
             let (lay, opposite) =
@@ -5635,7 +5742,7 @@ impl Engine {
                 held: actual.0,
                 crew: standing,
             };
-            let asm = self.asm.as_mut().ok_or_else(stale)?;
+            let asm = self.asm.as_mut().ok_or_else(||refusal("member.work-changed","line 5491"))?;
             asm.approaches.remove(&crew);
             // #8717: a put let begin and turned back each time is not asked for ever.
             let given_up = asm.given_up(crew);
@@ -5651,7 +5758,7 @@ impl Engine {
                 } else {
                     let put = BTreeMap::from([(1, plan.to_value()), (2, Value::Uint(slot))]);
                     let r = act(self, c, Verb::Put, put);
-                    let asm = self.asm.as_mut().ok_or_else(stale)?;
+                    let asm = self.asm.as_mut().ok_or_else(||refusal("member.work-changed","line 5491"))?;
                     match r {
                         Ok(()) => {
                             asm.let_begin(crew, now);
@@ -5684,7 +5791,7 @@ impl Engine {
             // #8717 part 2: a body in the way, or a thing that can be carried away, is counted the same way for a
             // minute ([`crate::assembly::STALLED_CLEARABLE`]): the body may walk off or a Soul take the thing. So is a
             // refusal that states no fact: what would clear it is not known, and no crew holds its part for good.
-            let asm = self.asm.as_mut().ok_or_else(stale)?;
+            let asm = self.asm.as_mut().ok_or_else(||refusal("member.work-changed","line 5491"))?;
             let tested = match &given_up {
                 Some((why, _)) => why.tested,
                 None => asm.tested(crew, &r),
@@ -5729,7 +5836,7 @@ impl Engine {
                     }
                     _ => None,
                 };
-                let asm = self.asm.as_mut().ok_or_else(stale)?;
+                let asm = self.asm.as_mut().ok_or_else(||refusal("member.work-changed","line 5491"))?;
                 let reason = crate::assembly::Stated { refusal: r, tested };
                 return Err(asm.skip(tree, (plan, slot), reason, joins, stood, now));
             }
@@ -5896,12 +6003,12 @@ impl Engine {
         now: Micros,
     ) -> R<crate::assembly::About> {
         let stale = || refusal("member.work-changed", show(crew));
-        let carry = self.carries.get(&crew).ok_or_else(stale)?;
+        let carry = self.carries.get(&crew).ok_or_else(||refusal("member.work-changed","line 5673"))?;
         let (ground, part) = (carry.ground, carry.board);
         let place = |id| Some(tree.node(tree.handle(id)?)?.place()?.position);
-        let site = place(plan).ok_or_else(stale)?;
+        let site = place(plan).ok_or_else(||refusal("member.work-changed","line 6007"))?;
         let far = apart(stands(c, front)?.1, site) + ABOUT_WAY;
-        let gh = tree.handle(ground).ok_or_else(stale)?;
+        let gh = tree.handle(ground).ok_or_else(||refusal("member.work-changed","line 6009"))?;
         let things = (tree.children(gh).unwrap_or(&[]).iter())
             .filter_map(|h| tree.node(*h))
             .filter(|n| n.slot().is_none() && n.id() != plan)
