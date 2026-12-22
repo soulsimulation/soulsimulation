@@ -14,7 +14,7 @@ fn a1_v1_thirteen_places_with_east_final_sheet_preparation_after_four_joins() {
     build(
         "a1",
         "construction/deck_single",
-        "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
         13,
         24,
     );
@@ -181,7 +181,7 @@ pub(super) fn try_edit_from(
         maker.write_all(&bytes).unwrap();
         clock_sent(&maker, clock_of(&w.dir).as_ref(), author.0, seq);
         let got = socket_end(&mut maker);
-        // The take-down stages its obstruction with a crew already moving. A stale check
+        // The test stages its obstruction with a crew already moving. A stale check
         // changed no part of the yard. Submit the same edit against the current world.
         if got.reason == "edit.stale" || (while_moving && got.reason == "edit.body-stale") {
             basis = got.version;
