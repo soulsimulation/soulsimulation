@@ -105,6 +105,7 @@ impl Followers {
         moving: impl Fn(Id) -> Option<Id>,
     ) -> Self {
         let mut pairs = Vec::new();
+        if std::env::var_os("GUARD_ALONE").is_some(){return Self {now,pairs};}
         staged.controls.retain(|&(follower, following, input)| {
             let Some((order, leader, offset)) = orders.fixed_place(follower, following, now) else {
                 return true;
@@ -171,6 +172,7 @@ impl Followers {
             }
             let mut input = pair.input;
             if unique && let Some(v) = pair.pace(r, joint, walks, refused) {
+                eprintln!("DEPTH PAIRED {} {} {} {} {} {} {} {} {}",self.now/50000,pair.follower.counter(),pair.leader.counter(),pair.order.counter(),pair.walk.counter(),pair.offset[0],pair.offset[1],v.x,v.z);
                 input.velocity = v;
             }
             followers.insert(id);

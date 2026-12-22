@@ -660,7 +660,11 @@ fn bay_world_with(d: &Path, fed: bool, helped: bool) -> (String, BTreeMap<String
         things.push((format!("joist-{}", k + 2), 3, [x, 0, z + jz, 0]));
     }
     for (k, jz) in FED_Z.iter().enumerate().filter(|_| fed) {
-        things.push((format!("joist-{}", k + 1), 3, [x + FED_PILE, 0, z + jz, 0]));
+        things.push((
+            format!("joist-{}", k + 1),
+            3,
+            [x + mirror() * FED_PILE, 0, z + jz, 0],
+        ));
     }
     for (k, sz) in SHEETS_Z.iter().enumerate() {
         things.push((format!("sheet-{}", k + 1), 4, [x, 0, z + sz, 0]));
@@ -779,7 +783,7 @@ impl Bay {
             Some(&d.join("entries")),
         );
         let socket = d.join("s");
-        let s = super::serve_env(&w, &socket, None, envs);
+        let s = super::serve_clocked_env(&w, &socket, envs);
         s.line("listening ", 120);
         // The import with the entries, as the world's: the kinds' floors and stairs are nodes too.
         let texts: Vec<(String, String)> = std::fs::read_dir(d.join("entries"))
@@ -930,6 +934,8 @@ impl Bay {
             let got = self.act(0, "part:take", c, beam);
             self.ok(got, "a beam taken");
             if from != dx {
+                if std::env::var_os("HIGH").is_some(){pass(&self.w,Duration::from_secs(2));}
+                println!("BEAM START {slot} {}", world_tick(&self.w));
                 self.walk(
                     &[
                         (0, Bay::at(dx, -BAY_BEAM_END)),
@@ -937,6 +943,10 @@ impl Bay {
                     ],
                     "the beam carried to 0.5 m outside its slot",
                 );
+            }
+            if from != dx {
+                if std::env::var_os("HIGH").is_some(){audit9404(&self.w,c,beam);}
+                println!("BEAM END {slot} {}", world_tick(&self.w));
             }
             let got = self.put(0, c, slot, None);
             self.ok(got, slot);
@@ -946,6 +956,11 @@ impl Bay {
             self.leave(holder, hold);
         }
         let c = crew.unwrap();
+        if std::env::var_os("TRACE").is_some() {
+            for b in self.high {
+                audit9404(&self.w, c, b);
+            }
+        }
         self.leave(0, c);
         self.leave(3, c);
     }
@@ -2418,4 +2433,239 @@ fn deck_bay_a_soul_on_the_deck_walks_to_a_point_on_the_ground_2_m_from_a_frames_
     let got = socket_end(&mut k.hands[4].s);
     k.ok(got, "Soul 5 walks to the point named");
     assert_eq!(body_on(&k.w, walker).0, g, "on the open ground there");
+}
+fn mirror() -> i64 {
+    if std::env::var("CASE").as_deref() == Ok("west") {
+        -1
+    } else {
+        1
+    }
+}
+#[test]
+fn i9404_pickup() {
+    let mut k = Bay::serve_fed(
+        "deck-in-restart",
+        if std::env::var_os("VISITOR").is_some() {
+            5
+        } else {
+            4
+        },
+    );
+    k.frame();
+    if std::env::var_os("VISITOR").is_some() {
+        k.walk(&[(4, Bay::at(3300, -3500))], "visitor stands clear");
+        println!("VISITOR {:?}", body_of(&k.w, k.w.souls[4]));
+    }
+    let place = std::env::var("PLACE")
+        .ok()
+        .and_then(|s| s.parse::<i64>().ok())
+        .unwrap_or(1082);
+    let (high, j, dz) = (k.high, k.fed[1], FED_Z[1]);
+    k.walk(
+        &[
+            (0, Bay::at(-4_000 * mirror(), -1_000)),
+            (1, Bay::at(-4_000 * mirror(), 1_000)),
+        ],
+        "Souls 1 and 2 off west",
+    );
+    k.walk(
+        &[
+            (2, Bay::at(mirror() * FED_PILE + place, dz)),
+            (3, Bay::at(mirror() * FED_PILE - place, dz)),
+        ],
+        "Souls 3 and 4 to a 2x4's ends",
+    );
+    if std::env::var_os("VISITOR").is_some() && std::env::var_os("NEAR").is_none(){k.walk(&[(4,Bay::at(2300,dz))],"walker on the route");}
+    let c = k.crew(2, &[3]);
+    let got = k.act(2, "part:take", c, j);
+    k.ok(got, "a 2x4 taken");
+    println!("PICK {}", world_tick(&k.w));
+    if std::env::var_os("SETTLE").is_some() {
+        pass(&k.w, Duration::from_secs(2));
+    }
+    if let Ok(near)=std::env::var("NEAR"){
+        let x=mirror()*FED_PILE + place - std::env::var("AT").unwrap().parse::<i64>().unwrap()*mirror();
+        let z=dz+near.parse::<i64>().unwrap();
+        k.walk(&[(4,Bay::at(x,z))],"visitor beside one carrier");
+        println!("NEAR {} {} {}",world_tick(&k.w),x,z);
+    }
+    let FROM = std::env::var("CASE")
+        .unwrap()
+        .parse::<i64>()
+        .unwrap_or(2300);
+
+    let sent = world_tick(&k.w);
+    let mut orders = [(3, mirror() * FROM - place), (2, mirror() * FROM + place)];
+    if std::env::var_os("FIRST").is_some(){orders.reverse();}
+    for (n, x) in orders {
+        k.hands[n].walk_to(k.w.ground, Bay::at(x, dz+std::env::var("DZ").ok().and_then(|n|n.parse::<i64>().ok()).unwrap_or(0)));
+    }
+    if std::env::var_os("CLEAR").is_some(){
+        pass(&k.w,Duration::from_millis(1200));
+        k.walk(&[(4,Bay::at(mirror()*7000,-3500))],"visitor walks away");
+        println!("CLEAR {}",world_tick(&k.w));
+    }
+    if let Ok(edge) = std::env::var("CUT") {
+        pass(&k.w, Duration::from_millis(600));
+        let saved = world_tick(&k.w);
+        println!("CUT {edge} {saved}");
+        if edge == "restart" {
+            let seq=[k.hands[2].sequence,k.hands[3].sequence];
+            k.hands.clear();
+            k._s.child.kill().unwrap();
+            k._s.child.wait().unwrap();
+            CLOCKS.lock().unwrap().remove(&k.w.dir);
+            k._s = super::deck_kinds::member_part::restart_on_time(&k.w, saved);
+            k._s.line("listening ", 120);
+            let socket = k.w.dir.with_file_name("r");
+            let mut pair=[2,3].map(|i|Hand::new(&socket,&k.w,k.w.souls[i]));
+            for (hand,s) in pair.iter_mut().zip(seq){ hand.sequence=s+1;hand.crew=Some(c);}
+            pass(&k.w, Duration::from_millis(300));
+            let leader=if std::env::var_os("FIRST").is_some(){1}else{0};
+            println!("REISSUE {} {}",world_tick(&k.w),leader);
+            pair[leader].walk_to(k.w.ground,Bay::at(if leader==0{FROM+place}else{FROM-place},dz));
+            let got=socket_end(&mut pair[leader].s);
+            println!("REPLY {} {} {}",world_tick(&k.w),got.kind,got.reason);
+            pass(&k.w,Duration::from_secs(1));
+        } else {
+            let mut quit = Hand::new(&k.w.dir.with_file_name("s"), &k.w, k.w.souls[3]);
+            quit.sequence = k.hands[3].sequence + 1;
+            let got = quit.act("activity:leave", c, BTreeMap::new());
+            println!("QUIT {} {} {}", world_tick(&k.w), got.kind, got.reason);
+            pass(&k.w, Duration::from_secs(3));
+        }
+    } else {
+        for n in [3, 2] {
+            let got = socket_end(&mut k.hands[n].s);
+            println!("CLAIM {} {} {:?}",n,world_tick(&k.w),whys(&k.w,&got.entries,"souls:already-done").into_iter().map(|(_,w)|w).collect::<Vec<_>>());
+            println!(
+                "WALK {sent} {n} {} {} {}",
+                world_tick(&k.w),
+                got.kind,
+                got.reason
+            );
+        }
+        if std::env::var_os("PUT").is_none() {
+            pass(&k.w, Duration::from_secs(1));
+        }
+        if mirror() == 1 && std::env::var_os("VISITOR").is_none() && std::env::var_os("DZ").is_none(){
+            let got = k.put(2, c, "j2", Some(&high));
+            println!("PUT {} {} {}", world_tick(&k.w), got.kind, got.reason);
+        }
+    }
+    pass(&k.w, Duration::from_secs(8));
+    println!("SETTLED {}",world_tick(&k.w));
+    if let Ok(next)=std::env::var("NEW") {
+        let to=next.parse::<i64>().unwrap();
+        k.hands[3].walk_to(k.w.ground,Bay::at(to,dz));
+        let got=socket_end(&mut k.hands[3].s);
+        println!("ANOTHER {} {} {}",world_tick(&k.w),got.kind,got.reason);
+    }
+    if std::env::var_os("FINISH").is_some() {
+        let got=k.put(2,c,"j2",Some(&high));
+        println!("FINISH {} {} {}",world_tick(&k.w),got.kind,got.reason);
+    } else if std::env::var_os("CUT").is_none() {
+        let got=k.hands[2].act("activity:leave",c,BTreeMap::new());
+        println!("QUIT {} {} {}",world_tick(&k.w),got.kind,got.reason);
+    }
+    pass(&k.w,Duration::from_secs(4));
+    audit9404(&k.w,c,j);
+}
+fn audit9404(w: &Seeded, c: Id, j: Id) {
+    let by=w.souls.get(4).map(|&s|body_of(w,s));
+    let catalogue = std::fs::read_to_string(w.dir.join("bodies.json"))
+        .ok()
+        .map(|text| skills::wear::Catalogue::read(&text).unwrap());
+    let (snapshot, _) = served_copy(w);
+    let mut copy = replica::apply::Replica::start(snapshot.header().stored()).unwrap();
+    let mut feet = BTreeMap::new();
+    let mut at_tick = BTreeMap::new();
+    for part in logged_all(w) {
+        if !part.effects.is_empty() {
+            copy.apply(&part).unwrap();
+        }
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                feet.insert(id, (pose.frame.node, pose.position));
+                at_tick.insert(id, part.rest.get(&answers::TICK).cloned());
+            }
+        }
+        let Some(Value::Uint(tick)) = part.rest.get(&answers::TICK) else {
+            continue;
+        };
+        let tree = copy.tree();
+        if tree.handle(c).is_none() || tree.handle(j).is_none() {
+            continue;
+        }
+        let Some(h) = worldd::engine::holds_on(tree, c) else {
+            continue;
+        };
+        if h.load != j {
+            continue;
+        }
+        let world = tree.handle(w.ground).unwrap();
+        let item = tree.handle(j).unwrap();
+        let xf = sim::ground::scene::xform_to(tree, item, world)
+            .or_else(|_| held_unstuck::carried_pose(tree, j, w.ground))
+            .unwrap();
+        let material =
+            replica::kinds::solid::now(tree.node(item).unwrap().fields(), xf.pos, xf.rot).unwrap();
+
+        if let Some(&(frame,local))=by.and_then(|v|feet.get(&v)){
+            let f=if frame==w.ground{local}else{
+                sim::ground::scene::xform_to(tree,tree.handle(frame).unwrap(),world).unwrap().point(local).unwrap()
+            };
+            println!("VIS {} {} {} {}",tick,f.x,f.y,f.z);
+        }
+        for a in &h.holds {
+            let (frame, local) = feet.get(&a.body).copied().unwrap_or((w.ground, Vec3::ZERO));
+            let f = if frame == w.ground {
+                local
+            } else {
+                sim::ground::scene::xform_to(tree, tree.handle(frame).unwrap(), world)
+                    .unwrap()
+                    .point(local)
+                    .unwrap()
+            };
+            let person = tree.node(tree.handle(a.body).unwrap()).unwrap();
+            let b = catalogue
+                .as_ref()
+                .map(|c| {
+                    c.build_of(person.fields().get(&skills::wear::BODY))
+                        .unwrap()
+                })
+                .unwrap_or(skills::wear::DEFAULT);
+            let overlap = material.iter().any(|row| {
+                row.y0 < f.y + b.height_mm * 1000
+                    && row.y1 > f.y
+                    && sim::ground::scene::within(&row.ring, [f.x, f.z], b.size.radius_mm() * 1000)
+            });
+            let wpos = |v: Vec3| {
+                [
+                    v.x - testworld::SITE_X * 1000,
+                    v.y,
+                    v.z - testworld::YARD_Z * 1000,
+                ]
+            };
+            let dist =
+                |v: Vec3| (i128::from(f.x - v.x).pow(2) + i128::from(f.z - v.z).pow(2)).isqrt();
+            let pts = [a.middle(), a.hands[0], a.hands[1]].map(|v| xf.point(v).unwrap());
+            println!(
+                "GRIP {} {tick} {} {} {} {} {} {} {overlap} {:?} {:?} {:?} {:?} {:?} {:?}",
+                j.counter(),
+                a.body.counter(),
+                h.phase,
+                a.grip,
+                b.size.radius_mm(),
+                b.height_mm,
+                material.len(),
+                pts.map(dist),
+                wpos(f),
+                wpos(xf.pos),
+                pts.map(wpos),
+                at_tick.get(&a.body),
+                h.until
+            );
+        }
+    }
 }

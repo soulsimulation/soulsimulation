@@ -873,16 +873,17 @@ impl sim::controller::Joint for CarryJoint<'_> {
         if apart {
             return true;
         }
-        if self.fixed_walks.contains(&key)
-            && let Some(Ok(samples)) = &sample
+        if let Some(Ok(samples)) = &sample
             && let Some(h) = pace::held_pair(
                 e.activities.members(key).unwrap_or_default().len(),
                 live,
                 carry,
                 ends,
             )
-            && !pace::clear(live, controller, path, carry, *samples, h, &e.grips)
+            && !pace::clear(live, controller, path, carry, *samples, h, &e.grips, at,self.fixed_walks.contains(&key))
+            && self.fixed_walks.contains(&key)
         {
+            eprintln!("DEPTH DENIED {} {} {}",at/50000,key.counter(),carry.board.counter());
             // Neither the load nor either foot takes this step. The
             // original walk and follow keep their usual stall limits.
             return false;

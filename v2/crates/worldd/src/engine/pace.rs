@@ -69,6 +69,7 @@ pub(super) fn clear(
     samples: [(Vec3, Quat); 2],
     holds: Holds,
     grips: &BTreeMap<String, Vec<Grip>>,
+    at:i64, guarded:bool,
 ) -> bool {
     let Some(board) = tree.handle(carry.board).and_then(|k| tree.node(k)) else {
         return false;
@@ -115,32 +116,34 @@ pub(super) fn clear(
             feet_on(tree, carry.ground, &a)?,
             feet_on(tree, carry.ground, &b)?,
         ];
-        if !carry_room::reaches(
-            support,
-            sim::slots::standing_reach(build),
-            [local(hands[0])?, local(hands[1])?],
-            samples,
-        )? {
-            return Some(false);
-        }
-        // The slot supplies the load's transform. Check its full bounds
-        // and each recorded box separately, preserving openings and odd
-        // half-sides. No solid is inferred for an absent or empty row.
-        if !keeps_clear(samples, holder, end, |p, q| {
-            let (at, rot) = pose(p, q)?;
-            solid::corners(carry.load.middle, carry.load.half, at, rot).ok()
-        })? {
-            return Some(false);
-        }
-        for row in rows {
-            if !keeps_clear(samples, holder, end, |p, q| {
-                let (at, rot) = pose(p, q)?;
-                solid::row_corners(row, at, rot).ok()
-            })? {
-                return Some(false);
+        let contacts=[local(hands[0])?,local(hands[1])?];
+        let reaches=carry_room::reaches(support,sim::slots::standing_reach(build),contacts,samples)?;
+        let mut reach=Vec::new();
+        for ((p,q),f) in samples.into_iter().zip(support) {
+            for hand in contacts {
+                let delta=p.plus(q.rotate(hand).ok()?).ok()?.minus(f).ok()?;
+                reach.push(((i128::from(delta.x).pow(2)+i128::from(delta.z).pow(2)).isqrt(),delta.y));
             }
         }
-        Some(true)
+        let read=|row:Option<&Value>|{
+            let shape=|p,q|{
+                let (at,rot)=pose(p,q)?;
+                if let Some(row)=row{solid::row_corners(row,at,rot).ok()}
+                else{solid::corners(carry.load.middle,carry.load.half,at,rot).ok()}
+            };
+            let mut depth=Vec::new();
+            for ((p,q),feet) in samples.into_iter().zip([start,end]){
+                depth.push(sim::activity::carry::clear::box_depth(shape(p,q).unwrap(),&Stands{feet,..holder}).unwrap());
+            }
+            (depth,keeps_clear(samples,holder,end,shape))
+        };
+        let full=read(None);
+        let material=rows.iter().map(|r|read(Some(r))).collect::<Vec<_>>();
+        let clear=reaches && full.1==Some(true) && material.iter().all(|v|v.1==Some(true));
+        if true{
+            eprintln!("DEPTH PROBE {} {} {} {} {} {} {} {} {} {} feet {:?} reach {:?} {} {:?} full {:?} material {:?} clear {} protected {guarded} input {:?}",at/50000,carry.board.counter(),body.counter(),board.kind().as_str(),start.x,start.z,end.x,end.z,samples[0].1==samples[1].1,crate::assembly::authored_hands(entries,h),support,reach,reaches,samples,full,material,clear,c.input(body).map(|v|v.velocity));
+        }
+        Some(clear)
     };
-    holds.holds.iter().all(|h| safe(h) == Some(true))
+    holds.holds.iter().map(|h|safe(h)==Some(true)).fold(true,|a,b|a&&b)
 }
