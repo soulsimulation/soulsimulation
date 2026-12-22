@@ -69,13 +69,14 @@ impl Engine {
         let occupied = || wait("someone is below the part. Clear the landing or the way back");
         let rise = h.at.0.y - h.to.0.y;
         let clear = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
-            let blockers = crate::setdown::landing_blockers(
+            let blockers = crate::setdown::descent_blockers(
                 live,
                 (&self.entries, now),
                 c,
                 carry.ground,
                 q,
                 [band[0] + shift, band[1] + rise.max(shift)],
+                [band[0] + shift, band[1] + shift],
             )
             .map_err(|_| missing())?;
             if blockers.is_empty() {
@@ -586,6 +587,15 @@ mod tests {
         carry
             .release(&tree, now + 150_000, ground, None, HELD)
             .unwrap();
+        // At 300 mm clear of the solid, this body is outside physical
+        // contact but inside the walking cut. Only a higher rest makes
+        // that cut. Losing the support restores the low clear case.
+        e.fit_descent_clear(&tree, &carry, Some(&c), now + 150_000, 0)
+            .unwrap();
+        assert!(
+            e.fit_descent_clear(&tree, &carry, Some(&c), now + 150_000, 250_000)
+                .is_err()
+        );
         let end = carry.hoist.unwrap().t1;
         e.prepare_landing(&tree, a, carry, end).unwrap();
         let ready = e.assembled().0.pop().unwrap();

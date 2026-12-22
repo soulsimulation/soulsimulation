@@ -126,6 +126,7 @@ impl Engine {
                 .is_ok_and(|v| v.is_empty())
         };
         let h = carry.hoist?;
+        self.return_room(tree, Some(c), carry, h.t1).ok()?;
         let (_, high) = carry.lowering_outline(at, 0).ok()?;
         let valid = |plan: &mut Carry, check_routes: bool| -> Result<(), &'static str> {
             if plan.descent_change(&fixed).map_err(|r| r.name)? != 0 {
