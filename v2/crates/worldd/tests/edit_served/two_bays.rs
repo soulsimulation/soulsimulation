@@ -2741,7 +2741,7 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
             if i<observe_from {continue;}
             for e in part.effects.iter().filter_map(|eff|eff.events.as_ref()).flatten() {
                 if let Some(Value::Bytes(word))=e.fields.get(&2){
-                    println!("T9262 public {i} {:?} {} away={:?} point={:?} place={:?} by={:?} kind={:?}",e.name,String::from_utf8_lossy(word),e.fields.get(&7),e.fields.get(&3),[4,9,11].map(|n|e.fields.get(&n).and_then(|v|replica::effects::read_id(v).ok()).map(|id|id.counter)),e.fields.get(&1).and_then(|v|replica::effects::read_id(v).ok()).map(|id|id.counter),e.fields.get(&10));
+                    println!("T9262 public {i} {:?} {} away={:?} point={:?} place={:?} by={:?} kind={:?}",e.name,String::from_utf8_lossy(word),e.fields.get(&7),e.fields.get(&3),[4,9,11].map(|n|e.fields.get(&n).and_then(|v|replica::effects::read_id(v).ok()).map(|id|id.counter())),e.fields.get(&1).and_then(|v|replica::effects::read_id(v).ok()).map(|id|id.counter()),e.fields.get(&10));
                 }
             }
 
