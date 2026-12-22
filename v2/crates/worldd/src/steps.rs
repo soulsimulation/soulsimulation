@@ -884,6 +884,24 @@ struct ClearanceWalk {
 }
 
 impl Engine {
+    /// Only the leader on this walk with its grip on the very load the crew carries.
+    pub(crate) fn leads_held_walk(&self, tree: &Tree, crew: Id, body: Id, join: Id) -> bool {
+        self.led
+            .get(&crew)
+            .is_some_and(|led| led.front == body && led.walk == join)
+            && self.join_current(crew, body, join)
+            && self.carries.get(&crew).is_some_and(|carry| {
+                !carry.lowering()
+                    && crate::assembly::in_slot(tree, crew, sim::activity::carry::SLOT)
+                        == Some(carry.board)
+                    && super::holds_on(tree, crew).is_some_and(|h| {
+                        h.load == carry.board
+                            && h.phase == sim::activity::carry::grips::CARRY
+                            && h.holds.iter().any(|k| k.body == body)
+                    })
+            })
+    }
+
     pub(crate) fn join_current(&self, a: Id, body: Id, id: Id) -> bool {
         self.activities
             .everyone(a)
