@@ -6840,6 +6840,8 @@ impl Engine {
         } else {
             replica::edit::BURIES
         };
+        static N: std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
+        let diag=N.fetch_add(1,std::sync::atomic::Ordering::Relaxed)<2;
         let named_places = places;
         let mut places: Vec<Option<[i64; 2]>> = Vec::new();
         if in_way.is_empty() && borne {
@@ -6877,6 +6879,26 @@ impl Engine {
                 };
                 checked_offset = true;
                 let holder = self.offset_holder(tree, c, &carry, &h, start)?;
+                if diag {
+                    use sim::activity::carry::clear::{depth,Stands};
+                    let node=tree.node(tree.handle(load).unwrap()).unwrap();
+                    let slot=node.place().unwrap();
+                    let rot=start.1.then(slot.orientation).unwrap();
+                    let pos=start.0.plus(start.1.rotate(slot.position).unwrap()).unwrap();
+                    let shapes=replica::kinds::solid::now(node.fields(),pos,rot).unwrap();
+                    eprintln!("DEBUG9355 {:?} grips {:?} q={rot:?} material={shapes:?} outline={:?}",by.0,holds_on(tree,activity).unwrap().holds.iter().map(|h|h.body.counter()).collect::<Vec<_>>(),carry.lowering_outline(start,0));
+                    let v=rot.rotate(Vec3::new(0,0,400000)).ok()?;
+                    for id in c.ids(){
+                        let body=Stands{body:id,feet:c.body(id)?.pose.position,radius:c.build(id)?.size.radius_mm()*1000,height:c.build(id)?.height_mm*1000};
+                        if depth(&carry.load,start,&body).ok()?==0{continue;}
+                        let mut ds=vec![[153073,369552],[0,400000],[-153073,369552],[-153073,-369552]];
+                        for sign in [1,-1] {ds.push([v.x*sign,v.z*sign]);}
+                        for d in ds {
+                            let sample=|k:i64| depth(&carry.load,(start.0.plus(Vec3::new(k*d[0]/400,0,k*d[1]/400)).unwrap(),start.1),&body).unwrap();
+                            eprintln!("DEBUG9355 {} {:?} d={:?} first={} worst={:?} near={:?} end={}",id.counter(),body.feet,d,sample(0),(0..=400).map(|k|(sample(k),k)).max(),[1,10,20,30,40,50].map(sample),sample(400));
+                        }
+                    }
+                }
                 let check = |d: [i64; 2], q: &sim::activity::carry::Quad, band: [i64; 2]| {
                     holder.leg([0, 0], d)
                         && holder.can_lower(d, band[0] + carry.load.rest - carry.load.above)
