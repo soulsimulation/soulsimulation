@@ -4246,3 +4246,12 @@ mod class_tests {
         assert_eq!(run(), run());
     }
 }
+
+impl BuildBasis {
+    pub fn unchanged_for_trial(&self, rhs: &Self) -> bool {
+        let mut copy = self.clone();
+        copy.input.velocity = rhs.input.velocity;
+        copy.input.facing = rhs.input.facing;
+        &copy == rhs
+    }
+}

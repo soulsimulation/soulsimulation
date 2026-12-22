@@ -6645,3 +6645,20 @@ mod taken_tests {
 #[cfg(test)]
 #[path = "bodies_thing_tests.rs"]
 mod thing_tests;
+
+impl Bodies {
+    pub(crate) fn mark42(&self, id: Id) -> (Option<Id>, bool, Option<u64>) {
+        let here = self
+            .live
+            .get(&id)
+            .and_then(|(order, l)| matches!(l, Live::Walk).then_some(*order));
+        let claim = self.runner.controller.claims(id).and_then(|c| {
+            c.family()
+                .resources
+                .iter()
+                .find(|r| r.class == replica::bodies::Class::Locomotion)
+                .and_then(|r| c.holder(&r.name))
+        });
+        (here, self.runner.running(id), claim)
+    }
+}
