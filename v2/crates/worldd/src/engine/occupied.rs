@@ -140,13 +140,98 @@ fn transform(tree: &Tree, id: Id, frame: Id) -> R<Xform> {
 }
 
 impl Engine {
+    // Trial only. Both published and checked slot poses on a level feed.
+    pub(crate) fn trial_cut(&self,live:&Tree,now:Micros) {
+        for crew in self.riding.iter().map(|x| x.0).chain(self.carries.keys().copied()).chain(self.carry_landings.keys().copied()){
+            let Some(h)=holds_on(live,crew) else{continue};
+            if h.holds.len()!=1 || h.phase==grips::RELEASED{continue;}
+            let restored=self.riding.iter().any(|r|r.0==crew);
+            if !restored && h.phase!="souls:supported-return"{continue;}
+            let Some(frame)=live.handle(crew).and_then(|a|live.node(a)).and_then(|a|a.parent()) else{continue};
+            let fixed=seated(live,&self.loads,frame,Some(0)).unwrap();
+            let mut entries=Vec::new();
+            for node in fixed.parts.iter().filter(|r|r.2[1]>=1800000).map(|r|r.0).collect::<BTreeSet<_>>() {
+                entries.push(crate::carrier::entry(live,node,vec![Change::Set{node,field:F_SOLIDS,to:Value::Array(vec![]),by:None}],now,Cause::World,Actor::World).unwrap());
+            }
+            if entries.is_empty(){continue;}
+            for (e,n) in entries.iter_mut().zip(live.next()..){e.envelope.sequence=n;}
+            let mut next=live.frozen();
+            let part=replica::effects::Part::of_effects(self.header.hash().to_bytes(),entries.clone()).unwrap();
+            next.apply(&self.header,&part).unwrap();
+            let yes=self.clear_of_loads(live,live,&entries);
+            let no=self.clear_of_loads(live,&next,&entries);
+            eprintln!("PROOF CUT {now} {restored} {} {} {yes:?} {no:?}",h.phase,entries.len());
+        }
+    }
+    fn trial_steering(&self,live:&Tree,preview:&Tree)->R<()>{
+        use sim::activity::carry::overlap;
+        let mut keys=self.set_held.keys().copied().collect::<BTreeSet<_>>();
+        keys.extend(self.riding.iter().map(|r|r.0));
+        keys.extend(self.carries.keys().copied());
+        keys.extend(self.carry_landings.keys().copied());
+        let pending=if self.out.is_empty()&&self.forms_out.is_empty(){None}else{Some(self.member_tree(live)?)};
+        for crew in keys {
+            for state in std::iter::once(live).chain(pending.as_ref()){
+                let Some(h)=holds_on(state,crew) else{continue};
+                if h.holds.len()!=1 || h.phase==grips::RELEASED {continue;}
+                let Some(part)=state.handle(h.load).and_then(|b|state.node(b)) else{continue};
+                let Some(load)=self.loads.for_kind(part.kind().as_str()) else{continue};
+                if load.crew<=1||part.parent()!=Some(crew){continue;}
+                let Some(slot)=part.place() else{continue};
+                let Some(frame)=state.handle(crew).and_then(|a|state.node(a)).and_then(|a|a.parent()) else{continue};
+                let a=transform(state,crew,frame)?;
+                let mut poses=vec![(a.pos,a.rot)];
+                if let Some(s)=self.asm.as_ref().and_then(|a|a.fitting().find(|x|x.0==crew)).map(|r|r.1)
+                    && s.ground==frame && s.checked.1!=poses[0]{poses.push(s.checked.1);}
+                for (p,q) in poses{
+                    let origin=p.plus(q.rotate(slot.position).map_err(|_|occupied())?).map_err(|_|occupied())?;
+                    let rot=q.then(slot.orientation).map_err(|_|occupied())?;
+                    if !matches!(rot.parts(),[_,0,_,0]){continue;}
+                    let supports=|tree:&Tree|->Option<BTreeSet<u64>>{
+                        let held=tree.node(tree.handle(h.load)?)?;
+                        let rows=replica::kinds::solid::now(held.fields(),origin,rot).ok()?;
+                        let [b]=rows.as_slice() else{return None};
+                        let (full,band)=held_outline(state,(crew,h.load),load,(p,q))?;
+                        if b.y0!=band[0]{return None;}
+                        let fixed=seated(tree,&self.loads,frame,Some(0)).ok()?;
+                        let mut found=BTreeSet::new();
+                        for (i,(id,_,[lo,hi])) in fixed.parts.iter().enumerate(){
+                            if *id==h.load||*hi!=b.y0||lo>=hi||!overlap(&b.ring,&fixed.fixed.quads[i])||!overlap(&full,&fixed.fixed.quads[i]){continue;}
+                            let support=tree.node(tree.handle(*id)?)?;
+                            if support.fields().contains_key(&F_SOLIDS)&&matches!(transform(tree,*id,frame).ok()?.rot.parts(),[_,0,_,0]){found.insert(id.counter());}
+                        }
+                        Some(found)
+                    };
+                    let Some(old)=supports(live)else{continue};
+                    let new=supports(preview).unwrap_or_default();
+                    if std::env::var_os("MEASURE").is_none(){eprintln!("PROOF {p:?} {old:?} {new:?}");}
+                    if !old.is_empty()&&new.is_empty(){
+                        return Err(refusal(crate::held_way::UNHELD,"A crew is using this support. Keep another support under the part or wait until the crew takes its weight."));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
     pub(crate) fn active_loads(&self) -> bool {
-        self.carries.values().any(|c| !c.lowering())
+        !self.set_held.is_empty()||!self.riding.is_empty()||!self.carry_landings.is_empty()||!self.carries.is_empty()
     }
 
     pub(crate) fn clear_of_loads(&self, live: &Tree, preview: &Tree, effects: &[Effect]) -> R<()> {
         if !self.active_loads() {
             return Ok(());
+        }
+        if changes_material(effects) {
+            if std::env::var_os("MEASURE").is_some(){
+                let mut times=vec![];
+                for _ in 0..31 {
+                    let now=std::time::Instant::now();
+                    let _=std::hint::black_box(self.trial_steering(live,preview));
+                    times.push(now.elapsed().as_nanos());
+                }
+                times.sort();eprintln!("COST {} {}",times[15],times[29]);
+            }
+            self.trial_steering(live,preview)?;
         }
         let touched = affected(preview, effects);
         if touched.is_empty() {

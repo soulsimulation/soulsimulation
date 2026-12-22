@@ -10904,6 +10904,7 @@ impl Clock {
     }
 
     fn tick(&mut self, n: i64, now: Micros) {
+        if let Some(e)=self.engine.as_ref(){e.trial_cut(self.replica.tree(),now);}
         let on = self.measures.is_some();
         let mark = || on.then(measures::steady_us);
         let mut at = [None; measures::NPHASES + 1];

@@ -4358,6 +4358,9 @@ impl Carry {
         (self.began_in, self.began_deep) = (Some(kept), deep);
         // The lift's track as it was before the first step not yet written: the write that ends it says so once.
         let begun = self.staged.map_or(lift, |s| s.lift);
+        if let Some(h)=lift && (48_500_000..=50_000_000).contains(&at) {
+            eprintln!("PROOF STAGE {at} {front:?} {back:?} {p:?} {c:?} {:?} {} {} {}",h.from.0,h.t0,h.t1,h.clock.paused);
+        }
         if let Some(h) = lift {
             self.hoist = (at - h.clock.paused < h.t1).then_some(Hoist {
                 clock: LiftClock {
