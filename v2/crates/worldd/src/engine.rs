@@ -646,7 +646,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
         // A catch-up can include several movement samples before the
         // engine tick. Do not revive contacts if either body walks back.
         e.offset_contacts.retain(|_, pair| pair.still_here(c));
-        e.lift_contacts.retain(|_, h| h.standing(c));
+        e.lift_contacts.retain(|_,h|{if !h.standing(c){eprintln!("CHECK feet changed {at}");}h.standing(c)});
         e.passes
             .retain(|key, p| e.led.get(key).is_some_and(|l| l.walk == p.walk));
         for (key, led) in &e.led {
@@ -7344,6 +7344,9 @@ impl Engine {
             });
         if (supported.is_some() || interrupted) && !last {
             if interrupted {
+                if let Some(k) = self.carries.get_mut(&activity) {
+                    k.sides.retain(|(id, _)| *id != body);
+                }
                 // A new judgment must account for the former carrier as
                 // a possible bystander. An old reply matches only its own
                 // request, including its exact holders and effects.
@@ -8201,23 +8204,23 @@ impl Engine {
                     lower.push(*activity);
                     continue;
                 }
-                // A surviving grip can keep an interrupted return while
-                // the site is blocked. Only recheck the original vertical
-                // track, never give a reduced crew a walking or lift order.
-                if self.waiting_at_pickup(carry)
-                    && self
-                        .activities
-                        .members(*activity)
-                        .is_some_and(|m| !m.is_empty())
-                {
-                    again.push(*activity);
-                    continue;
-                }
                 let carriers = self
                     .activities
                     .members(*activity)
                     .map(|m| m.iter().map(|m| m.body).collect::<Vec<_>>());
                 let (f, k) = match carriers.as_deref() {
+                    // A single survivor may only keep the checked
+                    // emergency return. Never promote a side to an end
+                    // or authorize another lift or walk.
+                    Some([sole])
+                        if self.waiting_at_pickup(carry)
+                            && self.activities.holder(*sole) == Some(*activity)
+                            && stands_on(tr, c, carry.ground, *sole).is_ok()
+                            && carry.sides.iter().all(|(b, _)| b == sole) =>
+                    {
+                        again.push(*activity);
+                        continue;
+                    }
                     Some([f, k, ..]) => (*f, *k),
                     _ => {
                         gone.push(*activity);
@@ -12945,6 +12948,41 @@ impl Engine {
                     && let Some(pickup) = controller
                         .and_then(|c| contact::Pickup::capture(self, &tree, c, &carry, now))
                 {
+                    // Trial only. Use the live tree, joins and stage with a
+                    // separate copy of the two standing members.
+                    let hands=holds_on(&tree,r.activity).unwrap();
+                    if hands.holds.len()==2 && hands.holds.iter().all(|x|pickup.held_by(x.body)) {
+                        let c = controller.unwrap();
+                        let free = hands.holds[1].body;
+                        let same = hands.holds[0].body;
+                        let mut copy = Controller::new();
+                        let family=||{
+                            use replica::bodies::{Class,Family,Resource};
+                            let leg=|s:&str|Resource{name:Name::new(s).unwrap(),class:Class::Locomotion,slot:None};
+                            Family{name:Name::new("souls:humanoid").unwrap(),resources:vec![leg("souls:leg-left"),leg("souls:leg-right")]}
+                        };
+                        let add = |copy:&mut Controller,b:Id,dx:i64|{
+                            let mut moved=*c.body(b).unwrap();
+                            moved.pose.position.x+=dx;
+                            copy.add_built(family(),moved,c.build(b).unwrap()).unwrap();
+                        };
+                        add(&mut copy,same,0);
+                        add(&mut copy,free,-130_000);
+                        let old = contact::Pickup::capture(self,&tree,&copy,&carry,now).expect("one actual end contact");
+                        assert!(old.held_by(same) && !old.held_by(free));
+                        let mut plan = carry.planning_copy();
+                        plan.release(&tree,now,carry.ground,None,LIFT_RETURN).unwrap();
+                        assert!(old.current(self,&tree,&copy,&plan));
+                        self.lift_contacts.insert(r.activity,old);
+                        assert!(self.pickup_blockers(&tree,&plan,&copy,now,0).unwrap().is_empty());
+                        copy.remove(free);
+                        add(&mut copy,free,0);
+                        let old=&self.lift_contacts[&r.activity];
+                        assert!(!old.current(self,&tree,&copy,&plan));
+                        let blocked=self.pickup_blockers(&tree,&plan,&copy,now,0).unwrap();
+                        eprintln!("CHECK reentry {} {} {:?}",same.counter(),free.counter(),blocked.iter().map(|id|id.counter()).collect::<Vec<_>>());
+                        assert!(blocked.contains(&free) && blocked.contains(&same));
+                    }
                     self.lift_contacts.insert(r.activity, pickup);
                 }
                 self.carries.insert(r.activity, carry);

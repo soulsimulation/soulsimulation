@@ -314,7 +314,9 @@ impl Pickup {
     }
 
     pub(super) fn current(&self, e: &Engine, t: &Tree, c: &Controller, k: &Carry) -> bool {
-        Facts::read(e, t, c, k).as_ref() == Some(&self.original)
+        let n=Facts::read(e,t,c,k);
+        if n.as_ref()!=Some(&self.original) {eprintln!("CHECK changed has {} feet {} hands {} joins {} pose {}",n.is_some(),self.standing(c),n.as_ref().is_some_and(|v|v.hands==self.original.hands),n.as_ref().is_some_and(|v|v.members==self.original.members),n.as_ref().is_some_and(|v|v.start==self.original.start));}
+        n.as_ref()==Some(&self.original)
     }
 
     pub(super) fn standing(&self, c: &Controller) -> bool {
@@ -365,7 +367,7 @@ impl Engine {
         loss: Option<(Id, Id)>,
         now: Micros,
     ) {
-        let Some((a, id)) = loss else { return };
+        eprintln!("CHECK loss {now} valid {}",loss.is_some());let Some((a, id)) = loss else { return };
         let Some(mut p) = self.lift_contacts.remove(&a) else {
             return;
         };
@@ -382,7 +384,7 @@ impl Engine {
                 .get(&a)
                 .is_some_and(|k| p.current(self, t, c, k))
         {
-            self.lift_contacts.insert(a, p);
+            eprintln!("CHECK shrink {now} {}",p.contacts.len());self.lift_contacts.insert(a, p);
         }
     }
 }

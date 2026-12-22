@@ -347,6 +347,8 @@ fn i9419_before_me_retire() {waits("member-wait-before-retire-lift-held",Some((B
 #[test]
 fn i9419_before_me_last() {waits("member-wait-before-last-lift-held",Some((Blocker::Lift,NOWHERE)));}
 #[test]
+fn i9419_before_me_gone_out() {waits("member-wait-before-gone-out-lift-held",Some((Blocker::Lift,NOWHERE)));}
+#[test]
 fn i9419_before_me_gone() {waits("member-wait-before-gone-lift-held",Some((Blocker::Lift,NOWHERE)));}
 #[test]
 fn i9419_before_sh_retire() {waits("shade-before-retire-lift-held",Some((Blocker::Lift,NOWHERE)));}
@@ -1126,8 +1128,10 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             stranger_hand.walk_to(w.ground, off);
             pass(&w,Duration::from_secs(5));report("stranger-clear");
             if away {
-                crew[k].walk_to(w.ground,point(-10_000_000,-6_000_000));
-                pass(&w,Duration::from_secs(12));report("former-walk");
+                let mut d=body_at(&w,gone);d.x+=1_500_000;
+                eprintln!("CHECK feet {tag} {:?}",initial.holds.iter().map(|g|body_at(&w,g.body)).collect::<Vec<_>>());
+                crew[k].walk_to(w.ground,if tag.contains("-out-"){d}else{point(-10_000_000,-6_000_000)});
+                pass(&w,Duration::from_secs(12));report("former-walk");eprintln!("CHECK walked {tag} {:?}",initial.holds.iter().map(|g|body_at(&w,g.body)).collect::<Vec<_>>());
             }
             for e in logged_all(&w).into_iter().flat_map(|p|p.effects).filter(|e|e.envelope.at>=held_at+59_000_000){
                 if let Body::Transfer(replica::effects::TransferRec::Leave{node,pose,..})=&e.body && *node==stock && pose.frame.node==w.ground{
