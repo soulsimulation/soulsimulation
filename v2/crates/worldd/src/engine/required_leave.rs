@@ -627,3 +627,115 @@ fn i9356_a_late_bystander_during_a_slow_check_is_explained_once_per_request() {
     d.forget(id(8));
     assert!(!d.waiting.contains_key(&id(8)));
 }
+
+// Component control. The ordinary board has real grips and a real probe,
+// but no parent assembly. Supply only the waiting row and drive the
+// notice helpers here. Joined dispatch is covered separately.
+#[test]
+fn i9356_a_real_probe_stays_pending_while_a_stranger_enters_the_rest() {
+    use super::turning::support_tests::{board_fixture, humanoid};
+
+    let away = Vec3::new(8_000_000, 0, 0);
+    let (mut e, mut tree, mut c, act) = board_fixture(Some(away), 400_000, 0, 0, true, false);
+    e = e.with_judges(true);
+    let a = act.target.unwrap();
+    let hands = holds_on(&tree, a).unwrap();
+    let outsider = c.ids().find(|&id| hands.of(id).is_none()).unwrap();
+    let move_outsider = |c: &mut Controller, p| {
+        let mut body = *c.body(outsider).unwrap();
+        let build = c.build(outsider).unwrap();
+        body.pose.position = p;
+        assert!(c.remove(outsider));
+        c.add_built(humanoid(), body, build).unwrap();
+    };
+    let start = 6_000_000;
+    let due = start + 10_000_000;
+    let join = e
+        .activities
+        .members(a)
+        .unwrap()
+        .iter()
+        .find(|m| m.body == act.body)
+        .unwrap()
+        .intent;
+    let mut d = Departures::default();
+    d.waiting.insert(
+        act.id,
+        Waiting {
+            body: act.body,
+            soul: act.soul,
+            join,
+            crew: a,
+            load: hands.load,
+            retry: 0,
+            notice: 0,
+            asked: Some(start),
+            obstruction_said: false,
+        },
+    );
+    let carry = e.carries[&a].planning_copy();
+    let pose = |t: &Tree| t.node(t.handle(a).unwrap()).unwrap().place().unwrap();
+    let held = pose(&tree);
+    let ask = |e: &mut Engine, t: &Tree, now| {
+        let verdict = e
+            .judge_landing(t, &carry, now, |k, copy| {
+                k.release(copy, now, carry.ground, None, "souls:partner-left")
+                    .map(|_| ())
+            })
+            .unwrap();
+        assert!(matches!(verdict, Judged::Pending));
+        let sent = e.assembled().0.pop().unwrap();
+        assert!(sent.step == crate::assembly::Step::Probe);
+        sent
+    };
+    assert!(e.leave_lands_on(&c, &tree, a, act.body, start).is_empty());
+    let sent = ask(&mut e, &tree, start);
+    let before = e.activities.stream.len();
+    move_outsider(&mut c, Vec3::ZERO);
+    let mut observed = |e: &mut Engine, t: &mut Tree, now| {
+        assert!(e.probe_out(a));
+        let under = e.leave_lands_on(&c, t, a, act.body, now);
+        assert_eq!(under, BTreeSet::from([outsider]));
+        if d.waiting[&act.id].delayed_obstruction(now, e.probe_out(a), !under.is_empty()) {
+            e.say_obstructed_leave(t, a, now).unwrap();
+            d.obstruction_said(act.id);
+        }
+        assert_eq!(pose(t), held);
+        assert_eq!(holds_on(t, a).unwrap(), hands);
+        assert!(e.carries[&a].hoist.is_none());
+    };
+    observed(&mut e, &mut tree, due - 1);
+    assert_eq!(e.activities.stream.len(), before);
+    observed(&mut e, &mut tree, due);
+    observed(&mut e, &mut tree, due + 50_000);
+    assert_eq!(e.activities.stream.len(), before + 1);
+    let row = &e.activities.stream[before];
+    assert_eq!(row.envelope.at, due);
+    let events = row.events.as_ref().unwrap();
+    assert_eq!(events.len(), 1);
+    let event = &events[0];
+    assert_eq!(event.name.as_str(), "souls:member-waiting");
+    assert!(event.changes.is_empty());
+    assert_eq!(event.fields, BTreeMap::from([
+        (1, a.to_value()),
+        (2, Value::Bytes(b"member.leave-held".to_vec())),
+        (3, Value::Bytes(b"someone is under the load. Clear the ground below so the crew can put it down".to_vec())),
+    ]));
+
+    // A stale answer retires this probe. Its delayed success cannot
+    // authorize even the same footprint on a later request.
+    e.probe_answered(&sent, None, None, due + 100_000);
+    assert!(!e.probe_out(a));
+    move_outsider(&mut c, away);
+    assert!(
+        e.leave_lands_on(&c, &tree, a, act.body, due + 150_000)
+            .is_empty()
+    );
+    let fresh = ask(&mut e, &tree, due + 150_000);
+    assert_ne!(sent.effects, fresh.effects);
+    e.probe_answered(&sent, Some(Ok(())), None, due + 200_000);
+    assert!(e.probe_out(a));
+    assert_eq!(pose(&tree), held);
+    assert_eq!(holds_on(&tree, a).unwrap(), hands);
+    assert!(e.carries[&a].hoist.is_none());
+}
