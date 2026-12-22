@@ -4,7 +4,8 @@
 //! world's own live state: the tree's fields, links and slots, the bodies' seats and hands. An unmet need is refused
 //! by its reason's name (`not_linked`, `slot_taken`, ...), with words from the need in the detail ([`words`], #8188),
 //! before any effect, walk or reservation. What the form needs of the thing's own fields and links is decided once more
-//! as the body's walk to its place ends ([`still`], #9214). A resend of an intent already accepted is not checked again: its run, or its receipt, stands.
+//! as the body's walk to its place ends ([`still`], #9214), and once more as its effects land, when another has changed it
+//! since ([`landing`]). A resend of an intent already accepted is not checked again: its run, or its receipt, stands.
 //!
 //! This module only states the world as R2's input (`{kinds, act, state, asker}`, the asker the world, who sees
 //! everything); it decides nothing itself. What it states:
@@ -42,7 +43,7 @@ use replica::rules::json::Value;
 use replica::rules::{REASONS, decide_parts};
 use replica::time::Micros;
 use replica::tree::Tree;
-use sim::forms::amounts::{in_slot_now, kind_now};
+use sim::forms::amounts::{ends_now, field_now, in_slot_now, kind_now};
 use skills::form_runner::{Arg, Args, Step};
 
 use crate::bodies::Bodies;
@@ -130,6 +131,8 @@ struct State<'a> {
     /// What this tick's acts already wrote, not in the tree yet (#9210): what the actor's hands hold is read after it, so
     /// a Soul that asks twice in one tick is answered the second time by what the first gave it, or took from it.
     out: &'a [Effect],
+    /// The things' own fields and links are read after `out` too: asked as an act's effects land ([`landing`]).
+    written: bool,
     now: Micros,
     nodes: BTreeMap<String, Value>,
     /// The records of the kinds the world defines that the act reads (a creator's, #7636), by plain name: R2 reads
@@ -197,23 +200,20 @@ impl State<'_> {
                     Some(Value::Int(n)) => u64::try_from(*n).ok(),
                     _ => None,
                 };
-                if let Some(v) = num
-                    .and_then(|n| stored.get(&n))
-                    .and_then(|v| field(def, v, self.now))
-                {
+                let v = num.and_then(|n| match self.written {
+                    true => field_now(self.tree, self.out, id, n).map(std::borrow::Cow::Owned),
+                    false => stored.get(&n).map(std::borrow::Cow::Borrowed),
+                });
+                if let Some(v) = v.and_then(|v| field(def, &v, self.now)) {
                     fields.push((name.clone(), v));
                 }
             }
             let mut links = Vec::new();
             for (name, _) in entry.get("links").and_then(Value::obj).unwrap_or(&[]) {
                 let ty = replica::audience::link_type(&kind, name);
-                let ends: Vec<Value> = self
-                    .tree
-                    .links_at(id)
-                    .iter()
-                    .filter(|e| self.tree.ty(e).as_str() == ty)
-                    .map(|e| self.end(e.other))
-                    .collect();
+                let out = if self.written { self.out } else { &[] };
+                let ends = ends_now(self.tree, out, id, &ty);
+                let ends: Vec<Value> = ends.into_iter().map(|other| self.end(other)).collect();
                 links.push((name.clone(), Value::Arr(ends)));
             }
             let children: Vec<(Option<u64>, Id)> = self
@@ -432,6 +432,38 @@ pub fn still(
     args: &Args,
     now: Micros,
 ) -> Result<(), Refusal> {
+    let e = of_the_thing(entry, form);
+    check(tree, bodies, kinds, out, body, node, &e, form, args, now)
+        .map_err(|r| changed(r, "while you were on your way"))
+}
+
+/// Whether what form `form` needs of the thing's own fields and links still holds as its effects land (#9214): as
+/// [`still`], on the thing as this tick's entries `out` leave it, those of an act that landed just before counted. No
+/// body's hands or seat are read: none of these needs asks for them.
+pub fn landing(
+    tree: &Tree,
+    kinds: &Value,
+    out: &[Effect],
+    body: Id,
+    node: Id,
+    (entry, form, args): (&Value, &str, &Args),
+    now: Micros,
+) -> Result<(), Refusal> {
+    let e = of_the_thing(entry, form);
+    decide(
+        (tree, None, kinds, out, true),
+        body,
+        node,
+        &e,
+        form,
+        args,
+        now,
+    )
+    .map_err(|r| changed(r, "before you were done"))
+}
+
+/// `entry` with only the needs of `form` that read the thing's own fields and links ([`OF_THE_THING`]).
+fn of_the_thing(entry: &Value, form: &str) -> Value {
     let mut e = entry.clone();
     if let Value::Obj(o) = &mut e
         && let Some((_, Value::Obj(fs))) = o.iter_mut().find(|(k, _)| k == "forms")
@@ -443,16 +475,19 @@ pub fn still(
             need.is_some_and(|n| OF_THE_THING.contains(&n))
         });
     }
-    check(tree, bodies, kinds, out, body, node, &e, form, args, now).map_err(|r| Refusal {
+    e
+}
+
+/// Refusal `r` of a need that held when the act was asked: it says so, and what to do next.
+fn changed(r: Refusal, when: &str) -> Refusal {
+    let next = match r.detail.contains("; next: ") {
+        true => "",
+        false => "; next: look at it again and ask for what it offers now",
+    };
+    Refusal {
         name: r.name,
-        detail: match r.detail.contains("; next: ") {
-            true => format!("it changed while you were on your way: {}", r.detail),
-            false => format!(
-                "it changed while you were on your way: {}; next: look at it again and ask for what it offers now",
-                r.detail
-            ),
-        },
-    })
+        detail: format!("it changed {when}: {}{next}", r.detail),
+    }
 }
 
 /// Whether `body` meets every need of form `form` of `entry` (the thing `node`'s kind, with the act's complete
@@ -466,6 +501,24 @@ pub fn check(
     bodies: Option<&Bodies>,
     kinds: &Value,
     out: &[Effect],
+    body: Id,
+    node: Id,
+    entry: &Value,
+    form: &str,
+    args: &Args,
+    now: Micros,
+) -> Result<(), Refusal> {
+    let world = (tree, bodies, kinds, out, false);
+    decide(world, body, node, entry, form, args, now)
+}
+
+/// The world an act's needs are decided on: its tree, its bodies, the kinds' entries, what this tick wrote, and whether
+/// the things' fields and links are read after that too.
+type On<'a> = (&'a Tree, Option<&'a Bodies>, &'a Value, &'a [Effect], bool);
+
+/// [`check`], on `world`.
+fn decide(
+    (tree, bodies, kinds, out, written): On<'_>,
     body: Id,
     node: Id,
     entry: &Value,
@@ -494,6 +547,7 @@ pub fn check(
         body,
         soul,
         out,
+        written,
         now,
         nodes: BTreeMap::new(),
         defined: BTreeMap::new(),
