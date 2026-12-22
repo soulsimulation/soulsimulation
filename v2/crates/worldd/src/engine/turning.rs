@@ -1868,8 +1868,8 @@ pub(crate) mod support_tests {
         e.prepare_landing(&tree, key, held, end).unwrap();
         assert!(clear_of_lowering(e.lowering_poses().next().unwrap(), &changed, &[board]).is_err());
         let ready = e.carry_ready.pop().unwrap();
-        assert!(!e.landing_changed(&tree, &ready));
-        assert!(e.landing_changed(&changed, &ready));
+        assert!(!e.landing_changed(&tree, &ready, None));
+        assert!(e.landing_changed(&changed, &ready, None));
         assert!(e.carries[&key].check_box_current(&changed).is_err());
         actual.check_box_current(&tree).unwrap();
         assert!(actual.lower(&mut tree, end, || Ok(mint_id(600))).unwrap());
@@ -2082,7 +2082,7 @@ pub(crate) mod support_tests {
             e.prepare_landing(&tree, key, held, end).unwrap();
             let old = e.carry_ready.pop().unwrap();
             let initial = e.carry_landings[&key].1.clone();
-            assert!(e.landing_changed(&latest, &old));
+            assert!(e.landing_changed(&latest, &old, None));
             let held = e.carries.remove(&key).unwrap();
             e.activities.next = latest.next();
             e.prepare_landing(&latest, key, held, end).unwrap();
@@ -2091,11 +2091,11 @@ pub(crate) mod support_tests {
             assert_eq!(initial.transfer, final_record.transfer);
             assert_ne!(initial.release, final_record.release);
             assert_eq!(final_record.release.as_ref().unwrap().holds, grips.holds);
-            assert!(e.landing_changed(&latest, &old));
+            assert!(e.landing_changed(&latest, &old, None));
             assert!(!e.retry(old.clone(), end, &latest));
             e.part_written(&old, false, end, &latest);
             assert!(e.same_landing(&current));
-            assert!(!e.landing_changed(&latest, &current));
+            assert!(!e.landing_changed(&latest, &current, None));
         }
     }
 
@@ -2166,7 +2166,7 @@ pub(crate) mod support_tests {
                 let ready = e.assembled().0.pop().unwrap();
                 e.activities.next = tree.next();
                 assert!(e.gone_one(&mut tree, &mut c, all[index].soul, 5_000_000, now));
-                assert!(e.landing_changed(&tree, &ready));
+                assert!(e.landing_changed(&tree, &ready, None));
                 let n = tree
                     .node(tree.handle(board).expect("the load survives its crew"))
                     .unwrap();
@@ -2191,6 +2191,73 @@ pub(crate) mod support_tests {
         }
     }
 
+    /// A return can still have two contacts. Losing one joined apart
+    /// must update the real holds, even after a map check has started.
+    #[test]
+    fn i9352_an_apart_hand_can_go_when_another_still_holds() {
+        use sim::activity::carry::grips::SUPPORTED_RETURN;
+        for prepared in [false, true] {
+            let (mut e, mut tree, c, act) = fixture(None, 400_000);
+            let key = act.target.unwrap();
+            let member = e.activities.everyone(key).unwrap()[1].clone();
+            e.activities
+                .set_apart([member.role.clone()].into_iter().collect());
+            assert_eq!(e.activities.members(key).unwrap().len(), 1);
+            let mut grips = super::super::holds_on(&tree, key).unwrap();
+            grips.phase = SUPPORTED_RETURN.into();
+            grips.since = 6_000_000;
+            e.activities.next = tree.next();
+            e.activities
+                .carry_grips(
+                    &mut tree,
+                    key,
+                    &grips,
+                    (grips.since, Actor::World, Cause::World),
+                )
+                .unwrap();
+            let mut held = e.carries.remove(&key).unwrap();
+            let (_, end) = held
+                .release(
+                    &tree,
+                    grips.since,
+                    held.ground,
+                    None,
+                    "souls:world-restarted",
+                )
+                .unwrap()
+                .unwrap();
+            let pending = if prepared {
+                assert!(!held.lower(&mut tree, end - 1, || unreachable!()).unwrap());
+                e.activities.next = tree.next();
+                e.prepare_landing(&tree, key, held, end).unwrap();
+                e.assembled().0.pop()
+            } else {
+                e.carries.insert(key, held);
+                None
+            };
+            assert_eq!(prepared, pending.is_some());
+            e.carrier_leaves(
+                &c,
+                &mut tree,
+                key,
+                member.body,
+                end,
+                (act.id, member.soul),
+                None,
+            )
+            .unwrap();
+            if let Some(old) = pending {
+                assert!(e.landing_changed(&tree, &old, None));
+            }
+            assert!(e.carries[&key].lowering());
+            let remaining = e.supported_return(&tree, key).unwrap();
+            assert_eq!(remaining.since, end);
+            assert_eq!(remaining.holds.len(), 1);
+            assert_eq!(remaining.of(act.body), grips.of(act.body));
+            assert!(remaining.of(member.body).is_none());
+        }
+    }
+
     #[test]
     fn i9357_a_late_landing_does_not_consume_its_replacement() {
         let (mut e, mut tree, _, act) = fixture(None, 400_000);
@@ -2205,10 +2272,10 @@ pub(crate) mod support_tests {
         e.prepare_landing(&tree, key, held, end).unwrap();
         let old = e.assembled().0.pop().unwrap();
         let (held, _) = e.carry_landings.remove(&key).unwrap();
-        assert!(e.landing_changed(&tree, &old));
+        assert!(e.landing_changed(&tree, &old, None));
         e.prepare_landing(&tree, key, held, end + 50_000).unwrap();
         let current = e.assembled().0.pop().unwrap();
-        assert!(e.landing_changed(&tree, &old));
+        assert!(e.landing_changed(&tree, &old, None));
         assert!(!e.retry(old.clone(), end + 50_000, &tree));
         assert!(e.ready_current(&old).is_err());
         for written in [false, true] {
