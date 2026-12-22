@@ -60,38 +60,38 @@ impl Engine {
             return Err(missing());
         }
         let occupied = || wait("someone is below the part. Clear the landing or the way back");
-        let rise = h.at.0.y - h.to.0.y;
-        let clear = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
-            let blockers = crate::setdown::descent_blockers(
-                live,
-                (&self.entries, now),
-                c,
-                carry.ground,
-                q,
-                [band[0] + shift, band[1] + rise.max(shift)],
-                [band[0] + shift, band[1] + shift],
-            )
-            .map_err(|_| missing())?;
-            if blockers.is_empty() {
-                Ok(())
-            } else {
-                Err(occupied())
-            }
-        };
-        let (q, band) = carry.lowering_outline(h.to, 0)?;
-        clear(&q, band)?;
+        let (ring, [y0, y1]) = carry.lowering_outline(h.to, 0)?;
+        let declared = replica::kinds::solid::Solid { ring, y0, y1 };
         let node = live
             .handle(carry.board)
             .and_then(|id| live.node(id))
             .ok_or_else(missing)?;
-        let solids =
+        let mut solids =
             replica::kinds::solid::now(node.fields(), h.rest.1, h.rest.2).map_err(|_| missing())?;
-        for s in solids {
-            if s.ring != q || [s.y0, s.y1] != band {
-                clear(&s.ring, [s.y0, s.y1])?;
-            }
+        if !solids.contains(&declared) {
+            solids.push(declared);
         }
-        Ok(())
+        for q in &mut solids {
+            q.y0 += shift;
+            q.y1 += shift;
+        }
+        // All boxes translate together. Read each body at this instant
+        // once, then test it against every physical box and the load.
+        let rise = (h.at.0.y - h.to.0.y - shift).max(0);
+        let blockers = crate::setdown::descent_blockers(
+            live,
+            (&self.entries, now),
+            c,
+            carry.ground,
+            &solids,
+            rise,
+        )
+        .map_err(|_| missing())?;
+        if blockers.is_empty() {
+            Ok(())
+        } else {
+            Err(occupied())
+        }
     }
 
     /// A body can enter while a checked landing is in flight. Drop
@@ -558,7 +558,26 @@ mod tests {
         assert_eq!(holds_on(&tree, a).unwrap().holds, first.holds);
         let held = &e.carries[&a];
         place(&mut c, 1_500_000);
-        e.fit_descent_clear(&tree, held, Some(&c), end, 0).unwrap();
+        let k = std::env::var("BOXES").unwrap();
+        for _ in 0..3 {
+            let n = c.ids().count();
+            let start = std::time::Instant::now();
+            for _ in 0..100 {
+                std::hint::black_box(e.fit_descent_clear(&tree, held, Some(&c), end, 0)).unwrap();
+            }
+            let dur = start.elapsed().as_nanos() / 100;
+            let start = std::time::Instant::now();
+            for _ in 0..10 {
+                for _ in 0..4 {
+                    std::hint::black_box(e.fit_descent_clear(&tree, held, Some(&c), end, 0))
+                        .unwrap();
+                }
+            }
+            eprintln!(
+                "FIT-COST {n} bodies {k} boxes, total {dur}ns, four {}ns",
+                start.elapsed().as_nanos() / 10
+            );
+        }
         assert!(c.remove(act.body));
         assert!(e.fit_descent_clear(&tree, held, Some(&c), end, 0).is_err());
     }

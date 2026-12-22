@@ -821,7 +821,11 @@ pub(crate) mod support_tests {
         let (mut tree, mut rules, ground, root) =
             (im.tree, im.rules, im.nodes["ground"], im.nodes["world"]);
         let mut mint = Minter::new(Scope([0x71; 16]));
-        let bodies: Vec<_> = (0..3).map(|_| mint.mint().unwrap()).collect();
+        let extra = std::env::var("EXTRA_SOULS")
+            .ok()
+            .and_then(|s| s.parse::<i64>().ok())
+            .unwrap_or(0);
+        let bodies: Vec<_> = (0..3 + extra).map(|_| mint.mint().unwrap()).collect();
         let souls: Vec<_> = (0..3).map(|_| mint.mint().unwrap()).collect();
         let board = mint.mint().unwrap();
         let gk = tree
@@ -852,11 +856,18 @@ pub(crate) mod support_tests {
         rules.kinds.insert(WALKER.into(), kind("family"));
         rules.souls.extend(souls.iter().copied());
         let header = header(root);
-        let feet = [
+        let mut feet = vec![
             Vec3::new(1_500_000, 0, z),
             Vec3::new(-1_500_000, 0, z),
             stranger.unwrap_or(Vec3::new(8_000_000, 0, 0)),
         ];
+        feet.extend((0..extra).map(|i| {
+            Vec3::new(
+                (i % 30 - 15) * 1_000_000,
+                0,
+                (i / 30 - 13) * 1_000_000 + 500_000,
+            )
+        }));
         let pose = |at| Pose {
             frame: Frame {
                 node: ground,
@@ -871,7 +882,7 @@ pub(crate) mod support_tests {
         };
         let creates = bodies
             .iter()
-            .zip(feet)
+            .zip(feet.iter().copied())
             .map(|(b, at)| (*b, WALKER, at))
             .chain([(board, BOARD, Vec3::new(0, 0, z))])
             .map(|(node, kind, at)| ChangeRec {
@@ -888,7 +899,19 @@ pub(crate) mod support_tests {
                     } else if solid && node == board {
                         let row =
                             Value::Array([0, 0, 1200, 100, 0, 0, 40].map(Value::Uint).to_vec());
-                        BTreeMap::from([(sim::ground::scene::F_SOLIDS, Value::Array(vec![row]))])
+                        {
+                            let count = std::env::var("BOXES")
+                                .ok()
+                                .and_then(|s| s.parse::<u64>().ok())
+                                .unwrap_or(1);
+                            let mut rows = vec![row];
+                            for i in 1..count {
+                                rows.push(Value::Array(
+                                    [0, 0, 1200 - i, 100, 0, 0, 40].map(Value::Uint).to_vec(),
+                                ));
+                            }
+                            BTreeMap::from([(sim::ground::scene::F_SOLIDS, Value::Array(rows))])
+                        }
                     } else {
                         BTreeMap::new()
                     },
@@ -926,7 +949,7 @@ pub(crate) mod support_tests {
             }],
         );
         let mut c = Controller::new();
-        for (b, at) in bodies.iter().zip(feet) {
+        for (b, at) in bodies.iter().zip(feet.iter().copied()) {
             use replica::kinds::sizes::Build;
             let build = Build {
                 hover_mm: if *b == bodies[0] { hover_mm } else { 0 },
