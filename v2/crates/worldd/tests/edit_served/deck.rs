@@ -665,12 +665,12 @@ fn bay_world_with(d: &Path, fed: bool, helped: bool) -> (String, BTreeMap<String
     for (k, sz) in SHEETS_Z.iter().enumerate() {
         things.push((format!("sheet-{}", k + 1), 4, [x, 0, z + sz, 0]));
     }
-    let (w, h) = test_extents();
+    if std::env::var_os("BUILT").is_none(){let (w, h) = test_extents();
     for (j, (_, r, pose)) in things.iter_mut().enumerate() {
         if *r == 4 {
             *pose = [x, 1991, z + if pose[2] < z { -h } else { h }, 0];
         } else if *r == 5 {
-            *pose = [x - w - 1250, 0, z - h - h / 2, 0];
+            *pose = [x - w - 1250, 0, z - h, 0];
         } else {
             *pose = [x + 10_000 + j as i64 * 3000, 0, z + 12_000, 0];
         }
@@ -678,9 +678,9 @@ fn bay_world_with(d: &Path, fed: bool, helped: bool) -> (String, BTreeMap<String
     let file = entries.join("test_plywood.json");
     let sheet = std::fs::read_to_string(&file)
         .unwrap()
-        .replace("1829", &(w * 2).to_string())
-        .replace("1219", &(h * 2).to_string());
-    std::fs::write(file, sheet).unwrap();
+        .replace("1829", &(w * 2+1).to_string())
+        .replace("1219", &(h * 2+1).to_string());
+    std::fs::write(file, sheet).unwrap();}
     for (k, v) in top.iter_mut() {
         match (k.as_str(), v) {
             ("kinds", json::Value::Arr(a)) => {
@@ -801,7 +801,7 @@ impl Bay {
             std::fs::write(file, spec.replace("standard", "medium")).unwrap();
         }
         let socket = d.join("s");
-        let s = super::serve_env(&w, &socket, None, envs);
+        let s = super::serve_clocked_env(&w, &socket, envs);
         s.line("listening ", 120);
         // The import with the entries, as the world's: the kinds' floors and stairs are nodes too.
         let texts: Vec<(String, String)> = std::fs::read_dir(d.join("entries"))
@@ -2350,7 +2350,46 @@ fn i9334_level() {
     let mode = std::env::var("MODE").unwrap();
     let medium = std::env::var_os("MEDIUM").is_some();
     let (w, h) = test_extents();
-    let mut k = Bay::serve("two-floors", 3);
+    let mut k = if std::env::var_os("BUILT").is_some(){
+    let mut k = Bay::serve("deck-bay", 5);
+    k.frame();
+    k.deck();
+    let g = k.w.ground;
+    let (flight, decks, sheets) = (k.flight, k.decks, k.sheets);
+
+    // The flight: Souls 1 and 2 at its ends (its grips 1 m from its middle, 0.35 m beyond), set in the stair slot
+    // 0.8 m east of where it stands, hooked onto j2.
+    let (fx, fz) = (STAIR_AT[0] - FLIGHT_OFF, STAIR_AT[1]);
+    k.walk(
+        &[(0, Bay::at(fx - 1_350, fz)), (1, Bay::at(fx + 1_350, fz))],
+        "Souls 1 and 2 to the flight's ends",
+    );
+    let c = k.crew(0, &[1]);
+    let got = k.act(0, "part:take", c, flight);
+    k.ok(got, "Souls 1 and 2 take the flight");
+    let got = k.put(0, c, "stair", Some(&[k.joists[0]]));
+    k.ok(got, "the flight in the stair slot, hooked onto j2");
+    assert_eq!(where_is(&k.w, flight).0, Some(k.bay), "the flight seated");
+    k.leave(0, c);
+    k.leave(1, c);
+    k.walk(
+        &[(0, Bay::at(-5_000, -3_500)), (1, Bay::at(-6_000, -3_500))],
+        "Souls 1 and 2 step away",
+    );
+
+ k }else{ Bay::serve("two-floors", 3)};
+    let (copy,rules)=served_copy(&k.w);
+    let town=committed_town(&copy,rules,k.w.ground);
+    for b in &town.buildings{
+        if b.floors.keys().any(|f|k.decks.contains(f)){
+            println!("T9334 frame {:?} loose={}",b.place.pos,b.loose.len());
+        }
+        for l in &b.links{
+            if l.nodes.iter().any(|f|k.decks.contains(f)){
+                println!("T9334 link {:?} {:?} {:?} {:?}",l.kind,l.nodes.map(|n|n.counter()),l.line,l.blocked);
+            }
+        }
+    }
     k.walk(
         &[
             (0, Bay::at(-5500, -2100)),
@@ -2384,8 +2423,8 @@ fn i9334_level() {
         "T9334 case {mode} half={w}/{h} medium={medium} decks={:?}",
         floors.map(|id| id.counter())
     );
-    let start = if h > 1000 { -850 } else { -220 };
-    let obstruction = if h > 1000 { 1150 } else { 460 };
+    let start = if h > 1000 { -850 } else { -240 };
+    let obstruction = if h > 1000 { 1150 } else { 440 };
     let gap = match mode.as_str() {
         "wide" => {
             if medium {
@@ -2411,7 +2450,7 @@ fn i9334_level() {
             obstruction
         ));
     }
-    assert!(walk(&mut k, 0, 0, 0, start));
+    let xp=if h>1000{0}else{360}; assert!(walk(&mut k, 0, 0, xp, start));
     let from = logged_all(&k.w).len();
     let mut pos = ids.map(|id| body_in_ground(&k.w, id));
     let (copy, _) = served_copy(&k.w);
@@ -2422,9 +2461,9 @@ fn i9334_level() {
     } else {
         100
     };
-    walk(&mut k, 0, 1, 0, target);
+    walk(&mut k, 0, 1, xp, target);
     let back = logged_all(&k.w).len();
-    walk(&mut k, 0, 0, 0, start);
+    walk(&mut k, 0, 0, xp, start);
     let mut closest = [i128::MAX; 2];
     let mut unsafe_ticks = [0usize; 2];
     let mut surfaces = [

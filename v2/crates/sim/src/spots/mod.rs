@@ -2103,6 +2103,7 @@ impl Spots {
                             })
                         }
                     };
+                    eprintln!("T9334 grant id={} node={} asked={:?} target={:?} choice={:?} world={:?} walls={walls}",a.who.counter(),t.node.counter(),t.at,to,(p.ring,p.k),world);
                     p.holder = Some(a.who);
                     self.held.insert(
                         a.who,

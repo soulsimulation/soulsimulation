@@ -705,7 +705,11 @@ pub fn carry_past(
             ));
             continue;
         };
-        let r = match links.track(&b, link, speed, at) {
+        let track=links.track(&b,link,speed,at);
+        if let Ok(Some(t))=&track{
+            eprintln!("T9334 cross {at} id={} from={:?} to={} line={:?} arrive={:?} turns={} taken={}",body.counter(),b.pose.position,t.to.counter(),t.line,t.arrive,links.in_turns(link),controller.landing_taken(body,t,LANDING_ROOM,&leaving));
+        }
+        let r = match track {
             // A link taken in turns (#6263): its crossing lands only on a spot APART from every body, standing there
             // or being carried to land there: the end's middle, else the nearest free spot along the end the link's
             // width leaves room for; and at its end it is held for good, never set down on a body, landing on a free
