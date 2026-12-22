@@ -2534,7 +2534,7 @@ pub(crate) mod support_tests {
             if early {
                 e.riding.push((key, board));
             } else {
-                e.resume_rider(&mut tree, &c, key, board, now);
+                e.resume_rider(&mut tree, &c, key, board, now, None);
                 assert!(e.kept.contains_key(&key));
             }
             for (step, m) in all.iter().enumerate() {
