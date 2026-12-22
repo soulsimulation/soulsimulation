@@ -23,9 +23,9 @@ jobs:
         run: |
           set -eu
           status=0
-          for which in moving far bent-post bent-opening restart
+          for which in oddgap oddcontact oddclip tilt resumed busy
           do
             echo "CASE $which"
-            PROBE=$which cargo test --locked -p worldd --test edit_served -- --nocapture i9382_observe_edit || status=$?
+            PROBE=$which cargo test --release --locked -p worldd --test edit_served -- --nocapture i9382_observe_edit || status=$?
           done
           exit "$status"

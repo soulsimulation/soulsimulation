@@ -588,7 +588,8 @@ fn i9382_observe_edit() {
     let station=1885;
     let case=std::env::var("PROBE").unwrap();
     let real=case.starts_with("wall");
-    let restart=case=="restart";
+    let busy=case=="busy";
+    let restart=case=="resumed";
     let moving=case=="moving";
     let bent=case.starts_with("bent");
     let kind=if bent{"mars:timber_bent"}else{"mars:deck_beam"};
@@ -602,7 +603,7 @@ fn i9382_observe_edit() {
     let w = seed_entries(
         &d,
         &testworld::generate(1, 0).unwrap().text,
-        3,
+        if busy{40}else{3},
         ((x - 4000) / 1000, (z - 5000) / 1000),
         Some(&d.join("entries")),
     );
@@ -615,6 +616,14 @@ fn i9382_observe_edit() {
     let (_, rules) = served_copy(&w);
     let stock = on_ground(&w, &rules, kind, ((x - 4000) * 1000, z * 1000));
     let mut parts = vec![stock];
+    if busy{
+        for i in 1..8i64{
+            let mut other=on_ground(&w,&rules,kind,((x-4000+4000*i)*1000,z*1000));
+            let Op::Place{name,..}=&mut other else{unreachable!()};
+            *name=(1+i) as _;
+            parts.push(other);
+        }
+    }
     let ids = super::super::member_bay::place(&w, &socket, author, &parts);
     let stock = ids[&1];
     let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
@@ -627,6 +636,18 @@ fn i9382_observe_edit() {
         x,
         z,
     };
+    let mut materials=vec![stock];
+    if busy{
+        for i in 1..8i64{
+            let px=-4000+4000*i;
+            let a=2*i as usize;
+            y.walk(&[(a,(px,1885)),(a+1,(px,-1885))],"two ends");
+            let c=y.crew(a,&[a+1]);
+            let j=ids[&((1+i) as u64)];
+            y.ok(a,"part:take",c,Yard::part(j),"the other load");
+            materials.push(j);
+        }
+    }
     let stations=if bent{[(0,(-2650,0)),(1,(-5350,0))]}else{[(0,(-4000,station)),(1,(-4000,-station))]};
     y.walk(&stations,"at the ends");
     let crew=y.crew(0,&[1]);
@@ -643,6 +664,24 @@ fn i9382_observe_edit() {
     let cursor=logged_all(&y.w).len();
     let (mut view,_)=served_copy(&y.w);
     let before=boxes(view.tree(),stock)[0].clone();
+    if case=="tilt"{
+        let [w,_,x,_]=Quat::from_yaw_mdeg(45000).unwrap().parts();
+        let turn=Quat::new(w,x,0,0).unwrap();
+        let base=Vec3::new(0,2_000_000,0);
+        let t=view.tree();
+        let node=t.node(t.handle(stock).unwrap()).unwrap();
+        let tilted=replica::kinds::solid::now(node.fields(),base,turn).unwrap()[0].clone();
+        let bottom=base.plus(turn.rotate(Vec3::new(0,0,1_371_000)).unwrap()).unwrap();
+        let high=base.plus(turn.rotate(Vec3::new(0,0,-1_371_000)).unwrap()).unwrap();
+        println!("TILT {tilted:?} low {bottom:?} high {high:?}");
+        for (z,diff,projected) in [(bottom.z,-1,false),(bottom.z,0,false),(bottom.z,1,true),(high.z,1,true)]{
+            let foot=[[-50000,z-50000],[50000,z-50000],[50000,z+50000],[-50000,z+50000]];
+            let hit=tilted.y0<bottom.y+diff && sim::activity::carry::overlap(&foot,&tilted.ring);
+            println!("CORNER {z} {diff} {hit} min_clearance_to_raised_end={}",high.y-50001-bottom.y-diff);
+            assert_eq!(hit,projected);
+        }
+        return;
+    }
     println!("BEFORE {case} {:?} {} {}",before.ring,before.y0,before.y1);
     if leave {
         let goal=y.at(-4000,-700);
@@ -688,7 +727,11 @@ fn i9382_observe_edit() {
     let diff=if case.ends_with("gap"){-1}else if case.ends_with("touch"){0}else{1};
     assert_eq!(before.y0%1000,0);
     let top=before.y0/1000+diff;
-    let p=if case=="far"{y.at(-9000,5000)}else if case=="bent-opening"{y.at(-4000,0)}else if bent{
+    let p=if case.starts_with("odd"){
+        let edge=if case=="oddgap"{1371501}else if case=="oddcontact"{1371500}else{1371250};
+        let mut p=y.at(-4000,0);p.z+=edge+50000;p
+    }else if restart{y.at(-4300,650)}
+    else if busy || case=="far"{y.at(-9000,5000)}else if case=="bent-opening"{y.at(-4000,0)}else if bent{
         let target=before.ring;
         let mean=|k:usize|target.iter().map(|r|r[k]).sum::<i64>()/4;
         Vec3::new(mean(0),0,mean(1))
@@ -728,10 +771,38 @@ fn i9382_observe_edit() {
         let t=view.tree();
         let tick=row.rest.get(&answers::TICK);
         let b=boxes(t,stock)[0].clone();
+        if restart && matches!(tick,Some(Value::Uint(228..=231))){
+            println!("RECOVERY {tick:?} {b:?}");
+        }
         let held=t.node(t.handle(stock).unwrap()).unwrap().parent()==Some(crew);
         if let Some(id)=post && t.handle(id).is_some(){
             let q=boxes(t,id)[0].clone();
             let overlap=sim::activity::carry::overlap(&q.ring,&b.ring);
+            if !seen && case.starts_with("odd"){
+                let stock_edge=b.ring.iter().map(|r|r[1]).max().unwrap();
+                let post_edge=q.ring.iter().map(|r|r[1]).min().unwrap();
+                println!("ODD {case} solid={stock_edge} material={} post={post_edge} penetration={} overlap={overlap}",stock_edge+500,stock_edge+500-post_edge);
+            }
+            if busy && !seen{
+                for load in &materials{
+                    let node=t.node(t.handle(*load).unwrap()).unwrap();
+                    assert_eq!(node.slot(),Some(sim::activity::carry::SLOT));
+                }
+                for count in [1,4,8]{
+                    let mut times=Vec::new();
+                    for _ in 0..1000{
+                        let start=std::time::Instant::now();
+                        let changed=sim::ground::scene::solids_under(t,t.handle(id).unwrap(),t.handle(y.w.ground).unwrap()).unwrap();
+                        for load in &materials[..count]{
+                            let hit=boxes(t,*load).iter().any(|s|changed.iter().any(|u|u.y0<s.y1&&u.y1>s.y0&&sim::activity::carry::overlap(&s.ring,&u.ring)));
+                            assert!(!std::hint::black_box(hit));
+                        }
+                        times.push(start.elapsed().as_nanos());
+                    }
+                    times.sort();
+                    println!("COST souls={} {count} p50={} p95={} max={}", y.w.souls.len(),times[500],times[950],times[999]);
+                }
+            }
             if !seen{println!("PREVIOUS {case} {previous:?} feet={:?}",last_row_in(&rows[..=index],body_of(&y.w,y.w.souls[0])));
             println!("WRITE {case} {tick:?} held={held} stock={:?} [{} {}] base={:?} [{} {}] overlap={overlap}",b.ring,b.y0,b.y1,q.ring,q.y0,q.y1);seen=true;}
             if overlap&&q.y1>b.y0 && q.y0<b.y1{first.get_or_insert((tick.cloned(),q.y1-b.y0));}
