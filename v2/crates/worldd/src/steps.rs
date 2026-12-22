@@ -6748,6 +6748,32 @@ impl Engine {
         Ok(())
     }
 
+    fn returning_withdrawal(&self, tree: &Tree, crew: Id, a: &Act) -> bool {
+        let slot = crate::assembly::in_slot(tree, crew, sim::activity::carry::SLOT);
+        let parent = member_parent(tree, crew)
+            .and_then(|p| tree.handle(p))
+            .and_then(|h| tree.node(h))
+            .is_some_and(|n| self.member_takes_apart(n.kind()));
+        let returning = self.asm.as_ref().is_some_and(|s| {
+            s.returning(crew) && s.fitting().any(|(c, f)| c == crew && Some(f.part) == slot)
+        });
+        let grip = holds_on(tree, crew);
+        eprintln!(
+            "CHECK returning parent={parent} slot={slot:?} held={} return={returning} phase={:?} ask={:?} acting={:?}",
+            self.set_held.contains_key(&crew),
+            grip.as_ref()
+                .map(|h| (&h.phase, h.load, h.of(a.body).is_some())),
+            a.id,
+            a.body
+        );
+        parent
+            && returning
+            && self.set_held.contains_key(&crew)
+            && grip.is_some_and(|h| {
+                h.phase == grips::RETURN && Some(h.load) == slot && h.of(a.body).is_some()
+            })
+    }
+
     /// A joined carrier can wait beyond the ordinary act deadline.
     /// Standing holders and independent carries retain their own rules.
     fn note_departure(&mut self, tree: &Tree, a: &Act) {
@@ -6755,10 +6781,32 @@ impl Engine {
             && (a.target == Some(crew) || a.target == member_parent(tree, crew))
             && (self.carries.contains_key(&crew)
                 || self.carry_landings.contains_key(&crew)
-                || self.riding.iter().any(|(r, _)| *r == crew))
+                || self.riding.iter().any(|(r, _)| *r == crew)
+                || self.returning_withdrawal(tree, crew, a))
         {
             self.departure_notice.insert(a.id, Micros::MIN);
         }
+    }
+
+    /// Only an outstanding joined carrier's leave. A committed leave
+    /// may still be collecting its receipt, but its parked row is gone.
+    pub(crate) fn expired_departures(&self, tree: &Tree, expired: impl Fn(Id) -> bool) -> Vec<Id> {
+        self.departure_notice
+            .keys()
+            .copied()
+            .filter(|id| {
+                expired(*id)
+                    && (self.member_leave_pending(tree, *id)
+                        || self.rerun.iter().any(|a| {
+                            a.id == *id
+                                && a.verb == Verb::Leave
+                                && a.target.is_some_and(|t| {
+                                    parked_leaves(tree, t)
+                                        .is_ok_and(|ls| ls.iter().any(|l| l.id == *id))
+                                })
+                        }))
+            })
+            .collect()
     }
 
     /// Time the progress replies separately from the intent and its expiry.
