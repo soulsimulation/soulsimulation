@@ -4216,6 +4216,10 @@ impl Engine {
     /// A take-apart crew's way come back (#7793), or given up (`way` an error): kept for its next pass, dropped when it
     /// goes elsewhere by now. Whether `ask` was a crew's.
     pub fn lay_way_back(&mut self, ask: &WayAsk, way: Way) -> bool {
+        if std::env::var_os("MISSING_WAY").is_some() && self.leave_walks.contains_key(&ask.intent) {
+            eprintln!("LEAVE-ROUTE lose before actual callback");
+            self.lay_ways_gone();
+        }
         let Some(back) = ask.back_to else {
             return false;
         };

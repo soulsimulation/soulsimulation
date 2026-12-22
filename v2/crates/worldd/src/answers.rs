@@ -9056,6 +9056,15 @@ impl Clock {
             for (ask, way) in std::mem::take(&mut self.ways_back) {
                 // #7793: a take-apart crew's own way, no lift's.
                 if ask.back_to.is_some() {
+                    if std::env::var_os("LATE_CHECK").is_some()
+                        && (187000000..187550000).contains(&now)
+                    {
+                        self.ways_back.push((ask, way));
+                        continue;
+                    }
+                    if now >= 187000000 {
+                        eprintln!("LEAVE-ROUTE callback {now} {:?}", ask.to);
+                    }
                     e.lay_way_back(&ask, way);
                     continue;
                 }
