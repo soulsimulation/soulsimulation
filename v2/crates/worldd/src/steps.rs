@@ -227,12 +227,13 @@ fn place_words(body: Id, node: Id, at: Vec3) -> String {
 }
 
 /// [`off_place`] for a crew whose walk with its part is given up (#9201): what kept its leader off, and the body that
-/// names, with where it stood, as the fact stated beside it: both say the same one. A member of the build is named in
-/// the words alone, for nobody is asked to move it. When the place is tried again is said by what passes it over
+/// names, with where it stood, as the fact stated beside it: both say the same one. A member of the build is
+/// left anonymous, for nobody is asked to move it. When the place is tried again is said by what passes it over
 /// ([`crate::assembly::Assembly::skip`]).
 fn off_given_up(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> (Refusal, Option<(Id, Vec3)>) {
     let place = place_words(body, node, at);
     let detail = match (kept.by, kept.until) {
+        (Some(w), _) if w.member => format!("{place}: a member is in the way"),
         (Some(w), _) => format!("{place}: {} is in the way", show(w.body)),
         (None, Until::Ground) => format!("{place}: no ground leads there for it"),
         (None, Until::Near(..)) => {
@@ -975,13 +976,13 @@ pub(super) enum BuildWait {
 
 const CHECKING_ROOM: &str = "member.checking-room";
 
-/// A first search and its clock live in memory only. On recovery, remember the
-/// old notice just long enough for the first build pass to take it back.
-pub(super) fn checking_room(value: Option<&Value>) -> bool {
+/// A first search and interrupted delivery counts live in memory only.
+/// On recovery, remember the old wait just long enough to take it back.
+pub(super) fn clear_after_restart(value: Option<&Value>) -> bool {
     let Some(Value::Map(fields)) = value else {
         return false;
     };
-    matches!(fields.get(&2), Some(Value::Bytes(name)) if name == CHECKING_ROOM.as_bytes())
+    matches!(fields.get(&2), Some(Value::Bytes(name)) if name == CHECKING_ROOM.as_bytes() || name == b"souls:carry-blocked" || name == b"souls:carriers-apart")
 }
 
 impl BuildWait {
@@ -2931,6 +2932,43 @@ impl Engine {
                 && self.asm.as_ref().is_none_or(|asm| asm.skipped_fact(r).is_none()))
     }
 
+    /// #9202. A passed-over place may be reported again after other work.
+    /// Recheck access even when the obstacle has not moved. The durable
+    /// account must still be safe after a later edit or a cold restart.
+    fn write_build_wait(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        now: Micros,
+        reason: &Refusal,
+        tested: Option<sim::activity::Tested>,
+        keep: bool,
+    ) -> R<()> {
+        use sim::activity::Tested;
+        self.activities.next = tree.next();
+        let Some(summary) = self.asm.as_ref().and_then(|a| a.delivery_summary(reason)) else {
+            return self
+                .activities
+                .member_wait(tree, activity, now, reason, tested, keep);
+        };
+        let visible = match tested {
+            Some(
+                Tested::AtRest {
+                    thing: Some(id), ..
+                }
+                | Tested::Body(id),
+            ) => self.open_obstacle(tree, id),
+            _ => false,
+        };
+        let event = if visible {
+            (reason, tested)
+        } else {
+            (&summary, None)
+        };
+        self.activities
+            .member_wait_as(tree, activity, now, event, keep.then_some((&summary, None)))
+    }
+
     fn build_wait(&mut self, tree: &mut Tree, activity: Id, next: Option<BuildWait>, now: Micros) {
         // A wait written before a restart is on the node and not in memory (#8717): work that goes on empties it.
         let kept = || {
@@ -2948,10 +2986,8 @@ impl Engine {
             return;
         }
         let (reason, tested) = said.unwrap_or_else(|| (refusal("", ""), None));
-        self.activities.next = tree.next();
         if self
-            .activities
-            .member_wait(tree, activity, now, &reason, tested, true)
+            .write_build_wait(tree, activity, now, &reason, tested, true)
             .is_ok()
         {
             if let Some(wait) = next {
@@ -2991,10 +3027,8 @@ impl Engine {
         };
         // The enclosing break-off collects these events alongside the set-down.
         let keep = !self.build_waits.contains_key(&parent);
-        self.activities.next = tree.next();
         if self
-            .activities
-            .member_wait(tree, parent, now, &said.refusal, said.tested, keep)
+            .write_build_wait(tree, parent, now, &said.refusal, said.tested, keep)
             .is_ok()
             && keep
         {
@@ -3852,7 +3886,7 @@ mod station_tests {
                 ": 07:9 is in the way",
                 Some((id(9), stood)),
             ),
-            (there(true), Until::At(0), ": 07:9 is in the way", None),
+            (there(true), Until::At(0), ": a member is in the way", None),
             (None, Until::Ground, ": no ground leads there for it", None),
             (None, Until::At(0), ", though the ground leads there", None),
         ] {

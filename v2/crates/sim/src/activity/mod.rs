@@ -442,7 +442,7 @@ pub const ACTIVITY_KIND_UNKNOWN: &str = "souls:activity-kind-unknown";
 /// takes its own claims. This persistent boolean (1 true, absent false) is restored with F_STATE, never used as a progress cursor.
 pub const F_MEMBER_SCOPE: u64 = 159;
 /// Why a started membership scope's work waits now (#8717): the record [`wait_record`] makes, as its
-/// `souls:member-waiting` says it, written in the same effect; an empty map once the work goes on (no change takes a
+/// `souls:member-waiting` says it (interrupted deliveries omit identities on the node), written in the same effect; an empty map once the work goes on (no change takes a
 /// field away). Written by the world alone. The world reads it back only to empty it (a wait from before a restart,
 /// a scope its last member left): it is what a member's `look` reads, not a progress cursor.
 pub const F_MEMBER_WAIT: u64 = 162;
@@ -2084,6 +2084,25 @@ impl Activities {
         tested: Option<Tested>,
         kept: bool,
     ) -> R<()> {
+        self.member_wait_as(
+            tree,
+            activity,
+            now,
+            (reason, tested),
+            kept.then_some((reason, tested)),
+        )
+    }
+
+    /// A point-in-time observation can name a public obstacle. Keep only its
+    /// cause on the node when later readers might no longer see that obstacle.
+    pub fn member_wait_as(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        now: Micros,
+        (reason, tested): (&Refusal, Option<Tested>),
+        kept: Option<(&Refusal, Option<Tested>)>,
+    ) -> R<()> {
         let live = self.live.get(&activity).ok_or_else(|| Refusal {
             name: "activity-missing",
             detail: show(activity),
@@ -2098,15 +2117,15 @@ impl Activities {
             (2, Value::Bytes(reason.name.as_bytes().to_vec())),
             (3, Value::Bytes(reason.detail.as_bytes().to_vec())),
         ]);
-        fields.extend(record.iter().map(|(k, v)| (*k, v.clone())));
+        fields.extend(record);
         let changes = match kept {
-            true => vec![Change::Set {
+            Some((summary, fact)) => vec![Change::Set {
                 node: activity,
                 field: F_MEMBER_WAIT,
-                to: Value::Map(record),
+                to: Value::Map(wait_record(summary, fact)),
                 by: None,
             }],
-            false => Vec::new(),
+            None => Vec::new(),
         };
         self.emit(
             tree,

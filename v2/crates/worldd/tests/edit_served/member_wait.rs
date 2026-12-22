@@ -3446,19 +3446,38 @@ fn i9341_joist_open_after_arrival() {
 /// place and meets a different post. Neither attempt reaches a fit.
 #[test]
 fn i9202_a_beam_set_down_on_the_way_twice_says_why() {
-    twice_on_way("beam-twice", false, false);
+    twice_on_way("beam-twice", false, PostAccess::Public);
 }
 #[test]
 fn i9202_a_rail_set_down_on_the_way_twice_says_why() {
-    twice_on_way("rail-twice", true, false);
+    twice_on_way("rail-twice", true, PostAccess::Public);
 }
 
 #[test]
 fn i9202_a_private_post_is_not_identified_on_the_build() {
-    twice_on_way("rail-private", true, true);
+    twice_on_way("rail-private", true, PostAccess::Private);
 }
 
-fn twice_on_way(tag: &str, shade: bool, private: bool) {
+#[test]
+fn i9202_a_newly_private_post_disappears_from_current_and_later_waits() {
+    twice_on_way("beam-now-private", false, PostAccess::Changed);
+}
+
+#[test]
+fn i9202_the_count_and_its_wait_do_not_survive_a_restart() {
+    twice_on_way("rail-cold", true, PostAccess::Restart);
+}
+
+enum PostAccess {
+    Restart,
+    Public,
+    Private,
+    Changed,
+}
+
+fn twice_on_way(tag: &str, shade: bool, access: PostAccess) {
+    let mut private = matches!(access, PostAccess::Private);
+    let mut again = false;
     use super::member_bay::edit_from;
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let (file, hash, goal) = if shade {
@@ -3531,7 +3550,13 @@ fn twice_on_way(tag: &str, shade: bool, private: bool) {
     let mut at_second = None;
     let start = world_tick(w);
     while world_tick(w) - start < 1800 {
-        pass(w, Duration::from_millis(250));
+        let stop_at_second = matches!(access, PostAccess::Changed | PostAccess::Restart)
+            && work.len() == 2
+            && at_second.is_none();
+        pass(
+            w,
+            Duration::from_millis(if stop_at_second { 50 } else { 250 }),
+        );
         let mut tail = Vec::new();
         log.read_to_end(&mut tail).unwrap();
         let chunk = sim::log::recover_from(&base, &tail, cursor)
@@ -3647,11 +3672,75 @@ fn twice_on_way(tag: &str, shade: bool, private: bool) {
                                 r.words.contains(&replica::world_model::show(post.unwrap())),
                                 !private
                             );
+                            let changed = matches!(access, PostAccess::Changed);
                             if let Some(before) = reasons.insert(slot, work.len()) {
+                                let other = work[before..].iter().any(|&n| n != slot);
+                                assert!(other, "a repeat without other work");
+                                again |= other && slot == target;
+                            }
+                            if matches!(access, PostAccess::Restart) {
+                                let id = post.unwrap();
+                                let tick = world_tick(w);
+                                drop((b._server, b.opener, b._crew));
+                                let wait =
+                                    said_on(w, build).expect("replay keeps the public cause");
+                                assert_eq!(wait.name, r.name);
+                                assert_eq!((wait.thing, wait.tested), (None, None));
+                                assert!(!wait.words.contains(&replica::world_model::show(id)));
+                                CLOCKS.lock().unwrap().remove(&w.dir);
+                                CLOCKED.lock().unwrap().remove(socket);
+                                let mut server =
+                                    super::deck_kinds::member_part::restart_on_time(w, tick);
+                                server.line("listening ", 120);
+                                pass(w, Duration::from_millis(100));
+                                assert_eq!(tree_members(w, build), Some(4));
+                                assert!(said_on(w, build).is_none_or(|s| s.name != r.name));
+                                return;
+                            }
+                            if changed && !private {
+                                assert_eq!(slot, target);
+                                let id = post.unwrap();
+                                let pose = where_is(w, id);
+                                let before = said_on(w, build).expect("late reader sees the cause");
+                                assert_eq!(before.name, r.name);
                                 assert!(
-                                    work[before..].iter().any(|&n| n != slot),
-                                    "a repeat without other work"
+                                    before
+                                        .words
+                                        .starts_with(&format!("place {target} is passed over"))
                                 );
+                                assert!(before.words.contains("blocked"));
+                                assert!(before.words.contains("minute"));
+                                assert_eq!((before.thing, before.tested), (None, None));
+                                assert!(!before.words.contains(&replica::world_model::show(id)));
+                                edit_from(
+                                    w,
+                                    socket,
+                                    author,
+                                    20_225,
+                                    &[Op::Set {
+                                        node: Ref::Node(id),
+                                        field: replica::who_may::F_ACCESS,
+                                        to: Value::Uint(2),
+                                    }],
+                                    true,
+                                );
+                                assert_eq!(where_is(w, id), pose);
+                                assert!(
+                                    replica::who_may::private_to(
+                                        served_copy(w).0.tree(),
+                                        id,
+                                        w.souls[0]
+                                    )
+                                    .is_some()
+                                );
+                                if let Some(wait) = said_on(w, build) {
+                                    assert_eq!(
+                                        wait.thing, None,
+                                        "newly private post left on current wait"
+                                    );
+                                    assert!(!wait.words.contains(&replica::world_model::show(id)));
+                                }
+                                private = true;
                             }
                         }
                     }
@@ -3665,6 +3754,12 @@ fn twice_on_way(tag: &str, shade: bool, private: bool) {
     }
     eprintln!("{tag} second set-down {at_second:?}, work {work:?}, waits {reasons:?}");
     assert!(at_second.is_some());
+    if matches!(access, PostAccess::Changed) {
+        assert!(
+            again,
+            "the original place was reconsidered after another delivery"
+        );
+    }
     assert!(reasons.contains_key(&target));
     assert!(work.iter().any(|&n| n != target));
     for (slot, failures) in downs {

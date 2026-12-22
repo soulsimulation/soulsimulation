@@ -7220,6 +7220,31 @@ impl Assembly {
         self.skipped.get(&(plan, slot)).map(|s| &s.said)
     }
 
+    /// An interrupted delivery can outlive permission to see its obstacle. The
+    /// node keeps the place and retry rule, never names from the original scene.
+    pub(crate) fn delivery_summary(&self, reason: &Refusal) -> Option<Refusal> {
+        let cause = match reason.name {
+            "souls:carry-blocked" => "the load was blocked on the way",
+            "souls:carriers-apart" => "the carriers moved too far apart",
+            "member.place-unreachable" => "a carrier could not reach its working place",
+            _ => return None,
+        };
+        if let Some((&(_, slot), _)) = self.skipped.iter().find(|(_, s)| &s.said.refusal == reason)
+        {
+            return Some(refusal(
+                reason.name,
+                format!(
+                    "place {slot} is passed over: {cause}. The wait lasts at most a minute and can end earlier when the way changes or a member joins."
+                ),
+            ));
+        }
+        // A carrier can still be waiting for the landing verdict.
+        self.stated
+            .values()
+            .any(|s| &s.refusal == reason)
+            .then(|| refusal(reason.name, cause))
+    }
+
     /// Pair the current pass with the stock the worker actually stood on.
     pub(crate) fn keep_floor(&mut self, tree: &Tree, place: (Id, u64), parent: Id, stock: Id) {
         if let Some(skip) = self.skipped.get_mut(&place) {
