@@ -202,6 +202,11 @@ fn i9380_a_builder_uses_the_nearby_place_as_soon_as_its_occupant_moves() {
     station_kept("station-near", DECK, "sheet_1_2", true, 0);
 }
 
+#[test]
+fn i9380_departure_ends_the_wait_at_a_nearby_place() {
+    station_kept("station-leave-near", DECK, "sheet_1_2", true, 0);
+}
+
 /// Fresh decision after a restart. A second person covers the same
 /// usable places after the first has left. The old body must not be named.
 #[test]
@@ -2348,6 +2353,34 @@ pub(super) fn station_kept(
     if goes {
         pass(w, Duration::from_secs(15));
         assert_eq!(body_at(w, by), stands, "{tag}: nobody moved it");
+        if tag == "station-leave-near" {
+            let before = filled();
+            assert_eq!(before, slots.len() - 1);
+            assert_eq!(tree_members(w, parent), Some(4));
+            for h in &mut b._crew {
+                h.send("activity:leave", parent, BTreeMap::new());
+            }
+            for h in &mut b._crew {
+                let got = socket_end(&mut h.s);
+                assert_eq!(got.kind, 1, "{tag}: {got:?}");
+            }
+            assert_eq!(tree_members(w, parent).unwrap_or(0), 0);
+            assert!(said_on(w, parent).is_none());
+            let since = logged_all(w).len();
+            b.opener.walk_to(
+                w.ground,
+                Vec3::new(
+                    (testworld::SITE_X - 10_000) * 1000,
+                    0,
+                    (testworld::YARD_Z - 7_500) * 1000,
+                ),
+            );
+            assert_eq!(socket_end(&mut b.opener.s).kind, 1);
+            pass(w, Duration::from_secs(61));
+            assert!(waits_since(w, since, parent).is_empty());
+            assert_eq!(filled(), before);
+            return;
+        }
         if stool {
             b.opener.send_to("eden:rise", None, BTreeMap::new());
             let got = socket_end(&mut b.opener.s);
