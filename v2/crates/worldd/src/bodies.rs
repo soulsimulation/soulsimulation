@@ -108,6 +108,17 @@ struct StepBack {
     centre: Vec3,
     facing: [i64; 2],
 }
+
+#[derive(Clone, Copy)]
+struct PlaceMove {
+    id: Id,
+    goal: Vec3,
+    joined: bool,
+    began: i128,
+    /// The parked leave that started this leg, even if the carry ends first.
+    departure: Option<Id>,
+}
+
 /// #5254: how far from the point it was sent to a walk may end and be an arrival, mm (walks end within 0.3 m of their
 /// goal), and how many times one that ends further off is sent again, while bodies move off its way, before it answers
 /// `walk.stopped-short`.
@@ -472,7 +483,7 @@ pub struct Bodies {
     step_back: BTreeMap<Id, StepBack>,
     /// Each member's walk to its place in an activity (0.135 G3), by (activity, body): the walk, and the place it
     /// goes to, whether the walk uses a membership join and the starting distance to that place (µm).
-    place_moves: BTreeMap<(Id, Id), (Id, Vec3, bool, i128)>,
+    place_moves: BTreeMap<(Id, Id), PlaceMove>,
     /// Each member off its place after a walk there (#7044: it ended elsewhere, or could not start), by (activity,
     /// body), with that place: it waits where it stands until its activity's other place walks have ended, then walks
     /// again ([`Bodies::take_places`]).
@@ -4245,10 +4256,39 @@ impl Bodies {
         }
     }
 
+    /// Called only for a newly started walk in this place pass.
+    pub(crate) fn departure_started(&mut self, key: (Id, Id), join: Id, goal: Vec3, leave: Id) {
+        if let Some(m) = self.place_moves.get_mut(&key)
+            && m.joined
+            && m.id == join
+            && m.goal == goal
+        {
+            m.departure = Some(leave);
+        }
+    }
+
+    pub(crate) fn walking_for(&self, key: (Id, Id), join: Id, goal: Vec3, leave: Id) -> bool {
+        self.place_moves.get(&key).is_some_and(|m| {
+            m.joined && m.id == join && m.goal == goal && m.departure == Some(leave)
+        })
+    }
+
     /// End a withdrawn place walk only while it still owns the body. Another order may have replaced it.
     pub(crate) fn retain_place_walks(&mut self, keep: impl Fn(Id, Id, Option<Id>) -> bool) {
-        self.place_moves.retain(|&(a, body), (id, _, joined, _)| {
-            if keep(a, body, joined.then_some(*id)) {
+        self.retain_places(|a, b, m| keep(a, b, m.joined.then_some(m.id)));
+    }
+
+    pub(crate) fn retain_departures(&mut self, keep: impl Fn(Id, Id, Id, Vec3, Id) -> bool) {
+        self.retain_places(|a, b, m| {
+            m.departure
+                .is_none_or(|leave| keep(a, b, m.id, m.goal, leave))
+        });
+    }
+
+    fn retain_places(&mut self, keep: impl Fn(Id, Id, &PlaceMove) -> bool) {
+        self.place_moves.retain(|&(a, body), m| {
+            let id = &m.id;
+            if keep(a, body, m) {
                 return true;
             }
             if self.live.get(&body).is_some_and(|(i, _)| *i == *id) {
@@ -4324,7 +4364,14 @@ impl Bodies {
             // On it (`ON_SPOT`, where a walk to it ends): a member farther walks, so two members end at most twice that
             // off the distance their places keep (0.134 item 5, #7475), whatever order they came in.
             let mut on = gap <= i128::from(skills::route::ON_SPOT);
-            if let Some(&(id, goal, joined, began)) = self.place_moves.get(&key) {
+            if let Some(&PlaceMove {
+                id,
+                goal,
+                joined,
+                began,
+                ..
+            }) = self.place_moves.get(&key)
+            {
                 let live = self.live.get(&body).is_some_and(|(i, _)| *i == id);
                 let displaced = self
                     .runner
@@ -4475,7 +4522,16 @@ impl Bodies {
         });
         match started {
             Some((id, began)) => {
-                self.place_moves.insert(key, (id, to, by.is_some(), began));
+                self.place_moves.insert(
+                    key,
+                    PlaceMove {
+                        id,
+                        goal: to,
+                        joined: by.is_some(),
+                        began,
+                        departure: None,
+                    },
+                );
                 walked.push(key);
             }
             None => {
@@ -5665,6 +5721,42 @@ mod taken_tests {
     }
 
     #[test]
+    fn i9356_only_the_exact_departure_can_use_the_grant_even_before_the_first_step() {
+        let (activity, body, join, leave) = (id(100), id(1), id(201), id(202));
+        let key = (activity, body);
+        let joins = BTreeMap::from([(key, join)]);
+        let point = |x| Vec3::new(x, 0, 30 * M);
+        let (mut b, ground) = world(&[(body, point(0))]);
+        b.runner
+            .activity_memberships(BTreeMap::from([(body, BTreeSet::from([activity]))]));
+        let place = |x| [(activity, body, id(101), ground, point(x), Quat::IDENTITY)];
+        let pos = |b: &Bodies| b.runner.controller.body(body).unwrap().pose.position;
+        let target = 4 * M;
+        let (_, started) = b.take_places_by(&place(target), &joins);
+        assert_eq!(started, [key]);
+        b.departure_started(key, id(204), point(target), leave);
+        b.departure_started(key, join, point(-target), leave);
+        assert!(!b.walking_for(key, join, point(target), leave));
+        b.departure_started(key, join, point(target), leave);
+        assert!(b.walking_for(key, join, point(target), leave));
+        assert!(!b.walking_for(key, join, point(target), id(205)));
+        b.retain_departures(|_, _, _, _, _| false);
+        b.step(b.runner.now + b.runner.tick);
+        assert_eq!(pos(&b), point(0));
+        assert!(!b.runner.running(body));
+        // A second assignment under the same join to the very same point
+        // carries no trace of the old departure.
+        let (_, started) = b.take_places_by(&place(target), &joins);
+        assert_eq!(started, [key]);
+        assert!(!b.walking_for(key, join, point(target), leave));
+        b.retain_departures(|_, _, _, _, _| false);
+        for _ in 0..5 {
+            b.step(b.runner.now + b.runner.tick);
+        }
+        assert!(pos(&b).x > 0);
+    }
+
+    #[test]
     fn a_changed_place_keeps_a_valid_grant_and_turns_an_obsolete_walk_under_its_join() {
         let (activity, body, join) = (id(100), id(1), id(201));
         let key = (activity, body);
@@ -5791,7 +5883,12 @@ mod taken_tests {
                     vacated = true;
                 }
                 for k in walked {
-                    let (order, goal, joined, _) = b.place_moves[&k];
+                    let super::PlaceMove {
+                        id: order,
+                        goal,
+                        joined,
+                        ..
+                    } = b.place_moves[&k];
                     assert!(joined);
                     assert_eq!(order, joins[&k]);
                     assert_eq!(goal, if k == key { point } else { other });
@@ -6249,7 +6346,7 @@ mod taken_tests {
             if taken != Taken::default() {
                 break;
             }
-            walks.extend(b.place_moves.values().map(|(w, ..)| *w));
+            walks.extend(b.place_moves.values().map(|m| m.id));
             now += 50_000;
             b.step(now);
             farthest = farthest.max(flat(pos(&b, walker), place));
@@ -6509,7 +6606,7 @@ mod taken_tests {
                 let live: BTreeMap<Id, (Id, Vec3)> = b
                     .place_moves
                     .iter()
-                    .map(|((_, who), &(id, goal, ..))| (*who, (id, goal)))
+                    .map(|((_, who), m)| (*who, (m.id, m.goal)))
                     .collect();
                 walks.retain(|who, (w, goal, began)| {
                     if live.get(who).is_some_and(|(l, _)| l == w) {

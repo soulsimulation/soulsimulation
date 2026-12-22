@@ -824,6 +824,14 @@ impl sim::controller::Joint for CarryJoint<'_> {
             };
         }
         let apart = carry.stretched(f, k) || carry.side_apart(f, k, &sides).is_some();
+        // A departure is still carried. Check the proposed feet and
+        // grip points before admitting either body or their load.
+        if let Some(walk) = e.leave_walks.get(&key)
+            && e.kept_leaves.contains(&walk.intent)
+            && (apart || !walk.reached(carry, f, k, &stands))
+        {
+            return false;
+        }
         // A temporary body obstruction holds the entire step, without staging a sample or
         // breaking the grip. The load stands through a break-off, but the bodies still need room.
         let sample = (!apart).then(|| {
@@ -959,6 +967,10 @@ pub struct Engine {
     /// #9169: the crews whose part is being fed out of its place: it waits where it is borne for one whose hold is
     /// due again and who is not within reach of it.
     fed_outs: std::collections::BTreeSet<Id>,
+    /// #9356: by joined crew, its way to where its part is laid.
+    pub(crate) lay_ways: BTreeMap<Id, LayWay>,
+    // A joined pair's single approach to a rest while leave is pending.
+    leave_walks: BTreeMap<Id, steps::LeaveWalk>,
     /// The crews whose take is on its track into their hands (#5067): their holds are said in the phase `souls:lift`
     /// until the track ends (`souls:lifted`), then `souls:carry`, the part in their hands.
     take_lifting: BTreeSet<Id>,
@@ -1025,6 +1037,8 @@ pub struct Engine {
     /// Leaves taken that wait while bodies outside the crew stand where the carry they break off would set its load
     /// down (#7250), by intent: the crew.
     leave_waits: BTreeMap<Id, Id>,
+    /// When to tell each departing carrier that its request still waits for a safe rest.
+    departure_notice: BTreeMap<Id, Micros>,
     /// #6034: each crew's way with room for its part, those asked since the last call to [`Engine::routes_asked`], how
     /// many were ever asked, and whether nobody searches them (the way thread is gone).
     routes: route::Routes,
@@ -1153,6 +1167,8 @@ pub struct Engine {
 /// names one (walk parameter 3, the client's `carry to <bay> <slot>`) or goes to a pose of the carry's way (0.135 R2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Led {
+    /// Only the specific leg started to reach a rest for this parked leave.
+    pub(crate) departure: Option<Id>,
     pub front: Id,
     pub walk: Id,
     pub turn: Option<([i64; 2], [i64; 2])>,
@@ -1206,6 +1222,24 @@ pub fn on_plan(place: [i64; 2], h: [i64; 2]) -> [i64; 2] {
 /// up to this; one beyond is no heading.
 pub const HEADING_MOST: i64 = 1 << 40;
 
+/// How much narrower than a body the room is that a joined crew's way keeps for one standing beside it, µm (#9356):
+/// what the search's own square of a carrier is wider than a body.
+const BODY_CLOSE: i64 = turn::BODY_HALF - sim::ground::HUMAN_RADIUS * 1000;
+
+fn lay_body_half(size: replica::kinds::sizes::Size) -> i64 {
+    size.radius_mm() * 1000 - BODY_CLOSE
+}
+
+#[test]
+fn i9356_a_lay_route_accounts_for_each_bystanders_width() {
+    for size in replica::kinds::sizes::Size::ALL {
+        assert_eq!(
+            turn::BODY_HALF + lay_body_half(size),
+            (sim::ground::HUMAN_RADIUS + size.radius_mm()) * 1000,
+        );
+    }
+}
+
 /// How near a pose of a carry's way (0.135 R2) its front's walk must go to turn the crew to that pose, µm: half the
 /// way's lattice step.
 pub const WAY_POSE_NEAR: i64 = turn::STEP / 2;
@@ -1256,19 +1290,43 @@ pub struct WayAsk {
     pub front: [i64; 2],
     pub back: [i64; 2],
     pub to: [i64; 2],
+    /// Where the back goes, when the whole pose is asked for (#9356, a joined crew's way to where its part is
+    /// laid): `intent` is then the crew.
+    pub back_to: Option<[i64; 2]>,
+}
+
+/// Pose limit for an off-clock search to a supported rest beside the assembly.
+const LAY_BUDGET: usize = 20_000;
+
+/// #9356: a joined crew's way to where its part is laid.
+pub(crate) struct LayWay {
+    /// Each ask owns a fresh scene. A replacement at identical coordinates
+    /// cannot use the result of a cancelled ask. Do not retain the scene.
+    asked: std::sync::Weak<Fixed>,
+    /// Where its front and its back go.
+    pub(crate) to: ([i64; 2], [i64; 2]),
+    /// None while it is searched, off the clock.
+    pub(crate) way: Option<Way>,
+    /// Which of its poses the crew walks to next.
+    pub(crate) next: usize,
 }
 
 impl WayAsk {
     /// The sweep and the search, off the clock.
     pub fn search(&self) -> Way {
+        if let Some(back) = self.back_to {
+            let (from, to) = ((self.front, self.back), (self.to, back));
+            return turn::way_between(&self.load, &self.fixed, from, to, LAY_BUDGET);
+        }
         self.load
             .way_to(&self.fixed, self.front, self.back, self.to)
     }
 
     /// Whether `other` asks the same search.
     fn same(&self, other: &WayAsk) -> bool {
-        (self.intent, self.load, self.front, self.back, self.to)
-            == (other.intent, other.load, other.front, other.back, other.to)
+        (self.intent, self.load, self.front, self.back)
+            == (other.intent, other.load, other.front, other.back)
+            && (self.to, self.back_to) == (other.to, other.back_to)
             && *self.fixed == *other.fixed
     }
 }
@@ -3789,6 +3847,8 @@ impl Engine {
             take_lifting: BTreeSet::new(),
             ways_out: BTreeMap::new(),
             fed_outs: std::collections::BTreeSet::new(),
+            lay_ways: BTreeMap::new(),
+            leave_walks: BTreeMap::new(),
             joining: None,
             library: crate::moves::library().unwrap_or_else(|r| {
                 eprintln!("worldd: no moves for activities: {r}");
@@ -3839,6 +3899,7 @@ impl Engine {
             stance_face: BTreeMap::new(),
             held: BTreeMap::new(),
             leave_waits: BTreeMap::new(),
+            departure_notice: BTreeMap::new(),
             routes: BTreeMap::new(),
             routes_asked: Vec::new(),
             ways_judged: BTreeMap::new(),
@@ -4003,6 +4064,101 @@ impl Engine {
     /// The way searches asked since the last call, in order, to be searched off the clock.
     pub fn ways_asked(&mut self) -> Vec<WayAsk> {
         std::mem::take(&mut self.asked)
+    }
+
+    /// A joined crew's way come back (#9356), or given up (`way` an error): kept for its next pass, dropped when it
+    /// goes elsewhere by now. Whether `ask` was a crew's.
+    pub fn lay_way_back(&mut self, ask: &WayAsk, way: Way) -> bool {
+        let Some(back) = ask.back_to else {
+            return false;
+        };
+        if let Some(l) = self.lay_ways.get_mut(&ask.intent)
+            && l.to == (ask.to, back)
+            && l.way.is_none()
+            && l.asked.ptr_eq(&Arc::downgrade(&ask.fixed))
+        {
+            l.way = Some(way);
+        }
+        true
+    }
+
+    /// A lost checker cannot authorize a walk. Keep a completed answer.
+    pub fn lay_ways_gone(&mut self) {
+        for route in self.lay_ways.values_mut() {
+            route.way.get_or_insert_with(|| Err(refusal(
+                "carry-way-off",
+                "the world cannot check a route to a supported rest. Clear the ground under the part or cancel the leave",
+            )));
+        }
+    }
+
+    /// #9356: asks, off the clock, for joined crew `crew`'s way with its part from its carriers' feet at `from` to
+    /// `to` (each its front and its back), past the ground's fixed things, the parts seated on it and every body on it
+    /// that is not of the crew, each where it stands now.
+    pub(crate) fn ask_lay_way(
+        &mut self,
+        tree: &Tree,
+        c: &Controller,
+        crew: Id,
+        from: (Vec3, Vec3),
+        to: (Vec3, Vec3),
+    ) -> R<()> {
+        let carry = self
+            .carries
+            .get(&crew)
+            .ok_or_else(|| refusal("part.not-held", show(crew)))?;
+        let (load, ground) = (carry.load, carry.ground);
+        let (fixed, _) =
+            fixed_seated(tree, &self.loads, ground).map_err(|e| refusal("carry-geometry", e))?;
+        let hands = self.activities.members(crew).unwrap_or(&[]);
+        // These static boxes only guide the off-clock approach. Their
+        // widths compensate for the carrier square in the search. The live
+        // joint checks the actual height, radius, hand reach and swept
+        // material on every step, including the first. Rest is checked again.
+        let floor = (from.0.y + from.1.y) / 2;
+        let (mut quads, mut heights) = (Vec::new(), Vec::new());
+        for m in c.bodies() {
+            if hands.iter().any(|h| h.body == m.id) {
+                continue;
+            }
+            let Ok(p) = stands_on(tree, c, ground, m.id) else {
+                continue;
+            };
+            // As wide as a body is less what the search keeps a carrier's own clear by, so one a body stands close to
+            // is not walled in.
+            let r = lay_body_half(body_class(c, m.id));
+            quads.push([
+                [p.x - r, p.z - r],
+                [p.x + r, p.z - r],
+                [p.x + r, p.z + r],
+                [p.x - r, p.z + r],
+            ]);
+            heights.push([p.y - floor, p.y - floor + sim::ground::BODY_HIGH * 1000]);
+        }
+        let xz = |v: Vec3| [v.x, v.z];
+        let to = (xz(to.0), xz(to.1));
+        let fixed = Arc::new(fixed.seen_from(floor).with(&quads, &heights));
+        let asked = Arc::downgrade(&fixed);
+        self.asked.push(WayAsk {
+            intent: crew,
+            load,
+            fixed,
+            front: xz(from.0),
+            back: xz(from.1),
+            to: to.0,
+            back_to: Some(to.1),
+        });
+        let next = 0;
+        self.lay_ways.insert(
+            crew,
+            LayWay {
+                asked,
+                to,
+                way: None,
+                next,
+            },
+        );
+        Ok(())
     }
 
     /// A way come back for `ask`: the lift waiting for it, to be run again, which reads the way; none when the lift
@@ -4940,12 +5096,18 @@ impl Engine {
                     self.collect(Some((a.id, a.soul)));
                     return Ok(());
                 }
+                if self.joined_leave(&tree, activity, a) {
+                    return self.holder_leave_step(live, c, slots, town, activity, a, None, now);
+                }
                 self.leave_waits.remove(&a.id);
                 self.waiting_said.remove(&activity);
                 let said = self.activities.stream.len();
                 // #9201: what the leaver of a joined build's crew carried, and where it goes, as the leave finds them.
                 let carried = (activity != request)
-                    .then(|| self.carried_way(&tree, activity))
+                    .then(|| {
+                        self.carried_way(&tree, activity)
+                            .or_else(|| self.released_way(&tree, activity, a))
+                    })
                     .flatten();
                 self.carrier_leaves(
                     c,
@@ -6316,6 +6478,7 @@ impl Engine {
                                 front: xz(f),
                                 back: xz(k),
                                 to: xz(to),
+                                back_to: None,
                             };
                             match found {
                                 Some((asked, way)) if asked.same(&ask) => way?,
@@ -7689,13 +7852,21 @@ impl Engine {
     fn rider_before_departure(&mut self, tr: &mut Tree, c: &Controller, activity: Id, now: Micros) {
         if let Some(i) = self.riding.iter().position(|(a, _)| *a == activity) {
             let (_, load) = self.riding.remove(i);
-            self.resume_rider(tr, c, activity, load, now);
+            self.resume_rider(tr, c, activity, load, now, None);
         }
     }
 
     /// Recover from the actual slot and start the ordinary restart
     /// release. This takes no motion sample.
-    fn resume_rider(&mut self, tr: &mut Tree, c: &Controller, activity: Id, load: Id, now: Micros) {
+    fn resume_rider(
+        &mut self,
+        tr: &mut Tree,
+        c: &Controller,
+        activity: Id,
+        load: Id,
+        now: Micros,
+        voluntary: Option<&Slots>,
+    ) {
         let found = tr.handle(activity).and_then(|h| tr.node(h)).and_then(|n| {
             Some((
                 n.parent()?,
@@ -7786,6 +7957,15 @@ impl Engine {
         } else if let Some(floor) = floor {
             carry.load = carry.load.at_height(here.0.y, floor);
             carry.check_released_box(tr, &self.entries, here.1);
+        }
+        // A pending joined leave still has its required
+        // carriers. Keep their actual offset and restart only the walk
+        // to a safe rest. An incomplete crew uses normal #7270 recovery.
+        if let (Some(floor), Some(slots)) = (floor, voluntary)
+            && self.resume_joined_leave(tr, c, slots, &mut carry, (here, floor), now)
+        {
+            self.carries.insert(activity, carry);
+            return;
         }
         let why = "souls:world-restarted";
         // #7259: never onto a body outside the crew: kept held while one stands there.
@@ -7941,7 +8121,7 @@ impl Engine {
         // 0.135 C3: loads found riding at a restart are set down where their carry last had them.
         for (activity, load) in std::mem::take(&mut self.riding) {
             let tr = tree.get_or_insert_with(|| live.frozen());
-            self.resume_rider(tr, c, activity, load, now);
+            self.resume_rider(tr, c, activity, load, now, Some(slots));
         }
         if !self.carries.is_empty() {
             let tr = tree.get_or_insert_with(|| live.frozen());
@@ -8294,6 +8474,17 @@ impl Engine {
                 }
             }
             for (a, said, way) in blocked {
+                // A new solid can invalidate a pending departure's route.
+                // Stop its walk with its grips intact. A different approach
+                // must be checked from the last accepted pose.
+                if let Some(walk) = self.leave_walks.get_mut(&a)
+                    && self.kept_leaves.contains(&walk.intent)
+                {
+                    walk.goal = None;
+                    walk.since = now;
+                    self.lay_ways.remove(&a);
+                    continue;
+                }
                 let Some(carry) = self.carries.remove(&a) else {
                     continue;
                 };
@@ -13114,6 +13305,7 @@ impl Engine {
             self.led.insert(
                 a,
                 Led {
+                    departure: None,
                     front: body,
                     walk: intent,
                     turn,
@@ -15284,6 +15476,7 @@ mod out_from_tests {
         );
         // The span its ends keep follows: kept beyond on the walk out, eased back in on the next.
         let led = |out_from: i64, out: i64| Led {
+            departure: None,
             front: Id::new(replica::ids::Scope([1; 16]), 1).expect("an id"),
             walk: Id::new(replica::ids::Scope([1; 16]), 2).expect("an id"),
             turn: None,
