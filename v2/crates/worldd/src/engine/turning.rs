@@ -1771,6 +1771,42 @@ pub(crate) mod support_tests {
     }
 
     #[test]
+    fn i9355_a_vertical_extension_keeps_the_body_check_at_the_offset() {
+        use super::super::carry_room::{PlacesAt, offset_free};
+        use replica::kinds::sizes::Build;
+        let target = Vec3::new(0, 0, 700_000);
+        let (mut e, mut tree, mut c, act) = fixture(Some(target), 400_000);
+        let (who, _) = walk_driver(&mut c, target);
+        let moved = *c.body(who).unwrap();
+        assert!(c.remove(who));
+        let held = e.carries.get_mut(&act.target.unwrap()).unwrap();
+        held.load.half.y = 100_000;
+        held.load.rest = 100_000;
+        held.aside = Some([0, 700_000]);
+        let ground = held.ground;
+        let (_, end) = held
+            .release(&tree, 6_020_000, ground, None, "souls:carry-blocked")
+            .unwrap()
+            .unwrap();
+        assert!(offset_free(&tree, &c, held, &PlacesAt::new()));
+        assert!(
+            !held
+                .lower(&mut tree, end - 100_000, || unreachable!())
+                .unwrap()
+        );
+        assert!(held.adjust_descent(end - 50_000, Ok(20_000)));
+        let h = held.hoist.unwrap();
+        assert!(h.clock.offset_release && h.clock.changed_rest);
+        assert_eq!((h.from.0.x, h.from.0.z), (h.to.0.x, h.to.0.z));
+        assert!(h.at.0.y > h.to.0.y);
+        assert!(offset_free(&tree, &c, held, &PlacesAt::new()));
+        c.add_built(humanoid(), moved, Build::STANDARD).unwrap();
+        assert!(!offset_free(&tree, &c, held, &PlacesAt::new()));
+        assert!(c.remove(who));
+        assert!(offset_free(&tree, &c, held, &PlacesAt::new()));
+    }
+
+    #[test]
     fn i9355_a_walker_and_a_second_crews_carrier_meet_the_real_corner() {
         use replica::kinds::sizes::Build;
         use sim::controller::Joint;

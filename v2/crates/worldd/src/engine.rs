@@ -6847,6 +6847,7 @@ impl Engine {
         places.extend(asides.into_iter().map(Some));
         let now = by.0;
         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();
+        let mut occupied = None;
         for place in places {
             carry.aside = place;
             carry.bend = place.and_then(|d| bends.get(&d).copied());
@@ -6857,7 +6858,9 @@ impl Engine {
                         tree,
                         c,
                         &plan,
-                        &carry_room::places_at(tree, c, Some(&*points), now),
+                        occupied.get_or_insert_with(|| {
+                            carry_room::places_at(tree, c, Some(&*points), now)
+                        }),
                     )
                 {
                     continue;
@@ -8314,12 +8317,11 @@ impl Engine {
                     .ok_or_else(|| refusal("carry-geometry", "ground unavailable"))
                     .and_then(|(_, _, fixed, _)| {
                         carry.check_box_current(tr)?;
-                        if carry.hoist.is_some_and(|h| {
-                            matches!(h.phase, sim::activity::carry::Phase::Release(_))
-                                && (h.from.0.x, h.from.0.z) != (h.to.0.x, h.to.0.z)
-                                && h.from.1 == h.to.1
-                        }) && holds_on(tr, a)
-                            .is_some_and(|v| v.phase == grips::CARRY && v.holds.len() == 1)
+                        if carry
+                            .hoist
+                            .is_some_and(|h| h.clock.offset_release && h.from.1 == h.to.1)
+                            && holds_on(tr, a)
+                                .is_some_and(|v| v.phase == grips::CARRY && v.holds.len() == 1)
                             && !carry_room::offset_free(
                                 tr,
                                 c,
