@@ -7897,7 +7897,14 @@ impl Engine {
             }
             // #5067: each load on its way down, one sample a tick; at its track's end it rests, out of the crew's slot,
             // and the carry is over.
+            let mut changed = false;
             for a in lower {
+                if changed {
+                    // A preceding unmapped release changed the tree in
+                    // this very tick, without a new walking map.
+                    self.read_fixed(tr, versions);
+                    changed = false;
+                }
                 // #9351: a lowering owns its live slot until its final
                 // transfer. A support can change after the order began.
                 let Some(carry) = self.carries.get_mut(&a) else {
@@ -7931,6 +7938,7 @@ impl Engine {
                     Ok(shift)
                 });
                 let reason = change.as_ref().err().map(|r| r.name);
+                let renew = carry.descent_waiting() || change.as_ref().is_ok_and(|d| *d != 0);
                 if !carry.adjust_descent(now, change) {
                     if carry.lift_wait().is_some() {
                         self.activities.next = tr.next();
@@ -7947,6 +7955,26 @@ impl Engine {
                         }
                     }
                     continue;
+                }
+                if renew && let Some(h) = carry.hoist {
+                    // Same order, freshly timed leg. This clears the
+                    // previous wait just as the original lowering did.
+                    self.activities.next = tr.next();
+                    let why = match h.phase {
+                        sim::activity::carry::Phase::Release(why) => Some(why),
+                        _ => None,
+                    };
+                    if let Err(e) = self.activities.carry_track(
+                        tr,
+                        a,
+                        carry.board,
+                        "souls:set-down",
+                        (now, h.t1),
+                        why,
+                        (now, Actor::World, Cause::World),
+                    ) {
+                        eprintln!("worldd: the resumed lowering was not said: {e}");
+                    }
                 }
                 // #7128: at its track's end the load's landing is written with the walkers' maps, judged against
                 // the bodies as they stand then; until it is, the carry holds the load at its last sample.
@@ -7999,6 +8027,8 @@ impl Engine {
                     Ok(false) => {}
                     Ok(true) => {
                         self.landings_unmapped.remove(&a);
+                        self.fixed.remove(&carry.ground);
+                        changed = true;
                         self.carries.remove(&a);
                         self.landed.insert(a);
                         self.unhold(a);
@@ -10845,9 +10875,9 @@ impl Engine {
             .carry_landings
             .remove(&activity)
             .expect("prepared landing");
+        self.fixed.remove(&carry.ground);
         self.carries.insert(activity, carry);
         self.retried.remove(&activity);
-        self.fixed.clear();
         true
     }
 
@@ -11444,6 +11474,9 @@ impl Engine {
         self.answering.remove(&r.activity);
         if written {
             self.landing_waits.remove(&r.activity);
+            // A pending landing was already absent from the moving
+            // crews cache key. Its map may not see a low loose solid.
+            self.fixed.remove(&carry.ground);
             self.landed.insert(r.activity);
         } else {
             if let Some(h) = carry.hoist.as_mut() {

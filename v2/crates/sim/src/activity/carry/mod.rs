@@ -3212,6 +3212,12 @@ impl Carry {
         Ok(shift)
     }
 
+    /// A visible hold ends with a fresh statement of the track times.
+    pub fn descent_waiting(&self) -> bool {
+        self.hoist
+            .is_some_and(|h| h.phase != Phase::Lift && h.clock.waiting)
+    }
+
     /// Continue the same vertical descent from its last written pose
     /// when a support was added or removed. Time already spent waiting
     /// cannot become motion. Preserve the original request and transfer.
@@ -3235,6 +3241,7 @@ impl Carry {
             h.rest.1.y += shift;
             h.floor += shift;
             h.clock.paused = now - h.t0;
+            h.clock.last = Some(now);
             let dx = i128::from(h.to.0.x - h.at.0.x);
             let dz = i128::from(h.to.0.z - h.at.0.z);
             let across = (dx * dx + dz * dz).isqrt() as i64;

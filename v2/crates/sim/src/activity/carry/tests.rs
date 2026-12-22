@@ -4320,6 +4320,38 @@ mod on_its_own_floor {
         assert_eq!(board.descent_change(&clear).unwrap(), 0);
         assert_eq!(board.descent_change(&fixed).unwrap(), 300_000);
     }
+
+    /// The map answer can arrive long after the planned last tick.
+    /// An extension begins at the last visible pose and no earlier.
+    #[test]
+    fn i9351_a_late_answer_cannot_drop_the_last_sample() {
+        use super::super::{HOIST_TICK, across_then_down};
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let ground = im.nodes[HIGH];
+        let mut board = held(&im, HIGH, true, [3 * M, UP, 3 * M]);
+        let transfer = Id::new(im.nodes["world"].scope(), 999_902).unwrap();
+        let (f, b) = crew(true, 3 * M, UP, 3 * M);
+        board
+            .set_down(&im.tree, 2, ground, f, b, None, transfer)
+            .unwrap();
+        let h = board.hoist.as_mut().unwrap();
+        let end = h.t1;
+        let was = across_then_down(h.from, h.to, (h.t0, h.t1), end - HOIST_TICK).unwrap();
+        h.at = was;
+        h.clock.last = Some(end - HOIST_TICK);
+        let shift = board.descent_change(&Fixed::new(Vec::new())).unwrap();
+        let now = end + 10 * M;
+        assert!(board.adjust_descent(now, Ok(shift)));
+        let h = board.hoist.unwrap();
+        let times = (h.t0 + h.clock.paused, h.t1);
+        assert_eq!(times.0, now);
+        assert_eq!(across_then_down(h.from, h.to, times, now).unwrap(), was);
+        let next = across_then_down(h.from, h.to, times, now + HOIST_TICK).unwrap();
+        assert!((1..=50_000).contains(&(was.0.y - next.0.y)));
+        assert_eq!(h.rest.1.y, UP);
+        assert_eq!(h.transfer, Some(transfer));
+    }
+
     /// A low barrier can cut across the way beside when a lift is broken
     /// off. Later on the very same lift the board passes above it.
     #[test]

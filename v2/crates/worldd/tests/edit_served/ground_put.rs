@@ -206,7 +206,7 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
     let w = seed_entries(
         &d,
         &testworld::generate(1, 0).unwrap().text,
-        2,
+        if order == ChangeAt::Wait { 4 } else { 2 },
         ((x - 4000) / 1000, (z - 5000) / 1000),
         Some(&d.join("entries")),
     );
@@ -217,7 +217,17 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
     server.line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let stock = on_ground(&w, &rules, kind, ((x - 4000) * 1000, z * 1000));
-    let stock = super::super::member_bay::place(&w, &socket, author, &[stock])[&1];
+    let mut parts = vec![stock];
+    if order == ChangeAt::Wait {
+        let mut other = on_ground(&w, &rules, kind, ((x - 7000) * 1000, z * 1000));
+        let Op::Place { name, .. } = &mut other else {
+            unreachable!()
+        };
+        *name = 2;
+        parts.push(other);
+    }
+    let ids = super::super::member_bay::place(&w, &socket, author, &parts);
+    let stock = ids[&1];
     let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
     let mut y = Yard {
         w,
@@ -228,6 +238,21 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
         x,
         z,
     };
+    let other = (order == ChangeAt::Wait).then(|| {
+        y.walk(
+            &[(2, (-7000, station)), (3, (-7000, -station))],
+            "to a separate beam",
+        );
+        let crew = y.crew(2, &[3]);
+        y.ok(
+            2,
+            "part:take",
+            crew,
+            Yard::part(ids[&2]),
+            "the independent crew",
+        );
+        crew
+    });
     y.walk(
         &[(0, (-4000, station)), (1, (-4000, -station))],
         "at the ends",
@@ -275,6 +300,20 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
             let block = create(200);
             obstacle = Some(block);
             let held = where_is(&y.w, crew);
+            // Another crew may place a beam nearby without freeing this
+            // hold or being stalled by it.
+            let goal = y.ground_at(-6800, 0);
+            y.ok(
+                2,
+                "part:put",
+                other.unwrap(),
+                goal,
+                "another crew puts its own beam down",
+            );
+            assert_eq!(
+                where_is(&y.w, ids[&2]),
+                (Some(y.w.ground), None, y.at(-6800, 0))
+            );
             pass(&y.w, Duration::from_secs(3));
             assert_eq!(where_is(&y.w, crew), held);
             assert_eq!(where_is(&y.w, stock).0, Some(crew));
@@ -342,6 +381,12 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
         _ => {}
     }
     let changed = world_tick(&y.w);
+    match order {
+        ChangeAt::NearEnd => assert_eq!(changed - started, 17),
+        ChangeAt::AtCommit => assert_eq!(changed - started, 19),
+        ChangeAt::Occupied => assert_eq!(changed - started, 20),
+        _ => (),
+    }
     println!("{tag} request {at} track {started} edit {changed}");
     pass(&y.w, Duration::from_secs(4));
     let end = where_is(&y.w, stock);
@@ -431,6 +476,19 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
     }
     assert_eq!(end.0, Some(y.w.ground));
     let reply = socket_end(&mut y.hands[0].s);
+    let phases = track_phases(&y.w, crew);
+    assert_eq!(
+        phases.iter().filter(|s| *s == "souls:released").count(),
+        1,
+        "{tag}"
+    );
+    if order == ChangeAt::Wait {
+        assert_eq!(
+            phases.iter().filter(|s| *s == "souls:set-down").count(),
+            2,
+            "the hold is followed by a fresh track"
+        );
+    }
     println!("{tag} landed {landed:?} bad {first:?}");
     assert!(samples > 0);
     if matches!(order, ChangeAt::Before | ChangeAt::Clear) {
