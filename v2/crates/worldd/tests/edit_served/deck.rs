@@ -2484,13 +2484,19 @@ fn i9422_a_fixed_walk_does_not_drive_a_clear_joist_back_into_its_carriers() {
 }
 
 fn check_fixed_walk(w: &Seeded, crew: Id, part: Id, [sent, reverse, denied]: [i64; 3]) {
-    use sim::activity::carry::grips;
+    use sim::activity::carry::{Load, clear, grips};
+    let entry = std::fs::read_to_string(fixtures().join("test_two_by_four.json")).unwrap();
+    let load = Load::of(&json::parse(&entry).unwrap()).unwrap();
+    let catalogue = std::fs::read_to_string(w.dir.join("bodies.json"))
+        .ok()
+        .map(|text| skills::wear::Catalogue::read(&text).unwrap());
     let (snapshot, _) = served_copy(w);
     let mut copy = replica::apply::Replica::start(snapshot.header().stored()).unwrap();
     let carriers = [2, 3].map(|i| body_of(w, w.souls[i]));
     let mut feet = BTreeMap::new();
     let mut prior = None;
-    let mut clear = [false; 2];
+    let mut previous = [[i64::MAX; 2]; 2];
+    let mut observed = std::collections::BTreeSet::new();
     let (mut first, mut last, mut endings, mut down) = (None, 0, 0, false);
     let build = skills::wear::DEFAULT;
     let reason = Value::Text(Name::new(sim::orders::NO_WAY).unwrap());
@@ -2527,9 +2533,12 @@ fn check_fixed_walk(w: &Seeded, crew: Id, part: Id, [sent, reverse, denied]: [i6
             continue;
         }
         assert_eq!(held.phase, grips::CARRY);
+        observed.insert(tick);
+        let crew_pose =
+            sim::ground::scene::xform_to(tree, tree.handle(crew).unwrap(), ground).unwrap();
         let material =
             replica::kinds::solid::now(tree.node(item).unwrap().fields(), xf.pos, xf.rot).unwrap();
-        assert!(!material.is_empty());
+        assert_eq!(material.len(), 1);
         let pair = carriers.map(|id| {
             assert!(held.of(id).is_some());
             assert_eq!(feet[&id].frame.node, w.ground);
@@ -2548,17 +2557,39 @@ fn check_fixed_walk(w: &Seeded, crew: Id, part: Id, [sent, reverse, denied]: [i6
             last = tick;
         }
         for (i, p) in pair.into_iter().enumerate() {
-            let touches = material.iter().any(|r| {
-                r.y0 < p.y + build.height_mm * 1000
-                    && r.y1 > p.y
-                    && sim::ground::scene::within(
-                        &r.ring,
-                        [p.x, p.z],
-                        build.size.radius_mm() * 1000,
-                    )
+            let id = carriers[i];
+            let fields = tree.node(tree.handle(id).unwrap()).unwrap().fields();
+            let actual = catalogue.as_ref().map_or(skills::wear::DEFAULT, |c| {
+                c.build_of(fields.get(&skills::wear::BODY)).unwrap()
             });
-            assert!(!clear[i] || !touches, "carrier {i} at {tick}");
-            clear[i] |= !touches;
+            assert_eq!(actual, build);
+            let holder = clear::Stands {
+                body: id,
+                feet: p,
+                height: build.height_mm * 1000,
+                radius: build.size.radius_mm() * 1000,
+            };
+            let bounds = clear::depth(&load, (crew_pose.pos, crew_pose.rot), &holder).unwrap();
+            let r = &material[0];
+            assert!(r.y0 < p.y + holder.height && r.y1 > p.y);
+            // Independent planar read for the level joist's recorded solid.
+            let (mut lo, mut hi) = (0, holder.radius);
+            while lo < hi {
+                let mid = lo.midpoint(hi);
+                if sim::ground::scene::within(&r.ring, [p.x, p.z], mid) {
+                    hi = mid;
+                } else {
+                    lo = mid + 1;
+                }
+            }
+            let depth = [bounds, holder.radius - lo];
+            if tick == sent {
+                assert!(depth.iter().all(|&d| d > 0));
+            }
+            for (old, new) in previous[i].into_iter().zip(depth) {
+                assert!(new <= old, "carrier {i} at {tick}: {old} to {new}");
+            }
+            previous[i] = depth;
         }
         if tick > reverse {
             endings += row
@@ -2573,8 +2604,11 @@ fn check_fixed_walk(w: &Seeded, crew: Id, part: Id, [sent, reverse, denied]: [i6
                 .count();
         }
     }
-    assert!(first.is_some_and(|t| t < last) && last < reverse);
-    assert_eq!(clear, [true, true]);
+    assert!(first.is_some_and(|t| sent < t && t < last) && last < reverse);
+    assert!((sent..=last).all(|t| observed.contains(&t)));
+    assert!(observed.contains(&denied));
+    assert!(observed.range(reverse..=denied).count() >= 6);
+    assert_eq!(previous, [[0, 0]; 2]);
     assert_eq!(endings, 4, "four no-way endings during the reverse walk");
     assert!(down, "actual transfer to the ground");
 }
