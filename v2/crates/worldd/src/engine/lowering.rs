@@ -60,12 +60,16 @@ impl Engine {
         let root = scene(carry.ground);
         let affected = |id| root.is_none() || scene(id).is_none_or(|v| Some(v) == root);
         let Some(r) = retiring else {
-            return (
-                c.ids()
-                    .any(|id| c.body(id).is_none_or(|b| affected(b.pose.frame.node))),
-                false,
-                false,
-            );
+            // Gone and withdrawn leave the body in the world. Include it
+            // at its controlled position. No prior judgment is available
+            // for any affected body missing from the controller.
+            let missing = crate::buildsafe::souls_in(tree, &self.rules.kinds)
+                .iter()
+                .any(|w| c.body(w.body).is_none() && affected(w.pose.frame.node));
+            let others = missing
+                || c.ids()
+                    .any(|id| c.body(id).is_none_or(|b| affected(b.pose.frame.node)));
+            return (others, missing, false);
         };
         let tree_only = crate::buildsafe::souls(r.live, &self.rules.kinds);
         let mut people = crate::buildsafe::judged(tree_only, &crate::buildsafe::moving(r.bodies));
@@ -334,6 +338,12 @@ mod tests {
             .ids()
             .find(|&id| b.runner.controller.body(id).unwrap().pose.position.z == 4_000_000)
             .unwrap();
+        let leaving_carry = e.carries.get(&key).unwrap();
+        assert!(b.runner.controller.body(act.body).is_some());
+        assert_eq!(
+            e.retirement_checks(&tree, &b.runner.controller, leaving_carry, None),
+            (true, false, false)
+        );
         b.runner.controller.remove(who);
         let live = replica::apply::Replica::restored(e.header.clone(), tree, 0);
         let mut carry = e.carries.remove(&key).unwrap();
@@ -356,6 +366,14 @@ mod tests {
             })
         };
         let c = &b.runner.controller;
+        assert_eq!(
+            e.retirement_checks(live.tree(), c, &carry, None),
+            (true, true, false)
+        );
+        assert!(
+            e.retirement_rest(c, live.tree(), &mut carry, 6_050_000, None, true)
+                .is_none()
+        );
         assert_eq!(
             e.retirement_checks(live.tree(), c, &carry, leaving()),
             (true, true, false)
