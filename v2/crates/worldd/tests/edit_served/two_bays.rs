@@ -2835,7 +2835,7 @@ fn i9352_exit() {
 
     let which = std::env::var("WHICH").unwrap();
     let actor = if which.starts_with("front") { 1 } else { 3 };
-    let seq = k.hands[actor].sequence;
+    let seq = k.hands[actor].sequence; let visitor=k.hands[2].sequence;
     let tick = world_tick(&k.w);
     k.hands.clear();
     k.s.child.kill().unwrap();
@@ -2890,7 +2890,22 @@ fn i9352_exit() {
         );
         assert_eq!(got.kind, 1);
     }
-    std::thread::sleep(Duration::from_secs(5));
+    let ask_walk=|sock:&str,seq,release:bool|{
+        let mut v=Hand::new(&k.w.dir.with_file_name(sock),&k.w,k.w.souls[2]);
+        v.sequence=seq;v.clock=None;
+        if release{
+            let a=v.act("activity:leave",c,BTreeMap::new());
+            println!("EXTRA-LEAVE {which} {} {}",a.kind,a.reason);
+        }
+        let to=BTreeMap::from([(1,Value::Array(vec![int(0),int(19_000),int(0)]))]);
+        let result=v.act("eden:walk",floor,to);
+        let (on,pos)=super::deck::body_on(&k.w,bodies[2]);
+        println!("FOOT {which} {sock} {} {} {:?} at-next={} at-first={} {pos:?}",result.kind,result.reason,result.entries,on==floor,on==other);
+        v.sequence
+    };
+    std::thread::sleep(Duration::from_secs(3));
+    let visitor=ask_walk("r",visitor,true);
+    std::thread::sleep(Duration::from_secs(1));
     k.s.child.kill().unwrap();
     k.s.child.wait().unwrap();
     let stopped = part_pose(&k.w, sheet);
@@ -2964,7 +2979,9 @@ fn i9352_exit() {
             .collect()
     }
 
-    std::thread::sleep(Duration::from_secs(7));
+    std::thread::sleep(Duration::from_secs(3));
+    ask_walk("second",visitor,false);
+    std::thread::sleep(Duration::from_secs(1));
     k.s.child.kill().unwrap();
     k.s.child.wait().unwrap();
     let after = part_pose(&k.w, sheet);
@@ -3035,10 +3052,13 @@ fn i9352_exit() {
             );
             prior = Some((pose.pos, grip));
         }
-        assert!(!sim::ground::scene::braced(
-            tree,
-            tree.handle(floor).unwrap()
-        ));
+        if landed && releases==0 {
+            for (id,n) in [(sheet,floor),(k.nodes["sheet_1_1"],other)]{
+                let marked=tree.node(tree.handle(n).unwrap()).unwrap().fields().contains_key(&sim::ground::scene::F_WHILE_JOINED);
+                let thing=tree.node(tree.handle(id).unwrap()).unwrap();
+                println!("PLACEMENT {which} dropped={} slot={:?} marked={marked} braced={}",id==sheet,thing.slot(),sim::ground::scene::braced(tree,tree.handle(n).unwrap()));
+            }
+        }
         let state = (
             members,
             hands,

@@ -7479,6 +7479,10 @@ impl Engine {
         if let Ok(n) = std::env::var("TEST_DECK") {
             if now % 500_000 == 0 {
                 let (target, other) = n.split_once('|').unwrap();
+                if let Some((_,surf))=town.surfaces.iter().find(|(id,_)|format!("{id:?}")==target){
+                    let pt=surf.pieces().iter().next().map(|p|p.outline.clone());
+                    eprintln!("RETURN-POSE CURVE {now} center={} at={pt:?}",surf.holds([0,0]));
+                }
                 let has = |name: &str| town.surfaces.keys().any(|id| format!("{id:?}") == name);
                 eprintln!(
                     "RETURN-POSE FLOOR {now} mapped={} other={}",
