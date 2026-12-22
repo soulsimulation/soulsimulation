@@ -195,6 +195,13 @@ const DECK: (&str, &str) = (
     "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
 );
 
+/// #9380. The stool blocks the exact station. The bystander keeps the
+/// nearby points until it walks away. The stool and the joins stay put.
+#[test]
+fn i9380_a_builder_uses_the_nearby_place_as_soon_as_its_occupant_moves() {
+    station_kept("station-near", DECK, "sheet_1_2", true, 0);
+}
+
 /// #9185: a Soul stands where a carrier of one sheet must stand and walks off 15 s after the build named it.
 #[test]
 fn a_build_goes_on_when_a_bystander_leaves_a_builders_station() {
@@ -2222,6 +2229,7 @@ pub(super) fn station_kept(
     let plan = pinned(&kinds.join(file), hash);
     let slots = plan.get("slots").unwrap().obj().unwrap();
     let stool = tag.ends_with("-stool");
+    let near = tag.ends_with("-near");
     let with_stool = |entries: &Path| {
         let to = entries.join("stool.json");
         std::fs::copy(kinds.join("seating/stool.json"), to).unwrap();
@@ -2263,6 +2271,16 @@ pub(super) fn station_kept(
                 assert_eq!(got.kind, 1, "{tag}: it sits down: {got:?}");
                 return;
             }
+            let at = if near {
+                // Beside the end, leave the opposite fine ring open.
+                let (_, rules) = served_copy(w);
+                let [dx, dz] = Load::stand_at([0, 0], axis, [0, 410_000]);
+                edit(&[on_ground(w, &rules, "eden:stool", (at.x + dx, at.z + dz))]);
+                let [dx, dz] = Load::stand_at([0, 0], axis, [0, -180_000]);
+                Vec3::new(at.x + dx, 0, at.z + dz)
+            } else {
+                at
+            };
             opener.walk_to(w.ground, at);
             assert_eq!(socket_end(&mut opener.s).kind, 1, "{tag}: to the station");
             let stands = body_at(w, body_of(w, opener.soul));
@@ -2328,7 +2346,10 @@ pub(super) fn station_kept(
         let off = Vec3::new((x - 10_000) * 1000, 0, (z - 7_500) * 1000);
         b.opener.walk_to(w.ground, off);
         assert_eq!(socket_end(&mut b.opener.s).kind, 1);
-        if let Some(node) = stool_in(w) {
+        let still = stool_in(w);
+        if near {
+            assert!(still.is_some());
+        } else if let Some(node) = still {
             until("the shut place is said", 120, &mut || {
                 said_on(w, parent).is_some_and(|s| {
                     s.name == "member.place-unreachable"
@@ -2339,9 +2360,14 @@ pub(super) fn station_kept(
             let node = Ref::Node(node);
             edit_more(w, &b.socket, b.author, &[Op::Remove { node }]);
         }
-        until("the build is finished", 300, &mut || {
-            filled() == slots.len()
-        });
+        until(
+            "the build is finished",
+            if near { 45 } else { 300 },
+            &mut || filled() == slots.len(),
+        );
+        if near {
+            assert_eq!(stool_in(w), still);
+        }
         return;
     }
     until("every other place is filled", 300, &mut || {
