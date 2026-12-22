@@ -5844,7 +5844,7 @@ impl Clock {
                     self.keep_part(c.part);
                     // E209: an undo or redo changes what fills an assembly as an edit does.
                     if let Some(e) = self.engine.as_mut() {
-                        e.edited();
+                        e.edited(self.replica.tree());
                     }
                     // #7309: a definition the edit made, or its undo brought back, makes its activities.
                     self.define_activities(update);
@@ -6092,7 +6092,7 @@ impl Clock {
                     self.keep_part(c.part);
                     // E209: the assemblies' facts, written again at the next tick where the edit changed them.
                     if let Some(e) = self.engine.as_mut() {
-                        e.edited();
+                        e.edited(self.replica.tree());
                     }
                     // #7309: a definition the edit made, or its undo brought back, makes its activities.
                     self.define_activities(update);

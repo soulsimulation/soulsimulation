@@ -7256,6 +7256,19 @@ impl Assembly {
             .and_then(|s| s.said.tested)
     }
 
+    /// The count belongs to one uninterrupted vacancy. Check at commit, including
+    /// when an edit fills a place and another empties it before any crew looks again.
+    pub(crate) fn reset_filled(&mut self, tree: &Tree) {
+        self.set_downs.retain(|&(p, slot), _| {
+            if tree.handle(p).is_none() || in_slot(tree, p, slot).is_some() {
+                self.skipped.remove(&(p, slot));
+                false
+            } else {
+                true
+            }
+        });
+    }
+
     /// The places of `plan` to be tried again (#8717 part 1b) are passed over no more: one whose named thing is gone
     /// or is not where it was (its parent, slot or pose), one whose body in the way (part 2) is gone or stands
     /// [`MOVED_OFF`] or more from where it stood (`body_at`: where a body stands now), and any when a member has joined
@@ -7270,14 +7283,6 @@ impl Assembly {
         body_at: &dyn Fn(Id) -> Option<Vec3>,
         now: Micros,
     ) {
-        self.set_downs.retain(|&(p, slot), _| {
-            if tree.handle(p).is_none() || (p == plan && in_slot(tree, p, slot).is_some()) {
-                self.skipped.remove(&(p, slot));
-                false
-            } else {
-                true
-            }
-        });
         self.skipped.retain(|(p, slot), s| {
             if tree.handle(*p).is_none() {
                 return false;
@@ -7683,8 +7688,12 @@ mod tests {
         assert!(w.asm.skipped(plan, 7).is_none());
         fail(&mut w, b);
         assert!(w.asm.skipped(plan, 7).is_some());
-        w.asm
-            .retry_skipped(&filled.tree, plan, &[b].into(), &|_| None, 4);
+        w.asm.ended(b);
+        w.asm.reset_filled(&filled.tree);
+        assert!(w.asm.skipped(plan, 7).is_none());
+        w.asm.reset_filled(&w.tree);
+        // Neither the original crew nor a retry observed the filling.
+        assert!(w.asm.set_downs.contains_key(&(w.ground, 7)));
         fail(&mut w, a);
         assert!(
             w.asm.skipped(plan, 7).is_none(),

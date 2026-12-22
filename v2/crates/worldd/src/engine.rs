@@ -3377,6 +3377,11 @@ impl Engine {
                     self.open_obstacle(tree, t)
                         && tree
                             .handle(t)
+                            .and_then(|h| tree.node(h))
+                            .and_then(|n| self.rules.kinds.get(n.kind().as_str()))
+                            .is_some_and(|k| k.owner == "thing")
+                        && tree
+                            .handle(t)
                             .and_then(|h| {
                                 sim::ground::scene::solids_under(tree, h, tree.root()).ok()
                             })
@@ -11977,6 +11982,12 @@ impl Engine {
         now: Micros,
         live: &Tree,
     ) {
+        if written
+            && r.step.seating()
+            && let Some(asm) = self.asm.as_mut()
+        {
+            asm.reset_filled(live);
+        }
         if r.step == crate::assembly::Step::GenericLanding {
             self.landing_written(r, written, now);
             return;
@@ -13636,8 +13647,11 @@ impl Engine {
 
     /// A creator's edit was committed (E209): at the next tick, every assembly whose facts it changed has them written
     /// ([`crate::assembly::Assembly::facts`]).
-    pub fn edited(&mut self) {
+    pub fn edited(&mut self, live: &Tree) {
         self.edited = true;
+        if let Some(asm) = self.asm.as_mut() {
+            asm.reset_filled(live);
+        }
     }
 }
 
