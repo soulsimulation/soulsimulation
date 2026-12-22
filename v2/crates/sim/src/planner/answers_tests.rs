@@ -379,3 +379,75 @@ fn one_bodys_panic_refuses_only_its_own_questions() {
     );
     println!("S13d (4): one body's panic: its 4 questions refused {FAILED}, the other's answered");
 }
+
+#[test]
+fn i9337_width_evidence_expires_with_the_place_and_the_walk() {
+    let mut t = town();
+    let a = stand(&t, id(10), Vec3::ZERO);
+    let target = Target::new(t.ground, goal(&t, &a));
+    let order = id(ORDER);
+    t.body_classes.insert(a.id, Size::Medium);
+    let proof = Narrow {
+        order,
+        from: (a.pose.frame.node, a.pose.position),
+        target,
+        size: Size::Medium,
+        abilities: t.water.has(a.id),
+        words: "a narrow stair".into(),
+        reach: BTreeSet::from([Size::Standard]),
+    };
+    assert!(proof.matches(&t, &a, order, target));
+    assert!(!proof.matches(&t, &a, id(ORDER + 1), target));
+    assert!(!proof.matches(&t, &a, order, Target::new(t.ground, a.pose.position)));
+    let mut moved = a;
+    moved.pose.position.x += 1;
+    assert!(!proof.matches(&t, &moved, order, target));
+    t.body_classes.remove(&a.id);
+    assert!(!proof.matches(&t, &a, order, target));
+    t.body_classes.insert(a.id, Size::Medium);
+    t.allow(a.id, 0);
+    assert!(!proof.matches(&t, &a, order, target));
+
+    let map = Arc::new(t.versions.clone());
+    let refusal = Planned {
+        map: Some(Arc::clone(&map)),
+        places: BTreeMap::from([(a.id, (order, Err("spot-none-free")))]),
+        ..Planned::default()
+    };
+    let mut answers = refusal.clone();
+    answers.narrow.insert(a.id, proof);
+    let mut edited = answers.clone();
+    edited.keep_map(&Arc::new(t.versions.clone()));
+    assert!(edited.places.is_empty() && edited.narrow.is_empty());
+    answers.merge(refusal);
+    assert!(answers.places.contains_key(&a.id));
+    assert!(answers.narrow.is_empty());
+}
+
+#[test]
+fn i9337_a_reachable_but_occupied_goal_gets_no_width_advice() {
+    let mut t = town();
+    t.prepare_classes([Size::Medium]).unwrap();
+    let a = stand(&t, id(10), Vec3::ZERO);
+    let target = Target::new(t.ground, goal(&t, &a));
+    t.body_classes.insert(a.id, Size::Medium);
+    let mut ask = NarrowAsk {
+        abilities: t.water.has(a.id),
+        classes: BTreeSet::new(),
+    };
+    let mut planner = Planner::new(t);
+    let mut searched = 0;
+    assert!(
+        planner
+            .narrow(&a, target, id(ORDER), &ask, &mut searched)
+            .is_none()
+    );
+    assert_eq!(searched, 1, "a way exists, so there is no width comparison");
+    ask.abilities = 0;
+    assert!(
+        planner
+            .narrow(&a, target, id(ORDER), &ask, &mut searched)
+            .is_none()
+    );
+    assert_eq!(searched, 1, "the planner does not hold these abilities");
+}
