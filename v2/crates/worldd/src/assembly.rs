@@ -2764,6 +2764,8 @@ pub const FED_FROM: &str = "it would be fed with the crew's node at";
 /// of it is made for a put that is set in straight).
 #[allow(clippy::type_complexity)]
 pub struct Feed<'a, T> {
+    /// The held load for an inbound feed. Its long axis may differ from the line through its carriers.
+    pub load: Option<&'a Load>,
     /// How far on the plan a feed may slide its part, µm: its own length and a put's reach.
     pub most: i64,
     /// Half the part's length and how far beyond its middle its leading carrier stands, µm: for where it would be fed
@@ -2809,6 +2811,7 @@ impl<'a> Feed<'a, Tree> {
         radius: &'a dyn Fn(Id) -> i64,
     ) -> Self {
         Feed {
+            load: None,
             most: 2 * load.half_length + PUT_REACH,
             half_length: load.half_length,
             place: load.places()[1],
@@ -3341,10 +3344,11 @@ pub fn fed_from<T>(t: &T, to: (Vec3, Quat), from: Vec3, feed: &Feed<T>) -> Optio
 /// without extra trials. The crew's +x side still wins ties.
 fn spots_along<T>(from: Vec3, to: (Vec3, Quat), feed: &Feed<T>) -> impl Iterator<Item = [i64; 2]> {
     let least = feed.half_length + feed.place + FEED_CLEAR;
+    let axis = feed_axis(to.1, feed.load);
     let side = |s| {
         (least..=feed.most)
             .step_by(ADMIT_STEP as usize)
-            .filter_map(move |d| spot_along(to, s, d))
+            .filter_map(move |d| spot_in(to.0, axis?, s, d))
             .peekable()
     };
     let (mut front, mut back) = (side(1), side(-1));
@@ -3431,12 +3435,36 @@ fn fed_at<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>, side: i64, d: i64)
 
 /// The place `d` µm from `to` along the part's length as it is seated, on `side`, at the slot's height.
 fn spot_along(to: (Vec3, Quat), side: i64, d: i64) -> Option<Vec3> {
-    let u = to.1.rotate(Vec3::new(1 << 20, 0, 0)).ok()?;
+    spot_in(to.0, feed_axis(to.1, None)?, side, d)
+}
+
+/// Along the seated part, with its sign chosen toward the front carrier for ties. Use the crew line
+/// when the part stands upright or has no stated axis. Never change the pose judged by the sweep.
+fn feed_axis(crew: Quat, load: Option<&Load>) -> Option<Vec3> {
+    let front = crew.rotate(Vec3::new(1 << 20, 0, 0)).ok()?;
+    let Some(load) = load else { return Some(front) };
+    let seated = crew.then(load.turn).ok()?;
+    let Some([x, z]) = load.lies_along(seated).ok()? else {
+        return Some(front);
+    };
+    let dot = i128::from(front.x) * i128::from(x) + i128::from(front.z) * i128::from(z);
+    Some(if dot < 0 {
+        Vec3::new(-x, 0, -z)
+    } else {
+        Vec3::new(x, 0, z)
+    })
+}
+
+fn spot_in(at: Vec3, u: Vec3, side: i64, d: i64) -> Option<Vec3> {
     let l = (i128::from(u.x).pow(2) + i128::from(u.z).pow(2))
         .isqrt()
         .max(1);
     let k = |v: i64| (i128::from(side) * i128::from(v) * i128::from(d) / l) as i64;
-    Some(Vec3::new(to.0.x + k(u.x), to.0.y, to.0.z + k(u.z)))
+    Some(Vec3::new(
+        at.x.checked_add(k(u.x))?,
+        at.y,
+        at.z.checked_add(k(u.z))?,
+    ))
 }
 
 /// Whether a part held at `p` and turned as it is seated is clear on both legs of its feed: up, and over to its slot.
@@ -7697,6 +7725,7 @@ mod tests {
         let clear = |_: &(), _: (Vec3, Quat), _: (Vec3, Quat)| Ok(());
         let borne = |_: &(), (p, _): (Vec3, Quat)| p.x - 914_000 < 600_000 && p.y == 1_946_000;
         let feed = Feed {
+            load: None,
             most: 2_829_000,
             half_length: 914_000,
             place: 1_082_000,
@@ -7859,6 +7888,39 @@ mod tests {
                 Some((Vec3::new(67_369_000, HEIGHT, -24_841_000), front))
             );
         }
+        // A small skew between the feet must not turn the slide into the adjoining sheet.
+        let entry = replica::rules::json::parse(include_str!(
+            "../../../../content/kinds/construction/plywood_sheet.json"
+        ))
+        .unwrap();
+        let load = Load::of(&entry).unwrap();
+        let at = Vec3::new(65_000_000, 1_991_000, -24_841_000);
+        for skew in [300, -179_700] {
+            let held = Load {
+                turn: Quat::from_yaw_mdeg(-skew).unwrap(),
+                ..load
+            };
+            let exact = Feed {
+                load: Some(&held),
+                ..Feed { ..sheet }
+            };
+            let crew = Quat::from_yaw_mdeg(skew).unwrap();
+            assert_eq!(
+                fed_from(&(), (at, crew), pile, &exact),
+                Some((Vec3::new(67_369_000, HEIGHT, -24_841_000), skew < 0))
+            );
+            let rotated = Quat::from_yaw_mdeg(skew + 90_000).unwrap();
+            let south = Vec3::new(at.x, HEIGHT, at.z + 4_700_000);
+            assert_eq!(
+                fed_from(&(), (at, rotated), south, &exact).unwrap().0,
+                Vec3::new(at.x, HEIGHT, at.z + 2_369_000)
+            );
+            let upright = Load {
+                long: Vec3::new(0, load.half_length, 0),
+                ..held
+            };
+            assert_eq!(feed_axis(crew, Some(&upright)), feed_axis(crew, None));
+        }
         // #6034: asked for a crew that is brought there, only where its own feed is admitted with it about the part as it
         // stands about it now.
         let brought = |feed: &Feed<()>| {
@@ -7882,6 +7944,7 @@ mod tests {
     fn a_crate_is_fed_from_the_nearest_clear_place() {
         let clear = |_: &(), _: (Vec3, Quat), _: (Vec3, Quat)| Ok(());
         let feed = Feed {
+            load: None,
             most: 2_200_000,
             half_length: 600_000,
             place: 950_000,
@@ -8285,6 +8348,7 @@ mod tests {
             };
             let check = |width: i64, at| {
                 let feed = Feed {
+                    load: None,
                     most: 2_829_000,
                     half_length: 914_000,
                     place: 1_082_000,
@@ -8398,6 +8462,7 @@ mod tests {
         };
         let open = |_: &(), _: Id, _: Vec3, _: Vec3| true;
         let feed = Feed {
+            load: None,
             most: 3_000_000,
             half_length: 900_000,
             place: 1_000_000,
@@ -10900,6 +10965,7 @@ mod tests {
             }
         });
         let feed = Feed {
+            load: None,
             most: 2_000_000,
             half_length: 1_397_000,
             place: 1_697_000,
