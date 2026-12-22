@@ -844,7 +844,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
                         thread_local!{static START:std::cell::RefCell<BTreeMap<(Id,Id),i64>>=std::cell::RefCell::new(BTreeMap::new());}
                         let first=START.with(|v|*v.borrow_mut().entry((key,id)).or_insert(before));
                         grows|=worse || after>first+1000;
-                        if std::env::var_os("BENCH").is_some() && delta!=Vec3::ZERO {
+                        if std::env::var_os("BENCH").is_some() && (delta!=Vec3::ZERO||next[0]!=next[1]) {
                             let mut times=[0;31];
                             for ns in &mut times {
                                 let begin=std::time::Instant::now();
@@ -853,7 +853,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
                                 *ns=begin.elapsed().as_nanos();
                             }
                             times.sort_unstable();
-                            eprintln!("DEPTH COST {} {} {}",times[15],times[29],times[30]);
+                            eprintln!("DEPTH COST {} {} {} {} {} {} {} {}",at/50000,id.counter(),before,after,worse,times[15],times[29],times[30]);
                         }
 eprintln!("DEPTH PROPOSAL {} {} {} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",carry.board.counter(), id.counter(),at/50_000,pair[0],pair[1],next[0].0,next[1].0,hold.hands,local,v);
 eprintln!(

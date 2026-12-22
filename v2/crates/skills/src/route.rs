@@ -1146,7 +1146,7 @@ impl Skill for Route {
                             len([leg.to.x - q.x, leg.to.z - q.z]) <= gap
                         }))) =>
             {
-                eprintln!("DEPTH ARRIVAL {} {} {} {} {} {} {}",host.now()/50000,body.counter(),leg.to.x,leg.to.z,gap,self.spot,self.arrive);
+                eprintln!("DEPTH ARRIVAL {} {} {} {} {} {} {}",host.now()/50000,body.counter(),leg.to.x,leg.to.z,gap,self.spot,if self.spot{self.spot_within}else{self.arrive});
                 walk(host, [0, 0]);
                 return Progress::Done;
             }
