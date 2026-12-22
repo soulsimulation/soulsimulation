@@ -735,45 +735,78 @@ impl sim::controller::Joint for CarryJoint<'_> {
                 .for_kind(board.kind().as_str())
                 .map_or(&[][..], |v| v.as_slice());
             let ids = [f.body, b.body];
-            let standing = ids.map(|body| {
+            use sim::activity::carry::clear::{depth, meets};
+            let current = ids.map(|body| {
                 (
                     body,
                     feet_on(self.live, carry.ground, &path(body).unwrap()[0]).unwrap(),
                 )
             });
-            let target = carry.node_at(standing[0].1, standing[1].1).unwrap();
-            use sim::activity::carry::clear::meets;
-            assert_eq!(
-                meets(
-                    &carry.load,
-                    &[h.from, target],
-                    &holders_stand(controller, standing.iter())
-                )
-                .unwrap(),
-                None
-            );
-            for (body, feet) in standing {
-                let hold = held.of(body).unwrap();
-                let contact = |v| {
-                    slot.position
-                        .plus(slot.orientation.rotate(v).unwrap())
-                        .unwrap()
-                };
-                let hands =
-                    crate::assembly::authored_hands(entries, hold).then(|| hold.hands.map(contact));
-                let carrier = crate::assembly::Carrier {
-                    body,
-                    feet,
-                    reach: sim::slots::standing_reach(controller.build(body).unwrap()),
-                    grip: contact(hold.middle()),
-                    hands,
-                };
-                for sample in [h.from, target, carry.step_samples(at, target).unwrap()[1]] {
-                    crate::assembly::out_of_reach(&[carrier], sample).unwrap();
+            let legal = |step: usize| {
+                let next = ids.map(|body| {
+                    feet_on(self.live, carry.ground, &path(body).unwrap()[step]).unwrap()
+                });
+                let target = carry.node_at(next[0], next[1]).unwrap();
+                let poses = carry.step_samples(at, target).unwrap();
+                let mut clear = true;
+                for (n, (body, old)) in current.into_iter().enumerate() {
+                    let feet = next[n];
+                    let d = feet.minus(old).unwrap();
+                    let rel = |(p, q): (Vec3, replica::pose::Quat)| (p.minus(d).unwrap(), q);
+                    let who = holders_stand(controller, [(body, old)].iter());
+                    let path = [poses[0], rel(poses[1]), rel(target)];
+                    let before = depth(&carry.load, path[0], &who[0]).unwrap();
+                    let after = depth(&carry.load, path[1], &who[0]).unwrap();
+                    let blocked = meets(&carry.load, &path, &who).unwrap().is_some();
+                    let hold = held.of(body).unwrap();
+                    let contact = |v| {
+                        slot.position
+                            .plus(slot.orientation.rotate(v).unwrap())
+                            .unwrap()
+                    };
+                    let hands = crate::assembly::authored_hands(entries, hold)
+                        .then(|| hold.hands.map(contact));
+                    let carrier = crate::assembly::Carrier {
+                        body,
+                        feet,
+                        reach: sim::slots::standing_reach(controller.build(body).unwrap()),
+                        grip: contact(hold.middle()),
+                        hands,
+                    };
+
+                    let reach = [poses[1], target]
+                        .into_iter()
+                        .all(|v| crate::assembly::out_of_reach(&[carrier], v).is_ok());
+                    if blocked || !reach || after > before {
+                        eprintln!(
+                            "CHECK {} {} {} {} {before} {after} {blocked} {reach}",
+                            carry.board.counter(),
+                            body.counter(),
+                            at / 50_000,
+                            step
+                        );
+                    }
+                    clear &= !blocked && reach && (step == 0 || after <= before);
                 }
+                clear
+            };
+            if !legal(1) {
+                assert!(
+                    legal(0),
+                    "cannot lift while still at {} on {}",
+                    at / 50_000,
+                    carry.board.counter()
+                );
+                eprintln!(
+                    "STILL {} {} {}",
+                    carry.board.counter(),
+                    at / 50_000,
+                    h.t1 / 50_000
+                );
+                Some(ids)
+            } else {
+                None
             }
-            if at==h.t1 {eprintln!("LATCH {} {}",carry.board.counter(),at/50_000);}
-            Some(ids)
         } else {
             None
         };
