@@ -6731,6 +6731,7 @@ impl Engine {
         hands: &[Member],
         now: Micros,
     ) -> Option<TakeSide> {
+        let began = std::time::Instant::now();
         let [front, back] = hands else { return None };
         let asm = self.asm.as_ref()?;
         let c = &b.runner.controller;
@@ -6755,7 +6756,9 @@ impl Engine {
                 reach: b.slots.reach_of(body),
             })
         };
-        let (fx, _) = installed(tree, &self.loads, ground, stock)?;
+        // If no two feet can stand here, there is no load sweep to judge.
+        // Otherwise share this one scene across the candidate legs.
+        let scene = std::cell::OnceCell::new();
         let check = |side| {
             let pair = crate::assembly::Crew {
                 front: stood(front.body, hi, side)?,
@@ -6780,6 +6783,9 @@ impl Engine {
                 .ok()?;
             let held = load.held_at(slot.0, slot.1).ok()?;
             let floor = t.to.0.y - held.carried;
+            let (fx, _) = scene
+                .get_or_init(|| installed(tree, &self.loads, ground, stock))
+                .as_ref()?;
             let fixed = fx.seen_from(floor);
             let ends = [(front.body, feet.0), (back.body, feet.1)];
             let way = sim::assembly::out(&sim::assembly::Ask {
@@ -6808,10 +6814,17 @@ impl Engine {
         };
         // Same 100 mm steps up to 500 mm each way as take_stations.
         // Inside ON_PLACE the old pickup could count as a new arrival.
-        (1..=5)
+        let answer = (1..=5)
             .flat_map(|k| [k * 100_000, -k * 100_000])
             .filter(|n: &i64| n.abs() > crate::bodies::ON_PLACE)
-            .find_map(check)
+            .find_map(check);
+        eprintln!(
+            "side search {now} crew {} {} {} us",
+            show(crew),
+            answer.is_some(),
+            began.elapsed().as_micros()
+        );
+        answer
     }
 
     /// #7793, a take-apart crew's next step, asked as its members would ask it. Its part still seated: the unseat,
