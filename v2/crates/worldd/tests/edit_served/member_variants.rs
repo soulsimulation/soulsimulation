@@ -703,7 +703,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             let lift=hands[0].act("part:take",crew,BTreeMap::from([(1,part.to_value())]));
             assert_eq!(lift.kind,1,"lift {lift:?}");
             for (n,d) in [(0,760),(1,-760)] {
-                hands[n].walk_to(w.ground,point(target,z+d));
+                let aim=if std::env::var_os("CENTRE").is_some(){0}else{z}; hands[n].walk_to(w.ground,point(target,aim+d));
             }
             for n in [0,1] {
                 let got=socket_end(&mut hands[n].s);
@@ -860,6 +860,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         .enumerate()
         .map(|(k, l)| (ids[&(k as u64 + 2)], l.as_str()))
         .collect();
+    let mut last_poses = BTreeMap::new();
     let mut cloth = None;
     let mut crews: BTreeMap<Id, String> = BTreeMap::new();
     let mut busy = true;
@@ -920,6 +921,14 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                 copy.apply(&part).unwrap();
             }
             let t = copy.tree();
+            for (&id,&label) in &staged {
+                if !(label.starts_with("frame_") || label.starts_with("beam_")) {continue;}
+                let v=sim::ground::scene::xform_to(t,t.handle(id).unwrap(),t.handle(w.ground).unwrap()).or_else(|_| held_unstuck::carried_pose(t,id,w.ground)).unwrap();
+                if last_poses.insert(id,(v.pos,v.rot))!=Some((v.pos,v.rot)) {
+                    let [a,b,c,d]=v.rot.parts();
+                    println!("POSE {tag} {} {label} {} {} {} {a} {b} {c} {d}",tick-row.from,v.pos.x-x*1000,v.pos.y,v.pos.z-z*1000);
+                }
+            }
             for e in &part.effects {
                 for ev in e.events.iter().flatten() {
                     match ev.name.as_str() {

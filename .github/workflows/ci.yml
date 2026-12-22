@@ -24,6 +24,12 @@ jobs:
           result=0
           echo 'SCRIPTED STAGING'
           MOVE_FIRST=1 offsets || result=$?
-          echo 'ENTRY ONLY'
-          BAR_OPEN=1 offsets || result=$?
+          echo 'CENTRED'
+          CENTRE=1 MOVE_FIRST=1 offsets || result=$?
+          echo 'BEFORE'
+          cd ..
+          git switch --detach de723531dfe1a4479efaa7bc1680142a2e478965
+          git show "$GITHUB_SHA:v2/crates/worldd/tests/edit_served/member_variants.rs" >v2/crates/worldd/tests/edit_served/member_variants.rs
+          cd v2
+          offsets || result=$?
           exit "$result"
