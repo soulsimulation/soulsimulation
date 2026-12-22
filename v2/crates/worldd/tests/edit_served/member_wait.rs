@@ -2563,8 +2563,14 @@ fn i9363_restart_does_not_reissue_the_step_from_an_old_refusal() {
     crossed_decks("sheet-restart", false, CrossingCase::Restart);
 }
 
+#[test]
+fn i9363_a_sheet_made_private_cancels_the_clearance() {
+    crossed_decks("sheet-private", false, CrossingCase::Private);
+}
+
 #[derive(Clone, Copy)]
 enum CrossingCase {
+    Private,
     Work,
     Leave,
     Stop,
@@ -2716,7 +2722,7 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
                         && e.fields.contains_key(&5)
                 }) {
                     assert_eq!(event.fields[&1], builds[1].to_value());
-                    assert_eq!(effect.envelope.cause, Cause::Intent(join));
+                    assert_eq!(effect.envelope.cause, replica::effects::Cause::Intent(join));
                     out.push((effect.envelope.at, event.fields[&5].clone()));
                 }
             }
@@ -2728,6 +2734,33 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
         let sent = steps(before);
         assert_eq!(sent.len(), 1, "{tag} {sent:?}");
         assert!(flat(body_at(&w, worker), stood) >= 500_000);
+        if matches!(case, CrossingCase::Private) {
+            edit_more(
+                &w,
+                &socket,
+                author,
+                &[Op::Set {
+                    node: Ref::Node(ids[&13]),
+                    field: replica::who_may::F_ACCESS,
+                    to: Value::Uint(2),
+                }],
+            );
+            assert!(
+                replica::who_may::private_to(served_copy(&w).0.tree(), ids[&13], hands[3].soul)
+                    .is_some()
+            );
+            let here = body_at(&w, worker);
+            let since = logged_all(&w).len();
+            pass(&w, Duration::from_secs(2));
+            assert!(steps(since).is_empty());
+            assert_eq!(body_at(&w, worker), here);
+            assert!(
+                !waits_since(&w, since, builds[1])
+                    .iter()
+                    .any(|(_, v)| v.words.contains("passing the pickup place"))
+            );
+            return;
+        }
         if matches!(case, CrossingCase::Restart) {
             drop((hands, server));
             CLOCKS.lock().unwrap().remove(&w.dir);
