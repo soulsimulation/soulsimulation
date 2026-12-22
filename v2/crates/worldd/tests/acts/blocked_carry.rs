@@ -225,8 +225,18 @@ impl Clock {
     }
 
     fn with(blocked: bool, tick_us: u64, seated: bool) -> Self {
-        let store = Mem::default();
+        Self::resume(
+            blocked,
+            tick_us,
+            seated,
+            Mem::default(),
+            worldd::away::GONE_AFTER,
+        )
+    }
+
+    fn resume(blocked: bool, tick_us: u64, seated: bool, store: Mem, after: i64) -> Self {
         let mut cfg = Config::new(LINEAGE, 1);
+        cfg.gone_after = after;
         cfg.lockstep = true;
         cfg.measures = false;
         cfg.tick = Duration::from_micros(tick_us);
@@ -816,3 +826,120 @@ fn i9224_a_soul_seated_by_its_entry_under_a_load_is_named() {
 
 #[path = "crew_tick.rs"]
 mod crew_tick;
+
+#[test]
+fn i9372_both_clients_due_on_the_first_clock_tick() {
+    let mut failures = Vec::new();
+    for restart in [false, true] {
+        let store = Mem::default();
+        let run = || Clock::resume(false, 50_000, false, store.clone(), 1_000_000);
+        let mut clock = run();
+        let [(front, _), (back, _)] = positions();
+        clock
+            .run
+            .world
+            .events
+            .send(answers::Event::Presence(
+                1,
+                vec![(front, true), (back, true)],
+                true,
+            ))
+            .unwrap();
+        let made = clock.act(
+            1,
+            front,
+            "activity:propose",
+            ground(),
+            p(&[(1, Value::Text(name(&fullname(CARRY))))]),
+        );
+        let crew = clock.run.created(&made, CARRY);
+        for (tick, body, role) in [(3, front, "test:front"), (5, back, "test:back")] {
+            clock.act(
+                tick,
+                body,
+                "activity:join",
+                crew,
+                p(&[(1, Value::Text(name(role)))]),
+            );
+        }
+        clock.act(7, front, "activity:start", crew, BTreeMap::new());
+        clock.act(9, front, "carry:lift", crew, p(&[(1, plank().to_value())]));
+        clock.to(40);
+        let ready = audit(&clock, false, crew);
+        assert!(ready.legal_carried > 0 && ready.violations.is_empty());
+        clock
+            .run
+            .world
+            .events
+            .send(answers::Event::PresenceEnded(1))
+            .unwrap();
+        clock.to(59);
+        // A logged word immediately before the deadline ensures replay
+        // knows the exact last tick, even when everyone stands still.
+        clock
+            .run
+            .world
+            .events
+            .send(answers::Event::Presence(
+                2,
+                vec![(front, false), (back, false)],
+                true,
+            ))
+            .unwrap();
+        clock.to(60);
+        if restart {
+            clock.run.world.stop();
+            clock = run();
+        }
+        clock.to(100);
+        clock.run.world.stop();
+        let bytes = store.0.lock().unwrap().bytes.clone();
+        let mut r = fixture(false);
+        let mut gone = Vec::new();
+        let mut transfers = Vec::new();
+        for record in recover(&bytes).unwrap().records {
+            if sim::recorder::is_input(&record) {
+                continue;
+            }
+            let part = Part::read(&record).unwrap();
+            for e in &part.effects {
+                if e.events
+                    .iter()
+                    .flatten()
+                    .any(|ev| ev.name.as_str() == replica::activity::MEMBER_GONE)
+                {
+                    gone.push(e.envelope.at);
+                }
+                if let Body::Transfer(replica::effects::TransferRec::Leave { node, pose, .. }) =
+                    &e.body
+                    && *node == plank()
+                    && pose.frame.node == ground()
+                {
+                    transfers.push(e.envelope.at);
+                }
+            }
+            r.apply(&part).unwrap();
+        }
+        let t = r.tree();
+        let after = t
+            .handle(plank())
+            .and_then(|h| t.node(h))
+            .and_then(|n| n.parent());
+        println!(
+            "DEADLINE restart={restart} gone={gone:?} transfers={transfers:?} on_ground={} crew={}",
+            after == Some(ground()),
+            t.handle(crew).is_some()
+        );
+        if gone.len() != 2
+            || transfers.len() != 1
+            || after != Some(ground())
+            || t.handle(crew).is_some()
+        {
+            failures.push(restart);
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "bad departure, restarted = {failures:?}"
+    );
+}
