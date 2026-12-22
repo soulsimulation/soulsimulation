@@ -639,6 +639,16 @@ fn i9356_a_real_probe_stays_pending_while_a_stranger_enters_the_rest() {
     let (mut e, mut tree, mut c, act) = board_fixture(Some(away), 400_000, 0, 0, true, false);
     e = e.with_judges(true);
     let a = act.target.unwrap();
+    // The fixture joins both roles and writes grips at 5 s. Its proposer
+    // is the front carrier. Start on the next tick before asking for room.
+    e.activities.next = tree.next();
+    let begin = Ask {
+        soul: act.soul,
+        intent: Id::new(Scope([0x73; 16]), 103).unwrap(),
+        at: 5_050_000,
+    };
+    e.activities.start(&mut tree, &mut c, begin, a).unwrap();
+    assert!(e.activities.started(a));
     let hands = holds_on(&tree, a).unwrap();
     let outsider = c.ids().find(|&id| hands.of(id).is_none()).unwrap();
     let move_outsider = |c: &mut Controller, p| {
