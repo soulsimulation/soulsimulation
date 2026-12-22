@@ -8398,7 +8398,22 @@ impl Clock {
         };
         // The loads being carried, where their last samples have them: walkers keep apart from each (moving-group rule
         // 3), as the walkers' map learns a load's place only when it is set down or seated.
-        if let Some(e) = self.engine.as_ref() {
+        if let Some(e) = self.engine.as_mut() {
+            e.stop_stale_departures(self.replica.tree(), b, now, |id| {
+                self.open.get(&id).is_some_and(|o| !expired(o.expiry, now))
+            });
+            // The follower also has its own order. End it before motion
+            // only if that exact order still owns the other carrier.
+            self.carry_follows
+                .retain(|&(crew, body), (order, leg, ..)| {
+                    if leg.departure.is_none() || e.still_leading(crew, *leg) {
+                        return true;
+                    }
+                    if b.orders.open(body).is_some_and(|o| o.intent == *order) {
+                        crate::orders::end(b, body, sim::orders::DISPLACED, now);
+                    }
+                    false
+                });
             // An act may have ended a join after the previous place pass, even if the body joined again.
             b.retain_place_walks(|a, body, join| join.is_none_or(|id| e.join_current(a, body, id)));
             let walks = b.place_walks();
@@ -9054,7 +9069,7 @@ impl Clock {
         let mut acts = Vec::new();
         if let Some(e) = self.engine.as_mut() {
             for (ask, way) in std::mem::take(&mut self.ways_back) {
-                // #7793: a take-apart crew's own way, no lift's.
+                // #9356: the whole crew needs a checked route to a rest.
                 if ask.back_to.is_some() {
                     e.lay_way_back(&ask, way);
                     continue;
@@ -9175,10 +9190,20 @@ impl Clock {
                 Err(t) => self.end(a.id, |c| c.told(actor, sequence, a.body, &t)),
             }
         }
-        // A leave first kept this tick is said to be in progress at once: accepted, and answered when it goes through.
-        let kept = self.engine.as_mut().map(Engine::leaves_first_kept);
-        for id in kept.unwrap_or_default() {
-            self.leave_goes_on(id, now);
+        // Progress is transient. Clock::end suppresses it on the tick of
+        // the final answer. Never move the act's deadline or its expiry.
+        if let Some(e) = self.engine.as_mut() {
+            let interval = self.deadline.min(10_000_000);
+            for id in e.departures_due(now, interval, |id| {
+                self.open.get(&id).is_some_and(|o| !o.waiters.is_empty())
+            }) {
+                let Some(o) = self.open.get(&id) else {
+                    continue;
+                };
+                self.progress.retain(|p| p.0 != id);
+                self.progress
+                    .push((id, o.waiters.clone(), o.actor, o.sequence, interval, None));
+            }
         }
         // The ways the lifts asked for go to the way thread, each outstanding until it comes back, so lockstep waits
         // for it before the next tick as for every check.
@@ -9654,20 +9679,6 @@ impl Clock {
         self.deadlines.close(body, id);
         self.deadlines.open(body, id, due);
         self.note_with(id, ACT_DEADLINE, None, Some(due), now);
-    }
-
-    /// Kept leave `id` goes on (#7793): its asker is told so, with this act's own deadline from now, by which it is told
-    /// again ([`progress`]).
-    fn leave_goes_on(&mut self, id: Id, now: Micros) {
-        let Some(o) = self.open.get(&id) else {
-            return;
-        };
-        let (body, left) = (o.body, self.deadline);
-        let answer = (id, o.waiters.clone(), o.actor, o.sequence, left, None);
-        self.progress.retain(|p| p.0 != id);
-        self.progress.push(answer);
-        self.deadlines.close(body, id);
-        self.deadlines.open(body, id, now + left);
     }
 
     /// A form's run ended: an entry naming how (and for a walk that stalled, what blocked it: C21), then its intent's
@@ -11015,15 +11026,13 @@ impl Clock {
             };
             let (actor, sequence, body) = (o.actor, o.sequence, o.body);
             // A leave kept waiting for its safe moment (the fifth order) is answered when it goes through, never by
-            // the act's deadline: every held act runs again when what it waits for ends (`Engine::unhold`) or each tick
-            // (`Engine::reruns`), and is answered then. Its asker is told again that it is in progress, or the gateway
-            // takes a world that says nothing for one that has stopped and ends it `act.timed-out` (#7793).
+            // the act's deadline. Its deadline is dropped here, not set again: every held act runs again when what it
+            // waits for ends (`Engine::unhold`) or each tick (`Engine::reruns`), and is answered then.
             if self
                 .engine
                 .as_ref()
                 .is_some_and(|e| e.member_leave_pending(self.replica.tree(), id))
             {
-                self.leave_goes_on(id, now);
                 continue;
             }
             // A lift still waiting for its way (0.135 R2) is refused by name; the way, when it comes, is dropped.
@@ -19065,6 +19074,7 @@ mod standing_order_carry_tests {
     #[test]
     fn another_leg_of_the_same_join_refreshes_the_follow() {
         let leg = engine::Led {
+            departure: None,
             front: Id::new(Scope([0x73; 16]), 1).unwrap(),
             walk: Id::new(Scope([0x73; 16]), 2).unwrap(),
             turn: None,

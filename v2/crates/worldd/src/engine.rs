@@ -944,9 +944,9 @@ pub struct Engine {
     pub(crate) told_walks: BTreeMap<Id, (Vec3, Vec3, Micros)>,
     /// #7793: by take-apart crew, the places for laying its part down it has given up.
     pub(crate) lay_tries: BTreeMap<Id, LayTries>,
-    /// #7793: by take-apart crew, its way to where its part is laid.
+    /// #9356: by joined crew, its way to where its part is laid.
     pub(crate) lay_ways: BTreeMap<Id, LayWay>,
-    // A joined withdrawal's single approach to a rest while leave is pending.
+    // A joined pair's single approach to a rest while leave is pending.
     leave_walks: BTreeMap<Id, steps::LeaveWalk>,
     /// The crews whose take is on its track into their hands (#5067): their holds are said in the phase `souls:lift`
     /// until the track ends (`souls:lifted`), then `souls:carry`, the part in their hands.
@@ -1014,8 +1014,8 @@ pub struct Engine {
     /// Leaves taken that wait while bodies outside the crew stand where the carry they break off would set its load
     /// down (#7250), by intent: the crew.
     leave_waits: BTreeMap<Id, Id>,
-    /// The leaves kept for the first time, not yet said to be in progress ([`Engine::leaves_first_kept`]).
-    leaves_new: Vec<Id>,
+    /// When to tell each departing carrier that its request still waits for a safe rest.
+    departure_notice: BTreeMap<Id, Micros>,
     /// #6034: each crew's way with room for its part, those asked since the last call to [`Engine::routes_asked`], how
     /// many were ever asked, and whether nobody searches them (the way thread is gone).
     routes: route::Routes,
@@ -1144,6 +1144,8 @@ pub struct Engine {
 /// names one (walk parameter 3, the client's `carry to <bay> <slot>`) or goes to a pose of the carry's way (0.135 R2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Led {
+    /// Only the specific leg started to reach a rest for this parked leave.
+    pub(crate) departure: Option<Id>,
     pub front: Id,
     pub walk: Id,
     pub turn: Option<([i64; 2], [i64; 2])>,
@@ -1197,7 +1199,7 @@ pub fn on_plan(place: [i64; 2], h: [i64; 2]) -> [i64; 2] {
 /// up to this; one beyond is no heading.
 pub const HEADING_MOST: i64 = 1 << 40;
 
-/// How much narrower than a body the room is that a take-apart crew's way keeps for one standing beside it, µm (#7793):
+/// How much narrower than a body the room is that a joined crew's way keeps for one standing beside it, µm (#9356):
 /// what the search's own square of a carrier is wider than a body.
 const BODY_CLOSE: i64 = turn::BODY_HALF - sim::ground::HUMAN_RADIUS * 1000;
 
@@ -1206,7 +1208,7 @@ fn lay_body_half(size: replica::kinds::sizes::Size) -> i64 {
 }
 
 #[test]
-fn i7793_a_lay_route_accounts_for_each_bystanders_width() {
+fn i9356_a_lay_route_accounts_for_each_bystanders_width() {
     for size in replica::kinds::sizes::Size::ALL {
         assert_eq!(
             turn::BODY_HALF + lay_body_half(size),
@@ -1265,16 +1267,15 @@ pub struct WayAsk {
     pub front: [i64; 2],
     pub back: [i64; 2],
     pub to: [i64; 2],
-    /// Where the back goes, when the whole pose is asked for (#7793, a take-apart crew's way to where its part is
+    /// Where the back goes, when the whole pose is asked for (#9356, a joined crew's way to where its part is
     /// laid): `intent` is then the crew.
     pub back_to: Option<[i64; 2]>,
 }
 
-/// How many poses a take-apart crew's way may try (#7793): it goes round the assembly it takes down, a longer way than
-/// through a door, and nobody waits for its answer.
+/// Pose limit for an off-clock search to a supported rest beside the assembly.
 const LAY_BUDGET: usize = 20_000;
 
-/// #7793: a take-apart crew's way to where its part is laid.
+/// #9356: a joined crew's way to where its part is laid.
 pub(crate) struct LayWay {
     /// Each ask owns a fresh scene. A replacement at identical coordinates
     /// cannot use the result of a cancelled ask. Do not retain the scene.
@@ -4089,7 +4090,7 @@ impl Engine {
             stance_face: BTreeMap::new(),
             held: BTreeMap::new(),
             leave_waits: BTreeMap::new(),
-            leaves_new: Vec::new(),
+            departure_notice: BTreeMap::new(),
             routes: BTreeMap::new(),
             routes_asked: Vec::new(),
             ways_judged: BTreeMap::new(),
@@ -4256,7 +4257,7 @@ impl Engine {
         std::mem::take(&mut self.asked)
     }
 
-    /// A take-apart crew's way come back (#7793), or given up (`way` an error): kept for its next pass, dropped when it
+    /// A joined crew's way come back (#9356), or given up (`way` an error): kept for its next pass, dropped when it
     /// goes elsewhere by now. Whether `ask` was a crew's.
     pub fn lay_way_back(&mut self, ask: &WayAsk, way: Way) -> bool {
         let Some(back) = ask.back_to else {
@@ -4264,7 +4265,7 @@ impl Engine {
         };
         if let Some(l) = self.lay_ways.get_mut(&ask.intent)
             && l.to == (ask.to, back)
-            && (l.way.is_none() || !self.leave_walks.contains_key(&ask.intent))
+            && l.way.is_none()
             && l.asked.ptr_eq(&Arc::downgrade(&ask.fixed))
         {
             l.way = Some(way);
@@ -4289,7 +4290,7 @@ impl Engine {
         }
     }
 
-    /// #7793: asks, off the clock, for take-apart crew `crew`'s way with its part from its carriers' feet at `from` to
+    /// #7793: asks, off the clock, for joined crew `crew`'s way with its part from its carriers' feet at `from` to
     /// `to` (each its front and its back), past the ground's fixed things, the parts seated on it and every body on it
     /// that is not of the crew, each where it stands now.
     pub(crate) fn ask_lay_way(
@@ -4308,6 +4309,10 @@ impl Engine {
         let (fixed, _) =
             fixed_seated(tree, &self.loads, ground).map_err(|e| refusal("carry-geometry", e))?;
         let hands = self.activities.members(crew).unwrap_or(&[]);
+        // These static boxes only guide the off-clock approach. Their
+        // widths compensate for the carrier square in the search. The live
+        // joint checks the actual height, radius, hand reach and swept
+        // material on every step, including the first. Rest is checked again.
         let floor = (from.0.y + from.1.y) / 2;
         let (mut quads, mut heights) = (Vec::new(), Vec::new());
         for m in c.bodies() {
@@ -5249,11 +5254,6 @@ impl Engine {
                     self.keep_parked_leave(&mut tree, request, a, now)?;
                     return Ok(());
                 }
-                // #9340: the joined order still owns both hands until a
-                // withdrawal rests. Only the interrupted crew may move.
-                if self.withdrawal_leave(&tree, activity, a) {
-                    return self.holder_leave_step(live, c, slots, town, activity, a, None, now);
-                }
                 // 0.135 C3: a carrier's leave breaks the carry off; its load is set down where it is (a lift's track
                 // ended by name and gone back down, #5067). A side carrier's with the load's crew left does not (C5).
                 // A leave B18 would refuse (`support.none`, `support.holders`: a part its crew holds up) changes nothing
@@ -5294,12 +5294,18 @@ impl Engine {
                     self.collect(Some((a.id, a.soul)));
                     return Ok(());
                 }
+                if self.joined_leave(&tree, activity, a) {
+                    return self.holder_leave_step(live, c, slots, town, activity, a, None, now);
+                }
                 self.leave_waits.remove(&a.id);
                 self.waiting_said.remove(&activity);
                 let said = self.activities.stream.len();
                 // #9201: what the leaver of a joined build's crew carried, and where it goes, as the leave finds them.
                 let carried = (activity != request)
-                    .then(|| self.carried_way(&tree, activity))
+                    .then(|| {
+                        self.carried_way(&tree, activity)
+                            .or_else(|| self.released_way(&tree, activity, a))
+                    })
                     .flatten();
                 self.carrier_leaves(
                     c,
@@ -8228,11 +8234,11 @@ impl Engine {
             carry.load = carry.load.at_height(here.0.y, floor);
             carry.check_released_box(tr, &self.entries, here.1);
         }
-        // A pending withdrawal leave still has two real joined
+        // A pending joined leave still has its required
         // carriers. Keep their actual offset and restart only the walk
         // to a safe rest. An incomplete crew uses normal #7270 recovery.
         if let (Some(floor), Some(slots)) = (floor, voluntary)
-            && self.resume_withdrawal(tr, c, slots, &mut carry, (here, floor), now)
+            && self.resume_joined_leave(tr, c, slots, &mut carry, (here, floor), now)
         {
             self.carries.insert(activity, carry);
             return;
@@ -13576,6 +13582,7 @@ impl Engine {
             self.led.insert(
                 a,
                 Led {
+                    departure: None,
                     front: body,
                     walk: intent,
                     turn,
@@ -15747,6 +15754,7 @@ mod out_from_tests {
         );
         // The span its ends keep follows: kept beyond on the walk out, eased back in on the next.
         let led = |out_from: i64, out: i64| Led {
+            departure: None,
             front: Id::new(replica::ids::Scope([1; 16]), 1).expect("an id"),
             walk: Id::new(replica::ids::Scope([1; 16]), 2).expect("an id"),
             turn: None,

@@ -4252,6 +4252,10 @@ impl Bodies {
         }
     }
 
+    pub(crate) fn walking_to(&self, crew: Id, body: Id, join: Id, goal: Vec3) -> bool {
+        matches!(self.place_moves.get(&(crew,body)),Some(&(id,to,true,_)) if id==join && to==goal)
+    }
+
     /// End a withdrawn place walk only while it still owns the body. Another order may have replaced it.
     pub(crate) fn retain_place_walks(&mut self, keep: impl Fn(Id, Id, Option<Id>) -> bool) {
         self.place_moves.retain(|&(a, body), (id, _, joined, _)| {
