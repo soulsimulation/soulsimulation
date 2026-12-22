@@ -8773,7 +8773,16 @@ impl Engine {
                 }),
                 here,
             ) {
-                w.speed = crate::assembly::pace(at, w.to, span);
+                let target = crate::assembly::pace(at, w.to, span);
+                eprintln!(
+                    "PACE now={now} body={} span={span} previous={} candidate={target} at={at:?} to={:?}",
+                    show(w.body),
+                    w.speed,
+                    w.to
+                );
+                if std::env::var_os("OLD_PACE").is_none() {
+                    w.speed = target;
+                }
             }
             if self
                 .asm
