@@ -175,13 +175,22 @@ pub fn watch(
     std::thread::Builder::new()
         .name("sleep".into())
         .spawn(move || {
-            let mut spell = Spell::new(awake_after(&socket, &name, took_us));
+            let started=awake_after(&socket, &name, took_us);
+            eprintln!("TRACE daemon {started:?}");
+            let mut spell = Spell::new(started);
+            let mut k=0;
             loop {
                 std::thread::sleep(LOOK);
                 let (still, next, records) = quiet.read();
                 // The world's time (O10): its due times are on it, not on the machine's clock.
                 let t = clock.now_us();
-                if !spell.look(still, next, t) {
+                k+=1;
+                let enough=spell.look(still,next,t);
+                if k<=5 || enough {
+                    eprintln!("TRACE watch {k} published={} still={still} next={next:?} records={records} alarm={:?} sleep={enough}", quiet.published.load(std::sync::atomic::Ordering::SeqCst),spell.alarm);
+                }
+                quiet.observed.store(true,std::sync::atomic::Ordering::SeqCst);
+                if !enough {
                     continue;
                 }
                 // #5487: no alarm is set, and so no sleep, while its copy off the machine is behind.

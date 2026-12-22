@@ -1588,6 +1588,10 @@ impl Config {
 /// each run of ticks, and `worldd serve`'s sleep watch reads it (`supervisor::sleep::may_sleep`).
 #[derive(Debug)]
 pub struct Quiet {
+    pub observed: std::sync::atomic::AtomicBool,
+    pub published: std::sync::atomic::AtomicBool,
+    first: std::sync::atomic::AtomicBool,
+    withheld: bool,
     still: std::sync::atomic::AtomicBool,
     /// The earliest due time over the world's due lists (world time, µs), `i64::MAX` for none.
     next: std::sync::atomic::AtomicI64,
@@ -1598,6 +1602,10 @@ pub struct Quiet {
 impl Default for Quiet {
     fn default() -> Quiet {
         Quiet {
+            observed: Default::default(),
+            published: Default::default(),
+            first: Default::default(),
+            withheld: std::env::var_os("WORLDD_TRIAL_WATCH_FIRST").is_some(),
             still: std::sync::atomic::AtomicBool::new(false),
             next: std::sync::atomic::AtomicI64::new(i64::MAX),
             records: std::sync::atomic::AtomicU64::new(0),
@@ -1608,6 +1616,18 @@ impl Default for Quiet {
 impl Quiet {
     fn set(&self, still: bool, next: Option<Micros>, records: u64) {
         use std::sync::atomic::Ordering::SeqCst;
+        if !self.first.swap(true, SeqCst) {
+            eprintln!(
+                "TRACE first clock still={still} next={next:?} records={records} held={}",
+                self.withheld
+            );
+        }
+        if self.withheld && !self.observed.load(SeqCst) {
+            return;
+        }
+        if !self.published.swap(true, SeqCst) {
+            eprintln!("TRACE first publication still={still} next={next:?} records={records}");
+        }
         self.records.store(records, SeqCst);
         self.next.store(next.unwrap_or(i64::MAX), SeqCst);
         self.still.store(still, SeqCst);
