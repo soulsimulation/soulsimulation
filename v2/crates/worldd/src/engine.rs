@@ -71,6 +71,9 @@ mod lift_room;
 mod lowering;
 pub(crate) use lowering::LandingProof;
 mod named;
+mod occupied;
+pub(crate) use occupied::changes_material;
+mod penetration;
 mod raise;
 mod route;
 /// The steps a joined activity's members are given, from its entry and the world (the fifth order).

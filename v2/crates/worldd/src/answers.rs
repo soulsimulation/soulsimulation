@@ -2809,6 +2809,23 @@ fn outside_lowering(
     Ok(())
 }
 
+// An ordinary active carry is omitted from the walking map. Check the
+// actual edited shapes at the same commit as the bodies and claims.
+fn outside_carries(
+    engine: Option<&engine::Engine>,
+    live: &Replica,
+    effects: &[Effect],
+) -> Result<(), Refused> {
+    let Some(e) = engine else { return Ok(()) };
+    if !e.active_loads() || !engine::changes_material(effects) {
+        return Ok(());
+    }
+    let mut preview = live.frozen();
+    applied(&mut preview, effects.to_vec()).map_err(edit_lowering)?;
+    e.clear_of_loads(live.tree(), preview.tree(), effects)
+        .map_err(edit_lowering)
+}
+
 fn edit_lowering(r: Refusal) -> Refused {
     Refused {
         op: None,
@@ -5765,7 +5782,13 @@ impl Clock {
                             .map_or(&self.structure, |u| &u.structure)
                             .check(live.tree(), list)
                             .map_err(refused)?;
-                        crate::undo::judge(&guard, &classes, &sizes, &bodies)
+                        crate::undo::judge(&guard, &classes, &sizes, &bodies)?;
+                        if let Some(engine) = self.engine.as_ref() {
+                            engine
+                                .clear_of_loads(live.tree(), preview.tree(), list)
+                                .map_err(edit_lowering)?;
+                        }
+                        Ok(())
                     };
                     let r = if redo {
                         history.redo(replica, &world, actor, now, &mut rule)
@@ -5944,7 +5967,7 @@ impl Clock {
                         .map(|b| buildsafe::judged(souls.clone(), &buildsafe::moving(b)));
                     let current_classes = self.bodies.as_ref().map(Bodies::classes);
                     let mut check = || {
-                        sim::edit::check_guarded_classes(
+                        sim::edit::check_guarded_classes_with(
                             &self.replica,
                             &mut reserved,
                             &c,
@@ -5953,6 +5976,7 @@ impl Clock {
                             structure,
                             current_classes.as_ref().unwrap_or(&classes),
                             &self.timed,
+                            |live, effects| outside_carries(self.engine.as_ref(), live, effects),
                         )
                     };
                     match (&mut self.bodies, maps) {
@@ -5998,7 +6022,7 @@ impl Clock {
                     self.closed.holds(t, parent)
                 });
                 let mut commit = || {
-                    sim::edit::commit_guarded_classes(
+                    sim::edit::commit_guarded_classes_with(
                         &mut self.replica,
                         &mut reserved,
                         &c,
@@ -6007,6 +6031,7 @@ impl Clock {
                         structure,
                         current_classes.as_ref().unwrap_or(&classes),
                         &self.timed,
+                        |live, effects| outside_carries(self.engine.as_ref(), live, effects),
                     )
                 };
                 let done = match (&mut self.bodies, maps) {

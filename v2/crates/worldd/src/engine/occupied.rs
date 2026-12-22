@@ -1,0 +1,241 @@
+//! An ordinary carry is absent from the walkers' map. Only creator
+//! material writes need this additional check at commit. Lowerings,
+//! including prepared transfers, keep their existing separate checks.
+use super::*;
+use replica::effects::{Body, Change, TransferRec};
+use replica::kinds::solid::{F_SOLIDS, corners, row_corners};
+use sim::ground::scene::{F_SLOTS, Xform, carried, xform_to};
+
+type Points = [Vec3; 8];
+
+fn changed(effects: &[Effect], mut visit: impl FnMut(Id, bool)) {
+    for effect in effects {
+        match &effect.body {
+            Body::Transfer(TransferRec::Leave { node, .. }) => visit(*node, true),
+            Body::Changes(rows) => {
+                for row in rows {
+                    match &row.change {
+                        Change::Reparent { node, .. } => visit(*node, true),
+                        Change::Motion(h) => visit(h.node, true),
+                        Change::Create { node, fields, .. } if fields.contains_key(&F_SOLIDS) => {
+                            visit(*node, false)
+                        }
+                        Change::Set { node, field, .. } | Change::Rows { node, field, .. }
+                            if matches!(*field, F_SLOTS | F_SOLIDS) =>
+                        {
+                            visit(*node, *field == F_SLOTS)
+                        }
+                        _ => (),
+                    }
+                }
+            }
+            _ => (),
+        }
+    }
+}
+
+pub(crate) fn changes_material(effects: &[Effect]) -> bool {
+    let mut any = false;
+    changed(effects, |_, _| any = true);
+    any
+}
+
+fn occupied() -> Refusal {
+    refusal(
+        "carry.occupied",
+        "A carried load occupies this place. Move the edit clear or wait for the crew to pass.",
+    )
+}
+
+/// Find the fixed material actually moved or added by the edit. A
+/// changed field affects its own rows only. A changed slot or pose can
+/// move every descendant. Track visits so nested edits share one walk.
+fn affected(tree: &Tree, effects: &[Effect]) -> BTreeSet<Id> {
+    let mut roots = Vec::new();
+    let mut visit = BTreeSet::new();
+    let mut nodes = BTreeSet::new();
+    changed(effects, |id, descend| {
+        if descend {
+            roots.push(id);
+        } else {
+            nodes.insert(id);
+        }
+    });
+    while let Some(id) = roots.pop() {
+        if !visit.insert(id) {
+            continue;
+        }
+        nodes.insert(id);
+        if let Some(children) = tree.handle(id).and_then(|h| tree.children(h)) {
+            roots.extend(
+                children
+                    .iter()
+                    .filter_map(|h| tree.node(*h).map(|n| n.id())),
+            );
+        }
+    }
+    nodes
+}
+
+fn fixed(tree: &Tree, id: Id, frame: Id) -> R<Vec<Points>> {
+    let Some(mut h) = tree.handle(id) else {
+        return Ok(Vec::new());
+    };
+    let root = h;
+    let Some(rows) = tree.node(h).and_then(|n| n.fields().get(&F_SOLIDS)) else {
+        return Ok(Vec::new());
+    };
+    let Some(to) = tree.handle(frame) else {
+        return Ok(Vec::new());
+    };
+    while h != to {
+        if carried(tree, h) {
+            return Ok(Vec::new());
+        }
+        let Some(parent) = tree
+            .node(h)
+            .and_then(|n| n.parent())
+            .and_then(|n| tree.handle(n))
+        else {
+            return Ok(Vec::new());
+        };
+        h = parent;
+    }
+    let x = xform_to(tree, root, to).map_err(|_| occupied())?;
+    boxes(rows, x)
+}
+
+fn boxes(rows: &Value, x: Xform) -> R<Vec<Points>> {
+    let Value::Array(list) = rows else {
+        return Err(occupied());
+    };
+    list.iter()
+        .map(|r| row_corners(r, x.pos, x.rot).map_err(|_| occupied()))
+        .collect()
+}
+
+impl Engine {
+    pub(crate) fn active_loads(&self) -> bool {
+        self.carries.values().any(|c| !c.lowering())
+    }
+
+    pub(crate) fn clear_of_loads(&self, live: &Tree, preview: &Tree, effects: &[Effect]) -> R<()> {
+        if !self.active_loads() {
+            return Ok(());
+        }
+        let touched = affected(preview, effects);
+        if touched.is_empty() {
+            return Ok(());
+        }
+        let mut frames = BTreeMap::new();
+        for carry in self.carries.values().filter(|c| !c.lowering()) {
+            let frame = live
+                .handle(carry.activity)
+                .and_then(|h| live.node(h))
+                .and_then(|n| n.parent())
+                .ok_or_else(occupied)?;
+            let additions = match frames.entry(frame) {
+                std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
+                std::collections::btree_map::Entry::Vacant(e) => {
+                    let mut added = Vec::new();
+                    for &id in &touched {
+                        let now = fixed(preview, id, frame)?;
+                        if now.is_empty() {
+                            continue;
+                        }
+                        let old = fixed(live, id, frame)?;
+                        added.extend(now.into_iter().filter(|s| !old.contains(s)));
+                    }
+                    e.insert(added)
+                }
+            };
+            if additions.is_empty() {
+                continue;
+            }
+            for held in self.held_material(live, carry, frame)? {
+                for added in additions.iter() {
+                    if super::penetration::intersects(&held, added) != Some(false) {
+                        return Err(occupied());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Engine {
+    fn held_material(&self, live: &Tree, carry: &Carry, frame: Id) -> R<Vec<Points>> {
+        let node = |id| {
+            live.handle(id)
+                .and_then(|h| live.node(h))
+                .ok_or_else(occupied)
+        };
+        let part = node(carry.board)?;
+        if part.parent() != Some(carry.activity) || part.slot() != Some(sim::activity::carry::SLOT)
+        {
+            return Err(occupied());
+        }
+        let slot = part.place().ok_or_else(occupied)?;
+        let crew = node(carry.activity)?.place().ok_or_else(occupied)?;
+        let mut poses = vec![Xform {
+            pos: crew.position,
+            rot: crew.orientation,
+        }];
+        if let Some(s) = carry.staged {
+            let (p, q) = s.sample;
+            let f = xform_to(
+                live,
+                live.handle(carry.ground).ok_or_else(occupied)?,
+                live.handle(frame).ok_or_else(occupied)?,
+            )
+            .map_err(|_| occupied())?;
+            poses.push(Xform {
+                pos: f.point(p).map_err(|_| occupied())?,
+                rot: f.rot.then(q).map_err(|_| occupied())?,
+            });
+        }
+        let recorded = part.fields().get(&F_SOLIDS);
+        if matches!(recorded,Some(Value::Array(rows)) if rows.is_empty()) {
+            return Ok(Vec::new());
+        }
+        let kind = part.kind().as_str();
+        let exact = replica::kinds::defined::entry_named(live, kind);
+        let entry = exact.as_ref().or_else(|| {
+            self.entries
+                .obj()?
+                .iter()
+                .map(|(_, e)| e)
+                .find(|e| e.get("kind").and_then(Json::str) == Some(plain(kind)))
+        });
+        let from_entry = entry
+            .map(sim::ground::scene::solids_for_entry)
+            .transpose()
+            .map_err(|_| occupied())?
+            .flatten();
+        let rows = recorded.or(from_entry.as_ref()).ok_or_else(occupied)?;
+        // A single exact row derived from an odd bound loses 0.5 mm
+        // at either end. Only the recognized box occupies that strip.
+        let half = carry.load.half;
+        let full = Some(rows) == from_entry.as_ref()
+            && (half.x % 1000 != 0 || half.z % 1000 != 0)
+            && entry.is_some_and(|e| {
+                e.get("geometry")
+                    .is_some_and(|g| g.get("solids_mm").is_none())
+                    && Load::of(e)
+                        .is_ok_and(|load| load.half == half && load.middle == carry.load.middle)
+            });
+        let mut out = Vec::new();
+        for pose in poses {
+            let x = Xform {
+                pos: pose.point(slot.position).map_err(|_| occupied())?,
+                rot: pose.rot.then(slot.orientation).map_err(|_| occupied())?,
+            };
+            out.extend(boxes(rows, x)?);
+            if full {
+                out.push(corners(carry.load.middle, half, x.pos, x.rot).map_err(|_| occupied())?);
+            }
+        }
+        Ok(out)
+    }
+}
