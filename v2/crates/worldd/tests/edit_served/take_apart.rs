@@ -68,6 +68,7 @@ fn open(w: &Seeded, hands: &mut [Hand], site: Id, kind: &str) -> Id {
 }
 
 enum BeforeJoining {
+    Rails,
     Clear,
     CoveredPile,
     PrivateFrames,
@@ -82,16 +83,26 @@ impl Yard {
         let d = scratch(tag);
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let kinds = root.join("content/kinds");
-        let plan = kinds.join("construction/deck_single.json");
+        let rails = matches!(before, BeforeJoining::Rails);
+        let plan = kinds.join(if rails {
+            "carpentry/shade_site.json"
+        } else {
+            "construction/deck_single.json"
+        });
         let hash = replica::encode::to_hex(&replica::ids::sha256(&std::fs::read(&plan).unwrap()));
         let plan = pinned(&plan, &hash);
         let slots = plan.get("slots").unwrap().obj().unwrap();
         let entries = d.join("entries");
         std::fs::create_dir(&entries).unwrap();
-        for f in std::fs::read_dir(kinds.join("construction")).unwrap() {
-            let f = f.unwrap().path();
-            if f.extension().is_some_and(|x| x == "json") {
-                std::fs::copy(&f, entries.join(f.file_name().unwrap())).unwrap();
+        for family in ["construction", "carpentry"]
+            .into_iter()
+            .take(if rails { 2 } else { 1 })
+        {
+            for f in std::fs::read_dir(kinds.join(family)).unwrap() {
+                let f = f.unwrap().path();
+                if f.extension().is_some_and(|x| x == "json") {
+                    std::fs::copy(&f, entries.join(f.file_name().unwrap())).unwrap();
+                }
             }
         }
         std::fs::copy(
@@ -113,9 +124,22 @@ impl Yard {
         let s = serve_clocked(&w, &socket);
         s.line("listening ", 120);
         let (_, rules) = served_copy(&w);
-        let bay = on_ground(&w, &rules, "mars:deck_single", (x * 1000, z * 1000));
+        let bay = on_ground(
+            &w,
+            &rules,
+            if rails {
+                "mars:shade_site"
+            } else {
+                "mars:deck_single"
+            },
+            (x * 1000, z * 1000),
+        );
         let mut ops = vec![bay];
-        let mut rows = staging(slots, &root, true);
+        let mut rows = staging(slots, &root, !rails);
+        // A partial shade, with just its two bents and rails.
+        if rails {
+            rows.retain(|r| r.0 != "cloth");
+        }
         for r in &mut rows {
             // Clear of where the four stand before they take the bay down.
             if r.0 == "sheet_1_1" {
@@ -140,7 +164,11 @@ impl Yard {
                 .map(|(i, r)| (r.0.clone(), ids[&(i as u64 + 2)], at(r.1, r.2)))
                 .collect()
         };
-        let (frames, beams) = (named("frame"), named("beam"));
+        let (frames, beams) = if rails {
+            (named("bent"), named("rail"))
+        } else {
+            (named("frame"), named("beam"))
+        };
         let mut hands: Vec<Hand> = w
             .souls
             .iter()
@@ -781,4 +809,16 @@ fn i9340_one_carrier_leaves_after_a_restart_while_the_original_pile_is_blocked()
     assert_eq!(where_is(&y.w, block).0, Some(y.w.ground));
     assert_eq!(where_is(&y.w, beam).0, Some(y.w.ground));
     assert!(who(&y.w, y.apart).contains(&y.bodies[ks[1]]));
+}
+
+/// #9340: the same two grips on an unrelated structure.
+#[test]
+fn i9340_a_rail_is_supported_until_its_carrier_can_leave() {
+    let mut y = Yard::prepare("leave-rail", BeforeJoining::Rails);
+    assert_eq!(y.beams.len(), 2);
+    let (rail, crew, ks) = y.in_hands(0);
+    y.leave(&ks[..1], crew, rail, false);
+    let (on, slot, p) = where_is(&y.w, rail);
+    assert_eq!((on, slot, p.y), (Some(y.w.ground), None, 0));
+    assert_eq!(joints_at(&y.w, rail), 0);
 }

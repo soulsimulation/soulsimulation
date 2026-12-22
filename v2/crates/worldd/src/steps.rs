@@ -621,6 +621,30 @@ type Carried<'a> = (&'a Carry, &'a [Member], (Id, u64));
 
 type Place = (Id, Id, Id, Id, Vec3, Quat);
 
+impl LayWay {
+    /// Follow each checked pose on an admitted way, both for a return
+    /// to the pile and for a joined approach to a rest before leaving.
+    fn toward(&mut self, front: Vec3, at: Vec3, face: Quat) -> R<(Vec3, Quat)> {
+        let Some(Ok(Some(way))) = &self.way else {
+            return Ok((at, face));
+        };
+        let on = |(f, _): &([i64; 2], [i64; 2])| Vec3::new(f[0], front.y, f[1]);
+        while way
+            .get(self.next)
+            .is_some_and(|p| apart(front, on(p)) <= crate::bodies::ON_PLACE)
+        {
+            self.next += 1;
+        }
+        Ok(match way.get(self.next) {
+            Some(p) => {
+                let axis = [p.0[0] - p.1[0], p.0[1] - p.1[1]];
+                (on(p), sim::activity::carry::yaw_toward(axis)?)
+            }
+            None => (at, face),
+        })
+    }
+}
+
 /// A single short approach under the original joins. The parked leave,
 /// never a cached destination, is what authorizes it.
 pub(super) struct LeaveWalk {
@@ -4762,8 +4786,31 @@ impl Engine {
         {
             return false;
         }
+        if !tree
+            .handle(carry.board)
+            .and_then(|h| tree.node(h))
+            .is_some_and(|n| {
+                n.parent() == Some(crew)
+                    && n.slot() == Some(sim::activity::carry::SLOT)
+                    && n.place().is_some_and(|p| {
+                        self.loads
+                            .for_kind(n.kind().as_str())
+                            .is_some_and(|l| l.held_at(p.position, p.orientation).is_ok())
+                    })
+            })
+            || !tree
+                .handle(crew)
+                .and_then(|h| tree.node(h))
+                .is_some_and(|n| {
+                    n.parent() == Some(carry.ground)
+                        || sim::activity::carry::node_frame(tree, crew, carry.ground).is_some()
+                })
+        {
+            return false;
+        }
         let hands = self.reaches(tree, c, slots, crew);
-        if crate::assembly::out_of_reach(&hands, here).is_err()
+        if hands.len() != 2
+            || crate::assembly::out_of_reach(&hands, here).is_err()
             || ![front, back].iter().all(|m| {
                 self.follower_join(tree, m.body, m.soul) == Some((crew, m.intent))
                     && hands.iter().any(|g| g.body == m.body)
@@ -4772,10 +4819,13 @@ impl Engine {
             return false;
         }
         let foot = |m: &Member| {
-            stands(c, m.body)
-                .ok()
-                .filter(|(ground, p)| *ground == carry.ground && p.y == floor)
-                .map(|(_, p)| p)
+            let body = c.body(m.body)?;
+            (body.pose.frame.node == carry.ground
+                && body.pose.frame.slot.is_none()
+                && matches!(body.pose.support, replica::pose::Support::Surface { .. }))
+            .then(|| feet(body))
+            .flatten()
+            .filter(|p| p.y == floor)
         };
         let (Some(f), Some(k)) = (foot(front), foot(back)) else {
             return false;
@@ -4846,6 +4896,9 @@ impl Engine {
             return Err(wait());
         }
         let (ground, front) = stands(c, m.body)?;
+        if ground != self.carries[&crew].ground {
+            return Err(wait());
+        }
         let back = stands_on(tree, c, ground, k.body)?;
         let grips = self.reaches(tree, c, &b.slots, crew);
         if !members
@@ -4877,7 +4930,7 @@ impl Engine {
         if let Some((to, behind)) = state.goal {
             let way = self
                 .lay_ways
-                .get(&crew)
+                .get_mut(&crew)
                 .filter(|l| l.to == ([to.x, to.z], [behind.x, behind.z]));
             if apart(front, to) <= skills::route::AT_SPOT {
                 state.goal = None;
@@ -4887,13 +4940,16 @@ impl Engine {
                     return Ok(None);
                 }
             } else if now - state.since >= LED_SAID
-                || way.is_none_or(|w| matches!(w.way, Some(Err(_))))
+                || way.as_ref().is_none_or(|w| matches!(w.way, Some(Err(_))))
             {
                 state.goal = None;
                 state.since = now;
                 self.lay_ways.remove(&crew);
                 return Err(wait());
-            } else if way.is_some_and(|w| w.way.is_some()) {
+            } else if let Some(way) = way.filter(|w| w.way.is_some()) {
+                let axis = [to.x - behind.x, to.z - behind.z];
+                let (to, face) = way.toward(front, to, sim::activity::carry::yaw_toward(axis)?)?;
+                check_delta(front, to)?;
                 // take_places_facing retains this exact grant when the
                 // todo is repeated. Never replace a different order.
                 if in_flight {
@@ -4908,8 +4964,6 @@ impl Engine {
                 {
                     return Err(wait());
                 }
-                let axis = [to.x - behind.x, to.z - behind.z];
-                let face = sim::activity::carry::yaw_toward(axis)?;
                 let params = BTreeMap::from([(CREW_WALK, crew.to_value())]);
                 if let Some(r) = self.bound(tree, m.body, "carry:walk", Some(ground), &params) {
                     return Err(r);
@@ -5495,6 +5549,15 @@ impl Engine {
     /// the same part as its answer.
     pub fn kept_leave_ended(&mut self, live: &Tree, intent: Id, now: Micros) -> Vec<Effect> {
         self.kept_leaves.remove(&intent);
+        // A second request, even by the same crew, must plan from its
+        // current pose. A result still in flight has no way to complete.
+        self.leave_walks.retain(|a, w| {
+            if w.intent != intent {
+                return true;
+            }
+            self.lay_ways.remove(a);
+            false
+        });
         self.leave_said.remove(&intent);
         for acts in self.held.values_mut() {
             acts.retain(|a| a.id != intent);
@@ -6381,23 +6444,7 @@ impl Engine {
                 self.next_lay_place(crew, tried, Some(r));
                 return Ok(None);
             }
-            Some(Ok(None)) => (at, face),
-            Some(Ok(Some(way))) => {
-                let on = |(f, _): &([i64; 2], [i64; 2])| Vec3::new(f[0], front.y, f[1]);
-                while way
-                    .get(l.next)
-                    .is_some_and(|p| apart(front, on(p)) <= crate::bodies::ON_PLACE)
-                {
-                    l.next += 1;
-                }
-                match way.get(l.next) {
-                    Some(p) => {
-                        let axis = [p.0[0] - p.1[0], p.0[1] - p.1[1]];
-                        (on(p), sim::activity::carry::yaw_toward(axis)?)
-                    }
-                    None => (at, face),
-                }
-            }
+            Some(Ok(_)) => l.toward(front, at, face)?,
         };
         check_delta(front, at)?;
         let params = BTreeMap::from([(CREW_WALK, crew.to_value())]);

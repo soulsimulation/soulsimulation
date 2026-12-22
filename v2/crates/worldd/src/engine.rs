@@ -1188,6 +1188,9 @@ const LAY_BUDGET: usize = 20_000;
 
 /// #7793: a take-apart crew's way to where its part is laid.
 pub(crate) struct LayWay {
+    /// Each ask owns a fresh scene. A replacement at identical coordinates
+    /// cannot use the result of a cancelled ask. Do not retain the scene.
+    asked: std::sync::Weak<Fixed>,
     /// Where its front and its back go.
     pub(crate) to: ([i64; 2], [i64; 2]),
     /// None while it is searched, off the clock.
@@ -3935,6 +3938,7 @@ impl Engine {
         };
         if let Some(l) = self.lay_ways.get_mut(&ask.intent)
             && l.to == (ask.to, back)
+            && l.asked.ptr_eq(&Arc::downgrade(&ask.fixed))
         {
             l.way = Some(way);
         }
@@ -3989,10 +3993,12 @@ impl Engine {
         }
         let xz = |v: Vec3| [v.x, v.z];
         let to = (xz(to.0), xz(to.1));
+        let fixed = Arc::new(fixed.seen_from(floor).with(&quads, &heights));
+        let asked = Arc::downgrade(&fixed);
         self.asked.push(WayAsk {
             intent: crew,
             load,
-            fixed: Arc::new(fixed.seen_from(floor).with(&quads, &heights)),
+            fixed,
             front: xz(from.0),
             back: xz(from.1),
             to: to.0,
@@ -4002,6 +4008,7 @@ impl Engine {
         self.lay_ways.insert(
             crew,
             LayWay {
+                asked,
                 to,
                 way: None,
                 next,
