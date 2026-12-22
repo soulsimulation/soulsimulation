@@ -621,7 +621,49 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
         let rest = Vec3::new(paused.0.x, 0, paused.0.z);
         assert_eq!(where_is(&y.w, stock), (Some(y.w.ground), None, rest));
         assert_eq!(tree_members(&y.w, crew), Some(2));
-        assert_eq!(body_at(&y.w, body), paused.1[1]);
+        let stopped = body_at(&y.w, body);
+        let (copy, _) = served_copy(&y.w);
+        let tree = copy.tree();
+        let n = tree.node(tree.handle(stock).unwrap()).unwrap();
+        let at = n.place().unwrap();
+        let boxes = replica::kinds::solid::now(n.fields(), at.position, at.orientation).unwrap();
+        let places = [0, 5, 6].map(|i| body_at(&y.w, body_of(&y.w, y.hands[i].soul)));
+        let radius = sim::ground::HUMAN_RADIUS * 1000;
+        println!(
+            "outline at {:?}, feet {places:?}, radius {radius}, solids {}",
+            at,
+            boxes.len()
+        );
+        for b in &boxes {
+            println!("ring {:?} y {}..{}", b.ring, b.y0, b.y1);
+        }
+        let mut last = paused.1[1];
+        for p in logged_all(&y.w) {
+            let Some(Value::Uint(t)) = p.rest.get(&answers::TICK) else {
+                continue;
+            };
+            if *t as i64 * TICK_US <= began {
+                continue;
+            }
+            if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+                for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    if id == body && last != pose.position {
+                        println!("departure {t} moves {:?} to {:?}", last, pose.position);
+                        last = pose.position;
+                    }
+                }
+            }
+            for e in &p.effects {
+                for ev in e
+                    .events
+                    .iter()
+                    .flatten()
+                    .filter(|ev| ev.name.as_str().contains("carry"))
+                {
+                    println!("departure {t} {} {:?}", ev.name.as_str(), ev.fields.get(&3));
+                }
+            }
+        }
         assert_eq!(body_at(&y.w, body_of(&y.w, y.hands[6].soul)), paused.1[2]);
         assert!(pending(&y).is_empty());
         assert!(
@@ -649,7 +691,7 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
             );
             pass(&y.w, Duration::from_secs(5));
             assert_eq!(where_is(&y.w, stock), (Some(y.w.ground), None, rest));
-            check_left(&y, crew, stock, body, paused.1[1]);
+            check_left(&y, crew, stock, body, stopped);
             let mut gone = 0;
             for e in logged_all(&y.w).iter().flat_map(|p| &p.effects) {
                 for ev in e.events.iter().flatten().filter(|ev| {
@@ -683,6 +725,16 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
         }
         assert_eq!(put_answer(&y, crew, stock).1.reason, answers::STOPPED);
         unseated(&y, site, stock, slot);
+        assert_eq!(stopped, pickup);
+        assert!(!boxes.is_empty());
+        for b in &boxes {
+            for f in places {
+                assert!(
+                    !sim::ground::scene::within(&b.ring, [f.x, f.z], radius - 1),
+                    "inside footprint at {f:?}"
+                );
+            }
+        }
         return;
     }
     if matches!(departure, Departure::Leave) {
