@@ -1520,7 +1520,15 @@ fn a_part_fed_out_whose_walker_is_blocked_is_set_down_after_a_minute_by_name() {
         pass(&k.w, Duration::from_secs(14));
         assert_eq!(holding_now(&k.w, c).len(), 2);
         let author=creator(0xe3);
-        let got=super::member_bay::try_edit_from(&k.w,&k.w.dir.with_file_name("s"),author,600,&[Op::Set{node:Ref::Node(high[1]),field:import_eden::F_SOLIDS,to:Value::Array(vec![])}],true);
+        let (copy,_)=served_copy(&k.w);
+        let t=copy.tree();
+        let mut rows=t.node(t.handle(high[0]).unwrap()).unwrap().fields()[&import_eden::F_SOLIDS].clone();
+        let Value::Array(parts)=&mut rows else{panic!()};
+        let (node,to)=if parts.len()==2{
+            parts.pop();
+            (high[0],rows)
+        }else{(high[1],Value::Array(vec![]))};
+        let got=super::member_bay::try_edit_from(&k.w,&k.w.dir.with_file_name("s"),author,600,&[Op::Set{node:Ref::Node(node),field:import_eden::F_SOLIDS,to}],true);
         println!("AFTER {} {got:?}",world_tick(&k.w));
         assert_eq!(got.kind,1);
         audit9400(&k.w, c, j, &high, false);
@@ -2956,7 +2964,15 @@ fn i9402_late_crossing() {
         pass(&k.w, Duration::from_secs(14));
         assert_eq!(holding_now(&k.w, c).len(), 2);
         let author=creator(0xe3);
-        let got=super::member_bay::try_edit_from(&k.w,&k.w.dir.with_file_name("s"),author,600,&[Op::Set{node:Ref::Node(high[1]),field:import_eden::F_SOLIDS,to:Value::Array(vec![])}],true);
+        let (copy,_)=served_copy(&k.w);
+        let t=copy.tree();
+        let mut rows=t.node(t.handle(high[0]).unwrap()).unwrap().fields()[&import_eden::F_SOLIDS].clone();
+        let Value::Array(parts)=&mut rows else{panic!()};
+        let (node,to)=if parts.len()==2{
+            parts.pop();
+            (high[0],rows)
+        }else{(high[1],Value::Array(vec![]))};
+        let got=super::member_bay::try_edit_from(&k.w,&k.w.dir.with_file_name("s"),author,600,&[Op::Set{node:Ref::Node(node),field:import_eden::F_SOLIDS,to}],true);
         println!("AFTER {} {got:?}",world_tick(&k.w));
         assert_eq!(got.kind,1);
         audit9400(&k.w, c, j, &high, false);
