@@ -6265,6 +6265,78 @@ impl Engine {
                         },
                     );
                     if !in_way.is_empty() {
+                        let planned = carry.planning_copy();
+                        thread_local! { static COUNT:std::cell::Cell<usize>=const{std::cell::Cell::new(0)}; }
+                        if COUNT.with(|n| {
+                            n.set(n.get() + 1);
+                            n.get() < 3
+                        }) {
+                            let crew = self.reaches(&tree, c, slots, activity);
+                            let fixed = Fixed::of(&tree, ground).unwrap();
+                            let places = carry_room::PlacesNow {
+                                points: &*points,
+                                now,
+                            };
+                            let bodies = |q: &sim::activity::carry::Quad| {
+                                under(c, &tree, (ground, level), q, &[], places)
+                            };
+                            let rests = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
+                                crate::setdown::landing_blockers(
+                                    &tree,
+                                    (&self.entries, now),
+                                    c,
+                                    ground,
+                                    q,
+                                    band,
+                                )
+                                .is_ok_and(|v| v.is_empty())
+                            };
+                            let small = planned.near_asides(&fixed, bodies, rests, 16).unwrap();
+                            let all = planned
+                                .clear_asides(None, &fixed, bodies, rests, 2048)
+                                .unwrap();
+                            let mut reasons = BTreeMap::new();
+                            let mut admitted = vec![];
+                            for &d in &all {
+                                let mut plan = planned.planning_copy();
+                                let check = (|| -> R<()> {
+                                    plan.set_down_by(
+                                        &tree,
+                                        now,
+                                        ground,
+                                        (f, k),
+                                        Some((a.id, a.soul)),
+                                        transfer,
+                                        d,
+                                    )?;
+                                    let h = plan.hoist.as_ref().unwrap();
+                                    let across = Vec3::new(h.to.0.x, h.from.0.y, h.to.0.z);
+                                    for p in [h.from, (across, h.from.1), h.to] {
+                                        crate::assembly::out_of_reach(&crew, p)?;
+                                    }
+                                    Ok(())
+                                })();
+                                match check {
+                                    Ok(()) => admitted.push(d),
+                                    Err(e) => *reasons.entry(e.name).or_insert(0) += 1,
+                                }
+                            }
+                            eprintln!(
+                                "CHECK alternatives {now} near {near} hands {} holders {} first {:?} candidates {} admitted {} {:?} reasons {reasons:?}",
+                                crew.len(),
+                                holders.len(),
+                                small,
+                                all.len(),
+                                admitted.len(),
+                                admitted.first()
+                            );
+                            eprintln!(
+                                "CHECK landing {now} {:?} from {:?} to {:?}",
+                                planned.landing(f, k).unwrap(),
+                                f,
+                                k
+                            );
+                        }
                         return Err(refusal(
                             replica::edit::BURIES,
                             format!(
