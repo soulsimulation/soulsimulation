@@ -3254,6 +3254,53 @@ impl Carry {
         Ok(())
     }
 
+    // A lift turning back to its recorded lay can finish with the
+    // crew's local x pointing straight up. Its projection supplies no
+    // heading. Use the material's actual face for the contact test and
+    // the composed corner bounds along the original timed track.
+    fn turning_back(&self, h: Hoist, fixed: &Fixed, floor: i64, now: Micros) -> R<i64> {
+        let (_, p, turn) = h.rest;
+        let centre = p
+            .plus(turn.rotate(self.load.middle).map_err(pose_refusal)?)
+            .map_err(pose_refusal)?;
+        let material = Load {
+            turn,
+            above: 0,
+            ..self.load
+        };
+        let Some(face) = level_outline(&material, (centre, Quat::IDENTITY))? else {
+            return refuse(UNBALANCED, "the original lay has no level face");
+        };
+        let bottom = centre.y - self.load.half.y - floor;
+        if bottom < 0 || !borne_at_top(fixed, bottom, face) {
+            return refuse(UNBALANCED, "restore the support under the original lay");
+        }
+
+        // Include the actual end of this step even for a delayed check.
+        // Sample both legs on the track clock. Allow for the corner
+        // swing as well as the rise needed to keep above the floor.
+        let from = h.clock.last.unwrap_or(h.t0);
+        let until = now.min(h.t1).max(from);
+        let extent = self.load.half;
+        let radius = extent.x + extent.y + extent.z + self.load.above.abs();
+        let delta = h.at.0.minus(h.to.0).map_err(pose_refusal)?;
+        let distance = delta.x.abs() + delta.y.abs() + delta.z.abs();
+        let n = 1 + (distance + 4 * radius) / SWEEP_STEP;
+        for k in 0..=n {
+            let time = from + (until - from) * k / n;
+            let sample = if k == 0 {
+                h.at
+            } else {
+                self.descent_sample(h, time)?
+            };
+            let (quad, band) = self.lowering_outline(sample, floor)?;
+            if band[0] < bottom || fixed.hit_but(&quad, band, &[]).is_some() {
+                return refuse("part.way-blocked", "clear the return to the original lay");
+            }
+        }
+        Ok(0)
+    }
+
     /// The correction in height required by the solids now under a
     /// lowering. Never choose a new place. Zero authorizes the existing
     /// track, including its final transfer. Tilted recovery retains its
@@ -3289,6 +3336,10 @@ impl Carry {
         let fixed = fixed.seen_from(floor);
         let load = self.load.at_height(h.at.0.y, floor);
         let (to, q) = h.to;
+        let [_, x, _, z] = q.parts();
+        if h.clock.tilted_top.is_none() && (x != 0 || z != 0) {
+            return self.turning_back(h, &fixed, floor, now);
+        }
         let at = (to, q);
         let target = resting_outline(&load, at)?;
         let top = top_below(&fixed, &load, at, &[], true)?;

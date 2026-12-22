@@ -4395,6 +4395,59 @@ mod on_its_own_floor {
     }
 
     #[test]
+    fn i9351_a_vertical_axis_at_the_last_return_sample_still_has_a_footprint() {
+        use super::super::{HOIST_TICK, between};
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        for (ground, floor, top) in [(LOW, 0, 0), (HIGH, UP, 300_000)] {
+            let mut carry = held(&im, ground, true, [0, floor, 0]);
+            carry.track.clear();
+            carry.back = true;
+            let unit = 536_870_912;
+            carry.load.turn = Quat::new(unit, -unit, -unit, -unit).unwrap();
+            carry.load.half = Vec3::new(100_000, M, 30_000);
+            carry.load.above = 0;
+            carry.load.middle = Vec3::ZERO;
+            let lay = (Vec3::new(0, floor + top + M, 0), Quat::IDENTITY);
+            let start = carry.load.lying(lay).unwrap();
+            let end = (Vec3::new(0, floor + carry.load.carried, 0), Quat::IDENTITY);
+            carry
+                .take_up(0, start, end, 2 * M, (carry.ground, lay.0, lay.1), true)
+                .unwrap();
+            let stop = between(start, end, (0, 2), 1).unwrap();
+            let stop = carry.floored(floor + top, stop).unwrap();
+            carry.hoist.as_mut().unwrap().at = stop;
+            carry
+                .release(&im.tree, 300_000, carry.ground, None, "souls:partner-left")
+                .unwrap();
+            let h = carry.hoist.unwrap();
+            let pad = [[-M, -M], [M, -M], [M, M], [-M, M]];
+            let shelf = Fixed::on_floor(std::iter::once((pad, [floor, floor + top])), 0);
+            let last = carry.descent_sample(h, h.t1 - HOIST_TICK).unwrap();
+            assert_ne!(last.1, h.to.1);
+            carry.hoist.as_mut().unwrap().at = last;
+            carry.hoist.as_mut().unwrap().clock.last = Some(h.t1 - HOIST_TICK);
+            assert_eq!(carry.descent_change(&shelf).unwrap(), 0);
+            if top > 0 {
+                assert!(carry.descent_change(&Fixed::new(vec![])).is_err());
+            }
+            let wall = Fixed::on_floor(std::iter::once((pad, [floor + top, floor + top + M])), 0);
+            let change = carry.descent_change(&wall);
+            assert!(change.is_err());
+            assert!(!carry.adjust_descent(h.t1, change));
+            assert_eq!(carry.hoist.unwrap().at, last);
+            let retry = carry.descent_change(&shelf);
+            assert_eq!(retry.as_ref().unwrap(), &0);
+            assert!(carry.adjust_descent(h.t1 + HOIST_TICK, retry));
+            assert_eq!(
+                carry
+                    .descent_sample(carry.hoist.unwrap(), h.t1 + HOIST_TICK)
+                    .unwrap(),
+                start
+            );
+        }
+    }
+
+    #[test]
     fn i9351_a_tilted_recovery_cannot_move_to_a_new_height() {
         let im = import_eden::load(TWO_FLOORS).unwrap();
         let mut board = held(&im, HIGH, false, [0, UP, 0]);

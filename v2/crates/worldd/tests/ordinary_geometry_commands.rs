@@ -574,6 +574,12 @@ impl World {
                 return;
             }
             for r in ready {
+                if r.step == worldd::assembly::Step::GenericLanding {
+                    assert!(
+                        !self.engine.landing_changed(&self.tree, &r),
+                        "the actual landing callback must accept this unchanged rest"
+                    );
+                }
                 self.engine.ready_current(&r).unwrap();
                 // Assembly keeps its existing support check; an ordinary lift and landing are written with the
                 // walkers' maps as an assembly's commits are (#7128).
@@ -1021,6 +1027,69 @@ fn artifact(base: std::ffi::OsString, spec: &Entry) -> std::path::PathBuf {
         let mut path = base;
         path.push(format!(".{}", spec.label));
         path.into()
+    }
+}
+
+#[test]
+fn i9351_an_interrupted_lift_keeps_its_return_time_through_the_landing_callback() {
+    for spec in std::iter::once(&UPRIGHT).chain(REMAINING.iter()) {
+        for quarter in 1..=3 {
+            let mut w = World::new(spec);
+            w.act(
+                0,
+                Verb::Lift,
+                w.crew,
+                BTreeMap::from([(1, id(3).to_value())]),
+                "lift",
+            )
+            .unwrap();
+            let track = |w: &World, phase| {
+                w.records
+                    .iter()
+                    .flat_map(|bytes| Part::read(bytes).unwrap().effects)
+                    .flat_map(|e| e.events.unwrap_or_default())
+                    .find_map(|e| {
+                        if e.name.as_str() != "souls:carry-track"
+                            || e.fields.get(&3) != Some(&label(phase))
+                        {
+                            return None;
+                        }
+                        match (e.fields.get(&4), e.fields.get(&5)) {
+                            (Some(Value::Uint(a)), Some(Value::Uint(b))) => {
+                                Some((*a as i64, *b as i64))
+                            }
+                            _ => None,
+                        }
+                    })
+                    .unwrap()
+            };
+            let (start, end) = track(&w, "souls:lift");
+            for k in 1..=quarter {
+                w.tick(start + (end - start) * k / 4);
+            }
+            w.act(1, Verb::Leave, w.crew, BTreeMap::new(), "leave")
+                .unwrap();
+            let (_, due) = track(&w, "souls:set-down");
+            let first = (w.now / 1_000_000 + 1) * 1_000_000;
+            w.finish();
+            let written =
+                w.records
+                    .iter()
+                    .flat_map(|r| Part::read(r).unwrap().effects)
+                    .filter_map(|e| match e.body {
+                        Body::Transfer(replica::effects::TransferRec::Leave {
+                            node, pose, ..
+                        }) if node == id(3) && pose.frame.node == id(1) => Some(e.envelope.at),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+            assert_eq!(
+                written,
+                [first.max(due)],
+                "{} at quarter {quarter}",
+                spec.label
+            );
+        }
     }
 }
 
