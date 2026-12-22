@@ -54,6 +54,21 @@ impl Engine {
         shift: i64,
     ) -> R<()> {
         let Some(h) = carry.hoist else { return Ok(()) };
+        if h.phase == sim::activity::carry::Phase::Release(LIFT_RETURN) {
+            return match self.pickup_blockers(
+                live,
+                carry,
+                controller.ok_or_else(missing_position)?,
+                now,
+                shift,
+            ) {
+                Ok(v) if v.is_empty() => Ok(()),
+                _ => Err(refusal(
+                    replica::edit::BURIES,
+                    "the lift needs clear ground and its original support to return",
+                )),
+            };
+        }
         if h.phase == sim::activity::carry::Phase::Release(HELD) {
             let c = controller.ok_or_else(missing_position)?;
             return self.physical_descent_clear(live, carry, c, now, shift);
@@ -99,11 +114,164 @@ impl Engine {
         now: Micros,
         shift: i64,
     ) -> R<()> {
+        if self
+            .physical_blockers(live, carry, c, now, shift)?
+            .is_empty()
+        {
+            Ok(())
+        } else {
+            Err(wait(
+                "someone is below the part. Clear the landing or the way back",
+            ))
+        }
+    }
+
+    /// An interrupted pickup goes back to its source. There is no
+    /// ordinary release outline or alternative landing for this track.
+    pub(super) fn reverse_lift(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        carry: &Carry,
+        now: Micros,
+    ) -> R<BTreeSet<Id>> {
+        if !self.judges || !carry.lifting() || !carry.back {
+            return Err(refusal(
+                "carry.landing-state",
+                "the pickup needs a verified return",
+            ));
+        }
+        let mut plan = carry.planning_copy();
+        plan.release(tree, now, carry.ground, None, LIFT_RETURN)?;
+        plan.check_box_current(tree)?;
+        let blocked = self.pickup_blockers(tree, &plan, c, now, 0)?;
+        if blocked.is_empty() {
+            let (fixed, _) = fixed_seated(tree, &self.loads, carry.ground)
+                .map_err(|_| refusal("carry-geometry", "ground unavailable"))?;
+            if plan.descent_change(&fixed)? != 0 {
+                return Err(refusal("carry.unbalanced", "restore the pickup support"));
+            }
+        }
+        Ok(blocked.into_iter().collect())
+    }
+
+    pub(super) fn keep_lift(
+        &mut self,
+        tree: &mut Tree,
+        carry: Carry,
+        rule: &'static str,
+        by: (Micros, Actor, Cause),
+    ) -> Option<Carry> {
+        let (a, board) = (carry.activity, carry.board);
+        self.carries.insert(a, carry);
+        self.kept.insert(a, (LIFT_RETURN, None));
+        self.no_break_off(a);
+        self.say_waiting(
+            tree,
+            (a, board),
+            (rule, LIFT_RETURN),
+            (None, None),
+            BTreeSet::new(),
+            by,
+        );
+        None
+    }
+
+    /// Reuse the full body and material check. Only a cancelled pickup
+    /// returning to the unchanged source may retain its original contacts.
+    pub(super) fn pickup_blockers(
+        &self,
+        live: &Tree,
+        carry: &Carry,
+        c: &Controller,
+        now: Micros,
+        shift: i64,
+    ) -> R<Vec<Id>> {
+        let h = carry.hoist.ok_or_else(missing_position)?;
+        if h.at.1 != h.to.1
+            || h.at.0.x != h.to.0.x
+            || h.at.0.z != h.to.0.z
+            || shift != 0
+            || h.at.0.y < h.to.0.y
+        {
+            return Err(missing_position());
+        }
+        let a = carry.activity;
+        let slot = live
+            .handle(carry.board)
+            .and_then(|i| live.node(i))
+            .filter(|n| n.parent() == Some(a))
+            .and_then(|n| n.place())
+            .ok_or_else(missing_position)?;
+        let world = |at: (Vec3, replica::pose::Quat)| {
+            Some((
+                at.0.plus(at.1.rotate(slot.position).ok()?).ok()?,
+                at.1.then(slot.orientation).ok()?,
+            ))
+        };
+        let start = world(h.at).ok_or_else(missing_position)?;
+        let rest = (h.rest.1, h.rest.2);
+        if world(h.to) != Some(rest) {
+            return Err(missing_position());
+        }
+        // The only changing coordinate is height. Every intermediate
+        // contact is between the two endpoints at the very same x,z.
+        // Check both the crew frame and the actual load attachment.
+        let holds = holds_on(live, a)
+            .filter(|v| v.load == carry.board && v.phase == grips::LIFT && !v.holds.is_empty())
+            .ok_or_else(missing_grip)?;
+        let contacts = self.contact_carriers(live, carry.ground, a, &holds, |body| {
+            c.build(body).map_or(i64::MIN, sim::slots::standing_reach)
+        });
+        if contacts.len() != holds.holds.len() {
+            return Err(missing_grip());
+        }
+        for (_, mut hand) in contacts {
+            let id = hand.body;
+            let held = holds.of(id).ok_or_else(missing_grip)?;
+            if !stands_to_hold(c, id)
+                || self.activities.holder(id) != Some(a)
+                || !sim::slots::hands::on_load(live, id).is_some_and(|v| {
+                    v.load == carry.board && v.activity == a && v.hands == held.needs()
+                })
+            {
+                return Err(missing_grip());
+            }
+            hand.feet = stands_on(live, c, carry.ground, id)?;
+            let actual = if hand.hands.is_some() {
+                held.hands
+            } else {
+                [held.middle(); 2]
+            };
+            hand.hands = Some(hand.hands.unwrap_or([hand.grip; 2]));
+            check_reach(&[hand], h.at)?;
+            check_reach(&[hand], h.to)?;
+            hand.hands = Some(actual);
+            check_reach(&[hand], start)?;
+            check_reach(&[hand], rest)?;
+        }
+        let mut blocked = self.physical_blockers(live, carry, c, now, shift)?;
+        if !blocked.is_empty()
+            && let Some(original) = self.lift_contacts.get(&carry.activity)
+            && original.current(self, live, c, carry)
+        {
+            blocked.retain(|id| !original.held_by(*id));
+        }
+        Ok(blocked)
+    }
+
+    fn physical_blockers(
+        &self,
+        live: &Tree,
+        carry: &Carry,
+        c: &Controller,
+        now: Micros,
+        shift: i64,
+    ) -> R<Vec<Id>> {
         let h = carry.hoist.ok_or_else(missing_position)?;
         if h.rest.0 != carry.ground || self.retirement_checks(live, c, carry, None).1 {
             return Err(missing_position());
         }
-        let occupied = || wait("someone is below the part. Clear the landing or the way back");
         let (ring, [y0, y1]) = carry.lowering_outline(h.to, 0)?;
         let declared = replica::kinds::solid::Solid { ring, y0, y1 };
         let node = live
@@ -122,20 +290,8 @@ impl Engine {
         // All boxes translate together. Read each body at this instant
         // once, then test it against every physical box and the load.
         let rise = (h.at.0.y - h.to.0.y - shift).max(0);
-        let blockers = crate::setdown::descent_blockers(
-            live,
-            (&self.entries, now),
-            c,
-            carry.ground,
-            &solids,
-            rise,
-        )
-        .map_err(|_| missing_position())?;
-        if blockers.is_empty() {
-            Ok(())
-        } else {
-            Err(occupied())
-        }
+        crate::setdown::descent_blockers(live, (&self.entries, now), c, carry.ground, &solids, rise)
+            .map_err(|_| missing_position())
     }
 
     /// A body can enter while a checked landing is in flight. Drop
@@ -585,6 +741,175 @@ mod tests {
         }
         assert_eq!(holds_on(&tree, a).unwrap().holds, hands);
         assert!(!e.carries[&a].lowering());
+    }
+
+    fn interrupted_pickup() -> (Engine, Tree, Controller, Act, Carry) {
+        use super::super::turning::support_tests::board_fixture;
+        use replica::pose::Quat;
+        let (mut e, mut tree, mut c, act) = board_fixture(None, 400_000, 0, 0, true, false);
+        let a = act.target.unwrap();
+        let mut carry = e.carries.remove(&a).unwrap();
+        let ground = carry.ground;
+        e.activities.next = tree.next();
+        e.activities
+            .start(
+                &mut tree,
+                &mut c,
+                Ask {
+                    at: 5_010_000,
+                    soul: act.soul,
+                    intent: act.id,
+                },
+                a,
+            )
+            .unwrap();
+        let mut first = holds_on(&tree, a).unwrap();
+        first.phase = grips::LIFT.into();
+        e.activities.next = tree.next();
+        e.activities
+            .carry_grips(
+                &mut tree,
+                a,
+                &first,
+                (5_100_000, Actor::World, Cause::World),
+            )
+            .unwrap();
+
+        let at = 6_000_000;
+        // Real geometry extends 200 mm beyond the declared ends and
+        // stands below the cut in the walking map.
+        carry.load.middle.y = 20_000;
+        carry.load.half.y = 20_000;
+        carry.load = carry.load.held_at(Vec3::ZERO, Quat::IDENTITY).unwrap();
+        let source = (Vec3::ZERO, Quat::IDENTITY);
+        let raised = (Vec3::new(0, 1_050_000, 0), Quat::IDENTITY);
+        carry
+            .take_up(
+                at,
+                source,
+                raised,
+                carry.span,
+                (ground, source.0, source.1),
+                false,
+            )
+            .unwrap();
+        carry.hoist.as_mut().unwrap().at = (Vec3::new(0, 600_000, 0), Quat::IDENTITY);
+        carry.back = true;
+
+        (e, tree, c, act, carry)
+    }
+
+
+    #[test]
+    fn i9419_loss() {
+      for prepared in [false,true]{
+        let (mut e,mut tree,mut c,act,mut carry)=interrupted_pickup();
+        let at=6_000_000;
+        let a=carry.activity;
+        let (_,end)=carry.release(&tree,at,carry.ground,None,LIFT_RETURN).unwrap().unwrap();
+        let pending=if prepared {
+            e.prepare_landing(&tree,a,carry,end).unwrap();
+            e.assembled().0.pop()
+        }else{e.carries.insert(a,carry);None};
+        let m=e.activities.members(a).unwrap()[0].clone();
+        e.carrier_leaves(&c,&mut tree,a,m.body,at,(act.id,m.soul),Departure::Forced(None)).unwrap();
+        e.leave_carrier(&mut tree,&mut c,Ask{soul:m.soul,intent:act.id,at},m.body,a).unwrap();
+        if let Some(p)=pending {assert!(e.landing_changed(&tree,&p,None));}
+        eprintln!("CHECK loss {prepared} live {:?} held {:?} carry {:?}",e.activities.members(a).map(|m|m.len()),holds_on(&tree,a).map(|h|(h.phase,h.holds.len())),e.carries.get(&a).map(|k|(k.lowering(),e.pickup_blockers(&tree,k,&c,end,0))));
+      }
+    }
+    #[test]
+    fn i9419_a_clear_return_checks_motion_and_the_last_moment_of_transfer() {
+        use super::super::turning::support_tests::humanoid;
+        let (mut e, tree, mut c, _, mut carry) = interrupted_pickup();
+        let a = carry.activity;
+        let ground = carry.ground;
+        let first = holds_on(&tree, a).unwrap();
+        let who = c.ids().find(|&id| first.of(id).is_none()).unwrap();
+        let at = 6_000_000;
+        assert!(e.reverse_lift(&tree, &c, &carry, at).is_err());
+        e.judges = true;
+        let ask = |e: &mut Engine, now| {
+            e.judge_landing(&tree, &carry, now, |k, t| {
+                k.release(t, now, ground, None, LIFT_RETURN).map(|_| ())
+            })
+            .unwrap()
+        };
+        let mut now = at;
+        for _ in 0..=PROBE_TRIES {
+            assert!(matches!(ask(&mut e, now), Judged::Pending));
+            let probe = e.assembled().0.pop().unwrap();
+            assert!(e.judging(a, now));
+            assert!(matches!(ask(&mut e, now), Judged::Pending));
+            assert!(e.assembled().0.is_empty());
+            now += 50_000;
+            e.probe_answered(&probe, None, None, now);
+        }
+        assert!(matches!(ask(&mut e, now), Judged::Pending));
+        let probe = e.assembled().0.pop().unwrap();
+        e.probe_answered(&probe, Some(Ok(())), None, now);
+        assert!(matches!(ask(&mut e, now), Judged::Clear));
+        let at = now;
+        let (_, end) = carry
+            .release(&tree, at, ground, None, LIFT_RETURN)
+            .unwrap()
+            .unwrap();
+        let move_body = |c: &mut Controller, who, position| {
+            let mut body = *c.body(who).unwrap();
+            let build = c.build(who).unwrap();
+            body.pose.position = position;
+            assert!(c.remove(who));
+            c.add_built(humanoid(), body, build).unwrap();
+        };
+        let place = |c: &mut Controller, p| move_body(c, who, p);
+        let judge =
+            |c: &Controller, shift| e.release_descent_clear(&tree, &carry, Some(c), at, shift);
+        judge(&c, 0).unwrap();
+        let partial = Fixed::with_heights(
+            vec![[
+                [400_000, -200_000],
+                [500_000, -200_000],
+                [500_000, 200_000],
+                [400_000, 200_000],
+            ]],
+            vec![[0, 50_000]],
+        );
+        assert!(carry.descent_change(&partial).is_err());
+        assert!(judge(&c, 50_000).is_err());
+        let holder = first.holds[0].body;
+        let feet = c.body(holder).unwrap().pose.position;
+        move_body(&mut c, holder, Vec3::new(5_000_000, 0, 0));
+        assert!(judge(&c, 0).is_err());
+        move_body(&mut c, holder, feet);
+        judge(&c, 0).unwrap();
+        place(&mut c, Vec3::new(0, 500_000, 0));
+        assert!(judge(&c, 0).is_err());
+        place(&mut c, Vec3::new(8_000_000, 0, 0));
+        judge(&c, 0).unwrap();
+        e.prepare_landing(&tree, a, carry, end).unwrap();
+        let ready = e.assembled().0.pop().unwrap();
+        assert!(!e.fit_landing_occupied(&tree, &ready, Some(&c), end));
+        e.landing_unmapped(a);
+        assert_eq!(e.landing_wait(&ready, end, &tree, &[]).unwrap().len(), 1);
+        assert!(e.landing_wait(&ready, end, &tree, &[]).unwrap().is_empty());
+        assert!(!e.landings_unmapped.contains(&a));
+        e.landing_written(&ready, false, end);
+        assert_eq!(holds_on(&tree, a).unwrap(), first);
+        let still = e.carries.remove(&a).unwrap();
+        e.prepare_landing(&tree, a, still, end + 50_000).unwrap();
+        let ready = e.assembled().0.pop().unwrap();
+        place(&mut c, Vec3::new(0, 0, 350_000));
+        assert!(e.fit_landing_occupied(&tree, &ready, Some(&c), end));
+        assert!(!e.same_landing(&ready));
+        assert_eq!(holds_on(&tree, a).unwrap(), first);
+        let held = &e.carries[&a];
+        assert!(
+            e.release_descent_clear(&tree, held, Some(&c), end, 0)
+                .is_err()
+        );
+        place(&mut c, Vec3::new(8_000_000, 0, 0));
+        e.release_descent_clear(&tree, held, Some(&c), end, 0)
+            .unwrap();
     }
 
     #[test]

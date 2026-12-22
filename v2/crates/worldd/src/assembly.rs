@@ -7106,6 +7106,15 @@ impl Assembly {
         self.stalls.stalled.remove(&activity);
     }
 
+    /// A voluntary departure on the timeout tick must see the
+    /// same decision as the build, without starting a second count.
+    pub(crate) fn lift_due(&self, crew: Id, pickup: Micros, now: Micros) -> bool {
+        self.stalls
+            .stalled
+            .get(&crew)
+            .is_some_and(|s| s.refused >= pickup && s.up(now))
+    }
+
     /// Place `slot` of `plan` is passed over (#8717 part 1b): `reason` was its crew's refusal when the world set its
     /// part down, `joins` the build's members then. What the build says of it from now on is returned: it names what
     /// would have it tried again.
