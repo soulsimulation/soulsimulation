@@ -969,16 +969,24 @@ fn pen_with(tag: &str, east: i64, more: &[(&str, Vec3, [i64; 2], i64)]) -> (Case
         ),
         ("pen_east", Vec3::new(x + 2_600_000, 0, at.z), [50, 1_050]),
     ];
-    let mut c = Case::new_with(tag, |d, text| {
-        let mut boxes: Vec<_> = walls
-            .iter()
-            .map(|(n, at, half)| (*n, *at, *half, 2000))
-            .collect();
-        boxes.extend_from_slice(more);
-        with_boxes(d, text, &boxes)
-    });
+    let mut c = Case::setup(
+        tag,
+        |d, text| {
+            let mut boxes: Vec<_> = walls
+                .iter()
+                .map(|(n, at, half)| (*n, *at, *half, 2000))
+                .collect();
+            boxes.extend_from_slice(more);
+            with_boxes(d, text, &boxes)
+        },
+        std::env::var("PEN68").as_deref() == Ok("short"),
+    );
     let inside = Vec3::new(x + 1_500_000, 0, at.z);
-    c.walk(2, inside);
+    if std::env::var("PEN68").as_deref() == Ok("away") {
+        c.walk(2, inside);
+    } else {
+        c.walk(2, Vec3::new(x - 6 * M, 0, at.z));
+    }
     let crew = c.crew("crate", at, &crate_entry());
     c.carry(Vec3::new(east, 0, 0));
     (c, crew, at, inside)
@@ -2359,4 +2367,96 @@ fn i9359_an_interrupted_lift_from_a_served_checkpoint() {
                 && e.fields.get(&1) == Some(&crew.to_value())
                 && e.fields.get(&3) == Some(&Value::Text(Name::new("souls:released").unwrap())))
     );
+}
+#[test]
+fn i9360_narrow() {
+    let at = p(4 * M, 8 * M);
+    let mut extras = vec![];
+    for (name, south) in [("rail_a", -1), ("rail_b", 1)] {
+        extras.push((
+            name,
+            Vec3::new(at.x - M, 0, at.z + south * 600_000),
+            [1550, 50],
+            500,
+        ));
+    }
+    for (name, south) in [("boundary_a", -1), ("boundary_b", 1)] {
+        extras.push((
+            name,
+            Vec3::new(at.x - M, 0, at.z + south * 1_950_000),
+            [1550, 50],
+            2000,
+        ));
+    }
+    let (mut c, crew, _, inside) = pen_with("bounded-exit", 4 * M, &extras);
+    let (held, _, _) = axes_of(&c.w, crew);
+    println!(
+        "M49 held={held:?} start={at:?} originally={inside:?}, observer={:?}",
+        c.at(2)
+    );
+
+    let case = std::env::var("PEN68").unwrap();
+    let outside = Vec3::new(at.x - 6 * M, 0, at.z);
+    let slot = c.nodes["crate"];
+
+    let poses = |c: &Case| [c.at(0), c.at(1), c.at(2)];
+    println!(
+        "R68 {case} held {:?} feet {:?}",
+        axes_of(&c.w, crew),
+        poses(&c)
+    );
+    if case == "away" {
+        let ids: [Id; 2] = [body_of(&c.w, c.w.souls[0]), body_of(&c.w, c.w.souls[1])];
+        let start = poses(&c);
+        drop(c.hands.drain(0..2));
+        std::thread::sleep(Duration::from_secs(8));
+        println!(
+            "R68 away before={start:?} now={:?} slot={:?} ids={ids:?} live={:?}",
+            poses(&c),
+            where_is(&c.w, slot),
+            ids.map(|id| served_copy(&c.w).0.tree().handle(id).is_some())
+        );
+        return;
+    }
+    let first = logged(&c.w).len();
+    let moved = c.aim(2, inside);
+    println!(
+        "R68 {case} enter kind={} why={} count={} pos={:?} target={inside:?} actual={:?}",
+        moved.kind,
+        moved.why,
+        logged(&c.w).len() - first,
+        c.at(2),
+        axes_of(&c.w, crew)
+    );
+    if distance(inside, c.at(2)) > 50000 {
+        return;
+    }
+    let before = poses(&c);
+    let answer = c.set_down(crew);
+    println!(
+        "R68 {case} set kind={} why={} before={before:?} after={:?} slot={:?}",
+        answer.kind,
+        answer.why,
+        poses(&c),
+        where_is(&c.w, slot)
+    );
+    assert_ne!(answer.kind, 1);
+    assert_eq!(where_is(&c.w, slot).0, Some(crew));
+    let moved = c.aim(2, outside);
+    println!(
+        "R68 {case} exit kind={} why={} feet={:?}",
+        moved.kind,
+        moved.why,
+        poses(&c)
+    );
+    if distance(outside, c.at(2)) <= 50000 {
+        let answer = c.set_down(crew);
+        println!(
+            "R68 {case} retry kind={} why={} slot={:?}",
+            answer.kind,
+            answer.why,
+            where_is(&c.w, slot)
+        );
+        assert_eq!(answer.kind, 1);
+    }
 }
