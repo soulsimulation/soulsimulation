@@ -3523,11 +3523,12 @@ fn twice_on_way(tag: &str, shade: bool, private: bool) {
         offset: initial.end as u64,
         crc: initial.last_crc,
     };
-    let mut crews = Vec::new();
-    let mut reasons = Vec::new();
+    let mut goals = BTreeMap::new();
+    let mut reasons = BTreeMap::new();
     let mut post = None;
-    let mut lifts = 0;
-    let mut downs = Vec::new();
+    let mut downs: BTreeMap<u64, Vec<(Id, i64)>> = BTreeMap::new();
+    let mut work = Vec::new();
+    let mut at_second = None;
     let start = world_tick(w);
     while world_tick(w) - start < 1800 {
         pass(w, Duration::from_millis(250));
@@ -3559,10 +3560,18 @@ fn twice_on_way(tag: &str, shade: bool, private: bool) {
                             unreachable!()
                         };
                         if phase.as_str() == "souls:lifted" {
-                            assert!(lifts < 2, "passed over before another lift");
-                            assert_eq!(worked_on(w, site), [target]);
-                            crews.push(read_id(&f[&1]).unwrap());
-                            lifts += 1;
+                            let places = worked_on(w, site);
+                            let [slot] = places.as_slice() else {
+                                panic!("unexpected places {places:?}")
+                            };
+                            work.push(*slot);
+                            goals.insert(read_id(&f[&1]).unwrap(), *slot);
+                            if work.len() > 2 {
+                                assert_ne!(*slot, target, "a passed-over place was tried again");
+                                continue;
+                            }
+                            assert_eq!(*slot, target);
+                            let lifts = work.len() as u64;
                             let dx = if lifts == 1 { -5900 } else { -3900 };
                             // The new post is ahead of the beam and outside the carriers' paths.
                             let mut ops = vec![ground("yard:post", dx)];
@@ -3589,13 +3598,19 @@ fn twice_on_way(tag: &str, shade: bool, private: bool) {
                             assert_eq!((at.x, at.z), ((x + dx) * 1000, z * 1000));
                             post = Some(p);
                         }
-                        if event.name.as_str() == "souls:carry-set-down" && downs.len() < 2 {
-                            assert_eq!(crews.len(), downs.len() + 1);
-                            assert_eq!(read_id(&f[&1]).unwrap(), crews[downs.len()]);
+                        if event.name.as_str() == "souls:carry-set-down" {
+                            let crew = read_id(&f[&1]).unwrap();
+                            let slot = goals[&crew];
                             assert_eq!(phase.as_str(), "souls:carry-blocked");
                             assert_eq!(post, Some(read_id(&f[&6]).unwrap()));
-                            downs.push(e.envelope.at);
-                            if downs.len() == 1 {
+                            let failures = downs.entry(slot).or_default();
+                            failures.push((crew, e.envelope.at));
+                            assert!(failures.len() <= 2);
+                            if slot == target && failures.len() == 2 {
+                                assert_ne!(failures[0].0, failures[1].0);
+                                at_second = Some(e.envelope.at);
+                            }
+                            if slot == target && failures.len() == 1 {
                                 edit_from(
                                     w,
                                     socket,
@@ -3608,17 +3623,23 @@ fn twice_on_way(tag: &str, shade: bool, private: bool) {
                                 );
                             }
                         }
-                        if downs.len() < 2 {
+                        if at_second.is_none() {
                             assert_ne!(phase.as_str(), "souls:fit");
                         }
                     }
                     "souls:member-waiting" if e.envelope.node == build => {
                         let r = wait_of(f);
-
                         if r.name == "souls:carry-blocked" {
-                            assert_eq!(downs.len(), 2);
-                            assert!(e.envelope.at >= downs[1]);
-                            assert!(e.envelope.at <= downs[1] + 10_000_000);
+                            let slot = *downs
+                                .keys()
+                                .find(|&&n| {
+                                    r.words.starts_with(&format!("place {n} is passed over"))
+                                })
+                                .expect("a place the crew tried");
+                            let failures = &downs[&slot];
+                            assert_eq!(failures.len(), 2);
+                            let second = failures[1].1;
+                            assert!((second..=second + 10_000_000).contains(&e.envelope.at));
                             assert_eq!(r.body, None);
                             assert_eq!(r.thing, post.filter(|_| !private));
                             assert_eq!(r.tested, (!private).then_some(0));
@@ -3626,25 +3647,29 @@ fn twice_on_way(tag: &str, shade: bool, private: bool) {
                                 r.words.contains(&replica::world_model::show(post.unwrap())),
                                 !private
                             );
-                            assert!(
-                                r.words
-                                    .starts_with(&format!("place {target} is passed over"))
-                            );
-                            reasons.push(e.envelope.at);
+                            if let Some(before) = reasons.insert(slot, work.len()) {
+                                assert!(
+                                    work[before..].iter().any(|&n| n != slot),
+                                    "a repeat without other work"
+                                );
+                            }
                         }
                     }
                     _ => {}
                 }
             }
         }
-        if downs.len() >= 2 && world_tick(w) * TICK_US > downs[1] + 10_000_000 {
+        if at_second.is_some_and(|at| world_tick(w) * TICK_US > at + 10_000_000) {
             break;
         }
     }
-    eprintln!("{tag} set-downs {downs:?}, explanations {reasons:?}");
-    assert_eq!(downs.len(), 2);
-    assert_ne!(crews[0], crews[1]);
-    assert_eq!(reasons.len(), 1);
+    eprintln!("{tag} second set-down {at_second:?}, work {work:?}, waits {reasons:?}");
+    assert!(at_second.is_some());
+    assert!(reasons.contains_key(&target));
+    assert!(work.iter().any(|&n| n != target));
+    for (slot, failures) in downs {
+        assert_eq!(reasons.contains_key(&slot), failures.len() == 2);
+    }
     if !private {
         let before = logged_all(w).len();
         edit_from(
@@ -3665,7 +3690,7 @@ fn twice_on_way(tag: &str, shade: bool, private: bool) {
                 .flat_map(|e| e.events.iter().flatten())
                 .any(|v| v.name.as_str() == "souls:carry-track"
                     && read_id(&v.fields[&2]).unwrap() == part
-                    && matches!(&v.fields[&3],Value::Text(s) if s.as_str()=="souls:lift")),
+                    && matches!(&v.fields[&3], Value::Text(s) if s.as_str() == "souls:lift")),
             "the build retries once the post is gone"
         );
     }

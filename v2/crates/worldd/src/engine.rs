@@ -3017,6 +3017,12 @@ impl WorkSite {
 /// Where a carry with no sample is found, for [`Carry::release`]: the node's pose, and its carriers' floor when known.
 type Here = ((Vec3, replica::pose::Quat), Option<i64>);
 
+/// Count only an automatic stop on the way. A recovered carry has an explicit
+/// landing pose. A Soul's request (including a departure) has its own cause.
+fn interrupted_delivery(why: &str, by: Option<(Id, Id)>, here: Option<Here>) -> bool {
+    by.is_none() && here.is_none() && matches!(why, "souls:carry-blocked" | "souls:carriers-apart")
+}
+
 /// The bodies outside `holders` that stand inside `outline` (a load's on the plan, in `ground`'s frame), each by its
 /// own class's radius (#7129: where a load would land on a body that does not hold it): those on `ground`, and (#9122)
 /// those on another node that stand there beside the carriers' floor at `level` ([`beside_in`]: just inside a doorway),
@@ -3359,25 +3365,23 @@ impl Engine {
     ) -> R<()> {
         // #9202: read before the break-off, which may end the crew's goal. Only a way that ended by itself: nobody asked
         // for this set-down, nobody left, and the world was not started again meanwhile.
-        let short = (by.is_none()
-            && here.is_none()
-            && !carry.lowering()
-            && !carry.lifting()
-            && matches!(why, "souls:carry-blocked" | "souls:carriers-apart"))
-        .then(|| {
-            let place = goal_of(tree, carry.activity)?;
-            let parent = steps::member_parent(tree, carry.activity)?;
-            // A separation may also name a person. Never publish that as a fixed obstacle.
-            let met = more.get(&6).and_then(|v| read_id(v).ok()).filter(|&t| {
-                self.open_obstacle(tree, t)
-                    && tree
-                        .handle(t)
-                        .and_then(|h| sim::ground::scene::solids_under(tree, h, tree.root()).ok())
-                        .is_some_and(|v| !v.is_empty())
-            });
-            Some((place, parent, met))
-        })
-        .flatten();
+        let short = (interrupted_delivery(why, by, here) && !carry.lowering() && !carry.lifting())
+            .then(|| {
+                let place = goal_of(tree, carry.activity)?;
+                let parent = steps::member_parent(tree, carry.activity)?;
+                // A separation may also name a person. Never publish that as a fixed obstacle.
+                let met = more.get(&6).and_then(|v| read_id(v).ok()).filter(|&t| {
+                    self.open_obstacle(tree, t)
+                        && tree
+                            .handle(t)
+                            .and_then(|h| {
+                                sim::ground::scene::solids_under(tree, h, tree.root()).ok()
+                            })
+                            .is_some_and(|v| !v.is_empty())
+                });
+                Some((place, parent, met))
+            })
+            .flatten();
         break_off(carry, &mut self.activities, tree, now, here, why, by, more)?;
         if let Some((place, parent, met)) = short {
             self.count_set_down(tree, parent, place, (why, met), now);
@@ -15706,6 +15710,19 @@ mod body_in_the_way {
 
     fn id(n: u64) -> Id {
         Id::new(Scope([7; 16]), n).unwrap()
+    }
+
+    #[test]
+    fn i9202_leaves_deliberate_set_downs_and_recovery_out_of_the_count() {
+        let at = ((Vec3::ZERO, replica::pose::Quat::IDENTITY), Some(0));
+        for reason in ["souls:carry-blocked", "souls:carriers-apart"] {
+            assert!(interrupted_delivery(reason, None, None));
+            assert!(!interrupted_delivery(reason, Some((id(1), id(2))), None));
+            assert!(!interrupted_delivery(reason, None, Some(at)));
+        }
+        for reason in ["souls:partner-left", "souls:lift-held", "souls:set-down"] {
+            assert!(!interrupted_delivery(reason, None, None));
+        }
     }
 
     /// #8998: a carrier held off its place by a body, no thing there, is told that body: the nearest in the square
