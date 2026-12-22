@@ -6086,7 +6086,9 @@ impl Engine {
             // Read the way once at the actual set-down. Keep a recorded
             // position for immediate retry when that person has already gone.
             let mut why = why;
-            let near = off_walk.unwrap_or_else(|| {
+            let near = if let Some(named) = off_walk {
+                named
+            } else {
                 let current = self.beside_way(tree, c, crew, parent);
                 match current {
                     Some((id, at))
@@ -6115,7 +6117,7 @@ impl Engine {
                             ));
                         }),
                 }
-            });
+            };
             let joins = self.build_joins(parent);
             let asm = self.asm.as_mut().ok_or_else(stale)?;
             asm.settled(crew);

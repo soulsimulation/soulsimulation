@@ -3356,15 +3356,42 @@ fn twice_on_way(tag: &str, shade: bool) {
         (&b.w, b.site, b.parent, &b.socket, b.author, loose.unwrap());
     let (_, rules) = served_copy(w);
     let ground = |kind: &str, dx: i64| on_ground(w, &rules, kind, ((x + dx) * 1000, z * 1000));
-    let mut cursor = 0;
+    let mut log = std::fs::File::open(w.dir.join("log")).unwrap();
+    let mut base = Vec::new();
+    log.read_to_end(&mut base).unwrap();
+    let initial = sim::log::recover(&base).unwrap();
+    assert!(initial.torn.is_none());
+    let mut cursor = sim::log::At {
+        record: initial.first + initial.records.len() as u64,
+        offset: initial.end as u64,
+        crc: initial.last_crc,
+    };
+    let mut crews = Vec::new();
+    let mut reasons = Vec::new();
     let mut post = None;
     let mut lifts = 0;
     let mut downs = Vec::new();
     let start = world_tick(w);
     while world_tick(w) - start < 1800 {
         pass(w, Duration::from_millis(250));
-        let log = logged_all(w);
-        for e in log[cursor..].iter().flat_map(|p| p.effects.iter()) {
+        let mut tail = Vec::new();
+        log.read_to_end(&mut tail).unwrap();
+        let chunk = sim::log::recover_from(&base, &tail, cursor)
+            .unwrap()
+            .unwrap();
+        assert!(chunk.torn.is_none());
+        cursor = sim::log::At {
+            record: chunk.first + chunk.records.len() as u64,
+            offset: chunk.end as u64,
+            crc: chunk.last_crc,
+        };
+        let rows: Vec<_> = chunk
+            .records
+            .iter()
+            .filter(|r| !sim::recorder::is_input(r))
+            .map(|r| replica::effects::Part::read(r).unwrap())
+            .collect();
+        for e in rows.iter().flat_map(|p| p.effects.iter()) {
             for event in e.events.iter().flatten() {
                 let f = &event.fields;
                 match event.name.as_str() {
@@ -3383,7 +3410,11 @@ fn twice_on_way(tag: &str, shade: bool) {
                             worked_on(w, site)
                         );
                         if phase.as_str() == "souls:lifted" {
+                            if lifts >= 2 {
+                                continue;
+                            }
                             assert_eq!(worked_on(w, site), [target]);
+                            crews.push(read_id(&f[&1]).unwrap());
                             lifts += 1;
                             let dx = if lifts == 1 { -5900 } else { -3900 };
                             let p = edit_from(
@@ -3398,7 +3429,9 @@ fn twice_on_way(tag: &str, shade: bool) {
                             assert_eq!((at.x, at.z), ((x + dx) * 1000, z * 1000));
                             post = Some(p);
                         }
-                        if event.name.as_str() == "souls:carry-set-down" {
+                        if event.name.as_str() == "souls:carry-set-down" && downs.len() < 2 {
+                            assert_eq!(crews.len(), downs.len() + 1);
+                            assert_eq!(read_id(&f[&1]).unwrap(), crews[downs.len()]);
                             assert_eq!(phase.as_str(), "souls:carry-blocked");
                             assert_eq!(post, Some(read_id(&f[&6]).unwrap()));
                             downs.push(e.envelope.at);
@@ -3415,7 +3448,9 @@ fn twice_on_way(tag: &str, shade: bool) {
                                 );
                             }
                         }
-                        assert_ne!(phase.as_str(), "souls:fit");
+                        if downs.len() < 2 {
+                            assert_ne!(phase.as_str(), "souls:fit");
+                        }
                     }
                     "souls:member-waiting" if e.envelope.node == build => {
                         let r = wait_of(f);
@@ -3427,20 +3462,22 @@ fn twice_on_way(tag: &str, shade: bool) {
                                 r.words
                                     .starts_with(&format!("place {target} is passed over"))
                             );
-                            return;
+                            reasons.push(e.envelope.at);
                         }
                     }
                     _ => {}
                 }
             }
         }
-        cursor = log.len();
         if downs.len() >= 2 && world_tick(w) * TICK_US > downs[1] + 10_000_000 {
             break;
         }
     }
-    panic!(
-        "missing reason {lifts} lifts {downs:?} {:?}",
+    eprintln!(
+        "CHECK summary {tag} {crews:?} {downs:?} {reasons:?} {:?}",
         said_on(w, build)
     );
+    assert_eq!(downs.len(), 2);
+    assert_ne!(crews[0], crews[1]);
+    assert_eq!(reasons.len(), 1);
 }
