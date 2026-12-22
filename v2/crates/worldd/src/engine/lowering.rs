@@ -32,6 +32,12 @@ impl LandingProof {
     }
 }
 
+/// A member can wait for a transfer. A forced removal cannot.
+pub(super) enum Departure<'a> {
+    Member,
+    Forced(Option<Retirement<'a>>),
+}
+
 pub(super) struct Retirement<'a> {
     pub body: Id,
     pub live: &'a replica::apply::Replica,

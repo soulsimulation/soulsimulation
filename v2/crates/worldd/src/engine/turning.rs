@@ -2243,7 +2243,7 @@ pub(crate) mod support_tests {
                 member.body,
                 end,
                 (act.id, member.soul),
-                None,
+                super::super::Departure::Forced(None),
             )
             .unwrap();
             if let Some(old) = pending {

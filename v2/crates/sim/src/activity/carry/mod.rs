@@ -3208,7 +3208,7 @@ impl Carry {
         self.write(tree, at, entries)
     }
 
-    /// Leaves the board where the carry holds it now (its last sample, or `here`), on `node` and out of the crew, under
+    /// Uses the ordinary carrying track (its last sample, or `here`), on `node` and out of the crew, under
     /// the transfer id `transfer` (#7270: a load whose carrier is gone, with no clear ground to set it down on): one
     /// change of parent, no track, nothing under it.
     pub fn leave_held(
@@ -3219,15 +3219,21 @@ impl Carry {
         here: Option<(Vec3, Quat)>,
         transfer: Id,
     ) -> R<()> {
-        // A retiring crew can be partway through its lift or release.
-        // The ordinary track still names its carrying height then.
-        let Some((c, q)) = self
-            .hoist
-            .map(|h| h.at)
-            .or_else(|| self.track.last().map(|t| (t.1, t.2)))
-            .or(here)
-        else {
+        let Some((c, q)) = self.track.last().map(|t| (t.1, t.2)).or(here) else {
             return refuse("carry-set-down-nowhere", "no sample of the carry");
+        };
+        // Where it would rest were what is under it this high: its middle `above` the node, `rest` over that.
+        let c = Vec3::new(c.x, c.y + self.load.above - self.load.rest, c.z);
+        let (position, orientation) = self.load.resting(c, q)?;
+        let entries = self.put_entries(tree, node, position, orientation, transfer)?;
+        self.write(tree, at, entries)
+    }
+
+    /// A forced departure during an admitted descent leaves the load at
+    /// the last lowering sample. The ordinary track can be a storey away.
+    pub fn leave_lowering(&mut self, tree: &mut Tree, at: Micros, node: Id, transfer: Id) -> R<()> {
+        let Some((c, q)) = self.hoist.filter(|_| self.lowering()).map(|h| h.at) else {
+            return refuse("carry.landing-state", "no lowering on the retiring crew");
         };
         let [_, x, _, z] = q.parts();
         let (position, orientation) = if x != 0 || z != 0 {

@@ -5315,7 +5315,7 @@ fn i9357_unsupported_retirement_preserves_the_rotated_slot() {
     let turn = q.then(at.orientation).unwrap();
     let end = Id::new(transfer.scope(), 999_990).unwrap();
     carry
-        .leave_held(&mut tree, 2 + 2 * TICK, ground, None, end)
+        .leave_lowering(&mut tree, 2 + 2 * TICK, ground, end)
         .unwrap();
     let node = tree.node(tree.handle(carry.board).unwrap()).unwrap();
     assert_eq!(node.parent(), Some(ground));
