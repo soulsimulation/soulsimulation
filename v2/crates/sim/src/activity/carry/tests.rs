@@ -4362,6 +4362,60 @@ mod on_its_own_floor {
         assert!(b.match_released_box("part", &entry, &row, q).is_none());
     }
 
+    #[test]
+    fn i9352_an_even_load_can_prove_its_own_material() {
+        use super::super::Load;
+        use crate::ground::scene::solids_for_entry;
+        use replica::rules::json::parse;
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let mut b = held(&im, HIGH, true, [0, UP, 0]);
+        let text = include_str!("../../structure/fixtures/test_plywood.json");
+        let entry = parse(&text.replace("1829", "1828").replace("1219", "1218")).unwrap();
+        b.load = Load::of(&entry).unwrap();
+        assert_eq!((b.load.half.x, b.load.half.z), (914_000, 609_000));
+        let row = solids_for_entry(&entry).unwrap().unwrap();
+        let q = Quat::from_yaw_mdeg(37_000).unwrap();
+        assert!(b.match_released_box("part", &entry, &row, q).is_some());
+        b.check_released_box(&im.tree, &entry, q);
+        assert!(b.released.is_none());
+    }
+
+    #[test]
+    fn i9352_a_level_return_needs_continuous_bearing_in_its_own_frame() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let ground = im.nodes[HIGH];
+        let mut board = held(&im, HIGH, true, [3 * M, UP, 3 * M]);
+        let transfer = Id::new(im.nodes["world"].scope(), 999_903).unwrap();
+        let (f, b) = crew(true, 3 * M, UP, 3 * M);
+        board
+            .set_down(&im.tree, 2, ground, f, b, None, transfer)
+            .unwrap();
+        let h = board.hoist.as_mut().unwrap();
+        h.at = h.to;
+        h.to.0.x += 4 * M;
+        let fixed = Fixed::of(&im.tree, ground).unwrap();
+        assert!(super::super::node_bears(&fixed, &board.load, UP, h.at).unwrap());
+        let patch = |x, y| [[x, 2 * M], [y, 2 * M], [y, 4 * M], [x, 4 * M]];
+        let add = |x| fixed.with(&[patch(x, 8 * M)], &[[0, 300_000]]);
+        let gap = add(6 * M);
+        assert!(super::super::node_bears(&gap, &board.load, UP, h.to).unwrap());
+        assert!(!board.bears_while_sliding(&gap).unwrap());
+        let bridge = add(2 * M);
+        assert!(board.bears_while_sliding(&bridge).unwrap());
+        for floor in [LOW, HIGH] {
+            let boxes = Fixed::of(&im.tree, im.nodes[floor]).unwrap();
+            let y = UP - boxes.level().unwrap();
+            assert!(
+                board
+                    .bears_while_sliding(&boxes.with(&[patch(2 * M, 8 * M)], &[[y, y + 300_000]]))
+                    .unwrap()
+            );
+        }
+        board.load.turn =
+            replica::pose::Quat::new(929_887_697, 309_962_566, 309_962_566, 309_962_566).unwrap();
+        assert!(!board.bears_while_sliding(&bridge).unwrap());
+    }
+
     /// A changed support on an upper storey changes only the remaining
     /// drop. The carriers keep the same track and transfer, and no part
     /// of a world second spent blocked is later taken as travel.
