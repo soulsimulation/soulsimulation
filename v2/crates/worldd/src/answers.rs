@@ -8040,7 +8040,7 @@ impl Clock {
         let acts::Untied {
             links: ends,
             leaves,
-            out_of_reach,
+            why,
             written,
         } = self
             .forms
@@ -8092,15 +8092,13 @@ impl Clock {
             })
             .collect();
         // #7943: a near role's member gone beyond its reach is told why, at the thing
-        let told = |node: Id, at: u64| {
+        // (#9221: or why a link held only about the thing ended)
+        let told = |node: Id, why: &str, at: u64| {
             vec![replica::effects::Event {
                 name: Name::new(sim::activity::ENDED).expect("a name"),
                 fields: BTreeMap::from([
                     (1, node.to_value()),
-                    (
-                        2,
-                        Value::Text(Name::new(acts::OUT_OF_REACH).expect("a name")),
-                    ),
+                    (2, Value::Text(Name::new(why).expect("a name"))),
                 ]),
                 changes: vec![at],
                 rest: Rest::new(),
@@ -8108,10 +8106,11 @@ impl Clock {
         };
         let plain = |(node, link): &(Id, Id)| {
             let mut e = taken_down(tree, *node, *link, now)?;
-            e.events = out_of_reach.contains(link).then(|| told(*node, 0));
+            e.events = why.get(link).map(|w| told(*node, w, 0));
             Some(e)
         };
-        let unlinks: Vec<Effect> = ends.iter().filter_map(plain).collect();
+        let mut unlinks: Vec<Effect> = ends.iter().filter_map(plain).collect();
+        self.forms.record_membership(tree, &mut unlinks);
         if written.is_empty() {
             self.write_own(unlinks, "links left with their place");
         } else {
@@ -8121,11 +8120,12 @@ impl Clock {
             let mut effects = written;
             for e in &mut effects {
                 let Body::Changes(c) = &e.body else { continue };
-                let far = c.iter().position(
-                    |r| matches!(r.change, Change::Unlink { link } if out_of_reach.contains(&link)),
-                );
-                if let Some(i) = far {
-                    e.events = Some(told(e.envelope.node, i as u64));
+                let far = c.iter().enumerate().find_map(|(i, r)| match r.change {
+                    Change::Unlink { link } => Some((i, *why.get(&link)?)),
+                    _ => None,
+                });
+                if let Some((i, w)) = far {
+                    e.events = Some(told(e.envelope.node, w, i as u64));
                 }
             }
             effects.extend(
@@ -8133,6 +8133,7 @@ impl Clock {
                     .filter(|(_, l)| !taken.contains(l))
                     .filter_map(plain),
             );
+            self.forms.record_membership(tree, &mut effects);
             if let Err(r) = self.try_own(effects) {
                 eprintln!(
                     "worldd: leave-unwritten: things left by another act keep what they gave, their links only taken down: {r}"
@@ -8202,6 +8203,9 @@ impl Clock {
             b.runner.place_partners([]);
             b.runner.holders(BTreeSet::new());
         }
+        let engine = self.engine.as_ref().map(Engine::hand_rules);
+        let rules = engine.unwrap_or_else(|| self.forms.forms.rules());
+        b.hands_in(self.replica.tree(), rules);
         // #6300: a crew's bodies and the load they carry take each tick of the controller together, or the crew stands.
         let mut ended = match self.engine.as_mut() {
             Some(e) => {
@@ -9323,7 +9327,9 @@ impl Clock {
     }
 
     /// [`Clock::commit_forms`] for what is still free ([`Clock::still_free`]).
-    fn commit_free(&mut self, effects: Vec<Effect>) -> R<()> {
+    fn commit_free(&mut self, mut effects: Vec<Effect>) -> R<()> {
+        self.forms
+            .record_membership(self.replica.tree(), &mut effects);
         self.still_free(&effects, &[])?;
         self.commit_forms(effects)
     }
@@ -11281,7 +11287,8 @@ impl Clock {
                 self.forms.stood_away(body);
                 started.extend(b.stand_away(self.replica.tree(), body));
             } else if let Some(body) = body
-                && self.forms.held_near(self.replica.tree(), Some(&*b), body)
+                && (self.forms.held_near(self.replica.tree(), Some(&*b), body)
+                    || self.forms.held_about(body))
             {
                 // #7943: a near role's member standing off its seat has nothing to stand up from: its links end as
                 // the seated one's do (`Acts::untie`, stood up as away), so its place is not held by one who has gone.
@@ -13042,6 +13049,9 @@ pub fn start<S: Storage + 'static>(
                         b.runner.controller.slot_points = b.runner.slot_points.clone();
                         b.town.kind_holds = c.engine.as_ref().map(Engine::kind_holds);
                         let at = body_start;
+                        let engine = c.engine.as_ref().map(Engine::hand_rules);
+                        let rules = engine.unwrap_or_else(|| c.forms.forms.rules());
+                        b.hands_in(c.replica.tree(), rules);
                         b.begin(at);
                         // A free-running clock waits at most a tenth of a tick for each planner batch (K18b); a
                         // replay takes the batches where the recorder says the live run took them.

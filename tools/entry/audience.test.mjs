@@ -73,3 +73,36 @@ test('A4: a closed fridge gives its stock field the container\'s audience', () =
   const open = fridge(); delete open.closed;
   rejects(open, 'state.stock.audience', 'who may see it');
 });
+
+test('#9221 only a single distance-limited public body link can follow an activity', () => {
+  const make = () => ({ ...base(), kind: 'test:sign',
+    links: { helper: { n: 1, from: 'body', most: 1, within_mm: 4000, audience: { rule: 'everyone' },
+      while_member: { roles: ['guest'], lead: 'host' } } } });
+  assert.deepEqual(F.validateEntry(make()), []);
+  for (const change of [
+    e => { e.links.helper.audience = { rule: 'owner' }; },
+    e => { e.links.helper.from = 'soul'; },
+    e => { e.links.helper.most = 2; },
+    e => { e.links.helper.while_member.roles = []; },
+    e => { e.state.open = { n: 165, type: 'bool', default: false, audience: { rule: 'everyone' } }; },
+    e => { delete e.links.helper.within_mm; },
+  ]) {
+    const e = make();
+    change(e);
+    rejects(e, 'links.helper.while_member');
+  }
+  const shared = make();
+  shared.links.other = { ...shared.links.helper, n: 2 };
+  rejects(shared, 'links.other.while_member');
+});
+
+test('#9221 a public distance limit excludes private links, owner and unsafe distances', () => {
+  const make = (name, distance) => ({ ...base(), kind: 'test:sign',
+    links: { [name]: { n: 1, from: 'soul', most: 1, within_mm: distance, audience: { rule: 'everyone' } } } });
+  assert.deepEqual(F.validateEntry(make('helper', Number.MAX_SAFE_INTEGER)), []);
+  for (const n of [0, -1, 0.5, Number.MAX_SAFE_INTEGER + 1]) rejects(make('helper', n), 'links.helper.within_mm');
+  rejects(make('owner', 12000), 'links.owner.within_mm');
+  const hidden = make('helper', 12000);
+  hidden.links.helper.audience = { rule: 'owner' };
+  rejects(hidden, 'links.helper.within_mm');
+});
