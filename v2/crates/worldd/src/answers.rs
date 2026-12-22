@@ -19094,6 +19094,7 @@ mod standing_order_carry_tests {
     fn i9422_a_new_leader_and_a_finished_swing_cannot_inherit_a_fixed_step() {
         let id = |i| Id::new(Scope([0x73; 16]), i).unwrap();
         let leg = engine::Led {
+            fixed: None,
             front: id(1),
             walk: id(2),
             turn: Some(([500, 10], [1, 0])),
@@ -19135,6 +19136,7 @@ mod standing_order_carry_tests {
     #[test]
     fn another_leg_of_the_same_join_refreshes_the_follow() {
         let leg = engine::Led {
+            fixed: None,
             front: Id::new(Scope([0x73; 16]), 1).unwrap(),
             walk: Id::new(Scope([0x73; 16]), 2).unwrap(),
             turn: None,

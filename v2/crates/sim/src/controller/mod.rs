@@ -655,10 +655,6 @@ pub trait Joint {
         None
     }
 
-    /// Recheck current fixed followers immediately before stepping, including
-    /// those finishing a walk after their leader has stopped. No new input.
-    fn fixed_followers(&mut self, _owns: &dyn Fn(Id, Id, Id, [i64; 2]) -> bool) {}
-
     /// An active leader can take a short way round a body with its crew before the walk
     /// input goes through the usual driver check, logging, mover and atomic admission.
     fn steer(

@@ -605,12 +605,6 @@ impl Orders {
         .then_some((order.intent, leader, offset))
     }
 
-    pub(crate) fn fixed_owner(&self, body: Id, now: Micros) -> Option<(Driver, Id, Id, [i64; 2])> {
-        let d = self.open.get(&body)?.driver;
-        let (order, leader, offset) = self.fixed_place(body, d, now)?;
-        Some((d, order, leader, offset))
-    }
-
     /// The open order on `body`, if any.
     pub fn open(&self, body: Id) -> Option<&Order> {
         self.open.get(&body).map(|o| &o.order)

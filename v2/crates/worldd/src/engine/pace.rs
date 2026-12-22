@@ -8,6 +8,76 @@ use replica::pose::Quat;
 use sim::activity::carry::clear::{Stands, keeps_clear};
 use sim::mover::Body;
 
+/// A geometric condition of the current walk, never movement authority.
+/// The crew owns the leg and the leg already names its front and walk.
+/// Preserve which end each carrier held, including when the back leads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FixedPair {
+    board: Id,
+    ends: [Id; 2],
+    back_leads: bool,
+}
+
+impl Led {
+    pub(super) fn covers(&self, board: Id, ends: [Id; 2]) -> bool {
+        self.fixed
+            == Some(FixedPair {
+                board,
+                ends,
+                back_leads: self.front == ends[1],
+            })
+            && self.out_from == self.out
+            && ends.contains(&self.front)
+    }
+}
+
+pub(super) fn fixed_pair(
+    e: &Engine,
+    crew: Id,
+    lead: Id,
+    turn: Option<[i64; 2]>,
+    start: i64,
+    end: i64,
+) -> Option<FixedPair> {
+    if start != end {
+        return None;
+    }
+    let carry = e.carries.get(&crew)?;
+    let [first, last] = e.activities.members(crew)? else {
+        return None;
+    };
+    let ends = [first.body, last.body];
+    let leader = ends.iter().position(|&body| body == lead)?;
+    let other = 1 - leader;
+    let a = crew_place(carry, leader, lead, start)?;
+    let b = crew_place(carry, other, ends[other], end)?;
+    let place = [b[0].checked_sub(a[0])?, b[1].checked_sub(a[1])?];
+    let (f, b) = carry.ends().ok()??;
+    let heading = [f[0].checked_sub(b[0])?, f[1].checked_sub(b[1])?];
+    if heading == [0, 0] || turn.is_some_and(|to| on_plan(place, to) != on_plan(place, heading)) {
+        return None;
+    }
+    Some(FixedPair {
+        board: carry.board,
+        back_leads: leader == 1,
+        ends,
+    })
+}
+
+// Do not use a step across frames to establish a fixed pair.
+pub(super) fn same_space(
+    ground: Id,
+    ends: [Id; 2],
+    path: &dyn Fn(Id) -> Option<[Body; 2]>,
+) -> bool {
+    ends.into_iter().all(|body| {
+        path(body).is_some_and(|p| {
+            p.iter()
+                .all(|b| b.pose.frame.node == ground && b.pose.frame.slot.is_none())
+        })
+    })
+}
+
 impl CarryJoint<'_> {
     pub(super) fn pair_for(&self, body: Id, order: Id, offset: [i64; 2]) -> Option<(Id, Id, Id)> {
         let e = &self.e;
@@ -29,7 +99,10 @@ impl CarryJoint<'_> {
             return None;
         };
         let ends = [x.body, y.body];
-        if !ends.contains(&body) || !ends.contains(&led.front) {
+        if !led.covers(e.carries.get(&crew)?.board, ends)
+            || !ends.contains(&body)
+            || !ends.contains(&led.front)
+        {
             return None;
         }
         held_pair(2, self.live, e.carries.get(&crew)?, ends)?;
@@ -143,4 +216,45 @@ pub(super) fn clear(
         Some(true)
     };
     holds.holds.iter().all(|h| safe(h) == Some(true))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use replica::ids::Scope;
+
+    #[test]
+    fn i9422_the_fixed_leg_survives_the_last_order_only_on_those_ends() {
+        let id = |n| Id::new(Scope([0x67; 16]), n).unwrap();
+        let ends = [id(1), id(2)];
+        let board = id(3);
+        let mut leg = Led {
+            front: id(2),
+            walk: id(4),
+            turn: None,
+            out: 0,
+            out_from: 0,
+            goal: None,
+            from: 0,
+            fixed: Some(FixedPair {
+                board,
+                ends,
+                back_leads: true,
+            }),
+        };
+        // No running order can be required for this check.
+        assert!(leg.covers(board, ends));
+        assert!(!leg.covers(id(5), ends));
+        assert!(!leg.covers(board, [id(5), id(2)]));
+        assert!(!leg.covers(board, [id(1), id(5)]));
+        assert!(!leg.covers(board, [id(2), id(1)]));
+        leg.front = id(1);
+        assert!(!leg.covers(board, ends));
+        leg.front = id(2);
+        leg.out = 1;
+        assert!(!leg.covers(board, ends));
+        leg.out = 0;
+        leg.fixed = None;
+        assert!(!leg.covers(board, ends));
+    }
 }

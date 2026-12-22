@@ -2440,12 +2440,12 @@ impl Runner {
             self.asks.get(&id).map(|a| a.1)
         });
         refused.extend(hand_on_threads(&staged, &mut self.controller, self.threads));
-        let orders = fixed.map(|(orders, followers)| {
-            if !followers.is_empty() {
-                followers.apply(self, town, orders, joint, &staged, &refused);
-            }
-            orders
-        });
+        if let Some((orders, followers)) = fixed
+            && !followers.is_empty()
+        {
+            followers.apply(self, town, orders, joint, &staged, &refused);
+        }
+
         // Those waiting at a narrow place stand in its queue; its owner's turns keep its far end clear (N8). A body
         // staying by its own order is passed (N10).
         let queued = self.queued();
@@ -2483,21 +2483,6 @@ impl Runner {
         // Wading ground and water, the standard class's only (#3225).
         let wet = [crate::gaits::Ground::Wading, crate::gaits::Ground::Water]
             .map(|g| town.surfaces_on(replica::kinds::sizes::Size::Standard, g));
-        // Check again after cancellations, crossings and driver releases.
-        // An active order keeps its own collision check while catching up
-        // even outside the small distance for matching its leader's pace.
-        joint.fixed_followers(&|body, intent, front, offset| {
-            let Some((driver, order, leader, place)) =
-                orders.as_ref().and_then(|o| o.fixed_owner(body, self.now))
-            else {
-                return false;
-            };
-            order == intent
-                && leader == front
-                && place == offset
-                && self.controller.steers(body, driver)
-                && pace::same_frame(&self.controller, body, leader)
-        });
         let stepped = self.controller.step_in(
             move |_, size, ground| {
                 if ground != crate::gaits::Ground::Dry {

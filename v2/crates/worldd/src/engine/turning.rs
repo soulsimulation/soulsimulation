@@ -3218,6 +3218,7 @@ pub(crate) mod support_tests {
         e.led.insert(
             act.target.unwrap(),
             super::super::Led {
+                fixed: None,
                 front: act.body,
                 walk: act.id,
                 turn: None,

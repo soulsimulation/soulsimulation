@@ -582,7 +582,6 @@ fn write_before_break(carry: &mut Carry, tree: &mut Tree, now: Micros) {
 /// until the engine's tick, which stops its carry by the same name as ever (`souls:carry-blocked`) from where the
 /// load is. A carry on its way down, or kept from a break-off, is no crew: it never steps.
 pub struct CarryJoint<'a> {
-    fixed_walks: BTreeSet<Id>,
     pub(crate) follows: Option<&'a BTreeMap<(Id, Id), crate::answers::CarryFollow>>,
     e: &'a mut Engine,
     live: &'a Tree,
@@ -594,20 +593,6 @@ pub struct CarryJoint<'a> {
 impl sim::controller::Joint for CarryJoint<'_> {
     fn carry_walk(&self, body: Id, order: Id, offset: [i64; 2]) -> Option<(Id, Id, Id)> {
         self.pair_for(body, order, offset)
-    }
-
-    fn fixed_followers(&mut self, owns: &dyn Fn(Id, Id, Id, [i64; 2]) -> bool) {
-        self.fixed_walks.clear();
-        let Some(follows) = self.follows else {
-            return;
-        };
-        for (&(crew, body), f) in follows {
-            if owns(body, f.order, f.led.front, f.end)
-                && self.pair_for(body, f.order, f.end) == Some((crew, f.led.front, f.led.walk))
-            {
-                self.fixed_walks.insert(crew);
-            }
-        }
     }
 
     fn crews(&mut self, _: Micros) -> Vec<(Id, Vec<Id>)> {
@@ -873,7 +858,16 @@ impl sim::controller::Joint for CarryJoint<'_> {
         if apart {
             return true;
         }
-        if self.fixed_walks.contains(&key)
+        // The order can expire just before this controller step.
+        // Check the proposed motion even when only the leader moves.
+        let fixed_step = e
+            .led
+            .get(&key)
+            .is_some_and(|led| led.covers(carry.board, ends))
+            && carry.activity == key
+            && !e.kept.contains_key(&key)
+            && pace::same_space(carry.ground, ends, path);
+        if fixed_step
             && let Some(Ok(samples)) = &sample
             && let Some(h) = pace::held_pair(
                 e.activities.members(key).unwrap_or_default().len(),
@@ -1193,6 +1187,10 @@ pub struct Engine {
 /// names one (walk parameter 3, the client's `carry to <bay> <slot>`) or goes to a pose of the carry's way (0.135 R2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Led {
+    /// The two ends started this walk with the same projected offset
+    /// throughout. This belongs to the leg, independent of whether the
+    /// follower still has an order on its final controller step.
+    pub(crate) fixed: Option<pace::FixedPair>,
     pub front: Id,
     pub walk: Id,
     pub turn: Option<([i64; 2], [i64; 2])>,
@@ -7745,6 +7743,7 @@ impl Engine {
             self.passes.remove(&a);
             self.joint_held.remove(&a);
             if let Some(led) = self.led.get_mut(&a) {
+                led.fixed = None;
                 let onto = |p: Vec3| crate::swing::into_frame(tree, from, p, to);
                 led.goal = led.goal.and_then(onto);
                 led.turn = led.turn.and_then(|(g, h)| {
@@ -7777,7 +7776,6 @@ impl Engine {
         }
         CarryJoint {
             follows: None,
-            fixed_walks: BTreeSet::new(),
             e: self,
             live,
             loads: BTreeMap::new(),
@@ -13255,9 +13253,12 @@ impl Engine {
             // Nothing that stopped a previous walk applies to this one.
             self.held_by.remove(&a);
             self.held_over.remove(&a);
+            let (out_from, out) = self.outs.remove(&intent).unwrap_or_default();
+            let fixed = pace::fixed_pair(self, a, body, turn.map(|(_, h)| h), out_from, out);
             self.led.insert(
                 a,
                 Led {
+                    fixed,
                     front: body,
                     walk: intent,
                     turn,
@@ -13266,8 +13267,8 @@ impl Engine {
                     goal: goal
                         .filter(|(n, _)| self.carries.get(&a).is_some_and(|c| c.ground == *n))
                         .map(|(_, g)| g),
-                    out: self.outs.get(&intent).map_or(0, |o| o.1),
-                    out_from: self.outs.remove(&intent).map_or(0, |o| o.0),
+                    out,
+                    out_from,
                 },
             );
             return;
@@ -15429,6 +15430,7 @@ mod out_from_tests {
         );
         // The span its ends keep follows: kept beyond on the walk out, eased back in on the next.
         let led = |out_from: i64, out: i64| Led {
+            fixed: None,
             front: Id::new(replica::ids::Scope([1; 16]), 1).expect("an id"),
             walk: Id::new(replica::ids::Scope([1; 16]), 2).expect("an id"),
             turn: None,
