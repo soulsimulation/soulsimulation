@@ -3327,27 +3327,18 @@ fn step_asides<T>(
     Ok(out)
 }
 
-/// Where the part would be fed from, nearest its slot, on the line of its length as it is seated (the crew's node at
-/// `to` then, at height `y` as it is carried): from either end, every [`ADMIT_STEP`] out to `feed.most`, the first
-/// place both legs are clear from, with its leading carrier's place clear of where the part goes. With it, whether
-/// the crew's front is toward the slot there.
-pub fn fed_from<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>) -> Option<(Vec3, bool)> {
-    let least = feed.half_length + feed.place + FEED_CLEAR;
-    let mut d = least;
-    while d <= feed.most {
-        for side in [1i64, -1] {
-            if let Some(p) = fed_at(t, to, y, feed, side, d) {
-                // The node's +x runs from the crew's back to its front: on the + side the back is toward the slot.
-                return Some((p, side < 0));
-            }
-        }
-        d += ADMIT_STEP;
-    }
-    None
+/// The clear feed nearest the crew's node on the line of the seated part, with the leading carrier clear of the
+/// slot. The flag says whether the front is toward the slot there.
+pub fn fed_from<T>(t: &T, to: (Vec3, Quat), from: Vec3, feed: &Feed<T>) -> Option<(Vec3, bool)> {
+    spots_along(from, to, feed).into_iter().find_map(|[x, z]| {
+        let p = Vec3::new(x, from.y, z);
+        legs_clear(t, p, to, feed).then(|| (p, front_toward(p, to)))
+    })
 }
 
-/// The places [`fed_from`] looks at, in its order.
-fn spots_along<T>(to: (Vec3, Quat), feed: &Feed<T>) -> Vec<[i64; 2]> {
+/// Both ends, every [`ADMIT_STEP`] out to the feed limit. A crew asking and a build bringing it try the same order.
+/// Equal distances keep the earlier order, closer to the slot first and then the crew's +x side.
+fn spots_along<T>(from: Vec3, to: (Vec3, Quat), feed: &Feed<T>) -> Vec<[i64; 2]> {
     let mut spots = Vec::new();
     let mut d = feed.half_length + feed.place + FEED_CLEAR;
     while d <= feed.most {
@@ -3356,6 +3347,9 @@ fn spots_along<T>(to: (Vec3, Quat), feed: &Feed<T>) -> Vec<[i64; 2]> {
         }
         d += ADMIT_STEP;
     }
+    spots.sort_by_key(|&[x, z]| {
+        (i128::from(x) - i128::from(from.x)).pow(2) + (i128::from(z) - i128::from(from.z)).pow(2)
+    });
     spots
 }
 
@@ -4899,7 +4893,7 @@ impl Assembly {
                 crate::engine::steps::member_parent(tree, activity).is_some()
                     && feed
                         .filter(|_| rests)
-                        .is_none_or(|f| fed_from(tree, end, from.0.y, f).is_none())
+                        .is_none_or(|f| fed_from(tree, end, from.0, f).is_none())
             };
             let tries = Tries {
                 spots: &near_spots,
@@ -4954,10 +4948,10 @@ impl Assembly {
                         let mut whence = || {
                             if !brought {
                                 return Some(
-                                    *place.get_or_init(|| fed_from(&*tree, end, from.0.y, feed)),
+                                    *place.get_or_init(|| fed_from(&*tree, end, from.0, feed)),
                                 );
                             }
-                            let along = spots_along(end, feed);
+                            let along = spots_along(from.0, end, feed);
                             let spots = |s: &Sought| {
                                 let about = spots_about(s.from.0, s.end.0, feed.most);
                                 along.iter().copied().chain(about).collect()
@@ -7814,7 +7808,7 @@ mod tests {
         // Where from: on the line of its length, its leading carrier 0.2 m clear of its end; with the east side shut,
         // from the west, the crew's front toward the slot.
         assert_eq!(
-            fed_from(&(), to, HEIGHT, &feed),
+            fed_from(&(), to, from.0, &feed),
             Some((Vec3::new(2_196_000, HEIGHT, 0), false))
         );
         let west = Feed {
@@ -7825,24 +7819,84 @@ mod tests {
             ..Feed { ..feed }
         };
         assert_eq!(
-            fed_from(&(), to, HEIGHT, &west),
+            fed_from(&(), to, from.0, &west),
             Some((Vec3::new(-2_196_000, HEIGHT, 0), true))
         );
+        // An unturned load and the same load picked up from its other end both name the east side,
+        // including the nearest 50 mm step when several places that side are clear.
+        let reversed = (to.0, Quat::from_yaw_mdeg(180_000).unwrap());
+        for (slot, front) in [(to, false), (reversed, true)] {
+            assert_eq!(
+                fed_from(&(), slot, far.0, &feed),
+                Some((Vec3::new(2_796_000, HEIGHT, 0), front))
+            );
+            assert_eq!(
+                fed_from(&(), slot, far.0, &west),
+                Some((Vec3::new(-2_196_000, HEIGHT, 0), !front))
+            );
+        }
         // #6034: asked for a crew that is brought there, only where its own feed is admitted with it about the part as it
         // stands about it now.
         let brought = |feed: &Feed<()>| {
-            let there = spots_along(to, feed).into_iter().find_map(|[x, z]| {
-                let p = Vec3::new(x, HEIGHT, z);
-                let crew = carriers_at(&crew, from, (p, to.1)).unwrap();
-                let will =
-                    legs_clear(&(), p, to, feed) && fed(&(), &crew, (p, to.1), to, feed).is_ok();
-                will.then_some(p)
-            });
+            let there = spots_along(from.0, to, feed)
+                .into_iter()
+                .find_map(|[x, z]| {
+                    let p = Vec3::new(x, HEIGHT, z);
+                    let crew = carriers_at(&crew, from, (p, to.1)).unwrap();
+                    let will = legs_clear(&(), p, to, feed)
+                        && fed(&(), &crew, (p, to.1), to, feed).is_ok();
+                    will.then_some(p)
+                });
             there.map(|p| (p, front_toward(p, to)))
         };
         let (at, front) = brought(&feed).expect("a place to feed it from");
         assert!(at.x > 0 && !front, "{at:?}");
         assert_eq!(brought(&bare), None, "nothing would bear it");
+    }
+
+    /// #9302: a 1.2 m crate lifted onto a stage. Its slot runs north to south. Both the crew's own
+    /// question and a build's list of places start at the near end, even when the crate is turned around.
+    #[test]
+    fn a_crate_is_fed_from_the_nearest_clear_place() {
+        let clear = |_: &(), _: (Vec3, Quat), _: (Vec3, Quat)| Ok(());
+        let feed = Feed {
+            most: 2_200_000,
+            half_length: 600_000,
+            place: 950_000,
+            clear: &clear,
+            straight: &clear,
+            planned: &|_, _, _, _| None,
+            meets: &|_, _, _| false,
+            bears: &|_, _| true,
+            walk: &|_, _, _, _| true,
+            radius: &|_| sim::ground::HUMAN_RADIUS,
+            apart: &[],
+            grips: &[],
+            reads: &|_| UNREAD,
+        };
+        let from = Vec3::new(0, HEIGHT, 3_000_000);
+        for yaw in [-90_000, 90_000] {
+            let slot = (
+                Vec3::new(0, 1_500_000, 0),
+                Quat::from_yaw_mdeg(yaw).unwrap(),
+            );
+            let places = spots_along(from, slot, &feed);
+            assert!(places.is_sorted_by_key(|&[x, z]| on_plan(from, Vec3::new(x, HEIGHT, z))));
+            assert_eq!(places[0], [0, 2_200_000]);
+            let first = |feed: &Feed<()>| fed_from(&(), slot, from, feed).map(|(p, _)| p.z);
+            assert_eq!(first(&feed), Some(2_200_000));
+            let blocked = Feed {
+                clear: &|_, a, b| {
+                    if a.0.z > 0 && b.0.z == 0 {
+                        Err(refusal(WAY_BLOCKED, "a rail blocks the slide"))
+                    } else {
+                        Ok(())
+                    }
+                },
+                ..Feed { ..feed }
+            };
+            assert_eq!(first(&blocked), Some(-1_750_000));
+        }
     }
 
     /// #6034: where no place along a part's length will do, the crew is sent to the nearest one round its slot that will,
