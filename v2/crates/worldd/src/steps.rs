@@ -1412,16 +1412,16 @@ impl Engine {
                 // A stopped lead settles like a stopped follower if the same
                 // bystander stays beside the way. A passing body or an empty
                 // sample must not mask a later arrival at the ordinary notice.
-                let stationary = |id, at| {
+                let stationary = |e: &Self, id, at| {
                     c.body(id).is_some_and(|p| {
                         p.linear == Vec3::ZERO && apart(at, p.pose.position) < LED_NEARER
-                    }) && self.visible_beside(&tree, activity, id)
+                    }) && e.visible_beside(&tree, activity, id)
                 };
                 if !(SETTLING_SAID..LED_SAID).contains(&stalled) && !self.led_near.contains_key(&a)
                 {
                     let near = self
                         .beside_way(&tree, c, a, activity)
-                        .filter(|&(id, at)| stationary(id, at));
+                        .filter(|&(id, at)| stationary(self, id, at));
                     self.led_near.insert(
                         a,
                         Beside {
@@ -1434,7 +1434,7 @@ impl Engine {
                     .led_near
                     .get(&a)
                     .and_then(|s| s.named)
-                    .filter(|&(id, at)| stationary(id, at));
+                    .filter(|&(id, at)| stationary(self, id, at));
                 let why = if stalled >= LED_SAID {
                     led_held_up(front, goal, LED_SAID / 1_000_000)
                 } else if stalled >= SETTLING_SAID {
