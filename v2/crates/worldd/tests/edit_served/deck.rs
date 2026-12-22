@@ -2454,6 +2454,39 @@ fn i9361_ordinary() {
         (4, Value::Array(high.iter().map(|h| h.to_value()).collect())),
     ]);
 
+    if let Ok(which)=std::env::var("BLOCK") {
+        let before=which=="first";
+        let x=if before{1250}else{1020};
+        let z=if before{dz-2000}else{dz+1970};
+        k.walk(&[(0,Bay::at(x,z))],"stand nearby");
+        let n=node_samples(&k.w,c).len();
+        k.hands[2].send("part:put", c, put.clone());
+        let start=std::time::Instant::now();
+        let gate=if before{2_240_000}else{1_150_000};
+        loop{
+            let rows=node_samples(&k.w,c);
+            if rows[n..].iter().any(|p|p.x-testworld::SITE_X*1000<=gate){break;}
+            if start.elapsed()>Duration::from_secs(15){measure(&k.w,c);panic!("no slide {gate}");}
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let wanted=Bay::at(x,if before{dz-850}else{dz});
+        k.hands[0].walk_to(k.w.ground,wanted);
+        let passed=socket_end(&mut k.hands[0].s);
+        let last=body_on(&k.w,body_of(&k.w,k.w.souls[0]));
+        println!("TRAFFIC {which} placed={passed:?} actual={last:?}");
+        std::thread::sleep(Duration::from_millis(400));
+        k.walk(&[(0,Bay::at(x,z))],"clear");
+        let got=socket_end(&mut k.hands[2].s);
+        println!("BLOCKED {which} {got:?}");
+        measure(&k.w,c);
+        assert_eq!(got.kind,2);
+        assert_eq!(where_is(&k.w,j).0,Some(c));
+        let got=k.hands[2].act("part:put",c,put);
+        println!("RETRY {which} {got:?}");
+        k.ok(got,"recovered");
+        assert_eq!(joints_at(&k.w,j),2);
+        return;
+    }
     let mut got=k.hands[2].act("part:put",c,put.clone());
     println!("TRIED {FROM} {got:?}");
     if FROM!=2300 {
