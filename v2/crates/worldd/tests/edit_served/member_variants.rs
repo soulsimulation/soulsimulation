@@ -625,6 +625,12 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         let row = rows.iter_mut().find(|r| r.0 == place).expect("its place");
         (row.1, row.2) = (dx, dz);
     }
+    let turn = std::env::var("TURN").map_or(0, |v| v.parse::<i64>().unwrap());
+    for r in rows.iter_mut() {
+        for _ in 0..turn {
+            (r.1, r.2, r.3) = (r.2, -r.1, (r.3 + 90_000) % 360_000);
+        }
+    }
     assert_eq!(rows.iter().map(|r| &r.0).collect::<BTreeSet<_>>().len(), n);
     eprintln!("{name}: stock {rows:?}");
     let (_, rules) = served_copy(&w);

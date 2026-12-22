@@ -1,0 +1,190 @@
+{
+ "format": "souls-entry/1",
+ "kind": "mars:timber_trellis",
+ "owner": "thing",
+ "slots": {
+  "bent_first": {
+   "admits": "thing",
+   "kinds": [
+    "mars:timber_bent"
+   ],
+   "most": 1,
+   "at_mm": [0, 0, -3100]
+  },
+  "bent_middle": {
+   "admits": "thing",
+   "kinds": [
+    "mars:timber_bent"
+   ],
+   "most": 1,
+   "at_mm": [0, 0, 0]
+  },
+  "rail_first_left": {
+   "admits": "thing",
+   "kinds": [
+    "mars:timber_rail"
+   ],
+   "most": 1,
+   "at_mm": [-850, 1900, -1550],
+   "joins": [
+    {
+     "to": "bent_first",
+     "own": "end_l",
+     "its": "seat_front_l"
+    },
+    {
+     "to": "bent_middle",
+     "own": "end_r",
+     "its": "seat_back_l"
+    }
+   ]
+  },
+  "rail_first_right": {
+   "admits": "thing",
+   "kinds": [
+    "mars:timber_rail"
+   ],
+   "most": 1,
+   "at_mm": [850, 1900, -1550],
+   "joins": [
+    {
+     "to": "bent_first",
+     "own": "end_l",
+     "its": "seat_front_r"
+    },
+    {
+     "to": "bent_middle",
+     "own": "end_r",
+     "its": "seat_back_r"
+    }
+   ]
+  },
+  "span_second_bent": {
+   "admits": "thing",
+   "kinds": [
+    "mars:timber_bent"
+   ],
+   "most": 1,
+   "at_mm": [0, 0, 3100]
+  },
+  "span_second_left": {
+   "admits": "thing",
+   "kinds": [
+    "mars:timber_rail"
+   ],
+   "most": 1,
+   "at_mm": [-850, 1900, 1550],
+   "joins": [
+    {
+     "to": "bent_middle",
+     "own": "end_l",
+     "its": "seat_front_l"
+    },
+    {
+     "to": "span_second_bent",
+     "own": "end_r",
+     "its": "seat_back_l"
+    }
+   ]
+  },
+  "span_second_right": {
+   "admits": "thing",
+   "kinds": [
+    "mars:timber_rail"
+   ],
+   "most": 1,
+   "at_mm": [850, 1900, 1550],
+   "joins": [
+    {
+     "to": "bent_middle",
+     "own": "end_l",
+     "its": "seat_front_r"
+    },
+    {
+     "to": "span_second_bent",
+     "own": "end_r",
+     "its": "seat_back_r"
+    }
+   ]
+  }
+ },
+ "children": {
+  "build": {
+   "kind": "mars:carry_activity",
+   "most": 1
+  }
+ },
+ "geometry": {
+  "bounds_mm": [1800, 2000, 6300]
+ },
+ "motion": {
+  "how": "fixed"
+ },
+ "loose": {
+  "ever": true
+ },
+ "text": {
+  "card": "An open timber trellis plan with three bents and four rails."
+ },
+ "card": {
+  "text": "card"
+ },
+ "looks": {
+  "shape": {
+   "round": 2,
+   "palette": {
+    "foot": "#e8632b",
+    "line": "#e9e4d8"
+   },
+   "tags": [
+    "plan",
+    "marked",
+    "ground"
+   ],
+   "shapes": [
+    {
+     "kind": "box",
+     "at": [0, 5, -3100],
+     "size": [1800, 10, 100],
+     "tint": "foot"
+    },
+    {
+     "kind": "box",
+     "at": [0, 5, 0],
+     "size": [1800, 10, 100],
+     "tint": "foot"
+    },
+    {
+     "kind": "box",
+     "at": [0, 5, 3100],
+     "size": [1800, 10, 100],
+     "tint": "foot"
+    },
+    {
+     "kind": "box",
+     "at": [0, 5, -3140],
+     "size": [1800, 10, 20],
+     "tint": "line"
+    },
+    {
+     "kind": "box",
+     "at": [0, 5, 3140],
+     "size": [1800, 10, 20],
+     "tint": "line"
+    },
+    {
+     "kind": "box",
+     "at": [-890, 5, 0],
+     "size": [20, 10, 6300],
+     "tint": "line"
+    },
+    {
+     "kind": "box",
+     "at": [890, 5, 0],
+     "size": [20, 10, 6300],
+     "tint": "line"
+    }
+   ]
+  }
+ }
+}
