@@ -1985,3 +1985,199 @@ fn i9306_a_requested_set_down_over_an_edge_keeps_the_grips_for_a_retry() {
     let (on, slot, p) = where_is(&c.w, load);
     assert_eq!((on, slot, p.y), (Some(c.w.ground), None, 0));
 }
+
+#[test]
+fn i9333_read_grips_through_a_carrier_leaving() {
+    for (tag, shelf, ask) in [
+        ("asked", false, true),
+        ("straight", false, false),
+        ("aside", true, false),
+    ] {
+        let mut c = Case::new_with(tag, |d, text| {
+            if shelf {
+                with_boxes(
+                    d,
+                    text,
+                    &[("shelf", p(4 * M + 290_000, 8 * M), [60, 650], 300)],
+                )
+            } else {
+                text
+            }
+        });
+        let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+        c.carry(Vec3::new(4 * M, 0, 0));
+        let load = c.nodes["crate"];
+        let first = logged(&c.w).len();
+        let held = where_is(&c.w, crew).2;
+        let got = if ask {
+            c.set_down(crew)
+        } else {
+            c.hands[1].act("activity:leave", crew, BTreeMap::new())
+        };
+        assert_eq!(got.kind, 1, "{got:?}");
+        let until = Instant::now() + Duration::from_secs(10);
+        loop {
+            if where_is(&c.w, load).0 == Some(c.w.ground) {
+                break;
+            }
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let rest = where_is(&c.w, load);
+        let count = members_of(&c.w, crew).len();
+        assert_eq!(rest.2.y, 0);
+        assert_eq!(count, if ask { 2 } else { 1 });
+        println!(
+            "case9333 {tag} held {held:?} rest {:?} members {count}",
+            rest.2
+        );
+        audit_rows(&c.w, crew, first, tag);
+    }
+}
+fn audit_rows(w: &Seeded, crew: Id, before: usize, tag: &str) {
+    let mut rules = replica::tree::Rules::default();
+    let text = std::fs::read_to_string(w.dir.join("world.kinds")).unwrap();
+    for line in text.lines() {
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
+        rules
+            .kinds
+            .extend(replica::world_model::parse_kinds(line).unwrap());
+    }
+    // Mirror the strict creator catalog projection: boot annotations preserve the raw pinned definitions,
+    // while reconstructing the body's admission and the exact runtime activity keys used by serve::build.
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("# souls-boot-body"))
+    {
+        let target = line
+            .strip_prefix("# souls-boot-body ")
+            .filter(|s| !s.is_empty() && s.split_whitespace().count() == 1 && *s == s.trim())
+            .expect("well-formed boot-body admission");
+        rules
+            .kinds
+            .get_mut(target)
+            .filter(|kind| kind.owner == "place")
+            .expect("boot-body target is an existing full place kind")
+            .children
+            .insert("body".into());
+    }
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("# souls-boot-activity"))
+    {
+        let fields: Vec<_> = line
+            .strip_prefix("# souls-boot-activity ")
+            .expect("well-formed boot-activity projection")
+            .split_whitespace()
+            .collect();
+        let [target, activity] = fields.as_slice() else {
+            panic!("well-formed boot-activity projection");
+        };
+        let (base, hash) = activity
+            .split_once('@')
+            .expect("a full runtime activity pin");
+        assert!(
+            !base.is_empty()
+                && Name::new(base).is_some()
+                && hash.len() == 68
+                && hash.starts_with("1220")
+                && hash
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)),
+            "a canonical full runtime activity pin"
+        );
+        assert!(
+            rules
+                .kinds
+                .get(*target)
+                .is_some_and(|kind| kind.owner == "place"),
+            "boot-activity target is an existing full place kind"
+        );
+        // Its slots as the running world gives them: its entry's thing slots (0.135 C4), from the entries the world
+        // was seeded with, when the test gave it some.
+        let runtime = replica::world_model::Kind {
+            owner: "activity".into(),
+            children: Default::default(),
+            slots: thing_slots(&seeded_entries(w), activity),
+            hands: None,
+            fields: Default::default(),
+        };
+        assert!(
+            rules
+                .kinds
+                .get(*activity)
+                .is_none_or(|kind| kind == &runtime),
+            "boot-activity does not collide with another kind"
+        );
+        rules.kinds.insert((*activity).to_owned(), runtime);
+        rules
+            .kinds
+            .get_mut(*target)
+            .expect("validated place")
+            .children
+            .insert(base.to_owned());
+    }
+    let prefix = import_eden::header(w.root, &rules).unwrap();
+    let records = sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap())
+        .unwrap()
+        .records;
+    let first = records
+        .iter()
+        .find(|record| !sim::recorder::is_input(record))
+        .expect("the served log has a part");
+    let first = replica::effects::Part::read(first).expect("a non-input log record is a part");
+    let path = PathBuf::from(replica::stream::header_path(&prefix))
+        .with_file_name(replica::encode::to_hex(&first.header));
+    let header = replica::effects::Header::read(
+        &std::fs::read(w.dir.join("views").join(&path)).expect("the actual served header"),
+    )
+    .expect("a canonical served header");
+    assert_eq!(
+        header.hash().to_bytes(),
+        first.header,
+        "the header named by the part"
+    );
+    assert_eq!(
+        replica::stream::header_path(&header),
+        path.to_str().unwrap()
+    );
+    let mut copy = replica::apply::Replica::start(header.stored()).unwrap();
+
+    for (idx, part) in logged(w).into_iter().enumerate() {
+        if !part.effects.is_empty() {
+            copy.apply(&part).unwrap();
+        }
+        if idx < before {
+            continue;
+        }
+        let t = copy.tree();
+        let Some(n) = t.handle(crew).and_then(|h| t.node(h)) else {
+            continue;
+        };
+        let Some(Value::Array(ms)) = n.fields().get(&replica::activity::F_MEMBERS) else {
+            continue;
+        };
+        let h = worldd::engine::holds_on(t, crew);
+        let Some(g) = h else { continue };
+        let at = part.effects.iter().map(|e| e.envelope.at).max();
+        let changes = part
+            .effects
+            .iter()
+            .flat_map(|e| e.events.iter().flatten())
+            .map(|e| e.name.as_str())
+            .collect::<Vec<_>>();
+        if let Some(at) = at {
+            let pos = n.place().map(|p| p.position);
+            println!(
+                "row9333 {tag} {at} members {} holds {} {} {pos:?} {changes:?}",
+                ms.len(),
+                g.holds.len(),
+                g.phase
+            );
+        }
+    }
+}
