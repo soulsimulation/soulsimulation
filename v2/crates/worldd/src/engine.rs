@@ -8600,6 +8600,46 @@ impl Engine {
                         }
                     }
                 }
+                if back && (now % 1_000_000 == 0 || until - now < 100_000) {
+                    let carriers = self.reaches(tr, c, slots, activity);
+                    let actual = tr
+                        .node(tr.handle(activity).unwrap())
+                        .unwrap()
+                        .place()
+                        .unwrap();
+                    for cc in carriers {
+                        let at = node.0.plus(node.1.rotate(cc.grip).unwrap()).unwrap();
+                        let d = at.minus(cc.feet).unwrap();
+                        let distance = (i128::from(d.x).pow(2) + i128::from(d.z).pow(2)).isqrt();
+                        let both = cc.hands.map(|v| {
+                            v.map(|g| {
+                                let d = node
+                                    .0
+                                    .plus(node.1.rotate(g).unwrap())
+                                    .unwrap()
+                                    .minus(cc.feet)
+                                    .unwrap();
+                                (i128::from(d.x).pow(2) + i128::from(d.z).pow(2)).isqrt()
+                            })
+                        });
+                        let check = crate::assembly::out_of_reach(&[cc.clone()], node);
+                        let Some(hand) =
+                            holds_on(tr, activity).and_then(|h| h.of(cc.body).map(|m| m.middle()))
+                        else {
+                            continue;
+                        };
+                        eprintln!(
+                            "RETURN-PROOF {now} back={back} {} node={:?} tree_same={} feet={:?} point={at:?} slot={hand:?} grip={:?} distance={distance} until={until} both={both:?} ok={} track={:?}",
+                            show(cc.body),
+                            node.0,
+                            (actual.position, actual.orientation) == node,
+                            cc.feet,
+                            cc.grip,
+                            check.is_ok(),
+                            c.track_line(cc.body)
+                        );
+                    }
+                }
                 if back {
                     // #9169: the part waits where it is, borne and held by the rest, until that one has its hold.
                     if let (Some(body), Some(s)) = (awaited, self.asm.as_mut()) {
