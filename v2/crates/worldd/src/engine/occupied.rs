@@ -114,6 +114,31 @@ fn boxes(rows: &Value, x: Xform) -> R<Vec<Points>> {
         .collect()
 }
 
+fn frame_of(tree: &Tree, mut id: Id) -> R<Id> {
+    loop {
+        let n = tree
+            .handle(id)
+            .and_then(|h| tree.node(h))
+            .ok_or_else(occupied)?;
+        if plain(n.kind().as_str()) == sim::ground::scene::GROUND || n.place().is_none() {
+            return Ok(id);
+        }
+        let Some(parent) = n.parent() else {
+            return Ok(id);
+        };
+        id = parent;
+    }
+}
+
+fn transform(tree: &Tree, id: Id, frame: Id) -> R<Xform> {
+    xform_to(
+        tree,
+        tree.handle(id).ok_or_else(occupied)?,
+        tree.handle(frame).ok_or_else(occupied)?,
+    )
+    .map_err(|_| occupied())
+}
+
 impl Engine {
     pub(crate) fn active_loads(&self) -> bool {
         self.carries.values().any(|c| !c.lowering())
@@ -127,23 +152,25 @@ impl Engine {
         if touched.is_empty() {
             return Ok(());
         }
+        // The controller has stepped. The crew effects that survived
+        // that step are written after creator edits. Check those as
+        // well as the last recorded pose, never a proposed step.
+        let mut pending = None;
         let mut frames = BTreeMap::new();
         for carry in self.carries.values().filter(|c| !c.lowering()) {
-            let frame = live
-                .handle(carry.activity)
-                .and_then(|h| live.node(h))
-                .and_then(|n| n.parent())
-                .ok_or_else(occupied)?;
-            // The scene of a building includes the other floors too.
-            let parent = live
-                .handle(frame)
-                .and_then(|h| live.node(h))
-                .ok_or_else(occupied)?;
-            let frame = if plain(parent.kind().as_str()) == sim::ground::scene::FLOOR {
-                parent.parent().ok_or_else(occupied)?
-            } else {
-                frame
-            };
+            let frame = frame_of(live, carry.ground)?;
+            // A changed ancestor may move the whole crew relative to
+            // otherwise unchanged material. A creator cannot transport
+            // a crew with a live carry by moving its work surface.
+            for id in [carry.activity, carry.ground] {
+                if touched.contains(&id) && live.handle(id).is_some() {
+                    let old = transform(live, id, frame)?;
+                    let new = transform(preview, id, frame)?;
+                    if old.pos != new.pos || old.rot != new.rot {
+                        return Err(occupied());
+                    }
+                }
+            }
             let additions = match frames.entry(frame) {
                 std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
                 std::collections::btree_map::Entry::Vacant(e) => {
@@ -153,7 +180,7 @@ impl Engine {
                         if now.is_empty() {
                             continue;
                         }
-                        let old = fixed(live, id, frame)?;
+                        let old = fixed(live, id, frame)?.into_iter().collect::<BTreeSet<_>>();
                         added.extend(now.into_iter().filter(|s| !old.contains(s)));
                     }
                     e.insert(added)
@@ -162,7 +189,24 @@ impl Engine {
             if additions.is_empty() {
                 continue;
             }
-            for held in self.held_material(live, carry, frame)? {
+            if pending.is_none() && (!self.out.is_empty() || !self.forms_out.is_empty()) {
+                pending = Some(self.member_tree(live).map_err(|_| occupied())?);
+            }
+            let attached = |tree: &Tree| {
+                tree.handle(carry.board)
+                    .and_then(|h| tree.node(h))
+                    .is_some_and(|n| n.parent() == Some(carry.activity))
+            };
+            let mut held = Vec::new();
+            if attached(live) {
+                held.extend(self.held_material(live, carry, frame)?);
+            }
+            if let Some(tree) = &pending {
+                held.extend(self.held_material(tree, carry, frame)?);
+            } else if !attached(live) {
+                return Err(occupied());
+            }
+            for held in held {
                 for added in additions.iter() {
                     if super::penetration::intersects(&held, added) != Some(false) {
                         return Err(occupied());
@@ -187,27 +231,7 @@ impl Engine {
             return Err(occupied());
         }
         let slot = part.place().ok_or_else(occupied)?;
-        let mut poses = vec![
-            xform_to(
-                live,
-                live.handle(carry.activity).ok_or_else(occupied)?,
-                live.handle(frame).ok_or_else(occupied)?,
-            )
-            .map_err(|_| occupied())?,
-        ];
-        if let Some(s) = carry.staged {
-            let (p, q) = s.sample;
-            let f = xform_to(
-                live,
-                live.handle(carry.ground).ok_or_else(occupied)?,
-                live.handle(frame).ok_or_else(occupied)?,
-            )
-            .map_err(|_| occupied())?;
-            poses.push(Xform {
-                pos: f.point(p).map_err(|_| occupied())?,
-                rot: f.rot.then(q).map_err(|_| occupied())?,
-            });
-        }
+        let pose = transform(live, carry.activity, frame)?;
         let recorded = part.fields().get(&F_SOLIDS);
         if matches!(recorded,Some(Value::Array(rows)) if rows.is_empty()) {
             return Ok(Vec::new());
@@ -251,7 +275,7 @@ impl Engine {
                     .is_some_and(|g| g.get("solids_mm").is_none())
             });
         let mut out = Vec::new();
-        for pose in poses {
+        {
             let x = Xform {
                 pos: pose.point(slot.position).map_err(|_| occupied())?,
                 rot: pose.rot.then(slot.orientation).map_err(|_| occupied())?,
