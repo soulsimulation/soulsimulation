@@ -911,6 +911,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
             )
             && !pace::clear(live, controller, path, carry, *samples, &h, &e.grips)
         {
+            if carry.board.counter()>=75 {eprintln!("MEASURE DENY {} {} {:?} {:?} {:?} {:?}",at/50000,carry.board.counter(),f,k,samples,e.led.get(&key).map(|l|(l.front.counter(),l.walk.counter())));}
             // Neither the load nor either foot takes this step. The
             // original walk and follow keep their usual stall limits.
             return false;
@@ -6818,6 +6819,7 @@ impl Engine {
             }
             let now = by.0;
             let ground = carry.ground;
+            if why=="souls:world-restarted"{ eprintln!("MEASURE JUDGE {} {} {:?}",now/50000,activity.counter(),carry.aside);}
             let judged = self.judge_landing(tree, &carry, now, |p, t| {
                 p.release(t, now, ground, here, why).map(|_| ())
             });
@@ -7035,6 +7037,7 @@ impl Engine {
                     .ok()
             })
             .unwrap_or_default();
+        if why=="souls:world-restarted" {eprintln!("MEASURE RESTART {} {} {:?} {} {} {} {:?} {:?}",by.0/50000,activity.counter(),from,borne,checked_offset,asides.len(),asides.first(),in_way);}
         places.extend(asides.into_iter().map(Some));
         let now = by.0;
         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();
@@ -7060,6 +7063,7 @@ impl Engine {
                     continue;
                 }
             }
+            if why=="souls:world-restarted"{ eprintln!("MEASURE JUDGE {} {} {:?}",now/50000,activity.counter(),carry.aside);}
             let judged = self.judge_landing(tree, &carry, now, |p, t| {
                 p.release(t, now, ground, here, why).map(|_| ())
             });
@@ -7964,6 +7968,7 @@ impl Engine {
             carry.load = carry.load.at_height(here.0.y, floor);
             carry.check_released_box(tr, &self.entries, here.1);
         }
+        eprintln!("MEASURE INITIAL {} {} {:?} {:?} {:?}",now/50000,activity.counter(),here,floor,holds_on(tr,activity).map(|h|(h.phase,h.holds.len())));
         let why = "souls:world-restarted";
         // #7259: never onto a body outside the crew: kept held while one stands there.
         let world = (now, Actor::World, Cause::World);

@@ -1350,6 +1350,8 @@ fn restart_over_one_support(mut k: Bay, c: Id, j: Id, site: i64) {
     k._s = super::serve_env(&k.w, &socket, None, &[]);
     k._s.line("listening ", 120);
     std::thread::sleep(Duration::from_secs(8));
+    println!("MEASURE CUT {:?} {:?}",before,stop);
+    audit9404(&k.w,c,j);
     let (parent, slot, at) = where_is(&k.w, j);
     println!(
         "the crew's node was at x {} y {} mm; served again the 2x4 is under {parent:?} (ground {:?}, crew {c:?}) slot {slot:?} at x {} y {} mm from the bay's middle",
@@ -1787,6 +1789,8 @@ fn deck_bay_each_joist_is_fed_over_the_near_beam_into_the_standing_bay() {
              along it): {after:?} from {by_bay:?}"
         );
         let want = Bay::at(PLACE, hz);
+        println!("MEASURE SLOT {slot} pickup {a:?} {b:?} aim {hx} {hz} node {node:?} near {by_bay:?} behind {behind:?} limit {want:?}");
+        audit9404(&k.w,c,j);
         assert!(
             (behind.x - want.x).abs() <= 60_000 && (behind.z - want.z).abs() <= 60_000,
             "{slot}: the carrier behind walked it in to its end: {behind:?}"
@@ -2707,4 +2711,102 @@ fn i9404_the_first_walk_starts_on_the_step_after_the_lift() {
         }
     }
     panic!("missing first stride after handoff");
+}
+fn audit9404(w: &Seeded, c: Id, j: Id) {
+    let by=w.souls.get(4).map(|&s|body_of(w,s));
+    let catalogue = std::fs::read_to_string(w.dir.join("bodies.json"))
+        .ok()
+        .map(|text| skills::wear::Catalogue::read(&text).unwrap());
+    let (snapshot, _) = served_copy(w);
+    let mut copy = replica::apply::Replica::start(snapshot.header().stored()).unwrap();
+    let mut feet = BTreeMap::new();
+    let mut at_tick = BTreeMap::new();
+    for part in logged_all(w) {
+        if !part.effects.is_empty() {
+            copy.apply(&part).unwrap();
+        }
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                feet.insert(id, (pose.frame.node, pose.position));
+                at_tick.insert(id, part.rest.get(&answers::TICK).cloned());
+            }
+        }
+        let Some(Value::Uint(tick)) = part.rest.get(&answers::TICK) else {
+            continue;
+        };
+        let tree = copy.tree();
+        if tree.handle(c).is_none() || tree.handle(j).is_none() {
+            continue;
+        }
+        let Some(h) = worldd::engine::holds_on(tree, c) else {
+            continue;
+        };
+        if h.load != j {
+            continue;
+        }
+        let world = tree.handle(w.ground).unwrap();
+        let item = tree.handle(j).unwrap();
+        let xf = sim::ground::scene::xform_to(tree, item, world)
+            .or_else(|_| held_unstuck::carried_pose(tree, j, w.ground))
+            .unwrap();
+        let material =
+            replica::kinds::solid::now(tree.node(item).unwrap().fields(), xf.pos, xf.rot).unwrap();
+
+        if let Some(&(frame,local))=by.and_then(|v|feet.get(&v)){
+            let f=if frame==w.ground{local}else{
+                sim::ground::scene::xform_to(tree,tree.handle(frame).unwrap(),world).unwrap().point(local).unwrap()
+            };
+            println!("VIS {} {} {} {}",tick,f.x,f.y,f.z);
+        }
+        for a in &h.holds {
+            let (frame, local) = feet.get(&a.body).copied().unwrap_or((w.ground, Vec3::ZERO));
+            let f = if frame == w.ground {
+                local
+            } else {
+                sim::ground::scene::xform_to(tree, tree.handle(frame).unwrap(), world)
+                    .unwrap()
+                    .point(local)
+                    .unwrap()
+            };
+            let person = tree.node(tree.handle(a.body).unwrap()).unwrap();
+            let b = catalogue
+                .as_ref()
+                .map(|c| {
+                    c.build_of(person.fields().get(&skills::wear::BODY))
+                        .unwrap()
+                })
+                .unwrap_or(skills::wear::DEFAULT);
+            let overlap = material.iter().any(|row| {
+                row.y0 < f.y + b.height_mm * 1000
+                    && row.y1 > f.y
+                    && sim::ground::scene::within(&row.ring, [f.x, f.z], b.size.radius_mm() * 1000)
+            });
+            let wpos = |v: Vec3| {
+                [
+                    v.x - testworld::SITE_X * 1000,
+                    v.y,
+                    v.z - testworld::YARD_Z * 1000,
+                ]
+            };
+            let dist =
+                |v: Vec3| (i128::from(f.x - v.x).pow(2) + i128::from(f.z - v.z).pow(2)).isqrt();
+            let pts = [a.middle(), a.hands[0], a.hands[1]].map(|v| xf.point(v).unwrap());
+            println!(
+                "GRIP {} {tick} {} {} {} {} {} {} {overlap} {:?} {:?} {:?} {:?} {:?} {:?}",
+                j.counter(),
+                a.body.counter(),
+                h.phase,
+                a.grip,
+                b.size.radius_mm(),
+                b.height_mm,
+                material.len(),
+                pts.map(dist),
+                wpos(f),
+                wpos(xf.pos),
+                pts.map(wpos),
+                at_tick.get(&a.body),
+                h.until
+            );
+        }
+    }
 }
