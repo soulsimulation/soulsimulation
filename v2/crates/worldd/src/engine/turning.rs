@@ -741,8 +741,8 @@ pub(crate) mod support_tests {
         .expect("the carry kind")
     }
 
-    fn header(root: Id) -> Header {
-        let kinds = [ACTIVITY, BOARD, WALKER]
+    fn header(root: Id, ground_kind: &str) -> Header {
+        let kinds = [ACTIVITY, BOARD, WALKER, ground_kind]
             .iter()
             .map(|k| Value::Text(n(k)))
             .collect();
@@ -817,6 +817,20 @@ pub(crate) mod support_tests {
         receiver: bool,
         entry: Option<&replica::rules::json::Value>,
     ) -> (Engine, Tree, Controller, Act) {
+        oriented_fixture(stranger, reach, hover_mm, z, solid, receiver, entry, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn oriented_fixture(
+        stranger: Option<Vec3>,
+        reach: i64,
+        hover_mm: i64,
+        z: i64,
+        solid: bool,
+        receiver: bool,
+        entry: Option<&replica::rules::json::Value>,
+        turn: Option<Quat>,
+    ) -> (Engine, Tree, Controller, Act) {
         let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
         let (mut tree, mut rules, ground, root) =
             (im.tree, im.rules, im.nodes["ground"], im.nodes["world"]);
@@ -851,7 +865,7 @@ pub(crate) mod support_tests {
         rules.kinds.insert(BOARD.into(), kind("thing"));
         rules.kinds.insert(WALKER.into(), kind("family"));
         rules.souls.extend(souls.iter().copied());
-        let header = header(root);
+        let header = header(root, &gk);
         let feet = [
             Vec3::new(1_500_000, 0, z),
             Vec3::new(-1_500_000, 0, z),
@@ -988,6 +1002,9 @@ pub(crate) mod support_tests {
         let mut carry = Carry::new(a, board, ground, Audience::Everyone, header, rules);
         if let Some(entry) = entry {
             carry.load = sim::activity::carry::Load::of(entry).unwrap();
+            if let Some(q) = turn {
+                carry.load.turn = q;
+            }
             engine.loads.insert(BOARD.into(), carry.load);
         }
         carry
@@ -1014,8 +1031,8 @@ pub(crate) mod support_tests {
                 .zip([1, -1])
                 .map(|(b, side)| {
                     let p = Vec3::new(side * (1_500_000 - reach), 0, 0);
-                    assert_eq!(held.1, Quat::IDENTITY);
-                    let p = p.minus(held.0).unwrap();
+                    assert_eq!(held.1, turn.unwrap_or(Quat::IDENTITY));
+                    let p = held.1.unrotate(p.minus(held.0).unwrap()).unwrap();
                     Hold {
                         body: *b,
                         grip: "end".into(),
@@ -1728,6 +1745,262 @@ pub(crate) mod support_tests {
     }
 
     #[test]
+    fn i9355_offsets_check_a_tall_start_a_late_change_and_the_low_last_edge() {
+        use super::super::carry_room::{PlacesAt, offset_free};
+        use replica::kinds::sizes::Build;
+        for (z, short_ok) in [(0, true), (350_000, false), (700_000, false)] {
+            let start = Vec3::new(0, 0, z);
+            let (mut e, tree, mut c, act) = fixture(Some(start), 400_000);
+            let (who, _) = walk_driver(&mut c, start);
+            let held = e.carries.get_mut(&act.target.unwrap()).unwrap();
+            held.load.half.y = 100_000;
+            held.load.rest = 100_000;
+            held.aside = Some([0, 700_000]);
+            held.bend = Some([50_000, 525_000]);
+            let ground = held.ground;
+            let t0 = 6_020_000;
+            held.release(&tree, t0, ground, None, "souls:carry-blocked")
+                .unwrap()
+                .unwrap();
+            let fits = |c: &Controller, h: &Carry| offset_free(&tree, c, h, &PlacesAt::new());
+            assert!(!fits(&c, held));
+            let short = Build {
+                height_mm: 700,
+                ..Build::STANDARD
+            };
+            c.admit_height(who, short).unwrap();
+            assert_eq!(fits(&c, held), short_ok);
+            if short_ok {
+                let start = held.hoist.unwrap().at;
+                let end = held.hoist.unwrap().t1;
+                c.admit_height(who, Build::STANDARD).unwrap();
+                assert!(!fits(&c, held));
+                assert!(!held.adjust_descent(
+                    t0 + 50_000,
+                    Err(super::super::refusal("carry.occupied", "occupied"))
+                ));
+                assert_eq!(held.hoist.unwrap().at, start);
+                assert_eq!(held.hoist.unwrap().t1, end + 50_000);
+                c.admit_height(who, short).unwrap();
+                assert!(fits(&c, held));
+            }
+        }
+    }
+
+    #[test]
+    fn i9355_a_vertical_extension_keeps_the_body_check_at_the_offset() {
+        use super::super::carry_room::{PlacesAt, offset_free};
+        use replica::kinds::sizes::Build;
+        let target = Vec3::new(0, 0, 700_000);
+        let (mut e, mut tree, mut c, act) = fixture(Some(target), 400_000);
+        let (who, _) = walk_driver(&mut c, target);
+        let moved = *c.body(who).unwrap();
+        assert!(c.remove(who));
+        let held = e.carries.get_mut(&act.target.unwrap()).unwrap();
+        held.load.half.y = 100_000;
+        held.load.rest = 100_000;
+        held.aside = Some([0, 700_000]);
+        let ground = held.ground;
+        let (_, end) = held
+            .release(&tree, 6_020_000, ground, None, "souls:carry-blocked")
+            .unwrap()
+            .unwrap();
+        assert!(offset_free(&tree, &c, held, &PlacesAt::new()));
+        assert!(
+            !held
+                .lower(&mut tree, end - 100_000, || unreachable!())
+                .unwrap()
+        );
+        assert!(held.adjust_descent(end - 50_000, Ok(20_000)));
+        let h = held.hoist.unwrap();
+        assert!(h.clock.offset_release && h.clock.changed_rest);
+        assert_eq!((h.from.0.x, h.from.0.z), (h.to.0.x, h.to.0.z));
+        assert!(h.at.0.y > h.to.0.y);
+        assert!(offset_free(&tree, &c, held, &PlacesAt::new()));
+        c.add_built(humanoid(), moved, Build::STANDARD).unwrap();
+        assert!(!offset_free(&tree, &c, held, &PlacesAt::new()));
+        assert!(c.remove(who));
+        assert!(offset_free(&tree, &c, held, &PlacesAt::new()));
+    }
+
+    #[test]
+    fn i9355_the_physical_end_is_checked_again_at_the_offset_write() {
+        use crate::engine::holds_on;
+        let (mut e, mut tree, mut c, act) = board_fixture(None, 400_000, 0, 0, true, false);
+        let key = act.target.unwrap();
+        let mut carry = e.carries.remove(&key).unwrap();
+        let ground = carry.ground;
+        let mut holds = holds_on(&tree, key).unwrap();
+        holds.holds.truncate(1);
+        holds.since = 5_500_000;
+        e.activities.next = tree.next();
+        e.activities
+            .carry_grips(
+                &mut tree,
+                key,
+                &holds,
+                (holds.since, Actor::World, Cause::World),
+            )
+            .unwrap();
+        carry.load.middle.y = 20_000;
+        carry.load.half.y = 20_000;
+        carry.held = Some((Vec3::ZERO, Quat::IDENTITY));
+        carry.load = carry.load.held_at(Vec3::ZERO, Quat::IDENTITY).unwrap();
+        carry.aside = Some([0, 450_000]);
+        let now = 6_000_000;
+        let (_, end) = carry
+            .release(&tree, now, ground, None, "souls:partner-left")
+            .unwrap()
+            .unwrap();
+        assert!(carry.hoist.unwrap().clock.offset_release);
+        e.physical_descent_clear(&tree, &carry, &c, now, 0).unwrap();
+        let who = c
+            .ids()
+            .find(|&id| c.body(id).unwrap().pose.position.x == 8_000_000)
+            .unwrap();
+        let mut bystander = *c.body(who).unwrap();
+        let build = c.build(who).unwrap();
+        assert!(c.remove(who));
+        assert!(e.physical_descent_clear(&tree, &carry, &c, now, 0).is_err());
+        c.add_built(humanoid(), bystander, build).unwrap();
+        // A stranger at the very same local coordinates on a different
+        // ground has no bearing on this transfer.
+        let elsewhere = mint_id(800);
+        let root = tree.node(tree.root()).unwrap().id();
+        let ground_kind = tree
+            .node(tree.handle(ground).unwrap())
+            .unwrap()
+            .kind()
+            .clone();
+        for (node, kind, parent) in [
+            (elsewhere, ground_kind, root),
+            (mint_id(801), n(WALKER), elsewhere),
+        ] {
+            let effect = Effect {
+                envelope: Envelope {
+                    sequence: tree.next(),
+                    at: now,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: parent,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change: Change::Create {
+                        node,
+                        kind,
+                        pose: Pose {
+                            frame: Frame {
+                                node: parent,
+                                slot: None,
+                            },
+                            position: Vec3::new(0, 0, 450_000),
+                            orientation: Quat::IDENTITY,
+                            support: Support::Surface {
+                                surface: parent,
+                                height: 0,
+                            },
+                        },
+                        audience: Audience::Everyone,
+                        fields: BTreeMap::new(),
+                    },
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            };
+            tree.commit(&e.header, &part(&e.header, &[effect]), &e.rules)
+                .unwrap();
+        }
+        e.release_descent_clear(&tree, &carry, Some(&c), now + 50_000, 0)
+            .unwrap();
+        e.activities.next = tree.next();
+        e.activities.stream.clear();
+        carry.log.parts.clear();
+        e.prepare_landing(&tree, key, carry, end).unwrap();
+        let ready = e.carry_ready.pop().unwrap();
+        assert!(!e.landing_changed(&tree, &ready, None));
+        assert!(!e.fit_landing_occupied(&tree, &ready, Some(&c), end + 50_000));
+        // Only the installed 40 mm high solid, extending 200 mm beyond
+        // the load, touches the newly arrived foot.
+        assert!(c.remove(who));
+        bystander.pose.position = Vec3::new(1_450_000, 0, 450_000);
+        c.add_built(humanoid(), bystander, build).unwrap();
+        assert!(e.fit_landing_occupied(&tree, &ready, Some(&c), end + 100_000));
+        assert!(!e.same_landing(&ready));
+        assert_eq!(holds_on(&tree, key).unwrap().holds, holds.holds);
+        let carry = e.carries.remove(&key).unwrap();
+        assert!(
+            e.release_descent_clear(&tree, &carry, Some(&c), end + 150_000, 0)
+                .is_err()
+        );
+        assert!(c.remove(who));
+        bystander.pose.position.x = 1_500_000;
+        c.add_built(humanoid(), bystander, build).unwrap();
+        e.release_descent_clear(&tree, &carry, Some(&c), end + 200_000, 0)
+            .unwrap();
+        assert!(
+            e.release_descent_clear(&tree, &carry, Some(&c), end + 200_000, 250_000)
+                .is_err()
+        );
+        e.prepare_landing(&tree, key, carry, end + 250_000).unwrap();
+        let retry = e.carry_ready.pop().unwrap();
+        assert!(c.remove(who));
+        assert!(e.fit_landing_occupied(&tree, &retry, Some(&c), end + 300_000));
+        assert!(!e.same_landing(&retry));
+        assert!(e.carries.contains_key(&key));
+    }
+
+    #[test]
+    fn i9355_a_walker_and_a_second_crews_carrier_meet_the_real_corner() {
+        use replica::kinds::sizes::Build;
+        use sim::controller::Joint;
+        let start = Vec3::new(1_500_000, 0, 400_000);
+        let (mut e, tree, mut c, act) = fixture(Some(start), 400_000);
+        let key = act.target.unwrap();
+        let town = town(&e, &tree, &act);
+        let (who, _) = walk_driver(&mut c, start);
+        let held = e.carries.get_mut(&key).unwrap();
+        held.load.half.y = 300_000;
+        held.load.rest = 300_000;
+        held.aside = Some([0, 400_000]);
+        held.bend = Some([390_000, 400_000]);
+        let ground = held.ground;
+        let t0 = 6_020_000;
+        held.release(&tree, t0, ground, None, "souls:carry-blocked")
+            .unwrap()
+            .unwrap();
+        let contact = |c: &mut Controller, e: &mut Engine, build: Build| {
+            c.admit_height(who, build).unwrap();
+            let mut joint = e.joint(&tree, &town.versions);
+            assert!(joint.crews(t0 + 50_000).is_empty());
+            let step = [1_500_000, 1_470_000].map(|x| {
+                let mut m = *c.body(who).unwrap();
+                m.pose.position = Vec3::new(x, 0, 400_000);
+                m
+            });
+            let walks = joint.passes(c, step);
+            let across = super::super::carry_room::avoids(
+                &joint.loads,
+                mint_id(200),
+                &tree,
+                c,
+                &|_| Some(step),
+                std::iter::once(who),
+            );
+            (walks, across)
+        };
+        assert_eq!(contact(&mut c, &mut e, Build::STANDARD), (false, false));
+        let short = Build {
+            height_mm: 700,
+            ..Build::STANDARD
+        };
+        assert_eq!(contact(&mut c, &mut e, short), (true, true));
+        e.carries.get_mut(&key).unwrap().bend = None;
+        assert_eq!(contact(&mut c, &mut e, Build::STANDARD), (true, true));
+    }
+
+    #[test]
     fn a_set_down_reserves_the_remaining_descent_after_the_first_sample() {
         descent(0);
     }
@@ -1863,6 +2136,175 @@ pub(crate) mod support_tests {
             }
         }
         assert_eq!(results, [(30_000, 2), (0, 2), (30_000, 2), (0, 2)]);
+    }
+
+    // A 2.5 m rail held slightly diagonally. Its grips stay within
+    // 0.4 m of the two carriers at either angle.
+    fn stationary_rail(yaw: i64, stranger: Option<Vec3>) -> (Engine, Tree, Controller, Act) {
+        let entry = replica::rules::json::parse(
+            r#"{
+                "format":"souls-entry/1","kind":"souls:board","owner":"thing",
+                "points":{"a":{"role":"grip","at_mm":[-1200,50,0]},
+                          "b":{"role":"grip","at_mm":[1200,50,0]}},
+                "geometry":{"bounds_mm":[2500,100,100]}
+            }"#,
+        )
+        .unwrap();
+        oriented_fixture(
+            stranger,
+            300_000,
+            0,
+            0,
+            false,
+            false,
+            Some(&entry),
+            Some(Quat::from_yaw_mdeg(yaw).unwrap()),
+        )
+    }
+
+    #[test]
+    fn stationary_points_follow_the_rail_at_either_angle_and_only_at_rest() {
+        for yaw in [-8000, 0, 8000] {
+            let (mut e, tree, c, act) = stationary_rail(yaw, None);
+            let a = act.target.unwrap();
+            let view = |e: &Engine| e.carried_loads(&tree, &c).remove(0);
+            let held = e.carries.get_mut(&a).unwrap();
+            let (t, p, q) = *held.track.last().unwrap();
+            let twist = Quat::from_yaw_mdeg(1000).unwrap();
+            held.track = vec![(t - 50_000, p, twist), (t, p, q)];
+            let turning = view(&e);
+            assert_eq!(turning.velocity, Vec3::ZERO);
+            e.carries.get_mut(&a).unwrap().track[0].2 = q;
+            let still = view(&e);
+            assert_eq!(turning.outline, still.outline);
+            assert_eq!(turning.carriers, still.carriers);
+            if yaw == 0 {
+                assert_eq!(turning, still);
+            } else {
+                assert_ne!(turning.points, still.points);
+                let turn = Quat::from_yaw_mdeg(yaw).unwrap();
+                let xs: Vec<_> = still
+                    .points
+                    .iter()
+                    .map(|pt| {
+                        let local = turn.unrotate(Vec3::new(pt.x - p.x, 0, pt.z - p.z)).unwrap();
+                        assert!(local.z.abs() <= 3);
+                        local.x
+                    })
+                    .collect();
+                assert!(
+                    *xs.iter().min().unwrap() <= -1_099_990
+                        && *xs.iter().max().unwrap() >= 1_099_990
+                );
+            }
+            let tilt = Quat::new(0, 1 << 30, 0, 0).unwrap();
+            e.carries.get_mut(&a).unwrap().track[0].2 = tilt;
+            assert!(!super::super::still_askew(
+                &tree,
+                &e.carries[&a],
+                (p, tilt),
+                None
+            ));
+            e.carries.get_mut(&a).unwrap().track[0].2 = q;
+            let staged = sim::activity::carry::Staged {
+                node: (p, q),
+                sample: (p, twist),
+                lift: None,
+            };
+            e.carries.get_mut(&a).unwrap().staged = Some(staged);
+            assert_eq!(turning.points, view(&e).points);
+            e.carries.get_mut(&a).unwrap().staged = None;
+            e.carries.get_mut(&a).unwrap().track[0].1.x -= 10_000;
+            let walking = view(&e);
+            assert_ne!(walking.velocity, Vec3::ZERO);
+            assert_eq!(turning.points, walking.points);
+            e.carries.get_mut(&a).unwrap().track[0].1 = p;
+            assert_eq!(still, view(&e));
+            let held = e.carries.get_mut(&a).unwrap();
+            held.track.clear();
+            held.span = 0;
+            e.kept
+                .insert(a, ("souls:world-restarted", Some(((p, q), Some(0)))));
+            assert_eq!(still, view(&e));
+        }
+    }
+
+    #[test]
+    fn a_missing_holder_does_not_prove_the_rail_is_stationary() {
+        let (mut e, tree, mut c, act) = stationary_rail(8_000, None);
+        let a = act.target.unwrap();
+        let held = e.carries.get_mut(&a).unwrap();
+        let (t, p, q) = *held.track.last().unwrap();
+        held.track = vec![
+            (t - 50_000, p, Quat::from_yaw_mdeg(1000).unwrap()),
+            (t, p, q),
+        ];
+        let original = e.carried_loads(&tree, &c).remove(0);
+        let held = e.carries.get_mut(&a).unwrap();
+        held.track.clear();
+        held.span = 0;
+        e.kept
+            .insert(a, ("souls:world-restarted", Some(((p, q), Some(0)))));
+        assert_ne!(e.carried_loads(&tree, &c)[0].points, original.points);
+        e.carries
+            .get_mut(&a)
+            .unwrap()
+            .sides
+            .push((mint_id(301), [0, 600_000]));
+        assert_eq!(e.carried_loads(&tree, &c)[0].points, original.points);
+        e.carries.get_mut(&a).unwrap().sides.clear();
+        assert_eq!(original.carriers.len(), 2);
+        for id in original.carriers {
+            assert!(c.remove(id));
+            assert_eq!(e.carried_loads(&tree, &c)[0].points, original.points);
+        }
+    }
+
+    #[test]
+    fn the_sweep_still_stops_a_step_into_either_side_of_a_stationary_rail() {
+        for side in [-1, 1] {
+            let at = Vec3::new(0, 0, side * 360_000);
+            for recovered in [false, true] {
+                for inward in [false, true] {
+                    let (mut e, tree, mut c, act) = stationary_rail(side * 8000, Some(at));
+                    let key = act.target.unwrap();
+                    let town = town(&e, &tree, &act);
+                    let who = c
+                        .ids()
+                        .find(|&id| c.body(id).unwrap().pose.position == at)
+                        .unwrap();
+                    let held = e.carries.get_mut(&key).unwrap();
+                    let ground = held.ground;
+                    let (t, p, q) = *held.track.last().unwrap();
+                    if recovered {
+                        held.track.clear();
+                        held.span = 0;
+                        e.kept
+                            .insert(key, ("souls:world-restarted", Some(((p, q), Some(0)))));
+                    } else {
+                        held.track = vec![(t - 50_000, p, q), (t, p, q)];
+                    }
+                    assert!(e.carried_loads(&tree, &c)[0].outline.is_some());
+                    let goal = Vec3::new(0, 0, side * if inward { 290_000 } else { 430_000 });
+                    c.carry(who, track(vec![at, goal], ground, 1_400_000))
+                        .unwrap();
+                    let mut joint = e.joint(&tree, &town.versions);
+                    let out = c.step_jointly(
+                        |_, _, _| Some(&town.surfaces),
+                        50_000,
+                        t + 50_000,
+                        1,
+                        &mut joint,
+                    );
+                    assert!(out.refused.is_empty());
+                    assert_eq!(
+                        c.body(who).unwrap().pose.position,
+                        if inward { at } else { goal },
+                        "side={side} recovered={recovered}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -2348,7 +2790,7 @@ pub(crate) mod support_tests {
             if early {
                 e.riding.push((key, board));
             } else {
-                e.resume_rider(&mut tree, &c, key, board, now);
+                e.resume_rider(&mut tree, &c, key, board, now, None);
                 assert!(e.kept.contains_key(&key));
             }
             for (step, m) in all.iter().enumerate() {
@@ -2776,6 +3218,7 @@ pub(crate) mod support_tests {
         e.led.insert(
             act.target.unwrap(),
             super::super::Led {
+                departure: None,
                 front: act.body,
                 walk: act.id,
                 turn: None,
