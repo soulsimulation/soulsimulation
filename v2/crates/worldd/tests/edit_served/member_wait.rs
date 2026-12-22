@@ -343,6 +343,21 @@ const NOWHERE: Way = Way {
 };
 
 #[test]
+fn i9356_a_carrier_retires_during_the_pending_leaves_descent() {
+    waits("member-leave-retire", None);
+}
+
+#[test]
+fn i9356_the_landing_checks_the_changed_support_during_descent() {
+    waits("member-leave-support", None);
+}
+
+#[test]
+fn i9356_a_restart_partway_down_keeps_the_joined_leave() {
+    waits("member-leave-halfway", None);
+}
+
+#[test]
 fn i9356_a_cancelled_leave_cannot_order_a_later_rest() {
     waits("member-leave-cancel", None);
 }
@@ -857,6 +872,9 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         "member-leave-crossing"
             | "member-leave-twice"
             | "member-leave-restart-expire"
+            | "member-leave-retire"
+            | "member-leave-support"
+            | "member-leave-halfway"
             | "member-leave-expire"
             | "member-leave-cancel"
     ) {
@@ -1084,12 +1102,88 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             }],
             true,
         );
+        if matches!(
+            tag,
+            "member-leave-retire" | "member-leave-support" | "member-leave-halfway"
+        ) {
+            let height = || {
+                let copy = served_copy(&w).0;
+                let tree = copy.tree();
+                tree.node(tree.handle(child).unwrap())
+                    .unwrap()
+                    .place()
+                    .unwrap()
+                    .position
+                    .y
+            };
+            let top = height();
+            let start = world_tick(&w);
+            while height() > top * 3 / 4 {
+                assert!(world_since(&w, start) < Duration::from_secs(6));
+                pass(&w, Duration::from_millis(50));
+            }
+            let halfway = height();
+            eprintln!("CHECK {tag} held {top} now {halfway}");
+            assert!(halfway > top / 3);
+            assert_eq!(pending(), vec![first.clone()]);
+            assert_eq!(where_is(&w, stock).0, Some(child));
+            if tag == "member-leave-halfway" {
+                let tick = world_tick(&w);
+                let soul = crew[k].soul;
+                drop((opener, crew, stranger_hand, server));
+                CLOCKS.lock().unwrap().remove(&w.dir);
+                CLOCKED.lock().unwrap().remove(&socket);
+                let mut resumed = super::deck_kinds::member_part::restart_on_time(&w, tick);
+                resumed.line("listening ", 120);
+                let mut hand = Hand::new(&w.dir.with_file_name("r"), &w, soul);
+                hand.s
+                    .set_read_timeout(Some(Duration::from_secs(12)))
+                    .unwrap();
+                repeat(&mut hand.s);
+                let reply = socket_end(&mut hand.s);
+                assert_eq!(reply.kind, 1, "{reply:?}");
+                resumed.child.kill().unwrap();
+                resumed.child.wait().unwrap();
+                assert!(pending().is_empty());
+                assert_eq!(terminals(first.intent), 1);
+                let copy = served_copy(&w).0;
+                assert!(!joined(copy.tree()).iter().any(|m| m.body == bodies[k]));
+                assert_eq!(where_is(&w, stock).0, Some(w.ground));
+                replayed_state(&w, &copy);
+                return NOWHERE;
+            }
+            if tag == "member-leave-retire" {
+                let other = bodies
+                    .iter()
+                    .position(|b| *b != bodies[k] && held.of(*b).is_some())
+                    .unwrap();
+                crew[other].send_to(answers::LEAVE, None, BTreeMap::new());
+                let lost = socket_end(&mut crew[other].s);
+                assert_eq!(lost.kind, 1, "{lost:?}");
+                assert!(
+                    !joined(served_copy(&w).0.tree())
+                        .iter()
+                        .any(|m| m.body == bodies[other])
+                );
+            } else {
+                let mut base = ground(open, *dx, joist_z);
+                let Op::Place { name, at, .. } = &mut base else {
+                    unreachable!()
+                };
+                *name = 1;
+                at.orientation = Quat::from_yaw_mdeg(*yaw).unwrap();
+                edit_from(&w, &socket, author, 20_250, &[base], true);
+            }
+        }
         let changed = world_tick(&w);
         while !pending().is_empty() {
             assert!(world_since(&w, changed) < Duration::from_secs(10));
             pass(&w, Duration::from_millis(100));
         }
         assert_eq!(where_is(&w, stock).0, Some(w.ground));
+        if tag == "member-leave-support" {
+            assert_eq!(where_is(&w, stock).2.y, 102_000);
+        }
         for _ in 0..count {
             let got = socket_end(&mut crew[k].s);
             assert_eq!(got.kind, 1, "{got:?}");

@@ -7061,6 +7061,7 @@ impl Engine {
     ) -> R<Micros> {
         let remaining = self.departure_assignment(tree, activity, body, ask);
         let at = self.leave_member(tree, c, ask, body, activity)?;
+        self.lost_joined_hand(activity, body);
         if let Some(g) = remaining
             && g.phase == grips::CARRY
             && self
