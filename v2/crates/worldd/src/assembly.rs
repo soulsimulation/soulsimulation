@@ -11578,7 +11578,10 @@ mod tests {
                     Some(ground)
                 },
                 fixed: &|_| Some(fx),
-                installed: &|_| Some(fx),
+                installed: &|_| {
+                    assert!(ground.holds(foot));
+                    Some(fx)
+                },
             };
             let things = vec![];
             let current = search::Current {
@@ -11615,8 +11618,10 @@ mod tests {
             let action = |p: [i64; 2], _: bool, t: &Tried| {
                 n.set(n.get() + 1);
                 record.walk(centre, centre, None);
-                record.walk(centre, centre, Some(280_000));
-                let free = ground.holds(foot) && fx.hit(&post(centre.x - 50_000)).is_none();
+                let free = ground.holds(foot) && {
+                    record.walk(centre, centre, Some(280_000));
+                    fx.hit(&post(centre.x - 50_000)).is_none()
+                };
                 if fallback.get() {
                     if p[0] == 0 && !free && !carried {
                         t.blocked_walk.set(Some(Vec3::ZERO));
@@ -11700,6 +11705,18 @@ mod tests {
                     assert_eq!(actual, (Some(None), 6));
                 }
             }
+        }
+        // A missing floor short-circuits the box read. Once the floor is repaired,
+        // even if it came back with a post in the way, ask both guards again.
+        for (fx, answer) in [(&empty, Some(centre)), (&closed, None)] {
+            let mut saved = PutWorld::new().asm;
+            for k in 1..=3 {
+                let _ = run(&mut saved, k, &empty, &pit, false);
+            }
+            assert_eq!(run(&mut saved, 4, &empty, &pit, false), (Some(None), 0));
+            assert_eq!(run(&mut saved, 5, fx, &floor, false), (None, 12));
+            assert_eq!(run(&mut saved, 6, fx, &floor, false), (None, 24));
+            assert_eq!(run(&mut saved, 7, fx, &floor, false), (Some(answer), 6));
         }
         // The last ordinary try spends the whole second tick. On the next one
         // check the remembered blocked walk once, even if the obstacle was removed.

@@ -5143,11 +5143,14 @@ impl Engine {
                     // height, its body of its own size class's radius (#7584). #9172: a seated part is its own boxes
                     // there ([`installed`]), so a carrier walks on between the posts of an open one.
                     let walk = |t: &Tree, body: Id, a: Vec3, b: Vec3| {
-                        record.walk(a, b, Some(class_radius(bodies, body) * 1000));
-                        walkable(body, a, b)
-                            && installed_at(t).is_some_and(|(fx, _)| {
-                                walks_beside(fx, a, b, class_radius(bodies, body))
-                            })
+                        // A refused foothold already records the surface and body. Only a
+                        // walk over ground consults the installed material beside it.
+                        if !walkable(body, a, b) {
+                            return false;
+                        }
+                        let radius = class_radius(bodies, body);
+                        record.walk(a, b, Some(radius * 1000));
+                        installed_at(t).is_some_and(|(fx, _)| walks_beside(fx, a, b, radius))
                     };
                     let radius = |b: Id| class_radius(bodies, b);
                     // #9131: the members apart from the crew, each where it stands in the carry's frame, and the
