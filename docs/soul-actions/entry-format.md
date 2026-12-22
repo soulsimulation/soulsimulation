@@ -804,6 +804,19 @@ and draws them as any slide (`apps/web/src/v2-engine/board-words.ts`); a display
 shows the board of the thing it is linked to. The world does nothing for a board: it is drawn from fields and links
 already published. The card table and the chess table carry the first two.
 
+**What a thing holds, laid out** (#9293): `looks.shape.laid` beside `shapes` draws the records of one list field, each in
+a cell of a grid and as its value says, so a game's pieces stand where the world has them:
+`{"field": "<list field>", "cell": "<int of a record>", "look": "<int of a record>", "columns": 8, "first": [x, y, z],
+"column": [x, y, z], "row": [x, y, z], "looks": {"pawn": [<shapes>]}, "values": {"1": {"look": "pawn", "tint": "ivory"}}}`.
+Cell `n` is column `n mod columns`, row `n / columns`; `first` is the middle of cell 0 and `column` and `row` the steps
+to the next, in mm. A look is one to eight shapes as in `shapes`, from the middle of its cell, with no `role` and no
+`when`; `values` says for each number of `look` which look it has, in which colour of the palette, and an optional `yaw`
+(millidegrees). A record whose number is not listed is not drawn. The world's list is the only source: a record that
+leaves one cell and stands in another slides there, one whose cell was taken goes when the other arrives, and a page that opens in
+the middle of a game draws the list as it is. The field must be for everyone (`kind.laid-not-public`); further refusals
+by name: `kind.laid-no-list`, `kind.laid-no-number`, `kind.laid-no-look`, `kind.laid-no-tint`. A public `laid` list uses its entry’s own shape, even when a library model has the same name.
+The world’s bound revision decides which field the page reads and how to draw it. The chess table is the first.
+
 **The code hatch** (SA-F9, [#2850](https://github.com/soulsimulation/soulsimulation/issues/2850); Engine v2 F8
 [#2823](https://github.com/soulsimulation/soulsimulation/issues/2823), T9 [#2663](https://github.com/soulsimulation/soulsimulation/issues/2663)).
 A form may carry one `hatch`, for the rare thing no declared form can say (whether a chess move is legal, which step of a

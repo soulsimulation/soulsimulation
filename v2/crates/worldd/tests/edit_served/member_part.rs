@@ -716,7 +716,7 @@ fn seated_in(y: &Yard, site: Id, slot: u64, stock: Id) -> bool {
 }
 
 /// The last thing a build said under `name` of a place it passes over.
-fn passed_over(w: &Seeded, name: &str) -> Option<String> {
+pub(super) fn passed_over(w: &Seeded, name: &str) -> Option<String> {
     let parts = logged(w);
     let events = parts.iter().flat_map(|p| &p.effects);
     events
@@ -857,9 +857,52 @@ fn i9201_a_crew_held_up_by_a_passer_by_holds_and_goes_on_once_it_has_gone_by() {
     );
 }
 
+/// #9278. Only the bystander moves on request. The original crew lifts the same
+/// part a second time and fits it without another set-down or a new command.
+pub(super) fn recover_after(
+    y: &mut Yard,
+    (site, stock, slot): (Id, Id, u64),
+    members: &[usize],
+    away: (usize, (i64, i64)),
+) {
+    let orders = |y: &Yard| {
+        members
+            .iter()
+            .map(|&i| y.hands[i].sequence)
+            .collect::<Vec<_>>()
+    };
+    let asked = orders(y);
+    assert!(phase(&y.w, stock, "souls:lifted"));
+    assert!(phase(&y.w, stock, "souls:set-down"));
+    assert!(!phase(&y.w, stock, "souls:fitted"));
+    y.walk(&[away], "the bystander walks clear");
+    let gone = world_tick(&y.w);
+    let seated = seated_in(y, site, slot, stock);
+    let log = logged(&y.w);
+    let phases: Vec<_> = log
+        .iter()
+        .flat_map(|p| &p.effects)
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.name.as_str() == "souls:carry-track" && ev.fields[&2] == stock.to_value())
+        .filter_map(|ev| match &ev.fields[&3] {
+            Value::Text(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect();
+    println!(
+        "#9278 seated {seated} by {:?} after departure, {phases:?}",
+        world_since(&y.w, gone)
+    );
+    assert!(seated, "the part is seated after the bystander leaves");
+    let count = |name: &str| phases.iter().filter(|&&p| p == name).count();
+    assert_eq!(count("souls:lifted"), 2);
+    assert_eq!(count("souls:set-down"), 1);
+    assert_eq!(count("souls:fitted"), 1);
+    assert_eq!(orders(y), asked, "with no command or rejoin");
+}
+
 /// #9201: the same body stays. The crew holds for it 10 s and no longer: then the world sets the sheet down where the
-/// crew stands and passes its place over, naming the body. (That the sheet is seated once the body has gone is not
-/// asserted: from where it was set down the next walk meets a seated beam, each minute anew.)
+/// crew stands and passes its place over, naming the body. Once the body leaves, the crew seats the sheet (#9278).
 #[test]
 fn i9201_a_body_that_stays_in_a_crews_way_has_the_sheet_set_down_after_10_s() {
     let (mut y, site, stock, _) = prepared("i9201-stays", "s1", 4_700, S1_Z, 2, None, false);
@@ -884,6 +927,13 @@ fn i9201_a_body_that_stays_in_a_crews_way_has_the_sheet_set_down_after_10_s() {
     let who = replica::world_model::show(three);
     assert!(words.contains(&format!("in its way: {who}")), "{words}");
     assert_eq!(body_at(&y.w, three), stood, "nobody moves it");
+    let slot = y.slots["s1"];
+    recover_after(
+        &mut y,
+        (site, stock, slot),
+        &[0, 1],
+        (2, (2_400, S1_Z - 4_000)),
+    );
 }
 
 /// #9242: a body of no build stands where the sheet's second carrier has to come, or half a metre to either side of
