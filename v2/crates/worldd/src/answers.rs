@@ -1883,6 +1883,8 @@ pub fn state_hash_kept(
 }
 
 struct Open {
+    /// #9373: the exact join that admitted this leave, until first dispatch in this tick.
+    private_leave: Option<Box<(Id, Id)>>,
     actor: Actor,
     key: Vec<u8>,
     sequence: u64,
@@ -4614,6 +4616,7 @@ impl Clock {
         // starts, a move and an engine act go on to their own hiding rule (the runner's and the walk's answer for a
         // thing not in the world; an engine act that reaches here lets go, which is never refused); any other path
         // answers here as for a thing not in the world.
+        let mut private_leave = None;
         match self.private_to(&intent, actor, body).filter(|_| uses) {
             None => {}
             Some(Private::Hidden(gone)) => {
@@ -4640,16 +4643,25 @@ impl Clock {
                 }
             }
             Some(Private::Seen) => {
-                let a = self.refusal(actor, sequence, "object.private");
-                return self.answered_as(
-                    check,
-                    key,
-                    sequence,
-                    None,
-                    None,
-                    &a,
-                    (vec![reply], stamps),
-                );
+                // Access to a plan can change after joining. A Soul still owns its
+                // departure. A generic reopened request has no proof of which join
+                // was meant. Parked departures resume from their own rows instead.
+                if let (Actor::Soul(_), Taken::Engine(a), None) = (actor, &taken, reopened)
+                    && let Some(join) = self.engine.as_ref().and_then(|e| e.leave_join(a))
+                {
+                    private_leave = Some(Box::new(join));
+                } else {
+                    let a = self.refusal(actor, sequence, "object.private");
+                    return self.answered_as(
+                        check,
+                        key,
+                        sequence,
+                        None,
+                        None,
+                        &a,
+                        (vec![reply], stamps),
+                    );
+                }
             }
         }
         if reopened.is_none() {
@@ -4706,6 +4718,7 @@ impl Clock {
         self.open.insert(
             id,
             Open {
+                private_leave,
                 actor,
                 key,
                 sequence,
@@ -6254,6 +6267,7 @@ impl Clock {
         self.open.insert(
             id,
             Open {
+                private_leave: None,
                 actor,
                 key,
                 sequence,
@@ -8985,10 +8999,23 @@ impl Clock {
         }
         acts.append(&mut self.engine_acts);
         for a in acts {
-            let Some(o) = self.open.get(&a.id) else {
+            let Some(o) = self.open.get_mut(&a.id) else {
                 continue;
             };
             let (actor, sequence) = (o.actor, o.sequence);
+            // Earlier acts in the same tick may have replaced the join. Never
+            // let an old leave release a new member. From here on the engine
+            // owns the usual safe checkpoint and any parked answer.
+            if let Some(join) = o.private_leave.take()
+                && (self.engine.as_ref().and_then(|e| e.leave_join(&a)) != Some(*join)
+                    || self
+                        .life
+                        .as_ref()
+                        .is_some_and(|l| l.life.body_of(a.soul) != Some(a.body)))
+            {
+                self.end(a.id, |c| c.refusal(actor, sequence, "act.not-written"));
+                continue;
+            }
             // #8921: the hiding rule asked again as the act runs: a held act run again, or a lift whose way came back,
             // may name a thing shut away since its intake. It ends as not there, as at intake; nothing it names has
             // moved, and the way it waited for is dropped.
@@ -12412,6 +12439,7 @@ pub fn start<S: Storage + 'static>(
         resumed_open.insert(
             pending.intent,
             Open {
+                private_leave: None,
                 actor: request.actor,
                 key: pending.key,
                 sequence,
