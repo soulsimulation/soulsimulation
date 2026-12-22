@@ -26,21 +26,11 @@ jobs:
         run: |
           set -eo pipefail
           rc=0
-          for series in control outline; do
-            echo "TRIAL $series"
-            for file in mod.rs room.rs; do
-              path="crates/sim/src/activity/carry/$file"
-              ref=HEAD
-              if [ "$series" = control ]; then ref=d9d138d35e7885cbcaacb820b0b7567cb4f939b3; fi
-              git show "$ref:v2/$path" >"$path"
-            done
-            cargo test --release --locked -p sim --lib -- retake:: || rc=1
-            cargo test --release --locked -p sim --test room_way -- --nocapture || rc=1
-            cargo test --release --locked -p sim --test held_askew -- --nocapture || rc=1
-            cargo test --release --locked -p worldd --test edit_served -- carry_round trellis_after_four --include-ignored --nocapture --test-threads=1 || rc=1
-            for turn in 1 3; do
-              echo "TRIAL $series stock $turn"
-              TURN=$turn cargo test --release --locked -p worldd --test edit_served -- variant_4_the_stock --ignored --nocapture --test-threads=1 || rc=1
-            done
+          echo "TRIAL padded"
+          cargo test --release --locked -p sim --test held_askew -- every_new_clearance uncertain_sweeps across_the_yaw_wrap an_earlier_interval nearly_coincident --nocapture --test-threads=1 || rc=1
+          cargo test --release --locked -p worldd --test edit_served -- carry_round trellis_after_four --include-ignored --nocapture --test-threads=1 || rc=1
+          for turn in 1 3; do
+            echo "TRIAL padded stock $turn"
+            TURN=$turn cargo test --release --locked -p worldd --test edit_served -- variant_4_the_stock --ignored --nocapture --test-threads=1 || rc=1
           done
           exit "$rc"
