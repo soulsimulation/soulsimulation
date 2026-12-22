@@ -9054,6 +9054,11 @@ impl Clock {
         let mut acts = Vec::new();
         if let Some(e) = self.engine.as_mut() {
             for (ask, way) in std::mem::take(&mut self.ways_back) {
+                // #9356: the whole crew needs a checked route to a rest.
+                if ask.back_to.is_some() {
+                    e.lay_way_back(&ask, way);
+                    continue;
+                }
                 if !self.open.contains_key(&ask.intent) {
                     e.way_late(ask.intent);
                     continue;
@@ -9073,6 +9078,7 @@ impl Clock {
         // The way thread ended: every lift still waiting for a way is refused by name, and none waits again.
         if std::mem::take(&mut self.ways_gone) {
             if let Some(e) = self.engine.as_mut() {
+                e.lay_ways_gone();
                 e.routes_off();
             }
             let waiting = self
@@ -9169,6 +9175,21 @@ impl Clock {
                 Err(t) => self.end(a.id, |c| c.told(actor, sequence, a.body, &t)),
             }
         }
+        // Progress is transient. Clock::end suppresses it on the tick of
+        // the final answer. Never move the act's deadline or its expiry.
+        if let Some(e) = self.engine.as_mut() {
+            let interval = self.deadline.min(10_000_000);
+            for id in e.departures_due(now, interval, |id| {
+                self.open.get(&id).is_some_and(|o| !o.waiters.is_empty())
+            }) {
+                let Some(o) = self.open.get(&id) else {
+                    continue;
+                };
+                self.progress.retain(|p| p.0 != id);
+                self.progress
+                    .push((id, o.waiters.clone(), o.actor, o.sequence, interval, None));
+            }
+        }
         // The ways the lifts asked for go to the way thread, each outstanding until it comes back, so lockstep waits
         // for it before the next tick as for every check.
         let asked = self
@@ -9178,6 +9199,7 @@ impl Clock {
             .unwrap_or_default();
         for ask in asked {
             let id = ask.intent;
+            let crews = ask.back_to.is_some();
             if self
                 .ways
                 .as_ref()
@@ -9188,6 +9210,10 @@ impl Clock {
                 continue;
             }
             if let Some(e) = self.engine.as_mut() {
+                if crews {
+                    e.lay_ways_gone();
+                    continue;
+                }
                 e.way_late(id);
             }
             if let Some(o) = self.open.get(&id) {

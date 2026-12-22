@@ -1,7 +1,146 @@
-//! The landing checks for immediate retirement while a load is lowering.
+//! Offset release and immediate retirement while a load is lowering.
 use super::*;
 use replica::kinds::sizes::Size;
+use replica::pose::Quat;
 use sim::edit::safety::Who;
+
+/// The existing assignment expressed relative to its standing holder.
+/// The heading is fixed for a release, so translating the node translates
+/// both contact points by the same amount.
+pub(super) struct OffsetHolder {
+    hand: crate::assembly::Carrier,
+    start: (Vec3, Quat),
+    relative: [Vec3; 2],
+}
+
+impl Engine {
+    pub(super) fn offset_holder(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        carry: &Carry,
+        h: &Holds,
+        start: (Vec3, Quat),
+    ) -> Option<OffsetHolder> {
+        let body = h.holds.first()?.body;
+        let activity = carry.activity;
+        if !self
+            .activities
+            .everyone(activity)?
+            .iter()
+            .any(|m| m.body == body)
+            || self.activities.holder(body) != Some(activity)
+            || !sim::slots::hands::on_load(tree, body)
+                .is_some_and(|b| b.load == carry.board && b.activity == activity)
+            || !stands_to_hold(c, body)
+        {
+            return None;
+        }
+        let actual = c.build(body)?;
+        let mut hand = self
+            .contact_carriers(tree, carry.ground, activity, h, |_| {
+                sim::slots::standing_reach(actual)
+            })
+            .pop()?
+            .1;
+        hand.feet = stands_on(tree, c, carry.ground, body).ok()?;
+        let contacts = hand.hands.unwrap_or([hand.grip; 2]);
+        // Apply the exact squared-distance test to default midpoints too.
+        hand.hands = Some(contacts);
+        crate::assembly::out_of_reach(&[hand], start).ok()?;
+        let relative = |v| {
+            start
+                .0
+                .plus(start.1.rotate(v).ok()?)
+                .ok()?
+                .minus(hand.feet)
+                .ok()
+        };
+        Some(OffsetHolder {
+            hand,
+            start,
+            relative: [relative(contacts[0])?, relative(contacts[1])?],
+        })
+    }
+}
+
+impl OffsetHolder {
+    /// Fast rejection before the geometric and body queries.
+    pub(super) fn reaches(&self, [x, z]: [i64; 2]) -> bool {
+        let limit = sim::activity::carry::GRIP_REACH;
+        self.relative.iter().all(|p| {
+            let dx = i128::from(p.x) + i128::from(x);
+            let dz = i128::from(p.z) + i128::from(z);
+            dx * dx + dz * dz <= i128::from(limit).pow(2)
+        })
+    }
+
+    /// Linear interpolation is convex. Rounding truncates each component
+    /// towards its starting value, so enclose that error all along the leg.
+    pub(super) fn leg(&self, a: [i64; 2], b: [i64; 2]) -> bool {
+        self.relative.iter().all(|&p| leg_in_reach(p, a, b))
+    }
+
+    pub(super) fn can_lower(&self, d: [i64; 2], y: i64) -> bool {
+        let p = self.start.0;
+        let goal = Vec3::new(p.x + d[0], y, p.z + d[1]);
+        crate::assembly::out_of_reach(&[self.hand], (goal, self.start.1)).is_ok()
+    }
+
+    /// The forbidden positions of the load's centre are bounded by the
+    /// person's square expanded by the load. Use its nearest outside corner.
+    pub(super) fn corner(
+        &self,
+        p: [i64; 2],
+        r: i64,
+        d: [i64; 2],
+        q: &sim::activity::carry::Quad,
+        y: i64,
+    ) -> Option<[i64; 2]> {
+        // Allow one rounding margin for the sweep and one for each
+        // rounded half-axis. This only proposes a corner. Both legs
+        // still have to pass the full body and material checks.
+        let r = r + 4 * carry_room::SWEEP_ROUNDING;
+        let mut via = [0, 0];
+        for i in 0..2 {
+            let lo = p[i] - r - q.iter().map(|v| v[i]).max()?;
+            let hi = p[i] + r - q.iter().map(|v| v[i]).min()?;
+            via[i] = if lo > 0 {
+                lo - 1
+            } else if hi < 0 || d[i] > 0 {
+                hi + 1
+            } else {
+                lo - 1
+            };
+        }
+        sim::activity::carry::bend_times(via, d, self.start.0.y - y)?;
+        (self.leg([0, 0], via) && self.leg(via, d)).then_some(via)
+    }
+}
+
+fn leg_in_reach(p: Vec3, a: [i64; 2], b: [i64; 2]) -> bool {
+    let limit = i128::from(sim::activity::carry::GRIP_REACH).pow(2);
+    // A rounded sample never leaves the rectangle spanned by the endpoints.
+    // This includes an inward step from the exact radius.
+    let extent = |u: i64, v: i64| i128::from(u.abs().max(v.abs())).pow(2);
+    if extent(p.x + a[0], p.x + b[0]) + extent(p.z + a[1], p.z + b[1]) <= limit {
+        return true;
+    }
+    let dx = (a[0] - b[0]).signum();
+    let dz = (a[1] - b[1]).signum();
+    [a, b]
+        .iter()
+        .all(|[x, z]| extent(p.x + x, p.x + x + dx) + extent(p.z + z, p.z + z + dz) <= limit)
+}
+
+#[test]
+fn i9355_a_hand_exactly_at_the_limit_can_move_in_but_never_past_it() {
+    let p = Vec3::new(420_000, 0, 560_000);
+    assert!(leg_in_reach(p, [0, 0], [-50_000, -50_000]));
+    assert!(leg_in_reach(p, [-50_000, -50_000], [0, 0]));
+    assert!(!leg_in_reach(p, [-50_000, -50_000], [1, 0]));
+    assert!(!leg_in_reach(p, [0, 1], [-50_000, -50_000]));
+}
 
 /// Keep just the inputs used by the successful guard, never the
 /// prepared maps. The world can change during the descent.
@@ -183,6 +322,7 @@ impl Engine {
         let straight = plan.release_borne(&fixed, Some(here));
         let try_place = |plan: &mut Carry, d: [i64; 2]| {
             plan.hoist = None;
+            plan.bend = None;
             plan.aside = Some(d);
             plan.release(tree, now, ground, Some(here), "souls:partner-left")
                 .is_ok()

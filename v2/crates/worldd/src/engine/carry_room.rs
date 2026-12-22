@@ -164,6 +164,9 @@ pub(super) fn apart(a: Path, b: Path) -> bool {
     !near_chord(p, q, Vec3::ZERO, room)
 }
 
+// Micrometres allowed for rounding transformed coordinates.
+pub(super) const SWEEP_ROUNDING: i64 = 4;
+
 pub(super) struct Sweep {
     centres: [Vec3; 2],
     still: Option<[Vec3; 3]>,
@@ -202,9 +205,16 @@ impl Sweep {
         if over == h.at {
             return Some(down);
         }
-        let mut across = at([h.at, over])?;
+        let via = carry.remaining_corner();
+        let mut across = at([via.unwrap_or(h.at), over])?;
         across.reserve(0)?;
         across.descent = Some(Box::new(down));
+        if let Some(corner) = via {
+            let mut first = at([h.at, corner])?;
+            first.reserve(0)?;
+            first.descent = Some(Box::new(across));
+            return Some(first);
+        }
         Some(across)
     }
 
@@ -272,7 +282,7 @@ impl Sweep {
                 continue;
             }
             let extent = |s: [Vec3; 3]| s.into_iter().map(|v| dot(u, v).abs()).sum::<i128>();
-            let pad = (dot(u, u).isqrt() + 1) * (swing + 4);
+            let pad = (dot(u, u).isqrt() + 1) * (swing + i128::from(SWEEP_ROUNDING));
             axes.push((u, extent(first).max(extent(last)) + pad));
         }
         Some(Self {
@@ -436,6 +446,45 @@ pub(super) fn body_path(
         size: build.size,
         height,
         length: if long { height } else { 0 },
+    })
+}
+
+/// A world-directed offset has no moving crew to admit it. Check every
+/// occupied body against each remaining leg, including the vertical one.
+pub(super) fn offset_free(tree: &Tree, c: &Controller, carry: &Carry, places: &PlacesAt) -> bool {
+    let Some(h) = carry.hoist else { return false };
+    let Some(node) = tree.handle(carry.board).and_then(|x| tree.node(x)) else {
+        return false;
+    };
+    let Some(slot) = node
+        .place()
+        .filter(|_| node.parent() == Some(carry.activity))
+    else {
+        return false;
+    };
+    let mut leg = Vec::with_capacity(3);
+    let mut from = h.at;
+    let over = (Vec3::new(h.to.0.x, h.at.0.y, h.to.0.z), h.at.1);
+    for to in carry.remaining_corner().into_iter().chain([over, h.to]) {
+        if from == to && to != h.to {
+            continue;
+        }
+        let Some(s) = Sweep::new(&carry.load, (slot.position, slot.orientation), [from, to]) else {
+            return false;
+        };
+        leg.push(s);
+        from = to;
+    }
+    c.ids().all(|id| {
+        body_path(
+            tree,
+            carry.ground,
+            c,
+            &|k| Some([*c.body(k)?; 2]),
+            id,
+            Some(places),
+        )
+        .is_some_and(|path| leg.iter().all(|s| s.clear(path)))
     })
 }
 
