@@ -3456,6 +3456,7 @@ impl Bodies {
                     continue;
                 };
                 if id.counter() == 6 && at > 39_000_000 && self.moving(id).is_some() {
+                    eprintln!("CHECK input {} track {:?} off {} held {}",at/50000,self.runner.controller.lands_at(id),self.runner.off_ground.contains(&id),self.runner.fields.get(&id).is_some_and(|f| f.contains_key(&replica::host::F_HELD)));
                     eprintln!(
                         "CHECK progress {} {} {} {} {} grant {:?} running {} ended {:?} input {:?}",
                         at / 50_000,

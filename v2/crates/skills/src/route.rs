@@ -698,6 +698,9 @@ impl Skill for Route {
         let Some(p) = host.position(body) else {
             return Progress::Failed(name("souls:body-gone"));
         };
+        if body.counter()==6 && p.x > 62500000 && p.x < 62550000 && p.z > -19300000 && p.z < -19200000 {
+            eprintln!("CHECK entry {:?} route {} leg {} held {}",p,self.route,self.leg,host.field(body,F_HELD).is_some());
+        }
         // A new route from the world (N10's reroute): walked from its first leg. While the world carries the body across
         // a link (#7549) it keeps its crossing: a route that crosses that link is taken from there, landing on its next
         // leg; any other waits until the body lands. Asked its way mid-carry, it is off any surface and refused.

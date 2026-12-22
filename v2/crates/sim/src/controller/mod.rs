@@ -1436,6 +1436,7 @@ impl Controller {
 
     /// The world carries `body` along `track` from the next step by its own rule, with no driver (N10's walk-out);
     /// its velocity input goes to still. `crossing-under-way` when it is already carried.
+    #[track_caller]
     pub fn carry(&mut self, body: Id, track: Track) -> R<()> {
         let s = self.slot(body)?;
         if s.track.is_some() || s.glide.is_some() {
@@ -1445,6 +1446,9 @@ impl Controller {
         s.touched = true;
         let across = track.link.is_some();
         s.trip = track.link.map(|_| returning::Trip::new(&s.moved, &track));
+        if body.counter()==6 {
+            eprintln!("CHECK carry source {} from {:?} via {:?} to {:?}",std::panic::Location::caller().line(),s.moved.pose.position,track.line.first(),track.line.last());
+        }
         s.track_len = line_len(s.moved.pose.position, &track.line);
         s.track = Some(track);
         s.track_started = false;
