@@ -575,6 +575,20 @@ impl Orders {
         self.ended.get(&body).map(|(i, r)| (*i, r.as_str()))
     }
 
+    pub fn same_pace(from:replica::pose::Frame,to:replica::pose::Frame,a:Vec3,b:Vec3,at:[i64;2],walk:Id,asked:Option<Id>)->bool{
+        if from!=to||asked!=Some(walk){return false;}
+        let r=i128::from(skills::close::THERE);
+        let x=i128::from(a.x)-i128::from(b.x)-i128::from(at[0]);
+        let z=i128::from(a.z)-i128::from(b.z)-i128::from(at[1]);
+        x.abs()<=r&&z.abs()<=r&&x*x+z*z<=r*r
+    }
+    pub fn checked_pair(&self, body:Id, order:Id, driver:Driver, leader:Id)->Option<[i64;2]> {
+        let o=self.open.get(&body)?;
+        let What::Follow{leader:actual,at:Some(offset),turn,beside:None,..}=o.order.what else{return None};
+        if turn.is_some_and(|(_,end)|end!=offset){return None;}
+        (o.order.intent==order && o.order.sequence==0 && o.driver==driver && !o.paused && actual==leader).then_some(offset)
+    }
+
     /// The open order on `body`, if any.
     pub fn open(&self, body: Id) -> Option<&Order> {
         self.open.get(&body).map(|o| &o.order)

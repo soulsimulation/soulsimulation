@@ -2437,15 +2437,21 @@ impl Runner {
         if let Some(orders)=orders && !self.pending_follow.controls.is_empty(){
             let mut steps=std::mem::take(&mut self.pending_follow);
             let mut walkers=BTreeSet::new();
-            for (id,_,input) in &mut steps.controls {
+            for (id,driver,input) in &mut steps.controls {
                 walkers.insert(*id);
                 let &(order,leader,walk)=self.paired.get(id).unwrap();
-                assert_eq!(orders.open(*id).unwrap().intent,order);
+                let Some(offset)=orders.checked_pair(*id,order,*driver,leader) else{
+                    eprintln!("DEPTH changed order");continue;
+                };
                 let right=self.asks.get(&leader).is_some_and(|a|a.1==walk);
                 let ctrl=staged.controls.iter().find(|v|v.0==leader);
                 let pair=self.controller.body(*id).zip(self.controller.body(leader));
                 let ready=pair.is_some_and(|(a,b)|a.pose.frame==b.pose.frame)&& !self.controller.carried(*id)&&!self.controller.carried(leader);
-                if right&&ready&&let Some((_,_,now))=ctrl{
+                let close=pair.is_some_and(|(a,b)|crate::orders::Orders::same_pace(a.pose.frame,b.pose.frame,a.pose.position,b.pose.position,offset,walk,self.asks.get(&leader).map(|a|a.1)));
+                let first_skipped=std::env::var_os("SKIP").is_some() && self.controller.body(*id).is_some_and(|p|p.linear==Vec3::ZERO) && input.velocity==Vec3::ZERO;
+
+                eprintln!("DEPTH GAP {} {} {} {} {} {}",at/50000,id.counter(),close,right,ready,first_skipped);
+                if !first_skipped && close && right&&ready&&let Some((_,_,now))=ctrl{
                     let v=now.velocity;
                     if v.y==0 && i128::from(v.x).pow(2)+i128::from(v.z).pow(2)<=i128::from(skills::close::FAST).pow(2){
                         input.velocity=v;

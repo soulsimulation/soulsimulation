@@ -8451,8 +8451,8 @@ impl Clock {
         if let Some(e)=self.engine.as_ref() {
             for (&(crew,follower),&(id,lead,turn,..)) in &self.carry_follows {
                 eprintln!("DEPTH ELIGIBLE {} {} {} {} {} {} {}",crew.counter(),follower.counter(),lead.front.counter(),turn,e.paired(crew,lead,follower),b.moving(lead.front)==Some(lead.walk),b.orders.open(follower).is_some_and(|o|o.intent==id));
-                if std::env::var_os("ORIGINAL").is_none() && !turn && e.paired(crew,lead,follower)&&b.moving(lead.front)==Some(lead.walk)&&
-                  b.orders.open(follower).is_some_and(|o|o.intent==id&&o.sequence==0&&o.body==follower&&o.source.target==Some(Target::Node(lead.front))&&matches!(o.what,sim::orders::What::Follow{..})) {
+                if std::env::var_os("ORIGINAL").is_none() && e.paired(crew,lead,follower)&&b.moving(lead.front)==Some(lead.walk)&&
+                  b.orders.open(follower).is_some_and(|o|o.intent==id&&o.sequence==0&&o.body==follower&&o.source.target==Some(Target::Node(lead.front))&&matches!(o.what,sim::orders::What::Follow{leader,at:Some(at),turn,beside:None,..} if leader==lead.front&&turn.is_none_or(|(_,end)|at==end))) {
                     b.runner.paired.insert(follower,(id,lead.front,lead.walk));
                 }
             }
