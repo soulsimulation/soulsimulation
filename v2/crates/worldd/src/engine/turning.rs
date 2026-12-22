@@ -1728,6 +1728,49 @@ pub(crate) mod support_tests {
     }
 
     #[test]
+    fn i9355_offsets_check_a_tall_start_a_late_change_and_the_low_last_edge() {
+        use super::super::carry_room::{PlacesAt, offset_free};
+        use replica::kinds::sizes::Build;
+        for (z, short_ok) in [(0, true), (350_000, false), (700_000, false)] {
+            let start = Vec3::new(0, 0, z);
+            let (mut e, tree, mut c, act) = fixture(Some(start), 400_000);
+            let (who, _) = walk_driver(&mut c, start);
+            let held = e.carries.get_mut(&act.target.unwrap()).unwrap();
+            held.load.half.y = 100_000;
+            held.load.rest = 100_000;
+            held.aside = Some([0, 700_000]);
+            held.bend = Some([50_000, 300_000]);
+            let ground = held.ground;
+            let t0 = 6_020_000;
+            held.release(&tree, t0, ground, None, "souls:carry-blocked")
+                .unwrap()
+                .unwrap();
+            let fits = |c: &Controller, h: &Carry| offset_free(&tree, c, h, &PlacesAt::new());
+            assert!(!fits(&c, held));
+            let short = Build {
+                height_mm: 700,
+                ..Build::STANDARD
+            };
+            c.admit_height(who, short).unwrap();
+            assert_eq!(fits(&c, held), short_ok);
+            if short_ok {
+                let start = held.hoist.unwrap().at;
+                let end = held.hoist.unwrap().t1;
+                c.admit_height(who, Build::STANDARD).unwrap();
+                assert!(!fits(&c, held));
+                assert!(!held.adjust_descent(
+                    t0 + 50_000,
+                    Err(super::super::refusal("carry.occupied", "occupied"))
+                ));
+                assert_eq!(held.hoist.unwrap().at, start);
+                assert_eq!(held.hoist.unwrap().t1, end + 50_000);
+                c.admit_height(who, short).unwrap();
+                assert!(fits(&c, held));
+            }
+        }
+    }
+
+    #[test]
     fn i9355_a_walker_and_a_second_crews_carrier_meet_the_real_corner() {
         use replica::kinds::sizes::Build;
         use sim::controller::Joint;

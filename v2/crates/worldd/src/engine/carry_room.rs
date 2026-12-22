@@ -428,6 +428,45 @@ pub(super) fn body_path(
     })
 }
 
+/// A world-directed offset has no moving crew to admit it. Check every
+/// occupied body against each remaining leg, including the vertical one.
+pub(super) fn offset_free(tree: &Tree, c: &Controller, carry: &Carry, places: &PlacesAt) -> bool {
+    let Some(h) = carry.hoist else { return false };
+    let Some(node) = tree.handle(carry.board).and_then(|x| tree.node(x)) else {
+        return false;
+    };
+    let Some(slot) = node
+        .place()
+        .filter(|_| node.parent() == Some(carry.activity))
+    else {
+        return false;
+    };
+    let mut leg = Vec::with_capacity(3);
+    let mut from = h.at;
+    let over = (Vec3::new(h.to.0.x, h.at.0.y, h.to.0.z), h.at.1);
+    for to in carry.remaining_corner().into_iter().chain([over, h.to]) {
+        if from == to && to != h.to {
+            continue;
+        }
+        let Some(s) = Sweep::new(&carry.load, (slot.position, slot.orientation), [from, to]) else {
+            return false;
+        };
+        leg.push(s);
+        from = to;
+    }
+    c.ids().all(|id| {
+        body_path(
+            tree,
+            carry.ground,
+            c,
+            &|k| Some([*c.body(k)?; 2]),
+            id,
+            Some(places),
+        )
+        .is_some_and(|path| leg.iter().all(|s| s.clear(path)))
+    })
+}
+
 /// A piece of a crew's walk: each member's feet at its start and its end, and its load's samples there.
 pub(super) type Piece = (Vec<(Id, [Vec3; 2])>, [Sample; 2]);
 
