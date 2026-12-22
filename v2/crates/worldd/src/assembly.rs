@@ -6495,6 +6495,16 @@ impl Assembly {
             here,
             Vec3::ZERO,
         )?;
+        eprintln!(
+            "RETURN-PROOF STOP now={now} t0={} due={} feed={} checked_at={at} here={:?} span={span} start={:?} end={:?} walks={:?}",
+            s.t0,
+            s.due,
+            s.via.is_some(),
+            here.0,
+            s.start.0,
+            s.end.0,
+            s.walks
+        );
         self.returning.insert(activity, (s, now + span, here, now));
         Ok(effects)
     }

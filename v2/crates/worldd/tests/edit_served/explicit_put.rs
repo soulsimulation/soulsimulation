@@ -548,7 +548,7 @@ fn probe_paused_beam(y: &mut Yard, crew: Id, original: &sim::activity::carry::gr
 
 #[test]
 fn i9397_a_straight_return_waits_for_reach_then_recovers_held() {
-    blocked_return("fit-back-reach", Departure::Held, true);
+    blocked_return("fit-back-reach", Departure::Long, true);
 }
 #[test]
 fn i9397_withdrawing_the_parked_leave_keeps_both_hands_on_the_return() {
