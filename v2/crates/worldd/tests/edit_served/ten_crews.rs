@@ -269,7 +269,46 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
     let clear_at = std::env::var("CLEAR_AT")
         .ok()
         .and_then(|v| v.parse::<i64>().ok());
+    let leaving = std::env::var("LEAVE").as_deref() == Ok("yes");
+    let mut left = false;
     while world_since(&w, from) < Duration::from_secs(150) {
+        if leaving && !left && cleared.is_some_and(|at| world_tick(&w) - at >= 20) {
+            assert!(seat.is_none());
+            let here = world_tick(&w);
+            let original = others[0].1;
+            let prior = where_is(&w, original).0.unwrap();
+            assert_eq!(Some(prior), carrying[0]);
+            let got = hands[5].act("activity:leave", builds[0], BTreeMap::new());
+            assert_eq!(got.kind, 1, "{got:?}");
+            let body = body_of(&w, hands[5].soul);
+            let (snap, _) = served_copy(&w);
+            let t = snap.tree();
+            let member = t
+                .handle(builds[0])
+                .and_then(|h| t.node(h))
+                .is_some_and(|a| {
+                    replica::activity::Node::from_fields(a.fields())
+                        .unwrap()
+                        .members
+                        .iter()
+                        .any(|m| m.body == body)
+                });
+            assert!(!member);
+            let after = world_tick(&w);
+            while where_is(&w, original).0 != Some(w.ground) && world_tick(&w) - after < 400 {
+                pass(&w, Duration::from_millis(50));
+            }
+            let node = where_is(&w, original).0.map(replica::world_model::show);
+            eprintln!(
+                "CHECK departure asked {here} left {after} prior {} now {} slot {node:?}",
+                replica::world_model::show(prior),
+                world_tick(&w)
+            );
+            assert_eq!(where_is(&w, original).0, Some(w.ground));
+            left = true;
+            break;
+        }
+
         if let Some(delay) = clear_at
             && cleared.is_none()
             && lifted[0].is_some_and(|a| world_tick(&w) - a >= delay)
@@ -508,7 +547,9 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
         spread(&health, "builds"),
         spread(&health, "ticks")
     );
-    if clear_at.is_some() {
+    if leaving {
+        assert!(left);
+    } else if clear_at.is_some() {
         assert!(seat.is_some(), "did not seat after removal");
     }
     Figures {

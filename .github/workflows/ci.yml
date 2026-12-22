@@ -31,12 +31,12 @@ jobs:
           export CASE=pallet SHADE=active BUILD=shade
           for COUNT in 1 10; do
             for SIDE in mirror standard; do
-              for scenario in '450 negative' '450 positive'; do
-                read -r CLEAR_AT END <<< "$scenario"
-                export COUNT SIDE CLEAR_AT END
+              for scenario in 'yes 450 negative no' 'yes 450 positive no' 'yes control both no' 'no 450 negative yes' 'yes 450 negative yes'; do
+                read -r PREFER CLEAR_AT END LEAVE <<< "$scenario"
+                export COUNT SIDE CLEAR_AT END PREFER LEAVE
                 echo "TRIAL $COUNT $SIDE $scenario"
                 SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --exact ten_crews::i9329_does_a_search_observe_a_removed_obstacle >../.local/measure 2>&1 || rc=1
-                grep -E '^(SPREAD |CHECK |test result|thread |error|did not seat|assertion|already answered|staging)' ../.local/measure
+                grep -E '^(SPREAD |CHECK (prefer|departure|phase|remove|seated|said|end |selected)|test result|thread |error|did not seat|assertion|already answered|staging)' ../.local/measure
               done
             done
           done
