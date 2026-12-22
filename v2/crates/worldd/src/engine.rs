@@ -4046,6 +4046,12 @@ impl Engine {
         // 0.135 C3: a carry is not stored, so a load still riding its carry is set down at the first tick.
         for a in self.activities.ids() {
             let Some(h) = live.handle(a) else { continue };
+            if steps::checking_room(
+                live.node(h)
+                    .and_then(|n| n.fields().get(&sim::activity::F_MEMBER_WAIT)),
+            ) {
+                self.build_waits.insert(a, steps::BuildWait::CheckingRoom);
+            }
             for &k in live.children(h).into_iter().flatten() {
                 if let Some(n) = live.node(k)
                     && n.slot() == Some(sim::activity::carry::SLOT)

@@ -857,6 +857,17 @@ pub(super) enum BuildWait {
     },
 }
 
+const CHECKING_ROOM: &str = "member.checking-room";
+
+/// A first search and its clock live in memory only. On recovery, remember the
+/// old notice just long enough for the first build pass to take it back.
+pub(super) fn checking_room(value: Option<&Value>) -> bool {
+    let Some(Value::Map(fields)) = value else {
+        return false;
+    };
+    matches!(fields.get(&2), Some(Value::Bytes(name)) if name == CHECKING_ROOM.as_bytes())
+}
+
 impl BuildWait {
     /// What the build says of it, and what that was tested against where it says so.
     fn said(&self) -> (Refusal, Option<sim::activity::Tested>) {
@@ -864,7 +875,7 @@ impl BuildWait {
             BuildWait::Refused(r, tested) => (r.clone(), *tested),
             BuildWait::CheckingRoom => (
                 refusal(
-                    "member.checking-room",
+                    CHECKING_ROOM,
                     "The crew is checking where it can stand to fit the part.",
                 ),
                 None,
@@ -1246,7 +1257,11 @@ impl Engine {
             .build_waits
             .keys()
             .copied()
-            .filter(|a| !active(a))
+            .filter(|a| {
+                !active(a)
+                    || (!self.room_checks.contains_key(a)
+                        && matches!(self.build_waits.get(a), Some(BuildWait::CheckingRoom)))
+            })
             .collect();
         if !left.is_empty()
             && let Ok(mut tree) = self.member_tree(live)

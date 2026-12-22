@@ -42,6 +42,14 @@ fn a_fixed_block_beside_one_feed_leaves_the_other_end_open() {
     );
 }
 
+/// #9331: change the geometry during an unsuccessful search. The next pass
+/// is still running at seven seconds. Restart with the notice on the node.
+#[test]
+fn i9331_a_search_speaks_once_and_a_restart_retracts_its_notice() {
+    let clear = waits("member-wait-clear-search", None);
+    waits("member-wait-search", Some((Blocker::Fixed, clear)));
+}
+
 /// #8717 part 1b. A thing that cannot be carried away stands beside the way of the carrier who walks the part in. The
 /// put is refused for it, and the test says which refusal that is. Ten seconds of world time on, the world asks the
 /// ordinary set-down: the part rests on the ground, nobody holds it, the place is passed over and the build's node
@@ -413,6 +421,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     use std::fs;
     let blocker = blocked_by.map(|b| b.0);
     let other_end = tag == "member-wait-other-end";
+    let search = tag == "member-wait-search";
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let kinds = root.join("content/kinds");
@@ -623,6 +632,14 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             };
             *name = target + 3;
             ops.push(other);
+            if search {
+                let mut third = ground("yard:block", 0, -3_600);
+                let Op::Place { name, .. } = &mut third else {
+                    unreachable!()
+                };
+                *name = target + 4;
+                ops.push(third);
+            }
         }
     }
     // What the member who stays holds: within its reach where it will stand, on the side away from the crew's way.
@@ -935,6 +952,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let mut left = false;
     let mut away = false;
     let mut lifted_at = None;
+    let mut changed = false;
     let mut seen: BTreeMap<(String, bool), usize> = BTreeMap::new();
     let mut remaining = 60_000u64;
     while remaining > 0 {
@@ -1031,6 +1049,64 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         if flat(body_at(&w, opener_body), far[walked % 2]) <= sim::orders::ARRIVED {
             walked += 1;
             opener.walk_to(w.ground, far[walked % 2]);
+        }
+        if search && let Some(at) = lifted_at {
+            if !changed {
+                edit_more(
+                    &w,
+                    &socket,
+                    author,
+                    &[Op::Remove {
+                        node: Ref::Node(ids[&(target + 4)]),
+                    }],
+                );
+                changed = true;
+            }
+            if let Some(wait) = &blocked {
+                assert_eq!(wait.name, "member.checking-room");
+                assert_eq!(
+                    wait.words,
+                    "The crew is checking where it can stand to fit the part."
+                );
+                assert_eq!(
+                    (wait.tested, wait.body, wait.thing, wait.loose),
+                    (None, None, None, false)
+                );
+                assert!(world_tick(&w) - at <= 200);
+                pass(&w, Duration::from_millis(500));
+                assert_eq!(looked(served_copy(&w).0.tree()).as_ref(), Some(wait));
+                let tick = world_tick(&w);
+                drop((crew, opener, stranger_hand, server));
+                let before = logged_all(&w).len();
+                assert_eq!(
+                    waits_since(&w, 0, parent)
+                        .iter()
+                        .filter(|(_, v)| v.name == wait.name)
+                        .count(),
+                    1
+                );
+                CLOCKS.lock().unwrap().remove(&w.dir);
+                CLOCKED.lock().unwrap().remove(&socket);
+                let server = super::deck_kinds::member_part::restart_on_time(&w, tick);
+                server.line("listening ", 120);
+                let until = Instant::now() + Duration::from_secs(15);
+                loop {
+                    if let Some((now, first)) = waits_since(&w, before, parent).first() {
+                        assert!(first.name.is_empty(), "{first:?}");
+                        assert!(*now / TICK_US <= tick + 2);
+                        assert!(
+                            looked(served_copy(&w).0.tree()).is_none_or(|v| v.name != wait.name)
+                        );
+                        return NOWHERE;
+                    }
+                    assert!(
+                        Instant::now() < until,
+                        "the old search notice was never withdrawn"
+                    );
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            }
+            assert!(world_tick(&w) - at <= 200, "the first search has no notice");
         }
         if (blocker.is_none() || other_end) && fitted {
             break;
