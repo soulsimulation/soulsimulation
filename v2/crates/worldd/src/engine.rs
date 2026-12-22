@@ -6770,6 +6770,7 @@ impl Engine {
         } else {
             replica::edit::BURIES
         };
+        let named_places = places;
         let mut places: Vec<Option<[i64; 2]>> = Vec::new();
         if in_way.is_empty() && borne {
             places.push(None);
@@ -6798,7 +6799,7 @@ impl Engine {
                 reaches([0,0],start.0.y) && reaches(d,start.0.y) && reaches(d,band[0]+carry.load.rest-carry.load.above) && rests(q,band)
             };
             let corner=|d:[i64;2],id:Id,q:&sim::activity::carry::Quad|{
-                let p=beside_in(tree,c,(&Onto::with_places(ground,places),level),id)?;
+                let p=beside_in(tree,c,(&Onto::with_places(ground,named_places),level),id)?;
                 let r=c.build(id).map_or(sim::ground::HUMAN_RADIUS,|b|b.size.radius_mm())*1000;
                 let mut via=[0,0];
                 for i in 0..2{
