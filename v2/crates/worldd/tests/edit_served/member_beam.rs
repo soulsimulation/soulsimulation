@@ -1717,6 +1717,17 @@ fn i9385_rail_on_holders() {
                 w.ground,
                 Vec3::new(foot.x + dx * 1000, 0, foot.z + dz * 1000),
             );
+            eprintln!(
+                "CHECK ask {} body {} soul {} seq {} goal {} {} parent {} crew {:?}",
+                world_tick(w),
+                show(bodies[4]),
+                show(y.hands[4].soul),
+                y.hands[4].sequence,
+                foot.x + dx * 1000,
+                foot.z + dz * 1000,
+                show(parent),
+                y.hands[4].crew.map(show)
+            );
             moved = true;
         }
         if permits && asked.is_none() && world_tick(w) > ask_tick {
@@ -1779,8 +1790,8 @@ fn i9385_rail_on_holders() {
                             replies += 1;
                         }
                         eprintln!(
-                            "CHECK answer {i} {} {} {} {}",
-                            h.sequence, got.kind, got.reason, got.detail
+                            "CHECK answer {i} seq {} kind {} {} {} entries {:?}",
+                            h.sequence, got.kind, got.reason, got.detail, got.entries
                         );
                     }
                 }
@@ -1823,6 +1834,17 @@ fn i9385_rail_on_holders() {
             }
             for v in e.events.iter().flatten() {
                 let tick = e.envelope.at / TICK_US;
+                if tick >= after as i64 && v.name.as_str().contains("move-") {
+                    eprintln!(
+                        "CHECK moved {} row {} {} node {} fields {:?} {:?}",
+                        tick,
+                        e.envelope.sequence,
+                        v.name.as_str(),
+                        show(e.envelope.node),
+                        v.fields.get(&3),
+                        v.fields.get(&7)
+                    );
+                }
                 if v.name.as_str() == "souls:carry-track" && v.fields[&2] == stock.to_value() {
                     carrier = read_id(&v.fields[&1]).unwrap();
                     eprintln!(

@@ -10646,6 +10646,19 @@ impl Clock {
             true => Err(TIMED_OUT.to_owned()),
             false => how,
         };
+        if o.body.counter() == 6 && now > 39_000_000 {
+            eprintln!(
+                "CHECK verdict {} {} seq {} how {:?} short {} stopped {:?} held {:?} moved {:?}",
+                now / 50_000,
+                id.counter(),
+                o.sequence,
+                how,
+                short,
+                stopped,
+                held.map(|v| v.counter()),
+                moved.map(|v| v.0)
+            );
+        }
         let stopped_refusal;
         // A walk held off its goal by a crowd standing at it ends done as near as the crowd allows (A2-4, after being
         // sent again while the crowd might move); one with no way nearer is a named stop.

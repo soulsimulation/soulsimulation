@@ -2920,6 +2920,18 @@ impl Bodies {
             match ask {
                 Ask::Walk { node, point, gait } => {
                     let goal = self.goal(world, a.body, node, point);
+                    if a.body.counter() == 6 && self.runner.now > 39_000_000 {
+                        eprintln!(
+                            "CHECK binding {} {} requested {:?} goal {:?} start {:?} carries {:?} active {:?}",
+                            self.runner.now / 50_000,
+                            id.counter(),
+                            point,
+                            goal.as_ref().ok().map(|q| q.point()),
+                            self.pose(a.body).map(|v| v.1),
+                            self.runner.controller.carrying(a.body).map(|v| v.counter()),
+                            self.moving(a.body).map(|v| v.counter())
+                        );
+                    }
                     // #8513: the thing's own place this walk is sent to, to be read again where the walk ends.
                     let aimed = match point {
                         None => self.thing_spot(world, a.body, node),
@@ -3443,6 +3455,20 @@ impl Bodies {
                     self.motion_starts.remove(&id);
                     continue;
                 };
+                if id.counter() == 6 && at > 39_000_000 && self.moving(id).is_some() {
+                    eprintln!(
+                        "CHECK progress {} {} {} {} {} grant {:?} running {} ended {:?} input {:?}",
+                        at / 50_000,
+                        pose.position.x,
+                        pose.position.z,
+                        b.pose.position.x,
+                        b.pose.position.z,
+                        self.runner.granted.get(&id),
+                        self.runner.running(id),
+                        self.runner.ended.get(&id),
+                        self.runner.controller.input(id).map(|v| v.velocity)
+                    );
+                }
                 if b.pose.frame != pose.frame || b.pose.support != pose.support {
                     self.motion_starts.remove(&id);
                 } else if linear == Vec3::ZERO
