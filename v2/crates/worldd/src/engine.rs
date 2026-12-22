@@ -6876,8 +6876,9 @@ impl Engine {
             carry.aside = place;
             carry.bend = place.and_then(|d| bends.get(&d).copied());
             if checked_offset && place.is_some() {
-                let mut plan = carry.planning_copy();
-                if !matches!(plan.release(tree, now, ground, here, why), Ok(Some(_)))
+                if measure_offset("candidate", || {
+                    let mut plan = carry.planning_copy();
+                    !matches!(plan.release(tree, now, ground, here, why), Ok(Some(_)))
                     // At this point one grip can still be leaving. Check
                     // the planned landing for the remaining assignment.
                     || self.physical_descent_clear(tree, &plan, c, now, 0).is_err()
@@ -6889,7 +6890,7 @@ impl Engine {
                             carry_room::places_at(tree, c, Some(&*points), now)
                         }),
                     )
-                {
+                }) {
                     continue;
                 }
             }
@@ -8403,7 +8404,9 @@ impl Engine {
                 // same independent map and body checks at the transfer.
                 let change = change.and_then(|shift| {
                     self.return_room(tr, Some(c), carry, now)?;
-                    self.release_descent_clear(tr, carry, Some(c), now, shift)?;
+                    measure_offset("tick", || {
+                        self.release_descent_clear(tr, carry, Some(c), now, shift)
+                    })?;
                     if shift < 0 {
                         let h = carry.hoist.unwrap();
                         let (outline, band) =
@@ -16527,4 +16530,21 @@ mod apart_tests {
         assert!(out_of_reach(&[below], hold_at(1_900_000)).is_ok());
         assert!(out_of_reach(&[below], hold_at(2_100_000)).is_err());
     }
+}
+
+fn measure_offset<T>(tag: &str, mut f: impl FnMut() -> T) -> T {
+    static S: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    if S.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 130 {
+        let mut samples = vec![];
+        let mut last = None;
+        for _ in 0..31 {
+            let t = std::time::Instant::now();
+            last = Some(std::hint::black_box(f()));
+            samples.push(t.elapsed().as_nanos());
+        }
+        samples.sort();
+        eprintln!("COST {tag} {} {}", samples[15], samples[29]);
+        return last.unwrap();
+    }
+    f()
 }

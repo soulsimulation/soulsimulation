@@ -138,8 +138,10 @@ impl Engine {
             .carry_landings
             .get(&r.activity)
             .is_some_and(|(carry, _)| {
-                self.release_descent_clear(live, carry, controller, now, 0)
-                    .is_err()
+                measure_offset("commit", || {
+                    self.release_descent_clear(live, carry, controller, now, 0)
+                })
+                .is_err()
             })
         {
             self.resume_landing(r);
