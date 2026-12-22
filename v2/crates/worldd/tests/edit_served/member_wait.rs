@@ -122,7 +122,7 @@ fn i9356_a_blocked_departure_expires_or_cancels_without_surrendering_a_hand() {
     );
 }
 
-fn leave_wire(hand: &mut Hand, parent: Id, expiry: i64, cancel: bool) {
+pub(super) fn leave_wire(hand: &mut Hand, parent: Id, expiry: i64, cancel: bool) {
     let replaces = cancel.then_some(hand.sequence);
     hand.sequence += 1;
     let request = Intent {

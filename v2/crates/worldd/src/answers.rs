@@ -8556,7 +8556,13 @@ impl Clock {
             let regular = todo.len();
             e.keep_open_departures(|id, body, soul| {
                 self.open.get(&id).is_some_and(|o| {
-                    o.body == body && o.actor == Actor::Soul(soul) && !expired(o.expiry, now)
+                    o.body == body
+                        && !expired(o.expiry, now)
+                        && match o.actor {
+                            Actor::Soul(id) => id == soul,
+                            Actor::Creator(_) => body == soul,
+                            Actor::World => false,
+                        }
                 })
             });
             e.member_builds(

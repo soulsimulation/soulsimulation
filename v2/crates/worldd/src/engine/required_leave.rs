@@ -23,6 +23,7 @@ struct Descent {
     transfer: Id,
     crew: Vec<Member>,
     assignment: Holds,
+    stands: Vec<sim::activity::carry::clear::Stands>,
 }
 
 fn blocked() -> Refusal {
@@ -140,6 +141,7 @@ impl Engine {
             transfer: a,
             crew: crew.to_vec(),
             assignment: h,
+            stands: Vec::new(),
         })
     }
 
@@ -169,6 +171,43 @@ impl Engine {
         end.0.y += shift;
         let mut rest = h.rest.1;
         rest.y += shift;
+        let feet: Vec<_> = carriers.iter().map(|h| (h.body, h.feet)).collect();
+        let stands = holders_stand(c, feet.iter());
+        if !d.stands.is_empty() && d.stands != stands {
+            return Err(blocked());
+        }
+        // The held box follows the actual slot transform. The final
+        // transfer may use a different offset, so check that leg too.
+        // Check each adjacent segment independently: leaving contact
+        // earlier in the descent never buys permission to enter again.
+        let slot = tree
+            .handle(k.board)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| n.place())
+            .ok_or_else(blocked)?;
+        let centered = |p: Vec3, q: Quat| -> R<_> {
+            let middle = q.rotate(k.load.middle).map_err(|_| blocked())?;
+            Ok((p.plus(middle).map_err(|_| blocked())?, q))
+        };
+        let on = |(p, q): (Vec3, Quat)| -> R<_> {
+            let delta = q.rotate(slot.position).map_err(|_| blocked())?;
+            centered(
+                p.plus(delta).map_err(|_| blocked())?,
+                q.then(slot.orientation).map_err(|_| blocked())?,
+            )
+        };
+        let box_at_middle = Load {
+            turn: Quat::IDENTITY,
+            ..k.load
+        };
+        let track = [on(h.from)?, on(h.at)?, on(end)?, centered(rest, h.rest.2)?];
+        for leg in track.windows(2) {
+            if leg[0] != leg[1]
+                && sim::activity::carry::clear::meets(&box_at_middle, leg, &stands)?.is_some()
+            {
+                return Err(blocked());
+            }
+        }
         for mut contact in carriers {
             let g = d.assignment.of(contact.body).ok_or_else(blocked)?;
             if !stands_to_hold(c, contact.body) {
@@ -311,6 +350,13 @@ impl Engine {
             Some((m.intent, m.soul)),
             m.intent,
         )?;
+        let feet = d
+            .assignment
+            .holds
+            .iter()
+            .map(|g| Ok((g.body, stands_on(t, c, ground, g.body)?)))
+            .collect::<R<Vec<_>>>()?;
+        d.stands = holders_stand(c, feet.iter());
         self.check_rest(t, &trial, &d, c, &b.slots, 0)?;
         // The ordinary set-down reuses this verdict. While a checker
         // works, retry only the leave, never a detached second order.
@@ -332,14 +378,14 @@ impl Engine {
             Judged::Refused(_) => return Err(blocked()),
         }
         let action = at_member(m, a, Verb::SetDown, BTreeMap::new());
-        self.act(
+        let result = self.act(
             t,
             &mut b.runner.controller,
             &mut b.slots,
             &b.town,
             &action,
             now,
-        )?;
+        );
         if let Some(transfer) = self
             .carries
             .get(&a)
@@ -349,7 +395,7 @@ impl Engine {
             d.transfer = transfer;
             self.departures.lowering.insert(a, d);
         }
-        Ok(())
+        result
     }
 }
 

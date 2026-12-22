@@ -326,6 +326,92 @@ fn worker_leaving_the_parent_during_a_lift_keeps_the_parent_request() {
     assert_eq!(where_is(&y.w, stock).0, Some(y.w.ground));
 }
 
+/// The clearance verdict is ready at the same tick in all three
+/// worlds. Only the first request may begin to lower on that tick.
+#[test]
+fn i9356_only_a_still_open_leave_can_begin_the_checked_rest() {
+    use super::super::member_wait::leave_wire;
+    use worldd::engine::steps::pending_member_leave_answers;
+    let mut ready = 0;
+    for stop in ["keep", "expire", "cancel"] {
+        let (mut y, parent, child, _, stock, _) = one_part(&format!("member-beam-{stop}"), false);
+        y.ok(0, "part:take", child, Yard::part(stock), "stock taken");
+        let w = &y.w;
+        let start = world_tick(w);
+        let limit = (start + if stop == "expire" { ready } else { 400 }) * TICK_US;
+        leave_wire(&mut y.hands[5], parent, limit, false);
+        let advance = || pass(w, Duration::from_millis(50));
+        if stop == "keep" {
+            while !phase(w, stock, "souls:set-down") {
+                assert!(world_tick(w) - start < 80);
+                advance();
+            }
+            ready = world_tick(w) - start;
+            assert!(ready > 1);
+            // The second required hand also asks to go while the
+            // first request is lowering the load.
+            y.hands[0].send("activity:leave", parent, BTreeMap::new());
+            advance();
+            assert_eq!(
+                pending_member_leave_answers(served_copy(w).0.tree()).len(),
+                2
+            );
+            while where_is(w, stock).0 == Some(child) {
+                assert!(world_tick(w) - start < 160);
+                for id in [child, parent] {
+                    assert_eq!(tree_members(w, id), Some(2));
+                }
+                advance();
+            }
+            assert_eq!(where_is(w, stock).0, Some(w.ground));
+            for i in [0, 5] {
+                assert_eq!(socket_end(&mut y.hands[i].s).kind, 1);
+            }
+            assert!(pending_member_leave_answers(served_copy(w).0.tree()).is_empty());
+            eprintln!(
+                "i9356 rest started +{ready}, both left +{}",
+                world_tick(w) - start
+            );
+        } else {
+            while world_tick(w) - start < ready - 1 {
+                advance();
+            }
+            assert_eq!(
+                pending_member_leave_answers(served_copy(w).0.tree()).len(),
+                1
+            );
+            if stop == "cancel" {
+                leave_wire(&mut y.hands[5], parent, limit, true);
+            }
+            advance();
+            let mut replies = vec![socket_end(&mut y.hands[5].s)];
+            if stop == "cancel" {
+                replies.push(socket_end(&mut y.hands[5].s));
+                replies.sort_by_key(|r| r.kind);
+                assert_eq!(replies.remove(0).kind, 1);
+            }
+            let end = replies.pop().unwrap();
+            assert_eq!(end.kind, 2, "{end:?}");
+            assert_eq!(
+                end.reason,
+                if stop == "cancel" {
+                    answers::STOPPED
+                } else {
+                    "intent.expired"
+                }
+            );
+            assert_eq!(world_tick(w), start + ready);
+            assert!(!phase(w, stock, "souls:set-down"));
+            assert_eq!(where_is(w, stock).0, Some(child));
+            assert!(pending_member_leave_answers(served_copy(w).0.tree()).is_empty());
+            for id in [child, parent] {
+                assert_eq!(tree_members(w, id), Some(2));
+            }
+            eprintln!("i9356 {} at +{ready} before set-down", end.reason);
+        }
+    }
+}
+
 fn direct_fit(y: &mut Yard, child: Id, site: Id, stock: Id, slot: u64) {
     y.ok(0, "part:take", child, Yard::part(stock), "stock taken");
     // Walk the load closer before asking for the fit. Both the Put and
