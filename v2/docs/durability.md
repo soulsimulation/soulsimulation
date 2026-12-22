@@ -109,6 +109,15 @@ and rolling builds (O1, O7) are not here.
     (true of a record written another way, not of new state). Once both kept checkpoints hold the key, the older
     build stops by name and the way out is forward. A node's fields are data and are carried whole whatever their
     numbers; the log's records keep the fields a build does not know (`effects.md`) and are never written again.
+    A served checkpoint may include field 11 of that carry for a lift that changes tilt (#9359). Version 1
+    records the crew, load, accepted order and hands, the pickup and slot poses, the admitted track's interval
+    and its first and latest samples. On an interrupted return it also keeps the point where the turn reversed
+    and the return's interval, including time spent waiting. It remembers a warning already given for an
+    unverified origin. The transfer out of the slot clears this information. Log replay derives the same facts
+    from the lift, motion samples, track events and the tree before the transfer. A missing field is valid on
+    older checkpoints. An earlier origin can authorize a return only if the actual lift, slot, hands and elapsed
+    motion agree. If compaction left too little evidence, the crew holds the pose and reports
+    `carry.lift-source-missing`. There is no automatic repair for that older checkpoint.
 
 **Step 0, the paused writer as a timeline** (`a2_...`): a holds epoch 1, writes 0 to 2 and ships them (mark 2); a
 pauses past its lease; b claims epoch 2 from sequence 3, writes 3 and ships it (mark 3); a resumes and writes 3 to its
