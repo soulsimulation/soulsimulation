@@ -23,6 +23,6 @@ jobs:
       - run: cargo check -p worldd --locked --tests
       - run: V2_QUICK_BASE=cf69ddaf53f69fd0dbfd428632c62645f99a2a38 tools/ci.sh quick
       - run: cargo test -p sim --locked --lib -- --nocapture i9352_ i9351_a_changed_support
-      - run: cargo test -p worldd --locked --lib -- --nocapture i9352_ held_way::
+      - run: cargo test -p worldd --locked --lib -- --nocapture i9352_ 'held_way::'
       - run: cargo test -p worldd --locked --test edit_served -- --test-threads=3 --nocapture i9352_ six_souls_build_two_bays a_part_cut_off_half_over_a_beam i9306_a_holder_apart a_part_fed_out_with_a_restart
       - run: cargo test -p worldd --locked --test landing_stranger -- --test-threads=4 --nocapture a_carrier_gone_from_the_world a_waiting_leave_outlives a_kept_leave_ended
