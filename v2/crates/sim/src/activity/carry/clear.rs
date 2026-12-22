@@ -288,8 +288,9 @@ fn swept_clear(
     from: (Vec3, Quat),
     to: (Vec3, Quat),
     holder: &Stands,
+    rounded: i64,
 ) -> Option<bool> {
-    let mut pad = 0;
+    let mut pad = rounded;
     if from.1 != to.1 {
         let mut radius = 0;
         for corner in a {
@@ -302,7 +303,7 @@ fn swept_clear(
         // by -t(1-t)Q(a-b). Dividing by |v|² adds at most the same
         // norm again, so the bow is at most (1-a.b) times radius.
         // Allow also for the rounded substep poses and transforms.
-        pad = i64::try_from(4 * arc_excess(from.1, to.1, radius) + 8).ok()?;
+        pad = rounded.checked_add(i64::try_from(4 * arc_excess(from.1, to.1, radius)).ok()?)?;
     }
     let all = || a.iter().chain(&b);
     if all().all(|p| p.y < holder.feet.y - pad)
@@ -357,6 +358,27 @@ fn turn_margin((p, a): (Vec3, Quat), (q, b): (Vec3, Quat), n: i64, body: &Stands
     i64::try_from(bow + axis + 32 + 64 * (r + extent) / one).ok()
 }
 
+// Do not infer the size of local transforms from a small world
+// footprint. The load origin in its slot and a box centre could cancel.
+// The greatest node-to-corner distance plus the slot offset bounds
+// every local corner distance. For a solid row this also bounds both
+// its horizontal centre and the corner offset from that centre, since
+// opposite horizontal half-axes occur at both heights.
+// A quaternion product rounds by <= 1 unit in norm. With two products
+// (slot and row), the orientation error in a rotated point is below
+// 16 units per local radius. Cover both endpoints and an interior
+// point, plus rounding to whole micrometres after each rotation.
+fn transform_margin(slot: Vec3, origin: Vec3, corners: &[Vec3; 8]) -> Option<i64> {
+    let length = |v: Vec3| i128::from(v.x).abs() + i128::from(v.y).abs() + i128::from(v.z).abs();
+    let mut radius = 0;
+    for corner in corners {
+        radius = radius.max(length(corner.minus(origin).ok()?));
+    }
+    // Three i64 components from each vector, widened before summing.
+    let local = length(slot) + radius;
+    i64::try_from(12 + 64 * local / i128::from(replica::pose::UNIT)).ok()
+}
+
 /// A step of an already held box, read relative to each carrier's
 /// own displacement. Use the same levels and read spacing as a lift.
 /// Once clear, even a sub-millimetre overlap is a new contact. At the
@@ -365,6 +387,7 @@ pub fn keeps_clear(
     track: [(Vec3, Quat); 2],
     holder: Stands,
     feet: Vec3,
+    slot: Vec3,
     shape: impl Fn(Vec3, Quat) -> Option<[Vec3; 8]>,
 ) -> Option<bool> {
     let [(p, a), (q, b)] = track;
@@ -395,7 +418,12 @@ pub fn keeps_clear(
     if n > 128 {
         return None;
     }
-    let margin = turn_margin(from, to, n, &holder)?;
+    let rounded = if from.1 == to.1 {
+        0
+    } else {
+        transform_margin(slot, from.0, &a)?.max(transform_margin(slot, to.0, &b)?)
+    };
+    let margin = turn_margin(from, to, n, &holder)?.checked_add(rounded)?;
     let mut last = (from, a, began);
     for k in 1..=n {
         let next = between(from, to, (0, n), k).ok()?;
@@ -405,7 +433,9 @@ pub fn keeps_clear(
         } else {
             box_depth(corners, &holder).ok()?
         };
-        if at > last.2 || (last.2 == 0 && !swept_clear(last.1, corners, last.0, next, &holder)?) {
+        if at > last.2
+            || (last.2 == 0 && !swept_clear(last.1, corners, last.0, next, &holder, rounded)?)
+        {
             return Some(false);
         }
         if last.2 > 0 && margin > 0 {
@@ -455,7 +485,7 @@ mod tests {
         let yaw = |angle| Quat::from_yaw_mdeg(angle).unwrap();
         let p = Vec3::new(0, 2_000_000, 0);
         let test = |a, b| {
-            keeps_clear([(p, a), (p, b)], body, body.feet, |p, q| {
+            keeps_clear([(p, a), (p, b)], body, body.feet, Vec3::ZERO, |p, q| {
                 replica::kinds::solid::corners(Vec3::ZERO, Vec3::new(4_000, 1_500_000, 4_000), p, q)
                     .ok()
             })
@@ -474,6 +504,7 @@ mod tests {
                 [upright, (Vec3::ZERO, tilted)],
                 holder(800_000, 0),
                 clear,
+                Vec3::ZERO,
                 |p, q| replica::kinds::solid::corners(
                     Vec3::ZERO,
                     Vec3::new(5_000, 1_500_000, 5_000),
@@ -492,10 +523,16 @@ mod tests {
         let next = Quat::from_yaw_mdeg(37_001).unwrap();
         let test = |x, y| {
             let p = Vec3::new(x, y, 0);
-            keeps_clear([(p, q), (p, next)], holder(0, 0), Vec3::ZERO, |p, q| {
-                replica::kinds::solid::corners(Vec3::ZERO, Vec3::new(5_000, 5_000, 5_000), p, q)
-                    .ok()
-            })
+            keeps_clear(
+                [(p, q), (p, next)],
+                holder(0, 0),
+                Vec3::ZERO,
+                Vec3::ZERO,
+                |p, q| {
+                    replica::kinds::solid::corners(Vec3::ZERO, Vec3::new(5_000, 5_000, 5_000), p, q)
+                        .ok()
+                },
+            )
         };
         assert_eq!(test(0, 600_000), Some(true));
         assert_eq!(test(0, -4_999), Some(false));
@@ -503,6 +540,36 @@ mod tests {
         assert_eq!(test(0, 1_756_000), Some(true));
         assert_eq!(test(286_979, 600_000), Some(false));
         assert_eq!(test(287_100, 600_000), Some(true));
+    }
+
+    #[test]
+    fn i9422_large_opposing_offsets_do_not_hide_their_rounding() {
+        let check = |slot_x: i64, x, turn| {
+            let q = Quat::from_yaw_mdeg(turn).unwrap();
+            let p = Vec3::new(x, 600_000, 0);
+            let slot = Vec3::new(slot_x, 0, 0);
+            keeps_clear(
+                [(p, Quat::IDENTITY), (p, q)],
+                holder(0, 0),
+                Vec3::ZERO,
+                slot,
+                |p, q| {
+                    let at = p.plus(q.rotate(slot).ok()?).ok()?;
+                    replica::kinds::solid::corners(
+                        Vec3::new(-slot_x, 0, 0),
+                        Vec3::new(5_000, 5_000, 5_000),
+                        at,
+                        q,
+                    )
+                    .ok()
+                },
+            )
+        };
+        assert_eq!(check(0, 285_060, 1), Some(true));
+        let far = 200_000_000_000;
+        assert_eq!(check(far, 285_060, 1), Some(false));
+        assert_eq!(check(far, 320_000, 1), Some(true));
+        assert_eq!(check(far, 285_060, 0), Some(true));
     }
 
     #[test]
@@ -537,6 +604,7 @@ mod tests {
                 [node(-20_000, 600_000, z), node(20_000, 600_000, z)],
                 body,
                 body.feet,
+                Vec3::ZERO,
                 |p, q| {
                     replica::kinds::solid::corners(Vec3::ZERO, Vec3::new(5_000, 5_000, 5_000), p, q)
                         .ok()
@@ -556,6 +624,7 @@ mod tests {
                 [node(0, 600_000, z), node(0, 600_000, end)],
                 body,
                 Vec3::new(0, 0, feet),
+                Vec3::ZERO,
                 |p, q| {
                     replica::kinds::solid::corners(
                         Vec3::ZERO,

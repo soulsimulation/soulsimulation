@@ -8448,7 +8448,7 @@ impl Clock {
             // The follower also has its own order. End it before motion
             // only if that exact order still owns the other carrier.
             self.carry_follows
-                .retain(|&(crew, body), (order, leg, ..)| {
+                .retain(|&(crew, body), CarryFollow { order, led: leg, .. }| {
                     if leg.departure.is_none() || e.still_leading(crew, *leg) {
                         return true;
                     }
@@ -10419,7 +10419,7 @@ impl Clock {
             );
             let mut again = None;
             let (replaces, finish) = match self.carry_follows.get(&(a, walker)).copied() {
-                Some((_, prior, ..))
+                Some(CarryFollow { led: prior, .. })
                     if prior.departure != k.led.departure
                         || (prior.departure.is_some() && prior.walk != walk) =>
                 {
