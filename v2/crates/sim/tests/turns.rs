@@ -839,7 +839,11 @@ fn c6263_a_carry_in_turns_is_never_set_down_on_a_body_that_came_to_its_landing()
 /// stepped out of every body's room.
 #[test]
 fn c6263_q0_q3_a_held_carry_ends_on_a_surface_whatever_its_order() {
-    for mode in 0..4u32 {
+    use sim::unstick::Unstick;
+    use skills::route::QUEUE_GROUND;
+    // Q4 repeats Q0 with a third body beside the first exit from the
+    // queue, outside the ordinary step's room scan (#9248).
+    for mode in 0..=4u32 {
         let (t0, nodes) = town();
         let (f0, f1) = (nodes["building/floor-0"], nodes["building/floor-1"]);
         let l = t0
@@ -879,17 +883,59 @@ fn c6263_q0_q3_a_held_carry_ends_on_a_surface_whatever_its_order() {
                 .expect("a body");
             c.stay(third);
         }
+        let extra = Vec3::new(-2_900_000, lands.1.y, 2_700_000);
+        if mode == 4 {
+            assert!(flat(extra, lands.1) > sim::unstick::BACK_MAX + 560_000);
+            let other = stand(&t, third, f1, extra);
+            assert!(t.walk_spot(&other, f1, extra).is_some());
+            c.add_body(humanoid(), other).expect("third body");
+            c.stay(third);
+        }
+        let mut stepping = None;
+        let mut peak = 0;
+        let mut steps = 0;
         let start = c.now;
         let mut placed = false;
         for _ in 0..1_200 {
             if c.now - start == 3_000_000 {
                 match mode {
-                    0 => c.end_order(walker),
+                    0 | 4 => c.end_order(walker),
                     1 => c.stay(walker),
                     _ => {}
                 }
             }
+            let logged = ladder.log.len();
             ladder.step(&mut c, &mut t).expect("a step");
+            for e in &ladder.log[logged..] {
+                if let Rung::StepAside {
+                    body,
+                    node,
+                    from,
+                    to,
+                } = e.rung
+                    && body == walker
+                {
+                    let w = c.controller.body(walker).unwrap();
+                    assert!(t.walks_straight(w, to));
+                    assert!(t.walk_spot(w, node, to).is_some());
+                    assert!(!t.in_passage_by(w, node, to, QUEUE_GROUND));
+                    assert!(flat(from, to) <= sim::unstick::BACK_MAX + QUEUE_GROUND);
+                    stepping = Some((node, from, to));
+                }
+            }
+            if let Some((floor, prev, to)) = stepping {
+                let at = c.controller.body(walker).unwrap().pose.position;
+                let d = flat(prev, at);
+                assert!(t.legal(floor, at), "Q{mode}: off ground {at:?}");
+                if mode == 4 {
+                    assert!(flat(at, extra) >= sim::unstick::BACK_SQUEEZE);
+                }
+                peak = peak.max(d);
+                if d != 0 {
+                    steps += 1;
+                }
+                stepping = (at != to).then_some((floor, at, to));
+            }
             let ended = ladder
                 .log
                 .iter()
@@ -903,6 +949,11 @@ fn c6263_q0_q3_a_held_carry_ends_on_a_surface_whatever_its_order() {
         }
         let w = *c.controller.body(walker).expect("the walker");
         let node = sim::walk::node_of(&w);
+        assert!(stepping.is_none() && steps > 0, "Q{mode}: step ended");
+        println!("#9248 Q{mode} {steps} steps, peak {peak} um per tick");
+        assert!(peak <= SPEED * TICK / 1_000_000 + 2);
+        assert_eq!(node, if mode == 3 { f0 } else { f1 });
+        assert!(!t.in_passage_by(&w, node, w.pose.position, QUEUE_GROUND));
         let nearest = c
             .controller
             .bodies()
