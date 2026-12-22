@@ -758,11 +758,25 @@ fn i9353_the_opening_end_must_be_clear_before_the_beam_can_move() {
     let here = where_is(&y.w, part);
     let joined = joints_at(&y.w, part);
     assert!(joined > 0);
-    pass(&y.w, Duration::from_secs(30));
+    let mut told = None;
+    for seconds in 1..=55 {
+        pass(&y.w, Duration::from_secs(1));
+        let wait = super::teardown::build_says(&y.w, y.apart);
+        if seconds % 5 == 0 || wait != told {
+            println!(
+                "approach {seconds} at {} {wait:?} {}",
+                world_tick(&y.w),
+                y.seen()
+            );
+        }
+        assert_eq!(where_is(&y.w, part), here);
+        assert_eq!(joints_at(&y.w, part), joined);
+        told = wait;
+    }
     println!("blocked: {}", y.seen());
     assert_eq!(where_is(&y.w, part), here);
     assert_eq!(joints_at(&y.w, part), joined);
-    let wait = super::teardown::build_says(&y.w, y.apart).expect("the blocked approach is stated");
+    let wait = told.as_deref().unwrap_or("missing");
     println!("blocked approach {wait}");
     walk_all(
         &mut y.hands,
@@ -774,4 +788,5 @@ fn i9353_the_opening_end_must_be_clear_before_the_beam_can_move() {
     assert_eq!(beam, part);
     pass(&y.w, Duration::from_secs(2));
     y.check_pickups(1);
+    assert!(told.is_some());
 }
