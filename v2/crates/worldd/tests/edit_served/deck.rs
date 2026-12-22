@@ -2619,10 +2619,27 @@ fn replay(k:&mut Bay,c:Id,j:Id){
         assert_eq!(body_on(w,hand.body),(floor,feet));
         let (parent,slot,goal)=place_in(copy.tree(),w.ground,j);
         let xf=sim::ground::scene::xform_to(copy.tree(),copy.tree().handle(j).unwrap(),copy.tree().handle(w.ground).unwrap()).ok();
-        let balanced=xf.is_some_and(|p| {
+        let short=xf.is_some_and(|p| {
             let corners=[[-914000i64,-19000],[914000,-19000],[914000,19000],[-914000,19000]].map(|[x,z]|{let r=p.point(Vec3::new(x,0,z)).unwrap();[r.x,r.z]});
             goal.y==1_902_000 && sim::activity::carry::borne_at_top(&f,goal.y,corners)
         });
+        let entry=std::fs::read_to_string(fixtures().join("test_two_by_four.json")).unwrap();
+        let load=sim::activity::carry::Load::of(&replica::rules::json::parse(&entry).unwrap()).unwrap();
+        let x=load.half.x;
+        let z=load.half.z;
+        assert_eq!((x,z),(914500,19000));
+        let corners=[[-x,-z],[x,-z],[x,z],[-x,z]].map(|[dx,dz]|{
+            let a=xf.as_ref().unwrap().point(Vec3::new(dx,0,dz)).unwrap();
+            [a.x,a.z]
+        });
+        let after=sim::activity::carry::Fixed::of(copy.tree(),w.ground).unwrap();
+        let actual=after.quads.iter().zip(&after.heights).find(|(ring,h)|{
+            h[0]==goal.y && ring.iter().all(|pt| corners.iter().any(|q|pt[0].abs_diff(q[0])<=2 && pt[1].abs_diff(q[1])<=2))
+        });
+        let patches:Vec<_>=f.quads.iter().zip(&f.heights).filter(|(q,h)|h[1]==goal.y && sim::activity::carry::overlap(q,&corners)).collect();
+        println!("MATERIAL {idx} {short} {corners:?} {actual:?} {patches:?}");
+        let balanced=goal.y==1_902_000 && sim::activity::carry::borne_at_top(&f,goal.y,corners)
+            && actual.is_some_and(|(q,_)| sim::activity::carry::borne_at_top(&f,goal.y,*q));
         let ok=released && count==1 && max<=700_000 && balanced && last==goal && parent==Some(w.ground) && slot.is_none()
             && worldd::assembly::out_of_reach(&[who],(goal,q)).is_ok();
         println!("REST {idx} {t} {} {} {} {} {} {} {max} {released} {balanced} {ok}",hand.body.counter(),pos.x-site,feet.x-site,goal.x-site,goal.z-pos.z,goal.y);
