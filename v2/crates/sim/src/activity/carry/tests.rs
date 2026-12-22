@@ -4395,6 +4395,66 @@ mod on_its_own_floor {
     }
 
     #[test]
+    fn i9351_a_vertical_axis_at_the_last_return_sample_still_has_a_footprint() {
+        use super::super::{HOIST_TICK, between};
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        for (ground, floor, top) in [(LOW, 0, 0), (HIGH, UP, 300_000)] {
+            let mut carry = held(&im, ground, true, [0, floor, 0]);
+            carry.track.clear();
+            carry.back = true;
+            let unit = 536_870_912;
+            carry.load.turn = Quat::new(unit, -unit, -unit, -unit).unwrap();
+            carry.load.half = Vec3::new(100_000, M, 30_000);
+            carry.load.above = 0;
+            carry.load.middle = Vec3::ZERO;
+            let lay = (Vec3::new(0, floor + top + M, 0), Quat::IDENTITY);
+            let start = carry.load.lying(lay).unwrap();
+            let end = (Vec3::new(0, floor + carry.load.carried, 0), Quat::IDENTITY);
+            carry
+                .take_up(0, start, end, 2 * M, (carry.ground, lay.0, lay.1), true)
+                .unwrap();
+            let stop = between(start, end, (0, 2), 1).unwrap();
+            let stop = carry.floored(floor + top, stop).unwrap();
+            carry.hoist.as_mut().unwrap().at = stop;
+            carry
+                .release(&im.tree, 300_000, carry.ground, None, "souls:partner-left")
+                .unwrap();
+            let h = carry.hoist.unwrap();
+            let pad = [[-M, -M], [M, -M], [M, M], [-M, M]];
+            let shelf = Fixed::on_floor(std::iter::once((pad, [floor, floor + top])), 0);
+            let last = carry.descent_sample(h, h.t1 - HOIST_TICK).unwrap();
+            assert_ne!(last.1, h.to.1);
+            carry.hoist.as_mut().unwrap().at = last;
+            carry.hoist.as_mut().unwrap().clock.last = Some(h.t1 - HOIST_TICK);
+            assert_eq!(carry.descent_change(&shelf).unwrap(), 0);
+            if top > 0 {
+                assert!(carry.descent_change(&Fixed::new(vec![])).is_err());
+            }
+            let wall = Fixed::on_floor(
+                [
+                    (pad, [floor, floor + top]),
+                    (pad, [floor + top, floor + top + M]),
+                ]
+                .into_iter(),
+                0,
+            );
+            let change = carry.descent_change(&wall);
+            assert_eq!(change.as_ref().unwrap_err().name, "carry-load-blocked");
+            assert!(!carry.adjust_descent(h.t1, change));
+            assert_eq!(carry.hoist.unwrap().at, last);
+            let retry = carry.descent_change(&shelf);
+            assert_eq!(retry.as_ref().unwrap(), &0);
+            assert!(carry.adjust_descent(h.t1 + HOIST_TICK, retry));
+            assert_eq!(
+                carry
+                    .descent_sample(carry.hoist.unwrap(), h.t1 + HOIST_TICK)
+                    .unwrap(),
+                start
+            );
+        }
+    }
+
+    #[test]
     fn i9351_a_tilted_recovery_cannot_move_to_a_new_height() {
         let im = import_eden::load(TWO_FLOORS).unwrap();
         let mut board = held(&im, HIGH, false, [0, UP, 0]);
@@ -5144,4 +5204,55 @@ fn i9357_unsupported_retirement_preserves_the_rotated_slot() {
     let final_pose = node.place().unwrap();
     assert_eq!(final_pose.position, expected);
     assert_eq!(final_pose.orientation, turn);
+}
+
+#[test]
+fn i9351_only_a_separating_level_slide_can_leave_a_starting_overlap() {
+    use super::{Fixed, Quad, separating_slide};
+    let rect = |x, z, w, h| [[x, z], [x + w, z], [x + w, z + h], [x, z + h]];
+    let start = rect(0, 0, 20_000, 20_000);
+    let end = rect(80_000, 40_000, 20_000, 20_000);
+    let back = rect(-15_000, 2_000, 15_500, 12_000);
+    let band = [10_000, 20_000];
+    for reverse in [true, false] {
+        for rotate in [true, false] {
+            let turn = |mut q: Quad| {
+                if reverse {
+                    q.reverse();
+                }
+                if rotate {
+                    q.map(|[x, z]| [3 * x - 4 * z, 4 * x + 3 * z])
+                } else {
+                    q
+                }
+            };
+            let slides = |from, to, f: Vec<(Quad, [i64; 2])>| {
+                let fixed = Fixed::on_floor(f.into_iter().map(|(q, b)| (turn(q), b)), 0);
+                separating_slide(&fixed, turn(from), turn(to), band)
+            };
+            assert!(slides(start, end, vec![(back, band)]));
+            // The diagonal passes both small posts between the ends.
+            for post in [
+                rect(34_000, 10_000, 100, 100),
+                rect(34_000, 34_000, 100, 100),
+            ] {
+                assert!(slides(start, end, vec![(back, band), (post, [0, 10_000])]));
+                assert!(!slides(
+                    start,
+                    end,
+                    vec![(back, band), (post, [0, 10_000]), (post, [0, 10_001])]
+                ));
+            }
+            assert!(!slides(start, end, vec![(back, band), (end, band)]));
+            // Completely inside at the start, deeper first, then out.
+            assert!(!slides(
+                start,
+                end,
+                vec![(rect(18_000, 8_000, 500, 500), band)]
+            ));
+            let mut skew = end;
+            skew[1][0] += 1;
+            assert!(!slides(start, skew, vec![(back, band)]));
+        }
+    }
 }
