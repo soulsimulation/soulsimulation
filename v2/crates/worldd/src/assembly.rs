@@ -254,6 +254,10 @@ pub struct Setting {
     /// Whether its last step on the way back was refused: it stands until what is in its way leaves.
     pub(crate) halted: bool,
     explicit: bool,
+    /// An explicit fit returning to its carriers. Only uninterrupted refusals count.
+    pub(crate) refused_return: Option<(Micros, Stated)>,
+    /// Only these installations can be stopped if a direct rest becomes necessary.
+    pub(crate) returning_walks: BTreeMap<Id, u64>,
     target: Target,
     due: Micros,
     pub by: (Id, Id),
@@ -2495,6 +2499,8 @@ impl Setting {
             blocked: None,
             halted: false,
             explicit: false,
+            refused_return: None,
+            returning_walks: BTreeMap::new(),
             target,
             due,
             by,
@@ -5878,6 +5884,29 @@ impl Assembly {
         }
     }
 
+    pub(crate) fn explicit_return(&mut self, key: Id) -> Option<&mut Setting> {
+        let (s, ..) = self.returning.get_mut(&key)?;
+        s.explicit.then_some(s)
+    }
+
+    /// Transfer the stationary pose only after the landing and every track to stop
+    /// have been checked. A failed write leaves the return and its deadline intact.
+    pub(crate) fn end_return(&mut self, tree: &mut Tree, key: Id, now: Micros) -> R<Vec<Effect>> {
+        let s = self.explicit_return(key).expect("current explicit return");
+        let (ground, here) = (s.ground, s.checked.1);
+        let effects = self.hand_off(
+            tree,
+            now,
+            key,
+            ground,
+            (Owner::Mover, Owner::Mover),
+            here,
+            Vec3::ZERO,
+        )?;
+        self.returning.remove(&key);
+        Ok(effects)
+    }
+
     pub(crate) fn pause_return(&mut self, activity: Id, now: Micros, stopped: Vec<Walk>) {
         if let Some((s, ..)) = self.returning.get_mut(&activity) {
             s.paused.get_or_insert((now, Vec::new())).1.extend(stopped);
@@ -5898,6 +5927,15 @@ impl Assembly {
         for (s, end, _, start) in self.returning.values_mut() {
             // A blocked step delays both clocks. Shifting only the end of a straight
             // return changes its interpolation fraction and the load creeps ahead.
+            if s.explicit {
+                let blocked = if s.paused.is_some() {
+                    Some(refusal("part.way-back-held", "a carrier cannot walk back beside the part. Clear the path or restore the footing").into())
+                } else {
+                    s.blocked.clone()
+                };
+                let since = s.refused_return.as_ref().map_or(now, |r| r.0);
+                s.refused_return = blocked.map(|why| (since, why));
+            }
             let delay = if let Some((last, _)) = &mut s.paused {
                 std::mem::replace(last, now)
             } else if s.blocked.take().is_some() {

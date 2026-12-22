@@ -65,6 +65,7 @@ use sim::timers::DueList;
 
 mod carrier_way;
 mod carry_room;
+mod fit_return;
 mod fit_room;
 mod holding_stance;
 mod lift_room;
@@ -1001,6 +1002,8 @@ pub struct Engine {
     kept_leaves: BTreeSet<Id>,
     /// Why each kept holder's leave last waited, as the world said it ([`Engine::holder_leave_step`]), by intent.
     leave_said: BTreeMap<Id, &'static str>,
+    /// Live notices for blocked explicit returns, separate from a parked leave.
+    return_said: BTreeMap<Id, crate::assembly::Stated>,
     /// The crews keeping their load held as breaking off would set it down on bodies outside them (#7250, #7259), and
     /// the bodies the world last said were in the way ([`Engine::say_waiting`]); forgotten when it breaks off or its
     /// carry goes on.
@@ -1867,7 +1870,7 @@ pub(crate) fn start_wide_return(
     }
     if (!c.carried(w.body) && !level_pass(c, town, ground, &w))
         || walk_track(c, ground, &w)
-            .and_then(|t| c.carry_on(w.body, t))
+            .and_then(|t| fit_return::walk(Some(asm), c, activity, w.body, t))
             .is_err()
     {
         asm.pause_return(activity, now, vec![w]);
@@ -1931,7 +1934,7 @@ pub(crate) fn guard_wide_passes(
             {
                 for w in pending {
                     if let Ok(track) = walk_track(c, ground, &w) {
-                        let _ = c.carry(w.body, track);
+                        let _ = fit_return::walk(Some(asm), c, activity, w.body, track);
                     }
                 }
             } else {
@@ -3743,6 +3746,7 @@ impl Engine {
             joined_clearances: BTreeMap::new(),
             kept_leaves: BTreeSet::new(),
             leave_said: BTreeMap::new(),
+            return_said: BTreeMap::new(),
             waiting_said: BTreeMap::new(),
             kept: BTreeMap::new(),
             joint_held: BTreeMap::new(),
@@ -8484,9 +8488,13 @@ impl Engine {
                     }
                     continue;
                 }
-                if let Err(r) =
-                    walk_track(c, ground, &w).and_then(|track| c.carry_on(w.body, track))
-                {
+                if let Err(r) = walk_track(c, ground, &w).and_then(|track| {
+                    if back {
+                        fit_return::walk(self.asm.as_mut(), c, activity, w.body, track)
+                    } else {
+                        c.carry_on(w.body, track)
+                    }
+                }) {
                     eprintln!(
                         "worldd: {} did not step off its part's line: {r}",
                         show(w.body)
@@ -8674,6 +8682,7 @@ impl Engine {
         if let Some(tr) = tree.as_mut() {
             self.stop_refused(tr, now);
             self.came_back(tr, c, now);
+            self.blocked_returns(tr, c, slots, town, now);
         }
         if !self.fed_holds.is_empty() {
             let asm = self.asm.as_ref();
@@ -8720,7 +8729,9 @@ impl Engine {
                 );
                 continue;
             }
-            if let Err(r) = walk_track(c, ground, &w).and_then(|track| c.carry_on(w.body, track)) {
+            if let Err(r) = walk_track(c, ground, &w)
+                .and_then(|track| fit_return::walk(self.asm.as_mut(), c, activity, w.body, track))
+            {
                 eprintln!(
                     "worldd: {} did not walk back beside its part: {r}",
                     show(w.body)

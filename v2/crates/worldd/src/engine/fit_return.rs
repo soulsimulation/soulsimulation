@@ -1,0 +1,266 @@
+//! A refused step on the return of an explicit put keeps the original order,
+//! clocks and hands. A long stop can end only straight below the held pose.
+use super::*;
+use crate::assembly::{Assembly, STALLED_CLEARABLE, Setting, Stated as Wait};
+use sim::walk::town::Town;
+
+const HELD: &str = "souls:way-back-held";
+fn wait(detail: &str) -> Refusal {
+    refusal("part.way-back-held", detail)
+}
+
+/// Only the installations for this particular return may be stopped. A
+/// replacement by the same activity gets another generation.
+pub(super) fn walk(
+    asm: Option<&mut Assembly>,
+    c: &mut Controller,
+    a: Id,
+    body: Id,
+    track: sim::controller::Track,
+) -> R<()> {
+    let Some(s) = asm.and_then(|asm| asm.explicit_return(a)) else {
+        return c.carry_on(body, track);
+    };
+    c.carry_for_activity(body, a, track)?;
+    if let Some(n) = c.activity_track_generation(body, a) {
+        s.returning_walks.insert(body, n);
+    }
+    Ok(())
+}
+
+impl Engine {
+    pub(super) fn blocked_returns(
+        &mut self,
+        tree: &mut Tree,
+        c: &mut Controller,
+        slots: &Slots,
+        town: &Town,
+        now: Micros,
+    ) {
+        let Some(asm) = self.asm.as_ref() else { return };
+        let mut stale = self.return_said.keys().copied().collect::<BTreeSet<_>>();
+        let due: Vec<_> = asm
+            .fitting()
+            .filter_map(|(a, s)| {
+                let (since, why) = s.refused_return.as_ref()?;
+                let elapsed = now - *since;
+                if elapsed < 10_000_000 {
+                    return None;
+                }
+                stale.remove(&a);
+                let check = elapsed >= STALLED_CLEARABLE;
+                if !check && self.return_said.get(&a) == Some(why) {
+                    return None;
+                }
+                Some((a, why.clone(), check.then(|| s.clone())))
+            })
+            .collect();
+        for a in stale {
+            self.probes.remove(&a);
+            self.return_notice(tree, a, now, None);
+        }
+        for (a, mut why, s) in due {
+            if let Some(s) = s {
+                match self.rest_return(tree, c, slots, town, now, a, &s) {
+                    Ok(true) => {
+                        self.return_notice(tree, a, now, None);
+                        continue;
+                    }
+                    Ok(false) => continue,
+                    Err(r) => why = r.into(),
+                }
+            }
+            self.return_notice(tree, a, now, Some(why));
+        }
+    }
+
+    fn return_notice(&mut self, tree: &mut Tree, a: Id, now: Micros, why: Option<Wait>) {
+        if self.return_said.get(&a) == why.as_ref() {
+            return;
+        }
+        // A concurrent ordinary leave is parked without asking any step while
+        // this return is busy. Don't overwrite an earlier holder leave notice.
+        if self
+            .leave_waits
+            .iter()
+            .any(|(id, x)| *x == a && self.leave_said.contains_key(id))
+        {
+            self.return_said.remove(&a);
+            return;
+        }
+        let note = why.clone().unwrap_or_else(|| refusal("", "").into());
+        self.activities.next = tree.next();
+        match self
+            .activities
+            .member_wait(tree, a, now, &note.refusal, note.tested, false)
+        {
+            Ok(()) => {
+                if let Some(r) = why {
+                    self.return_said.insert(a, r);
+                } else {
+                    self.return_said.remove(&a);
+                }
+            }
+            Err(r) => eprintln!("worldd: a return wait could not be said: {r}"),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn rest_return(
+        &mut self,
+        tree: &mut Tree,
+        c: &mut Controller,
+        slots: &Slots,
+        town: &Town,
+        now: Micros,
+        a: Id,
+        s: &Setting,
+    ) -> R<bool> {
+        let changed =
+            || wait("the held part or its ground changed. Restore it or clear the way back");
+        let hands = || wait("the carriers must stay at their grips. Clear the way back");
+        let footing = || {
+            wait(
+                "a carrier cannot stop on the current ground. Restore the footing or clear the way back",
+            )
+        };
+        let unsafe_rest =
+            || wait("the part cannot rest safely here. Restore its support or clear the way back");
+        let node = tree
+            .handle(a)
+            .and_then(|h| tree.node(h))
+            .ok_or_else(changed)?;
+        let p = node.place().ok_or_else(changed)?;
+        let at = s.checked.1;
+        // The tree can say the node in the parent frame. Never apply that
+        // transform twice or round-trip via an approximate inverse.
+        let frame = sim::activity::carry::node_frame(tree, a, s.ground);
+        let expected = if let Some((parent, x)) = frame {
+            (
+                parent,
+                x.point(at.0).map_err(|_| changed())?,
+                x.rot.then(at.1).map_err(|_| changed())?,
+            )
+        } else {
+            (s.ground, at.0, at.1)
+        };
+        if node.parent() != Some(expected.0)
+            || (p.position, p.orientation) != (expected.1, expected.2)
+        {
+            return Err(changed());
+        }
+        let mut carry = Carry::new(
+            a,
+            s.part,
+            s.ground,
+            node.audience(),
+            self.header.clone(),
+            self.rules.clone(),
+        );
+        let (load, held, across) = self.set_held.get(&a).copied().ok_or_else(changed)?;
+        let floor = s.start.0.y - load.carried;
+        carry.load = load.at_height(at.0.y, floor);
+        carry.held = held;
+        carry.across = across;
+        carry.span = s.span;
+        carry.sides = self.set_sides.get(&a).cloned().unwrap_or_default();
+        carry.check_released_box(tree, &self.entries, at.1);
+        let h = holds_on(tree, a)
+            .filter(|h| h.phase == grips::RETURN && h.load == s.part)
+            .ok_or_else(hands)?;
+        let members = self.activities.members(a).ok_or_else(hands)?;
+        let ids = h.holds.iter().map(|h| h.body).collect::<BTreeSet<_>>();
+        if ids.len() != h.holds.len()
+            || (ids.len() as u64) < load.crew
+            || ids.len() != members.len()
+            || members.iter().any(|m| !ids.contains(&m.body))
+        {
+            return Err(hands());
+        }
+        let mut carriers = self.holds_reach(tree, slots, a, &h);
+        if carriers.len() != ids.len() {
+            return Err(hands());
+        }
+        let mut stops = Vec::new();
+        for (_, hand) in &mut carriers {
+            let body = hand.body;
+            hand.feet = stands_on(tree, c, s.ground, body).map_err(|_| footing())?;
+            if !stands_to_hold(c, body) || hand.feet.y != floor {
+                return Err(footing());
+            }
+            let build = c.build(body).ok_or_else(footing)?;
+            let surfaces = town.surfaces_for(build.size).ok_or_else(footing)?;
+            let pose = c.body(body).ok_or_else(footing)?.pose;
+            let on = surfaces.get(&pose.frame.node).ok_or_else(footing)?;
+            if !on
+                .place_built(body, pose.frame, pose.position, pose.orientation, build)
+                .is_ok_and(|m| m.pose == pose)
+            {
+                return Err(footing());
+            }
+            if c.carried(body) {
+                if !c
+                    .activity_track_generation(body, a)
+                    .is_some_and(|n| s.returning_walks.get(&body) == Some(&n))
+                {
+                    return Err(footing());
+                }
+                stops.push(
+                    c.prepare_activity_track_cancel(body, a, surfaces)
+                        .map_err(|_| footing())?
+                        .ok_or_else(footing)?,
+                );
+            }
+        }
+        let carriers = carriers.into_iter().map(|(_, h)| h).collect::<Vec<_>>();
+        crate::assembly::out_of_reach(&carriers, at).map_err(|_| hands())?;
+        let here = Some((at, Some(floor)));
+        let fixed = Fixed::of(tree, s.ground).map_err(|_| unsafe_rest())?;
+        if !carry.release_borne(&fixed, here) {
+            return Err(unsafe_rest());
+        }
+        if !self.release_onto(c, tree, &carry, Some(at), now).is_empty() {
+            return Err(wait(
+                "someone is below the part. Clear the landing or the way back",
+            ));
+        }
+        // Pure translation, unchanged stances. The two endpoints bound every
+        // intermediate contact. Check the lowest possible point too, in case
+        // a support is removed after the descent starts.
+        crate::assembly::out_of_reach(&carriers, (Vec3::new(at.0.x, floor, at.0.z), at.1))
+            .map_err(|_| hands())?;
+        match self
+            .judge_landing(tree, &carry, now, |p, t| {
+                p.release(t, now, s.ground, here, HELD).map(|_| ())
+            })
+            .map_err(|_| unsafe_rest())?
+        {
+            Judged::Pending => return Ok(false),
+            Judged::Refused(_) => {
+                return Err(wait(
+                    "the landing would block a way out. Clear the landing or the way back",
+                ));
+            }
+            Judged::Clear => {}
+        }
+        let effects = self
+            .asm
+            .as_mut()
+            .ok_or_else(changed)?
+            .end_return(tree, a, now)
+            .map_err(|_| changed())?;
+        self.send(vec![(s.by, effects)]);
+        for stop in stops {
+            c.cancel_activity_track(stop)
+        }
+        self.walk_back.retain(|(id, ..)| *id != a);
+        self.set_held.remove(&a);
+        self.set_sides.remove(&a);
+        self.broke_off(&mut carry, tree, now, here, HELD, Some(s.by))?;
+        self.carries.insert(a, carry);
+        if let Some(asm) = self.asm.as_mut() {
+            asm.ended(a)
+        }
+        Ok(true)
+    }
+}
