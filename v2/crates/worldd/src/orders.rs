@@ -461,6 +461,12 @@ pub fn step(
         }
         b.orders.stage(&mut b.runner.controller, &w, now)
     });
+    staged.controls.retain(|ctrl|{
+        let Some(&(order,leader,walk))=b.runner.paired.get(&ctrl.0) else{return true};
+        if b.moving(leader)!=Some(walk)||!b.orders.open(ctrl.0).is_some_and(|o|o.intent==order){return true}
+        b.runner.pending_follow.controls.push(*ctrl);
+        false
+    });
     let followers = staged
         .controls
         .iter()

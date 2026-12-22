@@ -3437,7 +3437,7 @@ impl Bodies {
                 .collect();
             let (mut wants, _) =
                 self.runner
-                    .tick_planned_jointly(&mut self.town, &planned, &mut *joint);
+                    .tick_paired(&mut self.town, &planned, &mut *joint,&mut self.orders);
             for (id, pose, linear) in before {
                 let Some(b) = self.runner.controller.body(id) else {
                     self.motion_starts.remove(&id);
