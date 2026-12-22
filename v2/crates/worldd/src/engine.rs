@@ -5495,6 +5495,7 @@ impl Engine {
                     // from its hold as the part comes out ([`crate::assembly::unseat_place`]); each walk is judged as a
                     // put's step of its own carrier is, and the take is judged from where they go, else taken from
                     // where they stand with no walk ([`crate::assembly::unseat_ends`]).
+                    let start9353 = [(front, f), (back, k)];
                     let mut out = Vec::new();
                     let (f, k) = match (a.verb, crew_at(f, k)) {
                         (Verb::Unseat, Some(crew)) => {
@@ -5702,6 +5703,41 @@ impl Engine {
                         }
                     };
                     hands_free(c, &tree, &self.rules, part, needs(&check.carriers))?;
+                    if a.verb == Verb::Unseat {
+                        eprintln!(
+                            "PROBE9353 unseat {} {} way={} out={} fed={} off={} from={:?} to={:?}",
+                            show(part),
+                            now,
+                            crate::assembly::way_refuses(),
+                            out.len(),
+                            fed_out.is_some(),
+                            off_seat(&check, front, back).is_some(),
+                            check.from.0,
+                            check.to.0
+                        );
+                        for (body, feet) in start9353 {
+                            if let Some(e) = check.carriers.iter().find(|e| e.body == body) {
+                                let target = check
+                                    .from
+                                    .0
+                                    .plus(check.from.1.rotate(e.grip).unwrap())
+                                    .unwrap();
+                                let end =
+                                    check.to.0.plus(check.to.1.rotate(e.grip).unwrap()).unwrap();
+                                eprintln!(
+                                    "PROBE9353 {} feet={:?} wanted={:?} start={:?} reach={} proposed_start={} proposed_end={}",
+                                    show(body),
+                                    feet,
+                                    e.feet,
+                                    target,
+                                    apart(feet, target),
+                                    apart(e.feet, target),
+                                    apart(e.feet, end)
+                                );
+                            }
+                        }
+                    }
+
                     // #9169: each carrier reaches its grip where the part is seated before it moves; one who does
                     // not is told where to stand, as a take tells it.
                     if a.verb == Verb::Unseat
