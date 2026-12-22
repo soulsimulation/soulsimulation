@@ -1087,3 +1087,78 @@ fn explicit_put_whose_search_outlasts_its_deadline_says_the_world_is_still_looki
     unseated(&y, site, stock, slot);
     assert_eq!(where_is(&y.w, stock).0, Some(crew));
 }
+
+#[test]
+fn i9398_observe_late_and_early_reversal() {
+    for wait in [2500u64, 2550, 2600, 2650, 2700, 2750, 2800, 3500] {
+        let tag = format!("return-{wait}");
+        let (mut y, crew, site, stock, slot) = prepare_put(&tag, false);
+        y.walk(&[(0, (-1950, 850))], "same start");
+        let start = where_is(&y.w, crew).2;
+        let hands = [0, 5].map(|i| body_of(&y.w, y.hands[i].soul));
+        let original = hands.map(|id| body_at(&y.w, id));
+        y.hands[0].send(
+            "part:put",
+            crew,
+            BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slot))]),
+        );
+        pass(&y.w, Duration::from_millis(wait));
+        if !phase(&y.w, stock, "souls:fit") {
+            println!("NOFIT {wait}");
+            continue;
+        }
+        let before = where_is(&y.w, crew).2;
+        if before.y <= 500_000 || where_is(&y.w, stock).0 != Some(crew) {
+            println!("DONE {wait} {before:?}");
+            continue;
+        }
+        let cursor = logged_all(&y.w).len();
+        let mut feet = hands.map(|id| body_at(&y.w, id));
+        let away = feet;
+        let mut peak = [0i128, 0];
+        let (mut view, _) = served_copy(&y.w);
+        println!("START {wait} {start:?} {before:?} {original:?} {away:?}");
+        cancel_fit(&y);
+        pass(&y.w, Duration::from_secs(8));
+        let mut worst = 0;
+        let mut n = 0;
+        for row in &logged_all(&y.w)[cursor..] {
+            if !row.effects.is_empty() {
+                view.apply(row).unwrap();
+            }
+            let Some(h) = worldd::engine::holds_on(view.tree(), crew) else {
+                continue;
+            };
+            let returning = h.phase == sim::activity::carry::grips::RETURN;
+            if let Some(Value::Array(poses)) = row.rest.get(&answers::BODIES) {
+                for (id, pose, _) in poses.iter().filter_map(worldd::bodies::read_row) {
+                    if let Some(i) = hands.iter().position(|v| *v == id) {
+                        let d = pose.position.minus(feet[i]).unwrap();
+                        if returning {
+                            peak[i] = peak[i].max(
+                                (i128::from(d.x).pow(2) + i128::from(d.z).pow(2)).isqrt() * 20,
+                            );
+                        }
+                        feet[i] = pose.position;
+                    }
+                }
+            }
+            if returning {
+                n += 1;
+                let beam = beam_at(view.tree(), stock, y.w.ground);
+                for (body, foot) in hands.into_iter().zip(feet) {
+                    let contact = beam.point(h.of(body).unwrap().middle()).unwrap();
+                    let d = contact.minus(foot).unwrap();
+                    worst = worst.max((i128::from(d.x).pow(2) + i128::from(d.z).pow(2)).isqrt());
+                }
+            }
+        }
+        let got = put_answer(&y, crew, stock).1;
+        println!(
+            "SPEED {wait} {peak:?} reach={worst} samples={n} status={}",
+            got.reason
+        );
+        assert_eq!(got.reason, answers::STOPPED);
+        unseated(&y, site, stock, slot);
+    }
+}
