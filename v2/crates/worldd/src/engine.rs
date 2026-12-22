@@ -856,8 +856,32 @@ impl sim::controller::Joint for CarryJoint<'_> {
         let Some((_, _, fixed, _)) = e.fixed.get(&carry.ground) else {
             return false;
         };
+        if let Some(Ok(pair)) = &sample {
+            match pause42::before(
+                self.live,
+                carry,
+                controller,
+                path,
+                ends,
+                *pair,
+                e.led.get(&key),
+                at,
+            ) {
+                pause42::Permit::Wait => return false,
+                pause42::Permit::Stop => {
+                    if let Some(l) = e.led.get(&key) {
+                        pause42::stop(key, l.walk);
+                    }
+                    return false;
+                }
+                pause42::Permit::Go => {}
+            }
+        }
         match joint_step(carry, at, (f, k), fixed) {
             None => {
+                if let Some(Ok(pair)) = &sample {
+                    shadow42::proposed(carry, at, ends, path, *pair, true);
+                }
                 let sweep = sample
                     .and_then(Result::ok)
                     .and_then(|poses| carry_room::Sweep::held(self.live, carry, poses));
@@ -6895,6 +6919,29 @@ impl Engine {
             replica::edit::BURIES
         };
         let named_places = places;
+        if false
+            && let Some(f) = &fixed
+            && self.holders(activity).len() == 2
+            && !{
+                static ONCE: std::sync::atomic::AtomicBool =
+                    std::sync::atomic::AtomicBool::new(false);
+                ONCE.swap(true, std::sync::atomic::Ordering::SeqCst)
+            }
+        {
+            let tick = std::time::Instant::now();
+            let state = (
+                carry.planning_copy(),
+                self.mint.clone(),
+                self.holders(activity),
+                by.0,
+                f.clone(),
+                Arc::clone(&entries),
+                Arc::clone(&points),
+                level,
+            );
+            *PATH68.lock().unwrap() = Some(state);
+            eprintln!("R68 capture_us={}", tick.elapsed().as_micros());
+        }
         let mut places: Vec<Option<[i64; 2]>> = Vec::new();
         if in_way.is_empty() && borne {
             places.push(None);
@@ -8319,7 +8366,22 @@ impl Engine {
                                 )
                             });
                             match met {
-                                Ok(()) => carry.step(tr, now, f, k, g),
+                                Ok(()) => {
+                                    if let Ok(samples) = carry
+                                        .node_at(f, k)
+                                        .and_then(|node| carry.step_samples(now, node))
+                                    {
+                                        shadow42::proposed(
+                                            carry,
+                                            now,
+                                            ends,
+                                            &|id| Some([*c.body(id)?; 2]),
+                                            samples,
+                                            false,
+                                        );
+                                    }
+                                    carry.step(tr, now, f, k, g)
+                                }
                                 Err(by) => {
                                     lift_held(&mut self.lift_holds, activity, by, now);
                                     carry.hold_lift(now);
@@ -11737,6 +11799,26 @@ impl Engine {
         if !self.judges {
             return Ok(Judged::Clear);
         }
+
+        if std::env::var("PEN68").as_deref() == Ok("short")
+            && !{
+                static ONCE: std::sync::atomic::AtomicBool =
+                    std::sync::atomic::AtomicBool::new(false);
+                ONCE.swap(true, std::sync::atomic::Ordering::SeqCst)
+            }
+        {
+            let state = (
+                carry.planning_copy(),
+                self.mint.clone(),
+                self.holders(carry.activity),
+                now,
+                Fixed::of(live, carry.ground).unwrap(),
+                Arc::clone(&self.entries),
+                self.slot_points(),
+                level_of(carry, None),
+            );
+            *PATH68.lock().unwrap() = Some(state);
+        }
         let activity = carry.activity;
         let mut copy = carry.planning_copy();
         let mut tree = live.frozen();
@@ -13886,6 +13968,15 @@ impl Engine {
                 continue;
             };
             let walking = moving(led.front) == Some(led.walk);
+            if walking && pause42::stops(*a, led.walk) {
+                eprintln!("P42 stop {} {}", now, led.walk.counter());
+                out.push((
+                    *a,
+                    led.walk,
+                    "release check incomplete, still held, next try the walk again".to_owned(),
+                ));
+                continue;
+            }
             // #8784: held where a member would step onto another floor: its walk stops, told why and where to go.
             let crossing = self.crossing.get(a).copied().filter(|_| walking);
             if crossing.is_none() && self.crossing.contains_key(a) {
@@ -16672,5 +16763,775 @@ mod apart_tests {
         };
         assert!(out_of_reach(&[below], hold_at(1_900_000)).is_ok());
         assert!(out_of_reach(&[below], hold_at(2_100_000)).is_err());
+    }
+}
+
+pub(crate) type Saved68 = (
+    Carry,
+    Minter,
+    Vec<Id>,
+    Micros,
+    Fixed,
+    Arc<Json>,
+    Arc<sim::setdown::SlotPoints>,
+    i64,
+);
+pub(crate) static PATH68: std::sync::Mutex<Option<Saved68>> = std::sync::Mutex::new(None);
+pub(crate) fn choices68(
+    state: &Saved68,
+    t: &Tree,
+    movers: &[sim::controller::BuildBasis],
+) -> Vec<(usize, Vec<[i64; 2]>)> {
+    use replica::bodies::{Class, Family, Resource};
+    let (carry, _, skip, now, f, entries, points, level) = state;
+    let ground = carry.ground;
+    let level = *level;
+    let with = (&**entries, *now);
+    let places = carry_room::PlacesNow {
+        points: &**points,
+        now: *now,
+    };
+    let mut controller = Controller::new();
+    for b in movers {
+        controller
+            .add_built(
+                Family {
+                    name: Name::new("souls:humanoid").unwrap(),
+                    resources: vec![Resource {
+                        name: Name::new("souls:legs").unwrap(),
+                        class: Class::Locomotion,
+                        slot: None,
+                    }],
+                },
+                b.moved.clone(),
+                b.build,
+            )
+            .unwrap();
+    }
+    let c = &controller;
+    let case = std::env::var("PEN68").unwrap();
+    let mut rows = Vec::new();
+    let clock = std::time::Instant::now();
+    let mut prev = None;
+    for (i, &(_, pos, q)) in carry.track.iter().enumerate() {
+        if (case == "clients" || case == "short") && i + 1 != carry.track.len() {
+            continue;
+        }
+
+        if case != "turn"
+            && i != 0
+            && i + 1 != carry.track.len()
+            && !(-33_900_000..=-33_200_000).contains(&pos.x)
+        {
+            continue;
+        }
+        if prev == Some((pos, q)) {
+            continue;
+        }
+        prev = Some((pos, q));
+        let mut test = carry.planning_copy();
+        test.track.truncate(i + 1);
+        let clear = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
+            crate::setdown::landing_blockers(t, with, c, ground, q, band)
+                .is_ok_and(|v| v.iter().all(|id| skip.contains(id)))
+        };
+        let mut dirs = Vec::new();
+        let top =
+            sim::activity::carry::rest_top(f, &test.load, (Vec3::new(pos.x, 0, pos.z), q), &[])
+                .unwrap();
+        let footprint = test.release_landing(None).unwrap().unwrap();
+        if test.release_borne(f, None) && clear(&footprint, [top, top + 2 * test.load.rest]) {
+            dirs.push([0, 0]);
+        }
+        let options = test
+            .accepted_asides(
+                None,
+                f,
+                |q| under(c, t, (ground, level), q, &skip, places),
+                |_, q, band| clear(q, band),
+                320,
+            )
+            .unwrap();
+        dirs.extend(options);
+        let low = pos.y + test.load.above - test.load.rest;
+        if clear(&footprint, [low, low + 2 * test.load.rest]) {
+            dirs.push([i64::MIN, i64::MIN]);
+        }
+        rows.push((i, dirs));
+    }
+    eprintln!(
+        "R68 samples {} of {}, geometry_us={}",
+        rows.len(),
+        carry.track.len(),
+        clock.elapsed().as_micros()
+    );
+
+    rows
+}
+
+pub(crate) mod shadow42 {
+    use super::*;
+    use std::sync::Mutex;
+    type Pair = (Vec3, replica::pose::Quat);
+    struct Proposal {
+        crew: Id,
+        load: Id,
+        ground: Id,
+        at: Micros,
+        ends: [Id; 2],
+        feet: [sim::mover::Body; 2],
+        pair: [Pair; 2],
+        joint: bool,
+        lift: bool,
+        cost: u128,
+    }
+    static PROPOSED: Mutex<Vec<Proposal>> = Mutex::new(Vec::new());
+    pub(super) fn proposed(
+        carry: &Carry,
+        at: Micros,
+        ends: [Id; 2],
+        path: &dyn Fn(Id) -> Option<[sim::mover::Body; 2]>,
+        pair: [Pair; 2],
+        joint: bool,
+    ) {
+        let start = std::time::Instant::now();
+        let [Some(a), Some(b)] = ends.map(path) else {
+            return;
+        };
+        if a[0].pose == a[1].pose && b[0].pose == b[1].pose && pair[0] == pair[1] {
+            return;
+        }
+        let mut v = PROPOSED.lock().unwrap();
+        if v.len() < 128 {
+            v.push(Proposal {
+                crew: carry.activity,
+                load: carry.board,
+                ground: carry.ground,
+                at,
+                ends,
+                feet: [a[1], b[1]],
+                pair,
+                joint,
+                lift: carry.lifting() || carry.staged.is_some_and(|s| s.lift.is_some()),
+                cost: start.elapsed().as_nanos(),
+            });
+        }
+    }
+    pub(crate) fn folded(e: &Engine, b: &crate::bodies::Bodies, t: &Tree, now: Micros) {
+        let mut v = PROPOSED.lock().unwrap();
+        if v.is_empty() {
+            return;
+        }
+        let timer = std::time::Instant::now();
+        let who = crate::buildsafe::moving(b);
+        let duration = timer.elapsed().as_nanos();
+        for (idx, p) in v.iter().enumerate() {
+            let last = !v[idx + 1..].iter().any(|r| r.crew == p.crew);
+            let c = &b.runner.controller;
+            let before = std::time::Instant::now();
+            let node = holding_stance::part_pose(t, p.crew, p.ground).map(|x| (x.pos, x.rot));
+            let slotted =
+                crate::assembly::in_slot(t, p.crew, sim::activity::carry::SLOT) == Some(p.load);
+            let live = e.carries.get(&p.crew);
+            let written = live.and_then(|k| {
+                k.hoist
+                    .map(|h| h.at)
+                    .or_else(|| k.track.last().map(|x| (x.1, x.2)))
+            });
+            let row = p.ends.map(|id| c.build_basis(id));
+            let feet = (0..2).all(|i| {
+                row[i].as_ref().is_some_and(|r| {
+                    r.moved.pose.position == p.feet[i].pose.position
+                        && r.moved.pose.frame == p.feet[i].pose.frame
+                })
+            });
+            let turn = (0..2).all(|i| {
+                row[i]
+                    .as_ref()
+                    .is_some_and(|r| r.moved.pose.orientation == p.feet[i].pose.orientation)
+            });
+            let actors = (0..2).all(|i| {
+                who.iter()
+                    .any(|m| m.body == p.ends[i] && m.pose.position == p.feet[i].pose.position)
+            });
+            let nonzero = p.pair[0].1 != p.pair[1].1;
+            let check = before.elapsed().as_nanos();
+            eprintln!(
+                "R68 trace {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
+                now,
+                p.at,
+                p.crew.counter(),
+                p.load.counter(),
+                p.joint,
+                p.lift,
+                last,
+                slotted,
+                node == Some(p.pair[1]),
+                written == Some(p.pair[1]),
+                feet,
+                turn,
+                actors,
+                nonzero,
+                who.len(),
+                duration,
+                p.cost,
+                check,
+                p.pair[1].0.y
+            );
+            if last && (node != Some(p.pair[1]) || !feet) {
+                eprintln!(
+                    "R68 difference old={:?} next={:?} actual={node:?} internal={written:?}",
+                    p.pair[0], p.pair[1]
+                );
+            }
+        }
+        v.clear();
+    }
+}
+pub(crate) mod pause42 {
+    use super::*;
+    use crate::bodies::Bodies;
+    use crate::buildsafe;
+    use sim::controller::BuildBasis;
+    use std::sync::{
+        Arc, Mutex,
+        mpsc::{Receiver, TryRecvError, sync_channel},
+    };
+    type Pair = (Vec3, replica::pose::Quat);
+    #[derive(PartialEq, Clone)]
+    struct Key {
+        crew: Id,
+        ends: [Id; 2],
+        board: Id,
+        ground: Id,
+        order: (Id, Id, Option<Vec3>),
+        holds: Holds,
+        paths: [[sim::mover::Body; 2]; 2],
+        pair: [Pair; 2],
+        bases: [BuildBasis; 2],
+    }
+    struct New {
+        key: Key,
+        carry: Carry,
+        at: Micros,
+    }
+    type Current = Box<dyn Fn(&Engine, &Bodies, &replica::apply::Replica) -> bool + Send>;
+    struct Flight {
+        key: Key,
+        at: Micros,
+        answer: Receiver<Option<usize>>,
+        current: Current,
+    }
+    struct State {
+        eligible: Option<(Id, Id, Id)>,
+        waiting: Option<Flight>,
+        write: Option<New>,
+        started: Option<Micros>,
+        fresh: bool,
+        done: bool,
+    }
+    static STATE: Mutex<State> = Mutex::new(State {
+        eligible: None,
+        waiting: None,
+        write: None,
+        started: None,
+        fresh: false,
+        done: false,
+    });
+    pub(crate) fn begin(e: &Engine, b: &Bodies, rr: &replica::apply::Replica, now: Micros) {
+        let mut state = STATE.lock().unwrap();
+        if state.done {
+            return;
+        }
+        state.eligible = e.led.iter().find_map(|(key, led)| {
+            let x = e.carries.get(key)?;
+            let (walk, running, token) = b.mark42(led.front);
+            (x.hoist.is_none()
+                && x.sides.is_empty()
+                && e.activities.everyone(*key)?.len() == 2
+                && walk == Some(led.walk)
+                && running
+                && token.is_some())
+            .then_some((*key, led.front, led.walk))
+        });
+        if let Some(f) = &state.waiting {
+            let ok = state.eligible == Some((f.key.crew, f.key.order.0, f.key.order.1))
+                && (f.current)(e, b, rr);
+            if !ok {
+                eprintln!(
+                    "P42 invalid {} same_driver={}",
+                    now - f.at,
+                    state.eligible == Some((f.key.crew, f.key.order.0, f.key.order.1))
+                );
+            }
+            let owner = (f.key.crew, f.key.order.0, f.key.order.1);
+            state.fresh = ok;
+            if state.eligible != Some(owner) {
+                state.waiting = None;
+                state.done = true;
+                eprintln!("P42 retired");
+            }
+        }
+    }
+    static STOP: Mutex<Option<(Id, Id)>> = Mutex::new(None);
+    pub(super) fn stop(a: Id, w: Id) {
+        *STOP.lock().unwrap() = Some((a, w));
+    }
+    pub(super) fn stops(a: Id, w: Id) -> bool {
+        let mut p = STOP.lock().unwrap();
+        if *p == Some((a, w)) {
+            *p = None;
+            true
+        } else {
+            false
+        }
+    }
+    pub(super) enum Permit {
+        Go,
+        Wait,
+        Stop,
+    }
+    pub(super) fn before(
+        t: &Tree,
+        k: &Carry,
+        c: &Controller,
+        path: &dyn Fn(Id) -> Option<[sim::mover::Body; 2]>,
+        ends: [Id; 2],
+        pair: [Pair; 2],
+        led: Option<&Led>,
+        at: Micros,
+    ) -> Permit {
+        use Permit::*;
+        let mut state = STATE.lock().unwrap();
+        let Some(led) = led else { return Go };
+        if state.done
+            || state.eligible != Some((k.activity, led.front, led.walk))
+            || k.hoist.is_some()
+            || k.staged.is_some()
+            || !k.sides.is_empty()
+        {
+            return Go;
+        }
+        let Some(holds) = holds_on(t, k.activity) else {
+            return Go;
+        };
+        if holds.load != k.board
+            || holds.phase != grips::CARRY
+            || holds.holds.len() != 2
+            || crate::assembly::in_slot(t, k.activity, sim::activity::carry::SLOT) != Some(k.board)
+        {
+            return Go;
+        }
+        let [Some(a), Some(b)] = ends.map(path) else {
+            return Go;
+        };
+        let [Some(f), Some(g)] = ends.map(|id| c.build_basis(id)) else {
+            return Go;
+        };
+        let Some(target) = std::env::var("TRY42")
+            .ok()
+            .and_then(|s| s.parse::<i64>().ok())
+        else {
+            return Go;
+        };
+        if (-33_770_000..=-33_300_000).contains(&pair[1].0.x) {
+            eprintln!(
+                "P42 approach {at} {} {} {:?}",
+                pair[0].0.x, pair[1].0.x, pair[1].1
+            );
+        }
+        if state.started.is_none() && (pair[1].0.x < target || pair[1].0.x <= pair[0].0.x) {
+            return Go;
+        }
+        let elapsed = at - *state.started.get_or_insert(at);
+        let key = Key {
+            crew: k.activity,
+            ends,
+            board: k.board,
+            ground: k.ground,
+            order: (led.front, led.walk, led.goal),
+            holds,
+            paths: [a, b],
+            pair,
+            bases: [f, g],
+        };
+        if elapsed >= 4_000_000 {
+            state.waiting = None;
+            state.done = true;
+            eprintln!("P42 expired {elapsed}");
+            return Stop;
+        }
+        if let Some(f) = state.waiting.take() {
+            let exact = f.key == key;
+            if f.key.order != key.order || f.key.crew != key.crew || f.key.holds != key.holds {
+                state.done = true;
+                eprintln!("P42 replaced");
+                return Stop;
+            }
+            if !state.fresh || !exact {
+                if matches!(f.answer.try_recv(), Err(TryRecvError::Empty)) {
+                    state.waiting = Some(f);
+                    return Wait;
+                }
+            }
+            if state.fresh && exact {
+                if at - f.at < 150_000 {
+                    state.waiting = Some(f);
+                    return Wait;
+                }
+                match f.answer.try_recv() {
+                    Ok(Some(15)) => {
+                        state.done = true;
+                        eprintln!("P42 pass {} {} {} {elapsed}", at, pair[0].0.x, pair[1].0.x);
+                        return Go;
+                    }
+                    Err(TryRecvError::Empty) => {
+                        state.waiting = Some(f);
+                        return Wait;
+                    }
+                    result => {
+                        state.done = true;
+                        eprintln!("P42 inconclusive {result:?} {elapsed}");
+                        return Stop;
+                    }
+                }
+            }
+            eprintln!(
+                "P42 retry {elapsed} fresh={} exact={exact} bases={} paths={} pair={}",
+                state.fresh,
+                f.key.bases == key.bases,
+                f.key.paths == key.paths,
+                f.key.pair == pair
+            );
+        }
+        eprintln!(
+            "P42 request {at} {} {} {elapsed} {:?}",
+            pair[0].0.x,
+            pair[1].0.x,
+            ends.map(|id| c.body(id).unwrap().pose.position)
+        );
+        state.write = Some(New {
+            key,
+            carry: k.planning_copy(),
+            at,
+        });
+        Wait
+    }
+    pub(crate) fn submit(e: &Engine, b: &Bodies, original: &replica::apply::Replica) {
+        let mut state = STATE.lock().unwrap();
+        let Some(New { key, carry, at }) = state.write.take() else {
+            return;
+        };
+        let timer = std::time::Instant::now();
+        let crew = carry.activity;
+        let board = carry.board;
+        let ends = key.ends;
+        let ground = carry.ground;
+        let movers: Vec<_> = b
+            .runner
+            .controller
+            .bodies()
+            .filter_map(|v| b.runner.controller.build_basis(v.id))
+            .collect();
+        let observers = buildsafe::moving(b);
+        let source = buildsafe::MapBasis {
+            version: original.version(),
+            ground: b.town.ground,
+            stamp: Arc::clone(&b.form_map),
+            basis: b.town.basis(),
+        };
+        let copy = original.frozen();
+        let kinds = e.rules.kinds.clone();
+        let mut mint = e.mint.clone();
+        let mut model = carry;
+        let points = e.slot_points();
+        let entries = Arc::clone(&e.entries);
+        let stamp = Arc::clone(&b.form_map);
+        let ids = [crew, board, ground];
+        let rev = ids.map(|id| original.changed_at().get(&id).copied());
+        let old = movers.clone();
+        let seen = observers.clone();
+        let expected = key.pair;
+        let from = holding_stance::part_pose(original.tree(), crew, ground).map(|x| (x.pos, x.rot));
+        assert_eq!(from, Some(expected[0]));
+        assert!(
+            ends.iter()
+                .enumerate()
+                .all(|(i, id)| b.runner.controller.body(*id).unwrap().pose == key.paths[i][0].pose)
+        );
+        let current = Box::new(move |e: &Engine, b: &Bodies, r: &replica::apply::Replica| {
+            let revisions = rev == ids.map(|id| r.changed_at().get(&id).copied());
+            let map = Arc::ptr_eq(&stamp, &b.form_map);
+            let bodies = b
+                .runner
+                .controller
+                .bodies()
+                .filter_map(|v| b.runner.controller.build_basis(v.id))
+                .eq(old.iter().cloned());
+            let observers = seen == buildsafe::moving(b);
+            let pose =
+                holding_stance::part_pose(r.tree(), crew, ground).map(|x| (x.pos, x.rot)) == from;
+            if !(revisions && map && bodies && observers && pose) {
+                eprintln!("P42 changes {revisions} {map} {bodies} {observers} {pose}");
+            }
+            revisions
+                && map
+                && bodies
+                && observers
+                && pose
+                && e.carries
+                    .get(&crew)
+                    .is_some_and(|x| x.board == board && x.ground == ground && x.hoist.is_none())
+        });
+        let feet = key.paths.map(|pair| pair[1]);
+        let (tx, answer) = sync_channel(1);
+        state.waiting = Some(Flight {
+            key,
+            at,
+            answer,
+            current,
+        });
+        let play = std::env::var("PLAY42").unwrap_or_default();
+        let run = move || {
+            let start = std::time::Instant::now();
+            if play == "lost" {
+                return;
+            }
+            if play == "delayed" {
+                std::thread::sleep(std::time::Duration::from_millis(325));
+            }
+            let result = (|| -> Option<usize> {
+                let tree = copy.tree();
+                let fixed = Fixed::of(tree, model.ground).ok()?;
+                let mut projected = tree.frozen();
+                let [f, g] = feet.map(|p| feet_on(tree, ground, &p).unwrap());
+                model.stage(at, f, g, &fixed).ok()?;
+                assert_eq!(model.staged?.sample, expected[1]);
+                model.write_staged(&mut projected, at).ok()?;
+                let mut movers = movers;
+                let mut observers = observers;
+                for (id, foot) in ends.into_iter().zip(feet) {
+                    movers.iter_mut().find(|m| m.moved.id == id)?.moved = foot;
+                    observers.iter_mut().find(|m| m.body == id)?.pose = foot.pose;
+                }
+                let footprint = model.release_landing(None).ok()??;
+                let floor = level_of(&model, None);
+                let pos = expected[1];
+                let mut c = Controller::new();
+                use replica::bodies::{Class, Family, Resource};
+                for m in &movers {
+                    c.add_built(
+                        Family {
+                            name: Name::new("souls:humanoid")?,
+                            resources: vec![Resource {
+                                name: Name::new("souls:legs")?,
+                                class: Class::Locomotion,
+                                slot: None,
+                            }],
+                        },
+                        m.moved.clone(),
+                        m.build,
+                    )
+                    .ok()?;
+                }
+                let who = buildsafe::judged(buildsafe::souls(&copy, &kinds), &observers);
+                let classes = movers
+                    .iter()
+                    .filter_map(|v| {
+                        (v.build.size != replica::kinds::sizes::Size::Standard)
+                            .then_some((v.moved.id, v.build.size))
+                    })
+                    .collect();
+                let staged: Vec<_> = model.log.parts.drain(..).flatten().collect();
+                let mut town = buildsafe::TownCopy::new(kinds);
+                let known = sim::edit::safety::Known::of(town.on(
+                    &copy,
+                    buildsafe::open_ground(&copy),
+                    false,
+                )?);
+                let mut mask = 0usize;
+                let places = carry_room::PlacesNow {
+                    points: &*points,
+                    now: at,
+                };
+                let mut last = None;
+                for dropped in [3usize, 0, 1, 2] {
+                    let skip: Vec<_> = ends
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, &id)| (dropped & (1 << i) != 0).then_some(id))
+                        .collect();
+                    let live: Vec<_> = who
+                        .iter()
+                        .filter(|w| !skip.contains(&w.body))
+                        .cloned()
+                        .collect();
+                    let basis: Vec<_> = movers
+                        .iter()
+                        .filter(|m| !skip.contains(&m.moved.id))
+                        .cloned()
+                        .collect();
+                    let clear = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
+                        crate::setdown::landing_blockers(
+                            &projected,
+                            (&entries, at),
+                            &c,
+                            ground,
+                            q,
+                            band,
+                        )
+                        .is_ok_and(|v| v.iter().all(|id| skip.contains(id)))
+                    };
+                    let bodies = |q: &sim::activity::carry::Quad| {
+                        under(&c, &projected, (ground, floor), q, &skip, places)
+                    };
+                    let mut dirs = Vec::new();
+                    let top = sim::activity::carry::rest_top(
+                        &fixed,
+                        &model.load,
+                        (Vec3::new(pos.0.x, 0, pos.0.z), pos.1),
+                        &[],
+                    )
+                    .ok()?;
+                    if model.release_borne(&fixed, None)
+                        && bodies(&footprint).is_empty()
+                        && clear(&footprint, [top, top + 2 * model.load.rest])
+                    {
+                        dirs.push([0, 0]);
+                    }
+                    let mut options = model
+                        .accepted_asides(
+                            None,
+                            &fixed,
+                            bodies,
+                            |_, q, band| clear(q, band),
+                            usize::MAX,
+                        )
+                        .ok()?;
+                    options.sort_by_key(|d| (Some(*d) != last, d[0]));
+                    dirs.extend(options);
+                    let low = pos.0.y + model.load.above - model.load.rest;
+                    let unsupported = [i64::MIN; 2];
+                    if clear(&footprint, [low, low + 2 * model.load.rest])
+                        && bodies(&footprint).is_empty()
+                    {
+                        dirs.push(unsupported);
+                    }
+                    let mut n = 0;
+                    let mut found = None;
+                    for d in &dirs {
+                        n += 1;
+                        let mut test = model.planning_copy();
+                        let mut mint = mint.clone();
+                        let mut candidate = projected.frozen();
+                        if *d == unsupported {
+                            test.leave_held(&mut candidate, at, ground, None, mint.mint().ok()?)
+                                .ok()?;
+                        } else {
+                            test.aside = (*d != [0, 0]).then_some(*d);
+                            test.release(&candidate, at, ground, None, "souls:partner-left")
+                                .ok()?;
+                            let h = test.hoist?;
+                            if h.to.0.x != pos.0.x + d[0]
+                                || h.to.0.z != pos.0.z + d[1]
+                                || h.to.1 != pos.1
+                            {
+                                return None;
+                            }
+                            let (ring, band) = test.lowering_outline(h.to, 0).ok()?;
+                            let mut solids = replica::kinds::solid::now(
+                                candidate.node(candidate.handle(board)?)?.fields(),
+                                h.rest.1,
+                                h.rest.2,
+                            )
+                            .ok()?;
+                            let declared = replica::kinds::solid::Solid {
+                                ring,
+                                y0: band[0],
+                                y1: band[1],
+                            };
+                            if !solids.contains(&declared) {
+                                solids.push(declared);
+                            }
+                            if crate::setdown::descent_blockers(
+                                &candidate,
+                                (&entries, at),
+                                &c,
+                                ground,
+                                &solids,
+                                pos.0.y - h.to.0.y,
+                            )
+                            .ok()?
+                            .iter()
+                            .any(|id| !skip.contains(id))
+                            {
+                                continue;
+                            }
+                            if !test
+                                .lower(&mut candidate, h.t1.max(at), || Ok(mint.mint().unwrap()))
+                                .ok()?
+                            {
+                                return None;
+                            }
+                        }
+                        let mut effects = staged.clone();
+                        effects.extend(test.log.parts.drain(..).flatten());
+                        let ready = crate::assembly::Ready {
+                            by: None,
+                            activity: crew,
+                            step: crate::assembly::Step::Probe,
+                            effects,
+                            holders: Vec::new(),
+                        };
+                        let mut effects = ready.town_part();
+                        for (i, v) in effects.iter_mut().enumerate() {
+                            v.envelope.sequence = copy.version() + i as u64;
+                        }
+                        let part = Arc::new(crate::answers::part_of(copy.header(), &effects).ok()?);
+                        let (_, _, v) = sim::edit::safety::check_on_classes(
+                            copy.tree(),
+                            copy.header(),
+                            &part,
+                            &live,
+                            &known,
+                            &classes,
+                        )
+                        .ok()?;
+                        std::thread::yield_now();
+                        if !v.is_empty() {
+                            continue;
+                        }
+                        buildsafe::PreparedMaps::prepare_part(
+                            &copy,
+                            Arc::clone(&part),
+                            &source,
+                            &basis,
+                        )
+                        .ok()?;
+                        found = Some(*d);
+                        mask |= 1 << dropped;
+                        break;
+                    }
+                    eprintln!(
+                        "P42 search x={} mask={dropped} n={n}/{} found={found:?} low={low} us={}",
+                        pos.0.x,
+                        dirs.len(),
+                        start.elapsed().as_micros()
+                    );
+                    if found.is_none() {
+                        break;
+                    }
+                    last = found;
+                }
+                Some(mask)
+            })();
+            eprintln!(
+                "P42 verdict {at} {result:?} us={}",
+                start.elapsed().as_micros()
+            );
+            let _ = tx.send(result);
+        };
+        std::thread::spawn(run);
+        eprintln!("P42 submit {at} us={}", timer.elapsed().as_micros());
     }
 }
