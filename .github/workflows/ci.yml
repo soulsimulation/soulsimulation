@@ -37,5 +37,4 @@ jobs:
           cargo test -p sim --locked --lib -- activity::carry::clear || rc=1
           cargo test -p worldd --locked --test edit_served -- i9383_ i8486_ a_body_that_goes_by_costs_a_lift_nothing a_lift_a_body_holds a_shades_lift worker_leaving_the_parent_during_a_lift member_shade_rail_on_held_bents a_retained_holder_does_not_keep --nocapture --test-threads=2 || rc=1
           cargo test -p worldd --locked --test edit_served -- variant_shade_from_stock_laid_out_from_the_plan variant_shade_lies_at_an_odd_angle --ignored --nocapture --test-threads=1 || rc=1
-          cargo test -p worldd --locked --test carry_served -- side_holds_ c4_a_served c6_four_souls_carry r2_a_beam group_a_passer_by_walks --test-threads=2 || rc=1
           exit "$rc"

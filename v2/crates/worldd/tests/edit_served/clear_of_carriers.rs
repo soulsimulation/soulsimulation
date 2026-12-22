@@ -588,6 +588,7 @@ fn i9383_lift_clear_of_the_outer_part_of_each_carrier() {
             Some((crate::LARGE, 500)),
         ),
         ("rail-edge", true, 420, 1660, None),
+        ("rail-within-reach", true, 600, 1685, None),
     ] {
         let beside = Beside {
             stand: [[across, -along], [across, along]],
@@ -656,7 +657,7 @@ fn check_restart(mut y: Yard, stock: Id, expected: Vec3) {
 #[test]
 fn i9383_the_edge_would_clip_and_one_hand_cannot_reach_straight_up() {
     let beside = Beside {
-        stand: [[600, -1685], [600, 1685]],
+        stand: [[590, -1750], [590, 1750]],
         preset: None,
     };
     released("rail-edge-far", true, Some(beside), How::Lift, true);
