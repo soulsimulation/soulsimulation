@@ -8774,6 +8774,7 @@ impl Engine {
                 // same independent map and body checks at the transfer.
                 let change = change.and_then(|shift| {
                     self.return_room(tr, Some(c), carry, now)?;
+                    self.fit_descent_clear(tr, carry, Some(c), now, shift)?;
                     if shift < 0 {
                         let h = carry.hoist.unwrap();
                         let (outline, band) =
@@ -9261,11 +9262,14 @@ impl Engine {
                 .body(w.body)
                 .filter(|m| m.pose.frame.slot.is_none() && sim::index::place_of(m).0 == ground)
                 .and_then(feet);
-            // One still walking on (a set-in stopped mid-track) turns back from where it is. Beside a fed part it goes
-            // back at the part's pace, from where it is, over what is left of the slide (review of #5386).
+            // Measure the walk back from the feet now. A feed keeps its remaining slide
+            // time (#5386). A straight fit stopped partway keeps its return time (#9398).
             let mut w = w;
             if let (Some(span), Some(at)) = (
-                self.asm.as_ref().and_then(|s| s.slide_back(activity, now)),
+                self.asm.as_ref().and_then(|s| {
+                    s.slide_back(activity, now)
+                        .or_else(|| s.straight_back(activity, now))
+                }),
                 here,
             ) {
                 w.speed = crate::assembly::pace(at, w.to, span);
@@ -11864,7 +11868,7 @@ impl Engine {
         now: Micros,
         plan: impl FnOnce(&mut Carry, &mut Tree) -> R<()>,
     ) -> R<Judged> {
-        self.judge_rest(live, carry, now, None, plan)
+        self.judge_rest(live, carry, now, None, |_, p, t| plan(p, t))
     }
 
     fn judge_rest(
@@ -11873,7 +11877,7 @@ impl Engine {
         carry: &Carry,
         now: Micros,
         fit: Option<(Id, Micros)>,
-        plan: impl FnOnce(&mut Carry, &mut Tree) -> R<()>,
+        plan: impl FnOnce(&Self, &mut Carry, &mut Tree) -> R<()>,
     ) -> R<Judged> {
         if fit.is_some() && !self.judges {
             return Ok(Judged::Pending);
@@ -11884,7 +11888,7 @@ impl Engine {
         let activity = carry.activity;
         let mut copy = carry.planning_copy();
         let mut tree = live.frozen();
-        plan(&mut copy, &mut tree)?;
+        plan(self, &mut copy, &mut tree)?;
         // Where it would rest: its track's end, or (set down at once, as a carry found after a restart with no sample
         // is) where its last sample has it.
         let rest = match copy.hoist {

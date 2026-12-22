@@ -49,7 +49,7 @@ impl Engine {
     /// A body left out of the controller at restart can still
     /// appear on the tree. It has no build for checking a new path.
     /// A current successful judgment at the same place covers it.
-    fn retirement_checks(
+    pub(super) fn retirement_checks(
         &self,
         tree: &Tree,
         c: &Controller,
@@ -343,7 +343,7 @@ mod tests {
         let carry = e.carries.remove(&key).unwrap();
         let fit = Some((act.id, 4_000_000));
         let ask = |e: &mut Engine, when, owner| {
-            e.judge_rest(&tree, &carry, when, owner, |p, t| {
+            e.judge_rest(&tree, &carry, when, owner, |_, p, t| {
                 p.release(t, when, carry.ground, None, "souls:partner-left")
                     .map(|_| ())
             })

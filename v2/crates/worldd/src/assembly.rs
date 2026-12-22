@@ -6115,6 +6115,13 @@ impl Assembly {
         Some((s.t0 + (end - now) - tm).max(0))
     }
 
+    /// A straight put interrupted short of its seat has less walk left
+    /// than planned. Use the time left on that same return (#9398).
+    pub(crate) fn straight_back(&self, activity: Id, now: Micros) -> Option<Micros> {
+        let (s, end, from, _) = self.returning.get(&activity)?;
+        (s.explicit && s.via.is_none() && *from != s.end && now < *end).then_some(*end - now)
+    }
+
     /// #9131: the members apart from crew `activity` who take hold on its part's way in, each with the grip it takes
     /// (the node's frame, µm).
     pub fn taking(&self, activity: Id) -> Vec<(Id, Vec3)> {
@@ -8635,6 +8642,42 @@ mod tests {
             assert_eq!(stop(asm, next, "again"), explicit.then_some(next));
             assert_eq!(asm.returning[&key].1, due + 50_000);
             assert_eq!(asm.tracks(next)[0].node, p);
+        }
+    }
+
+    #[test]
+    fn i9398_only_a_partial_straight_fit_paces_each_walk_from_its_actual_start() {
+        for (explicit, partial) in [(true, true), (true, false), (false, true)] {
+            let mut world = PutWorld::new();
+            world.put(1_960_000, [980_000, 980_000]).unwrap();
+            let key = world.crew;
+            let asm = &mut world.asm;
+            let mut s = asm.setting.remove(&key).unwrap();
+            s.explicit = explicit;
+            s.start = (Vec3::new(0, 500_000, 0), Quat::IDENTITY);
+            s.end = (Vec3::new(2_000_000, 500_000, 0), Quat::IDENTITY);
+            s.via = None;
+            let at = if partial { (s.t0 + s.due) / 2 } else { s.due };
+            s.checked = (at, s.on(at));
+            asm.stop(&mut world.tree, at, key, s).unwrap();
+            let end = asm.returning[&key].1;
+            assert!(asm.straight_back(key, end).is_none());
+            if !explicit || !partial {
+                assert!(asm.straight_back(key, at).is_none());
+                continue;
+            }
+            let now = at + 50_000;
+            let span = asm.straight_back(key, now).unwrap();
+            assert_eq!(span, end - now);
+            let left = Vec3::new(0, 0, -1_000_000);
+            let right = Vec3::new(0, 0, 1_000_000);
+            let speed = pace(Vec3::new(700_000, 0, right.z), right, span);
+            let elapsed = i128::from(span - WALK_EARLY);
+            assert!(elapsed > 0);
+            assert!(i128::from(speed - 1) * elapsed < 700_000_000_000);
+            assert!(i128::from(speed) * elapsed >= 700_000_000_000);
+            assert_eq!(pace(left, left, span), 1);
+            assert_eq!(asm.returning[&key].1, end);
         }
     }
 

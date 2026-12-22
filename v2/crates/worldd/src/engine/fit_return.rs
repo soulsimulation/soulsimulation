@@ -12,6 +12,13 @@ fn wait(detail: &str) -> Refusal {
     refusal("part.way-back-held", detail)
 }
 
+fn check_reach(carriers: &[crate::assembly::Carrier], at: (Vec3, replica::pose::Quat)) -> R<()> {
+    crate::assembly::out_of_reach(carriers, at).map_err(|_| missing_grip())
+}
+fn missing_grip() -> Refusal {
+    wait("the carriers must stay at their grips. Clear the way back")
+}
+
 /// Only the installations for this particular return may be stopped. A
 /// replacement by the same activity gets another generation.
 pub(super) fn walk(
@@ -32,6 +39,91 @@ pub(super) fn walk(
 }
 
 impl Engine {
+    /// A fit can stop with a carrier standing beside the grip but
+    /// underneath the part. Even a beam too low to cut the walking
+    /// map must miss every body down to the feet. Use the actual
+    /// transfer transform and the same class checks as other rests.
+    pub(super) fn fit_descent_clear(
+        &self,
+        live: &Tree,
+        carry: &Carry,
+        controller: Option<&Controller>,
+        now: Micros,
+        shift: i64,
+    ) -> R<()> {
+        let Some(h) = carry
+            .hoist
+            .filter(|h| h.phase == sim::activity::carry::Phase::Release(HELD))
+        else {
+            return Ok(());
+        };
+        let missing = || {
+            wait(
+                "the landing needs current body positions. Restore the footing or clear the way back",
+            )
+        };
+        let c = controller.ok_or_else(missing)?;
+        if h.rest.0 != carry.ground || self.retirement_checks(live, c, carry, None).1 {
+            return Err(missing());
+        }
+        let occupied = || wait("someone is below the part. Clear the landing or the way back");
+        let rise = h.at.0.y - h.to.0.y;
+        let clear = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
+            let blockers = crate::setdown::descent_blockers(
+                live,
+                (&self.entries, now),
+                c,
+                carry.ground,
+                q,
+                [band[0] + shift, band[1] + rise.max(shift)],
+                [band[0] + shift, band[1] + shift],
+            )
+            .map_err(|_| missing())?;
+            if blockers.is_empty() {
+                Ok(())
+            } else {
+                Err(occupied())
+            }
+        };
+        let (q, band) = carry.lowering_outline(h.to, 0)?;
+        clear(&q, band)?;
+        let node = live
+            .handle(carry.board)
+            .and_then(|id| live.node(id))
+            .ok_or_else(missing)?;
+        let solids =
+            replica::kinds::solid::now(node.fields(), h.rest.1, h.rest.2).map_err(|_| missing())?;
+        for s in solids {
+            if s.ring != q || [s.y0, s.y1] != band {
+                clear(&s.ring, [s.y0, s.y1])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A body can enter while a checked landing is in flight. Drop
+    /// that proposal alone and let the original lowering say why.
+    pub(crate) fn fit_landing_occupied(
+        &mut self,
+        live: &Tree,
+        r: &crate::assembly::Ready,
+        controller: Option<&Controller>,
+        now: Micros,
+    ) -> bool {
+        if self
+            .carry_landings
+            .get(&r.activity)
+            .is_some_and(|(carry, _)| {
+                self.fit_descent_clear(live, carry, controller, now, 0)
+                    .is_err()
+            })
+        {
+            self.resume_landing(r);
+            return true;
+        }
+        false
+    }
+
     /// The only prior proof a forced retirement may use is the successful
     /// probe for this exact lowering. A mere proposal is never sufficient.
     pub(super) fn promote_return(&mut self, carry: &Carry, fit: (Id, Micros)) {
@@ -223,7 +315,7 @@ impl Engine {
     ) -> R<bool> {
         let changed =
             || wait("the held part or its ground changed. Restore it or clear the way back");
-        let hands = || wait("the carriers must stay at their grips. Clear the way back");
+        let hands = missing_grip;
         let footing = || {
             wait(
                 "a carrier cannot stop on the current ground. Restore the footing or clear the way back",
@@ -323,7 +415,7 @@ impl Engine {
             }
         }
         let carriers = carriers.into_iter().map(|(_, h)| h).collect::<Vec<_>>();
-        crate::assembly::out_of_reach(&carriers, at).map_err(|_| hands())?;
+        check_reach(&carriers, at)?;
         let here = Some((at, Some(floor)));
         // There can only be one outstanding probe for this activity.
         // Avoid rebuilding the fixed scene while that check is out.
@@ -342,11 +434,10 @@ impl Engine {
         // Pure translation, unchanged stances. The two endpoints bound every
         // intermediate contact. Check the lowest possible point too, in case
         // a support is removed after the descent starts.
-        crate::assembly::out_of_reach(&carriers, (Vec3::new(at.0.x, floor, at.0.z), at.1))
-            .map_err(|_| hands())?;
+        check_reach(&carriers, (Vec3::new(at.0.x, floor, at.0.z), at.1))?;
         let fit = (s.by.0, s.refused_return.as_ref().ok_or_else(changed)?.0);
         match self
-            .judge_rest(tree, &carry, now, Some(fit), |p, t| {
+            .judge_rest(tree, &carry, now, Some(fit), |engine, p, t| {
                 p.release(t, now, s.ground, here, HELD)?;
                 if p.lowering()
                     && p.hoist.is_some_and(|h| {
@@ -358,13 +449,18 @@ impl Engine {
                             && h.to.1 == at.1
                     })
                 {
-                    Ok(())
+                    engine.fit_descent_clear(t, p, Some(c), now, 0)
                 } else {
                     Err(unsafe_rest())
                 }
             })
-            .map_err(|_| unsafe_rest())?
-        {
+            .map_err(|r| {
+                if r.name == "part.way-back-held" {
+                    r
+                } else {
+                    unsafe_rest()
+                }
+            })? {
             Judged::Pending => return Ok(false),
             Judged::Refused(_) => {
                 return Err(egress());
@@ -411,6 +507,109 @@ impl Engine {
 mod tests {
     use super::super::turning::support_tests::fixture;
     use super::*;
+
+    #[test]
+    fn i9398_the_former_return_pose_still_refuses_a_direct_rest() {
+        use crate::assembly::Carrier;
+        use replica::pose::Quat;
+        // Measured at 29.70 s in the interrupted straight fit before
+        // the walking correction. Grips here are in the crew frame.
+        let (e, tree, _, act) = fixture(None, 400_000);
+        let a = act.target.unwrap();
+        let hands = holds_on(&tree, a).unwrap().holds;
+        let node = (
+            Vec3::new(63_785_040, 863_393, -23_993_141),
+            Quat::new(551_915_879, 0, -921_037_658, 0).unwrap(),
+        );
+        let mut pair = [
+            Carrier {
+                body: hands[0].body,
+                feet: Vec3::new(63_174_151, 0, -23_152_029),
+                grip: Vec3::new(1_057_182, 51_000, -561_404),
+                hands: None,
+                reach: 2_060_000,
+            },
+            Carrier {
+                body: hands[1].body,
+                feet: Vec3::new(63_909_824, 0, -24_839_888),
+                grip: Vec3::new(-1_057_182, 51_000, 561_404),
+                hands: None,
+                reach: 2_060_000,
+            },
+        ];
+        let contact = node.0.plus(node.1.rotate(pair[0].grip).unwrap()).unwrap();
+        assert_eq!(contact, Vec3::new(63_781_548, 914_393, -22_796_146));
+        let refused = check_reach(&pair, node).unwrap_err();
+        assert_eq!(refused.name, "part.way-back-held");
+        assert!(refused.detail.contains("grip"));
+        for d in [699_999, 700_000, 700_001] {
+            pair[0].feet = Vec3::new(contact.x - d, 0, contact.z);
+            assert_eq!(check_reach(&pair, node).is_ok(), d <= 700_000);
+        }
+        assert_eq!(holds_on(&tree, a).unwrap().holds, hands);
+        assert!(!e.carries[&a].lowering());
+    }
+
+    #[test]
+    fn i9397_a_low_footprint_is_checked_again_on_reuse_and_at_commit() {
+        use super::super::turning::support_tests::{board_fixture, humanoid};
+        let (mut e, tree, mut c, act) = board_fixture(None, 400_000, 0, 0, true, false);
+        e = e.with_judges(true);
+        let a = act.target.unwrap();
+        let mut carry = e.carries.remove(&a).unwrap();
+        let ground = carry.ground;
+        let first = holds_on(&tree, a).unwrap();
+        let now = 6_000_000;
+        let fit = Some((act.id, 1_000_000));
+        let ask = |e: &mut Engine, c: &Controller, now| {
+            e.judge_rest(&tree, &carry, now, fit, |engine, p, t| {
+                p.release(t, now, ground, None, HELD)?;
+                engine.fit_descent_clear(t, p, Some(c), now, 0)
+            })
+        };
+        let place = |c: &mut Controller, x| {
+            let mut body = *c.body(act.body).unwrap();
+            let build = c.build(act.body).unwrap();
+            body.pose.position.x = x;
+            assert!(c.remove(act.body));
+            c.add_built(humanoid(), body, build).unwrap();
+        };
+        assert!(matches!(ask(&mut e, &c, now), Ok(Judged::Pending)));
+        let sent = e.assembled().0.pop().unwrap();
+        e.probe_answered(&sent, Some(Ok(())), None, now + 50_000);
+        // The declared half length is 1m. The actual 40mm high
+        // solid extends another 200mm. Only that solid meets the foot.
+        place(&mut c, 1_450_000);
+        assert!(ask(&mut e, &c, now + 100_000).is_err());
+        assert!(e.assembled().0.is_empty());
+        place(&mut c, 1_500_000);
+        assert!(matches!(ask(&mut e, &c, now + 150_000), Ok(Judged::Clear)));
+        carry
+            .release(&tree, now + 150_000, ground, None, HELD)
+            .unwrap();
+        // At 300 mm clear of the solid, this body is outside physical
+        // contact but inside the walking cut. Only a higher rest makes
+        // that cut. Losing the support restores the low clear case.
+        e.fit_descent_clear(&tree, &carry, Some(&c), now + 150_000, 0)
+            .unwrap();
+        assert!(
+            e.fit_descent_clear(&tree, &carry, Some(&c), now + 150_000, 250_000)
+                .is_err()
+        );
+        let end = carry.hoist.unwrap().t1;
+        e.prepare_landing(&tree, a, carry, end).unwrap();
+        let ready = e.assembled().0.pop().unwrap();
+        assert!(!e.fit_landing_occupied(&tree, &ready, Some(&c), end));
+        place(&mut c, 1_450_000);
+        assert!(e.fit_landing_occupied(&tree, &ready, Some(&c), end));
+        assert!(!e.same_landing(&ready));
+        assert_eq!(holds_on(&tree, a).unwrap().holds, first.holds);
+        let held = &e.carries[&a];
+        place(&mut c, 1_500_000);
+        e.fit_descent_clear(&tree, held, Some(&c), end, 0).unwrap();
+        assert!(c.remove(act.body));
+        assert!(e.fit_descent_clear(&tree, held, Some(&c), end, 0).is_err());
+    }
 
     #[test]
     fn i9397_the_return_notice_rechecks_the_current_obstruction() {
@@ -465,7 +664,7 @@ mod tests {
         let holds = holds_on(&tree, a).unwrap();
         let fit = Some((act.id, 5_000_000));
         let check = |e: &mut Engine, t: &Tree, now| {
-            e.judge_rest(t, &carry, now, fit, |p, live| {
+            e.judge_rest(t, &carry, now, fit, |_, p, live| {
                 p.release(live, now, carry.ground, None, HELD).map(|_| ())
             })
             .unwrap()
