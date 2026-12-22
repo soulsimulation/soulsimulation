@@ -30,6 +30,15 @@ fn p(x: i64, z: i64) -> Vec3 {
 
 /// A two-grip load with no assembly roles or joint rules.
 fn crate_entry() -> json::Value {
+    if std::env::var("PEN68").as_deref() == Ok("trunk") {
+        return json::parse(r#"{
+            "format":"souls-entry/1", "kind":"test:trunk", "owner":"thing",
+            "points":{"left":{"role":"grip","at_mm":[0,200,-1000]},"middle":{"role":"grip","at_mm":[0,200,0]},"right":{"role":"grip","at_mm":[0,200,1000]}},
+            "geometry":{"bounds_mm":[400,400,2000],"solids_mm":[[0,0,200,1000,0,0,400]]},
+            "motion":{"how":"two_hands"},"loose":{"ever":true}
+        }"#).unwrap();
+    }
+
     json::parse(
         r#"{
       "format":"souls-entry/1", "kind":"test:crate", "owner":"thing",
@@ -57,7 +66,15 @@ fn facts(d: &Path) -> String {
     ] {
         std::fs::copy(root.join(from), entries.join(to)).unwrap();
     }
-    std::fs::write(entries.join("crate.json"), crate_entry().to_json()).unwrap();
+    std::fs::write(
+        entries.join(if std::env::var("PEN68").as_deref() == Ok("trunk") {
+            "trunk.json"
+        } else {
+            "crate.json"
+        }),
+        crate_entry().to_json(),
+    )
+    .unwrap();
     let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
     let json::Value::Obj(top) = &mut f else {
         panic!("facts")
@@ -90,7 +107,33 @@ fn facts(d: &Path) -> String {
                     json::parse("[[0,0,300,1000,0,0,600,5,0]]").unwrap(),
                 ),
             ]));
+            if std::env::var("PEN68").as_deref() == Ok("simultaneous") {
+                things.push(json::Value::Obj(vec![
+                    ("id".into(), json::Value::s("trunk")),
+                    ("ref".into(), json::Value::s("crate@1")),
+                    ("def".into(), json::Value::s("crate@1")),
+                    ("parent".into(), json::Value::Null),
+                    (
+                        "pose".into(),
+                        json::Value::Arr([-36_000, 0, 32_000, 0].map(num).to_vec()),
+                    ),
+                    ("scale_ppm".into(), num(1_000_000)),
+                    ("name".into(), json::Value::s("trunk")),
+                    (
+                        "solids".into(),
+                        json::parse("[[0,0,300,1000,0,0,600,5,0]]").unwrap(),
+                    ),
+                ]));
+            }
         }
+    }
+    if std::env::var("PEN68").as_deref() == Ok("trunk") {
+        let t = f
+            .to_json()
+            .replace("test:crate", "test:trunk")
+            .replace("0,0,300,1000,0,0,600,5,0", "0,0,200,1000,0,0,400,5,0");
+        assert!(t.contains("0,0,200,1000,0,0,400,5,0"));
+        return t;
     }
     f.to_json()
 }
@@ -162,7 +205,12 @@ impl Case {
             .nodes
             .into_iter()
             .collect();
-        let w = seed_entries(&d, &text, 3, (-42, 35), Some(&d.join("entries")));
+        let simultaneous = std::env::var("PEN68").as_deref() == Ok("simultaneous");
+        let count = if simultaneous { 5 } else { 3 };
+        let w = seed_entries(&d, &text, count, (-42, 35), Some(&d.join("entries")));
+        if simultaneous {
+            static_creator(&w, creator(5).0);
+        }
         if short {
             short_walker(&w);
         }
@@ -178,7 +226,7 @@ impl Case {
             hands,
             nodes,
         };
-        for i in 0..3 {
+        for i in 0..count as usize {
             c.walk(i, p(-6 * M + i as i64 * 2 * M, 5 * M));
         }
         c
@@ -956,31 +1004,134 @@ fn pen_at(tag: &str, east: i64) -> (Case, Id, Vec3, Vec3) {
 fn pen_with(tag: &str, east: i64, more: &[(&str, Vec3, [i64; 2], i64)]) -> (Case, Id, Vec3, Vec3) {
     let at = p(0, 8 * M);
     let x = at.x + 4 * M;
+    let wall = if std::env::var("PEN68").as_deref() == Ok("wide") {
+        2150
+    } else {
+        1000
+    };
     let walls = [
         (
             "pen_north",
-            Vec3::new(x + 1_500_000, 0, at.z + M),
+            Vec3::new(x + 1_500_000, 0, at.z + wall * 1000),
             [1_050, 50],
         ),
         (
             "pen_south",
-            Vec3::new(x + 1_500_000, 0, at.z - M),
+            Vec3::new(x + 1_500_000, 0, at.z - wall * 1000),
             [1_050, 50],
         ),
-        ("pen_east", Vec3::new(x + 2_600_000, 0, at.z), [50, 1_050]),
+        (
+            "pen_east",
+            Vec3::new(x + 2_600_000, 0, at.z),
+            [50, wall + 50],
+        ),
     ];
-    let mut c = Case::new_with(tag, |d, text| {
-        let mut boxes: Vec<_> = walls
-            .iter()
-            .map(|(n, at, half)| (*n, *at, *half, 2000))
-            .collect();
-        boxes.extend_from_slice(more);
-        with_boxes(d, text, &boxes)
-    });
+    let mut c = Case::setup(
+        tag,
+        |d, text| {
+            let mut boxes: Vec<_> = walls
+                .iter()
+                .filter(|(n, _, _)| {
+                    *n != "pen_east" || std::env::var("PEN68").as_deref() != Ok("passage")
+                })
+                .map(|(n, at, half)| (*n, *at, *half, 2000))
+                .collect();
+            boxes.extend_from_slice(more);
+            with_boxes(d, text, &boxes)
+        },
+        std::env::var("PEN68").as_deref() == Ok("short"),
+    );
     let inside = Vec3::new(x + 1_500_000, 0, at.z);
-    c.walk(2, inside);
+    if std::env::var("PEN68").as_deref() == Ok("short") {
+        c.walk(2, Vec3::new(x - 6 * M, 0, at.z));
+    } else {
+        if std::env::var("PLAY42").as_deref() != Ok("other") {
+            c.walk(2, inside);
+        }
+    }
     let crew = c.crew("crate", at, &crate_entry());
-    c.carry(Vec3::new(east, 0, 0));
+    let then = std::time::Instant::now();
+    let mode = std::env::var("PLAY42").unwrap_or_default();
+
+    if matches!(mode.as_str(), "same" | "other" | "near") {
+        let old = c.at(0);
+        let goal = Vec3::new(old.x + east, 0, old.z);
+        c.hands[0].walk_to(c.w.ground, goal);
+        let seq = c.hands[0].sequence;
+        let report = c.process.as_ref().unwrap().line("P42 request", 10);
+        println!("P42 active {mode} {report}");
+        let before = c.at(2);
+        let shift = if mode == "near" { 600_000 } else { 1_200_000 };
+        if mode == "same" {
+            c.hands[0].walk_to(c.w.ground, goal);
+        } else {
+            c.hands[2].walk_to(c.w.ground, Vec3::new(before.x - shift, 0, before.z));
+        }
+        let first = socket_end(&mut c.hands[0].s);
+        let j = if mode == "same" { 0 } else { 2 };
+        let second = socket_end(&mut c.hands[j].s);
+        std::thread::sleep(Duration::from_millis(1550));
+        let terminal = trial42_seq(&c.w, &c.hands[0], seq);
+        let companion = trial42_terminal(&c.w, &c.hands[j]);
+        println!(
+            "P42 ended {mode} first={first:?} second={second:?} {before:?} now={:?}",
+            c.at(2)
+        );
+        assert_eq!(terminal.len(), 1);
+        assert_eq!(companion.len(), 1);
+        assert_eq!(terminal[0].kind, 2);
+        assert_eq!(companion[0].kind, 1);
+        if mode == "same" {
+            assert!(terminal[0].why.contains("claim-taken"));
+            assert!(distance(c.at(0), goal) < 50_000);
+        } else {
+            assert!(terminal[0].why.contains("release check incomplete"));
+            assert!(distance(before, c.at(2)) > shift - 50_000);
+            assert_eq!(where_is(&c.w, c.nodes["crate"]).0, Some(crew));
+            let retry = c.aim(0, old);
+            assert_eq!(retry.kind, 1);
+            println!("P42 retry {retry:?}");
+        }
+        return (c, crew, at, inside);
+    }
+    if mode == "lost" || mode == "deny" {
+        let old = c.at(0);
+        let result = c.aim(0, Vec3::new(old.x + east, 0, old.z));
+        println!("P42 refusal {result:?}");
+        let logged = trial42_terminal(&c.w, &c.hands[0]);
+        assert_eq!(logged.len(), 1);
+        assert_eq!(logged[0].why, result.why);
+        assert_ne!(result.kind, 1);
+        assert!(result.why.contains(if mode == "deny" {
+            "no checked place"
+        } else {
+            "release check incomplete"
+        }));
+        assert_eq!(where_is(&c.w, c.nodes["crate"]).0, Some(crew));
+        let mark = axes_of(&c.w, crew);
+        let feet = [c.at(0), c.at(1)];
+        std::thread::sleep(Duration::from_millis(350));
+        assert_eq!(axes_of(&c.w, crew), mark);
+        assert_eq!([c.at(0), c.at(1)], feet);
+        let retry = c.aim(0, old);
+        assert_eq!(retry.kind, 1);
+        let receipt = trial42_terminal(&c.w, &c.hands[0]);
+        assert_eq!(receipt.len(), 1);
+        assert_eq!(receipt[0].kind, 1);
+        println!("P42 recovered {retry:?}");
+    } else {
+        c.carry(Vec3::new(east, 0, 0));
+        let logged = trial42_terminal(&c.w, &c.hands[0]);
+        println!("P42 terminal {logged:?}");
+        assert_eq!(logged.len(), 1);
+        assert_eq!(logged[0].kind, 1);
+    }
+    println!(
+        "P42 duration {} {:?} {:?}",
+        then.elapsed().as_millis(),
+        c.at(0),
+        c.at(1)
+    );
     (c, crew, at, inside)
 }
 
@@ -2450,4 +2601,346 @@ fn i9359_an_interrupted_lift_from_a_served_checkpoint() {
                 && e.fields.get(&1) == Some(&crew.to_value())
                 && e.fields.get(&3) == Some(&Value::Text(Name::new("souls:released").unwrap())))
     );
+}
+#[test]
+fn i9360_narrow() {
+    let at = p(4 * M, 8 * M);
+    let case = std::env::var("PEN68").unwrap();
+    println!("R68 CASE {case}");
+    let rail = if case == "wide" { 2_150_000 } else { 600_000 };
+    let mut extras = vec![];
+    for (name, south) in [("rail_a", -1), ("rail_b", 1)] {
+        extras.push((
+            name,
+            Vec3::new(at.x - M, 0, at.z + south * rail),
+            [1550, 50],
+            500,
+        ));
+    }
+    for (name, south) in [("boundary_a", -1), ("boundary_b", 1)] {
+        extras.push((
+            name,
+            Vec3::new(at.x - M, 0, at.z + south * 1_950_000),
+            [1550, 50],
+            2000,
+        ));
+    }
+    if case == "turn" {
+        let mut c = Case::new("actual-turn");
+        let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+        for d in [[0, 0, -1_000_000i64], [1_000_000, 0, 0]] {
+            let goal = Value::Array(
+                d.map(|v| {
+                    u64::try_from(v).map_or_else(|_| Value::Nint(v.unsigned_abs() - 1), Value::Uint)
+                })
+                .to_vec(),
+            );
+            let ans = c.hands[0].act("carry:turn", crew, BTreeMap::from([(3, goal)]));
+            println!("R68 turn {d:?} {} {}", ans.kind, ans.why);
+            c.settle();
+        }
+        c.hands[0].send_to("life:leave", None, BTreeMap::new());
+        assert_eq!(socket_end(&mut c.hands[0].s).kind, 1);
+        let report = c.process.as_ref().unwrap().line("R68 done", 150);
+        println!("R68 receipt {report}");
+        return;
+    }
+    let (mut c, crew, _, inside) = pen_with(&format!("exit-{case}"), 4 * M, &extras);
+    let (held, _, _) = axes_of(&c.w, crew);
+    println!(
+        "M49 held={held:?} start={at:?} originally={inside:?}, observer={:?}",
+        c.at(2)
+    );
+    if matches!(
+        std::env::var("PLAY42").unwrap().as_str(),
+        "same" | "other" | "near"
+    ) {
+        return;
+    }
+    if std::env::var("TRY42").is_ok_and(|s| !s.is_empty()) {
+        let mode = std::env::var("PLAY42").unwrap_or_default();
+        let word = if mode == "lost" || mode == "deny" {
+            "P42 stop"
+        } else {
+            "P42 pass"
+        };
+        let result = c.process.as_ref().unwrap().line(word, 2);
+        println!("P42 checked {result}");
+        return;
+    }
+    if std::env::var("PLAY42").as_deref() == Ok("baseline") {
+        return;
+    }
+    if case == "clients" {
+        let souls = c.w.souls.clone();
+        let people: Vec<_> = souls.iter().map(|&s| body_of(&c.w, s)).collect();
+        let start = [c.at(0), c.at(1), c.at(2)];
+        let mut socket = connect_socket(&c.socket);
+        let mut frame = |n: usize| {
+            let bits: Vec<_> = souls
+                .iter()
+                .enumerate()
+                .map(|(i, s)| {
+                    let scope = replica::encode::to_hex(&s.scope().0);
+                    (format!("soul-{scope}-{}", s.counter()), i >= n)
+                })
+                .collect();
+            let f = worldd::away::frame(&bits, true);
+            socket
+                .write_all(&u32::try_from(f.len()).unwrap().to_be_bytes())
+                .unwrap();
+            socket.write_all(&f).unwrap();
+        };
+        frame(0);
+        std::thread::sleep(Duration::from_millis(300));
+        frame(1);
+        let report = c.process.as_ref().unwrap().line("R68 done", 60);
+        println!("R68 receipt {report}");
+        frame(2);
+        std::thread::sleep(Duration::from_secs(5));
+        let members = members_of(&c.w, crew);
+        let gone = logged(&c.w)
+            .iter()
+            .flat_map(|p| &p.effects)
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|e| e.name.as_str() == "souls:member-gone")
+            .count();
+        let (parent, _, at) = where_is(&c.w, c.nodes["crate"]);
+        let landed = parent == Some(c.w.ground);
+        println!(
+            "R68 two away members={} gone={gone} landed={landed} at={at:?} same={:?}",
+            members.len(),
+            (0..3)
+                .map(|i| c.at(i) == start[i] && body_of(&c.w, souls[i]) == people[i])
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(gone, 2);
+
+        assert!(landed);
+        let last = where_is(&c.w, c.nodes["crate"]);
+        c.restart();
+        assert_eq!(last, where_is(&c.w, c.nodes["crate"]));
+        assert_eq!(start, [c.at(0), c.at(1), c.at(2)]);
+        return;
+    }
+    if case == "short" {
+        let outside = Vec3::new(at.x - 6 * M, 0, at.z);
+        let moved = c.aim(2, inside);
+        assert_eq!(moved.kind, 1);
+        let answer = c.set_down(crew);
+        println!(
+            "R68 short entered {:?} blocked={} {}",
+            c.at(2),
+            answer.kind,
+            answer.why
+        );
+        assert_ne!(answer.kind, 1);
+        assert_eq!(where_is(&c.w, c.nodes["crate"]).0, Some(crew));
+        let report = c.process.as_ref().unwrap().line("R68 done", 30);
+        println!("R68 receipt {report}");
+        c.walk(2, outside);
+        let answer = c.set_down(crew);
+        println!("R68 short recovered {} {}", answer.kind, answer.why);
+        assert_eq!(answer.kind, 1);
+        return;
+    }
+    if case == "passage" || case == "wide" {
+        let out = if case == "passage" {
+            Vec3::new(at.x + 4 * M, 0, at.z)
+        } else {
+            Vec3::new(at.x - 3 * M, 0, at.z)
+        };
+        let result = c.aim(2, out);
+        println!(
+            "R68 held exit {} {:?} {:?}",
+            result.kind,
+            c.at(2),
+            result.why
+        );
+        if distance(c.at(2), inside) > 50000 {
+            if std::env::var("PLAY42").as_deref() != Ok("other") {
+                c.walk(2, inside);
+            }
+        }
+    }
+    c.hands[0].send_to("life:leave", None, BTreeMap::new());
+    assert_eq!(socket_end(&mut c.hands[0].s).kind, 1);
+    let report = c.process.as_ref().unwrap().line("R68 done", 180);
+    println!("R68 receipt {report}");
+}
+
+use replica::edit::wire::{VERB, parameters};
+use replica::edit::{Op, Ref, Spot};
+use replica::pose::{Quat, Support};
+use replica::world_model::Audience;
+fn static_creator(w: &Seeded, creator: Id) {
+    let path = w.dir.join("world.json");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let (fields, trailing) = text.rsplit_once('}').unwrap();
+    assert!(trailing.trim().is_empty());
+    std::fs::write(
+        path,
+        format!(
+            "{fields}, \"creator\": \"{}-{}\"}}",
+            replica::encode::to_hex(&creator.scope().0),
+            creator.counter()
+        ),
+    )
+    .unwrap();
+}
+fn creator(n: u8) -> (Id, Actor) {
+    let id = Id::new(Scope([n; 16]), 1).unwrap();
+    (id, Actor::Creator(id))
+}
+fn edit_batch_intent(
+    w: &Seeded,
+    actor: Actor,
+    sequence: u64,
+    planned: u64,
+    ops: Vec<Op>,
+) -> Vec<u8> {
+    let i = Intent {
+        actor,
+        verb: Name::new(VERB).unwrap(),
+        target: None,
+        parameters: parameters(&ops),
+        sequence,
+        basis: basis(w.root.scope(), planned),
+        expiry: i64::MAX,
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: None,
+        body: None,
+        reflex: false,
+    };
+    encode(&i.to_value()).unwrap()
+}
+fn on_ground(w: &Seeded, rules: &replica::tree::Rules, kind: &str, (x, z): (i64, i64)) -> Op {
+    let kind = rules
+        .kinds
+        .keys()
+        .find(|k| k.starts_with(&format!("{kind}@")))
+        .unwrap_or_else(|| panic!("the kind {kind}"))
+        .clone();
+    Op::Place {
+        name: 1,
+        kind: Name::new(&kind).unwrap(),
+        parent: Ref::Node(w.ground),
+        at: Spot {
+            slot: None,
+            position: Vec3::new(x, 0, z),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: w.ground,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    }
+}
+
+fn changer(c: &Case) -> Got {
+    let (copy, rules) = served_copy(&c.w);
+    let where_to = p(8 * M, 6 * M);
+    let op = on_ground(&c.w, &rules, "test:crate", (where_to.x, where_to.z));
+    let b = edit_batch_intent(&c.w, creator(5).1, 1, copy.version(), vec![op]);
+    let mut sock = connect_socket(&c.socket);
+    sock.set_read_timeout(Some(Duration::from_secs(25)))
+        .unwrap();
+    sock.write_all(&u32::try_from(b.len()).unwrap().to_be_bytes())
+        .unwrap();
+    sock.write_all(&b).unwrap();
+    socket_end(&mut sock)
+}
+#[test]
+fn i9418_simultaneous() {
+    let mut c = Case::new("simultaneous");
+
+    let first = c.crew("crate", p(0, 8 * M), &crate_entry());
+    for i in 0..2 {
+        c.hands.swap(i, i + 2);
+        c.w.souls.swap(i, i + 2);
+    }
+    let second = c.crew("trunk", p(0, 2 * M), &crate_entry());
+    for i in 0..2 {
+        c.hands.swap(i, i + 2);
+        c.w.souls.swap(i, i + 2);
+    }
+    let before = [c.at(0), c.at(2), c.at(4)];
+    for (i, at) in [0, 2, 4].into_iter().zip(before) {
+        c.hands[i].walk_to(c.w.ground, Vec3::new(at.x + 5 * M, 0, at.z));
+    }
+    std::thread::sleep(Duration::from_millis(800));
+    let at = [c.at(0), c.at(2), c.at(4)];
+    let t = Instant::now();
+    let got = changer(&c);
+    let after = [c.at(0), c.at(2), c.at(4)];
+    println!(
+        "R18 edit {:?} time_ms={} initial={before:?} feet={at:?} after={after:?}",
+        got,
+        t.elapsed().as_millis()
+    );
+    for i in [0, 2, 4] {
+        let answer = socket_end(&mut c.hands[i].s);
+        assert_eq!(answer.kind, 1, "walk {i} {answer:?}");
+    }
+    let walks = [c.at(0), c.at(2), c.at(4)];
+    assert!(
+        walks
+            .iter()
+            .zip(before)
+            .all(|(b, a)| distance(*b, a) > 4 * M)
+    );
+    for (i, crew) in [(1, first), (3, second)] {
+        c.hands[i].send_to("carry:set-down", Some(crew), BTreeMap::new());
+    }
+    c.hands[4].walk_to(c.w.ground, p(-5 * M, 5 * M));
+    let t = Instant::now();
+    for i in [1, 3, 4] {
+        let answer = socket_end(&mut c.hands[i].s);
+        println!("R18 done {i} {answer:?} ms={}", t.elapsed().as_millis());
+        assert_eq!(answer.kind, 1, "answer {i} {answer:?}");
+    }
+    let poses = ["crate", "trunk"].map(|k| where_is(&c.w, c.nodes[k]));
+    assert!(poses.iter().all(|p| p.0 == Some(c.w.ground)));
+    let feet = (0..5).map(|i| c.at(i)).collect::<Vec<_>>();
+    c.restart();
+    assert_eq!(
+        poses,
+        ["crate", "trunk"].map(|k| where_is(&c.w, c.nodes[k]))
+    );
+    assert_eq!(feet, (0..5).map(|i| c.at(i)).collect::<Vec<_>>());
+    println!("R18 poses={poses:?} walking={walks:?} after={feet:?}");
+    assert_eq!(got.kind, 1, "edit {got:?}");
+}
+
+fn trial42_terminal(w: &Seeded, hand: &Hand) -> Vec<Got> {
+    trial42_seq(w, hand, hand.sequence)
+}
+fn trial42_seq(w: &Seeded, hand: &Hand, seq: u64) -> Vec<Got> {
+    let actor = Value::Map(BTreeMap::from([
+        (1, Value::Uint(1)),
+        (2, hand.soul.to_value()),
+    ]));
+    let key = Value::Bytes(replica::encode::encode(&actor).unwrap());
+    logged(w)
+        .iter()
+        .flat_map(|p| match p.rest.get(&answers::ANSWERED) {
+            Some(Value::Array(rows)) => rows.as_slice(),
+            _ => &[],
+        })
+        .filter_map(|row| {
+            let Value::Map(row) = row else {
+                return None;
+            };
+            if row.get(&1) != Some(&key) || row.get(&2) != Some(&Value::Uint(seq)) {
+                return None;
+            }
+            let Value::Bytes(frame) = row.get(&4)? else {
+                panic!("missing reply")
+            };
+            (!answers::is_progress(frame)).then(|| read_answer(&decode(frame).unwrap().value))
+        })
+        .collect()
 }
