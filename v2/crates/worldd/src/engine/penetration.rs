@@ -174,4 +174,38 @@ mod tests {
         }
         assert_eq!(normal([i128::MAX; 3], [i128::MAX; 3]), None);
     }
+
+#[test]
+fn i9386_cost() {
+    use std::hint::black_box;
+    let turn=Quat::new(929_887_697, 309_962_566, 309_962_566, 309_962_566).unwrap();
+    let a=corners(Vec3::new(0,51000,0),Vec3::new(25500,51000,1371500),Vec3::ZERO,turn).unwrap();
+    let b=corners(Vec3::ZERO,Vec3::new(50000,50000,50000),Vec3::ZERO,Quat::IDENTITY).unwrap();
+    let bench=|what:&str,p:&Points,q:&Points| {
+        let hit=intersects(p,q).unwrap();
+        let mut times=Vec::new();
+        for _ in 0..1000{
+            let start=std::time::Instant::now();
+            let got=intersects(black_box(p),black_box(q));
+            times.push(start.elapsed().as_nanos());
+            assert_eq!(got,Some(hit));
+        }
+        times.sort();
+        println!("COST-NANO {what} hit={hit} p50={} p95={} max={}",times[500],times[950],times[999]);
+    };
+    bench("full",&a,&a);
+    bench("level",&b,&b);
+    let [w,_,x,_]=Quat::from_yaw_mdeg(45000).unwrap().parts();
+    let beam=corners(Vec3::ZERO,Vec3::new(25000,51000,1371000),Vec3::ZERO,Quat::new(w,x,0,0).unwrap()).unwrap();
+    for (name,d) in [("gap",1),("touch",0),("intersect",-1)]{
+        let [lo,hi]=[beam[0],beam[4]];
+        let z=(lo.z+hi.z)/2;
+        let mut y=-500_000;
+        while !intersects(&beam,&b.map(|p|Vec3::new(p.x,p.y+y,z))).unwrap(){y+=1000;}
+        while intersects(&beam,&b.map(|p|Vec3::new(p.x,p.y+y,z))).unwrap(){y-=1;}
+        let post=b.map(|p|Vec3::new(p.x,p.y+y-d,z));
+        bench(name,&beam,&post);
+        bench(&format!("{name}-other-first"),&post,&beam);
+    }
+}
 }

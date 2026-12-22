@@ -2820,6 +2820,17 @@ fn outside_carries(
     if !e.active_loads() || !engine::changes_material(effects) {
         return Ok(());
     }
+    let mut times=Vec::new();
+    if std::env::var("PROBE").is_ok_and(|v|v.starts_with("busy")||v=="held"){for _ in 0..1000 {
+        let start=std::time::Instant::now();
+        let mut preview=live.frozen();
+        applied(&mut preview,effects.to_vec()).map_err(edit_lowering)?;
+        let got=std::hint::black_box(e.clear_of_loads(live.tree(), preview.tree(),effects));
+        times.push(start.elapsed().as_nanos());
+        drop(got);
+    }
+    times.sort();
+    eprintln!("COST-GUARD p50={} p95={} max={}",times[500],times[950],times[999]);}
     let mut preview = live.frozen();
     applied(&mut preview, effects.to_vec()).map_err(edit_lowering)?;
     e.clear_of_loads(live.tree(), preview.tree(), effects)
