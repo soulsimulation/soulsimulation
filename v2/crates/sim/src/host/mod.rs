@@ -2461,6 +2461,7 @@ impl Runner {
             }
             let denied=self.guard_order_inputs(town,&walkers,&mut steps);
             for (_,reason) in &denied { eprintln!("DEPTH refused {reason}"); }
+            for (id,_,inp) in &steps.controls {eprintln!("DEPTH SAFE {} {} {} {}",at/50000,id.counter(),inp.velocity.x,inp.velocity.z);}
             orders.finish(&mut self.controller,&steps,at);
         }
         refused.extend(hand_on_threads(&staged, &mut self.controller, self.threads));

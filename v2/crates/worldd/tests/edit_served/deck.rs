@@ -2475,13 +2475,19 @@ fn i9404_pickup() {
         ],
         "Souls 3 and 4 to a 2x4's ends",
     );
-    if std::env::var_os("VISITOR").is_some(){k.walk(&[(4,Bay::at(2300,dz))],"walker on the route");}
+    if std::env::var_os("VISITOR").is_some() && std::env::var_os("NEAR").is_none(){k.walk(&[(4,Bay::at(2300,dz))],"walker on the route");}
     let c = k.crew(2, &[3]);
     let got = k.act(2, "part:take", c, j);
     k.ok(got, "a 2x4 taken");
     println!("PICK {}", world_tick(&k.w));
     if std::env::var_os("SETTLE").is_some() {
         pass(&k.w, Duration::from_secs(2));
+    }
+    if let Ok(near)=std::env::var("NEAR"){
+        let x=mirror()*FED_PILE + place - 500 * mirror();
+        let z=dz+near.parse::<i64>().unwrap();
+        k.walk(&[(4,Bay::at(x,z))],"visitor beside one carrier");
+        println!("NEAR {} {} {}",world_tick(&k.w),x,z);
     }
     let FROM = std::env::var("CASE")
         .unwrap()
@@ -2493,6 +2499,11 @@ fn i9404_pickup() {
     if std::env::var_os("FIRST").is_some(){orders.reverse();}
     for (n, x) in orders {
         k.hands[n].walk_to(k.w.ground, Bay::at(x, dz+std::env::var("DZ").ok().and_then(|n|n.parse::<i64>().ok()).unwrap_or(0)));
+    }
+    if std::env::var_os("CLEAR").is_some(){
+        pass(&k.w,Duration::from_millis(1200));
+        k.walk(&[(4,Bay::at(mirror()*7000,-3500))],"visitor walks away");
+        println!("CLEAR {}",world_tick(&k.w));
     }
     if let Ok(edge) = std::env::var("CUT") {
         pass(&k.w, Duration::from_millis(600));
