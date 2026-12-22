@@ -42,7 +42,7 @@ use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::pose::{Frame, Pose, Support, Vec3};
 use replica::rules::json::Value as Json;
-use replica::tree::Rules;
+use replica::tree::{Rules, Tree};
 use replica::world_model::{Kind, plain};
 use sim::edit::safety::Who;
 use sim::ground::Versions;
@@ -980,6 +980,9 @@ pub struct Taken {
 pub struct Committed {
     pub part: Arc<Part>,
     pub map: Option<Rebuilt>,
+    /// #9369: the map of a load the world already had there: its part is in no log, so no version tells whether the
+    /// town holds it, and it moves the town's version on by nothing.
+    pub late: bool,
 }
 
 /// The authoritative map's immutable preparation input. Basis clones only its existing shared handles.
@@ -1075,6 +1078,17 @@ impl PreparedMaps {
         Self::prepare_rebuilt(copy, part, source, movers, None)
     }
 
+    /// The same preparation on a tree that is not the published copy's (#9369: the checker's own town's).
+    pub fn prepare_on(
+        tree: &Tree,
+        header: &replica::effects::Header,
+        part: Arc<Part>,
+        source: &MapBasis,
+        movers: &[sim::controller::BuildBasis],
+    ) -> Result<Self, replica::edit::Refused> {
+        Self::rebuilt_on((tree, header), part, source, movers, None)
+    }
+
     /// The ground for `part`: `kept` when the plan's guard already built it (#3743), else built here; then the rebinds.
     fn prepare_rebuilt(
         copy: &Replica,
@@ -1083,11 +1097,21 @@ impl PreparedMaps {
         movers: &[sim::controller::BuildBasis],
         kept: Option<Rebuilt>,
     ) -> Result<Self, replica::edit::Refused> {
+        Self::rebuilt_on((copy.tree(), copy.header()), part, source, movers, kept)
+    }
+
+    fn rebuilt_on(
+        (tree, header): (&Tree, &replica::effects::Header),
+        part: Arc<Part>,
+        source: &MapBasis,
+        movers: &[sim::controller::BuildBasis],
+        kept: Option<Rebuilt>,
+    ) -> Result<Self, replica::edit::Refused> {
         let rebuilt = match kept {
             Some(r) => r,
             None => sim::edit::safety::cut(
-                &mut copy.tree().frozen(),
-                copy.header(),
+                &mut tree.frozen(),
+                header,
                 source.ground,
                 &source.stamp,
                 &source.basis,
@@ -1288,8 +1312,25 @@ impl Moving {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .parts
-            .push(Committed { part, map });
+            .push(Committed {
+                part,
+                map,
+                late: false,
+            });
         self.2.fetch_max(version, Ordering::Release);
+    }
+
+    /// Clock thread: the walkers' map caught up with a load let go without one (#9369), as `part` puts it there.
+    pub fn caught_up(&self, part: Arc<Part>, map: Option<Rebuilt>) {
+        self.1
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .parts
+            .push(Committed {
+                part,
+                map,
+                late: true,
+            });
     }
 
     /// The version after the last edit committed: a copy at least as new holds every edit.
@@ -1429,15 +1470,16 @@ impl TownCopy {
         let committed = std::mem::take(&mut self.pending);
         let mut whole = !matches!(&self.built, Some((_, g, _)) if *g == ground);
         if let Some((at, _, Some(town))) = &mut self.built {
-            for Committed { part: p, map } in committed {
-                if after(&p) <= *at {
+            for Committed { part: p, map, late } in committed {
+                if after(&p) <= *at && !late {
                     continue;
                 }
+                let held = if late { *at } else { after(&p) };
                 // The ground prepared for the edit, as the walkers' town installs it (#3743).
                 if let Some(r) = map
                     && town.install(r, &p).is_ok()
                 {
-                    *at = after(&p);
+                    *at = held;
                     continue;
                 }
                 // The town's tree has the edits, not what else the world wrote between them: the edit's entries are
@@ -1459,7 +1501,7 @@ impl TownCopy {
                     whole = true;
                     break;
                 }
-                *at = after(&p);
+                *at = held;
             }
         }
         if whole {

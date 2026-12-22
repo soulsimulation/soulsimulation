@@ -1,0 +1,147 @@
+// #9369: a load let go with nobody left to wait for its map is on the walkers' map soon after, as a restart has it.
+
+/// Souls `order` leave the world one after the other, the second while the first one's landing is out to be judged.
+fn both_retire(c: &mut Case, order: [usize; 2]) {
+    c.hands[order[0]].send_to("life:leave", None, BTreeMap::new());
+    let process = c.process.as_ref().unwrap();
+    process.line("worldd: carry.landing-judged", 20);
+    c.hands[order[1]].send_to("life:leave", None, BTreeMap::new());
+    for i in order {
+        let got = socket_end(&mut c.hands[i].s);
+        assert_eq!(got.kind, 1, "Soul {i} leaves the world: {got:?}");
+    }
+}
+
+/// The load is on the walkers' map, which is the one a start builds of the world as it is.
+fn mapped(c: &Case) {
+    let process = c.process.as_ref().unwrap();
+    let same = process.line("worldd: test-map ", 30);
+    assert!(same.contains(" differ=0 "), "live and restarted: {same}");
+    assert!(!same.contains(" shut=0 "), "the load shuts ground: {same}");
+    process.line("worldd: carry.map-installed", 5);
+}
+
+/// Soul 2 alone goes on after a restart: the carriers have left the world.
+fn restart_stranger(c: &mut Case) {
+    let sequence = c.hands[2].sequence;
+    c.process.take();
+    let process = serve_with(&c.w, &c.socket, None);
+    process.line("listening ", 120);
+    c.process = Some(process);
+    c.hands[2] = Hand {
+        sequence,
+        ..Hand::new(&c.socket, &c.w, c.w.souls[2])
+    };
+    std::thread::sleep(Duration::from_millis(1300));
+}
+
+/// The nearest Soul 2's middle came to a load of half sizes `half` lying at `lies`, in the rows from part `first` on.
+fn nearest(c: &Case, first: usize, half: [i64; 2], lies: (Vec3, Vec3, Vec3)) -> i64 {
+    let body = body_of(&c.w, c.w.souls[2]);
+    let mut near = i64::MAX;
+    for part in logged(&c.w).iter().skip(first) {
+        let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) else {
+            continue;
+        };
+        for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+            if id == body {
+                let (at, ax, az) = lies;
+                let d = (pose.position.x - at.x, pose.position.z - at.z);
+                let along = |a: Vec3| {
+                    ((i128::from(d.0) * i128::from(a.x) + i128::from(d.1) * i128::from(a.z))
+                        / i128::from(M)) as i64
+                };
+                let x = (along(ax).abs() - half[0]).max(0);
+                let z = (along(az).abs() - half[1]).max(0);
+                near = near.min((x * x + z * z).isqrt());
+            }
+        }
+    }
+    near
+}
+
+/// Soul 2 walks from one side of the load to the other and never through it, on the live map and after a restart,
+/// which moves neither.
+fn walks_round(c: &mut Case, load: &str, half: [i64; 2]) {
+    let lies = axes_of(&c.w, c.nodes[load]);
+    let (parent, slot, at) = where_is(&c.w, c.nodes[load]);
+    assert_eq!((parent, slot), (Some(c.w.ground), None));
+    let far = Vec3::new(at.x + 3 * M, 0, at.z);
+    let near = Vec3::new(at.x - 3 * M, 0, at.z);
+    let room = sim::ground::HUMAN_RADIUS * 1000 - 5_000;
+    let first = logged(&c.w).len();
+    c.walk(2, far);
+    let came = nearest(c, first, half, lies);
+    assert!(came >= room, "live: {came} um from the load");
+    let stood = c.at(2);
+    restart_stranger(c);
+    assert_eq!(axes_of(&c.w, c.nodes[load]), lies, "the load lies as it lay");
+    assert_eq!(c.at(2), stood, "nobody was moved");
+    let first = logged(&c.w).len();
+    c.walk(2, near);
+    let came = nearest(c, first, half, lies);
+    assert!(came >= room, "restarted: {came} um from the load");
+}
+
+#[test]
+fn i9369_a_crate_two_retiring_carriers_let_go_is_walked_round_in_either_order() {
+    for order in [[0, 1], [1, 0]] {
+        let mut c = Case::new("map-owed");
+        c.crew("crate", p(0, 8 * M), &crate_entry());
+        c.carry(Vec3::new(4 * M, 0, 0));
+        c.walk(2, p(M, 8 * M));
+        both_retire(&mut c, order);
+        mapped(&c);
+        walks_round(&mut c, "crate", [300_000, M]);
+    }
+}
+
+/// Another load, of another size and family.
+#[test]
+fn i9369_a_trunk_two_retiring_carriers_let_go_is_walked_round() {
+    let entry = json::parse(
+        r#"{
+        "format":"souls-entry/1","kind":"test:trunk","owner":"thing",
+        "points":{
+            "a":{"role":"grip","at_mm":[0,250,-800]},
+            "b":{"role":"grip","at_mm":[0,250,800]}
+        },
+        "geometry":{"bounds_mm":[400,500,1600],"solids_mm":[[0,0,200,800,0,0,500]]},
+        "motion":{"how":"two_hands"},"loose":{"ever":true}
+    }"#,
+    )
+    .unwrap();
+    let at = p(-4 * M, 8 * M);
+    let mut c = Case::new_with("map-owed-trunk", |d, text| {
+        let facts = with_boxes(d, text, &[("trunk", at, [200, 800], 500)]);
+        std::fs::write(d.join("entries/trunk.json"), entry.to_json()).unwrap();
+        facts
+    });
+    c.crew("trunk", at, &entry);
+    c.carry(Vec3::new(4 * M, 0, 0));
+    c.walk(2, p(-3 * M, 8 * M));
+    both_retire(&mut c, [0, 1]);
+    mapped(&c);
+    walks_round(&mut c, "trunk", [200_000, 800_000]);
+}
+
+/// The crate across the pen's only way out would shut the stranger in. Its map waits, named, and nobody is moved. The
+/// stranger still gets out, and then the map is installed.
+#[test]
+fn i9369_a_map_that_would_shut_a_soul_in_waits_until_it_is_out() {
+    for order in [[0, 1], [1, 0]] {
+        let (mut c, _, at, inside) = pen("map-owed-pen");
+        both_retire(&mut c, order);
+        let said = c.process.as_ref().unwrap().line("worldd: carry.map-owed", 20);
+        assert!(said.contains("edit.would-cut-off"), "why: {said}");
+        std::thread::sleep(Duration::from_secs(1));
+        assert_eq!(c.at(2), inside, "nobody was moved");
+        c.walk(2, Vec3::new(at.x, 0, at.z));
+        mapped(&c);
+        let lies = axes_of(&c.w, c.nodes["crate"]);
+        let first = logged(&c.w).len();
+        let got = c.aim(2, inside);
+        let came = nearest(&c, first, [300_000, M], lies);
+        assert!(came >= sim::ground::HUMAN_RADIUS * 1000 - 5_000, "{got:?}: {came}");
+    }
+}
