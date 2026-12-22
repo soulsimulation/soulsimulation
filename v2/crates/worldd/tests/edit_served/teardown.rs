@@ -822,8 +822,40 @@ fn a_part_put_with_no_clear_way_is_refused_naming_what_it_would_pass_through_and
             .contains("it would be fed with the crew's node at"),
         "the refusal says where it would be fed from: {got:?}"
     );
+    let before=logged(&k.w).len();
     k.leave(2, c);
     k.leave(3, c);
+    let (live,_) = served_copy(&k.w);
+    let mut copy = replica::apply::Replica::start(live.header().stored()).unwrap();
+    let mut last=None;
+    for (i,p) in logged(&k.w).iter().enumerate(){
+        copy.apply(p).unwrap();
+        if i+1<before {continue;}
+        let t=copy.tree();
+        let at=p.effects.last().unwrap().envelope.at;
+        let h=worldd::engine::holds_on(t,c);
+        let pos=t.handle(c).and_then(|h|t.node(h)).and_then(|n|n.place()).map(|p|p.position);
+        if pos!=last || i+1==before {
+            println!("AX {at} {pos:?} {:?}",h.map(|g|(g.phase,g.holds.iter().map(|q|q.body.counter()).collect::<Vec<_>>())));
+            last=pos;
+        }
+        for e in p.effects.iter().filter(|e|e.envelope.node==c){
+            for ev in e.events.iter().flatten(){
+                let n=ev.name.as_str();
+                if n.contains("grip")||n.contains("track")||n.contains("left")||n.contains("down"){
+                    println!("EV {} {} {} {:?} {:?} {:?}",e.envelope.sequence,e.envelope.at,n,ev.fields.get(&3),ev.fields.get(&4),ev.fields.get(&5));
+                }
+            }
+        }
+    }
+    let t=copy.tree();
+    let g=t.handle(k.w.ground).unwrap();
+    let fixed=sim::activity::carry::Fixed::of(t,k.w.ground).unwrap();
+    let rows=sim::ground::scene::solids_under(t,t.handle(j).unwrap(),g).unwrap();
+    println!("REST {:?}",rows);
+    for solid in rows {
+        println!("BORNE {} by {:?}",sim::activity::carry::borne_at_top(&fixed,solid.y0,solid.ring), fixed.quads.iter().zip(&fixed.heights).filter(|(_,h)|h[1]==solid.y0).take(4).collect::<Vec<_>>());
+    }
     assert_eq!(
         where_is(&k.w, j).0,
         Some(k.w.ground),
