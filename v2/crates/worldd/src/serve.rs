@@ -5356,7 +5356,8 @@ fn serve(args: &[String]) -> R<()> {
     // stream's first flush, which "listening" waits for, is its records (#6999).
     if test_clock {
         let (done, ran) = std::sync::mpsc::channel();
-        let _ = world.events.send(answers::Event::RunTo { tick: 0, done });
+        let tick=std::env::var("TEST_FIRST_TICK").map(|x|x.parse().unwrap()).unwrap_or(0);
+        let _ = world.events.send(answers::Event::RunTo { tick, done });
         let _ = ran.recv();
     }
     stamp("replay");
