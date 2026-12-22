@@ -2311,6 +2311,12 @@ fn feed_out(
     use crate::assembly::{Carrier, PLACED};
     // Why the first way tried is not one, for the refusal of a part with no way out at all.
     let mut why: Option<String> = None;
+    eprintln!(
+        "PROBE9353 ordinary feed check {} {:?} {:?}",
+        show(part),
+        f,
+        k
+    );
     let pose = (|| {
         let x =
             sim::ground::scene::xform_to(tree, tree.handle(part)?, tree.handle(ground)?).ok()?;
@@ -2458,6 +2464,13 @@ fn feed_out(
             }
             match missed {
                 None => {
+                    eprintln!(
+                        "PROBE9353 fed plan {} seat {:?} slide {:?} end {:?} legs swept",
+                        show(part),
+                        t.from.0,
+                        start.0,
+                        t.to.0
+                    );
                     return Ok(Some(FedOut {
                         ends: (fv, kv),
                         fed,
@@ -2475,6 +2488,12 @@ fn feed_out(
             }
         }
     }
+    eprintln!(
+        "PROBE9353 feed result {} placed {:?} why {:?}",
+        show(part),
+        told.as_ref().map(|t| t.2),
+        why
+    );
     match (told, why) {
         (Some((_, n, placed)), _) => Err((Some(n), String::new(), placed)),
         (None, Some(why)) => Err((None, why, 0)),
@@ -2793,7 +2812,11 @@ fn way_out(
         // A planned way out (more than one leg, or held off its carriers' middle) has not yet run on a served world:
         // until it has (#9169) it is taken only where the world refuses; elsewhere the part goes straight, as before,
         // and the world says so.
-        Ok(way) if (way.legs.len() > 1 || way.held) && !crate::assembly::way_refuses() => {
+        Ok(way)
+            if (way.legs.len() > 1 || way.held)
+                && !joined_take
+                && !crate::assembly::way_refuses() =>
+        {
             let words = match way.held {
                 true => {
                     "goes straight: its way out held off its carriers' middle is not taken here"
@@ -5859,7 +5882,7 @@ impl Engine {
                                 // #9169: where the world refuses a part with no clear way, its carriers are
                                 // judged where they stand, hands on the part before it moves: nobody is stepped
                                 // anywhere first.
-                                Ok(_) if crate::assembly::way_refuses() => (f, k),
+                                Ok(_) if joined_take || crate::assembly::way_refuses() => (f, k),
                                 Ok((t, _)) => {
                                     let (len, (dx, dz)) =
                                         (apart(f, k).max(1), (f.x - k.x, f.z - k.z));
@@ -5992,7 +6015,7 @@ impl Engine {
                         )
                     };
                     let feeds_out = a.verb == Verb::Unseat
-                        && crate::assembly::way_refuses()
+                        && (joined_take || crate::assembly::way_refuses())
                         && beside.is_empty();
                     let mut fed_out = None;
                     if feeds_out
@@ -6060,6 +6083,31 @@ impl Engine {
                         }
                     };
                     hands_free(c, &tree, &self.rules, part, needs(&check.carriers))?;
+                    if joined_take {
+                        eprintln!(
+                            "PROBE9353 admitted {} {} from {:?} to {:?}",
+                            show(part),
+                            now,
+                            check.from.0,
+                            check.to.0
+                        );
+                        for h in &check.carriers {
+                            let actual = c.body(h.body).unwrap().pose.position;
+                            let grip = check
+                                .from
+                                .0
+                                .plus(check.from.1.rotate(h.grip).unwrap())
+                                .unwrap();
+                            eprintln!(
+                                "PROBE9353 {} at {:?} grip {:?} reach {}",
+                                show(h.body),
+                                actual,
+                                grip,
+                                apart(actual, grip)
+                            );
+                        }
+                    }
+
                     // #9169: each carrier reaches its grip where the part is seated before it moves; one who does
                     // not is told where to stand, as a take tells it.
                     if a.verb == Verb::Unseat
