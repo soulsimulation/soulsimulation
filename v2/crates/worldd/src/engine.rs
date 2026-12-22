@@ -814,6 +814,40 @@ impl sim::controller::Joint for CarryJoint<'_> {
         };
         match joint_step(carry, at, (f, k), fixed) {
             None => {
+                if let Some(Ok(next)) = &sample
+                    && !carry.lifting()
+                    && !carry.lowering()
+                {
+                    for id in ends {
+                        let pair = path(id)
+                            .unwrap()
+                            .map(|b| feet_on(live, ground, &b).unwrap());
+                        let previous = holders_stand(controller, [(id, pair[0])].iter())[0];
+                        let current = holders_stand(controller, [(id, pair[1])].iter())[0];
+                        use sim::activity::carry::clear::{depth, meets};
+                        let delta = pair[1].minus(pair[0]).unwrap();
+                        let relative = (next[1].0.minus(delta).unwrap(), next[1].1);
+                        let worse = meets(&carry.load, &[next[0], relative], &[previous])
+                            .unwrap()
+                            .is_some();
+                        let before = depth(&carry.load, next[0], &previous).unwrap();
+                        let after = depth(&carry.load, next[1], &current).unwrap();
+                        if delta != Vec3::ZERO || next[0] != next[1] {
+                            eprintln!(
+                                "CHECK step {} {} {} {} {} {} {} {} {}",
+                                at / 50000,
+                                id.counter(),
+                                pair[1].x,
+                                pair[1].z,
+                                delta.x,
+                                delta.z,
+                                before,
+                                after,
+                                worse
+                            );
+                        }
+                    }
+                }
                 let sweep = sample
                     .and_then(Result::ok)
                     .and_then(|poses| carry_room::Sweep::held(self.live, carry, poses));
@@ -8270,6 +8304,41 @@ impl Engine {
     /// The engine's part of a tick at `now`: its due timers (a leave let go, an offer or a pair lapsed), then one
     /// sample of each carry between its carriers, checked against the fixed geometry of its ground as the walkers'
     /// ground `versions` have it (0.135 C7).
+    pub fn departures_trace(&self, live: &Tree, c: &Controller, now: Micros) {
+        for (&crew, carry) in &self.carries {
+            if carry.lifting() {
+                continue;
+            }
+            let Some((pos, q)) = carry
+                .hoist
+                .map(|h| h.at)
+                .or_else(|| carry.track.last().map(|t| (t.1, t.2)))
+            else {
+                continue;
+            };
+            if let Some(ms) = self.activities.members(crew) {
+                for m in ms {
+                    let Some(feet) = c.body(m.body).and_then(|b| feet_on(live, carry.ground, b))
+                    else {
+                        continue;
+                    };
+                    let h = holders_stand(c, [(m.body, feet)].iter())[0];
+                    let d = sim::activity::carry::clear::depth(&carry.load, (pos, q), &h).unwrap();
+                    eprintln!(
+                        "CHECK actual {} {} {} {} {} {} {} {}",
+                        now / 50000,
+                        m.body.counter(),
+                        feet.x,
+                        feet.z,
+                        pos.x,
+                        pos.z,
+                        d,
+                        carry.lowering()
+                    );
+                }
+            }
+        }
+    }
     pub fn tick(
         &mut self,
         live: &Tree,
