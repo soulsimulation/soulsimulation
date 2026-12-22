@@ -1763,6 +1763,47 @@ pub(crate) mod support_tests {
     }
 
     #[test]
+    fn i9357_final_retirement_requires_a_verified_rest() {
+        let tilt = Quat::new(929_887_697, 309_962_566, 309_962_566, 309_962_566).unwrap();
+        for (q, can_land) in [(tilt, false), (Quat::IDENTITY, true)] {
+            let (mut e, tree, _, act) = board_fixture(None, 400_000, 0, 0, true);
+            let key = act.target.unwrap();
+            let mut carry = e.carries.remove(&key).unwrap();
+            let requested = Some((act.id, act.soul));
+            let mut from = carry.track.last().unwrap().1;
+            from.y = 2_000_000;
+            carry.track.clear();
+            let ground = carry.ground;
+            carry
+                .release(
+                    &tree,
+                    6_000_000,
+                    ground,
+                    Some(((from, q), Some(0))),
+                    "souls:world-restarted",
+                )
+                .unwrap()
+                .unwrap();
+            carry.hoist.as_mut().unwrap().by = requested;
+            let h = carry.hoist.unwrap();
+            e.answering.insert(key, act.id);
+            let rest =
+                e.retirement_rest(&Controller::new(), &tree, &mut carry, 6_050_000, None, true);
+            assert_eq!(rest.map(|r| r.0), can_land.then_some([0, 0]));
+            if !can_land {
+                assert_eq!(carry.hoist.unwrap().at, h.at);
+                e.retirement_reply(&tree, &carry, Some(h), false);
+                assert_eq!(e.interrupted_landings.len(), 1);
+                let (id, soul, why) = &e.interrupted_landings[0];
+                assert_eq!((*id, *soul), (act.id, act.soul));
+                assert_eq!(why.name, "act.interrupted");
+                assert!(why.detail.contains("unsupported"));
+                assert!(!e.answering.contains_key(&key));
+            }
+        }
+    }
+
+    #[test]
     fn i9357_a_late_landing_does_not_consume_its_replacement() {
         let (mut e, mut tree, _, act) = fixture(None, 400_000);
         let key = act.target.unwrap();

@@ -98,7 +98,6 @@ impl Engine {
         retiring: Option<Retirement<'_>>,
         was_lowering: bool,
     ) -> Option<([i64; 2], &'static str)> {
-        use sim::activity::carry::outline_at;
         let ground = carry.ground;
         let here = carry.lowering_here()?;
         let (at, Some(level)) = here else { return None };
@@ -115,13 +114,16 @@ impl Engine {
                 .is_ok_and(|v| v.is_empty())
         };
         let h = carry.hoist?;
-        let (_, high) = outline_at(&carry.load, at, 0).ok()?;
+        let (_, high) = carry.lowering_outline(at, 0).ok()?;
         let valid = |plan: &mut Carry, check_routes: bool| -> Result<(), &'static str> {
             if plan.descent_change(&fixed).map_err(|r| r.name)? != 0 {
                 return Err("carry.support-changed");
             }
-            let end = plan.hoist.as_mut().ok_or("carry.landing-state")?;
-            let (q, band) = outline_at(&plan.load, end.to, 0).map_err(|r| r.name)?;
+            if plan.unverified_tilted_rest() {
+                return Err(sim::activity::carry::UNBALANCED);
+            }
+            let target = plan.hoist.ok_or("carry.landing-state")?.to;
+            let (q, band) = plan.lowering_outline(target, 0).map_err(|r| r.name)?;
             if !clear(&q, [band[0], high[1].max(band[1])]) {
                 return Err(replica::edit::BURIES);
             }
@@ -131,7 +133,7 @@ impl Engine {
             if check_routes && sim::ground::blocks(band[0], band[1], true, level) {
                 return Err("carry.landing-unjudged");
             }
-            end.t1 = now;
+            plan.hoist.as_mut().expect("checked lowering").t1 = now;
             self.direct_landing_clear(tree, plan, now, check_routes)
                 .map_err(|r| r.name)
         };
@@ -273,9 +275,9 @@ impl Engine {
             })
     }
 
-    /// A direct fallback bypasses the map drain. Preview only the last
-    /// step, only when someone else is lowering or an unjudged new
-    /// placement must leave routes intact. Nothing is kept.
+    /// Preview the last step after a veto, for a direct fallback or
+    /// at retirement. Only needed with another lowering present or
+    /// when an unjudged emergency rest must leave routes intact.
     pub(super) fn direct_landing_clear(
         &self,
         live: &Tree,

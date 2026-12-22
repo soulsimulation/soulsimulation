@@ -3390,6 +3390,13 @@ impl Carry {
         Some((h.at, Some(h.clock.ground?)))
     }
 
+    /// A track reconstructed from a tilted node alone still lacks a
+    /// verified stable support (#9359). A lift reversing onto its own
+    /// recorded lay is different, even if the crew frame turns.
+    pub fn unverified_tilted_rest(&self) -> bool {
+        self.hoist.is_some_and(|h| h.clock.tilted_top.is_some())
+    }
+
     /// A visible hold ends with a fresh statement of the track times.
     pub fn descent_waiting(&self) -> bool {
         self.hoist
