@@ -32,6 +32,27 @@ pub(super) fn walk(
 }
 
 impl Engine {
+    /// The only prior proof a forced retirement may use is the successful
+    /// probe for this exact lowering. A mere proposal is never sufficient.
+    pub(super) fn promote_return(&mut self, carry: &Carry, fit: (Id, Micros)) {
+        if let Some(probes) = self.probes.get_mut(&carry.activity) {
+            let mut promoted = false;
+            for p in probes.iter_mut().rev() {
+                if !promoted
+                    && p.fit == Some(fit)
+                    && p.board == carry.board
+                    && carry.hoist.is_some_and(|h| h.rest == p.rest)
+                    && matches!(p.answer, Some((_, Ok(()))))
+                {
+                    p.fit = None;
+                    promoted = true;
+                } else {
+                    p.proof = None;
+                }
+            }
+        }
+    }
+
     /// A pending request still owns its checker slot through its callback.
     /// Discard finished verdicts on progress or termination, including if no
     /// notice was published. A successful lowering can retain its prior proof.
@@ -70,10 +91,7 @@ impl Engine {
                 if check && now < s.retry_rest {
                     return None;
                 }
-                if !check && self.return_said.get(&a) == Some(why) {
-                    return None;
-                }
-                Some((a, why.clone(), check.then(|| s.clone())))
+                Some((a, self.return_blocker(tree, why), check.then(|| s.clone())))
             })
             .collect();
         for a in stale {
@@ -118,6 +136,46 @@ impl Engine {
                 }
             }
             self.return_notice(tree, a, now, Some(why));
+        }
+    }
+
+    /// Never replay free text from a check. It can refer to an unread body,
+    /// another carrier or the load. Name only the current public obstruction.
+    fn return_blocker(&self, tree: &Tree, why: &Wait) -> Wait {
+        use sim::activity::Tested;
+        let hidden = || {
+            wait("the way back is blocked. Clear the path and check the carriers' footing").into()
+        };
+        let Some(
+            Tested::Body(id)
+            | Tested::AtRest {
+                thing: Some(id), ..
+            },
+        ) = why.tested
+        else {
+            return hidden();
+        };
+        if shown_as(tree, Some(&self.closed), id) != id
+            || replica::who_may::ownership(tree, id).is_some_and(|(_, private, _)| private)
+        {
+            return hidden();
+        }
+        let mut at = Some(id);
+        while let Some(n) = at {
+            let Some(node) = tree.handle(n).and_then(|h| tree.node(h)) else {
+                return hidden();
+            };
+            if node.audience() != replica::world_model::Audience::Everyone {
+                return hidden();
+            }
+            at = node.parent();
+        }
+        Wait {
+            refusal: refusal(
+                why.refusal.name,
+                format!("{} is in the way. Clear the path back", show(id)),
+            ),
+            tested: why.tested,
         }
     }
 
@@ -252,9 +310,8 @@ impl Engine {
                 return Err(footing());
             }
             if c.carried(body) {
-                if !c
-                    .activity_track_generation(body, a)
-                    .is_some_and(|n| s.returning_walks.get(&body) == Some(&n))
+                if c.activity_track_generation(body, a)
+                    .is_none_or(|n| s.returning_walks.get(&body) != Some(&n))
                 {
                     return Err(footing());
                 }
@@ -290,7 +347,21 @@ impl Engine {
         let fit = (s.by.0, s.refused_return.as_ref().ok_or_else(changed)?.0);
         match self
             .judge_rest(tree, &carry, now, Some(fit), |p, t| {
-                p.release(t, now, s.ground, here, HELD).map(|_| ())
+                p.release(t, now, s.ground, here, HELD)?;
+                if p.lowering()
+                    && p.hoist.is_some_and(|h| {
+                        h.t1 > h.t0
+                            && h.from == at
+                            && h.to.0.y <= at.0.y
+                            && h.to.0.x == at.0.x
+                            && h.to.0.z == at.0.z
+                            && h.to.1 == at.1
+                    })
+                {
+                    Ok(())
+                } else {
+                    Err(unsafe_rest())
+                }
             })
             .map_err(|_| unsafe_rest())?
         {
@@ -327,14 +398,7 @@ impl Engine {
         self.set_held.remove(&a);
         self.set_sides.remove(&a);
 
-        // This exact rest is now a real lowering. Its matching proof alone
-        // can be reused for an immediate final retirement.
-        if let Some(p) = self.probes.get_mut(&a).and_then(|ps| {
-            ps.iter_mut()
-                .find(|p| p.fit == Some(fit) && carry.hoist.is_some_and(|h| h.rest == p.rest))
-        }) {
-            p.fit = None;
-        }
+        self.promote_return(&carry, fit);
         self.carries.insert(a, carry);
         if let Some(asm) = self.asm.as_mut() {
             asm.ended(a)
@@ -349,10 +413,54 @@ mod tests {
     use super::*;
 
     #[test]
+    fn i9397_the_return_notice_rechecks_the_current_obstruction() {
+        use sim::activity::Tested;
+        let (mut e, tree, _, act) = fixture(None, 400_000);
+        let body = act.body;
+        let original = |tested| Wait {
+            refusal: refusal("site.occupied", "unread detail"),
+            tested,
+        };
+        let named = original(Some(Tested::Body(body)));
+        let public = e.return_blocker(&tree, &named);
+        assert_eq!(public.tested, named.tested);
+        assert!(public.refusal.detail.contains(&show(body)));
+        assert!(!public.refusal.detail.contains("unread"));
+        let hidden = e.return_blocker(&tree, &original(None));
+        assert!(hidden.tested.is_none());
+        assert!(!hidden.refusal.detail.contains("unread"));
+        assert_eq!(
+            e.return_blocker(&tree, &original(Some(Tested::Body(act.id)))),
+            hidden
+        );
+        let parent = tree
+            .node(tree.handle(body).unwrap())
+            .unwrap()
+            .parent()
+            .unwrap();
+        let container = tree.node(tree.handle(parent).unwrap()).unwrap();
+        e.closed.insert(plain(container.kind().as_str()).to_owned());
+        assert_eq!(e.return_blocker(&tree, &named), hidden);
+    }
+
+    #[test]
     fn i9397_a_refused_egress_verdict_keeps_the_hands_and_retries_once() {
-        let (mut e, mut tree, _, act) = fixture(Some(Vec3::new(0, 0, 4_000_000)), 400_000);
+        let (mut e, mut tree, mut c, act) = fixture(Some(Vec3::new(0, 0, 4_000_000)), 400_000);
         e = e.with_judges(true);
         let a = act.target.unwrap();
+        e.activities.next = tree.next();
+        e.activities
+            .start(
+                &mut tree,
+                &mut c,
+                sim::activity::Ask {
+                    soul: act.soul,
+                    intent: act.id,
+                    at: 5_000_000,
+                },
+                a,
+            )
+            .unwrap();
         let carry = e.carries.remove(&a).unwrap();
         let holds = holds_on(&tree, a).unwrap();
         let fit = Some((act.id, 5_000_000));

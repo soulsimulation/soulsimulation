@@ -86,7 +86,8 @@ impl Engine {
             .any(|w| affected(w.pose.frame.node) && c.body(w.body).is_none());
         let prior = self.probes.get(&carry.activity).is_some_and(|p| {
             p.iter().any(|x| {
-                x.board == carry.board
+                x.fit.is_none()
+                    && x.board == carry.board
                     && carry.hoist.is_some_and(|h| x.rest == h.rest)
                     && x.proof.as_ref().is_some_and(|proof| {
                         proof.current(&r.bodies.form_map, r.unmapped, &people, &r.bodies.classes())
@@ -516,6 +517,24 @@ mod tests {
             e.retirement_checks(live.tree(), c, &carry, leaving()),
             (true, true, true)
         );
+        // A late fit verdict, even at the same rest, is never a
+        // retirement proof until the exact matching proposal is used.
+        let fit = (act.id, 5_000_000);
+        let probes = e.probes.get_mut(&key).unwrap();
+        probes[0].fit = Some(fit);
+        let mut old = probes[0].clone();
+        old.fit = Some((act.id, 4_000_000));
+        probes.push(old);
+        assert_eq!(
+            e.retirement_checks(live.tree(), c, &carry, leaving()),
+            (true, true, false)
+        );
+        e.promote_return(&carry, fit);
+        assert_eq!(
+            e.retirement_checks(live.tree(), c, &carry, leaving()),
+            (true, true, true)
+        );
+        assert!(e.probes[&key][1].proof.is_none());
         e.probes.get_mut(&key).unwrap()[0].board = who;
         assert_eq!(
             e.retirement_checks(live.tree(), c, &carry, leaving()),
