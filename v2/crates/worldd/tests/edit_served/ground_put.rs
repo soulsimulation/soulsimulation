@@ -302,18 +302,21 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
             let held = where_is(&y.w, crew);
             // Another crew may place a beam nearby without freeing this
             // hold or being stalled by it.
-            let goal = y.ground_at(-6800, 0);
-            y.ok(
-                2,
-                "part:put",
-                other.unwrap(),
-                goal,
-                "another crew puts its own beam down",
-            );
-            assert_eq!(
-                where_is(&y.w, ids[&2]),
-                (Some(y.w.ground), None, y.at(-6800, 0))
-            );
+
+            let distant=|seq,dx|{
+                let op=on_ground(&y.w,&rules,kind, ((x+dx)*1000,z*1000));
+                super::super::member_bay::edit_from(&y.w,&socket,author,seq,&[op],true)
+            };
+            distant(208,-9000);
+            y.hands[2].send("carry:set-down",other.unwrap(),BTreeMap::new());
+            track_said(&y.w,other.unwrap(),"souls:set-down");
+            let mut second=pile.clone();
+            if let Op::Place{at,..}=&mut second{at.position.x-=3_000_000;}
+            let second=super::super::member_bay::edit_from(&y.w,&socket,author,215,&[second],true)[&1];
+            pass(&y.w,Duration::from_secs(2));
+            for i in 0..3 { distant(220+i,-11000-2000*i as i64); }
+            assert_eq!(where_is(&y.w,ids[&2]).0,Some(other.unwrap()));
+            super::super::member_bay::edit_from(&y.w,&socket,author,245,&[Op::Remove{node:Ref::Node(second)}],false);
             pass(&y.w, Duration::from_secs(3));
             assert_eq!(where_is(&y.w, crew), held);
             assert_eq!(where_is(&y.w, stock).0, Some(crew));

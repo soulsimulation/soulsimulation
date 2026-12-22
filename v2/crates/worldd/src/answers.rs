@@ -2773,6 +2773,21 @@ fn outside_lowering(
     effects: &[Effect],
     landing: Option<Id>,
 ) -> R<()> {
+    let n=engine.map(|e|e.lowering_poses().count()).unwrap_or(0);
+    let t=std::time::Instant::now();
+    for _ in 0..20 {
+        let _=std::hint::black_box(probe_guard(engine,live,effects,landing));
+    }
+    eprintln!("guard9351 n={n} avg={}ns",t.elapsed().as_nanos()/20);
+    probe_guard(engine,live,effects,landing)
+}
+
+fn probe_guard(
+    engine: Option<&engine::Engine>,
+    live: &Replica,
+    effects: &[Effect],
+    landing: Option<Id>,
+) -> R<()> {
     use sim::activity::carry::{outline_at, overlap};
     use sim::ground::scene::{carried, solids_under};
     let Some(e) = engine else {

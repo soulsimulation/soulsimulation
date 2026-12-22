@@ -10866,6 +10866,12 @@ impl Engine {
         let Some(carry) = self.carry_landings.get(&activity) else {
             return false;
         };
+
+        let t=std::time::Instant::now();
+        for _ in 0..20 {
+            let _=std::hint::black_box(fixed_seated(live,&self.loads,carry.ground).is_ok_and(|(fixed,_)|matches!(carry.descent_change(&fixed),Ok(0))));
+        }
+        eprintln!("final9351 avg={}ns",t.elapsed().as_nanos()/20);
         if fixed_seated(live, &self.loads, carry.ground)
             .is_ok_and(|(fixed, _)| matches!(carry.descent_change(&fixed), Ok(0)))
         {
