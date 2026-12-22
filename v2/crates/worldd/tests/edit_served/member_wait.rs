@@ -2840,7 +2840,7 @@ pub(super) fn edit_more(w: &Seeded, socket: &Path, author: (Id, Actor), ops: &[O
 /// A replay of the log stands where the world does (K18): the zone's state hash worked out from the replayed tree,
 /// the wait's field in it, and the bodies as the log's ticks last had them, is the one the world wrote with its last
 /// tick.
-fn replayed_state(w: &Seeded, live: &replica::apply::Replica) {
+pub(super) fn replayed_state(w: &Seeded, live: &replica::apply::Replica) {
     let rows = logged_all(w);
     let mut poses = BTreeMap::new();
     let mut said = None;

@@ -794,9 +794,20 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let mut anchors = feet;
     let (mut inside, mut inside_from) = (false, third_at);
     let mut leaver: Option<usize> = None;
-    let mut leaving_crew = None;
+    // #9356. Track the exact crew that receives this leave through the
+    // release, even if another member joins the build in the meantime.
+    use sim::activity::carry::grips;
+    let members = |t: &replica::tree::Tree, id| {
+        replica::activity::Node::from_fields(t.node(t.handle(id).unwrap()).unwrap().fields())
+            .unwrap()
+            .members
+            .into_iter()
+            .map(|m| (m.body, (m.soul, m.intent)))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let mut leaving_crew: Option<(Id, grips::Holds, BTreeMap<Id, (Id, Id)>)> = None;
     let mut samples = 0;
-    let mut unsupported = Vec::new();
+    let mut released = None;
     let mut wants_change = v.change;
     let mut stranger = v.stranger;
     let mut first_word: Option<i64> = None;
@@ -874,65 +885,38 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                 copy.apply(&part).unwrap();
             }
             let t = copy.tree();
-            if let Some(a) = leaving_crew {
-                if let Some(g) = worldd::engine::holds_on(t, a) {
-                    let members = |id| {
-                        replica::activity::Node::from_fields(
-                            t.node(t.handle(id).unwrap()).unwrap().fields(),
-                        )
-                        .unwrap()
-                        .members
-                        .into_iter()
-                        .map(|m| (m.body, m.soul))
-                        .collect::<BTreeMap<_, _>>()
-                    };
-                    let crew = members(a);
-                    let whole = members(parent);
-                    let linked = g
-                        .holds
+            if let Some((a, original, joined)) = &leaving_crew {
+                let held = worldd::engine::holds_on(t, *a).expect("the crew retains the part");
+                assert_eq!(held.load, original.load);
+                if held.phase == grips::RELEASED {
+                    let release = part
+                        .effects
                         .iter()
-                        .filter(|h| {
-                            crew.get(&h.body)
-                                .is_some_and(|s| whole.get(&h.body) == Some(s))
+                        .find(|e| {
+                            e.envelope.node == *a
+                                && e.events.iter().flatten().any(|v| {
+                                    v.name.as_str() == grips::GRIPS
+                                        && grips::Holds::read(&Value::Map(v.fields.clone()))
+                                            .as_ref()
+                                            == Some(&held)
+                                })
                         })
-                        .count();
-                    let bound = g
-                        .holds
-                        .iter()
-                        .filter(|h| {
-                            sim::slots::hands::on_load(t, h.body).is_some_and(|v| {
-                                v.activity == a && v.load == g.load && v.hands == h.needs()
-                            })
-                        })
-                        .count();
-                    println!(
-                        "CHECK JOIN {tag} {} {} {} {} {linked} {bound}",
-                        tick - row.from,
-                        g.phase,
-                        crew.len(),
-                        g.holds.len()
-                    );
-                    if g.phase == "souls:released" {
-                        leaving_crew = None;
-                    } else {
-                        samples += 1;
-                        if (linked, bound) != (g.holds.len(), g.holds.len()) {
-                            unsupported.push(tick - row.from);
-                        }
-                    }
-                }
-                for e in part
-                    .effects
-                    .iter()
-                    .filter(|e| [a, parent].contains(&e.envelope.node))
-                {
-                    for ev in e.events.iter().flatten() {
-                        println!(
-                            "CHECK EDGE {tag} {} {} {} {}",
-                            tick - row.from,
-                            e.envelope.sequence,
-                            e.envelope.node == parent,
-                            ev.name.as_str()
+                        .expect("the release was recorded");
+                    released = Some(release.envelope.sequence);
+                    leaving_crew = None;
+                } else {
+                    samples += 1;
+                    assert_eq!(held.holds, original.holds, "{tag} at {tick}");
+                    assert_eq!(&members(t, *a), joined);
+                    let whole = members(t, parent);
+                    for h in &held.holds {
+                        assert_eq!(whole[&h.body], joined[&h.body]);
+                        let assignment = sim::slots::hands::on_load(t, h.body)
+                            .expect("both hands still assigned");
+                        assert_eq!(
+                            (assignment.activity, assignment.load, assignment.hands),
+                            (*a, held.load, h.needs()),
+                            "{tag} at {tick}"
                         );
                     }
                 }
@@ -1083,7 +1067,10 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             && !placed.is_empty()
             && let Some(crew) = lifting.and_then(|c| carriers.get(&c))
         {
-            leaving_crew = lifting;
+            let a = lifting.unwrap();
+            let held = worldd::engine::holds_on(t, a).unwrap();
+            assert_eq!(held.holds.len(), 2);
+            leaving_crew = Some((a, held, members(t, a)));
             wants_change = false;
             let body = crew.last().expect("a carrier");
             let k = bodies
@@ -1229,6 +1216,19 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             if Some(k) == leaver {
                 let parts = logged_all(&w);
                 let effects = || parts.iter().flat_map(|p| p.effects.iter());
+                let left = effects()
+                    .filter(|e| {
+                        got.entries.contains(&e.envelope.sequence)
+                            && e.envelope.node == parent
+                            && e.events
+                                .iter()
+                                .flatten()
+                                .any(|v| v.name.as_str() == "souls:activity-left")
+                    })
+                    .map(|e| e.envelope.sequence)
+                    .collect::<Vec<_>>();
+                assert_eq!(left.len(), 1);
+                assert!(released.expect("the original part was released") < left[0]);
                 let said = effects()
                     .filter(|e| got.entries.contains(&e.envelope.sequence))
                     .flat_map(|e| e.events.iter().flatten())
@@ -1296,11 +1296,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     if v.change {
         assert!(samples > 0);
         assert!(leaving_crew.is_none());
-        assert!(
-            unsupported.is_empty(),
-            "{tag} {samples} samples with {} mismatches at {unsupported:?}",
-            unsupported.len()
-        );
+        eprintln!("{tag}: checked {samples} samples before release");
     }
     assert!(row.faults.is_empty(), "{name}: {}", row.faults.join("; "));
     if v.plan == SHADE && v.stock == Stock::FromPlan {

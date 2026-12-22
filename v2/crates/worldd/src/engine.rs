@@ -276,6 +276,54 @@ fn held_outline(
     sim::activity::carry::outline_at(&load, (centre, q), 0).ok()
 }
 
+/// A carried rectangle is represented by points across it. Start on the
+/// centres of the shorter ends, as for a part being fitted.
+fn material_ends([a, b, c, d]: sim::activity::carry::Quad) -> (Ends, i64) {
+    let mid = |p: [i64; 2], q: [i64; 2]| [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+    let (ab, bc) = (sim::reach::flat(a, b), sim::reach::flat(b, c));
+    if ab >= bc {
+        ((mid(b, c), mid(d, a)), bc / 2)
+    } else {
+        ((mid(a, b), mid(c, d)), ab / 2)
+    }
+}
+
+/// #9405: a stationary rectangle skew to its carriers can put passing
+/// points on both sides of somebody standing clear of its material.
+/// A turn in place has no velocity at its centre. Check the whole pose.
+fn still_askew(
+    tree: &Tree,
+    carry: &Carry,
+    sample: (Vec3, replica::pose::Quat),
+    recovered: Option<Here>,
+) -> bool {
+    let [w, x, y, z] = carry.load.turn.parts();
+    if x != 0
+        || z != 0
+        || y == 0
+        || w == 0
+        || w.abs() == y.abs()
+        || !matches!(sample.1.parts(), [_, 0, _, 0])
+        || carry.hoist.is_some()
+        || carry
+            .staged
+            .is_some_and(|s| s.lift.is_some() || s.sample != sample || s.node != sample)
+    {
+        return false;
+    }
+    let still = match carry.track.as_slice() {
+        [.., (before, p, q), (at, _, _)] => at > before && (*p, *q) == sample,
+        [] => recovered.is_some_and(|(at, _)| at == sample),
+        _ => false,
+    };
+    still
+        && tree
+            .handle(carry.board)
+            .and_then(|h| tree.node(h))
+            .and_then(|n| n.place())
+            .is_some_and(|slot| slot.orientation == carry.load.turn)
+}
+
 /// How a crew held its part as a seating's track took it up ([`Engine`]'s `set_held`): the load as it was held, its
 /// node's offset off its carriers (`Carry::held`) and whether it was lifted by its side holds (`Carry::across`).
 type SetHeld = (Load, Option<(Vec3, replica::pose::Quat)>, bool);
@@ -13851,17 +13899,8 @@ impl Engine {
                 }
                 _ => Vec3::ZERO,
             };
-            let carriers = self.walk_carriers(carry, c).collect();
-            let mut visible = sim::host::Carried::new(
-                carry.board,
-                carry.ground,
-                ends,
-                plan.half_width,
-                c1.y - carry.load.carried,
-                velocity,
-                carriers,
-            );
-            visible.outline = (|| {
+            let carriers: Vec<_> = self.walk_carriers(carry, c).collect();
+            let outline = (|| {
                 let (p, q) = carry
                     .staged
                     .map(|s| s.sample)
@@ -13877,6 +13916,38 @@ impl Engine {
                 }
                 Some((ring, band))
             })();
+            let (ends, width) = match outline {
+                Some((ring, _))
+                    if velocity == Vec3::ZERO
+                        && still_askew(
+                            tree,
+                            carry,
+                            (c1, q1),
+                            self.kept.get(a).and_then(|k| k.1),
+                        )
+                        // walk_carriers omits missing bodies. Do not infer
+                        // a stationary crew from an incomplete record.
+                        && carriers.len() == 2 + carry.sides.len()
+                        && carriers.len() as u64 >= carry.load.crew
+                        && self.activities.members(*a).is_some_and(|members| members.len()==carriers.len())
+                        && carriers
+                            .iter()
+                            .all(|&id| c.body(id).is_some_and(|b| b.linear == Vec3::ZERO)) =>
+                {
+                    material_ends(ring)
+                }
+                _ => (ends, plan.half_width),
+            };
+            let mut visible = sim::host::Carried::new(
+                carry.board,
+                carry.ground,
+                ends,
+                width,
+                c1.y - carry.load.carried,
+                velocity,
+                carriers,
+            );
+            visible.outline = outline;
             out.push(visible);
         }
         // #8776: a part being set in, or on its way back from it, is still in its crew's hands, at the pose the step's
@@ -13893,18 +13964,12 @@ impl Engine {
             let Some(outline) = held_outline(tree, (key, s.part), load, s.checked.1) else {
                 continue;
             };
-            let [a, b, c1, d] = outline.0;
-            let mid = |p: [i64; 2], q: [i64; 2]| [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
-            let (ab, bc) = (sim::reach::flat(a, b), sim::reach::flat(b, c1));
-            let (ends, across) = match ab >= bc {
-                true => ((mid(b, c1), mid(d, a)), bc),
-                false => ((mid(a, b), mid(c1, d)), ab),
-            };
+            let (ends, width) = material_ends(outline.0);
             let mut visible = sim::host::Carried::new(
                 s.part,
                 s.ground,
                 ends,
-                across / 2,
+                width,
                 s.checked.1.0.y - load.carried,
                 Vec3::ZERO,
                 s.workers()
