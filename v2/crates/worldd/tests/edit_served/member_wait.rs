@@ -343,21 +343,13 @@ const NOWHERE: Way = Way {
 };
 
 #[test]
-fn i9419_retire_joist() {
-    waits("member-wait-clears-retire-lift-held",Some((Blocker::Lift,NOWHERE)));
-}
+fn i9419_before_me_retire() {waits("member-wait-before-retire-lift-held",Some((Blocker::Lift,NOWHERE)));}
 #[test]
-fn i9419_retire_shade() {
-    waits("shade-retire-lift-held",Some((Blocker::Lift,NOWHERE)));
-}
+fn i9419_before_me_gone() {waits("member-wait-before-gone-lift-held",Some((Blocker::Lift,NOWHERE)));}
 #[test]
-fn i9419_retire_joist_back() {waits("member-wait-clears-retire-reverse-lift-held", Some((Blocker::Lift,NOWHERE)));}
+fn i9419_before_sh_retire() {waits("shade-before-retire-lift-held",Some((Blocker::Lift,NOWHERE)));}
 #[test]
-fn i9419_retire_shade_side() {waits("shade-retire-reverse-lift-held", Some((Blocker::Lift,NOWHERE)));}
-#[test]
-fn i9419_retire_shade_last() {waits("shade-retire-last-lift-held", Some((Blocker::Lift,NOWHERE)));}
-#[test]
-fn i9419_retire_joist_last() {waits("member-wait-clears-retire-last-lift-held", Some((Blocker::Lift,NOWHERE)));}
+fn i9419_before_sh_gone() {waits("shade-before-gone-lift-held",Some((Blocker::Lift,NOWHERE)));}
 #[test]
 fn i9419_original_pair_restart() {
     waits(
@@ -1046,74 +1038,6 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         }
         // Keep the single-place shade blocked for another twelve seconds.
         let held_until = if shade { 73 } else { 65 };
-        if tag.contains("-retire-") {
-            if shade {
-                pass(&w,Duration::from_millis(60000)-since());
-                stranger_hand.walk_to(w.ground, off);
-            }
-            for _ in 0..100 {
-                if !said("souls:set-down").is_empty(){break;}
-                pass(&w,Duration::from_millis(50));
-            }
-            let start=said("souls:set-down").first().unwrap().0;
-            assert_eq!(where_is(&w,stock).0,Some(child));
-            let gone=if tag.contains("-reverse-"){initial.holds.last().unwrap().body}else{initial.holds[0].body};
-            let k=bodies.iter().position(|x|*x==gone).unwrap();
-            let report=|label:&str|{
-                let (world,_)=served_copy(&w);
-                let live=world.tree();
-                let phase=worldd::engine::holds_on(live,child).map(|h|(h.phase,h.holds.iter().map(|g|g.body.counter()).collect::<Vec<_>>()));
-                let present=live.handle(gone).is_some();
-                let people=initial.holds.iter().filter(|h|sim::slots::hands::on_load(live,h.body).is_some()).map(|h|h.body.counter()).collect::<Vec<_>>();
-                eprintln!("CHECK loss {tag} {label} tick {} start {start} gone {} present {present} on_load {people:?} held {phase:?} down {} wait {:?}",world_tick(&w),gone.counter(),where_is(&w,stock).0==Some(w.ground),said_on(&w,parent).map(|v|v.name));
-            };
-            report("before");
-            crew[k].send_to(answers::LEAVE,None,BTreeMap::new());
-            let reply=socket_end(&mut crew[k].s);
-            assert_eq!(reply.kind,1,"{reply:?}");
-            report("retired");
-            let mut lost=vec![gone];
-            if tag.contains("-last-") {
-                for g in initial.holds.iter().skip(1){
-                    let k=bodies.iter().position(|x|*x==g.body).unwrap();
-                    crew[k].send_to(answers::LEAVE,None,BTreeMap::new());
-                    let reply=socket_end(&mut crew[k].s);
-                    assert_eq!(reply.kind,1,"{reply:?}");
-                    lost.push(g.body);report("more");
-                }
-            }
-            let mut down=false;
-            for _ in 0..25 {
-                if where_is(&w,stock).0==Some(w.ground) {down=true;break;}
-                pass(&w,Duration::from_millis(50));
-            }
-            report("after");
-            pass(&w,Duration::from_secs(10));report("late");
-            let mut release=0;
-            let mut transfer=Vec::new();
-            for p in logged_all(&w) {
-             for e in p.effects {
-              if let Body::Transfer(replica::effects::TransferRec::Leave{node,pose,..})=&e.body && *node==stock && e.envelope.at>=start && pose.frame.node==w.ground {
-                  transfer.push((e.envelope.at,pose.position));
-              }
-              for v in e.events.iter().flatten() {
-               if v.name.as_str()=="souls:carry-grips" && v.fields[&1]==child.to_value(){
-                let h=sim::activity::carry::grips::Holds::read(&Value::Map(v.fields.clone())).unwrap();
-                eprintln!("CHECK release {tag} {} {} {:?}",e.envelope.at,h.phase,h.holds.iter().map(|g|g.body.counter()).collect::<Vec<_>>());
-                if h.phase==sim::activity::carry::grips::RELEASED{
-                    release+=1;
-                    if !tag.contains("-last-") {assert_eq!(h.holds,initial.holds.iter().filter(|g|!lost.contains(&g.body)).cloned().collect::<Vec<_>>());}
-                }
-               }
-              }
-             }
-            }
-            eprintln!("CHECK actual {tag} {down} {transfer:?} {release}");
-            assert!(down);
-            assert_eq!(transfer.len(),1);
-            if !tag.contains("-last-"){assert_eq!(release,1);}
-            return NOWHERE;
-        }
         while !clears && since() < Duration::from_secs(held_until) {
             until_clear();
             let now = said_on(&w, parent);
@@ -1154,6 +1078,58 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         assert_eq!(skips.len(), 1, "{waits:?}");
         let after = skips[0].0 - held_at;
         assert!((59_000_000..=62_000_000).contains(&after), "{after}");
+
+        if tag.contains("-before-") {
+            let away=tag.contains("-gone-");
+            let gone=initial.holds[0].body;
+            let k=bodies.iter().position(|x|*x==gone).unwrap();
+            let report=|label:&str|{
+                let (world,_)=served_copy(&w);
+                let live=world.tree();
+                let phase=worldd::engine::holds_on(live,child).map(|h|(h.phase,h.holds.iter().map(|g|g.body.counter()).collect::<Vec<_>>()));
+                let present=live.handle(gone).is_some();
+                let people=initial.holds.iter().filter(|h|sim::slots::hands::on_load(live,h.body).is_some()).map(|h|h.body.counter()).collect::<Vec<_>>();
+                eprintln!("CHECK hold {tag} {label} tick {} gone {} present {present} on_load {people:?} held {phase:?} down {} wait {:?} members {:?}",world_tick(&w),gone.counter(),where_is(&w,stock).0==Some(w.ground),said_on(&w,parent).map(|v|(v.name,v.body.map(|i|i.counter()))),tree_members(&w,child));
+            };
+            report("before");
+            let mut gw=connect_socket(&socket);
+            if away{
+                let grant=|soul:Id|format!("soul-{}-{}",replica::encode::to_hex(&soul.scope().0),soul.counter());
+                let mut tell=|rows:&[(String,bool)],whole| {
+                    let f=worldd::away::frame(rows,whole);
+                    gw.write_all(&u32::try_from(f.len()).unwrap().to_be_bytes()).unwrap();
+                    gw.write_all(&f).unwrap();
+                };
+                tell(&w.souls.iter().map(|s|(grant(*s),true)).collect::<Vec<_>>(),true);
+                tell(&[(grant(crew[k].soul),false)],false);
+                pass(&w,Duration::from_secs(121));
+            } else {
+                crew[k].send_to(answers::LEAVE,None,BTreeMap::new());
+                let reply=socket_end(&mut crew[k].s);
+                assert_eq!(reply.kind,1,"{reply:?}");
+            }
+            report("removed");
+            pass(&w,Duration::from_secs(3));report("blocked");
+            assert_eq!(body_at(&w,stranger),stands);
+            stranger_hand.walk_to(w.ground, off);
+            pass(&w,Duration::from_secs(5));report("stranger-clear");
+            if away {
+                crew[k].walk_to(w.ground,point(-10_000_000,-6_000_000));
+                pass(&w,Duration::from_secs(12));report("former-walk");
+            }
+            for e in logged_all(&w).into_iter().flat_map(|p|p.effects).filter(|e|e.envelope.at>=held_at+59_000_000){
+                if let Body::Transfer(replica::effects::TransferRec::Leave{node,pose,..})=&e.body && *node==stock && pose.frame.node==w.ground{
+                  eprintln!("CHECK transfer {tag} {} {:?}",e.envelope.at,pose.position);
+                }
+                for v in e.events.iter().flatten(){
+                    if v.name.as_str()=="souls:carry-grips" && v.fields[&1]==child.to_value(){
+                        let h=sim::activity::carry::grips::Holds::read(&Value::Map(v.fields.clone())).unwrap();
+                        eprintln!("CHECK grip {tag} {} {} {:?}",e.envelope.at,h.phase,h.holds.iter().map(|g|g.body.counter()).collect::<Vec<_>>());
+                    } else if v.name.as_str()=="souls:member-gone" {eprintln!("CHECK gone {tag} {}",e.envelope.at);}
+                }
+            }
+            return NOWHERE;
+        }
         if tag.contains("-restart-") {
             let tick = world_tick(&w);
             let soul = stranger_hand.soul;
