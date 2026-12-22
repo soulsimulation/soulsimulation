@@ -263,3 +263,40 @@ fn compare_sweeps() {
         eprintln!("CHECK sweep angle {angle} post {post:?} ns {samples:?}");
     }
 }
+#[test]
+fn every_new_clearance() {
+    for kind in KINDS {
+        for askew in [10_000, 25_000, 45_000, 70_000] {
+            let l = load(kind, askew);
+            for (far, turn, _most) in [(400_000, 30_000, 43_000), (70_000, 2_000, 8_000)] {
+                let all = steps(&l, 600, far, turn);
+                eprintln!(
+                    "CHECK depth {kind} {askew} far {far} old {:?} extra {:?} accepted {} old_lost {}",
+                    all.iter().filter(|s| s.0).map(|s| s.2).max(),
+                    all.iter().filter(|s| !s.0 && s.1).map(|s| s.2).max(),
+                    all.iter().filter(|s| !s.0 && s.1).count(),
+                    all.iter().filter(|s| s.0 && !s.1).count()
+                );
+                assert!(
+                    all.iter().all(|s| s.1 || !s.0),
+                    "{kind} {askew}: its bounds were clear"
+                );
+                assert!(
+                    all.iter().any(|s| s.1 && !s.0),
+                    "{kind} {askew}: no wider way"
+                );
+                let worst = all
+                    .iter()
+                    .filter(|s| !s.0 && s.1)
+                    .map(|s| s.2)
+                    .max()
+                    .unwrap();
+                eprintln!("{kind} {askew}, {far} um a step: at most {worst} um deep");
+                assert!(
+                    worst <= 0,
+                    "{kind} {askew}, {far} um a step: {worst} um deep"
+                );
+            }
+        }
+    }
+}

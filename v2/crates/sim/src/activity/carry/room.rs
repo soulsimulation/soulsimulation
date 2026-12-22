@@ -27,8 +27,8 @@ use replica::pose::{Quat, Vec3};
 use super::trail::trailing;
 use super::turn::{Ends, GREED, Lattice, MARGIN, STEP, State, off_segment, turn_from};
 use super::{
-    Fixed, Load, Quad, R, SWEEP_STEP, bounds, depth_in, held_outline, len, outline_at, refuse,
-    scale, way, yaw_toward,
+    Fixed, Load, Quad, R, SWEEP_STEP, bounds, depth_in, len, outline, outline_at, refuse, scale,
+    way, yaw_toward,
 };
 use crate::ground::scene::Xz;
 use crate::ground::{BODY_HIGH, BODY_LOW, CUT_ROOM};
@@ -343,9 +343,9 @@ impl<'a> Room<'a> {
             b[0] <= x[1] && b[2] >= x[0] && b[1] <= z[1] && b[3] >= z[0]
         };
         room.seated = ask.seated.iter().filter(reached).copied().collect();
-        let (_, band) = fat.as_held()?;
+        let (plan, band) = fat.as_held()?;
         let node = room.node(ask.from);
-        let q = held_outline(&fat, node.0, node.1)?;
+        let q = outline(node.0, node.1, &plan);
         while let Some(f) = fixed.hit_but(&q, band, &room.near) {
             room.near.push(*f);
         }
@@ -494,7 +494,7 @@ impl<'a> Room<'a> {
     /// The load's outline as a step reads it.
     fn outline(&self, e: Ends) -> R<Quad> {
         let n = self.node(e);
-        held_outline(&self.ask.load, n.0, n.1)
+        Ok(outline(n.0, n.1, &self.ask.load.as_held()?.0))
     }
 
     /// What the load is in at `e` of what it began in, as a carry's step keeps them: one it has left is met again.

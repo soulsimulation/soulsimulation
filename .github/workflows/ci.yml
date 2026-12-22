@@ -26,15 +26,15 @@ jobs:
         run: |
           set -eo pipefail
           rc=0
-          for series in predecessor bounded; do
+          for series in main padded; do
             echo "TRIAL $series"
             path=crates/sim/src/activity/carry/mod.rs
             ref=HEAD
-            if [ "$series" = predecessor ]; then ref=ef82a001d5add46806ff25e0569094c4e68bbe37; fi
+            if [ "$series" = main ]; then ref=d9d138d35e7885cbcaacb820b0b7567cb4f939b3; fi
             git show "$ref:v2/$path" >"$path"
-            cargo test --release --locked -p sim --test held_askew -- compare_sweeps an_earlier_interval a_turn_cannot_leave a_load_held_askew --nocapture --test-threads=1 || rc=1
+            cargo test --release --locked -p sim --test held_askew -- compare_sweeps a_turn_cannot_leave a_load_held_askew --nocapture --test-threads=1 || rc=1
           done
-          cargo test --release --locked -p sim --test held_askew -- nearly_coincident a_load_that_lies_square --nocapture --test-threads=1 || rc=1
+          cargo test --release --locked -p sim --test held_askew -- every_new_clearance an_earlier_interval nearly_coincident a_load_that_lies_square --nocapture --test-threads=1 || rc=1
           cargo test --release --locked -p sim --test room_way -- --nocapture || rc=1
           cargo test --release --locked -p sim --lib -- retake:: || rc=1
           exit "$rc"
