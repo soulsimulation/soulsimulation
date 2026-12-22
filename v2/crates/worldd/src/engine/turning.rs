@@ -1006,6 +1006,76 @@ pub(crate) mod support_tests {
         Id::new(Scope([0x73; 16]), n).unwrap()
     }
 
+    /// A member who joined apart can still have a hand on the load.
+    /// A namesake, a different load and a repeated departure cannot take it.
+    #[test]
+    fn i9364_a_departure_requires_the_actual_member_and_bearer() {
+        let (mut e, mut tree, _, act) = fixture(None, 400_000);
+        let key = act.target.unwrap();
+        let m = e.activities.everyone(key).unwrap()[1].clone();
+        e.activities
+            .set_apart([m.role.clone()].into_iter().collect());
+        assert_eq!(e.activities.members(key).unwrap().len(), 1);
+        let before = super::super::holds_on(&tree, key).unwrap();
+        let ask = Ask {
+            soul: m.soul,
+            intent: m.intent,
+            at: 6_000_000,
+        };
+        let untouched = (tree.next(), e.activities.stream.len());
+        e.departing_grip(
+            &mut tree,
+            key,
+            m.body,
+            Ask {
+                soul: act.soul,
+                ..ask
+            },
+        )
+        .unwrap();
+        e.departing_grip(&mut tree, key, act.body, ask).unwrap();
+        e.departing_grip(&mut tree, act.body, m.body, ask).unwrap();
+        let load = e.carries[&key].board;
+        e.carries.get_mut(&key).unwrap().board = act.body;
+        e.departing_grip(&mut tree, key, m.body, ask).unwrap();
+        e.carries.get_mut(&key).unwrap().board = load;
+        assert_eq!(untouched, (tree.next(), e.activities.stream.len()));
+        assert_eq!(super::super::holds_on(&tree, key), Some(before.clone()));
+        e.departing_grip(&mut tree, key, m.body, ask).unwrap();
+        e.departing_grip(&mut tree, key, m.body, ask).unwrap();
+        let g = super::super::holds_on(&tree, key).unwrap();
+        assert_eq!(g.holds.len(), 1);
+        assert_eq!(g.of(act.body), before.of(act.body));
+        assert_eq!(g.since, ask.at);
+        assert_eq!(e.activities.stream.len(), untouched.1 + 1);
+        assert!(sim::slots::hands::on_load(&tree, m.body).is_none());
+        assert_eq!(
+            sim::slots::hands::on_load(&tree, act.body).unwrap().load,
+            load
+        );
+    }
+
+    #[test]
+    fn i9364_a_client_away_keeps_its_body_and_only_the_other_grip_survives() {
+        let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+        let key = act.target.unwrap();
+        let m = e.activities.everyone(key).unwrap()[1].clone();
+        let initial = super::super::holds_on(&tree, key).unwrap();
+        assert!(e.gone_one(&mut tree, &mut c, m.soul, 5_000_000, 6_000_000));
+        assert!(c.body(m.body).is_some());
+        assert_eq!(e.activities.everyone(key).unwrap().len(), 1);
+        let g = super::super::holds_on(&tree, key).unwrap();
+        assert_eq!(g.phase, sim::activity::carry::grips::CARRY);
+        assert_eq!(g.since, 6_000_000);
+        assert_eq!(g.holds.len(), 1);
+        assert_eq!(g.of(act.body), initial.of(act.body));
+        assert!(sim::slots::hands::on_load(&tree, m.body).is_none());
+        assert_eq!(
+            sim::slots::hands::on_load(&tree, act.body).unwrap().load,
+            initial.load
+        );
+    }
+
     /// A turn with the world's step length unknown, zero or negative is refused by name before anything is changed.
     #[test]
     fn turn_without_a_positive_step_length_refuses_before_tracks() {

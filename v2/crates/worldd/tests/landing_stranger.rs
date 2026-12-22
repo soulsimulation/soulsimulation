@@ -776,6 +776,7 @@ fn a_carrier_gone_from_the_world_sets_its_load_down_beside_a_stranger() {
     let stranger = body_of(&c.w, c.w.souls[2]);
     let first = logged(&c.w).len();
     let (_, _, held) = where_is(&c.w, crew);
+    let retired = body_of(&c.w, c.w.souls[1]);
     c.hands[1].send_to("life:leave", None, BTreeMap::new());
     let got = socket_end(&mut c.hands[1].s);
     assert_eq!(got.kind, 1, "Soul 1 leaves the world: {got:?}");
@@ -830,6 +831,7 @@ fn a_carrier_gone_from_the_world_sets_its_load_down_beside_a_stranger() {
         "saying how far aside: {said:?}"
     );
     assert_eq!(c.at(2), stood, "the stranger was not moved");
+    departure_rows(&c.w, crew, first, retired, true);
 }
 
 /// #7270: with no clear ground beside within the load's own length, a load whose carrier is gone from the world stays
@@ -2062,6 +2064,8 @@ fn departure_rows(w: &Seeded, crew: Id, before: usize, leaver: Id, expect_rest: 
             let mut initial = worldd::engine::holds_on(t, crew).unwrap();
             assert_eq!(initial.phase, grips::CARRY);
             assert!(initial.of(leaver).is_some());
+            let bound = sim::slots::hands::on_load(t, leaver).unwrap();
+            assert_eq!((bound.activity, bound.load), (crew, initial.load));
             initial.holds.retain(|h| h.body != leaver);
             stayed = initial.holds;
         }
