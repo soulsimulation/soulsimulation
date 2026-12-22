@@ -863,6 +863,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
             )
             && !pace::clear(live, controller, path, carry, *samples, h, &e.grips)
         {
+            eprintln!("DEPTH DENIED {} {} {}",at/50000,key.counter(),carry.board.counter());
             // Neither the load nor either foot takes this step. The
             // original walk and follow keep their usual stall limits.
             return false;
