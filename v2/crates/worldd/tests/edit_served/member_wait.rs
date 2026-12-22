@@ -2154,7 +2154,11 @@ fn building(
     let w = seed_entries(
         &d,
         &testworld::generate(1, 0).unwrap().text,
-        if tag == "station-again-near" { 6 } else { 5 },
+        if tag.contains("again") && tag.ends_with("-near") {
+            6
+        } else {
+            5
+        },
         (x / 1000 - 4, z / 1000 - 5),
         Some(&entries),
     );
@@ -2242,7 +2246,7 @@ pub(super) fn station_kept(
     let slots = plan.get("slots").unwrap().obj().unwrap();
     let stool = tag.ends_with("-stool");
     let near = tag.ends_with("-near");
-    let again = tag == "station-again-near";
+    let again = tag.contains("again") && tag.ends_with("-near");
     let mut other = Vec3::ZERO;
     let with_stool = |entries: &Path| {
         let to = entries.join("stool.json");
@@ -2290,9 +2294,31 @@ pub(super) fn station_kept(
                 let (_, rules) = served_copy(w);
                 let [dx, dz] = Load::stand_at([0, 0], axis, [0, 410_000]);
                 edit(&[on_ground(w, &rules, "eden:stool", (at.x + dx, at.z + dz))]);
-                let [dx, dz] = Load::stand_at([0, 0], axis, [0, -800_000]);
+                let [dx, dz] = Load::stand_at(
+                    [0, 0],
+                    axis,
+                    [
+                        0,
+                        if tag.contains("close") {
+                            -680_000
+                        } else {
+                            -800_000
+                        },
+                    ],
+                );
                 other = Vec3::new(at.x + dx, 0, at.z + dz);
-                let [dx, dz] = Load::stand_at([0, 0], axis, [0, -180_000]);
+                let [dx, dz] = Load::stand_at(
+                    [0, 0],
+                    axis,
+                    [
+                        0,
+                        if tag.contains("close") {
+                            -90_000
+                        } else {
+                            -180_000
+                        },
+                    ],
+                );
                 Vec3::new(at.x + dx, 0, at.z + dz)
             } else {
                 at
@@ -2436,6 +2462,11 @@ pub(super) fn station_kept(
         if let Some(mut hand) = second {
             let second = body_of(w, hand.soul);
             let since = logged_all(w).len();
+            println!(
+                "OBS {tag} opener {:?} extra {:?}",
+                body_at(w, by),
+                body_at(w, second)
+            );
             until("second occupant", 45, &mut || {
                 said_on(w, parent).is_some_and(|s| s.tested == Some(1) && s.body == Some(second))
             });
@@ -3153,4 +3184,9 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
         );
     }
     replayed_state(&w, &live);
+}
+
+#[test]
+fn i9380_after_restart_close_pair() {
+    station_kept("station-again-close-near", DECK, "sheet_1_2", true, 0);
 }

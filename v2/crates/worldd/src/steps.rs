@@ -434,6 +434,11 @@ impl Engine {
                         })
                 })
                 .min_by_key(|w| (apart(w.stood, at), w.body));
+            eprintln!(
+                "OBS WAIT {now} {} points {points:?} by {:?}",
+                show(body),
+                by.map(|h| show(h.body))
+            );
             return KeptOff {
                 by: by.filter(|w| self.visible_beside(tree, build, w.body)),
                 until: Until::Near(now + STATION_AGAIN, by),

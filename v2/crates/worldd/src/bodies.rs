@@ -4324,6 +4324,32 @@ impl Bodies {
             // On it (`ON_SPOT`, where a walk to it ends): a member farther walks, so two members end at most twice that
             // off the distance their places keep (0.134 item 5, #7475), whatever order they came in.
             let mut on = gap <= i128::from(skills::route::ON_SPOT);
+            if to.x.abs_diff(73_764_000) < 1_900_000
+                && to.z.abs_diff(-21_293_000) < 2_000_000
+                && self.runner.now > 230_000_000
+            {
+                let grant = self.runner.granted.get(&body).copied();
+                static PREV: std::sync::Mutex<
+                    std::collections::BTreeMap<Id, (Vec3, Option<Vec3>, bool)>,
+                > = std::sync::Mutex::new(std::collections::BTreeMap::new());
+                let key = (to, grant, on);
+                if PREV.lock().unwrap().insert(body, key) != Some(key) {
+                    let show = replica::world_model::show;
+                    let c = &self.runner.controller;
+                    let probes = c
+                        .ids()
+                        .filter_map(|id| c.body(id).map(|o| (show(id), o.pose.position)))
+                        .collect::<Vec<_>>();
+                    let points = crate::engine::steps::station_points(self, body, node, to);
+                    eprintln!(
+                        "OBS {} {} {} {to:?} exact {} grant {grant:?} on {on} points {points:?} bodies {probes:?}",
+                        self.runner.now,
+                        show(activity),
+                        show(body),
+                        self.town.may_walk_to(m, to)
+                    );
+                }
+            }
             if let Some(&(id, goal, joined, began)) = self.place_moves.get(&key) {
                 let live = self.live.get(&body).is_some_and(|(i, _)| *i == id);
                 let displaced = self
