@@ -2419,3 +2419,75 @@ fn deck_bay_a_soul_on_the_deck_walks_to_a_point_on_the_ground_2_m_from_a_frames_
     k.ok(got, "Soul 5 walks to the point named");
     assert_eq!(body_on(&k.w, walker).0, g, "on the open ground there");
 }
+fn ask9408(k:&Bay, op:Asked, n:u64)->Got{
+    let mut s=connect_socket(&k.w.dir.with_file_name("s"));
+    let author=creator(0xe3);
+    let mut basis=0;
+    for seq in n..n+20{
+        let bytes=asked_intent(&k.w,author.1,seq,basis,&op);
+        s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes()).unwrap();
+        s.write_all(&bytes).unwrap();
+        clock_sent(&s,clock_of(&k.w.dir).as_ref(),author.0,seq);
+        let got=socket_end(&mut s);
+        if matches!(got.reason.as_str(),"edit.stale"|"edit.body-stale"){basis=got.version;continue}
+        return got
+    }
+    panic!("history could not be tried at a current version")
+}
+
+fn prepare_history(k:&Bay) {
+    let node=k.high[1];
+    let record=|to:Value,n:u64| {
+        let got=super::member_bay::try_edit_from(&k.w,&k.w.dir.with_file_name("s"),creator(0xe3),n,&[Op::Set{node:Ref::Node(node),field:import_eden::F_SOLIDS,to}],true);
+        assert_eq!(got.kind,1,"setup {got:?}");
+    };
+    let (copy,_)=served_copy(&k.w);
+    let tree=copy.tree();
+    let old=tree.node(tree.handle(node).unwrap()).unwrap().fields()[&import_eden::F_SOLIDS].clone();
+    record(Value::Array(vec![]),30);
+    if std::env::var_os("REDO").is_some(){
+        let got=ask9408(k,Asked::Undo,60);
+        assert_eq!(got.kind,1,"history {got:?}");
+    }else{
+        record(old,60);
+    }
+}
+#[test]
+fn i9408_history_on_bearing() {
+    let (mut k,c,j)=one_apart("deck-in-restart");
+    prepare_history(&k);
+    let redo=std::env::var_os("REDO").is_some();
+    let cmd=|reverse:bool|if redo!=reverse{Asked::Redo}else{Asked::Undo};
+    let put=BTreeMap::from([(1,k.bay.to_value()),(2,Value::Uint(k.slots["j2"])),(4,Value::Array(k.high.iter().map(|h|h.to_value()).collect()))]);
+    let other=body_of(&k.w,k.w.souls[0]);
+    k.hands[2].send("part:put",c,put);
+    let wait=|n|{
+        let start=world_tick(&k.w);
+        loop {
+            let held=holders_said(&k.w,c);
+            if let Some(last)=held.last()&&last.len()==n&&(n!=2||last.contains(&other)){
+                println!("HOLD {n} {}",world_tick(&k.w));
+                break
+            }
+            assert!(world_tick(&k.w)<start+224,"{held:?}");
+            pass(&k.w,Duration::from_millis(100));
+        }
+    };
+    wait(1);
+    for first in [110,140]{
+        let got=ask9408(&k,cmd(false),first);
+        println!("REFUSE {first} {} {got:?}",world_tick(&k.w));
+        assert_eq!(got.reason,"part.unheld");
+        assert_eq!(holders_said(&k.w,c).last().unwrap().len(),1);
+    }
+    wait(2);
+    let got=ask9408(&k,cmd(false),170);
+    println!("RETRY {} {got:?}",world_tick(&k.w));
+    assert_eq!(got.kind,1);
+    let restored=ask9408(&k,cmd(true),200);
+    println!("RESTORE {} {restored:?}",world_tick(&k.w));
+    assert_eq!(restored.kind,1);
+    let answer=socket_end(&mut k.hands[2].s);
+    k.ok(answer,"fed with two new hands");
+    assert_eq!(joints_at(&k.w,j),2);
+}
