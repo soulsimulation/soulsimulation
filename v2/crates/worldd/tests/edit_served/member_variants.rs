@@ -1333,3 +1333,104 @@ pub(super) fn held_turn(w: &Seeded, load: Id, crew: Id) -> (Vec3, Vec3) {
     assert_eq!(holds.last_key_value().unwrap().1.phase, grips::RELEASED);
     (*axes.first().unwrap(), *axes.last().unwrap())
 }
+
+pub(super) fn record_departure(w: &Seeded, load: Id, crew: Id) {
+    use replica::effects::{Body, Change, TransferRec};
+    use sim::activity::carry::grips;
+
+    let mut feet = BTreeMap::new();
+    let mut moves = BTreeMap::new();
+    let mut slots = BTreeMap::new();
+    let mut holds = BTreeMap::new();
+    for p in logged_all(w) {
+        if let (Some(Value::Uint(t)), Some(Value::Array(rows))) =
+            (p.rest.get(&answers::TICK), p.rest.get(&answers::BODIES))
+        {
+            for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                feet.entry(id)
+                    .or_insert_with(BTreeMap::new)
+                    .insert(*t as i64, pose);
+            }
+        }
+        for e in &p.effects {
+            let tick = e.envelope.at / TICK_US;
+            for ev in e
+                .events
+                .iter()
+                .flatten()
+                .filter(|ev| ev.name.as_str() == grips::GRIPS)
+            {
+                let h = grips::Holds::read(&Value::Map(ev.fields.clone())).unwrap();
+                if h.load == load {
+                    holds.insert(tick, h);
+                }
+            }
+            match &e.body {
+                Body::Transfer(TransferRec::Leave { node, pose, .. }) if *node == load => {
+                    slots.insert(tick, *pose);
+                }
+                Body::Changes(cs) => {
+                    for c in cs {
+                        match &c.change {
+                            Change::Motion(m) if m.node == crew => {
+                                moves.insert(tick, m.pose);
+                            }
+                            Change::Reparent { node, pose, .. } if *node == load => {
+                                slots.insert(tick, *pose);
+                            }
+                            _ => (),
+                        }
+                    }
+                }
+                _ => (),
+            }
+        }
+    }
+
+    let end = *slots.last_key_value().unwrap().0;
+    use replica::world_model::show;
+    use std::fmt::Write as _;
+    let mut log = String::new();
+    let start = *slots.range(..end).next_back().unwrap().0;
+    for (t, g) in holds.range(start..) {
+        writeln!(log, "grips9319 {t} {g:?}").unwrap();
+    }
+    for (t, slot) in slots.range(start..) {
+        writeln!(log, "frame9319 {t} {slot:?}").unwrap();
+    }
+    let ids = holds
+        .range(start..)
+        .map(|(_, h)| h)
+        .flat_map(|g| g.holds.iter().map(|h| h.body))
+        .collect::<std::collections::BTreeSet<_>>();
+    for t in end - 100..=end + 60 {
+        for id in &ids {
+            if let Some((at, foot)) = feet[id].range(..=t).next_back() {
+                let f = foot.orientation.rotate(Vec3::new(1_000_000, 0, 0)).unwrap();
+                writeln!(
+                    log,
+                    "feet9319 {t} {} {at} {} {} {} {}",
+                    show(*id),
+                    foot.position.x,
+                    foot.position.z,
+                    f.x,
+                    f.z
+                )
+                .unwrap();
+            }
+        }
+        if let Some((at, node)) = moves.range(..=t).next_back() {
+            writeln!(
+                log,
+                "load9319 {t} {at} {:?} {:?}",
+                node.position, node.orientation
+            )
+            .unwrap();
+        }
+    }
+    std::fs::write(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../screens/world.log"),
+        log,
+    )
+    .unwrap();
+}

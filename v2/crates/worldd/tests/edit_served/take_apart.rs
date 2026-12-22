@@ -643,3 +643,156 @@ fn i7793_both_carriers_face_their_holds_on_returning_a_beam() {
     assert_eq!(joints_at(&y.w, beam), 0);
     super::member_variants::held_turn(&y.w, beam, crew);
 }
+
+#[test]
+fn i7793_record_one_beam() {
+    let mut y = Yard::prepare("leave-film", BeforeJoining::CoveredPile);
+    let (beam, crew, ks) = y.in_hands(0);
+    let block = y.covered(beam, crew);
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut recorder = std::process::Command::new("node")
+        .arg("tools/playtest/beam.browser.mjs")
+        .current_dir(&repo)
+        .env("SCENES", &y.w.dir)
+        .spawn()
+        .unwrap();
+    for _ in 0..120 {
+        if y.w.dir.join("ready").exists() || recorder.try_wait().unwrap().is_some() {
+            break;
+        }
+        pass(&y.w, Duration::from_millis(100));
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    assert!(y.w.dir.join("ready").exists(), "the camera started");
+
+    let start = world_tick(&y.w);
+    let mut asked = false;
+    let mut rows = String::new();
+    for tick in start..=start + 100 {
+        assert_eq!(world_tick(&y.w), tick);
+        if tick == start + 20 {
+            for &k in &ks {
+                y.hands[k].send("activity:leave", y.apart, BTreeMap::new());
+            }
+            asked = true;
+        }
+        let (copy, _) = served_copy(&y.w);
+        let t = copy.tree();
+        let point = |id| {
+            sim::ground::scene::xform_to(t, t.handle(id).unwrap(), t.handle(y.w.ground).unwrap())
+                .ok()
+                .map(|x| x.pos)
+        };
+        let feet: Vec<_> = ks.iter().map(|k| body_at(&y.w, y.bodies[*k])).collect();
+        let parents = who(&y.w, y.apart);
+        let remaining = ks
+            .iter()
+            .filter(|k| parents.contains(&y.bodies[**k]))
+            .count();
+        rows.push_str(&format!(
+            "record9306 {tick} {asked} {remaining} {:?} {feet:?}\n",
+            point(beam)
+        ));
+        pass(&y.w, Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::fs::write(repo.join("screens/membership.log"), rows).unwrap();
+    for &k in &ks {
+        assert_eq!(socket_end(&mut y.hands[k].s).kind, 1);
+        assert!(!who(&y.w, y.apart).contains(&y.bodies[k]));
+    }
+    pass(&y.w, Duration::from_secs(4));
+    super::member_variants::record_departure(&y.w, beam, crew);
+    std::fs::write(y.w.dir.join("done"), format!("[{},{}]", start, start + 100)).unwrap();
+    assert!(recorder.wait().unwrap().success());
+    let on = where_is(&y.w, beam).0;
+    assert_eq!(on, Some(y.w.ground), "the beam is down:{}", y.seen());
+    assert_eq!(
+        where_is(&y.w, block).0,
+        Some(y.w.ground),
+        "the block was never moved"
+    );
+    let (copy, _) = served_copy(&y.w);
+    let [a, b] = [beam, block].map(|id| {
+        let t = copy.tree();
+        let n = t.node(t.handle(id).unwrap()).unwrap();
+        let at = n.place().unwrap();
+        let mut boxes =
+            replica::kinds::solid::now(n.fields(), at.position, at.orientation).unwrap();
+        assert_eq!(boxes.len(), 1);
+        let shape = boxes.pop().unwrap();
+        println!(
+            "after leave {} at {:?} with outline {:?}, heights {}..{}",
+            show(id),
+            at.position,
+            shape.ring,
+            shape.y0,
+            shape.y1
+        );
+        shape
+    });
+    assert!(
+        a.y0 >= b.y1 || b.y0 >= a.y1 || !sim::activity::carry::overlap(&a.ring, &b.ring),
+        "the released beam crosses the pile"
+    );
+    // #9306: above the crossing beam, end contact alone does not support the middle.
+    let centred = |ring: &[[i64; 2]; 4]| {
+        (0..2).all(|axis| {
+            let middle = ring[0][axis].midpoint(ring[2][axis]);
+            let extent = b.ring.map(|p| p[axis]);
+            (*extent.iter().min().unwrap()..=*extent.iter().max().unwrap()).contains(&middle)
+        })
+    };
+    // The original failed release. Its middle lay 255.332 mm outside the only
+    // support at 102 mm even though the beam crossed that support.
+    let old = [
+        [68_701_855, -25_371_120],
+        [68_751_854, -25_371_475],
+        [68_771_331, -22_629_544],
+        [68_721_332, -22_629_189],
+    ];
+    assert!(sim::activity::carry::overlap(&old, &b.ring));
+    assert!(!centred(&old));
+    if sim::activity::carry::overlap(&a.ring, &b.ring) {
+        assert_eq!(a.y0, b.y1);
+        assert!(centred(&a.ring), "centre beyond crossing beam");
+    } else if a.y0 != 0 {
+        // A sideways move clear of that beam can reach the joists. Require actual
+        // contact rectangles on both sides of the centre, at least a metre out.
+        let t = copy.tree();
+        let x = a.ring[0][0].midpoint(a.ring[2][0]);
+        let z = a.ring[0][1].midpoint(a.ring[2][1]);
+        let mut supported = [false; 2];
+        for id in &y.joists {
+            let n = t.node(t.handle(*id).unwrap()).unwrap();
+            assert_eq!(n.parent(), Some(y.w.ground));
+            let at = n.place().unwrap();
+            for j in replica::kinds::solid::now(n.fields(), at.position, at.orientation).unwrap() {
+                if !sim::activity::carry::overlap(&a.ring, &j.ring) {
+                    continue;
+                }
+                println!(
+                    "after leave joist {} {:?} heights {}..{}",
+                    show(*id),
+                    j.ring,
+                    j.y0,
+                    j.y1
+                );
+                assert_eq!(j.y0, 0);
+                assert_eq!(j.y1, a.y0);
+                let centre = j.ring[0][1].midpoint(j.ring[2][1]);
+                if (centre - z).abs() >= 1_000_000 {
+                    for dx in [-5_000, 5_000] {
+                        for dz in [-5_000, 5_000] {
+                            let point = [x + dx, centre + dz];
+                            assert!(sim::ground::scene::within(&a.ring, point, 0));
+                            assert!(sim::ground::scene::within(&j.ring, point, 0));
+                        }
+                    }
+                    supported[usize::from(centre > z)] = true;
+                }
+            }
+        }
+        assert_eq!(supported, [true; 2], "the joists bear both ends");
+    }
+}
