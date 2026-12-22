@@ -2467,14 +2467,14 @@ fn i9361_ordinary() {
             let rows=node_samples(&k.w,c);
             if rows[n..].iter().any(|p|p.x-testworld::SITE_X*1000<=gate){break;}
             if start.elapsed()>Duration::from_secs(15){measure(&k.w,c);panic!("no slide {gate}");}
-            std::thread::sleep(Duration::from_millis(25));
+            pass(&k.w,Duration::from_millis(50));
         }
         let wanted=Bay::at(x,if before{dz-850}else{dz});
         k.hands[0].walk_to(k.w.ground,wanted);
         let passed=socket_end(&mut k.hands[0].s);
         let last=body_on(&k.w,body_of(&k.w,k.w.souls[0]));
         println!("TRAFFIC {which} placed={passed:?} actual={last:?}");
-        std::thread::sleep(Duration::from_millis(400));
+        pass(&k.w,Duration::from_millis(400));
         k.walk(&[(0,Bay::at(x,z))],"clear");
         let got=socket_end(&mut k.hands[2].s);
         println!("BLOCKED {which} {got:?}");
