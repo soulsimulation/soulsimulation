@@ -154,7 +154,10 @@ fn serve_options(
         std::thread::spawn(move || {
             for l in BufReader::new(pipe).lines().map_while(Result::ok) {
                 // `SERVED_ECHO=1` shows everything the served world prints (with `--nocapture`), to read a failure.
-                if l.starts_with("worldd: k18d-edit-stage ")
+                if l.starts_with("R18 ")
+                    || l.starts_with("P42 ")
+                    || l.starts_with("R68 ")
+                    || l.starts_with("worldd: k18d-edit-stage ")
                     || std::env::var_os("SERVED_ECHO").is_some()
                 {
                     eprintln!("{l}");
@@ -458,7 +461,15 @@ impl Hand {
             parameters,
             sequence: self.sequence,
             basis: basis(self.lineage, 0),
-            expiry: answers::now() + 120_000_000,
+            expiry: answers::now()
+                + if verb == "eden:walk"
+                    && self.crew.is_some()
+                    && std::env::var("PLAY42").as_deref() == Ok("expiry")
+                {
+                    1_800_000
+                } else {
+                    120_000_000
+                },
             resources: Vec::new(),
             fallbacks: Vec::new(),
             replaces: None,
