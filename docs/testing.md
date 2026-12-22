@@ -330,7 +330,9 @@ six minutes, and writes a row with its time, client errors and refusals by code 
 main, red or green, keeps one comment on the "Nightly battery" issue up to date: every bay build of the night, those of
 the engine alone and those of the real clients, in one table, and for how many nights in a row all of them passed
 (#6503). A build set aside as a known gap makes a night not clean. GitHub starts the scheduled run hours late (between 14:44 and 18:29 UTC, 22 to
-28 Nov). Cancelled runs say nothing. The merge train's `mainCiState` (used only when the
+28 Nov). The later scheduled times are backups: such a run cancels itself within a minute when the day's full run is
+green or still going, or after two red ones, and its page says "No result" and why. A job that a cancel stopped is
+reported as no result, never as a failure; one stopped at its time limit is a failure. The merge train's `mainCiState` (used only when the
 merge queue is off) reads the newest completed full run, daily or manual, and a red light push after it still counts.
 The release gate's CI evidence takes the fullest successful run at the exact candidate: a daily or manual run on main,
 then a push, then a merge group. A candidate with only a light run there leaves the heavy steps to the remote gate,
