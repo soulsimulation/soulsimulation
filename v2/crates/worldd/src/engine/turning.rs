@@ -1794,7 +1794,19 @@ pub(crate) mod support_tests {
             .replace("mars:test_two_by_four", "souls:board");
         let entries = parse(&format!("{{\"sample\":{entry}}}")).unwrap();
         let entry = entries.get("sample").unwrap();
-        held.load = sim::activity::carry::Load::of(entry).unwrap();
+        // Rebuild as a restart does. No earlier walking samples survive it.
+        let (_, at, heading) = held.track.pop().unwrap();
+        held.track.clear();
+        let place = tree
+            .node(tree.handle(board).unwrap())
+            .unwrap()
+            .place()
+            .unwrap();
+        held.load = sim::activity::carry::Load::of(entry)
+            .unwrap()
+            .held_at(place.position, place.orientation)
+            .unwrap()
+            .at_height(at.y, 0);
         let row = solids_for_entry(entry).unwrap().unwrap();
         let header = e.header.clone();
         let rules = e.rules.clone();
@@ -1824,9 +1836,15 @@ pub(crate) mod support_tests {
                 .unwrap();
         };
         set(&mut tree, F_SOLIDS, row.clone(), 5_100_000);
-        held.check_released_box(&tree, &entries, Quat::IDENTITY);
+        held.check_released_box(&tree, &entries, heading);
         let (_, end) = held
-            .release(&tree, 6_000_000, ground, None, "souls:world-restarted")
+            .release(
+                &tree,
+                6_000_000,
+                ground,
+                Some(((at, heading), Some(0))),
+                "souls:world-restarted",
+            )
             .unwrap()
             .unwrap();
         let mut same = tree.frozen();

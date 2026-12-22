@@ -42,6 +42,9 @@ impl Carry {
     ) -> Option<BoxAtRest> {
         let half = self.load.half;
         let [_, x, _, z] = heading.then(self.load.turn).ok()?.parts();
+        if !matches!(heading.parts(), [_, 0, _, 0]) {
+            return None;
+        }
         if half.x < 1000
             || half.z < 1000
             || half.y <= 0
