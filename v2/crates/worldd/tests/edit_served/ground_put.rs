@@ -580,3 +580,192 @@ fn i9351_bearing_removed_at_commit() {
         ChangeAt::AtCommit,
     )
 }
+
+#[test]
+fn i9382_observe_edit() {
+    let tag="loaded-post";
+
+    let station=1885;
+    let case=std::env::var("PROBE").unwrap();
+    let real=case.starts_with("wall");
+    let restart=case=="restart";
+    let moving=case=="moving";
+    let bent=case.starts_with("bent");
+    let kind=if bent{"mars:timber_bent"}else{"mars:deck_beam"};
+    let leave=restart;
+    let lower=case=="lower";
+    let prep=case=="prep";
+    let d = scratch(tag);
+    // Load both families of parts. The ground itself has no plan or slots.
+    let _ = super::super::shade::shade_world(&d, false);
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let w = seed_entries(
+        &d,
+        &testworld::generate(1, 0).unwrap().text,
+        3,
+        ((x - 4000) / 1000, (z - 5000) / 1000),
+        Some(&d.join("entries")),
+    );
+    let author = creator(0xe3);
+    static_creator(&w, author.0);
+    let socket = d.join("s");
+    if leave{short_walker(&w);}
+    let server = if real {serve_env(&w,&socket,None,&[])}else{serve_clocked(&w, &socket)};
+    server.line("listening ", 120);
+    let (_, rules) = served_copy(&w);
+    let stock = on_ground(&w, &rules, kind, ((x - 4000) * 1000, z * 1000));
+    let mut parts = vec![stock];
+    let ids = super::super::member_bay::place(&w, &socket, author, &parts);
+    let stock = ids[&1];
+    let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let mut y = Yard {
+        w,
+        _s: server,
+        hands,
+        slots: BTreeMap::new(),
+        nodes: BTreeMap::new(),
+        x,
+        z,
+    };
+    let stations=if bent{[(0,(-2650,0)),(1,(-5350,0))]}else{[(0,(-4000,station)),(1,(-4000,-station))]};
+    y.walk(&stations,"at the ends");
+    let crew=y.crew(0,&[1]);
+    y.ok(0,"part:take",crew,Yard::part(stock),"take");
+    pass(&y.w,Duration::from_secs(2));
+    assert_eq!(where_is(&y.w,stock).0,Some(crew));
+
+    let boxes=|t:&replica::tree::Tree,id:Id| {
+        let n=t.node(t.handle(id).unwrap()).unwrap();
+        let p=n.place().unwrap();
+        let frame=sim::ground::scene::xform_to(t,t.handle(n.parent().unwrap()).unwrap(),t.handle(y.w.ground).unwrap()).unwrap();
+        replica::kinds::solid::now(n.fields(),frame.point(p.position).unwrap(),frame.rot.then(p.orientation).unwrap()).unwrap()
+    };
+    let cursor=logged_all(&y.w).len();
+    let (mut view,_)=served_copy(&y.w);
+    let before=boxes(view.tree(),stock)[0].clone();
+    println!("BEFORE {case} {:?} {} {}",before.ring,before.y0,before.y1);
+    if leave {
+        let goal=y.at(-4000,-700);
+        y.hands[2].walk_to(y.w.ground,goal);
+        let r=socket_end(&mut y.hands[2].s);
+        println!("ENTER {case} {r:?} {:?}",last_row_in(&logged_all(&y.w),body_of(&y.w,y.w.souls[2])));
+        assert_eq!(r.kind,1);
+        y.hands[0].send("activity:leave",crew,BTreeMap::new());
+        pass(&y.w,Duration::from_millis(500));
+        let words=logged_all(&y.w).iter().skip(cursor).flat_map(|p|&p.effects).flat_map(|e|e.events.iter().flatten()).map(|e|e.name.as_str().to_owned()).collect::<Vec<_>>();
+        println!("WORDS {case} {words:?}");
+        assert!(words.iter().any(|e|e=="souls:set-down-waiting"));
+    }
+    if moving{
+        for (i,(_,z)) in stations{
+            let goal=y.at(-4000,z+1800);
+            y.hands[i].crew=Some(crew);
+            y.hands[i].walk_to(y.w.ground,goal);
+        }
+        pass(&y.w,Duration::from_millis(350));
+    }
+    if restart{
+        let tick=world_tick(&y.w);
+        y.hands.clear();
+        y._s.child.kill().unwrap();
+        y._s.child.wait().unwrap();
+        CLOCKS.lock().unwrap().remove(&y.w.dir);
+        let file=y.w.dir.with_file_name("offset");
+        let epoch=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as i64;
+        std::fs::write(&file,((tick+1)*TICK_US-epoch).to_string()).unwrap();
+        y._s=serve_env(&y.w,&socket,None,&[("WORLDD_TEST_CLOCK_STEP",file.to_str().unwrap())]);
+        y._s.line("listening ",15);
+        y.hands=y.w.souls.iter().map(|s|{let mut h=Hand::new(&socket,&y.w,*s); h.sequence=500;h}).collect();
+        let rows=logged_all(&y.w);
+        println!("START {tick} {:?}",rows.iter().filter_map(|r|r.rest.get(&answers::TICK)).filter(|v|matches!(v,Value::Uint(t) if *t>tick as u64)).next());
+    }
+    if lower||prep{
+        y.hands[0].send("carry:set-down",crew,BTreeMap::new());
+        track_said(&y.w,crew,"souls:set-down");
+        println!("TRACK {case} {}",world_tick(&y.w));
+        pass(&y.w,Duration::from_millis(if prep{950}else{500}));
+    }
+    let diff=if case.ends_with("gap"){-1}else if case.ends_with("touch"){0}else{1};
+    assert_eq!(before.y0%1000,0);
+    let top=before.y0/1000+diff;
+    let p=if case=="far"{y.at(-9000,5000)}else if case=="bent-opening"{y.at(-4000,0)}else if bent{
+        let target=before.ring;
+        let mean=|k:usize|target.iter().map(|r|r[k]).sum::<i64>()/4;
+        Vec3::new(mean(0),0,mean(1))
+    }else{y.at(-4000,650)};
+    println!("GEOMETRY {case} {:?}",boxes(view.tree(),stock));
+    let mut post=wall(&y.w,p.x,p.z);
+    let Op::Place{fields,..}=&mut post else{unreachable!()};
+    fields.insert(import_eden::F_SOLIDS,Value::Array(vec![Value::Array([0,0,50,50,0,0,top,5,0].map(int).to_vec())]));
+    let t=world_tick(&y.w);
+    let got=super::super::member_bay::try_edit_from(&y.w,&socket,author,200,&[post],true);
+    println!("ANSWER {case} {} {} {got:?}",t,world_tick(&y.w));
+    let post=got.names.get(&1).copied();
+    if !lower && !prep && let Some(id)=post{
+        let rm=super::super::member_bay::try_edit_from(&y.w,&socket,author,300,&[Op::Remove{node:Ref::Node(id)}],true);
+        println!("CLEAR {case} {rm:?}");
+    }
+    if moving{
+        for i in [0,1]{println!("WALK {case} {i} {:?}",socket_end(&mut y.hands[i].s));}
+    }
+    if leave{
+        let goal=y.at(-2500,-700);
+        y.hands[2].walk_to(y.w.ground,goal);
+        let r=socket_end(&mut y.hands[2].s);
+        println!("EXIT {case} {r:?}");
+    }else if !lower && !prep{
+        y.hands[0].send("carry:set-down",crew,BTreeMap::new());
+    }
+    pass(&y.w,Duration::from_secs(3));
+    let mut first=None;
+    let mut seen=false;
+    let mut transferred=false;
+    let rows=logged_all(&y.w);
+    let mut previous=None;
+    for (index,row) in rows.iter().enumerate().skip(cursor){
+        if row.effects.is_empty(){continue;}
+        view.apply(row).unwrap();
+        let t=view.tree();
+        let tick=row.rest.get(&answers::TICK);
+        let b=boxes(t,stock)[0].clone();
+        let held=t.node(t.handle(stock).unwrap()).unwrap().parent()==Some(crew);
+        if let Some(id)=post && t.handle(id).is_some(){
+            let q=boxes(t,id)[0].clone();
+            let overlap=sim::activity::carry::overlap(&q.ring,&b.ring);
+            if !seen{println!("PREVIOUS {case} {previous:?} feet={:?}",last_row_in(&rows[..=index],body_of(&y.w,y.w.souls[0])));
+            println!("WRITE {case} {tick:?} held={held} stock={:?} [{} {}] base={:?} [{} {}] overlap={overlap}",b.ring,b.y0,b.y1,q.ring,q.y0,q.y1);seen=true;}
+            if overlap&&q.y1>b.y0 && q.y0<b.y1{first.get_or_insert((tick.cloned(),q.y1-b.y0));}
+        }
+        previous=Some((tick.cloned(),b.ring));
+        if !held&&!transferred{transferred=true;println!("TRANSFER {case} {tick:?} {:?}",b.ring);}
+    }
+    let after=where_is(&y.w,stock);
+    println!("OUTCOME {case} first={first:?} seen={seen} landed={transferred} {after:?}");
+    assert_eq!(after.0,Some(y.w.ground));
+    if !restart{let reply=socket_end(&mut y.hands[0].s);assert_eq!(reply.kind,1,"{reply:?}");}
+    assert!(first.is_none());
+}
+
+fn short_walker(w: &Seeded) {
+    use replica::rules::json;
+    const SHORT_MM:i64=700;
+    let bodies = format!(
+        r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"short","hash":"{}","size":"standard","height":{SHORT_MM},"hover":0}}]}}"#,
+        "31".repeat(32)
+    );
+    std::fs::write(w.dir.join("bodies.json"), bodies).unwrap();
+    let file = w.dir.join("world.json");
+    let mut meta = json::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let json::Value::Obj(top) = &mut meta else {
+        panic!("world")
+    };
+    let (_, json::Value::Arr(rows)) = top.iter_mut().find(|(k, _)| k == "souls").unwrap() else {
+        panic!("souls")
+    };
+    let json::Value::Arr(third) = &mut rows[2] else {
+        panic!("third walker")
+    };
+    assert_eq!(third.len(), 3);
+    third.push(json::Value::s("short"));
+    std::fs::write(file, meta.to_json()).unwrap();
+}
