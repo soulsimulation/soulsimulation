@@ -4137,7 +4137,14 @@ impl Carry {
                 let d = [r * cx / 1_000_000, r * sz / 1_000_000];
                 let way = (1..=r / RING).all(|k| {
                     let s = RING * k;
-                    free(&shifted([s * cx / 1_000_000, s * sz / 1_000_000]))
+                    let off=[s * cx / 1_000_000, s * sz / 1_000_000];
+                    let q=shifted(off);
+                    let ok=free(&q);
+                    if !ok && r==700_000 && sz==382_683 {
+                        let others=bodies(&q).difference(&first).map(|b|b.counter()).collect::<Vec<_>>();
+                        eprintln!("CHOICE swept toward {d:?} blocked at {off:?} bodies={others:?} outline={q:?}");
+                    }
+                    ok
                 });
                 if !way {
                     continue;
