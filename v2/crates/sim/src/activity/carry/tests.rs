@@ -4279,6 +4279,89 @@ mod on_its_own_floor {
         );
     }
 
+    /// The deck beam is 2743 mm along its local z axis. At a quarter
+    /// turn its material reaches the left support by 250 µm. The loose
+    /// box would miss by 250 µm. The upper floor is not at world zero.
+    #[test]
+    fn i9377_a_rotated_beam_needs_both_outlines_on_the_upper_floor() {
+        use super::super::Load;
+        use crate::ground::scene::solids_for_entry;
+        use replica::rules::json::parse;
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let mut b = held(&im, HIGH, true, [0, UP, 0]);
+        b.track.clear();
+        let text = include_str!("../../structure/fixtures/test_deck_beam.json");
+        let entry = parse(text).unwrap();
+        b.load = Load::of(&entry).unwrap();
+        let row = solids_for_entry(&entry).unwrap().unwrap();
+        let q = Quat::IDENTITY;
+        let at = Vec3::new(0, UP + M + b.load.rest, 0);
+        let here = Some(((at, q), Some(UP)));
+        let leg = |x| [[x - 50000, -M], [x, -M], [x, M], [x - 50000, M]];
+        let fixed = Fixed::on_floor(
+            [leg(-1_371_250), leg(150_000)]
+                .into_iter()
+                .map(|ring| (ring, [0, M])),
+            UP,
+        );
+        assert!(b.release_borne(&fixed, here));
+        b.released = Some(Box::new(
+            b.match_released_box("beam", &entry, &row, q).unwrap(),
+        ));
+        assert!(!b.release_borne(&fixed, here));
+        let shifted = Some(((Vec3::new(-1000, at.y, 0), q), Some(UP)));
+        assert!(b.release_borne(&fixed, shifted));
+        let options = |blocked: bool| {
+            b.clear_aside(
+                here,
+                &fixed,
+                |_| std::collections::BTreeSet::new(),
+                |_, band| !blocked && band[0] == UP + M,
+            )
+            .unwrap()
+        };
+        assert!(options(false).unwrap()[0] < 0);
+        assert_eq!(options(true), None);
+        assert!(b.planning_copy().check_box_current(&im.tree).is_err());
+    }
+
+    #[test]
+    fn i9377_only_an_actual_derived_row_gets_the_extra_check() {
+        use super::super::Load;
+        use crate::ground::scene::solids_for_entry;
+        use replica::encode::Value;
+        use replica::rules::json::parse;
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let mut b = held(&im, HIGH, true, [0, UP, 0]);
+        let text = include_str!("../../structure/fixtures/test_two_by_four.json");
+        let entry = parse(text).unwrap();
+        b.load = Load::of(&entry).unwrap();
+        let row = solids_for_entry(&entry).unwrap().unwrap();
+        let q = Quat::from_yaw_mdeg(37_000).unwrap();
+        assert!(b.match_released_box("part", &entry, &row, q).is_some());
+        let Value::Array(rows) = &row else {
+            unreachable!()
+        };
+        for actual in [
+            Value::Array(vec![]),
+            Value::Array([rows.clone(), rows.clone()].concat()),
+        ] {
+            assert!(b.match_released_box("part", &entry, &actual, q).is_none());
+        }
+        for boxes in ["[]", "[[0,0,914,19,0,0,89]]"] {
+            let declared = parse(&text.replace(
+                "\"bounds_mm\":",
+                &format!("\"solids_mm\":{boxes},\"bounds_mm\":"),
+            ))
+            .unwrap();
+            assert!(b.match_released_box("part", &declared, &row, q).is_none());
+        }
+        let tip = Quat::new(1 << 29, 1 << 29, 1 << 29, 1 << 29).unwrap();
+        assert!(b.match_released_box("part", &entry, &row, tip).is_none());
+        b.load.half.z = 500;
+        assert!(b.match_released_box("part", &entry, &row, q).is_none());
+    }
+
     /// A changed support on an upper storey changes only the remaining
     /// drop. The carriers keep the same track and transfer, and no part
     /// of a world second spent blocked is later taken as travel.

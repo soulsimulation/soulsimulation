@@ -1671,6 +1671,109 @@ pub(crate) mod support_tests {
         }
     }
 
+    /// A material change to the riding node is relevant while lowering
+    /// and at the prepared end, even though it is absent from the map.
+    #[test]
+    fn i9377_lowering_checks_the_same_box_until_the_actual_transfer() {
+        use super::super::clear_of_lowering;
+        use replica::rules::json::parse;
+        use sim::ground::scene::{F_SOLIDS, solids_for_entry, solids_under};
+        let (mut e, mut tree, _, act) = fixture(None, 400_000);
+        let key = act.target.unwrap();
+        let mut held = e.carries.remove(&key).unwrap();
+        let board = held.board;
+        let ground = held.ground;
+        let entry = include_str!("../../../sim/src/structure/fixtures/test_two_by_four.json")
+            .replace("mars:test_two_by_four", "souls:board");
+        let entries = parse(&format!("{{\"sample\":{entry}}}")).unwrap();
+        let entry = entries.get("sample").unwrap();
+        held.load = sim::activity::carry::Load::of(entry).unwrap();
+        let row = solids_for_entry(entry).unwrap().unwrap();
+        let header = e.header.clone();
+        let rules = e.rules.clone();
+        let set = |tree: &mut Tree, field, to, at| {
+            let effect = Effect {
+                envelope: Envelope {
+                    sequence: tree.next(),
+                    at,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: board,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change: Change::Set {
+                        node: board,
+                        field,
+                        to,
+                        by: None,
+                    },
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            };
+            tree.commit(&header, &part(&header, &[effect]), &rules)
+                .unwrap();
+        };
+        set(&mut tree, F_SOLIDS, row.clone(), 5_100_000);
+        held.check_released_box(&tree, &entries, Quat::IDENTITY);
+        let (_, end) = held
+            .release(&tree, 6_000_000, ground, None, "souls:world-restarted")
+            .unwrap()
+            .unwrap();
+        let mut same = tree.frozen();
+        set(&mut same, F_SOLIDS, row, 6_000_001);
+        clear_of_lowering(&held, &same, &[board]).unwrap();
+        set(&mut same, 501, Value::Uint(1), 6_000_002);
+        clear_of_lowering(&held, &same, &[board]).unwrap();
+        let mut changed = tree.frozen();
+        set(&mut changed, F_SOLIDS, Value::Array(Vec::new()), 6_000_001);
+        assert!(clear_of_lowering(&held, &changed, &[board]).is_err());
+
+        assert!(
+            !held
+                .lower(&mut tree, end - HOIST_TICK, || unreachable!())
+                .unwrap()
+        );
+        let mut actual = held.planning_copy();
+        held.log.parts.clear();
+        e.activities.next = tree.next();
+        e.activities.stream.clear();
+        e.prepare_landing(&tree, key, held, end).unwrap();
+        assert!(clear_of_lowering(e.lowering_poses().next().unwrap(), &changed, &[board]).is_err());
+        let ready = e.carry_ready.pop().unwrap();
+        assert!(!e.landing_changed(&tree, &ready));
+        assert!(e.landing_changed(&changed, &ready));
+        assert!(e.carries[&key].check_box_current(&changed).is_err());
+        actual.check_box_current(&tree).unwrap();
+        assert!(actual.lower(&mut tree, end, || Ok(mint_id(600))).unwrap());
+        let solids = solids_under(
+            &tree,
+            tree.handle(board).unwrap(),
+            tree.handle(ground).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(solids.len(), 1);
+        let b = &solids[0];
+        assert_eq!((b.y0, b.y1), (0, 89000));
+        assert!(
+            b.ring
+                .iter()
+                .all(|p| p[0].abs() == 914000 && p[1].abs() == 19000)
+        );
+        set(&mut tree, F_SOLIDS, Value::Array(Vec::new()), end + 1);
+        assert!(
+            solids_under(
+                &tree,
+                tree.handle(board).unwrap(),
+                tree.handle(ground).unwrap()
+            )
+            .unwrap()
+            .is_empty()
+        );
+    }
+
     // Stage a second already-held pose at commit. A last step of
     // 50 mm would put the solid through it. This tests the handback
     // to the clock, independent of how the crews reached the spot.

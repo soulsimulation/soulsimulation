@@ -409,6 +409,12 @@ pub(super) fn lowering_occupied() -> Refusal {
 pub(super) fn clear_of_lowering(carry: &Carry, tree: &Tree, changed: &[Id]) -> R<()> {
     use sim::activity::carry::overlap;
     use sim::ground::scene::{carried, solids_under};
+    // The ordinary overlap check skips carried subtrees. Do not write a
+    // replacement for a solid used to admit this restart landing. On a
+    // second restart only the committed row would still be available.
+    if changed.contains(&carry.board) {
+        carry.check_box_current(tree)?;
+    }
     let h = carry.hoist.ok_or_else(lowering_occupied)?;
     let ground = tree.handle(carry.ground).ok_or_else(lowering_occupied)?;
     let floor = tree.node(ground).ok_or_else(lowering_occupied)?;
@@ -7643,6 +7649,9 @@ impl Engine {
             if let Some(floor) = floor {
                 carry.load = carry.load.at_height(here.0.y, floor);
             }
+            if floor.is_some() {
+                carry.check_released_box(tr, &self.entries, here.1);
+            }
             let why = "souls:world-restarted";
             // #7259: never onto a body outside the crew: kept held while one stands there.
             let world = (now, Actor::World, Cause::World);
@@ -8112,7 +8121,10 @@ impl Engine {
                     .fixed
                     .get(&carry.ground)
                     .ok_or_else(|| refusal("carry-geometry", "ground unavailable"))
-                    .and_then(|(_, _, fixed, _)| carry.descent_at(fixed, now));
+                    .and_then(|(_, _, fixed, _)| {
+                        carry.check_box_current(tr)?;
+                        carry.descent_at(fixed, now)
+                    });
                 // A deeper descent may reach a body below the originally
                 // reserved path. Existing holders remain subject to the
                 // same independent map and body checks at the transfer.
@@ -11141,6 +11153,7 @@ impl Engine {
                     _ => false,
                 });
         if current
+            && carry.check_box_current(live).is_ok()
             && fixed_seated(live, &self.loads, carry.ground)
                 .is_ok_and(|(fixed, _)| matches!(carry.descent_change(&fixed), Ok(0)))
         {
