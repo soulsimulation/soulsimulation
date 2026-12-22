@@ -711,7 +711,7 @@ fn probe(leave: bool) {
             if last != held.phase
                 || (reach > 700000 && bad < 4)
                 || (reach > worst && reach > 700000 && worst + 10000 < reach)
-                || tick == asked
+                || tick == asked as u64
             {
                 println!(
                     "9340 leave={leave} asked={asked} tick={tick} body={} last={bt} phase={} reach={reach} at={at:?} grip={target:?} frame={:?} part={:?}",
