@@ -24,7 +24,5 @@ jobs:
           set -eo pipefail
           mkdir -p ../.local
           rc=0
-          cargo test -p worldd --locked --lib -- --test-threads=2 i9372_ i9355_ || rc=1
-          cargo test -p worldd --locked --test edit_served -- --test-threads=2 --include-ignored --nocapture i9356_ one_leaves_while_carrying_and_a_fifth_joins a_former_helper_can_walk_away worker_leaving_the_parent_during_a_lift || rc=1
-          cargo test -p worldd --locked --test landing_stranger -- --test-threads=2 --nocapture i9354_ i9355_ || rc=1
+          cargo test -p worldd --locked --test edit_served -- --test-threads=2 --include-ignored --nocapture i9356_a_departure_while_a_body_holds_the_lift i9419_leave_after_timeout i9419_leave_at_timeout i9356_a_leave_expires_under_the_original_crossing || rc=1
           exit "$rc"

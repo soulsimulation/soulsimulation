@@ -2967,7 +2967,7 @@ impl Engine {
     /// [`crate::assembly::Assembly::stalls`]): held for that long, the world ends it, the part goes down where it was
     /// taken up and its place is passed over until that body has moved. A lift that goes on ends the count, so one held
     /// by whoever only goes by costs nothing. An ordinary carry is never ended here: it is no build's.
-    fn lift_waits(
+    pub(super) fn lift_waits(
         &mut self,
         tree: &mut Tree,
         c: &Controller,
@@ -3005,7 +3005,9 @@ impl Engine {
         let (crew_id, part) = (show(crew), show(part));
         let ended = why(&|who| {
             let s = held / 1_000_000;
-            format!("{crew_id}'s lift of {part} was held by {who} for {s} s and is set down again")
+            format!(
+                "{crew_id}'s lift of {part} was held by {who} for {s} s and waits for a safe return"
+            )
         });
         let waits = why(&|who| {
             let next = match by {

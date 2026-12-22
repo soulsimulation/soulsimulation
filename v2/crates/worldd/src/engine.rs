@@ -646,6 +646,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
         // A catch-up can include several movement samples before the
         // engine tick. Do not revive contacts if either body walks back.
         e.offset_contacts.retain(|_, pair| pair.still_here(c));
+        e.lift_contacts.retain(|_, h| h.standing(c));
         e.passes
             .retain(|key, p| e.led.get(key).is_some_and(|l| l.walk == p.walk));
         for (key, led) in &e.led {
@@ -1078,6 +1079,7 @@ pub struct Engine {
     /// restart. Each is judged again every tick and never steps.
     kept: BTreeMap<Id, (&'static str, Option<Here>)>,
     offset_contacts: BTreeMap<Id, contact::Contacts>,
+    lift_contacts: BTreeMap<Id, contact::Pickup>,
     /// The carries whose crews a tick of the controller held where they stood, and why (#6300, [`CarryJoint`]): from
     /// the bodies' step to the engine's tick that stops each by that name.
     joint_held: BTreeMap<Id, Held>,
@@ -2089,6 +2091,8 @@ fn lift_held(holds: &mut LiftHolds, crew: Id, by: Option<Id>, at: Micros) {
 
 /// Each crew whose begun lift is held: since when, when it last was, and by which body.
 type LiftHolds = BTreeMap<Id, (Micros, Micros, Option<Id>)>;
+
+const LIFT_RETURN: &str = "souls:lift-held";
 
 /// A lift held again within this much world time is the same wait, µs.
 const LIFT_HELD_GAP: Micros = 500_000;
@@ -3874,6 +3878,7 @@ impl Engine {
             waiting_said: BTreeMap::new(),
             kept: BTreeMap::new(),
             offset_contacts: BTreeMap::new(),
+            lift_contacts: BTreeMap::new(),
             joint_held: BTreeMap::new(),
             crossing: BTreeMap::new(),
             through: false,
@@ -4831,6 +4836,37 @@ impl Engine {
                 }
                 let request = target("leave-needs-an-activity")?;
                 let activity = self.leave_child(&tree, a).unwrap_or(request);
+                // A minute already owed to this pickup can fall due
+                // before the build gets its turn on the same tick. Once
+                // its return is committed, the leave waits behind it.
+                if let Some(parent) = steps::member_parent(&tree, activity)
+                    && self.lift_held_for(activity, now).is_some()
+                    && self
+                        .follower_join(&tree, a.body, a.soul)
+                        .is_some_and(|(id, _)| id == activity)
+                {
+                    if self.kept.get(&activity).is_some_and(|x| x.0 == LIFT_RETURN) {
+                        return self
+                            .holder_leave_step(live, c, slots, town, activity, a, None, now);
+                    }
+                    if !self.kept_leaves.contains(&a.id)
+                        && !self.kept.contains_key(&activity)
+                        && goal_of(&tree, activity).is_some()
+                        && self
+                            .carries
+                            .get(&activity)
+                            .and_then(|k| k.hoist)
+                            .is_some_and(|h| {
+                                self.asm
+                                    .as_ref()
+                                    .is_some_and(|asm| asm.lift_due(activity, h.t0, now))
+                            })
+                    {
+                        self.lift_waits(&mut tree, c, (parent, activity), now);
+                        return self
+                            .holder_leave_step(&tree, c, slots, town, activity, a, None, now);
+                    }
+                }
                 // Keep a parent request on its own node, even if a separate leave later
                 // releases the worker or removes the child altogether.
                 if (activity != request
@@ -6632,7 +6668,7 @@ impl Engine {
     /// ([`Engine::kept_over`]), so its load goes down where it was taken up, never onto a body. While one stands there it
     /// is kept, the lift over, and goes down once that ground is clear.
     pub(super) fn end_lift(&mut self, c: &Controller, tree: &mut Tree, crew: Id, now: Micros) {
-        let why = "souls:lift-held";
+        let why = LIFT_RETURN;
         let world = (now, Actor::World, Cause::World);
         let Some(carry) = self.carries.remove(&crew) else {
             return;
@@ -6750,7 +6786,38 @@ impl Engine {
         why: &'static str,
         by: (Micros, Actor, Cause),
     ) -> Option<Carry> {
-        let in_way = self.release_onto(c, tree, &carry, here.map(|h| h.0), by.0);
+        let mut in_way = self.release_onto(c, tree, &carry, here.map(|h| h.0), by.0);
+        if why == LIFT_RETURN {
+            // A broken-off pickup reverses its lift and has no ordinary
+            // release outline. Judge that exact reverse before cancelling.
+            let mut plan = carry.planning_copy();
+            let mut ready = || -> R<_> {
+                plan.release(tree, by.0, carry.ground, here, why)?;
+                plan.check_box_current(tree)?;
+                let (fixed, _) = fixed_seated(tree, &self.loads, carry.ground)
+                    .map_err(|_| refusal("carry-geometry", "ground unavailable"))?;
+                let shift = plan.descent_change(&fixed)?;
+                self.pickup_blockers(tree, &plan, c, by.0, shift)
+            };
+            match ready() {
+                Ok(v) => in_way.extend(v),
+                Err(_) => {
+                    let (a, board) = (carry.activity, carry.board);
+                    self.carries.insert(a, carry);
+                    self.kept.insert(a, (why, here));
+                    self.no_break_off(a);
+                    self.say_waiting(
+                        tree,
+                        (a, board),
+                        ("carry-geometry", why),
+                        (None, None),
+                        BTreeSet::new(),
+                        by,
+                    );
+                    return None;
+                }
+            }
+        }
         let (activity, load) = (carry.activity, carry.board);
         // #7353, #7408: never comes down where its landing would be refused (a Soul it would cut off): judged off the
         // clock first, kept held meanwhile.
@@ -8088,6 +8155,17 @@ impl Engine {
             self.resume_rider(tr, c, activity, load, now, Some(slots));
         }
         self.retain_contacts(tree.as_ref().unwrap_or(live), c);
+        let mut pickups = std::mem::take(&mut self.lift_contacts);
+        pickups.retain(|a, h| {
+            self.carries
+                .get(a)
+                .or_else(|| self.carry_landings.get(a).map(|r| &r.0))
+                .is_some_and(|k| {
+                    contact::Pickup::read(self, tree.as_ref().unwrap_or(live), c, k).as_ref()
+                        == Some(h)
+                })
+        });
+        self.lift_contacts = pickups;
         if !self.carries.is_empty() {
             let tr = tree.get_or_insert_with(|| live.frozen());
             let mut gone = Vec::new();
@@ -12459,6 +12537,17 @@ impl Engine {
         now: Micros,
         live: &Tree,
     ) {
+        self.part_committed(r, written, now, live, None)
+    }
+
+    pub(crate) fn part_committed(
+        &mut self,
+        r: &crate::assembly::Ready,
+        written: bool,
+        now: Micros,
+        live: &Tree,
+        controller: Option<&Controller>,
+    ) {
         if written
             && r.step.seating()
             && let Some(asm) = self.asm.as_mut()
@@ -12787,6 +12876,13 @@ impl Engine {
                 // #8784: the floor it works on is kept on its node from its first tick, as a lift's is.
                 if let Err(e) = carry.keep_floor(&mut tree, now) {
                     eprintln!("worldd: a take's floor was not kept: {e}");
+                }
+                self.lift_contacts.remove(&r.activity);
+                if phase == grips::LIFT
+                    && let Some(pickup) =
+                        controller.and_then(|c| contact::Pickup::read(self, &tree, c, &carry))
+                {
+                    self.lift_contacts.insert(r.activity, pickup);
                 }
                 self.carries.insert(r.activity, carry);
                 self.collect(Some((intent, soul)));

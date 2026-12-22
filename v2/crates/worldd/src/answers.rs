@@ -5242,7 +5242,13 @@ impl Clock {
                 self.keep_part(part);
                 for m in members {
                     if let Some(e) = self.engine.as_mut() {
-                        e.part_written(&m, true, now, self.replica.tree());
+                        e.part_committed(
+                            &m,
+                            true,
+                            now,
+                            self.replica.tree(),
+                            self.bodies.as_ref().map(|b| &b.runner.controller),
+                        );
                     }
                     let open = m
                         .answer_intent()
@@ -5594,7 +5600,13 @@ impl Clock {
                     .is_some_and(|e| e.member_leave_pending(self.replica.tree(), *id))
             });
             if let Some(e) = self.engine.as_mut() {
-                e.part_written(&r, written, now, self.replica.tree());
+                e.part_committed(
+                    &r,
+                    written,
+                    now,
+                    self.replica.tree(),
+                    self.bodies.as_ref().map(|b| &b.runner.controller),
+                );
             }
             let open = r
                 .answer_intent()
