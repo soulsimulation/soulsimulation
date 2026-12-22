@@ -211,7 +211,7 @@ fn a_body_standing_where_the_part_goes_is_named_and_waited_for_a_minute() {
 
 const DECK: (&str, &str) = (
     "construction/deck_single.json",
-    "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+    "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
 );
 
 /// #9380. The stool blocks the exact station. The bystander keeps the
@@ -2915,7 +2915,7 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
     let kinds = root.join("content/kinds");
     let plan = pinned(
         &kinds.join("construction/deck_single.json"),
-        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
     );
     let slots = plan.get("slots").unwrap().obj().unwrap();
     let entries = d.join("entries");
@@ -3308,7 +3308,7 @@ fn opposite_end(tag: &str, late: bool) {
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let plan = pinned(
         &kinds.join("construction/deck_single.json"),
-        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
     );
     let slots = plan.get("slots").unwrap().obj().unwrap();
     let target = number(slots, "joist_1_1");
@@ -3483,13 +3483,13 @@ fn twice_on_way(tag: &str, shade: bool, access: PostAccess) {
     let (file, hash, goal) = if shade {
         (
             "carpentry/shade_site.json",
-            "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+            "0ce3c7fc5d626e057225dfc611ae974be32f98092a1d3c855c226ca6ea032444",
             "rail_l",
         )
     } else {
         (
             "construction/deck_single.json",
-            "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+            "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
             "beam_1_high_l",
         )
     };

@@ -159,7 +159,7 @@ fn i9373_two_leaves_queued_on_one_private_join_only_release_it_once() {
     let (w, _server, site, socket) = staged(
         "private-queue",
         "construction/deck_single",
-        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
     );
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
     let pin = pinned_activity(&w, "mars:carry_activity");
