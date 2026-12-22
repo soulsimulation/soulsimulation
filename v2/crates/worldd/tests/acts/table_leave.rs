@@ -112,6 +112,8 @@ enum More {
     Band,
     /// #9143: content's question stand ([`Game::with_stand`]).
     Stand,
+    /// #9214: content's bed ([`Game::with_bed`]).
+    Bed,
 }
 
 /// #9214: content's band (`content/kinds/music/band.json`, read as written, as `test:circle`), its players' two
@@ -170,7 +172,8 @@ fn sit_and_count() -> String {
 
 /// #9214: forms only these tests' table has. `sit_if_clear` seats the actor and needs nobody's card on top;
 /// `sit_on_top` seats it and puts it on top, as a seat's form that takes nothing else of the table; `clear_away` takes
-/// the table out of the world.
+/// the table out of the world; `tidy_up` ends the round after 15 s where the actor stands, and needs nobody's card on
+/// top; `leave_if_clear` is a leave with that need.
 fn walkers_forms() -> String {
     let sit = |name: &str, need: &str, link: &str| {
         format!(
@@ -193,7 +196,26 @@ fn walkers_forms() -> String {
       "effects": [{ "change": "remove", "what": "this", "event": "cleared_away" }]
     },
 "#;
+    let tidy = format!(
+        r#"    "tidy_up": {{
+      "who": "anyone", "starts": "act", "needs": [{}],
+      "steps": [{{ "step": "wait", "us": 15000000 }}],
+      "effects": [{{ "change": "set", "field": "phase", "to": "over", "event": "tidied_up" }}]
+    }},
+    "leave_if_clear": {{
+      "who": {{ "link": "player" }}, "starts": "act", "needs": [{}],
+      "steps": [{{ "step": "rise" }}],
+      "effects": [
+        {{ "change": "unlink", "link": "player", "from": "actor", "event": "left_the_game" }},
+        {{ "change": "reparent", "what": "actor", "into": "here", "event": "stood_up" }}
+      ]
+    }},
+"#,
+        clear.trim_end_matches(", "),
+        clear.trim_end_matches(", ")
+    );
     [
+        tidy,
         sit("sit_if_clear", clear, "player"),
         sit("sit_on_top", "", "top"),
         away.to_owned(),
@@ -215,6 +237,7 @@ fn opened(
     const TABLE: &str = include_str!("../../../../../content/kinds/games/card_table.json");
     const HAND: &str = include_str!("../../../../../content/kinds/games/table_hand.json");
     const BAND: &str = include_str!("../../../../../content/kinds/music/band.json");
+    const BED: &str = include_str!("../../../../../content/kinds/rest/bed.json");
     let at = table_at();
     let hand = fullname(CAN);
     let table = parse(
@@ -258,6 +281,8 @@ fn opened(
             *e = held.clone();
         } else if kind == CIRCLE && more == More::Band {
             *e = parse(&BAND.replace("\"eden:band\"", "\"test:circle\"")).unwrap();
+        } else if kind == CIRCLE && more == More::Bed {
+            *e = parse(&BED.replace("\"eden:bed\"", "\"test:circle\"")).unwrap();
         }
     }
     // The table's `create` names the hand by its full name; all else in an entry names a kind plainly.
@@ -353,6 +378,26 @@ fn opened(
                         stand: [0, 0],
                     },
                     point: Vec3::new(at.x + dx, 0, at.z + dz),
+                    facing: Quat::IDENTITY,
+                    floor: ground,
+                    more: Vec::new(),
+                    turns: Vec::new(),
+                    yaw: 0,
+                })?;
+            }
+        }
+        // #9214: the bed's two sides (slots 1 and 2), each got into from beside it.
+        if more == More::Bed {
+            for (slot, side) in [(1, -1), (2, 1)] {
+                let at = band_at();
+                b.add_place(sim::slots::PlaceAt {
+                    thing: band(),
+                    place: replica::moves::Place {
+                        slot,
+                        height: 500_000,
+                        stand: [side * 675_000, 0],
+                    },
+                    point: Vec3::new(at.x + side * 360_000, 500_000, at.z - 100_000),
                     facing: Quat::IDENTITY,
                     floor: ground,
                     more: Vec::new(),
@@ -457,6 +502,11 @@ impl Game {
         Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Band)
     }
 
+    /// #9214: [`Game::from`] with content's bed where the band would be, read as written, as `test:circle`.
+    pub(super) fn with_bed(starts: Vec<Vec3>) -> Game {
+        Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Bed)
+    }
+
     /// #9143: [`Game::from`] with the conference's question stand 5 m east of the table ([`question_stand`]).
     pub(super) fn with_stand(starts: Vec<Vec3>) -> Game {
         Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Stand)
@@ -524,7 +574,7 @@ impl Game {
         match more {
             More::Nothing => {}
             More::Table => built.push(create(second_table(), WHEEL, on, second_at())),
-            More::Band => built.push(create(band(), CIRCLE, on, band_at())),
+            More::Band | More::Bed => built.push(create(band(), CIRCLE, on, band_at())),
             More::Stand => built.push(match shut {
                 Shut::StandIn(_) => create(question_stand(), PLANTER, locker(), Vec3::ZERO),
                 _ => create(question_stand(), PLANTER, on, stand_at()),
@@ -1020,7 +1070,7 @@ impl Game {
     }
 
     /// The world time of the last entry that turned `what` from false to true.
-    fn when(&self, what: impl Fn(&Replica) -> bool) -> Micros {
+    pub(super) fn when(&self, what: impl Fn(&Replica) -> bool) -> Micros {
         let mut r = self.initial.frozen();
         let mut was = what(&r);
         let mut at = None;
