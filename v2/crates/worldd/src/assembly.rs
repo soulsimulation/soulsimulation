@@ -5925,6 +5925,14 @@ impl Assembly {
     /// carrier on one sample until the controller can move both again.
     fn keep_returns(&mut self, now: Micros) {
         for (s, end, _, start) in self.returning.values_mut() {
+            if let Some(why) = s.blocked.as_ref()
+                && now % 5_000_000 == 0
+            {
+                eprintln!(
+                    "RETURN-BLOCKED {now} {} {}",
+                    why.refusal.name, why.refusal.detail
+                );
+            }
             // A blocked step delays both clocks. Shifting only the end of a straight
             // return changes its interpolation fraction and the load creeps ahead.
             if s.explicit {
@@ -5943,6 +5951,16 @@ impl Assembly {
             } else {
                 continue;
             };
+            if now % 5_000_000 == 0 {
+                eprintln!(
+                    "RETURN-HELD {} part {} paused {} end {} start {}",
+                    now,
+                    show(s.part),
+                    s.paused.is_some(),
+                    *end,
+                    *start
+                );
+            }
             let dt = now.saturating_sub(delay).max(0);
             *end = end.saturating_add(dt);
             *start = start.saturating_add(dt);
