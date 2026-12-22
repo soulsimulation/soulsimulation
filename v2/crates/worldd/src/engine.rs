@@ -8861,11 +8861,14 @@ impl Engine {
                 .body(w.body)
                 .filter(|m| m.pose.frame.slot.is_none() && sim::index::place_of(m).0 == ground)
                 .and_then(feet);
-            // One still walking on (a set-in stopped mid-track) turns back from where it is. Beside a fed part it goes
-            // back at the part's pace, from where it is, over what is left of the slide (review of #5386).
+            // Measure the walk back from the feet now. A feed keeps its remaining slide
+            // time (#5386). A straight fit stopped partway keeps its return time (#9398).
             let mut w = w;
             if let (Some(span), Some(at)) = (
-                self.asm.as_ref().and_then(|s| s.slide_back(activity, now)),
+                self.asm.as_ref().and_then(|s| {
+                    s.slide_back(activity, now)
+                        .or_else(|| s.straight_back(activity, now))
+                }),
                 here,
             ) {
                 w.speed = crate::assembly::pace(at, w.to, span);

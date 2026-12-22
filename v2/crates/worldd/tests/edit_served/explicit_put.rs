@@ -547,7 +547,7 @@ fn probe_paused_beam(y: &mut Yard, crew: Id, original: &sim::activity::carry::gr
 }
 
 #[test]
-fn i9397_a_straight_return_waits_for_reach_then_recovers_held() {
+fn i9398_a_straight_return_waits_for_the_foot_below_then_recovers_held() {
     blocked_return("fit-back-reach", Departure::Held, true);
 }
 #[test]
@@ -617,6 +617,10 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
         );
     }
     let before_cancel = logged_all(&y.w).len();
+    let replay = straight.then(|| {
+        let hands = [0, 5].map(|i| body_of(&y.w, y.hands[i].soul));
+        (served_copy(&y.w).0, hands, hands.map(|b| body_at(&y.w, b)))
+    });
     cancel_fit(&y);
     let held = |y: &Yard| worldd::engine::holds_on(served_copy(&y.w).0.tree(), crew).unwrap();
     let positions = |y: &Yard| {
@@ -631,6 +635,56 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
     assert!(start.x < paused.0.x && paused.0.x < far.x);
     assert!(paused.0.x - paused.1[2].x >= 280_000 + 25_500);
     let first = held(&y);
+    let check_path = |y: &Yard| {
+        let Some((mut view, hands, mut feet)) = replay else {
+            return;
+        };
+        let mut moved = [0, 0];
+        let mut returning = false;
+        let mut peak = 0;
+        let mut last = far;
+        for row in &logged_all(&y.w)[before_cancel..] {
+            if !row.effects.is_empty() {
+                view.apply(row).unwrap();
+            }
+            if let Some(Value::Array(poses)) = row.rest.get(&answers::BODIES) {
+                for (id, pose, _) in poses.iter().filter_map(worldd::bodies::read_row) {
+                    if let Some(i) = hands.iter().position(|b| *b == id) {
+                        feet[i] = pose.position;
+                    }
+                }
+            }
+            let h = worldd::engine::holds_on(view.tree(), crew).unwrap();
+            if h.phase != grips::RETURN {
+                if returning {
+                    break;
+                }
+                continue;
+            }
+            returning = true;
+            let beam = beam_at(view.tree(), stock, y.w.ground);
+            if beam.pos != last {
+                moved[usize::from(beam.pos.x < paused.0.x)] += 1;
+                last = beam.pos;
+            }
+            assert_eq!(h.holds, first.holds);
+            for (body, foot) in hands.into_iter().zip(feet) {
+                let contact = beam.point(h.of(body).unwrap().middle()).unwrap();
+                let d = contact.minus(foot).unwrap();
+                let r = i128::from(d.x).pow(2) + i128::from(d.z).pow(2);
+                assert!(
+                    r <= 700_000i128.pow(2) && d.y > -500_000 && d.y <= 2_060_000,
+                    "grip {contact:?} feet {foot:?}"
+                );
+                peak = peak.max(r.isqrt());
+            }
+        }
+        assert!(moved[0] > 1);
+        if matches!(departure, Departure::Stay) {
+            assert!(moved[1] > 1);
+        }
+        println!("straight return steps {moved:?}, farthest centre {peak} µm");
+    };
     let began = world_tick(&y.w) * TICK_US;
     assert_eq!(first.phase, grips::RETURN);
     let pending = |y: &Yard| pending_member_leave_answers(served_copy(&y.w).0.tree());
@@ -872,7 +926,7 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
         assert_eq!(held(&y).phase, grips::RETURN);
         assert!(
             reason(&y.w, "part.way-back-held")
-                .is_some_and(|(a, w)| a == crew && w.contains("grip"))
+                .is_some_and(|(a, w)| a == crew && w.contains("below"))
         );
         assert!(!phase(&y.w, stock, "souls:set-down"));
     }
@@ -901,6 +955,7 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
     y.walk(&[(6, (-5_500, 0))], "move away from the original stock");
     pass(&y.w, Duration::from_secs(5));
     check_wait(&y);
+    check_path(&y);
     if matches!(
         departure,
         Departure::Stay | Departure::Probe | Departure::Withdraw | Departure::Held
