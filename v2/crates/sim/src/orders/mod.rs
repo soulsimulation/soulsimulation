@@ -1146,6 +1146,7 @@ impl Orders {
         let Some(o) = self.open.remove(&body) else {
             return;
         };
+        eprintln!("DEPTH REASON {} {} {} {}",now/50000,body.counter(),o.order.intent.counter(),reason);
         self.ended.insert(body, (o.order.intent, reason.to_owned()));
         self.runs
             .retain(|r| !(r.body == body && r.driver == o.driver));

@@ -129,7 +129,7 @@ pub fn depth(load: &Load, node: (Vec3, Quat), holder: &Stands) -> R<i64> {
     box_depth(corners(load, node)?, holder)
 }
 
-fn box_depth(c: [Vec3; 8], holder: &Stands) -> R<i64> {
+pub fn box_depth(c: [Vec3; 8], holder: &Stands) -> R<i64> {
     read_depth(c, holder, false)
 }
 
