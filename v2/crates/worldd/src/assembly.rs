@@ -3146,7 +3146,9 @@ fn fed_stating<T>(
     };
     let old=plan(slide,0,unfed)?;
     let ([w], [(dropping,let_at)], Some(load))=(old.walks.as_slice(),old.lets.as_slice(),feed.load) else{return Ok(old)};
-    if *let_at<=0 || via.1!=to.1 || via.0.y!=to.0.y || carriers.len()!=2 ||
+    eprintln!("YAW {via:?} {to:?} let={let_at}");
+    let up=Vec3::new(0,1_000_000,0);
+    if *let_at<=0 || ![via.1,to.1].iter().all(|q|q.rotate(up).ok()==Some(up)) || via.0.y!=to.0.y || carriers.len()!=2 ||
        old.takes.iter().any(|(_,_,k,end)|*k<=*let_at && end.is_none_or(|u|u>*let_at)) {return Ok(old)}
     let Some(walker)=carriers.iter().find(|c|c.body==w.body) else{return Ok(old)};
     let Some(other)=carriers.iter().find(|c|c.body==*dropping) else{return Ok(old)};

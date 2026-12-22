@@ -2563,13 +2563,17 @@ fn replay(k:&mut Bay,c:Id,j:Id){
         let hand=h.holds[0].clone();
         let (floor,feet)=body_on(w,hand.body);
         assert_eq!(floor,w.ground);
-        assert_eq!(q,Quat::IDENTITY);
+        let up=Vec3::new(0,1_000_000,0);
+        assert_eq!(q.rotate(up).unwrap(),up);
+        if idx==0{println!("FULL {t} {pos:?} {q:?}");}
         let root=copy.tree();
+        let f=sim::activity::carry::Fixed::of(root,w.ground).unwrap();
         let x=root.node(root.handle(j).unwrap()).unwrap().place().unwrap();
         let local=x.orientation.rotate(hand.middle()).unwrap();
         let grip=Vec3::new(local.x+x.position.x,local.y+x.position.y,local.z+x.position.z);
         let who=worldd::assembly::Carrier{body:hand.body,feet,reach:sim::slots::standing_reach(sim::slots::STANDARD_BUILD),grip,hands:None};
-        let measure=|p:Vec3| (i128::from(p.x+grip.x-feet.x).pow(2)+i128::from(p.z+grip.z-feet.z).pow(2)).isqrt();
+        let rot=q.rotate(grip).unwrap();
+        let measure=|p:Vec3| (i128::from(p.x+rot.x-feet.x).pow(2)+i128::from(p.z+rot.z-feet.z).pow(2)).isqrt();
         let mut max=measure(pos);
         let mut last=pos;
         let path=w.dir.with_file_name(format!("rc{idx}"));
@@ -2614,8 +2618,11 @@ fn replay(k:&mut Bay,c:Id,j:Id){
         }
         assert_eq!(body_on(w,hand.body),(floor,feet));
         let (parent,slot,goal)=place_in(copy.tree(),w.ground,j);
-        let x=(goal.x-site).abs();
-        let balanced=goal.y==1_902_000 && (x<367_000 || (547_003..=596_997).contains(&x));
+        let xf=sim::ground::scene::xform_to(copy.tree(),copy.tree().handle(j).unwrap(),copy.tree().handle(w.ground).unwrap()).ok();
+        let balanced=xf.is_some_and(|p| {
+            let corners=[[-914000i64,-19000],[914000,-19000],[914000,19000],[-914000,19000]].map(|[x,z]|{let r=p.point(Vec3::new(x,0,z)).unwrap();[r.x,r.z]});
+            goal.y==1_902_000 && sim::activity::carry::borne_at_top(&f,goal.y,corners)
+        });
         let ok=released && count==1 && max<=700_000 && balanced && last==goal && parent==Some(w.ground) && slot.is_none()
             && worldd::assembly::out_of_reach(&[who],(goal,q)).is_ok();
         println!("REST {idx} {t} {} {} {} {} {} {} {max} {released} {balanced} {ok}",hand.body.counter(),pos.x-site,feet.x-site,goal.x-site,goal.z-pos.z,goal.y);
