@@ -327,6 +327,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn i9357_only_the_current_probe_can_answer_or_release_its_order() {
+        let (mut e, tree, _, act) = fixture(None, 400_000);
+        e = e.with_judges(true);
+        let key = act.target.unwrap();
+        let carry = e.carries.remove(&key).unwrap();
+        let ask = |e: &mut Engine, now| {
+            let judged = e
+                .judge_landing(&tree, &carry, now, |p, t| {
+                    p.release(t, now, carry.ground, None, "souls:partner-left")
+                        .map(|_| ())
+                })
+                .unwrap();
+            assert!(matches!(judged, Judged::Pending));
+            e.assembled().0.pop().unwrap()
+        };
+        let old = ask(&mut e, 6_000_000);
+        e.probes.remove(&key);
+        let new = ask(&mut e, 6_050_000);
+        assert_ne!(new.effects, old.effects);
+        e.held.insert(key, vec![act]);
+        let mut wrong_hands = new.clone();
+        wrong_hands.holders.pop().unwrap();
+        for late in [&old, &wrong_hands] {
+            for answer in [Some(Err(Vec::new())), Some(Ok(())), None] {
+                e.probe_answered(late, answer, None, 6_100_000);
+                assert!(e.probe_out(key));
+                assert!(!e.landing_refused(key));
+                assert!(!e.unjudged.contains_key(&key));
+                assert!(e.held.contains_key(&key));
+            }
+        }
+        e.probe_answered(&new, Some(Err(Vec::new())), None, 6_150_000);
+        assert!(!e.probe_out(key));
+        assert!(e.landing_refused(key));
+        assert!(!e.held.contains_key(&key));
+        e.probe_answered(&old, Some(Ok(())), None, 6_200_000);
+        assert!(e.landing_refused(key));
+    }
+
+    #[test]
     fn i9351_a_tree_only_soul_and_both_walking_poses_need_their_own_judgment() {
         let (mut e, tree, c, act) = fixture(Some(Vec3::new(0, 0, 4_000_000)), 400_000);
         let key = act.target.unwrap();
@@ -416,6 +456,7 @@ mod tests {
         e.probes.insert(
             key,
             vec![Probe {
+                pending: None,
                 board: carry.board,
                 rest: h.rest,
                 answer: Some((6_000_000, Ok(()))),

@@ -1482,6 +1482,9 @@ const PROBE_PLACES: usize = 4;
 /// when: none while it is out.
 #[derive(Clone, Debug)]
 struct Probe {
+    // Only while this check is out. An old answer must not unblock a
+    // later order or attach its proof to a replacement landing.
+    pending: Option<Box<crate::assembly::Ready>>,
     proof: Option<LandingProof>,
     board: Id,
     rest: (Id, Vec3, replica::pose::Quat),
@@ -11148,7 +11151,10 @@ impl Engine {
                 .as_ref()
                 .is_none_or(|(at, _)| now < at + PROBE_KEPT)
         });
-        if let Some(p) = probes.iter().find(|p| p.rest == rest) {
+        if let Some(p) = probes
+            .iter()
+            .find(|p| p.board == carry.board && p.rest == rest)
+        {
             return Ok(match &p.answer {
                 None => Judged::Pending,
                 Some((_, Ok(()))) => Judged::Clear,
@@ -11188,19 +11194,21 @@ impl Engine {
             "worldd: carry.landing-judged: {}'s landing is judged before it goes down",
             show(carry.board)
         );
-        self.probes.entry(activity).or_default().push(Probe {
-            proof: None,
-            board: carry.board,
-            rest,
-            answer: None,
-        });
-        self.carry_ready.push(crate::assembly::Ready {
+        let request = crate::assembly::Ready {
             by: None,
             activity,
             step: crate::assembly::Step::Probe,
             effects,
             holders: self.holders(activity),
+        };
+        self.probes.entry(activity).or_default().push(Probe {
+            pending: Some(Box::new(request.clone())),
+            proof: None,
+            board: carry.board,
+            rest,
+            answer: None,
         });
+        self.carry_ready.push(request);
         Ok(Judged::Pending)
     }
 
@@ -11257,30 +11265,40 @@ impl Engine {
         proof: Option<LandingProof>,
         now: Micros,
     ) {
-        if let Some(probes) = self.probes.get_mut(&r.activity) {
-            match answer {
-                Some(a) => {
-                    self.unjudged.remove(&r.activity);
-                    match &a {
-                        Ok(()) => self.refused.remove(&r.activity),
-                        Err(_) => self.refused.insert(r.activity),
-                    };
-                    // Only the most recent successful check may
-                    // supply a prior judgment for immediate retirement.
-                    if proof.is_some() {
-                        for p in probes.iter_mut() {
-                            p.proof = None;
-                        }
-                    }
-                    if let Some(p) = probes.iter_mut().find(|p| p.answer.is_none()) {
-                        p.proof = proof;
-                        p.answer = Some((now, a));
+        let Some(probes) = self.probes.get_mut(&r.activity) else {
+            return;
+        };
+        let Some(i) = probes.iter().position(|p| {
+            p.pending.as_ref().is_some_and(|sent| {
+                sent.step == r.step
+                    && sent.by == r.by
+                    && sent.holders == r.holders
+                    && sent.effects == r.effects
+            })
+        }) else {
+            return;
+        };
+        match answer {
+            Some(a) => {
+                self.unjudged.remove(&r.activity);
+                match &a {
+                    Ok(()) => self.refused.remove(&r.activity),
+                    Err(_) => self.refused.insert(r.activity),
+                };
+                // Only the most recent successful check may
+                // supply a prior judgment for immediate retirement.
+                if proof.is_some() {
+                    for p in probes.iter_mut() {
+                        p.proof = None;
                     }
                 }
-                None => {
-                    probes.retain(|p| p.answer.is_some());
-                    *self.unjudged.entry(r.activity).or_default() += 1;
-                }
+                probes[i].pending = None;
+                probes[i].proof = proof;
+                probes[i].answer = Some((now, a));
+            }
+            None => {
+                probes.remove(i);
+                *self.unjudged.entry(r.activity).or_default() += 1;
             }
         }
         self.unhold(r.activity);
