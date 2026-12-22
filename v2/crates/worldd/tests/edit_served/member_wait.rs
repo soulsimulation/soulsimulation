@@ -3052,6 +3052,22 @@ fn opposite_end(tag: &str, late: bool) {
         entries.join("humanoid.json"),
     )
     .unwrap();
+    let posts: usize = std::env::var("POSTS").unwrap().parse().unwrap();
+    let solids = (0..posts)
+        .map(|j| {
+            format!(
+                "[{},{},3,3,0,0,1800]",
+                j as i64 % 41 * 12 - 240,
+                j as i64 / 41 * 10 - 120
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let entry = BLOCK.replace("yard:block", "yard:fence").replace(
+        "[1000, 1100, 1200]",
+        &format!(r#"[500, 1800, 250], "solids_mm": [{solids}]"#),
+    );
+    std::fs::write(entries.join("fence.json"), entry).unwrap();
     let (x, z) = (testworld::SITE_X - 28000, testworld::YARD_Z - 14000);
     let w = seed_entries(
         &d,
@@ -3103,7 +3119,19 @@ fn opposite_end(tag: &str, late: bool) {
         *name = ops.len() as u64 + 1;
         ops.push(op);
     }
+    let mut fence = ground("yard:fence", -680, 1810);
+    let Op::Place { name, .. } = &mut fence else {
+        unreachable!()
+    };
+    *name = 99;
+    ops.push(fence);
     let ids = place(&w, &socket, author, &ops);
+    let fence = where_is(&w, ids[&99]);
+    eprintln!("CHECK dense posts {posts} {fence:?}");
+    assert_eq!(
+        (fence.2.x, fence.2.z),
+        ((x - 680) * 1000, (z + 1810) * 1000)
+    );
     let (site, part, pallet) = (ids[&1], ids[&stock], ids[&(stock + 1)]);
     let here = place_in(served_copy(&w).0.tree(), w.ground, pallet);
     assert_eq!((here.2.x, here.2.z), ((x + 2267) * 1000, (z - 1924) * 1000));

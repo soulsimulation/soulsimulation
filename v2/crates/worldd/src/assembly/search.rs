@@ -176,6 +176,13 @@ fn extend<T: Copy + PartialEq, I: Iterator<Item = T>>(
     if before != region.0 {
         *old = now(region.0.unwrap()).take(MAX_BOXES + 1).collect();
         if old.len() > MAX_BOXES {
+            thread_local! {static PRINT:std::cell::Cell<u32>=const{std::cell::Cell::new(0)};}
+            PRINT.with(|c| {
+                if c.get() < 5 {
+                    eprintln!("CHECK exceeded {} {region:?}", old.len());
+                    c.set(c.get() + 1);
+                }
+            });
             return false;
         }
     }

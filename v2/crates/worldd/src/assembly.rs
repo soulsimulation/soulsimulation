@@ -2253,6 +2253,7 @@ impl Tried {
         let Some(budget) = self.budget.get() else {
             return here;
         };
+        eprintln!("CHECK accessed {budget} {here:?}");
         if budget < 2 * price {
             self.deferred.set(true);
             return here;
@@ -6729,6 +6730,9 @@ impl Assembly {
             }
             turns.left = turns.left.min(most);
             if turns.left <= leave || s.next == 0 && turns.left - leave < tries.first_cost {
+                if turns.left > leave {
+                    eprintln!("CHECK short {now} {}", turns.left - leave);
+                }
                 return None;
             }
             s.tried.more.set(0);
