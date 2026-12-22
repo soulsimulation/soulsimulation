@@ -919,6 +919,8 @@ pub struct Engine {
     lift_holds: LiftHolds,
     /// The last reported reason a joined build waits, cleared when it changes.
     build_waits: BTreeMap<Id, steps::BuildWait>,
+    /// The unanswered put of a joined build. Begins afresh after a restart.
+    room_checks: BTreeMap<Id, steps::RoomCheck>,
     /// The active ordinary place walk that clears a joined crew's loaded approach.
     joined_clearances: BTreeMap<Id, steps::JoinedClearance>,
     /// The working places of each joined build that a body kept a member off (#9185).
@@ -3626,6 +3628,7 @@ impl Engine {
             led_near: BTreeMap::new(),
             lift_holds: BTreeMap::new(),
             build_waits: BTreeMap::new(),
+            room_checks: BTreeMap::new(),
             stations_off: BTreeMap::new(),
             joined_clearances: BTreeMap::new(),
             kept_leaves: BTreeSet::new(),

@@ -1740,6 +1740,11 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let live = served_copy(&w).0;
     if other_end {
         assert!(fitted && !away, "{said:?}");
+        // The other end was open at once. A short search needs no progress notice.
+        assert!(
+            said.iter().all(|w| w.name != "member.checking-room"),
+            "{said:?}"
+        );
         assert_eq!(where_is(&w, thing.unwrap()).0, Some(w.ground));
     }
     let Some(blocker) = blocker.filter(|_| !other_end) else {
