@@ -7,6 +7,8 @@ use sim::activity::carry::grips::{GRIPS, Holds, RELEASED};
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub(super) enum FinalRest {
     Clear,
+    LateWall,
+    Observed { walk: bool, reverse: bool },
     Added,
     Removed,
     Edge,
@@ -67,8 +69,15 @@ pub(super) fn run(test: Lowering, last: FinalRest, pending: bool) {
         )[&1]
     };
 
-    let old = (last == FinalRest::Removed).then(|| create(100));
-    let reverse = matches!(last, FinalRest::Commit { reverse: true, .. });
+    let old = matches!(
+        last,
+        FinalRest::Removed | FinalRest::LateWall | FinalRest::Observed { .. }
+    )
+    .then(|| create(100));
+    let reverse = matches!(
+        last,
+        FinalRest::Commit { reverse: true, .. } | FinalRest::Observed { reverse: true, .. }
+    );
     let first_index = usize::from(reverse);
     let second = 1 - first_index;
     let (mut view, _) = served_copy(&y.w);
@@ -92,15 +101,21 @@ pub(super) fn run(test: Lowering, last: FinalRest, pending: bool) {
         FinalRest::Added | FinalRest::Edge => {
             create(200);
         }
-        FinalRest::Stranger { walls } => {
+        FinalRest::Stranger { .. } | FinalRest::LateWall => {
+            let walls = last != FinalRest::Stranger { walls: false };
             // A 204 mm stack would cut the pen's only opening.
             // A loose 102 mm beam on the floor is stepped over.
-            let mut ops = vec![pile.clone()];
+            let mut ops = if last == FinalRest::LateWall {
+                Vec::new()
+            } else {
+                vec![pile.clone()]
+            };
             if walls {
+                let centre = if last == FinalRest::LateWall { 0 } else { 600 };
                 for (kind, dx, dz) in [
-                    ("yard:side", 1200, -950),
-                    ("yard:side", 1200, 2150),
-                    ("yard:back", 2350, 600),
+                    ("yard:side", 1200, centre - 1550),
+                    ("yard:side", 1200, centre + 1550),
+                    ("yard:back", 2350, centre),
                 ] {
                     let mut wall = on_ground(
                         &y.w,
@@ -165,7 +180,10 @@ pub(super) fn run(test: Lowering, last: FinalRest, pending: bool) {
             assert!(n > 0);
             pass(&y.w, Duration::from_micros((n * TICK_US) as u64));
         }
-        FinalRest::Clear => {}
+        FinalRest::Observed { walk: true, .. } => {
+            y.walk(&[(2, (-3200, 200))], "the third person moves");
+        }
+        FinalRest::Clear | FinalRest::Observed { walk: false, .. } => {}
     }
     let (copy, _) = served_copy(&y.w);
     let t = copy.tree();
@@ -220,7 +238,12 @@ pub(super) fn run(test: Lowering, last: FinalRest, pending: bool) {
                     }
                 }
                 if event.name.as_str() == "souls:set-down-waiting" {
-                    let rule = if last == FinalRest::Pen {
+                    let rule = if matches!(
+                        last,
+                        FinalRest::LateWall | FinalRest::Observed { walk: true, .. }
+                    ) {
+                        "carry.landing-unjudged"
+                    } else if last == FinalRest::Pen {
                         "carry.no-clear-ground"
                     } else {
                         sim::activity::carry::UNBALANCED
@@ -265,13 +288,6 @@ pub(super) fn run(test: Lowering, last: FinalRest, pending: bool) {
         }
     }
     assert_eq!((transfers, removed, let_go), (1, 1, 1));
-    assert_eq!(
-        waits,
-        usize::from(matches!(
-            last,
-            FinalRest::Pen | FinalRest::Edge | FinalRest::Stranger { .. }
-        ))
-    );
     let t = view.tree();
     assert!(t.handle(crew).is_none());
     let replayed = t.node(t.handle(stock).unwrap()).unwrap();
@@ -294,6 +310,14 @@ pub(super) fn run(test: Lowering, last: FinalRest, pending: bool) {
         FinalRest::Clear | FinalRest::Removed | FinalRest::Commit { .. } => {
             assert_eq!(at, y.at(-4000, 0))
         }
+        FinalRest::Observed { walk, .. } => {
+            if walk {
+                assert_ne!(held.x, at.x);
+                assert_eq!(at.y, 0);
+            } else {
+                assert_eq!(at, Vec3::new(held.x, 102_000, held.z));
+            }
+        }
         FinalRest::Added | FinalRest::Edge => assert_eq!(
             at,
             Vec3::new(
@@ -302,15 +326,27 @@ pub(super) fn run(test: Lowering, last: FinalRest, pending: bool) {
                 held.z + if last == FinalRest::Edge { 600_000 } else { 0 }
             )
         ),
-        FinalRest::Stranger { .. } => {
+        FinalRest::Stranger { .. } | FinalRest::LateWall => {
             // The eastward slide would cross this person. The
             // equally near westward one clears both them and the stock.
-            assert_eq!(at, Vec3::new(held.x - 1_400_000, 0, held.z));
             let who = body_of(&y.w, y.w.souls[2]);
             let pos = last_row_in(&logged_all(&y.w), who).unwrap().0;
             let d = pos.minus(y.at(-3200, 0)).unwrap();
             assert!(d.x.abs() < 20_000 && d.z.abs() < 20_000);
             y.walk(&[(2, (-6500, 0))], "still able to walk through the opening");
+            assert_eq!(
+                at,
+                Vec3::new(
+                    held.x
+                        - if last == FinalRest::LateWall {
+                            200_000
+                        } else {
+                            1_400_000
+                        },
+                    0,
+                    held.z
+                )
+            );
         }
         FinalRest::Pen => {
             assert!(
@@ -321,6 +357,17 @@ pub(super) fn run(test: Lowering, last: FinalRest, pending: bool) {
             assert_eq!(at, held)
         }
     }
+    assert_eq!(
+        waits,
+        usize::from(matches!(
+            last,
+            FinalRest::Pen
+                | FinalRest::Edge
+                | FinalRest::Stranger { .. }
+                | FinalRest::LateWall
+                | FinalRest::Observed { walk: true, .. }
+        ))
+    );
     if let Some(hand) = &request {
         let replies = retirement_answers(&y.w, hand);
         assert_eq!(replies.len(), 1, "one terminal request answer");
@@ -525,4 +572,115 @@ fn i9357_pending_last_retire_pen() {
         1885,
         ChangeAt::Pending(FinalRest::Pen),
     )
+}
+
+#[test]
+fn i9351_unchanged_height_after_new_walls() {
+    during_lowering(
+        "later-walls",
+        "mars:deck_beam",
+        1885,
+        ChangeAt::Retire(FinalRest::LateWall),
+    )
+}
+
+#[test]
+fn i9357_first_member_retires_on_the_transfer_tick() {
+    let Lowering {
+        mut y,
+        stock,
+        crew,
+        socket,
+        ..
+    } = setup("first-to-retire", "mars:deck_beam", 1885, ChangeAt::Clear);
+    let gone = body_of(&y.w, y.w.souls[0]);
+    let kept = body_of(&y.w, y.w.souls[1]);
+    let mut hand = Hand::new(&socket, &y.w, y.hands[1].soul);
+    hand.sequence = y.hands[1].sequence;
+    hand.send("carry:set-down", crew, BTreeMap::new());
+    track_said(&y.w, crew, "souls:set-down");
+    let track = logged_all(&y.w)
+        .into_iter()
+        .flat_map(|p| p.effects)
+        .flat_map(|e| e.events.into_iter().flatten())
+        .find(|ev| {
+            ev.name.as_str() == "souls:carry-track"
+                && ev.fields[&1] == crew.to_value()
+                && ev.fields[&3] == Value::Text(Name::new("souls:set-down").unwrap())
+        })
+        .unwrap();
+    let Value::Uint(until) = track.fields[&5] else {
+        panic!("missing end")
+    };
+    let n = until as i64 / TICK_US - 1 - world_tick(&y.w);
+    assert!(n > 0);
+    pass(&y.w, Duration::from_micros((n * TICK_US) as u64));
+    assert_eq!(where_is(&y.w, stock).0, Some(crew));
+    let index = logged_all(&y.w).len();
+    y.hands[0].send_to(answers::LEAVE, None, BTreeMap::new());
+    assert_eq!(socket_end(&mut y.hands[0].s).kind, 1);
+    assert_eq!(world_tick(&y.w), until as i64 / TICK_US);
+    pass(&y.w, Duration::from_secs(2));
+    let replies = retirement_answers(&y.w, &hand);
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0].kind, 1);
+    let mut releases = 0;
+    let mut dropped = false;
+    for e in logged_all(&y.w)[index..]
+        .iter()
+        .flat_map(|p| &p.effects)
+        .flat_map(|e| e.events.iter().flatten())
+    {
+        if e.name.as_str() == GRIPS && e.fields[&1] == crew.to_value() {
+            let h = Holds::read(&Value::Map(e.fields.clone())).unwrap();
+            let ids: Vec<_> = h.holds.iter().map(|a| a.body).collect();
+            println!(
+                "first gone={gone:?} kept={kept:?} phase={:?} grips={ids:?}",
+                h.phase
+            );
+            if h.phase == RELEASED {
+                releases += 1;
+                assert!(dropped);
+                assert_eq!(ids, vec![kept]);
+            } else if ids == vec![kept] {
+                dropped = true;
+            }
+        }
+    }
+    assert_eq!(releases, 1);
+    assert_eq!(
+        where_is(&y.w, stock),
+        (Some(y.w.ground), None, y.at(-4000, 0))
+    );
+}
+
+#[test]
+fn i9351_unchanged_bystander_and_height_either_order() {
+    for reverse in [false, true] {
+        during_lowering(
+            if reverse {
+                "before-other"
+            } else {
+                "before-usual"
+            },
+            "mars:deck_beam",
+            1885,
+            ChangeAt::Retire(FinalRest::Observed {
+                walk: false,
+                reverse,
+            }),
+        );
+    }
+}
+#[test]
+fn i9351_bystander_moves_after_the_probe() {
+    during_lowering(
+        "later-walk",
+        "mars:deck_beam",
+        1885,
+        ChangeAt::Retire(FinalRest::Observed {
+            walk: true,
+            reverse: false,
+        }),
+    );
 }

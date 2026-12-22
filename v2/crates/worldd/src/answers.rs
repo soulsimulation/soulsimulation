@@ -5225,6 +5225,7 @@ impl Clock {
             // #7353: a landing judged only: its guard's verdict, against the bodies as they stand now, goes back to the
             // engine and nothing is written. Clear unless a body is in its way; stale, asked again.
             if r.step == crate::assembly::Step::Probe {
+                let mut proof = None;
                 let answer = match &mut checked {
                     Ok(Some(pm)) => {
                         kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
@@ -5232,7 +5233,22 @@ impl Clock {
                             let mut bodies =
                                 buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
                             bodies.retain(|w| !pm.holders.contains(&w.body));
-                            pm.judge(&bodies, &b.classes())
+                            let classes = b.classes();
+                            let result = pm.judge(&bodies, &classes);
+                            if matches!(&result, Ok(v) if v.is_empty())
+                                && let Some(m) = &pm.maps
+                                && pm
+                                    .ground_check
+                                    .is_some_and(|c| self.ground_writes.current(c).is_ok())
+                            {
+                                proof = Some(engine::LandingProof {
+                                    basis: Arc::clone(&m.before),
+                                    judged: bodies.into_iter().map(|w| (w.body, w)).collect(),
+                                    classes,
+                                    unmapped: self.ground_writes.unmapped,
+                                });
+                            }
+                            result
                         });
                         match verdict {
                             Ok(v) if !v.is_empty() => Some(Err(v)),
@@ -5255,7 +5271,7 @@ impl Clock {
                     }
                 };
                 if let Some(e) = self.engine.as_mut() {
-                    e.probe_answered(&r, answer, now);
+                    e.probe_answered(&r, answer, proof, now);
                 }
                 continue;
             }
@@ -6957,6 +6973,7 @@ impl Clock {
                 .leave(self.replica.tree(), self.bodies.as_mut(), body, None, now);
             // And every activity it is in, as a leave (0.135 A2): its partners are not left holding with a ghost.
             if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {
+                e.check_retirement(b, body, self.ground_writes.unmapped);
                 leaving = e.retiring(
                     self.replica.tree(),
                     &mut b.runner.controller,
@@ -14129,6 +14146,11 @@ fn edit_checker(
                                     }
                                     let mut ground_check =
                                         ground_put_clear(&copy, t.ground, &r, &p)?;
+                                    if r.step == crate::assembly::Step::Probe {
+                                        // The same mapless landing that supersedes
+                                        // a ground put can invalidate this probe.
+                                        ground_check = Some(GroundCheck::Put(copy.version()));
+                                    }
                                     let p = Arc::new(p);
                                     let refused = |e: Refused| Refusal {
                                         name: e.name,
