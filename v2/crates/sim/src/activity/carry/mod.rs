@@ -329,6 +329,9 @@ pub struct LiftClock {
     // Height of the floor used to choose the rest. Hoist::floor is
     // the lowest *corner*, which may be on top of a removable support.
     ground: Option<i64>,
+    /// The descent now targets a rest other than the original one.
+    /// Its old landing judgment cannot authorize an emergency write.
+    pub changed_rest: bool,
 }
 
 /// A lift's or a set-down's track (#5067): the carry's node goes from `from` at `t0` to `to` at `t1` (the open ground's
@@ -3327,6 +3330,7 @@ impl Carry {
             // A turn can extend only at its old end. Its last checked
             // sample is due now and is the new leg's first sample.
             h.from = if h.at.1 == h.to.1 { h.at } else { h.to };
+            h.clock.changed_rest = true;
             h.to.0.y += shift;
             h.rest.1.y += shift;
             h.floor += shift;
@@ -4214,6 +4218,19 @@ impl Carry {
         rests: impl Fn(&Quad, [i64; 2]) -> bool,
         most: usize,
     ) -> R<Vec<Xz>> {
+        self.accepted_asides(here, fixed, bodies, |_, q, band| rests(q, band), most)
+    }
+
+    /// As [`Carry::clear_asides`], allowing a caller to check a
+    /// candidate's actual transfer before looking for the next one.
+    pub fn accepted_asides(
+        &self,
+        here: Option<((Vec3, Quat), Option<i64>)>,
+        fixed: &Fixed,
+        bodies: impl Fn(&Quad) -> BTreeSet<Id>,
+        rests: impl FnMut(Xz, &Quad, [i64; 2]) -> bool,
+        most: usize,
+    ) -> R<Vec<Xz>> {
         self.asides_within(
             here,
             fixed,
@@ -4233,7 +4250,14 @@ impl Carry {
         rests: impl Fn(&Quad, [i64; 2]) -> bool,
         most: usize,
     ) -> R<Vec<Xz>> {
-        self.asides_within(None, fixed, bodies, rests, most, 100_000)
+        self.asides_within(
+            None,
+            fixed,
+            bodies,
+            |_, q, band| rests(q, band),
+            most,
+            100_000,
+        )
     }
 
     fn asides_within(
@@ -4241,7 +4265,7 @@ impl Carry {
         here: Option<((Vec3, Quat), Option<i64>)>,
         fixed: &Fixed,
         bodies: impl Fn(&Quad) -> BTreeSet<Id>,
-        rests: impl Fn(&Quad, [i64; 2]) -> bool,
+        mut rests: impl FnMut(Xz, &Quad, [i64; 2]) -> bool,
         most: usize,
         far: i64,
     ) -> R<Vec<Xz>> {
@@ -4319,7 +4343,7 @@ impl Carry {
                     i128::from(edge[0]) * i128::from(d[1]) == i128::from(edge[1]) * i128::from(d[0])
                         || free(&strip)
                 });
-                if clear && rests(&target, below) {
+                if clear && rests(d, &target, below) {
                     found.push(d);
                     if found.len() >= most {
                         return Ok(found);

@@ -4787,7 +4787,7 @@ impl Engine {
                 let carried = (activity != request)
                     .then(|| self.carried_way(&tree, activity))
                     .flatten();
-                self.carrier_leaves(c, &mut tree, activity, a.body, now, (a.id, a.soul), true)?;
+                self.carrier_leaves(c, &mut tree, activity, a.body, now, (a.id, a.soul), false)?;
                 let joined = self
                     .follower_join(&tree, a.body, a.soul)
                     .is_some_and(|(id, _)| id == activity);
@@ -6801,6 +6801,27 @@ impl Engine {
         self.waiting_said.insert(activity, in_way);
     }
 
+    /// The other people who could rely on a route past the new rest.
+    /// Include everyone in the open ground's scene, even on a different
+    /// level or on a link. An unknown frame cannot prove exclusion.
+    fn retirement_observers(tree: &Tree, c: &Controller, ground: Id, retiring: Option<Id>) -> bool {
+        let scene = |mut id: Id| loop {
+            let n = tree.node(tree.handle(id)?)?;
+            if replica::world_model::plain(n.kind().as_str()) == sim::ground::scene::GROUND {
+                return Some(id);
+            }
+            id = n.parent()?;
+        };
+        let root = scene(ground);
+        c.ids().any(|id| {
+            Some(id) != retiring
+                && (root.is_none()
+                    || c.body(id)
+                        .and_then(|m| scene(m.pose.frame.node))
+                        .is_none_or(|v| Some(v) == root))
+        })
+    }
+
     /// No holder survives this tick (#7270). Check the current track
     /// first. If its rest is no longer legal, search from the actual
     /// occupied pose, never the carrying height or the preview's end.
@@ -6810,7 +6831,8 @@ impl Engine {
         tree: &Tree,
         carry: &mut Carry,
         now: Micros,
-    ) -> Option<[i64; 2]> {
+        retiring: Option<Id>,
+    ) -> Option<([i64; 2], &'static str)> {
         use sim::activity::carry::outline_at;
         let ground = carry.ground;
         let here = carry.lowering_here()?;
@@ -6829,28 +6851,36 @@ impl Engine {
         };
         let h = carry.hoist?;
         let (_, high) = outline_at(&carry.load, at, 0).ok()?;
-        let valid = |plan: &mut Carry| {
-            if !matches!(plan.descent_change(&fixed), Ok(0)) {
-                return false;
+        let valid = |plan: &mut Carry, check_routes: bool| -> Result<(), &'static str> {
+            if plan.descent_change(&fixed).map_err(|r| r.name)? != 0 {
+                return Err("carry.support-changed");
             }
-            let Some(end) = plan.hoist.as_mut() else {
-                return false;
-            };
-            let Ok((q, band)) = outline_at(&plan.load, end.to, 0) else {
-                return false;
-            };
+            let end = plan.hoist.as_mut().ok_or("carry.landing-state")?;
+            let (q, band) = outline_at(&plan.load, end.to, 0).map_err(|r| r.name)?;
             if !clear(&q, [band[0], high[1].max(band[1])]) {
-                return false;
+                return Err(replica::edit::BURIES);
+            }
+            // An unjudged replacement can be made with other people
+            // nearby only if it takes no walking ground away. Reject
+            // obviously tall candidates before doing a full preview.
+            if check_routes && sim::ground::blocks(band[0], band[1], true, level) {
+                return Err("carry.landing-unjudged");
             }
             end.t1 = now;
-            self.direct_landing_clear(tree, plan, now).is_ok()
+            self.direct_landing_clear(tree, plan, now, check_routes)
+                .map_err(|r| r.name)
         };
-        // An unfinished step across has to be judged from here too,
-        // since someone may have arrived along the way.
-        if h.at.0.x == h.to.0.x && h.at.0.z == h.to.0.z && valid(carry) {
-            return Some([0, 0]);
-        }
-        // Never treat an inclined load in mid-turn as a level one.
+        // An unfinished step across must be judged again from here:
+        // a body may have arrived along its way.
+        let check_routes = Self::retirement_observers(tree, c, ground, retiring);
+        let reason = if h.at.0.x == h.to.0.x && h.at.0.z == h.to.0.z {
+            match valid(carry, h.clock.changed_rest && check_routes) {
+                Ok(()) => return Some(([0, 0], "")),
+                Err(rule) => rule,
+            }
+        } else {
+            "carry-load-blocked"
+        };
         if at.1.rotate(Vec3::new(0, 1_000_000, 0)).ok()? != Vec3::new(0, 1_000_000, 0) {
             return None;
         }
@@ -6863,23 +6893,34 @@ impl Engine {
             plan.aside = Some(d);
             plan.release(tree, now, ground, Some(here), "souls:partner-left")
                 .is_ok()
-                && valid(plan)
+                && valid(plan, check_routes).is_ok()
         };
         let d = if straight && try_place(&mut plan, [0, 0]) {
             [0, 0]
         } else {
             plan.hoist = None;
-            plan.clear_asides(Some(here), &fixed, bodies, clear, usize::MAX)
+            plan.planning_copy()
+                .accepted_asides(
+                    Some(here),
+                    &fixed,
+                    bodies,
+                    |d, q, band| {
+                        (!check_routes || !sim::ground::blocks(band[0], band[1], true, level))
+                            && clear(q, band)
+                            && try_place(&mut plan, d)
+                    },
+                    1,
+                )
                 .ok()?
-                .into_iter()
-                .find(|&d| try_place(&mut plan, d))?
+                .first()
+                .copied()?
         };
         let mut end = plan.hoist?;
         end.transfer = h.transfer;
         end.by = h.by;
         end.t0 = h.t0;
         carry.hoist = Some(end);
-        Some(d)
+        Some((d, reason))
     }
 
     /// Carrier `body` leaves `activity` (a leave, or its retire), for `by`'s intent and Soul, before the leave is
@@ -6895,7 +6936,7 @@ impl Engine {
         body: Id,
         now: Micros,
         by: (Id, Id),
-        judged: bool,
+        retiring: bool,
     ) -> R<()> {
         // One who is not a member of the carry leaves nothing it holds.
         if !self
@@ -6995,7 +7036,7 @@ impl Engine {
         let w = (now, Actor::Soul(by.1), Cause::Intent(by.0));
         let why = "souls:partner-left";
         let here = self.kept.get(&activity).and_then(|k| k.1);
-        let kept = match self.gone_down(c, tree, carry, here, why, w, judged) {
+        let kept = match self.gone_down(c, tree, carry, here, why, w, true) {
             // #7353: the last member gone leaves nobody to hold the load while its landing is judged: it comes straight
             // down as before when no body outside the crew is under it; never where its guard refused it (#7408).
             None if last && self.probe_out(activity) && !self.landing_refused(activity) => {
@@ -7057,12 +7098,14 @@ impl Engine {
         if last && carry.lowering() {
             let t0 = carry.hoist.map_or(now, |h| h.t0);
             self.fixed.remove(&carry.ground);
-            let rest = self.retirement_rest(c, tree, &mut carry, now);
+            let found = self.retirement_rest(c, tree, &mut carry, now, retiring.then_some(body));
+            let rest = found.map(|r| r.0);
             if rest != Some([0, 0]) {
+                self.waiting_said.remove(&activity);
                 self.say_waiting(
                     tree,
                     (activity, carry.board),
-                    (sim::activity::carry::UNBALANCED, why),
+                    (found.map_or("carry.no-clear-ground", |r| r.1), why),
                     (None, rest),
                     BTreeSet::new(),
                     w,
@@ -8131,7 +8174,7 @@ impl Engine {
                         && self.landings_unmapped.contains(&a)
                         && carry.hoist.is_some_and(|h| now >= h.t1)
                     {
-                        self.direct_landing_clear(tr, carry, now)?;
+                        self.direct_landing_clear(tr, carry, now, false)?;
                     }
                     Ok(shift)
                 });
@@ -9149,7 +9192,7 @@ impl Engine {
             || self.raise_parked(activity);
         if carried
             && let Err(r) =
-                self.carrier_leaves(c, tree, activity, m.body, now, (m.intent, soul), true)
+                self.carrier_leaves(c, tree, activity, m.body, now, (m.intent, soul), false)
         {
             eprintln!(
                 "worldd: gone {} not let go of {}: {r}",
@@ -11084,15 +11127,53 @@ impl Engine {
             .filter(|c| c.lowering())
     }
 
+    /// A sufficient test for a new emergency rest, never a replacement
+    /// for the normal off-clock guard. A loose load on open ground adds
+    /// no walkable top. Its boxes must all be low enough to step over
+    /// even at the lowest terrain under each (as in ground preparation).
+    /// A floor may connect to other levels: no such shortcut there.
+    fn leaves_walks_open(tree: &Tree, carry: &Carry) -> bool {
+        use sim::ground::scene::{self, Terrain};
+        let (Some(ground), Some(load)) = (tree.handle(carry.ground), tree.handle(carry.board))
+        else {
+            return false;
+        };
+        if tree
+            .node(ground)
+            .is_none_or(|n| replica::world_model::plain(n.kind().as_str()) != scene::GROUND)
+        {
+            return false;
+        }
+        let Ok(terrain) = Terrain::of(tree, carry.ground) else {
+            return false;
+        };
+        let Ok(solids) = scene::solids_under(tree, load, ground) else {
+            return false;
+        };
+        !solids.is_empty()
+            && solids.iter().all(|s| {
+                let height = scene::box_over_ground(terrain.as_ref(), s);
+                let top = scene::box_over_lowest(terrain.as_ref(), s);
+                let bottom = height - (s.y1 - s.y0);
+                top <= sim::ground::BODY_LOW * 1000 && !sim::ground::blocks(bottom, top, true, 0)
+            })
+    }
+
     /// A direct fallback bypasses the map drain. Preview only the last
-    /// step, and only if someone else is still lowering. No new id or
-    /// effect of this preview is kept.
-    fn direct_landing_clear(&self, live: &Tree, carry: &Carry, now: Micros) -> R<()> {
+    /// step, only when someone else is lowering or an unjudged new
+    /// placement must leave routes intact. Nothing is kept.
+    fn direct_landing_clear(
+        &self,
+        live: &Tree,
+        carry: &Carry,
+        now: Micros,
+        check_routes: bool,
+    ) -> R<()> {
         let mut others = self
             .lowering_poses()
             .filter(|c| c.activity != carry.activity)
             .peekable();
-        if others.peek().is_none() {
+        if !check_routes && others.peek().is_none() {
             return Ok(());
         }
         let mut copy = carry.planning_copy();
@@ -11105,6 +11186,12 @@ impl Engine {
             return Err(refusal(
                 "carry.landing-state",
                 "the landing has not reached its rest",
+            ));
+        }
+        if check_routes && !Self::leaves_walks_open(&tree, carry) {
+            return Err(refusal(
+                "carry.landing-unjudged",
+                "the new rest could close a route",
             ));
         }
         for other in others {

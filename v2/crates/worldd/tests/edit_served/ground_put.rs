@@ -207,6 +207,9 @@ enum FinalRest {
     Removed,
     Edge,
     Pen,
+    Stranger {
+        walls: bool,
+    },
     Commit {
         when: i64,
         reverse: bool,
@@ -247,6 +250,17 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
     let d = scratch(tag);
     // Load both families of parts. The ground itself has no plan or slots.
     let _ = super::super::shade::shade_world(&d, false);
+    let stranger = matches!(order, ChangeAt::Retire(FinalRest::Stranger { .. }));
+    if stranger {
+        for (kind, width) in [("side", 2200), ("back", 3200)] {
+            let entry = format!(
+                r#"{{"format":"souls-entry/1","kind":"yard:{kind}","owner":"thing",
+              "geometry":{{"bounds_mm":[{width},2400,100]}},
+              "motion":{{"how":"fixed"}},"loose":{{"ever":true}},"text":{{"card":"card"}},"card":{{"text":"card"}}}}"#
+            );
+            std::fs::write(d.join(format!("entries/yard_{kind}.json")), entry).unwrap();
+        }
+    }
     if order == ChangeAt::Retire(FinalRest::Pen) {
         std::fs::write(d.join("entries/yard_post.json"),r#"{"format": "souls-entry/1", "kind": "yard:post", "owner": "thing",
           "geometry": {"bounds_mm": [200, 2400, 200]},
@@ -256,7 +270,13 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
     let w = seed_entries(
         &d,
         &testworld::generate(1, 0).unwrap().text,
-        if order == ChangeAt::Wait { 4 } else { 2 },
+        if order == ChangeAt::Wait {
+            4
+        } else if stranger {
+            3
+        } else {
+            2
+        },
         ((x - 4000) / 1000, (z - 5000) / 1000),
         Some(&d.join("entries")),
     );
@@ -315,7 +335,8 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
     let mut pile = on_ground(&y.w, &rules, kind, ((x - 4000) * 1000, z * 1000));
     if matches!(
         order,
-        ChangeAt::Wait | ChangeAt::Retire(FinalRest::Edge | FinalRest::Pen)
+        ChangeAt::Wait
+            | ChangeAt::Retire(FinalRest::Edge | FinalRest::Pen | FinalRest::Stranger { .. })
     ) {
         let Op::Place { at, .. } = &mut pile else {
             unreachable!()
@@ -335,6 +356,9 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
     };
 
     if let ChangeAt::Retire(last) = order {
+        if stranger {
+            y.walk(&[(2, (-3200, 0))], "stand on the way to the east");
+        }
         let old = (last == FinalRest::Removed).then(|| create(100));
         let reverse = matches!(last, FinalRest::Commit { reverse: true, .. });
         let first_index = usize::from(reverse);
@@ -366,6 +390,33 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
         match last {
             FinalRest::Added | FinalRest::Edge => {
                 create(200);
+            }
+            FinalRest::Stranger { walls } => {
+                // A 204 mm stack would cut the pen's only opening.
+                // A loose 102 mm beam on the floor is stepped over.
+                let mut ops = vec![pile.clone()];
+                if walls {
+                    for (kind, dx, dz) in [
+                        ("yard:side", 1200, -950),
+                        ("yard:side", 1200, 2150),
+                        ("yard:back", 2350, 600),
+                    ] {
+                        let mut wall = on_ground(
+                            &y.w,
+                            &rules,
+                            kind,
+                            ((x - 4000 + dx) * 1000, (z + dz) * 1000),
+                        );
+                        if let Op::Place { name, at, .. } = &mut wall {
+                            *name = ops.len() as u64 + 1;
+                            if kind == "yard:back" {
+                                at.orientation = Quat::from_yaw_mdeg(90_000).unwrap();
+                            }
+                        }
+                        ops.push(wall);
+                    }
+                }
+                super::super::member_bay::edit_from(&y.w, &socket, author, 200, &ops, true);
             }
             FinalRest::Pen => {
                 let mut ops = vec![pile.clone()];
@@ -438,9 +489,8 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
         let mut transfers = 0;
         let mut removed = 0;
         let mut waits = 0;
-        for hand in y.hands.iter().chain(request.iter()) {
+        for hand in y.hands.iter().take(2).chain(request.iter()) {
             let replies = retirement_answers(&y.w, hand);
-            println!("terminal {last:?} {:?}", replies);
             assert_eq!(replies.len(), 1, "one terminal reply");
             assert_eq!(replies[0].kind, 1);
         }
@@ -452,6 +502,12 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
             for effect in &row.effects {
                 for event in effect.events.iter().flatten() {
                     if event.name.as_str() == "souls:set-down-waiting" {
+                        let rule = if last == FinalRest::Pen {
+                            "carry.no-clear-ground"
+                        } else {
+                            sim::activity::carry::UNBALANCED
+                        };
+                        assert_eq!(event.fields[&3], Value::Bytes(rule.as_bytes().to_vec()));
                         waits += 1;
                     }
                 }
@@ -476,7 +532,10 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
         assert_eq!((transfers, removed), (1, 1));
         assert_eq!(
             waits,
-            usize::from(matches!(last, FinalRest::Pen | FinalRest::Edge))
+            usize::from(matches!(
+                last,
+                FinalRest::Pen | FinalRest::Edge | FinalRest::Stranger { .. }
+            ))
         );
         let t = view.tree();
         assert!(t.handle(crew).is_none());
@@ -508,7 +567,21 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
                     held.z + if last == FinalRest::Edge { 600_000 } else { 0 }
                 )
             ),
+            FinalRest::Stranger { .. } => {
+                // The eastward slide would cross this person. The
+                // equally near westward one clears both them and the stock.
+                assert_eq!(at, Vec3::new(held.x - 1_400_000, 0, held.z));
+                let who = body_of(&y.w, y.w.souls[2]);
+                let pos = last_row_in(&logged_all(&y.w), who).unwrap().0;
+                let d = pos.minus(y.at(-3200, 0)).unwrap();
+                assert!(d.x.abs() < 20_000 && d.z.abs() < 20_000);
+                y.walk(&[(2, (-6500, 0))], "still able to walk through the opening");
+            }
             FinalRest::Pen => {
+                assert!(
+                    y._s.line("worldd: carry.no-clear-ground:", 10)
+                        .contains("unsupported")
+                );
                 assert!(held.y > 102_000);
                 assert_eq!(at, held)
             }
@@ -947,5 +1020,24 @@ fn i9357_last_retire_requested() {
             reverse: false,
             requested: true,
         }),
+    )
+}
+
+#[test]
+fn i9351_last_retire_beside_another_body() {
+    during_lowering(
+        "last-retire-beside",
+        "mars:deck_beam",
+        1885,
+        ChangeAt::Retire(FinalRest::Stranger { walls: false }),
+    )
+}
+#[test]
+fn i9351_last_retire_keeps_the_pen_open() {
+    during_lowering(
+        "last-retire-pen-open",
+        "mars:deck_beam",
+        1885,
+        ChangeAt::Retire(FinalRest::Stranger { walls: true }),
     )
 }
