@@ -540,6 +540,24 @@ for (const r of out.rows) console.log([r.place, r.atMm[0], r.atMm[2], r.yawMdeg]
 }
 
 fn run(name: &'static str, tag: &str, v: Variant) {
+    run_probe(name,tag,v,"");
+}
+
+fn guarded(tag:&'static str){
+    run_probe(tag,tag,Variant { stock: Stock::Off(200,1),..PLAIN },tag);
+}
+#[test]
+fn i9350_competing(){ guarded("competing"); }
+#[test]
+fn i9350_private(){ guarded("private"); }
+#[test]
+fn i9350_leave(){ guarded("leave"); }
+#[test]
+fn i9350_reload(){ guarded("reload"); }
+#[test]
+fn i9350_block(){ guarded("block"); }
+
+fn run_probe(name: &'static str, tag: &str, v: Variant, probe:&str) {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../..")
@@ -602,7 +620,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let author = creator(0xe3);
     static_creator(&w, author.0);
     let socket = d.join("s");
-    let server = serve_clocked(&w, &socket);
+    let mut server = serve_clocked(&w, &socket);
     server.line("listening ", 120);
     let round = Quat::from_yaw_mdeg(v.turned).unwrap();
     let point = |dx: i64, dz: i64| {
@@ -648,7 +666,16 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         };
         *name = ops.len() as u64 + 1;
         at.orientation = facing(yaw);
+        if probe=="private"&&label=="beam_1_low_l"&&let Op::Place{fields,..}=&mut op{
+            fields.insert(replica::who_may::F_ACCESS,Value::Uint(2));
+        }
         ops.push(op);
+    }
+    if probe=="competing" {
+        let mut other=ground(field(&plan,"kind"),10000,0);
+        let Op::Place{name,..}=&mut other else{unreachable!()};
+        *name=10000;
+        ops.push(other);
     }
     let ids = place(&w, &socket, author, &ops);
     let site = ids[&1];
@@ -668,6 +695,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     // A Soul has its body from its first intent on, so each walks to its place, the four beside the stock too.
     for (k, hand) in hands.iter_mut().enumerate() {
         let to = match k {
+            5 if probe=="block"=>point(2000,3000),
             0..4 if v.far => point(15_000, k as i64 * 1_500 - 2_250),
             _ => point(people[k].0, people[k].1),
         };
@@ -807,8 +835,9 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     };
     let mut leaving_crew: Option<(Id, grips::Holds, BTreeMap<Id, (Id, Id)>)> = None;
     let mut samples = 0;
-    let mut released = None;
-    let mut wants_change = v.change;
+    let mut released=None;
+    let mut wants_change = v.change || probe=="leave";
+    let mut blocked_at=None;
     let mut stranger = v.stranger;
     let mut first_word: Option<i64> = None;
     let mut walks_in = v.walks_in.map(|(part, [_, to])| (part, to));
@@ -825,6 +854,24 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         .enumerate()
         .map(|(k, l)| (ids[&(k as u64 + 2)], l.as_str()))
         .collect();
+    let beam=ids[&(labels.iter().position(|s|s=="beam_1_low_l").unwrap() as u64+2)];
+    let verify=|t:&replica::tree::Tree,tick:i64|{
+        let Some(piece)=t.handle(beam).and_then(|h|t.node(h)) else{return};
+        if let Some(crew)=piece.parent()&&crew!=w.ground&&crew!=site {
+            let n=t.node(t.handle(crew).unwrap()).unwrap();
+            let read=|id|replica::activity::Node::from_fields(t.node(t.handle(id).unwrap()).unwrap().fields()).unwrap().members.into_iter().map(|m|m.body).collect::<BTreeSet<_>>();
+            let ms=read(crew);
+            let ps=read(parent);
+            let held=n.fields().get(&sim::activity::carry::grips::F_GRIPS).and_then(sim::activity::carry::grips::Holds::read).unwrap();
+            let grips=held.holds.iter().map(|h|h.body).collect::<BTreeSet<_>>();
+            let hands=held.holds.iter().filter(|h|sim::slots::hands::on_load(t,h.body).is_some_and(|v|v.activity==crew&&v.load==beam&&v.hands==h.needs())).count();
+            println!("CHECK HAND {tag} {tick} {} {} {} {} {} {hands}",held.phase,ms.len(),grips.len(),ms==grips,ms.is_subset(&ps));
+            assert_eq!(hands,grips.len());
+            assert_eq!(held.load,beam);
+            assert_eq!(ms,grips);
+            assert!(ms.len()==2&&ms.is_subset(&ps));
+        }
+    };
     let mut cloth = None;
     let mut crews: BTreeMap<Id, String> = BTreeMap::new();
     let mut busy = true;
@@ -885,12 +932,14 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                 copy.apply(&part).unwrap();
             }
             let t = copy.tree();
+            verify(t,tick);
             if let Some((a, original, joined)) = &leaving_crew {
                 let held = worldd::engine::holds_on(t, *a).expect("the crew retains the part");
                 assert_eq!(held.load, original.load);
                 if held.phase == grips::RELEASED {
                     let release = part
                         .effects
+
                         .iter()
                         .find(|e| {
                             e.envelope.node == *a
@@ -1055,6 +1104,69 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             ));
             break;
         }
+        if matches!(probe,"competing"|"private") && now-row.from>260 {
+            println!("GUARD {probe} {reason} {last}");
+            assert!(reason.starts_with("member.raise-blocked"));
+            assert!(carriers.is_empty());
+            return;
+        }
+        if probe=="reload" && phases.values().any(|v|v=="souls:lifted") {
+            let part=ids[&(labels.iter().position(|s|s=="beam_1_low_l").unwrap() as u64+2)];
+            let held=where_is(&w,part);
+            println!("HELD {now} {:?}",held.2);
+            let child=held.0.unwrap();
+            let body=*carriers[&child].last().unwrap();
+            let k=bodies.iter().position(|b|*b==body).unwrap();
+            hands[k].send("activity:leave",parent,BTreeMap::new());
+            pass(&w,Duration::from_millis(50));
+            let now=world_tick(&w);
+            let (snap,_)=served_copy(&w);
+            let tree=snap.tree();
+            let h=worldd::engine::holds_on(tree,child).unwrap();
+            let active=worldd::engine::steps::pending_member_leave_answers(tree);
+            let goal=tree.node(tree.handle(child).unwrap()).unwrap().fields().get(&sim::activity::carry::F_GOAL);
+            println!("CHECK parked t{now} {} pending {} goal {:?} grips {}",h.phase,active.len(),goal,h.holds.len());
+            assert_eq!(active.len(),1);
+            assert_eq!(active[0].body,body);
+            assert!(goal.is_none());
+            assert_eq!(h.phase,"souls:carry");
+            verify(tree,now);
+            server.child.kill().unwrap();
+            server.child.wait().unwrap();
+            let mut prior=served_copy(&w).0;let count=logged_all(&w).len();
+            server=super::deck_kinds::member_part::restart_on_time(&w,now);
+            server.line("listening ",120);
+            std::thread::sleep(Duration::from_secs(12));
+            server.child.kill().unwrap();
+            server.child.wait().unwrap();
+            for p in logged_all(&w).into_iter().skip(count){
+                prior.apply(&p).unwrap();
+                verify(prior.tree(),p.effects.first().map_or(0,|e|e.envelope.at/TICK_US));
+            }
+            println!("CHECK after restart {:?} pending {} members {:?}",where_is(&w,part).1,worldd::engine::steps::pending_member_leave_answers(prior.tree()).len(),tree_members(&w,parent));
+            assert!(worldd::engine::steps::pending_member_leave_answers(prior.tree()).is_empty());
+            assert_eq!(tree_members(&w,parent),Some(3));
+            assert_eq!(logged_all(&w).iter().flat_map(|p|&p.effects).filter(|e|e.envelope.node==parent && e.envelope.cause==replica::effects::Cause::Intent(active[0].intent) && e.events.iter().flatten().any(|v|v.name.as_str()=="souls:activity-left")).count(),1);
+
+            for e in logged_all(&w).iter().flat_map(|p|p.effects.iter()).filter(|e|e.envelope.at>=now*TICK_US){
+                for ev in e.events.iter().flatten(){
+                    if ev.name.as_str()==sim::activity::carry::grips::GRIPS {
+                        let h=sim::activity::carry::grips::Holds::read(&Value::Map(ev.fields.clone())).unwrap();
+                        println!("RELOAD {} {} {}",e.envelope.at,h.phase,h.holds.len());
+                    }
+                }
+            }
+            return;
+        }
+        if probe=="block" {
+            if blocked_at.is_none() && lifting.is_some() {
+                blocked_at=Some(now);
+                hands[5].walk_to(w.ground,point(1260,1200));
+            }else if let Some(start)=blocked_at&&now-start>400&&now-start<406 {
+                hands[5].walk_to(w.ground,point(4000,3500));
+                blocked_at=Some(now+50000);
+            }
+        }
         // What this variant changes on the way.
         if let Some(k) = fourth
             && world_since(&w, third_at) >= v.fourth_after
@@ -1064,7 +1176,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             last_place = world_tick(&w);
         }
         if wants_change
-            && !placed.is_empty()
+            && (!placed.is_empty()||probe=="leave")
             && let Some(crew) = lifting.and_then(|c| carriers.get(&c))
         {
             let a = lifting.unwrap();
