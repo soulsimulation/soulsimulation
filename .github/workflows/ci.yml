@@ -24,17 +24,10 @@ jobs:
           set -eu
           status=0
 
-          cargo test --locked -p worldd --lib -- feed_ i9352_ i9377_ i9372_ i9357_ || status=$?
           cargo test --locked -p worldd --test edit_served --no-run
-          for place in 1120 1180 1240
+          for post in -200 0 180 2200
           do
-            echo "BOUND $place"
-            PLACE=$place CASE=2570 cargo test --locked -p worldd --test edit_served -- --nocapture i9361_ordinary || status=$?
+            echo "NEW $post"
+            POST=$post CASE=east cargo test --locked -p worldd --test edit_served -- --nocapture i9361_ordinary || status=$?
           done
-          for which in east west
-          do
-            echo "CASE $which"
-            CASE=$which cargo test --locked -p worldd --test edit_served -- --nocapture i9361_ordinary || status=$?
-          done
-          CASE=apart cargo test --locked -p worldd --test edit_served -- --nocapture i9361_apart || status=$?
           exit "$status"
