@@ -4,6 +4,7 @@ use super::*;
 #[path = "lowering_retirement.rs"]
 mod retirement;
 use retirement::FinalRest;
+pub(super) use retirement::retirement_answers;
 
 struct Lowering {
     y: Yard,
