@@ -4206,6 +4206,13 @@ impl Bodies {
         self.place_moves.keys().copied().collect()
     }
 
+    /// Only this join's live walk to the exact pickup it was told.
+    pub(crate) fn walking_to_pickup(&self, crew: Id, body: Id, join: Id, point: Vec3) -> bool {
+        matches!(self.place_moves.get(&(crew, body)),Some(&(id,goal,true,_)) if join==id && goal==point)
+            && (self.live.get(&body).is_some_and(|(id, _)| *id == join)
+                || self.waiting.iter().any(|w| w.id == join))
+    }
+
     /// A displaced grant needs a pass without a walk before the same place
     /// can be requested again. The activity still owns that exact request.
     pub(crate) fn retrying_place(&self, activity: Id, body: Id, point: Vec3) -> bool {

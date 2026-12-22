@@ -6670,6 +6670,7 @@ impl Engine {
         ground: Id,
         hands: &[Member],
         now: Micros,
+        prior: Option<Vec3>,
     ) -> Option<ApproachWalk> {
         let [front, back] = hands else { return None };
         let asm = self.asm.as_ref()?;
@@ -6697,6 +6698,9 @@ impl Engine {
         };
         let (fx, _) = installed(tree, &self.loads, ground, stock)?;
         let check = |side| {
+            if now % 1_000_000 == 0 {
+                eprintln!("SIDE {now} check {side}");
+            }
             let pair = crate::assembly::Crew {
                 front: stood(front.body, hi, side)?,
                 back: stood(back.body, lo, side)?,
@@ -6705,6 +6709,9 @@ impl Engine {
                 sides: &[],
             };
             let feet = (pair.front.feet, pair.back.feet);
+            if prior.is_some_and(|p| p != feet.0 && p != feet.1) {
+                return None;
+            }
             let (t, slot) = asm
                 .take_check(
                     tree,
@@ -6737,19 +6744,20 @@ impl Engine {
             }
             for (m, point) in [(front, feet.0), (back, feet.1)] {
                 let feet = stands(c, m.body).ok()?.1;
-                if apart(feet, point) > crate::bodies::ON_PLACE {
+                if apart(feet, point) > skills::route::ON_SPOT {
                     check_delta(feet, point).ok()?;
                     let face = sim::activity::carry::yaw_toward([mid.x - point.x, mid.z - point.z])
                         .ok()?;
-                    return Some(ApproachWalk::Lead(m.clone(), ground, point, face));
+                    return Some(Some(ApproachWalk::Lead(m.clone(), ground, point, face)));
                 }
             }
-            None
+            Some(None)
         };
         (1..=5)
             .flat_map(|k| [k * 100_000, -k * 100_000])
             .filter(|n: &i64| n.abs() > crate::bodies::ON_PLACE)
             .find_map(check)
+            .flatten()
     }
 
     /// #7793, a take-apart crew's next step, asked as its members would ask it. Its part still seated: the unseat,
@@ -6847,6 +6855,29 @@ impl Engine {
             }
             return Ok(Some(ApproachWalk::Lead(m, ground, goal, face)));
         }
+        // Retain the pickup walk until it ends. Dropping it on the
+        // first tick spent walking cancels the approach before it starts.
+        if !self.carries.contains_key(&crew)
+            && let Some(&(point, _, _)) = self.told_walks.get(&crew)
+            && let Some(h) = hands
+                .iter()
+                .find(|h| b.walking_to_pickup(crew, h.body, h.intent, point))
+        {
+            let ph = tree.handle(stock).ok_or_else(stale)?;
+            let n = tree.node(ph).ok_or_else(stale)?;
+            if n.parent() != Some(plan) || n.slot().is_none() {
+                return Err(stale());
+            }
+            let gh = tree.handle(ground).ok_or_else(stale)?;
+            let mid = sim::ground::scene::xform_to(tree, ph, gh)
+                .map_err(|_| stale())?
+                .pos;
+            let face = sim::activity::carry::yaw_toward([mid.x - point.x, mid.z - point.z])?;
+            eprintln!("SIDE continue {now} {} to {point:?}", show(h.body));
+            if !self.takes_held_up(crew, point, stands(c, h.body)?.1, now) {
+                return Ok(Some(ApproachWalk::Lead(h.clone(), ground, point, face)));
+            }
+        }
         let asked = hands
             .iter()
             .any(|h| busy(crew, h.body) || b.asking(h.body) || b.moving(h.body).is_some());
@@ -6885,6 +6916,15 @@ impl Engine {
                 .and_then(|h| sim::ground::scene::xform_to(tree, h, gh).ok())
                 .map(|x| x.pos)
                 .ok_or_else(stale)?;
+            if let Some(&(point, _, _)) = self.told_walks.get(&crew)
+                && let Some(w) =
+                    self.across_for_take(tree, b, crew, stock, ground, &hands, now, Some(point))
+                && let ApproachWalk::Lead(ref m, _, next, _) = w
+                && !self.takes_held_up(crew, next, stands(c, m.body)?.1, now)
+            {
+                eprintln!("SIDE second {} {next:?}", show(m.body));
+                return Ok(Some(w));
+            }
             let mut first = None;
             for h in &hands {
                 let a = at_member(
@@ -6922,7 +6962,7 @@ impl Engine {
                 .as_ref()
                 .is_some_and(|r| r.name == crate::assembly::WAY_BLOCKED)
                 && let Some(w @ ApproachWalk::Lead(_, _, _, _)) =
-                    self.across_for_take(tree, b, crew, stock, ground, &hands, now)
+                    self.across_for_take(tree, b, crew, stock, ground, &hands, now, None)
                 && let ApproachWalk::Lead(ref member, _, point, _) = w
                 && !self.takes_held_up(
                     crew,

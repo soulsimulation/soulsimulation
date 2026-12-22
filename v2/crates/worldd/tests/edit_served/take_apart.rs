@@ -111,6 +111,9 @@ impl Yard {
             entries.join("humanoid.json"),
         )
         .unwrap();
+        if rails {
+            std::fs::copy(kinds.join("seating/stool.json"), entries.join("stool.json")).unwrap();
+        }
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
         let w = seed_entries(
             &d,
@@ -261,7 +264,60 @@ impl Yard {
                 "the bystander at the end",
             );
         }
+        let blocked = tag.starts_with("negative");
+        let block = if blocked {
+            let ops: Vec<_> = [-600, 600]
+                .into_iter()
+                .enumerate()
+                .map(|(index, dx)| {
+                    let mut op = on_ground(
+                        &w,
+                        &rules,
+                        "eden:stool",
+                        ((x + 850 + dx) * 1000, (z + 1890) * 1000),
+                    );
+                    let Op::Place { name, .. } = &mut op else {
+                        unreachable!()
+                    };
+                    *name = index as u64 + 1;
+                    op
+                })
+                .collect();
+            Some(edit_from(&w, &socket, author, 100, &ops, false)[&2])
+        } else {
+            None
+        };
         let apart = open(&w, &mut hands, site, "mars:take_apart_activity");
+        if let Some(block) = block {
+            let rail = beams.iter().find(|e| e.0 == "rail_r").unwrap().1;
+            let keep = joints_at(&w, rail);
+            let here = where_is(&w, rail);
+            let joined = who(&w, apart);
+            let now = world_tick(&w);
+            let mut was = None;
+            while world_tick(&w) - now < 600 {
+                pass(&w, Duration::from_secs(1));
+                let says = super::teardown::build_says(&w, apart);
+                if says != was {
+                    println!("both sides at {:?} {says:?}", world_since(&w, now));
+                    was = says;
+                }
+                assert_eq!(joints_at(&w, rail), keep);
+                assert_eq!(where_is(&w, rail), here);
+            }
+            assert!(was.is_some_and(|s| s.contains("part.way-blocked")));
+            assert_eq!(who(&w, apart), joined);
+            edit_from(
+                &w,
+                &socket,
+                author,
+                200,
+                &[Op::Remove {
+                    node: Ref::Node(block),
+                }],
+                false,
+            );
+        }
         Yard {
             w,
             socket,
@@ -281,6 +337,10 @@ impl Yard {
     /// for each tick, including ticks when only the feet moved. These beams
     /// use the same default grip middle as the carry admission rule.
     fn check_pickups(&self, expected: usize) {
+        self.check_pickup_phase(expected, sim::activity::carry::grips::LIFT)
+    }
+
+    fn check_pickup_phase(&self, expected: usize, opening: &str) {
         use sim::activity::carry::{GRIP_REACH, grips};
         let (end, _) = served_copy(&self.w);
         let mut view = replica::apply::Replica::start(end.header().stored()).unwrap();
@@ -329,7 +389,7 @@ impl Yard {
                 if held.load != *load {
                     continue;
                 }
-                if held.phase == grips::LIFT {
+                if held.phase == opening {
                     first.insert(*load);
                 } else if held.phase == grips::CARRY {
                     assert!(first.contains(load), "a lift before carry at {tick}");
@@ -951,8 +1011,222 @@ fn i9340_a_rail_is_supported_until_its_carrier_can_leave() {
     assert_eq!(y.beams.len(), 2);
     let (rail, crew, ks) = y.in_hands(0);
     y.leave(&ks[..1], crew, rail, false);
-    y.check_pickups(1);
+    y.check_pickup_phase(1, sim::activity::carry::grips::RETURN);
     let (on, slot, p) = where_is(&y.w, rail);
     assert_eq!((on, slot, p.y), (Some(y.w.ground), None, 0));
     assert_eq!(joints_at(&y.w, rail), 0);
+}
+fn rail_trial(tag: &str, leave: bool) {
+    use sim::activity::carry::{self, Fixed, GRIP_REACH, Load};
+    let mut y = Yard::prepare(tag, BeforeJoining::Rails);
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../content/kinds/carpentry/timber_rail.json");
+    let key = replica::encode::to_hex(&replica::ids::sha256(&std::fs::read(&path).unwrap()));
+    let load = Load::of(&pinned(&path, &key))
+        .unwrap()
+        .held_at(Vec3::ZERO, Quat::IDENTITY)
+        .unwrap();
+    let (_, rail, lay) = *y.beams.iter().find(|e| e.0 == "rail_r").unwrap();
+    let start = world_tick(&y.w);
+    let original = where_is(&y.w, rail);
+    assert!(joints_at(&y.w, rail) > 0);
+    let mut first = None;
+    while world_tick(&y.w) - start < 1000 {
+        pass(&y.w, Duration::from_millis(250));
+        let (on, _, _) = where_is(&y.w, rail);
+        if on != original.0 {
+            let crew = on.unwrap();
+            let hands = who(&y.w, crew);
+            assert_eq!(hands.len(), 2);
+            first = Some((crew, y.bodies.iter().position(|b| *b == hands[0]).unwrap()));
+            break;
+        }
+        assert!(joints_at(&y.w, rail) > 0);
+    }
+    println!("{tag} first {:?}", y.seen());
+    println!("{}", y.seen());
+    let (crew, hand) = first.expect("two hands admit rail");
+    if leave {
+        y.leave(&[hand], crew, rail, tag.starts_with("negative"));
+    } else {
+        let t = world_tick(&y.w);
+        while !y.down().contains("rail_r") {
+            assert!(world_tick(&y.w) - t < 1200, "{} {}", tag, y.seen());
+            pass(&y.w, Duration::from_secs(1));
+        }
+    }
+    let (end, _) = served_copy(&y.w);
+    let mut view = replica::apply::Replica::start(end.header().stored()).unwrap();
+    let mut feet = BTreeMap::new();
+    let mut last_step = BTreeMap::new();
+    let mut prev = None;
+    let mut fixed = None;
+    let mut tick = 0;
+    let mut n = 0;
+    let mut high = 0;
+    let mut distance = BTreeMap::<Id, (i128, i64)>::new();
+    let log = logged_all(&y.w);
+    let mut landed = false;
+    let mut phase = String::new();
+    for (i, row) in log.iter().enumerate() {
+        if !row.effects.is_empty() {
+            view.apply(row).unwrap();
+        }
+        if let Some(Value::Uint(t)) = row.rest.get(&answers::TICK) {
+            tick = *t;
+        }
+        if let Some(Value::Array(rows)) = row.rest.get(&answers::BODIES) {
+            for (id, p, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                let at = p.position;
+                let last = last_step.insert(id, tick).unwrap_or(tick);
+                if let Some(v) = feet.insert(id, at)
+                    && tick >= start as u64
+                    && tick > last
+                {
+                    let delta = at.minus(v).unwrap();
+                    let d = (i128::from(delta.x).pow(2) + i128::from(delta.z).pow(2)).isqrt();
+                    let (far, speed) = distance.entry(id).or_default();
+                    *far += d;
+                    *speed = (*speed).max(d as i64 * 20 / (tick - last) as i64);
+                }
+            }
+        }
+        if tick < start as u64
+            || log
+                .get(i + 1)
+                .is_some_and(|e| e.rest.get(&answers::TICK) == Some(&Value::Uint(tick)))
+        {
+            continue;
+        }
+        let tree = view.tree();
+        let ph = tree.handle(rail).unwrap();
+        let part = tree.node(ph).unwrap();
+        let on = part.parent().unwrap();
+        let pose = if on == crew {
+            let slot = part.place().unwrap();
+            let group = tree.node(tree.handle(crew).unwrap()).unwrap();
+            let owner = replica::activity::Node::from_fields(group.fields()).unwrap();
+            let f = group.place().unwrap();
+            let t = (
+                f.position
+                    .plus(f.orientation.rotate(slot.position).unwrap())
+                    .unwrap(),
+                f.orientation.then(slot.orientation).unwrap(),
+            );
+            let held = worldd::engine::holds_on(tree, crew).expect("real grips");
+            assert_eq!(held.load, rail);
+            assert_eq!(held.holds.len(), 2);
+            if fixed.is_none() {
+                let mut fx = Fixed::of(tree, y.w.ground).unwrap();
+                let other = y.beams.iter().find(|b| b.1 != rail).unwrap().1;
+                let x = sim::ground::scene::xform_to(
+                    tree,
+                    tree.handle(other).unwrap(),
+                    tree.handle(y.w.ground).unwrap(),
+                )
+                .unwrap();
+                let (q, b) = carry::outline_at(&load, (x.pos, x.rot), 0).unwrap();
+                fx = fx.with(&[q], &[b]);
+                let posts = fx
+                    .heights
+                    .iter()
+                    .zip(&fx.quads)
+                    .filter(|(b, q)| {
+                        b[1] == 1_800_000
+                            && q[0][0].abs_diff(at(0, 0).x) < 1_000_000
+                            && q[0][1].abs_diff(at(0, 0).z) < 1_650_000
+                    })
+                    .count();
+                println!("{tag} {posts} posts, {} fixed", fx.quads.len());
+                assert!(posts >= 4);
+                fixed = Some(fx);
+            }
+            for h in &held.holds {
+                assert!(owner.members.iter().any(|m| m.body == h.body));
+                let at = feet[&h.body];
+                if phase != held.phase {
+                    println!(
+                        "{tag} {tick} {} load {:?} {} at {at:?} approach {:?} offsets {:?}",
+                        held.phase,
+                        t.0,
+                        show(h.body),
+                        distance.get(&h.body),
+                        h.hands
+                    );
+                }
+                for point in h.hands {
+                    let grip = t.0.plus(t.1.rotate(point).unwrap()).unwrap();
+                    let d = grip.minus(at).unwrap();
+                    let r = i128::from(d.x).pow(2) + i128::from(d.z).pow(2);
+                    high = high.max(r.isqrt());
+                    assert!(
+                        r <= i128::from(GRIP_REACH).pow(2) && d.y <= 2_060_000 && d.y > -500_000,
+                        "{tag} {tick} {d:?}"
+                    );
+                }
+            }
+            phase = held.phase.to_string();
+            t
+        } else if on == y.w.ground {
+            landed = true;
+            let p = part.place().unwrap();
+            let (q, b) = carry::outline_at(&load, (p.position, p.orientation), 0).unwrap();
+            let fx = fixed.as_ref().unwrap();
+            println!("{tag} at ground {:?} band {b:?} shape {q:?}", p.position);
+            if tag == "negative-leave" {
+                assert_eq!(p.position.y, 1_800_000);
+                assert_eq!(b[0], 1_800_000);
+                let supports = fx
+                    .heights
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, b)| b[1] == 1_800_000)
+                    .filter(|(i, _)| fx.quads[*i][0][0].abs_diff(at(0, 0).x) < 1_000_000)
+                    .collect::<Vec<_>>();
+                for (i, _) in &supports {
+                    println!("post {i} {:?}", fx.quads[*i]);
+                }
+                assert!(carry::borne_at_top(fx, b[0], q));
+            } else {
+                assert_eq!(p.position.y, 0);
+            }
+            println!("{tag} final {:?} original {lay:?}", p.position);
+            (p.position, p.orientation)
+        } else {
+            let x =
+                sim::ground::scene::xform_to(tree, ph, tree.handle(y.w.ground).unwrap()).unwrap();
+            prev = Some((x.pos, x.rot));
+            continue;
+        };
+        if let Some(a) = prev {
+            let hit =
+                sim::assembly::meets(fixed.as_ref().unwrap(), &load, 0, a, pose, &mut Vec::new())
+                    .unwrap();
+            assert!(hit.is_none(), "{tag} {tick} {a:?} to {pose:?} hit {hit:?}");
+            n += 1;
+        }
+        prev = Some(pose);
+        if landed {
+            break;
+        }
+    }
+    println!("{tag} {n} swept segments farthest contact {high}");
+    assert!(n > 1 && landed);
+    assert_eq!(joints_at(&y.w, rail), 0);
+}
+#[test]
+fn i9379_positive_leave() {
+    rail_trial("positive-leave", true)
+}
+#[test]
+fn i9379_negative_leave() {
+    rail_trial("negative-leave", true)
+}
+#[test]
+fn i9379_positive_return() {
+    rail_trial("positive-return", false)
+}
+#[test]
+fn i9379_negative_return() {
+    rail_trial("negative-return", false)
 }
