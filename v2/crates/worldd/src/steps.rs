@@ -1592,6 +1592,10 @@ impl Engine {
                     {
                         continue;
                     }
+                    if self.lift_held_for(crew,now).is_some() {eprintln!("CHECK deferred {now} kept {:?}",self.kept.get(&crew).map(|p|p.0));}
+                    if self.kept.get(&crew).is_some_and(|p|p.0==LIFT_RETURN) {
+                        continue;
+                    }
                     // A pickup returned to its source can land on the body
                     // now blocking its lift. Keep the original track paused
                     // until the lift can finish, then check a fresh rest.

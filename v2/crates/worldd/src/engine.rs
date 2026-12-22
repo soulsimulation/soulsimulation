@@ -4862,7 +4862,7 @@ impl Engine {
                                     .is_some_and(|asm| asm.lift_due(activity, h.t0, now))
                             })
                     {
-                        self.lift_waits(&mut tree, c, (parent, activity), now);
+                        eprintln!("CHECK crossed {now}");self.lift_waits(&mut tree, c, (parent, activity), now);
                         return self
                             .holder_leave_step(&tree, c, slots, town, activity, a, None, now);
                     }
