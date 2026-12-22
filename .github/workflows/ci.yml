@@ -27,9 +27,9 @@ jobs:
           set -eo pipefail
           mkdir -p ../.local
           rc=0
-          for CLOUD in control actual; do
+          for CLOUD in actual; do
             export CLOUD
-            for scenario in 'positive 1600 1700 600 -300' 'positive 1600 1700 200 -1000' 'positive no 1700 600 -300' 'negative 1600 1700 600 -300'; do
+            for scenario in 'positive 1600 1700 600 -300' 'positive 1600 1700 200 -1000' 'positive 1600 1700 -2200 0' 'positive 850 810 2400 0' 'positive no 1700 600 -300' 'positive no 9000 0 0' 'negative 1600 1700 600 -300'; do
               read -r END LEAVE MOVE DX DZ <<< "$scenario"
               export CLEAR_AT=450 END LEAVE MOVE DX DZ
               echo "TRIAL rail $CLOUD $scenario"

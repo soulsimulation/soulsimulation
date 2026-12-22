@@ -13172,11 +13172,10 @@ impl Engine {
                     .is_some_and(|s| s.sample != (c1, q1) || s.node != (c1, q1));
                 let eligible = velocity == Vec3::ZERO
                     && bodies
-                    && !turn
                     && level
                     && !staged
                     && carry.hoist.is_none()
-                    && (kept || same);
+                    && (same || (track.is_empty() && kept));
                 let material = sim::host::Carried::new(
                     carry.board,
                     carry.ground,
