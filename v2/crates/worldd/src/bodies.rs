@@ -3823,25 +3823,43 @@ impl Bodies {
     /// `walk.blocked` (C21), steps back out of every body's room it stopped in, as a walk refused `goal-unreachable` or
     /// timed out does ([`sim::unstick::Ladder::step_back`], #5711): at its walking speed in a straight line on legal
     /// ground, at most `BACK_MAX`, never nearer another body on the way; it stays where it is when it has that room
-    /// already or no such point is found. Two bodies whose walks to neighbouring places block each other so never
-    /// rest inside each other's room. A body that takes part in anything with others ([`sim::host::Runner::takes_part`])
-    /// is never stepped: what it takes part in keeps it. The step is recorded on the ladder as a step aside, which
+    /// already or no such point is found. With no straight way out it goes back the way it came (`way`, the points it walked
+    /// through in its node's frame, oldest first, [`sim::unstick::Ladder::step_back_along`], #9248). Two bodies whose walks to neighbouring places block each other so never
+    /// rest inside each other's room. A body others hold where it is ([`sim::host::Runner::held_to_others`])
+    /// is never stepped. The step is recorded on the ladder as a step aside, which
     /// the world writes as the ladder's other rungs. Returns where it stood and where it is carried to.
-    pub fn step_out_blocked(&mut self, body: Id, goal: Vec3) -> Option<(Vec3, Vec3)> {
-        if self.runner.takes_part(body) {
+    pub fn step_out_blocked(&mut self, body: Id, goal: Vec3, way: &[Vec3]) -> Option<(Vec3, Vec3)> {
+        if self.runner.held_to_others(body) {
             return None;
         }
         let from = self.runner.controller.body(body)?.pose.position;
-        let to = self.unstuck.ladder.step_back(
-            &mut self.runner,
-            &self.town,
-            body,
-            body,
-            WALK,
-            goal,
-            None,
-        )?;
+        let ladder = &mut self.unstuck.ladder;
+        let to = ladder
+            .step_back(&mut self.runner, &self.town, body, body, WALK, goal, None)
+            .or_else(|| {
+                ladder.step_back_along(&mut self.runner, &self.town, (body, body, WALK), goal, way)
+            })?;
         Some((from, to))
+    }
+
+    /// #9248: `body`, whose form's last walk got there, comes to rest with both bodies' room from every other, near
+    /// `about` (a point in its node's frame, and how far from it): where it stands, or stepped to the nearest such place
+    /// ([`sim::unstick::Ladder::stand_apart`]). A body others hold where it is stays there.
+    pub fn stand_apart(&mut self, body: Id, about: Option<(Vec3, i64)>) -> sim::unstick::Rest {
+        if self.runner.held_to_others(body) {
+            return sim::unstick::Rest::Room;
+        }
+        self.unstuck
+            .ladder
+            .stand_apart(&mut self.runner, &self.town, (body, body, WALK), about)
+    }
+
+    /// #9248: who fills the ground within `within` of a point in `body`'s node's frame, if no place there is free to it
+    /// ([`sim::unstick::Ladder::full_about`]).
+    pub fn full_about(&self, body: Id, about: (Vec3, i64)) -> Option<Vec<Id>> {
+        self.unstuck
+            .ladder
+            .full_about(&self.runner, &self.town, body, about)
     }
 
     /// Tells the runner which bodies a make-way never steps aside: each in a move of its own (a walk, a sit, a lie, a
