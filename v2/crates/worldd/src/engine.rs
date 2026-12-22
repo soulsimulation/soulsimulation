@@ -65,6 +65,7 @@ use sim::timers::DueList;
 
 mod carrier_way;
 mod carry_room;
+mod fit_return;
 mod fit_room;
 mod holding_stance;
 mod lift_room;
@@ -1008,6 +1009,8 @@ pub struct Engine {
     kept_leaves: BTreeSet<Id>,
     /// Why each kept holder's leave last waited, as the world said it ([`Engine::holder_leave_step`]), by intent.
     leave_said: BTreeMap<Id, &'static str>,
+    /// Live notices for blocked explicit returns, separate from a parked leave.
+    return_said: BTreeMap<Id, crate::assembly::Stated>,
     /// The crews keeping their load held as breaking off would set it down on bodies outside them (#7250, #7259), and
     /// the bodies the world last said were in the way ([`Engine::say_waiting`]); forgotten when it breaks off or its
     /// carry goes on.
@@ -1496,6 +1499,10 @@ const PROBE_PLACES: usize = 4;
 /// when: none while it is out.
 #[derive(Clone, Debug)]
 struct Probe {
+    // A trial landing for a particular explicit fit and uninterrupted pause.
+    // It has no authority over a later ordinary set-down of this same load.
+    fit: Option<(Id, Micros)>,
+    ordinary_waiting: bool,
     // Only while this check is out. An old answer must not unblock a
     // later order or attach its proof to a replacement landing.
     pending: Option<Box<crate::assembly::Ready>>,
@@ -1874,7 +1881,7 @@ pub(crate) fn start_wide_return(
     }
     if (!c.carried(w.body) && !level_pass(c, town, ground, &w))
         || walk_track(c, ground, &w)
-            .and_then(|t| c.carry_on(w.body, t))
+            .and_then(|t| fit_return::walk(Some(asm), c, activity, w.body, t))
             .is_err()
     {
         asm.pause_return(activity, now, vec![w]);
@@ -1932,13 +1939,19 @@ pub(crate) fn guard_wide_passes(
             }
             // A replacement order owns its track. Wait until there is room
             // for the pair. Never resume one worker without the other.
-            if pending
-                .iter()
-                .all(|w| !c.carried(w.body) && walk_track(c, ground, w).is_ok())
+            let explicit = asm.explicit_return(activity).is_some();
+            if (!explicit || c.check_activity_track_capacity(pending.len()).is_ok())
+                && pending
+                    .iter()
+                    .all(|w| !c.carried(w.body) && walk_track(c, ground, w).is_ok())
             {
                 for w in pending {
                     if let Ok(track) = walk_track(c, ground, &w) {
-                        let _ = c.carry(w.body, track);
+                        let _ = if explicit {
+                            fit_return::walk(Some(asm), c, activity, w.body, track)
+                        } else {
+                            c.carry(w.body, track)
+                        };
                     }
                 }
             } else {
@@ -3795,6 +3808,7 @@ impl Engine {
             joined_clearances: BTreeMap::new(),
             kept_leaves: BTreeSet::new(),
             leave_said: BTreeMap::new(),
+            return_said: BTreeMap::new(),
             waiting_said: BTreeMap::new(),
             kept: BTreeMap::new(),
             joint_held: BTreeMap::new(),
@@ -7903,7 +7917,7 @@ impl Engine {
             // the order sent).
             self.probes.retain(|a, p| {
                 if !carries.contains_key(a) && !self.carry_landings.contains_key(a) {
-                    p.retain(|x| x.answer.is_none());
+                    p.retain(|x| x.fit.is_some() || x.answer.is_none());
                 }
                 !p.is_empty()
             });
@@ -8339,6 +8353,7 @@ impl Engine {
                 // same independent map and body checks at the transfer.
                 let change = change.and_then(|shift| {
                     self.return_room(tr, Some(c), carry, now)?;
+                    self.fit_descent_clear(tr, carry, Some(c), now, shift)?;
                     if shift < 0 {
                         let h = carry.hoist.unwrap();
                         let (outline, band) =
@@ -8627,9 +8642,13 @@ impl Engine {
                     }
                     continue;
                 }
-                if let Err(r) =
-                    walk_track(c, ground, &w).and_then(|track| c.carry_on(w.body, track))
-                {
+                if let Err(r) = walk_track(c, ground, &w).and_then(|track| {
+                    if back {
+                        fit_return::walk(self.asm.as_mut(), c, activity, w.body, track)
+                    } else {
+                        c.carry_on(w.body, track)
+                    }
+                }) {
                     eprintln!(
                         "worldd: {} did not step off its part's line: {r}",
                         show(w.body)
@@ -8817,7 +8836,9 @@ impl Engine {
         if let Some(tr) = tree.as_mut() {
             self.stop_refused(tr, now);
             self.came_back(tr, c, now);
+            self.blocked_returns(tr, c, slots, town, now);
         }
+        self.expire_return_probes();
         if !self.fed_holds.is_empty() {
             let asm = self.asm.as_ref();
             self.fed_holds
@@ -8863,7 +8884,9 @@ impl Engine {
                 );
                 continue;
             }
-            if let Err(r) = walk_track(c, ground, &w).and_then(|track| c.carry_on(w.body, track)) {
+            if let Err(r) = walk_track(c, ground, &w)
+                .and_then(|track| fit_return::walk(self.asm.as_mut(), c, activity, w.body, track))
+            {
                 eprintln!(
                     "worldd: {} did not walk back beside its part: {r}",
                     show(w.body)
@@ -11540,13 +11563,27 @@ impl Engine {
         now: Micros,
         plan: impl FnOnce(&mut Carry, &mut Tree) -> R<()>,
     ) -> R<Judged> {
+        self.judge_rest(live, carry, now, None, |_, p, t| plan(p, t))
+    }
+
+    fn judge_rest(
+        &mut self,
+        live: &Tree,
+        carry: &Carry,
+        now: Micros,
+        fit: Option<(Id, Micros)>,
+        plan: impl FnOnce(&Self, &mut Carry, &mut Tree) -> R<()>,
+    ) -> R<Judged> {
+        if fit.is_some() && !self.judges {
+            return Ok(Judged::Pending);
+        }
         if !self.judges {
             return Ok(Judged::Clear);
         }
         let activity = carry.activity;
         let mut copy = carry.planning_copy();
         let mut tree = live.frozen();
-        plan(&mut copy, &mut tree)?;
+        plan(self, &mut copy, &mut tree)?;
         // Where it would rest: its track's end, or (set down at once, as a carry found after a restart with no sample
         // is) where its last sample has it.
         let rest = match copy.hoist {
@@ -11568,7 +11605,7 @@ impl Engine {
         });
         if let Some(p) = probes
             .iter()
-            .find(|p| p.board == carry.board && p.rest == rest)
+            .find(|p| p.fit == fit && p.board == carry.board && p.rest == rest)
         {
             return Ok(match &p.answer {
                 None => Judged::Pending,
@@ -11576,14 +11613,18 @@ impl Engine {
                 Some((_, Err(v))) => Judged::Refused(v.clone()),
             });
         }
-        if probes.iter().any(|p| p.answer.is_none()) {
+        if let Some(p) = probes.iter_mut().find(|p| p.answer.is_none()) {
+            // One request out per activity, across both kinds. An ordinary
+            // order waiting for that slot will rerun, never inherit a result.
+            p.ordinary_waiting |= fit.is_none();
             return Ok(Judged::Pending);
         }
         // Asked too often without a verdict (its maps late each time): judged by its own guard as it lands instead.
-        if self
-            .unjudged
-            .get(&activity)
-            .is_some_and(|n| *n >= PROBE_TRIES)
+        if fit.is_none()
+            && self
+                .unjudged
+                .get(&activity)
+                .is_some_and(|n| *n >= PROBE_TRIES)
         {
             self.unjudged.remove(&activity);
             return Ok(Judged::Clear);
@@ -11617,6 +11658,8 @@ impl Engine {
             holders: self.holders(activity),
         };
         self.probes.entry(activity).or_default().push(Probe {
+            fit,
+            ordinary_waiting: false,
             pending: Some(Box::new(request.clone())),
             proof: None,
             board: carry.board,
@@ -11693,6 +11736,23 @@ impl Engine {
         }) else {
             return;
         };
+        if probes[i].fit.is_some() {
+            let wake = probes[i].ordinary_waiting;
+            match answer {
+                Some(a) => {
+                    probes[i].pending = None;
+                    probes[i].answer = Some((now, a));
+                    probes[i].proof = proof;
+                }
+                None => {
+                    probes.remove(i);
+                }
+            }
+            if wake {
+                self.unhold(r.activity);
+            }
+            return;
+        }
         match answer {
             Some(a) => {
                 self.unjudged.remove(&r.activity);

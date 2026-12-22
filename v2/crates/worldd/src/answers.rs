@@ -5368,6 +5368,11 @@ impl Clock {
                         self.bodies
                             .as_ref()
                             .map(|b| (&b.runner.controller, &b.slots)),
+                    ) || e.fit_landing_occupied(
+                        self.replica.tree(),
+                        &r,
+                        self.bodies.as_ref().map(|b| &b.runner.controller),
+                        now,
                     )
                 })
             {

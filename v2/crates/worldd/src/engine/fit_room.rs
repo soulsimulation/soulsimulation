@@ -253,6 +253,10 @@ impl<'a> Fit<'a> {
                 None
             }
             Ok(sweep) => {
+                // Catch-up can accept one step then refuse the next on the same tick.
+                if back && node != s.checked.1 {
+                    s.refused_return = None;
+                }
                 s.checked = (at, node);
                 s.halted = false;
                 Some(sweep)
