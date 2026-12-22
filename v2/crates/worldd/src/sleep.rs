@@ -300,6 +300,22 @@ mod tests {
         );
     }
 
+    /// #9338: the alarm's own change is past, but another is already due
+    /// within the minute. Its commit starts a fresh short spell.
+    #[test]
+    fn i9338_an_alarm_start_waits_for_the_next_change_due_in_51_seconds() {
+        let mut spell = Spell::new(Started::Alarm(0));
+        let change = 51_000_000;
+        let slept = first_sleep(
+            &mut spell,
+            0,
+            60_000_000,
+            |t| (t < change).then_some(change),
+            |_| false,
+        );
+        assert_eq!(slept, Some(change + ALARM_QUIET_US));
+    }
+
     /// #5487 review: a crowd's front is woken minutes before its due change (its place in the queue). It stays up
     /// until that change commits, then sleeps within 5 s: before, it slept at once (nothing due within a minute), was
     /// planned at the front again and woken again, taking a start's place from the worlds behind it.

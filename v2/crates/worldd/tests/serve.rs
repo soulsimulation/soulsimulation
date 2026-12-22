@@ -2988,6 +2988,33 @@ fn a1_5487_a_world_with_an_unshipped_act_stays_awake_until_it_ships() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// A2 needs an idle world. The sky can change light on a local half hour,
+/// weather every two hours and date at midnight. Both zones have fixed offsets
+/// today. Choose the one with at least 15 minutes to the next half hour.
+fn idle_zone(utc_seconds: i64) -> &'static str {
+    if utc_seconds.rem_euclid(1800) < 900 {
+        "Etc/UTC"
+    } else {
+        "Asia/Kathmandu"
+    }
+}
+
+#[test]
+fn i9338_an_idle_start_has_room_before_the_next_sky_change() {
+    for utc in 0..3600 {
+        let offset = match idle_zone(utc) {
+            "Etc/UTC" => 0,
+            "Asia/Kathmandu" => (5 * 60 + 45) * 60,
+            _ => unreachable!(),
+        };
+        let until = 1800 - (utc + offset) % 1800;
+        assert!(
+            until > 900,
+            "UTC second {utc}, {until} s to the next change"
+        );
+    }
+}
+
 /// #5487 A2: a world its alarm started (the daemon answers its `awake` with `alarm`), with no intent, sleeps again
 /// within seconds, not after the full minute's quiet spell.
 // A real process on the real clock.
@@ -2997,6 +3024,16 @@ fn a2_5487_a_world_its_alarm_started_sleeps_again_at_once() {
     use std::ffi::OsStr;
     let d = scratch("5487a2");
     let (dir, ..) = seeded(&d);
+    // #9338: within a minute of a sky change, staying awake is correct.
+    let file = dir.join("world.json");
+    let mut meta = json::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let json::Value::Obj(fields) = &mut meta else {
+        panic!("world metadata")
+    };
+    let zone = idle_zone(answers::now() / 1_000_000);
+    fields.retain(|(key, _)| key != "time_zone");
+    fields.push(("time_zone".into(), json::Value::s(zone)));
+    std::fs::write(file, meta.to_json()).unwrap();
     let socket = d.join("s");
     let alarms = d.join("alarms");
     // Woken for a due change already behind it (world time 0): it is up for nothing still to come.
@@ -3012,6 +3049,10 @@ fn a2_5487_a_world_its_alarm_started_sleeps_again_at_once() {
     let up = Instant::now();
     let status = ended_within(&mut w, Duration::from_secs(40));
     let said = w.all.lock().unwrap().join("\n");
+    assert!(
+        !said.contains("New York's time stands in"),
+        "could not load {zone}"
+    );
     let status = status.unwrap_or_else(|| panic!("not asleep within 40 s:\n{said}"));
     assert_eq!(status.code(), Some(75), "it exits asleep:\n{said}");
     println!("A2: asleep {:?} after it listened", up.elapsed());
