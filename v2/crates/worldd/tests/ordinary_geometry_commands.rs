@@ -25,6 +25,7 @@ use sim::checkpoint::{Blobs, Checkpoints, replay, restore};
 use sim::controller::Controller;
 use sim::slots::Slots;
 use sim::walk::town::Town;
+use worldd::answers::LiftHistory;
 use worldd::engine::{Act, Engine, Verb};
 
 const ENTRY: &str = include_str!("../../../../content/kinds/construction/rack_upright.json");
@@ -56,7 +57,12 @@ const ENTRY_SHA: &str = "6ded9673efef6d151356c39d622386f8d7cebc0740e3d2170b619db
 // crew each keep only the remaining hands. Undoing those changes restores all four previous traces byte
 // for byte. The other three cases and Take/Put stay identical.
 // Before #9354: d18d2bd0700814b9ecffcdf5e329208fbb0f25d932ea2dc25362fa7ee281b54c
-const MAIN_TRACE_SHA: &str = "fc012c2382d374a9dae42195e86475af2c4289def4bfe419cfede054fb3df549";
+// #9359 changes only the two restart cases. A lift interrupted during the turn
+// returns along that turn to the pickup pose. The log and checkpoint runs now
+// record cancellation and the shorter reverse leg. The normal set-down, leave
+// and take/put cases are byte-identical to the previous build (fc012c23,
+// 4bccdab7, 6c603f82 and e6cde01e for the four combined lift traces).
+const MAIN_TRACE_SHA: &str = "8be686c3acf03f3301ab54db794eddca35e93736b2b1ef8c83161a8d6ec454bf";
 
 struct Entry {
     label: &'static str,
@@ -84,7 +90,7 @@ const REMAINING: [Entry; 3] = [
         // #5563 adds the thin bars and `holds_mm`. Only the 32-byte entry digest differs (entry was 6abf0341, trace
         // 45f6d21d).
         // Before #9354: c2007f7152fc62d37bb8a16f5aa2359029c3090631970e967ca30f8295368305
-        expected_trace_sha: "4bccdab71981011ac364c471e8188cc97de9c52446d603c9c17bed2af2138285",
+        expected_trace_sha: "761537a68fc7310145fbe486cf01525bdd788f6069c6db2b1826a33ece40c234",
     },
     Entry {
         label: "rack_upright_6m",
@@ -97,7 +103,7 @@ const REMAINING: [Entry; 3] = [
         // Eight post-and-web solids replace bounding boxes. The declared holds change only the entry digest
         // from the first two-storey trace (9e894960).
         // Before #9354: ae65bd791d4e2af56051eca42bc9cc747a32fc03092ae9be38710029263f240a
-        expected_trace_sha: "6c603f828a8725338280b80bfc53ddf438dda119e85d12be6281e19ddfa1fb99",
+        expected_trace_sha: "1a735de4720e1d1e0a260c6e4bc6f405abe0f7def30b4befd4bb2a26197bc2c6",
     },
     Entry {
         label: "timber_bent",
@@ -105,7 +111,7 @@ const REMAINING: [Entry; 3] = [
         sha: "fa03782760b4f84880228f3b42af30d873b8539a3fd03bcac1df5f0c06c9ba2c",
         // Main trace with the 29 Nov entry: 8de681667d1796c5865465a5b6379d19d723b487de2af3eb907e15e8d66eece4
         // Before #9354: 30f3df5169c76199a795c64121604893b44299f1e0e5d0bbe9ccb1d7a24e3801
-        expected_trace_sha: "e6cde01ebda75fd6eb9ef85edd9c0defc0d0fba6946bec7ab4e99a84814debe3",
+        expected_trace_sha: "fb31069fefb18fe6440fa86d1d43d3eb8fe42cddf44bde6a1aa9e1b132c9cdd1",
     },
 ];
 
@@ -241,6 +247,11 @@ fn controller(load: &Load, walking: bool) -> Controller {
 }
 
 struct World {
+    blobs: Blobs,
+    lifts: LiftHistory,
+    record_lifts: bool,
+    restarts: u8,
+    lift_write: Option<i64>,
     tree: Tree,
     header: Header,
     rules: Rules,
@@ -528,6 +539,11 @@ impl World {
             records: vec![],
             assembly,
             crew_name,
+            blobs: Blobs::default(),
+            lifts: LiftHistory::default(),
+            record_lifts: false,
+            restarts: 0,
+            lift_write: None,
             pending: vec![],
             submitted: BTreeMap::new(),
             replayed: vec![],
@@ -573,10 +589,22 @@ impl World {
             if ready.is_empty() {
                 return;
             }
-            for r in ready {
+            for mut r in ready {
+                if r.step == worldd::assembly::Step::GenericLift
+                    && let Some(now) = self.lift_write.take()
+                {
+                    assert!(now > self.now);
+                    self.now = now;
+                    self.serial = now as u64 / 1000;
+                    Engine::lift_from(&mut r.effects, now);
+                }
                 if r.step == worldd::assembly::Step::GenericLanding {
                     assert!(
-                        !self.engine.landing_changed(&self.tree, &r),
+                        !self.engine.landing_changed(
+                            &self.tree,
+                            &r,
+                            Some((&self.controller, &self.slots))
+                        ),
                         "the actual landing callback must accept this unchanged rest"
                     );
                 }
@@ -598,8 +626,23 @@ impl World {
                         r.step
                     );
                 }
-                let part =
-                    Part::of_effects(self.header.hash().to_bytes(), r.effects.clone()).unwrap();
+                let mut effects = r.effects.clone();
+                if self.record_lifts
+                    && effects
+                        .first()
+                        .is_some_and(|e| e.envelope.sequence != self.tree.next())
+                {
+                    // A prior fixture edit can advance the tree while a part
+                    // waits. Use the commit sequence as Clock::crews_parts does.
+                    for (i, e) in effects.iter_mut().enumerate() {
+                        e.envelope.sequence = self.tree.next() + i as u64;
+                        e.envelope.at = self.now;
+                    }
+                }
+                let part = Part::of_effects(self.header.hash().to_bytes(), effects).unwrap();
+                if self.record_lifts {
+                    self.lifts.replay(&self.tree, &part);
+                }
                 self.tree.commit(&self.header, &part, &self.rules).unwrap();
                 self.trace.push(part.to_value());
                 self.records.push(encode(&part.to_value()).unwrap());
@@ -613,6 +656,9 @@ impl World {
         let out = self.engine.out();
         if !out.is_empty() {
             let part = Part::of_effects(self.header.hash().to_bytes(), out).unwrap();
+            if self.record_lifts {
+                self.lifts.replay(&self.tree, &part);
+            }
             self.tree.commit(&self.header, &part, &self.rules).unwrap();
             self.trace.push(part.to_value());
             self.records.push(encode(&part.to_value()).unwrap());
@@ -724,27 +770,68 @@ impl World {
         );
         self.flush();
     }
+    fn fixture_change(&mut self, change: Change) {
+        let w = self;
+        let actor = match &change {
+            Change::Create { pose, .. } => pose.frame.node,
+            Change::Remove { node } | Change::Set { node, .. } | Change::Reparent { node, .. } => {
+                *node
+            }
+            _ => unreachable!(),
+        };
+        let part = Part::of_effects(
+            w.header.hash().to_bytes(),
+            vec![Effect {
+                envelope: Envelope {
+                    sequence: w.tree.next(),
+                    at: w.now,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: actor,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change,
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            }],
+        )
+        .unwrap();
+        w.tree.commit(&w.header, &part, &w.rules).unwrap();
+        w.records.push(encode(&part.to_value()).unwrap());
+    }
     fn checkpoint(&mut self, dir: &Path) {
-        let mut cps = Checkpoints::open(dir, 1, Blobs::default()).unwrap();
+        let mut cps = Checkpoints::open(dir, 1, self.blobs.clone()).unwrap();
         let version = Version {
             lineage: id(1).scope(),
             zone: id(1),
             epoch: 1,
             sequence: self.tree.next(),
         };
-        cps.take(
-            &mut self.tree,
-            version,
-            self.records.len() as u64,
-            b"fixed-test-seed",
-        )
-        .unwrap();
+        let seed = if self.record_lifts {
+            self.lifts.seed()
+        } else {
+            b"fixed-test-seed".to_vec()
+        };
+        cps.take(&mut self.tree, version, self.records.len() as u64, &seed)
+            .unwrap();
         cps.wait().unwrap();
     }
     fn restart(&mut self, dir: &Path, log_from: Option<usize>) {
         let original = self.tree.to_state();
-        let restored = restore(dir).unwrap().unwrap();
+        let restored = if self.record_lifts {
+            worldd::answers::restore(dir)
+        } else {
+            restore(dir)
+        }
+        .unwrap()
+        .unwrap();
         assert!(restored.rejected.is_empty());
+        let expected_lifts = self.lifts.clone();
+        self.lifts = LiftHistory::read(&restored.root.seed).unwrap();
+        self.blobs = restored.blobs;
         self.tree = restored.tree;
         if let Some(from) = log_from {
             // Reopen the real disk log, validating its record framing/hash chain before replay.
@@ -764,6 +851,14 @@ impl World {
                 recovered.records, self.records,
                 "durable log records survive reopening byte for byte"
             );
+            if self.record_lifts {
+                let mut before = self.tree.frozen();
+                for record in &recovered.records[from..] {
+                    let part = Part::read(record).unwrap();
+                    self.lifts.replay(&before, &part);
+                    before.apply(&self.header, &part).unwrap();
+                }
+            }
             let count = replay(
                 &mut self.tree,
                 &self.header,
@@ -789,12 +884,15 @@ impl World {
             self.header.clone(),
             self.rules.clone(),
             vec![crew_kind(self.load.crew, self.crew_name)],
-            Scope([0x67; 16]),
+            Scope([0x67 + self.restarts; 16]),
         )
         .with_loads(&self.entries);
         if self.assembly {
             engine = engine.with_structure(&self.entries);
         }
+        assert_eq!(self.lifts, expected_lifts);
+        self.lifts.install(&mut engine);
+        self.restarts += 1;
         self.engine = engine;
         self.engine
             .restore(&self.tree, &mut self.controller, &mut self.slots)
@@ -1510,4 +1608,791 @@ fn working_crew_stops_only_the_joined_walk_and_names_the_obstruction() {
         .stop_member_walk(&w.tree, &mut b, crew, join, why, w.now);
     assert_eq!(b.moving(front), Some(id(334)));
     assert!(w.engine.out().is_empty());
+}
+
+#[test]
+fn i9359_legacy_interrupted_lifts_return_to_their_original_lay() {
+    for spec in std::iter::once(&UPRIGHT).chain(REMAINING.iter()) {
+        let mut reference = BTreeMap::new();
+        for (q, mode) in (1..=3).flat_map(|q| (0..=3).map(move |mode| (q, mode))) {
+            let mut w = World::new(spec);
+            let before = w
+                .tree
+                .node(w.tree.handle(id(3)).unwrap())
+                .unwrap()
+                .place()
+                .unwrap();
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../.local")
+                .join(format!("i9359-{}-{}-{q}", std::process::id(), spec.label));
+            std::fs::create_dir_all(&dir).unwrap();
+            w.record_lifts = mode != 0;
+            let from = w.records.len();
+            if mode == 2 {
+                w.checkpoint(&dir);
+            }
+            w.act(
+                0,
+                Verb::Lift,
+                w.crew,
+                BTreeMap::from([(1, id(3).to_value())]),
+                "lift",
+            )
+            .unwrap();
+            let (t0, t1) = w
+                .records
+                .iter()
+                .flat_map(|bytes| Part::read(bytes).unwrap().effects)
+                .flat_map(|effect| effect.events.unwrap_or_default())
+                .find_map(|event| {
+                    if event.name.as_str() != "souls:carry-track"
+                        || event.fields.get(&3) != Some(&label("souls:lift"))
+                    {
+                        return None;
+                    }
+                    match (event.fields.get(&4), event.fields.get(&5)) {
+                        (Some(Value::Uint(t0)), Some(Value::Uint(t1))) => {
+                            Some((*t0 as i64, *t1 as i64))
+                        }
+                        _ => None,
+                    }
+                })
+                .expect("the admitted lift publishes its real track interval");
+            assert!(t1 > t0 + 4_000, "a real lift interval");
+
+            w.tick(t0 + (t1 - t0) * q / 4);
+            if mode != 0 {
+                assert_ne!(w.lifts, LiftHistory::default());
+            }
+            if mode != 2 {
+                w.checkpoint(&dir);
+            }
+            let count = w.records.len();
+            w.restart(&dir, (mode == 2).then_some(from));
+            if mode == 3 {
+                for step in 1..=4 {
+                    w.tick(t0 + (t1 - t0) * q / 4 + step * 50_000);
+                }
+                let again = dir.join("again");
+                w.checkpoint(&again);
+                assert_ne!(w.lifts, LiftHistory::default());
+                w.restart(&again, None);
+            }
+            w.finish();
+            if mode == 0 {
+                reference.insert(q, (w.records[count..].to_vec(), w.tree.to_state()));
+            } else if mode <= 2 {
+                let (expected, end) = &reference[&q];
+                assert!(
+                    expected == &w.records[count..],
+                    "{} at {q}/4 mode {mode} motion",
+                    spec.label
+                );
+                assert_eq!(*end, w.tree.to_state());
+            }
+            assert_eq!(w.lifts, LiftHistory::default());
+            let after = w
+                .tree
+                .node(w.tree.handle(id(3)).unwrap())
+                .unwrap()
+                .place()
+                .unwrap();
+            assert_eq!(
+                (after.position, after.orientation),
+                (before.position, before.orientation),
+                "{} at {q}/4",
+                spec.label
+            );
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
+
+#[test]
+fn i9359_a_stale_interrupted_turn_never_moves_the_load() {
+    for returning in [false, true] {
+        for fault in 0..if returning { 8 } else { 7 } {
+            let mut w = World::new(&UPRIGHT);
+            w.record_lifts = true;
+            let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../.local")
+                .join(format!(
+                    "i9359-stale-{}-{returning}-{fault}",
+                    std::process::id()
+                ));
+            w.act(
+                0,
+                Verb::Lift,
+                w.crew,
+                BTreeMap::from([(1, id(3).to_value())]),
+                "lift",
+            )
+            .unwrap();
+            w.tick(455_000);
+            if returning {
+                let cut = dir.join("cut");
+                w.checkpoint(&cut);
+                w.restart(&cut, None);
+                for _ in 0..4 {
+                    w.tick(w.now + 50_000);
+                }
+            }
+            let Value::Map(mut fields) = replica::encode::decode(&w.lifts.seed()).unwrap().value
+            else {
+                panic!()
+            };
+            let Value::Array(ext) = fields.get_mut(&11).unwrap() else {
+                panic!()
+            };
+            let Value::Array(rows) = &mut ext[1] else {
+                panic!()
+            };
+            let Value::Array(row) = &mut rows[0] else {
+                panic!()
+            };
+            let shift = |v: &mut Value| {
+                let mut p = Pose::from_value(v).unwrap();
+                p.position.x += 1;
+                *v = p.to_value();
+            };
+            match fault {
+                0 => row[2] = id(99).to_value(),
+                1 => {
+                    let Value::Map(g) = &mut row[11] else {
+                        panic!()
+                    };
+                    g.insert(3, label("souls:released"));
+                }
+                2 => shift(&mut row[5]),
+                3 => row[7] = row[9].clone(),
+                4 => shift(&mut row[9]),
+                5 => {
+                    let mut p = Pose::from_value(&row[9]).unwrap();
+                    p.support = Support::Surface {
+                        surface: id(1),
+                        height: 1,
+                    };
+                    row[9] = p.to_value();
+                }
+                6 => {
+                    let Value::Uint(t) = row[8] else { panic!() };
+                    row[8] = Value::Uint(t + 1);
+                }
+                _ => {
+                    let Value::Array(leg) = &mut row[12] else {
+                        panic!()
+                    };
+                    shift(&mut leg[1]);
+                }
+            }
+            let got = LiftHistory::read(&encode(&Value::Map(fields)).unwrap());
+            if fault < 2 {
+                assert!(got.is_err());
+                continue;
+            }
+            w.lifts = got.unwrap();
+            let count = w.records.len();
+            let place = |w: &World, key| {
+                w.tree
+                    .node(w.tree.handle(key).unwrap())
+                    .unwrap()
+                    .place()
+                    .unwrap()
+            };
+            let poses = (place(&w, w.crew), place(&w, id(3)));
+            for n in 0..2 {
+                let path = dir.join(n.to_string());
+                w.checkpoint(&path);
+                w.restart(&path, None);
+                for _ in 0..20 {
+                    w.tick(w.now + 50_000);
+                    assert_eq!(
+                        poses,
+                        (place(&w, w.crew), place(&w, id(3))),
+                        "fault {fault} returning {returning}"
+                    );
+                }
+                let waits = w.records[count..]
+                    .iter()
+                    .flat_map(|bytes| Part::read(bytes).unwrap().effects)
+                    .flat_map(|e| e.events.unwrap_or_default())
+                    .filter(|ev| {
+                        ev.name.as_str() == "souls:set-down-waiting"
+                            && ev.fields.get(&3)
+                                == Some(&Value::Bytes(b"carry.lift-source-missing".to_vec()))
+                    })
+                    .count();
+                assert_eq!(waits, 1, "fault {fault} returning {returning} restart {n}");
+            }
+        }
+    }
+}
+
+#[test]
+fn i9359_gone_during_a_restart_with_a_stale_source_keeps_the_actual_pose() {
+    for before_first_tick in [false, true] {
+        let mut w = World::new(&UPRIGHT);
+        w.record_lifts = true;
+        w.act(
+            0,
+            Verb::Lift,
+            w.crew,
+            BTreeMap::from([(1, id(3).to_value())]),
+            "lift",
+        )
+        .unwrap();
+        w.tick(455_000);
+        let Value::Map(mut fields) = replica::encode::decode(&w.lifts.seed()).unwrap().value else {
+            panic!()
+        };
+        let Value::Array(ext) = fields.get_mut(&11).unwrap() else {
+            panic!()
+        };
+        let Value::Array(rows) = &mut ext[1] else {
+            panic!()
+        };
+        let Value::Array(row) = &mut rows[0] else {
+            panic!()
+        };
+        let mut source = Pose::from_value(&row[5]).unwrap();
+        source.position.x += 1;
+        row[5] = source.to_value();
+        w.lifts = LiftHistory::read(&encode(&Value::Map(fields)).unwrap()).unwrap();
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../.local")
+            .join(format!(
+                "i9359-gone-{}-{before_first_tick}",
+                std::process::id()
+            ));
+        w.checkpoint(&dir);
+        w.restart(&dir, None);
+        let place = |w: &World, key| {
+            w.tree
+                .node(w.tree.handle(key).unwrap())
+                .unwrap()
+                .place()
+                .unwrap()
+        };
+        let slot = place(&w, id(3));
+        let frame = place(&w, w.crew);
+        let at = frame
+            .position
+            .plus(frame.orientation.rotate(slot.position).unwrap())
+            .unwrap();
+        let turn = frame.orientation.then(slot.orientation).unwrap();
+        if !before_first_tick {
+            w.tick(w.now + 50_000);
+        }
+        let gone = (0..w.load.crew)
+            .map(|i| (id(10 + i), w.now - 1))
+            .collect::<Vec<_>>();
+        let later = w.engine.gone(&w.tree, &mut w.controller, &gone, w.now);
+        w.flush();
+        assert!(later.is_empty(), "before first tick {before_first_tick}");
+        assert!(w.tree.handle(w.crew).is_none());
+        let n = w
+            .tree
+            .node(
+                w.tree
+                    .handle(id(3))
+                    .expect("the last departure preserves the actual load"),
+            )
+            .unwrap();
+        assert_eq!(n.parent(), Some(id(1)));
+        let p = n.place().unwrap();
+        assert_eq!((p.position, p.orientation), (at, turn));
+        assert_eq!(w.lifts, LiftHistory::default());
+        for _ in 0..10 {
+            w.tick(w.now + 50_000);
+            assert_eq!(place(&w, id(3)), p);
+        }
+    }
+}
+
+#[test]
+fn i9359_an_older_origin_cannot_authorize_the_next_lay() {
+    for mode in ["compacted", "current", "replayed"] {
+        let mut w = World::new(&UPRIGHT);
+        w.record_lifts = true;
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../.local")
+            .join(format!("i9359-next-{}-{mode}", std::process::id()));
+        // A previous pickup at another rest left the first origin in place.
+        // The next lift deliberately preserves that field.
+        let place = |w: &World, key| {
+            w.tree
+                .node(w.tree.handle(key).unwrap())
+                .unwrap()
+                .place()
+                .unwrap()
+        };
+        let lay = place(&w, id(3));
+        let mut older = Pose {
+            position: lay.position,
+            orientation: lay.orientation,
+            support: lay.support,
+            frame: Frame {
+                node: id(1),
+                slot: None,
+            },
+        };
+        older.position.x += 150_000;
+        let set = Change::Set {
+            node: id(3),
+            field: sim::activity::carry::F_ORIGIN,
+            to: Value::Array(vec![older.to_value()]),
+            by: None,
+        };
+        let part = Part::of_effects(
+            w.header.hash().to_bytes(),
+            vec![Effect {
+                envelope: Envelope {
+                    sequence: w.tree.next(),
+                    at: w.now,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: id(3),
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change: set,
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            }],
+        )
+        .unwrap();
+        w.tree.commit(&w.header, &part, &w.rules).unwrap();
+        w.records.push(encode(&part.to_value()).unwrap());
+        let from = w.records.len();
+        if mode == "replayed" {
+            w.checkpoint(&dir);
+        }
+        w.act(
+            0,
+            Verb::Lift,
+            w.crew,
+            BTreeMap::from([(1, id(3).to_value())]),
+            "lift",
+        )
+        .unwrap();
+        w.tick(455_000);
+        assert_eq!(sim::activity::carry::origin(&w.tree, id(3)), Some(older));
+        if mode == "compacted" {
+            w.lifts = LiftHistory::default();
+        }
+        if mode != "replayed" {
+            w.checkpoint(&dir);
+        }
+        w.restart(&dir, (mode == "replayed").then_some(from));
+        if mode == "compacted" {
+            let poses = (place(&w, w.crew), place(&w, id(3)));
+            let count = w.records.len();
+            for n in 0..2 {
+                for _ in 0..20 {
+                    w.tick(w.now + 50_000);
+                    assert_eq!(poses, (place(&w, w.crew), place(&w, id(3))));
+                }
+                let path = dir.join(n.to_string());
+                w.checkpoint(&path);
+                w.restart(&path, None);
+            }
+            assert_eq!(
+                w.records[count..]
+                    .iter()
+                    .flat_map(|bytes| Part::read(bytes).unwrap().effects)
+                    .flat_map(|e| e.events.unwrap_or_default())
+                    .filter(|ev| ev.name.as_str() == "souls:set-down-waiting"
+                        && ev.fields.get(&3)
+                            == Some(&Value::Bytes(b"carry.lift-source-missing".to_vec())))
+                    .count(),
+                1
+            );
+        } else {
+            w.finish();
+            assert_eq!(place(&w, id(3)), lay);
+            assert_eq!(w.lifts, LiftHistory::default());
+        }
+    }
+}
+
+#[test]
+fn i9359_a_tree_only_bystander_in_the_turn_pauses_across_restart() {
+    for custom in [false, true] {
+        let mut w = World::new(&UPRIGHT);
+        w.record_lifts = true;
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../.local")
+            .join(format!("i9359-beside-{custom}-{}", std::process::id()));
+        let place = |w: &World, key| {
+            w.tree
+                .node(w.tree.handle(key).unwrap())
+                .unwrap()
+                .place()
+                .unwrap()
+        };
+        let lay = place(&w, id(3));
+        w.act(
+            0,
+            Verb::Lift,
+            w.crew,
+            BTreeMap::from([(1, id(3).to_value())]),
+            "lift",
+        )
+        .unwrap();
+        w.tick(455_000);
+        // A floating onlooker immediately beside the upper end midway through the turn.
+        let half = w.load.half;
+        let sample = place(&w, w.crew);
+        let turn = sample.orientation.then(w.load.turn).unwrap();
+        let tip = sample
+            .position
+            .plus(turn.rotate(Vec3::new(0, half.y - 10_000, 0)).unwrap())
+            .unwrap();
+        let mut at = tip;
+        at.x += at.x.signum() * 160_000;
+        assert!(
+            at.x.abs() > half.x + 280_000 || at.z.abs() > half.z + 280_000,
+            "at {at:?}"
+        );
+        w.tick(740_000);
+        let from = place(&w, w.crew);
+        let first = from.orientation.then(w.load.turn).unwrap();
+        let top = from.position.y
+            + [
+                Vec3::new(half.x, 0, 0),
+                Vec3::new(0, half.y, 0),
+                Vec3::new(0, 0, half.z),
+            ]
+            .into_iter()
+            .map(|v| first.rotate(v).unwrap().y.abs())
+            .sum::<i64>();
+        assert!(at.y > top, "at {at:?} top {top}");
+        let visitor = id(40);
+        w.fixture_change(Change::Create {
+            node: visitor,
+            kind: full("test:walker"),
+            pose: Pose {
+                frame: Frame {
+                    node: id(1),
+                    slot: None,
+                },
+                position: at,
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: id(1),
+                    height: at.y,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: if custom {
+                BTreeMap::from([(skills::wear::BODY, Value::Bytes(vec![55; 32]))])
+            } else {
+                BTreeMap::new()
+            },
+        });
+        let restart = |w: &mut World, label: &str| {
+            let path = dir.join(label);
+            w.checkpoint(&path);
+            w.restart(&path, None);
+        };
+        restart(&mut w, "cut");
+        assert!(w.controller.body(visitor).is_none());
+        let count = w.records.len();
+        let why = if custom {
+            "carry.return-body-unknown"
+        } else {
+            "carry-load-blocked"
+        };
+        let waits = |w: &World| {
+            w.records[count..]
+                .iter()
+                .flat_map(|bytes| Part::read(bytes).unwrap().effects)
+                .flat_map(|e| e.events.unwrap_or_default())
+                .filter(|ev| {
+                    ev.name.as_str() == "souls:set-down-waiting"
+                        && ev.fields.get(&3) == Some(&Value::Bytes(why.as_bytes().to_vec()))
+                })
+                .count()
+        };
+        for _ in 0..20 {
+            w.tick(w.now + 50_000);
+            if waits(&w) > 0 {
+                break;
+            }
+        }
+        assert_eq!(waits(&w), 1);
+        let held = place(&w, w.crew);
+        restart(&mut w, "waiting");
+        for _ in 0..4 {
+            w.tick(w.now + 50_000);
+            assert_eq!(held, place(&w, w.crew));
+        }
+        if custom {
+            w.fixture_change(Change::Remove { node: visitor });
+        } else {
+            let frame = Frame {
+                node: id(1),
+                slot: None,
+            };
+            w.fixture_change(Change::Reparent {
+                node: visitor,
+                from: frame,
+                pose: Pose {
+                    frame,
+                    position: Vec3::new(8_000_000, at.y, 0),
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: id(1),
+                        height: at.y,
+                    },
+                },
+            });
+        }
+        w.tick(w.now + 50_000);
+        assert_ne!(held, place(&w, w.crew));
+        assert_eq!(
+            w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap().parent(),
+            Some(w.crew)
+        );
+        restart(&mut w, "moving");
+        w.finish();
+        assert_eq!(place(&w, id(3)), lay);
+        assert_eq!(w.lifts, LiftHistory::default());
+    }
+}
+
+#[test]
+fn i9359_a_late_map_starts_the_turn_at_transfer() {
+    let mut result = None;
+    for replayed in [false, true] {
+        let mut w = World::new(&UPRIGHT);
+        w.record_lifts = true;
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../.local")
+            .join(format!("i9359-shift-{}-{replayed}", std::process::id()));
+        let lay = |w: &World| {
+            w.tree
+                .node(w.tree.handle(id(3)).unwrap())
+                .unwrap()
+                .place()
+                .unwrap()
+        };
+        let before = lay(&w);
+        let from = w.records.len();
+        if replayed {
+            w.checkpoint(&dir);
+        }
+        w.lift_write = Some(1_200_000);
+        w.act(
+            0,
+            Verb::Lift,
+            w.crew,
+            BTreeMap::from([(1, id(3).to_value())]),
+            "lift",
+        )
+        .unwrap();
+        assert_eq!(w.now, 1_200_000);
+        w.tick(1_500_000);
+        let count = w.records.len();
+        if !replayed {
+            w.checkpoint(&dir);
+        }
+        w.restart(&dir, replayed.then_some(from));
+        w.finish();
+        assert_eq!(lay(&w), before);
+        assert_eq!(w.lifts, LiftHistory::default());
+        if let Some(expected) = &result {
+            assert!(expected == &w.records[count..]);
+        } else {
+            result = Some(w.records[count..].to_vec());
+        }
+    }
+}
+
+#[test]
+fn i9359_each_interrupted_pickup_returns_to_its_own_start() {
+    let mut w = World::new(&UPRIGHT);
+    w.record_lifts = true;
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../.local")
+        .join(format!("i9359-again-{}", std::process::id()));
+    let place = |w: &World| {
+        w.tree
+            .node(w.tree.handle(id(3)).unwrap())
+            .unwrap()
+            .place()
+            .unwrap()
+    };
+    let original = place(&w);
+    for n in 0..2 {
+        if n == 1 {
+            let frame = Frame {
+                node: id(1),
+                slot: None,
+            };
+            w.fixture_change(Change::Reparent {
+                node: id(3),
+                from: frame,
+                pose: Pose {
+                    frame,
+                    position: Vec3::new(0, 0, 20_000),
+                    orientation: original.orientation,
+                    support: original.support,
+                },
+            });
+            assert_ne!(place(&w), original);
+        }
+        let start = place(&w);
+        w.act(
+            0,
+            Verb::Lift,
+            w.crew,
+            BTreeMap::from([(1, id(3).to_value())]),
+            "lift",
+        )
+        .unwrap();
+        w.tick(w.now + 350_000);
+        assert_ne!(w.lifts, LiftHistory::default());
+        let path = dir.join(n.to_string());
+        w.checkpoint(&path);
+        w.restart(&path, None);
+        w.finish();
+        assert_eq!(place(&w), start);
+        assert_eq!(w.lifts, LiftHistory::default());
+    }
+}
+
+#[test]
+fn i9359_one_hand_can_leave_during_the_same_return_across_restarts() {
+    let mut control = None;
+    for log in [false, true] {
+        let mut w = World::new(&UPRIGHT);
+        w.record_lifts = true;
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../.local")
+            .join(format!("i9359-one-{}-{log}", std::process::id()));
+        let lay = w
+            .tree
+            .node(w.tree.handle(id(3)).unwrap())
+            .unwrap()
+            .place()
+            .unwrap();
+        w.act(
+            0,
+            Verb::Lift,
+            w.crew,
+            BTreeMap::from([(1, id(3).to_value())]),
+            "lift",
+        )
+        .unwrap();
+        let Value::Map(fields) = replica::encode::decode(&w.lifts.seed()).unwrap().value else {
+            panic!()
+        };
+        let Value::Array(ext) = &fields[&11] else {
+            panic!()
+        };
+        let Value::Array(rows) = &ext[1] else {
+            panic!()
+        };
+        let Value::Array(turn) = &rows[0] else {
+            panic!()
+        };
+        let (Value::Uint(start), Value::Uint(end)) = (&turn[3], &turn[4]) else {
+            panic!()
+        };
+        let t1 = *end as i64;
+        w.tick(t1 - 250_000);
+        assert!(w.now > *start as i64);
+        let cut = dir.join("cut");
+        w.checkpoint(&cut);
+        w.restart(&cut, None);
+        let first = w.records.len();
+        // Each subsequent checkpoint shares unchanged blobs with its
+        // predecessor. Replay instead uses the original pickup checkpoint.
+        let reopen = |w: &mut World, name: &str| {
+            if log {
+                w.restart(&cut, Some(first));
+                std::fs::rename(cut.join("world.log"), dir.join(format!("{name}.log"))).unwrap();
+            } else {
+                w.checkpoint(&cut);
+                w.restart(&cut, None);
+            }
+        };
+        w.tick(w.now + 50_000);
+        w.tick(w.now + 50_000);
+        let gone = id(10);
+        let before = worldd::engine::holds_on(&w.tree, w.crew).unwrap();
+        assert!(
+            w.engine
+                .gone(&w.tree, &mut w.controller, &[(gone, w.now - 1)], w.now)
+                .is_empty()
+        );
+        w.flush();
+        let after = worldd::engine::holds_on(&w.tree, w.crew).unwrap();
+        assert_eq!(after.holds.len() + 1, before.holds.len());
+        assert!(after.holds.iter().all(|h| before.of(h.body) == Some(h)));
+        assert!(w.now < t1);
+        reopen(&mut w, "early");
+        while w.now <= t1 {
+            w.tick(w.now + 50_000);
+        }
+        assert_eq!(worldd::engine::holds_on(&w.tree, w.crew).unwrap(), after);
+        // A pause can move the return interval past the lift end,
+        // but never move the actual cut into a completed lift.
+        let Value::Map(mut stale) = replica::encode::decode(&w.lifts.seed()).unwrap().value else {
+            panic!()
+        };
+        let Value::Array(ext) = stale.get_mut(&11).unwrap() else {
+            panic!()
+        };
+        let Value::Array(rows) = &mut ext[1] else {
+            panic!()
+        };
+        let Value::Array(record) = &mut rows[0] else {
+            panic!()
+        };
+        let Value::Array(back) = &mut record[12] else {
+            panic!()
+        };
+        let (Value::Uint(start), Value::Uint(end)) = (&back[2], &back[3]) else {
+            panic!()
+        };
+        let duration = end - start;
+        back[0] = Value::Uint(t1 as u64);
+        back[2] = Value::Uint(t1 as u64);
+        back[3] = Value::Uint(t1 as u64 + duration);
+        assert!(LiftHistory::read(&encode(&Value::Map(stale)).unwrap()).is_err());
+        reopen(&mut w, "late");
+        for _ in 0..2 {
+            w.tick(w.now + 50_000);
+        }
+        reopen(&mut w, "again");
+        w.finish();
+        assert_eq!(
+            w.tree
+                .node(w.tree.handle(id(3)).unwrap())
+                .unwrap()
+                .place()
+                .unwrap(),
+            lay
+        );
+        let records = &w.records[first..];
+        let cancelled = records
+            .iter()
+            .flat_map(|b| Part::read(b).unwrap().effects)
+            .flat_map(|e| e.events.unwrap_or_default())
+            .filter(|ev| {
+                ev.name.as_str() == "souls:carry-track"
+                    && ev.fields.get(&3) == Some(&label("souls:lift-cancelled"))
+            })
+            .count();
+        assert_eq!(cancelled, 1, "only the actual interruption cancels a lift");
+        if let Some(expected) = &control {
+            assert!(expected == records);
+        } else {
+            control = Some(records.to_vec());
+        }
+    }
 }
