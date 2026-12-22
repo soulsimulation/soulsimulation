@@ -660,7 +660,7 @@ fn bay_world_with(d: &Path, fed: bool, helped: bool) -> (String, BTreeMap<String
         things.push((format!("joist-{}", k + 2), 3, [x, 0, z + jz, 0]));
     }
     for (k, jz) in FED_Z.iter().enumerate().filter(|_| fed) {
-        things.push((format!("joist-{}", k + 1), 3, [x + FED_PILE, 0, z + jz, 0]));
+        things.push((format!("joist-{}", k + 1), 3, [x + mirror()*FED_PILE, 0, z + jz, 0]));
     }
     for (k, sz) in SHEETS_Z.iter().enumerate() {
         things.push((format!("sheet-{}", k + 1), 4, [x, 0, z + sz, 0]));
@@ -779,7 +779,7 @@ impl Bay {
             Some(&d.join("entries")),
         );
         let socket = d.join("s");
-        let s = super::serve_env(&w, &socket, None, envs);
+        let s = if std::env::var_os("CASE").is_some(){super::serve_clocked_env(&w,&socket,envs)}else{super::serve_env(&w,&socket,None,envs)};
         s.line("listening ", 120);
         // The import with the entries, as the world's: the kinds' floors and stairs are nodes too.
         let texts: Vec<(String, String)> = std::fs::read_dir(d.join("entries"))
@@ -1496,7 +1496,7 @@ fn a_member_apart_takes_the_end_a_carrier_let_go_and_the_part_is_seated() {
     assert_eq!(joints_at(&k.w, j), 2, "j2 rests on both 1.8 m beams");
     let [apart, walker, stepper] = [0, 2, 3].map(|n| body_of(&k.w, k.w.souls[n]));
     let said = holders_said(&k.w, c);
-    println!("held by, word by word: {said:?}");
+    let mut _report=(); println!("held by, word by word: {said:?}");
     let took = said.iter().position(|h| h.contains(&apart));
     let took = took.expect("Soul 1 is said to hold it");
     let let_go = said.iter().rposition(|h| h.contains(&stepper));
@@ -2418,4 +2418,308 @@ fn deck_bay_a_soul_on_the_deck_walks_to_a_point_on_the_ground_2_m_from_a_frames_
     let got = socket_end(&mut k.hands[4].s);
     k.ok(got, "Soul 5 walks to the point named");
     assert_eq!(body_on(&k.w, walker).0, g, "on the open ground there");
+}
+
+#[test]
+fn i9361_ordinary() {
+    let mut k = Bay::serve_fed("deck-in-restart", 4);
+    k.frame();
+    const PLACE: i64 = 1_082;
+    let (high, j, dz) = (k.high, k.fed[1], FED_Z[1]);
+    k.walk(
+        &[(0, Bay::at(-4_000*mirror(), -1_000)), (1, Bay::at(-4_000*mirror(), 1_000))],
+        "Souls 1 and 2 off west",
+    );
+    k.walk(
+        &[
+            (2, Bay::at(mirror()*FED_PILE + PLACE, dz)),
+            (3, Bay::at(mirror()*FED_PILE - PLACE, dz)),
+        ],
+        "Souls 3 and 4 to a 2x4's ends",
+    );
+    let c = k.crew(2, &[3]);
+    let got = k.act(2, "part:take", c, j);
+    k.ok(got, "a 2x4 taken");
+    let FROM=std::env::var("CASE").unwrap().parse::<i64>().unwrap_or(2300);
+    k.walk(
+        &[
+            (3, Bay::at(mirror()*FROM - PLACE, dz)),
+            (2, Bay::at(mirror()*FROM + PLACE, dz)),
+        ],
+        "the 2x4 carried to where it is fed from",
+    );
+    let put = BTreeMap::from([
+        (1, k.bay.to_value()),
+        (2, Value::Uint(k.slots["j2"])),
+        (4, Value::Array(high.iter().map(|h| h.to_value()).collect())),
+    ]);
+
+    if let Ok(which)=std::env::var("BLOCK") {
+        let before=which=="first";
+        let x=if before{1250}else{1020};
+        let z=if before{dz-2000}else{dz+1970};
+        k.walk(&[(0,Bay::at(x,z))],"stand nearby");
+        let n=node_samples(&k.w,c).len();
+        k.hands[2].send("part:put", c, put.clone());
+        let start=std::time::Instant::now();
+        let gate=if before{2_240_000}else{1_150_000};
+        loop{
+            let rows=node_samples(&k.w,c);
+            if rows[n..].iter().any(|p|p.x-testworld::SITE_X*1000<=gate){break;}
+            if start.elapsed()>Duration::from_secs(15){measure(&k.w,c);panic!("no slide {gate}");}
+            pass(&k.w,Duration::from_millis(50));
+        }
+        let wanted=Bay::at(x,if before{dz-850}else{dz});
+        k.hands[0].walk_to(k.w.ground,wanted);
+        let passed=socket_end(&mut k.hands[0].s);
+        let last=body_on(&k.w,body_of(&k.w,k.w.souls[0]));
+        println!("TRAFFIC {which} placed={passed:?} actual={last:?}");
+        pass(&k.w,Duration::from_millis(400));
+        k.walk(&[(0,Bay::at(x,z))],"clear");
+        let got=socket_end(&mut k.hands[2].s);
+        println!("BLOCKED {which} {got:?}");
+        assert_eq!(got.kind,2);
+        assert_eq!(got.reason,"part.way-blocked");
+        pass(&k.w,Duration::from_secs(12));
+        measure(&k.w,c);
+        assert_eq!(where_is(&k.w,j).0,Some(c));
+        let got=k.hands[2].act("part:put",c,put);
+        println!("RETRY {which} {got:?}");
+        k.ok(got,"recovered");
+        assert_eq!(joints_at(&k.w,j),2);
+        return;
+    }
+    let mut got=k.hands[2].act("part:put",c,put.clone());
+    println!("TRIED {FROM} {got:?}");
+    if FROM!=2300 {
+        if got.kind!=1 {
+            assert_eq!(where_is(&k.w,j).0,Some(c));
+            k.walk(&[(3,Bay::at(2300-PLACE,dz)),(2,Bay::at(2300+PLACE,dz))],"closer");
+            got=k.hands[2].act("part:put",c,put);
+            println!("RETRY {FROM} {got:?}");
+            k.ok(got,"the retry");
+        }
+        return;
+    }
+    k.ok(got,"the joist seated");
+    replay(&mut k,c,j);
+}
+
+fn mirror()->i64 { if std::env::var("CASE").as_deref()==Ok("west") {-1} else {1} }
+
+pub(super) fn measure(w:&Seeded,crew:Id){
+    use replica::effects::{Body, Change};
+    use sim::activity::carry::grips::{GRIPS,Holds};
+    let mut places=BTreeMap::new();
+    let mut notes=BTreeMap::new();
+    for p in logged_all(w) {
+        let Some(Value::Uint(t))=p.rest.get(&answers::TICK) else { continue };
+        let row=notes.entry(*t).or_insert((None,None,BTreeMap::new()));
+        if let Some(Value::Array(rows))=p.rest.get(&answers::BODIES) {
+            for (b,pose,_) in rows.iter().filter_map(worldd::bodies::read_row) {
+                row.2.insert(b,(pose.frame.node,pose.position));
+            }
+        }
+        for e in &p.effects {
+            for ev in e.events.iter().flatten(){
+                if ev.name.as_str()==GRIPS && ev.fields.get(&1)==Some(&crew.to_value()) && let Some(h)=Holds::read(&Value::Map(ev.fields.clone())){
+                    println!("WORD {} {:?}",t,h);
+                    row.0=Some(h);
+                }
+            }
+            if let Body::Changes(cs)=&e.body{
+                for c in cs{
+                    if let Change::Motion(h)=&c.change && h.node==crew{
+                        row.1=Some((h.pose.position,h.pose.orientation));
+                    }
+                }
+            }
+        }
+    }
+    let mut holds=None;
+    let (copy,_)=served_copy(w); let tree=copy.tree();
+    let text=std::fs::read_to_string(fixtures().join("test_two_by_four.json")).unwrap();
+    let grips=sim::activity::carry::grips::grips_of(&replica::rules::json::parse(&text).unwrap()).unwrap();
+    let(mut far,mut model,mut handmax,mut count,mut display)=(0,0,0,0,0);
+    let mut pose=None;
+    for (t,(g,p,bs)) in notes{
+        places.extend(bs);
+        if g.is_some(){holds=g;}
+        if p.is_some(){pose=p;}
+        if let (Some(h),Some((p,q)))=(&holds,pose) {
+            if h.phase=="souls:carry"||h.phase=="souls:return" {
+                let slot=tree.node(tree.handle(h.load).unwrap()).unwrap().place().unwrap();
+                assert_eq!(tree.node(tree.handle(h.load).unwrap()).unwrap().parent(),Some(crew));
+                for g in &h.holds{
+                   let (floor,feet)=places[&g.body];
+                   assert_eq!(floor,w.ground);
+                   let contact=|v|slot.position.plus(slot.orientation.rotate(v).unwrap()).unwrap();
+                   let authored=worldd::assembly::authored_hands(&grips,g);
+                   let hands=g.hands.map(contact);
+                   let carrier=worldd::assembly::Carrier{body:g.body,feet,reach:sim::slots::standing_reach(sim::slots::STANDARD_BUILD),grip:contact(g.middle()),hands:authored.then_some(hands)};
+                   let assess=|grip|{
+                      let v=p.plus(q.rotate(grip).unwrap()).unwrap();
+                      (i128::from(v.x-feet.x).pow(2)+i128::from(v.z-feet.z).pow(2)).isqrt()
+                   };
+                   let centre=assess(carrier.grip);
+                   if centre>far{far=centre;model=t;}
+                   handmax=handmax.max(hands.map(assess).into_iter().max().unwrap());
+                   count+=1;
+                   assert!(!authored);
+                   if worldd::assembly::out_of_reach(&[worldd::assembly::Carrier{hands:Some(hands),..carrier}],(p,q)).is_err(){display+=1;}
+                   assert!(worldd::assembly::out_of_reach(&[carrier],(p,q)).is_ok(),"{t} {carrier:?} {p:?}");
+                }
+            }
+
+            let mut at=String::new();
+            for (b,(floor,q)) in &places{
+                at+=&format!(" {}:{}:{}:{}:{}:{}",b.counter(),floor.counter(),q.x,q.y,q.z,u8::from(h.of(*b).is_some()));
+            }
+            println!("AT {t} {} {} {}{at}",p.x,p.y,p.z);
+        }
+    }
+    println!("CHECKED count={count} tick={model} centre={far} hands={handmax} display={display}");
+}
+
+#[test]
+fn i9361_apart() {
+    let (mut k,c,j)=one_apart("deck-interval-apart");
+    let high=k.high;
+    let got=k.put(2,c,"j2",Some(&high));
+    k.ok(got,"the 2x4 fed in");
+    replay(&mut k,c,j);
+}
+
+fn replay(k:&mut Bay,c:Id,j:Id){
+    use sim::activity::carry::grips::{GRIPS,Holds};
+    use replica::effects::{Body,Change};
+    use replica::pose::Quat;
+    let site=testworld::SITE_X*1000;
+    k.hands.clear();
+    k._s.child.kill().unwrap();
+    k._s.child.wait().unwrap();
+    let w=&k.w;
+    let log=w.dir.join("log");
+    let bytes=std::fs::read(&log).unwrap();
+    let mut at=sim::log::HEADER_LEN;
+    let mut windows=BTreeMap::new();
+    let mut hands=None;
+    let mut sample=None;
+    for r in sim::log::recover(&bytes).unwrap().records{
+        at+=r.len()+sim::log::HEAD_LEN;
+        if sim::recorder::is_input(&r){continue;}
+        let p=replica::effects::Part::read(&r).unwrap();
+        let Some(Value::Uint(t))=p.rest.get(&answers::TICK) else{continue};
+        for e in &p.effects{
+            for ev in e.events.iter().flatten(){
+                if ev.name.as_str()==GRIPS && ev.fields.get(&1)==Some(&c.to_value()){
+                    hands=Holds::read(&Value::Map(ev.fields.clone()));
+                }
+            }
+            if let Body::Changes(cs)=&e.body{
+                for row in cs{
+                    if let Change::Motion(h)=&row.change && h.node==c{
+                        sample=Some((h.pose.position,h.pose.orientation));
+                    }
+                }
+            }
+        }
+        if let (Some(h),Some((pos,q)))=(&hands,sample) && h.phase=="souls:carry" && h.holds.len()==1 && pos.y==1_902_000{
+            windows.insert(*t,(at,pos,q,h.clone()));
+        }else{windows.remove(t);}
+    }
+    println!("WINDOWS {} {:?}",windows.len(),windows.keys().next());
+    assert!(!windows.is_empty());
+    let mut failed=vec![];
+    for (idx,(t,(end,pos,q,h))) in windows.into_iter().take(2).enumerate(){
+        std::fs::write(&log,&bytes[..end]).unwrap();
+        let first=logged_all(w).len();
+        let (mut copy,_)=served_copy(w);
+        let hand=h.holds[0].clone();
+        let (floor,feet)=body_on(w,hand.body);
+        assert_eq!(floor,w.ground);
+        let up=Vec3::new(0,1_000_000,0);
+        assert_eq!(q.rotate(up).unwrap(),up);
+        if idx==0{println!("FULL {t} {pos:?} {q:?}");}
+        let root=copy.tree();
+        let f=sim::activity::carry::Fixed::of(root,w.ground).unwrap();
+        let x=root.node(root.handle(j).unwrap()).unwrap().place().unwrap();
+        let local=x.orientation.rotate(hand.middle()).unwrap();
+        let grip=Vec3::new(local.x+x.position.x,local.y+x.position.y,local.z+x.position.z);
+        let who=worldd::assembly::Carrier{body:hand.body,feet,reach:sim::slots::standing_reach(sim::slots::STANDARD_BUILD),grip,hands:None};
+        let rot=q.rotate(grip).unwrap();
+        let measure=|p:Vec3| (i128::from(p.x+rot.x-feet.x).pow(2)+i128::from(p.z+rot.z-feet.z).pow(2)).isqrt();
+        let mut max=measure(pos);
+        let mut last=pos;
+        let path=w.dir.with_file_name(format!("rc{idx}"));
+        let file=w.dir.with_file_name("clock-step");
+        let epoch=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as i64;
+        std::fs::write(&file,((t as i64+1)*TICK_US-epoch).to_string()).unwrap();
+        let mut s=serve_env(w,&path,None,&[("WORLDD_TEST_CLOCK_STEP",file.to_str().unwrap())]);
+        s.line("listening ",120);
+        let start=std::time::Instant::now();
+        let mut released=false;
+        while start.elapsed()<Duration::from_secs(9){
+            std::thread::sleep(Duration::from_millis(250));
+            if logged_all(w).iter().skip(first).flat_map(|p|&p.effects).flat_map(|e|e.events.iter().flatten()).any(|v|{
+                v.name.as_str()==GRIPS && v.fields.get(&1)==Some(&c.to_value()) && Holds::read(&Value::Map(v.fields.clone())).is_some_and(|g|g.phase=="souls:released")
+            }){released=true;break;}
+        }
+        s.child.kill().unwrap();s.child.wait().unwrap();
+        let mut count=0;
+        for part in logged_all(w).iter().skip(first){
+            if !part.effects.is_empty(){copy.apply(part).unwrap();}
+            for e in &part.effects{
+                if let Body::Changes(cs)=&e.body{
+                    for row in cs{
+                        if let Change::Motion(m)=&row.change && m.node==c{
+                            let p=m.pose.position;
+                            assert_eq!(m.pose.orientation,q);
+                            assert!(p.y==pos.y && (p.x-site).abs()<1_511_000);
+                            max=max.max(measure(p));
+                            assert!((p.x-last.x).abs()+(p.z-last.z).abs()<180_000);
+                            last=p;
+                        }
+                    }
+                }
+                for ev in e.events.iter().flatten(){
+                    if ev.name.as_str()==GRIPS && ev.fields.get(&1)==Some(&c.to_value()){
+                        let g=Holds::read(&Value::Map(ev.fields.clone())).unwrap();
+                        assert_eq!(g.holds,h.holds);
+                        if g.phase=="souls:released"{count+=1;}
+                    }
+                }
+            }
+        }
+        assert_eq!(body_on(w,hand.body),(floor,feet));
+        let (parent,slot,goal)=place_in(copy.tree(),w.ground,j);
+        let xf=sim::ground::scene::xform_to(copy.tree(),copy.tree().handle(j).unwrap(),copy.tree().handle(w.ground).unwrap()).ok();
+        let short=xf.is_some_and(|p| {
+            let corners=[[-914000i64,-19000],[914000,-19000],[914000,19000],[-914000,19000]].map(|[x,z]|{let r=p.point(Vec3::new(x,0,z)).unwrap();[r.x,r.z]});
+            goal.y==1_902_000 && sim::activity::carry::borne_at_top(&f,goal.y,corners)
+        });
+        let entry=std::fs::read_to_string(fixtures().join("test_two_by_four.json")).unwrap();
+        let load=sim::activity::carry::Load::of(&replica::rules::json::parse(&entry).unwrap()).unwrap();
+        let x=load.half.x;
+        let z=load.half.z;
+        assert_eq!((x,z),(914500,19000));
+        let corners=[[-x,-z],[x,-z],[x,z],[-x,z]].map(|[dx,dz]|{
+            let a=xf.as_ref().unwrap().point(Vec3::new(dx,0,dz)).unwrap();
+            [a.x,a.z]
+        });
+        let r=copy.tree();
+        let after=sim::ground::scene::solids_under(r,r.handle(j).unwrap(),r.handle(w.ground).unwrap()).unwrap();
+        assert_eq!(after.len(),1);
+        let released_box=&after[0];
+        let patches:Vec<_>=f.quads.iter().zip(&f.heights).filter(|(q,h)|h[1]==goal.y && sim::activity::carry::overlap(q,&corners)).collect();
+        let actual=sim::activity::carry::borne_at_top(&f,goal.y,released_box.ring);
+        println!("MATERIAL {idx} {short} {actual} {corners:?} {:?} {} {} {patches:?}",released_box.ring,released_box.y0,released_box.y1);
+        let balanced=goal.y==1_902_000 && sim::activity::carry::borne_at_top(&f,goal.y,corners);
+        assert!(released_box.y0==goal.y && released_box.y1==goal.y+89000);
+        let ok=released && count==1 && max<=700_000 && balanced && last==goal && parent==Some(w.ground) && slot.is_none()
+            && worldd::assembly::out_of_reach(&[who],(goal,q)).is_ok();
+        println!("REST {idx} {t} {} {} {} {} {} {} {max} {released} {balanced} {ok}",hand.body.counter(),pos.x-site,feet.x-site,goal.x-site,goal.z-pos.z,goal.y);
+        if !ok || !actual {failed.push(t);}
+    }
+    assert!(failed.is_empty(),"unproved {failed:?}");
 }
