@@ -89,6 +89,16 @@ impl Spell {
         }
     }
 
+    /// The watch can run before the clock first publishes. Until then, neither
+    /// start a quiet spell nor count activity against an alarm start (#9346).
+    fn candidate(
+        &mut self,
+        sample: Option<(bool, Option<i64>, u64)>,
+        t: i64,
+    ) -> Option<(bool, Option<i64>, u64)> {
+        sample.filter(|&(still, next, _)| self.look(still, next, t))
+    }
+
     /// One read at world time `t`: whether the world may now try to sleep.
     pub fn look(&mut self, still: bool, next: Option<i64>, t: i64) -> bool {
         if self.next.is_some_and(|was| was != next) {
@@ -178,12 +188,12 @@ pub fn watch(
             let mut spell = Spell::new(awake_after(&socket, &name, took_us));
             loop {
                 std::thread::sleep(LOOK);
-                let (still, next, records) = quiet.read();
+                let sample = quiet.sample();
                 // The world's time (O10): its due times are on it, not on the machine's clock.
                 let t = clock.now_us();
-                if !spell.look(still, next, t) {
+                let Some(before @ (_, next, records)) = spell.candidate(sample, t) else {
                     continue;
-                }
+                };
                 // #5487: no alarm is set, and so no sleep, while its copy off the machine is behind.
                 let marks = mark
                     .as_ref()
@@ -195,7 +205,7 @@ pub fn watch(
                     continue;
                 }
                 // The wait may have taken seconds: sleep only on a read that is still true.
-                if !unchanged((still, next, records), quiet.read()) {
+                if !unchanged(before, quiet.read()) {
                     continue;
                 }
                 let made_durable = || {
@@ -248,6 +258,28 @@ mod tests {
         } else {
             3_700_000_000
         })
+    }
+
+    #[test]
+    fn i9346_the_first_real_read_alone_can_begin_or_cancel_the_short_spell() {
+        let still = Some((true, None, 0));
+        for first in [0, 2 * QUIET_US] {
+            let mut spell = Spell::new(Started::Alarm(0));
+            if first > 0 {
+                let quiet = Quiet::default();
+                assert_eq!(spell.candidate(quiet.sample(), 0), None);
+                assert_eq!(spell.candidate(quiet.sample(), first - 1), None);
+            }
+            assert_eq!(spell.candidate(still, first), None);
+            assert_eq!(spell.candidate(still, first + ALARM_QUIET_US - 1), None);
+            assert_eq!(spell.candidate(still, first + ALARM_QUIET_US), still);
+        }
+        let mut spell = Spell::new(Started::Alarm(0));
+        assert_eq!(spell.candidate(None, 0), None);
+        assert_eq!(spell.candidate(Some((false, None, 0)), 1), None);
+        assert_eq!(spell.candidate(still, 2), None);
+        assert_eq!(spell.candidate(still, 2 + QUIET_US - 1), None);
+        assert_eq!(spell.candidate(still, 2 + QUIET_US), still);
     }
 
     /// #5487 A2: a world its alarm started, up before its due change, sleeps within 5 s of that change committing.
