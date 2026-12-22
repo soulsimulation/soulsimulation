@@ -2360,3 +2360,107 @@ fn i9359_an_interrupted_lift_from_a_served_checkpoint() {
                 && e.fields.get(&3) == Some(&Value::Text(Name::new("souls:released").unwrap())))
     );
 }
+#[test]
+fn i9360_pen_walk() {
+    pen_walk(false, false)
+}
+#[test]
+fn i9360_pen_restart() {
+    pen_walk(true, false)
+}
+#[test]
+fn i9360_pen_reverse_walk() {
+    pen_walk(false, true)
+}
+#[test]
+fn i9360_pen_reverse_restart() {
+    pen_walk(true, true)
+}
+fn pen_walk(restart: bool, reverse: bool) {
+    let (mut c, _crew, at, inside) = pen("pen-both-leave");
+    let first = logged(&c.w).len();
+    let first_body = body_of(&c.w, c.w.souls[2]);
+    let before = c
+        .process
+        .as_ref()
+        .unwrap()
+        .lines
+        .try_iter()
+        .filter(|m| m.starts_with("P9360 "))
+        .last();
+    println!("ORDER {reverse} map={before:?}");
+    c.hands[usize::from(reverse)].send_to("life:leave", None, BTreeMap::new());
+    let said = c
+        .process
+        .as_ref()
+        .unwrap()
+        .line("worldd: carry.landing-judged", 20);
+    assert!(said.contains("judged"));
+    c.hands[usize::from(!reverse)].send_to("life:leave", None, BTreeMap::new());
+    for hand in [0, 1] {
+        let got = socket_end(&mut c.hands[hand].s);
+        assert_eq!(got.kind, 1);
+    }
+    let pending = c.process.as_ref().unwrap().line("PROBE9357", 10);
+    println!("GUARD {pending}");
+    std::thread::sleep(Duration::from_millis(1500));
+    let (parent, _, rest) = where_is(&c.w, c.nodes["crate"]);
+    println!(
+        "PEN place={rest:?} start={inside:?} body={:?} words={}",
+        c.at(2),
+        waiting_words(&c, first).len()
+    );
+    assert_eq!(parent, Some(c.w.ground));
+    let print_samples = |c: &Case, label: &str| {
+        for message in c
+            .process
+            .as_ref()
+            .unwrap()
+            .lines
+            .try_iter()
+            .filter(|m| m.starts_with("P9360 ") || m.starts_with("G9360 "))
+        {
+            println!("{label} {message}");
+        }
+    };
+    print_samples(&c, "Before");
+    if restart {
+        let seq = c.hands[2].sequence;
+        c.process.take();
+        let process = serve_with(&c.w, &c.socket, None);
+        process.line("listening ", 120);
+        c.process = Some(process);
+        c.hands[2] = Hand {
+            sequence: seq,
+            ..Hand::new(&c.socket, &c.w, c.w.souls[2])
+        };
+        std::thread::sleep(Duration::from_millis(1300));
+    }
+    let (p, u, v) = axes_of(&c.w, c.nodes["crate"]);
+    println!(
+        "GEOMETRY restart={restart} centre={p:?} u={u:?} v={v:?} radius={} before={:?}",
+        sim::ground::HUMAN_RADIUS * 1000,
+        c.at(2)
+    );
+    let body = body_of(&c.w, c.w.souls[2]);
+    assert_eq!(body, first_body);
+    let start = logged(&c.w).len();
+    let got = c.aim(2, Vec3::new(at.x + 3 * M, 0, at.z + 3 * M));
+    std::thread::sleep(Duration::from_millis(800));
+    print_samples(&c, "Exit");
+    println!("EXIT restart={restart} {got:?} after={:?}", c.at(2));
+    assert_eq!(axes_of(&c.w, c.nodes["crate"]), (p, u, v));
+    for (index, part) in logged(&c.w).iter().enumerate().skip(start) {
+        let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) else {
+            continue;
+        };
+        for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+            if id == body {
+                println!(
+                    "LOG {index} {} {} {}",
+                    pose.position.x, pose.position.y, pose.position.z
+                );
+            }
+        }
+    }
+}

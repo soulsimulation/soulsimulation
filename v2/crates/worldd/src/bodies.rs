@@ -3358,6 +3358,27 @@ impl Bodies {
             ));
         }
         while self.runner.now + self.runner.tick <= now {
+            if let Some(surface) = self.town.surfaces.get(&self.town.ground) {
+                let n = self.runner.controller.bodies().count();
+                for b in self.runner.controller.bodies() {
+                    let p = b.pose.position;
+                    if (n == 1 || (p.x > -31_000_000 && p.x < -30_000_000)) && p.z > 36_000_000 {
+                        eprintln!(
+                            "P9360 {} {} {} {} {} {} {} {} {}",
+                            self.runner.now,
+                            p.x,
+                            p.y,
+                            p.z,
+                            self.town.versions.of(self.town.ground),
+                            self.form_map.of(self.town.ground),
+                            surface.holds([-32_005_036, 38_000_000]),
+                            surface.holds([-30_500_000, 39_000_000]),
+                            surface.holds([p.x, p.z])
+                        );
+                    }
+                }
+            }
+
             // The planner's answers to the last tick's wants (K18b): this tick reads them.
             self.take();
             if !self.on_holds.is_empty() {

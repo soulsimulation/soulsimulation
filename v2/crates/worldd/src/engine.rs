@@ -7178,6 +7178,14 @@ impl Engine {
         };
         let requested = carry.hoist;
         let here = self.kept.get(&activity).and_then(|k| k.1);
+        if last {
+            eprintln!(
+                "PROBE9357 last lowering={} out={} refused={}",
+                carry.lowering(),
+                self.probe_out(activity),
+                self.landing_refused(activity)
+            );
+        }
         let kept = match self.gone_down(c, tree, carry, here, why, w, true) {
             // #7353: the last member gone leaves nobody to hold the load while its landing is judged: it comes straight
             // down as before when no body outside the crew is under it; never where its guard refused it (#7408).
@@ -11723,6 +11731,14 @@ impl Engine {
         proof: Option<LandingProof>,
         now: Micros,
     ) {
+        eprintln!(
+            "G9360 {now} verdict={:?} active={}",
+            answer.as_ref().map(|v| v
+                .as_ref()
+                .err()
+                .map(|r| r.iter().map(|f| f.name).collect::<Vec<_>>())),
+            self.carries.contains_key(&r.activity)
+        );
         let Some(probes) = self.probes.get_mut(&r.activity) else {
             return;
         };
