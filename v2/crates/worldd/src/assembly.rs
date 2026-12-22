@@ -11654,6 +11654,156 @@ mod tests {
         }
     }
 
+    /// The same outline and route can give a different answer. Compare a
+    /// finished search with a new one in both directions for each change.
+    #[test]
+    fn i9342_changed_hands_bearing_and_obstacles_are_checked_afresh() {
+        use crate::held_way::Grip;
+        use sim::activity::carry::{node_bears, outline_at};
+        let w = PutWorld::new();
+        let hunt = Hunt::new(0);
+        let at = (Vec3::ZERO, w.load.turn);
+        let (ring, band) = outline_at(&w.load, at, 0).unwrap();
+        let supported = Fixed::with_heights(vec![ring], vec![[band[0] - 100_000, band[0]]]);
+        let lower = Fixed::with_heights(vec![ring], vec![[band[0] - 200_000, band[0] - 100_000]]);
+        assert!(node_bears(&supported, &w.load, 0, at).unwrap());
+        assert!(!node_bears(&lower, &w.load, 0, at).unwrap());
+        #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+        enum Change {
+            Ready,
+            Fixed,
+            TwoHands,
+            GripMoved,
+            Lower,
+            NewGoal,
+        }
+        let run = |asm: &mut Assembly, k: i64, change| {
+            let mut load = w.load;
+            if change == Change::GripMoved {
+                load.grips[1] -= 10_000;
+                assert_eq!(outline_at(&load, at, 0).unwrap(), (ring, band));
+            }
+            let fx = if change == Change::Lower {
+                &lower
+            } else {
+                &supported
+            };
+            let things = vec![AtRest {
+                id: w.stranger,
+                loose: change != Change::Fixed,
+                boxes: Fixed::new(vec![[
+                    [-100_000, -100_000],
+                    [100_000, -100_000],
+                    [100_000, 100_000],
+                    [-100_000, 100_000],
+                ]]),
+            }];
+            let record = search::Recording::default();
+            let world = search::World {
+                record: &record,
+                load,
+                floor: 0,
+                sizes: &|_| (None, false),
+                surface: &|_| None,
+                fixed: &|_| Some(fx),
+                installed: &|_| None,
+            };
+            let current = search::Current {
+                world: &world,
+                tree: &w.tree,
+                things: &|| &things,
+                site_boxes: &|| None,
+                request: search::Request {
+                    ground: w.ground,
+                    parent: None,
+                    rests: true,
+                    joins: vec![],
+                    members: vec![],
+                    grips: vec![Grip {
+                        at: Vec3::ZERO,
+                        hands: None,
+                        needs: if change == Change::TwoHands { 2 } else { 1 },
+                        by: vec![],
+                    }],
+                    apart: vec![],
+                    load,
+                    floor: 0,
+                    sizes: vec![],
+                    kinds: ("part".into(), "goal".into()),
+                    frames: [None; 2],
+                    placement: hunt.end,
+                },
+            };
+            let slot = if change == Change::NewGoal { 2 } else { 1 };
+            let sought = Sought {
+                part: w.crew,
+                goal: (w.crew, Some(slot)),
+                from: hunt.from,
+                end: hunt.end,
+                ends: hunt.ends(),
+                carriers: hunt.carriers.clone(),
+                stood: hunt.carriers.clone(),
+            };
+            let feed = Feed::out(
+                &load,
+                &|_, _, _| Ok(()),
+                &|_, _| true,
+                &|_, _, _, _| true,
+                &|_| 280,
+            );
+            let point = Vec3::ZERO;
+            let tries = std::cell::Cell::new(0);
+            let action = |_: [i64; 2], _: bool, _: &Tried| {
+                tries.set(1 + tries.get());
+                record.obstacle(&Unfed::Walk(w.bodies[0], point, point), &feed);
+                let blocker = feed_block(&w.tree, w.ground, &things, &|f| {
+                    !walk_clear(f, point, point, 280)
+                });
+                record.load(&load, 0, at, None);
+                let bears = node_bears(fx, &load, 0, at).unwrap();
+                // One spare hand, and the original end hold.
+                (blocker == Some(FeedBlock::Free)
+                    && slot == 1
+                    && bears
+                    && current.request.grips[0].needs <= 1
+                    && load.grips[1] == w.load.grips[1])
+                    .then_some(point)
+            };
+            let asks = Tries {
+                current: Some(&current),
+                spots: &|_| vec![[0, 0]],
+                rounds: &|| false,
+                leave: 0,
+            };
+            let result = Assembly::look(
+                &mut asm.feeds,
+                &mut asm.turns,
+                (w.crew, k * 50_000),
+                sought,
+                &|| None,
+                (&asks, &action),
+            );
+            (result, tries.get())
+        };
+        for change in [
+            Change::Fixed,
+            Change::TwoHands,
+            Change::GripMoved,
+            Change::Lower,
+            Change::NewGoal,
+        ] {
+            let mut saved = PutWorld::new().asm;
+            for (tick, state) in [(1, change), (2, change), (3, Change::Ready), (4, change)] {
+                let (fresh, _) = run(&mut PutWorld::new().asm, tick, state);
+                assert_eq!(fresh, Some((state == Change::Ready).then_some(Vec3::ZERO)));
+                let (answer, calls) = run(&mut saved, tick, state);
+                assert_eq!(answer, fresh, "{change:?} at {tick}");
+                // Only the repeated, unchanged refusal may avoid the check.
+                assert_eq!(calls, i32::from(tick != 2), "{change:?} at {tick}");
+            }
+        }
+    }
+
     /// #9342: exercise the real cursor and turn accounting at a negative 16 m cell edge.
     /// Only the last position works, and only on a floor with the walk clear.
     #[test]
