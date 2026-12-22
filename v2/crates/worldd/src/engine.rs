@@ -533,7 +533,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
         // One joint serves every tick the bodies catch up in: a body seated since the last is read where it is now.
         self.places_at = None;
         // A landing prepared on a copy still occupies the live slot until commit.
-        for (&key, carry) in e.carries.iter().chain(&e.carry_landings) {
+        for (&key, carry) in e.active_and_pending() {
             let pose = carry
                 .staged
                 .map(|s| s.sample)
@@ -626,7 +626,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
                 .e
                 .carries
                 .get(&key)
-                .or_else(|| self.e.carry_landings.get(&key))
+                .or_else(|| self.e.carry_landings.get(&key).map(|p| &p.0))
             else {
                 // A part in a fit or its return is no longer an ordinary carry.
                 let Some((_, fit)) = self
@@ -1027,7 +1027,7 @@ pub struct Engine {
     carry_commits: BTreeMap<Id, (Carry, Option<(Id, Id)>)>,
     /// Each crew's final landing prepared and waiting for its commit through the walkers' maps (#7128): the carry,
     /// its load at its track's last sample, kept until the landing is written or refused.
-    carry_landings: BTreeMap<Id, Carry>,
+    carry_landings: BTreeMap<Id, (Carry, Effect)>,
     /// Crews whose landing could not be prepared, or was refused for a reason other than bodies in its way (#7128):
     /// set down on the clock as before this cut, never left hanging ([`Engine::landing_unmapped`]).
     landings_unmapped: BTreeSet<Id>,
@@ -6937,6 +6937,23 @@ impl Engine {
                 ),
             ));
         }
+        let last = self
+            .activities
+            .members(activity)
+            .is_some_and(|m| m.len() == 1);
+        // A prepared landing is still in the crew's slot. Retiring
+        // its last member removes that node now, before the map drain.
+        // Take back the real track and discard the obsolete prepared
+        // effects at landing_changed.
+        if last && let Some((carry, _)) = self.carry_landings.remove(&activity) {
+            self.landing_waits.remove(&activity);
+            self.landings_unmapped.remove(&activity);
+            self.carry_ready.retain(|r| {
+                r.activity != activity || r.step != crate::assembly::Step::GenericLanding
+            });
+            self.retried.remove(&activity);
+            self.carries.insert(activity, carry);
+        }
         let Some(mut carry) = self.carries.remove(&activity) else {
             // #5067: a crew holding its part with no carry (a seated frame it holds, or a part on a seating's track,
             // which only a retire leaves) loses only the leaver's hold.
@@ -6978,10 +6995,6 @@ impl Engine {
         let w = (now, Actor::Soul(by.1), Cause::Intent(by.0));
         let why = "souls:partner-left";
         let here = self.kept.get(&activity).and_then(|k| k.1);
-        let last = self
-            .activities
-            .members(activity)
-            .is_some_and(|m| m.len() == 1);
         let kept = match self.gone_down(c, tree, carry, here, why, w, judged) {
             // #7353: the last member gone leaves nobody to hold the load while its landing is judged: it comes straight
             // down as before when no body outside the crew is under it; never where its guard refused it (#7408).
@@ -9131,6 +9144,7 @@ impl Engine {
         // A carry breaks off as at its own leave; a part on its way up or down is asked again later. A crew holding
         // its part with no carry loses the hold only once the leave is taken (below): one left holding keeps it.
         let carried = self.carries.contains_key(&activity)
+            || self.carry_landings.contains_key(&activity)
             || self.raising.contains_key(&activity)
             || self.raise_parked(activity);
         if carried
@@ -10891,6 +10905,9 @@ impl Engine {
     /// ([`Engine::opened`], #8305), and its raise does not count that as a commit that never
     /// came back. Past it a raise stops held where it stands (`raise.map-busy`, never turned back); a set-in is refused.
     pub fn retry(&mut self, r: crate::assembly::Ready, now: Micros, live: &Tree) -> bool {
+        if r.step == crate::assembly::Step::GenericLanding && !self.same_landing(&r) {
+            return false;
+        }
         if r.step.seating() {
             let since = match self.seat_since.get(&r.activity) {
                 Some(since) => *since,
@@ -11023,6 +11040,16 @@ impl Engine {
         }
         let_go(&mut self.activities, &mut candidate, activity, word);
         effects.extend(self.activities.stream.drain(start..));
+        // The transfer effect includes the actual load, transfer id,
+        // target pose and the time and sequence of this preparation.
+        // The operation id alone can survive a changed rest.
+        use replica::effects::{Body, TransferRec};
+        let Some(transfer)=effects.iter().find(|e|{
+            matches!(&e.body,Body::Transfer(TransferRec::Leave{node,..}) if *node==carry.board)
+        }).cloned() else {
+            self.carries.insert(activity,carry);
+            return Err(refusal("carry.landing-state","missing landing transfer"));
+        };
         self.carry_ready.push(crate::assembly::Ready {
             by: h.by,
             activity,
@@ -11030,17 +11057,30 @@ impl Engine {
             effects,
             holders: self.holders(activity),
         });
-        self.carry_landings.insert(activity, carry);
+        self.carry_landings.insert(activity, (carry, transfer));
         Ok(())
+    }
+
+    fn active_and_pending(&self) -> impl Iterator<Item = (&Id, &Carry)> {
+        self.carries
+            .iter()
+            .chain(self.carry_landings.iter().map(|(key, p)| (key, &p.0)))
+    }
+
+    fn same_landing(&self, r: &crate::assembly::Ready) -> bool {
+        self.carry_landings
+            .get(&r.activity)
+            .is_some_and(|(carry, transfer)| {
+                carry.hoist.is_some_and(|h| h.by == r.by) && r.effects.contains(transfer)
+            })
     }
 
     /// A landing waiting for a checker still occupies the same held
     /// material pose as a lowering in progress. Never guess its height
     /// from the requested rest or the ordinary carrying height.
     pub(super) fn lowering_poses(&self) -> impl Iterator<Item = &Carry> {
-        self.carries
-            .values()
-            .chain(self.carry_landings.values())
+        self.active_and_pending()
+            .map(|(_, c)| c)
             .filter(|c| c.lowering())
     }
 
@@ -11077,16 +11117,20 @@ impl Engine {
     /// earlier writes in this drain. A replaced end has no receipt. Give
     /// the original track back to the clock, with its last visible pose,
     /// grips and request intact. Never promote it to a direct landing.
-    pub fn landing_changed(&mut self, live: &Tree, activity: Id) -> bool {
-        let Some(carry) = self.carry_landings.get(&activity) else {
-            return false;
-        };
+    pub fn landing_changed(&mut self, live: &Tree, r: &crate::assembly::Ready) -> bool {
+        // Discard even failures before retry, fallback or reply. They
+        // must never touch a replacement for the same crew.
+        if !self.same_landing(r) {
+            return true;
+        }
+        let activity = r.activity;
+        let (carry, _) = &self.carry_landings[&activity];
         if fixed_seated(live, &self.loads, carry.ground)
             .is_ok_and(|(fixed, _)| matches!(carry.descent_change(&fixed), Ok(0)))
         {
             return false;
         }
-        let carry = self
+        let (carry, _) = self
             .carry_landings
             .remove(&activity)
             .expect("prepared landing");
@@ -11559,8 +11603,11 @@ impl Engine {
     }
 
     /// A prepared lift is still the crew's own just before its commit (#7128): a member may have left, cancelling
-    /// it, while the walkers' maps were prepared. Other steps are always current.
+    /// it, while the walkers' maps were prepared. Retirement can also supersede a landing.
     pub fn ready_current(&self, ready: &crate::assembly::Ready) -> R<()> {
+        if ready.step == crate::assembly::Step::GenericLanding && !self.same_landing(ready) {
+            return Err(refusal("carry.landing-state", "superseded landing"));
+        }
         if ready.step == crate::assembly::Step::GenericLift
             && self
                 .carry_commits
@@ -11681,8 +11728,11 @@ impl Engine {
     /// is over. Refused, the carry keeps holding the load where its track left it and its landing is prepared
     /// again each tick; the set-down that asked for it is answered by its refusal, so the wait is the world's.
     fn landing_written(&mut self, r: &crate::assembly::Ready, written: bool, _now: Micros) {
+        if !self.same_landing(r) {
+            return;
+        }
         self.retried.remove(&r.activity);
-        let Some(mut carry) = self.carry_landings.remove(&r.activity) else {
+        let Some((mut carry, _)) = self.carry_landings.remove(&r.activity) else {
             return;
         };
         // Its set-down is answered with this commit (`crate::answers`), not again when the carry ends.
@@ -12727,7 +12777,7 @@ impl Engine {
         let mut out = Vec::new();
         // #7353: a load lowered and waiting for its landing's commit rests where it is: walkers keep off it as off a
         // held one, so nobody walks through it before it is written (or while its landing waits).
-        for (a, carry) in self.carries.iter().chain(&self.carry_landings) {
+        for (a, carry) in self.active_and_pending() {
             let Ok((plan, _)) = carry.load.as_held() else {
                 continue;
             };

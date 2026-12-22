@@ -5265,7 +5265,7 @@ impl Clock {
                 && self
                     .engine
                     .as_mut()
-                    .is_some_and(|e| e.landing_changed(self.replica.tree(), r.activity))
+                    .is_none_or(|e| e.landing_changed(self.replica.tree(), &r))
             {
                 if let Ok(Some(pm)) = &mut checked {
                     kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));

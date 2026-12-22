@@ -207,7 +207,42 @@ enum FinalRest {
     Removed,
     Edge,
     Pen,
+    Commit {
+        when: i64,
+        reverse: bool,
+        requested: bool,
+    },
 }
+
+// Count terminal records by the exact actor and sequence, including
+// those without any motion in their part of the log.
+fn retirement_answers(w: &Seeded, hand: &Hand) -> Vec<Got> {
+    let actor = Value::Map(BTreeMap::from([
+        (1, Value::Uint(1)),
+        (2, hand.soul.to_value()),
+    ]));
+    let key = Value::Bytes(encode(&actor).unwrap());
+    logged_all(w)
+        .iter()
+        .flat_map(|p| match p.rest.get(&answers::ANSWERED) {
+            Some(Value::Array(rows)) => rows.as_slice(),
+            _ => &[],
+        })
+        .filter_map(|row| {
+            let Value::Map(row) = row else {
+                return None;
+            };
+            if row.get(&1) != Some(&key) || row.get(&2) != Some(&Value::Uint(hand.sequence)) {
+                return None;
+            }
+            let Value::Bytes(frame) = row.get(&4)? else {
+                panic!("missing reply")
+            };
+            (!answers::is_progress(frame)).then(|| read_answer(&decode(frame).unwrap().value))
+        })
+        .collect()
+}
+
 fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
     let d = scratch(tag);
     // Load both families of parts. The ground itself has no plan or slots.
@@ -301,8 +336,29 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
 
     if let ChangeAt::Retire(last) = order {
         let old = (last == FinalRest::Removed).then(|| create(100));
-        y.hands[0].send_to(answers::LEAVE, None, BTreeMap::new());
-        let first = socket_end(&mut y.hands[0].s);
+        let reverse = matches!(last, FinalRest::Commit { reverse: true, .. });
+        let first_index = usize::from(reverse);
+        let second = 1 - first_index;
+        let (mut view, _) = served_copy(&y.w);
+        let index = logged_all(&y.w).len();
+        let request = matches!(
+            last,
+            FinalRest::Commit {
+                requested: true,
+                ..
+            }
+        )
+        .then(|| {
+            let mut hand = Hand::new(&socket, &y.w, y.hands[second].soul);
+            hand.sequence = y.hands[second].sequence;
+            hand.send("carry:set-down", crew, BTreeMap::new());
+            y.hands[second].sequence = hand.sequence;
+            track_said(&y.w, crew, "souls:set-down");
+            assert!(retirement_answers(&y.w, &hand).is_empty());
+            hand
+        });
+        y.hands[first_index].send_to(answers::LEAVE, None, BTreeMap::new());
+        let first = socket_end(&mut y.hands[first_index].s);
         assert_eq!(first.kind, 1, "{first:?}");
         track_said(&y.w, crew, "souls:set-down");
         let start = world_tick(&y.w);
@@ -339,6 +395,16 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
                     true,
                 );
             }
+            FinalRest::Commit { when, .. } => {
+                let track=logged_all(&y.w).into_iter().flat_map(|p|p.effects).flat_map(|e|e.events.into_iter().flatten())
+                    .find(|ev|ev.name.as_str()=="souls:carry-track" && ev.fields[&1]==crew.to_value() && matches!(&ev.fields[&3],Value::Text(phase) if phase.as_str()=="souls:set-down")).unwrap();
+                let Value::Uint(until) = track.fields[&5] else {
+                    panic!("missing end")
+                };
+                let n = until as i64 / TICK_US - 1 + when - world_tick(&y.w);
+                assert!(n > 0);
+                pass(&y.w, Duration::from_micros((n * TICK_US) as u64));
+            }
             FinalRest::Clear => {}
         }
         let (copy, _) = served_copy(&y.w);
@@ -349,15 +415,22 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
                 .members;
         assert_eq!(member.len(), 1);
         let part = t.node(t.handle(stock).unwrap()).unwrap();
-        assert_eq!(part.parent(), Some(crew));
-        let frame =
-            sim::ground::scene::xform_to(t, t.handle(crew).unwrap(), t.handle(y.w.ground).unwrap())
-                .unwrap();
+        let after = matches!(last, FinalRest::Commit { when: 1.., .. });
+        let parent = if after { y.w.ground } else { crew };
+        assert_eq!(part.parent(), Some(parent));
+        let frame = sim::ground::scene::xform_to(
+            t,
+            t.handle(parent).unwrap(),
+            t.handle(y.w.ground).unwrap(),
+        )
+        .unwrap();
         let held = frame.point(part.place().unwrap().position).unwrap();
         let asked = world_tick(&y.w);
-        let index = logged_all(&y.w).len();
-        y.hands[1].send_to(answers::LEAVE, None, BTreeMap::new());
-        let got = socket_end(&mut y.hands[1].s);
+        if let Some(hand) = &request {
+            assert!(retirement_answers(&y.w, hand).is_empty());
+        }
+        y.hands[second].send_to(answers::LEAVE, None, BTreeMap::new());
+        let got = socket_end(&mut y.hands[second].s);
         assert_eq!(got.kind, 1, "{got:?}");
         let end = world_tick(&y.w);
         assert_eq!(end, asked + 1);
@@ -365,7 +438,12 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
         let mut transfers = 0;
         let mut removed = 0;
         let mut waits = 0;
-        let mut view = copy;
+        for hand in y.hands.iter().chain(request.iter()) {
+            let replies = retirement_answers(&y.w, hand);
+            println!("terminal {last:?} {:?}", replies);
+            assert_eq!(replies.len(), 1, "one terminal reply");
+            assert_eq!(replies[0].kind, 1);
+        }
         for row in &logged_all(&y.w)[index..] {
             if !row.effects.is_empty() {
                 view.apply(row).unwrap();
@@ -419,7 +497,7 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
         assert_eq!((on, slot), (Some(y.w.ground), None));
         assert_eq!(replayed.place().unwrap().position, at);
         match last {
-            FinalRest::Clear | FinalRest::Removed => {
+            FinalRest::Clear | FinalRest::Removed | FinalRest::Commit { .. } => {
                 assert_eq!(at, y.at(-4000, 0))
             }
             FinalRest::Added | FinalRest::Edge => assert_eq!(
@@ -785,5 +863,89 @@ fn i9351_last_retire_pen() {
         "mars:deck_beam",
         1885,
         ChangeAt::Retire(FinalRest::Pen),
+    )
+}
+
+#[test]
+fn i9357_last_retire_previous() {
+    during_lowering(
+        "last-retire-previous",
+        "mars:deck_beam",
+        1885,
+        ChangeAt::Retire(FinalRest::Commit {
+            when: -1,
+            reverse: false,
+            requested: false,
+        }),
+    )
+}
+
+#[test]
+fn i9357_last_retire_at() {
+    during_lowering(
+        "last-retire-at",
+        "mars:deck_beam",
+        1885,
+        ChangeAt::Retire(FinalRest::Commit {
+            when: 0,
+            reverse: false,
+            requested: false,
+        }),
+    )
+}
+
+#[test]
+fn i9357_last_retire_other_order() {
+    during_lowering(
+        "last-retire-other_order",
+        "mars:deck_beam",
+        1885,
+        ChangeAt::Retire(FinalRest::Commit {
+            when: 0,
+            reverse: true,
+            requested: false,
+        }),
+    )
+}
+
+#[test]
+fn i9357_last_retire_after() {
+    during_lowering(
+        "last-retire-after",
+        "mars:deck_beam",
+        1885,
+        ChangeAt::Retire(FinalRest::Commit {
+            when: 3,
+            reverse: true,
+            requested: false,
+        }),
+    )
+}
+
+#[test]
+fn i9357_last_retire_rail() {
+    during_lowering(
+        "last-retire-rail",
+        "mars:timber_rail",
+        2000,
+        ChangeAt::Retire(FinalRest::Commit {
+            when: 0,
+            reverse: true,
+            requested: false,
+        }),
+    )
+}
+
+#[test]
+fn i9357_last_retire_requested() {
+    during_lowering(
+        "last-retire-requested",
+        "mars:deck_beam",
+        1885,
+        ChangeAt::Retire(FinalRest::Commit {
+            when: 0,
+            reverse: false,
+            requested: true,
+        }),
     )
 }

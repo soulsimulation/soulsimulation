@@ -1656,6 +1656,37 @@ pub(crate) mod support_tests {
     }
 
     #[test]
+    fn i9357_a_late_landing_does_not_consume_its_replacement() {
+        let (mut e, mut tree, _, act) = fixture(None, 400_000);
+        let key = act.target.unwrap();
+        let mut held = e.carries.remove(&key).unwrap();
+        let (_, end) = held
+            .release(&tree, 6_000_000, held.ground, None, "souls:carry-blocked")
+            .unwrap()
+            .unwrap();
+        assert!(!held.lower(&mut tree, end - 1, || unreachable!()).unwrap());
+        e.activities.next = tree.next();
+        e.prepare_landing(&tree, key, held, end).unwrap();
+        let old = e.assembled().0.pop().unwrap();
+        let (held, _) = e.carry_landings.remove(&key).unwrap();
+        assert!(e.landing_changed(&tree, &old));
+        e.prepare_landing(&tree, key, held, end + 50_000).unwrap();
+        let current = e.assembled().0.pop().unwrap();
+        assert!(e.landing_changed(&tree, &old));
+        assert!(!e.retry(old.clone(), end + 50_000, &tree));
+        assert!(e.ready_current(&old).is_err());
+        for written in [false, true] {
+            e.part_written(&old, written, end + 50_000, &tree);
+            assert!(e.same_landing(&current));
+            assert!(!e.retried.contains_key(&key));
+            assert!(e.answered().is_empty());
+        }
+        assert!(e.ready_current(&current).is_ok());
+        assert!(e.retry(current, end + 50_000, &tree));
+        assert_eq!(e.assembled().0.len(), 1);
+    }
+
+    #[test]
     fn a_load_awaiting_landing_commit_only_blocks_a_nearby_crew() {
         use sim::controller::Joint;
         for (z, clear) in [(0, false), (5_000_000, true)] {
