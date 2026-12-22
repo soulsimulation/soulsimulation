@@ -73,36 +73,71 @@ jobs:
            else: print('FIELD',path,brief(a),brief(b))
           def brief(x): return x if isinstance(x,int) else (len(enc(x)),dh(enc(x))[:12])
           def names(e):return [ev[1] for ev in e.get(8,[])]
+
           def compare(label,a,b):
            print('BYTES',label,len(a),dh(a),len(b),dh(b))
-           if a==b:return
+           if label.endswith('take_put'):
+              assert a==b
+              return
            old=read(BytesIO(a));new=read(BytesIO(b));assert enc(old)==a and enc(new)==b
-           assert old[0]==new[0] and len(old)==len(new)
+           assert old[0]==new[0] and len(old)==len(new)==5
+           added=None; release=None; moves=0; before=0; last=0
            for (case,left),(other,right) in zip(old[1:],new[1:]):
-            print('CASE',case,len(left),len(right),len(enc(left)),len(enc(right)),left==right)
+            print('CASE',label,case,len(left),len(right),len(enc(left)),len(enc(right)),left==right)
             assert case==other and len(left)==len(right)
-            if left==right:continue
-            for i,(x,y) in enumerate(zip(left,right)):
-             if x==y:continue
-             if isinstance(x,dict) and isinstance(x.get(2),list) and all(isinstance(e,dict) and 8 in e or isinstance(e,dict) and 6 in e for e in x[2]) and i+1<len(left):
+            if case!='leave':
+              assert left==right
+              continue
+            assert left[-2]==right[-2]=='final-state'
+            for i,(x,y) in enumerate(zip(left[:-2],right[:-2])):
+              if not isinstance(x,dict):
+                  assert x==y
+                  continue
               if len(y[2])==len(x[2])+1:
-               for j,e in enumerate(y[2]):
-                if names(e)==['souls:carry-grips']:
-                 h=e[8][0][2]
-                 print('ADDED',i,j,e[1],e[2],e[6][1],h[2][1],h[3],h[4],h.get(5),[(g[1][1],g[2]) for g in h[6]],'bytes',len(enc(e)))
-                 print('GRIP',e[7][0].get(3),e[7][0].get(4)==h,'leave matches',[(m[1],m[2]==e[2],m[3]==e[3],m[4]==e[4]) for m in y[2] if 'souls:activity-left' in names(m)])
-                 y[2].pop(j);break
-              for j,(oe,ne) in enumerate(zip(x[2],y[2])):
-               if oe==ne:continue
-               print('EVENT',i,j,oe[1],ne[1],oe[2],ne[2],oe[6][1],names(oe),names(ne),'same identity',all(oe.get(k)==ne.get(k) for k in [2,3,4,5,6]))
-               if ne[1]==oe[1]+1:ne[1]=oe[1]
-               if 'souls:carry-grips' in names(ne):
-                h=ne[8][0][2]; prev=oe[8][0][2]
-                print('RELEASE',h[3],h[4],[(g[1][1],g[2]) for g in prev[6]],[(g[1][1],g[2]) for g in h[6]],ne[7][0][4]==h)
-                if h[6]==prev[6][:1]:
-                 for obj in [ne[7][0][4],h]:obj[6]=prev[6]
-             differences(x,y,str(i))
-           print('AFTER',label,len(enc(new)),dh(enc(new)))
+                  assert added is None
+                  index=next(j for j,e in enumerate(y[2]) if names(e)==['souls:carry-grips'])
+                  e=y[2].pop(index)
+                  h=e[8][0][2]
+                  added=e
+                  assert len(e[7])==1 and e[7][0][3]==6 and e[7][0][4]==h and h[4]==e[2]
+                  assert e[7][0][2]==h[1]==e[6] and h[2][1]==3
+                  assert any(all(e[k]==m[k] for k in [2,3,4,5,6]) and 'souls:activity-left' in names(m) for m in y[2])
+                  print('INSERT',label,i,index,e[1],e[2],e[6][1],h[3],len(enc(e)),[g[1][1] for g in h[6]])
+              assert len(x[2])==len(y[2])
+              for oe,ne in zip(x[2],y[2]):
+                  if added is None or ne[1]<added[1]:
+                      before+=1
+                      assert oe==ne
+                      continue
+                  assert oe[1]+1==ne[1] and all(oe.get(k)==ne.get(k) for k in [2,3,4,5,6])
+                  moves+=1
+                  last=ne[1]
+                  if names(ne):
+                      print('SHIFT',label,oe[1],ne[1],ne[2],names(ne))
+                  ne[1]-=1
+                  if 'souls:carry-grips' in names(ne):
+                      assert release is None
+                      zh=ne[8][0][2]; oh=oe[8][0][2]
+                      release=(zh[1],oh[6])
+                      assert zh[3]==oh[3]=='souls:released'
+                      assert ne[7][0][4]==zh and oe[7][0][4]==oh
+                      assert zh[6]==h[6]==[g for g in oh[6] if g[1][1]!=5] and len(zh[6])+1==len(oh[6])
+                      print('DROP',label,len(enc(oh[6]))-len(enc(zh[6])),[g[1][1] for g in oh[6]])
+                      for obj in [ne[7][0][4],zh]:obj[6]=oh[6]
+                  assert oe==ne
+              assert x==y
+            assert release and added
+            state=right[-1]
+            print('STATE',label,before,moves,last,left[-1][1],state[1])
+            assert state[1]==left[-1][1]+1
+            state[1]-=1
+            final=next(n for idx,n in state[2] if idx==release[0])[5][6]
+            assert final[3]=='souls:released' and final[6]==h[6]
+            final[6]=release[1]
+            differences(left,right,label)
+            assert left==right
+           assert enc(new)==a
+           print('RESTORED',label,len(enc(new)),dh(enc(new)))
           for suffix in ['', '.rack_upright_12ft','.rack_upright_6m','.timber_bent','.rack_upright_take_put']:
            compare(suffix or 'rack_upright',Path('../.local/before'+suffix).read_bytes(),Path('../.local/after'+suffix).read_bytes())
           PY
