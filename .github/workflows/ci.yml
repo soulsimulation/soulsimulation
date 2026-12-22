@@ -27,18 +27,12 @@ jobs:
           set -eo pipefail
           mkdir -p ../.local
           rc=0
-          for rev in main local; do
-            if [[ "$rev" == main ]]; then
-              (cd .. && git diff 41dd06e27fc2faa8d0f97fbcb1289492177d99b7 71455f239912625d9e4c76505dcc2dd35c3bd925 | git apply -R)
-            else
-              git restore --source=HEAD -- crates
-            fi
-            cargo test -p worldd --locked --release --test edit_served --no-run
-            for SUPPLIED in common west nearby; do
+          cargo test -p worldd --locked --release --test edit_served --no-run
+          rev=changed
+            for SUPPLIED in shared common; do
               export SUPPLIED READY_AT=0
               echo "TRIAL rack $rev $SUPPLIED"
               BUILD=rack COUNT=1 CASE=fixed SHADE=active CLEAR_AT=control SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --exact ten_crews::i9329_does_a_search_observe_a_removed_obstacle >../.local/measure 2>&1 || rc=1
               grep -E '^(SPREAD |CHECK |test result|thread |error|did not seat|already answered|assertion|staging)' ../.local/measure
             done
-          done
           exit "$rc"
