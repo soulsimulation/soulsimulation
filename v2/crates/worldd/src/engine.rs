@@ -777,6 +777,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
         // on a copy. All checks below read the feet we intend to keep.
         let lock = pace::lifting_pair(
             self.live,
+            controller,
             carry,
             e.activities.members(key).unwrap_or_default(),
             &e.grips,
@@ -842,15 +843,15 @@ impl sim::controller::Joint for CarryJoint<'_> {
         let (ends, f, k) = match e.activities.members(key) {
             Some([f, k, ..]) => match (stands(f.body), stands(k.body)) {
                 (Some(front), Some(back)) => ([f.body, k.body], front, back),
-                _ => return true,
+                _ => return lock.is_none(),
             },
-            _ => return true,
+            _ => return lock.is_none(),
         };
         let mut sides = BTreeMap::new();
         for (b, _) in &carry.sides {
             match stands(*b) {
                 Some(at) => sides.insert(*b, at),
-                None => return true,
+                None => return lock.is_none(),
             };
         }
         let apart = carry.stretched(f, k) || carry.side_apart(f, k, &sides).is_some();
@@ -862,27 +863,17 @@ impl sim::controller::Joint for CarryJoint<'_> {
                 .and_then(|node| carry.step_samples(at, node))
         });
         if let Some((_, holds)) = lock.as_ref()
-            && let Some(Ok(step)) = &sample
+            && !apart
+            && !pace::lift_clear(live, controller, carry, [f, k], at, holds, &e.grips)
         {
-            let safe =
-                |pair| pace::clear(live, controller, path, carry, pair, holds.clone(), &e.grips);
-            // Test the entire lift before advancing, then each real
-            // interval with current material and current reach.
-            if carry
-                .hoist
-                .is_some_and(|h| h.at == h.from && !safe([h.from, h.to]))
-                || !safe(*step)
-            {
-                e.joint_held.insert(
-                    key,
-                    Held {
-                        said: "the carriers cannot keep their grip and room through this lift"
-                            .into(),
-                        way: None,
-                    },
-                );
-                return false;
-            }
+            e.joint_held.insert(
+                key,
+                Held {
+                    said: pace::LIFT_STOP.into(),
+                    way: None,
+                },
+            );
+            return false;
         }
         if let Err(by) = carry_room::met(
             self.live,
@@ -899,7 +890,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
             return false;
         }
         if apart {
-            return true;
+            return lock.is_none();
         }
         // The order can expire just before this controller step.
         // Check the proposed motion even when only the leader moves.
@@ -918,7 +909,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
                 carry,
                 ends,
             )
-            && !pace::clear(live, controller, path, carry, *samples, h, &e.grips)
+            && !pace::clear(live, controller, path, carry, *samples, &h, &e.grips)
         {
             // Neither the load nor either foot takes this step. The
             // original walk and follow keep their usual stall limits.
@@ -8373,6 +8364,21 @@ impl Engine {
                     (Some(Held { said, way: None }), wrote)
                 } else if !fresh {
                     (held, wrote)
+                } else if let Some((_, holds)) = pace::lifting_pair(
+                    tr,
+                    c,
+                    carry,
+                    self.activities.members(activity).unwrap_or_default(),
+                    &self.grips,
+                ) && !pace::lift_clear(tr, c, carry, [f, k], now, &holds, &self.grips)
+                {
+                    (
+                        Some(Held {
+                            said: pace::LIFT_STOP.into(),
+                            way: None,
+                        }),
+                        wrote,
+                    )
                 } else {
                     // #5533: where its carriers had it, and where this step would take it; #6152: the held outline's
                     // ends there, about the node its carriers hold off their middle.

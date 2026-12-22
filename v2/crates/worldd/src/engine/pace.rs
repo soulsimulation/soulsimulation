@@ -115,6 +115,7 @@ impl CarryJoint<'_> {
 /// sample in the same stance through additional controller steps.
 pub(super) fn lifting_pair(
     tree: &Tree,
+    controller: &Controller,
     c: &Carry,
     members: &[replica::activity::Member],
     grips: &BTreeMap<String, Vec<Grip>>,
@@ -126,6 +127,10 @@ pub(super) fn lifting_pair(
         return None;
     };
     let ends = [a.body, b.body];
+    let feet = |body| feet_on(tree, c.ground, controller.body(body)?);
+    if feet(a.body)?.y != feet(b.body)?.y {
+        return None;
+    }
     let h = pair(tree, c, ends, grips::LIFT)?;
     let board = tree.node(tree.handle(c.board)?)?;
     let entries = grips
@@ -138,6 +143,41 @@ pub(super) fn lifting_pair(
         return None;
     }
     Some((ends, h))
+}
+
+pub(super) const LIFT_STOP: &str = "the carriers cannot keep their grip and room through this lift";
+
+/// The controller and the engine's first or motionless tick must
+/// check the same load. Read the actual endpoint from the stance,
+/// including the lower limit on its bottom corner.
+pub(super) fn lift_clear(
+    tree: &Tree,
+    controller: &Controller,
+    carry: &Carry,
+    [front, back]: [Vec3; 2],
+    at: Micros,
+    holds: &Holds,
+    grips: &BTreeMap<String, Vec<Grip>>,
+) -> bool {
+    let still = |id| Some([*controller.body(id)?; 2]);
+    let safe = |pair| clear(tree, controller, &still, carry, pair, holds, grips);
+    let Ok(target) = carry.node_at(front, back) else {
+        return false;
+    };
+    let Ok(step) = carry.step_samples(at, target) else {
+        return false;
+    };
+    if let Some(h) = carry.hoist
+        && (h.at == h.from || h.to != target)
+    {
+        let Ok(end) = carry.floored(h.floor, target) else {
+            return false;
+        };
+        if !safe([h.at, end]) {
+            return false;
+        }
+    }
+    safe(step)
 }
 
 pub(super) fn held_pair(count: usize, tree: &Tree, c: &Carry, ends: [Id; 2]) -> Option<Holds> {
@@ -171,7 +211,7 @@ pub(super) fn clear(
     path: &dyn Fn(Id) -> Option<[Body; 2]>,
     carry: &Carry,
     samples: [(Vec3, Quat); 2],
-    holds: Holds,
+    holds: &Holds,
     grips: &BTreeMap<String, Vec<Grip>>,
 ) -> bool {
     let Some(board) = tree.handle(carry.board).and_then(|k| tree.node(k)) else {
@@ -256,10 +296,20 @@ mod tests {
 
     #[test]
     fn i9404_the_controller_cannot_walk_off_before_the_lift_is_written() {
+        lift_trial(None);
+    }
+
+    #[test]
+    fn i9404_a_changed_endpoint_cannot_run_ahead_of_the_last_safe_sample() {
+        lift_trial(Some(false));
+        lift_trial(Some(true));
+    }
+
+    fn lift_trial(fail_after_stage: Option<bool>) {
         use crate::engine::turning::support_tests::{board_fixture, town};
         use replica::effects::{Actor, Cause};
         use sim::controller::Joint;
-        let (mut e, mut tree, c, act) = board_fixture(None, 400_000, 0, 0, true, false);
+        let (mut e, mut tree, mut c, act) = board_fixture(None, 400_000, 0, 0, true, false);
         let key = act.target.unwrap();
         let town = town(&e, &tree, &act);
         let mut holds = holds_on(&tree, key).unwrap();
@@ -281,7 +331,7 @@ mod tests {
             .unwrap();
         holds.phase = grips::LIFT.into();
         holds.since = start;
-        holds.until = Some(finish);
+        holds.until = None;
         e.activities.next = tree.next();
         e.activities
             .carry_grips(&mut tree, key, &holds, (start, Actor::World, Cause::World))
@@ -292,6 +342,37 @@ mod tests {
             after.pose.position.x += 50_000;
             Some([before, after])
         };
+        e.activities.stream.clear();
+        e.take_lifting.insert(key);
+        if let Some(staged) = fail_after_stage {
+            let now = start + 100_000;
+            if staged {
+                let mut joint = e.joint(&tree, &town.versions);
+                joint.crews(start + 50_000);
+                assert!(!joint.admit(key, start + 50_000, &c, &step));
+                assert!(joint.e.carries[&key].staged.is_some());
+            }
+            // The original recorded end is still in reach, but the
+            // load's current offset no longer brings it to that end.
+            let carry = e.carries.get_mut(&key).unwrap();
+            let last = carry.hoist.unwrap().at;
+            carry.held.as_mut().unwrap().0.x += 1_000_000;
+            if staged {
+                let mut joint = e.joint(&tree, &town.versions);
+                joint.crews(now);
+                assert!(!joint.admit(key, now, &c, &step));
+                assert_eq!(joint.e.joint_held[&key].said, LIFT_STOP);
+                assert_eq!(joint.e.carries[&key].staged.unwrap().sample, last);
+            }
+            e.tick(&tree, &mut c, &mut sim::slots::Slots::new(), &town, now);
+            let carry = &e.carries[&key];
+            assert!(carry.staged.is_none());
+            assert!(carry.lowering());
+            let down = carry.hoist.unwrap();
+            assert_eq!(down.from, last);
+            assert_eq!(down.to, lay);
+            return;
+        }
         let mut joint = e.joint(&tree, &town.versions);
         for at in [start + 50_000, finish, finish + 50_000, finish + 100_000] {
             joint.crews(at);
