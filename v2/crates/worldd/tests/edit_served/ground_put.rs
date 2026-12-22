@@ -588,7 +588,7 @@ fn i9361_observe_edit() {
     let station=1885;
     let case=std::env::var("PROBE").unwrap();
     let real=case.starts_with("wall");
-    let leave=case.starts_with("wait") || real;
+    let leave=case.starts_with("wait") || case=="wall";
     let lower=case=="lower";
     let prep=case=="prep";
     let d = scratch(tag);
@@ -605,6 +605,7 @@ fn i9361_observe_edit() {
     let author = creator(0xe3);
     static_creator(&w, author.0);
     let socket = d.join("s");
+    if leave{short_walker(&w);}
     let server = if real {serve_env(&w,&socket,None,&[])}else{serve_clocked(&w, &socket)};
     server.line("listening ", 120);
     let (_, rules) = served_copy(&w);
@@ -646,7 +647,7 @@ fn i9361_observe_edit() {
         let goal=y.at(-4000,-700);
         y.hands[2].walk_to(y.w.ground,goal);
         let r=socket_end(&mut y.hands[2].s);
-        println!("ENTER {case} {r:?}");
+        println!("ENTER {case} {r:?} {:?}",last_row_in(&logged_all(&y.w),body_of(&y.w,y.w.souls[2])));
         assert_eq!(r.kind,1);
         y.hands[0].send("activity:leave",crew,BTreeMap::new());
         pass(&y.w,Duration::from_millis(500));
@@ -708,4 +709,28 @@ fn i9361_observe_edit() {
     let reply=socket_end(&mut y.hands[0].s);
     assert_eq!(reply.kind,1,"{reply:?}");
     assert!(first.is_none());
+}
+
+fn short_walker(w: &Seeded) {
+    use replica::rules::json;
+    const SHORT_MM:i64=700;
+    let bodies = format!(
+        r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"short","hash":"{}","size":"standard","height":{SHORT_MM},"hover":0}}]}}"#,
+        "31".repeat(32)
+    );
+    std::fs::write(w.dir.join("bodies.json"), bodies).unwrap();
+    let file = w.dir.join("world.json");
+    let mut meta = json::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let json::Value::Obj(top) = &mut meta else {
+        panic!("world")
+    };
+    let (_, json::Value::Arr(rows)) = top.iter_mut().find(|(k, _)| k == "souls").unwrap() else {
+        panic!("souls")
+    };
+    let json::Value::Arr(third) = &mut rows[2] else {
+        panic!("third walker")
+    };
+    assert_eq!(third.len(), 3);
+    third.push(json::Value::s("short"));
+    std::fs::write(file, meta.to_json()).unwrap();
 }
