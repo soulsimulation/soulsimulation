@@ -334,6 +334,7 @@ impl Engine {
         now: Micros,
         station: bool,
     ) -> KeptOff {
+        let time = std::time::Instant::now();
         let c = &b.runner.controller;
         let from = c
             .body(body)
@@ -409,6 +410,12 @@ impl Engine {
                             })
                     })
                     .min_by_key(|w| (apart(w.stood, at), w.body));
+                eprintln!(
+                    "REFUSAL {at:?} time {:?} {} spots blocker {:?}",
+                    time.elapsed(),
+                    points.len(),
+                    by.map(|w| w.body)
+                );
                 return KeptOff {
                     by: by.filter(|w| self.visible_beside(tree, build, w.body)),
                     until: Until::Near(now + STATION_AGAIN, by),
