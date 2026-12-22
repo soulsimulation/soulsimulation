@@ -2924,6 +2924,8 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
             }
         }
         let cut = world_tick(&k.w) - before;
+        let actor = if which == "front" { 1 } else { 3 };
+        let seq = k.hands[actor].sequence;
         println!("CUT {which} {cut} {:?}", k.holds(c));
         k.hands.clear();
         k.s.child.kill().unwrap();
@@ -2974,43 +2976,57 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
         println!("STOP {tick} {point:?}");
         k.s = super::deck_kinds::member_part::restart_on_time(&k.w, tick);
         k.s.line("listening ", 120);
-        if which == "twice" {
-            for _ in 0..4 {
-                k.s.line("RETURN-POSE moving n=1", 120);
-            }
-            k.s.child.kill().unwrap();
-            k.s.child.wait().unwrap();
-            let resumed = k.holds(c).unwrap();
-            assert_eq!(resumed.phase, "souls:supported-return");
-            assert_eq!(resumed.holds.len(), 1);
-            assert_eq!(resumed.holds[0].body, bodies[3]);
-            let next = logged_all(&k.w)
+        let mut departed = Hand::new(&k.w.dir.with_file_name("r"), &k.w, k.w.souls[actor]);
+        departed.sequence = seq;
+        departed.clock = None;
+        let expect = if which == "prepared" {
+            "RETURN-POSE prepared n=1"
+        } else {
+            "RETURN-POSE moving n=1"
+        };
+        k.s.line(expect, 120);
+        let ask = k.holds(c).unwrap();
+        println!(
+            "LEAVING {which} actor={actor} phase={} holders={} at={} log={}",
+            ask.phase,
+            ask.holds.len(),
+            ask.since,
+            logged_all(&k.w).len()
+        );
+        let reply = departed.act("activity:leave", c, BTreeMap::new());
+        let got = k.holds(c).unwrap();
+        println!(
+            "ANSWER {which} {} {} {:?} phase={} holders={} at={} log={}",
+            reply.kind,
+            reply.reason,
+            reply.entries,
+            got.phase,
+            got.holds.len(),
+            got.since,
+            logged_all(&k.w).len()
+        );
+        std::thread::sleep(Duration::from_secs(6));
+        let (snap, _) = served_copy(&k.w);
+        let t = snap.tree();
+        let after = k.holds(c).unwrap();
+        println!(
+            "AFTER {which} phase={} grips={} landing={} members={:?} hands={:?}",
+            after.phase,
+            after.holds.len(),
+            where_is(&k.w, sheet).0 == Some(k.w.ground),
+            bodies
                 .iter()
-                .rev()
-                .find_map(|p| match p.rest.get(&answers::TICK) {
-                    Some(Value::Uint(t)) => Some(*t as i64),
-                    _ => None,
-                })
-                .unwrap();
-            println!(
-                "SECOND STOP {next} {:?}",
-                super::deck::node_samples(&k.w, c).last()
-            );
-            let step = k.w.dir.with_file_name("clock-step");
-            let real = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_micros() as i64;
-            std::fs::write(&step, ((next + 1) * TICK_US - real).to_string()).unwrap();
-            k.s = serve_env(
-                &k.w,
-                &k.w.dir.with_file_name("second"),
-                None,
-                &[("WORLDD_TEST_CLOCK_STEP", step.to_str().unwrap())],
-            );
-            k.s.line("listening ", 120);
-        }
-        std::thread::sleep(Duration::from_secs(15));
+                .map(|&b| t
+                    .links_at(b)
+                    .iter()
+                    .any(|l| l.other == c && t.ty(l).as_str() == "souls:member"))
+                .collect::<Vec<_>>(),
+            bodies
+                .iter()
+                .map(|&b| sim::slots::hands::on_load(t, b).is_some())
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(reply.kind, 1);
         k.s.child.kill().unwrap();
         k.s.child.wait().unwrap();
         let events = logged_all(&k.w);

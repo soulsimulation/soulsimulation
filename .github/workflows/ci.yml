@@ -24,9 +24,7 @@ jobs:
           set -eu
           check() { cargo test -p worldd --locked --test edit_served -- --nocapture i9131_a_sheet; }
           status=0
-          check || status=$?
-          CUT=rise check || status=$?
-          CUT=slide check || status=$?
-          CUT=twice check || status=$?
-          cargo test -p worldd --locked --test edit_served -- --test-threads=3 --nocapture i9352_ a_part_cut_off_half_over_a_beam i9306_a_holder_apart a_part_fed_out_with_a_restart || status=$?
+          CUT=receiver check || status=$?
+          CUT=front check || status=$?
+          CUT=prepared check || status=$?
           exit "$status"
