@@ -4870,7 +4870,7 @@ impl Assembly {
             .collect();
         let clear = |at| {
             if let Some(w) = world {
-                w.record.seat();
+                w.record.site_boxes();
             }
             sim::ground::scene::cut_at(
                 tree,
@@ -4972,7 +4972,7 @@ impl Assembly {
         // #9186: where the set-in would be admitted, or [`SEARCHING`] while the search goes on.
         let things = std::cell::OnceCell::new();
         let things = || -> &Vec<AtRest> { things.get_or_init(|| at_rest(tree, ground)) };
-        let seat = || {
+        let site_boxes = || {
             let boxes = sim::ground::scene::site_boxes(
                 tree,
                 gh,
@@ -4990,7 +4990,7 @@ impl Assembly {
                 inputs.get_or_init(|| search::Current {
                     world,
                     tree,
-                    seat: &seat,
+                    site_boxes: &site_boxes,
                     things: &things,
                     request: search::Request {
                         ground,
@@ -5008,7 +5008,7 @@ impl Assembly {
                             let n = tree.node(tree.handle(id)?)?;
                             Some((n.parent(), n.slot(), n.place()))
                         }),
-                        seat: (place, seat_turn),
+                        placement: (place, seat_turn),
                     },
                 })
             })
@@ -11584,7 +11584,7 @@ mod tests {
             let current = search::Current {
                 world: &world,
                 tree: &w.tree,
-                seat: &|| Some(vec![]),
+                site_boxes: &|| Some(vec![]),
                 things: &|| &things,
                 request: search::Request {
                     ground: w.ground,
@@ -11599,7 +11599,7 @@ mod tests {
                     sizes: vec![sizes(w.bodies[0])],
                     kinds: ("part".into(), "goal".into()),
                     frames: [None; 2],
-                    seat: hunt.end,
+                    placement: hunt.end,
                 },
             };
             let sought = Sought {

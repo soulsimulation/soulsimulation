@@ -9,6 +9,8 @@ use sim::mover::Surface;
 use std::cell::Cell;
 
 type Area = [i64; 4];
+type FrameState = (Option<Id>, Option<u64>, Option<replica::tree::Place>);
+type Obstacle = (Id, bool, usize, Vec<BoxAt>);
 type BoxAt = ([[i64; 2]; 4], [i64; 2]);
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -35,7 +37,7 @@ struct Areas {
     sweep: Region,
     bearing: Region,
     loose: Region,
-    seat: bool,
+    site_boxes: bool,
     uncertain: bool,
 }
 
@@ -91,8 +93,8 @@ impl Recording {
         });
     }
 
-    pub(super) fn seat(&self) {
-        self.note(|a| a.seat = true);
+    pub(super) fn site_boxes(&self) {
+        self.note(|a| a.site_boxes = true);
     }
 
     pub(super) fn obstacle(&self, why: &Unfed, feed: &Feed<Tree>) {
@@ -136,8 +138,8 @@ pub(super) struct Request {
     pub floor: i64,
     pub sizes: Vec<(Option<Size>, bool)>,
     pub kinds: (String, String),
-    pub frames: [Option<(Option<Id>, Option<u64>, Option<replica::tree::Place>)>; 2],
-    pub seat: (Vec3, Quat),
+    pub frames: [Option<FrameState>; 2],
+    pub placement: (Vec3, Quat),
 }
 
 pub(super) struct Current<'a, 'w> {
@@ -145,7 +147,7 @@ pub(super) struct Current<'a, 'w> {
     pub tree: &'a Tree,
     pub request: Request,
     pub things: &'a dyn Fn() -> &'a Vec<AtRest>,
-    pub seat: &'a dyn Fn() -> Option<Vec<BoxAt>>,
+    pub site_boxes: &'a dyn Fn() -> Option<Vec<BoxAt>>,
 }
 
 impl Current<'_, '_> {
@@ -162,8 +164,8 @@ pub(super) struct Evidence {
     surfaces: Vec<(Size, Surface)>,
     fixed: Option<Fixed>,
     installed: Option<Fixed>,
-    things: Option<Vec<(Id, bool, usize, Vec<BoxAt>)>>,
-    seat: Option<Vec<BoxAt>>,
+    things: Option<Vec<Obstacle>>,
+    site_boxes: Option<Vec<BoxAt>>,
     mixed: bool,
 }
 
@@ -195,7 +197,7 @@ impl Evidence {
         self.area.sweep.merge(area.sweep);
         self.area.bearing.merge(area.bearing);
         self.area.loose.merge(area.loose);
-        self.area.seat |= area.seat;
+        self.area.site_boxes |= area.site_boxes;
     }
 
     pub fn reusable(&mut self, c: &Current<'_, '_>) -> bool {
@@ -256,11 +258,11 @@ impl Evidence {
                 return false;
             }
         }
-        if a.seat {
-            let Some(now) = (c.seat)() else {
+        if a.site_boxes {
+            let Some(now) = (c.site_boxes)() else {
                 return false;
             };
-            if *self.seat.get_or_insert_with(|| now.clone()) != now {
+            if *self.site_boxes.get_or_insert_with(|| now.clone()) != now {
                 return false;
             }
         }
