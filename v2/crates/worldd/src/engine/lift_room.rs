@@ -243,12 +243,12 @@ mod tests {
             let up = Carry::straight_up(from, hands);
             let way = [from, up];
             if beside {
-                let crew = [0, 1].map(|k| sim::activity::carry::clear::Stands {
-                    body: id(k as u64 + 1),
-                    feet: feet[k],
-                    radius: Build::STANDARD.size.radius_mm(),
-                    height: Build::STANDARD.height_mm * 1000,
-                });
+                let ends = [0, 1].map(|k| (id(k as u64 + 1), feet[k]));
+                let crew = super::super::holders_stand(&c, ends.iter());
+                assert_eq!(crew.len(), 2);
+                for holder in &crew {
+                    assert_eq!((holder.radius, holder.height), (280_000, 1_750_000));
+                }
                 let met = sim::activity::carry::clear::meets(&load, &way, &crew).unwrap();
                 assert_eq!(met, None, "no deeper into its carriers straight up");
                 others_clear(tree, &c, ground, &load, way, &crew, None, 0)
