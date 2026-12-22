@@ -330,6 +330,9 @@ pub struct LiftClock {
     // Height of the floor used to choose the rest. Hoist::floor is
     // the lowest *corner*, which may be on top of a removable support.
     ground: Option<i64>,
+    /// The descent now targets a rest other than the original one.
+    /// Its old landing judgment cannot authorize an emergency write.
+    pub changed_rest: bool,
     // A tilted recovery has no verified level lay to return to (#9359).
     // Preserve the admitted height only while its support stays put.
     tilted_top: Option<i64>,
@@ -441,6 +444,11 @@ pub fn across_then_down(
     (t0, t1): (Micros, Micros),
     at: Micros,
 ) -> R<(Vec3, Quat)> {
+    // A forced last retirement can finish both legs in the same
+    // tick. Its last sample must agree with the transfer.
+    if at >= t1 {
+        return Ok(to);
+    }
     let (a, b) = (from.0, to.0);
     let across = (i128::from(b.x - a.x).pow(2) + i128::from(b.z - a.z).pow(2)).isqrt();
     if across == 0 {
@@ -2012,6 +2020,20 @@ impl Fixed {
         out
     }
 
+    /// All material indexed in cells touched by a closed rectangle, in encounter order.
+    /// Reading the box bounds avoids enumerating every cell of a long, diagonal journey.
+    pub fn in_cells(&self, area: [i64; 4]) -> impl Iterator<Item = (Quad, [i64; 2])> + '_ {
+        let cells = area.map(|x| x.div_euclid(CELL));
+        self.quads
+            .iter()
+            .copied()
+            .zip(self.heights.iter().copied())
+            .filter(move |(q, _)| {
+                let b = bounds(q).map(|x| x.div_euclid(CELL));
+                (0..2).all(|i| b[i] <= cells[i + 2] && cells[i] <= b[i + 2])
+            })
+    }
+
     /// The indices of the outlines indexed in the cells that meet the box `b`, each once.
     fn near(&self, b: [i64; 4]) -> BTreeSet<usize> {
         let mut seen = BTreeSet::new();
@@ -3200,7 +3222,7 @@ impl Carry {
         self.write(tree, at, entries)
     }
 
-    /// Leaves the board where the carry holds it now (its last sample, or `here`), on `node` and out of the crew, under
+    /// Uses the ordinary carrying track (its last sample, or `here`), on `node` and out of the crew, under
     /// the transfer id `transfer` (#7270: a load whose carrier is gone, with no clear ground to set it down on): one
     /// change of parent, no track, nothing under it.
     pub fn leave_held(
@@ -3217,6 +3239,38 @@ impl Carry {
         // Where it would rest were what is under it this high: its middle `above` the node, `rest` over that.
         let c = Vec3::new(c.x, c.y + self.load.above - self.load.rest, c.z);
         let (position, orientation) = self.load.resting(c, q)?;
+        let entries = self.put_entries(tree, node, position, orientation, transfer)?;
+        self.write(tree, at, entries)
+    }
+
+    /// A forced departure during an admitted descent leaves the load at
+    /// the last lowering sample. The ordinary track can be a storey away.
+    pub fn leave_lowering(&mut self, tree: &mut Tree, at: Micros, node: Id, transfer: Id) -> R<()> {
+        let Some((c, q)) = self.hoist.filter(|_| self.lowering()).map(|h| h.at) else {
+            return refuse("carry.landing-state", "no lowering on the retiring crew");
+        };
+        let [_, x, _, z] = q.parts();
+        let (position, orientation) = if x != 0 || z != 0 {
+            // The slot's offset turns with the node. A vertical offset
+            // in the ground frame would move the load on transfer.
+            let Some(slot) = tree
+                .handle(self.board)
+                .and_then(|h| tree.node(h))
+                .filter(|n| n.parent() == Some(self.activity) && n.slot() == Some(SLOT))
+                .and_then(|n| n.place())
+            else {
+                return refuse("carry.landing-state", "no held pose on the retiring crew");
+            };
+            let offset = q.rotate(slot.position).map_err(pose_refusal)?;
+            (
+                c.plus(offset).map_err(pose_refusal)?,
+                q.then(slot.orientation).map_err(pose_refusal)?,
+            )
+        } else {
+            // A level crew holds the middle directly above its node.
+            let c = Vec3::new(c.x, c.y + self.load.above - self.load.rest, c.z);
+            self.load.resting(c, q)?
+        };
         let entries = self.put_entries(tree, node, position, orientation, transfer)?;
         self.write(tree, at, entries)
     }
@@ -3489,6 +3543,20 @@ impl Carry {
         Ok(shift)
     }
 
+    /// The last written pose and the floor under this descent. A
+    /// forced retire can lose its final holder between samples.
+    pub fn lowering_here(&self) -> Option<((Vec3, Quat), Option<i64>)> {
+        let h = self.hoist.filter(|h| h.phase != Phase::Lift)?;
+        Some((h.at, Some(h.clock.ground?)))
+    }
+
+    /// A track reconstructed from a tilted node alone still lacks a
+    /// verified stable support (#9359). A lift reversing onto its own
+    /// recorded lay is different, even if the crew frame turns.
+    pub fn unverified_tilted_rest(&self) -> bool {
+        self.hoist.is_some_and(|h| h.clock.tilted_top.is_some())
+    }
+
     /// A visible hold ends with a fresh statement of the track times.
     pub fn descent_waiting(&self) -> bool {
         self.hoist
@@ -3516,6 +3584,7 @@ impl Carry {
             // A turn can extend only at its old end. Its last checked
             // sample is due now and is the new leg's first sample.
             h.from = if h.at.1 == h.to.1 { h.at } else { h.to };
+            h.clock.changed_rest = true;
             h.to.0.y += shift;
             h.rest.1.y += shift;
             h.floor += shift;
@@ -4405,6 +4474,19 @@ impl Carry {
         rests: impl Fn(&Quad, [i64; 2]) -> bool,
         most: usize,
     ) -> R<Vec<Xz>> {
+        self.accepted_asides(here, fixed, bodies, |_, q, band| rests(q, band), most)
+    }
+
+    /// As [`Carry::clear_asides`], allowing a caller to check a
+    /// candidate's actual transfer before looking for the next one.
+    pub fn accepted_asides(
+        &self,
+        here: Option<((Vec3, Quat), Option<i64>)>,
+        fixed: &Fixed,
+        bodies: impl Fn(&Quad) -> BTreeSet<Id>,
+        rests: impl FnMut(Xz, &Quad, [i64; 2]) -> bool,
+        most: usize,
+    ) -> R<Vec<Xz>> {
         self.asides_within(
             here,
             fixed,
@@ -4424,7 +4506,14 @@ impl Carry {
         rests: impl Fn(&Quad, [i64; 2]) -> bool,
         most: usize,
     ) -> R<Vec<Xz>> {
-        self.asides_within(None, fixed, bodies, rests, most, 100_000)
+        self.asides_within(
+            None,
+            fixed,
+            bodies,
+            |_, q, band| rests(q, band),
+            most,
+            100_000,
+        )
     }
 
     fn asides_within(
@@ -4432,7 +4521,7 @@ impl Carry {
         here: Option<((Vec3, Quat), Option<i64>)>,
         fixed: &Fixed,
         bodies: impl Fn(&Quad) -> BTreeSet<Id>,
-        rests: impl Fn(&Quad, [i64; 2]) -> bool,
+        mut rests: impl FnMut(Xz, &Quad, [i64; 2]) -> bool,
         most: usize,
         far: i64,
     ) -> R<Vec<Xz>> {
@@ -4515,7 +4604,7 @@ impl Carry {
                     i128::from(edge[0]) * i128::from(d[1]) == i128::from(edge[1]) * i128::from(d[0])
                         || free(&strip)
                 });
-                if clear && rests(&target, below) {
+                if clear && rests(d, &target, below) {
                     found.push(d);
                     if found.len() >= most {
                         return Ok(found);

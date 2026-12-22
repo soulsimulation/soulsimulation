@@ -1883,6 +1883,8 @@ pub fn state_hash_kept(
 }
 
 struct Open {
+    /// #9373: the exact join that admitted this leave, until first dispatch in this tick.
+    private_leave: Option<Box<(Id, Id)>>,
     actor: Actor,
     key: Vec<u8>,
     sequence: u64,
@@ -4614,6 +4616,7 @@ impl Clock {
         // starts, a move and an engine act go on to their own hiding rule (the runner's and the walk's answer for a
         // thing not in the world; an engine act that reaches here lets go, which is never refused); any other path
         // answers here as for a thing not in the world.
+        let mut private_leave = None;
         match self.private_to(&intent, actor, body).filter(|_| uses) {
             None => {}
             Some(Private::Hidden(gone)) => {
@@ -4640,16 +4643,25 @@ impl Clock {
                 }
             }
             Some(Private::Seen) => {
-                let a = self.refusal(actor, sequence, "object.private");
-                return self.answered_as(
-                    check,
-                    key,
-                    sequence,
-                    None,
-                    None,
-                    &a,
-                    (vec![reply], stamps),
-                );
+                // Access to a plan can change after joining. A Soul still owns its
+                // departure. A generic reopened request has no proof of which join
+                // was meant. Parked departures resume from their own rows instead.
+                if let (Actor::Soul(_), Taken::Engine(a), None) = (actor, &taken, reopened)
+                    && let Some(join) = self.engine.as_ref().and_then(|e| e.leave_join(a))
+                {
+                    private_leave = Some(Box::new(join));
+                } else {
+                    let a = self.refusal(actor, sequence, "object.private");
+                    return self.answered_as(
+                        check,
+                        key,
+                        sequence,
+                        None,
+                        None,
+                        &a,
+                        (vec![reply], stamps),
+                    );
+                }
             }
         }
         if reopened.is_none() {
@@ -4706,6 +4718,7 @@ impl Clock {
         self.open.insert(
             id,
             Open {
+                private_leave,
                 actor,
                 key,
                 sequence,
@@ -5225,6 +5238,7 @@ impl Clock {
             // #7353: a landing judged only: its guard's verdict, against the bodies as they stand now, goes back to the
             // engine and nothing is written. Clear unless a body is in its way; stale, asked again.
             if r.step == crate::assembly::Step::Probe {
+                let mut proof = None;
                 let answer = match &mut checked {
                     Ok(Some(pm)) => {
                         kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
@@ -5232,7 +5246,22 @@ impl Clock {
                             let mut bodies =
                                 buildsafe::judged(pm.souls.clone(), &buildsafe::moving(b));
                             bodies.retain(|w| !pm.holders.contains(&w.body));
-                            pm.judge(&bodies, &b.classes())
+                            let classes = b.classes();
+                            let result = pm.judge(&bodies, &classes);
+                            if matches!(&result, Ok(v) if v.is_empty())
+                                && let Some(m) = &pm.maps
+                                && pm
+                                    .ground_check
+                                    .is_some_and(|c| self.ground_writes.current(c).is_ok())
+                            {
+                                proof = Some(engine::LandingProof {
+                                    basis: Arc::clone(&m.before),
+                                    judged: bodies,
+                                    classes,
+                                    unmapped: self.ground_writes.unmapped,
+                                });
+                            }
+                            result
                         });
                         match verdict {
                             Ok(v) if !v.is_empty() => Some(Err(v)),
@@ -5255,7 +5284,7 @@ impl Clock {
                     }
                 };
                 if let Some(e) = self.engine.as_mut() {
-                    e.probe_answered(&r, answer, now);
+                    e.probe_answered(&r, answer, proof, now);
                 }
                 continue;
             }
@@ -5265,7 +5294,7 @@ impl Clock {
                 && self
                     .engine
                     .as_mut()
-                    .is_some_and(|e| e.landing_changed(self.replica.tree(), r.activity))
+                    .is_none_or(|e| e.landing_changed(self.replica.tree(), &r))
             {
                 if let Ok(Some(pm)) = &mut checked {
                     kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
@@ -5435,11 +5464,9 @@ impl Clock {
                 && done
                     .as_ref()
                     .is_err_and(|e| e.name == "carry.lowering-occupied")
-                && self
-                    .engine
-                    .as_mut()
-                    .is_some_and(|e| e.resume_landing(r.activity))
+                && let Some(e) = self.engine.as_mut()
             {
+                e.resume_landing(&r);
                 continue;
             }
             let written = done.is_ok();
@@ -6235,6 +6262,7 @@ impl Clock {
         self.open.insert(
             id,
             Open {
+                private_leave: None,
                 actor,
                 key,
                 sequence,
@@ -6972,8 +7000,9 @@ impl Clock {
             // And every activity it is in, as a leave (0.135 A2): its partners are not left holding with a ghost.
             if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {
                 leaving = e.retiring(
-                    self.replica.tree(),
-                    &mut b.runner.controller,
+                    &self.replica,
+                    b,
+                    self.ground_writes.unmapped,
                     body,
                     id,
                     soul,
@@ -8965,10 +8994,23 @@ impl Clock {
         }
         acts.append(&mut self.engine_acts);
         for a in acts {
-            let Some(o) = self.open.get(&a.id) else {
+            let Some(o) = self.open.get_mut(&a.id) else {
                 continue;
             };
             let (actor, sequence) = (o.actor, o.sequence);
+            // Earlier acts in the same tick may have replaced the join. Never
+            // let an old leave release a new member. From here on the engine
+            // owns the usual safe checkpoint and any parked answer.
+            if let Some(join) = o.private_leave.take()
+                && (self.engine.as_ref().and_then(|e| e.leave_join(&a)) != Some(*join)
+                    || self
+                        .life
+                        .as_ref()
+                        .is_some_and(|l| l.life.body_of(a.soul) != Some(a.body)))
+            {
+                self.end(a.id, |c| c.refusal(actor, sequence, "act.not-written"));
+                continue;
+            }
             // #8921: the hiding rule asked again as the act runs: a held act run again, or a lift whose way came back,
             // may name a thing shut away since its intake. It ends as not there, as at intake; nothing it names has
             // moved, and the way it waited for is dropped.
@@ -12392,6 +12434,7 @@ pub fn start<S: Storage + 'static>(
         resumed_open.insert(
             pending.intent,
             Open {
+                private_leave: None,
                 actor: request.actor,
                 key: pending.key,
                 sequence,
@@ -14143,6 +14186,11 @@ fn edit_checker(
                                     }
                                     let mut ground_check =
                                         ground_put_clear(&copy, t.ground, &r, &p)?;
+                                    if r.step == crate::assembly::Step::Probe {
+                                        // The same mapless landing that supersedes
+                                        // a ground put can invalidate this probe.
+                                        ground_check = Some(GroundCheck::Put(copy.version()));
+                                    }
                                     let p = Arc::new(p);
                                     let refused = |e: Refused| Refusal {
                                         name: e.name,

@@ -1650,3 +1650,6 @@ fn i8774_a_soul_under_a_held_load_walks_off_and_does_not_come_back_under_it() {
 
 #[path = "ground_put.rs"]
 mod ground_put;
+
+#[path = "lowering.rs"]
+mod lowering;
