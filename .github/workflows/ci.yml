@@ -28,9 +28,9 @@ jobs:
           mkdir -p ../.local
           cargo test -p worldd --locked --release --test edit_served --no-run
           rc=0
-          for scenario in 'fixed 1 control' 'pallet 1 control' 'fixed 1 100' 'fixed 10 360' 'pallet 1 70' 'pallet 10 320'; do
-            read -r CASE COUNT CLEAR_AT <<< "$scenario"
-            export CASE COUNT CLEAR_AT
+          for scenario in 'fixed 1 control active' 'fixed 1 control idle' 'fixed 1 25 idle' 'fixed 10 360 idle' 'pallet 10 320 idle'; do
+            read -r CASE COUNT CLEAR_AT SHADE <<< "$scenario"
+            export CASE COUNT CLEAR_AT SHADE
             echo "TRIAL $scenario"
             SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --exact ten_crews::i9329_does_a_search_observe_a_removed_obstacle >../.local/measure 2>&1 || rc=1
             grep -E '^(CHECK |test result|thread |error|did not seat|already answered)' ../.local/measure

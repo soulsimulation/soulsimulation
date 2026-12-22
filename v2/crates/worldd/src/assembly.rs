@@ -6403,6 +6403,46 @@ impl Assembly {
         let activity_tick = now / 50_000;
         if same && s.found.is_none() && !s.count.changed && s.reads != reads() {
             s.count.changed = true;
+            if let (Some(prev), Some(next)) = (&s.reads, reads()) {
+                let geometry = |r: &Reads| {
+                    r.fixed
+                        .as_ref()
+                        .map(|f| {
+                            f.quads
+                                .iter()
+                                .copied()
+                                .zip(f.heights.iter().copied())
+                                .collect::<std::collections::BTreeSet<_>>()
+                        })
+                        .unwrap_or_default()
+                };
+                let old = geometry(prev);
+                let new = geometry(&next);
+                let delta: Vec<_> = old.symmetric_difference(&new).collect();
+                let centre = s.sought.end.0;
+                let nearest = delta
+                    .iter()
+                    .map(|(ring, _)| {
+                        let axis = |n: usize, goal: i64| {
+                            let lo = ring.iter().map(|p| p[n]).min().unwrap();
+                            let hi = ring.iter().map(|p| p[n]).max().unwrap();
+                            i128::from(goal.clamp(lo, hi) - goal).pow(2)
+                        };
+                        (axis(0, centre.x) + axis(1, centre.z)).isqrt() / 1000
+                    })
+                    .min();
+                eprintln!(
+                    "CHECK geometry {} {} ground {}->{} carriers_changed {} fixed_changed {} delta {} nearest_mm {:?}",
+                    show(activity),
+                    activity_tick,
+                    prev.ground,
+                    next.ground,
+                    prev.carriers != next.carriers,
+                    prev.fixed != next.fixed,
+                    delta.len(),
+                    nearest
+                );
+            }
             eprintln!(
                 "CHECK drift {} {} {} {}",
                 show(activity),

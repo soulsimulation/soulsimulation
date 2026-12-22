@@ -204,9 +204,13 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
         join(5 + 2 * n, *build);
         join(6 + 2 * n, *build);
     }
-    for k in 0..4 {
-        join(k, going);
+    let idle = std::env::var("SHADE").as_deref() == Ok("idle");
+    if !idle {
+        for k in 0..4 {
+            join(k, going);
+        }
     }
+
     let from = world_tick(&w);
 
     // Until the going build is done and every other has said why it waits.
@@ -373,7 +377,7 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                 }
             }
         }
-        if seat.is_some() || (done.is_some() && waits.iter().all(Option::is_some)) {
+        if seat.is_some() || ((idle || done.is_some()) && waits.iter().all(Option::is_some)) {
             break;
         }
     }
