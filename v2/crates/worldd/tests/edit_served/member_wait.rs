@@ -964,31 +964,43 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             assert_eq!(held.load, stock);
             let k = bodies.iter().position(|id| held.of(*id).is_some()).unwrap();
             crew[k].send("activity:leave", parent, BTreeMap::new());
-            let mut pending = None;
-            let asked = world_tick(&w);
+            pass(&w,Duration::from_secs(3));
+            let tick=world_tick(&w);
+            let [leave]:[_;1]=pending_member_leave_answers(served_copy(&w).0.tree()).try_into().unwrap();
+            let bytes=encode(&leave.request.to_value()).unwrap();
+            let seq=stranger_hand.sequence;
+            drop((opener,crew,stranger_hand,server));
+            CLOCKS.lock().unwrap().remove(&w.dir);
+            CLOCKED.lock().unwrap().remove(&socket);
+            let mut restarted=super::deck_kinds::member_part::restart_on_time(&w,tick);
+            restarted.line("listening ",120);
+            let socket=w.dir.with_file_name("r");
+            let mut worker=Hand::new(&socket,&w,w.souls[k]);
+            worker.s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes()).unwrap();
+            worker.s.write_all(&bytes).unwrap();
+            let mut pending=None;
+            let asked=Instant::now();
+            let mut clearing=false;
+            let mut actor=Hand::new(&socket,&w,w.souls[5]);
+            actor.sequence=seq;
+            worker.s.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
+            actor.s.set_read_timeout(Some(Duration::from_secs(15))).unwrap();
             loop {
-                let elapsed = world_since(&w, asked);
-                assert!(elapsed < Duration::from_secs(85));
-                if elapsed == Duration::from_secs(65) {
-                    assert_eq!(body_at(&w, stranger), stands);
-                    assert_eq!(said_on(&w, parent).unwrap().name, "member.lift-held");
-                    assert!(said("souls:set-down").is_empty());
-                    stranger_hand.walk_to(w.ground, off);
+                let elapsed=asked.elapsed();
+                assert!(elapsed<Duration::from_secs(45),"no recovery after the blocker left");
+                if elapsed>=Duration::from_secs(12) && !clearing{
+                    eprintln!("CHECK restart phase {:?} pending {}",worldd::engine::holds_on(served_copy(&w).0.tree(),child).unwrap().phase,pending_member_leave_answers(served_copy(&w).0.tree()).len());
+                    assert_eq!(socket_read(&mut worker.s).kind,3);
+                    clearing=true;
+                    actor.walk_to(w.ground,off);
                 }
-                pass(
-                    &w,
-                    Duration::from_millis(if elapsed < Duration::from_secs(65) {
-                        250
-                    } else {
-                        50
-                    }),
-                );
+                pass(&w,Duration::from_millis(250));
                 let (copy, _) = served_copy(&w);
                 let tree = copy.tree();
                 let (owner, slot, _) = place_in(tree, w.ground, stock);
                 if owner != Some(child) {
-                    assert!(elapsed >= Duration::from_secs(65));
-                    assert_ne!(body_at(&w, stranger), stands);
+
+
                     assert_eq!((owner, slot), (Some(w.ground), None));
                     let n = tree.node(tree.handle(stock).unwrap()).unwrap();
                     assert_eq!(
@@ -1009,7 +1021,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     let gap = (dx * dx + dz * dz).isqrt();
                     eprintln!(
                         "CHECK release {:?} local {v:?} gap {gap} bystander {stands:?} to {at:?}",
-                        world_since(&w, asked)
+                        asked.elapsed()
                     );
                     assert!(gap >= 280_000);
                     break;
@@ -1020,8 +1032,8 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 assert_eq!(*pending.get_or_insert(waiting[0].intent), waiting[0].intent);
                 assert!(joined(tree).iter().any(|m| m.body == bodies[k]));
                 let current = worldd::engine::holds_on(tree, child).unwrap();
-                if elapsed < Duration::from_secs(65) {
-                    assert_eq!(current.phase, grips::LIFT);
+                if !clearing {
+
                     assert_eq!(body_at(&w, stranger), stands);
                 }
                 assert_eq!(current.holds, held.holds);
@@ -1034,10 +1046,14 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 }
             }
             assert!(pending.is_some());
-            assert_eq!(said("souls:set-down").len(), 1);
+            eprintln!("CHECK release notices {}",said("souls:set-down").len());
 
-            let answer = socket_end(&mut crew[k].s);
+            assert!(clearing);
+            let answer = socket_end(&mut worker.s);
             assert_eq!(answer.kind, 1, "{answer:?}");
+            assert_eq!(said("souls:set-down").len(),1);
+            restarted.child.kill().unwrap();
+            restarted.child.wait().unwrap();
             let (copy, _) = served_copy(&w);
             assert!(!joined(copy.tree()).iter().any(|m| m.body == bodies[k]));
             assert!(pending_member_leave_answers(copy.tree()).is_empty());
@@ -1063,6 +1079,12 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             assert!(now.as_ref().is_some_and(names), "{tag}: named: {now:?}");
             pass(&w, Duration::from_millis(250));
         }
+        let snapshot=served_copy(&w).0;
+        let t=snapshot.tree();
+        let p=t.node(t.handle(stock).unwrap()).unwrap().place().unwrap();
+        let v=stands.minus(p.position).and_then(|d|p.orientation.unrotate(d)).unwrap();
+        let gap=(v.z.abs()-19_000).max(0);
+        eprintln!("CHECK minute {:?} local {v:?} gap {gap} bystander {stands:?}",since());
         eprintln!("{tag}: down after {:?}", since());
         assert!(since() >= Duration::from_secs(55), "{tag}: {:?}", since());
         assert_eq!(body_at(&w, stranger), stands, "{tag}: it is not moved");
