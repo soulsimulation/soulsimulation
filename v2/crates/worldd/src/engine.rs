@@ -2543,6 +2543,23 @@ fn met_words(fixed: &Fixed, m: &Material, k: usize) -> String {
     }
 }
 
+/// #9353: an optional straight step can finish before the unseat commits.
+/// Check the same assigned hands at both ends of the walk against both
+/// ends of the straight transfer. Any intermediate difference is a convex
+/// combination of these four offsets, regardless of the two speeds.
+fn ends_reach(t: &crate::assembly::Taken, old: [(Id, Vec3); 2]) -> bool {
+    let mut before = t.carriers.clone();
+    for c in &mut before {
+        if let Some((_, feet)) = old.iter().find(|(body, _)| *body == c.body) {
+            c.feet = *feet;
+        }
+    }
+    [t.from, t.to].into_iter().all(|at| {
+        crate::assembly::out_of_reach(&before, at).is_ok()
+            && crate::assembly::out_of_reach(&t.carriers, at).is_ok()
+    })
+}
+
 /// The way of a seated part out of its place into its crew's hands, judged before anything is written (#8511,
 /// `sim::assembly`): `taken` as the unseat would take it, the part held at `slot` in its crew's node. Its track is
 /// swept against the ground's boxes and every other part seated in its assembly; the one reach test is
@@ -2607,6 +2624,7 @@ fn way_out(
     load: &Load,
     taken: &crate::assembly::Taken,
     slot: (Vec3, replica::pose::Quat),
+    joined_take: bool,
 ) -> R<sim::assembly::Way> {
     let held = load.held_at(slot.0, slot.1)?;
     let floor = taken.to.0.y - held.carried;
@@ -2638,6 +2656,13 @@ fn way_out(
                     "goes straight: its planned way out over what is in the way is not taken here"
                 }
             };
+            if joined_take {
+                return Err(crate::assembly::way_blocked(
+                    None,
+                    format!("{} needs a different way out", show(part)),
+                )
+                .refusal);
+            }
             crate::assembly::way_unclear("out", part, words);
             return Ok(sim::assembly::Way {
                 legs: vec![taken.to],
@@ -2678,7 +2703,7 @@ fn way_out(
     };
     // Until a part can be fed out with its crew walking beside it ([`crate::assembly::way_refuses`]): as before,
     // straight, and the world says so.
-    if !crate::assembly::way_refuses() {
+    if !joined_take && !crate::assembly::way_refuses() {
         crate::assembly::way_unclear("out", part, &words);
         return Ok(sim::assembly::Way {
             legs: vec![taken.to],
@@ -5144,6 +5169,11 @@ impl Engine {
                     (Verb::Put, Some(t)) => self.reaches(&tree, c, slots, t),
                     _ => Vec::new(),
                 };
+                let joined_take = a.verb == Verb::Unseat
+                    && a.target
+                        .and_then(|crew| steps::member_parent(&tree, crew))
+                        .and_then(|parent| tree.node(tree.handle(parent)?))
+                        .is_some_and(|n| self.member_takes_apart(n.kind()));
                 let asm = self
                     .asm
                     .as_mut()
@@ -5742,13 +5772,17 @@ impl Engine {
                                         }
                                     };
                                     let busy = c.carried(front) || c.carried(back);
+                                    let original = [(front, f), (back, k)];
                                     let ([f, k], walks) = crate::assembly::unseat_ends(
                                         [(front, f), (back, k)],
                                         walks,
                                         busy,
                                         &mut |[f, k]| {
-                                            crew_at(f, k)
-                                                .is_some_and(|crew| check((f, k), &crew).is_ok())
+                                            crew_at(f, k).is_some_and(|crew| {
+                                                check((f, k), &crew).is_ok_and(|(t, _)| {
+                                                    !joined_take || ends_reach(&t, original)
+                                                })
+                                            })
                                         },
                                     );
                                     out = walks;
@@ -5848,7 +5882,7 @@ impl Engine {
                     // #9169: each carrier reaches its grip where the part is seated before it moves; one who does
                     // not is told where to stand, as a take tells it.
                     if a.verb == Verb::Unseat
-                        && crate::assembly::way_refuses()
+                        && (joined_take || crate::assembly::way_refuses())
                         && fed_out.is_none()
                         && let Some((body, o)) = off_seat(&check, front, back)
                     {
@@ -5910,6 +5944,9 @@ impl Engine {
                         self.told = t.place;
                         return Err(t.refusal);
                     }
+                    if joined_take && fed_out.is_none() {
+                        crate::assembly::out_of_reach(&check.carriers, check.from)?;
+                    }
                     // #8511: a seated part leaves its place on a way clear of installed material, or stays seated.
                     self.ways_out.remove(&activity);
                     let (mut off_middle, mut planned_out) = (false, None);
@@ -5932,6 +5969,7 @@ impl Engine {
                             l,
                             &check,
                             slot,
+                            joined_take,
                         ) {
                             Ok(way) => way,
                             // #9169: no clear way from where its crew stands, and it is fed out from elsewhere:
