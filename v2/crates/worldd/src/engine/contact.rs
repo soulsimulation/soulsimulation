@@ -48,9 +48,11 @@ fn standing(c: &Controller, id: Id, ground: Id) -> Option<(Id, Pose, Build)> {
 impl Engine {
     pub(super) fn retain_contacts(&mut self, tree: &Tree, c: &Controller) {
         self.offset_contacts.retain(|a, pair| {
-            self.carries
-                .get(a)
-                .is_some_and(|carry| pair.unchanged(tree, c, carry))
+            self.activities.holder(pair.remaining.body) == Some(*a)
+                && self
+                    .carries
+                    .get(a)
+                    .is_some_and(|carry| pair.unchanged(tree, c, carry))
         });
     }
 }
@@ -122,6 +124,8 @@ impl Contacts {
     // coming back to the same spot cannot restore this evidence.
     fn unchanged(&self, tree: &Tree, c: &Controller, carry: &Carry) -> bool {
         self.still_here(c)
+            && sim::slots::hands::on_load(tree, self.remaining.body)
+                .is_some_and(|x| x.activity == carry.activity && x.load == self.board)
             && holds_on(tree, carry.activity).is_some_and(|h| {
                 h.load == carry.board
                     && h.phase == grips::CARRY
@@ -137,7 +141,9 @@ impl Contacts {
         let Some(&(_, p, b)) = self.original.iter().find(|r| r.0 == id) else {
             return false;
         };
-        if h.from != self.start
+        if h.phase != sim::activity::carry::Phase::Release("souls:partner-left")
+            || !h.clock.offset_release
+            || h.from != self.start
             || h.to.1 != h.from.1
             || h.at.1 != h.from.1
             || h.at.0.y != h.from.0.y
@@ -162,11 +168,16 @@ impl Contacts {
 // feet to this rectangle is constant or grows. This also covers integer
 // interpolation and the first few samples sliding along an end face.
 fn opens(s: &Solid, p: Vec3, b: Build, [dx, dz]: [i64; 2]) -> bool {
-    if (dx == 0) == (dz == 0) || p.y >= s.y1 || s.y0 >= p.y + b.height_mm * 1000 || s.y0 >= s.y1 {
+    if (dx == 0) == (dz == 0)
+        || p.y >= s.y1
+        || i128::from(s.y0) >= i128::from(p.y) + i128::from(b.height_mm) * 1000
+        || s.y0 >= s.y1
+    {
         return false;
     }
     let [a, _, c, _] = s.ring;
     let mut distance = 0i128;
+    let radius = i128::from(b.size.radius_mm()) * 1000;
     for (i, x, step) in [(0, p.x, dx), (1, p.z, dz)] {
         let (lo, hi) = (a[i].min(c[i]), a[i].max(c[i]));
         if lo == hi || s.ring.iter().any(|v| v[i] != lo && v[i] != hi) {
@@ -176,9 +187,12 @@ fn opens(s: &Solid, p: Vec3, b: Build, [dx, dz]: [i64; 2]) -> bool {
             return false;
         }
         let gap = i128::from(x) - i128::from(x.clamp(lo, hi));
+        if gap.abs() >= radius {
+            return false;
+        }
         distance += gap * gap;
     }
-    distance > 0 && distance < i128::from(b.size.radius_mm() * 1000).pow(2)
+    distance > 0 && distance < radius * radius
 }
 
 #[cfg(test)]
