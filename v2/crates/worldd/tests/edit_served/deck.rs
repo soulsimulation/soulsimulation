@@ -779,7 +779,7 @@ impl Bay {
             Some(&d.join("entries")),
         );
         let socket = d.join("s");
-        if std::env::var_os("VISITOR").is_some(){super::member_bay::install_presets(&w,["tall";4]);}
+        if std::env::var_os("VISITOR").is_some() && std::env::var_os("DEFAULT").is_none(){super::member_bay::install_presets(&w,["tall";4]);}
         static_creator(&w,creator(0xe3).0);
         let s = if std::env::var_os("CASE").is_some(){super::serve_clocked_env(&w,&socket,envs)}else{super::serve_env(&w,&socket,None,envs)};
         s.line("listening ", 120);
@@ -2828,6 +2828,13 @@ fn replay_case(k:&mut Bay,c:Id,j:Id,post:Option<Op>){
         }
         let cross=|socket:&Path,seq:u64|{
             let b=body_of(w,w.souls[4]);
+            let (snapshot,_)=served_copy(w);
+            let tree=snapshot.tree();
+            let worn=tree.node(tree.handle(b).unwrap()).unwrap().fields().get(&skills::wear::BODY);
+            let build=if let Ok(text)=std::fs::read_to_string(w.dir.join("bodies.json")){
+                skills::wear::Catalogue::read(&text).unwrap().build_of(worn).unwrap()
+            }else{assert!(worn.is_none());skills::wear::DEFAULT};
+            println!("START {seq} feet={:?} build={build:?} blocks={}",body_on(w,b).1,sim::ground::blocks(1902000,1991000,false,0));
             let mut walker=Hand::new(socket,w,w.souls[4]);walker.sequence=seq;
             walker.s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
             let aim=Bay::at(std::env::var("TARGET").unwrap().parse::<i64>().unwrap(),FED_Z[1]);
@@ -2835,10 +2842,10 @@ fn replay_case(k:&mut Bay,c:Id,j:Id,post:Option<Op>){
             let reply=socket_end(&mut walker.s);
             let (_,at)=body_on(w,b);
             let (_,_,beam)=where_is(w,j);
-            println!("CROSS {seq} {reply:?} to={aim:?} actual={at:?} beam={beam:?} touch={}",(beam.x-at.x).abs()<914000 && (beam.z-at.z).abs()<280000+19000 && at.y+2000000>beam.y);
+            println!("CROSS {seq} {reply:?} to={aim:?} actual={at:?} beam={beam:?} touch={}",(beam.x-at.x).abs()<914000 && (beam.z-at.z).abs()<280000+19000 && at.y+build.height_mm*1000>beam.y);
         };
         if std::env::var_os("VISITOR").is_some(){
-            cross(&path,960);
+            if std::env::var_os("SKIP").is_none(){cross(&path,960);}
         }
         server.child.kill().unwrap();server.child.wait().unwrap();
         for line in server.lines.try_iter(){
