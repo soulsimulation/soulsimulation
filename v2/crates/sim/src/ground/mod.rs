@@ -578,7 +578,9 @@ fn spans(y0: i64, y1: i64, floor: i64) -> bool {
 /// there ([`scene::low`]), higher than a stride clears ([`scene::STRIDE`]) and walked `round` (#5916: a bucket, a
 /// crate's lid, or any such low box no top carries), never into. A low box wide enough on the open ground is stood on
 /// ([`scene::box_tops`]); one no higher than a stride (a beam lying on the ground) is stepped over.
-fn blocks(y0: i64, y1: i64, round: bool, floor: i64) -> bool {
+/// A caller checking a proposed loose box uses `round = true`: no
+/// walkable top is supplied by a load just taken out of a crew.
+pub fn blocks(y0: i64, y1: i64, round: bool, floor: i64) -> bool {
     spans(y0, y1, floor)
         || (round && y0 < y1 && scene::low(y1 - floor) && y1 - floor > scene::STRIDE)
 }
