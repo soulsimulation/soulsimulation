@@ -11261,6 +11261,7 @@ impl Clock {
                 .unwrap_or_default();
             let i = self.away.resolve(i, embodied);
             self.away.apply(&i, now);
+            eprintln!("RETURN-POSE presence {now} due={:?}", self.away.next_due());
             self.inputs.push(i);
             told = true;
         }
@@ -11274,6 +11275,7 @@ impl Clock {
         // Due now, and those holding a part alone whose crew changed since (still away since then).
         let mut gone = self.away.gone(now);
         gone.extend(e.kept_changed());
+        if !gone.is_empty() { eprintln!("RETURN-POSE due {now} n={}",gone.len()); }
         if gone.is_empty() {
             return;
         }
@@ -12413,6 +12415,7 @@ pub fn start<S: Storage + 'static>(
             .tick_start(i64::try_from(*tick).unwrap_or(i64::MAX))
             .map_err(time)?;
         away_state.apply(i, at);
+        eprintln!("RETURN-POSE replay {at} due={:?}",away_state.next_due());
     }
     if cfg.rate.is_some() {
         eprintln!(
