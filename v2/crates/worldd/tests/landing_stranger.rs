@@ -2850,3 +2850,93 @@ fn i9355_rail_restart() {
     println!("LAST rail-restart {}", got.kind);
     assert_eq!(got.kind, 1);
 }
+
+#[test]
+fn i9355_crate_mirror() {
+    let mut c = Case::under_load("crate-mirror");
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let middle = middle_of(c.at(0), c.at(1));
+    c.walk(2, middle);
+    let stood = c.at(2);
+    assert!(
+        under(stood, middle),
+        "the stranger stands under the held load: {stood:?}, middle {middle:?}"
+    );
+    let stranger = body_of(&c.w, c.w.souls[2]);
+    let hands9343 = [0, 1]
+        .map(|i| body_of(&c.w, c.w.souls[i]))
+        .into_iter()
+        .zip([c.at(0), c.at(1)])
+        .collect();
+    let first = logged(&c.w).len();
+    let (_, _, held) = where_is(&c.w, crew);
+    c.hands[0].send_to("life:leave", None, BTreeMap::new());
+    let got = socket_end(&mut c.hands[0].s);
+    assert_eq!(got.kind, 1, "Soul 0 leaves the world: {got:?}");
+    let end = Instant::now() + Duration::from_secs(20);
+    let rest = loop {
+        let (parent, _, at) = where_is(&c.w, c.nodes["crate"]);
+        if parent == Some(c.w.ground) {
+            break at;
+        }
+        // On its way: never lower than it was held while still over the stranger.
+        let (_, _, on) = where_is(&c.w, crew);
+        assert!(
+            !under(stood, on) || on.y >= held.y - 20_000,
+            "it came down over the stranger: {on:?}, held at {held:?}"
+        );
+        assert!(Instant::now() < end, "the load never came down");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    for hand in [1, 2] {
+        assert!(
+            !under(c.at(hand), rest),
+            "the load came down on body {hand}: {:?}, load {rest:?}",
+            c.at(hand)
+        );
+    }
+    std::thread::sleep(Duration::from_millis(500));
+    let said = waiting_words(&c, first);
+    assert_eq!(said.len(), 1, "said once: {said:?}");
+    let said = &said[0];
+    assert_eq!(
+        said.fields.get(&1),
+        Some(&crew.to_value()),
+        "on the crew: {said:?}"
+    );
+    assert_eq!(
+        said.fields.get(&3),
+        Some(&Value::Bytes(b"edit.would-bury".to_vec())),
+        "by the safety rule's name: {said:?}"
+    );
+    assert_eq!(
+        said.fields.get(&4),
+        Some(&Value::Text(Name::new("souls:partner-left").unwrap())),
+        "naming the break-off: {said:?}"
+    );
+    assert_eq!(
+        said.fields.get(&5),
+        Some(&Value::Array(vec![stranger.to_value()])),
+        "naming who stands in the way: {said:?}"
+    );
+    assert!(
+        said.fields.contains_key(&7),
+        "saying how far aside: {said:?}"
+    );
+    assert_eq!(c.at(2), stood, "the stranger was not moved");
+    audit_rows(&c.w, crew, first, "crate-mirror", &hands9343);
+
+    let spot = rest;
+    assert_eq!(spot.y, 0);
+    let from = c.at(2);
+    let shift = if from.x > spot.x { 2 * M } else { -2 * M };
+    c.walk(2, Vec3::new(from.x + shift, 0, from.z));
+    self::rest(&c.w, &c.socket, &[body_of(&c.w, c.w.souls[1]), stranger]);
+    let to = c.at(2);
+    println!("EXIT crate-mirror {spot:?} {from:?} {to:?}");
+    assert!(distance(from, to) > M);
+    let got = c.hands[1].act("activity:leave", crew, BTreeMap::new());
+    println!("LAST crate-mirror {}", got.kind);
+    assert_eq!(got.kind, 1);
+}

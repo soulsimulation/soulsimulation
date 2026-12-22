@@ -6398,8 +6398,13 @@ impl Engine {
         if !member || side_goes_on(carry, body).is_some() {
             return BTreeSet::new();
         }
-        if let Some((_,Some(here))) = self.kept.get(&activity){
-            eprintln!("CHOICE pending no_pose={} from_record={} samples={}",self.release_onto(c,tree,carry,None,now).len(),self.release_onto(c,tree,carry,Some(here.0),now).len(),carry.track.len());
+        if let Some((_, Some(here))) = self.kept.get(&activity) {
+            eprintln!(
+                "CHOICE pending no_pose={} from_record={} samples={}",
+                self.release_onto(c, tree, carry, None, now).len(),
+                self.release_onto(c, tree, carry, Some(here.0), now).len(),
+                carry.track.len()
+            );
         }
         self.release_onto(c, tree, carry, None, now)
     }
@@ -6646,7 +6651,66 @@ impl Engine {
                     .ok()
             })
             .unwrap_or_default();
-        eprintln!("CHOICE {why} members={} in_way={} from_record={} offsets={asides:?}",self.activities.members(activity).map_or(0,|m|m.len()),in_way.len(),from.is_some());
+        eprintln!(
+            "CHOICE {why} members={} in_way={} from_record={} offsets={asides:?}",
+            self.activities.members(activity).map_or(0, |m| m.len()),
+            in_way.len(),
+            from.is_some()
+        );
+        // Trial only. Compare the four existing places on the same ring
+        // for the current crew's unauthored contacts. Keep the usual order
+        // if the first works or no other checked place on the ring works.
+        let mut asides = asides;
+        let ring = |[x, z]: [i64; 2]| {
+            ((i128::from(x).pow(2) + i128::from(z).pow(2)).isqrt() + 50_000) / 100_000
+        };
+        if let Some((&first, _)) = asides.split_first()
+            && let Some((at, turn)) = carry.track.last().map(|t| (t.1, t.2)).or(from)
+            && let Some(held) = holds_on(tree, activity)
+            && let Some(slot) = tree
+                .handle(load)
+                .and_then(|h| tree.node(h))
+                .and_then(|n| n.place())
+            && let Some(ms) = self.activities.members(activity)
+        {
+            let mut points = Vec::new();
+            for m in ms {
+                if by.1 == Actor::Soul(m.soul) {
+                    continue;
+                }
+                let Some(h) = held.of(m.body) else { continue };
+                let Ok(body) = stands_on(tree, c, ground, m.body) else {
+                    continue;
+                };
+                let local = slot
+                    .position
+                    .plus(slot.orientation.rotate(h.middle()).unwrap())
+                    .unwrap();
+                let start = at.plus(turn.rotate(local).unwrap()).unwrap();
+                points.push((body, start));
+            }
+            let reach = |d: [i64; 2]| {
+                points
+                    .iter()
+                    .map(|(p, g)| {
+                        (i128::from(g.x - p.x + d[0]).pow(2) + i128::from(g.z - p.z + d[1]).pow(2))
+                            .isqrt()
+                    })
+                    .max()
+                    .unwrap_or(0)
+            };
+            let max = sim::activity::carry::GRIP_REACH as i128;
+            let alt = asides
+                .iter()
+                .position(|d| ring(*d) == ring(first) && reach(*d) <= max);
+            eprintln!(
+                "CHOICE tie offsets={asides:?} max={:?} selected={alt:?}",
+                asides.iter().copied().map(reach).collect::<Vec<_>>()
+            );
+            if let Some(i) = alt {
+                asides.swap(0, i);
+            }
+        }
         places.extend(asides.into_iter().map(Some));
         let now = by.0;
         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();
