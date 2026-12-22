@@ -954,6 +954,9 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let mut lifted_at = None;
     let mut search_notice = None;
     let mut changed = false;
+    let observe = std::env::var("OBSERVE").as_deref() == Ok("1");
+    let mut start_feet = None;
+    let mut started = false;
     let mut seen: BTreeMap<(String, bool), usize> = BTreeMap::new();
     let mut remaining = 60_000u64;
     while remaining > 0 {
@@ -1071,6 +1074,24 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             opener.walk_to(w.ground, far[walked % 2]);
         }
         if search && let Some(at) = lifted_at {
+            if observe {
+                let distance = flat(feet[0], *start_feet.get_or_insert(feet[0]));
+                if !started && distance > 100_000 {
+                    eprintln!("CHECK moved {} lift {at} {distance}", world_tick(&w));
+                    started = true;
+                }
+                if let Some(wait) = &blocked {
+                    eprintln!(
+                        "CHECK first {} lift {at} {} moved {distance}",
+                        blocked_on / TICK_US,
+                        wait.name
+                    );
+                    return NOWHERE;
+                }
+                if world_tick(&w) - at == 200 {
+                    eprintln!("CHECK 200 {distance}");
+                }
+            }
             if !changed {
                 edit_more(
                     &w,
@@ -1126,7 +1147,9 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     std::thread::sleep(Duration::from_millis(50));
                 }
             }
-            assert!(world_tick(&w) - at <= 200, "the first search has no notice");
+            if !observe {
+                assert!(world_tick(&w) - at <= 200, "the first search has no notice");
+            }
         }
         if (blocker.is_none() || other_end) && fitted {
             break;

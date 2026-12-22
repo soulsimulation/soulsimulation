@@ -920,6 +920,7 @@ impl RoomCheck {
         {
             check.last = now;
         } else {
+            eprintln!("CHECK start {} {:?}", now / 50_000, asked.held);
             checks.insert(
                 parent,
                 Self {
@@ -1613,7 +1614,13 @@ impl Engine {
             .filter_map(|(&a, check)| (check.last != now).then_some(a))
             .collect();
         for a in ended {
-            self.room_checks.remove(&a);
+            let checked = self.room_checks.remove(&a).unwrap();
+            eprintln!(
+                "CHECK stop {} since {} ticks {}",
+                now / 50_000,
+                checked.since / 50_000,
+                (now - checked.since) / 50_000
+            );
             if matches!(self.build_waits.get(&a), Some(BuildWait::CheckingRoom)) {
                 self.build_wait(&mut tree, a, None, now);
             }

@@ -34,6 +34,9 @@ jobs:
               git restore --source=HEAD -- crates
             fi
             cargo test -p worldd --locked --release --test edit_served --no-run
+            echo "TRIAL search $rev"
+            OBSERVE=1 SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served -- --nocapture --exact member_wait::i9331_a_search_speaks_once_and_a_restart_retracts_its_notice >../.local/measure 2>&1 || rc=1
+            grep -E '^(CHECK |test result|thread |error|member-wait-search: track)' ../.local/measure
             for COUNT in 1 0; do
               export COUNT
               echo "TRIAL rack $rev $COUNT"
