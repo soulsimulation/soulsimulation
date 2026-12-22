@@ -7333,6 +7333,34 @@ impl Engine {
         now: Micros,
     ) {
         let versions = &town.versions;
+        for (stage, active) in [
+            ("moving", &self.carries),
+            ("prepared", &self.carry_landings),
+        ] {
+            for (id, carry) in active {
+                let Some(h) = carry.hoist.filter(|h| {
+                    h.phase == sim::activity::carry::Phase::Release("souls:world-restarted")
+                }) else {
+                    continue;
+                };
+                let Some(record) = holds_on(live, *id) else {
+                    continue;
+                };
+                let assigned = record.holds.iter().all(|g| {
+                    sim::slots::hands::on_load(live, g.body)
+                        .is_some_and(|hand| hand.activity == *id && hand.load == carry.board)
+                });
+                eprintln!(
+                    "RETURN-POSE {stage} n={} now={now} since={} until={:?} phase={} assigned={assigned} at={:?} end={}",
+                    record.holds.len(),
+                    record.since,
+                    record.until,
+                    record.phase,
+                    h.at.0,
+                    h.t1
+                );
+            }
+        }
         self.landed.clear();
         if !self.steered.is_empty() {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
@@ -8026,6 +8054,7 @@ impl Engine {
                 let change = change
                     .and_then(|shift| {
                         let fixed = &self.fixed.get(&carry.ground).expect("checked descent").2;
+                        self.check_last_slide(tr, carry, fixed, Some((c, slots)), "motion");
                         self.slide_holds(tr, carry, fixed, shift, Some((c, slots)))
                             .map(|active| (shift, active))
                     })
@@ -11081,6 +11110,80 @@ impl Engine {
         Ok(Some(active))
     }
 
+    // Synthetic perturbations. Read-only copies of the same landing inputs.
+    fn check_last_slide(
+        &self,
+        live: &Tree,
+        carry: &Carry,
+        fixed: &Fixed,
+        crew: Option<(&Controller, &Slots)>,
+        phase: &str,
+    ) {
+        let Some(h) = carry.hoist else { return };
+        if h.from.0.y != h.to.0.y
+            || h.from.0 == h.to.0
+            || h.phase != sim::activity::carry::Phase::Release("souls:world-restarted")
+        {
+            return;
+        }
+        let Some(active) = holds_on(live, carry.activity) else {
+            return;
+        };
+        if active.phase != grips::SUPPORTED_RETURN || active.holds.len() != 1 {
+            return;
+        }
+        let gone = active.holds[0].body;
+        let (c, slots) = crew.unwrap();
+        let mut missing = Controller::default();
+        for id in c.ids().filter(|id| *id != gone) {
+            missing
+                .add_built(
+                    c.claims(id).unwrap().family().clone(),
+                    c.body(id).unwrap().clone(),
+                    c.build(id).unwrap(),
+                )
+                .unwrap();
+        }
+        let missing_denied = self
+            .slide_holds(live, carry, fixed, 0, Some((&missing, slots)))
+            .is_err();
+        assert!(missing_denied);
+        let mut unstable = 0;
+        let mut removed = BTreeSet::new();
+        let (target, band) = sim::activity::carry::outline_at(&carry.load, h.to, 0).unwrap();
+        for (&q, &height) in fixed.quads.iter().zip(&fixed.heights) {
+            if height[1].abs_diff(band[0]) > 1000
+                || !sim::activity::carry::overlap(&target, &q)
+                || !removed.insert((q, height))
+            {
+                continue;
+            }
+            let (qs, hs) = fixed
+                .quads
+                .iter()
+                .copied()
+                .zip(fixed.heights.iter().copied())
+                .filter(|f| *f != (q, height))
+                .unzip();
+            let lost = Fixed::with_heights(qs, hs);
+            if !matches!(carry.descent_change(&lost), Ok(0)) {
+                unstable += 1;
+            }
+        }
+        assert!(unstable > 0);
+        let empty = Fixed::new(vec![]);
+        assert!(self.slide_holds(live, carry, &empty, 0, crew).is_err());
+        assert!(matches!(
+            self.slide_holds(live, carry, fixed, 0, crew),
+            Ok(None)
+        ));
+        eprintln!(
+            "RETURN-POSE {phase} {:?} receiver_removed={missing_denied} bearers={} single_loss_refusals={unstable} no_support_refused=true",
+            h.at.0,
+            removed.len()
+        );
+    }
+
     /// Recheck a prepared end against the ground at the write, including
     /// earlier writes in this drain. A replaced end has no receipt. Give
     /// the original track back to the clock, with its last visible pose,
@@ -11095,6 +11198,7 @@ impl Engine {
             return false;
         };
         if fixed_seated(live, &self.loads, carry.ground).is_ok_and(|(fixed, _)| {
+            self.check_last_slide(live, carry, &fixed, crew, "commit");
             matches!(carry.descent_change(&fixed), Ok(0))
                 && matches!(self.slide_holds(live, carry, &fixed, 0, crew), Ok(None))
         }) {
