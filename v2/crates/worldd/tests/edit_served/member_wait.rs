@@ -3446,19 +3446,32 @@ fn i9341_joist_open_after_arrival() {
 /// place and meets a different post. Neither attempt reaches a fit.
 #[test]
 fn i9202_a_beam_set_down_on_the_way_twice_says_why() {
-    twice_on_way("beam-twice", false, false);
+    twice_on_way("beam-twice", false, PostAccess::Public);
 }
 #[test]
 fn i9202_a_rail_set_down_on_the_way_twice_says_why() {
-    twice_on_way("rail-twice", true, false);
+    twice_on_way("rail-twice", true, PostAccess::Public);
 }
 
 #[test]
 fn i9202_a_private_post_is_not_identified_on_the_build() {
-    twice_on_way("rail-private", true, true);
+    twice_on_way("rail-private", true, PostAccess::Private);
 }
 
-fn twice_on_way(tag: &str, shade: bool, private: bool) {
+#[test]
+fn i9202_a_newly_private_post_disappears_from_current_and_later_waits() {
+    twice_on_way("rail-now-private", true, PostAccess::Changed);
+}
+
+enum PostAccess {
+    Public,
+    Private,
+    Changed,
+}
+
+fn twice_on_way(tag: &str, shade: bool, access: PostAccess) {
+    let mut private = matches!(access, PostAccess::Private);
+    let mut again = false;
     use super::member_bay::edit_from;
     let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
     let (file, hash, goal) = if shade {
@@ -3647,11 +3660,49 @@ fn twice_on_way(tag: &str, shade: bool, private: bool) {
                                 r.words.contains(&replica::world_model::show(post.unwrap())),
                                 !private
                             );
+                            let changed = matches!(access, PostAccess::Changed);
                             if let Some(before) = reasons.insert(slot, work.len()) {
+                                let other = work[before..].iter().any(|&n| n != slot);
                                 assert!(
-                                    work[before..].iter().any(|&n| n != slot),
+                                    other || (changed && private && slot == target && !again),
                                     "a repeat without other work"
                                 );
+                                again |= other && slot == target;
+                            }
+                            if changed && !private {
+                                assert_eq!(slot, target);
+                                let id = post.unwrap();
+                                let pose = where_is(w, id);
+                                edit_from(
+                                    w,
+                                    socket,
+                                    author,
+                                    20_225,
+                                    &[Op::Set {
+                                        node: Ref::Node(id),
+                                        field: replica::who_may::F_ACCESS,
+                                        to: Value::Uint(2),
+                                    }],
+                                    true,
+                                );
+                                assert_eq!(where_is(w, id), pose);
+                                assert!(
+                                    replica::who_may::private_to(
+                                        served_copy(w).0.tree(),
+                                        id,
+                                        w.souls[0]
+                                    )
+                                    .is_some()
+                                );
+                                pass(w, Duration::from_millis(100));
+                                if let Some(wait) = said_on(w, build) {
+                                    assert_eq!(
+                                        wait.thing, None,
+                                        "newly private post left on current wait"
+                                    );
+                                    assert!(!wait.words.contains(&replica::world_model::show(id)));
+                                }
+                                private = true;
                             }
                         }
                     }
@@ -3665,6 +3716,12 @@ fn twice_on_way(tag: &str, shade: bool, private: bool) {
     }
     eprintln!("{tag} second set-down {at_second:?}, work {work:?}, waits {reasons:?}");
     assert!(at_second.is_some());
+    if matches!(access, PostAccess::Changed) {
+        assert!(
+            again,
+            "the original place was reconsidered after another delivery"
+        );
+    }
     assert!(reasons.contains_key(&target));
     assert!(work.iter().any(|&n| n != target));
     for (slot, failures) in downs {
