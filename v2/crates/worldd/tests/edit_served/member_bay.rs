@@ -184,6 +184,9 @@ pub(super) fn try_edit_from(
         // The test stages its obstruction with a crew already moving. A stale check
         // changed no part of the yard. Submit the same edit against the current world.
         if got.reason == "edit.stale" || (while_moving && got.reason == "edit.body-stale") {
+            if seq == first + 19 {
+                return got;
+            }
             basis = got.version;
             continue;
         }
