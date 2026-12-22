@@ -29,10 +29,12 @@ jobs:
           rc=0
           for rev in control main compact; do
             case "$rev" in
-              control) git restore --source=HEAD^^ -- crates ;;
-              main) git restore --source=HEAD^ -- crates ;;
+              control) git restore --source=HEAD^^^ -- crates ;;
+              main) git restore --source=HEAD^^ -- crates ;;
               compact) git restore --source=HEAD -- crates ;;
             esac
+            git restore --source=HEAD -- crates/worldd/tests/edit_served/member_variants.rs
+            sed -i 's/^const BLOCK:/pub(super) const BLOCK:/' crates/worldd/tests/edit_served/member_wait.rs
             cargo test -p worldd --locked --release --test edit_served --no-run
             for SUPPLIED in shared common west nearby; do
               export SUPPLIED READY_AT=0
