@@ -69,7 +69,7 @@ mod fit_room;
 mod holding_stance;
 mod lift_room;
 mod lowering;
-pub(crate) mod tilt;
+mod tilt;
 pub(crate) use lowering::LandingProof;
 mod named;
 mod raise;
@@ -1037,7 +1037,7 @@ pub struct Engine {
     carry_commits: BTreeMap<Id, (Carry, Option<(Id, Id)>)>,
     /// Each crew's final landing prepared and waiting for its commit through the walkers' maps (#7128): the carry,
     /// its load at its track's last sample, kept until the landing is written or refused.
-    carry_landings: BTreeMap<Id, (Carry, Effect)>,
+    carry_landings: BTreeMap<Id, (Carry, LandingIdentity)>,
     /// Crews whose landing could not be prepared, or was refused for a reason other than bodies in its way (#7128):
     /// set down on the clock as before this cut, never left hanging ([`Engine::landing_unmapped`]).
     landings_unmapped: BTreeSet<Id>,
@@ -1501,6 +1501,29 @@ struct Probe {
 enum HeldBy {
     Body(Id, Option<Micros>),
     Seated(Id, Id),
+}
+
+/// Re-preparation can reuse a requested transfer and its timestamp
+/// while a member or one of the assigned hands has changed.
+#[derive(Clone, Debug)]
+struct LandingIdentity {
+    transfer: Effect,
+    release: Option<Holds>,
+    holders: Vec<Id>,
+}
+
+fn release_hands(effects: &[Effect], activity: Id) -> Option<Holds> {
+    effects
+        .iter()
+        .flat_map(|e| e.events.iter().flatten())
+        .find_map(|ev| {
+            if ev.name.as_str() != "souls:carry-grips"
+                || ev.fields.get(&1) != Some(&activity.to_value())
+            {
+                return None;
+            }
+            Holds::read(&Value::Map(ev.fields.clone())).filter(|h| h.phase == grips::RELEASED)
+        })
 }
 
 /// A landing's verdict for a load about to go down (#7353): clear, still out, or refused for the Souls it names.
@@ -6907,9 +6930,12 @@ impl Engine {
                 ),
             ));
         }
+        // leave_one removes the node only with its final member.
+        // A receiver may be apart from the walking crew yet remain
+        // a member, including the sole member of a lowering.
         let last = self
             .activities
-            .members(activity)
+            .everyone(activity)
             .is_some_and(|m| m.len() == 1);
         // A prepared landing is still in the crew's slot. Retiring
         // its last member removes that node now, before the map drain.
@@ -7419,6 +7445,122 @@ impl Engine {
         from
     }
 
+    /// Restore this crew before a retirement or expired client can
+    /// remove its last member and the slot with it. Consume exactly
+    /// this rider. The first motion step still owns the others.
+    fn rider_before_departure(&mut self, tr: &mut Tree, c: &Controller, activity: Id, now: Micros) {
+        if let Some(i) = self.riding.iter().position(|(a, _)| *a == activity) {
+            let (_, load) = self.riding.remove(i);
+            self.resume_rider(tr, c, activity, load, now);
+        }
+    }
+
+    /// Recover from the actual slot and start the ordinary restart
+    /// release. This takes no motion sample.
+    fn resume_rider(&mut self, tr: &mut Tree, c: &Controller, activity: Id, load: Id, now: Micros) {
+        let found = tr.handle(activity).and_then(|h| tr.node(h)).and_then(|n| {
+            Some((
+                n.parent()?,
+                n.audience(),
+                n.place().map(|p| (p.position, p.orientation))?,
+            ))
+        });
+        let Some((ground, audience, here)) = found else {
+            return;
+        };
+        // #8784: a crew whose carry worked on a floor has its load set down there, from where the node is, said in
+        // that floor's frame: the floor its carry kept on its node, never guessed from where its members stand.
+        let kept = tr.handle(activity).and_then(|h| tr.node(h)).and_then(|n| {
+            match n.fields().get(&sim::activity::carry::F_FLOOR) {
+                Some(Value::Array(v)) => v.first().and_then(|v| read_id(v).ok()),
+                _ => None,
+            }
+        });
+        let (ground, here) = kept
+            .and_then(|f| {
+                let (_, x) = sim::activity::carry::node_frame(tr, activity, f)?;
+                let at = sim::activity::carry::back_onto(&x, here.0, here.1).ok()?;
+                Some((f, at))
+            })
+            .unwrap_or((ground, here));
+        let carry = Carry::new(
+            activity,
+            load,
+            ground,
+            audience,
+            self.header.clone(),
+            self.rules.clone(),
+        );
+        // #5067: a raise part way goes on down its own track until the part lies; never set down leaning.
+        let Some(mut carry) = self.raise_resumed(tr, activity, load, ground, here, carry, c, now)
+        else {
+            return;
+        };
+        // 0.135 C4: set down the way it is held, as its entry states it.
+        if let Some((l, at, held)) = tr.handle(load).and_then(|h| tr.node(h)).and_then(|n| {
+            let p = n.place()?;
+            Some((
+                self.loads.for_kind(n.kind().as_str())?,
+                p.position,
+                p.orientation,
+            ))
+        }) {
+            carry.load = l.held_at(at, held).unwrap_or(Load { turn: held, ..*l });
+        }
+        // #5067: from where the node is, down a set-down's track to rest on its carriers' floor (a lift cut off
+        // by the restart left the node between the floor and carrying height).
+        let floor = self
+            .activities
+            .members(activity)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|m| c.body(m.body))
+            .find(|m| {
+                m.pose.frame.node == ground
+                    && m.pose.frame.slot.is_none()
+                    && matches!(m.pose.support, replica::pose::Support::Surface { .. })
+            })
+            .and_then(feet)
+            .map(|at| at.y);
+        // A restarted load can be partway through a lift or lowering. Its actual held
+        // clearance decides which boxes can support it and where it can slide aside.
+        let [_, x, _, z] = here.1.parts();
+        let recorded = self.turn_origins.remove(&activity);
+        let announced = self.turn_notices.remove(&activity) == Some(load);
+        if x != 0 || z != 0 {
+            let Some(h) = self.interrupted_lift(tr, c, &carry, (here, floor), recorded.as_ref())
+            else {
+                carry.hoist = Some(sim::activity::carry::Hoist::unverified(
+                    now, ground, here, announced,
+                ));
+                self.carries.insert(activity, carry);
+                return;
+            };
+            carry.back = true;
+            carry.hoist = Some(h);
+        } else if let Some(floor) = floor {
+            carry.load = carry.load.at_height(here.0.y, floor);
+        }
+        let why = "souls:world-restarted";
+        // #7259: never onto a body outside the crew: kept held while one stands there.
+        let world = (now, Actor::World, Cause::World);
+        let Some(mut carry) = self.kept_over(c, tr, carry, Some((here, floor)), why, world) else {
+            return;
+        };
+        match self.broke_off(&mut carry, tr, now, Some((here, floor)), why, None) {
+            Ok(()) => {
+                if carry.lowering() {
+                    self.carries.insert(activity, carry);
+                }
+                self.set_down_by_world(tr, now, activity, load, why);
+            }
+            Err(r) => eprintln!(
+                "worldd: {} was not set down after the restart: {r}",
+                show(load)
+            ),
+        }
+    }
+
     /// The engine's part of a tick at `now`: its due timers (a leave let go, an offer or a pair lapsed), then one
     /// sample of each carry between its carriers, checked against the fixed geometry of its ground as the walkers'
     /// ground `versions` have it (0.135 C7).
@@ -7553,110 +7695,7 @@ impl Engine {
         // 0.135 C3: loads found riding at a restart are set down where their carry last had them.
         for (activity, load) in std::mem::take(&mut self.riding) {
             let tr = tree.get_or_insert_with(|| live.frozen());
-            let found = tr.handle(activity).and_then(|h| tr.node(h)).and_then(|n| {
-                Some((
-                    n.parent()?,
-                    n.audience(),
-                    n.place().map(|p| (p.position, p.orientation))?,
-                ))
-            });
-            let Some((ground, audience, here)) = found else {
-                continue;
-            };
-            // #8784: a crew whose carry worked on a floor has its load set down there, from where the node is, said in
-            // that floor's frame: the floor its carry kept on its node, never guessed from where its members stand.
-            let kept = tr.handle(activity).and_then(|h| tr.node(h)).and_then(|n| {
-                match n.fields().get(&sim::activity::carry::F_FLOOR) {
-                    Some(Value::Array(v)) => v.first().and_then(|v| read_id(v).ok()),
-                    _ => None,
-                }
-            });
-            let (ground, here) = kept
-                .and_then(|f| {
-                    let (_, x) = sim::activity::carry::node_frame(tr, activity, f)?;
-                    let at = sim::activity::carry::back_onto(&x, here.0, here.1).ok()?;
-                    Some((f, at))
-                })
-                .unwrap_or((ground, here));
-            let carry = Carry::new(
-                activity,
-                load,
-                ground,
-                audience,
-                self.header.clone(),
-                self.rules.clone(),
-            );
-            // #5067: a raise part way goes on down its own track until the part lies; never set down leaning.
-            let Some(mut carry) =
-                self.raise_resumed(tr, activity, load, ground, here, carry, c, now)
-            else {
-                continue;
-            };
-            // 0.135 C4: set down the way it is held, as its entry states it.
-            if let Some((l, at, held)) = tr.handle(load).and_then(|h| tr.node(h)).and_then(|n| {
-                let p = n.place()?;
-                Some((
-                    self.loads.for_kind(n.kind().as_str())?,
-                    p.position,
-                    p.orientation,
-                ))
-            }) {
-                carry.load = l.held_at(at, held).unwrap_or(Load { turn: held, ..*l });
-            }
-            // #5067: from where the node is, down a set-down's track to rest on its carriers' floor (a lift cut off
-            // by the restart left the node between the floor and carrying height).
-            let floor = self
-                .activities
-                .members(activity)
-                .unwrap_or(&[])
-                .iter()
-                .filter_map(|m| c.body(m.body))
-                .find(|m| {
-                    m.pose.frame.node == ground
-                        && m.pose.frame.slot.is_none()
-                        && matches!(m.pose.support, replica::pose::Support::Surface { .. })
-                })
-                .and_then(feet)
-                .map(|at| at.y);
-            // A restarted load can be partway through a lift or lowering. Its actual held
-            // clearance decides which boxes can support it and where it can slide aside.
-            let [_, x, _, z] = here.1.parts();
-            let recorded = self.turn_origins.remove(&activity);
-            let announced = self.turn_notices.remove(&activity) == Some(load);
-            if x != 0 || z != 0 {
-                let Some(h) =
-                    self.interrupted_lift(tr, c, &carry, (here, floor), recorded.as_ref())
-                else {
-                    carry.hoist = Some(sim::activity::carry::Hoist::unverified(
-                        now, ground, here, announced,
-                    ));
-                    self.carries.insert(activity, carry);
-                    continue;
-                };
-                carry.back = true;
-                carry.hoist = Some(h);
-            } else if let Some(floor) = floor {
-                carry.load = carry.load.at_height(here.0.y, floor);
-            }
-            let why = "souls:world-restarted";
-            // #7259: never onto a body outside the crew: kept held while one stands there.
-            let world = (now, Actor::World, Cause::World);
-            let Some(mut carry) = self.kept_over(c, tr, carry, Some((here, floor)), why, world)
-            else {
-                continue;
-            };
-            match self.broke_off(&mut carry, tr, now, Some((here, floor)), why, None) {
-                Ok(()) => {
-                    if carry.lowering() {
-                        self.carries.insert(activity, carry);
-                    }
-                    self.set_down_by_world(tr, now, activity, load, why);
-                }
-                Err(r) => eprintln!(
-                    "worldd: {} was not set down after the restart: {r}",
-                    show(load)
-                ),
-            }
+            self.resume_rider(tr, c, activity, load, now);
         }
         if !self.carries.is_empty() {
             let tr = tree.get_or_insert_with(|| live.frozen());
@@ -8929,6 +8968,7 @@ impl Engine {
             if !member {
                 continue;
             }
+            self.rider_before_departure(&mut tree, &bodies.runner.controller, activity, now);
             if let Err(r) = self.carrier_leaves(
                 &bodies.runner.controller,
                 &mut tree,
@@ -9158,6 +9198,7 @@ impl Engine {
         };
         // A carry breaks off as at its own leave; a part on its way up or down is asked again later. A crew holding
         // its part with no carry loses the hold only once the leave is taken (below): one left holding keeps it.
+        self.rider_before_departure(tree, c, activity, now);
         let carried = self.carries.contains_key(&activity)
             || self.carry_landings.contains_key(&activity)
             || self.raising.contains_key(&activity)
@@ -11066,14 +11107,19 @@ impl Engine {
             self.carries.insert(activity,carry);
             return Err(refusal("carry.landing-state","missing landing transfer"));
         };
+        let identity = LandingIdentity {
+            transfer,
+            release: release_hands(&effects, activity),
+            holders: self.holders(activity),
+        };
         self.carry_ready.push(crate::assembly::Ready {
             by: h.by,
             activity,
             step: crate::assembly::Step::GenericLanding,
             effects,
-            holders: self.holders(activity),
+            holders: identity.holders.clone(),
         });
-        self.carry_landings.insert(activity, (carry, transfer));
+        self.carry_landings.insert(activity, (carry, identity));
         Ok(())
     }
 
@@ -11086,8 +11132,11 @@ impl Engine {
     fn same_landing(&self, r: &crate::assembly::Ready) -> bool {
         self.carry_landings
             .get(&r.activity)
-            .is_some_and(|(carry, transfer)| {
-                carry.hoist.is_some_and(|h| h.by == r.by) && r.effects.contains(transfer)
+            .is_some_and(|(carry, identity)| {
+                carry.hoist.is_some_and(|h| h.by == r.by)
+                    && r.effects.contains(&identity.transfer)
+                    && identity.holders == r.holders
+                    && identity.release == release_hands(&r.effects, r.activity)
             })
     }
 
@@ -11116,9 +11165,26 @@ impl Engine {
             return true;
         }
         let activity = r.activity;
-        let (carry, _) = &self.carry_landings[&activity];
-        if fixed_seated(live, &self.loads, carry.ground)
-            .is_ok_and(|(fixed, _)| matches!(carry.descent_change(&fixed), Ok(0)))
+        let (carry, identity) = &self.carry_landings[&activity];
+        // A client going away changes membership before the grip row
+        // reaches the replica. A preparation in this same tick may
+        // still have read the previous assignments. Judge the actual
+        // row again at commit, including a reassigned hand on the
+        // same body. A joined crew has its own release history.
+        let current = steps::member_parent(live, activity).is_some()
+            || (identity.holders == self.holders(activity)
+                && match (&identity.release, holds_on(live, activity)) {
+                    (None, None) => true,
+                    (Some(released), Some(h)) => {
+                        h.load == carry.board
+                            && h.load == released.load
+                            && h.holds == released.holds
+                    }
+                    _ => false,
+                });
+        if current
+            && fixed_seated(live, &self.loads, carry.ground)
+                .is_ok_and(|(fixed, _)| matches!(carry.descent_change(&fixed), Ok(0)))
             && self
                 .return_room(
                     live,

@@ -4430,9 +4430,16 @@ mod on_its_own_floor {
             if top > 0 {
                 assert!(carry.descent_change(&Fixed::new(vec![])).is_err());
             }
-            let wall = Fixed::on_floor(std::iter::once((pad, [floor + top, floor + top + M])), 0);
+            let wall = Fixed::on_floor(
+                [
+                    (pad, [floor, floor + top]),
+                    (pad, [floor + top, floor + top + M]),
+                ]
+                .into_iter(),
+                0,
+            );
             let change = carry.descent_change(&wall);
-            assert!(change.is_err());
+            assert_eq!(change.as_ref().unwrap_err().name, "carry-load-blocked");
             assert!(!carry.adjust_descent(h.t1, change));
             assert_eq!(carry.hoist.unwrap().at, last);
             let retry = carry.descent_change(&shelf);
