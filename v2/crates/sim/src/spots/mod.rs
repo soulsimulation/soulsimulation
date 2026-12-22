@@ -112,7 +112,8 @@ pub fn fine_places(t: Vec3, within: i64) -> impl Iterator<Item = Vec3> {
         })
 }
 
-fn still_room(size: Size, s: Size, fine: bool) -> i64 {
+/// Horizontal room (µm) for a standing pair at an ordinary or fine place.
+pub fn still_room(size: Size, s: Size, fine: bool) -> i64 {
     let both = size.radius_mm() + s.radius_mm();
     let extra = if size == Size::Standard && s == Size::Standard && !fine {
         0
