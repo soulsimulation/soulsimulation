@@ -202,6 +202,13 @@ fn i9380_a_builder_uses_the_nearby_place_as_soon_as_its_occupant_moves() {
     station_kept("station-near", DECK, "sheet_1_2", true, 0);
 }
 
+/// Fresh decision after a restart. A second person covers the same
+/// usable places after the first has left. The old body must not be named.
+#[test]
+fn i9380_after_restart_a_second_bystander_keeps_the_same_station() {
+    station_kept("station-again-near", DECK, "sheet_1_2", true, 0);
+}
+
 /// #9185: a Soul stands where a carrier of one sheet must stand and walks off 15 s after the build named it.
 #[test]
 fn a_build_goes_on_when_a_bystander_leaves_a_builders_station() {
@@ -2142,7 +2149,7 @@ fn building(
     let w = seed_entries(
         &d,
         &testworld::generate(1, 0).unwrap().text,
-        5,
+        if tag == "station-again-near" { 6 } else { 5 },
         (x / 1000 - 4, z / 1000 - 5),
         Some(&entries),
     );
@@ -2230,6 +2237,8 @@ pub(super) fn station_kept(
     let slots = plan.get("slots").unwrap().obj().unwrap();
     let stool = tag.ends_with("-stool");
     let near = tag.ends_with("-near");
+    let again = tag == "station-again-near";
+    let mut other = Vec3::ZERO;
     let with_stool = |entries: &Path| {
         let to = entries.join("stool.json");
         std::fs::copy(kinds.join("seating/stool.json"), to).unwrap();
@@ -2276,6 +2285,8 @@ pub(super) fn station_kept(
                 let (_, rules) = served_copy(w);
                 let [dx, dz] = Load::stand_at([0, 0], axis, [0, 410_000]);
                 edit(&[on_ground(w, &rules, "eden:stool", (at.x + dx, at.z + dz))]);
+                let [dx, dz] = Load::stand_at([0, 0], axis, [0, -800_000]);
+                other = Vec3::new(at.x + dx, 0, at.z + dz);
                 let [dx, dz] = Load::stand_at([0, 0], axis, [0, -180_000]);
                 Vec3::new(at.x + dx, 0, at.z + dz)
             } else {
@@ -2344,8 +2355,42 @@ pub(super) fn station_kept(
         }
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
         let off = Vec3::new((x - 10_000) * 1000, 0, (z - 7_500) * 1000);
+        let mut spare = again.then(|| {
+            let mut hand = Hand::new(&b.socket, w, w.souls[5]);
+            hand.walk_to(w.ground, other);
+            assert_eq!(socket_end(&mut hand.s).kind, 1);
+            let at = body_at(w, body_of(w, hand.soul));
+            assert!(flat(at, other) < 60_000, "expected {other:?}, got {at:?}");
+            hand
+        });
         b.opener.walk_to(w.ground, off);
         assert_eq!(socket_end(&mut b.opener.s).kind, 1);
+        if let Some(hand) = spare.take() {
+            let second = body_of(w, hand.soul);
+            let seq = hand.sequence;
+            let tick = world_tick(w);
+            drop((hand, b._server, b.opener, b._crew));
+            CLOCKS.lock().unwrap().remove(&w.dir);
+            CLOCKED.lock().unwrap().remove(&b.socket);
+            let since = logged_all(w).len();
+            b._server = super::deck_kinds::member_part::restart_on_time(w, tick);
+            b._server.line("listening ", 120);
+            let mut next = Hand::new(&w.dir.with_file_name("r"), w, w.souls[5]);
+            next.sequence = seq;
+            until("second occupant", 45, &mut || {
+                waits_since(w, since, parent)
+                    .iter()
+                    .any(|(_, s)| s.tested == Some(1) && s.body == Some(second))
+            });
+            assert!(
+                !waits_since(w, since, parent)
+                    .iter()
+                    .any(|(_, s)| s.body == Some(by))
+            );
+            assert_eq!(filled(), slots.len() - 1);
+            next.walk_to(w.ground, Vec3::new(off.x, 0, off.z + 2_000_000));
+            assert_eq!(socket_end(&mut next.s).kind, 1);
+        }
         let still = stool_in(w);
         if near {
             assert!(still.is_some());

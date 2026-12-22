@@ -3944,10 +3944,18 @@ mod station_tests {
         assert!(!said.detail.contains("no ground"));
         assert!(kept.tested().is_none());
         let untouched = || panic!("a near wait must not rescan ground");
-        assert!(!kept.changed(untouched, |id| {
-            assert_eq!(id, who);
-            Some(at)
-        }));
+        // One direct body lookup at each clock sample. A second
+        // enumeration, even for a hidden occupant, would panic here.
+        for now in (0..STATION_AGAIN).step_by(50_000) {
+            let reads = std::cell::Cell::new(0);
+            assert!(!kept.due(now));
+            assert!(!kept.changed(untouched, |id| {
+                reads.set(reads.get() + 1);
+                assert_eq!(id, who);
+                Some(at)
+            }));
+            assert_eq!(reads.get(), 1);
+        }
         assert!(kept.changed(untouched, |_| None));
         assert!(kept.changed(untouched, |_| Some(Vec3::ZERO)));
         assert!(!kept.due(STATION_AGAIN - 1));
