@@ -2099,6 +2099,47 @@ pub(crate) mod support_tests {
         }
     }
 
+    #[test]
+    fn i9372_expiry_over_a_bystander_keeps_the_ordinary_restart_clearance() {
+        let run = |early: bool| {
+            let (mut e, mut tree, mut c, act) = fixture(Some(Vec3::ZERO), 400_000);
+            let key = act.target.unwrap();
+            let all = e.activities.everyone(key).unwrap().to_vec();
+            let held = e.carries.remove(&key).unwrap();
+            let board = held.board;
+            let ground = held.ground;
+            let now = 6_000_000;
+            e.activities.next = tree.next();
+            if early {
+                e.riding.push((key, board));
+            } else {
+                e.resume_rider(&mut tree, &c, key, board, now);
+                assert!(e.kept.contains_key(&key));
+            }
+            for (step, m) in all.iter().enumerate() {
+                e.activities.next = tree.next();
+                assert!(e.gone_one(&mut tree, &mut c, m.soul, 5_000_000, now));
+                assert!(e.riding.is_empty());
+                if step == 0 {
+                    let n = tree.node(tree.handle(board).unwrap()).unwrap();
+                    assert_eq!(n.parent(), Some(key));
+                    let holds = super::super::holds_on(&tree, key).unwrap();
+                    assert_eq!(holds.holds.len(), 1);
+                    assert!(holds.of(all[1].body).is_some());
+                }
+            }
+            assert!(tree.handle(key).is_none());
+            let n = tree.node(tree.handle(board).unwrap()).unwrap();
+            assert_eq!((n.parent(), n.slot()), (Some(ground), None));
+            let p = n.place().unwrap();
+            assert_eq!(p.orientation, Quat::IDENTITY);
+            assert_eq!(p.position.y, 0);
+            assert!(p.position.z.abs() >= 150_000 + 280_000, "{p:?}");
+            p.position
+        };
+        assert_eq!(run(true), run(false));
+    }
+
     /// The final member, including an apart receiver, removes the
     /// activity node. Every earlier departure leaves the load in its
     /// slot and the remaining member's assignment unchanged.
