@@ -2263,6 +2263,15 @@ pub(super) fn station_kept(
                 assert_eq!(got.kind, 1, "{tag}: it sits down: {got:?}");
                 return;
             }
+            let at = if tag.ends_with("-near") {
+                let (_, rules) = served_copy(w);
+                let [dx, dz] = Load::stand_at([0, 0], axis, [0, 410_000]);
+                edit(&[on_ground(w, &rules, "eden:stool", (at.x + dx, at.z + dz))]);
+                eprintln!("station near {at:?}, stool offset {dx} {dz}");
+                Vec3::new(at.x - dx * 18 / 41, 0, at.z - dz * 18 / 41)
+            } else {
+                at
+            };
             opener.walk_to(w.ground, at);
             assert_eq!(socket_end(&mut opener.s).kind, 1, "{tag}: to the station");
             let stands = body_at(w, body_of(w, opener.soul));
@@ -2328,7 +2337,7 @@ pub(super) fn station_kept(
         let off = Vec3::new((x - 10_000) * 1000, 0, (z - 7_500) * 1000);
         b.opener.walk_to(w.ground, off);
         assert_eq!(socket_end(&mut b.opener.s).kind, 1);
-        if let Some(node) = stool_in(w) {
+        if let Some(node) = stool_in(w).filter(|_| !tag.ends_with("-near")) {
             until("the shut place is said", 120, &mut || {
                 said_on(w, parent).is_some_and(|s| {
                     s.name == "member.place-unreachable"
@@ -3025,4 +3034,9 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
         );
     }
     replayed_state(&w, &live);
+}
+
+#[test]
+fn i9380_station_near() {
+    station_kept("station-near", DECK, "sheet_1_2", true, 0);
 }
