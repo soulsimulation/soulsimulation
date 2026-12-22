@@ -21,6 +21,7 @@ struct Yard {
     author: (Id, Actor),
     edits: u64,
     obstruction: Option<(Id, Id)>,
+    post: Option<Op>,
 }
 
 fn at(dx: i64, dz: i64) -> Vec3 {
@@ -127,7 +128,11 @@ impl Yard {
         let author = creator(0xe3);
         static_creator(&w, author.0);
         let socket = d.join("s");
-        let s = serve_clocked(&w, &socket);
+        let s = if std::env::var_os("MISSING_WAY").is_some() {
+            serve_clocked_env(&w, &socket, &[("MISSING_WAY", "1")])
+        } else {
+            serve_clocked(&w, &socket)
+        };
         s.line("listening ", 120);
         let (_, rules) = served_copy(&w);
         let bay = on_ground(
@@ -320,7 +325,21 @@ impl Yard {
                 false,
             );
         }
+        let post = obstruction.map(|_| {
+            let mut block = on_ground(
+                &w,
+                &rules,
+                "mars:deck_beam",
+                ((x + 5200) * 1000, (z + 880) * 1000),
+            );
+            let Op::Place { at, .. } = &mut block else {
+                unreachable!()
+            };
+            at.orientation = Quat::from_yaw_mdeg(90_000).unwrap();
+            block
+        });
         Yard {
+            post,
             w,
             socket,
             _s: s,
@@ -500,6 +519,58 @@ impl Yard {
                 replica::effects::Actor::Soul(self.hands[k].soul)
             );
             assert_eq!(socket_read(&mut self.hands[k].s).kind, 3);
+        }
+        if let Some(post) = self.post.take() {
+            let lost = std::env::var_os("MISSING_WAY").is_some();
+            let source = self.obstruction.unwrap().1;
+            let blocker = if lost { source } else { self.edit(post)[&1] };
+            println!(
+                "PROBE change {} {:?} {}",
+                world_tick(&self.w),
+                where_is(&self.w, blocker),
+                self.seen()
+            );
+            pass(&self.w, Duration::from_secs(13));
+            println!(
+                "PROBE held {} {:?} {} pending {}",
+                world_tick(&self.w),
+                where_is(&self.w, crew),
+                self.seen(),
+                pending_member_leave_answers(served_copy(&self.w).0.tree()).len()
+            );
+            let log = logged_all(&self.w);
+            let reasons: Vec<_> = log[cursor..]
+                .iter()
+                .flat_map(|p| p.effects.iter())
+                .flat_map(|e| e.events.iter().flatten())
+                .filter(|e| {
+                    e.name.as_str() == "souls:member-waiting"
+                        && e.fields.get(&1) == Some(&crew.to_value())
+                })
+                .filter_map(|e| match e.fields.get(&2) {
+                    Some(Value::Bytes(b)) => Some(String::from_utf8_lossy(b).to_string()),
+                    _ => None,
+                })
+                .collect();
+            println!(
+                "PROBE notes {} {:?}",
+                reasons.len(),
+                &reasons[..reasons.len().min(7)]
+            );
+            assert_eq!(
+                pending_member_leave_answers(served_copy(&self.w).0.tree()).len(),
+                ks.len()
+            );
+            assert!(reasons.iter().any(|r| r
+                == if lost {
+                    "carry-way-off"
+                } else {
+                    "member.leave-held"
+                }));
+            self.edit(Op::Remove {
+                node: Ref::Node(blocker),
+            });
+            println!("PROBE cleared {}", world_tick(&self.w));
         }
         if restart {
             let tick = world_tick(&self.w);
@@ -1284,4 +1355,24 @@ fn i9379_a_pair_waits_then_returns_the_rail_from_the_other_side() {
 #[test]
 fn i9379_a_restart_during_the_leave_lands_the_rail_on_both_posts() {
     rail_trial("rail-restart", true, true)
+}
+
+#[test]
+fn i9340_route_probe() {
+    let mut y = Yard::prepare("probe-taken", BeforeJoining::CoveredPile);
+    let (beam, crew, ks) = y.in_hands(0);
+    let block = y.covered(beam, crew);
+    println!(
+        "PROBE block {:?}, crew {:?} now {} {}",
+        where_is(&y.w, block),
+        where_is(&y.w, crew),
+        world_tick(&y.w),
+        y.seen()
+    );
+    y.leave(&ks, crew, beam, false);
+    println!(
+        "PROBE rest {:?} tick {}",
+        where_is(&y.w, beam),
+        world_tick(&y.w)
+    );
 }
