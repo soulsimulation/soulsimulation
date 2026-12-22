@@ -364,6 +364,32 @@ impl Sweep {
         let Some(walker) = body_path(tree, ground, c, &path, me, None) else {
             return false;
         };
+        if me.counter() == 6
+            && step[0].pose.position.x < 62_900_000
+            && step[0].pose.position.z < -19_000_000
+        {
+            let blocked = crew.clone().find(|&id| {
+                body_path(tree, ground, c, &path, id, None).is_none_or(|p| !apart(walker, p))
+            });
+            if blocked.is_some() || !self.clear(walker) {
+                static TOTAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let n = TOTAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if n < 18 || n % 100 == 0 {
+                    eprintln!(
+                        "CHECK passage {} feet {:?} centre {:?} clear {} opens {} leaves {} body {:?} descent {} still {:?}",
+                        n,
+                        walker.feet,
+                        self.centres[0],
+                        self.clear(walker),
+                        self.opens(walker),
+                        self.leaves(walker),
+                        blocked.map(|b| b.counter()),
+                        self.descent.is_some(),
+                        self.still
+                    );
+                }
+            }
+        }
         (self.clear(walker) || self.opens(walker) || self.leaves(walker))
             && crew.all(|id| {
                 body_path(tree, ground, c, &path, id, None)
