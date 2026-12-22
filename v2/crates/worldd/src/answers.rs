@@ -11000,6 +11000,19 @@ impl Clock {
         if !self.reopened.is_empty() {
             self.reopened.retain(|_, r| !expired(r.expiry, now));
         }
+        // The fifth order survives the ordinary act deadline. The
+        // carrier's own expiry still ends its parked request, including
+        // after recovery. A lowering already underway keeps its own track.
+        if let Some(e) = &self.engine {
+            let ended = e.expired_departures(self.replica.tree(), |id| {
+                self.open.get(&id).is_some_and(|o| expired(o.expiry, now))
+            });
+            for id in ended {
+                let o = &self.open[&id];
+                let (actor, sequence) = (o.actor, o.sequence);
+                self.end(id, |c| c.refusal(actor, sequence, "intent.expired"));
+            }
+        }
         // 1. Due timers: acts whose deadline passed. A walk going for one stops in this tick and its end is written
         // by the deadline's name; a sit, a lie or a rise runs to its end, and the act ends with it.
         while let Some(id) = self.deadlines.due(now) {
