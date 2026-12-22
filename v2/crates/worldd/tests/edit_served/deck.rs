@@ -2486,7 +2486,9 @@ fn i9404_pickup() {
         .unwrap_or(2300);
 
     let sent = world_tick(&k.w);
-    for (n, x) in [(3, mirror() * FROM - place), (2, mirror() * FROM + place)] {
+    let mut orders = [(3, mirror() * FROM - place), (2, mirror() * FROM + place)];
+    if std::env::var_os("FIRST").is_some(){orders.reverse();}
+    for (n, x) in orders {
         k.hands[n].walk_to(k.w.ground, Bay::at(x, dz));
     }
     if let Ok(edge) = std::env::var("CUT") {
@@ -2520,7 +2522,7 @@ fn i9404_pickup() {
                 got.reason
             );
         }
-        if mirror() != 1 {
+        if std::env::var_os("PUT").is_none() {
             pass(&k.w, Duration::from_secs(1));
         }
         if mirror() == 1 {
