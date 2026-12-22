@@ -558,7 +558,22 @@ mod tests {
         assert_eq!(holds_on(&tree, a).unwrap().holds, first.holds);
         let held = &e.carries[&a];
         place(&mut c, 1_500_000);
-        e.fit_descent_clear(&tree, held, Some(&c), end, 0).unwrap();
+        for _ in 0..5 {
+            let n = c.ids().count();
+            let start = std::time::Instant::now();
+            for _ in 0..100 {
+                std::hint::black_box(e.fit_descent_clear(&tree, held, Some(&c), end, 0)).unwrap();
+            }
+            let dur = start.elapsed().as_nanos() / 100;
+            let start = std::time::Instant::now();
+            for _ in 0..100 {
+                std::hint::black_box(e.retirement_checks(&tree, &c, held, None));
+            }
+            eprintln!(
+                "FIT-COST {n} bodies, total {dur}ns, scan {}ns",
+                start.elapsed().as_nanos() / 100
+            );
+        }
         assert!(c.remove(act.body));
         assert!(e.fit_descent_clear(&tree, held, Some(&c), end, 0).is_err());
     }
