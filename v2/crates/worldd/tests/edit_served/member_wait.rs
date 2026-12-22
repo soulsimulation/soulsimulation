@@ -1231,7 +1231,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             }
             assert_eq!(Some(where_is(&w, stock)), origin);
             released(held_at, remaining);
-            replayed_state(&w, &served_copy(&w).0);
+            replayed_after_retire(&w, &served_copy(&w).0, (!away).then_some(gone));
             return NOWHERE;
         }
         if tag.contains("-restart-") {
@@ -3200,6 +3200,10 @@ pub(super) fn edit_more(w: &Seeded, socket: &Path, author: (Id, Actor), ops: &[O
 /// the wait's field in it, and the bodies as the log's ticks last had them, is the one the world wrote with its last
 /// tick.
 pub(super) fn replayed_state(w: &Seeded, live: &replica::apply::Replica) {
+    replayed_after_retire(w, live, None)
+}
+
+fn replayed_after_retire(w: &Seeded, live: &replica::apply::Replica, retired: Option<Id>) {
     let rows = logged_all(w);
     let mut poses = BTreeMap::new();
     let mut said = None;
@@ -3212,6 +3216,40 @@ pub(super) fn replayed_state(w: &Seeded, live: &replica::apply::Replica) {
         if let Some(Value::Bytes(state)) = part.rest.get(&answers::STATE) {
             said = Some(state.clone());
         }
+    }
+    // The last logged pose can predate a retirement. Account for
+    // precisely that removal, then check every body against the live
+    // roster before comparing the entire tick's state.
+    if let Some(id) = retired {
+        let removed: Vec<_> = rows
+            .iter()
+            .flat_map(|p| &p.effects)
+            .filter_map(|e| match &e.body {
+                Body::Changes(v) => Some(v),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|r| match r.change {
+                Change::Remove { node } if poses.contains_key(&node) => Some(node),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(removed, [id]);
+        let t = live.tree();
+        assert!(t.handle(id).is_none());
+        assert!(poses.remove(&id).is_some());
+        let mut roster: Vec<_> = w
+            .souls
+            .iter()
+            .flat_map(|s| {
+                t.links_at(*s)
+                    .iter()
+                    .filter(|e| t.ty(e).as_str() == "souls:body-of")
+                    .map(|e| t.link(e.link).unwrap().1[0])
+            })
+            .collect();
+        roster.sort();
+        assert_eq!(poses.keys().copied().collect::<Vec<_>>(), roster);
     }
     let poses: Vec<_> = poses.into_iter().collect();
     let tree = live
