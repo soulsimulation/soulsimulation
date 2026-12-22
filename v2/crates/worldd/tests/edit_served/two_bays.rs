@@ -2722,6 +2722,10 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
         let point = *old.last().unwrap();
         println!("CUT stop {point:?}");
         assert_eq!(where_is(&k.w, sheet).0, Some(c));
+        let start=logged_all(&k.w).len();
+        let (mut snapshot,_)=served_copy(&k.w);
+        let mut last=k.holds(c).unwrap();
+        let mut feet:Vec<_>=bodies.iter().map(|b|super::deck::body_on(&k.w,*b)).collect();
         let tick=world_tick(&k.w);
         k.s=super::deck_kinds::member_part::restart_on_time(&k.w,tick);
         k.s.line("listening ", 120);
@@ -2740,6 +2744,78 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
         }
         println!("CUT first change {:?}",v.get(old.len()));
         assert_eq!(landed.0, Some(k.w.ground));
+    let mut ticks = 0;
+    let mut low = usize::MAX;
+    let mut far = [0i128; 4];
+    let mut heights = [(i64::MAX, i64::MIN); 4];
+    let mut misses = 0;
+    let mut previous = None;
+    for part in logged_all(&k.w).into_iter().skip(start) {
+        if !part.effects.is_empty() {
+            snapshot.apply(&part).unwrap();
+        }
+        for e in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+            if e.name.as_str() == GRIPS && e.fields.get(&1) == Some(&c.to_value()) {
+                last = Holds::read(&Value::Map(e.fields.clone())).unwrap();
+            }
+        }
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                if let Some(i) = bodies.iter().position(|b| *b == body) {
+                    feet[i] = (pose.frame.node, pose.position);
+                }
+            }
+        }
+        let Some(Value::Uint(tick)) = part.rest.get(&answers::TICK) else {
+            continue;
+        };
+        if last.phase == sim::activity::carry::grips::RELEASED {
+            break;
+        }
+        if let Some(t)=previous {if *tick!=t+1{println!("GAP {t} {tick}");}}
+        previous = Some(*tick);
+        let tree = snapshot.tree();
+        let ground = tree.handle(k.w.ground).unwrap();
+        let pose = sim::ground::scene::xform_to(tree, tree.handle(sheet).unwrap(), ground)
+            .or_else(|_| held_unstuck::carried_pose(tree, sheet, k.w.ground))
+            .unwrap();
+        low = low.min(last.holds.len());
+        ticks += 1;
+        for h in &last.holds {
+            let i = bodies.iter().position(|b| *b == h.body).unwrap();
+            let (node, local) = feet[i];
+            let stand = sim::ground::scene::xform_to(tree, tree.handle(node).unwrap(), ground)
+                .unwrap()
+                .point(local)
+                .unwrap();
+            let grip = pose.point(h.middle()).unwrap();
+            let d =
+                (i128::from(grip.x - stand.x).pow(2) + i128::from(grip.z - stand.z).pow(2)).isqrt();
+            println!("OBS {tick} {i} {} {d} centre={:?} feet={stand:?} grip={grip:?}",h.grip,pose.pos);
+            far[i] = far[i].max(d);
+            heights[i].0 = heights[i].0.min(grip.y - stand.y);
+            heights[i].1 = heights[i].1.max(grip.y - stand.y);
+            let carrier = worldd::assembly::Carrier {
+                body: h.body,
+                feet: stand,
+                reach: sim::slots::standing_reach(sim::slots::STANDARD_BUILD),
+                grip: h.middle(),
+                hands: None,
+            };
+            if let Err(why) = worldd::assembly::out_of_reach(&[carrier], (pose.pos, pose.rot)) {
+                if misses < 3 {
+                    println!("T9302 miss {tick} {i} {stand:?} {grip:?} {why:?}");
+                }
+                misses += 1;
+            }
+        }
+    }
+    println!(
+        "T9302 pair={pair} ticks={ticks} low={low} far={far:?} heights={heights:?} misses={misses}"
+    );
+        assert_eq!(last.phase,sim::activity::carry::grips::RELEASED);
+        assert!(ticks>0 && low>=2);
+        assert_eq!(misses,0);
         return;
     }
     let start = logged_all(&k.w).len();
