@@ -878,51 +878,6 @@ impl sim::controller::Joint for CarryJoint<'_> {
         };
         match joint_step(carry, at, (f, k), fixed) {
             None => {
-                if let Some(h) = carry.hoist.filter(|_| carry.lifting()) {
-                    let held = holds_on(live, key).unwrap();
-                    let board = live.node(live.handle(carry.board).unwrap()).unwrap();
-                    let slot = board.place().unwrap();
-                    let entries = e
-                        .grips
-                        .for_kind(board.kind().as_str())
-                        .map_or(&[][..], |v| v.as_slice());
-                    for id in ends {
-                        let pair = path(id)
-                            .unwrap()
-                            .map(|b| feet_on(live, ground, &b).unwrap());
-                        let next = sample.as_ref().unwrap().as_ref().unwrap();
-                        let hold = held.of(id).unwrap();
-                        let hands = crate::assembly::authored_hands(entries, hold);
-                        let previous = holders_stand(controller, [(id, pair[0])].iter())[0];
-                        let current = holders_stand(controller, [(id, pair[1])].iter())[0];
-                        use sim::activity::carry::clear::{depth, meets};
-                        let delta = pair[1].minus(pair[0]).unwrap();
-                        let relative = (next[1].0.minus(delta).unwrap(), next[1].1);
-                        let worse = meets(&carry.load, &[next[0], relative], &[previous])
-                            .unwrap()
-                            .is_some();
-                        let before = depth(&carry.load, next[0], &previous).unwrap();
-                        let after = depth(&carry.load, next[1], &current).unwrap();
-                        let local = slot
-                            .position
-                            .plus(slot.orientation.rotate(hold.middle()).unwrap())
-                            .unwrap();
-                        let v = next[1]
-                            .0
-                            .plus(next[1].1.rotate(local).unwrap())
-                            .unwrap()
-                            .minus(pair[1])
-                            .unwrap();
-                        let reach = (i128::from(v.x).pow(2) + i128::from(v.z).pow(2)).isqrt();
-                        eprintln!(
-                            "DEPTH {} {} {} {hands} {before} {after} {worse} {reach} {}",
-                            carry.board.counter(),
-                            id.counter(),
-                            at / 50_000,
-                            h.t1 / 50_000
-                        );
-                    }
-                }
                 let sweep = sample
                     .and_then(Result::ok)
                     .and_then(|poses| carry_room::Sweep::held(self.live, carry, poses));

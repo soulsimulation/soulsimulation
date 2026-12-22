@@ -19,15 +19,16 @@ jobs:
         with:
           fetch-depth: 32
           persist-credentials: false
-      - name: Record ordinary feed samples and committed feet
+      - name: Compare ordinary deck, rack and interrupted pickup
         run: |
           set -eu
           status=0
-
-          cargo test --locked -p worldd --test edit_served --no-run
-          for mode in 'CASE=east TRACE=1 PUT=1' 'CASE=east SETTLE=1 PUT=1' 'CASE=west' 'CASE=east TRACE=1 PAUSE=1 PUT=1' 'CASE=west PAUSE=1' 'CASE=east CUT=leave PAUSE=1' 'CASE=east CUT=restart PAUSE=1' 'CASE=east PLACE=1320' 'CASE=east PLACE=1320 PAUSE=1' 'CASE=west PLACE=1320 PAUSE=1'
+          cargo test --locked -p worldd --test edit_served --test landing_stranger --no-run
+          for mode in moving still
           do
             echo "TRIAL $mode"
-            env $mode timeout 130s cargo test --locked -p worldd --test edit_served -- --nocapture i9404_pickup || status=$?
+            if [ "$mode" = still ]; then export PAUSE=1; fi
+            timeout 330s cargo test --locked -p worldd --test edit_served -- --test-threads=3 deck_bay_each_joist deck_bay_two_sheets six_souls_build_two_bays a_part_cut_off_half i9306_a_holder_apart || status=$?
+            timeout 250s cargo test --locked -p worldd --test landing_stranger -- --test-threads=3 i9354_ i9364_ i9359_ || status=$?
           done
           exit "$status"
