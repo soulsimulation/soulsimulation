@@ -2610,11 +2610,11 @@ fn i9352_exit() {
     k.hands[0].send("part:put", c, params);
 
     let mode=std::env::var("WHICH").unwrap();
-    let mut gw=connect_socket(&k.w.dir.join("s"));
+    let mut gw=connect_socket(&k.w.dir.with_file_name("s"));
     let mut sent=false;
     let mut cut = false;
     for _ in 0..84 {
-        if !sent && mode=="away" && world_tick(&k.w)>=6329{
+        if !sent && mode=="away" && world_tick(&k.w)>=6335{
             let actor=3;
         let rows=k.w.souls.iter().enumerate().map(|(i,soul)| {
             let scope=replica::encode::to_hex(&soul.scope().0);
