@@ -6731,6 +6731,7 @@ impl Engine {
         hands: &[Member],
         now: Micros,
     ) -> Option<TakeSide> {
+        let began = std::time::Instant::now();
         let [front, back] = hands else { return None };
         let asm = self.asm.as_ref()?;
         let c = &b.runner.controller;
@@ -6808,10 +6809,17 @@ impl Engine {
         };
         // Same 100 mm steps up to 500 mm each way as take_stations.
         // Inside ON_PLACE the old pickup could count as a new arrival.
-        (1..=5)
+        let answer = (1..=5)
             .flat_map(|k| [k * 100_000, -k * 100_000])
             .filter(|n: &i64| n.abs() > crate::bodies::ON_PLACE)
-            .find_map(check)
+            .find_map(check);
+        eprintln!(
+            "side search {now} crew {} {} {} us",
+            show(crew),
+            answer.is_some(),
+            began.elapsed().as_micros()
+        );
+        answer
     }
 
     /// #7793, a take-apart crew's next step, asked as its members would ask it. Its part still seated: the unseat,
