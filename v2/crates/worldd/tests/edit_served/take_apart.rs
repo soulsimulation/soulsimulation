@@ -71,6 +71,7 @@ enum BeforeJoining {
     Clear,
     CoveredPile,
     PrivateFrames,
+    AtEnd,
 }
 
 impl Yard {
@@ -224,6 +225,14 @@ impl Yard {
                 edit_from(&w, &socket, author, 100, &[block], false)[&1],
             )
         });
+        if matches!(before, BeforeJoining::AtEnd) {
+            walk_all(
+                &mut hands,
+                w.ground,
+                &[(4, at(672, 1885))],
+                "the bystander at the end",
+            );
+        }
         let apart = open(&w, &mut hands, site, "mars:take_apart_activity");
         Yard {
             w,
@@ -238,6 +247,102 @@ impl Yard {
             edits: 200,
             obstruction,
         }
+    }
+
+    /// #9353: replay the actual slot pose and the body samples published
+    /// for each tick, including ticks when only the feet moved. These beams
+    /// use the same default grip middle as the carry admission rule.
+    fn check_pickups(&self, expected: usize) {
+        use sim::activity::carry::{GRIP_REACH, grips};
+        let (end, _) = served_copy(&self.w);
+        let mut view = replica::apply::Replica::start(end.header().stored()).unwrap();
+        let mut feet = BTreeMap::new();
+        let mut first = BTreeSet::new();
+        let mut carried = BTreeSet::new();
+        let mut highest = 0;
+        let mut samples = 0;
+        let mut tick = 0;
+        let mut joined = false;
+        let log = logged_all(&self.w);
+        for (i, row) in log.iter().enumerate() {
+            if !row.effects.is_empty() {
+                view.apply(row).unwrap();
+            }
+            if let Some(Value::Array(rows)) = row.rest.get(&answers::BODIES) {
+                for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    feet.insert(body, pose.position);
+                }
+            }
+            if let Some(Value::Uint(t)) = row.rest.get(&answers::TICK) {
+                tick = *t;
+            }
+            if log
+                .get(i + 1)
+                .is_some_and(|r| r.rest.get(&answers::TICK) == Some(&Value::Uint(tick)))
+            {
+                continue;
+            }
+            let tree = view.tree();
+            joined |= tree.handle(self.apart).is_some();
+            if !joined {
+                continue;
+            }
+            for (_, load, _) in &self.beams {
+                if carried.contains(load) {
+                    continue;
+                }
+                let part = tree.node(tree.handle(*load).unwrap()).unwrap();
+                let Some(crew) = part.parent() else {
+                    continue;
+                };
+                let Some(held) = worldd::engine::holds_on(tree, crew) else {
+                    continue;
+                };
+                if held.load != *load {
+                    continue;
+                }
+                if held.phase == grips::LIFT {
+                    first.insert(*load);
+                } else if held.phase == grips::CARRY {
+                    assert!(first.contains(load), "a lift before carry at {tick}");
+                    carried.insert(*load);
+                } else {
+                    continue;
+                }
+                let slot = part.place().unwrap();
+                let n = tree.node(tree.handle(crew).unwrap()).unwrap();
+                let frame = n.place().unwrap();
+                let members = replica::activity::Node::from_fields(n.fields())
+                    .unwrap()
+                    .members;
+                assert_eq!(held.holds.len(), 2, "both grips at {tick}");
+                for h in &held.holds {
+                    assert!(members.iter().any(|m| m.body == h.body));
+                    let grip = slot
+                        .position
+                        .plus(slot.orientation.rotate(h.middle()).unwrap())
+                        .unwrap();
+                    let target = frame
+                        .position
+                        .plus(frame.orientation.rotate(grip).unwrap())
+                        .unwrap();
+                    let at = feet[&h.body];
+                    let d = target.minus(at).unwrap();
+                    let squared = i128::from(d.x).pow(2) + i128::from(d.z).pow(2);
+                    assert!(
+                        squared <= i128::from(GRIP_REACH).pow(2),
+                        "{} tick {tick} at {at:?} to {target:?} is {} µm",
+                        show(h.body),
+                        squared.isqrt()
+                    );
+                    highest = highest.max(squared.isqrt());
+                    samples += 1;
+                }
+            }
+        }
+        assert_eq!(first.len(), expected);
+        assert!(samples >= 2 * expected);
+        println!("{samples} pickup samples, farthest grip {highest} µm");
     }
 
     /// The creator's edit of the yard.
@@ -424,6 +529,7 @@ fn i7793_four_joins_take_the_shipped_bays_beams_down_in_the_batterys_yard() {
             y.seen()
         );
     }
+    y.check_pickups(y.beams.len());
     for (k, id, lay) in &y.beams {
         let (on, _, p) = where_is(&y.w, *id);
         assert_eq!(on, Some(y.w.ground), "{k} still on the ground");
@@ -459,6 +565,7 @@ fn i7793_two_who_carry_a_beam_out_leave_and_one_who_holds_is_told_its_leave_goes
     println!("the beam under {:?} at {p:?}:{}", on.map(show), y.seen());
     assert_eq!(on, Some(y.w.ground), "the beam is down");
 
+    y.check_pickups(2);
     // One who holds a frame with beams still in it: its leave waits, and it is told so at once and every ten seconds.
     let k = (0..4).find(|k| !ks.contains(k)).unwrap();
     y.hands[k].send("activity:leave", y.apart, BTreeMap::new());
@@ -642,4 +749,29 @@ fn i7793_both_carriers_face_their_holds_on_returning_a_beam() {
     assert_eq!(pos, *lay);
     assert_eq!(joints_at(&y.w, beam), 0);
     super::member_variants::held_turn(&y.w, beam, crew);
+}
+
+#[test]
+fn i9353_the_opening_end_must_be_clear_before_the_beam_can_move() {
+    let mut y = Yard::prepare("opening-place", BeforeJoining::AtEnd);
+    let (_, part, _) = *y.beams.iter().find(|b| b.0 == "beam_1_high_r").unwrap();
+    let here = where_is(&y.w, part);
+    let joined = joints_at(&y.w, part);
+    assert!(joined > 0);
+    pass(&y.w, Duration::from_secs(30));
+    println!("blocked: {}", y.seen());
+    assert_eq!(where_is(&y.w, part), here);
+    assert_eq!(joints_at(&y.w, part), joined);
+    let wait = super::teardown::build_says(&y.w, y.apart).expect("the blocked approach is stated");
+    println!("blocked approach {wait}");
+    walk_all(
+        &mut y.hands,
+        y.w.ground,
+        &[(4, at(3_000, 5_000))],
+        "the bystander clears the approach",
+    );
+    let (beam, _, _) = y.in_hands(0);
+    assert_eq!(beam, part);
+    pass(&y.w, Duration::from_secs(2));
+    y.check_pickups(1);
 }

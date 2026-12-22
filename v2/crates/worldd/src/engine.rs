@@ -15910,6 +15910,54 @@ mod apart_tests {
     use super::*;
     use crate::assembly::{Carrier, HOLD_BELOW, out_of_reach, reach_standing};
 
+    /// The end steps in #9353 clear the exit but outrun the seated load.
+    /// A second shape has two authored contacts. Only the far one misses.
+    #[test]
+    fn i9353_grip_reach_includes_the_seat_and_both_ends_of_each_step() {
+        use replica::pose::Quat;
+        let mut mint = Minter::new(Scope([0x74; 16]));
+        let a = mint.mint().unwrap();
+        let b = mint.mint().unwrap();
+        let old = [
+            (a, Vec3::new(-400_000, 0, 514_000)),
+            (b, Vec3::new(-400_000, 0, -515_000)),
+        ];
+        let from = (Vec3::new(0, 551_000, 0), Quat::IDENTITY);
+        let mut taken = crate::assembly::Taken {
+            from,
+            to: (Vec3::new(-400_000, 1_101_000, -500), Quat::IDENTITY),
+            lay: from,
+            carriers: old
+                .iter()
+                .map(|(body, feet)| Carrier {
+                    body: *body,
+                    feet: *feet,
+                    grip: Vec3::ZERO,
+                    hands: None,
+                    reach: 2_000_000,
+                })
+                .collect(),
+            held: false,
+            rested: false,
+        };
+        assert!(ends_reach(&taken, old));
+        taken.carriers[0].feet.z += 120_000;
+        taken.carriers[1].feet.z -= 120_000;
+        assert!(out_of_reach(&taken.carriers, taken.to).is_ok());
+        assert!(!ends_reach(&taken, old));
+        for (c, (_, feet)) in taken.carriers.iter_mut().zip(old) {
+            c.feet = feet;
+        }
+        let hands = |z| Some([Vec3::new(0, 0, z), Vec3::new(0, 0, -z)]);
+        taken.carriers[0].hands = hands(59_000);
+        assert!(ends_reach(&taken, old));
+        taken.carriers[0].hands = hands(61_000);
+        assert!(!ends_reach(&taken, old));
+        taken.carriers[0].hands = None;
+        let moved = [(a, Vec3::new(-400_000, 0, 634_000)), old[1]];
+        assert!(!ends_reach(&taken, moved));
+    }
+
     /// #5434: a holder the world walks beside its part (a track that is no link's) still stands and holds; one
     /// crossing a link (a ladder, a stair) does not. Read as any carried body before, a put whose holder the world
     /// was stepping would have been refused part way.
