@@ -1292,30 +1292,45 @@ pub(super) fn held_turn(w: &Seeded, load: Id, crew: Id) -> (Vec3, Vec3) {
         }
     }
 
-    let start = *holds.first_key_value().unwrap().0;
     let end = *holds.last_key_value().unwrap().0;
-    for (t, g) in &holds {
-        println!("grips9319 {t} {g:?}");
+    use replica::world_model::show;
+    use std::fmt::Write as _;
+    let mut log = String::new();
+    let start = *slots.range(..end).next_back().unwrap().0;
+    for (t, g) in holds.range(start..) {
+        writeln!(log, "grips9319 {t} {g:?}").unwrap();
     }
-    for (t, slot) in &slots {
-        println!("frame9319 {t} {slot:?}");
+    for (t, slot) in slots.range(start..) {
+        writeln!(log, "frame9319 {t} {slot:?}").unwrap();
     }
     let ids = holds
-        .values()
+        .range(start..)
+        .map(|(_, h)| h)
         .flat_map(|g| g.holds.iter().map(|h| h.body))
         .collect::<std::collections::BTreeSet<_>>();
-    for t in start - 20..=end + 5 {
+    for t in start - 35..=end + 30 {
         for id in &ids {
             if let Some((at, foot)) = feet[id].range(..=t).next_back() {
                 let f = foot.orientation.rotate(Vec3::new(1_000_000, 0, 0)).unwrap();
-                println!(
-                    "feet9319 {t} {id:?} {at} {} {} {} {}",
-                    foot.position.x, foot.position.z, f.x, f.z
-                );
+                writeln!(
+                    log,
+                    "feet9319 {t} {} {at} {} {} {} {}",
+                    show(*id),
+                    foot.position.x,
+                    foot.position.z,
+                    f.x,
+                    f.z
+                )
+                .unwrap();
             }
         }
         if let Some((at, node)) = moves.range(..=t).next_back() {
-            println!("load9319 {t} {at} {node:?}");
+            writeln!(
+                log,
+                "load9319 {t} {at} {:?} {:?}",
+                node.position, node.orientation
+            )
+            .unwrap();
         }
     }
     let mut axes = Vec::new();
@@ -1347,9 +1362,10 @@ pub(super) fn held_turn(w: &Seeded, load: Id, crew: Id) -> (Vec3, Vec3) {
             let d = target.minus(body.position).unwrap();
             let f = body.orientation.rotate(Vec3::new(1_000_000, 0, 0)).unwrap();
             let dot = f.x * d.x + f.z * d.z;
-            println!(
+            writeln!(
+                log,
                 "record9319 {tick} {:?} {} feet {},{} face {},{} target {},{},{} dot {dot}",
-                hold.body,
+                show(hold.body),
                 hold.grip,
                 body.position.x,
                 body.position.z,
@@ -1358,7 +1374,8 @@ pub(super) fn held_turn(w: &Seeded, load: Id, crew: Id) -> (Vec3, Vec3) {
                 target.x,
                 target.y,
                 target.z
-            );
+            )
+            .unwrap();
             assert!(
                 dot > 0,
                 "tick {tick} at {:?}, {} at {target:?}, forward {f:?}, projection {dot}",
@@ -1368,6 +1385,11 @@ pub(super) fn held_turn(w: &Seeded, load: Id, crew: Id) -> (Vec3, Vec3) {
             projections += 1;
         }
     }
+    std::fs::write(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../screens/world.log"),
+        log,
+    )
+    .unwrap();
     assert!(projections > 0, "saw the crew carrying its load");
     assert_eq!(holds.last_key_value().unwrap().1.phase, grips::RELEASED);
     (*axes.first().unwrap(), *axes.last().unwrap())

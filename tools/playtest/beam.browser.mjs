@@ -99,7 +99,7 @@ try {
       if(jpeg.length<5500)throw Error('blank canvas');
       writeFileSync('screens/'+file,jpeg);
       lines.push('file '+file,'option framerate 20','duration 0.050');
-      console.log('tick',tick,JSON.stringify(result.points));
+
     }
     writeFileSync('screens/trace.json',JSON.stringify(traces));
     if(!traces.every(t=>t.rows.length>=4))throw Error('Crew missing');
