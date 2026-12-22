@@ -343,11 +343,11 @@ const NOWHERE: Way = Way {
 };
 
 #[test]
-fn i9419_before_me_retire() {waits("member-wait-before-retire-lift-held",Some((Blocker::Lift,NOWHERE)));}
+fn i9419_before_me_last() {waits("member-wait-before-last-lift-held",Some((Blocker::Lift,NOWHERE)));}
 #[test]
 fn i9419_before_me_gone() {waits("member-wait-before-gone-lift-held",Some((Blocker::Lift,NOWHERE)));}
 #[test]
-fn i9419_before_sh_retire() {waits("shade-before-retire-lift-held",Some((Blocker::Lift,NOWHERE)));}
+fn i9419_before_sh_last() {waits("shade-before-last-lift-held",Some((Blocker::Lift,NOWHERE)));}
 #[test]
 fn i9419_before_sh_gone() {waits("shade-before-gone-lift-held",Some((Blocker::Lift,NOWHERE)));}
 #[test]
@@ -1102,13 +1102,21 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 };
                 tell(&w.souls.iter().map(|s|(grant(*s),true)).collect::<Vec<_>>(),true);
                 tell(&[(grant(crew[k].soul),false)],false);
-                pass(&w,Duration::from_secs(121));
+                for _ in 0..14 {pass(&w,Duration::from_secs(10));}
             } else {
                 crew[k].send_to(answers::LEAVE,None,BTreeMap::new());
                 let reply=socket_end(&mut crew[k].s);
                 assert_eq!(reply.kind,1,"{reply:?}");
             }
             report("removed");
+            if tag.contains("-last-"){
+                for h in initial.holds.iter().skip(1){
+                    let hand=&mut crew[bodies.iter().position(|x|*x==h.body).unwrap()];
+                    hand.send_to(answers::LEAVE,None,BTreeMap::new());
+                    assert_eq!(socket_end(&mut hand.s).kind,1);
+                    report("next");
+                }
+            }
             pass(&w,Duration::from_secs(3));report("blocked");
             assert_eq!(body_at(&w,stranger),stands);
             stranger_hand.walk_to(w.ground, off);

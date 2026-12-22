@@ -11498,7 +11498,7 @@ impl Clock {
                 .map(|l| l.life.embodied().map(|(soul, _)| soul).collect())
                 .unwrap_or_default();
             let i = self.away.resolve(i, embodied);
-            self.away.apply(&i, now);
+            self.away.apply(&i, now);eprintln!("CHECK presence {now}");
             self.inputs.push(i);
             told = true;
         }
@@ -11515,7 +11515,7 @@ impl Clock {
         if gone.is_empty() {
             return;
         }
-        for soul in e.gone(self.replica.tree(), &mut b.runner.controller, &gone, now) {
+        eprintln!("CHECK due {now} {}",gone.len()); for soul in e.gone(self.replica.tree(), &mut b.runner.controller, &gone, now) {
             self.away.again(soul, now);
         }
         // #5759, #5774: one seated by a form on another thing's seat (a lecture's listener, not a sleeper in its own tent),
