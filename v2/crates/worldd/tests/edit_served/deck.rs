@@ -2694,23 +2694,30 @@ fn replay_case(k:&mut Bay,c:Id,j:Id,post:Option<Id>){
         let mut max=measure(pos);
         let mut last=pos;
         let path=w.dir.with_file_name(format!("rc{idx}"));
-        let mut server=serve_clocked(w,&path);
-        server.line("listening ",120);
+        CLOCKS.lock().unwrap().remove(&w.dir);
+        let file=w.dir.with_file_name("clock-step");
+        let epoch=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as i64;
+        std::fs::write(&file,((t as i64+1)*TICK_US-epoch).to_string()).unwrap();
+        let open=|path:&Path|{
+            let server=serve_env(w,path,None,&[("WORLDD_TEST_CLOCK_STEP",file.to_str().unwrap())]);
+            server.line("listening ",12);
+            server
+        };
+        let mut server=open(&path);
         if std::env::var_os("STOP").is_some(){
             pass(w,Duration::from_millis(200));
-            let mut walker=Hand::new(&path,w,w.souls[0]);walker.sequence=900;
+            let mut walker=Hand::new(&path,w,w.souls[0]);walker.sequence=900;walker.s.set_read_timeout(Some(Duration::from_secs(12))).unwrap();
             walker.walk_to(w.ground,Bay::at(1020,FED_Z[1]+1970));
             let moved=socket_end(&mut walker.s);
             println!("CLEAR WALK {moved:?}");assert_eq!(moved.kind,1);
         }
-        pass(w,Duration::from_millis(1800));
+        pass(w,Duration::from_millis(2400));
         let live=where_is(w,j);
         println!("PENDING {idx} tick={} live={live:?} held={} now={:?}",world_tick(w),live.0==Some(c),node_samples(w,c).last());
         if live.0==Some(c) {
             server.child.kill().unwrap();server.child.wait().unwrap();
             let again=w.dir.with_file_name(format!("rc{idx}b"));
-            server=serve_clocked(w,&again);
-            server.line("listening ",120);
+            server=open(&again);
             pass(w,Duration::from_millis(800));
             println!("AGAIN {idx} tick={} held={} now={:?}",world_tick(w),where_is(w,j).0==Some(c),node_samples(w,c).last());
             if let Some(id)=post {
