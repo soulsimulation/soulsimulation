@@ -10909,6 +10909,7 @@ impl Clock {
     }
 
     fn tick(&mut self, n: i64, now: Micros) {
+        if let Some(e)=self.engine.as_ref(){e.trial_cut(self.replica.tree(),now,false);}
         let on = self.measures.is_some();
         let mark = || on.then(measures::steady_us);
         let mut at = [None; measures::NPHASES + 1];
@@ -11051,6 +11052,7 @@ impl Clock {
         at[3] = mark();
         // 1-3. The bodies' own timers, skills through the host, the controller; then their motion on their nodes.
         self.step_bodies(now);
+        if let Some(e)=self.engine.as_ref(){e.trial_cut(self.replica.tree(),now,true);}
         self.write_motion(now);
         at[4] = mark();
         // 4. Committed acts: the checks back since the last tick, then the moves taken. In the order the acts were

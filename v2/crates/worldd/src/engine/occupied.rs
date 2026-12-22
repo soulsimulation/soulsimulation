@@ -294,3 +294,30 @@ impl Engine {
         Ok(out)
     }
 }
+
+impl Engine{
+    pub(crate) fn trial_cut(&self,live:&Tree,now:Micros, pending:bool) {
+        for crew in self.riding.iter().map(|x| x.0).chain(self.set_held.keys().copied()).chain(self.carries.keys().copied()).chain(self.carry_landings.keys().copied()){
+            let later=if pending {self.member_tree(live).ok()}else{None};
+            let Some(h)=holds_on(later.as_ref().unwrap_or(live),crew) else{continue};
+            if h.holds.len()!=1 || h.phase==grips::RELEASED{continue;}
+            let restored=self.riding.iter().any(|r|r.0==crew);
+            let existing=holds_on(live,crew).map(|g|g.holds.len());
+            if !restored && h.phase!="souls:supported-return" && existing==Some(1){continue;}
+            let Some(frame)=live.handle(crew).and_then(|a|live.node(a)).and_then(|a|a.parent()) else{continue};
+            let fixed=seated(live,&self.loads,frame,Some(0)).unwrap();
+            let mut entries=Vec::new();
+            for node in fixed.parts.iter().filter(|r|r.2[1]>=1800000).map(|r|r.0).collect::<BTreeSet<_>>() {
+                entries.push(crate::carrier::entry(live,node,vec![Change::Set{node,field:F_SOLIDS,to:Value::Array(vec![]),by:None}],now,Cause::World,Actor::World).unwrap());
+            }
+            if entries.is_empty(){continue;}
+            for (e,n) in entries.iter_mut().zip(live.next()..){e.envelope.sequence=n;}
+            let mut next=live.frozen();
+            let part=replica::effects::Part::of_effects(self.header.hash().to_bytes(),entries.clone()).unwrap();
+            next.apply(&self.header,&part).unwrap();
+            let yes=self.clear_of_loads(live,live,&entries);
+            let no=self.clear_of_loads(live,&next,&entries);
+            eprintln!("PROOF CUT {now} {pending} {existing:?} {restored} {} {} {yes:?} {no:?}",h.phase,entries.len());
+        }
+    }
+}
