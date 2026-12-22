@@ -1887,6 +1887,14 @@ pub(crate) fn guard_wide_passes(
             }
             blocked = Some((*w, level, from, in_way.map(|o| o.id)));
         }
+        if !back && blocked.is_none() && let Some((at,gate,speed))=asm.pace_at(activity,now){
+            let w=pair[0];
+            let from=c.body(w.body).and_then(feet);
+            let matches=now==at && from==Some(gate)
+                && town.surfaces_for(body_class(c,w.body)).and_then(|m|m.get(&ground)).is_some_and(|on|walk_track(c,ground,&w).is_ok_and(|track|c.slow_owned_walk(w.body,&track,on,speed)));
+            eprintln!("SWITCH at={at} now={now} old={} new={speed} gate={gate:?} at={from:?} accepted={matches}",w.speed);
+            if matches{asm.paced(activity,speed);}else{blocked=Some((w,true,from,None));}
+        }
         if blocked.is_none() && back {
             let mut pending = asm.resume_return(activity);
             pending.retain(|w| c.body(w.body).is_some());
