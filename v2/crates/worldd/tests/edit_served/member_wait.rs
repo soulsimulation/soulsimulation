@@ -42,6 +42,16 @@ fn a_fixed_block_beside_one_feed_leaves_the_other_end_open() {
     );
 }
 
+/// #9384: the original one-pallet case now seats at the other end.
+/// Leave the pallet and the carrying crew alone during the detour.
+#[test]
+fn i9384_one_pallet_leaves_the_opposite_feed_open() {
+    let clear = waits("member-wait-clear-pallet", None);
+    let other = waits("member-wait-pallet-end", Some((Blocker::Thing, clear)));
+    let side = |way: Way| (way.from.x - testworld::SITE_X * 1000).signum();
+    assert_eq!(side(other), -side(clear));
+}
+
 /// #9331: the cloth cannot go through the post. Restart while all four
 /// carriers are still looking for a way in, with the notice on the node.
 #[test]
@@ -438,7 +448,8 @@ fn wait_of(f: &BTreeMap<u64, Value>) -> Wait {
 pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     use std::fs;
     let blocker = blocked_by.map(|b| b.0);
-    let other_end = tag == "member-wait-other-end";
+    let pallet_end = tag == "member-wait-pallet-end";
+    let other_end = tag == "member-wait-other-end" || pallet_end;
     let search = tag == "shade-wait-search";
     let changed_walk = tag == "member-wait-search";
     let d = scratch(tag);
@@ -624,15 +635,12 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     });
     eprintln!("{tag}: {blocked_by:?} beside {beside:?}");
     if let (Some(b @ (Blocker::Thing | Blocker::Fixed)), Some(at)) = (blocker, beside) {
-        let mut thing = ground(
-            match b {
-                Blocker::Fixed if shade => "yard:post",
-                Blocker::Fixed => "yard:block",
-                _ => "mars:pallet_crates",
-            },
-            (at.x - x * 1000) / 1000,
-            (at.z - z * 1000) / 1000,
-        );
+        let kind = match b {
+            Blocker::Fixed if shade => "yard:post",
+            Blocker::Fixed => "yard:block",
+            _ => "mars:pallet_crates",
+        };
+        let mut thing = ground(kind, (at.x - x * 1000) / 1000, (at.z - z * 1000) / 1000);
         let Op::Place { name, .. } = &mut thing else {
             unreachable!()
         };
@@ -640,12 +648,8 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         ops.push(thing);
         // The same obstruction on the other side shuts the second feed too. Removing
         // the first must suffice for the crew to finish while this one stays.
-        if b == Blocker::Fixed && !shade && !other_end {
-            let mut other = ground(
-                "yard:block",
-                (x * 1000 - at.x) / 1000,
-                (at.z - z * 1000) / 1000,
-            );
+        if !shade && !other_end {
+            let mut other = ground(kind, (x * 1000 - at.x) / 1000, (at.z - z * 1000) / 1000);
             let Op::Place { name, .. } = &mut other else {
                 unreachable!()
             };
@@ -960,6 +964,8 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     }
 
     let mut feet = bodies.map(|id| body_at(&w, id));
+    let pallet = pallet_end.then(|| where_is(&w, thing.unwrap()));
+    let mut detour_samples = 0;
     let mut fit_from: Option<[Vec3; 4]> = None;
     let mut said: Vec<Wait> = Vec::new();
     let mut blocked: Option<Wait> = None;
@@ -995,6 +1001,19 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 for (id, p, _) in rows.iter().filter_map(worldd::bodies::read_row) {
                     if let Some(i) = bodies.iter().position(|body| *body == id) {
                         feet[i] = p.position;
+                        if let Some((_, _, at)) = pallet
+                            && i < 2
+                            && lifted_at.is_some()
+                        {
+                            let dx = ((p.position.x - at.x).abs() - 500_000).max(0);
+                            let dz = ((p.position.z - at.z).abs() - 600_000).max(0);
+                            assert!(
+                                flat(Vec3::ZERO, Vec3::new(dx, 0, dz)) >= 280_000,
+                                "carrier {i} at {:?}",
+                                p.position
+                            );
+                            detour_samples += 1;
+                        }
                     }
                 }
             }
@@ -1191,6 +1210,9 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 world_since(&w, at) < Duration::from_secs(30),
                 "{tag}: the part is lifted, 30 s on it is not seated and the build has said nothing: {seen:?}"
             );
+        }
+        if pallet_end {
+            continue;
         }
         let Some(wait) = &blocked else { continue };
         let Some(blocker) = blocker else { continue };
@@ -1992,6 +2014,10 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         "the unrelated actor kept walking: {walked} walks"
     );
     let live = served_copy(&w).0;
+    if let Some(at) = pallet {
+        assert_eq!(where_is(&w, thing.unwrap()), at);
+        assert!(detour_samples > 0 && !left);
+    }
     if other_end {
         assert!(fitted && !away, "{said:?}");
         // The other end was open at once. A short search needs no progress notice.
@@ -3126,4 +3152,144 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
         );
     }
     replayed_state(&w, &live);
+}
+
+/// #9341. One joist, a pallet at its positive end and no other work.
+/// The negative end is free from pickup or opens after the crew reaches the pallet.
+fn opposite_end(tag: &str, late: bool) {
+    let d = scratch(tag);
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let plan = pinned(
+        &kinds.join("construction/deck_single.json"),
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+    );
+    let slots = plan.get("slots").unwrap().obj().unwrap();
+    let target = number(slots, "joist_1_1");
+    let open = slot_kind(&slots[target as usize - 1].1);
+    let entries = d.join("entries");
+    std::fs::create_dir(&entries).unwrap();
+    for f in std::fs::read_dir(kinds.join("construction")).unwrap() {
+        let path = f.unwrap().path();
+        if path.extension().is_some_and(|e| e == "json") {
+            std::fs::copy(&path, entries.join(path.file_name().unwrap())).unwrap();
+        }
+    }
+    std::fs::copy(
+        kinds.join("body/humanoid.json"),
+        entries.join("humanoid.json"),
+    )
+    .unwrap();
+    let (x, z) = (testworld::SITE_X - 28000, testworld::YARD_Z - 14000);
+    let w = seed_entries(
+        &d,
+        &testworld::generate(1, 0).unwrap().text,
+        3,
+        (x / 1000 - 4, z / 1000 - 5),
+        Some(&entries),
+    );
+    let author = creator(0xe9);
+    static_creator(&w, author.0);
+    let socket = d.join("s");
+    let server = serve_clocked(&w, &socket);
+    server.line("listening ", 120);
+    let (_, rules) = served_copy(&w);
+    let ground = |k: &str, dx, dz| on_ground(&w, &rules, k, ((x + dx) * 1000, (z + dz) * 1000));
+    let mut ops = vec![ground(field(&plan, "kind"), 0, 0)];
+    for (i, (label, slot)) in slots.iter().enumerate() {
+        if label == "joist_1_1" || (i >= 6 && slot_kind(slot) != open) {
+            continue;
+        }
+        let mut op = ground(slot_kind(slot), 0, 0);
+        let Op::Place {
+            name, parent, at, ..
+        } = &mut op
+        else {
+            unreachable!()
+        };
+        *name = ops.len() as u64 + 1;
+        *parent = Ref::New(1);
+        at.slot = Some(i as u64 + 1);
+        at.position = Vec3::ZERO;
+        at.support = Support::Slot;
+        ops.push(op);
+    }
+    let stock = ops.len() as u64 + 1;
+    let sign = if late { -1 } else { 1 };
+    for (kind, dx, dz) in [
+        (open, sign * 4700, 1178),
+        ("mars:pallet_crates", 2267, -1924),
+        ("mars:pallet_crates", -2267, -1924),
+    ]
+    .into_iter()
+    .take(if late { 3 } else { 2 })
+    {
+        let mut op = ground(kind, dx, dz);
+        let Op::Place { name, .. } = &mut op else {
+            unreachable!()
+        };
+        *name = ops.len() as u64 + 1;
+        ops.push(op);
+    }
+    let ids = place(&w, &socket, author, &ops);
+    let (site, part, pallet) = (ids[&1], ids[&stock], ids[&(stock + 1)]);
+    let here = place_in(served_copy(&w).0.tree(), w.ground, pallet);
+    assert_eq!((here.2.x, here.2.z), ((x + 2267) * 1000, (z - 1924) * 1000));
+    let mut hands: Vec<_> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    for (h, (dx, dz)) in
+        hands
+            .iter_mut()
+            .zip([(-10000, -4000), (sign * 6200, 1178), (sign * 3200, 1178)])
+    {
+        h.walk_to(w.ground, Vec3::new((x + dx) * 1000, 0, (z + dz) * 1000));
+    }
+    for h in &mut hands {
+        assert_eq!(socket_end(&mut h.s).kind, 1);
+    }
+    let got = hands[0].act(
+        "activity:propose",
+        site,
+        BTreeMap::from([(1, pinned_activity(&w, "mars:carry_activity"))]),
+    );
+    assert_eq!(got.kind, 1);
+    let build = created_by(&w, &got.entries, "mars:carry_activity@");
+    for h in &mut hands[1..] {
+        assert_eq!(h.act("activity:join", build, BTreeMap::new()).kind, 1);
+    }
+    if late {
+        let from = world_tick(&w);
+        loop {
+            pass(&w, Duration::from_millis(250));
+            if let Some(wait) = said_on(&w, build)
+                && wait.name == "part.out-of-reach"
+            {
+                assert!(wait.loose && wait.thing == Some(pallet), "{wait:?}");
+                break;
+            }
+            assert!(world_since(&w, from) < Duration::from_secs(60));
+        }
+        let id = ids[&(stock + 2)];
+        super::member_bay::edit_from(
+            &w,
+            &socket,
+            author,
+            100,
+            &[Op::Remove {
+                node: Ref::Node(id),
+            }],
+            false,
+        );
+        assert!(served_copy(&w).0.tree().handle(id).is_none());
+    }
+    seated_in(&w, build, part, (site, target), tag);
+    assert_eq!(place_in(served_copy(&w).0.tree(), w.ground, pallet), here);
+}
+
+#[test]
+fn i9341_joist_open_at_pickup() {
+    opposite_end("joist-open", false);
+}
+
+#[test]
+fn i9341_joist_open_after_arrival() {
+    opposite_end("joist-open-late", true);
 }
