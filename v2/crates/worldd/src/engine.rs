@@ -13405,6 +13405,11 @@ impl Engine {
                             (c1, q1),
                             self.kept.get(a).and_then(|k| k.1),
                         )
+                        // walk_carriers omits missing bodies. Do not infer
+                        // a stationary crew from an incomplete record.
+                        && carriers.len() == 2 + carry.sides.len()
+                        && carriers.len() as u64 >= carry.load.crew
+                        && self.activities.members(*a).is_some_and(|members| members.len()==carriers.len())
                         && carriers
                             .iter()
                             .all(|&id| c.body(id).is_some_and(|b| b.linear == Vec3::ZERO)) =>

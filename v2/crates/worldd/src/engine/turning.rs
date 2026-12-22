@@ -1974,6 +1974,37 @@ pub(crate) mod support_tests {
     }
 
     #[test]
+    fn a_missing_holder_does_not_prove_the_rail_is_stationary() {
+        let (mut e, tree, mut c, act) = stationary_rail(8_000, None);
+        let a = act.target.unwrap();
+        let held = e.carries.get_mut(&a).unwrap();
+        let (t, p, q) = *held.track.last().unwrap();
+        held.track = vec![
+            (t - 50_000, p, Quat::from_yaw_mdeg(1000).unwrap()),
+            (t, p, q),
+        ];
+        let original = e.carried_loads(&tree, &c).remove(0);
+        let held = e.carries.get_mut(&a).unwrap();
+        held.track.clear();
+        held.span = 0;
+        e.kept
+            .insert(a, ("souls:world-restarted", Some(((p, q), Some(0)))));
+        assert_ne!(e.carried_loads(&tree, &c)[0].points, original.points);
+        e.carries
+            .get_mut(&a)
+            .unwrap()
+            .sides
+            .push((mint_id(301), [0, 600_000]));
+        assert_eq!(e.carried_loads(&tree, &c)[0].points, original.points);
+        e.carries.get_mut(&a).unwrap().sides.clear();
+        assert_eq!(original.carriers.len(), 2);
+        for id in original.carriers {
+            assert!(c.remove(id));
+            assert_eq!(e.carried_loads(&tree, &c)[0].points, original.points);
+        }
+    }
+
+    #[test]
     fn the_sweep_still_stops_a_step_into_either_side_of_a_stationary_rail() {
         for side in [-1, 1] {
             let at = Vec3::new(0, 0, side * 360_000);
