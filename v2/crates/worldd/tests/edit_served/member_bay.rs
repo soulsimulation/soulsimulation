@@ -142,12 +142,38 @@ pub(super) fn place(
     author: (Id, Actor),
     ops: &[Op],
 ) -> BTreeMap<u64, Id> {
+    edit_from(w, socket, author, 1, ops, false)
+}
+
+/// [`place`] by a creator who has edited before, its first number `first`.
+pub(super) fn edit_from(
+    w: &Seeded,
+    socket: &Path,
+    author: (Id, Actor),
+    first: u64,
+    ops: &[Op],
+    while_moving: bool,
+) -> BTreeMap<u64, Id> {
+    let got = try_edit_from(w, socket, author, first, ops, while_moving);
+    assert_eq!(got.kind, 1, "staging {got:?}");
+    got.names
+}
+
+/// The same request where refusal is under test.
+pub(super) fn try_edit_from(
+    w: &Seeded,
+    socket: &Path,
+    author: (Id, Actor),
+    first: u64,
+    ops: &[Op],
+    while_moving: bool,
+) -> Got {
     let mut maker = connect_socket(socket);
     maker
         .set_read_timeout(Some(Duration::from_secs(60)))
         .unwrap();
     let mut basis = 0;
-    for seq in 1..=20 {
+    for seq in first..first + 20 {
         let bytes = edit_batch_intent(w, author.1, seq, basis, ops.to_vec());
         maker
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
@@ -155,12 +181,13 @@ pub(super) fn place(
         maker.write_all(&bytes).unwrap();
         clock_sent(&maker, clock_of(&w.dir).as_ref(), author.0, seq);
         let got = socket_end(&mut maker);
-        if got.reason == "edit.stale" {
+        // The test stages its obstruction with a crew already moving. A stale check
+        // changed no part of the yard. Submit the same edit against the current world.
+        if got.reason == "edit.stale" || (while_moving && got.reason == "edit.body-stale") {
             basis = got.version;
             continue;
         }
-        assert_eq!(got.kind, 1, "staging {got:?}");
-        return got.names;
+        return got;
     }
     panic!("stale setup")
 }
