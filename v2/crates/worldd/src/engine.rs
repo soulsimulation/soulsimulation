@@ -8011,10 +8011,7 @@ impl Engine {
                             return Err(refusal(replica::edit::BURIES, "the way down is occupied"));
                         }
                     }
-                    if shift == 0
-                        && self.landings_unmapped.contains(&a)
-                        && carry.hoist.is_some_and(|h| now >= h.t1)
-                    {
+                    if shift == 0 && carry.hoist.is_some_and(|h| now >= h.t1) {
                         self.direct_landing_clear(tr, carry, now)?;
                     }
                     Ok(shift)
@@ -10941,9 +10938,9 @@ impl Engine {
             .filter(|c| c.lowering())
     }
 
-    /// A direct fallback bypasses the map drain. Preview only the last
-    /// step, and only if someone else is still lowering. No new id or
-    /// effect of this preview is kept.
+    /// An unmapped landing or a prepared landing returned to the clock
+    /// may meet another held load at its last step. Preview only that
+    /// step with another lowering present. Keep no id or effects.
     fn direct_landing_clear(&self, live: &Tree, carry: &Carry, now: Micros) -> R<()> {
         let mut others = self
             .lowering_poses()
@@ -10983,10 +10980,15 @@ impl Engine {
         {
             return false;
         }
-        let carry = self
-            .carry_landings
-            .remove(&activity)
-            .expect("prepared landing");
+        self.resume_landing(activity)
+    }
+
+    /// Keep the same request and grips on a stale rest or a conflict
+    /// with another occupied lowering. The clock will say why it waits.
+    pub(super) fn resume_landing(&mut self, activity: Id) -> bool {
+        let Some(carry) = self.carry_landings.remove(&activity) else {
+            return false;
+        };
         self.fixed.remove(&carry.ground);
         self.carries.insert(activity, carry);
         self.retried.remove(&activity);

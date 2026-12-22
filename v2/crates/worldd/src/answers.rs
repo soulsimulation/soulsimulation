@@ -5428,6 +5428,20 @@ impl Clock {
             {
                 continue;
             }
+            // Another crew's occupied lowering can change between
+            // preparation and commit. Keep the request pending while
+            // the clock checks the last step and reports the hold.
+            if r.step == crate::assembly::Step::GenericLanding
+                && done
+                    .as_ref()
+                    .is_err_and(|e| e.name == "carry.lowering-occupied")
+                && self
+                    .engine
+                    .as_mut()
+                    .is_some_and(|e| e.resume_landing(r.activity))
+            {
+                continue;
+            }
             let written = done.is_ok();
             // #7128: a landing refused for the bodies in its way waits for them, said by the world; #7584: one still
             // stale or of an unchecked class past its retries keeps its carriers holding, prepared again from its last

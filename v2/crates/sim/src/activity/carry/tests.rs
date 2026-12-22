@@ -4416,6 +4416,8 @@ mod on_its_own_floor {
         let support = [[-M, -M], [M, -M], [M, M], [-M, M]];
         // Absolute bands in the building, read from the upper floor.
         let shelf = Fixed::on_floor(std::iter::once((support, [UP, UP + 150_000])), 0);
+        let higher = Fixed::with_heights(vec![support], vec![[UP, UP + 150_000]]);
+        assert_eq!(board.descent_change(&higher).unwrap(), 0);
         let change = board.descent_at(&shelf, 50_000);
         assert_eq!(change.as_ref().unwrap_err().name, super::super::UNBALANCED);
         assert!(!board.adjust_descent(50_000, change));
