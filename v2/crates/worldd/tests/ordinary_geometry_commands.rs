@@ -2307,20 +2307,17 @@ fn i9359_one_hand_can_leave_during_the_same_return_across_restarts() {
         assert!(w.now > *start as i64);
         let cut = dir.join("cut");
         w.checkpoint(&cut);
-        if log {
-            for name in ["early", "late", "again"] {
-                w.checkpoint(&dir.join(name));
-            }
-        }
         w.restart(&cut, None);
         let first = w.records.len();
+        // Each subsequent checkpoint shares unchanged blobs with its
+        // predecessor. Replay instead uses the original pickup checkpoint.
         let reopen = |w: &mut World, name: &str| {
             if log {
-                w.restart(&dir.join(name), Some(first));
+                w.restart(&cut, Some(first));
+                std::fs::rename(cut.join("world.log"), dir.join(format!("{name}.log"))).unwrap();
             } else {
-                let path = dir.join(name);
-                w.checkpoint(&path);
-                w.restart(&path, None);
+                w.checkpoint(&cut);
+                w.restart(&cut, None);
             }
         };
         w.tick(w.now + 50_000);
