@@ -3764,7 +3764,7 @@ impl Carry {
     }
 
     /// Holds the node at `node` off its carriers' pose `carriers` from now on (#6152, [`Carry::held`]).
-    fn hold_at(&mut self, carriers: (Vec3, Quat), node: (Vec3, Quat)) -> R<()> {
+    pub fn hold_at(&mut self, carriers: (Vec3, Quat), node: (Vec3, Quat)) -> R<()> {
         let back = inverse(carriers.1)?;
         let (c, p) = (carriers.0, node.0);
         let d = back

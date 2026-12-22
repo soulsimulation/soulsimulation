@@ -762,6 +762,14 @@ impl sim::controller::Joint for CarryJoint<'_> {
             };
         }
         let apart = carry.stretched(f, k) || carry.side_apart(f, k, &sides).is_some();
+        // A departure is still carried. Check the proposed feet and
+        // grip points before admitting either body or their load.
+        if let Some(walk) = e.leave_walks.get(&key)
+            && e.kept_leaves.contains(&walk.intent)
+            && (apart || !walk.reached(carry, f, k, &stands))
+        {
+            return false;
+        }
         // A temporary body obstruction holds the entire step, without staging a sample or
         // breaking the grip. The load stands through a break-off, but the bodies still need room.
         let sample = (!apart).then(|| {
@@ -924,6 +932,8 @@ pub struct Engine {
     pub(crate) lay_tries: BTreeMap<Id, LayTries>,
     /// #7793: by take-apart crew, its way to where its part is laid.
     pub(crate) lay_ways: BTreeMap<Id, LayWay>,
+    // A joined withdrawal's single approach to a rest while leave is pending.
+    leave_walks: BTreeMap<Id, steps::LeaveWalk>,
     /// The crews whose take is on its track into their hands (#5067): their holds are said in the phase `souls:lift`
     /// until the track ends (`souls:lifted`), then `souls:carry`, the part in their hands.
     take_lifting: BTreeSet<Id>,
@@ -1244,6 +1254,9 @@ const LAY_BUDGET: usize = 20_000;
 
 /// #7793: a take-apart crew's way to where its part is laid.
 pub(crate) struct LayWay {
+    /// Each ask owns a fresh scene. A replacement at identical coordinates
+    /// cannot use the result of a cancelled ask. Do not retain the scene.
+    asked: std::sync::Weak<Fixed>,
     /// Where its front and its back go.
     pub(crate) to: ([i64; 2], [i64; 2]),
     /// None while it is searched, off the clock.
@@ -3795,6 +3808,7 @@ impl Engine {
             told_walks: BTreeMap::new(),
             lay_tries: BTreeMap::new(),
             lay_ways: BTreeMap::new(),
+            leave_walks: BTreeMap::new(),
             joining: None,
             library: crate::moves::library().unwrap_or_else(|r| {
                 eprintln!("worldd: no moves for activities: {r}");
@@ -4016,6 +4030,7 @@ impl Engine {
         };
         if let Some(l) = self.lay_ways.get_mut(&ask.intent)
             && l.to == (ask.to, back)
+            && l.asked.ptr_eq(&Arc::downgrade(&ask.fixed))
         {
             l.way = Some(way);
         }
@@ -4070,10 +4085,12 @@ impl Engine {
         }
         let xz = |v: Vec3| [v.x, v.z];
         let to = (xz(to.0), xz(to.1));
+        let fixed = Arc::new(fixed.seen_from(floor).with(&quads, &heights));
+        let asked = Arc::downgrade(&fixed);
         self.asked.push(WayAsk {
             intent: crew,
             load,
-            fixed: Arc::new(fixed.seen_from(floor).with(&quads, &heights)),
+            fixed,
             front: xz(from.0),
             back: xz(from.1),
             to: to.0,
@@ -4083,6 +4100,7 @@ impl Engine {
         self.lay_ways.insert(
             crew,
             LayWay {
+                asked,
                 to,
                 way: None,
                 next,
@@ -4981,6 +4999,11 @@ impl Engine {
                 {
                     self.keep_parked_leave(&mut tree, request, a, now)?;
                     return Ok(());
+                }
+                // #9340: the joined order still owns both hands until a
+                // withdrawal rests. Only the interrupted crew may move.
+                if self.withdrawal_leave(&tree, activity, a) {
+                    return self.holder_leave_step(live, c, slots, town, activity, a, None, now);
                 }
                 // 0.135 C3: a carrier's leave breaks the carry off; its load is set down where it is (a lift's track
                 // ended by name and gone back down, #5067). A side carrier's with the load's crew left does not (C5).
@@ -7880,6 +7903,15 @@ impl Engine {
             if let Some(floor) = floor {
                 carry.load = carry.load.at_height(here.0.y, floor);
             }
+            // A pending withdrawal leave still has two real joined
+            // carriers. Keep their actual offset and restart only the walk
+            // to a safe rest. An incomplete crew uses normal #7270 recovery.
+            if let Some(floor) = floor
+                && self.resume_withdrawal(tr, c, slots, &mut carry, (here, floor), now)
+            {
+                self.carries.insert(activity, carry);
+                continue;
+            }
             let why = "souls:world-restarted";
             // #7259: never onto a body outside the crew: kept held while one stands there.
             let world = (now, Actor::World, Cause::World);
@@ -8251,6 +8283,17 @@ impl Engine {
                 }
             }
             for (a, said, way) in blocked {
+                // A new solid can invalidate a pending departure's route.
+                // Stop its walk with its grips intact. A different approach
+                // must be checked from the last accepted pose.
+                if let Some(walk) = self.leave_walks.get_mut(&a)
+                    && self.kept_leaves.contains(&walk.intent)
+                {
+                    walk.goal = None;
+                    walk.since = now;
+                    self.lay_ways.remove(&a);
+                    continue;
+                }
                 let Some(carry) = self.carries.remove(&a) else {
                     continue;
                 };

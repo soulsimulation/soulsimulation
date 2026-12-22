@@ -68,6 +68,7 @@ fn open(w: &Seeded, hands: &mut [Hand], site: Id, kind: &str) -> Id {
 }
 
 enum BeforeJoining {
+    Rails,
     Clear,
     CoveredPile,
     PrivateFrames,
@@ -83,16 +84,26 @@ impl Yard {
         let d = scratch(tag);
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let kinds = root.join("content/kinds");
-        let plan = kinds.join("construction/deck_single.json");
+        let rails = matches!(before, BeforeJoining::Rails);
+        let plan = kinds.join(if rails {
+            "carpentry/shade_site.json"
+        } else {
+            "construction/deck_single.json"
+        });
         let hash = replica::encode::to_hex(&replica::ids::sha256(&std::fs::read(&plan).unwrap()));
         let plan = pinned(&plan, &hash);
         let slots = plan.get("slots").unwrap().obj().unwrap();
         let entries = d.join("entries");
         std::fs::create_dir(&entries).unwrap();
-        for f in std::fs::read_dir(kinds.join("construction")).unwrap() {
-            let f = f.unwrap().path();
-            if f.extension().is_some_and(|x| x == "json") {
-                std::fs::copy(&f, entries.join(f.file_name().unwrap())).unwrap();
+        for family in ["construction", "carpentry"]
+            .into_iter()
+            .take(if rails { 2 } else { 1 })
+        {
+            for f in std::fs::read_dir(kinds.join(family)).unwrap() {
+                let f = f.unwrap().path();
+                if f.extension().is_some_and(|x| x == "json") {
+                    std::fs::copy(&f, entries.join(f.file_name().unwrap())).unwrap();
+                }
             }
         }
         std::fs::copy(
@@ -114,9 +125,22 @@ impl Yard {
         let s = serve_clocked(&w, &socket);
         s.line("listening ", 120);
         let (_, rules) = served_copy(&w);
-        let bay = on_ground(&w, &rules, "mars:deck_single", (x * 1000, z * 1000));
+        let bay = on_ground(
+            &w,
+            &rules,
+            if rails {
+                "mars:shade_site"
+            } else {
+                "mars:deck_single"
+            },
+            (x * 1000, z * 1000),
+        );
         let mut ops = vec![bay];
-        let mut rows = staging(slots, &root, true);
+        let mut rows = staging(slots, &root, !rails);
+        // A partial shade, with just its two bents and rails.
+        if rails {
+            rows.retain(|r| r.0 != "cloth");
+        }
         for r in &mut rows {
             // Clear of where the four stand before they take the bay down.
             if r.0 == "sheet_1_1" {
@@ -141,7 +165,11 @@ impl Yard {
                 .map(|(i, r)| (r.0.clone(), ids[&(i as u64 + 2)], at(r.1, r.2)))
                 .collect()
         };
-        let (frames, beams) = (named("frame"), named("beam"));
+        let (frames, beams) = if rails {
+            (named("bent"), named("rail"))
+        } else {
+            (named("frame"), named("beam"))
+        };
         let mut hands: Vec<Hand> = w
             .souls
             .iter()
@@ -380,7 +408,15 @@ impl Yard {
     }
 
     /// The Souls `ks` leave the take-down; both are out, and answered so, within a minute.
-    fn leave(&mut self, ks: &[usize]) {
+    fn leave(&mut self, ks: &[usize], crew: Id, beam: Id, restart: bool) {
+        use worldd::engine::steps::pending_member_leave_answers;
+        let (mut view, _) = served_copy(&self.w);
+        let cursor = logged_all(&self.w).len();
+        let mut feet: BTreeMap<_, _> = who(&self.w, crew)
+            .into_iter()
+            .map(|id| (id, body_at(&self.w, id)))
+            .collect();
+        assert_eq!(feet.len(), 2);
         for k in ks {
             self.hands[*k].send("activity:leave", self.apart, BTreeMap::new());
         }
@@ -389,19 +425,138 @@ impl Yard {
             let there = who(&y.w, y.apart);
             ks.iter().all(|k| !there.contains(&y.bodies[*k]))
         };
-        while !out(self) {
-            assert!(
-                world_since(&self.w, asked) < Duration::from_secs(60),
-                "Souls {ks:?} (from 0) out of the take-down:{}",
-                self.seen()
+        pass(&self.w, Duration::from_millis(100));
+        let pending = pending_member_leave_answers(served_copy(&self.w).0.tree());
+        for &k in ks {
+            let ask = pending
+                .iter()
+                .find(|a| a.body == self.bodies[k])
+                .expect("pending until supported");
+            assert_eq!(ask.request.sequence, self.hands[k].sequence);
+            assert_eq!(
+                ask.request.actor,
+                replica::effects::Actor::Soul(self.hands[k].soul)
             );
-            pass(&self.w, Duration::from_secs(1));
+            assert_eq!(socket_read(&mut self.hands[k].s).kind, 3);
         }
-        println!("{ks:?} out after {:?}", world_since(&self.w, asked));
-        for k in ks {
-            let got = socket_end(&mut self.hands[*k].s);
-            assert_eq!(got.kind, 1, "Soul {} left: {got:?}", k + 1);
+        if restart {
+            let tick = world_tick(&self.w);
+            self._s.child.kill().unwrap();
+            self._s.child.wait().unwrap();
+            self._s = super::deck_kinds::member_part::restart_on_time(&self.w, tick);
+            self._s.line("listening ", 120);
+            let until = std::time::Instant::now() + Duration::from_secs(60);
+            while !out(self) {
+                assert!(
+                    std::time::Instant::now() < until,
+                    "departure after restart: {}",
+                    self.seen()
+                );
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            self._s.child.kill().unwrap();
+            self._s.child.wait().unwrap();
+        } else {
+            while !out(self) {
+                assert!(
+                    world_since(&self.w, asked) < Duration::from_secs(60),
+                    "Souls {ks:?} (from 0) out of the take-down:{}",
+                    self.seen()
+                );
+                pass(&self.w, Duration::from_secs(1));
+            }
+            println!("{ks:?} out after {:?}", world_since(&self.w, asked));
+            for k in ks {
+                let got = socket_end(&mut self.hands[*k].s);
+                assert_eq!(got.kind, 1, "Soul {} left: {got:?}", k + 1);
+            }
         }
+        assert!(pending_member_leave_answers(served_copy(&self.w).0.tree()).is_empty());
+        let log = logged_all(&self.w);
+        for leave in &pending {
+            let finals: Vec<_> = log
+                .iter()
+                .flat_map(|row| match row.rest.get(&answers::ANSWERED) {
+                    Some(Value::Array(v)) => v.as_slice(),
+                    _ => &[],
+                })
+                .filter_map(|r| {
+                    let Value::Map(fields) = r else { return None };
+                    if fields.get(&3) != Some(&leave.intent.to_value()) {
+                        return None;
+                    }
+                    let Value::Bytes(bytes) = &fields[&4] else {
+                        panic!("answer bytes")
+                    };
+                    (!answers::is_progress(bytes))
+                        .then(|| read_answer(&decode(bytes).unwrap().value).kind)
+                })
+                .collect();
+            assert_eq!(finals, vec![1], "one final leave answer");
+        }
+
+        // #9340: check every sample while the load still needs its crew.
+        // A command answer or the end of an animation alone cannot tell us
+        // when those grips actually stopped bearing the part.
+        let mut landed = false;
+        let mut most = 0;
+        let mut samples = 0;
+        for row in &log[cursor..] {
+            if !row.effects.is_empty() {
+                view.apply(row).unwrap();
+            }
+            if let Some(Value::Array(rows)) = row.rest.get(&answers::BODIES) {
+                for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    if let Some(pos) = feet.get_mut(&body) {
+                        *pos = pose.position;
+                    }
+                }
+            }
+            let tree = view.tree();
+            let part = tree.node(tree.handle(beam).unwrap()).unwrap();
+            if part.parent() == Some(self.w.ground) && part.slot().is_none() {
+                landed = true;
+                break;
+            }
+            let tick = row.rest.get(&answers::TICK);
+            assert_eq!(part.parent(), Some(crew), "load lost at {tick:?}");
+            let n = tree.node(tree.handle(crew).unwrap()).unwrap();
+            let members = replica::activity::Node::from_fields(n.fields())
+                .unwrap()
+                .members;
+            let held = worldd::engine::holds_on(tree, crew).expect("holds while carrying");
+            assert_eq!(held.load, beam);
+            let slot = part.place().unwrap();
+            let frame = n.place().unwrap();
+            for (&id, &at) in &feet {
+                assert!(
+                    members.iter().any(|m| m.body == id),
+                    "{} left before rest at {tick:?}",
+                    show(id)
+                );
+                let grip = held.of(id).expect("still holding").middle();
+                let local = slot
+                    .position
+                    .plus(slot.orientation.rotate(grip).unwrap())
+                    .unwrap();
+                let target = frame
+                    .position
+                    .plus(frame.orientation.rotate(local).unwrap())
+                    .unwrap();
+                let d = target.minus(at).unwrap();
+                let reach = (i128::from(d.x).pow(2) + i128::from(d.z).pow(2)).isqrt();
+                assert!(
+                    reach <= i128::from(sim::activity::carry::GRIP_REACH),
+                    "{} {reach} µm to grip at {tick:?} feet {at:?} grip {target:?}, phase {}",
+                    show(id),
+                    held.phase
+                );
+                most = most.max(reach);
+            }
+            samples += 1;
+        }
+        assert!(landed && samples > 0, "crew held to actual rest");
+        println!("departure {samples} records, farthest grip {most} µm");
     }
 
     /// Wait for the members to be told which beam cannot be laid, after all adjacent places were tried.
@@ -557,9 +712,9 @@ fn who(w: &Seeded, activity: Id) -> Vec<Id> {
 fn i7793_two_who_carry_a_beam_out_leave_and_one_who_holds_is_told_its_leave_goes_on() {
     let mut y = Yard::built("take-apart-leaves");
     // The second beam in its crew's hands, on the far side of the holders from where it lay.
-    let (beam, _, ks) = y.in_hands(1);
+    let (beam, crew, ks) = y.in_hands(1);
     println!("the leaves of {ks:?}:{}", y.seen());
-    y.leave(&ks);
+    y.leave(&ks, crew, beam, false);
     pass(&y.w, Duration::from_secs(3));
     let (on, _, p) = where_is(&y.w, beam);
     println!("the beam under {:?} at {p:?}:{}", on.map(show), y.seen());
@@ -617,7 +772,7 @@ fn i7793_a_beam_whose_ground_is_taken_comes_down_once_it_is_clear_and_its_crew_c
     let mut y = Yard::prepare("take-apart-still-taken", BeforeJoining::CoveredPile);
     let (beam, crew, ks) = y.in_hands(0);
     let block = y.covered(beam, crew);
-    y.leave(&ks);
+    y.leave(&ks, crew, beam, false);
     pass(&y.w, Duration::from_secs(3));
     let on = where_is(&y.w, beam).0;
     assert_eq!(on, Some(y.w.ground), "the beam is down:{}", y.seen());
@@ -774,4 +929,30 @@ fn i9353_the_opening_end_must_be_clear_before_the_beam_can_move() {
     assert_eq!(beam, part);
     pass(&y.w, Duration::from_secs(2));
     y.check_pickups(1);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn i9340_one_carrier_leaves_after_a_restart_while_the_original_pile_is_blocked() {
+    let mut y = Yard::prepare("take-apart-pending-leave", BeforeJoining::CoveredPile);
+    let (beam, crew, ks) = y.in_hands(0);
+    let block = y.covered(beam, crew);
+    y.leave(&ks[..1], crew, beam, true);
+    y.check_pickups(1);
+    assert_eq!(where_is(&y.w, block).0, Some(y.w.ground));
+    assert_eq!(where_is(&y.w, beam).0, Some(y.w.ground));
+    assert!(who(&y.w, y.apart).contains(&y.bodies[ks[1]]));
+}
+
+/// #9340: the same two grips on an unrelated structure.
+#[test]
+fn i9340_a_rail_is_supported_until_its_carrier_can_leave() {
+    let mut y = Yard::prepare("leave-rail", BeforeJoining::Rails);
+    assert_eq!(y.beams.len(), 2);
+    let (rail, crew, ks) = y.in_hands(0);
+    y.leave(&ks[..1], crew, rail, false);
+    y.check_pickups(1);
+    let (on, slot, p) = where_is(&y.w, rail);
+    assert_eq!((on, slot, p.y), (Some(y.w.ground), None, 0));
+    assert_eq!(joints_at(&y.w, rail), 0);
 }
