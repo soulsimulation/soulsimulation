@@ -530,18 +530,34 @@ fn back_out_within(
     } else {
         (i128::from(at.x - from.x), i128::from(at.z - from.z), n)
     };
+    // A queue can end at a narrow strip along the edge of a stairwell.
+    // If the ordinary directions miss it, also try the floor axes. The
+    // ordinary step's range and directions are unchanged.
+    let clear = |to| {
+        taken.iter().all(|&(t, other)| {
+            len(t, to) >= apart(other) && to_segment(at, to, t) >= len(t, at).min(BACK_SQUEEZE)
+        }) && world.legal(node, to)
+            && walks(to)
+    };
     for k in 1..=limit / BACK_STEP {
         let d = i128::from(k * BACK_STEP);
         for (c, s) in BACK_TURNS {
             let (c, s) = (i128::from(c), i128::from(s));
             let (rx, rz) = ((ux * c - uz * s) / 1000, (ux * s + uz * c) / 1000);
             let to = Vec3::new(at.x + (rx * d / n) as i64, at.y, at.z + (rz * d / n) as i64);
-            if taken.iter().all(|&(t, other)| {
-                len(t, to) >= apart(other) && to_segment(at, to, t) >= len(t, at).min(BACK_SQUEEZE)
-            }) && world.legal(node, to)
-                && walks(to)
-            {
+            if clear(to) {
                 return Some(to);
+            }
+        }
+    }
+    if limit > BACK_MAX {
+        for k in 1..=limit / BACK_STEP {
+            let d = k * BACK_STEP;
+            for (x, z) in [(d, 0), (-d, 0), (0, d), (0, -d)] {
+                let to = Vec3::new(at.x + x, at.y, at.z + z);
+                if clear(to) {
+                    return Some(to);
+                }
             }
         }
     }
@@ -1660,7 +1676,8 @@ impl Ladder {
                 &taken,
                 limit,
                 |to| {
-                    town.may_walk_to(&body, to)
+                    len(at, to) <= limit
+                        && town.may_walk_to(&body, to)
                         && rests_at(town, &body, (node, to), goal)
                         && town.walks_straight(&body, to)
                         && legal_way(town, node, at, to)

@@ -843,7 +843,10 @@ fn c6263_q0_q3_a_held_carry_ends_on_a_surface_whatever_its_order() {
     use skills::route::QUEUE_GROUND;
     // Q4 repeats Q0 with a third body beside the first exit from the
     // queue, outside the ordinary step's room scan (#9248).
-    for mode in 0..=4u32 {
+    // Q5 similarly blocks Q3's first exit on the return floor.
+    let mut exits = [Vec3::ZERO; 4];
+    for mode in 0..=5u32 {
+        let returns = matches!(mode, 3 | 5);
         let (t0, nodes) = town();
         let (f0, f1) = (nodes["building/floor-0"], nodes["building/floor-1"]);
         let l = t0
@@ -883,8 +886,13 @@ fn c6263_q0_q3_a_held_carry_ends_on_a_surface_whatever_its_order() {
                 .expect("a body");
             c.stay(third);
         }
-        let extra = Vec3::new(-2_900_000, lands.1.y, 2_700_000);
+        let extra = if returns {
+            Vec3::new(-4_850_000, 0, 1_300_000)
+        } else {
+            Vec3::new(-2_900_000, lands.1.y, 2_700_000)
+        };
         if mode == 4 {
+            assert!(flat(extra, exits[0]) < 560_000);
             assert!(flat(extra, lands.1) > sim::unstick::BACK_MAX + 560_000);
             let other = stand(&t, third, f1, extra);
             assert!(t.walk_spot(&other, f1, extra).is_some());
@@ -896,7 +904,7 @@ fn c6263_q0_q3_a_held_carry_ends_on_a_surface_whatever_its_order() {
         let mut steps = 0;
         let start = c.now;
         let mut placed = false;
-        for _ in 0..1_200 {
+        for elapsed in 0..1_200 {
             if c.now - start == 3_000_000 {
                 match mode {
                     0 | 4 => c.end_order(walker),
@@ -927,7 +935,7 @@ fn c6263_q0_q3_a_held_carry_ends_on_a_surface_whatever_its_order() {
                 let at = c.controller.body(walker).unwrap().pose.position;
                 let d = flat(prev, at);
                 assert!(t.legal(floor, at), "Q{mode}: off ground {at:?}");
-                if mode == 4 {
+                if mode >= 4 {
                     assert!(flat(at, extra) >= sim::unstick::BACK_SQUEEZE);
                 }
                 peak = peak.max(d);
@@ -936,23 +944,41 @@ fn c6263_q0_q3_a_held_carry_ends_on_a_surface_whatever_its_order() {
                 }
                 stepping = (at != to).then_some((floor, at, to));
             }
+            if mode == 4 && elapsed == 600 {
+                // Nobody has to move the third body for the exit to work.
+                let p = c.controller.body(walker).unwrap().pose.position;
+                assert!(flat(p, lands.1) >= 560_000 && flat(p, extra) >= 560_000);
+                c.staying.remove(&third);
+                assert!(c.controller.remove(third));
+            }
             let ended = ladder
                 .log
                 .iter()
                 .any(|r| r.who == walker && matches!(r.rung, Rung::Ended { .. }));
-            if mode == 3 && !placed && ended && c.controller.carrying(walker).is_some() {
+            if returns && !placed && ended && c.controller.carrying(walker).is_some() {
                 c.add_body(humanoid(), stand(&t, third, f0, began))
                     .expect("a body");
                 c.stay(third);
+                if mode == 5 {
+                    assert!(flat(extra, exits[3]) < 560_000);
+                    assert!(flat(extra, began) > sim::unstick::BACK_MAX + 560_000);
+                    let other = stand(&t, id(4), f0, extra);
+                    assert!(t.walk_spot(&other, f0, extra).is_some());
+                    c.add_body(humanoid(), other).expect("fourth body");
+                    c.stay(id(4));
+                }
                 placed = true;
             }
         }
         let w = *c.controller.body(walker).expect("the walker");
         let node = sim::walk::node_of(&w);
+        if mode < 4 {
+            exits[mode as usize] = w.pose.position;
+        }
         assert!(stepping.is_none() && steps > 0, "Q{mode}: step ended");
         println!("#9248 Q{mode} {steps} steps, peak {peak} um per tick");
         assert!(peak <= SPEED * TICK / 1_000_000 + 2);
-        assert_eq!(node, if mode == 3 { f0 } else { f1 });
+        assert_eq!(node, if returns { f0 } else { f1 });
         assert!(!t.in_passage_by(&w, node, w.pose.position, QUEUE_GROUND));
         let nearest = c
             .controller
@@ -988,7 +1014,7 @@ fn c6263_q0_q3_a_held_carry_ends_on_a_surface_whatever_its_order() {
             nearest.is_none_or(|d| d >= 2 * sim::ground::HUMAN_RADIUS * 1000),
             "Q{mode}: stepped out of every body's room"
         );
-        if mode == 3 {
+        if returns {
             assert!(placed, "Q3: the start is taken during the carry back");
         }
     }
