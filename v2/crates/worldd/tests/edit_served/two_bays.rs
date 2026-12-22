@@ -2732,6 +2732,16 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
                 }
             }
         }
+        {
+            let tree=snapshot.tree();
+            let ground=tree.handle(k.w.ground).unwrap();
+            for (i,(node,local)) in feet.iter().copied().enumerate() {
+                let stand=sim::ground::scene::xform_to(tree,tree.handle(node).unwrap(),ground).unwrap().point(local).unwrap();
+                let member=tree.links_at(bodies[i]).iter().any(|link|link.other==c && tree.ty(link).as_str()=="souls:member");
+                let bound=sim::slots::hands::on_load(tree,bodies[i]).is_some();
+                println!("ELIGIBLE {tick} {i} {stand:?} member={member} bound={bound} grounded={:?}",supported.get(&bodies[i]));
+            }
+        }
         println!("STOP {tick} {point:?}");
         k.s = super::deck_kinds::member_part::restart_on_time(&k.w, tick);
         k.s.line("listening ", 120);
@@ -2805,7 +2815,6 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
                 );
                 assert_eq!(hands, 0);
                 assert_eq!(load.parent(), Some(k.w.ground));
-                break;
             }
             if let Some(t) = previous {
                 if *tick != t + 1 {
@@ -2818,6 +2827,7 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
             let pose = sim::ground::scene::xform_to(tree, tree.handle(sheet).unwrap(), ground)
                 .or_else(|_| held_unstuck::carried_pose(tree, sheet, k.w.ground))
                 .unwrap();
+            let transfer=last.phase==sim::activity::carry::grips::RELEASED;
             low = low.min(last.holds.len());
             ticks += 1;
             for h in &last.holds {
@@ -2845,6 +2855,11 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
                     "OBS {tick} {i} {} {d} centre={:?} feet={stand:?} grip={grip:?}",
                     h.grip, pose.pos
                 );
+                if transfer {
+                    println!("TRANSFER {tick} {i} {} {d} up={} {grip:?}",last.since,grip.y-stand.y);
+                } else {
+                    assert!(member&&bound&&supported.get(&h.body)==Some(&true));
+                }
                 far[i] = far[i].max(d);
                 heights[i].0 = heights[i].0.min(grip.y - stand.y);
                 heights[i].1 = heights[i].1.max(grip.y - stand.y);
@@ -2862,6 +2877,7 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
                     misses += 1;
                 }
             }
+            if transfer { break; }
         }
         println!(
             "T9302 pair={pair} ticks={ticks} low={low} far={far:?} heights={heights:?} misses={misses}"
