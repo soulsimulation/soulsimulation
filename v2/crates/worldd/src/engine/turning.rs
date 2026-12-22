@@ -1739,7 +1739,7 @@ pub(crate) mod support_tests {
             held.load.half.y = 100_000;
             held.load.rest = 100_000;
             held.aside = Some([0, 700_000]);
-            held.bend = Some([50_000, 300_000]);
+            held.bend = Some([50_000, 525_000]);
             let ground = held.ground;
             let t0 = 6_020_000;
             held.release(&tree, t0, ground, None, "souls:carry-blocked")
