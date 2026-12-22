@@ -842,13 +842,17 @@ fn retake_carry() -> Carry {
 /// A board at rest on the test world's open ground, 60 m off its things, and a carry on that world open to lift it:
 /// the world, the carry, where the board lies and an id for the lift's transfer.
 fn to_lift() -> (Tree, Carry, (Vec3, Quat), Id) {
+    to_lift_at(0)
+}
+
+fn to_lift_at(height: i64) -> (Tree, Carry, (Vec3, Quat), Id) {
     let w = testworld::generate(1, 40).expect("a world");
     let mut mint = Minter::new(Scope([0x84; 16]));
     let soul = mint.mint().expect("an id");
     let (mut tree, rules, ground, root) = with_carry(&w.text, &[soul]);
     let header = header(root);
     let board = mint.mint().expect("an id");
-    let lay = (Vec3::new(-60_000_000, 0, 60_000_000), Quat::IDENTITY);
+    let lay = (Vec3::new(-60_000_000, height, 60_000_000), Quat::IDENTITY);
     let e = Effect {
         envelope: Envelope {
             sequence: tree.next(),
@@ -871,7 +875,7 @@ fn to_lift() -> (Tree, Carry, (Vec3, Quat), Id) {
                     orientation: lay.1,
                     support: Support::Surface {
                         surface: ground,
-                        height: 0,
+                        height,
                     },
                 },
                 audience: Audience::Everyone,
@@ -4275,6 +4279,351 @@ mod on_its_own_floor {
         );
     }
 
+    /// A changed support on an upper storey changes only the remaining
+    /// drop. The carriers keep the same track and transfer, and no part
+    /// of a world second spent blocked is later taken as travel.
+    #[test]
+    fn i9351_a_changed_support_on_an_upper_floor() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let ground = im.nodes[HIGH];
+        let fixed = Fixed::of(&im.tree, ground).unwrap();
+        let mut board = held(&im, HIGH, true, [3 * M, UP, 3 * M]);
+        let transfer = Id::new(im.nodes["world"].scope(), 999_901).unwrap();
+        let (f, b) = crew(true, 3 * M, UP, 3 * M);
+        board
+            .set_down(&im.tree, 2, ground, f, b, None, transfer)
+            .unwrap();
+        let first = board.hoist.unwrap();
+        assert_eq!(first.rest.1.y, UP + 300_000);
+        assert_eq!(board.descent_change(&fixed).unwrap(), 0);
+        let offset = [
+            [3 * M + 400_000, 2 * M],
+            [3 * M + 500_000, 2 * M],
+            [3 * M + 500_000, 4 * M],
+            [3 * M + 400_000, 4 * M],
+        ];
+        let edge = Fixed::with_heights(vec![offset], vec![[0, 300_000]]);
+        let wait = board.descent_change(&edge);
+        assert_eq!(wait.as_ref().unwrap_err().name, super::super::UNBALANCED);
+        assert!(!board.adjust_descent(2 + M, wait));
+        let held = board.hoist.unwrap();
+        assert_eq!(held.at, first.at);
+        assert_eq!(held.t1 - first.t1, M);
+        let clear = Fixed::new(Vec::new());
+        let shift = board.descent_change(&clear).unwrap();
+        assert_eq!(shift, -300_000);
+        assert!(board.adjust_descent(2 + M, Ok(shift)));
+        let next = board.hoist.unwrap();
+        assert_eq!(next.at, first.at);
+        assert_eq!(next.transfer, first.transfer);
+        assert_eq!(next.rest.1.y, UP);
+        assert_eq!(
+            next.t1 - 2 - M,
+            super::super::hoist_time(next.at.0.y - next.to.0.y)
+        );
+        assert_eq!(board.descent_change(&clear).unwrap(), 0);
+        assert_eq!(board.descent_change(&fixed).unwrap(), 300_000);
+    }
+
+    /// The map answer can arrive long after the planned last tick.
+    /// An extension begins at the last visible pose and no earlier.
+    #[test]
+    fn i9351_a_late_answer_cannot_drop_the_last_sample() {
+        use super::super::{HOIST_TICK, across_then_down};
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let ground = im.nodes[HIGH];
+        let mut board = held(&im, HIGH, true, [3 * M, UP, 3 * M]);
+        let transfer = Id::new(im.nodes["world"].scope(), 999_902).unwrap();
+        let (f, b) = crew(true, 3 * M, UP, 3 * M);
+        board
+            .set_down(&im.tree, 2, ground, f, b, None, transfer)
+            .unwrap();
+        let h = board.hoist.as_mut().unwrap();
+        let end = h.t1;
+        let was = across_then_down(h.from, h.to, (h.t0, h.t1), end - HOIST_TICK).unwrap();
+        h.at = was;
+        h.clock.last = Some(end - HOIST_TICK);
+        let shift = board.descent_change(&Fixed::new(Vec::new())).unwrap();
+        let now = end + 10 * M;
+        assert!(board.adjust_descent(now, Ok(shift)));
+        let h = board.hoist.unwrap();
+        let times = (h.t0 + h.clock.paused, h.t1);
+        assert_eq!(times.0, now);
+        assert_eq!(across_then_down(h.from, h.to, times, now).unwrap(), was);
+        let next = across_then_down(h.from, h.to, times, now + HOIST_TICK).unwrap();
+        assert!((1..=50_000).contains(&(was.0.y - next.0.y)));
+        assert_eq!(h.rest.1.y, UP);
+        assert_eq!(h.transfer, Some(transfer));
+    }
+
+    /// A lift cut short reverses from an intermediate height. On
+    /// another storey an old support is a height above that floor,
+    /// never a height above the origin of the building.
+    #[test]
+    fn i9351_an_interrupted_lift_reverses_to_its_own_storey() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let ground = im.nodes[HIGH];
+        let fixed = Fixed::of(&im.tree, ground).unwrap();
+        let mut board = held(&im, HIGH, true, [3 * M, UP, 3 * M]);
+        let (_, p, q) = board.track.pop().unwrap();
+        let under = Vec3::new(3 * M, UP + 300_000, 3 * M);
+        let rest = board.load.resting(under, q).unwrap();
+        let from = board.load.lying(rest).unwrap();
+        board.back = true;
+        board
+            .take_up(0, from, (p, q), 2 * M, (ground, rest.0, rest.1), true)
+            .unwrap();
+        board.hoist.as_mut().unwrap().at.0.y = UP + 600_000;
+        board
+            .release(&im.tree, 300_000, ground, None, "souls:partner-left")
+            .unwrap();
+        assert_eq!(board.descent_change(&fixed).unwrap(), 0);
+        let shift = board.descent_change(&Fixed::new(vec![])).unwrap();
+        assert_eq!(shift, -300_000);
+        let at = board.hoist.unwrap().at;
+        assert!(board.adjust_descent(350_000, Ok(shift)));
+        let h = board.hoist.unwrap();
+        assert_eq!(h.from, at);
+        assert_eq!(h.rest.0, ground);
+        assert_eq!(board.low(h.to).unwrap(), UP);
+        assert_eq!(
+            board.load.resting(Vec3::new(3 * M, UP, 3 * M), q).unwrap(),
+            (h.rest.1, h.rest.2)
+        );
+        board.hoist.as_mut().unwrap().rest.0 = im.nodes[LOW];
+        assert!(board.descent_change(&fixed).is_err());
+    }
+
+    #[test]
+    fn i9351_a_vertical_axis_at_the_last_return_sample_still_has_a_footprint() {
+        use super::super::{HOIST_TICK, between};
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        for (ground, floor, top) in [(LOW, 0, 0), (HIGH, UP, 300_000)] {
+            let mut carry = held(&im, ground, true, [0, floor, 0]);
+            carry.track.clear();
+            carry.back = true;
+            let unit = 536_870_912;
+            carry.load.turn = Quat::new(unit, -unit, -unit, -unit).unwrap();
+            carry.load.half = Vec3::new(100_000, M, 30_000);
+            carry.load.above = 0;
+            carry.load.middle = Vec3::ZERO;
+            let lay = (Vec3::new(0, floor + top + M, 0), Quat::IDENTITY);
+            let start = carry.load.lying(lay).unwrap();
+            let end = (Vec3::new(0, floor + carry.load.carried, 0), Quat::IDENTITY);
+            carry
+                .take_up(0, start, end, 2 * M, (carry.ground, lay.0, lay.1), true)
+                .unwrap();
+            let stop = between(start, end, (0, 2), 1).unwrap();
+            let stop = carry.floored(floor + top, stop).unwrap();
+            carry.hoist.as_mut().unwrap().at = stop;
+            carry
+                .release(&im.tree, 300_000, carry.ground, None, "souls:partner-left")
+                .unwrap();
+            let h = carry.hoist.unwrap();
+            let pad = [[-M, -M], [M, -M], [M, M], [-M, M]];
+            let shelf = Fixed::on_floor(std::iter::once((pad, [floor, floor + top])), 0);
+            let last = carry.descent_sample(h, h.t1 - HOIST_TICK).unwrap();
+            assert_ne!(last.1, h.to.1);
+            carry.hoist.as_mut().unwrap().at = last;
+            carry.hoist.as_mut().unwrap().clock.last = Some(h.t1 - HOIST_TICK);
+            assert_eq!(carry.descent_change(&shelf).unwrap(), 0);
+            if top > 0 {
+                assert!(carry.descent_change(&Fixed::new(vec![])).is_err());
+            }
+            let wall = Fixed::on_floor(
+                [
+                    (pad, [floor, floor + top]),
+                    (pad, [floor + top, floor + top + M]),
+                ]
+                .into_iter(),
+                0,
+            );
+            let change = carry.descent_change(&wall);
+            assert_eq!(change.as_ref().unwrap_err().name, "carry-load-blocked");
+            assert!(!carry.adjust_descent(h.t1, change));
+            assert_eq!(carry.hoist.unwrap().at, last);
+            let retry = carry.descent_change(&shelf);
+            assert_eq!(retry.as_ref().unwrap(), &0);
+            assert!(carry.adjust_descent(h.t1 + HOIST_TICK, retry));
+            assert_eq!(
+                carry
+                    .descent_sample(carry.hoist.unwrap(), h.t1 + HOIST_TICK)
+                    .unwrap(),
+                start
+            );
+        }
+    }
+
+    #[test]
+    fn i9351_a_tilted_recovery_cannot_move_to_a_new_height() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let mut board = held(&im, HIGH, false, [0, UP, 0]);
+        board.track.clear();
+        let q = Quat::new(929_887_697, 309_962_566, 309_962_566, 309_962_566).unwrap();
+        let pose = (Vec3::new(0, UP + 2 * M, 0), q);
+        board
+            .release(
+                &im.tree,
+                0,
+                board.ground,
+                Some((pose, Some(UP))),
+                "souls:world-restarted",
+            )
+            .unwrap();
+        let h = board.hoist.unwrap();
+        let clear = Fixed::new(vec![]);
+        assert_eq!(board.descent_change(&clear).unwrap(), 0);
+        let support = [[-M, -M], [M, -M], [M, M], [-M, M]];
+        // Absolute bands in the building, read from the upper floor.
+        let shelf = Fixed::on_floor(std::iter::once((support, [UP, UP + 150_000])), 0);
+        let higher = Fixed::with_heights(vec![support], vec![[UP, UP + 150_000]]);
+        assert_eq!(board.descent_change(&higher).unwrap(), 0);
+        let change = board.descent_at(&shelf, 50_000);
+        assert_eq!(change.as_ref().unwrap_err().name, super::super::UNBALANCED);
+        assert!(!board.adjust_descent(50_000, change));
+        assert_eq!(board.hoist.unwrap().at, pose);
+        assert!(board.descent_waiting());
+        let (corners, band) = board.lowering_outline(pose, UP).unwrap();
+        let [x, z] = corners[2];
+        let post = [[x - 5000, z - 5000], [x, z - 5000], [x, z], [x - 5000, z]];
+        let block = Fixed::on_floor(
+            std::iter::once((post, [UP + band[1] - 5000, UP + band[1]])),
+            0,
+        );
+        assert!(board.descent_change(&block).is_err());
+        let restored = board.descent_at(&clear, 100_000);
+        assert!(board.adjust_descent(100_000, restored));
+        assert_eq!(board.hoist.unwrap().to, h.to);
+        assert_eq!(board.hoist.unwrap().rest, h.rest);
+
+        // An offset middle turns with the slot, including in the
+        // horizontal plane. A world-y correction would miss that.
+        board.load.above = 300_000;
+        let delta = q.rotate(Vec3::new(0, board.load.above, 0)).unwrap();
+        assert_ne!([delta.x, delta.z], [0, 0]);
+        let (shifted, moved) = board.lowering_outline(pose, UP).unwrap();
+        assert_eq!(shifted, corners.map(|[x, z]| [x + delta.x, z + delta.z]));
+        assert_eq!(moved, band.map(|y| y + delta.y));
+    }
+
+    /// Actual lift and reversal writes. A new obstruction cuts across
+    /// the turn but clears both endpoints. A removed support requires
+    /// the crew to finish turning, then continue vertically to the floor.
+    #[test]
+    fn i9351_a_turn_back_checks_the_actual_intermediate_heading() {
+        use super::super::{HOIST_TICK as TICK, node_way};
+        for (blocked, removed) in [(false, false), (true, false), (false, true), (true, true)] {
+            let height = if removed { 300_000 } else { 0 };
+            let (mut tree, mut board, lay, transfer) = super::to_lift_at(height);
+            let ground = board.ground;
+            let point = |x, z| Vec3::new(lay.0.x + x, 0, lay.0.z + z);
+            let (front, back) = (point(800_000, 600_000), point(-800_000, -600_000));
+            let clear = Fixed::new(vec![]);
+            let support = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+                .map(|[a, b]| [lay.0.x + a * M, lay.0.z + b * M]);
+            let shelf = Fixed::with_heights(vec![support], vec![[0, height]]);
+            let initial = if removed { &shelf } else { &clear };
+            let (start, end) = board
+                .lift_as(&mut tree, 0, front, back, lay, transfer, false)
+                .unwrap();
+            let stop = end - 3 * TICK;
+            for step in 1..=(stop - start) / TICK {
+                board
+                    .step(&mut tree, start + step * TICK, front, back, initial)
+                    .unwrap();
+            }
+            assert!(board.lifting());
+            board
+                .release(&tree, stop, ground, None, "souls:partner-left")
+                .unwrap();
+            let h = board.hoist.unwrap();
+            assert_eq!(board.descent_change(initial).unwrap(), 0);
+            assert_ne!(h.at.1, h.to.1);
+            let (_, turn) = board.descent_sample(h, (h.t0 + h.t1) / 2).unwrap();
+            let centre = lay
+                .0
+                .plus(turn.rotate(Vec3::new(920_000, 0, 0)).unwrap())
+                .unwrap();
+            let quad = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+                .map(|[a, b]| [centre.x + a * 10_000, centre.z + b * 10_000]);
+            let wall = Fixed::with_heights(vec![quad], vec![[0, 2 * M]]);
+            for pose in [h.at, h.to] {
+                node_way(&wall, &board.load, 0, pose, pose).unwrap();
+            }
+            let mut waits = 0;
+            let mut samples = 0;
+            let mut extensions = 0;
+            let mut wrote = 0;
+            for k in 1..=80 {
+                let now = stop + k * TICK;
+                let fixed = if blocked && waits < 5 { &wall } else { &clear };
+                let before = board.hoist.unwrap();
+                if now == before.t1 && !removed {
+                    // The last turn passes a low corner that clears
+                    // both endpoint poses and changes no support. A
+                    // stale prepared landing must fail the final read.
+                    let (_, mid) = super::super::between(before.at, before.to, (0, 2), 1).unwrap();
+                    let p = lay
+                        .0
+                        .plus(mid.rotate(Vec3::new(900_000, 0, 148_000)).unwrap())
+                        .unwrap();
+                    let rim = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+                        .map(|[a, b]| [p.x + a * 500, p.z + b * 500]);
+                    let lip = Fixed::with_heights(vec![rim], vec![[0, 40_000]]);
+                    for at in [before.at, before.to] {
+                        node_way(&lip, &board.load, 0, at, at).unwrap();
+                    }
+                    assert_eq!(
+                        board.descent_change(&lip).unwrap_err().name,
+                        "part.way-blocked"
+                    );
+                }
+                let change = board.descent_at(fixed, now);
+                if change.as_ref().is_ok_and(|d| *d != 0) {
+                    assert_eq!(before.t1, now);
+                    assert_eq!(change.as_ref().unwrap(), &-height);
+                    extensions += 1;
+                }
+                if !board.adjust_descent(now, change) {
+                    assert_eq!(before.at, board.hoist.unwrap().at);
+                    assert_eq!(
+                        tree.node(tree.handle(board.board).unwrap())
+                            .unwrap()
+                            .parent(),
+                        Some(board.activity)
+                    );
+                    waits += 1;
+                    continue;
+                }
+                let done = board
+                    .lower(&mut tree, now, || {
+                        wrote += 1;
+                        Ok(Id::new(ground.scope(), 999_901).unwrap())
+                    })
+                    .unwrap();
+                let part = tree.node(tree.handle(board.board).unwrap()).unwrap();
+                if done {
+                    assert_eq!(part.parent(), Some(ground));
+                    let place = part.place().unwrap();
+                    assert_eq!((place.position, place.orientation), (point(0, 0), lay.1));
+                    break;
+                }
+                let after = board.hoist.unwrap().at;
+                node_way(fixed, &board.load, 0, before.at, after).unwrap();
+                assert!((0..=50_000).contains(&(before.at.0.y - after.0.y)));
+                if after.0.y < height {
+                    assert_eq!(after.1, lay.1);
+                }
+                assert_eq!(part.parent(), Some(board.activity));
+                samples += 1;
+            }
+            assert_eq!(waits, if blocked { 5 } else { 0 });
+            assert_eq!(extensions, i32::from(removed));
+            assert_eq!(wrote, 1);
+            assert!(samples > 5 && board.hoist.is_none());
+        }
+    }
+
     /// A low barrier can cut across the way beside when a lift is broken
     /// off. Later on the very same lift the board passes above it.
     #[test]
@@ -4385,6 +4734,7 @@ mod on_its_own_floor {
                     .release(&im.tree, 2, ground, here, "souls:world-restarted")
                     .unwrap();
                 assert_eq!(recovered.hoist.unwrap().rest.1.y, UP + 300_000);
+                assert_eq!(recovered.descent_change(&fixed).unwrap(), 0);
             }
             if !can_rest {
                 let aside = board
@@ -4396,6 +4746,7 @@ mod on_its_own_floor {
                     recovered
                         .release(&im.tree, 2, ground, here, "souls:world-restarted")
                         .unwrap();
+                    assert_eq!(recovered.descent_change(&fixed).unwrap(), 0);
                     let at = recovered.hoist.unwrap().rest.1;
                     assert!(at.y == UP || at.y == UP + 300_000);
                     if at.y == UP {
@@ -4783,6 +5134,57 @@ fn i9306_a_table_balances_on_its_actual_contact_patches() {
             table
         ));
         table.rotate_left(1);
+    }
+}
+
+#[test]
+fn i9351_only_a_separating_level_slide_can_leave_a_starting_overlap() {
+    use super::{Fixed, Quad, separating_slide};
+    let rect = |x, z, w, h| [[x, z], [x + w, z], [x + w, z + h], [x, z + h]];
+    let start = rect(0, 0, 20_000, 20_000);
+    let end = rect(80_000, 40_000, 20_000, 20_000);
+    let back = rect(-15_000, 2_000, 15_500, 12_000);
+    let band = [10_000, 20_000];
+    for reverse in [true, false] {
+        for rotate in [true, false] {
+            let turn = |mut q: Quad| {
+                if reverse {
+                    q.reverse();
+                }
+                if rotate {
+                    q.map(|[x, z]| [3 * x - 4 * z, 4 * x + 3 * z])
+                } else {
+                    q
+                }
+            };
+            let slides = |from, to, f: Vec<(Quad, [i64; 2])>| {
+                let fixed = Fixed::on_floor(f.into_iter().map(|(q, b)| (turn(q), b)), 0);
+                separating_slide(&fixed, turn(from), turn(to), band)
+            };
+            assert!(slides(start, end, vec![(back, band)]));
+            // The diagonal passes both small posts between the ends.
+            for post in [
+                rect(34_000, 10_000, 100, 100),
+                rect(34_000, 34_000, 100, 100),
+            ] {
+                assert!(slides(start, end, vec![(back, band), (post, [0, 10_000])]));
+                assert!(!slides(
+                    start,
+                    end,
+                    vec![(back, band), (post, [0, 10_000]), (post, [0, 10_001])]
+                ));
+            }
+            assert!(!slides(start, end, vec![(back, band), (end, band)]));
+            // Completely inside at the start, deeper first, then out.
+            assert!(!slides(
+                start,
+                end,
+                vec![(rect(18_000, 8_000, 500, 500), band)]
+            ));
+            let mut skew = end;
+            skew[1][0] += 1;
+            assert!(!slides(start, skew, vec![(back, band)]));
+        }
     }
 }
 

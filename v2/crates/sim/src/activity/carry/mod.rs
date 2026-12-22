@@ -326,6 +326,12 @@ pub struct LiftClock {
     paused: Micros,
     waiting: bool,
     announced: bool,
+    // Height of the floor used to choose the rest. Hoist::floor is
+    // the lowest *corner*, which may be on top of a removable support.
+    ground: Option<i64>,
+    // A tilted recovery has no verified level lay to return to (#9359).
+    // Preserve the admitted height only while its support stays put.
+    tilted_top: Option<i64>,
 }
 
 /// A lift's or a set-down's track (#5067): the carry's node goes from `from` at `t0` to `to` at `t1` (the open ground's
@@ -1619,6 +1625,81 @@ pub fn overlap(a: &Quad, b: &Quad) -> bool {
     true
 }
 
+/// A level slide beginning inside a box may only separate from it.
+/// A translated convex face covers its old footprint plus the strips
+/// swept by outward-moving edges. The trailing strips include material
+/// it is leaving. No box may enter the new area or touch the final
+/// footprint in depth. Check both windings, without a contact allowance.
+fn separating_slide(fixed: &Fixed, from: Quad, to: Quad, band: [i64; 2]) -> bool {
+    let delta = |a: Xz, b: Xz| {
+        [
+            i128::from(a[0]) - i128::from(b[0]),
+            i128::from(a[1]) - i128::from(b[1]),
+        ]
+    };
+    let d = delta(to[0], from[0]);
+    if (1..4).any(|i| delta(to[i], from[i]) != d) || fixed.hit_but(&to, band, &[]).is_some() {
+        return false;
+    }
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        let [x, z] = delta(from[j], from[i]);
+        let side = |[u, v]: [i128; 2]| (x * v - z * u).signum();
+        let inside = side(delta(from[(i + 2) % 4], from[i]));
+        if inside == 0
+            || (side(d) == -inside
+                && fixed
+                    .hit_but(&[from[i], from[j], to[j], to[i]], band, &[])
+                    .is_some())
+        {
+            return false;
+        }
+    }
+    // Containment alone could still allow driving farther over a
+    // small box before leaving it. On every separating axis the two
+    // directed distances out are affine in time. If a shortest one is
+    // shrinking at the start, their minimum can only decrease. Round
+    // against accepting ambiguous comparisons between different axes.
+    for k in fixed.near(bounds(&from)) {
+        let [lo, hi] = fixed.heights[k];
+        let f = &fixed.quads[k];
+        if lo >= band[1] || hi <= band[0] || !overlap(&from, f) {
+            continue;
+        }
+        let mut shrinking = i128::MAX;
+        let mut other = i128::MAX;
+        for q in [&from, f] {
+            for i in 0..4 {
+                let [x, z] = delta(q[(i + 1) % 4], q[i]);
+                let project = |[u, v]: [i128; 2]| x * v - z * u;
+                let speed = project(d);
+                let span = |r: &Quad| {
+                    let p = r.map(|v| project(delta(v, q[i])));
+                    (*p.iter().min().unwrap(), *p.iter().max().unwrap())
+                };
+                let ((a, b), (c, e)) = (span(&from), span(f));
+                let sq = x * x + z * z;
+                let len = sq.isqrt();
+                if len == 0 {
+                    return false;
+                }
+                let upper = len + i128::from(len * len != sq);
+                for (distance, rate) in [(b - c, speed), (e - a, -speed)] {
+                    if rate < 0 {
+                        shrinking = shrinking.min((distance + len - 1) / len);
+                    } else {
+                        other = other.min(distance / upper);
+                    }
+                }
+            }
+        }
+        if shrinking >= other {
+            return false;
+        }
+    }
+    true
+}
+
 fn bounds(q: &Quad) -> [i64; 4] {
     q.iter()
         .fold([i64::MAX, i64::MAX, i64::MIN, i64::MIN], |b, v| {
@@ -1831,6 +1912,38 @@ impl Fixed {
             level: None,
             under: Vec::new(),
             cells,
+        }
+    }
+
+    /// The same clearance rule while choosing an aside and while
+    /// rechecking its remaining sweep before the next sample.
+    fn slide_clear(&self, material: Quad, band: [i64; 2]) -> impl Fn(&Quad) -> bool + '_ {
+        // A shelf already touching within RESTS_ON may be slid off at
+        // constant height. Keep checking every other solid, even a second
+        // box with the same footprint but a different height.
+        let touching = self
+            .near(bounds(&material))
+            .into_iter()
+            .filter(|&k| {
+                let [lo, hi] = self.heights[k];
+                lo < band[1]
+                    && hi > band[0]
+                    && hi.abs_diff(band[0]) <= RESTS_ON as u64
+                    && overlap(&material, &self.quads[k])
+            })
+            .collect::<BTreeSet<_>>();
+        move |q: &Quad| {
+            if touching.is_empty() {
+                self.hit_but(q, band, &[]).is_none()
+            } else {
+                self.near(bounds(q)).into_iter().all(|k| {
+                    let [lo, hi] = self.heights[k];
+                    touching.contains(&k)
+                        || lo >= band[1]
+                        || hi <= band[0]
+                        || !overlap(q, &self.quads[k])
+                })
+            }
         }
     }
 
@@ -3030,7 +3143,10 @@ impl Carry {
                 let (to, rest) = (h.from, h.rest);
                 let t1 = at + hoist_time(h.at.0.y - to.0.y);
                 self.hoist = Some(Hoist {
-                    clock: LiftClock::default(),
+                    clock: LiftClock {
+                        ground: Some(h.to.0.y - self.load.carried),
+                        ..LiftClock::default()
+                    },
                     phase: Phase::Release(why),
                     t0: at,
                     t1,
@@ -3155,7 +3271,14 @@ impl Carry {
         let t1 = at + hoist_time(drop + across);
         let floor = self.low(from)?.min(self.low(to)?);
         self.hoist = Some(Hoist {
-            clock: LiftClock::default(),
+            clock: LiftClock {
+                ground: Some(rest.0.y),
+                tilted_top: {
+                    let [_, x, _, z] = from.1.parts();
+                    (x != 0 || z != 0).then_some(up)
+                },
+                ..LiftClock::default()
+            },
             phase,
             t0: at,
             t1,
@@ -3168,6 +3291,250 @@ impl Carry {
             floor,
         });
         Ok((at, t1))
+    }
+
+    /// A tilted crew also turns the slot's vertical offset. Enclose
+    /// its actual corners for edits and for the remaining descent.
+    pub fn lowering_outline(&self, (p, q): (Vec3, Quat), floor: i64) -> R<(Quad, [i64; 2])> {
+        let [_, x, _, z] = q.parts();
+        if x == 0 && z == 0 {
+            return outline_at(&self.load, (p, q), floor);
+        }
+        let turn = q.then(self.load.turn).map_err(pose_refusal)?;
+        let offset = q
+            .rotate(Vec3::new(0, self.load.above, 0))
+            .map_err(pose_refusal)?;
+        let centre = p.plus(offset).map_err(pose_refusal)?;
+        let e = Load { turn, ..self.load }.held_half()?;
+        Ok((
+            [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+                .map(|[x, z]| [centre.x + x * e.x, centre.z + z * e.z]),
+            [centre.y - floor - e.y, centre.y - floor + e.y],
+        ))
+    }
+
+    // Fixed heading throughout. Bound the slide, descent and transferred
+    // middle together. This can decline a clear path near a tilted corner.
+    fn tilted_path(&self, h: Hoist, fixed: &Fixed, floor: i64) -> R<()> {
+        let (start, mut band) = self.lowering_outline(h.at, floor)?;
+        let e = Load {
+            turn: h.rest.2,
+            ..self.load
+        }
+        .held_half()?;
+        let centre = h
+            .rest
+            .1
+            .plus(h.rest.2.rotate(self.load.middle).map_err(pose_refusal)?)
+            .map_err(pose_refusal)?;
+        let (end, low) = self.lowering_outline(h.to, floor)?;
+        let [x0, z0, x1, z1] = bounds(&start);
+        let [to_x0, to_z0, to_x1, to_z1] = bounds(&end);
+        let left = x0.min(to_x0).min(centre.x - e.x);
+        let right = x1.max(to_x1).max(centre.x + e.x);
+        let near = z0.min(to_z0).min(centre.z - e.z);
+        let far = z1.max(to_z1).max(centre.z + e.z);
+        let ring = [[left, near], [right, near], [right, far], [left, far]];
+        band[0] = band[0].min(low[0]).min(centre.y - floor - e.y);
+        band[1] = band[1].max(low[1]).max(centre.y - floor + e.y);
+        if fixed.hit_but(&ring, band, &[]).is_some() {
+            return refuse("carry-load-blocked", "clear the way for the tilted load");
+        }
+        Ok(())
+    }
+
+    // A lift turning back to its recorded lay can finish with the
+    // crew's local x pointing straight up. Its projection supplies no
+    // heading. Use the material's actual face for the contact test and
+    // the composed corner bounds along the original timed track.
+    fn turning_back(&self, h: Hoist, fixed: &Fixed, floor: i64, now: Micros) -> R<i64> {
+        let (_, p, turn) = h.rest;
+        let centre = p
+            .plus(turn.rotate(self.load.middle).map_err(pose_refusal)?)
+            .map_err(pose_refusal)?;
+        let material = Load {
+            turn,
+            above: 0,
+            ..self.load
+        };
+        let Some(face) = level_outline(&material, (centre, Quat::IDENTITY))? else {
+            return refuse(UNBALANCED, "the original lay has no level face");
+        };
+        let bottom = centre.y - self.load.half.y - floor;
+        if bottom < 0 || !borne_at_top(fixed, bottom, face) {
+            return refuse(UNBALANCED, "restore the support under the original lay");
+        }
+
+        // Include the actual end of this step even for a delayed check.
+        // Sample both legs on the track clock. Allow for the corner
+        // swing as well as the rise needed to keep above the floor.
+        let from = h.clock.last.unwrap_or(h.t0);
+        let until = now.min(h.t1).max(from);
+        let extent = self.load.half;
+        let radius = extent.x + extent.y + extent.z + self.load.above.abs();
+        let delta = h.at.0.minus(h.to.0).map_err(pose_refusal)?;
+        let distance = delta.x.abs() + delta.y.abs() + delta.z.abs();
+        let n = 1 + (distance + 4 * radius) / SWEEP_STEP;
+        for k in 0..=n {
+            let time = from + (until - from) * k / n;
+            let sample = if k == 0 {
+                h.at
+            } else {
+                self.descent_sample(h, time)?
+            };
+            let (quad, band) = self.lowering_outline(sample, floor)?;
+            if band[0] < bottom || fixed.hit_but(&quad, band, &[]).is_some() {
+                return refuse("carry-load-blocked", "clear the return to the original lay");
+            }
+        }
+        Ok(0)
+    }
+
+    /// The correction in height required by the solids now under a
+    /// lowering. Never choose a new place. Zero authorizes the existing
+    /// track, including its final transfer. Tilted recovery retains its
+    /// original rest pending #9359.
+    pub fn descent_change(&self, fixed: &Fixed) -> R<i64> {
+        self.descent_at(fixed, self.hoist.map_or(0, |h| h.t1))
+    }
+
+    /// Exact sample of the admitted path, including a turn back to
+    /// the original heading on an interrupted lift.
+    fn descent_sample(&self, h: Hoist, now: Micros) -> R<(Vec3, Quat)> {
+        self.floored(
+            h.floor,
+            across_then_down(h.from, h.to, (h.t0 + h.clock.paused, h.t1), now)?,
+        )
+    }
+
+    /// Check the next actual pose as well as the rest. A release
+    /// aside travels across in the current turn, before going down.
+    pub fn descent_at(&self, fixed: &Fixed, now: Micros) -> R<i64> {
+        let Some(h) = self.hoist.filter(|h| h.phase != Phase::Lift) else {
+            return refuse("carry.landing-state", "no lowering track");
+        };
+        // h.to and h.rest are in the same work frame, even if the
+        // activity node publishes samples in its parent's frame. Never
+        // apply a correction across unmatched frames.
+        if h.rest.0 != self.ground {
+            return refuse("carry.landing-state", "the lowering floor changed");
+        }
+        let Some(floor) = h.clock.ground else {
+            return refuse("carry.landing-state", "no lowering floor");
+        };
+        let fixed = fixed.seen_from(floor);
+        let load = self.load.at_height(h.at.0.y, floor);
+        let (to, q) = h.to;
+        let [_, x, _, z] = q.parts();
+        if h.clock.tilted_top.is_none() && (x != 0 || z != 0) {
+            return self.turning_back(h, &fixed, floor, now);
+        }
+        let at = (to, q);
+        let target = resting_outline(&load, at)?;
+        let top = top_below(&fixed, &load, at, &[], true)?;
+        if !borne_at_top(&fixed, top, target) {
+            return refuse(
+                UNBALANCED,
+                "the support changed. Clear the ground or restore the support",
+            );
+        }
+        let across = h.at.0.x != to.x || h.at.0.z != to.z;
+        if across {
+            let target = resting_outline(&load, (to, h.at.1))?;
+            let (here, band) = outline_at(&load, h.at, floor)?;
+            let clear = fixed.slide_clear(here, band);
+            let strips = (0..4).all(|i| {
+                let j = (i + 1) % 4;
+                let edge = [here[j][0] - here[i][0], here[j][1] - here[i][1]];
+                let d = [to.x - h.at.0.x, to.z - h.at.0.z];
+                i128::from(edge[0]) * i128::from(d[1]) == i128::from(edge[1]) * i128::from(d[0])
+                    || clear(&[here[i], here[j], target[j], target[i]])
+            });
+            let separates = || {
+                h.at.1 == q
+                    && h.at.0.y == to.y
+                    && x == 0
+                    && z == 0
+                    && h.clock.tilted_top.is_none()
+                    && separating_slide(&fixed, here, target, band)
+            };
+            if !clear(&target) || (!strips && !separates()) {
+                return refuse("carry-load-blocked", "the way to the rest is blocked");
+            }
+        }
+        if let Some(admitted) = h.clock.tilted_top {
+            if top != admitted {
+                return refuse(
+                    UNBALANCED,
+                    "the tilted load's support changed. Restore its support",
+                );
+            }
+            self.tilted_path(h, &fixed, floor)?;
+            return Ok(0);
+        }
+        let shift = floor + top - self.low(h.to)?;
+        if h.at.1 != q {
+            let sample = self.descent_sample(h, now)?;
+            if sample.1 != h.at.1 {
+                // The slide, if any, has its own sweep above. The
+                // turning leg starts over the rest and descends.
+                let over = (Vec3::new(to.x, h.at.0.y, to.z), h.at.1);
+                node_way(&fixed, &load, floor, over, sample)?;
+            }
+            // If the support disappeared while turning, complete the
+            // turn as planned, without transferring there. At the old
+            // end start a vertical extension in that final heading.
+            if shift < 0 && now < h.t1 {
+                return Ok(0);
+            }
+        }
+        if shift != 0 && ((shift > 0 && h.at.1 != q) || to.y + shift > h.at.0.y) {
+            return refuse(
+                "carry-load-blocked",
+                "the original path to the rest is blocked",
+            );
+        }
+        Ok(shift)
+    }
+
+    /// A visible hold ends with a fresh statement of the track times.
+    pub fn descent_waiting(&self) -> bool {
+        self.hoist
+            .is_some_and(|h| h.phase != Phase::Lift && h.clock.waiting)
+    }
+
+    /// Continue the same vertical descent from its last written pose
+    /// when a support was added or removed. Time already spent waiting
+    /// cannot become motion. Preserve the original request and transfer.
+    pub fn adjust_descent(&mut self, now: Micros, change: R<i64>) -> bool {
+        let Some(h) = self.hoist.as_mut() else {
+            return false;
+        };
+        let Ok(shift) = change else {
+            let last = h.clock.last.unwrap_or(h.t0);
+            h.clock.paused += now.saturating_sub(last).max(0);
+            h.t1 += now.saturating_sub(last).max(0);
+            h.clock.last = Some(now);
+            h.clock.waiting = true;
+            return false;
+        };
+        h.clock.waiting = false;
+        h.clock.announced = false;
+        if shift != 0 {
+            // A turn can extend only at its old end. Its last checked
+            // sample is due now and is the new leg's first sample.
+            h.from = if h.at.1 == h.to.1 { h.at } else { h.to };
+            h.to.0.y += shift;
+            h.rest.1.y += shift;
+            h.floor += shift;
+            h.clock.paused = now - h.t0;
+            h.clock.last = Some(now);
+            let dx = i128::from(h.to.0.x - h.from.0.x);
+            let dz = i128::from(h.to.0.z - h.from.0.z);
+            let across = (dx * dx + dz * dz).isqrt() as i64;
+            h.t1 = now + hoist_time(across + h.from.0.y - h.to.0.y);
+        }
+        true
     }
 
     /// One tick `at` of a set-down's track (#5067): the node's sample on it; at its end, the node's last sample and the
@@ -3185,7 +3552,7 @@ impl Carry {
         else {
             return Ok(false);
         };
-        let (p, q) = self.floored(h.floor, across_then_down(h.from, h.to, (h.t0, h.t1), at)?)?;
+        let (p, q) = self.descent_sample(h, at)?;
         let mut entries = vec![(
             self.activity,
             self.audience,
@@ -3206,6 +3573,7 @@ impl Carry {
         self.write(tree, at, entries)?;
         if let Some(k) = self.hoist.as_mut() {
             k.at = (p, q);
+            k.clock.last = Some(at);
         }
         if done {
             self.hoist = None;
@@ -4117,34 +4485,8 @@ impl Carry {
         let shifted = |d: [i64; 2]| landing.map(|p| [p[0] + d[0], p[1] + d[1]]);
         let (_, band) = load.as_held()?;
         let first = bodies(&landing);
-        // A shelf already touching within RESTS_ON may be slid off at
-        // constant height. Keep checking every other solid, even a second
-        // box with the same footprint but a different height.
-        let touching = fixed
-            .near(bounds(&material))
-            .into_iter()
-            .filter(|&k| {
-                let [lo, hi] = fixed.heights[k];
-                lo < band[1]
-                    && hi > band[0]
-                    && hi.abs_diff(band[0]) <= RESTS_ON as u64
-                    && overlap(&material, &fixed.quads[k])
-            })
-            .collect::<BTreeSet<_>>();
-        let free = |q: &Quad| {
-            let clear = if touching.is_empty() {
-                fixed.hit_but(q, band, &[]).is_none()
-            } else {
-                fixed.near(bounds(q)).into_iter().all(|k| {
-                    let [lo, hi] = fixed.heights[k];
-                    touching.contains(&k)
-                        || lo >= band[1]
-                        || hi <= band[0]
-                        || !overlap(q, &fixed.quads[k])
-                })
-            };
-            clear && bodies(q).is_subset(&first)
-        };
+        let clear = fixed.slide_clear(material, band);
+        let free = |q: &Quad| clear(q) && bodies(q).is_subset(&first);
         let mut r = RING;
         while r <= far {
             for [cx, sz] in ROUND {

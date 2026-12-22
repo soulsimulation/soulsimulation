@@ -2776,6 +2776,47 @@ fn said(name: &str, detail: &str) -> Option<String> {
     Some(format!("{}{step}", why[..cut].trim_end()))
 }
 
+/// A carried slot is absent from the ordinary edit overlap guard. A
+/// material write may change what lies below a lowering, but it cannot
+/// create a solid through the last pose the crew still occupies.
+/// Inspect only changed subtrees on a private preview. Skip the crew
+/// being transferred by its own landing and every unrelated clock tick.
+fn outside_lowering(
+    engine: Option<&engine::Engine>,
+    live: &Replica,
+    effects: &[Effect],
+    landing: Option<Id>,
+) -> R<()> {
+    let Some(e) = engine else {
+        return Ok(());
+    };
+    let mut active = e
+        .lowering_poses()
+        .filter(|c| Some(c.activity) != landing)
+        .peekable();
+    if active.peek().is_none() {
+        return Ok(());
+    }
+    let mut preview = live.frozen();
+    let part = applied(&mut preview, effects.to_vec()).map_err(|_| engine::lowering_occupied())?;
+    let changed = sim::ground::changed_itself(live.tree(), &part);
+    if changed.is_empty() {
+        return Ok(());
+    }
+    for carry in active {
+        engine::clear_of_lowering(carry, preview.tree(), &changed)?;
+    }
+    Ok(())
+}
+
+fn edit_lowering(r: Refusal) -> Refused {
+    Refused {
+        op: None,
+        name: r.name,
+        detail: r.detail,
+    }
+}
+
 /// Whether a crew's part refused `name` at its commit is prepared again from the world as it is then (`Engine::retry`),
 /// not refused for it: its walkers' maps went stale, or (#7584) a body took a class its guards were not made for, so
 /// the checker makes them again with the classes as they are. Past its retries it is refused by that name.
@@ -2791,7 +2832,9 @@ fn prepared_again(name: &str) -> bool {
 /// nor (#7584) for walkers' maps still stale or a body of a class its guards were not made for, past its retries: its
 /// carriers keep holding the load at its last sample and it is prepared again, so nothing lands unjudged.
 fn set_down_on_the_clock(refused: &crate::setdown::PartRefusal) -> bool {
-    refused.unsafe_bodies.is_empty() && !prepared_again(refused.name)
+    refused.unsafe_bodies.is_empty()
+        && !prepared_again(refused.name)
+        && refused.name != "carry.lowering-occupied"
 }
 
 /// The bodies a part's guard does not judge (#7128): a lift's or landing's own holders as it was prepared
@@ -4875,6 +4918,7 @@ impl Clock {
                 crate::setdown::verdict(&c.guard.judge(&bodies))?;
                 let header = self.replica.header().clone();
                 let p = sim::setdown::part(&header, 0, now, soul, Cause::Intent(id), c.entries)?;
+                outside_lowering(self.engine.as_ref(), &self.replica, &p.effects, None)?;
                 let replica = &mut self.replica;
                 let write = || {
                     applied(replica, p.effects)
@@ -5215,6 +5259,19 @@ impl Clock {
                 }
                 continue;
             }
+            // #9351: a successful check or a retry can name a rest which
+            // is no longer there. No effects or answer from that check.
+            if r.step == crate::assembly::Step::GenericLanding
+                && self
+                    .engine
+                    .as_mut()
+                    .is_some_and(|e| e.landing_changed(self.replica.tree(), r.activity))
+            {
+                if let Ok(Some(pm)) = &mut checked {
+                    kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
+                }
+                continue;
+            }
             // #7128: a lift written after the tick it was prepared for starts now.
             engine::Engine::lift_from(&mut r.effects, now);
             if let (Ok(Some(pm)), Some(b)) = (&mut checked, &self.bodies)
@@ -5309,6 +5366,8 @@ impl Clock {
                 .map(|m| Arc::clone(&m.part));
             let done = checked.and_then(|pm| {
                 let maps = pm.and_then(|pm| pm.maps);
+                let owner = (r.step == crate::assembly::Step::GenericLanding).then_some(r.activity);
+                outside_lowering(self.engine.as_ref(), &self.replica, &r.effects, owner)?;
                 let (replica, structure) = (&mut self.replica, &self.structure);
                 // #5374 review: the bay's waits as this part leaves it, from the world at its commit.
                 let mut effects =
@@ -5366,6 +5425,20 @@ impl Clock {
             if done.as_ref().is_err_and(|e| prepared_again(e.name))
                 && let Some(e) = self.engine.as_mut()
                 && e.retry(r.clone(), now, self.replica.tree())
+            {
+                continue;
+            }
+            // Another crew's occupied lowering can change between
+            // preparation and commit. Keep the request pending while
+            // the clock checks the last step and reports the hold.
+            if r.step == crate::assembly::Step::GenericLanding
+                && done
+                    .as_ref()
+                    .is_err_and(|e| e.name == "carry.lowering-occupied")
+                && self
+                    .engine
+                    .as_mut()
+                    .is_some_and(|e| e.resume_landing(r.activity))
             {
                 continue;
             }
@@ -5625,6 +5698,8 @@ impl Clock {
                     souls,
                     maps,
                 } = k;
+                outside_lowering(self.engine.as_ref(), &self.replica, &effects, None)
+                    .map_err(edit_lowering)?;
                 let sizes = self
                     .bodies
                     .as_ref()
@@ -5817,6 +5892,15 @@ impl Clock {
                         name: "edit.stale",
                         detail: "definitions changed after preparation".into(),
                     });
+                }
+                if let Some(maps) = &prepared.4 {
+                    outside_lowering(
+                        self.engine.as_ref(),
+                        &self.replica,
+                        &maps.part.effects,
+                        None,
+                    )
+                    .map_err(edit_lowering)?;
                 }
                 if let Some(catalog) = &prepared.6.1 {
                     catalog
@@ -9203,6 +9287,7 @@ impl Clock {
             }
             let first = std::mem::take(&mut h.first);
             let done = checked.and_then(|maps| {
+                outside_lowering(self.engine.as_ref(), &self.replica, &first, None)?;
                 let (replica, structure) = (&mut self.replica, &self.structure);
                 let mut effects = first.clone();
                 for (k, e) in effects.iter_mut().enumerate() {
