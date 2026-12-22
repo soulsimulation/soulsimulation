@@ -2220,6 +2220,11 @@ impl Sought {
 /// (#9202); and how many of the tick's tries it leaves to another search of the same crew, in every tick but the one it
 /// begins in.
 struct Tries<'a, 'env, 'w> {
+    /// Minimum available before judging the first place or rereading it.
+    first_cost: usize,
+    /// The same crew has already reached a movable obstruction once without
+    /// enough tries left for the opposite end.
+    pair_waiting: bool,
     current: Option<&'a search::Current<'env, 'w>>,
     spots: &'a dyn Fn(&Sought) -> Vec<[i64; 2]>,
     rounds: &'a dyn Fn() -> bool,
@@ -2231,10 +2236,33 @@ struct Tries<'a, 'env, 'w> {
 #[derive(Debug, Default)]
 struct Tried {
     refused: std::cell::Cell<usize>,
+    /// Available before this try. An opposite feed has the same price as the first.
+    budget: std::cell::Cell<Option<usize>>,
+    /// The first feed was a movable obstruction with no budget for its opposite.
+    deferred: std::cell::Cell<bool>,
     more: std::cell::Cell<usize>,
     /// A clear load path where a freestanding obstacle stops the final carrier walk. Used
     /// only when no feed works, so the ordinary put can name what must move (#8717).
     blocked_walk: std::cell::Cell<Option<Vec3>>,
+}
+
+impl Tried {
+    /// An already reached, movable obstruction is still useful to name. Look
+    /// at just the opposite start before returning it. Repeat the same source
+    /// on a fresh turn when short of tries. A changing straight search that
+    /// leaves too few twice gets the ordinary answer, never a perpetual delay.
+    fn opposite(&self, here: Vec3, clear: impl FnOnce() -> Option<Vec3>) -> Vec3 {
+        let price = FEED_JUDGED + 1;
+        let Some(budget) = self.budget.get() else {
+            return here;
+        };
+        if budget < 2 * price {
+            self.deferred.set(true);
+            return here;
+        }
+        self.more.set(self.more.get() + price);
+        clear().unwrap_or(here)
+    }
 }
 
 /// One try of a search: a place, and whether the crew comes round to it.
@@ -3457,6 +3485,26 @@ fn fed_at<T>(t: &T, to: (Vec3, Quat), y: i64, feed: &Feed<T>, side: i64, d: i64)
     let p = spot_along(to, side, d)?;
     let p = Vec3::new(p.x, y, p.z);
     legs_clear(t, p, to, feed).then_some(p)
+}
+
+/// The crew already reached a movable obstruction at one end. Judge the
+/// shortest feed at the opposite end in full before suggesting the walk.
+fn opposite_feed<T>(
+    t: &T,
+    carriers: &[Carrier],
+    from: (Vec3, Quat),
+    end: (Vec3, Quat),
+    feed: &Feed<T>,
+) -> Option<Vec3> {
+    let (_, side, distance) = starts_along(from.0, end, feed).next()?;
+    let q = fed_at(t, end, from.0.y, feed, -side, distance)?;
+    let at = (q, end.1);
+    let crew = carriers_at(carriers, from, at).ok()?;
+    if !crew.iter().all(|c| (feed.walk)(t, c.body, c.feet, c.feet)) {
+        return None;
+    }
+    fed_stating(t, &crew, at, end, feed, &mut None).ok()?;
+    Some(q)
 }
 
 /// The place `d` µm from `to` along the part's length as it is seated, on `side`, at the slot's height.
@@ -5027,7 +5075,7 @@ impl Assembly {
             carriers: judged.clone(),
             stood: carriers.to_vec(),
         };
-        let mut look = |tree: &Tree, leave: usize, way: &dyn Fn(Vec3, Vec3) -> bool| {
+        let mut look = |tree: &Tree, leave, pair_waiting, way: &dyn Fn(Vec3, Vec3) -> bool| {
             let try_at = |p, round: bool, t: &Tried| {
                 let start = |at| match round {
                     true => round_from(end.0, at),
@@ -5049,6 +5097,8 @@ impl Assembly {
                         .is_none_or(|f| fed_from(tree, end, from.0, f).is_none())
             };
             let tries = Tries {
+                pair_waiting,
+                first_cost: 1,
                 current: current(),
                 spots: &near_spots,
                 rounds: &rounds,
@@ -5098,6 +5148,10 @@ impl Assembly {
                         };
                         let brought = crate::engine::steps::member_parent(tree, activity).is_some();
                         let feeds = &mut self.feeds;
+                        let pair_waiting = brought
+                            && feeds
+                                .get(&activity)
+                                .is_some_and(|s| s.tried.deferred.get() && s.sought == sought());
                         let place = std::cell::OnceCell::new();
                         let mut whence = || {
                             if !brought {
@@ -5106,6 +5160,12 @@ impl Assembly {
                                 );
                             }
                             let along: Vec<_> = spots_along(from.0, end, feed).collect();
+                            let arrived = along.first().is_some_and(|&[x, z]| {
+                                on_plan(from.0, Vec3::new(x, from.0.y, z))
+                                    <= i128::from(skills::route::AT_SPOT)
+                                    && on_plan(from.0, end.0) <= i128::from(feed.most)
+                                    && turned_as_seated(from.1, end.1).unwrap_or(false)
+                            });
                             let spots = |s: &Sought| {
                                 let about = spots_about(s.from.0, s.end.0, feed.most);
                                 along.iter().copied().chain(about).collect()
@@ -5129,7 +5189,19 @@ impl Assembly {
                                         }
                                         let why = stops.as_ref()?;
                                         match obstacle(why)? {
-                                            FeedBlock::Free => true,
+                                            FeedBlock::Free => {
+                                                // A movable object normally tells the crew where
+                                                // to approach. Once there, a clear feed from the
+                                                // other end is better than standing at this one.
+                                                if arrived && along.first() == Some(&[x, z]) {
+                                                    return Some(tried.opposite(p, || {
+                                                        opposite_feed(
+                                                            tree, &judged, from, end, feed,
+                                                        )
+                                                    }));
+                                                }
+                                                true
+                                            }
                                             FeedBlock::Fixed => {
                                                 if tried.blocked_walk.get().is_none()
                                                     && matches!(why, Unfed::Walk(..))
@@ -5150,6 +5222,8 @@ impl Assembly {
                             };
                             let reads = || Some((feed.reads)(tree));
                             let tries = Tries {
+                                pair_waiting: false,
+                                first_cost: if arrived { FEED_JUDGED + 1 } else { 1 },
                                 current: current(),
                                 spots: &spots,
                                 rounds: &|| false,
@@ -5170,7 +5244,12 @@ impl Assembly {
                             "part.grip-out-of-reach" | "part.out-of-reach" => {
                                 let clear =
                                     |a, b| (feed.clear)(&*tree, (a, from.1), (b, from.1)).is_ok();
-                                match look(&*tree, if far { TRIES / 2 } else { 0 }, &clear) {
+                                match look(
+                                    &*tree,
+                                    if far { TRIES / 2 } else { 0 },
+                                    pair_waiting && !far,
+                                    &clear,
+                                ) {
                                     Ok(p) => p,
                                     // #9239: a build's crew too far off for any feed does not stand and wait for a
                                     // long search: with a place to feed it from it goes there, and its put is judged
@@ -5265,7 +5344,7 @@ impl Assembly {
             (Err(mut r), None)
                 if matches!(r.name, "part.grip-out-of-reach" | "part.out-of-reach") =>
             {
-                if let Some(p) = look(&*tree, 0, &|a, b| {
+                if let Some(p) = look(&*tree, 0, false, &|a, b| {
                     feed.is_none_or(|f| (f.clear)(&*tree, (a, from.1), (b, from.1)).is_ok())
                 })? {
                     admit(p);
@@ -6587,14 +6666,27 @@ impl Assembly {
                 }
                 let trial = Tried::default();
                 let fallback = s.tried.blocked_walk.get() == Some(at);
+                if !fallback && s.next == 1 && turns.left - leave < tries.first_cost {
+                    return None;
+                }
                 let n = s.spots.len();
                 let k = if fallback {
                     [at.x, at.z]
                 } else {
                     s.spots[(s.next - 1) % n]
                 };
+                // The cursor names the original start, even when its opposite won.
+                trial
+                    .budget
+                    .set((!fallback && s.next == 1).then_some(turns.left - leave));
                 let result = try_at(k, !fallback && s.next > n, &trial);
                 turns.left = turns.left.saturating_sub(1 + trial.more.get());
+                if trial.deferred.get() {
+                    s.tried.deferred.set(true);
+                    s.found = None;
+                    s.next -= 1;
+                    return None;
+                }
                 if result == Some(at) || fallback && trial.blocked_walk.get() == Some(at) {
                     s.checking = false;
                     return s.found;
@@ -6650,13 +6742,35 @@ impl Assembly {
                 return None;
             }
             turns.left = turns.left.min(most);
-            if turns.left <= leave {
+            if turns.left <= leave || s.next == 0 && turns.left - leave < tries.first_cost {
                 return None;
             }
-            s.next += 1;
+            // An overfull evidence area can force a new straight search every
+            // time, leaving the same short turn for the feed forever. Keep the
+            // final place of this pass for the next turn in that case. Judge
+            // it first, so a straight answer still wins. No extra tries.
+            if tries.pair_waiting
+                && most == TRIES
+                && s.next + 1 == (if round { 2 * n } else { n })
+                && turns.left <= 2 * (FEED_JUDGED + 1)
+            {
+                return None;
+            }
             s.tried.more.set(0);
-            s.found = try_at(p, round, &s.tried).map(Some);
+            s.tried
+                .budget
+                .set((s.next == 0).then_some(turns.left - leave));
+            let retried = s.tried.deferred.replace(false);
+            let found = try_at(p, round, &s.tried);
             turns.left = turns.left.saturating_sub(1 + s.tried.more.get());
+            if s.tried.deferred.get() {
+                if !retried {
+                    return None;
+                }
+                s.tried.deferred.set(false);
+            }
+            s.next += 1;
+            s.found = found.map(Some);
         }
         s.found
     }
@@ -11642,6 +11756,8 @@ mod tests {
             let rounds = || self.between.is_some_and(|(_, round)| round);
             let (searches, turns) = (&mut asm.searches, &mut asm.turns);
             let tries = Tries {
+                pair_waiting: false,
+                first_cost: 1,
                 current: None,
                 spots: &near_spots,
                 rounds: &rounds,
@@ -11770,6 +11886,8 @@ mod tests {
                     .then_some(point)
             };
             let asks = Tries {
+                pair_waiting: false,
+                first_cost: 1,
                 current: Some(&current),
                 spots: &|_| vec![[0, 0]],
                 rounds: &|| false,
@@ -11802,6 +11920,199 @@ mod tests {
                 assert_eq!(calls, i32::from(tick != 2), "{change:?} at {tick}");
             }
         }
+    }
+
+    /// With 25 places, the ordinary one- and two-pass searches leave 11
+    /// and 10 tries. Both must fit a deferred pair on the finishing turn.
+    #[test]
+    fn i9384_a_short_finish_saves_one_place_without_taking_another_crews_turn() {
+        let w = PutWorld::new();
+        let hunt = Hunt::new(0);
+        let sought = Sought {
+            part: w.crew,
+            goal: (w.crew, Some(1)),
+            from: hunt.from,
+            end: hunt.end,
+            ends: hunt.ends(),
+            carriers: hunt.carriers.clone(),
+            stood: hunt.carriers.clone(),
+        };
+        for (round, late, waiting, finish, left) in [
+            (false, false, false, 2, 11),
+            (true, false, false, 4, 10),
+            (false, false, true, 4, 23),
+            (true, false, true, 5, 22),
+            (false, true, true, 4, 23),
+        ] {
+            let mut asm = PutWorld::new().asm;
+            let asks = Tries {
+                pair_waiting: waiting,
+                first_cost: 1,
+                current: None,
+                spots: &|_| (0..25).map(|x| [x, 0]).collect(),
+                rounds: &|| round,
+                leave: 0,
+            };
+            let count = std::cell::Cell::new(0);
+            let action = |[x, _]: [i64; 2], second: bool, _: &Tried| {
+                assert_eq!(x + if second { 25 } else { 0 }, count.get());
+                count.set(count.get() + 1);
+                (late && x == 24).then_some(hunt.end.0)
+            };
+            for tick in 1..=finish + 1 {
+                let now = tick * 50_000;
+                if tick == 3 && finish > 2 {
+                    assert!(asm.turns.take(w.stranger, now));
+                    asm.turns.answered(w.stranger);
+                }
+                let result = Assembly::look(
+                    &mut asm.searches,
+                    &mut asm.turns,
+                    (w.crew, now),
+                    sought.clone(),
+                    &|| None,
+                    (&asks, &action),
+                );
+                assert_eq!(
+                    result,
+                    (tick >= finish).then_some(late.then_some(hunt.end.0))
+                );
+                if tick == finish {
+                    assert_eq!(asm.turns.left, left);
+                }
+            }
+            assert_eq!(count.get(), if round { 50 } else { 25 });
+        }
+    }
+
+    /// #9384. Only A is in the cursor. An opposite result B must be
+    /// checked again through A, even after a short turn or a lost turn.
+    #[test]
+    fn i9384_both_feeds_are_charged_and_rechecked_from_the_first_start() {
+        let w = PutWorld::new();
+        let hunt = Hunt::new(0);
+        let (a, b) = (hunt.from.0, hunt.end.0);
+        assert_ne!(a, b);
+        let run = |asm: &mut Assembly, tick: i64, here: bool, other: bool| {
+            let record = search::Recording::default();
+            let world = search::World {
+                record: &record,
+                load: w.load,
+                floor: 0,
+                sizes: &|_| (None, false),
+                surface: &|_| None,
+                fixed: &|_| None,
+                installed: &|_| None,
+            };
+            let things = vec![];
+            let current = search::Current {
+                world: &world,
+                tree: &w.tree,
+                site_boxes: &|| Some(vec![]),
+                things: &|| &things,
+                request: search::Request {
+                    ground: w.ground,
+                    parent: Some(w.crew),
+                    rests: true,
+                    joins: vec![],
+                    members: vec![],
+                    grips: vec![],
+                    apart: vec![],
+                    load: w.load,
+                    floor: 0,
+                    sizes: vec![],
+                    kinds: ("part".into(), "goal".into()),
+                    frames: [None; 2],
+                    placement: hunt.end,
+                },
+            };
+            let sought = Sought {
+                part: w.crew,
+                goal: (w.crew, Some(1)),
+                from: hunt.from,
+                end: hunt.end,
+                ends: hunt.ends(),
+                carriers: hunt.carriers.clone(),
+                stood: hunt.carriers.clone(),
+            };
+            let asks = Tries {
+                pair_waiting: false,
+                first_cost: FEED_JUDGED + 1,
+                current: Some(&current),
+                spots: &|_| vec![[a.x, a.z]],
+                rounds: &|| false,
+                leave: 0,
+            };
+            let calls = std::cell::Cell::new(0);
+            let action = |spot, round, t: &Tried| {
+                assert_eq!((spot, round), ([a.x, a.z], false));
+                calls.set(calls.get() + 1);
+                t.more.set(FEED_JUDGED);
+                Some(if here {
+                    a
+                } else {
+                    t.opposite(a, || {
+                        calls.set(calls.get() + 1);
+                        other.then_some(b)
+                    })
+                })
+            };
+            let result = Assembly::look(
+                &mut asm.feeds,
+                &mut asm.turns,
+                (w.crew, tick * 50_000),
+                sought,
+                &|| None,
+                (&asks, &action),
+            );
+            (result, calls.get(), asm.turns.left)
+        };
+        let mut asm = PutWorld::new().asm;
+        assert_eq!(run(&mut asm, 1, false, true), (None, 1, 4));
+        assert_eq!(asm.feeds[&w.crew].next, 0);
+        assert!(asm.turns.take(w.stranger, 100_000));
+        assert_eq!(run(&mut asm, 2, false, true), (None, 0, 24));
+        asm.turns.answered(w.stranger);
+        assert_eq!(run(&mut asm, 3, false, true), (Some(Some(b)), 2, 8));
+        assert_eq!(run(&mut asm, 4, false, true), (Some(Some(b)), 2, 8));
+        assert!(asm.turns.take(w.crew, 250_000));
+        asm.turns.left = 12;
+        assert_eq!(run(&mut asm, 5, false, true), (None, 1, 4));
+        assert_eq!(asm.feeds[&w.crew].next, 0);
+        assert_eq!(run(&mut asm, 6, true, true), (Some(Some(a)), 1, 16));
+        for opened in [true, false] {
+            let mut changed = PutWorld::new().asm;
+            assert!(changed.turns.take(w.crew, 50_000));
+            changed.turns.left = 7;
+            assert_eq!(run(&mut changed, 1, false, true), (None, 0, 7));
+            assert_eq!(run(&mut changed, 2, false, true), (Some(Some(b)), 2, 8));
+            assert!(changed.turns.take(w.crew, 150_000));
+            changed.turns.left = 4;
+            assert_eq!(run(&mut changed, 3, opened, false), (None, 0, 4));
+            let checks = if opened { 1 } else { 2 };
+            assert_eq!(
+                run(&mut changed, 4, opened, false),
+                (None, checks, 24 - 8 * checks as usize)
+            );
+            if opened {
+                assert_eq!(run(&mut changed, 5, true, false), (Some(Some(a)), 1, 4));
+            } else {
+                assert_eq!(run(&mut changed, 5, false, false), (None, 1, 4));
+                assert_eq!(run(&mut changed, 6, false, false), (Some(Some(a)), 2, 8));
+            }
+        }
+        let mut blocked = PutWorld::new().asm;
+        assert_eq!(run(&mut blocked, 1, false, false), (None, 1, 4));
+        assert_eq!(run(&mut blocked, 2, false, false), (Some(Some(a)), 2, 8));
+        let mut busy = PutWorld::new().asm;
+        assert_eq!(run(&mut busy, 1, false, true), (None, 1, 4));
+        assert!(busy.turns.take(w.crew, 100_000));
+        busy.turns.left = 8;
+        assert_eq!(run(&mut busy, 2, false, true), (Some(Some(a)), 1, 0));
+        assert_eq!(
+            run(&mut PutWorld::new().asm, 1, true, true),
+            (Some(Some(a)), 1, 4)
+        );
     }
 
     /// #9342: exercise the real cursor and turn accounting at a negative 16 m cell edge.
@@ -11903,6 +12214,8 @@ mod tests {
                 (free && !carried && p[0] == 41).then_some(centre)
             };
             let asks = Tries {
+                pair_waiting: false,
+                first_cost: 1,
                 current: Some(&current),
                 spots: &|_| {
                     (0..if fallback.get() { 36 } else { 42 })
