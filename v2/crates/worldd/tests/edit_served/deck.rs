@@ -2580,16 +2580,36 @@ fn replay(k:&mut Bay,c:Id,j:Id){
         let mut max=measure(pos);
         let mut last=pos;
         let path=w.dir.with_file_name(format!("rc{idx}"));
-        let file=w.dir.with_file_name("clock-step");
-        let epoch=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as i64;
-        std::fs::write(&file,((t as i64+1)*TICK_US-epoch).to_string()).unwrap();
-        let mut s=serve_env(w,&path,None,&[("WORLDD_TEST_CLOCK_STEP",file.to_str().unwrap())]);
+        let mut s=serve_clocked(w,&path);
         s.line("listening ",120);
-        std::thread::sleep(Duration::from_secs(1));
+        pass(w,Duration::from_secs(1));
         let wait=logged_all(w).into_iter().skip(first).flat_map(|p|p.effects).flat_map(|e|e.events.into_iter().flatten()).filter(|e|e.name.as_str()=="souls:set-down-waiting").collect::<Vec<_>>();
         println!("WAIT {t} {pos:?} {feet:?} {wait:?}");
         assert!(!wait.is_empty());
         assert_eq!(where_is(w,j).0,Some(c));
+        let holder=(2..4).find(|&i|body_of(w,w.souls[i])==hand.body).unwrap();
+        let which=match case.as_str(){"leave"=>holder,"back"=>5-holder,"extra"=>0, _=>unreachable!()};
+        let mut actor=Hand::new(&path,w,w.souls[which]);
+        actor.sequence=500;
+        if which==0{
+            actor.send("activity:join",c,BTreeMap::from([(1,Value::Text(Name::new("mars:stay").unwrap()))]));
+        }else{actor.send("activity:leave",c,BTreeMap::new());}
+        let answered=||clock_of(&w.dir).unwrap().lock().unwrap().answered.contains(&(encode(&w.souls[which].to_value()).unwrap(),501));
+        pass(w,Duration::from_secs(3));
+        let outcome=answered().then(||socket_end(&mut actor.s));
+        println!("PART {case} {holder} {which} {outcome:?}");
+        let mut people=Vec::new();
+        for i in 0..4{
+            let body=body_of(w,w.souls[i]);
+            people.push((body.counter(),body_on(w,body).1));
+        }
+        println!("PEOPLE {people:?}");
+        for part in logged_all(w).iter().skip(first){
+            for ev in part.effects.iter().flat_map(|e|e.events.iter().flatten()){
+                println!("OBS {:?} {} {:?}",part.rest.get(&answers::TICK),ev.name.as_str(),ev.fields);
+            }
+        }
+        println!("STILL {:?} {} {:?}",where_is(w,j),where_is(w,j).0==Some(c),tree_members(w,c));
         let xf=site+mirror()*1_748_000;
         let top=if case=="clash"{1903}else{1902};
         let mut prop=wall(w,xf,pos.z);
@@ -2599,16 +2619,18 @@ fn replay(k:&mut Bay,c:Id,j:Id){
         println!("PROP {case} {} {} {:?} at {xf} {top}",result.kind,result.reason,result.names);
         if case=="clash"{assert_eq!(result.kind,2,"intrudes 1 mm into the held load");return;}
         assert_eq!(result.kind,1,"{result:?}");
+        if outcome.is_none(){pass(w,Duration::from_secs(2));println!("AFTER {case} {:?}",answered().then(||socket_end(&mut actor.s)));}
         let id=result.names[&1];
         let start=std::time::Instant::now();
         let mut released=false;
         while start.elapsed()<Duration::from_secs(9){
-            std::thread::sleep(Duration::from_millis(250));
+            pass(w,Duration::from_millis(250));
             if logged_all(w).iter().skip(first).flat_map(|p|&p.effects).flat_map(|e|e.events.iter().flatten()).any(|v|{
                 v.name.as_str()==GRIPS && v.fields.get(&1)==Some(&c.to_value()) && Holds::read(&Value::Map(v.fields.clone())).is_some_and(|g|g.phase=="souls:released")
             }){released=true;break;}
         }
         s.child.kill().unwrap();s.child.wait().unwrap();
+        println!("ENDMEMBER {:?}",tree_members(w,c));
         let mut count=0;
         for part in logged_all(w).iter().skip(first){
             if !part.effects.is_empty(){copy.apply(part).unwrap();}
@@ -2642,6 +2664,7 @@ fn replay(k:&mut Bay,c:Id,j:Id){
         assert_eq!(props.len(),1);
         println!("BASE {case} {:?} {} {}",props[0].ring,props[0].y0,props[0].y1);
         assert_eq!(props[0].y1,pos.y);
+        assert!(_before.hit_but(&props[0].ring,[0,pos.y],&[]).is_none());
         let short=xf.is_some_and(|p| {
             let corners=[[-914000i64,-19000],[914000,-19000],[914000,19000],[-914000,19000]].map(|[x,z]|{let r=p.point(Vec3::new(x,0,z)).unwrap();[r.x,r.z]});
             goal.y==1_902_000 && sim::activity::carry::borne_at_top(&f,goal.y,corners)
