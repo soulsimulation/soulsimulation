@@ -7,7 +7,7 @@
 use super::*;
 
 /// Every event `event` written at `node` in the log: its field 2 (why).
-fn told_at(store: &Mem, node: Id, event: &str) -> Vec<Option<Value>> {
+pub(super) fn told_at(store: &Mem, node: Id, event: &str) -> Vec<Option<Value>> {
     recover(&store.0.lock().unwrap().bytes)
         .unwrap()
         .records

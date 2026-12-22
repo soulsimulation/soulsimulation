@@ -17,6 +17,8 @@
 //!   ([`HandReach`]: at least [`HAND_OVER_FEET`], at most [`ARM_OVER_FEET`], scaled by its build), the lower hand
 //!   moving up past the other (down: a hand whose hold leaves that reach moves to one in it). A hand with no hold in
 //!   reach lets go: no hand is ever kept on a hold at or below the feet (#7502); the place is stood on, not held.
+//!   A hand with a thing in it takes none (#9282, [`crate::controller::Controller::climbing_hands`]): the other climbs
+//!   alone, or the feet do.
 //! - **Grips.** A line's grips (`slots.<name>.grips_mm`, #7525, [`super::Slots::set_grips`]) are points only hands
 //!   hold: a ladder's rails above its top rung, a bunk's guard rail. No leg takes one and the body never passes
 //!   through one; a hand takes one as it takes a hold, and only within [`HandReach::across`] of the feet's point in

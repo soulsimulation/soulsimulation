@@ -1537,6 +1537,67 @@ fn inside_by(points: &[Xz], margin: i64) -> bool {
     })
 }
 
+/// A load that nobody holds must balance on its actual contacts. A fed load with a
+/// hand still holding the other end only needs [`node_bears`]. At rest the centre
+/// must lie inside the convex hull of all patches that touch at the same height.
+/// A pair of supports may span it, but a shelf along one edge cannot (#9306).
+pub fn borne_at_top(fixed: &Fixed, top: i64, q: Quad) -> bool {
+    if top == 0 {
+        return true;
+    }
+    let mut contacts = Vec::new();
+    for i in fixed.near(bounds(&q)) {
+        let [lo, hi] = fixed.heights[i];
+        let f = &fixed.quads[i];
+        if lo < hi && hi.abs_diff(top) <= RESTS_ON as u64 && overlap(&q, f) {
+            contact_patch(&q, f, &mut contacts);
+        }
+    }
+    let centre = [q[0][0].midpoint(q[2][0]), q[0][1].midpoint(q[2][1])];
+    for p in &mut contacts {
+        p[0] -= centre[0];
+        p[1] -= centre[1];
+    }
+    // Intersections and the centre are rounded to whole micrometres. Keep
+    // three micrometres inside so rounding cannot turn a tip into a rest.
+    inside_by(&contacts, 3)
+}
+
+/// The intersection of two convex quads has only included corners and
+/// crossings of edges as vertices. Collinear edges need just their corners.
+fn contact_patch(a: &Quad, b: &Quad, out: &mut Vec<Xz>) {
+    let diff = |a: Xz, b: Xz| [a[0] - b[0], a[1] - b[1]];
+    let cross =
+        |a: Xz, b: Xz| i128::from(a[0]) * i128::from(b[1]) - i128::from(a[1]) * i128::from(b[0]);
+    let edges = |q: &Quad| [0, 1, 2, 3].map(|i| (q[i], diff(q[(i + 1) % 4], q[i])));
+    for (inner, outer) in [(a, b), (b, a)] {
+        for &p in inner {
+            let sides = edges(outer).map(|(x, d)| cross(d, diff(p, x)));
+            if sides.iter().all(|v| *v >= 0) || sides.iter().all(|v| *v <= 0) {
+                out.push(p);
+            }
+        }
+    }
+    for (x, d) in edges(a) {
+        for (y, e) in edges(b) {
+            let den = cross(d, e);
+            let delta = diff(y, x);
+            let (u, v) = (cross(delta, e), cross(delta, d));
+            let on = |n: i128| (den.min(0)..=den.max(0)).contains(&n);
+            if den != 0 && on(u) && on(v) {
+                let at = |i: usize| {
+                    i128::from(d[i])
+                        .checked_mul(u)
+                        .map(|n| x[i] + (n / den) as i64)
+                };
+                if let (Some(x), Some(z)) = (at(0), at(1)) {
+                    out.push([x, z]);
+                }
+            }
+        }
+    }
+}
+
 /// Whether two convex outlines overlap (separating axes on every edge of both); touching is not overlapping.
 pub fn overlap(a: &Quad, b: &Quad) -> bool {
     for q in [a, b] {
@@ -2384,6 +2445,8 @@ pub fn node_way(
 /// How far a load's underside may be from the top of a box and still rest on it, µm: within a millimetre (a joist on
 /// the beam it slides over, [`node_bears`]); a load that far into a box from above is on it, not in it ([`depth_in`]).
 pub const RESTS_ON: i64 = 1_000;
+/// A set-down refused before motion because the load would tip at this spot.
+pub const UNBALANCED: &str = "carry.unbalanced";
 
 /// Whether `load`, its carry's node at `node`, rests on a fixed box: one under its outline whose top is where its
 /// underside is, within [`RESTS_ON`] (a joist on the beam it slides over).
@@ -2538,14 +2601,36 @@ pub fn no_deeper(
 /// corners hold no material when the load lies across that line) that lies below it as it is carried (one it was
 /// carried over) and is not one of `own` (the load's own boxes, when it is not carried but seated), else on the floor.
 pub fn rest_top(fixed: &Fixed, load: &Load, at: (Vec3, Quat), own: &[Quad]) -> R<i64> {
+    top_below(fixed, load, at, own, false)
+}
+
+/// For a descent, a starting contact within the same tolerance as
+/// [`node_bears`] must stop it too. A taller box already intersecting
+/// the load permits downward escape only if that cannot increase
+/// [`depth_in`]. Ordinary measurements keep the strict [`rest_top`] rule.
+fn top_below(fixed: &Fixed, load: &Load, at: (Vec3, Quat), own: &[Quad], lowering: bool) -> R<i64> {
     let (_, band) = load.as_held()?;
     let q = resting_outline(load, at)?;
     let mut top = 0;
     for k in fixed.near(bounds(&q)) {
         let [lo, hi] = fixed.heights[k];
         let f = &fixed.quads[k];
-        if hi > top && hi <= band[0] && lo < hi && !own.contains(f) && overlap(&q, f) {
+        if hi <= top || lo >= hi || own.contains(f) || !overlap(&q, f) {
+            continue;
+        }
+        if hi <= band[0] {
             top = hi;
+        } else if lowering && lo < band[1] {
+            if hi.abs_diff(band[0]) <= RESTS_ON as u64 {
+                top = hi;
+            } else if band[1].abs_diff(lo) > hi.abs_diff(band[0]) {
+                // The distance out downward would shrink, but the shorter
+                // distance out upward would grow. No deeper step is allowed.
+                return refuse(
+                    "carry-load-blocked",
+                    "lowering here would go deeper into a solid. Move clear before setting down.",
+                );
+            }
         }
     }
     Ok(top)
@@ -3032,14 +3117,15 @@ impl Carry {
         if tree.handle(node).is_none() {
             return refuse("carry-set-down-nowhere", replica::world_model::show(node));
         }
-        // #7270: a break-off set down aside goes down and across to it together.
+        // #7270: an offset release goes straight across, then straight down.
         let [dx, dz] = match phase {
             Phase::Release(_) => self.aside.take().unwrap_or([0, 0]),
             _ => [0, 0],
         };
         let (c, q) = rest;
         let c = Vec3::new(c.x + dx, c.y, c.z + dz);
-        let up = self.rests_on(tree, node, c, q)?;
+        let held = self.load.at_height(height, 0);
+        let up = self.rests_at_height(tree, node, c, q, &held, Some(phase))?;
         let (position, orientation) = self.load.resting(Vec3::new(c.x, c.y + up, c.z), q)?;
         // The node comes down until the load's middle, `above` it, is `rest` over what it rests on.
         let drop = height + self.load.above - up - self.load.rest;
@@ -3847,6 +3933,36 @@ impl Carry {
         }
     }
 
+    /// The node can be between its lift's endpoints. Its actual height
+    /// determines both the horizontal sweep and what it can lower onto.
+    fn releasing(&self, here: Option<((Vec3, Quat), Option<i64>)>, floor: i64) -> Load {
+        let at = self
+            .hoist
+            .map(|h| h.at.0)
+            .or_else(|| self.track.last().map(|p| p.1))
+            .or_else(|| here.map(|p| p.0.0));
+        at.map_or(self.load, |p| self.load.at_height(p.y, floor))
+    }
+
+    /// A release straight down can balance on its highest contact. A lowering
+    /// already under way and a lift that goes back along its own track have
+    /// their rest already chosen. The caller judges bodies separately.
+    pub fn release_borne(&self, fixed: &Fixed, here: Option<((Vec3, Quat), Option<i64>)>) -> bool {
+        let Some((under, q)) = self.release_under(here) else {
+            return true;
+        };
+        let load = self.releasing(here, under.y);
+        let fixed = fixed.seen_from(under.y);
+        let at = (under, q);
+        match (
+            top_below(&fixed, &load, at, &[], true),
+            resting_outline(&self.load, at),
+        ) {
+            (Ok(top), Ok(ring)) => borne_at_top(&fixed, top, ring),
+            _ => false,
+        }
+    }
+
     /// The nearest place beside where breaking the carry off now would rest its load ([`Carry::release_landing`]) where
     /// it may rest (#7270; `rests`, given its outline there and the heights it spans resting there, judges the bodies
     /// about it, its carriers too, as its landing will for burying and contact), reached straight across at the height
@@ -3891,12 +4007,14 @@ impl Carry {
         // #8766: its ground's boxes as they stand over its carriers' floor, as its landing reads them.
         let fixed = fixed.seen_from(under.y);
         let fixed = &*fixed;
+        let load = self.releasing(here, under.y);
+        let material = resting_outline(&load, (under, turn))?;
         // The heights it spans resting `d` aside, as [`Carry::lower_from`] sets it there: from its carriers' floor, or
         // the top of a low box of `fixed` under it ([`rest_top`]), up its upright side. As [`Carry::rests_on`] on its
         // ground: `fixed` is that ground's, and a held load is carried, never among its boxes, so none are its own.
         let resting = |d: Xz| -> R<[i64; 2]> {
             let c = Vec3::new(under.x + d[0], under.y, under.z + d[1]);
-            let low = under.y + self.up_on(fixed, &[], c, turn)?;
+            let low = under.y + top_below(fixed, &load, (c, turn), &[], true)?;
             Ok([low, low + 2 * self.load.rest])
         };
         // Sixteen ways round, ppm of a unit step (cos, sin of k * 22.5 degrees).
@@ -3922,9 +4040,36 @@ impl Carry {
         let far = 2 * self.load.half.x.max(self.load.half.z).max(self.load.half.y);
         let mut found = Vec::new();
         let shifted = |d: [i64; 2]| landing.map(|p| [p[0] + d[0], p[1] + d[1]]);
-        let (_, band) = self.load.as_held()?;
+        let (_, band) = load.as_held()?;
         let first = bodies(&landing);
-        let free = |q: &Quad| fixed.hit_but(q, band, &[]).is_none() && bodies(q).is_subset(&first);
+        // A shelf already touching within RESTS_ON may be slid off at
+        // constant height. Keep checking every other solid, even a second
+        // box with the same footprint but a different height.
+        let touching = fixed
+            .near(bounds(&material))
+            .into_iter()
+            .filter(|&k| {
+                let [lo, hi] = fixed.heights[k];
+                lo < band[1]
+                    && hi > band[0]
+                    && hi.abs_diff(band[0]) <= RESTS_ON as u64
+                    && overlap(&material, &fixed.quads[k])
+            })
+            .collect::<BTreeSet<_>>();
+        let free = |q: &Quad| {
+            let clear = if touching.is_empty() {
+                fixed.hit_but(q, band, &[]).is_none()
+            } else {
+                fixed.near(bounds(q)).into_iter().all(|k| {
+                    let [lo, hi] = fixed.heights[k];
+                    touching.contains(&k)
+                        || lo >= band[1]
+                        || hi <= band[0]
+                        || !overlap(q, &fixed.quads[k])
+                })
+            };
+            clear && bodies(q).is_subset(&first)
+        };
         let mut r = RING;
         while r <= far {
             for [cx, sz] in ROUND {
@@ -3933,7 +4078,28 @@ impl Carry {
                     let s = RING * k;
                     free(&shifted([s * cx / 1_000_000, s * sz / 1_000_000]))
                 });
-                if way && rests(&shifted(d), resting(d)?) {
+                if !way {
+                    continue;
+                }
+                let target = shifted(d);
+                let below = resting(d)?;
+                let top = below[0] - under.y;
+                let contact = material.map(|p| [p[0] + d[0], p[1] + d[1]]);
+                if !borne_at_top(fixed, top, contact)
+                    || fixed.hit_but(&target, [top, band[1]], &[]).is_some()
+                {
+                    continue;
+                }
+                // The track goes across at the held height before lowering.
+                // The four strips swept by the edges close gaps between probes.
+                let clear = (0..4).all(|i| {
+                    let j = (i + 1) % 4;
+                    let strip = [landing[i], landing[j], target[j], target[i]];
+                    let edge = [landing[j][0] - landing[i][0], landing[j][1] - landing[i][1]];
+                    i128::from(edge[0]) * i128::from(d[1]) == i128::from(edge[1]) * i128::from(d[0])
+                        || free(&strip)
+                });
+                if clear && rests(&target, below) {
                     found.push(d);
                     if found.len() >= most {
                         return Ok(found);
@@ -3985,6 +4151,18 @@ impl Carry {
     /// the step refused at this very place found ([`Carry::stopped`]); refused elsewhere or never, nothing is known but
     /// the floor its carriers stand on.
     pub fn rests_on(&self, tree: &Tree, node: Id, c: Vec3, q: Quat) -> R<i64> {
+        self.rests_at_height(tree, node, c, q, &self.load, None)
+    }
+
+    fn rests_at_height(
+        &self,
+        tree: &Tree,
+        node: Id,
+        c: Vec3,
+        q: Quat,
+        load: &Load,
+        phase: Option<Phase>,
+    ) -> R<i64> {
         let Ok(fixed) = Fixed::of(tree, node) else {
             let here = self
                 .stopped
@@ -3998,13 +4176,23 @@ impl Carry {
                 .unwrap_or_default(),
             _ => Vec::new(),
         };
-        self.up_on(&fixed.seen_from(c.y), &own, c, q)
-    }
-
-    /// How far above the floor at `c` its load comes to rest turned `q` among `fixed`'s boxes but `own`
-    /// ([`Carry::rests_on`]): on the top of a low box under it ([`rest_top`]), else on the floor.
-    fn up_on(&self, fixed: &Fixed, own: &[Quad], c: Vec3, q: Quat) -> R<i64> {
-        rest_top(fixed, &self.load, (c, q), own)
+        let fixed = fixed.seen_from(c.y);
+        let top = top_below(&fixed, load, (c, q), &own, phase.is_some())?;
+        // A requested set-down is at this spot. The world chooses a place
+        // beside it only on a break-off, never on the crew's behalf here.
+        if matches!(phase, Some(Phase::SetDown))
+            && top > 0
+            && !borne_at_top(&fixed, top, resting_outline(load, (c, q))?)
+        {
+            return refuse(
+                UNBALANCED,
+                format!(
+                    "the load would tip here. Move it over level ground. next: carry to {crew} <x,z>, then carry set-down {crew}",
+                    crew = replica::world_model::show(self.activity)
+                ),
+            );
+        }
+        Ok(top)
     }
 
     /// The board's leave and its arrival at rest on `node`, at `position` turned `orientation` in its frame, under

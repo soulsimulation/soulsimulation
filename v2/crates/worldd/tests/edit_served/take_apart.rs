@@ -624,3 +624,155 @@ fn i7793_private_frames_are_neither_named_nor_assigned_to_holders() {
         );
     }
 }
+
+fn measure_grips(w: &Seeded, beam: Id, crew: Id) {
+    use replica::effects::{Body, Change, TransferRec};
+    use sim::activity::carry::grips::{GRIPS, Holds};
+    let mut rest = BTreeMap::new();
+    let mut moves = BTreeMap::new();
+    let mut slots = BTreeMap::new();
+    let mut grips = BTreeMap::new();
+    for p in logged_all(w) {
+        if let (Some(Value::Uint(tick)), Some(Value::Array(rows))) =
+            (p.rest.get(&answers::TICK), p.rest.get(&answers::BODIES))
+        {
+            for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                rest.insert((*tick as i64, id), pose);
+            }
+        }
+        for e in &p.effects {
+            let tick = e.envelope.at / 50_000;
+            for ev in e
+                .events
+                .iter()
+                .flatten()
+                .filter(|ev| ev.name.as_str() == GRIPS)
+            {
+                if let Some(h) = Holds::read(&Value::Map(ev.fields.clone()))
+                    && h.load == beam
+                    && h.since >= 0
+                {
+                    grips.insert(tick, h);
+                }
+            }
+            match &e.body {
+                Body::Changes(cs) => {
+                    for c in cs {
+                        match &c.change {
+                            Change::Motion(m) if m.node == crew => {
+                                moves.insert(tick, m.pose);
+                            }
+                            Change::Reparent { node, pose, .. } if *node == beam => {
+                                slots.insert(tick, *pose);
+                            }
+                            _ => (),
+                        }
+                    }
+                }
+                Body::Transfer(TransferRec::Leave { node, pose, .. }) if *node == beam => {
+                    slots.insert(tick, *pose);
+                }
+                _ => (),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut count = 0;
+    let mut prev = BTreeMap::new();
+    for (tick, slot) in &slots {
+        println!(
+            "slot {tick} {} {:?} {:?} {:?}",
+            show(slot.frame.node),
+            slot.frame.slot,
+            slot.position,
+            slot.orientation
+        );
+    }
+    for (tick, h) in &grips {
+        println!(
+            "holds {tick} {} {:?}",
+            h.phase,
+            h.holds
+                .iter()
+                .map(|k| (show(k.body), k.grip.clone(), k.at))
+                .collect::<Vec<_>>()
+        );
+    }
+    for (tick, node) in moves {
+        let Some((_, slot)) = slots.range(..=tick).next_back() else {
+            continue;
+        };
+        if slot.frame.node != crew || slot.frame.slot.is_none() {
+            continue;
+        }
+        let Some((_, h)) = grips.range(..=tick).next_back() else {
+            continue;
+        };
+        for hold in &h.holds {
+            let id = hold.body;
+            let Some(feet) = rest.get(&(tick, id)) else {
+                continue;
+            };
+            let point = slot
+                .position
+                .plus(slot.orientation.rotate(hold.at).unwrap())
+                .unwrap();
+            let target = node
+                .position
+                .plus(node.orientation.rotate(point).unwrap())
+                .unwrap();
+            let rel = target.minus(feet.position).unwrap();
+            let face = feet.orientation.rotate(Vec3::new(1_000_000, 0, 0)).unwrap();
+            let dot = face.x * rel.x + face.z * rel.z;
+            if let Some((t, p, q, r)) = prev.insert(id, (tick, feet.position, face, target))
+                && t == tick - 1
+                && p == feet.position
+                && r == target
+                && q.x * face.x + q.z * face.z < 0
+                && dot < 0
+            {
+                out.push((tick, show(id)));
+            }
+            println!(
+                "tick9319 {tick} {} {} {} feet {},{} face {},{} target {},{},{} dot {dot}",
+                show(id),
+                h.phase,
+                hold.grip,
+                feet.position.x,
+                feet.position.z,
+                face.x,
+                face.z,
+                target.x,
+                target.y,
+                target.z
+            );
+            count += 1;
+        }
+    }
+    assert!(count > 30, "{count} measurements");
+    assert!(
+        out.is_empty(),
+        "faces away from unchanged grip at fixed feet {out:?}"
+    );
+}
+
+#[test]
+fn i9319_stationary_held_return() {
+    let y = Yard::built("grips-9319");
+    let (beam, crew, _) = y.in_hands(0);
+    let start = world_tick(&y.w);
+    while y.down().is_empty() {
+        assert!(world_tick(&y.w) - start < 900, "still up");
+        pass(&y.w, Duration::from_millis(250));
+    }
+    let (_, _, lay) = y.beams.iter().find(|r| r.1 == beam).unwrap();
+    let (parent, _, pos) = where_is(&y.w, beam);
+    println!(
+        "return {} crew {} {lay:?} landed {pos:?}",
+        show(beam),
+        show(crew)
+    );
+    assert_eq!(parent, Some(y.w.ground));
+    assert_eq!(pos, *lay);
+    measure_grips(&y.w, beam, crew);
+}
