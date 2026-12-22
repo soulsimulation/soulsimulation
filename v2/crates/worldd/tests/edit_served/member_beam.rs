@@ -135,6 +135,9 @@ fn supported_sized(
         std::fs::write(path, world.to_json()).unwrap();
     }
     let socket = d.join("s");
+    if tag.starts_with("i9385-rail") {
+        static_creator(&w, creator(0xe9).0);
+    }
     let server = serve_clocked(&w, &socket);
     server.line("listening ", 120);
     let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
@@ -1614,3 +1617,224 @@ fn holding_stance_blocked_fit_refuses_until_spare_releases() {
 
 #[path = "clear_of_carriers.rs"]
 mod clear_of_carriers;
+
+#[test]
+fn i9385_rail_on_holders() {
+    let tag = "i9385-rail";
+    let (mut y, site, stock, slot) = supported(tag, true);
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let open = match std::env::var("END").unwrap().as_str() {
+        "negative" => -1,
+        "positive" => 1,
+        _ => 0,
+    };
+    let late = std::env::var("CLEAR_AT").as_deref() == Ok("450");
+    let mut ops = vec![];
+    let mut sides = vec![];
+    let author = creator(0xe9);
+    let sock = y.w.dir.parent().unwrap().join("s");
+    let (_, rules) = served_copy(&y.w);
+    for sign in [-1, 1] {
+        if !late && open == sign {
+            continue;
+        }
+        let mut p = on_ground(
+            &y.w,
+            &rules,
+            "mars:pallet_crates",
+            ((x - 1600) * 1000, (z + sign * 1840) * 1000),
+        );
+        let Op::Place { name, .. } = &mut p else {
+            unreachable!()
+        };
+        *name = ops.len() as u64 + 1;
+        sides.push(sign);
+        ops.push(p);
+    }
+    let blocks = super::member_bay::place(&y.w, &sock, author, &ops);
+    let mut coords = vec![];
+    for (i, s) in sides.iter().enumerate() {
+        let id = blocks[&(i as u64 + 1)];
+        let pose = place_in(served_copy(&y.w).0.tree(), y.w.ground, id);
+        assert_eq!(
+            (pose.2.x, pose.2.z),
+            ((x - 1600) * 1000, (z + s * 1840) * 1000)
+        );
+        coords.push((*s, id, pose));
+    }
+    let parent = join(&mut y, site, &[1, 0, 5], 6);
+    let w = &y.w;
+    use replica::effects::{Body, Change, read_id};
+    use replica::world_model::show;
+    let bodies: Vec<_> = y.hands.iter().map(|h| body_of(w, h.soul)).collect();
+    let permits = std::env::var("LEAVE").as_deref() == Ok("yes");
+    let mut asked = None;
+    let mut slots = BTreeMap::new();
+    let bents = [y.id("timber-bent-1"), y.id("timber-bent-2")];
+    eprintln!(
+        "CHECK roles members {:?} bent holders 1 3 supports {:?} rail {} site {} pallets {:?} starting {}",
+        bodies.iter().copied().map(show).collect::<Vec<_>>(),
+        bents.map(show),
+        show(stock),
+        show(site),
+        coords
+            .iter()
+            .map(|(s, id, _)| (*s, show(*id)))
+            .collect::<Vec<_>>(),
+        world_tick(w)
+    );
+    let start = world_tick(w);
+    let mut removed = false;
+    let mut held = None;
+    while world_tick(w) - start < 3000 {
+        pass(w, Duration::from_millis(500));
+        let (on, at, where_at) = where_is(w, stock);
+        if let Some(crew) = on
+            && crew != site
+            && crew != w.ground
+            && !slots.contains_key(&crew)
+        {
+            let (copy, _) = served_copy(w);
+            let tree = copy.tree();
+            let at = tree
+                .node(tree.handle(stock).unwrap())
+                .unwrap()
+                .place()
+                .unwrap();
+            slots.insert(crew, (at.position, at.orientation));
+        }
+        if permits && asked.is_none() && world_tick(w) > 1600 {
+            asked = Some(world_tick(w));
+            y.hands[0].send("activity:leave", parent, BTreeMap::new());
+            eprintln!(
+                "CHECK leave requested {} by {}",
+                world_tick(w),
+                show(bodies[0])
+            );
+        }
+        if on == Some(w.ground) && held.is_some() {
+            eprintln!("CHECK ground {} {where_at:?}", world_tick(w));
+        }
+        if (on, at) == (Some(site), Some(slot)) {
+            break;
+        }
+        if on != Some(w.ground) && held.is_none() {
+            held = Some(world_tick(w));
+        }
+        if late && !removed && held.is_some_and(|a| world_tick(w) - a >= 450) {
+            let id = coords.iter().find(|c| c.0 == open).unwrap().1;
+            super::member_bay::edit_from(
+                w,
+                &sock,
+                author,
+                100,
+                &[Op::Remove {
+                    node: Ref::Node(id),
+                }],
+                false,
+            );
+            assert!(served_copy(w).0.tree().handle(id).is_none());
+            eprintln!("CHECK rail remove {} {held:?}", world_tick(w));
+            removed = true;
+        }
+    }
+    let mut positions = BTreeMap::new();
+    let mut carrier = stock;
+    let mut riders = BTreeMap::new();
+    for row in logged_all(w) {
+        if let Some(Value::Array(rows)) = row.rest.get(&answers::BODIES) {
+            for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                if bodies.contains(&b) {
+                    positions.insert(b, pose.position);
+                }
+            }
+        }
+        for e in &row.effects {
+            if let Body::Changes(changes) = &e.body {
+                for c in changes {
+                    if let Change::Motion(h) = &c.change
+                        && let Some((p, q)) = slots.get(&h.node)
+                    {
+                        let a = h
+                            .pose
+                            .position
+                            .plus(h.pose.orientation.rotate(*p).unwrap())
+                            .unwrap();
+                        let turn = h.pose.orientation.then(*q).unwrap();
+                        riders.insert(h.node, (h.at / TICK_US, a, turn.parts()));
+                    }
+                }
+            }
+            for v in e.events.iter().flatten() {
+                let tick = e.envelope.at / TICK_US;
+                if v.name.as_str() == "souls:carry-track" && v.fields[&2] == stock.to_value() {
+                    carrier = read_id(&v.fields[&1]).unwrap();
+                    eprintln!(
+                        "CHECK rail phase {tick} {} {:?} {:?}",
+                        show(carrier),
+                        v.fields[&3],
+                        riders.get(&carrier)
+                    );
+                }
+                if matches!(
+                    v.name.as_str(),
+                    "souls:member-waiting"
+                        | "souls:carry-track"
+                        | "souls:set-down-waiting"
+                        | "souls:activity-left"
+                ) && tick >= start
+                {
+                    eprintln!(
+                        "CHECK rail at {tick} {} {} {:?}",
+                        v.name.as_str(),
+                        show(e.envelope.node),
+                        riders.get(&carrier)
+                    );
+                    for (n, b) in bodies.iter().enumerate() {
+                        if let Some(p) = positions.get(b) {
+                            eprintln!("CHECK foot {tick} {n} {} {} {}", p.x, p.y, p.z);
+                        }
+                    }
+                }
+                if v.name.as_str() == "souls:member-waiting" && e.envelope.node == parent {
+                    let Value::Bytes(reason) = &v.fields[&2] else {
+                        panic!()
+                    };
+                    let words: &[u8] = match v.fields.get(&3) {
+                        Some(Value::Bytes(b)) => b,
+                        _ => &[],
+                    };
+                    eprintln!(
+                        "CHECK rail said {tick} {} {:?} {}",
+                        String::from_utf8_lossy(reason),
+                        v.fields.get(&6).and_then(|v| read_id(v).ok()).map(show),
+                        String::from_utf8_lossy(words)
+                    );
+                }
+            }
+        }
+    }
+    eprintln!(
+        "CHECK final {} leave {asked:?} membership {:?} held {:?} riders {:?}",
+        world_tick(w),
+        tree_members(w, parent),
+        bents.map(|id| crews_on(w, id)),
+        riders.get(&carrier)
+    );
+    for (s, id, pose) in coords {
+        if !(s == open && removed) {
+            assert_eq!(place_in(served_copy(w).0.tree(), w.ground, id), pose);
+        }
+    }
+    let (on, at, _) = where_is(w, stock);
+    eprintln!(
+        "CHECK rail ending {held:?} removed {removed} seated {}",
+        (on, at) == (Some(site), Some(slot))
+    );
+    if open != 0 {
+        assert_eq!((on, at), (Some(site), Some(slot)));
+        let mut both = [y.id("timber-bent-1"), y.id("timber-bent-2")];
+        both.sort();
+        assert_eq!(y.joined(stock), both);
+    }
+}
