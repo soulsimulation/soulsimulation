@@ -845,6 +845,8 @@ fn off_way(p: Vec3, [a, b]: [Vec3; 2]) -> i64 {
 pub(super) enum BuildWait {
     /// The refusal, and what it was tested against where it states that (#8717).
     Refused(Refusal, Option<sim::activity::Tested>),
+    /// No answer yet. Carries no fact about what stands in the way.
+    CheckingRoom,
     Held(Id, Vec3, Refusal),
     Off {
         join: Id,
@@ -855,11 +857,29 @@ pub(super) enum BuildWait {
     },
 }
 
+const CHECKING_ROOM: &str = "member.checking-room";
+
+/// A first search and its clock live in memory only. On recovery, remember the
+/// old notice just long enough for the first build pass to take it back.
+pub(super) fn checking_room(value: Option<&Value>) -> bool {
+    let Some(Value::Map(fields)) = value else {
+        return false;
+    };
+    matches!(fields.get(&2), Some(Value::Bytes(name)) if name == CHECKING_ROOM.as_bytes())
+}
+
 impl BuildWait {
     /// What the build says of it, and what that was tested against where it says so.
     fn said(&self) -> (Refusal, Option<sim::activity::Tested>) {
         match self {
             BuildWait::Refused(r, tested) => (r.clone(), *tested),
+            BuildWait::CheckingRoom => (
+                refusal(
+                    CHECKING_ROOM,
+                    "The crew is checking where it can stand to fit the part.",
+                ),
+                None,
+            ),
             BuildWait::Held(_, _, r) => (r.clone(), None),
             BuildWait::Off {
                 body,
@@ -870,6 +890,90 @@ impl BuildWait {
             } => (off_place(*body, *node, *at, kept), kept.tested()),
         }
     }
+}
+
+/// Time spent on the first unanswered put, including ticks spent waiting for another crew's turn.
+/// Seven seconds leaves room under the ten-second silence limit for the crew to stop walking.
+pub(super) struct RoomCheck {
+    crew: Id,
+    asked: crate::assembly::Asked,
+    since: Micros,
+    last: Micros,
+}
+
+impl RoomCheck {
+    fn waiting(&self, now: Micros) -> bool {
+        self.last == now && now - self.since >= 7_000_000
+    }
+
+    fn observe(
+        checks: &mut BTreeMap<Id, Self>,
+        parent: Id,
+        crew: Id,
+        asked: crate::assembly::Asked,
+        now: Micros,
+    ) {
+        if let Some(check) = checks.get_mut(&parent)
+            && check.crew == crew
+            && check.last + skills::close::TICK == now
+            && check.asked.same(&asked)
+        {
+            check.last = now;
+        } else {
+            checks.insert(
+                parent,
+                Self {
+                    crew,
+                    asked,
+                    since: now,
+                    last: now,
+                },
+            );
+        }
+    }
+}
+
+#[test]
+fn i9331_only_the_same_unanswered_put_is_announced() {
+    let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+    let (parent, crew) = (id(1), id(2));
+    let asked = crate::assembly::Asked {
+        part: id(3),
+        goal: (id(4), 1),
+        held: Vec3::ZERO,
+        crew: vec![(id(5), id(6), Some(Vec3::ZERO))],
+    };
+    let mut checks = BTreeMap::new();
+    let tick = skills::close::TICK;
+    for i in 0..=141 {
+        let now = i * tick;
+        RoomCheck::observe(&mut checks, parent, crew, asked.clone(), now);
+        assert_eq!(checks[&parent].waiting(now), i >= 140);
+    }
+    let (notice, tested) = BuildWait::CheckingRoom.said();
+    assert_eq!(notice.name, "member.checking-room");
+    assert_eq!(
+        notice.detail,
+        "The crew is checking where it can stand to fit the part."
+    );
+    assert!(tested.is_none());
+    // A break in the requests, a different goal, a changed join or another crew
+    // has no claim on time spent in the previous search.
+    let mut now = 143 * tick;
+    let mut fresh = |child, request: crate::assembly::Asked| {
+        for i in 0..=140 {
+            RoomCheck::observe(&mut checks, parent, child, request.clone(), now);
+            assert_eq!(checks[&parent].waiting(now), i == 140);
+            now += tick;
+        }
+    };
+    fresh(crew, asked.clone());
+    let mut next = asked;
+    next.goal.1 = 2;
+    fresh(crew, next.clone());
+    next.crew[0].1 = id(7);
+    fresh(crew, next.clone());
+    fresh(id(8), next);
 }
 
 pub(super) struct JoinedClearance {
@@ -1153,7 +1257,11 @@ impl Engine {
             .build_waits
             .keys()
             .copied()
-            .filter(|a| !active(a))
+            .filter(|a| {
+                !active(a)
+                    || (!self.room_checks.contains_key(a)
+                        && matches!(self.build_waits.get(a), Some(BuildWait::CheckingRoom)))
+            })
             .collect();
         if !left.is_empty()
             && let Ok(mut tree) = self.member_tree(live)
@@ -1163,6 +1271,7 @@ impl Engine {
             }
         }
         self.build_waits.retain(|a, _| active(a));
+        self.room_checks.retain(|a, _| active(a));
         self.joined_clearances.retain(|a, _| active(a));
         self.stations_off.retain(|a, _| active(a));
         self.routes_kept();
@@ -1470,7 +1579,13 @@ impl Engine {
                 .and_then(|a| self.asm.as_ref()?.short(a))
                 .map(|s| BuildWait::Refused(s.refusal.clone(), s.tested))
                 .or(led.map(|r| BuildWait::Refused(r, None)))
-                .or_else(|| self.kept_lift(&tree, (activity, child?)).flatten());
+                .or_else(|| self.kept_lift(&tree, (activity, child?)).flatten())
+                .or_else(|| {
+                    self.room_checks
+                        .get(&activity)?
+                        .waiting(now)
+                        .then_some(BuildWait::CheckingRoom)
+                });
             self.build_wait(&mut tree, activity, short, now);
             for (m, (node, point, facing)) in free.iter().zip(places) {
                 let key = (activity, m.body);
@@ -1482,6 +1597,19 @@ impl Engine {
                 }
                 todo.push((activity, m.body, m.soul, node, point, facing));
                 joins.insert(key, m.intent);
+            }
+        }
+        // A leave or another step can bypass the usual update above. Withdraw only this
+        // provisional notice, never a reason the new step has supplied in its place.
+        let ended: Vec<_> = self
+            .room_checks
+            .iter()
+            .filter_map(|(&a, check)| (check.last != now).then_some(a))
+            .collect();
+        for a in ended {
+            self.room_checks.remove(&a);
+            if matches!(self.build_waits.get(&a), Some(BuildWait::CheckingRoom)) {
+                self.build_wait(&mut tree, a, None, now);
             }
         }
     }
@@ -5645,7 +5773,7 @@ impl Engine {
                 asm.unstate(crew);
                 // #9186: a put refused after a search is asked again once a second while its crew is where it was, and
                 // while that search goes on the build says what the last one ended with. A first search that goes on
-                // says nothing yet, and nothing is counted for it.
+                // reports progress separately, without counting a refusal or starting a stall.
                 if let Some(r) = asm.kept_put(crew, &asked, now, false) {
                     r
                 } else {
@@ -5660,7 +5788,16 @@ impl Engine {
                         Err(r) if r.name == crate::assembly::SEARCHING => {
                             match asm.kept_put(crew, &asked, now, true) {
                                 Some(r) => r,
-                                None => return Ok(None),
+                                None => {
+                                    RoomCheck::observe(
+                                        &mut self.room_checks,
+                                        parent,
+                                        crew,
+                                        asked,
+                                        now,
+                                    );
+                                    return Ok(None);
+                                }
                             }
                         }
                         Err(r) => {

@@ -650,12 +650,17 @@ members' commands. A place's optional `approach_mdeg` selects the lay before a r
 
 **What a member reads while a build waits** ([#8717](https://github.com/soulsimulation/soulsimulation/issues/8717)). The
 build's activity node carries the reason in field 162, and the event `souls:member-waiting` says the same as it
-changes. An empty record means it is not waiting. Its fields:
+changes. An empty record means it is not waiting.
+
+After seven seconds on the same unanswered search, `member.checking-room` says the crew is checking where
+it can stand to fit the part. This progress notice carries only fields 2 and 3. It names no obstacle and starts
+no refusal timer. The build clears it when work resumes or replaces it with the reason the part cannot go in.
+A crew already reporting a refusal keeps that reason while it checks again.
 
 | Field | What it holds |
 |---|---|
-| 2 | the refusal's name, such as `site.occupied` or `part.way-blocked` |
-| 3 | the reason in words, with the ids of what is in the way |
+| 2 | the name of the notice or refusal, such as `site.occupied` or `part.way-blocked` |
+| 3 | the reason in words, with ids when a blocker can be named |
 | 4 | what the refusal was tested against: 0 what is at rest, 1 a body. Absent when the refusal states neither |
 | 5 | the body in the way, with 4 = 1 |
 | 6 | the thing in the way, with 4 = 0, where it is one thing |
