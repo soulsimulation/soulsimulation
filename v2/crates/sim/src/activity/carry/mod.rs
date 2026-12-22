@@ -2486,10 +2486,34 @@ pub const UNBALANCED: &str = "carry.unbalanced";
 /// Whether `load`, its carry's node at `node`, rests on a fixed box: one under its outline whose top is where its
 /// underside is, within [`RESTS_ON`] (a joist on the beam it slides over).
 pub fn node_bears(fixed: &Fixed, load: &Load, floor: i64, node: (Vec3, Quat)) -> R<bool> {
-    let (q, band) = outline_at(load, node, floor)?;
+    bears_across(fixed, load, floor, node, node)
+}
+
+/// A level translation bears continuously if one fixed box bears both
+/// endpoints. The set of translations for which two convex footprints
+/// overlap is convex. Separate supports at the ends alone prove no such thing.
+pub fn bears_across(
+    fixed: &Fixed,
+    load: &Load,
+    floor: i64,
+    from: (Vec3, Quat),
+    to: (Vec3, Quat),
+) -> R<bool> {
+    if from.1 != to.1 || from.0.y != to.0.y {
+        return Ok(false);
+    }
+    let (q, band) = outline_at(load, from, floor)?;
+    let end = if from == to {
+        q
+    } else {
+        outline_at(load, to, floor)?.0
+    };
     Ok(fixed.near(bounds(&q)).into_iter().any(|k| {
         let [lo, hi] = fixed.heights[k];
-        lo < hi && (hi - band[0]).abs() <= RESTS_ON && overlap(&q, &fixed.quads[k])
+        lo < hi
+            && (hi - band[0]).abs() <= RESTS_ON
+            && overlap(&q, &fixed.quads[k])
+            && (from == to || overlap(&end, &fixed.quads[k]))
     }))
 }
 

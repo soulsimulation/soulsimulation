@@ -8018,6 +8018,22 @@ impl Engine {
                     }
                     Ok(shift)
                 });
+                let change = change.and_then(|shift| {
+                    let fixed = &self.fixed.get(&carry.ground).expect("checked descent").2;
+                    if let Some(mut holds) =
+                        self.slide_holds(tr, carry, fixed, shift, Some((c, slots)))?
+                    {
+                        holds.since = now;
+                        self.activities.next = tr.next();
+                        self.activities.carry_grips(
+                            tr,
+                            a,
+                            &holds,
+                            (now, Actor::World, Cause::World),
+                        )?;
+                    }
+                    Ok(shift)
+                });
                 let carry = self.carries.get_mut(&a).expect("current lowering");
                 let reason = change.as_ref().err().map(|r| r.name);
                 let renew = carry.descent_waiting() || change.as_ref().is_ok_and(|d| *d != 0);
@@ -10969,17 +10985,75 @@ impl Engine {
         Ok(())
     }
 
+    /// #9352. On a restarted level slide keep the assigned contacts that
+    /// can reach all the way to rest. As on a feed, fewer than the full
+    /// crew suffice only over continuous bearing. Nobody joins or leaves.
+    fn slide_holds(
+        &self,
+        live: &Tree,
+        carry: &Carry,
+        fixed: &Fixed,
+        shift: i64,
+        crew: Option<(&Controller, &Slots)>,
+    ) -> R<Option<Holds>> {
+        let Some(h) = carry.hoist.filter(|h| {
+            h.phase == sim::activity::carry::Phase::Release("souls:world-restarted")
+                && h.from.0.y == h.to.0.y
+                && h.from.1 == h.to.1
+                && h.from.0 != h.to.0
+        }) else {
+            return Ok(None);
+        };
+        let blocked = || {
+            refusal(
+                crate::held_way::UNHELD,
+                "the slide needs support and a hand in reach",
+            )
+        };
+        let (controller, slots) = crew.ok_or_else(blocked)?;
+        let mut active = holds_on(live, carry.activity).ok_or_else(blocked)?;
+        if active.load != carry.board || active.phase == grips::RELEASED || shift != 0 {
+            return Err(blocked());
+        }
+        let contacts = self.reaches_of(live, controller, slots, carry.activity, &active);
+        let n = active.holds.len();
+        let mut kept = BTreeSet::new();
+        active.holds.retain(|g| {
+            sim::slots::hands::on_load(live, g.body)
+                .is_some_and(|bound| bound.activity == carry.activity && bound.load == carry.board)
+                && contacts.iter().any(|contact| {
+                    contact.body == g.body
+                        && [h.at, h.to]
+                            .into_iter()
+                            .all(|pose| crate::assembly::out_of_reach(&[*contact], pose).is_ok())
+                })
+                && kept.insert(g.body)
+        });
+        if !crate::held_way::enough(kept.len(), carry.load.crew as usize, || {
+            sim::activity::carry::bears_across(fixed, &carry.load, 0, h.at, h.to).unwrap_or(false)
+        }) {
+            return Err(blocked());
+        }
+        Ok((n != kept.len()).then_some(active))
+    }
+
     /// Recheck a prepared end against the ground at the write, including
     /// earlier writes in this drain. A replaced end has no receipt. Give
     /// the original track back to the clock, with its last visible pose,
     /// grips and request intact. Never promote it to a direct landing.
-    pub fn landing_changed(&mut self, live: &Tree, activity: Id) -> bool {
+    pub fn landing_changed(
+        &mut self,
+        live: &Tree,
+        activity: Id,
+        crew: Option<(&Controller, &Slots)>,
+    ) -> bool {
         let Some(carry) = self.carry_landings.get(&activity) else {
             return false;
         };
-        if fixed_seated(live, &self.loads, carry.ground)
-            .is_ok_and(|(fixed, _)| matches!(carry.descent_change(&fixed), Ok(0)))
-        {
+        if fixed_seated(live, &self.loads, carry.ground).is_ok_and(|(fixed, _)| {
+            matches!(carry.descent_change(&fixed), Ok(0))
+                && matches!(self.slide_holds(live, carry, &fixed, 0, crew), Ok(None))
+        }) {
             return false;
         }
         let carry = self
