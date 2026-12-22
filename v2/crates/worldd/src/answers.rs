@@ -14271,7 +14271,51 @@ fn edit_checker(
                                         detail: "the zone has no open ground".into(),
                                     })?;
                                     let known = sim::edit::safety::Known::of(t);
-                                    // #7230: each body on its own class's map, as the walkers' map cuts round it.
+                                    if r.step==crate::assembly::Step::Probe && let Some((carry,mint,skip,now,rows))=crate::engine::PATH68.lock().unwrap().take(){
+    let mut observers=buildsafe::judged(buildsafe::souls(&copy,&kinds),&snapshot.bodies);
+    observers.retain(|m|!skip.contains(&m.body));
+    let movers:Vec<_>=snapshot.movers.iter().filter(|m|!skip.contains(&m.moved.id)).cloned().collect();
+    let start=std::time::Instant::now();
+    eprintln!("R68 observers={} movers={} skipped={} classes={} first={:?}",observers.len(),movers.len(),skip.len(),snapshot.classes.len(),carry.track.first());
+    assert_eq!(observers.len(),1);
+    let mut first_bad=None;
+    for (idx,dirs) in rows {
+        let (tick,here,turn)=carry.track[idx];
+        let mut winner=None;
+        let mut n=0;
+        let mut failures=std::collections::BTreeMap::new();
+        let clock=std::time::Instant::now();
+        for &d in &dirs {
+            let mut test=carry.planning_copy();
+            test.track.truncate(idx+1);
+            let mut tree=copy.tree().frozen();
+            test.aside=(d!=[0,0]).then_some(d);
+            test.release(&tree,now,test.ground,None,"souls:partner-left").unwrap();
+            let mut mint=mint.clone();
+            if let Some(h)=test.hoist {
+                assert!(test.lower(&mut tree,h.t1.max(now),|| Ok(mint.mint().unwrap())).unwrap());
+            }
+            let mut scratch=r.clone();
+            scratch.effects=test.log.parts.drain(..).flatten().collect();
+            let mut candidate=scratch.town_part();
+            for (k,e) in candidate.iter_mut().enumerate(){e.envelope.sequence=copy.version()+k as u64;}
+            let pose=candidate.iter().find_map(|e| if let Body::Transfer(TransferRec::Leave{pose,..})=&e.body{Some(pose)}else{None}).unwrap();
+            assert_eq!((pose.position.x,pose.position.z),(here.x+d[0],here.z+d[1]));
+            let p=Arc::new(part_of(copy.header(),&candidate).unwrap());
+            let (_,_,v)=sim::edit::safety::check_on_classes(copy.tree(),copy.header(),&p,&observers,&known,&snapshot.classes).unwrap();
+            n+=1;
+            if let Some(issue)=v.first(){*failures.entry(issue.name).or_insert(0usize)+=1;continue}
+            match buildsafe::PreparedMaps::prepare_part(&copy,Arc::clone(&p),source,&movers){
+                Ok(_)=>{winner=Some((d,pose.position.y));break;}
+                Err(e)=>{*failures.entry(e.name).or_insert(0)+=1;}
+            }
+        }
+        eprintln!("R68 sample {idx} t={tick} x={} z={} turn={turn:?} possible={} n={n} win={winner:?} elapsed_us={} fail={failures:?}",here.x,here.z,dirs.len(),clock.elapsed().as_micros());
+        if winner.is_none() && first_bad.is_none(){first_bad=Some(idx);}
+    }
+    eprintln!("R68 done first={first_bad:?} us={}",start.elapsed().as_micros());
+}
+// #7230: each body on its own class's map, as the walkers' map cuts round it.
                                     let (guard, class_guards, v) =
                                         sim::edit::safety::check_on_classes(
                                             copy.tree(),
