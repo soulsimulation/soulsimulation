@@ -2524,8 +2524,18 @@ fn four_raise_and_lower(
 /// of them and the front carrier are sliding the second across the joists.
 #[test]
 fn i9352_a_restarted_slide_keeps_the_receiver_through_transfer() {
+    sheet_return(false);
+}
+
+#[test]
+fn i9352_a_restarted_rise_keeps_both_carriers_to_ground() {
+    sheet_return(true);
+}
+
+fn sheet_return(rise: bool) {
     use sim::activity::carry::{Fixed, borne_at_top, overlap};
-    let (mut k, bodies, _) = row_to_joists("slide-return", Instant::now());
+    let tag = if rise { "rise-return" } else { "slide-return" };
+    let (mut k, bodies, _) = row_to_joists(tag, Instant::now());
     k.walk(
         &[(2, Row::at(3_500, 4_500)), (3, Row::at(3_500, 5_700))],
         "Souls 3 and 4 stand clear",
@@ -2615,7 +2625,12 @@ fn i9352_a_restarted_slide_keeps_the_receiver_through_transfer() {
         pass(&k.w, Duration::from_millis(100));
         let cur = *super::deck::node_samples(&k.w, c).last().unwrap();
         let x = cur.x - testworld::SITE_X * 1000;
-        if cur.y == 1_991_000 && (1_200_000..1_300_000).contains(&x) {
+        let reached = if rise {
+            (1_500_001..1_991_000).contains(&cur.y)
+        } else {
+            cur.y == 1_991_000 && (1_200_000..1_300_000).contains(&x)
+        };
+        if reached {
             cut = true;
             break;
         }
@@ -2628,14 +2643,17 @@ fn i9352_a_restarted_slide_keeps_the_receiver_through_transfer() {
     let first = logged_all(&k.w).len();
     let (mut snapshot, _) = served_copy(&k.w);
     let mut holds = k.holds(c).unwrap();
-    let front = bodies[1];
-    let receiver = bodies[3];
+    let pair = if rise {
+        [bodies[0], bodies[1]]
+    } else {
+        [bodies[1], bodies[3]]
+    };
+    assert_eq!(holds.holds.iter().map(|h| h.body).collect::<Vec<_>>(), pair);
+    let stands = pair.map(|body| super::deck::body_on(&k.w, body));
     assert_eq!(
-        holds.holds.iter().map(|h| h.body).collect::<Vec<_>>(),
-        [front, receiver]
+        (stands[0].0, stands[1].0),
+        (k.w.ground, if rise { k.w.ground } else { deck })
     );
-    let stands = [front, receiver].map(|body| super::deck::body_on(&k.w, body));
-    assert_eq!((stands[0].0, stands[1].0), (k.w.ground, deck));
     k.s = super::deck_kinds::member_part::restart_on_time(&k.w, tick);
     k.s.line("listening ", 120);
     std::thread::sleep(Duration::from_secs(10));
@@ -2656,7 +2674,7 @@ fn i9352_a_restarted_slide_keeps_the_receiver_through_transfer() {
         }
         if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
             for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
-                if let Some(i) = [front, receiver].iter().position(|id| *id == body) {
+                if let Some(i) = pair.iter().position(|id| *id == body) {
                     assert_eq!((pose.frame.node, pose.position), stands[i]);
                     assert!(
                         matches!(pose.support, Support::Surface { .. })
@@ -2671,7 +2689,11 @@ fn i9352_a_restarted_slide_keeps_the_receiver_through_transfer() {
         let pose = sim::ground::scene::xform_to(tree, load, ground)
             .or_else(|_| held_unstuck::carried_pose(tree, sheet, k.w.ground))
             .unwrap();
-        assert_eq!(pose.pos.y, 1_991_000);
+        if rise {
+            assert!((0..1_991_000).contains(&pose.pos.y));
+        } else {
+            assert_eq!(pose.pos.y, 1_991_000);
+        }
         // The actual sheet footprint, including the transfer at the end of the prepared wait.
         let q = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(i, j)| {
             let p = pose.point(Vec3::new(i * 914_500, 0, j * 609_500)).unwrap();
@@ -2679,19 +2701,20 @@ fn i9352_a_restarted_slide_keeps_the_receiver_through_transfer() {
         });
         let fixed = Fixed::of(tree, k.w.ground).unwrap();
         assert!(
-            fixed
+            rise || fixed
                 .quads
                 .iter()
                 .zip(&fixed.heights)
                 .any(|(quad, height)| height[1] == pose.pos.y && overlap(&q, quad))
         );
         released = holds.phase == sim::activity::carry::grips::RELEASED;
-        assert!(holds.holds.iter().any(|h| h.body == receiver));
+        if rise {
+            assert_eq!(holds.holds.iter().map(|h| h.body).collect::<Vec<_>>(), pair);
+        } else {
+            assert!(holds.holds.iter().any(|h| h.body == pair[1]));
+        }
         for h in &holds.holds {
-            let i = [front, receiver]
-                .iter()
-                .position(|id| *id == h.body)
-                .unwrap();
+            let i = pair.iter().position(|id| *id == h.body).unwrap();
             let (node, local) = stands[i];
             let feet = sim::ground::scene::xform_to(tree, tree.handle(node).unwrap(), ground)
                 .unwrap()
@@ -2706,7 +2729,7 @@ fn i9352_a_restarted_slide_keeps_the_receiver_through_transfer() {
             };
             worldd::assembly::out_of_reach(&[grip], (pose.pos, pose.rot)).unwrap();
         }
-        for body in [front, receiver] {
+        for &body in &bodies[..4] {
             assert!(
                 tree.links_at(body)
                     .iter()
@@ -2719,7 +2742,17 @@ fn i9352_a_restarted_slide_keeps_the_receiver_through_transfer() {
         }
         if released {
             assert_eq!(tree.node(load).unwrap().parent(), Some(k.w.ground));
-            assert!(borne_at_top(&fixed, pose.pos.y, q));
+            let rows =
+                replica::kinds::solid::now(tree.node(load).unwrap().fields(), pose.pos, pose.rot)
+                    .unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].y0, pose.pos.y);
+            if rise {
+                assert_eq!(pose.pos.y, 0);
+            } else {
+                assert!(borne_at_top(&fixed, pose.pos.y, q));
+                assert!(borne_at_top(&fixed, pose.pos.y, rows[0].ring));
+            }
             break;
         }
         assert_eq!(holds.until, None);
@@ -2730,6 +2763,12 @@ fn i9352_a_restarted_slide_keeps_the_receiver_through_transfer() {
             assert_eq!(holds.holds.len(), 1);
         }
     }
-    assert!(one && released);
-    assert_eq!(phases, ["souls:supported-return", "souls:released"]);
+    assert!(released);
+    if rise {
+        assert!(!one);
+        assert_eq!(phases, ["souls:released"]);
+    } else {
+        assert!(one);
+        assert_eq!(phases, ["souls:supported-return", "souls:released"]);
+    }
 }
