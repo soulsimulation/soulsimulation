@@ -8206,7 +8206,56 @@ impl Engine {
         // 0.135 C3: loads found riding at a restart are set down where their carry last had them.
         for (activity, load) in std::mem::take(&mut self.riding) {
             let tr = tree.get_or_insert_with(|| live.frozen());
+            let member = steps::pending_member_leave_answers(tr)
+                .into_iter()
+                .find(|l| {
+                    self.activities
+                        .members(activity)
+                        .is_some_and(|m| m.iter().any(|m| m.body == l.body))
+                });
+            eprintln!(
+                "i9356-rider tick={now} pending={} held={}",
+                member.is_some(),
+                holds_on(tr, activity).is_some()
+            );
+            if let Some(m) = &member {
+                let old = slots.reach_of(m.body);
+                let change = std::env::var_os("I9356_SHORT_REACH").is_some();
+                if change {
+                    let mut build = c.build(m.body).unwrap();
+                    build.height_mm = 100;
+                    slots.admit(m.body, build);
+                }
+                let new = slots.reach_of(m.body);
+                let assignment = holds_on(tr, activity).unwrap();
+                let mut r = self.reaches_of(tr, c, slots, activity, &assignment);
+                r.retain(|r| r.body == m.body);
+                let p = tr
+                    .node(tr.handle(activity).unwrap())
+                    .unwrap()
+                    .place()
+                    .unwrap();
+                let admitted =
+                    crate::assembly::out_of_reach(&r, (p.position, p.orientation)).is_ok();
+                eprintln!(
+                    "i9356-resume at={now} short={change} old={old} new={new} contacts={} reach={admitted} phase={} altitude={} rotation={:?}",
+                    r.len(),
+                    assignment.phase,
+                    p.position.y,
+                    p.orientation.parts()
+                );
+            }
             self.resume_rider(tr, c, activity, load, now, Some(slots));
+            if member.is_some() {
+                eprintln!(
+                    "i9356-outcome at={now} kept={} lowering={} restored={}",
+                    self.kept.contains_key(&activity),
+                    self.carries.get(&activity).is_some_and(Carry::lowering),
+                    self.carries
+                        .get(&activity)
+                        .is_some_and(|c| !c.lowering() && !c.track.is_empty())
+                );
+            }
         }
         self.retain_contacts(tree.as_ref().unwrap_or(live), c);
         let mut pending_loss = BTreeSet::new();

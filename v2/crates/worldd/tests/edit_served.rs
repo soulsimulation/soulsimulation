@@ -497,6 +497,9 @@ fn serve_store(w: &Seeded, socket: &Path, store: Option<&str>, envs: &[(&str, &s
         std::thread::spawn(move || {
             for l in BufReader::new(pipe).lines().map_while(Result::ok) {
                 // #6502: each turn's farthest hand from its feet as it begins, measured.
+                if l.starts_with("i9356-") {
+                    eprintln!("{l}");
+                }
                 if l.contains("farthest hand from its feet") {
                     println!("served: {l}");
                 }
