@@ -154,7 +154,8 @@ fn serve_options(
         std::thread::spawn(move || {
             for l in BufReader::new(pipe).lines().map_while(Result::ok) {
                 // `SERVED_ECHO=1` shows everything the served world prints (with `--nocapture`), to read a failure.
-                if l.starts_with("worldd: k18d-edit-stage ")
+                if l.starts_with("R68 ")
+                    || l.starts_with("worldd: k18d-edit-stage ")
                     || std::env::var_os("SERVED_ECHO").is_some()
                 {
                     eprintln!("{l}");

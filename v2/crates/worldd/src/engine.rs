@@ -6883,6 +6883,28 @@ impl Engine {
         } else {
             replica::edit::BURIES
         };
+        if let Some(f) = &fixed
+            && self.holders(activity).len() == 2
+            && !{
+                static ONCE: std::sync::atomic::AtomicBool =
+                    std::sync::atomic::AtomicBool::new(false);
+                ONCE.swap(true, std::sync::atomic::Ordering::SeqCst)
+            }
+        {
+            let tick = std::time::Instant::now();
+            let state = (
+                carry.planning_copy(),
+                self.mint.clone(),
+                self.holders(activity),
+                by.0,
+                f.clone(),
+                Arc::clone(&entries),
+                Arc::clone(&points),
+                level,
+            );
+            *PATH68.lock().unwrap() = Some(state);
+            eprintln!("R68 capture_us={}", tick.elapsed().as_micros());
+        }
         let mut places: Vec<Option<[i64; 2]>> = Vec::new();
         if in_way.is_empty() && borne {
             places.push(None);
@@ -16542,4 +16564,109 @@ mod apart_tests {
         assert!(out_of_reach(&[below], hold_at(1_900_000)).is_ok());
         assert!(out_of_reach(&[below], hold_at(2_100_000)).is_err());
     }
+}
+
+pub(crate) type Saved68 = (
+    Carry,
+    Minter,
+    Vec<Id>,
+    Micros,
+    Fixed,
+    Arc<Json>,
+    Arc<sim::setdown::SlotPoints>,
+    i64,
+);
+pub(crate) static PATH68: std::sync::Mutex<Option<Saved68>> = std::sync::Mutex::new(None);
+pub(crate) fn choices68(
+    state: &Saved68,
+    t: &Tree,
+    movers: &[sim::controller::BuildBasis],
+) -> Vec<(usize, Vec<[i64; 2]>)> {
+    use replica::bodies::{Class, Family, Resource};
+    let (carry, _, skip, now, f, entries, points, level) = state;
+    let ground = carry.ground;
+    let level = *level;
+    let with = (&**entries, *now);
+    let places = carry_room::PlacesNow {
+        points: &**points,
+        now: *now,
+    };
+    let mut controller = Controller::new();
+    for b in movers {
+        controller
+            .add_built(
+                Family {
+                    name: Name::new("souls:humanoid").unwrap(),
+                    resources: vec![Resource {
+                        name: Name::new("souls:legs").unwrap(),
+                        class: Class::Locomotion,
+                        slot: None,
+                    }],
+                },
+                b.moved.clone(),
+                b.build,
+            )
+            .unwrap();
+    }
+    let c = &controller;
+    let case = std::env::var("PEN68").unwrap();
+    let mut rows = Vec::new();
+    let clock = std::time::Instant::now();
+    let mut prev = None;
+    for (i, &(_, pos, q)) in carry.track.iter().enumerate() {
+        if case == "clients" && i + 1 != carry.track.len() {
+            continue;
+        }
+        if case == "turn" && i % 4 != 0 && i + 1 != carry.track.len() {
+            continue;
+        }
+        if case != "turn"
+            && i != 0
+            && i + 1 != carry.track.len()
+            && !(-33_900_000..=-33_200_000).contains(&pos.x)
+        {
+            continue;
+        }
+        if prev == Some((pos, q)) {
+            continue;
+        }
+        prev = Some((pos, q));
+        let mut test = carry.planning_copy();
+        test.track.truncate(i + 1);
+        let clear = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
+            crate::setdown::landing_blockers(t, with, c, ground, q, band)
+                .is_ok_and(|v| v.iter().all(|id| skip.contains(id)))
+        };
+        let mut dirs = Vec::new();
+        let top =
+            sim::activity::carry::rest_top(f, &test.load, (Vec3::new(pos.x, 0, pos.z), q), &[])
+                .unwrap();
+        let footprint = test.release_landing(None).unwrap().unwrap();
+        if test.release_borne(f, None) && clear(&footprint, [top, top + 2 * test.load.rest]) {
+            dirs.push([0, 0]);
+        }
+        let options = test
+            .accepted_asides(
+                None,
+                f,
+                |q| under(c, t, (ground, level), q, &skip, places),
+                |_, q, band| clear(q, band),
+                320,
+            )
+            .unwrap();
+        dirs.extend(options);
+        let low = pos.y + test.load.above - test.load.rest;
+        if clear(&footprint, [low, low + 2 * test.load.rest]) {
+            dirs.push([i64::MIN, i64::MIN]);
+        }
+        rows.push((i, dirs));
+    }
+    eprintln!(
+        "R68 samples {} of {}, geometry_us={}",
+        rows.len(),
+        carry.track.len(),
+        clock.elapsed().as_micros()
+    );
+
+    rows
 }
