@@ -602,6 +602,14 @@ impl Engine {
                     &BTreeMap::from([(CREW_WALK, activity.to_value())]),
                 );
                 self.walked(live, c, body, join, now, true, Some((node, point)), heading);
+                if let Some(w) = self.leave_walks.get(&activity)
+                    && w.waypoint == Some(point)
+                    && w.owner.2 == join
+                    && let Some(leg) = self.led.get_mut(&activity)
+                    && (leg.front, leg.walk, leg.goal) == (body, join, Some(point))
+                {
+                    leg.departure = Some(w.intent);
+                }
             }
             if let Err(r) = self.member_walk_said(live, key, (soul, join), (node, point), now) {
                 eprintln!("worldd: a member's step was not written: {r}");
@@ -702,6 +710,8 @@ impl LayWay {
 pub(super) struct LeaveWalk {
     pub(super) intent: Id,
     owner: (Id, Id, Id, Id),
+    task: (Id, Id, Option<(Id, u64)>),
+    waypoint: Option<Vec3>,
     pub(super) goal: Option<(Vec3, Vec3)>,
     next: usize,
     pub(super) since: Micros,
@@ -709,6 +719,25 @@ pub(super) struct LeaveWalk {
 }
 
 impl LeaveWalk {
+    fn same_hands(&self, grips: &[crate::assembly::Carrier]) -> bool {
+        self.grips.len() == grips.len()
+            && self.grips.iter().zip(grips).all(|(old, now)| {
+                crate::assembly::Carrier {
+                    feet: now.feet,
+                    ..*old
+                } == *now
+            })
+    }
+
+    fn owns(&self, leg: super::Led, now: Micros) -> bool {
+        self.goal.is_some()
+            && self.waypoint.is_some()
+            && leg.goal == self.waypoint
+            && leg.departure == Some(self.intent)
+            && leg.walk == self.owner.2
+            && now - self.since < LED_SAID
+    }
+
     pub(super) fn reached(
         &self,
         carry: &Carry,
@@ -751,6 +780,8 @@ fn i9340_a_lost_or_cancelled_leave_route_cannot_authorize_an_unchecked_walk() {
             LeaveWalk {
                 intent: act.id,
                 owner,
+                task: (crew, ground, None),
+                waypoint: None,
                 goal: Some(to),
                 since: 0,
                 next: 0,
@@ -761,6 +792,50 @@ fn i9340_a_lost_or_cancelled_leave_route_cannot_authorize_an_unchecked_walk() {
         e.ways_asked().pop().unwrap()
     };
     let lost = ask(&mut e);
+    let approach = e.leave_walks.get_mut(&crew).unwrap();
+    approach.waypoint = Some(to.0);
+    let leg = super::Led {
+        departure: Some(act.id),
+        front: act.body,
+        walk: act.id,
+        goal: Some(to.0),
+        turn: None,
+        from: 0,
+        out: 0,
+        out_from: 0,
+    };
+    assert!(approach.owns(leg, 1));
+    assert!(!approach.owns(leg, LED_SAID));
+    assert!(!approach.owns(
+        super::Led {
+            departure: None,
+            ..leg
+        },
+        1
+    ));
+    assert!(!approach.owns(
+        super::Led {
+            departure: Some(ground),
+            ..leg
+        },
+        1
+    ));
+    assert!(!approach.owns(
+        super::Led {
+            walk: ground,
+            ..leg
+        },
+        1
+    ));
+    assert!(!approach.owns(
+        super::Led {
+            goal: Some(from.0),
+            ..leg
+        },
+        1
+    ));
+    approach.goal = None;
+    assert!(!approach.owns(leg, 1));
     e.lay_ways_gone();
     assert!(e.lay_way_back(&lost, Ok(None)));
     assert_eq!(
@@ -5337,6 +5412,96 @@ impl Engine {
             })
     }
 
+    /// The original request authorizes just this approach. Even a successful
+    /// route check cannot keep a replaced leg or an expired request alive.
+    fn departure_current(
+        &self,
+        tree: &Tree,
+        b: &crate::bodies::Bodies,
+        crew: Id,
+        leg: super::Led,
+        now: Micros,
+    ) -> bool {
+        let Some(w) = self.leave_walks.get(&crew) else {
+            return false;
+        };
+        let Some(carry) = self.carries.get(&crew) else {
+            return false;
+        };
+        let Some(ms @ [front, back]) = self.activities.members(crew) else {
+            return false;
+        };
+        let (parent, plan, slot) = w.task;
+        if !w.owns(leg, now)
+            || !self.kept_leaves.contains(&w.intent)
+            || (carry.board, carry.ground, front.intent, back.intent) != w.owner
+            || front.body != leg.front
+            || !carry.sides.is_empty()
+            || member_parent(tree, crew) != Some(parent)
+            || self.scope(tree, parent).map(|v| v.0) != Some(plan)
+            || goal_of(tree, crew) != slot
+            || !self.joined_hands(tree, carry, ms, grips::CARRY)
+            || [front, back]
+                .iter()
+                .any(|m| private(tree, plan, carry.board, m.soul))
+            || self
+                .bound(
+                    tree,
+                    front.body,
+                    "carry:walk",
+                    Some(carry.ground),
+                    &BTreeMap::from([(CREW_WALK, crew.to_value())]),
+                )
+                .is_some()
+            || ![crew, parent].into_iter().any(|a| {
+                parked_leaves(tree, a).is_ok_and(|ls| {
+                    ls.iter()
+                        .any(|q| q.id == w.intent && self.joined_leave(tree, crew, q))
+                })
+            })
+        {
+            return false;
+        }
+        let grips = self.reaches(tree, &b.runner.controller, &b.slots, crew);
+        w.same_hands(&grips)
+    }
+
+    pub(crate) fn stop_stale_departures(
+        &mut self,
+        tree: &Tree,
+        b: &mut crate::bodies::Bodies,
+        now: Micros,
+        open: impl Fn(Id) -> bool,
+    ) {
+        let stale: Vec<_> = self
+            .led
+            .iter()
+            .filter_map(|(&crew, &leg)| {
+                let id = leg.departure?;
+                let exact = leg
+                    .goal
+                    .is_some_and(|p| b.walking_to(crew, leg.front, leg.walk, p));
+                (!exact || !open(id) || !self.departure_current(tree, b, crew, leg, now))
+                    .then_some((crew, leg, exact))
+            })
+            .collect();
+        for (crew, leg, exact) in stale {
+            self.led.remove(&crew);
+            if exact {
+                b.retain_place_walks(|a, body, join| {
+                    (a, body, join) != (crew, leg.front, Some(leg.walk))
+                });
+            }
+            // Never keep the grant through a corner. Retain the checked path
+            // and its original time limit for the next waypoint. The existing
+            // pending pass discards invalidated inputs and the expired path.
+        }
+    }
+
+    pub(crate) fn still_leading(&self, crew: Id, leg: super::Led) -> bool {
+        self.led.get(&crew) == Some(&leg)
+    }
+
     /// #9340: try the ordinary straight set-down first. If that rest would
     /// tip, find a nearby supported place and have the carriers walk there.
     /// Nothing here releases a grip or completes the pending leave.
@@ -5407,8 +5572,13 @@ impl Engine {
         }
         let paired = members.len() == 2;
         let owner = (self.carries[&crew].board, ground, m.intent, k.intent);
+        let parent = member_parent(tree, crew).ok_or_else(wait)?;
+        let (plan, _) = self.scope(tree, parent).ok_or_else(wait)?;
+        let task = (parent, plan, goal_of(tree, crew));
         let state = self.leave_walks.entry(crew).or_insert_with(|| LeaveWalk {
             intent: leave,
+            task,
+            waypoint: None,
             owner,
             goal: None,
             since: 0,
@@ -5417,14 +5587,9 @@ impl Engine {
         });
         // An approach survives the normal change in where feet stand,
         // never a different hand assignment or a change in reach.
-        let same_grips = state.grips.len() == grips.len()
-            && state.grips.iter().zip(&grips).all(|(old, now)| {
-                crate::assembly::Carrier {
-                    feet: now.feet,
-                    ..*old
-                } == *now
-            });
-        if state.intent != leave || state.owner != owner || !same_grips {
+        let same_grips = state.same_hands(&grips);
+        if state.intent != leave || state.owner != owner || state.task != task || !same_grips {
+            state.task = task;
             state.intent = leave;
             state.owner = owner;
             self.lay_ways.remove(&crew);
@@ -5433,6 +5598,7 @@ impl Engine {
             state.next = 0;
         }
         state.grips = grips;
+        state.waypoint = None;
         let in_flight = walking.contains(&(crew, m.body));
         if let Some((to, behind)) = state.goal {
             let way = self
@@ -5470,7 +5636,10 @@ impl Engine {
                 // todo is repeated. Never replace a different order.
                 if in_flight {
                     if !self.led.get(&crew).is_some_and(|led| {
-                        led.walk == m.intent && led.front == m.body && led.goal == Some(to)
+                        led.departure == Some(leave)
+                            && led.walk == m.intent
+                            && led.front == m.body
+                            && led.goal == Some(to)
                     }) {
                         return Err(wait());
                     }
@@ -5480,10 +5649,14 @@ impl Engine {
                 {
                     return Err(wait());
                 }
+                if members.iter().any(|h| private(tree, plan, owner.0, h.soul)) {
+                    return Err(wait());
+                }
                 let params = BTreeMap::from([(CREW_WALK, crew.to_value())]);
                 if let Some(r) = self.bound(tree, m.body, "carry:walk", Some(ground), &params) {
                     return Err(r);
                 }
+                self.leave_walks.get_mut(&crew).unwrap().waypoint = Some(to);
                 return Ok(Some((m, ground, to, face)));
             } else {
                 return Ok(None);

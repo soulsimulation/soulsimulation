@@ -8398,7 +8398,22 @@ impl Clock {
         };
         // The loads being carried, where their last samples have them: walkers keep apart from each (moving-group rule
         // 3), as the walkers' map learns a load's place only when it is set down or seated.
-        if let Some(e) = self.engine.as_ref() {
+        if let Some(e) = self.engine.as_mut() {
+            e.stop_stale_departures(self.replica.tree(), b, now, |id| {
+                self.open.get(&id).is_some_and(|o| !expired(o.expiry, now))
+            });
+            // The follower also has its own order. End it before motion
+            // only if that exact order still owns the other carrier.
+            self.carry_follows
+                .retain(|&(crew, body), (order, leg, ..)| {
+                    if leg.departure.is_none() || e.still_leading(crew, *leg) {
+                        return true;
+                    }
+                    if b.orders.open(body).is_some_and(|o| o.intent == *order) {
+                        crate::orders::end(b, body, sim::orders::DISPLACED, now);
+                    }
+                    false
+                });
             // An act may have ended a join after the previous place pass, even if the body joined again.
             b.retain_place_walks(|a, body, join| join.is_none_or(|id| e.join_current(a, body, id)));
             let walks = b.place_walks();
@@ -19059,6 +19074,7 @@ mod standing_order_carry_tests {
     #[test]
     fn another_leg_of_the_same_join_refreshes_the_follow() {
         let leg = engine::Led {
+            departure: None,
             front: Id::new(Scope([0x73; 16]), 1).unwrap(),
             walk: Id::new(Scope([0x73; 16]), 2).unwrap(),
             turn: None,

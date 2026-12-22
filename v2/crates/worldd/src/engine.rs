@@ -1119,6 +1119,8 @@ pub struct Engine {
 /// names one (walk parameter 3, the client's `carry to <bay> <slot>`) or goes to a pose of the carry's way (0.135 R2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Led {
+    /// Only the specific leg started to reach a rest for this parked leave.
+    pub(crate) departure: Option<Id>,
     pub front: Id,
     pub walk: Id,
     pub turn: Option<([i64; 2], [i64; 2])>,
@@ -13252,6 +13254,7 @@ impl Engine {
             self.led.insert(
                 a,
                 Led {
+                    departure: None,
                     front: body,
                     walk: intent,
                     turn,
@@ -15405,6 +15408,7 @@ mod out_from_tests {
         );
         // The span its ends keep follows: kept beyond on the walk out, eased back in on the next.
         let led = |out_from: i64, out: i64| Led {
+            departure: None,
             front: Id::new(replica::ids::Scope([1; 16]), 1).expect("an id"),
             walk: Id::new(replica::ids::Scope([1; 16]), 2).expect("an id"),
             turn: None,
