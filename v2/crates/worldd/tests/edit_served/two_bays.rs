@@ -933,12 +933,9 @@ fn shared_frame_holder_clears_first_low_beam() {
 }
 
 /// E302: six Souls build the two-bay row by intents (above); then every check reads the world and its log.
-#[test]
-fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
-    use replica::effects::{Body, Change};
-    let t0 = Instant::now();
-    let mut k = Row::serve("e302-row", 6);
-    let g = k.w.ground;
+/// Build both braced bays and the first bay's joists with the same six Souls.
+fn row_to_joists(tag: &str, t0: Instant) -> (Row, Vec<Id>, [Vec<u64>; 3]) {
+    let mut k = Row::serve(tag, 6);
     // Each Soul to its own spot south of the row: the first intent gives it its body.
     k.walk(
         &(0..6)
@@ -993,6 +990,15 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
         "the others stand off west",
     );
     k.joists(1);
+    (k, bodies, [middle_raised, first_raised, last_raised])
+}
+
+#[test]
+fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
+    use replica::effects::{Body, Change};
+    let t0 = Instant::now();
+    let (mut k, bodies, [middle_raised, first_raised, last_raised]) = row_to_joists("e302-row", t0);
+    let g = k.w.ground;
     k.joists(2);
     k.walk(
         &[(2, Row::at(3_500, 4_500)), (3, Row::at(3_500, 5_700))],
@@ -2512,4 +2518,314 @@ fn four_raise_and_lower(
         }
         from = logged(&r.w).len();
     }
+}
+
+/// Two members climb the ladder onto the first sheet. Stop while one
+/// of them and the front carrier are sliding the second across the joists.
+#[test]
+fn i9352_exit() {
+    let (mut k, bodies, _) = row_to_joists("slide-return", Instant::now());
+    k.walk(
+        &[(2, Row::at(3_500, 4_500)), (3, Row::at(3_500, 5_700))],
+        "Souls 3 and 4 stand clear",
+    );
+    let names = ["sheet_1_1", "sheet_1_2"];
+    let ops = names
+        .iter()
+        .enumerate()
+        .map(|(n, s)| {
+            k.lying(
+                n as u64 + 1,
+                "mars:plywood_sheet",
+                Row::at([0, JOIST_PILE][n], k.plan.z(s)),
+                Quat::IDENTITY,
+            )
+        })
+        .collect();
+    let got = k.conjure(ops, "two sheets conjured");
+    for (n, s) in names.iter().enumerate() {
+        k.nodes.insert((*s).to_owned(), got.names[&(n as u64 + 1)]);
+    }
+    let z = k.plan.z("sheet_1_1");
+    k.walk(
+        &[(0, Row::at(-1_264, z)), (1, Row::at(1_264, z))],
+        "Souls 1 and 2 to the first sheet's ends",
+    );
+    let c = k.crew(0, &[1]);
+    let sheet = k.nodes["sheet_1_1"];
+    k.take(0, c, sheet, "the first sheet taken");
+    k.put_ok(0, c, "sheet_1_1");
+    k.leave(0, c, "the first sheet");
+    k.leave(1, c, "the first sheet");
+    k.walk(
+        &[(0, Row::at(-5_000, -6_000)), (1, Row::at(-5_000, -4_800))],
+        "Souls 1 and 2 stand clear",
+    );
+    let deck = floor_of(&k.w, k.nodes["sheet_1_1"]);
+    let out = k.plan.z("frame_1");
+    k.walk(
+        &[(2, Row::at(0, out - 1_500)), (3, Row::at(0, out - 2_500))],
+        "Souls 3 and 4 outside frame 1",
+    );
+
+    let target_x = 572_000;
+    {
+        for (n, x) in [(2, -target_x), (3, target_x)] {
+            let to = BTreeMap::from([(1, Value::Array(vec![int(x), int(19_000), int(267_000)]))]);
+            k.hands[n].send("eden:walk", deck, to);
+            let got = socket_end(&mut k.hands[n].s);
+            k.ok(&got, &format!("Soul {} climbs onto the first sheet", n + 1));
+        }
+    }
+    for n in [2, 3] {
+        assert_eq!(super::deck::body_on(&k.w, bodies[n]).0, deck);
+    }
+    let dx = 1264;
+    let z = k.plan.z("sheet_1_2");
+    k.walk(
+        &[
+            (0, Row::at(JOIST_PILE - dx, z)),
+            (1, Row::at(JOIST_PILE + dx, z)),
+        ],
+        "Souls 1 and 2 to the second sheet's ends",
+    );
+    let c = k.crew(0, &[1]);
+    let sheet = k.nodes["sheet_1_2"];
+    k.take(0, c, sheet, "the second sheet taken");
+    assert_ne!(k.put(0, c, "sheet_1_2").kind, 1);
+    let (hx, hz) = (2369, k.plan.z("sheet_1_2"));
+    k.walk(
+        &[(0, Row::at(hx - dx, hz)), (1, Row::at(hx + dx, hz))],
+        "the second sheet carried to where it is fed from",
+    );
+    for n in [2, 3] {
+        let role = Value::Text(Name::new("mars:stay").unwrap());
+        let got = k.hands[n].act("activity:join", c, BTreeMap::from([(1, role)]));
+        k.ok(&got, &format!("Soul {} joins apart from the crew", n + 1));
+    }
+    let params = BTreeMap::from([
+        (1, k.row.to_value()),
+        (2, Value::Uint(k.plan.number("sheet_1_2"))),
+    ]);
+    k.hands[0].send("part:put", c, params);
+
+    let mut cut = false;
+    for _ in 0..84 {
+        pass(&k.w, Duration::from_millis(100));
+        let cur = *super::deck::node_samples(&k.w, c).last().unwrap();
+        let x = cur.x - testworld::SITE_X * 1000;
+        if cur.y == 1_991_000 && (1_200_000..1_300_000).contains(&x) {
+            cut = true;
+            break;
+        }
+    }
+    assert!(cut);
+
+    let which = std::env::var("WHICH").unwrap();
+    let actor = if which.ends_with("front") { 1 } else if which.ends_with("spare") {2} else { 3 };
+    let seq = k.hands[actor].sequence;
+    let tick = world_tick(&k.w);
+    k.hands.clear();
+    k.s.child.kill().unwrap();
+    k.s.child.wait().unwrap();
+    let first = logged_all(&k.w).len();
+    let (mut snapshot, _) = served_copy(&k.w);
+    let boot=|tick:i64,sock:&str|{
+      let step=k.w.dir.with_file_name("clock-step");
+      let real=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as i64;
+      std::fs::write(&step,((tick+1)*TICK_US-real).to_string()).unwrap();
+      serve_env(&k.w,&k.w.dir.with_file_name(sock),None,&[("WORLDD_TEST_CLOCK_STEP",step.to_str().unwrap()),("WORLDD_GONE_AFTER_MS","1000")])
+    };
+    k.s=boot(tick,"r");
+    k.s.line("listening ", 120);
+    let mut hand = Hand::new(&k.w.dir.with_file_name("r"), &k.w, k.w.souls[actor]);
+    hand.sequence = seq;
+    hand.clock = None;
+    let force = which.starts_with("force");
+    println!("ASK {which} {}", k.s.line(if which.contains("prepared"){"RETURN-POSE prepared"}else{"RETURN-POSE moving"}, 60));
+    let mut gw=connect_socket(&k.w.dir.with_file_name("r"));
+    if which=="away" {
+        let rows=k.w.souls.iter().enumerate().map(|(i,soul)| {
+            let scope=replica::encode::to_hex(&soul.scope().0);
+            (format!("soul-{scope}-{}",soul.counter()),i!=actor)
+        }).collect::<Vec<_>>();
+        let f=worldd::away::frame(&rows,true);
+        gw.write_all(&u32::try_from(f.len()).unwrap().to_be_bytes()).unwrap();
+        gw.write_all(&f).unwrap();
+    } else {
+    if force {
+        hand.send_to("life:leave", None, BTreeMap::new());
+    } else {
+        hand.send("activity:leave", c, BTreeMap::new());
+    }
+    let got = socket_end(&mut hand.s);
+    println!(
+        "ANSWER {which} {} {} {:?}",
+        got.kind, got.reason, got.entries
+    );
+    assert_eq!(got.kind, 1);
+    if which.contains("again"){
+        k.s.child.kill().unwrap();k.s.child.wait().unwrap();
+        let at=logged_all(&k.w).iter().rev().find_map(|p|match p.rest.get(&answers::TICK){Some(Value::Uint(t))=>Some(*t as i64),_=>None}).unwrap();
+        println!("CUT {which} {at} {:?}",k.holds(c).map(|g|(g.phase,g.holds.len())));
+        k.s=boot(at,"second");k.s.line("listening ",120);
+    }
+    }
+    fn kept_leaves(parts: &[replica::effects::Part], crew: Id) -> Option<Vec<(Vec<Value>, Value)>> {
+        use replica::effects::{Body, Change};
+        let mut last = None;
+        for e in parts.iter().flat_map(|p| &p.effects) {
+            let Body::Changes(cs) = &e.body else { continue };
+            for c in cs {
+                if let Change::Set {
+                    node, field, to, ..
+                } = &c.change
+                    && *node == crew
+                    && *field == worldd::engine::steps::F_PARKED_LEAVES
+                {
+                    last = Some(to.clone());
+                }
+            }
+        }
+        let Value::Array(top) = last? else {
+            panic!("kept leaves")
+        };
+        let Value::Array(rows) = &top[1] else {
+            panic!("kept rows")
+        };
+        Some(
+            rows.iter()
+                .map(|r| match r {
+                    Value::Array(pair) => match (&pair[0], &pair[1]) {
+                        (Value::Array(ids), answer) => (ids.clone(), answer.clone()),
+                        _ => panic!("kept row"),
+                    },
+                    _ => panic!("kept row"),
+                })
+                .collect(),
+        )
+    }
+
+    /// The final answers the log holds for `intent` (progress answers left out).
+    fn final_answers(w: &Seeded, intent: Id) -> Vec<Got> {
+        logged(w)
+            .iter()
+            .flat_map(|p| match p.rest.get(&answers::ANSWERED) {
+                Some(Value::Array(rows)) => rows.clone(),
+                _ => Vec::new(),
+            })
+            .filter_map(|r| {
+                let Value::Map(row) = r else { return None };
+                if row.get(&3) != Some(&intent.to_value()) {
+                    return None;
+                }
+                let Some(Value::Bytes(frame)) = row.get(&4) else {
+                    return None;
+                };
+                (!answers::is_progress(frame)).then(|| read_answer(&decode(frame).unwrap().value))
+            })
+            .collect()
+    }
+
+    std::thread::sleep(Duration::from_secs(7));
+    k.s.child.kill().unwrap();
+    k.s.child.wait().unwrap();
+    println!("POSE {which} {:?}",part_pose(&k.w,sheet).pos);
+    let parts = logged_all(&k.w);
+    let initial=worldd::engine::holds_on(snapshot.tree(),c).unwrap();
+    let mut expected=initial.clone();
+    expected.holds.retain(|h|h.body!=bodies[actor]);
+    let mut departures=0;
+    let mut kept = None;
+    let mut stale = false;
+    let mut previous = None;
+    let mut releases = 0;
+    for part in parts.iter().skip(first) {
+        if part.effects.is_empty() {
+            continue;
+        }
+        snapshot.apply(part).unwrap();
+        let tree = snapshot.tree();
+        let ps = std::slice::from_ref(part);
+        if let Some(rows) = kept_leaves(ps, c) {
+            println!("PARK rows={}", rows.len());
+            if let Some((ids, _)) = rows.first() {
+                kept = Some(replica::effects::read_id(&ids[0]).unwrap());
+            }
+        }
+        let holds = worldd::engine::holds_on(tree, c);
+        let members = bodies
+            .iter()
+            .map(|&b| {
+                tree.links_at(b)
+                    .iter()
+                    .any(|l| l.other == c && tree.ty(l).as_str() == "souls:member")
+            })
+            .collect::<Vec<_>>();
+        let hands = bodies
+            .iter()
+            .map(|&b| sim::slots::hands::on_load(tree, b).is_some())
+            .collect::<Vec<_>>();
+        let landed = tree.node(tree.handle(sheet).unwrap()).unwrap().parent() == Some(k.w.ground);
+        let now = part.effects[0].envelope.at;
+        if !members[actor]
+            && !landed
+            && holds
+                .as_ref()
+                .is_some_and(|g| g.phase == "souls:carry" && g.of(bodies[actor]).is_some())
+        {
+            if !stale {
+                println!("STALE {which} {now}");
+            }
+            stale = true;
+        }
+        if !members[actor] && !landed && !stale {
+            let field=holds.as_ref().unwrap();
+            assert_eq!(field.holds,expected.holds);
+            for (i,body) in bodies.iter().enumerate(){
+                assert_eq!(hands[i],expected.of(*body).is_some());
+            }
+        }
+        let state = (
+            members,
+            hands,
+            landed,
+            holds.map(|h| (h.phase, h.holds.len())),
+        );
+        if previous.as_ref() != Some(&state) {
+            println!("WITNESS {which} {now} {state:?}");
+            previous = Some(state);
+        }
+        for ev in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+            if ev.name.as_str() == GRIPS && ev.fields.get(&1) == Some(&c.to_value()) {
+                let h = Holds::read(&Value::Map(ev.fields.clone())).unwrap();
+                println!("GRIP {which} {} {} {} part={now}", h.since, h.phase, h.holds.len());
+                assert_eq!(h.holds,expected.holds);
+                if h.phase=="souls:carry" {
+                    assert_eq!(Some(&h),worldd::engine::holds_on(tree,c).as_ref());
+                    let records=part.effects.iter().enumerate().filter(|(_,e)|e.envelope.node==c).map(|(n,e)|(n,e.envelope.at,e.events.iter().flatten().map(|ev|ev.name.as_str()).collect::<Vec<_>>())).collect::<Vec<_>>();
+                    println!("ORDER {which} {records:?}");
+                    departures+=1;
+                }
+                if h.phase == "souls:released" {
+                    releases += 1;
+                }
+            }
+        }
+    }
+    if let Some(id) = kept {
+        let answers = final_answers(&k.w, id);
+        println!(
+            "RECEIPTS {which} {} {:?}",
+            answers.len(),
+            answers.iter().map(|a| a.kind).collect::<Vec<_>>()
+        );
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0].kind, 1);
+    }
+    let (members, hands, landed, _) = previous.unwrap();
+    assert!(landed && releases == 1 && !members[actor] && !hands.iter().any(|v| *v));
+    assert!(members[if actor == 1 { 3 } else { 1 }]);
+    assert_eq!(departures,if actor==2{0}else{1});
+    assert!(!stale, "A departed hand was still assigned before release");
 }

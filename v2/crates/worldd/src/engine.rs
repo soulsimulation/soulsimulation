@@ -7471,6 +7471,18 @@ impl Engine {
         now: Micros,
     ) {
         let versions = &town.versions;
+        for (a,carry) in self.active_and_pending(){
+            let stage=if self.carry_landings.contains_key(a){"prepared"}else{"moving"};
+            if let Some(h) = carry.hoist.filter(|h| {
+                h.phase == sim::activity::carry::Phase::Release("souls:world-restarted")
+            }) && let Some(g) = holds_on(live, *a)
+            {
+                eprintln!(
+                    "RETURN-POSE {stage} {now} phase={} from={} until={} at={:?}",
+                    g.phase, h.t0, h.t1, h.at
+                );
+            }
+        }
         self.landed.clear();
         if !self.steered.is_empty() {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
