@@ -235,7 +235,10 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
         .ok()
         .and_then(|v| v.parse::<i64>().ok())
         .or(after.then_some(0));
-    while world_since(&w, from) < Duration::from_secs(150) {
+    let mut seen = vec![];
+    let mut at_bar = vec![];
+    eprintln!("CHECK zero {from}");
+    while world_since(&w, from) < Duration::from_secs(300) {
         if let Some(delay) = clear_at
             && cleared.is_none()
             && (!after || named.is_some())
@@ -281,6 +284,17 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                 Some(Value::Uint(t)) => i64::try_from(*t).unwrap(),
                 _ => part.effects[0].envelope.at / TICK_US,
             };
+            let now = filled_at - from;
+            let filled: Vec<_> = (1..=slots.len() as u64)
+                .filter(|k| in_slot(copy.tree(), ids[&1], *k).is_some())
+                .collect();
+            if now <= 3000 {
+                at_bar = filled.clone();
+            }
+            if seen != filled {
+                eprintln!("CHECK slots {now} {filled:?}");
+                seen = filled;
+            }
             if done.is_none()
                 && (1..=slots.len() as u64).all(|k| in_slot(copy.tree(), ids[&1], k).is_some())
             {
@@ -301,6 +315,14 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                     match ev.name.as_str() {
                         "souls:carry-track" => {
                             let load = read_id(&f[&2]).unwrap();
+                            if let Some((index, _)) = ids.iter().find(|(_, id)| **id == load) {
+                                let who = replica::world_model::show(read_id(&f[&1]).unwrap());
+                                eprintln!(
+                                    "CHECK rack {} stock {index} carry {who} {:?}",
+                                    tick - from,
+                                    f[&3]
+                                );
+                            }
                             let Some(n) = others.iter().position(|(_, s)| *s == load) else {
                                 continue;
                             };
@@ -334,6 +356,15 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                             }
                         }
                         "souls:member-waiting" => {
+                            if going == e.envelope.node {
+                                let why = |k| match f.get(&k) {
+                                    Some(Value::Bytes(b)) => {
+                                        String::from_utf8_lossy(b).into_owned()
+                                    }
+                                    _ => String::new(),
+                                };
+                                eprintln!("CHECK going {} {} {}", tick - from, why(2), why(3));
+                            }
                             let Some(n) = builds.iter().position(|b| *b == e.envelope.node) else {
                                 continue;
                             };
@@ -423,6 +454,8 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
     };
     // Read through the snapshot taken after the last tick. No turn writes
     // from the clock thread, and no simulation event or public health label.
+    eprintln!("CHECK bar {at_bar:?} final {seen:?} done {done:?}");
+    let mut spans: Vec<(String, i64, i64)> = vec![];
     let mut turns = vec![0; crews];
     let crew_names: Vec<_> = carrying
         .iter()
@@ -441,6 +474,14 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
             );
             previous = Some(tick);
             let crew = fields.next().unwrap();
+            if let Some((name, _, until)) = spans.last_mut()
+                && name == crew
+                && *until + 1 == tick - from
+            {
+                *until += 1;
+            } else {
+                spans.push((crew.to_owned(), tick - from, tick - from));
+            }
             if let Some(n) = crew_names
                 .iter()
                 .position(|name| name.as_deref() == Some(crew))
@@ -454,6 +495,9 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
         if snapshot >= first + 2 {
             break;
         }
+    }
+    for (name, start, end) in spans {
+        eprintln!("CHECK turns {start} {end} {name}");
     }
     if crews > 0 && waits.iter().all(Option::is_some) {
         let last_lift = lifted.iter().flatten().max().unwrap();
