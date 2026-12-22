@@ -97,6 +97,38 @@ pub const CLEAR: i64 = 700_000;
 pub const NEAR_PITCH: i64 = 100_000;
 pub const NEAR_MOST: i64 = 400_000;
 pub const NEAR_EACH: i64 = 12;
+/// The fine rings around a target, in table order. Distances in µm.
+/// Used also to explain a refused station, within its arrival tolerance.
+pub fn fine_places(t: Vec3, within: i64) -> impl Iterator<Item = Vec3> {
+    (1..=NEAR_MOST.min(within) / NEAR_PITCH)
+        .map(|i| i * NEAR_PITCH)
+        .flat_map(move |r| {
+            (0..NEAR_EACH).map(move |j| {
+                let off = Quat::from_yaw_mdeg(j * 360_000 / NEAR_EACH)
+                    .and_then(|q| q.rotate(Vec3::new(0, 0, r)))
+                    .unwrap_or(Vec3::ZERO);
+                Vec3::new(t.x + off.x, t.y, t.z + off.z)
+            })
+        })
+}
+
+/// Horizontal room (µm) for a standing pair at an ordinary or fine place.
+pub fn still_room(size: Size, s: Size, fine: bool) -> i64 {
+    let both = size.radius_mm() + s.radius_mm();
+    let extra = if size == Size::Standard && s == Size::Standard && !fine {
+        0
+    } else {
+        140
+    };
+    (both + extra) * 1000
+}
+
+/// Does a stationary body at w keep the place q for a worker of size
+/// `size`? Both positions in world µm, after the ground lookup.
+pub fn kept_by_standing(size: Size, q: Vec3, fine: bool, s: Size, w: Vec3) -> bool {
+    (w.y - q.y).abs() < LEVEL && flat(w, q) < still_room(size, s, fine)
+}
+
 /// How far round a crowded target its overflow points lie, µm (A2-5): a walker is refused `spot-none-free` only when
 /// no free standing point is within this.
 pub const OVERFLOW: i64 = 15_000_000;
@@ -184,17 +216,9 @@ struct Stay<'a> {
 /// one granted.
 fn stand(stay: Stay, asker: Id, size: Size, p: &Place, g: &dyn Ground, node: Id) -> Option<Vec3> {
     let fine = p.ring == 0 && p.k > 0;
-    let room = |s: Size| {
-        let both = size.radius_mm() + s.radius_mm();
-        let extra = if size == Size::Standard && s == Size::Standard && !fine {
-            0
-        } else {
-            140
-        };
-        (both + extra) * 1000
-    };
+    let room = |s: Size| still_room(size, s, fine);
     let level = |w: Vec3, q: Vec3| (w.y - q.y).abs() < LEVEL;
-    let within = |w: Vec3, s: Size, q: Vec3| level(w, q) && flat(w, q) < room(s);
+    let within = |w: Vec3, s: Size, q: Vec3| kept_by_standing(size, q, fine, s, w);
     // Clear of every body that stays, each by its own room.
     let clear = |q: Vec3| {
         !stay.still.iter().any(|&(_, w, s)| within(w, s, q))
@@ -811,29 +835,23 @@ impl Table {
         // every fine place in its holder's room, so a crowd still stands on the rings.
         if !passage {
             let mut k = 1u16;
-            for r in (1..=NEAR_MOST / NEAR_PITCH).map(|i| i * NEAR_PITCH) {
-                for j in 0..NEAR_EACH {
-                    let off = Quat::from_yaw_mdeg(j * 360_000 / NEAR_EACH)
-                        .and_then(|q| q.rotate(Vec3::new(0, 0, r)))
-                        .unwrap_or(Vec3::ZERO);
-                    let p = Vec3::new(t.x + off.x, t.y, t.z + off.z);
-                    k += 1;
-                    let Some((at, world)) = g.stand(target.node, p) else {
-                        continue;
-                    };
-                    if g.passage(target.node, at) {
-                        continue;
-                    }
-                    places.push(Place {
-                        ring: 0,
-                        k,
-                        at,
-                        holder: None,
-                        world,
-                        joined: None,
-                        ways: Default::default(),
-                    });
+            for p in fine_places(t, NEAR_MOST) {
+                k += 1;
+                let Some((at, world)) = g.stand(target.node, p) else {
+                    continue;
+                };
+                if g.passage(target.node, at) {
+                    continue;
                 }
+                places.push(Place {
+                    ring: 0,
+                    k,
+                    at,
+                    holder: None,
+                    world,
+                    joined: None,
+                    ways: Default::default(),
+                });
             }
         }
         Table { clear, places }

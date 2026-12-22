@@ -214,6 +214,30 @@ const DECK: (&str, &str) = (
     "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
 );
 
+/// #9380. The stool blocks the exact station. The bystander keeps the
+/// nearby points until it walks away. The stool and the joins stay put.
+#[test]
+fn i9380_a_builder_uses_the_nearby_place_as_soon_as_its_occupant_moves() {
+    station_kept("station-near", DECK, "sheet_1_2", true, 0);
+}
+
+#[test]
+fn i9380_departure_ends_the_wait_at_a_nearby_place() {
+    station_kept("station-leave-near", DECK, "sheet_1_2", true, 0);
+}
+
+/// When a second person keeps the same places, the old name must go.
+#[test]
+fn i9380_a_second_bystander_keeps_the_same_station() {
+    station_kept("station-next-near", DECK, "sheet_1_2", true, 0);
+}
+
+/// After a restart the same joins can walk on as soon as the bystander leaves.
+#[test]
+fn i9380_after_restart_the_original_crew_tries_the_same_station() {
+    station_kept("station-again-near", DECK, "sheet_1_2", true, 0);
+}
+
 /// #9185: a Soul stands where a carrier of one sheet must stand and walks off 15 s after the build named it.
 #[test]
 fn a_build_goes_on_when_a_bystander_leaves_a_builders_station() {
@@ -2262,7 +2286,7 @@ fn building(
     let w = seed_entries(
         &d,
         &testworld::generate(1, 0).unwrap().text,
-        5,
+        if tag == "station-next-near" { 6 } else { 5 },
         (x / 1000 - 4, z / 1000 - 5),
         Some(&entries),
     );
@@ -2349,6 +2373,9 @@ pub(super) fn station_kept(
     let plan = pinned(&kinds.join(file), hash);
     let slots = plan.get("slots").unwrap().obj().unwrap();
     let stool = tag.ends_with("-stool");
+    let near = tag.ends_with("-near");
+    let again = tag == "station-again-near";
+    let mut other = Vec3::ZERO;
     let with_stool = |entries: &Path| {
         let to = entries.join("stool.json");
         std::fs::copy(kinds.join("seating/stool.json"), to).unwrap();
@@ -2390,6 +2417,18 @@ pub(super) fn station_kept(
                 assert_eq!(got.kind, 1, "{tag}: it sits down: {got:?}");
                 return;
             }
+            let at = if near {
+                // Beside the end, leave the opposite fine ring open.
+                let (_, rules) = served_copy(w);
+                let [dx, dz] = Load::stand_at([0, 0], axis, [0, 410_000]);
+                edit(&[on_ground(w, &rules, "eden:stool", (at.x + dx, at.z + dz))]);
+                let [dx, dz] = Load::stand_at([0, 0], axis, [0, -765_000]);
+                other = Vec3::new(at.x + dx, 0, at.z + dz);
+                let [dx, dz] = Load::stand_at([0, 0], axis, [0, -180_000]);
+                Vec3::new(at.x + dx, 0, at.z + dz)
+            } else {
+                at
+            };
             opener.walk_to(w.ground, at);
             assert_eq!(socket_end(&mut opener.s).kind, 1, "{tag}: to the station");
             let stands = body_at(w, body_of(w, opener.soul));
@@ -2415,7 +2454,20 @@ pub(super) fn station_kept(
     };
     let until = |what: &str, secs: u64, done: &mut dyn FnMut() -> bool| {
         let from = world_tick(w);
+        // The resumed server runs in real time. Its old test clock has no
+        // ticks left, so keep a wall deadline for that phase as well.
+        let began = std::time::Instant::now();
+        let real_time = again && clock_of(&w.dir).is_none();
         while !done() {
+            if again {
+                let cap = if real_time { secs } else { 600 };
+                assert!(
+                    began.elapsed() < Duration::from_secs(cap),
+                    "{tag}: {what} timed out, {} filled, {:?}",
+                    filled(),
+                    said_on(w, parent)
+                );
+            }
             assert!(
                 world_since(w, from) < Duration::from_secs(secs),
                 "{tag}: {what}: {} filled, {:?}",
@@ -2426,7 +2478,11 @@ pub(super) fn station_kept(
         }
         eprintln!(
             "{tag}: {what} after {:?}, {} filled",
-            world_since(w, from),
+            if real_time {
+                began.elapsed()
+            } else {
+                world_since(w, from)
+            },
             filled()
         );
     };
@@ -2446,6 +2502,34 @@ pub(super) fn station_kept(
     if goes {
         pass(w, Duration::from_secs(15));
         assert_eq!(body_at(w, by), stands, "{tag}: nobody moved it");
+        if tag == "station-leave-near" {
+            let before = filled();
+            assert_eq!(before, slots.len() - 1);
+            assert_eq!(tree_members(w, parent), Some(4));
+            for h in &mut b._crew {
+                h.send("activity:leave", parent, BTreeMap::new());
+            }
+            for h in &mut b._crew {
+                let got = socket_end(&mut h.s);
+                assert_eq!(got.kind, 1, "{tag}: {got:?}");
+            }
+            assert_eq!(tree_members(w, parent).unwrap_or(0), 0);
+            assert!(said_on(w, parent).is_none());
+            let since = logged_all(w).len();
+            b.opener.walk_to(
+                w.ground,
+                Vec3::new(
+                    (testworld::SITE_X - 10_000) * 1000,
+                    0,
+                    (testworld::YARD_Z - 7_500) * 1000,
+                ),
+            );
+            assert_eq!(socket_end(&mut b.opener.s).kind, 1);
+            pass(w, Duration::from_secs(61));
+            assert!(waits_since(w, since, parent).is_empty());
+            assert_eq!(filled(), before);
+            return;
+        }
         if stool {
             b.opener.send_to("eden:rise", None, BTreeMap::new());
             let got = socket_end(&mut b.opener.s);
@@ -2453,9 +2537,67 @@ pub(super) fn station_kept(
         }
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
         let off = Vec3::new((x - 10_000) * 1000, 0, (z - 7_500) * 1000);
+        let before_second = logged_all(w).len();
+        let second = if tag == "station-next-near" {
+            let mut hand = Hand::new(&b.socket, w, w.souls[5]);
+            hand.walk_to(w.ground, other);
+            assert_eq!(socket_end(&mut hand.s).kind, 1);
+            let at = body_at(w, body_of(w, hand.soul));
+            assert!(flat(at, other) < 60_000, "expected {other:?}, got {at:?}");
+            Some(hand)
+        } else {
+            None
+        };
+        if again {
+            let since = logged_all(w).len();
+            let opener_seq = b.opener.sequence;
+            let tick = world_tick(w);
+            drop((b._server, b.opener, b._crew));
+            CLOCKS.lock().unwrap().remove(&w.dir);
+            CLOCKED.lock().unwrap().remove(&b.socket);
+            let socket = w.dir.with_file_name("r");
+            b._server = super::deck_kinds::member_part::restart_on_time(w, tick);
+            b._server.line("listening ", 120);
+            pass(w, Duration::from_millis(100));
+            assert!(clock_of(&w.dir).is_none());
+            assert_eq!(tree_members(w, parent), Some(4));
+            b.opener = Hand::new(&socket, w, w.souls[4]);
+            b.opener.sequence = opener_seq;
+            until("same occupant after restart", 45, &mut || {
+                waits_since(w, since, parent)
+                    .iter()
+                    .any(|(_, s)| s.tested == Some(1) && s.body == Some(by))
+            });
+            assert_eq!(body_at(w, by), stands);
+            assert_eq!(filled(), slots.len() - 1);
+        }
         b.opener.walk_to(w.ground, off);
         assert_eq!(socket_end(&mut b.opener.s).kind, 1);
-        if let Some(node) = stool_in(w) {
+        if let Some(mut hand) = second {
+            let second = body_of(w, hand.soul);
+            assert_ne!(by, second);
+            let since = logged_all(w).len();
+            until("second occupant", 45, &mut || {
+                said_on(w, parent).is_some_and(|s| s.tested == Some(1) && s.body == Some(second))
+            });
+            assert!(
+                waits_since(w, before_second, parent)
+                    .iter()
+                    .any(|(_, s)| s.tested == Some(1) && s.body == Some(second))
+            );
+            assert!(
+                !waits_since(w, since, parent)
+                    .iter()
+                    .any(|(_, s)| s.body == Some(by))
+            );
+            assert_eq!(filled(), slots.len() - 1);
+            hand.walk_to(w.ground, Vec3::new(off.x, 0, off.z + 2_000_000));
+            assert_eq!(socket_end(&mut hand.s).kind, 1);
+        }
+        let still = stool_in(w);
+        if near {
+            assert!(still.is_some());
+        } else if let Some(node) = still {
             until("the shut place is said", 120, &mut || {
                 said_on(w, parent).is_some_and(|s| {
                     s.name == "member.place-unreachable"
@@ -2466,9 +2608,14 @@ pub(super) fn station_kept(
             let node = Ref::Node(node);
             edit_more(w, &b.socket, b.author, &[Op::Remove { node }]);
         }
-        until("the build is finished", 300, &mut || {
-            filled() == slots.len()
-        });
+        until(
+            "the build is finished",
+            if near { 45 } else { 300 },
+            &mut || filled() == slots.len(),
+        );
+        if near {
+            assert_eq!(stool_in(w), still);
+        }
         return;
     }
     until("every other place is filled", 300, &mut || {

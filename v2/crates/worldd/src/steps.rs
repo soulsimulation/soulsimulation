@@ -139,21 +139,26 @@ enum Until {
     Ground,
     /// A walk does lead there: tried again at this time at the latest.
     At(Micros),
+    /// Only nearby ground is usable. Remember an occupant for movement
+    /// independently of whether it can be named in a public wait.
+    Near(Micros, Option<InTheWay>),
 }
 
 impl KeptOff {
     /// Whether what kept it has changed: the body it names has moved off or is gone, by the rule a passed-over place
     /// is tried again by ([`crate::assembly::moved_off`]), or the ground `leads` there now.
     fn changed(&self, leads: impl FnOnce() -> bool, body_at: impl Fn(Id) -> Option<Vec3>) -> bool {
-        let moved = self
-            .by
-            .is_some_and(|w| crate::assembly::moved_off(w.stood, body_at(w.body)));
+        let moved = match self.until {
+            Until::Near(_, kept) => kept,
+            _ => self.by,
+        }
+        .is_some_and(|w| crate::assembly::moved_off(w.stood, body_at(w.body)));
         moved || (self.until == Until::Ground && leads())
     }
 
     /// Whether its time is up.
     fn due(&self, now: Micros) -> bool {
-        matches!(self.until, Until::At(again) if now >= again)
+        matches!(self.until, Until::At(again) | Until::Near(again,_) if now >= again)
     }
 
     /// The body it names, as the fact a refusal was tested against.
@@ -183,6 +188,33 @@ fn leads_to(b: &crate::bodies::Bodies, body: Id, node: Id, at: Vec3) -> bool {
         .is_none_or(|m| m.pose.frame.node == node && b.town.may_walk_to(m, at))
 }
 
+/// Nearby fine points on the worker's own connected walking map, if any.
+/// Require a map start explicitly. The walker's general spot lookup also
+/// serves people getting up from a seat, who can start off the map.
+pub(crate) fn station_points(
+    b: &crate::bodies::Bodies,
+    body: Id,
+    node: Id,
+    at: Vec3,
+) -> Option<Vec<Vec3>> {
+    let c = &b.runner.controller;
+    let m = c.body(body)?;
+    if node != b.town.ground
+        || m.pose.frame.node != node
+        || m.pose.frame.slot.is_some()
+        || c.carried(body)
+        || b.town.in_passage_by(m, node, at, 0)
+        || !b.town.may_walk_to(m, m.pose.position)
+    {
+        return None;
+    }
+    let points: Vec<_> = sim::spots::fine_places(at, crate::bodies::ON_PLACE)
+        .filter_map(|p| b.town.walk_spot(m, node, p))
+        .filter(|p| apart(*p, at) <= crate::bodies::ON_PLACE)
+        .collect();
+    (!points.is_empty()).then_some(points)
+}
+
 /// Which working place `body` could not reach.
 fn place_words(body: Id, node: Id, at: Vec3) -> String {
     format!(
@@ -203,6 +235,9 @@ fn off_given_up(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> (Refusal, Optio
     let detail = match (kept.by, kept.until) {
         (Some(w), _) => format!("{place}: {} is in the way", show(w.body)),
         (None, Until::Ground) => format!("{place}: no ground leads there for it"),
+        (None, Until::Near(..)) => {
+            format!("{place}, though there is standing room nearby on the map")
+        }
         (None, Until::At(_)) => format!("{place}, though the ground leads there"),
     };
     let named = kept.by.filter(|w| !w.member).map(|w| (w.body, w.stood));
@@ -217,7 +252,7 @@ fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
             let by = show(w.body);
             let or = match until {
                 Until::Ground => "the ground there has changed",
-                Until::At(_) => "a minute on",
+                Until::At(_) | Until::Near(_, _) => "a minute on",
             };
             let next = match w.member {
                 true => String::new(),
@@ -227,6 +262,9 @@ fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
         }
         (None, Until::Ground) => format!(
             "{place}: no ground leads there for it. {WAIT} once the ground there has changed or a member joins or leaves. Next, clear the place, or let another worker join."
+        ),
+        (None, Until::Near(..)) => format!(
+            "{place}, though there is standing room nearby on the map. {WAIT} within a minute."
         ),
         (None, Until::At(_)) => {
             format!("{place}, though the ground leads there. {WAIT} a minute on.")
@@ -336,7 +374,8 @@ impl Engine {
     /// What kept `body`, a member of `build`, off its place `at` on `node` as its walk there was given up (#9185), read
     /// once then: whether the ground leads there for its size, then the bodies over that ground: the nearest on the place
     /// within the room the two keep, else, where the ground leads there, the nearest within that room of the straight way.
-    /// Where it does not, only one in a seat there is named: it is the seat that shuts the place, and nobody on their feet.
+    /// Where no walk leads to the exact point, check the seat there first. For a station with
+    /// nearby usable points, name a standing bystander only if it keeps all of those points.
     fn kept_off(
         &self,
         tree: &Tree,
@@ -344,6 +383,7 @@ impl Engine {
         (build, body): (Id, Id),
         (node, at): (Id, Vec3),
         now: Micros,
+        station: bool,
     ) -> KeptOff {
         let c = &b.runner.controller;
         let from = c
@@ -376,6 +416,52 @@ impl Engine {
                 })
         };
         let on_it = nearest(at, &|p, room| apart(p, at) < room);
+        // Only an ordinary station can use the nearby places. Once per
+        // refusal, at most two fine rings. These lookups grant no walk.
+        if station
+            && from.is_none()
+            && on_it.is_none()
+            && let Some(points) = station_points(b, body, node, at)
+        {
+            let by = c
+                .ids()
+                .filter_map(|id| {
+                    let o = c.body(id)?;
+                    if id == body
+                        || o.pose.frame.node != node
+                        || o.pose.frame.slot.is_some()
+                        || c.carried(id)
+                        || b.moving(id).is_some()
+                        || members.iter().any(|m| m.body == id)
+                    {
+                        return None;
+                    }
+                    // Any one fine point outside the other body's room
+                    // rules it out. Leave a mm on each axis for map rounding.
+                    let other = body_class(c, id);
+                    let room = sim::spots::still_room(size, other, true) + 1_000;
+                    if (o.pose.position.x - points[0].x).abs() > room
+                        || (o.pose.position.z - points[0].z).abs() > room
+                        || o.linear != Vec3::ZERO
+                    {
+                        return None;
+                    }
+                    let p = b.town.walk_spot(o, node, o.pose.position)?;
+                    points
+                        .iter()
+                        .all(|&q| sim::spots::kept_by_standing(size, q, true, other, p))
+                        .then_some(InTheWay {
+                            body: id,
+                            stood: Vec3::new(o.pose.position.x, 0, o.pose.position.z),
+                            member: false,
+                        })
+                })
+                .min_by_key(|w| (apart(w.stood, at), w.body));
+            return KeptOff {
+                by: by.filter(|w| self.visible_beside(tree, build, w.body)),
+                until: Until::Near(now + STATION_AGAIN, by),
+            };
+        }
         KeptOff {
             by: on_it.or_else(|| {
                 let from = from?;
@@ -1123,8 +1209,17 @@ impl Engine {
     /// A wait belongs to the parent. Check everyone who could read it, again
     /// when the place is passed over, even for an earlier observation.
     fn visible_beside(&self, tree: &Tree, parent: Id, id: Id) -> bool {
-        shown_as(tree, Some(&self.closed), id) == id
-            && self.activities.everyone(parent).is_some_and(|ms| {
+        Self::visible_to_build(tree, &self.closed, self.activities.everyone(parent), id)
+    }
+
+    fn visible_to_build(
+        tree: &Tree,
+        closed: &BTreeSet<String>,
+        everyone: Option<&[Member]>,
+        id: Id,
+    ) -> bool {
+        shown_as(tree, Some(closed), id) == id
+            && everyone.is_some_and(|ms| {
                 ms.iter().all(|m| {
                     m.body != id && replica::who_may::private_to(tree, id, m.soul).is_none()
                 })
@@ -1424,7 +1519,17 @@ impl Engine {
                 off.retain(|s| {
                     let leads = || leads_to(b, s.body, s.node, s.at);
                     let at = |id| stands_at(&tree, &self.entries, c, id, now);
-                    joins == s.joins && !s.kept.changed(leads, at)
+                    joins == s.joins
+                        && !s.kept.changed(leads, at)
+                        && !(matches!(s.kept.until, Until::Near(..))
+                            && s.kept.by.is_some_and(|w| {
+                                !Self::visible_to_build(
+                                    &tree,
+                                    &self.closed,
+                                    self.activities.everyone(activity),
+                                    w.body,
+                                )
+                            }))
                 });
             }
             // A grant or rejection is evidence about one particular pair of
@@ -2666,7 +2771,8 @@ impl Engine {
             if let Ok(mut tree) = self.member_tree(live) {
                 let parent = member_parent(&tree, key.0);
                 let build = parent.unwrap_or(key.0);
-                let kept = self.kept_off(&tree, b, (build, key.1), (node, at), now);
+                let kept =
+                    self.kept_off(&tree, b, (build, key.1), (node, at), now, parent.is_none());
                 // #9185: a build does what needs another place meanwhile. A crew with its part has no other.
                 if parent.is_none() {
                     let members = self.activities.members(build).unwrap_or_default();
@@ -3718,6 +3824,46 @@ mod station_tests {
     use super::*;
     use replica::rules::json::parse;
 
+    /// #9202: a crew's walk given up for a body names it in its words and as its fact, one and the same; a member, whom
+    /// nobody is asked to move, and the ground are in the words alone. When it is tried again is not said here.
+    #[test]
+    fn a_walk_given_up_names_one_body_in_its_words_and_its_fact() {
+        let id = |n| Id::new(Scope([7; 16]), n).unwrap();
+        let at = Vec3::new(67_000_000, 0, -26_081_000);
+        let stood = Vec3::new(67_100_000, 0, -26_081_000);
+        let there = |member| {
+            Some(InTheWay {
+                body: id(9),
+                stood,
+                member,
+            })
+        };
+        let place = "07:6 could not reach the working place at (67000, -26081) mm on 07:1";
+        for (by, until, said, named) in [
+            (
+                there(false),
+                Until::Ground,
+                ": 07:9 is in the way",
+                Some((id(9), stood)),
+            ),
+            (
+                there(false),
+                Until::At(0),
+                ": 07:9 is in the way",
+                Some((id(9), stood)),
+            ),
+            (there(true), Until::At(0), ": 07:9 is in the way", None),
+            (None, Until::Ground, ": no ground leads there for it", None),
+            (None, Until::At(0), ", though the ground leads there", None),
+        ] {
+            let (r, fact) = off_given_up(id(6), id(1), at, &KeptOff { by, until });
+            assert_eq!(
+                (r.name, r.detail, fact),
+                ("member.place-unreachable", format!("{place}{said}"), named)
+            );
+        }
+    }
+
     #[test]
     fn joined_clearance_does_not_take_a_claimed_empty_hand() {
         use replica::bodies::{Body, Class, Family, Resource, SkillShape, Want};
@@ -3883,44 +4029,58 @@ mod station_tests {
         }
     }
 
-    /// #9202: a crew's walk given up for a body names it in its words and as its fact, one and the same; a member, whom
-    /// nobody is asked to move, and the ground are in the words alone. When it is tried again is not said here.
     #[test]
-    fn a_walk_given_up_names_one_body_in_its_words_and_its_fact() {
+    fn i9380_a_hidden_occupant_can_move_without_being_named() {
         let id = |n| Id::new(Scope([7; 16]), n).unwrap();
+        let who = id(9);
         let at = Vec3::new(67_000_000, 0, -26_081_000);
-        let stood = Vec3::new(67_100_000, 0, -26_081_000);
-        let there = |member| {
-            Some(InTheWay {
-                body: id(9),
-                stood,
-                member,
-            })
+        let old = InTheWay {
+            body: who,
+            stood: at,
+            member: false,
         };
-        let place = "07:6 could not reach the working place at (67000, -26081) mm on 07:1";
-        for (by, until, said, named) in [
-            (
-                there(false),
-                Until::Ground,
-                ": 07:9 is in the way",
-                Some((id(9), stood)),
-            ),
-            (
-                there(false),
-                Until::At(0),
-                ": 07:9 is in the way",
-                Some((id(9), stood)),
-            ),
-            (there(true), Until::At(0), ": 07:9 is in the way", None),
-            (None, Until::Ground, ": no ground leads there for it", None),
-            (None, Until::At(0), ", though the ground leads there", None),
-        ] {
-            let (r, fact) = off_given_up(id(6), id(1), at, &KeptOff { by, until });
-            assert_eq!(
-                (r.name, r.detail, fact),
-                ("member.place-unreachable", format!("{place}{said}"), named)
-            );
+        let kept = KeptOff {
+            by: None,
+            until: Until::Near(STATION_AGAIN, Some(old)),
+        };
+        let said = off_place(id(6), id(1), at, &kept);
+        assert!(!said.detail.contains(&show(who)));
+        assert!(!said.detail.contains("no ground"));
+        assert!(kept.tested().is_none());
+        let untouched = || panic!("a near wait must not rescan ground");
+        // One direct body lookup at each clock sample. A second
+        // enumeration, even for a hidden occupant, would panic here.
+        for now in (0..STATION_AGAIN).step_by(50_000) {
+            let reads = std::cell::Cell::new(0);
+            assert!(!kept.due(now));
+            assert!(!kept.changed(untouched, |id| {
+                reads.set(reads.get() + 1);
+                assert_eq!(id, who);
+                Some(at)
+            }));
+            assert_eq!(reads.get(), 1);
         }
+        assert!(kept.changed(untouched, |_| None));
+        assert!(kept.changed(untouched, |_| Some(Vec3::ZERO)));
+        assert!(!kept.due(STATION_AGAIN - 1));
+        assert!(kept.due(STATION_AGAIN));
+    }
+
+    #[test]
+    fn i9380_a_person_must_keep_every_available_fine_place() {
+        use replica::kinds::sizes::Size::{Giant, Standard};
+        let points =
+            sim::spots::fine_places(Vec3::ZERO, crate::bodies::ON_PLACE).collect::<Vec<_>>();
+        assert_eq!(points.len(), 24);
+        let kept = |x, y, size| {
+            points
+                .iter()
+                .all(|&p| sim::spots::kept_by_standing(Standard, p, true, size, Vec3::new(x, y, 0)))
+        };
+        assert!(kept(499_999, 0, Standard));
+        assert!(!kept(500_000, 0, Standard));
+        assert!(kept(500_000, 0, Giant));
+        assert!(!kept(0, 5_000_000, Giant));
     }
 
     /// #9185: a place nothing leads to is tried again once the ground leads there, never by the clock; one a body is in
