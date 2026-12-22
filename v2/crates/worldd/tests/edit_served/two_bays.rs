@@ -2863,7 +2863,8 @@ fn i9352_exit() {
         env.push(("REMOVE_KIND", kind));
     }
     let sock = k.w.dir.with_file_name("r");
-    k.s = serve_env(&k.w, &sock, None, &env);
+    let named=std::env::var_os("NAMED").is_some();
+    k.s=if named{serve_clocked_env(&k.w,&sock,&env)}else{serve_env(&k.w,&sock,None,&env)};
     k.s.line("listening ", 120);
     let mut hand = Hand::new(&sock, &k.w, k.w.souls[actor]);
     hand.sequence = seq;
@@ -2881,11 +2882,13 @@ fn i9352_exit() {
                     )
                 })
                 .collect::<Vec<_>>();
+        println!("SEND presence {away} {}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros());
         let f = worldd::away::frame(&rows, true);
         gw.write_all(&u32::try_from(f.len()).unwrap().to_be_bytes())
             .unwrap();
         gw.write_all(&f).unwrap();
     };
+    if named{pass(&k.w,Duration::from_millis(500));}
     let observed = k.s.line("RETURN-POSE moving n=1", 60);
     println!("EXIT {which} {observed}");
     match which.as_str() {
@@ -2896,7 +2899,9 @@ fn i9352_exit() {
             } else {
                 1900
             }));
+            if named{pass(&k.w,Duration::from_millis(300));}
             presence(false);
+            if named{std::thread::sleep(Duration::from_millis(50));pass(&k.w,Duration::from_secs(7));}
         }
         "withdraw" => {
             k.s.line("RETURN-POSE withdrawing", 30);

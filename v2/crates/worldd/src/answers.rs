@@ -11366,7 +11366,7 @@ impl Clock {
                 .unwrap_or_default();
             let i = self.away.resolve(i, embodied);
             if let Input::Presence{here,away,..}=&i {
-                eprintln!("PRESENCE now={now} here={} away={}",here.len(),away.len());
+                eprintln!("PRESENCE now={now} here={} away={} wall={}",here.len(),away.len(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros());
             }
             self.away.apply(&i, now);
             self.inputs.push(i);
@@ -13356,6 +13356,7 @@ pub fn start<S: Storage + 'static>(
                         }
                     }
                     Event::Presence(conn, rows, whole) => {
+                        eprintln!("PRESENCE received wall={} count={}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros(),rows.iter().filter(|(_,v)|*v).count());
                         c.presence.extend(c.away.told(conn, rows, whole));
                     }
                     Event::PresenceEnded(conn) => c.presence.extend(c.away.ended(conn)),
@@ -14642,6 +14643,7 @@ pub fn serve(world: Door, mut stream: UnixStream) {
         // #5378: the gateway's word of whose clients are connected; it answers nothing.
         if let Some((rows, whole)) = crate::away::read_frame(&bytes) {
             told.store(true, SeqCst);
+            eprintln!("PRESENCE ingress wall={} current={} count={}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros(),now(),rows.iter().filter(|(_,v)|*v).count());
             if world.events.send(Event::Presence(n, rows, whole)).is_err() {
                 return end();
             }
