@@ -436,7 +436,34 @@ pub fn commit_guarded_classes(
     classes: &BTreeMap<Id, Size>,
     timed: &Defaults,
 ) -> Result<Committed, Refused> {
+    commit_guarded_classes_with(
+        live,
+        minter,
+        planned,
+        bodies,
+        at,
+        structure,
+        classes,
+        timed,
+        |_, _| Ok(()),
+    )
+}
+
+/// [`commit_guarded_classes`] with a final check of the actual effects after freshness, body and overlap checks.
+#[allow(clippy::too_many_arguments)]
+pub fn commit_guarded_classes_with(
+    live: &mut Replica,
+    minter: &mut Minter,
+    planned: &Planned,
+    bodies: &[Who],
+    at: Micros,
+    structure: &Structure,
+    classes: &BTreeMap<Id, Size>,
+    timed: &Defaults,
+    judge: impl FnOnce(&Replica, &[Effect]) -> Result<(), Refused>,
+) -> Result<Committed, Refused> {
     let (names, effects) = guarded(live, minter, planned, bodies, at, structure, classes, timed)?;
+    judge(live, &effects)?;
     let part = write_guarded(live, &effects, structure).map_err(|r| refused(r.name, r.detail))?;
     Ok(Committed { part, names })
 }
@@ -456,7 +483,34 @@ pub fn check_guarded_classes(
     classes: &BTreeMap<Id, Size>,
     timed: &Defaults,
 ) -> Result<(), Refused> {
+    check_guarded_classes_with(
+        live,
+        minter,
+        planned,
+        bodies,
+        at,
+        structure,
+        classes,
+        timed,
+        |_, _| Ok(()),
+    )
+}
+
+/// [`check_guarded_classes`] with a final check of the actual effects after freshness, body and overlap checks.
+#[allow(clippy::too_many_arguments)]
+pub fn check_guarded_classes_with(
+    live: &Replica,
+    minter: &mut Minter,
+    planned: &Planned,
+    bodies: &[Who],
+    at: Micros,
+    structure: &Structure,
+    classes: &BTreeMap<Id, Size>,
+    timed: &Defaults,
+    judge: impl FnOnce(&Replica, &[Effect]) -> Result<(), Refused>,
+) -> Result<(), Refused> {
     let (_, effects) = guarded(live, minter, planned, bodies, at, structure, classes, timed)?;
+    judge(live, &effects)?;
     crate::commit::check_guarded(live, &effects, structure).map_err(|r| refused(r.name, r.detail))
 }
 
