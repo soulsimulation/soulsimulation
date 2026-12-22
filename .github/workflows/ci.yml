@@ -432,6 +432,10 @@ jobs:
               read -ra files <<< "$TESTS"
               PATH="$(bash .github/scripts/install-caddy.sh):$PATH"; export PATH # as the launcher legs (#7684)
               echo "launcher-fast: ${#files[@]} files"
+              # A change to the release probe brings its full Chromium test into this leg (#9426).
+              if [[ " ${files[*]} " == *" tools/world-launcher/deploy/release-probe.test.mjs "* ]]; then
+                pnpm --filter @souls/web exec playwright install chromium
+              fi
               timeout 600 node --test --test-concurrency=1 "${files[@]}"
               ;;
             ops-tools)
