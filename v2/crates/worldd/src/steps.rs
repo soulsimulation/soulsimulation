@@ -4336,6 +4336,48 @@ mod station_tests {
     use replica::rules::json::parse;
 
     #[test]
+    fn i9379_side_places_expire_on_either_join_the_seat_or_the_map() {
+        // The turning fixture supplies a real slotted part, ground, two
+        // joins and controller positions. An approach remembers all four.
+        let (e, tree, c, mut a) = super::super::turning::support_tests::fixture(None, 400_000);
+        let crew = a.target.unwrap();
+        let k = &e.carries[&crew];
+        let mut hands = e.activities.members(crew).unwrap().to_vec();
+        let h = tree.handle(k.board).unwrap();
+        let g = tree.handle(k.ground).unwrap();
+        let w = sim::ground::scene::xform_to(&tree, h, g).unwrap();
+        let joins = [0, 1].map(|i| (hands[i].body, hands[i].intent));
+        let mut feet = joins.map(|(b, _)| (b, stands(&c, b).unwrap().1));
+        let mut side = TakeSide {
+            plan: crew,
+            part: k.board,
+            ground: k.ground,
+            pose: (w.pos, w.rot),
+            slot: tree.node(h).unwrap().slot().unwrap(),
+            version: 6,
+            joins,
+            goals: feet.map(|(_, p)| p),
+        };
+        assert!(side.matches(&tree, k.board, k.ground, &hands, 6));
+        assert!(!side.arrived(&a, feet));
+        a.id = hands[0].intent;
+        assert!(side.arrived(&a, feet));
+        feet[1].1.z += skills::route::ON_SPOT + 1;
+        assert!(!side.arrived(&a, feet));
+        assert!(!side.matches(&tree, k.board, k.ground, &hands, 7));
+        for i in 0..2 {
+            hands[i].intent = crew;
+            assert!(!side.matches(&tree, k.board, k.ground, &hands, 6));
+            hands[i].intent = joins[i].1;
+        }
+        side.slot += 1;
+        assert!(!side.matches(&tree, k.board, k.ground, &hands, 6));
+        side.slot -= 1;
+        side.pose.0.y += 1;
+        assert!(!side.matches(&tree, k.board, k.ground, &hands, 6));
+    }
+
+    #[test]
     fn joined_clearance_does_not_take_a_claimed_empty_hand() {
         use replica::bodies::{Body, Class, Family, Resource, SkillShape, Want};
         let name = |n: &str| Name::new(n).unwrap();
@@ -6328,9 +6370,20 @@ impl TakeSide {
         ground: Id,
         hands: &[Member],
     ) -> bool {
+        self.matches(tree, stock, ground, hands, town.versions.of(ground))
+            && self.joins.iter().zip(self.goals).all(|(&(id, _), p)| {
+                c.body(id).is_some_and(|m| {
+                    m.pose.frame.node == ground
+                        && m.pose.frame.slot.is_none()
+                        && town.walk_spot(m, ground, p) == Some(p)
+                })
+            })
+    }
+
+    fn matches(&self, tree: &Tree, stock: Id, ground: Id, hands: &[Member], version: u64) -> bool {
         if stock != self.part
             || ground != self.ground
-            || town.versions.of(ground) != self.version
+            || version != self.version
             || !hands.iter().map(|m| (m.body, m.intent)).eq(self.joins)
         {
             return false;
@@ -6341,13 +6394,6 @@ impl TakeSide {
         tree.node(h)
             .is_some_and(|n| n.parent() == Some(self.plan) && n.slot() == Some(self.slot))
             && sim::ground::scene::xform_to(tree, h, g).is_ok_and(|w| (w.pos, w.rot) == self.pose)
-            && self.joins.iter().zip(self.goals).all(|(&(id, _), p)| {
-                c.body(id).is_some_and(|m| {
-                    m.pose.frame.node == ground
-                        && m.pose.frame.slot.is_none()
-                        && town.walk_spot(m, ground, p) == Some(p)
-                })
-            })
     }
 }
 
@@ -6755,7 +6801,9 @@ impl Engine {
                 reach: b.slots.reach_of(body),
             })
         };
-        let (fx, _) = installed(tree, &self.loads, ground, stock)?;
+        // If no two feet can stand here, there is no load sweep to judge.
+        // Otherwise share this one scene across the candidate legs.
+        let scene = std::cell::OnceCell::new();
         let check = |side| {
             let pair = crate::assembly::Crew {
                 front: stood(front.body, hi, side)?,
@@ -6780,6 +6828,9 @@ impl Engine {
                 .ok()?;
             let held = load.held_at(slot.0, slot.1).ok()?;
             let floor = t.to.0.y - held.carried;
+            let (fx, _) = scene
+                .get_or_init(|| installed(tree, &self.loads, ground, stock))
+                .as_ref()?;
             let fixed = fx.seen_from(floor);
             let ends = [(front.body, feet.0), (back.body, feet.1)];
             let way = sim::assembly::out(&sim::assembly::Ask {
