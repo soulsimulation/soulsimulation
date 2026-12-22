@@ -1097,6 +1097,33 @@ pub(crate) mod support_tests {
             preview
                 .commit(&e.header, &part(&e.header, &effects), &rules)
                 .unwrap();
+            let moves=effects.iter().any(|eff|matches!(&eff.body,Body::Changes(cs) if matches!(cs[0].change,Change::Reparent{..})));
+            let unrelated=effects.iter().any(|eff|matches!(&eff.body,Body::Changes(cs) if matches!(cs[0].change,Change::Set{field:901,..})));
+            if moves || unrelated {
+                let mut samples=[Vec::new(),Vec::new()];
+                let mut accepted=true;
+                for i in 0..1001 {
+                   for j in 0..2 {
+                      let probe=(i+j)%2;
+                      let mut live=tree.frozen();
+                      let now=std::time::Instant::now();
+                      let mut write=true;
+                      if probe==1 && e.active_loads() && super::super::changes_material(&effects) {
+                          let mut copy=live.frozen();
+                          copy.commit(&e.header,&part(&e.header,&effects),&rules).unwrap();
+                          write=e.clear_of_loads(&live,&copy,&effects).is_ok();
+                          accepted=write;
+                      }
+                      if write{live.commit(&e.header,&part(&e.header,&effects),&rules).unwrap();}
+                      samples[probe].push(now.elapsed().as_nanos());
+                      std::hint::black_box(live);
+                   }
+                }
+                for (probe,v) in samples.iter_mut().enumerate(){
+                  v.sort_unstable();
+                  println!("PAIRED changes={} unrelated={unrelated} accepted={accepted} probe={probe} p50={} p95={} max={}",effects.len(),v[500],v[950],v[1000]);
+                }
+            }
             let clear = e.clear_of_loads(tree, &preview, &effects);
             (preview, clear)
         };
@@ -1147,6 +1174,7 @@ pub(crate) mod support_tests {
             "carry.occupied"
         );
         build(&near, vec![moved(5_000_000)]).1.unwrap();
+        build(&far, vec![Change::Set{node:child,field:901,to:Value::Uint(42),by:None}]).1.unwrap();
         build(&near, vec![Change::Remove { node: parent }])
             .1
             .unwrap();
