@@ -8335,6 +8335,7 @@ impl Clock {
             );
             if let (Some(m), Some(from), true) = (&self.measures, from, builds) {
                 m.builds.record(measures::worked_us().saturating_sub(from));
+                crate::assembly::search::report();
                 if let Some(turns) = m.test_turns.get()
                     && let Some(crew) = e.build_turn(now)
                 {

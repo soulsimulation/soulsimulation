@@ -5143,11 +5143,19 @@ impl Engine {
                     // height, its body of its own size class's radius (#7584). #9172: a seated part is its own boxes
                     // there ([`installed`]), so a carrier walks on between the posts of an open one.
                     let walk = |t: &Tree, body: Id, a: Vec3, b: Vec3| {
-                        record.walk(a, b, Some(class_radius(bodies, body) * 1000));
-                        walkable(body, a, b)
-                            && installed_at(t).is_some_and(|(fx, _)| {
-                                walks_beside(fx, a, b, class_radius(bodies, body))
-                            })
+                        let early = !crate::assembly::search::LATE.with(|p| *p);
+                        if early {
+                            record.walk(a, b, Some(class_radius(bodies, body) * 1000));
+                        }
+                        if !walkable(body, a, b) {
+                            return false;
+                        }
+                        if !early {
+                            record.walk(a, b, Some(class_radius(bodies, body) * 1000));
+                        }
+                        installed_at(t).is_some_and(|(fx, _)| {
+                            walks_beside(fx, a, b, class_radius(bodies, body))
+                        })
                     };
                     let radius = |b: Id| class_radius(bodies, b);
                     // #9131: the members apart from the crew, each where it stands in the carry's frame, and the
@@ -5244,8 +5252,20 @@ impl Engine {
                         floor,
                         sizes: &|body| (bodies.build(body).map(|b| b.size), bodies.carried(body)),
                         surface: &|size| town.surfaces_for(size)?.get(&ground),
-                        fixed: &|t| geometry(t).as_ref(),
-                        installed: &|t| installed_at(t).map(|v| &v.0),
+                        fixed: &|t| {
+                            let _m = fixed
+                                .get()
+                                .is_none()
+                                .then(|| crate::assembly::search::source(5));
+                            geometry(t).as_ref()
+                        },
+                        installed: &|t| {
+                            let _m = material
+                                .get()
+                                .is_none()
+                                .then(|| crate::assembly::search::source(6));
+                            installed_at(t).map(|v| &v.0)
+                        },
                     };
                     let put = asm.put_in(
                         &mut tree,

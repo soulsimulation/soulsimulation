@@ -235,6 +235,7 @@ impl Evidence {
             return false;
         }
         if let Some(b) = a.ground.0 {
+            let _m = source(0);
             for (i, &(size, _)) in c.request.sizes.iter().enumerate() {
                 let Some(size) = size else {
                     return false;
@@ -258,6 +259,7 @@ impl Evidence {
             }
         }
         if a.installed.0.is_some() {
+            let _m = source(1);
             let Some(now) = (w.installed)(c.tree) else {
                 return false;
             };
@@ -271,6 +273,7 @@ impl Evidence {
             }
         }
         if a.bearing.0.is_some() || a.sweep.0.is_some() {
+            let _m = source(2);
             let Some(now) = (w.fixed)(c.tree) else {
                 return false;
             };
@@ -291,6 +294,7 @@ impl Evidence {
             }
         }
         if a.site_boxes {
+            let _m = source(3);
             let Some(now) = (c.site_boxes)() else {
                 return false;
             };
@@ -299,6 +303,7 @@ impl Evidence {
             }
         }
         if a.loose.0.is_some() {
+            let _m = source(4);
             // A change outside the walk can still make a multi-box object movable or fill its first slot.
             let current = (c.things)();
             return extend(&mut self.things, &mut self.area.loose, a.loose, |b| {
@@ -337,4 +342,32 @@ fn i9342_extension_preserves_the_old_reads_or_abandons_reuse() {
         Region(Some([2, 0, MAX_BOXES as i64, 0])),
         |b| b[0]..=b[2]
     ));
+}
+
+thread_local! {
+    static TIMES:Cell<[(usize,u128);8]>=const{Cell::new([(0,0);8])};
+    pub(crate) static LATE:bool=std::env::var("WHEN").as_deref()==Ok("late");
+}
+pub(crate) struct Phase(usize, std::time::Instant);
+pub(crate) fn source(k: usize) -> Phase {
+    Phase(k, std::time::Instant::now())
+}
+impl Drop for Phase {
+    fn drop(&mut self) {
+        let ns = self.1.elapsed().as_nanos();
+        TIMES.with(|times| {
+            let mut t = times.get();
+            t[self.0].0 += 1;
+            t[self.0].1 += ns;
+            times.set(t);
+        });
+    }
+}
+pub(crate) fn report() {
+    TIMES.with(|times| {
+        let t = times.replace([(0, 0); 8]);
+        if t.iter().any(|u| u.0 > 0) {
+            eprintln!("PHASE {t:?}");
+        }
+    });
 }
