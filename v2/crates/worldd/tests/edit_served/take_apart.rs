@@ -913,12 +913,13 @@ fn i9353_the_opening_end_must_be_clear_before_the_beam_can_move() {
     let here = where_is(&y.w, part);
     let joined = joints_at(&y.w, part);
     assert!(joined > 0);
-    pass(&y.w, Duration::from_secs(30));
+    pass(&y.w, Duration::from_secs(43));
     println!("blocked: {}", y.seen());
     assert_eq!(where_is(&y.w, part), here);
     assert_eq!(joints_at(&y.w, part), joined);
     let wait = super::teardown::build_says(&y.w, y.apart).expect("the blocked approach is stated");
     println!("blocked approach {wait}");
+    assert!(wait.contains("80:0 is in the way"), "{wait}");
     walk_all(
         &mut y.hands,
         y.w.ground,
