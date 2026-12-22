@@ -1149,6 +1149,17 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     while !all.iter().all(|k| answered(&hands[*k])) && world_tick(&w) - from < LEAVE_MOST {
         pass(&w, Duration::from_millis(250));
     }
+    for (&id,group) in &carriers {
+        let copy=served_copy(&w).0;
+        let t=copy.tree();
+        eprintln!("CHECK original post {} group {} child {} holds {:?}",id.counter(),group.len(),t.handle(id).is_some(),worldd::engine::holds_on(t,id).map(|h|h.phase));
+    }
+    for (key,stock) in &ids {
+        if *key>1 && *key <16 {
+            let (parent,slot,p)=where_is(&w,*stock);
+            eprintln!("CHECK original post {key} item {} parent {:?} slot {:?} position {p:?}",stock.counter(),parent.map(|p|p.counter()),slot);
+        }
+    }
     for k in all {
         if !answered(&hands[k]) {
             row.faults.push(format!("Soul {k}'s leave has no answer"));

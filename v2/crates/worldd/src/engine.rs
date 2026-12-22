@@ -4947,6 +4947,32 @@ impl Engine {
                 let carried = (activity != request)
                     .then(|| self.carried_way(&tree, activity))
                     .flatten();
+                if let Some(k) = self.carries.get(&activity)
+                    && self.activities.members(activity).is_some_and(|m|m.len()>=2)
+                {
+                    let ordered=by_holders(&tree,activity,self.activities.members(activity).unwrap());
+                    let g=k.ground;
+                    let feet=|i:usize| stands_on(&tree,c,g,ordered[i].body).unwrap();
+                    let (f,b)=(feet(0),feet(1));
+                    let contacts=self.reaches(&tree,c,slots,activity);
+                    let fixed=Fixed::of(&tree,g).unwrap();
+                    let points=self.slot_points();
+                    let places=carry_room::PlacesNow{points:&*points,now};
+                    let bodies=|q:&sim::activity::carry::Quad|under(c,&tree,(g,(f.y+b.y)/2),q,&[],places);
+                    let rests=|q:&sim::activity::carry::Quad,band:[i64;2]| crate::setdown::landing_blockers(&tree,(&self.entries,now),c,g,q,band).is_ok_and(|v|v.is_empty());
+                    let d=k.near_asides(&fixed,bodies,rests,200).unwrap_or_default();
+                    let all=k.clear_asides(None,&fixed,bodies,rests,200).unwrap_or_default();
+                    eprintln!("CHECK original leave {now} a={} b={} load={} feet {f:?} {b:?} at {:?} track {:?} near {} full {} holds {}",activity.counter(),a.body.counter(),k.board.counter(),k.node_at(f,b),k.track.last(),d.len(),all.len(),contacts.len());
+                    for shift in std::iter::once([0,0]).chain(all.into_iter().take(10)) {
+                        let mut p=k.planning_copy();
+                        let rr=p.set_down_by(&tree,now,g,(f,b),Some((a.id,a.soul)),a.id,shift);
+                        if let Some(h)=p.hoist {
+                            let across=(Vec3::new(h.to.0.x,h.from.0.y,h.to.0.z),h.from.1);
+                            let reaches=[h.from,across,h.to].map(|pose|crate::assembly::out_of_reach(&contacts,pose).map_err(|r|r.name));
+                            eprintln!("CHECK original shift {shift:?} versus {rr:?} reach {reaches:?} to {:?}",h.to);
+                        }else{eprintln!("CHECK original shift {shift:?} versus {rr:?}");}
+                    }
+                }
                 self.carrier_leaves(
                     c,
                     &mut tree,
@@ -6909,6 +6935,7 @@ impl Engine {
             });
             match judged {
                 Ok(Judged::Clear) | Err(_) => {
+                    eprintln!("CHECK original accepted {now} place {place:?}");
                     if let Some(d) = place {
                         self.say_waiting(
                             tree,
