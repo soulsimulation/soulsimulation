@@ -218,6 +218,23 @@ mod tests {
         };
         put(&mut c, a, 1_350_000, 0);
         put(&mut c, b, -1_350_000, 0);
+        // The turn fixture links its crew without starting it. Here both
+        // people must really own the activity before either can leave.
+        e.activities.next = tree.next();
+        e.activities
+            .start(
+                &mut tree,
+                &mut c,
+                sim::activity::Ask {
+                    at: 5_010_000,
+                    soul: act.soul,
+                    intent: act.id,
+                },
+                key,
+            )
+            .unwrap();
+        assert_eq!(e.activities.holder(a), Some(key));
+        assert_eq!(e.activities.holder(b), Some(key));
         carry.load.middle.y = 20_000;
         carry.load.half = Vec3::new(1_200_000, 20_000, 100_000);
         carry.held = Some((Vec3::ZERO, Quat::IDENTITY));
