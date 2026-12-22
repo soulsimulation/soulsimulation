@@ -317,8 +317,17 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
         let end = y.hands[0].act("carry:set-down", crew, BTreeMap::new());
         assert_eq!(end.kind, 1, "{end:?}");
         // The answer can precede the last sample and the map transfer.
-        pass(&y.w, Duration::from_secs(3));
+        for _ in 0..30 {
+            if where_is(&y.w, stock).0 == Some(y.w.ground) {
+                break;
+            }
+            pass(&y.w, Duration::from_millis(100));
+        }
         assert_eq!(where_is(&y.w, stock).0, Some(y.w.ground));
+        pass(&y.w, Duration::from_millis(100));
+        let answers = super::lowering::retirement_answers(&y.w, &y.hands[0]);
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0].kind, 1);
         return;
     }
 
