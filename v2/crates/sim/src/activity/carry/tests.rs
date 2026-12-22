@@ -4306,7 +4306,7 @@ mod on_its_own_floor {
         assert!(!b.release_borne(&fixed, here));
         let shifted = Some(((Vec3::new(-1000, at.y, 0), q), Some(UP)));
         assert!(b.release_borne(&fixed, shifted));
-        let options = |blocked| {
+        let options = |blocked: bool| {
             b.clear_aside(
                 here,
                 &fixed,
