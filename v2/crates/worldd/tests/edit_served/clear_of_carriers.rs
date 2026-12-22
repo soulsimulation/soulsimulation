@@ -399,6 +399,23 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How, refused: b
             }
         }
         assert!(!deeper, "lifted through a carrier");
+        if tag == "i9383-beam" {
+            let tick = world_tick(&y.w);
+            y.hands.clear();
+            let _ = y._s.child.kill();
+            let _ = y._s.child.wait();
+            y._s = super::super::member_part::restart_on_time(&y.w, tick);
+            y._s.line("listening ", 120);
+            std::thread::sleep(Duration::from_secs(3));
+            let (parent, slot, at) = where_is(&y.w, stock);
+            eprintln!(
+                "CHECK restart {:?} {:?} {:?} orig {:?}",
+                parent.map(replica::world_model::show),
+                slot,
+                at,
+                lay.pos
+            );
+        }
         return;
     }
 
@@ -680,5 +697,18 @@ fn i9383_beam_near() {
         }),
         How::Lift,
         false,
+    );
+}
+#[test]
+fn i9383_edge_refused() {
+    released(
+        "i9383-edge-refused",
+        true,
+        Some(Beside {
+            stand: [[640, -1685], [640, 1685]],
+            small: false,
+        }),
+        How::Lift,
+        true,
     );
 }
