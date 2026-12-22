@@ -623,6 +623,7 @@ impl Bay {
                 "Souls 3 and 4 to a 2x4's ends",
             );
             self.unseat_and_let_go((2, 3), c, self.joists[k], &format!("2x4 j{}", k + 2));
+            println!("J2 released {} {:?} tick {}",show(self.joists[k]),where_is(&self.w,self.joists[k]),super::world_tick(&self.w));
         }
         self.clear(&[2, 3]);
     }
@@ -2445,4 +2446,29 @@ fn teardown_without_the_deck_by_intents_and_every_part_back_on_its_pile() {
         );
         assert_eq!(crews_on(&k.w, part).0, 0, "{} held by nobody", show(part));
     }
+}
+
+/// The last member retires during the diagnostic unseat of j3.
+/// Neither supporting beam may gain an embedded loose joist.
+#[test]
+fn i9357_last_retirement_during_unchecked_unseat(){
+    let(mut k,_) = Bay::down_to("td3-last",3);
+    let pair=(2,3);
+    let c=k.crew_at(pair,(1082,JOISTS_Z[2]),"to j4");
+    k.unseat_and_let_go(pair,c,k.joists[2],"j4");
+    let c=k.crew_at(pair,(1082,JOISTS_Z[1]),"to j3");
+    let j3=k.joists[1];
+    let got=k.act(2,"part:unseat",c,j3);
+    k.ok(got,"j3 unseated");
+    assert_eq!(where_is(&k.w,j3).0,Some(c));
+    k.leave(2,c);
+    let tick=world_tick(&k.w);
+    k.hands[3].send_to(answers::LEAVE,None,BTreeMap::new());
+    let got=socket_end(&mut k.hands[3].s);
+    assert_eq!(got.kind,1,"last retirement: {got:?}");
+    assert_eq!(world_tick(&k.w),tick+1);
+    let (on,slot,p)=where_is(&k.w,j3);
+    println!("J2 forced j3 {p:?} tick {tick}");
+    assert_eq!((on,slot),(Some(k.w.ground),None));
+    assert!(p.y+89_000<=1_800_000 || p.y>=1_902_000,"j3 left in the high beams at {p:?}");
 }
