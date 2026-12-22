@@ -2636,9 +2636,51 @@ fn i9352_a_restarted_slide_keeps_the_receiver_through_transfer() {
     );
     let stands = [front, receiver].map(|body| super::deck::body_on(&k.w, body));
     assert_eq!((stands[0].0, stands[1].0), (k.w.ground, deck));
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut recorder = std::process::Command::new("node")
+        .arg("tools/playtest/return.browser.mjs")
+        .current_dir(repo)
+        .env("SCENES", &k.w.dir)
+        .spawn()
+        .unwrap();
+    for _ in 0..120 {
+        if k.w.dir.join("ready").exists() || recorder.try_wait().unwrap().is_some() {
+            break;
+        }
+
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    assert!(k.w.dir.join("ready").exists(), "the camera started");
     k.s = super::deck_kinds::member_part::restart_on_time(&k.w, tick);
     k.s.line("listening ", 120);
     std::thread::sleep(Duration::from_secs(10));
+    let mut rest = None;
+    let mut last_tick = tick;
+    for p in logged_all(&k.w).into_iter().skip(first) {
+        if let Some(Value::Uint(t)) = p.rest.get(&answers::TICK) {
+            last_tick = *t as i64;
+        }
+        for ev in p.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+            if ev.name.as_str() == GRIPS && ev.fields.get(&1) == Some(&c.to_value()) {
+                let g = Holds::read(&Value::Map(ev.fields.clone())).unwrap();
+                println!("REAL CONTACT {last_tick} {g:?}");
+                if g.phase == "souls:released" {
+                    rest = Some(last_tick);
+                }
+            }
+        }
+    }
+    for name in names {
+        let x = part_pose(&k.w, k.nodes[name]);
+        println!("FINAL {name} {:?} {:?}", x.pos, x.rot);
+    }
+    println!("CLOCK {tick} to {last_tick} via {rest:?}");
+    std::fs::write(
+        k.w.dir.join("done"),
+        format!("[{},{}]", tick - 2, rest.unwrap() + 17),
+    )
+    .unwrap();
+    assert!(recorder.wait().unwrap().success());
     k.s.child.kill().unwrap();
     k.s.child.wait().unwrap();
     let mut one = false;

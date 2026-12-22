@@ -935,6 +935,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       const t = takesOf(context.current.sim);
       const arr = t?.chunks ?? null, key = `${arr?.length ?? 0}:${(arr?.at(-1) as { toTick?: number } | undefined)?.toTick ?? ''}`;
       if (arr !== liveArr || key !== liveKey) { liveArr = arr; liveKey = key; live = validChunks(arr).filter((c) => c.fromTick <= (t?.serverTick ?? Infinity)); } // a restarted server starts its ticks again
+      const collected=((window as any).__trialLive??=new Map());
+      for (const c of live) collected.set(c.fromTick,c);
       return live;
     };
     const goLive = () => { past.current = null; liveClock.reset(); setMode('live'); setNote(null); };
@@ -1010,6 +1012,10 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
         chunks = liveList;
         const at = stepLive(liveClock, real, takesOf(s), chunks, tpsOf(s), performance.now());
         tick = at.tick;
+        if ((window as any).__trialTick) {
+          tick=(window as any).__trialTick;
+          chunks=[...(window as any).__trialLive.values()].sort((a,b)=>a.fromTick-b.fromTick);
+        }
         liveProbe.tick = tick; liveProbe.target = at.target; liveProbe.newest = at.newest;
       }
 
@@ -1087,6 +1093,66 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
           const nativeCarry=carryPageAt(carryAtUs,carryPast?.bodies??nativeBodyEntities(),past.current?carryPast?.parts??null:undefined);
           people.setNativeCarry(nativeCarry?.bodies??{},(id,from,to)=>carryOwnerBetween(id,from,to,carryPast?.bodies??nativeBodyEntities(),past.current?carryPast?.parts??null:undefined));
           const sampled = people.show(local * take.dt, depictedTick * dt,beat,(depictedTick - take.startTick) * take.dt,!eyes&&!shotMode?rigBudget:undefined);
+          if ((window as any).__trialTick) {
+              const w=window as any;
+              w.__trialDrawn={tick:depictedTick,rows:Object.entries(nativeCarry?.bodies??{}).map(([id,g])=>[g.phase,g.grip,g.weight,g.hands,sampled.entities[id]?.p,!!sampled.entities[id]?.state?.nativeCarry]),errors:nativeCarry?.errors,crew:nativeCarry?.observations.map(o=>[o.grips.phase,o.grips.holds.length,o.members?.length])};
+              w.__afterWorld=()=>{
+                const at=w.__trialDrawn;
+                at.skin=[];
+                at.sheets=[];
+                for(const [id,pose] of Object.entries(nativeCarry?.loads??{})){
+                  if(Math.abs(pose.p[1]-1.991)>.04||Math.abs(pose.p[0]-65)>1.5||Math.abs(pose.p[2]+25.45)>1.3)continue;
+                  const layer=entityLayer as any,d=layer.drawn?.get(id);
+                  let m=d?.obj?.matrixWorld;
+                  if(d?.inst){
+                    const pool=layer.instancer?.pools?.get(d.inst),slot=pool?.slots?.get(id);
+                    if(pool&&slot!=null&&pool.meshes[0]){
+                      const mesh=pool.meshes[0],inst=new THREE.Matrix4();mesh.getMatrixAt(slot,inst);
+                      m=mesh.matrixWorld.clone().multiply(inst).multiply(pool.parts[0].local.clone().invert());
+                    }
+                  }
+                  at.sheets.push({id,pose,m:m?.toArray(),shown:d?.shown});
+                }
+                for(const [id,e] of Object.entries(sampled.entities)){
+                  const root=people.bodyObject(id);
+                  if(!root||!e.p||Math.abs(e.p[0]-65.8)>2.4||Math.abs(e.p[2]+25.45)>1.4)continue;
+                  const state:any={id,p:e.p,bones:{},low:{},points:0},g=nativeCarry?.bodies[id],v=new THREE.Vector3();
+                  for(const hand of ['left','right']){
+                    if(people.palmOf(id,hand,v)){
+                      state[hand]=v.toArray();
+                      if(g)state[hand+'Error']=v.distanceTo(new THREE.Vector3(...g.hands[hand]));
+                    }
+                  }
+                  if(g)state.grip=[g.phase,g.grip,g.weight,g.order];
+                  root.traverseVisible((o:any)=>{
+                    if(o.isBone&&/^(Head|Foot[LR]|LowerLeg[LR]|Hips)$/.test(o.name))state.bones[o.name]=o.getWorldPosition(v).toArray();
+                    if(!o.isSkinnedMesh||!o.skeleton?.bones||!o.geometry.attributes.skinIndex)return;
+                    const geom=o.geometry,idx=geom.attributes.skinIndex,wt=geom.attributes.skinWeight;
+                    for(let i=0;i<idx.count;i++){
+                      let k=0;
+                      for(let j=1;j<4;j++)if(wt.getComponent(i,j)>wt.getComponent(i,k))k=j;
+                      const name=o.skeleton.bones[idx.getComponent(i,k)]?.name??'';
+                      o.getVertexPosition(i,v);v.applyMatrix4(o.matrixWorld);
+                      state.points++;
+                      if(!state.top||state.top[1]<v.y)state.top=v.toArray();
+                      if(/^(Toe|Foot|LowerLeg|UpperLeg|Knee)/.test(name)){
+                         if(!state.low[name]||state.low[name][1]>v.y)state.low[name]=v.toArray();
+                      }
+                      if(e.p[1]<1 && v.y>1.79){
+                        for(const {id,m} of at.sheets){
+                          if(!m)continue;
+                          const q=v.clone().applyMatrix4(new THREE.Matrix4().fromArray(m).invert());
+                          if(Math.abs(q.x)>.9145||Math.abs(q.z)>.6095)continue;
+                          const key='under'+id;
+                          if(!state[key]||state[key][1]<q.y)state[key]=q.toArray();
+                        }
+                      }
+                    }
+                  });
+                  at.skin.push(state);
+                }
+              };
+          }
           groundPoses(sampled.entities,records);  // #5775: a new-engine hovering body's pose is at its hover: floaters, labels and the ring start from its ground point
           // #6812: a body in a thing's slot is drawn in that thing's drawn frame (a boat's bob and roll; v2-engine/drawn-frame.ts)
           {const ins=new Set<string>();for(const [id,e] of Object.entries(sampled.entities)){const th=e.state?.seatIn;if(typeof th!=='string')continue;ins.add(th);const sp=e.p as number[],sh=typeof e.state?.seatHeight==='number'?e.state.seatHeight:0,m=entityLayer.drawnMoveAt(th,[sp[0],sp[1]+sh,sp[2]]);if(!m)continue;carryPoint(e.p as number[],m);const h=people.group.getObjectByName(id);if(h)carry(h,m);}entityLayer.carrying(ins);}
@@ -1420,6 +1486,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       if((!holdDraw||warmFrame)&&entityLayer.motionInstancing){fixtureInstances.track(scene);entityLayer.motionInstancer.sync();}  /* PERF-BATCH round 2: moving things and the engine's boats draw as instances */
       if(holdDraw){/* nothing to show yet */}else{
 if(entityBatchEnabled&&entityLayer.active&&entityLayer.freezeSettled)entityLayer.decideCuts(camera);if(batchEnabled)staticBatches.withRender(()=>entityBatchEnabled&&entityBatchDraw?entityBatches.withRender(draw,entityLayer.staticRevision):draw());else if(entityBatchEnabled&&entityBatchDraw)entityBatches.withRender(draw,entityLayer.staticRevision);else draw();if(afterNextDraw){const f=afterNextDraw;afterNextDraw=null;f();}if(posterFrames<2&&earlyPosterShown()&&mount.current?.style.visibility==='visible'&&!mount.current.parentElement?.querySelector('.world-initial-loading')&&++posterFrames===2)requestAnimationFrame(removeEarlyPoster);/* P7d: the early renderer's poster goes once two frames of ours are on screen under it */if(earlyPending&&mount.current?.style.visibility==='visible'&&!mount.current.parentElement?.querySelector('.world-initial-loading')&&--earlyPending===0)requestAnimationFrame(()=>{if(!abort.signal.aborted)earlyArrival.mark();});}  // P7 fix: two frames drawn with nothing covering the canvas, then the next frame (the second is on screen) lifts the card
+      if(!holdDraw&&(window as any).__trialTick)(window as any).__afterWorld?.();
       if(!holdDraw)cameraLog?.frame();  // C03: the frame just drawn
       shadowDetail?.restore();
       waterDetail.restoreUnderwater();
