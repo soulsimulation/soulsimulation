@@ -812,7 +812,8 @@ impl sim::controller::Joint for CarryJoint<'_> {
                         .grips
                         .for_kind(board.kind().as_str())
                         .map_or(&[][..], |v| v.as_slice());
-                    let mut grows=false; let read=std::time::Instant::now();for id in ends {
+                    let mut grows=false;
+                    for id in ends {
                         let pair = path(id)
                             .unwrap()
                             .map(|b| feet_on(live, ground, &b).unwrap());
@@ -840,7 +841,20 @@ impl sim::controller::Joint for CarryJoint<'_> {
                             .minus(pair[1])
                             .unwrap();
                         let reach = (i128::from(v.x).pow(2) + i128::from(v.z).pow(2)).isqrt();
-                        grows|=worse;
+                        thread_local!{static START:std::cell::RefCell<BTreeMap<(Id,Id),i64>>=std::cell::RefCell::new(BTreeMap::new());}
+                        let first=START.with(|v|*v.borrow_mut().entry((key,id)).or_insert(before));
+                        grows|=worse || after>first+1000;
+                        if std::env::var_os("BENCH").is_some() && delta!=Vec3::ZERO {
+                            let mut times=[0;31];
+                            for ns in &mut times {
+                                let begin=std::time::Instant::now();
+                                std::hint::black_box(meets(&carry.load,&[next[0],relative],&[previous]).unwrap());
+                                std::hint::black_box(depth(&carry.load,next[1],&current).unwrap());
+                                *ns=begin.elapsed().as_nanos();
+                            }
+                            times.sort_unstable();
+                            eprintln!("DEPTH COST {} {} {}",times[15],times[29],times[30]);
+                        }
 eprintln!("DEPTH PROPOSAL {} {} {} {:?} {:?} {:?} {:?} {:?} {:?} {:?}",carry.board.counter(), id.counter(),at/50_000,pair[0],pair[1],next[0].0,next[1].0,hold.hands,local,v);
 eprintln!(
                             "DEPTH {} {} {} {hands} {before} {after} {worse} {reach} {}",
@@ -854,12 +868,12 @@ eprintln!(
 if grows && std::env::var_os("STOP").is_some() {
 thread_local!{static WAIT: std::cell::Cell<u32>=const{std::cell::Cell::new(0)};}
 let n=WAIT.with(|v|{let n=v.get();v.set(n+1);n});
-if n<8 {
+if std::env::var_os("VETO").is_some() || n<8 {
  eprintln!("DEPTH PAUSE {} {} {}",carry.board.counter(),at/50_000,n);
  return false;
 }
 }
-let _=read;
+
 }
         match joint_step(carry, at, (f, k), fixed) {
             None => {

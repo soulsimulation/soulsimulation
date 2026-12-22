@@ -575,6 +575,12 @@ impl Orders {
         self.ended.get(&body).map(|(i, r)| (*i, r.as_str()))
     }
 
+    pub fn checked_pair(&self, body:Id, order:Id, driver:Driver, leader:Id)->Option<[i64;2]> {
+        let o=self.open.get(&body)?;
+        let What::Follow{leader:actual,at:Some(offset),turn:None,beside:None,..}=o.order.what else{return None};
+        (o.order.intent==order && o.order.sequence==0 && o.driver==driver && !o.paused && actual==leader).then_some(offset)
+    }
+
     /// The open order on `body`, if any.
     pub fn open(&self, body: Id) -> Option<&Order> {
         self.open.get(&body).map(|o| &o.order)
