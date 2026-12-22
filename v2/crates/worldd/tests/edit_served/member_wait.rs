@@ -3713,7 +3713,7 @@ fn twice_on_way(tag: &str, shade: bool, access: PostAccess) {
                                 assert!(!wait.words.contains(&replica::world_model::show(id)));
                                 CLOCKS.lock().unwrap().remove(&w.dir);
                                 CLOCKED.lock().unwrap().remove(socket);
-                                let mut server =
+                                let server =
                                     super::deck_kinds::member_part::restart_on_time(w, tick);
                                 server.line("listening ", 120);
                                 pass(w, Duration::from_millis(100));
