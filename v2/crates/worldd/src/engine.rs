@@ -5038,8 +5038,10 @@ impl Engine {
                     let reach = slots.shared_reach(&[front, back]);
                     // #5067: a carrier may walk beside the part where every step of the straight way is ground its
                     // body stands on, and the world is not carrying it already.
+                    let record = crate::assembly::search::Recording::default();
                     let bodies: &Controller = c;
                     let walkable = |body: Id, a: Vec3, b: Vec3| {
+                        record.walk(a, b, None);
                         !bodies.carried(body) && way_is_ground(bodies, town, ground, body, a, b)
                     };
                     // FOR-FABLE 6: what a feed over the parts it rests on asks of the ground's fixed geometry, read
@@ -5054,6 +5056,7 @@ impl Engine {
                     let clear = |t: &Tree,
                                  a: (Vec3, replica::pose::Quat),
                                  b: (Vec3, replica::pose::Quat)| {
+                        record.load(&load, floor, a, Some(b));
                         match geometry(t) {
                             Some(fx) => sim::activity::carry::node_way(fx, &load, floor, a, b),
                             None => Err(refusal("carry-geometry", show(ground))),
@@ -5122,6 +5125,7 @@ impl Engine {
                             .is_err_and(|r| r.name == crate::assembly::WAY_BLOCKED)
                     };
                     let bears = |t: &Tree, at: (Vec3, replica::pose::Quat)| {
+                        record.load(&load, floor, at, None);
                         geometry(t).as_ref().is_some_and(|fx| {
                             sim::activity::carry::node_bears(fx, &load, floor, at).unwrap_or(false)
                         })
@@ -5130,6 +5134,7 @@ impl Engine {
                     // height, its body of its own size class's radius (#7584). #9172: a seated part is its own boxes
                     // there ([`installed`]), so a carrier walks on between the posts of an open one.
                     let walk = |t: &Tree, body: Id, a: Vec3, b: Vec3| {
+                        record.walk(a, b, Some(class_radius(bodies, body) * 1000));
                         walkable(body, a, b)
                             && installed_at(t).is_some_and(|(fx, _)| {
                                 walks_beside(fx, a, b, class_radius(bodies, body))
@@ -5221,7 +5226,16 @@ impl Engine {
                             Some(carry.place_from_node(p).map(|o| (m.body, o)))
                         })
                         .collect::<Result<_, _>>()?;
-                    let put = asm.put(
+                    let world = crate::assembly::search::World {
+                        record: &record,
+                        load,
+                        floor,
+                        sizes: &|body| (bodies.build(body).map(|b| b.size), bodies.carried(body)),
+                        surface: &|size| town.surfaces_for(size)?.get(&ground),
+                        fixed: &|t| geometry(t).as_ref(),
+                        installed: &|t| installed_at(t).map(|v| &v.0),
+                    };
+                    let put = asm.put_in(
                         &mut tree,
                         &self.activities,
                         &self.mint,
@@ -5239,6 +5253,7 @@ impl Engine {
                         &walkable,
                         Some(&feed),
                         &around,
+                        Some(&world),
                     );
                     asm.put_ended(activity, put.as_ref().err().map(|r| r.name));
                     let (effects, walks) = put?;
