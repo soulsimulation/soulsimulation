@@ -1025,6 +1025,10 @@ pub struct Engine {
     /// Leaves taken that wait while bodies outside the crew stand where the carry they break off would set its load
     /// down (#7250), by intent: the crew.
     leave_waits: BTreeMap<Id, Id>,
+    /// Earliest retry of a refused direct set-down, by original leave.
+    departure_retry: BTreeMap<Id, Micros>,
+    /// When to tell each departing carrier that its request still waits for a safe rest.
+    departure_notice: BTreeMap<Id, Micros>,
     /// #6034: each crew's way with room for its part, those asked since the last call to [`Engine::routes_asked`], how
     /// many were ever asked, and whether nobody searches them (the way thread is gone).
     routes: route::Routes,
@@ -3839,6 +3843,8 @@ impl Engine {
             stance_face: BTreeMap::new(),
             held: BTreeMap::new(),
             leave_waits: BTreeMap::new(),
+            departure_notice: BTreeMap::new(),
+            departure_retry: BTreeMap::new(),
             routes: BTreeMap::new(),
             routes_asked: Vec::new(),
             ways_judged: BTreeMap::new(),
@@ -4940,12 +4946,18 @@ impl Engine {
                     self.collect(Some((a.id, a.soul)));
                     return Ok(());
                 }
+                if self.joined_leave(&tree, activity, a) {
+                    return self.holder_leave_step(live, c, slots, town, activity, a, None, now);
+                }
                 self.leave_waits.remove(&a.id);
                 self.waiting_said.remove(&activity);
                 let said = self.activities.stream.len();
                 // #9201: what the leaver of a joined build's crew carried, and where it goes, as the leave finds them.
                 let carried = (activity != request)
-                    .then(|| self.carried_way(&tree, activity))
+                    .then(|| {
+                        self.carried_way(&tree, activity)
+                            .or_else(|| self.released_way(&tree, activity, a))
+                    })
                     .flatten();
                 self.carrier_leaves(
                     c,
@@ -7689,13 +7701,21 @@ impl Engine {
     fn rider_before_departure(&mut self, tr: &mut Tree, c: &Controller, activity: Id, now: Micros) {
         if let Some(i) = self.riding.iter().position(|(a, _)| *a == activity) {
             let (_, load) = self.riding.remove(i);
-            self.resume_rider(tr, c, activity, load, now);
+            self.resume_rider(tr, c, activity, load, now, None);
         }
     }
 
     /// Recover from the actual slot and start the ordinary restart
     /// release. This takes no motion sample.
-    fn resume_rider(&mut self, tr: &mut Tree, c: &Controller, activity: Id, load: Id, now: Micros) {
+    fn resume_rider(
+        &mut self,
+        tr: &mut Tree,
+        c: &Controller,
+        activity: Id,
+        load: Id,
+        now: Micros,
+        voluntary: Option<&Slots>,
+    ) {
         let found = tr.handle(activity).and_then(|h| tr.node(h)).and_then(|n| {
             Some((
                 n.parent()?,
@@ -7786,6 +7806,15 @@ impl Engine {
         } else if let Some(floor) = floor {
             carry.load = carry.load.at_height(here.0.y, floor);
             carry.check_released_box(tr, &self.entries, here.1);
+        }
+        // A pending joined leave still has its required
+        // carriers. Keep their actual pose and recheck the rest
+        // under them. An incomplete crew uses normal #7270 recovery.
+        if let (Some(floor), Some(slots)) = (floor, voluntary)
+            && self.resume_joined_leave(tr, c, slots, &mut carry, (here, floor), now)
+        {
+            self.carries.insert(activity, carry);
+            return;
         }
         let why = "souls:world-restarted";
         // #7259: never onto a body outside the crew: kept held while one stands there.
@@ -7941,7 +7970,7 @@ impl Engine {
         // 0.135 C3: loads found riding at a restart are set down where their carry last had them.
         for (activity, load) in std::mem::take(&mut self.riding) {
             let tr = tree.get_or_insert_with(|| live.frozen());
-            self.resume_rider(tr, c, activity, load, now);
+            self.resume_rider(tr, c, activity, load, now, Some(slots));
         }
         if !self.carries.is_empty() {
             let tr = tree.get_or_insert_with(|| live.frozen());
