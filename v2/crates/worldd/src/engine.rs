@@ -9760,6 +9760,20 @@ impl Engine {
                             let holding = lifted.carriers(kept.held()?)?;
                             let from = kept.lying(lay)?;
                             let up = Carry::straight_up(from, node);
+                            if std::env::var_os("MEASURE_HANDS").is_some() {
+                                for h in &holding {
+                                    let at = |v| from.0.plus(from.1.rotate(v).unwrap()).unwrap();
+                                    let hands = h.hands.unwrap_or([h.grip; 2]).map(at);
+                                    eprintln!(
+                                        "CHECK hands {} {:?} grip {:?} at {:?} reach {:?}",
+                                        show(h.body),
+                                        h.feet,
+                                        at(h.grip),
+                                        hands,
+                                        hands.map(|p| apart(h.feet, p))
+                                    );
+                                }
+                            }
                             let reached = [from, up]
                                 .iter()
                                 .all(|at| crate::assembly::out_of_reach(&holding, *at).is_ok());

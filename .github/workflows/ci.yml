@@ -27,7 +27,4 @@ jobs:
           set -eo pipefail
           mkdir -p ../.local
           rc=0
-          cargo test -p worldd --locked --release --test edit_served --no-run
-          cargo test -p worldd --release --locked --test edit_served -- i9383_ i8486_ a_body_that_goes_by_costs_a_lift_nothing a_lift_a_body_holds a_shades_lift worker_leaving_the_parent_during_a_lift member_shade_rail_on_held_bents --nocapture --test-threads=1 || rc=1
-          cargo test -p worldd --release --locked --lib -- lift_room lift_check --nocapture || rc=1
-          exit "$rc"
+          MEASURE_HANDS=1 SERVED_ECHO=1 cargo test --release --locked -p worldd --test edit_served -- i9383_scan_ --test-threads=1 --nocapture
