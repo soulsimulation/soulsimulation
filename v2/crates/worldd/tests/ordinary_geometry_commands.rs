@@ -242,6 +242,7 @@ fn controller(load: &Load, walking: bool) -> Controller {
 }
 
 struct World {
+    blobs: Blobs,
     lifts: LiftHistory,
     record_lifts: bool,
     tree: Tree,
@@ -531,6 +532,7 @@ impl World {
             records: vec![],
             assembly,
             crew_name,
+            blobs: Blobs::default(),
             lifts: LiftHistory::default(),
             record_lifts: false,
             pending: vec![],
@@ -740,7 +742,7 @@ impl World {
         self.flush();
     }
     fn checkpoint(&mut self, dir: &Path) {
-        let mut cps = Checkpoints::open(dir, 1, Blobs::default()).unwrap();
+        let mut cps = Checkpoints::open(dir, 1, self.blobs.clone()).unwrap();
         let version = Version {
             lineage: id(1).scope(),
             zone: id(1),
@@ -758,10 +760,17 @@ impl World {
     }
     fn restart(&mut self, dir: &Path, log_from: Option<usize>) {
         let original = self.tree.to_state();
-        let restored = restore(dir).unwrap().unwrap();
+        let restored = if self.record_lifts {
+            worldd::answers::restore(dir)
+        } else {
+            restore(dir)
+        }
+        .unwrap()
+        .unwrap();
         assert!(restored.rejected.is_empty());
         let expected_lifts = self.lifts.clone();
         self.lifts = LiftHistory::read(&restored.root.seed).unwrap();
+        self.blobs = restored.blobs;
         self.tree = restored.tree;
         if let Some(from) = log_from {
             // Reopen the real disk log, validating its record framing/hash chain before replay.
@@ -1542,6 +1551,7 @@ fn working_crew_stops_only_the_joined_walk_and_names_the_obstruction() {
 #[test]
 fn i9359_legacy_interrupted_lifts_return_to_their_original_lay() {
     for spec in std::iter::once(&UPRIGHT).chain(REMAINING.iter()) {
+        let mut reference = BTreeMap::new();
         for (q, mode) in (1..=3).flat_map(|q| (0..=3).map(move |mode| (q, mode))) {
             let mut w = World::new(spec);
             let before = w
@@ -1595,6 +1605,7 @@ fn i9359_legacy_interrupted_lifts_return_to_their_original_lay() {
             if mode != 2 {
                 w.checkpoint(&dir);
             }
+            let count = w.records.len();
             w.restart(&dir, (mode == 2).then_some(from));
             if mode == 3 {
                 for step in 1..=4 {
@@ -1606,6 +1617,17 @@ fn i9359_legacy_interrupted_lifts_return_to_their_original_lay() {
                 w.restart(&again, None);
             }
             w.finish();
+            if mode == 0 {
+                reference.insert(q, (w.records[count..].to_vec(), w.tree.to_state()));
+            } else if mode <= 2 {
+                let (expected, end) = &reference[&q];
+                assert!(
+                    expected == &w.records[count..],
+                    "{} at {q}/4 mode {mode} motion",
+                    spec.label
+                );
+                assert_eq!(*end, w.tree.to_state());
+            }
             assert_eq!(w.lifts, LiftHistory::default());
             let after = w
                 .tree

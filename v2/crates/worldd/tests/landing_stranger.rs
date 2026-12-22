@@ -146,6 +146,15 @@ impl Case {
     }
 
     fn setup(tag: &str, more: impl FnOnce(&Path, String) -> String, short: bool) -> Self {
+        Self::setup_options(tag, more, short, &[])
+    }
+
+    fn setup_options(
+        tag: &str,
+        more: impl FnOnce(&Path, String) -> String,
+        short: bool,
+        options: &[&str],
+    ) -> Self {
         let d = scratch(tag);
         let text = more(&d, facts(&d));
         let nodes = import_eden::load(&text)
@@ -159,7 +168,7 @@ impl Case {
         }
         // #7515: its sockets in a short folder, never under the checkout (`world_child::socket_dir`).
         let socket = world_child::socket_dir(&d.file_name().unwrap().to_string_lossy()).join("s");
-        let process = serve_with(&w, &socket, None);
+        let process = serve_options(&w, &socket, None, &[], options);
         process.line("listening ", 120);
         let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
         let mut c = Self {
@@ -210,6 +219,12 @@ impl Case {
             self.walk(2, Vec3::new(at.x + offset[0], 0, at.z + offset[1]));
             invited.push(body_of(&self.w, self.w.souls[2]).to_value());
         }
+        let crew = self.lift_between(name, invited, side);
+        self.settle();
+        crew
+    }
+
+    fn lift_between(&mut self, name: &str, invited: Vec<Value>, side: bool) -> Id {
         let got = self.hands[0].act(
             "activity:offer",
             self.w.ground,
@@ -231,7 +246,6 @@ impl Case {
             BTreeMap::from([(1, self.nodes[name].to_value())]),
         );
         assert_eq!(got.kind, 1, "lift: {got:?}");
-        self.settle();
         crew
     }
 
@@ -2222,4 +2236,78 @@ fn i9354_the_last_carrier_of_a_rail_leaves_after_release() {
     assert!(members_of(&c.w, crew).is_empty());
     assert_eq!(where_is(&c.w, c.nodes["rail"]).0, Some(c.w.ground));
     departure_rows(&c.w, crew, first, leaver, true);
+}
+
+/// A real checkpoint written after map admission and before the lift
+/// finishes. The served clock must read its own recovery extension.
+#[test]
+fn i9359_an_interrupted_lift_from_a_served_checkpoint() {
+    use worldd::answers::LiftHistory;
+    let entry = include_str!("../../../../content/kinds/construction/rack_upright.json")
+        .replace("mars:rack_upright", "test:crate");
+    let load = sim::activity::carry::Load::of(&json::parse(&entry).unwrap()).unwrap();
+    let mut c = Case::setup_options(
+        "tilt-clock",
+        |d, text| {
+            std::fs::write(d.join("entries/crate.json"), entry).unwrap();
+            let text=text.replace("[[0,0,300,1000,0,0,600,5,0]]","[[-572,0,38,38,0,0,2438,5,0],[572,0,38,38,0,0,2438,5,0],[0,0,534,19,0,0,2438,5,0]]");
+            assert!(text.contains("2438,5,0"));
+            text
+        },
+        false,
+        &["--checkpoint-every", "1"],
+    );
+    let stock = c.nodes["crate"];
+    let source = where_is(&c.w, stock);
+    let [back, front] = load.places();
+    for (i, x) in [(0, front), (1, back)] {
+        c.walk(i, p(x, 6 * M));
+        c.walk(i, p(x, 8 * M));
+    }
+    let back = body_of(&c.w, c.w.souls[1]).to_value();
+    let crew = c.lift_between("crate", vec![back], false);
+    let path = c.w.dir.join("checkpoints");
+    let start = Instant::now();
+    loop {
+        if let Some(r) = answers::restore(&path).unwrap()
+            && LiftHistory::read(&r.root.seed).unwrap() != LiftHistory::default()
+        {
+            assert_eq!(
+                r.tree.node(r.tree.handle(stock).unwrap()).unwrap().parent(),
+                Some(crew)
+            );
+            break;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(3),
+            "the admitted turn must reach the checkpoint writer"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    c.process.take();
+    let saved = answers::restore(&path).unwrap().unwrap();
+    assert!(saved.rejected.is_empty());
+    assert_ne!(
+        LiftHistory::read(&saved.root.seed).unwrap(),
+        LiftHistory::default()
+    );
+    c.restart();
+    let start = Instant::now();
+    while where_is(&c.w, stock).0 == Some(crew) {
+        assert!(
+            start.elapsed() < Duration::from_secs(8),
+            "the recovered lift must reverse"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(where_is(&c.w, stock), source);
+    assert!(
+        logged(&c.w)
+            .iter()
+            .flat_map(|p| &p.effects)
+            .flat_map(|e| e.events.iter().flatten())
+            .any(|e| e.name.as_str() == "souls:carry-track"
+                && e.fields.get(&1) == Some(&crew.to_value())
+                && e.fields.get(&3) == Some(&Value::Text(Name::new("souls:released").unwrap())))
+    );
 }
