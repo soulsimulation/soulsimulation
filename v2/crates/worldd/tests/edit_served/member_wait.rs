@@ -357,6 +357,10 @@ fn i9419_retire_shade_side() {waits("shade-retire-reverse-lift-held", Some((Bloc
 #[test]
 fn i9419_retire_shade_last() {waits("shade-retire-last-lift-held", Some((Blocker::Lift,NOWHERE)));}
 #[test]
+fn i9419_retire_joist_last_back() {waits("member-wait-clears-retire-reverse-last-lift-held", Some((Blocker::Lift,NOWHERE)));}
+#[test]
+fn i9419_retire_shade_last_back() {waits("shade-retire-reverse-last-lift-held", Some((Blocker::Lift,NOWHERE)));}
+#[test]
 fn i9419_retire_joist_last() {waits("member-wait-clears-retire-last-lift-held", Some((Blocker::Lift,NOWHERE)));}
 #[test]
 fn i9419_original_pair_restart() {
@@ -1074,7 +1078,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             report("retired");
             let mut lost=vec![gone];
             if tag.contains("-last-") {
-                for g in initial.holds.iter().skip(1){
+                let mut tail=initial.holds.iter().filter(|g|g.body!=gone).collect::<Vec<_>>(); if tag.contains("-reverse-"){tail.reverse();} for g in tail{
                     let k=bodies.iter().position(|x|*x==g.body).unwrap();
                     crew[k].send_to(answers::LEAVE,None,BTreeMap::new());
                     let reply=socket_end(&mut crew[k].s);
@@ -1093,13 +1097,15 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             let mut transfer=Vec::new();
             for p in logged_all(&w) {
              for e in p.effects {
+              if let Body::Changes(v)=&e.body && e.envelope.at>=start{for r in v{if let Change::Remove{node}=r.change && (lost.contains(&node)||node==child){eprintln!("CHECK removed {tag} {} {} {}",e.envelope.at,e.envelope.sequence,node.counter());}}}
               if let Body::Transfer(replica::effects::TransferRec::Leave{node,pose,..})=&e.body && *node==stock && e.envelope.at>=start && pose.frame.node==w.ground {
+                  eprintln!("CHECK took {tag} {} {} {:?}",e.envelope.at,e.envelope.sequence,pose.support);
                   transfer.push((e.envelope.at,pose.position));
               }
               for v in e.events.iter().flatten() {
                if v.name.as_str()=="souls:carry-grips" && v.fields[&1]==child.to_value(){
                 let h=sim::activity::carry::grips::Holds::read(&Value::Map(v.fields.clone())).unwrap();
-                eprintln!("CHECK release {tag} {} {} {:?}",e.envelope.at,h.phase,h.holds.iter().map(|g|g.body.counter()).collect::<Vec<_>>());
+                eprintln!("CHECK release {tag} {} {} {} {:?}",e.envelope.at,e.envelope.sequence,h.phase,h.holds.iter().map(|g|g.body.counter()).collect::<Vec<_>>());
                 if h.phase==sim::activity::carry::grips::RELEASED{
                     release+=1;
                     if !tag.contains("-last-") {assert_eq!(h.holds,initial.holds.iter().filter(|g|!lost.contains(&g.body)).cloned().collect::<Vec<_>>());}

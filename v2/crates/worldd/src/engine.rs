@@ -7468,7 +7468,27 @@ impl Engine {
         if last && carry.lowering() {
             let t0 = carry.hoist.map_or(now, |h| h.t0);
             self.fixed.remove(&carry.ground);
+            let old=carry.hoist.unwrap();
             let found = self.retirement_rest(c, tree, &mut carry, now, retiring, was_lowering);
+            let h=carry.hoist.unwrap();
+            let n=tree.node(tree.handle(carry.board).unwrap()).unwrap();
+            let from=replica::kinds::solid::now(n.fields(),old.rest.1,old.rest.2).unwrap();
+            let actual=replica::kinds::solid::now(n.fields(),h.rest.1,h.rest.2).unwrap();
+            let mut sweep=Vec::new();
+            for (before,after) in from.iter().zip(&actual){
+                let mut both=after.clone();
+                let pts=before.ring.into_iter().chain(after.ring.into_iter()).collect::<Vec<_>>();
+                let x0=pts.iter().map(|p|p[0]).min().unwrap();
+                let x1=pts.iter().map(|p|p[0]).max().unwrap();
+                let z0=pts.iter().map(|p|p[1]).min().unwrap();
+                let z1=pts.iter().map(|p|p[1]).max().unwrap();
+                both.ring=[[x0,z0],[x1,z0],[x1,z1],[x0,z1]];
+                both.y0=both.y0.min(before.y0);both.y1=both.y1.max(before.y1);
+                sweep.push(both);
+            }
+            let scan=|solids:&[replica::kinds::solid::Solid]|crate::setdown::descent_blockers(tree,(&self.entries,now),c,carry.ground,solids,0).unwrap().iter().map(|i|i.counter()).collect::<Vec<_>>();
+            eprintln!("CHECK final {now} last {} old {:?} dest {:?} found {:?} support {:?} blocked {:?} to {:?} swept {:?}",body.counter(),old.at.0,h.rest.1,found,carry.descent_change(&fixed_seated(tree,&self.loads,carry.ground).unwrap().0),scan(&from),scan(&actual),scan(&sweep));
+            eprintln!("CHECK solids {now} last {} {:?} -> {:?} feet {:?}",body.counter(),from,actual,c.body(body).map(|b|b.pose.position));
             self.probes.remove(&activity);
             let rest = found.map(|r| r.0);
             if rest != Some([0, 0]) {
