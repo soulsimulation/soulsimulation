@@ -116,10 +116,10 @@ impl Carry {
         &self,
         tree: &Tree,
         entries: &Json,
-        seats: &Fixed,
+        installed: &Fixed,
         source: impl Fn(usize) -> Option<Id>,
     ) -> bool {
-        self.seated_material(tree, entries, seats, source)
+        self.seated_material(tree, entries, installed, source)
             .unwrap_or(false)
     }
 
@@ -127,7 +127,7 @@ impl Carry {
         &self,
         tree: &Tree,
         entries: &Json,
-        seats: &Fixed,
+        installed: &Fixed,
         source: impl Fn(usize) -> Option<Id>,
     ) -> Option<bool> {
         let h = self.hoist?;
@@ -180,7 +180,7 @@ impl Carry {
         let mut resting = Vec::new();
         let mut heights = Vec::new();
         let mut through = false;
-        for k in seats.near(bounds(&full)) {
+        for k in installed.near(bounds(&full)) {
             let id = source(k)?;
             if !seen.insert(id) {
                 continue;
