@@ -1756,10 +1756,19 @@ fn test_step() -> Micros {
     0
 }
 
-/// A carrier's follow order in its crew (`souls:follow`, by intent), the front's walk it was made for, whether it
-/// turns, its place from the front (`Keeps::place`), and that place on the plan where the follow ends (#8776: with a
-/// turn, at the turn's end).
-pub(crate) type CarryFollow = (Id, engine::Led, bool, [i64; 2], Id, [i64; 2]);
+/// A standing follow the world generated for the carrier in this crew.
+#[derive(Clone, Copy)]
+pub(crate) struct CarryFollow {
+    pub(crate) order: Id,
+    pub(crate) led: engine::Led,
+    /// Original load. Keeping the order for another straight leg updates
+    /// the walk without making it the authority for another load.
+    pub(crate) board: Id,
+    turned: bool,
+    place: [i64; 2],
+    /// Offset on the plan at the end of the follow, including any turn.
+    end: [i64; 2],
+}
 
 /// #8776: a carrier whose follow ended short of its place (`souls:no-way`, or `souls:follow-lost-place` in a turn), its
 /// crew's front (`front`) standing: it stands and holds.
@@ -10040,7 +10049,7 @@ impl Clock {
                     && self
                         .carry_follows
                         .get(&(a, env.node))
-                        .is_some_and(|v| v.0 == id)
+                        .is_some_and(|v| v.order == id)
                 {
                     env.cause = Cause::Intent(join);
                 }
@@ -10236,7 +10245,7 @@ impl Clock {
                 .copied()
                 .collect();
             for k in crew {
-                let Some((order, ..)) = self.carry_follows.remove(&k) else {
+                let Some(CarryFollow { order, .. }) = self.carry_follows.remove(&k) else {
                     continue;
                 };
                 if let Some(o) = b.orders.open(k.1).filter(|o| o.intent == order) {
@@ -10268,7 +10277,7 @@ impl Clock {
             .copied()
             .collect();
         for k in gone {
-            let Some((order, ..)) = self.carry_follows.remove(&k) else {
+            let Some(CarryFollow { order, .. }) = self.carry_follows.remove(&k) else {
                 continue;
             };
             if let Some(o) = b.orders.open(k.1).filter(|o| o.intent == order) {
@@ -10278,8 +10287,14 @@ impl Clock {
         // An order ended by itself (the carrier's own act took its legs, or it could not keep its place) is forgotten;
         // its carrier is still in the carry. #8776: one that ended because its place could not be reached is waited on.
         let waits = &mut self.carry_waits;
-        self.carry_follows
-            .retain(|&(a, f), (order, led, .., place)| {
+        self.carry_follows.retain(
+            |&(a, f),
+             CarryFollow {
+                 order,
+                 led,
+                 end: place,
+                 ..
+             }| {
                 let open = b.orders.open(f).is_some_and(|o| o.intent == *order);
                 // Stopped early in a turn, its place has swung further from it than a follower keeps up with.
                 let unreached = [skills::close::NO_WAY, skills::close::LOST_PLACE];
@@ -10297,7 +10312,8 @@ impl Clock {
                     waits.insert((a, f), wait);
                 }
                 open
-            });
+            },
+        );
         self.carry_waits.retain(|k, _| keep.contains(k));
         let basis = Version {
             lineage: self.lineage,
@@ -10328,21 +10344,21 @@ impl Clock {
             let mut again = None;
             let (replaces, finish) = match self.carry_follows.get(&(a, walker)).copied() {
                 Some(_) if exact != was_exact => (true, !going),
-                Some((_, prior, turned, ..)) if keep_leg(prior, k.led, turned, going) => continue,
-                Some((_, prior, ..)) if prior.walk == walk => (true, !going),
+                Some(f) if keep_leg(f.led, k.led, f.turned, going) => continue,
+                Some(f) if f.led.walk == walk => (true, !going),
                 // The front's new walk: a turn either way takes the places again; a straight one keeps them, unless
                 // its place from the front is another (#7181: an end stands beyond its place on this walk).
-                Some((order, _, turned, kept, board, end)) => {
+                Some(f) => {
                     // #5373: an order that follows another member (the crew's last leader) is taken again from this
                     // walk's leader.
                     let same = b.orders.open(walker).is_some_and(|o| {
-                        o.intent == order && o.source.target == Some(Target::Node(k.front))
+                        o.intent == f.order && o.source.target == Some(Target::Node(k.front))
                     });
-                    let straight = !turned && k.led.turn.is_none() && kept == k.place;
+                    let straight = !f.turned && k.led.turn.is_none() && f.place == k.place;
                     if same && (!going || straight) {
                         if going {
                             self.carry_follows
-                                .insert((a, walker), (order, k.led, false, kept, board, end));
+                                .insert((a, walker), CarryFollow { led: k.led, ..f });
                         }
                         continue;
                     }
@@ -10447,14 +10463,14 @@ impl Clock {
                     self.carry_waits.remove(&(a, walker));
                     self.carry_follows.insert(
                         (a, walker),
-                        (
-                            id,
-                            k.led,
-                            (turn.is_some() || beyond.is_some()) && !finish,
-                            k.place,
-                            k.board,
-                            ends,
-                        ),
+                        CarryFollow {
+                            order: id,
+                            led: k.led,
+                            turned: (turn.is_some() || beyond.is_some()) && !finish,
+                            place: k.place,
+                            board: k.board,
+                            end: ends,
+                        },
                     );
                 }
                 Err(r) => eprintln!(

@@ -12,9 +12,10 @@ impl CarryJoint<'_> {
     pub(super) fn pair_for(&self, body: Id, order: Id) -> Option<(Id, Id, Id)> {
         let e = &self.e;
         let crew = e.activities.holder(body)?;
-        let &(id, led, _, _, board, _) = self.follows?.get(&(crew, body))?;
-        if id != order
-            || e.carries.get(&crew)?.board != board
+        let f = self.follows?.get(&(crew, body))?;
+        let led = f.led;
+        if f.order != order
+            || e.carries.get(&crew)?.board != f.board
             || led.front == body
             || e.activities.holder(led.front) != Some(crew)
             || e.led.get(&crew) != Some(&led)
