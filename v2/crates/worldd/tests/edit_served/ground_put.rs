@@ -198,6 +198,7 @@ enum ChangeAt {
     NearEnd,
     AtCommit,
     Retire(FinalRest),
+    Pending(FinalRest),
 }
 
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
@@ -247,6 +248,12 @@ fn retirement_answers(w: &Seeded, hand: &Hand) -> Vec<Got> {
 }
 
 fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
+    let pending = matches!(order, ChangeAt::Pending(_));
+    let order = if let ChangeAt::Pending(last) = order {
+        ChangeAt::Retire(last)
+    } else {
+        order
+    };
     let d = scratch(tag);
     // Load both families of parts. The ground itself has no plan or slots.
     let _ = super::super::shade::shade_world(&d, false);
@@ -344,6 +351,9 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
         at.position.z += 600_000;
         at.orientation = Quat::from_yaw_mdeg(90_000).unwrap();
     }
+    if stranger {
+        y.walk(&[(2, (-3200, 0))], "stand on the way to the east");
+    }
     let create = |seq| {
         super::super::member_bay::edit_from(
             &y.w,
@@ -356,22 +366,20 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
     };
 
     if let ChangeAt::Retire(last) = order {
-        if stranger {
-            y.walk(&[(2, (-3200, 0))], "stand on the way to the east");
-        }
         let old = (last == FinalRest::Removed).then(|| create(100));
         let reverse = matches!(last, FinalRest::Commit { reverse: true, .. });
         let first_index = usize::from(reverse);
         let second = 1 - first_index;
         let (mut view, _) = served_copy(&y.w);
         let index = logged_all(&y.w).len();
-        let request = matches!(
-            last,
-            FinalRest::Commit {
-                requested: true,
-                ..
-            }
-        )
+        let request = (pending
+            || matches!(
+                last,
+                FinalRest::Commit {
+                    requested: true,
+                    ..
+                }
+            ))
         .then(|| {
             let mut hand = Hand::new(&socket, &y.w, y.hands[second].soul);
             hand.sequence = y.hands[second].sequence;
@@ -489,7 +497,7 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
         let mut transfers = 0;
         let mut removed = 0;
         let mut waits = 0;
-        for hand in y.hands.iter().take(2).chain(request.iter()) {
+        for hand in y.hands.iter().take(2) {
             let replies = retirement_answers(&y.w, hand);
             assert_eq!(replies.len(), 1, "one terminal reply");
             assert_eq!(replies[0].kind, 1);
@@ -584,6 +592,23 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
                 );
                 assert!(held.y > 102_000);
                 assert_eq!(at, held)
+            }
+        }
+        if let Some(hand) = &request {
+            let replies = retirement_answers(&y.w, hand);
+            assert_eq!(replies.len(), 1, "one terminal request answer");
+            let got = &replies[0];
+            println!("explicit {last:?} {got:?}");
+            if matches!(last, FinalRest::Edge | FinalRest::Pen) {
+                assert_eq!((got.kind, got.reason.as_str()), (2, "act.interrupted"));
+                let outcome = if last == FinalRest::Pen {
+                    "unsupported"
+                } else {
+                    "another place"
+                };
+                assert!(got.detail.contains(outcome));
+            } else {
+                assert_eq!(got.kind, 1);
             }
         }
         return;
@@ -1039,5 +1064,45 @@ fn i9351_last_retire_keeps_the_pen_open() {
         "mars:deck_beam",
         1885,
         ChangeAt::Retire(FinalRest::Stranger { walls: true }),
+    )
+}
+
+#[test]
+fn i9357_pending_last_retire_added() {
+    during_lowering(
+        "last-pending-added",
+        "mars:deck_beam",
+        1885,
+        ChangeAt::Pending(FinalRest::Added),
+    )
+}
+
+#[test]
+fn i9357_pending_last_retire_removed() {
+    during_lowering(
+        "last-pending-removed",
+        "mars:deck_beam",
+        1885,
+        ChangeAt::Pending(FinalRest::Removed),
+    )
+}
+
+#[test]
+fn i9357_pending_last_retire_edge() {
+    during_lowering(
+        "last-pending-edge",
+        "mars:deck_beam",
+        1885,
+        ChangeAt::Pending(FinalRest::Edge),
+    )
+}
+
+#[test]
+fn i9357_pending_last_retire_pen() {
+    during_lowering(
+        "last-pending-pen",
+        "mars:deck_beam",
+        1885,
+        ChangeAt::Pending(FinalRest::Pen),
     )
 }
