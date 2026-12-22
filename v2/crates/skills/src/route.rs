@@ -1441,6 +1441,58 @@ impl Skill for Route {
             clearance,
             self.slide.map(|(t, _)| t),
         );
+        if body.counter() == 6 && p.x == 62522968 && p.z == -19619121 {
+            static SEEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let seen = SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            if seen < 3 || seen % 80 == 0 {
+                eprintln!(
+                    "CHECK wish {} go {:?} aim {:?} v {:?} want {:?} turn {} step {:?} waiting {}",
+                    seen, leg.to, aim, v, want, turn, step, wait
+                );
+            }
+            if seen == 0 {
+                for n in &near {
+                    let skip = guard_by(
+                        [p.x, p.z],
+                        want,
+                        self.tick,
+                        &near
+                            .iter()
+                            .copied()
+                            .filter(|m| m.id != n.id)
+                            .collect::<Vec<_>>(),
+                        clearance,
+                        None,
+                    );
+                    eprintln!(
+                        "CHECK bound {} pos {} {} distance {} room {} on own {:?} without {:?}",
+                        n.id.counter(),
+                        n.position.x,
+                        n.position.z,
+                        dist(n),
+                        clearance(n),
+                        guard_by(
+                            [p.x, p.z],
+                            want,
+                            self.tick,
+                            std::slice::from_ref(n),
+                            clearance,
+                            None
+                        ),
+                        skip
+                    );
+                }
+                for dx in -2..=2 {
+                    for dz in -2..=2 {
+                        let dir = [dx * 500000, dz * 500000];
+                        let v = guard_by([p.x, p.z], dir, self.tick, &near, clearance, None);
+                        if v != [0, 0] {
+                            eprintln!("CHECK free {:?} {:?}", dir, v);
+                        }
+                    }
+                }
+            }
+        }
         if !spaces.is_empty()
             && step != [0, 0]
             && near.iter().any(|n| dist(n) <= clearance(n) + 2 * stride)
@@ -1762,6 +1814,13 @@ impl Skill for Route {
                                     Some(o) => {
                                         (self.detour, self.exit, self.out, self.end_out) =
                                             (Some((o, self.leg, DETOUR_TICKS)), None, true, true);
+                                        if body.counter() == 6
+                                            && p.x == 62522968
+                                            && p.z == -19619121
+                                            && step != [0, 0]
+                                        {
+                                            eprintln!("CHECK final {:?}", step);
+                                        }
                                         self.last = Some((p, step, turn));
                                         walk(host, step);
                                         return Progress::Going;
@@ -1792,6 +1851,9 @@ impl Skill for Route {
                 }
                 _ => self.blocked = 0,
             }
+        }
+        if body.counter() == 6 && p.x == 62522968 && p.z == -19619121 && step != [0, 0] {
+            eprintln!("CHECK final {:?}", step);
         }
         self.last = Some((p, step, turn));
         walk(host, step);

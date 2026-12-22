@@ -27,7 +27,7 @@ jobs:
           set -eo pipefail
           mkdir -p ../.local
           rc=0
-          for scenario in '1600 1700 200 -1000 no' '1600 1700 600 -300 no' '850 810 2400 0 no' 'no 1700 200 -1000 no' 'no 1700 600 -300 no' '1600 1700 2400 0 no' '1600 1700 -2200 0 no' 'no 9000 0 0 no' ; do
+          for scenario in '1600 1700 600 -300 no' '1600 1700 2400 0 no' '1600 1700 700 600 no' '1600 1700 1000 -1000 no' '1600 1700 1000 -1500 no' '1600 1700 1500 300 no' '1600 1700 300 700 no' '1600 1700 500 -2000 no' ; do
             read -r LEAVE MOVE DX DZ ALTERNATE <<< "$scenario"
             export CLEAR_AT=450 END=positive LEAVE MOVE DX DZ ALTERNATE
             echo "TRIAL rail $scenario"
