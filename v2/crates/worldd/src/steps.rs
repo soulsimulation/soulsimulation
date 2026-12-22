@@ -6296,6 +6296,7 @@ use sim::activity::carry::raise::{Raise, Spec};
 /// #9379. The two places refer to one seated pose and the original pair
 /// of joins. They are a walk request only. No checked sweep is cached.
 pub(super) struct TakeSide {
+    plan: Id,
     part: Id,
     ground: Id,
     pose: (Vec3, Quat),
@@ -6306,9 +6307,8 @@ pub(super) struct TakeSide {
 }
 
 impl TakeSide {
-    pub(super) fn arrived(&self, a: &Act, part: Id, feet: [(Id, Vec3); 2]) -> bool {
-        part == self.part
-            && self.joins.contains(&(a.body, a.id))
+    pub(super) fn arrived(&self, a: &Act, feet: [(Id, Vec3); 2]) -> bool {
+        self.joins.contains(&(a.body, a.id))
             && self
                 .joins
                 .iter()
@@ -6319,18 +6319,18 @@ impl TakeSide {
                 })
     }
 
-    fn current(
+    pub(super) fn current(
         &self,
         tree: &Tree,
-        b: &crate::bodies::Bodies,
-        plan: Id,
+        c: &Controller,
+        town: &sim::walk::town::Town,
         stock: Id,
         ground: Id,
         hands: &[Member],
     ) -> bool {
         if stock != self.part
             || ground != self.ground
-            || b.town.versions.of(ground) != self.version
+            || town.versions.of(ground) != self.version
             || !hands.iter().map(|m| (m.body, m.intent)).eq(self.joins)
         {
             return false;
@@ -6339,13 +6339,13 @@ impl TakeSide {
             return false;
         };
         tree.node(h)
-            .is_some_and(|n| n.parent() == Some(plan) && n.slot() == Some(self.slot))
+            .is_some_and(|n| n.parent() == Some(self.plan) && n.slot() == Some(self.slot))
             && sim::ground::scene::xform_to(tree, h, g).is_ok_and(|w| (w.pos, w.rot) == self.pose)
             && self.joins.iter().zip(self.goals).all(|(&(id, _), p)| {
-                b.runner.controller.body(id).is_some_and(|m| {
+                c.body(id).is_some_and(|m| {
                     m.pose.frame.node == ground
                         && m.pose.frame.slot.is_none()
-                        && b.town.walk_spot(m, ground, p) == Some(p)
+                        && town.walk_spot(m, ground, p) == Some(p)
                 })
             })
     }
@@ -6796,6 +6796,7 @@ impl Engine {
                 return None;
             }
             Some(TakeSide {
+                plan: node.parent()?,
                 part: stock,
                 ground,
                 pose: (world.pos, world.rot),
@@ -6909,7 +6910,7 @@ impl Engine {
             return Ok(Some(ApproachWalk::Lead(m, ground, goal, face)));
         }
         if let Some(side) = self.take_sides.get(&crew) {
-            if !side.current(tree, b, plan, stock, ground, &hands) {
+            if side.plan != plan || !side.current(tree, c, &b.town, stock, ground, &hands) {
                 self.take_sides.remove(&crew);
                 self.told_walks.remove(&crew);
             } else {

@@ -5901,11 +5901,13 @@ impl Engine {
                     // where they stand with no walk ([`crate::assembly::unseat_ends`]).
                     let mut out = Vec::new();
                     let original = [(front, f), (back, k)];
+                    // Re-read both joins and the seated pose at use. A hint
+                    // survives between ticks but never authorizes an unseat.
                     let beside = joined_take
-                        && self
-                            .take_sides
-                            .get(&activity)
-                            .is_some_and(|p| p.arrived(a, part, original));
+                        && self.take_sides.get(&activity).is_some_and(|p| {
+                            p.current(&tree, c, town, part, ground, members)
+                                && p.arrived(a, original)
+                        });
                     let mut stride = None;
                     let (f, k) = match (a.verb, crew_at(f, k)) {
                         (Verb::Unseat, Some(crew)) => {
