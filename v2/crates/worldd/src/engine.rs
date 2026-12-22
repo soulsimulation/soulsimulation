@@ -5176,12 +5176,44 @@ impl Engine {
                     let geometry = |t: &Tree| {
                         fixed.get_or_init(|| bay_fixed(t, loads, ground, to, activity, floor))
                     };
+                    type Span = ((Vec3, replica::pose::Quat), (Vec3, replica::pose::Quat));
+                    let spans =
+                        std::cell::RefCell::new(std::collections::VecDeque::<(Span, R<()>)>::new());
                     let clear = |t: &Tree,
                                  a: (Vec3, replica::pose::Quat),
                                  b: (Vec3, replica::pose::Quat)| {
                         record.load(&load, floor, a, Some(b));
                         match geometry(t) {
-                            Some(fx) => sim::activity::carry::node_way(fx, &load, floor, a, b),
+                            Some(fx) => {
+                                let fresh =
+                                    || sim::activity::carry::node_way(fx, &load, floor, a, b);
+                                if option_env!("I9376").is_none() {
+                                    return fresh();
+                                }
+                                let mut held = spans.borrow_mut();
+                                if let Some((_, answer)) =
+                                    held.iter().find(|(key, _)| *key == (a, b))
+                                {
+                                    if option_env!("VERIFY9376").is_some() {
+                                        let direct = fresh();
+                                        assert_eq!(
+                                            direct.as_ref().map_err(|e| (e.name, &e.detail)),
+                                            answer.as_ref().map_err(|e| (e.name, &e.detail))
+                                        );
+                                        crate::measures::audit(if answer.is_ok() { 1 } else { 2 });
+                                    }
+                                    return answer.clone();
+                                }
+                                let answer = fresh();
+                                if option_env!("VERIFY9376").is_some() {
+                                    crate::measures::audit(0);
+                                }
+                                if held.len() == 8 {
+                                    held.pop_front();
+                                }
+                                held.push_back(((a, b), answer.clone()));
+                                answer
+                            }
                             None => Err(refusal("carry-geometry", show(ground))),
                         }
                     };

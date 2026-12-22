@@ -1446,6 +1446,12 @@ pub fn write_health(m: Arc<Measures>, path: PathBuf, every: Duration) {
     let _ = thread::Builder::new().name("health".into()).spawn(move || {
         loop {
             if let Some(turns) = m.test_turns.get() {
+                if option_env!("VERIFY9376").is_some() {
+                    let counts = AUDIT
+                        .each_ref()
+                        .map(|n| n.load(std::sync::atomic::Ordering::Relaxed));
+                    eprintln!("CHECK memo {counts:?}");
+                }
                 let batch = std::mem::take(&mut *turns.lock().expect("test turns"));
                 let mut line = String::new();
                 for (when, crew, used) in batch {
@@ -1729,5 +1735,14 @@ mod tests {
             with,
             "still canonical"
         );
+    }
+}
+
+static AUDIT: [std::sync::atomic::AtomicU64; 15] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 15];
+#[inline(always)]
+pub(crate) fn audit(k: usize) {
+    if option_env!("VERIFY9376").is_some() {
+        AUDIT[k].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 }

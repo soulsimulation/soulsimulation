@@ -2122,6 +2122,7 @@ fn admitted_at(
     let first = refused.get();
     for k in std::iter::once(first).chain((0..checks.len()).filter(|k| *k != first)) {
         if !checks[k]() {
+            crate::measures::audit(3 + k);
             refused.set(k);
             return None;
         }
@@ -5177,11 +5178,20 @@ impl Assembly {
                                 let mut stops = None;
                                 let mut goes = || {
                                     tried.more.set(FEED_JUDGED);
-                                    fed_stating(&*tree, &crew, at, end, feed, &mut stops).is_ok()
+                                    let r = fed_stating(&*tree, &crew, at, end, feed, &mut stops);
+                                    crate::measures::audit(match (&r, &stops) {
+                                        (Ok(_), _) => 8,
+                                        (Err(_), Some(Unfed::Walk(..))) => 9,
+                                        (Err(_), Some(Unfed::Load(..))) => 10,
+                                        (Err(e), _) if e.name == "part.grip-out-of-reach" => 11,
+                                        _ => 12,
+                                    });
+                                    r.is_ok()
                                 };
                                 let will = match along.contains(&[x, z]) {
                                     true => {
                                         if !legs_clear(&*tree, p, end, feed) {
+                                            crate::measures::audit(6);
                                             return None;
                                         }
                                         if goes() {
@@ -5215,7 +5225,12 @@ impl Assembly {
                                     false => {
                                         let stands =
                                             |c: &Carrier| (feed.walk)(tree, c.body, c.feet, c.feet);
-                                        crew.iter().all(stands) && goes()
+                                        if crew.iter().all(stands) {
+                                            goes()
+                                        } else {
+                                            crate::measures::audit(7);
+                                            false
+                                        }
                                     }
                                 };
                                 will.then_some(p)
@@ -6769,6 +6784,9 @@ impl Assembly {
                 .set((s.next == 0).then_some(turns.left - leave));
             let retried = s.tried.deferred.replace(false);
             let found = try_at(p, round, &s.tried);
+            if option_env!("VERIFY9376").is_some() {
+                crate::measures::audit(if s.tried.more.get() == 0 { 13 } else { 14 });
+            }
             turns.left = turns.left.saturating_sub(1 + s.tried.more.get());
             if s.tried.deferred.get() {
                 if !retried {

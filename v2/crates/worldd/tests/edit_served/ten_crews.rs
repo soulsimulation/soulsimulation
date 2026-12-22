@@ -265,6 +265,10 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
             .map(replica::world_model::show)
             .collect::<Vec<_>>())
     );
+    let close_after = std::env::var("RESTORE")
+        .ok()
+        .and_then(|s| s.parse::<i64>().ok());
+    let mut closed = None;
     let mut removed_id = None;
     let clear_at = std::env::var("CLEAR_AT")
         .ok()
@@ -326,6 +330,30 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                 lifted[0]
             );
             assert!(served_copy(&w).0.tree().handle(removed).is_none());
+        }
+        if let Some(delay) = close_after
+            && closed.is_none()
+            && cleared.is_some_and(|at| world_tick(&w) - at >= delay)
+        {
+            let (dx, dz) = sites[0];
+            let (x, z) = (dx + [-2267, 2267][target], dz - 1924);
+            let replacement = ground(block, x, z);
+            let id = edit_from(&w, &socket, author, 11_000, &[replacement], true)[&1];
+            let pose = place_in(served_copy(&w).0.tree(), w.ground, id);
+            let want = at(x, z);
+            assert_eq!(
+                (pose.0, pose.1, pose.2.x, pose.2.z),
+                (Some(w.ground), None, want.x, want.z)
+            );
+            assert_ne!(Some(id), removed_id);
+            blocks[0][target] = id;
+            coords.push((id, pose));
+            closed = Some(world_tick(&w));
+            eprintln!(
+                "CHECK restored {:?} {}",
+                closed,
+                replica::world_model::show(id)
+            );
         }
         pass(&w, Duration::from_millis(500));
         let mut tail = Vec::new();
@@ -446,6 +474,12 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                                         in_slot(copy.tree(), site, number(parts, "joist_1_1"))
                                             .is_none()
                                     );
+                                    if n == 0 && closed.is_some() {
+                                        eprintln!(
+                                            "CHECK blocked {tick} {}",
+                                            replica::world_model::show(read_id(&f[&6]).unwrap())
+                                        );
+                                    }
                                     waits[n] = Some(tick - at);
                                 }
                                 (_, ANSWER) => {}
@@ -461,7 +495,8 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
             }
         }
         if (idle || done.is_some())
-            && (seat.is_some() || (clear_at.is_none() && waits.iter().all(Option::is_some)))
+            && (seat.is_some()
+                || ((clear_at.is_none() || closed.is_some()) && waits.iter().all(Option::is_some)))
         {
             break;
         }
@@ -594,6 +629,11 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
     );
     if leaving {
         assert!(left);
+    } else if close_after.is_some() {
+        assert!(
+            closed.is_some() && seat.is_none() && waits[0].is_some(),
+            "must hear why the closed end is unavailable"
+        );
     } else if clear_at.is_some() {
         assert!(seat.is_some(), "did not seat after removal");
     }
