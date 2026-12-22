@@ -8786,8 +8786,8 @@ impl Engine {
             .into_iter()
             .map(|(a, s, e)| (a, s, e, None))
             .collect();
-        // #7793: a way back held where it is for a minute is given up there: the part is set down where it is, by
-        // name, so its crew's leaves and its next step are answered. No crew waits for ever.
+        // #7793: after a minute try to end a blocked return with a named
+        // set-down. The crew needs both a supported part and sound footing.
         for a in asm.overdue_returns(now, crate::assembly::STALLED_CLEARABLE) {
             // Let go only where it would be borne on both sides of its middle. Else a part on its way out of its place
             // goes back into it, whose way is the one it came; blocked there too it comes out again, and is held here
@@ -8828,10 +8828,12 @@ impl Engine {
                 }
                 continue;
             }
-            // The fit guard has paused these walks, not ended them. Once the
+            // The fit guard has paused these walks. Once the
             // mover takes over they would resume toward the old pickup and
             // could walk under the descending part. Check the whole crew
             // before handing off. A replaced track no longer belongs to us.
+            // This crew can neither turn (no active carry during a return)
+            // nor issue holder stances (those require HELD grips).
             let Some((_, setting)) = asm.fitting().find(|(key, _)| *key == a) else {
                 continue;
             };
@@ -8845,7 +8847,24 @@ impl Engine {
                         .flatten()
                 })
                 .collect::<Option<Vec<_>>>();
-            let Some(stops) = stops else { continue };
+            let Some(stops) = stops else {
+                // Retry against the current class surfaces while held. If
+                // the original way clears first, the return resumes as usual.
+                let why = refusal(
+                    "part.way-back-held",
+                    "a carrier cannot stop on the current ground; next: clear the way back or restore its footing",
+                );
+                if self.held_said.get(&a) != Some(&why) {
+                    self.activities.next = tree.next();
+                    match self.activities.member_wait(tree, a, now, &why, None, false) {
+                        Ok(()) => {
+                            self.held_said.insert(a, why);
+                        }
+                        Err(r) => eprintln!("worldd: why {} is held was not said: {r}", show(a)),
+                    }
+                }
+                continue;
+            };
             if let Some((s, effects, here)) = asm.give_up_return(tree, now, a) {
                 for stop in stops {
                     c.cancel_activity_track(stop);
