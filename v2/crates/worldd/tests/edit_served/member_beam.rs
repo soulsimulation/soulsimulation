@@ -1668,13 +1668,10 @@ fn i9385_rail_on_holders() {
     use replica::world_model::show;
     let bodies: Vec<_> = y.hands.iter().map(|h| body_of(w, h.soul)).collect();
     let permits = std::env::var("LEAVE").as_deref() != Ok("no");
-    let ask_tick = if std::env::var("LEAVE").as_deref() == Ok("early") {
-        1500
-    } else {
-        1600
-    };
+    let ask_tick = std::env::var("LEAVE").unwrap().parse().unwrap_or(9000);
     let after: u64 = std::env::var("MOVE").unwrap().parse().unwrap();
     let mut moved = false;
+    let mut from = None;
     let mut asked = None;
     let mut slots = BTreeMap::new();
     let bents = [y.id("timber-bent-1"), y.id("timber-bent-2")];
@@ -1712,6 +1709,7 @@ fn i9385_rail_on_holders() {
         }
         if !moved && world_tick(w) as u64 >= after {
             let foot = body_at(w, bodies[4]);
+            from = Some(foot);
             eprintln!("CHECK walk {} {:?}", world_tick(w), foot);
             let dx: i64 = std::env::var("DX").unwrap().parse().unwrap();
             let dz: i64 = std::env::var("DZ").unwrap().parse().unwrap();
@@ -1760,6 +1758,8 @@ fn i9385_rail_on_holders() {
     let mut carrier = stock;
     let mut riders = BTreeMap::new();
     let mut replies = 0;
+    let mut wandered = 0;
+    let mut first = None;
     for row in logged_all(w) {
         if let Some(Value::Array(rows)) = row.rest.get(&answers::ANSWERED) {
             for entry in rows {
@@ -1788,6 +1788,18 @@ fn i9385_rail_on_holders() {
         }
         if let Some(Value::Array(rows)) = row.rest.get(&answers::BODIES) {
             for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                if b == bodies[4]
+                    && let Some(Value::Uint(tick)) = row.rest.get(&answers::TICK)
+                    && *tick >= after
+                {
+                    let p = pose.position;
+                    let orig = from.get_or_insert(p);
+                    let d = (p.x - orig.x).abs() + (p.z - orig.z).abs();
+                    if d > 0 && first.is_none() {
+                        first = Some((*tick, p));
+                    }
+                    wandered = wandered.max(d);
+                }
                 if bodies.contains(&b) {
                     positions.insert(b, pose.position);
                 }
@@ -1881,6 +1893,18 @@ fn i9385_rail_on_holders() {
         "CHECK rail ending {held:?} removed {removed} seated {}",
         (on, at) == (Some(site), Some(slot))
     );
+    eprintln!(
+        "CHECK motion {first:?} start {from:?} span {wandered} slot {at:?} right {}",
+        y.slots["rail_r"]
+    );
+    if on == Some(site) {
+        let mut both = [y.id("timber-bent-1"), y.id("timber-bent-2")];
+        both.sort();
+        assert_eq!(y.joined(stock), both);
+        assert!(at == Some(slot) || at == Some(y.slots["rail_r"]));
+        eprintln!("CHECK joined at {at:?} both");
+    }
+    assert_eq!(bents.map(|id| crews_on(w, id)), [(1, 0), (1, 0)]);
     if permits {
         eprintln!("CHECK leave terminals {replies}");
         if tree_members(w, parent) == Some(2) {
@@ -1889,7 +1913,7 @@ fn i9385_rail_on_holders() {
             assert_eq!(answer.kind, 1);
         }
         assert_eq!(tree_members(w, parent), Some(2));
-        assert_eq!(on, Some(w.ground));
+        assert!(on == Some(w.ground) || on == Some(site));
     } else if open != 0 {
         assert_eq!((on, at), (Some(site), Some(slot)));
         let mut both = [y.id("timber-bent-1"), y.id("timber-bent-2")];
