@@ -2529,6 +2529,7 @@ fn i9404_pickup() {
     } else {
         for n in [3, 2] {
             let got = socket_end(&mut k.hands[n].s);
+            println!("CLAIM {} {} {:?}",n,world_tick(&k.w),whys(&k.w,&got.entries,"souls:already-done").into_iter().map(|(_,w)|w).collect::<Vec<_>>());
             println!(
                 "WALK {sent} {n} {} {} {}",
                 world_tick(&k.w),
@@ -2546,6 +2547,12 @@ fn i9404_pickup() {
     }
     pass(&k.w, Duration::from_secs(8));
     println!("SETTLED {}",world_tick(&k.w));
+    if let Ok(next)=std::env::var("NEW") {
+        let to=next.parse::<i64>().unwrap();
+        k.hands[3].walk_to(k.w.ground,Bay::at(to,dz));
+        let got=socket_end(&mut k.hands[3].s);
+        println!("ANOTHER {} {} {}",world_tick(&k.w),got.kind,got.reason);
+    }
     if std::env::var_os("FINISH").is_some() {
         let got=k.put(2,c,"j2",Some(&high));
         println!("FINISH {} {} {}",world_tick(&k.w),got.kind,got.reason);
