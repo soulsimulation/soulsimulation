@@ -174,11 +174,12 @@ fn lowest(
 /// there, the part not moved, and it goes through from the two places the refusal names.
 fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How, refused: bool) {
     let small = beside.is_some_and(|b| b.small);
-    let bodies_json = small.then(|| {
+    let large = tag.ends_with("-large");
+    let bodies_json = (small||large).then(|| {
         format!(
-            r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"{}","hash":"{}","size":"small","height":1750,"hover":0}}]}}"#,
-            crate::SMALL,
-            "53".repeat(32)
+            r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"{}","hash":"{}","size":"{}","height":1750,"hover":0}}]}}"#,
+            if large {crate::LARGE} else {crate::SMALL},
+            "53".repeat(32),if large {"large"} else {"small"}
         )
     });
     let (mut y, site, stock, slot) =
@@ -199,10 +200,18 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How, refused: b
         (-572, [-1_780, 1_780], -1_072)
     };
     let sizes = [
-        if small { (200, 1_750) } else { (280, 1_750) },
+        if large {
+            (500, 1750)
+        } else if small {
+            (200, 1_750)
+        } else {
+            (280, 1_750)
+        },
         (280, 1_750),
     ];
-    if small {
+    if large {
+        crate::wear_preset(&mut y.hands[0], crate::LARGE);
+    } else if small {
         crate::wear_preset(&mut y.hands[0], crate::SMALL);
     }
     let into = BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slot))]);
@@ -283,6 +292,12 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How, refused: b
         How::Lift => "carry:lift",
     };
     let mut got = y.act(0, verb, c, Yard::part(stock), "released");
+    if tag.starts_with("i9383") {
+        eprintln!(
+            "CHECK lift {tag} decision {} {} {:?}",
+            got.kind, got.reason, feet
+        );
+    }
     assert_eq!(got.kind != 1, refused, "refused or not: {got:?}");
     if refused {
         // Refused: nothing moved, and the words say what to do.
@@ -354,6 +369,55 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How, refused: b
     let mut phases = Vec::new();
     let all = samples(&y.w, c, ids);
     phases.push(("release", 0, all.len()));
+    if tag.starts_with("i9383") {
+        eprintln!(
+            "CHECK {tag} slot {slot_pose:?} lay {:?} turn {:?} radii {sizes:?}",
+            lay.pos,
+            lay.rot.parts()
+        );
+        for hold in &holds.holds {
+            eprintln!(
+                "CHECK {tag} grip {} {:?} {:?}",
+                ids.iter().position(|b| *b == hold.body).unwrap(),
+                hold.grip,
+                hold.hands
+            );
+        }
+        assert!(!all.is_empty());
+        let mut deeper = false;
+        for (tick, node, stood) in &all {
+            for k in 0..2 {
+                let (plan, up, gap) = clearance(&load, *node, slot_pose, stood[k], sizes[k]);
+                eprintln!(
+                    "CHECK {tag} {tick} {k} feet {:?} node {:?} turn {:?} edge {:.3} up {up:.3} gap {gap:.3}",
+                    stood[k],
+                    node.0,
+                    node.1.parts(),
+                    plan + sizes[k].0 as f64
+                );
+                deeper |= gap < rest[k].min(0.) - 1.;
+            }
+        }
+        assert!(!deeper, "lifted through a carrier");
+        if tag == "i9383-beam" {
+            let tick = world_tick(&y.w);
+            y.hands.clear();
+            let _ = y._s.child.kill();
+            let _ = y._s.child.wait();
+            y._s = super::super::member_part::restart_on_time(&y.w, tick);
+            y._s.line("listening ", 120);
+            std::thread::sleep(Duration::from_secs(3));
+            let (parent, slot, at) = where_is(&y.w, stock);
+            eprintln!(
+                "CHECK restart {:?} {:?} {:?} orig {:?}",
+                parent.map(replica::world_model::show),
+                slot,
+                at,
+                lay.pos
+            );
+        }
+        return;
+    }
 
     // The carry's start: both walk 600 mm on, away from the seat on the side they stand.
     let away = match beside {
@@ -531,6 +595,117 @@ fn i8486_a_rail_out_of_reach_from_beside_it_is_lifted_from_the_places_the_refusa
         true,
         Some(Beside {
             stand: [[310, -765], [310, 835]],
+            small: false,
+        }),
+        How::Lift,
+        true,
+    );
+}
+
+#[test]
+fn i9383_beam() {
+    released(
+        "i9383-beam",
+        false,
+        Some(Beside {
+            stand: [[400, -1500], [400, 1500]],
+            small: false,
+        }),
+        How::Lift,
+        false,
+    );
+}
+
+#[test]
+fn i9383_beam_small() {
+    released(
+        "i9383-beam-small",
+        false,
+        Some(Beside {
+            stand: [[400, -1500], [400, 1500]],
+            small: true,
+        }),
+        How::Lift,
+        false,
+    );
+}
+
+#[test]
+fn i9383_beam_large() {
+    released(
+        "i9383-beam-large",
+        false,
+        Some(Beside {
+            stand: [[540, -1500], [540, 1500]],
+            small: false,
+        }),
+        How::Lift,
+        false,
+    );
+}
+
+#[test]
+fn i9383_rail() {
+    released(
+        "i9383-rail",
+        true,
+        Some(Beside {
+            stand: [[420, -1660], [420, 1660]],
+            small: false,
+        }),
+        How::Lift,
+        false,
+    );
+}
+
+#[test]
+fn i9383_clear() {
+    released(
+        "i9383-clear",
+        false,
+        Some(Beside {
+            stand: [[390, -1730], [390, 1730]],
+            small: false,
+        }),
+        How::Lift,
+        false,
+    );
+}
+
+#[test]
+fn i9383_rail_clear() {
+    released(
+        "i9383-rail-clear",
+        true,
+        Some(Beside {
+            stand: [[380, -1880], [380, 1880]],
+            small: false,
+        }),
+        How::Lift,
+        false,
+    );
+}
+
+#[test]
+fn i9383_beam_near() {
+    released(
+        "i9383-beam-near",
+        false,
+        Some(Beside {
+            stand: [[400, -1430], [400, 1430]],
+            small: false,
+        }),
+        How::Lift,
+        false,
+    );
+}
+#[test]
+fn i9383_edge_refused() {
+    released(
+        "i9383-edge-refused",
+        true,
+        Some(Beside {
+            stand: [[640, -1685], [640, 1685]],
             small: false,
         }),
         How::Lift,
