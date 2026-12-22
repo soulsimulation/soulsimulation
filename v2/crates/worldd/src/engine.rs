@@ -7898,6 +7898,56 @@ impl Engine {
             // #5067: each load on its way down, one sample a tick; at its track's end it rests, out of the crew's slot,
             // and the carry is over.
             for a in lower {
+                // #9351: a lowering owns its live slot until its final
+                // transfer. A support can change after the order began.
+                let Some(carry) = self.carries.get_mut(&a) else {
+                    continue;
+                };
+                let change = self
+                    .fixed
+                    .get(&carry.ground)
+                    .ok_or_else(|| refusal("carry-geometry", "ground unavailable"))
+                    .and_then(|(_, _, fixed, _)| carry.descent_change(fixed));
+                // A deeper descent may reach a body below the originally
+                // reserved path. Existing holders remain subject to the
+                // same independent map and body checks at the transfer.
+                let change = change.and_then(|shift| {
+                    if shift < 0 {
+                        let h = carry.hoist.unwrap();
+                        let (outline, band) =
+                            sim::activity::carry::outline_at(&carry.load, h.to, 0)?;
+                        let blocked = crate::setdown::landing_blockers(
+                            tr,
+                            (&self.entries, now),
+                            c,
+                            carry.ground,
+                            &outline,
+                            [band[0] + shift, band[1]],
+                        )?;
+                        if !blocked.is_empty() {
+                            return Err(refusal(replica::edit::BURIES, "the way down is occupied"));
+                        }
+                    }
+                    Ok(shift)
+                });
+                let reason = change.as_ref().err().map(|r| r.name);
+                if !carry.adjust_descent(now, change) {
+                    if carry.lift_wait().is_some() {
+                        self.activities.next = tr.next();
+                        if let Err(e) = self.activities.set_down_waiting_for(
+                            tr,
+                            a,
+                            carry.board,
+                            (reason.unwrap_or("carry-geometry"), "souls:rest-blocked"),
+                            (None, None),
+                            &BTreeSet::new(),
+                            (now, Actor::World, Cause::World),
+                        ) {
+                            eprintln!("worldd: could not say why lowering waits: {e}");
+                        }
+                    }
+                    continue;
+                }
                 // #7128: at its track's end the load's landing is written with the walkers' maps, judged against
                 // the bodies as they stand then; until it is, the carry holds the load at its last sample.
                 // It is prepared on the tick before the track's end, so it is written as the track ends.
@@ -10766,6 +10816,29 @@ impl Engine {
         });
         self.carry_landings.insert(activity, carry);
         Ok(())
+    }
+
+    /// Recheck a prepared end against the ground at the write, including
+    /// earlier writes in this drain. A replaced end has no receipt. Give
+    /// the original track back to the clock, with its last visible pose,
+    /// grips and request intact. Never promote it to a direct landing.
+    pub fn landing_changed(&mut self, live: &Tree, activity: Id) -> bool {
+        let Some(carry) = self.carry_landings.get(&activity) else {
+            return false;
+        };
+        if fixed_seated(live, &self.loads, carry.ground)
+            .is_ok_and(|(fixed, _)| matches!(carry.descent_change(&fixed), Ok(0)))
+        {
+            return false;
+        }
+        let carry = self
+            .carry_landings
+            .remove(&activity)
+            .expect("prepared landing");
+        self.carries.insert(activity, carry);
+        self.retried.remove(&activity);
+        self.fixed.clear();
+        true
     }
 
     /// The verdict on `carry`'s landing as `plan` would set it going down now, on a copy of `live` (#7353): the

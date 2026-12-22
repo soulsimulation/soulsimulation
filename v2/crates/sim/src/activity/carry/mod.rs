@@ -326,6 +326,9 @@ pub struct LiftClock {
     paused: Micros,
     waiting: bool,
     announced: bool,
+    // Height of the floor used to choose the rest. Hoist::floor is
+    // the lowest *corner*, which may be on top of a removable support.
+    ground: Option<i64>,
 }
 
 /// A lift's or a set-down's track (#5067): the carry's node goes from `from` at `t0` to `to` at `t1` (the open ground's
@@ -3016,7 +3019,10 @@ impl Carry {
                 let (to, rest) = (h.from, h.rest);
                 let t1 = at + hoist_time(h.at.0.y - to.0.y);
                 self.hoist = Some(Hoist {
-                    clock: LiftClock::default(),
+                    clock: LiftClock {
+                        ground: Some(h.to.0.y - self.load.carried),
+                        ..LiftClock::default()
+                    },
                     phase: Phase::Release(why),
                     t0: at,
                     t1,
@@ -3141,7 +3147,10 @@ impl Carry {
         let t1 = at + hoist_time(drop + across);
         let floor = self.low(from)?.min(self.low(to)?);
         self.hoist = Some(Hoist {
-            clock: LiftClock::default(),
+            clock: LiftClock {
+                ground: Some(rest.0.y),
+                ..LiftClock::default()
+            },
             phase,
             t0: at,
             t1,
@@ -3154,6 +3163,84 @@ impl Carry {
             floor,
         });
         Ok((at, t1))
+    }
+
+    /// The correction in height required by the solids now under a
+    /// lowering. Never choose a new place. Zero authorizes the existing
+    /// track, including its final transfer, only on balanced contact.
+    pub fn descent_change(&self, fixed: &Fixed) -> R<i64> {
+        let Some(h) = self.hoist.filter(|h| h.phase != Phase::Lift) else {
+            return refuse("carry.landing-state", "no lowering track");
+        };
+        let Some(floor) = h.clock.ground else {
+            return refuse("carry.landing-state", "no lowering floor");
+        };
+        let fixed = fixed.seen_from(floor);
+        let load = self.load.at_height(h.at.0.y, floor);
+        let (to, q) = h.to;
+        let at = (to, q);
+        let target = resting_outline(&load, at)?;
+        let top = top_below(&fixed, &load, at, &[], true)?;
+        if !borne_at_top(&fixed, top, target) {
+            return refuse(
+                UNBALANCED,
+                "the support changed. Clear the ground or restore the support",
+            );
+        }
+        let across = h.at.0.x != to.x || h.at.0.z != to.z;
+        if across && h.at.1 == q {
+            let (here, band) = outline_at(&load, h.at, floor)?;
+            let clear = |p: &Quad| fixed.hit_but(p, band, &[]).is_none();
+            let strips = (0..4).all(|i| {
+                let j = (i + 1) % 4;
+                let edge = [here[j][0] - here[i][0], here[j][1] - here[i][1]];
+                let d = [to.x - h.at.0.x, to.z - h.at.0.z];
+                i128::from(edge[0]) * i128::from(d[1]) == i128::from(edge[1]) * i128::from(d[0])
+                    || clear(&[here[i], here[j], target[j], target[i]])
+            });
+            if !clear(&target) || !strips {
+                return refuse("carry-load-blocked", "the way to the rest is blocked");
+            }
+        }
+        let shift = floor + top - self.low(h.to)?;
+        if shift != 0 && (h.at.1 != q || to.y + shift > h.at.0.y) {
+            return refuse(
+                "carry-load-blocked",
+                "the original path to the rest is blocked",
+            );
+        }
+        Ok(shift)
+    }
+
+    /// Continue the same vertical descent from its last written pose
+    /// when a support was added or removed. Time already spent waiting
+    /// cannot become motion. Preserve the original request and transfer.
+    pub fn adjust_descent(&mut self, now: Micros, change: R<i64>) -> bool {
+        let Some(h) = self.hoist.as_mut() else {
+            return false;
+        };
+        let Ok(shift) = change else {
+            let last = h.clock.last.unwrap_or(h.t0);
+            h.clock.paused += now.saturating_sub(last).max(0);
+            h.t1 += now.saturating_sub(last).max(0);
+            h.clock.last = Some(now);
+            h.clock.waiting = true;
+            return false;
+        };
+        h.clock.waiting = false;
+        h.clock.announced = false;
+        if shift != 0 {
+            h.from = h.at;
+            h.to.0.y += shift;
+            h.rest.1.y += shift;
+            h.floor += shift;
+            h.clock.paused = now - h.t0;
+            let dx = i128::from(h.to.0.x - h.at.0.x);
+            let dz = i128::from(h.to.0.z - h.at.0.z);
+            let across = (dx * dx + dz * dz).isqrt() as i64;
+            h.t1 = now + hoist_time(across + h.at.0.y - h.to.0.y);
+        }
+        true
     }
 
     /// One tick `at` of a set-down's track (#5067): the node's sample on it; at its end, the node's last sample and the
@@ -3171,7 +3258,10 @@ impl Carry {
         else {
             return Ok(false);
         };
-        let (p, q) = self.floored(h.floor, across_then_down(h.from, h.to, (h.t0, h.t1), at)?)?;
+        let (p, q) = self.floored(
+            h.floor,
+            across_then_down(h.from, h.to, (h.t0 + h.clock.paused, h.t1), at)?,
+        )?;
         let mut entries = vec![(
             self.activity,
             self.audience,
@@ -3192,6 +3282,7 @@ impl Carry {
         self.write(tree, at, entries)?;
         if let Some(k) = self.hoist.as_mut() {
             k.at = (p, q);
+            k.clock.last = Some(at);
         }
         if done {
             self.hoist = None;

@@ -5201,6 +5201,19 @@ impl Clock {
                 }
                 continue;
             }
+            // #9351: a successful check or a retry can name a rest which
+            // is no longer there. No effects or answer from that check.
+            if r.step == crate::assembly::Step::GenericLanding
+                && self
+                    .engine
+                    .as_mut()
+                    .is_some_and(|e| e.landing_changed(self.replica.tree(), r.activity))
+            {
+                if let Ok(Some(pm)) = &mut checked {
+                    kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
+                }
+                continue;
+            }
             // #7128: a lift written after the tick it was prepared for starts now.
             engine::Engine::lift_from(&mut r.effects, now);
             if let (Ok(Some(pm)), Some(b)) = (&mut checked, &self.bodies)
