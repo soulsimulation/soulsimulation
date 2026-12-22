@@ -195,6 +195,8 @@ enum ChangeAt {
     Remove,
     Wait,
     Occupied,
+    Held,
+    Moving,
     NearEnd,
     AtCommit,
 }
@@ -261,6 +263,73 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
     y.ok(0, "part:take", crew, Yard::part(stock), "the loose part");
     pass(&y.w, Duration::from_secs(2));
     assert_eq!(where_is(&y.w, stock).0, Some(crew));
+
+    if matches!(order, ChangeAt::Held | ChangeAt::Moving) {
+        let post = |dz: i64, top: u64| {
+            let mut post = wall(&y.w, (x - 4000) * 1000, z * 1000 + dz);
+            let Op::Place { fields, .. } = &mut post else {
+                unreachable!()
+            };
+            fields.insert(
+                import_eden::F_SOLIDS,
+                Value::Array(vec![Value::Array(
+                    [0, 0, 50, 50, 0, 0, top, 5, 0].map(Value::Uint).to_vec(),
+                )]),
+            );
+            post
+        };
+        let edit = |seq, op| {
+            super::super::member_bay::try_edit_from(&y.w, &socket, author, seq, &[op], true)
+        };
+        if order == ChangeAt::Moving {
+            for (i, offset) in [(0, station), (1, -station)] {
+                let goal = y.at(-4000, offset + 1800);
+                y.hands[i].crew = Some(crew);
+                y.hands[i].walk_to(y.w.ground, goal);
+            }
+            pass(&y.w, Duration::from_millis(350));
+            let answer = edit(200, post(1_920_000, 1051));
+            assert_eq!(answer.reason, "carry.occupied", "{answer:?}");
+            for h in &mut y.hands {
+                let walked = socket_end(&mut h.s);
+                assert_eq!(walked.kind, 1, "{walked:?}");
+            }
+        } else {
+            // The loose row ends at 1371 mm. The held beam ends
+            // half a millimetre farther on, at 1371.5 mm.
+            for (seq, dz, top) in [(100, 650_000, 1051), (130, 1_421_250, 1051)] {
+                let answer = edit(seq, post(dz, top));
+                assert_eq!(answer.reason, "carry.occupied", "{answer:?}");
+                assert!(answer.names.is_empty());
+            }
+            for (seq, dz, top) in [(160, 650_000, 1050), (220, 1_421_500, 1051)] {
+                let answer = edit(seq, post(dz, top));
+                assert_eq!(answer.kind, 1, "{answer:?}");
+                let removed = edit(
+                    seq + 30,
+                    Op::Remove {
+                        node: Ref::Node(answer.names[&1]),
+                    },
+                );
+                assert_eq!(removed.kind, 1, "{removed:?}");
+            }
+        }
+        let end = y.hands[0].act("carry:set-down", crew, BTreeMap::new());
+        assert_eq!(end.kind, 1, "{end:?}");
+        // The answer can precede the last sample and the map transfer.
+        for _ in 0..30 {
+            if where_is(&y.w, stock).0 == Some(y.w.ground) {
+                break;
+            }
+            pass(&y.w, Duration::from_millis(100));
+        }
+        assert_eq!(where_is(&y.w, stock).0, Some(y.w.ground));
+        pass(&y.w, Duration::from_millis(100));
+        let answers = super::lowering::retirement_answers(&y.w, &y.hands[0]);
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0].kind, 1);
+        return;
+    }
 
     let mut pile = on_ground(&y.w, &rules, kind, ((x - 4000) * 1000, z * 1000));
     if order == ChangeAt::Wait {
@@ -579,4 +648,14 @@ fn i9351_bearing_removed_at_commit() {
         1885,
         ChangeAt::AtCommit,
     )
+}
+
+#[test]
+fn i9386_a_creator_edit_must_clear_held_material_including_the_last_half_mm() {
+    during_lowering("held-beam", "mars:deck_beam", 1885, ChangeAt::Held);
+}
+
+#[test]
+fn i9386_a_crew_step_already_accepted_is_checked_before_a_material_write() {
+    during_lowering("moving-beam", "mars:deck_beam", 1885, ChangeAt::Moving);
 }

@@ -25,9 +25,14 @@ jobs:
           status=0
 
           cargo test --locked -p worldd --test edit_served --no-run
-          for x in 0 -2200 7000
+          for mode in 'POST=0 TARGET=1240' 'POST=-2200 TARGET=1240'
           do
-            echo "DIRECT TEST $x"
-            POST=$x DIRECT=1 STOP=1 CASE=east timeout 100s cargo test --locked -p worldd --test edit_served -- --nocapture i9361_ordinary || status=$?
+            echo "VISITOR $mode"
+            env $mode FORCE=2 VISITOR=1 STOP=1 CASE=east timeout 110s cargo test --locked -p worldd --test edit_served -- --nocapture i9361_ordinary || status=$?
+          done
+          for mode in 'STOP=1 POST=7000' 'STOP=1 POST=6000' 'POST=7000' 'POST=6000'
+          do
+            echo "LIVE $mode"
+            env $mode LIVE=1 CASE=east timeout 110s cargo test --locked -p worldd --test edit_served -- --nocapture i9361_ordinary || status=$?
           done
           exit "$status"

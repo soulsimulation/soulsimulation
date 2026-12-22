@@ -19,7 +19,7 @@ pub(super) enum FinalRest {
 
 // Count terminal records by the exact actor and sequence, including
 // those without any motion in their part of the log.
-fn retirement_answers(w: &Seeded, hand: &Hand) -> Vec<Got> {
+pub(in super::super) fn retirement_answers(w: &Seeded, hand: &Hand) -> Vec<Got> {
     let actor = Value::Map(BTreeMap::from([
         (1, Value::Uint(1)),
         (2, hand.soul.to_value()),

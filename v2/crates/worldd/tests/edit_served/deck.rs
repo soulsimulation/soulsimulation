@@ -2426,6 +2426,10 @@ fn deck_bay_a_soul_on_the_deck_walks_to_a_point_on_the_ground_2_m_from_a_frames_
 fn i9361_ordinary() {
     let mut k = Bay::serve_fed("deck-in-restart",if std::env::var_os("VISITOR").is_some(){5}else{4});
     k.frame();
+    if std::env::var_os("VISITOR").is_some(){
+        k.walk(&[(4,Bay::at(3300,-3500))],"visitor stands clear");
+        println!("VISITOR {:?}",body_of(&k.w,k.w.souls[4]));
+    }
     let place=std::env::var("PLACE").ok().and_then(|s|s.parse::<i64>().ok()).unwrap_or(1082);
     let (high, j, dz) = (k.high, k.fed[1], FED_Z[1]);
     k.walk(
@@ -2492,17 +2496,37 @@ fn i9361_ordinary() {
         println!("SITE {case} tick={} at={:?} {got:?}",world_tick(&k.w),node_samples(&k.w,c).last());
         if x>=4000 && got.kind!=1{return;}
         assert_eq!(got.kind,1);
+        let changed_at=world_tick(&k.w);
+        let describe=|phase:&str|{
+            let (snapshot,_)=served_copy(&k.w);
+            let t=snapshot.tree();
+            let rows=high.map(|n|t.node(t.handle(n).unwrap()).unwrap().fields().get(&import_eden::F_SOLIDS).map(|v|match v{Value::Array(a)=>a.len(),_=>usize::MAX}));
+            let members=t.node(t.handle(c).unwrap()).and_then(|n|replica::activity::Node::from_fields(n.fields())).map(|m|m.members.len());
+            let holds=worldd::engine::holds_on(t,c).map(|g|(g.phase,g.holds.len()));
+            let p=node_samples(&k.w,c).last().copied().unwrap();
+            let q=[[-914000,-19000],[914000,-19000],[914000,19000],[-914000,19000]].map(|[x,z]|[p.x+x,p.z+z]);
+            let f=sim::activity::carry::Fixed::of(t,k.w.ground).unwrap();
+            let tops=f.quads.iter().zip(&f.heights).filter(|(r,h)|h[1]==p.y&&sim::activity::carry::overlap(r,&q)).count();
+            println!("STOCK {phase} {} {rows:?} {members:?} {holds:?} {p:?} tops={tops}",world_tick(&k.w));
+        };
+        if x>=6000{describe("admitted");}
         pass(&k.w,Duration::from_millis(1300));
         println!("LATER {} {:?}",world_tick(&k.w),node_samples(&k.w,c).last());
         if std::env::var_os("LIVE").is_some(){
+            if stopped{
             k.hands[0].walk_to(k.w.ground,Bay::at(1020,dz+1970));
             let moved=socket_end(&mut k.hands[0].s);
             println!("LIVE EXIT {moved:?}");
+            }
+            for _ in 0..24{
+                if x>=6000{describe("active");}
+                pass(&k.w,Duration::from_millis(50));
+            }
             pass(&k.w,Duration::from_secs(12));
             let mut initial=true;
             for part in logged_all(&k.w) {
                 let Some(Value::Uint(t))=part.rest.get(&answers::TICK) else{continue};
-                if *t<1300{continue;}
+                if (*t as i64)<changed_at{continue;}
                 for e in &part.effects{
                     for ev in e.events.iter().flatten(){
                         if ev.name.as_str()=="souls:carry-grips"{
@@ -2806,7 +2830,7 @@ fn replay_case(k:&mut Bay,c:Id,j:Id,post:Option<Op>){
             let b=body_of(w,w.souls[4]);
             let mut walker=Hand::new(socket,w,w.souls[4]);walker.sequence=seq;
             walker.s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
-            let aim=Bay::at(1240,FED_Z[1]);
+            let aim=Bay::at(std::env::var("TARGET").unwrap().parse::<i64>().unwrap(),FED_Z[1]);
             walker.walk_to(w.ground,aim);
             let reply=socket_end(&mut walker.s);
             let (_,at)=body_on(w,b);
