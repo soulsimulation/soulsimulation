@@ -4555,6 +4555,52 @@ mod on_its_own_floor {
         }
     }
 
+    /// Only a failed sample stops a whole ray. Refusing one
+    /// endpoint or the strip to it must keep later options open.
+    #[test]
+    fn i9351_aside_prefixes_preserve_the_ordered_choices() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let fixed = Fixed::with_heights(Vec::new(), Vec::new());
+        let carry = held(&im, HIGH, false, [0, UP, 0]);
+        let all = || {
+            carry
+                .clear_asides(None, &fixed, |_| BTreeSet::new(), |_, _| true, usize::MAX)
+                .unwrap()
+        };
+        let places = all();
+        assert!(places.len() >= 64 && places.len().is_multiple_of(16));
+        let from = carry.release_landing(None).unwrap().unwrap();
+        let at = |i: usize| from.map(|[x, z]| [x + places[i][0], z + places[i][1]]);
+        let end = at(1);
+        let strip = [from[0], from[1], end[1], end[0]];
+        let visits = std::cell::Cell::new(0);
+        let people = |q: &Quad| {
+            if *q == at(0) {
+                visits.set(visits.get() + 1);
+            }
+            if *q == at(32) || *q == strip {
+                BTreeSet::from([carry.activity])
+            } else {
+                BTreeSet::new()
+            }
+        };
+        let got = carry
+            .clear_asides(None, &fixed, people, |q, _| *q != at(2), usize::MAX)
+            .unwrap();
+        let expected: Vec<_> = places
+            .iter()
+            .copied()
+            .enumerate()
+            .filter_map(|(i, d)| {
+                let excluded = i == 1 || i == 2 || (i >= 32 && i % 16 == 0);
+                (!excluded).then_some(d)
+            })
+            .collect();
+        assert_eq!(got, expected);
+        assert_eq!(visits.get(), 1);
+        assert_eq!(all(), places, "a different call sees the newly open way");
+    }
+
     /// The place beside a carry broken off upstairs: straight across where a wall stands downstairs, and nowhere
     /// across the wall upstairs; alike whichever storey is the carry's ground. Only places 0.6 m or more toward +x are
     /// let rest, so every one lies across the wall's plan.

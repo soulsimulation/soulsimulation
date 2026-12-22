@@ -4314,18 +4314,23 @@ impl Carry {
         let first = bodies(&landing);
         let clear = fixed.slide_clear(material, band);
         let free = |q: &Quad| clear(q) && bodies(q).is_subset(&first);
+        // On this one snapshot, the earlier samples of a ray
+        // are identical on every ring. Only a blocked sample rules
+        // out continuing along it. The edge strips and landing tests
+        // below depend on the particular endpoint.
+        let mut open = [true; ROUND.len()];
         let mut r = RING;
         while r <= far {
-            for [cx, sz] in ROUND {
-                let d = [r * cx / 1_000_000, r * sz / 1_000_000];
-                let way = (1..=r / RING).all(|k| {
-                    let s = RING * k;
-                    free(&shifted([s * cx / 1_000_000, s * sz / 1_000_000]))
-                });
-                if !way {
+            for (way, [cx, sz]) in open.iter_mut().zip(ROUND) {
+                if !*way {
                     continue;
                 }
+                let d = [r * cx / 1_000_000, r * sz / 1_000_000];
                 let target = shifted(d);
+                if !free(&target) {
+                    *way = false;
+                    continue;
+                }
                 let below = resting(d)?;
                 let top = below[0] - under.y;
                 let contact = material.map(|p| [p[0] + d[0], p[1] + d[1]]);
