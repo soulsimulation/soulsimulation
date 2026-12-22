@@ -1652,6 +1652,14 @@ impl Ladder {
             let queue = |p| town.in_passage_by(&body, node, p, band);
             let limit = BACK_MAX + if queue(at) { band } else { 0 };
             let taken = self.rooms_about(runner, who, runner.thing_of(who), limit);
+            for x in [-200000,0,200000,400000,600000] {
+                for z in [-3400000,-3000000,-2600000,2600000,3000000,3400000] {
+                    let to=Vec3::new(at.x+x,at.y,at.z+z);
+                    let clear=taken.iter().all(|&(t,other)|len(t,to)>=size.apart_mm(other)*1000 && to_segment(at,to,t)>=len(t,at).min(BACK_SQUEEZE));
+                    let checks=[clear,town.legal(node,to),town.may_walk_to(&body,to),rests_at(town,&body,(node,to),goal),town.walks_straight(&body,to),legal_way(town,node,at,to)];
+                    eprintln!("CHOICE {x} {z} {checks:?}");
+                }
+            }
             let to = back_out_within(
                 town,
                 node,
