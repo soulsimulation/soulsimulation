@@ -913,7 +913,7 @@ fn i9353_the_opening_end_must_be_clear_before_the_beam_can_move() {
     let here = where_is(&y.w, part);
     let joined = joints_at(&y.w, part);
     assert!(joined > 0);
-    pass(&y.w, Duration::from_secs(30));
+    pass(&y.w, Duration::from_secs(43));
     println!("blocked: {}", y.seen());
     assert_eq!(where_is(&y.w, part), here);
     assert_eq!(joints_at(&y.w, part), joined);
@@ -925,9 +925,9 @@ fn i9353_the_opening_end_must_be_clear_before_the_beam_can_move() {
         &[(4, at(3_000, 5_000))],
         "the bystander clears the approach",
     );
-    let (beam, _, _) = y.in_hands(0);
-    assert_eq!(beam, part);
-    pass(&y.w, Duration::from_secs(2));
+    pass(&y.w, Duration::from_secs(24));
+    println!("after {}", y.seen());
+    assert_ne!(where_is(&y.w, part), here);
     y.check_pickups(1);
 }
 

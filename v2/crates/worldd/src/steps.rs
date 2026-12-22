@@ -1821,6 +1821,60 @@ impl Engine {
                     continue;
                 }
             };
+            if out && child.is_none() && now % 2_000_000 == 0 {
+                for (m, (node, point, _)) in free.iter().zip(&places) {
+                    if let Some(body) = c.body(m.body) {
+                        let may = |p| b.town.may_walk_to(body, p);
+                        let near = Vec3::new(65_672_000, 0, -22_115_000);
+                        if now % 10_000_000 == 0 {
+                            let places = b
+                                .town
+                                .spots
+                                .table(&sim::spots::Target::new(*node, *point))
+                                .map(|t| {
+                                    t.places
+                                        .iter()
+                                        .filter(|p| {
+                                            p.ring == 0
+                                                && apart(*point, p.at) <= crate::bodies::ON_PLACE
+                                        })
+                                        .map(|p| (p.at, may(p.at)))
+                                        .collect::<Vec<_>>()
+                                });
+                            let raw = Vec3::new(65_572_000, 0, -22_288_000);
+                            eprintln!(
+                                "STATION9353 exact time {now} {} near {:?} raw {} alternatives {:?}",
+                                show(m.body),
+                                near,
+                                may(raw),
+                                places
+                            );
+                        }
+                        let by = c
+                            .ids()
+                            .filter(|id| *id != m.body)
+                            .filter_map(|id| {
+                                let p = c.body(id)?.pose.position;
+                                (apart(*point, p) < 750_000).then_some((show(id), p))
+                            })
+                            .collect::<Vec<_>>();
+                        eprintln!(
+                            "STATION9353 time {now} {} {:?} at {:?} leads {} local {} spot {:?} nudged {} nudge_spot {:?} near {:?} walking {} off {}",
+                            show(m.body),
+                            body.pose.position,
+                            point,
+                            leads_to(b, m.body, *node, *point),
+                            may(body.pose.position),
+                            b.town.walk_spot(body, *node, *point),
+                            may(near),
+                            b.town.walk_spot(body, *node, near),
+                            by,
+                            walking.contains(&(activity, m.body)),
+                            self.stations_off.contains_key(&activity)
+                        );
+                    }
+                }
+            }
             // A member at its station is still working for this scope, even without a pending walk.
             assigned.extend(free.iter().take(places.len()).map(|m| m.body));
             if let Some(BuildWait::Off {
