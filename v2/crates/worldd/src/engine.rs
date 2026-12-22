@@ -6878,6 +6878,9 @@ impl Engine {
             if checked_offset && place.is_some() {
                 let mut plan = carry.planning_copy();
                 if !matches!(plan.release(tree, now, ground, here, why), Ok(Some(_)))
+                    // At this point one grip can still be leaving. Check
+                    // the planned landing for the remaining assignment.
+                    || self.physical_descent_clear(tree, &plan, c, now, 0).is_err()
                     || !carry_room::offset_free(
                         tree,
                         c,
@@ -8393,25 +8396,6 @@ impl Engine {
                     .ok_or_else(|| refusal("carry-geometry", "ground unavailable"))
                     .and_then(|(_, _, fixed, _)| {
                         carry.check_box_current(tr)?;
-                        if carry
-                            .hoist
-                            .is_some_and(|h| h.clock.offset_release && h.from.1 == h.to.1)
-                            && holds_on(tr, a)
-                                .is_some_and(|v| v.phase == grips::CARRY && v.holds.len() == 1)
-                            && !carry_room::offset_free(
-                                tr,
-                                c,
-                                carry,
-                                places_at.get_or_insert_with(|| {
-                                    carry_room::places_at(tr, c, Some(&*points), now)
-                                }),
-                            )
-                        {
-                            return Err(refusal(
-                                replica::edit::BURIES,
-                                "the offset lowering would touch a body",
-                            ));
-                        }
                         carry.descent_at(fixed, now)
                     });
                 // A deeper descent may reach a body below the originally
@@ -8419,7 +8403,7 @@ impl Engine {
                 // same independent map and body checks at the transfer.
                 let change = change.and_then(|shift| {
                     self.return_room(tr, Some(c), carry, now)?;
-                    self.fit_descent_clear(tr, carry, Some(c), now, shift)?;
+                    self.release_descent_clear(tr, carry, Some(c), now, shift)?;
                     if shift < 0 {
                         let h = carry.hoist.unwrap();
                         let (outline, band) =

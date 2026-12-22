@@ -1807,6 +1807,133 @@ pub(crate) mod support_tests {
     }
 
     #[test]
+    fn i9355_the_physical_end_is_checked_again_at_the_offset_write() {
+        let (mut e, mut tree, mut c, act) = board_fixture(None, 400_000, 0, 0, true, false);
+        let key = act.target.unwrap();
+        let mut carry = e.carries.remove(&key).unwrap();
+        let ground = carry.ground;
+        let mut holds = holds_on(&tree, key).unwrap();
+        holds.holds.truncate(1);
+        holds.since = 5_500_000;
+        e.activities.next = tree.next();
+        e.activities
+            .carry_grips(
+                &mut tree,
+                key,
+                &holds,
+                (holds.since, Actor::World, Cause::World),
+            )
+            .unwrap();
+        carry.load.middle.y = 20_000;
+        carry.load.half.y = 20_000;
+        carry.held = Some((Vec3::ZERO, Quat::IDENTITY));
+        carry.load = carry.load.held_at(Vec3::ZERO, Quat::IDENTITY).unwrap();
+        carry.aside = Some([0, 450_000]);
+        let now = 6_000_000;
+        let (_, end) = carry
+            .release(&tree, now, ground, None, "souls:partner-left")
+            .unwrap()
+            .unwrap();
+        assert!(carry.hoist.unwrap().clock.offset_release);
+        e.physical_descent_clear(&tree, &carry, &c, now, 0).unwrap();
+        let who = c
+            .ids()
+            .find(|&id| c.body(id).unwrap().pose.position.x == 8_000_000)
+            .unwrap();
+        let mut bystander = *c.body(who).unwrap();
+        let build = c.build(who).unwrap();
+        assert!(c.remove(who));
+        assert!(e.physical_descent_clear(&tree, &carry, &c, now, 0).is_err());
+        c.add_built(humanoid(), bystander, build).unwrap();
+        // A stranger at the very same local coordinates on a different
+        // ground has no bearing on this transfer.
+        let elsewhere = mint_id(800);
+        let root = tree.node(tree.root()).unwrap().id();
+        let ground_kind = tree
+            .node(tree.handle(ground).unwrap())
+            .unwrap()
+            .kind()
+            .clone();
+        for (node, kind, parent) in [
+            (elsewhere, ground_kind, root),
+            (mint_id(801), n(WALKER), elsewhere),
+        ] {
+            let effect = Effect {
+                envelope: Envelope {
+                    sequence: tree.next(),
+                    at: now,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: parent,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change: Change::Create {
+                        node,
+                        kind,
+                        pose: Pose {
+                            frame: Frame {
+                                node: parent,
+                                slot: None,
+                            },
+                            position: Vec3::new(0, 0, 450_000),
+                            orientation: Quat::IDENTITY,
+                            support: Support::Surface {
+                                surface: parent,
+                                height: 0,
+                            },
+                        },
+                        audience: Audience::Everyone,
+                        fields: BTreeMap::new(),
+                    },
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            };
+            tree.commit(&e.header, &part(&e.header, &[effect]), &e.rules)
+                .unwrap();
+        }
+        e.release_descent_clear(&tree, &carry, Some(&c), now + 50_000, 0)
+            .unwrap();
+        e.activities.next = tree.next();
+        e.activities.stream.clear();
+        carry.log.parts.clear();
+        e.prepare_landing(&tree, key, carry, end).unwrap();
+        let ready = e.carry_ready.pop().unwrap();
+        assert!(!e.landing_changed(&tree, &ready, None));
+        assert!(!e.fit_landing_occupied(&tree, &ready, Some(&c), end + 50_000));
+        // Only the installed 40 mm high solid, extending 200 mm beyond
+        // the load, touches the newly arrived foot.
+        assert!(c.remove(who));
+        bystander.pose.position = Vec3::new(1_450_000, 0, 450_000);
+        c.add_built(humanoid(), bystander, build).unwrap();
+        assert!(e.fit_landing_occupied(&tree, &ready, Some(&c), end + 100_000));
+        assert!(!e.same_landing(&ready));
+        assert_eq!(holds_on(&tree, key).unwrap().holds, holds.holds);
+        let carry = e.carries.remove(&key).unwrap();
+        assert!(
+            e.release_descent_clear(&tree, &carry, Some(&c), end + 150_000, 0)
+                .is_err()
+        );
+        assert!(c.remove(who));
+        bystander.pose.position.x = 1_500_000;
+        c.add_built(humanoid(), bystander, build).unwrap();
+        e.release_descent_clear(&tree, &carry, Some(&c), end + 200_000, 0)
+            .unwrap();
+        assert!(
+            e.release_descent_clear(&tree, &carry, Some(&c), end + 200_000, 250_000)
+                .is_err()
+        );
+        e.prepare_landing(&tree, key, carry, end + 250_000).unwrap();
+        let retry = e.carry_ready.pop().unwrap();
+        assert!(c.remove(who));
+        assert!(e.fit_landing_occupied(&tree, &retry, Some(&c), end + 300_000));
+        assert!(!e.same_landing(&retry));
+        assert!(e.carries.contains_key(&key));
+    }
+
+    #[test]
     fn i9355_a_walker_and_a_second_crews_carrier_meet_the_real_corner() {
         use replica::kinds::sizes::Build;
         use sim::controller::Joint;
