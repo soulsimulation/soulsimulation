@@ -19,4 +19,8 @@ jobs:
         with:
           fetch-depth: 32
           persist-credentials: false
-      - run: CUT=1 cargo test -p worldd --locked --test landing_stranger -- --exact --nocapture i9355_crate_gone
+      - run: |
+          status=0
+          CUT=1 cargo test -p worldd --locked --test landing_stranger -- --exact --nocapture i9355_crate_gone || status=$?
+          cargo test -p worldd --locked --test landing_stranger -- --test-threads=4 --nocapture i9355_ i9354_ a_waiting_leave_outlives_its_deadline_and_a_restart_and_is_answered_once || status=$?
+          exit "$status"

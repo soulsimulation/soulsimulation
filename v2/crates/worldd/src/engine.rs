@@ -6775,7 +6775,7 @@ impl Engine {
         if in_way.is_empty() && borne {
             places.push(None);
         }
-        let mut bends=BTreeMap::new();
+        let mut bends = BTreeMap::new();
         let asides=fixed.and_then(|f|{
             let remaining=holds_on(tree,activity).map(|mut h|{
                 if why=="souls:partner-left" && let Actor::Soul(id)=by.1 {
@@ -6784,10 +6784,13 @@ impl Engine {
                 h
             });
             let Some(h)=remaining.filter(|h|h.holds.len()==1 && h.load==load && h.phase==grips::CARRY) else{return carry.clear_asides(here,&f,bodies,rests,PROBE_PLACES).ok()};
-            let start=carry.track.last().map(|t|(t.1,t.2)).or(from)?;
+            let start=carry.hoist.map(|h|h.at).or_else(||carry.track.last().map(|t|(t.1,t.2))).or(from)?;
             let body=h.holds[0].body;
             let feet=stands_on(tree,c,ground,body).ok()?;
-            let mut hand=self.contact_carriers(tree,ground,activity,&h,|b|sim::slots::standing_reach(c.build(b).unwrap_or(sim::slots::STANDARD_BUILD))).pop()?.1;
+            if !self.activities.everyone(activity)?.iter().any(|m|m.body==body && self.activities.holder(m.body)==Some(activity))
+                || !sim::slots::hands::on_load(tree,body).is_some_and(|b|b.load==load && b.activity==activity){return None;}
+            let actual=c.build(body)?;
+            let mut hand=self.contact_carriers(tree,ground,activity,&h,|_|sim::slots::standing_reach(actual)).pop()?.1;
             hand.feet=feet;
             hand.reach=crate::assembly::reach_standing(stands_to_hold(c,body),hand.reach);
             let reaches=|[x,z]:[i64;2],y:i64|{
@@ -6795,12 +6798,12 @@ impl Engine {
                 exact.hands=Some(hand.hands.unwrap_or([hand.grip;2]));
                 crate::assembly::out_of_reach(&[exact],(Vec3::new(start.0.x+x,y,start.0.z+z),start.1)).is_ok()
             };
-            let check=|d,q:&sim::activity::carry::Quad,band:[i64;2]|{
+            let check=|d:[i64;2],q:&sim::activity::carry::Quad,band:[i64;2]|{
                 reaches([0,0],start.0.y) && reaches(d,start.0.y) && reaches(d,band[0]+carry.load.rest-carry.load.above) && rests(q,band)
             };
-            let corner=|d:[i64;2],id:Id,q:&sim::activity::carry::Quad|{
+            let corner=|d:[i64;2],id:Id,q:&sim::activity::carry::Quad,band:[i64;2]|{
                 let p=beside_in(tree,c,(&Onto::with_places(ground,named_places),level),id)?;
-                let r=c.build(id).map_or(sim::ground::HUMAN_RADIUS,|b|b.size.radius_mm())*1000;
+                let r=c.build(id)?.size.radius_mm()*1000;
                 let mut via=[0,0];
                 for i in 0..2{
                     let min=q.iter().map(|v|v[i]).min()?;
@@ -6809,12 +6812,14 @@ impl Engine {
                     let hi=p[i]+r-min;
                     via[i]=if lo>0{lo-1}else if hi<0{hi+1}else if d[i]>0{hi+1}else{lo-1};
                 }
-                if !reaches(via,start.0.y){return None;}
+                let drop=start.0.y-band[0]-carry.load.rest+carry.load.above;
+                use sim::activity::carry::leg_distance;
+                if via.iter().any(|v|v.unsigned_abs()>1_200_000) || drop<0 || leg_distance(via[0],via[1])>1_200_000 || leg_distance(d[0]-via[0],d[1]-via[1])+drop>1_200_000 || !reaches(via,start.0.y){return None;}
                 bends.insert(d,via);
                 Some(via)
             };
             let far=2*carry.load.half.x.max(carry.load.half.z).max(carry.load.half.y);
-            let a=carry.asides_within(corner,here,&f,bodies,check,PROBE_PLACES,far).ok();
+            let a=carry.around_body(corner,here,&f,bodies,check,PROBE_PLACES,far).ok();
             eprintln!("CHOICE {why} feet={feet:?} start={start:?} grip={:?} places={a:?} bends={bends:?}",hand.grip);
             a
         }).unwrap_or_default();
@@ -6823,11 +6828,12 @@ impl Engine {
         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();
         for place in places {
             carry.aside = place;
-            carry.bend=place.and_then(|d|bends.get(&d).copied());
+            carry.bend = place.and_then(|d| bends.get(&d).copied());
             let judged = self.judge_landing(tree, &carry, now, |p, t| {
                 p.release(t, now, ground, here, why).map(|_| ())
             });
             match judged {
+                Err(_) if carry.bend.is_some() => continue,
                 Ok(Judged::Clear) | Err(_) => {
                     if let Some(d) = place {
                         self.say_waiting(
@@ -6844,7 +6850,7 @@ impl Engine {
                 // Said once judged: where it goes down, or that nowhere is clear.
                 Ok(Judged::Pending) => {
                     carry.aside = None;
-                    carry.bend=None;
+                    carry.bend = None;
                     self.carries.insert(activity, carry);
                     self.kept.insert(activity, (why, here));
                     return None;
@@ -6853,6 +6859,7 @@ impl Engine {
             }
         }
         carry.aside = None;
+        carry.bend = None;
         if self.no_ground.insert(activity) {
             eprintln!(
                 "worldd: carry.no-clear-ground: {} stays where it is, unsupported: no ground below it or beside it \
@@ -7356,10 +7363,19 @@ impl Engine {
         activity: Id,
         h: &Holds,
     ) -> Vec<(Id, crate::assembly::Carrier)> {
-        let Some(ground)=self.crew_ground(tree,activity) else{return Vec::new()};
-        self.contact_carriers(tree,ground,activity,h,|b|slots.reach_of(b))
+        let Some(ground) = self.crew_ground(tree, activity) else {
+            return Vec::new();
+        };
+        self.contact_carriers(tree, ground, activity, h, |b| slots.reach_of(b))
     }
-    fn contact_carriers(&self,tree:&Tree,ground:Id,activity:Id,h:&Holds,reach:impl Fn(Id)->i64)->Vec<(Id,crate::assembly::Carrier)>{
+    fn contact_carriers(
+        &self,
+        tree: &Tree,
+        ground: Id,
+        activity: Id,
+        h: &Holds,
+        reach: impl Fn(Id) -> i64,
+    ) -> Vec<(Id, crate::assembly::Carrier)> {
         let Some(at) = tree
             .handle(h.load)
             .and_then(|n| tree.node(n))

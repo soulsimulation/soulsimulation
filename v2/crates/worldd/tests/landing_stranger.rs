@@ -2673,8 +2673,8 @@ fn i9355_crate_gone() {
     );
     assert_eq!(c.at(2), stood, "the stranger was not moved");
     audit_rows(&c.w, crew, first, "crate-gone", &hands9343);
-    if std::env::var_os("CUT").is_some(){
-        interrupted_offset(&mut c,crew,first,&hands9343);
+    if std::env::var_os("CUT").is_some() {
+        interrupted_offset(&mut c, crew, first, &hands9343);
         return;
     }
 
@@ -3578,52 +3578,111 @@ fn i9355_crate_mirror_away() {
     assert_eq!(got.kind, 1);
 }
 
-fn interrupted_offset(c:&mut Case,crew:Id,first:usize,feet:&BTreeMap<Id,Vec3>){
+fn interrupted_offset(c: &mut Case, crew: Id, first: usize, feet: &BTreeMap<Id, Vec3>) {
     use replica::effects::{Body, Change};
     c.hands.clear();
     c.process.take();
-    let w=&c.w;
-    let log=w.dir.join("log");
-    let bytes=std::fs::read(&log).unwrap();
-    let mut end=sim::log::HEADER_LEN;
-    let mut n=0;
-    let mut positions=vec![];
-    for r in sim::log::recover(&bytes).unwrap().records{
-        end+=r.len()+sim::log::HEAD_LEN;
-        if sim::recorder::is_input(&r){continue;}
-        let p=replica::effects::Part::read(&r).unwrap();
-        n+=1;
-        if n<=first{continue;}
-        for e in &p.effects{
-            if let Body::Changes(cs)=&e.body{
+    let w = &c.w;
+    let log = w.dir.join("log");
+    let bytes = std::fs::read(&log).unwrap();
+    let mut end = sim::log::HEADER_LEN;
+    let mut n = 0;
+    let mut positions = vec![];
+    for r in sim::log::recover(&bytes).unwrap().records {
+        end += r.len() + sim::log::HEAD_LEN;
+        if sim::recorder::is_input(&r) {
+            continue;
+        }
+        let p = replica::effects::Part::read(&r).unwrap();
+        n += 1;
+        if n <= first {
+            continue;
+        }
+        for e in &p.effects {
+            if let Body::Changes(cs) = &e.body {
                 for row in cs {
-                    if let Change::Motion(m)=&row.change && m.node==crew{
-                        positions.push((end,n,m.pose.position,e.envelope.at));
+                    if let Change::Motion(m) = &row.change
+                        && m.node == crew
+                    {
+                        positions.push((end, n, m.pose.position, e.envelope.at));
                     }
                 }
             }
         }
     }
     println!("CHOSEN {positions:?}");
-    let mut failed=Vec::new();
-    for (index,(end,before,pose,time)) in positions.into_iter().take(18).enumerate(){
-        std::fs::write(&log,&bytes[..end]).unwrap();
-        let file=w.dir.with_file_name("time");
-        let epoch=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as i64;
-        std::fs::write(&file,(time+50000-epoch).to_string()).unwrap();
-        let process=serve_env(w,&c.socket,None,&[("WORLDD_TEST_CLOCK_STEP",file.to_str().unwrap())]);
-        process.line("listening ",120);
-        let until=Instant::now()+Duration::from_secs(5);
-        let tag=format!("crate-cut-{index}");
-        let (parent,_,goal)=loop{
-            let current=where_is(w,c.nodes["crate"]);
-            if current.0==Some(w.ground) || Instant::now()>=until{break current;}
+    let mut failed = Vec::new();
+    for (index, (end, before, pose, time)) in positions.into_iter().take(18).enumerate() {
+        std::fs::write(&log, &bytes[..end]).unwrap();
+        let file = w.dir.with_file_name("time");
+        let epoch = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_micros() as i64;
+        std::fs::write(&file, (time + 50000 - epoch).to_string()).unwrap();
+        let (snapshot, _) = served_copy(w);
+        let active = worldd::engine::holds_on(snapshot.tree(), crew).unwrap();
+        let process = serve_env(
+            w,
+            &c.socket,
+            None,
+            &[("WORLDD_TEST_CLOCK_STEP", file.to_str().unwrap())],
+        );
+        process.line("listening ", 120);
+        let until = Instant::now() + Duration::from_secs(7);
+        let tag = format!("crate-cut-{index}");
+        let (parent, _, goal) = loop {
+            let current = where_is(w, c.nodes["crate"]);
+            let (snapshot, _) = served_copy(w);
+            let grip = worldd::engine::holds_on(snapshot.tree(), crew).unwrap();
+            if active.holds.len() == 2 && !waiting_words(c, before).is_empty()
+                || current.0 == Some(w.ground)
+                    && grip.phase == sim::activity::carry::grips::RELEASED
+                    && grip.holds == active.holds
+                || Instant::now() >= until
+            {
+                break current;
+            }
             std::thread::sleep(Duration::from_millis(150));
         };
         drop(process);
-        audit_rows(w,crew,before,&tag,feet);
-        println!("OFFSET {index} {pose:?} at {time} landed={} goal={goal:?}",parent==Some(w.ground));
-        if parent!=Some(w.ground) || goal.y!=0{failed.push(index);}
+        audit_rows(w, crew, before, &tag, feet);
+        println!(
+            "OFFSET {index} {pose:?} at {time} landed={} goal={goal:?}",
+            parent == Some(w.ground)
+        );
+        let (snapshot, _) = served_copy(w);
+        let t = snapshot.tree();
+        let grip = worldd::engine::holds_on(t, crew).unwrap();
+        assert_eq!(grip.holds, active.holds);
+        if active.holds.len() == 2 {
+            assert_eq!(parent, Some(crew));
+            assert_eq!(grip.phase, active.phase);
+            assert!(!waiting_words(c, before).is_empty());
+            continue;
+        }
+        if parent != Some(w.ground)
+            || goal.y != 0
+            || grip.phase != sim::activity::carry::grips::RELEASED
+        {
+            failed.push(index);
+            continue;
+        }
+        let slot = t
+            .node(t.handle(grip.load).unwrap())
+            .unwrap()
+            .place()
+            .unwrap();
+        let hold = &grip.holds[0];
+        let point = slot
+            .position
+            .plus(slot.orientation.rotate(hold.middle()).unwrap())
+            .unwrap();
+        let d = point.minus(feet[&hold.body]).unwrap();
+        let r = i128::from(d.x).pow(2) + i128::from(d.z).pow(2);
+        println!("FINAL {index} {point:?} {} {}", grip.since, r.isqrt());
+        assert!(r <= 700000i128.pow(2));
+        assert_eq!(slot.position, goal);
     }
-    assert!(failed.is_empty(),"not released {failed:?}");
+    assert!(failed.is_empty(), "not released {failed:?}");
 }
