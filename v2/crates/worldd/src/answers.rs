@@ -5151,6 +5151,24 @@ impl Clock {
     fn crews_parts(&mut self, now: Micros) {
         let mut kept = Vec::new();
         for (mut r, mut checked) in std::mem::take(&mut self.seated) {
+            let tick = now / 50_000;
+            let show = replica::world_model::show;
+            let map_crew = show(r.activity);
+            let parent =
+                crate::engine::steps::member_parent(self.replica.tree(), r.activity).map(show);
+            if map_crew == "28:26" && tick >= 1286 {
+                let until = std::env::var("READY_AT").unwrap().parse::<i64>().unwrap();
+                if tick < until {
+                    eprintln!("CHECK delay {tick} {map_crew} {:?}", r.step);
+                    self.seated.push((r, checked));
+                    continue;
+                }
+            }
+            let holders: Vec<_> = r.holders.iter().copied().map(show).collect();
+            eprintln!(
+                "CHECK map {tick} {map_crew} {parent:?} {:?} {holders:?}",
+                r.step
+            );
             // A cancelled fit's callback belongs to that request alone. Even retry and
             // part_written would act on a replacement fit by the same crew.
             if r.step == crate::assembly::Step::ExplicitPut
@@ -5339,6 +5357,11 @@ impl Clock {
                     })
                     .map_err(crate::setdown::PartRefusal::from)
             });
+            eprintln!(
+                "CHECK commit {tick} {map_crew} {parent:?} {:?} {:?}",
+                r.step,
+                done.as_ref().err().map(|e| e.name)
+            );
             if r.step == crate::assembly::Step::Together {
                 self.together_written(members, done, town, now);
                 continue;

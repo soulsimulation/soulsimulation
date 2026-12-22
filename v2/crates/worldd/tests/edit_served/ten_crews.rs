@@ -87,7 +87,12 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
     let author = creator(0xe9);
     static_creator(&w, author.0);
     let socket = d.join("s");
-    let server = serve_clocked_env(&w, &socket, &[("WORLDD_TEST_BUILD_TURNS", "1")]);
+    let ready = std::env::var("READY_AT").unwrap();
+    let server = serve_clocked_env(
+        &w,
+        &socket,
+        &[("WORLDD_TEST_BUILD_TURNS", "1"), ("READY_AT", &ready)],
+    );
     server.line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let at = |dx: i64, dz: i64| Vec3::new((x + dx) * 1000, 0, (z + dz) * 1000);
@@ -113,12 +118,16 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
     // Both approaches are obstructed, but the carriers can pick up the
     // joist and walk to the feed. The slot itself stays empty. A pallet can
     // be carried away, so the crew waits for that particular pallet.
+    for (n, id) in &ids {
+        eprintln!("CHECK stock {n} {}", replica::world_model::show(*id));
+    }
     let deck = pinned(
         &kinds.join("construction/deck_single.json"),
         "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
     );
     let parts = deck.get("slots").unwrap().obj().unwrap();
     let open = &parts[number(parts, "joist_1_1") as usize - 1].1;
+    let supplied = std::env::var("SUPPLIED").unwrap();
     let mut blocks = Vec::new();
     let mut others: Vec<(Id, Id)> = Vec::new();
     let sites: Vec<(i64, i64)> = (0..crews as i64)
@@ -127,7 +136,9 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
     for (n, &(dx, dz)) in sites.iter().enumerate() {
         let mut ops = vec![ground(field(&deck, "kind"), dx, dz)];
         for (i, (label, slot)) in parts.iter().enumerate() {
-            if label == "joist_1_1" || (i >= 6 && slot_kind(slot) != slot_kind(open)) {
+            if label == "joist_1_1"
+                || (i >= 6 && slot_kind(slot) != slot_kind(open) && supplied != "fitted")
+            {
                 continue;
             }
             let mut op = ground(slot_kind(slot), 0, 0);
@@ -157,7 +168,31 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
             *name = ops.len() as u64 + 1;
             ops.push(op);
         }
+        if supplied == "nearby" {
+            for (label, sx, sz, yaw) in staging(parts, &root, true) {
+                if !label.starts_with("sheet_") {
+                    continue;
+                }
+                let mut op = ground(
+                    slot_kind(&parts[number(parts, &label) as usize - 1].1),
+                    dx + sx,
+                    dz + sz,
+                );
+                let Op::Place { name, at, .. } = &mut op else {
+                    unreachable!()
+                };
+                *name = ops.len() as u64 + 1;
+                at.orientation = Quat::from_yaw_mdeg(yaw).unwrap();
+                ops.push(op);
+            }
+        }
         let ids = place_from(&w, &socket, author, 100 + 20 * n as u64, &ops);
+        for (&number, &id) in &ids {
+            eprintln!(
+                "CHECK secondary {number} {}",
+                replica::world_model::show(id)
+            );
+        }
         others.push((ids[&1], ids[&joist]));
         blocks.push([ids[&(joist + 1)], ids[&(joist + 2)]]);
     }
@@ -235,7 +270,45 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
         .ok()
         .and_then(|v| v.parse::<i64>().ok())
         .or(after.then_some(0));
-    while world_since(&w, from) < Duration::from_secs(150) {
+    let show = replica::world_model::show;
+    let bodies: Vec<_> = hands.iter().map(|h| body_of(&w, h.soul)).collect();
+    let mut positions: Vec<_> = bodies.iter().map(|b| body_at(&w, *b)).collect();
+    eprintln!(
+        "CHECK members going {} waiting {} bodies {:?}",
+        show(going),
+        show(builds[0]),
+        bodies.iter().copied().map(show).collect::<Vec<_>>()
+    );
+    let mut waiting_state = vec![];
+    let mut seen = vec![];
+    let mut at_bar = vec![];
+    eprintln!("CHECK zero {from}");
+    let mut departed = false;
+    let mut waiting_bar = vec![];
+    while world_since(&w, from) < Duration::from_secs(300) {
+        if supplied == "walk" && !departed && world_tick(&w) - from >= 3000 {
+            departed = true;
+            let start = body_at(&w, bodies[6]);
+            let got = hands[6].act("activity:leave", builds[0], BTreeMap::new());
+            eprintln!(
+                "CHECK leave {} {} kind {} old {start:?}",
+                world_tick(&w),
+                show(bodies[6]),
+                got.kind
+            );
+            if got.kind == 1 {
+                hands[6].walk_to(w.ground, at(-8_000, -8_000));
+                let got = socket_end(&mut hands[6].s);
+                let end = body_at(&w, bodies[6]);
+                eprintln!(
+                    "CHECK walked {} {} kind {} end {end:?} moved {}",
+                    world_tick(&w),
+                    show(bodies[6]),
+                    got.kind,
+                    flat(start, end)
+                );
+            }
+        }
         if let Some(delay) = clear_at
             && cleared.is_none()
             && (!after || named.is_some())
@@ -271,6 +344,43 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                 continue;
             }
             let part = replica::effects::Part::read(&bytes).unwrap();
+            if let (Some(Value::Uint(t)), Some(Value::Array(rows))) = (
+                part.rest.get(&answers::TICK),
+                part.rest.get(&answers::BODIES),
+            ) {
+                for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    if let Some(index) = bodies.iter().position(|b| *b == id) {
+                        positions[index] = pose.position;
+                    }
+                }
+                let at = *t as i64 - from;
+                if matches!(
+                    at,
+                    908 | 929
+                        | 931
+                        | 935
+                        | 952
+                        | 1300
+                        | 1900
+                        | 2200
+                        | 2500
+                        | 2643
+                        | 2683
+                        | 2785
+                        | 3000
+                        | 3332
+                        | 4581
+                        | 5830
+                ) {
+                    eprintln!(
+                        "CHECK positions {at} {:?}",
+                        positions
+                            .iter()
+                            .map(|p| ((p.x / 1000 - x), (p.z / 1000 - z)))
+                            .collect::<Vec<_>>()
+                    );
+                }
+            }
             if part.effects.is_empty() {
                 continue;
             }
@@ -281,6 +391,25 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                 Some(Value::Uint(t)) => i64::try_from(*t).unwrap(),
                 _ => part.effects[0].envelope.at / TICK_US,
             };
+            let now = filled_at - from;
+            let filled: Vec<_> = (1..=slots.len() as u64)
+                .filter(|k| in_slot(copy.tree(), ids[&1], *k).is_some())
+                .collect();
+            let occupied: Vec<_> = (1..=parts.len() as u64)
+                .filter_map(|k| in_slot(copy.tree(), others[0].0, k).map(|id| (k, show(id))))
+                .collect();
+            if occupied != waiting_state {
+                eprintln!("CHECK waiting {now} {occupied:?}");
+                waiting_state = occupied;
+            }
+            if now <= 3000 {
+                waiting_bar = waiting_state.clone();
+                at_bar = filled.clone();
+            }
+            if seen != filled {
+                eprintln!("CHECK slots {now} {filled:?}");
+                seen = filled;
+            }
             if done.is_none()
                 && (1..=slots.len() as u64).all(|k| in_slot(copy.tree(), ids[&1], k).is_some())
             {
@@ -301,6 +430,14 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                     match ev.name.as_str() {
                         "souls:carry-track" => {
                             let load = read_id(&f[&2]).unwrap();
+                            if let Some((index, _)) = ids.iter().find(|(_, id)| **id == load) {
+                                let who = replica::world_model::show(read_id(&f[&1]).unwrap());
+                                eprintln!(
+                                    "CHECK rack {} stock {index} carry {who} {:?}",
+                                    tick - from,
+                                    f[&3]
+                                );
+                            }
                             let Some(n) = others.iter().position(|(_, s)| *s == load) else {
                                 continue;
                             };
@@ -334,6 +471,15 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                             }
                         }
                         "souls:member-waiting" => {
+                            if going == e.envelope.node {
+                                let why = |k| match f.get(&k) {
+                                    Some(Value::Bytes(b)) => {
+                                        String::from_utf8_lossy(b).into_owned()
+                                    }
+                                    _ => String::new(),
+                                };
+                                eprintln!("CHECK going {} {} {}", tick - from, why(2), why(3));
+                            }
                             let Some(n) = builds.iter().position(|b| *b == e.envelope.node) else {
                                 continue;
                             };
@@ -405,6 +551,21 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
         world_tick(&w),
         lifted.first().copied().flatten()
     );
+    let mut unique = std::collections::BTreeSet::new();
+    for plan in [ids[&1], others[0].0] {
+        for slot in 1..=13 {
+            if let Some(id) = in_slot(copy.tree(), plan, slot) {
+                assert!(unique.insert(id));
+            }
+        }
+    }
+    eprintln!(
+        "CHECK total {} {} first {} waiting {}",
+        waiting_bar.len() + at_bar.len(),
+        unique.len(),
+        seen.len(),
+        waiting_state.len()
+    );
     let places = (1..=slots.len() as u64)
         .filter(|k| in_slot(copy.tree(), ids[&1], *k).is_some())
         .count();
@@ -423,6 +584,8 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
     };
     // Read through the snapshot taken after the last tick. No turn writes
     // from the clock thread, and no simulation event or public health label.
+    eprintln!("CHECK bar {at_bar:?} final {seen:?} done {done:?}");
+    let mut spans: Vec<(String, i64, i64)> = vec![];
     let mut turns = vec![0; crews];
     let crew_names: Vec<_> = carrying
         .iter()
@@ -441,6 +604,14 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
             );
             previous = Some(tick);
             let crew = fields.next().unwrap();
+            if let Some((name, _, until)) = spans.last_mut()
+                && name == crew
+                && *until + 1 == tick - from
+            {
+                *until += 1;
+            } else {
+                spans.push((crew.to_owned(), tick - from, tick - from));
+            }
             if let Some(n) = crew_names
                 .iter()
                 .position(|name| name.as_deref() == Some(crew))
@@ -454,6 +625,9 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
         if snapshot >= first + 2 {
             break;
         }
+    }
+    for (name, start, end) in spans {
+        eprintln!("CHECK turns {start} {end} {name}");
     }
     if crews > 0 && waits.iter().all(Option::is_some) {
         let last_lift = lifted.iter().flatten().max().unwrap();

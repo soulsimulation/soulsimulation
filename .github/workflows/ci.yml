@@ -22,23 +22,9 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 22
-      - name: Check the candidate and its fixtures
+      - name: Compare the first different event in a neighboring rack
         run: |
           set -eo pipefail
-          git restore --source=HEAD^ -- crates/worldd
-          cargo fmt --check
-          cargo check --locked -p worldd -p sim --tests
-          V2_QUICK_BASE=41dd06e27fc2faa8d0f97fbcb1289492177d99b7 tools/ci.sh quick
-      - name: Verify geometry and search turns
-        if: always() && !cancelled()
-        run: |
-          set -eo pipefail
-          cargo test --locked --release -p sim --lib i9342_
-          cargo test --locked --release -p worldd --lib -- i9342_ i9331_ a_search_ a_crew_comes_round puts_that_go_in_at_once a_refused_put_that_searched fed_from
-      - name: Compare complete build ticks without per-call timing
-        run: |
-          set -eo pipefail
-          git restore --source=HEAD -- crates
           mkdir -p ../.local
           rc=0
           for rev in main local; do
@@ -48,23 +34,11 @@ jobs:
               git restore --source=HEAD -- crates
             fi
             cargo test -p worldd --locked --release --test edit_served --no-run
-            for scenario in 'shade fixed 0 active control' 'shade fixed 1 active control' 'shade fixed 1 idle control' 'shade fixed 10 active control' 'shade fixed 10 idle control' 'shade fixed 1 idle 25' 'shade fixed 1 idle answered' 'shade fixed 10 idle 360' 'shade pallet 1 active control' 'shade pallet 10 active control' 'rack fixed 1 active control' 'rack fixed 1 idle control'; do
-              read -r BUILD CASE COUNT SHADE CLEAR_AT <<< "$scenario"
-              echo "TRIAL $rev $scenario"
-              BUILD="$BUILD" CASE="$CASE" COUNT="$COUNT" SHADE="$SHADE" CLEAR_AT="$CLEAR_AT" SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --exact ten_crews::i9329_does_a_search_observe_a_removed_obstacle >../.local/measure 2>&1 || rc=1
-              grep -E '^(SPREAD |CHECK |test result|thread |error|did not seat|already answered)' ../.local/measure
-            done
-            for name in variant_11_the_bay_lies_at_an_odd_angle variant_shade_lies_at_an_odd_angle six_souls_build_two_bays; do
-              echo "TRIAL $rev $name"
-              SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served -- --include-ignored --nocapture "$name" >../.local/measure 2>&1 || rc=1
-              grep -E '^(test result|thread |error)' ../.local/measure
-              python3 - <<'END' || rc=1
-          from pathlib import Path
-          import re
-          ticks=sorted(map(int,re.findall(r'BUILD_CPU ([0-9]+)',Path('../.local/measure').read_text())))
-          n=len(ticks)
-          print('CHECK CPU us n total median p99 peak over5000',n,sum(ticks),ticks[n//2],ticks[(99*n-1)//100],ticks[-1],sum(t>5000 for t in ticks))
-          END
+            for SUPPLIED in shared nearby fitted walk; do
+              export SUPPLIED READY_AT=0
+              echo "TRIAL rack $rev $SUPPLIED"
+              BUILD=rack COUNT=1 CASE=fixed SHADE=active CLEAR_AT=control SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --exact ten_crews::i9329_does_a_search_observe_a_removed_obstacle >../.local/measure 2>&1 || rc=1
+              grep -E '^(SPREAD |CHECK |test result|thread |error|did not seat|already answered|assertion|staging)' ../.local/measure
             done
           done
           exit "$rc"

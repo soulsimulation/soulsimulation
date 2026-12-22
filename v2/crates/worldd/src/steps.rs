@@ -920,6 +920,7 @@ impl RoomCheck {
         {
             check.last = now;
         } else {
+            eprintln!("CHECK start {} {:?}", now / 50_000, asked.held);
             checks.insert(
                 parent,
                 Self {
@@ -1288,7 +1289,38 @@ impl Engine {
             return true;
         };
         let mut assigned = BTreeSet::new();
+        let show_id = replica::world_model::show;
+        let claims: Vec<_> = self
+            .activities
+            .ids()
+            .into_iter()
+            .filter_map(|a| {
+                Some((
+                    show_id(member_parent(&tree, a)?),
+                    show_id(a),
+                    show_id(named_load(&tree, a)?),
+                ))
+            })
+            .collect();
+        thread_local! {static SEEN:std::cell::RefCell<Vec<(String,String,String)>>= const{std::cell::RefCell::new(Vec::new())};}
+        SEEN.with(|seen| {
+            if *seen.borrow() != claims {
+                eprintln!("CHECK claims {} {claims:?}", now / 50_000);
+                *seen.borrow_mut() = claims;
+            }
+        });
         for (activity, kind, members) in candidates {
+            if now / 50_000 % 100 == 0 && show_id(activity) == "28:1" {
+                for m in &members {
+                    let held = self.activities.holder(m.body).is_some();
+                    let walks = walking.contains(&(activity, m.body)) || b.moving(m.body).is_some();
+                    eprintln!(
+                        "CHECK status {} {} held {held} walking {walks}",
+                        now / 50_000,
+                        show_id(m.body)
+                    );
+                }
+            }
             let Some(plan) = self.build_parent(&tree, activity) else {
                 continue;
             };
@@ -1479,6 +1511,27 @@ impl Engine {
                     continue;
                 }
             };
+            if let Some((stock, slot)) = job {
+                thread_local! {
+                    static LAST: std::cell::RefCell<BTreeMap<Id,(Id,u64,Vec<Id>)>>=const{std::cell::RefCell::new(BTreeMap::new())};
+                }
+                let hands: Vec<_> = free.iter().take(places.len()).map(|m| m.body).collect();
+                LAST.with(|cell| {
+                    let show = replica::world_model::show;
+                    let mut previous = cell.borrow_mut();
+                    let state = (stock, slot, hands);
+                    if previous.get(&activity) != Some(&state) {
+                        eprintln!(
+                            "CHECK choose {} {} slot {slot} stock {} hands {:?}",
+                            now / 50_000,
+                            show(activity),
+                            show(stock),
+                            state.2.iter().copied().map(show).collect::<Vec<_>>()
+                        );
+                        previous.insert(activity, state);
+                    }
+                });
+            }
             // A member at its station is still working for this scope, even without a pending walk.
             assigned.extend(free.iter().take(places.len()).map(|m| m.body));
             if let Some(BuildWait::Off {
@@ -1517,6 +1570,13 @@ impl Engine {
                         })
                 })
             {
+                eprintln!(
+                    "CHECK dispatch {} {} {} {}",
+                    now / 50_000,
+                    show_id(activity),
+                    show_id(stock),
+                    slot
+                );
                 let result = self.start_work(
                     &mut tree,
                     &mut b.runner.controller,
@@ -1613,7 +1673,13 @@ impl Engine {
             .filter_map(|(&a, check)| (check.last != now).then_some(a))
             .collect();
         for a in ended {
-            self.room_checks.remove(&a);
+            let checked = self.room_checks.remove(&a).unwrap();
+            eprintln!(
+                "CHECK stop {} since {} ticks {}",
+                now / 50_000,
+                checked.since / 50_000,
+                (now - checked.since) / 50_000
+            );
             if matches!(self.build_waits.get(&a), Some(BuildWait::CheckingRoom)) {
                 self.build_wait(&mut tree, a, None, now);
             }
