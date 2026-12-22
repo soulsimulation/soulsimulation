@@ -5118,7 +5118,7 @@ fn i9357_unsupported_retirement_preserves_the_rotated_slot() {
         &carry.log.header,
         carry.board,
         carry.audience,
-        at.clone(),
+        at,
         transfer,
     ));
     carry.write(&mut tree, 1, entries).unwrap();
