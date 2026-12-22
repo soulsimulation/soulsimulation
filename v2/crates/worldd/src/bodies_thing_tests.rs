@@ -995,3 +995,37 @@ fn i8812_the_places_round_the_projector_table() {
     println!("nearest its middle: {:?}", &free[..free.len().min(5)]);
     assert!(!free.is_empty());
 }
+
+/// #9380. A person inside the pen stands within the room of every dry fine
+/// place. A worker on the outside has none until the opposite wall is removed.
+#[test]
+fn i9380_an_occupied_point_across_a_wall_is_of_no_use_without_a_way_in() {
+    use crate::engine::steps::station_points;
+    let mut walls = vec![
+        solid("north", (10_000, 20_900), (1_000, 50), 2_000),
+        solid("east", (10_900, 20_000), (50, 1_000), 2_000),
+        solid("west", (9_100, 20_000), (50, 1_000), 2_000),
+        solid("south", (10_000, 19_100), (1_000, 50), 2_000),
+    ];
+    for shut in [true, false] {
+        let (b, live, _) = bench_with(&walls);
+        let node = b.town.ground;
+        let at = Vec3::new(10 * M, 0, 20_700_000);
+        let worker = live.nodes["walker"];
+        let inside = live.nodes["holder"];
+        let c = &b.runner.controller;
+        assert!(!b.town.may_walk_to(c.body(worker).unwrap(), at));
+        let dry = station_points(&b, inside, node, at).expect("standing points on the inside");
+        assert!(
+            dry.iter()
+                .all(|&p| level(p, c.body(inside).unwrap().pose.position) < 700_000)
+        );
+        let from_outside = station_points(&b, worker, node, at);
+        if shut {
+            assert!(from_outside.is_none());
+        } else {
+            assert_eq!(from_outside, Some(dry));
+        }
+        walls.pop();
+    }
+}

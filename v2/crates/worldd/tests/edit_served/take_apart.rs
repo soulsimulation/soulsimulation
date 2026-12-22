@@ -913,12 +913,52 @@ fn i9353_the_opening_end_must_be_clear_before_the_beam_can_move() {
     let here = where_is(&y.w, part);
     let joined = joints_at(&y.w, part);
     assert!(joined > 0);
-    pass(&y.w, Duration::from_secs(30));
-    println!("blocked: {}", y.seen());
-    assert_eq!(where_is(&y.w, part), here);
-    assert_eq!(joints_at(&y.w, part), joined);
-    let wait = super::teardown::build_says(&y.w, y.apart).expect("the blocked approach is stated");
-    println!("blocked approach {wait}");
+    let start = world_tick(&y.w);
+    let by = y.bodies[4];
+    let blocker = body_at(&y.w, by);
+
+    // The four start west of the bay. Time the obstruction from the
+    // first approach within a step of the occupied standing place.
+    let named = format!("{} is in the way", show(by));
+    let approach = loop {
+        let elapsed = world_since(&y.w, start);
+        assert!(
+            elapsed < Duration::from_secs(30),
+            "nobody approached: {}",
+            y.seen()
+        );
+        assert_eq!(where_is(&y.w, part), here);
+        assert_eq!(joints_at(&y.w, part), joined);
+        if y.bodies[..4].iter().any(|&id| {
+            let d = body_at(&y.w, id).minus(blocker).unwrap();
+            i128::from(d.x).pow(2) + i128::from(d.z).pow(2) <= 1_000_000_i128.pow(2)
+        }) {
+            break world_tick(&y.w);
+        }
+        pass(&y.w, Duration::from_millis(250));
+    };
+    loop {
+        let elapsed = world_since(&y.w, approach);
+        assert!(
+            elapsed <= Duration::from_secs(30),
+            "no named wait: {}",
+            y.seen()
+        );
+        assert_eq!(body_at(&y.w, by), blocker);
+        assert_eq!(where_is(&y.w, part), here);
+        assert_eq!(joints_at(&y.w, part), joined);
+        if let Some(wait) = super::teardown::build_says(&y.w, y.apart)
+            && wait.contains("member.place-unreachable")
+            && wait.contains(&named)
+        {
+            println!(
+                "blocked after {elapsed:?} from approach, {:?} from join: {wait}",
+                world_since(&y.w, start)
+            );
+            break;
+        }
+        pass(&y.w, Duration::from_millis(250));
+    }
     walk_all(
         &mut y.hands,
         y.w.ground,
@@ -928,6 +968,7 @@ fn i9353_the_opening_end_must_be_clear_before_the_beam_can_move() {
     let (beam, _, _) = y.in_hands(0);
     assert_eq!(beam, part);
     pass(&y.w, Duration::from_secs(2));
+    assert!(world_since(&y.w, start) <= Duration::from_secs(240));
     y.check_pickups(1);
 }
 
