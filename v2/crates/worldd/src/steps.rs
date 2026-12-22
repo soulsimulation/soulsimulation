@@ -6697,6 +6697,9 @@ impl Engine {
         };
         let (fx, _) = installed(tree, &self.loads, ground, stock)?;
         let check = |side| {
+            if now % 1_000_000 == 0 {
+                eprintln!("SIDE {now} check {side}");
+            }
             let pair = crate::assembly::Crew {
                 front: stood(front.body, hi, side)?,
                 back: stood(back.body, lo, side)?,
@@ -6741,6 +6744,10 @@ impl Engine {
                     check_delta(feet, point).ok()?;
                     let face = sim::activity::carry::yaw_toward([mid.x - point.x, mid.z - point.z])
                         .ok()?;
+                    eprintln!(
+                        "SIDE {now} {} headed for {point:?} from {feet:?}",
+                        show(m.body)
+                    );
                     return Some(ApproachWalk::Lead(m.clone(), ground, point, face));
                 }
             }
