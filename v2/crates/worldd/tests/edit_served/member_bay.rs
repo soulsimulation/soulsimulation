@@ -14,7 +14,7 @@ fn a1_v1_thirteen_places_with_east_final_sheet_preparation_after_four_joins() {
     build(
         "a1",
         "construction/deck_single",
-        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
         13,
         24,
     );
@@ -27,7 +27,7 @@ fn a_retained_holder_does_not_keep_its_old_pickup() {
     run_build(
         "held-pickup",
         "construction/deck_single",
-        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
         13,
         24,
         true,
@@ -1004,7 +1004,7 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
     let kinds = root.join("content/kinds");
     let plan = pinned(
         &kinds.join("construction/deck_single.json"),
-        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
     );
     let slots = plan.get("slots").unwrap().obj().unwrap();
     let target = number(slots, "joist_1_1");
@@ -1550,7 +1550,7 @@ fn eleventh_joist(tag: &str, idle_z: i64, blocked: bool) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let plan = pinned(
         &root.join("content/kinds/construction/deck_single.json"),
-        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        "596e1bda4d284630bdd601c8316e34f8e07d9bcae03a4181c71802b742229887",
     );
     let slots = plan.get("slots").unwrap().obj().unwrap();
     let target = number(slots, "joist_1_5");
