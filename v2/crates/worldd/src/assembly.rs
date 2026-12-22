@@ -1677,6 +1677,7 @@ fn at_rest(tree: &Tree, ground: Id) -> Vec<AtRest> {
 pub fn walk_clear(fixed: &Fixed, a: Vec3, b: Vec3, radius: i64) -> bool {
     let band = [sim::ground::BODY_LOW * 1000, sim::ground::BODY_HIGH * 1000];
     let r = radius * 1000 + BOX_STEP / 2 + 1;
+    line_trial(5, a, b, r);
     along(a, b, BOX_STEP).iter().all(|p| {
         fixed.quads.iter().zip(&fixed.heights).all(|(q, [lo, hi])| {
             let meets = *lo < band[1] && *hi > band[0];
@@ -2237,10 +2238,7 @@ type TryAt<'a> = dyn Fn([i64; 2], bool, &Tried) -> Option<Vec3> + 'a;
 /// A put's search, carried over ticks (#9186). In memory alone: after a restart it begins again and ends the same.
 #[derive(Debug)]
 struct Search {
-    audit: Option<Snapshot>,
-    audit_us: u64,
-    audit_n: u64,
-    audit_max: u64,
+    trace: Scope,
     sought: Sought,
     /// What it read as it began.
     reads: Option<Reads>,
@@ -4775,6 +4773,7 @@ impl Assembly {
             .copied()
             .collect();
         let clear = |at| {
+            line_trial(6, at, at, sim::ground::HUMAN_RADIUS * 1000);
             sim::ground::scene::cut_at(
                 tree,
                 ground,
@@ -6369,6 +6368,13 @@ impl Assembly {
         reads: &dyn Fn() -> Option<Reads>,
         (tries, try_at): (&Tries, &TryAt),
     ) -> Option<Option<Vec3>> {
+        let start = std::time::Instant::now();
+        let changed_pose = searches
+            .get(&activity)
+            .is_some_and(|s| s.sought.from != sought.from || s.sought.end != sought.end);
+        let feet_moved = searches.get(&activity).is_some_and(|s| {
+            s.sought.carriers != sought.carriers || s.sought.stood != sought.stood
+        });
         let stood = sought.stood.clone();
         let same = searches
             .get(&activity)
@@ -6376,10 +6382,7 @@ impl Assembly {
         if !same {
             let spots = (tries.spots)(&sought);
             let search = Search {
-                audit: None,
-                audit_us: 0,
-                audit_n: 0,
-                audit_max: 0,
+                trace: Scope::default(),
                 sought,
                 reads: reads(),
                 spots,
@@ -6398,26 +6401,52 @@ impl Assembly {
             true => (TRIES, tries.leave),
             false => (TRIES_BEGUN, 0),
         };
-        while s.found.is_none() {
-            let n = s.spots.len();
-            let round = s.next >= n && n > 0 && *s.round.get_or_insert_with(tries.rounds);
-            let Some(&p) = s.spots.get(if round { s.next - n } else { s.next }) else {
-                s.found = Some(s.tried.blocked_walk.get());
-                break;
-            };
-            if !turns.take(activity, now) {
-                return None;
+        let active = s.found.is_none();
+        s.trace.changed_pose += usize::from(changed_pose);
+        s.trace.feet_moved += usize::from(feet_moved);
+        s.trace.centre = [s.sought.end.0.x, s.sought.end.0.z];
+        SPAN.with(|c| c.set(Some(s.trace)));
+        let ans = (|| {
+            while s.found.is_none() {
+                let n = s.spots.len();
+                let round = s.next >= n && n > 0 && *s.round.get_or_insert_with(tries.rounds);
+                let Some(&p) = s.spots.get(if round { s.next - n } else { s.next }) else {
+                    s.found = Some(s.tried.blocked_walk.get());
+                    break;
+                };
+                if !turns.take(activity, now) {
+                    return None;
+                }
+                turns.left = turns.left.min(most);
+                if turns.left <= leave {
+                    return None;
+                }
+                s.next += 1;
+                s.tried.more.set(0);
+                SPAN.with(|c| {
+                    let mut q = c.get().unwrap();
+                    q.tries += 1;
+                    q.round += usize::from(round);
+                    c.set(Some(q))
+                });
+                s.found = try_at(p, round, &s.tried).map(Some);
+                turns.left = turns.left.saturating_sub(1 + s.tried.more.get());
             }
-            turns.left = turns.left.min(most);
-            if turns.left <= leave {
-                return None;
-            }
-            s.next += 1;
-            s.tried.more.set(0);
-            s.found = try_at(p, round, &s.tried).map(Some);
-            turns.left = turns.left.saturating_sub(1 + s.tried.more.get());
+            s.found
+        })();
+        s.trace = SPAN.with(|c| c.take().unwrap());
+        s.trace.ns += start.elapsed().as_nanos();
+        if active && (ans.is_some() || s.trace.tries % 200 == 0) {
+            eprintln!(
+                "RANGE now={} done={} found={} count={} {:?}",
+                now / 50_000,
+                ans.is_some(),
+                ans.flatten().is_some(),
+                s.spots.len(),
+                s.trace
+            );
         }
-        s.found
+        ans
     }
 
     /// Whether crew `activity`, whose search goes on, goes to a place to feed its part from instead (#9239): asked of
@@ -11470,143 +11499,74 @@ mod tests {
     }
 }
 
-type SpotBox = ([[i64; 2]; 4], [i64; 2]);
-#[derive(Debug)]
-struct Snapshot {
-    ground: u64,
-    boxes: Option<Vec<SpotBox>>,
-    seen: Option<Vec<SpotBox>>,
-    installed: Option<Vec<SpotBox>>,
-    rests: Vec<(Id, bool, usize, Vec<SpotBox>)>,
-    floors: Vec<Option<Vec<[[i128; 2]; 3]>>>,
-    grip: Vec<crate::held_way::Grip>,
-    apart: Vec<crate::held_way::Stands>,
-    load: sim::activity::carry::Load,
-    level: i64,
-    sizes: Vec<(replica::kinds::sizes::Size, bool)>,
+#[derive(Default, Clone, Copy, Debug)]
+struct Scope {
+    bounds: Option<[i64; 4]>,
+    tries: usize,
+    round: usize,
+    changed_pose: usize,
+    feet_moved: usize,
+    calls: [usize; 7],
+    points: usize,
+    off_angle: usize,
+    uncertain: usize,
+    max_from_goal: [i64; 7],
+    centre: [i64; 2],
+    ns: u128,
 }
-
-impl Assembly {
-    pub(crate) fn inspect_search<'a>(
-        &mut self,
-        activity: Id,
-        now: Micros,
-        tree: &Tree,
-        ground: Id,
-        revision: u64,
-        fx: &dyn Fn() -> Option<&'a Fixed>,
-        installed: &dyn Fn() -> Option<&'a Fixed>,
-        load: sim::activity::carry::Load,
-        floor: i64,
-        feed: &Feed<Tree>,
-        carriers: &[(replica::kinds::sizes::Size, bool)],
-        surface: &dyn Fn(replica::kinds::sizes::Size) -> Option<&'a sim::mover::Surface>,
-    ) {
-        for (name, s) in [
-            ("stand", self.searches.get_mut(&activity)),
-            ("feed", self.feeds.get_mut(&activity)),
-        ] {
-            let Some(s) = s else { continue };
-            let at = s.sought.end.0;
-            let mid = [at.x, at.z];
-            let r = 11_000_000;
-            let project = |f: &Fixed| {
-                f.quads
-                    .iter()
-                    .copied()
-                    .zip(f.heights.iter().copied())
-                    .filter(|(q, _)| {
-                        (0..2).all(|i| {
-                            q.iter().any(|p| p[i] >= mid[i] - r)
-                                && q.iter().any(|p| p[i] <= mid[i] + r)
-                        })
-                    })
-                    .collect::<Vec<_>>()
-            };
-            let start = crate::measures::worked_us();
-            let boxes = fx().map(project);
-            let seen = fx().map(|f| project(&f.seen_from(floor)));
-            let a = crate::measures::worked_us();
-            let ins = installed().map(project);
-            let b = crate::measures::worked_us();
-            let rests = at_rest(tree, ground)
-                .into_iter()
-                .filter_map(|t| {
-                    let q = project(&t.boxes);
-                    (!q.is_empty()).then(|| (t.id, t.loose, filled(tree, t.id), q))
-                })
-                .collect();
-            let c = crate::measures::worked_us();
-            let mut classes = carriers.iter().map(|p| p.0).collect::<Vec<_>>();
-            classes.sort();
-            classes.dedup();
-            let floors = classes
-                .into_iter()
-                .map(|size| surface(size).map(|f| f.inspect_hold(mid, r)))
-                .collect();
-            let sample = Snapshot {
-                ground: revision,
-                boxes,
-                seen,
-                installed: ins,
-                rests,
-                floors,
-                grip: feed.grips.to_vec(),
-                apart: feed.apart.to_vec(),
-                load,
-                level: floor,
-                sizes: carriers.to_vec(),
-            };
-            let d = crate::measures::worked_us();
-            let changed = if let Some(old) = s.audit.replace(sample) {
-                let n = s.audit.as_ref().unwrap();
-                [
-                    old.ground != n.ground,
-                    old.boxes != n.boxes,
-                    old.seen != n.seen,
-                    old.installed != n.installed,
-                    old.rests != n.rests,
-                    old.floors != n.floors,
-                    old.grip != n.grip
-                        || old.apart != n.apart
-                        || old.load != n.load
-                        || old.level != n.level
-                        || old.sizes != n.sizes,
-                ]
-            } else {
-                [false; 7]
-            };
-            let total = crate::measures::worked_us() - start;
-            s.audit_us += total;
-            s.audit_n += 1;
-            s.audit_max = s.audit_max.max(total);
-            if changed.iter().any(|&v| v) || s.audit_n == 1 || s.audit_n % 100 == 0 {
-                eprintln!(
-                    "AUDIT {name} t={} step={} done={} delta={} cost={}/{}/{}/{} n={} avg={} max={} tris={}",
-                    now / 50_000,
-                    s.next,
-                    s.found.is_some(),
-                    changed
-                        .map(|v| if v { '1' } else { '0' })
-                        .iter()
-                        .collect::<String>(),
-                    a - start,
-                    b - a,
-                    c - b,
-                    d - c,
-                    s.audit_n,
-                    s.audit_us / s.audit_n,
-                    s.audit_max,
-                    s.audit
-                        .as_ref()
-                        .unwrap()
-                        .floors
-                        .iter()
-                        .flatten()
-                        .map(Vec::len)
-                        .sum::<usize>()
-                );
-            }
-        }
+impl Scope {
+    fn see(&mut self, i: usize, x: i64, z: i64, r: i64) {
+        let b = self.bounds.get_or_insert([x, z, x, z]);
+        b[0] = b[0].min(x - r);
+        b[1] = b[1].min(z - r);
+        b[2] = b[2].max(x + r);
+        b[3] = b[3].max(z + r);
+        self.max_from_goal[i] = self.max_from_goal[i]
+            .max((x - self.centre[0]).abs().max((z - self.centre[1]).abs()) + r);
     }
+}
+thread_local! {
+ static SPAN: std::cell::Cell<Option<Scope>>=const{std::cell::Cell::new(None)};
+}
+pub(crate) fn line_trial(i: usize, a: Vec3, b: Vec3, r: i64) {
+    SPAN.with(|c| {
+        if let Some(mut s) = c.take() {
+            s.calls[i] += 1;
+            s.see(i, a.x, a.z, r);
+            s.see(i, b.x, b.z, r);
+            c.set(Some(s));
+        }
+    });
+}
+pub(crate) fn trial_sample() {
+    SPAN.with(|c| {
+        if let Some(mut s) = c.take() {
+            s.points += 1;
+            c.set(Some(s));
+        }
+    });
+}
+pub(crate) fn load_trial(
+    i: usize,
+    load: &sim::activity::carry::Load,
+    floor: i64,
+    a: (Vec3, Quat),
+    b: (Vec3, Quat),
+) {
+    SPAN.with(|c| {
+        if let Some(mut s) = c.take() {
+            s.calls[i] += 1;
+            s.off_angle += usize::from(a.1 != b.1);
+            for pose in [a, b] {
+                if let Ok((q, _)) = sim::activity::carry::outline_at(load, pose, floor) {
+                    for [x, z] in q {
+                        s.see(i, x, z, 0);
+                    }
+                } else {
+                    s.uncertain += 1;
+                }
+            }
+            c.set(Some(s));
+        }
+    });
 }

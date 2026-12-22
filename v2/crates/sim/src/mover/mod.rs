@@ -524,30 +524,6 @@ impl Surface {
         (0..3).all(|k| orient(v[k], v[(k + 1) % 3], p) >= 0)
     }
 
-    pub fn inspect_hold(&self, mid: [i64; 2], r: i64) -> Vec<[[i128; 2]; 3]> {
-        let cells = |k: usize| cell((mid[k] - r).into())..=cell((mid[k] + r).into());
-        let mut out = vec![];
-        for x in cells(0) {
-            for z in cells(1) {
-                if let Some(qs) = self.cut.cells.get(&(x, z)) {
-                    for q in qs.iter() {
-                        for (v, ..) in &self.cut.pieces[*q as usize].tris {
-                            if (0..2).all(|i| {
-                                v.iter().any(|p| p[i] >= i128::from(mid[i] - r))
-                                    && v.iter().any(|p| p[i] <= i128::from(mid[i] + r))
-                            }) {
-                                out.push(*v);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        out.sort_unstable();
-        out.dedup();
-        out
-    }
-
     /// Whether `p` (µm, x and z) lies in a triangle of more than no area, its edges included, found through the
     /// cells: when it does, `crate::ground::exits::piece_of` finds a piece holding it too (the same triangles, the same
     /// test), without reading every triangle of the surface.

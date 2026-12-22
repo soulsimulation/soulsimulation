@@ -1878,6 +1878,7 @@ pub(crate) fn guard_wide_passes(
 /// about its feet at every [`WALK_STEP`], both ends included (a carrier beside a fed part).
 fn walks_beside(fx: &sim::activity::carry::Fixed, a: Vec3, b: Vec3, radius: i64) -> bool {
     let r = radius * 1000;
+    crate::assembly::line_trial(1, a, b, r);
     let n = (apart(a, b) / WALK_STEP).max(1);
     (0..=n).all(|k| {
         let at = |u: i64, v: i64| u + (i128::from(v - u) * i128::from(k) / i128::from(n)) as i64;
@@ -1978,6 +1979,7 @@ fn way_is_ground(
     a: Vec3,
     b: Vec3,
 ) -> bool {
+    crate::assembly::line_trial(0, a, b, 0);
     let floor = c
         .build(body)
         .and_then(|build| town.surfaces_for(build.size))
@@ -1988,6 +1990,7 @@ fn way_is_ground(
     let n = (apart(a, b) / WALK_STEP).max(1);
     let holds = |k: i64| {
         let at = |u: i64, v: i64| u + (i128::from(v - u) * i128::from(k) / i128::from(n)) as i64;
+        crate::assembly::trial_sample();
         floor.holds([at(a.x, b.x), at(a.z, b.z)])
     };
     coarse_to_fine(n).all(holds)
@@ -5054,6 +5057,7 @@ impl Engine {
                     let clear = |t: &Tree,
                                  a: (Vec3, replica::pose::Quat),
                                  b: (Vec3, replica::pose::Quat)| {
+                        crate::assembly::load_trial(2, &load, floor, a, b);
                         match geometry(t) {
                             Some(fx) => sim::activity::carry::node_way(fx, &load, floor, a, b),
                             None => Err(refusal("carry-geometry", show(ground))),
@@ -5118,10 +5122,12 @@ impl Engine {
                         sim::assembly::into(&ask).ok().filter(|legs| legs.len() > 1)
                     };
                     let meets = |fx: &sim::activity::carry::Fixed, a, b| {
+                        crate::assembly::load_trial(3, &load, floor, a, b);
                         sim::activity::carry::node_way(fx, &load, floor, a, b)
                             .is_err_and(|r| r.name == crate::assembly::WAY_BLOCKED)
                     };
                     let bears = |t: &Tree, at: (Vec3, replica::pose::Quat)| {
+                        crate::assembly::load_trial(4, &load, floor, at, at);
                         geometry(t).as_ref().is_some_and(|fx| {
                             sim::activity::carry::node_bears(fx, &load, floor, at).unwrap_or(false)
                         })
@@ -5221,26 +5227,6 @@ impl Engine {
                             Some(carry.place_from_node(p).map(|o| (m.body, o)))
                         })
                         .collect::<Result<_, _>>()?;
-                    if std::env::var_os("TRIAL_READS").is_some() {
-                        let sizes = carriers
-                            .iter()
-                            .map(|c| (body_class(bodies, c.body), bodies.carried(c.body)))
-                            .collect::<Vec<_>>();
-                        asm.inspect_search(
-                            activity,
-                            now,
-                            &tree,
-                            ground,
-                            town.versions.of(ground),
-                            &|| geometry(&tree).as_ref(),
-                            &|| installed_at(&tree).map(|v| &v.0),
-                            load,
-                            floor,
-                            &feed,
-                            &sizes,
-                            &|size| town.surfaces_for(size)?.get(&ground),
-                        );
-                    }
                     let put = asm.put(
                         &mut tree,
                         &self.activities,

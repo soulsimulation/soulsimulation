@@ -28,15 +28,14 @@ jobs:
           mkdir -p ../.local
           cargo test -p worldd --locked --release --test edit_served --no-run
           rc=0
-          for collect in off on; do
-            echo "TRIAL collection $collect"
-            if [ "$collect" = on ]; then export TRIAL_READS=1; fi
-            for scenario in 'fixed 1 control active' 'fixed 1 control idle' 'fixed 10 control active' 'fixed 10 control idle' 'fixed 1 25 idle' 'fixed 10 360 idle'; do
+          for scenario in 'fixed 1 control active' 'fixed 1 control idle' 'fixed 10 control active' 'fixed 10 control idle' 'fixed 1 25 idle' 'fixed 10 360 idle'; do
             read -r CASE COUNT CLEAR_AT SHADE <<< "$scenario"
             export CASE COUNT CLEAR_AT SHADE
             echo "TRIAL $scenario"
             SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --exact ten_crews::i9329_does_a_search_observe_a_removed_obstacle >../.local/measure 2>&1 || rc=1
-            grep -E '^(SPREAD |CHECK |AUDIT |test result|thread |error|did not seat|already answered)' ../.local/measure
-            done
+            grep -E '^(SPREAD |RANGE |CHECK |test result|thread |error|did not seat|already answered)' ../.local/measure
           done
+          echo 'TRIAL odd angle controls'
+          SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --test-threads=1 lies_at_an_odd_angle >../.local/measure 2>&1 || rc=1
+          grep -E '^(RANGE |test result|thread |error|nightly row:|\| )' ../.local/measure
           exit "$rc"
