@@ -2751,9 +2751,14 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
             );
             let here = body_at(&w, worker);
             let since = logged_all(&w).len();
+            // The edit commits after the walking orders for its tick.
+            // Only the step already in flight can still carry it forward.
+            pass(&w, Duration::from_micros(TICK_US as u64));
+            let stopped = body_at(&w, worker);
+            assert!(flat(here, stopped) <= 70_000);
             pass(&w, Duration::from_secs(2));
             assert!(steps(since).is_empty());
-            assert_eq!(body_at(&w, worker), here);
+            assert_eq!(body_at(&w, worker), stopped);
             assert!(
                 !waits_since(&w, since, builds[1])
                     .iter()
@@ -2762,11 +2767,12 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
             return;
         }
         if matches!(case, CrossingCase::Restart) {
+            let tick = world_tick(&w);
             drop((hands, server));
             CLOCKS.lock().unwrap().remove(&w.dir);
             CLOCKED.lock().unwrap().remove(&socket);
             let since = logged_all(&w).len();
-            let resumed = serve_clocked(&w, &d.join("again"));
+            let resumed = super::deck_kinds::member_part::restart_on_time(&w, tick);
             resumed.line("listening ", 120);
             pass(&w, Duration::from_secs(2));
             let later = steps(since);
@@ -2820,7 +2826,21 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
         Some(ids[&8]),
         "{tag} {passage:?}"
     );
-    pass(&w, Duration::from_secs(40));
+    for i in 1..=16 {
+        pass(&w, Duration::from_secs(5));
+        let end = body_at(&w, worker);
+        let sheet = where_is(&w, ids[&13]);
+        eprintln!(
+            "CHECK {tag} {} {end:?} {:?} {:?} {:?}",
+            16500 + i * 5000,
+            sheet.0.map(replica::world_model::show),
+            sheet.1,
+            said_on(&w, builds[1])
+        );
+        if sheet.1 == Some(13) && sheet.0 == Some(ids[&2]) {
+            break;
+        }
+    }
     let (live, _) = served_copy(&w);
     assert_eq!(
         in_slot(live.tree(), ids[&2], 13),

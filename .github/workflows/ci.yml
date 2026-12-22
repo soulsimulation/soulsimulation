@@ -26,4 +26,4 @@ jobs:
         run: |
           set -eo pipefail
           cargo test -p worldd --locked --lib -- i9363_ joined_clearance a_kept_off_station --nocapture
-          cargo test -p worldd --locked --test edit_served -- i9363_ --nocapture --test-threads=1
+          SERVED_ECHO=1 cargo test -p worldd --locked --test edit_served -- i9363_ --nocapture --test-threads=1
