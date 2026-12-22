@@ -4394,6 +4394,43 @@ mod on_its_own_floor {
         assert!(board.descent_change(&fixed).is_err());
     }
 
+    #[test]
+    fn i9351_a_tilted_recovery_cannot_move_to_a_new_height() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let mut board = held(&im, HIGH, false, [0, UP, 0]);
+        board.track.clear();
+        let q = Quat::new(929_887_697, 309_962_566, 309_962_566, 309_962_566).unwrap();
+        let pose = (Vec3::new(0, UP + 2 * M, 0), q);
+        board
+            .release(
+                &im.tree,
+                0,
+                board.ground,
+                Some((pose, Some(UP))),
+                "souls:world-restarted",
+            )
+            .unwrap();
+        let h = board.hoist.unwrap();
+        let clear = Fixed::new(vec![]);
+        assert_eq!(board.descent_change(&clear).unwrap(), 0);
+        let support = [[-M, -M], [M, -M], [M, M], [-M, M]];
+        let shelf = Fixed::with_heights(vec![support], vec![[UP, UP + 150_000]]);
+        let change = board.descent_at(&shelf, 50_000);
+        assert!(change.is_err());
+        assert!(!board.adjust_descent(50_000, change));
+        assert_eq!(board.hoist.unwrap().at, pose);
+        assert!(board.descent_waiting());
+        let (corners, band) = board.lowering_outline(pose, UP).unwrap();
+        let [x, z] = corners[2];
+        let post = [[x - 5000, z - 5000], [x, z - 5000], [x, z], [x - 5000, z]];
+        let block = Fixed::with_heights(vec![post], vec![[UP + band[1] - 5000, UP + band[1]]]);
+        assert!(board.descent_change(&block).is_err());
+        let restored = board.descent_at(&clear, 100_000);
+        assert!(board.adjust_descent(100_000, restored));
+        assert_eq!(board.hoist.unwrap().to, h.to);
+        assert_eq!(board.hoist.unwrap().rest, h.rest);
+    }
+
     /// Actual lift and reversal writes. A new obstruction cuts across
     /// the turn but clears both endpoints. A removed support requires
     /// the crew to finish turning, then continue vertically to the floor.

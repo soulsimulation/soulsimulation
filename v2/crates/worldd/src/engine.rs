@@ -405,7 +405,7 @@ pub(super) fn lowering_occupied() -> Refusal {
 /// Check a material write against another crew's last occupied pose,
 /// whether the write uses a prepared map or a direct emergency landing.
 pub(super) fn clear_of_lowering(carry: &Carry, tree: &Tree, changed: &[Id]) -> R<()> {
-    use sim::activity::carry::{outline_at, overlap};
+    use sim::activity::carry::overlap;
     use sim::ground::scene::{carried, solids_under};
     let h = carry.hoist.ok_or_else(lowering_occupied)?;
     let ground = tree.handle(carry.ground).ok_or_else(lowering_occupied)?;
@@ -421,8 +421,9 @@ pub(super) fn clear_of_lowering(carry: &Carry, tree: &Tree, changed: &[Id]) -> R
     } else {
         ground
     };
-    let (ring, [bottom, top]) =
-        outline_at(&carry.load, h.at, 0).map_err(|_| lowering_occupied())?;
+    let (ring, [bottom, top]) = carry
+        .lowering_outline(h.at, 0)
+        .map_err(|_| lowering_occupied())?;
     for id in changed {
         let Some(root) = tree.handle(*id) else {
             continue;

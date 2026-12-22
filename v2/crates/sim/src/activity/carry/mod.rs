@@ -329,6 +329,9 @@ pub struct LiftClock {
     // Height of the floor used to choose the rest. Hoist::floor is
     // the lowest *corner*, which may be on top of a removable support.
     ground: Option<i64>,
+    // A tilted recovery has no verified level lay to return to (#9359).
+    // Preserve the admitted height only while its support stays put.
+    tilted_top: Option<i64>,
 }
 
 /// A lift's or a set-down's track (#5067): the carry's node goes from `from` at `t0` to `to` at `t1` (the open ground's
@@ -3181,6 +3184,10 @@ impl Carry {
         self.hoist = Some(Hoist {
             clock: LiftClock {
                 ground: Some(rest.0.y),
+                tilted_top: {
+                    let [_, x, _, z] = from.1.parts();
+                    (x != 0 || z != 0).then_some(up)
+                },
                 ..LiftClock::default()
             },
             phase,
@@ -3197,9 +3204,61 @@ impl Carry {
         Ok((at, t1))
     }
 
+    /// A tilted crew also turns the slot's vertical offset. Enclose
+    /// its actual corners for edits and for the remaining descent.
+    pub fn lowering_outline(&self, (p, q): (Vec3, Quat), floor: i64) -> R<(Quad, [i64; 2])> {
+        let [_, x, _, z] = q.parts();
+        if x == 0 && z == 0 {
+            return outline_at(&self.load, (p, q), floor);
+        }
+        let turn = q.then(self.load.turn).map_err(pose_refusal)?;
+        let offset = q
+            .rotate(Vec3::new(0, self.load.above, 0))
+            .map_err(pose_refusal)?;
+        let centre = p.plus(offset).map_err(pose_refusal)?;
+        let e = Load { turn, ..self.load }.held_half()?;
+        Ok((
+            [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+                .map(|[x, z]| [centre.x + x * e.x, centre.z + z * e.z]),
+            [centre.y - floor - e.y, centre.y - floor + e.y],
+        ))
+    }
+
+    // Fixed heading throughout. Bound the slide, descent and transferred
+    // middle together. This can decline a clear path near a tilted corner.
+    fn tilted_path(&self, h: Hoist, fixed: &Fixed, floor: i64) -> R<()> {
+        let (mut ring, mut band) = self.lowering_outline(h.at, floor)?;
+        let e = Load {
+            turn: h.rest.2,
+            ..self.load
+        }
+        .held_half()?;
+        let centre = h
+            .rest
+            .1
+            .plus(h.rest.2.rotate(self.load.middle).map_err(pose_refusal)?)
+            .map_err(pose_refusal)?;
+        let (end, low) = self.lowering_outline(h.to, floor)?;
+        for (i, [x, z]) in [[-1, -1], [1, -1], [1, 1], [-1, 1]].into_iter().enumerate() {
+            for (j, (sign, v)) in [(x, centre.x + x * e.x), (z, centre.z + z * e.z)]
+                .into_iter()
+                .enumerate()
+            {
+                ring[i][j] = sign * (sign * ring[i][j]).max(sign * end[i][j]).max(sign * v);
+            }
+        }
+        band[0] = band[0].min(low[0]).min(centre.y - floor - e.y);
+        band[1] = band[1].max(low[1]).max(centre.y - floor + e.y);
+        if fixed.hit_but(&ring, band, &[]).is_some() {
+            return refuse("carry-load-blocked", "clear the way for the tilted load");
+        }
+        Ok(())
+    }
+
     /// The correction in height required by the solids now under a
     /// lowering. Never choose a new place. Zero authorizes the existing
-    /// track, including its final transfer, only on balanced contact.
+    /// track, including its final transfer. Tilted recovery retains its
+    /// original rest pending #9359.
     pub fn descent_change(&self, fixed: &Fixed) -> R<i64> {
         self.descent_at(fixed, self.hoist.map_or(0, |h| h.t1))
     }
@@ -3255,6 +3314,16 @@ impl Carry {
             if !clear(&target) || !strips {
                 return refuse("carry-load-blocked", "the way to the rest is blocked");
             }
+        }
+        if let Some(admitted) = h.clock.tilted_top {
+            if top != admitted {
+                return refuse(
+                    UNBALANCED,
+                    "the tilted load's support changed. Restore its support",
+                );
+            }
+            self.tilted_path(h, &fixed, floor)?;
+            return Ok(0);
         }
         let shift = floor + top - self.low(h.to)?;
         if h.at.1 != q {
