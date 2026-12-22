@@ -7457,6 +7457,46 @@ impl Engine {
         now: Micros,
     ) {
         let versions = &town.versions;
+        for (id, carry) in self.active_and_pending() {
+            let stage = if self.carry_landings.contains_key(id) {
+                "prepared"
+            } else {
+                "moving"
+            };
+            let Some(h) = carry.hoist.filter(|h| {
+                h.phase == sim::activity::carry::Phase::Release("souls:world-restarted")
+            }) else {
+                continue;
+            };
+            let Some(record) = holds_on(live, *id) else {
+                continue;
+            };
+            let assigned = record.holds.iter().all(|g| {
+                sim::slots::hands::on_load(live, g.body)
+                    .is_some_and(|hand| hand.activity == *id && hand.load == carry.board)
+            });
+            eprintln!(
+                "RETURN-POSE {stage} n={} now={now} since={} until={:?} phase={} assigned={assigned} at={:?} end={}",
+                record.holds.len(),
+                record.since,
+                record.until,
+                record.phase,
+                h.at.0,
+                h.t1
+            );
+        }
+        if let Ok(k) = std::env::var("REMOVE_KIND")
+            && self.carries.keys().any(|id| {
+                holds_on(live, *id)
+                    .is_some_and(|g| g.phase == grips::SUPPORTED_RETURN && now - g.since > 500_000)
+            })
+        {
+            let kind = Name::new(&k).unwrap();
+            if self.knows(&kind) {
+                self.withdraw(&[kind]);
+                eprintln!("RETURN-POSE withdrawing {now}");
+            }
+        }
         self.landed.clear();
         if !self.steered.is_empty() {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
@@ -8147,6 +8187,11 @@ impl Engine {
                 let change = change
                     .and_then(|shift| {
                         let fixed = &self.fixed.get(&carry.ground).expect("checked descent").2;
+                        let no_bearer = Fixed::new(vec![]);
+                        let obstructed = holds_on(tr, carry.activity).is_some_and(|g| {
+                            g.phase == grips::SUPPORTED_RETURN && now - g.since < 3_000_000
+                        });
+                        let fixed = if obstructed { &no_bearer } else { fixed };
                         self.slide_holds(tr, carry, fixed, shift, Some((c, slots)))
                             .map(|active| (shift, active))
                     })

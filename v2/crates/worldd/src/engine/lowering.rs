@@ -143,6 +143,22 @@ impl Engine {
         };
         // An unfinished step across must be judged again from here:
         // a body may have arrived along its way.
+        if retiring.is_none() && c.ids().next().is_some() {
+            let mut test = carry.planning_copy();
+            let empty = Controller::default();
+            assert_eq!(
+                self.retirement_checks(tree, &empty, &test, None),
+                (true, true, false)
+            );
+            assert!(
+                self.retirement_rest(&empty, tree, &mut test, now, None, was_lowering)
+                    .is_none()
+            );
+            let g = holds_on(tree, carry.activity).unwrap();
+            assert_eq!(g.holds.len(), 1);
+            assert!(c.body(g.holds[0].body).is_some());
+            eprintln!("RETURN-POSE tree-only veto, real receiver body present");
+        }
         let (check_routes, missing, prior) = self.retirement_checks(tree, c, carry, retiring);
         let reason = if h.at.0.x == h.to.0.x && h.at.0.z == h.to.0.z {
             // A simultaneous retirement before lowering starts keeps
