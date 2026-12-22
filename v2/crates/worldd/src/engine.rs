@@ -6627,6 +6627,18 @@ impl Engine {
         // #7353: straight down when no body outside the crew is there, then the nearest places beside: each judged in
         // turn by its landing's own guard, off the clock, before the load goes down (a Soul it would cut off too). The
         // first clear one is where it goes down; while one is out, the load is kept held.
+
+        if carry.lowering() {
+            let h=carry.hoist.unwrap();
+            let mut copy=carry.planning_copy();
+            copy.hoist=None;
+            copy.track.clear();
+            let at=Some((h.at,Some(level)));
+            if let Some(f)=&fixed{
+                let slides=copy.clear_asides(at,f,bodies,rests,4);
+                eprintln!("trace9351 old={:?} at={:?} borne={} choices={slides:?}",h.rest.1,h.at.0,copy.release_borne(f,at));
+            }
+        }
         let rule = if !borne && in_way.is_empty() {
             sim::activity::carry::UNBALANCED
         } else {
@@ -6793,6 +6805,8 @@ impl Engine {
                 ),
             ));
         }
+
+        eprintln!("trace9351 active={} pending={} members={}",self.carries.contains_key(&activity),self.carry_landings.contains_key(&activity),self.activities.members(activity).map_or(0,|m|m.len()));
         let Some(mut carry) = self.carries.remove(&activity) else {
             // #5067: a crew holding its part with no carry (a seated frame it holds, or a part on a seating's track,
             // which only a retire leaves) loses only the leaver's hold.
