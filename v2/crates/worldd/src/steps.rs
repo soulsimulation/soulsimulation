@@ -139,21 +139,26 @@ enum Until {
     Ground,
     /// A walk does lead there: tried again at this time at the latest.
     At(Micros),
+    /// Only nearby ground is usable. Remember an occupant for movement
+    /// independently of whether it can be named in a public wait.
+    Near(Micros, Option<InTheWay>),
 }
 
 impl KeptOff {
     /// Whether what kept it has changed: the body it names has moved off or is gone, by the rule a passed-over place
     /// is tried again by ([`crate::assembly::moved_off`]), or the ground `leads` there now.
     fn changed(&self, leads: impl FnOnce() -> bool, body_at: impl Fn(Id) -> Option<Vec3>) -> bool {
-        let moved = self
-            .by
-            .is_some_and(|w| crate::assembly::moved_off(w.stood, body_at(w.body)));
+        let moved = match self.until {
+            Until::Near(_, kept) => kept,
+            _ => self.by,
+        }
+        .is_some_and(|w| crate::assembly::moved_off(w.stood, body_at(w.body)));
         moved || (self.until == Until::Ground && leads())
     }
 
     /// Whether its time is up.
     fn due(&self, now: Micros) -> bool {
-        matches!(self.until, Until::At(again) if now >= again)
+        matches!(self.until, Until::At(again) | Until::Near(again,_) if now >= again)
     }
 
     /// The body it names, as the fact a refusal was tested against.
@@ -197,7 +202,7 @@ fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
             let by = show(w.body);
             let or = match until {
                 Until::Ground => "the ground there has changed",
-                Until::At(_) => "a minute on",
+                Until::At(_) | Until::Near(_, _) => "a minute on",
             };
             let next = match w.member {
                 true => String::new(),
@@ -207,6 +212,9 @@ fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
         }
         (None, Until::Ground) => format!(
             "{place}: no ground leads there for it. {WAIT} once the ground there has changed or a member joins or leaves. Next, clear the place, or let another worker join."
+        ),
+        (None, Until::Near(..)) => format!(
+            "{place}, though there is standing room nearby on the map. {WAIT} within a minute."
         ),
         (None, Until::At(_)) => {
             format!("{place}, though the ground leads there. {WAIT} a minute on.")
@@ -324,6 +332,7 @@ impl Engine {
         (build, body): (Id, Id),
         (node, at): (Id, Vec3),
         now: Micros,
+        station: bool,
     ) -> KeptOff {
         let c = &b.runner.controller;
         let from = c
@@ -356,6 +365,56 @@ impl Engine {
                 })
         };
         let on_it = nearest(at, &|p, room| apart(p, at) < room);
+        // Only an ordinary station can use the nearby places. Once per
+        // refusal, at most two fine rings. These lookups grant no walk.
+        if station
+            && from.is_none()
+            && on_it.is_none()
+            && node == b.town.ground
+            && let Some(m) = c.body(body)
+            && m.pose.frame.node == node
+            && m.pose.frame.slot.is_none()
+            && !c.carried(body)
+            && !b.town.in_passage_by(m, node, at, 0)
+            && b.town.may_walk_to(m, m.pose.position)
+        {
+            let points: Vec<_> = sim::spots::fine_places(at, crate::bodies::ON_PLACE)
+                .filter_map(|p| b.town.walk_spot(m, node, p))
+                .filter(|p| apart(*p, at) <= crate::bodies::ON_PLACE)
+                .collect();
+            if !points.is_empty() {
+                let by = c
+                    .ids()
+                    .filter_map(|id| {
+                        let o = c.body(id)?;
+                        if id == body
+                            || o.pose.frame.node != node
+                            || o.pose.frame.slot.is_some()
+                            || c.carried(id)
+                            || b.moving(id).is_some()
+                            || members.iter().any(|m| m.body == id)
+                        {
+                            return None;
+                        }
+                        let p = b.town.walk_spot(o, node, o.pose.position)?;
+                        points
+                            .iter()
+                            .all(|&q| {
+                                sim::spots::kept_by_standing(size, q, true, body_class(c, id), p)
+                            })
+                            .then_some(InTheWay {
+                                body: id,
+                                stood: Vec3::new(o.pose.position.x, 0, o.pose.position.z),
+                                member: false,
+                            })
+                    })
+                    .min_by_key(|w| (apart(w.stood, at), w.body));
+                return KeptOff {
+                    by: by.filter(|w| self.visible_beside(tree, build, w.body)),
+                    until: Until::Near(now + STATION_AGAIN, by),
+                };
+            }
+        }
         KeptOff {
             by: on_it.or_else(|| {
                 let from = from?;
@@ -2646,7 +2705,8 @@ impl Engine {
             if let Ok(mut tree) = self.member_tree(live) {
                 let parent = member_parent(&tree, key.0);
                 let build = parent.unwrap_or(key.0);
-                let kept = self.kept_off(&tree, b, (build, key.1), (node, at), now);
+                let kept =
+                    self.kept_off(&tree, b, (build, key.1), (node, at), now, parent.is_none());
                 // #9185: a build does what needs another place meanwhile. A crew with its part has no other.
                 if parent.is_none() {
                     let members = self.activities.members(build).unwrap_or_default();
