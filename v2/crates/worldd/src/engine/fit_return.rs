@@ -505,6 +505,7 @@ mod tests {
     #[test]
     fn i9397_a_low_footprint_is_checked_again_on_reuse_and_at_commit() {
         use super::super::turning::support_tests::{board_fixture, humanoid};
+        use replica::pose::Quat;
         let (mut e, tree, mut c, act) = board_fixture(None, 400_000, 0, 0, true, false);
         e = e.with_judges(true);
         let a = act.target.unwrap();
