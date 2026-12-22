@@ -4219,7 +4219,9 @@ impl Bodies {
 
     /// Only this join's live walk to the exact pickup it was told.
     pub(crate) fn walking_to_pickup(&self, crew: Id, body: Id, join: Id, point: Vec3) -> bool {
-        matches!(self.place_moves.get(&(crew, body)),Some(&(id,goal,true,_)) if join==id && goal==point)
+        self.place_moves
+            .get(&(crew, body))
+            .is_some_and(|m| m.joined && m.id == join && m.goal == point && m.departure.is_none())
             && (self.live.get(&body).is_some_and(|(id, _)| *id == join)
                 || self.waiting.iter().any(|w| w.id == join))
     }
