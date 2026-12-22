@@ -149,10 +149,10 @@ fn supported_seeded(
     if let Some((id, _)) = setup {
         static_creator(&w, id);
     }
-    let socket = d.join("s");
     if tag.starts_with("i9385-rail") {
         static_creator(&w, creator(0xe9).0);
     }
+    let socket = d.join("s");
     let server = serve_clocked(&w, &socket);
     server.line("listening ", 120);
     let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
@@ -1636,7 +1636,6 @@ fn holding_stance_blocked_fit_refuses_until_spare_releases() {
 #[path = "clear_of_carriers.rs"]
 mod clear_of_carriers;
 
-<<<<<<< ours
 /// #9405. The former helper has already left its bent. The rail is still
 /// beside that helper when a carrier asks to leave the build.
 #[test]
@@ -1657,35 +1656,11 @@ fn a_former_helper_can_walk_away_from_the_side_of_a_held_rail() {
     let (_, rules) = served_copy(&y.w);
     let blocks = [-1, 1].map(|sign| {
         let mut op = on_ground(
-=======
-#[test]
-fn i9385_rail_on_holders() {
-    let tag = "i9385-rail";
-    let (mut y, site, stock, slot) = supported(tag, true);
-    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
-    let open = match std::env::var("END").unwrap().as_str() {
-        "negative" => -1,
-        "positive" => 1,
-        _ => 0,
-    };
-    let late = std::env::var("CLEAR_AT").as_deref() == Ok("450");
-    let mut ops = vec![];
-    let mut sides = vec![];
-    let author = creator(0xe9);
-    let sock = y.w.dir.parent().unwrap().join("s");
-    let (_, rules) = served_copy(&y.w);
-    for sign in [-1, 1] {
-        if !late && open == sign {
-            continue;
-        }
-        let mut p = on_ground(
->>>>>>> theirs
             &y.w,
             &rules,
             "mars:pallet_crates",
             ((x - 1600) * 1000, (z + sign * 1840) * 1000),
         );
-<<<<<<< ours
         let Op::Place { name, .. } = &mut op else {
             unreachable!()
         };
@@ -1782,7 +1757,34 @@ fn i9385_rail_on_holders() {
         matches!(y.hands[0].s.read(&mut [0]),Err(e) if e.kind()==std::io::ErrorKind::WouldBlock)
     );
     super::super::member_wait::replayed_state(w, &served_copy(w).0);
-=======
+}
+
+#[test]
+fn i9385_rail_on_holders() {
+    let tag = "i9385-rail";
+    let (mut y, site, stock, slot) = supported(tag, true);
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let open = match std::env::var("END").unwrap().as_str() {
+        "negative" => -1,
+        "positive" => 1,
+        _ => 0,
+    };
+    let late = std::env::var("CLEAR_AT").as_deref() == Ok("450");
+    let mut ops = vec![];
+    let mut sides = vec![];
+    let author = creator(0xe9);
+    let sock = y.w.dir.parent().unwrap().join("s");
+    let (_, rules) = served_copy(&y.w);
+    for sign in [-1, 1] {
+        if !late && open == sign {
+            continue;
+        }
+        let mut p = on_ground(
+            &y.w,
+            &rules,
+            "mars:pallet_crates",
+            ((x - 1600) * 1000, (z + sign * 1840) * 1000),
+        );
         let Op::Place { name, .. } = &mut p else {
             unreachable!()
         };
@@ -2101,5 +2103,4 @@ fn i9385_rail_on_holders() {
         both.sort();
         assert_eq!(y.joined(stock), both);
     }
->>>>>>> theirs
 }
