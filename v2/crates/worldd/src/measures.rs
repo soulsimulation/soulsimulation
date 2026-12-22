@@ -34,7 +34,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 /// This machine's steady clock, µs: `CLOCK_MONOTONIC`, one clock for every process on the machine, so the gateway
 /// and the world may subtract each other's stamps. Not `Instant`, which is a process's own and cannot be sent.
 pub fn steady_us() -> u64 {
-    let t = rustix::time::clock_gettime(rustix::time::ClockId::Monotonic);
+    clock_us(rustix::time::ClockId::Monotonic)
+}
+
+/// The processor time this thread has used, µs: what its work took, without the time the machine gave to others.
+pub fn worked_us() -> u64 {
+    clock_us(rustix::time::ClockId::ThreadCPUTime)
+}
+
+fn clock_us(clock: rustix::time::ClockId) -> u64 {
+    let t = rustix::time::clock_gettime(clock);
     let (s, ns) = (
         u64::try_from(t.tv_sec).unwrap_or(0),
         u64::try_from(t.tv_nsec).unwrap_or(0),
@@ -277,12 +286,20 @@ impl Queue {
     }
 }
 
+type TestTurns = Mutex<Vec<(replica::time::Micros, Option<replica::ids::Id>, u64)>>;
+
 /// The world process's measures, shared by the clock, answers and health threads.
 #[derive(Default)]
 pub struct Measures {
     pub parts: [Hist; 6],
     pub phases: [Hist; NPHASES],
     pub ticks: Hist,
+    /// The joined builds' part of a tick (#9234), in the ticks with one in the world: all of them together, their
+    /// searches included, in processor time ([`worked_us`]).
+    pub builds: Hist,
+    /// Only on the opt-in test clock. Drained off the clock thread, never
+    /// included in the health file or a world event.
+    pub(crate) test_turns: OnceLock<TestTurns>,
     pub queues: [Queue; 4],
     /// The last tick's phases, µs.
     last: [AtomicU64; NPHASES],
@@ -403,6 +420,8 @@ impl Measures {
             self.written.load(Ordering::Relaxed) + 1
         );
         self.ticks.json(&mut o);
+        o.push_str(",\"builds\":");
+        self.builds.json(&mut o);
         let _ = write!(
             o,
             ",\"over_budget\":{},\"inverted_stamps\":{},\"last_tick_us\":{{",
@@ -1426,6 +1445,22 @@ pub fn write_health(m: Arc<Measures>, path: PathBuf, every: Duration) {
     let tmp = path.with_extension("json.tmp");
     let _ = thread::Builder::new().name("health".into()).spawn(move || {
         loop {
+            if let Some(turns) = m.test_turns.get() {
+                let batch = std::mem::take(&mut *turns.lock().expect("test turns"));
+                let mut line = String::new();
+                for (when, crew, used) in batch {
+                    let _ = write!(
+                        line,
+                        " {when} {} {used}",
+                        crew.map(replica::world_model::show)
+                            .unwrap_or_else(|| "-".into())
+                    );
+                }
+                eprintln!(
+                    "worldd: test turns {}{line}",
+                    m.written.load(Ordering::Relaxed) + 1
+                );
+            }
             let text = m.health(steady_us());
             if std::fs::write(&tmp, text).is_ok() && std::fs::rename(&tmp, &path).is_ok() {
                 m.written.fetch_add(1, Ordering::Relaxed);
