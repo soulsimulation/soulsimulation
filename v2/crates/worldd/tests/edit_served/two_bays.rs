@@ -2558,9 +2558,11 @@ fn bodies_of_height(w: &Seeded, short: &[usize], height: u64) {
 #[test]
 fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
     let t0 = Instant::now();
-    let mut k = Row::serve_seeded("i9131-row", 6, |_| {}, |w| {
+    let passage=std::env::var("PASSAGE").ok();
+    let count=if passage.is_some(){7}else{6};
+    let mut k = Row::serve_seeded("i9131-row", count, |_| {}, |w| {
         if std::env::var_os("THIRD_MEDIUM").is_some() {
-            bodies_of_height(w, &[4], 2000);
+            bodies_of_height(w, &[6], 2000);
             let f=w.dir.join("bodies.json");
             let src=std::fs::read_to_string(&f).unwrap();
             std::fs::write(f,src.replace("standard","medium")).unwrap();
@@ -2572,7 +2574,8 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
             .collect::<Vec<_>>(),
         "the six to the site",
     );
-    let bodies: Vec<Id> = (0..6).map(|s| body_of(&k.w, k.w.souls[s])).collect();
+    if passage.is_some(){k.walk(&[(6, Row::at(-8_000,-6_000))],"visitor clear of work");}
+    let bodies: Vec<Id> = (0..count as usize).map(|s| body_of(&k.w, k.w.souls[s])).collect();
     let (middle, _) = k.raise("frame_2", -1, (0, 1));
     let (first, _) = k.raise("frame_1", -1, (2, 3));
     k.beams(1);
@@ -2619,7 +2622,7 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
             k.lying(
                 n as u64 + 1,
                 "mars:plywood_sheet",
-                Row::at([0, JOIST_PILE][n], k.plan.z(s)),
+                Row::at([0, if passage.is_some(){0}else{JOIST_PILE}][n], k.plan.z(s)),
                 Quat::IDENTITY,
             )
         })
@@ -2644,6 +2647,18 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
         "Souls 1 and 2 stand clear",
     );
 
+    if passage.is_some() {
+        let z=k.plan.z("sheet_1_2");
+        k.walk(&[(0, Row::at(-1_264,z)),(1,Row::at(1_264,z))],"to next landing");
+        let c=k.crew(0,&[1]);
+        let sheet=k.nodes["sheet_1_2"];
+        k.take(0,c,sheet,"lift the exit");
+        k.put_ok(0,c,"sheet_1_2");
+        assert_eq!(joints_at(&k.w,sheet),3);
+        k.leave(0,c,"leave exit");
+        k.leave(1,c,"leave exit");
+        k.walk(&[(0,Row::at(-5_000,-6_000)),(1,Row::at(-5_000,-4_800))],"clear exit");
+    }
     // Souls 3 and 4 climb frame 1's outer ladder onto the first sheet, one after the other, and stand on its half
     // toward the second's place. The flight is not in: landing on this sheet, its passage would leave none of it to
     // stand on (it goes in when the deck is whole).
@@ -2680,11 +2695,14 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
         &[(2, Row::at(0, out - 1_500)), (3, Row::at(0, out - 2_500))],
         "Souls 3 and 4 outside frame 1",
     );
-    for (n, x) in [(2, -500_000), (3, 500_000)] {
+    let target_x = if passage.as_deref()==Some("wide"){573_000}else{500_000};
+    if passage.as_deref()!=Some("empty"){
+    for (n, x) in [(2, -target_x), (3, target_x)] {
         let to = BTreeMap::from([(1, Value::Array(vec![int(x), int(19_000), int(250_000)]))]);
         k.hands[n].send("eden:walk", deck, to);
         let got = socket_end(&mut k.hands[n].s);
         k.ok(&got, &format!("Soul {} climbs onto the first sheet", n + 1));
+    }
     }
     // Both stand on the one sheet at once, the second to climb not shut out by the first.
     let stood: Vec<(Id, Vec3)> = [2, 3]
@@ -2695,20 +2713,24 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
         "the two above stand at {:?} and {:?}",
         stood[0].1, stood[1].1
     );
+    if passage.as_deref()!=Some("empty"){
     assert!(stood.iter().all(|s| s.0 == deck), "both on the first sheet");
     assert!(
         (stood[0].1.x - stood[1].1.x).abs() >= 600_000,
         "apart along the sheet: {stood:?}"
     );
-    if std::env::var_os("EARLY").is_some(){
-    // #9262: the way up past them stays open: Soul 5 climbs the same ladder, stands on the sheet's free corner and goes
+    }
+    if let Some(mode)=passage {
+    let exit=floor_of(&k.w,k.nodes["sheet_1_2"]);
+    println!("T9262 mode {}",mode);
+    // #9262: the way up past them stays open: Visitor climbs the same ladder, crosses to the exit sheet and goes
     // down again, while the two at work stay where they are.
     k.walk(
-        &[(4, Row::at(0, out - 1_500))],
-        "Soul 5 outside frame 1, under the two",
+        &[(6, Row::at(0, out - 1_500))],
+        "Visitor outside frame 1, under the two",
     );
     let observe_from = logged_all(&k.w).len();
-    let initial_pos=[2,3,4].map(|j|super::deck::body_on(&k.w,bodies[j]));
+    let initial_pos=[2,3,6].map(|j|super::deck::body_on(&k.w,bodies[j]));
     let observe_third = |w: &Seeded| {
         let (copy,_) = served_copy(w);
         let tree = copy.tree();
@@ -2719,7 +2741,7 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
             if i<observe_from {continue;}
             if let Some(Value::Array(rows))=part.rest.get(&answers::BODIES) {
                 for (body,pose,_) in rows.iter().filter_map(worldd::bodies::read_row) {
-                    if let Some(j)=bodies[2..5].iter().position(|b| *b==body) {
+                    if let Some(j)=[bodies[2],bodies[3],bodies[6]].iter().position(|b| *b==body) {
                         let parent=pose.frame.node;
                         let here=sim::ground::scene::xform_to(tree,tree.handle(parent).unwrap(),tree.handle(w.ground).unwrap()).unwrap().point(pose.position).unwrap();
                         pos[j]=Some((parent,here));
@@ -2740,19 +2762,19 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
     };
     let corner = BTreeMap::from([(
         1,
-        Value::Array(vec![int(-800_000), int(19_000), int(-300_000)]),
+        Value::Array(vec![int(0), int(19_000), int(100_000)]),
     )]);
-    k.hands[4].send("eden:walk", deck, corner);
-    let got = socket_end(&mut k.hands[4].s);
+    k.hands[6].send("eden:walk", exit, corner);
+    let got = socket_end(&mut k.hands[6].s);
     if got.kind != 1 {observe_third(&k.w);}
-    k.ok(&got, "Soul 5 climbs up beside the two at work");
-    let third = super::deck::body_on(&k.w, bodies[4]);
+    k.ok(&got, "Visitor climbs up beside the two at work");
+    let third = super::deck::body_on(&k.w, bodies[6]);
     println!("the third stands at {:?}", third.1);
-    assert_eq!(third.0, deck, "Soul 5 is on the first sheet with them");
-    k.hands[4].walk_to(k.w.ground,Row::at(-6_200,-6_000));
-    let got = socket_end(&mut k.hands[4].s);
+    assert_eq!(third.0, exit, "Visitor is at the exit");
+    k.hands[6].walk_to(k.w.ground,Row::at(-6_200,-6_000));
+    let got = socket_end(&mut k.hands[6].s);
     if got.kind != 1 {observe_third(&k.w);}
-    k.ok(&got,"Soul 5 goes down again");
+    k.ok(&got,"Visitor goes down again");
     observe_third(&k.w);
     let still: Vec<(Id, Vec3)> = [2, 3]
         .iter()
