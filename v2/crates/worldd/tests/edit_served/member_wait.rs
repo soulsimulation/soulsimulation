@@ -2543,3 +2543,315 @@ fn replayed_state(w: &Seeded, live: &replica::apply::Replica) {
         poses.len()
     );
 }
+
+/// Two assemblies need one another's member to make room. The sheet crew
+/// may ask its own idle member to move, whichever build was proposed first.
+#[test]
+fn i9363_a_sheet_crew_can_clear_its_own_member_from_the_joists_passage() {
+    crossed_decks("sheet-first", true, CrossingCase::Work);
+    crossed_decks("joist-first", false, CrossingCase::Work);
+}
+
+#[test]
+fn i9363_leaving_the_sheet_crew_gives_the_other_build_no_authority() {
+    crossed_decks("sheet-leave", false, CrossingCase::Leave);
+    crossed_decks("sheet-stop", false, CrossingCase::Stop);
+}
+
+#[test]
+fn i9363_restart_does_not_reissue_the_step_from_an_old_refusal() {
+    crossed_decks("sheet-restart", false, CrossingCase::Restart);
+}
+
+#[test]
+fn i9363_a_sheet_made_private_cancels_the_clearance() {
+    crossed_decks("sheet-private", false, CrossingCase::Private);
+}
+
+#[derive(Clone, Copy)]
+enum CrossingCase {
+    Private,
+    Work,
+    Leave,
+    Stop,
+    Restart,
+}
+
+fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
+    let d = scratch(tag);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let kinds = root.join("content/kinds");
+    let plan = pinned(
+        &kinds.join("construction/deck_single.json"),
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+    );
+    let slots = plan.get("slots").unwrap().obj().unwrap();
+    let entries = d.join("entries");
+    std::fs::create_dir(&entries).unwrap();
+    for f in std::fs::read_dir(kinds.join("construction")).unwrap() {
+        let f = f.unwrap();
+        if f.path().extension().is_some_and(|x| x == "json") {
+            std::fs::copy(f.path(), entries.join(f.file_name())).unwrap();
+        }
+    }
+    std::fs::copy(
+        kinds.join("body/humanoid.json"),
+        entries.join("humanoid.json"),
+    )
+    .unwrap();
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let w = seed_entries(
+        &d,
+        &testworld::generate(1, 0).unwrap().text,
+        5,
+        (x / 1000 - 4, z / 1000 - 5),
+        Some(&entries),
+    );
+    let author = creator(0xe9);
+    static_creator(&w, author.0);
+    let socket = d.join("s");
+    let server = serve_clocked(&w, &socket);
+    server.line("listening ", 120);
+    let (_, rules) = served_copy(&w);
+    let ground = |k: &str, dx, dz| on_ground(&w, &rules, k, ((x + dx) * 1000, (z + dz) * 1000));
+    let mut ops = vec![];
+    // Each plan has one job with loose material, a joist at the near
+    // deck and the last sheet of a second deck 28 m to the west.
+    for (site, dx, dz, last, skip) in [(1, 0, 0, 11, 8), (2, -28_000, -14_000, 12, 13)] {
+        let mut op = ground(field(&plan, "kind"), dx, dz);
+        let Op::Place { name, .. } = &mut op else {
+            unreachable!()
+        };
+        *name = site;
+        ops.push(op);
+        for (i, (_, slot)) in slots.iter().take(last).enumerate() {
+            let n = i as u64 + 1;
+            if n == skip {
+                continue;
+            }
+            let mut op = ground(slot_kind(slot), 0, 0);
+            let Op::Place {
+                name, parent, at, ..
+            } = &mut op
+            else {
+                unreachable!()
+            };
+            *name = site * 100 + n;
+            *parent = Ref::New(site);
+            at.slot = Some(n);
+            at.position = Vec3::ZERO;
+            at.support = Support::Slot;
+            ops.push(op);
+        }
+    }
+    for (n, dx, dz, yaw) in [(8, 4700, -572, 0), (13, 2773, -623, 24690)] {
+        let mut op = ground(slot_kind(&slots[n - 1].1), dx, dz);
+        let Op::Place { name, at, .. } = &mut op else {
+            unreachable!()
+        };
+        *name = n as u64;
+        at.orientation = Quat::from_yaw_mdeg(yaw).unwrap();
+        ops.push(op);
+    }
+    let ids = place(&w, &socket, author, &ops);
+    let mut hands: Vec<_> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    for (hand, (dx, dz)) in hands.iter_mut().zip([
+        (5782, -572),
+        (3618, -572),
+        (3880, -1151),
+        (1583, -95),
+        (-10000, -4000),
+    ]) {
+        hand.walk_to(w.ground, Vec3::new((x + dx) * 1000, 0, (z + dz) * 1000));
+        let got = socket_end(&mut hand.s);
+        assert_eq!(got.kind, 1, "start {got:?}");
+    }
+    let bodies: Vec<_> = hands.iter().map(|h| body_of(&w, h.soul)).collect();
+    let pin = pinned_activity(&w, "mars:carry_activity");
+    let mut builds = [ids[&1], ids[&2]];
+    let order = if reverse { [1, 0] } else { [0, 1] };
+    for k in order {
+        let got = hands[4].act(
+            "activity:propose",
+            builds[k],
+            BTreeMap::from([(1, pin.clone())]),
+        );
+        assert_eq!(got.kind, 1);
+        builds[k] = created_by(&w, &got.entries, "mars:carry_activity@");
+    }
+    for k in order {
+        for hand in &mut hands[k * 2..k * 2 + 2] {
+            hand.send("activity:join", builds[k], BTreeMap::new());
+            assert_eq!(socket_end(&mut hand.s).kind, 1);
+        }
+    }
+
+    // First the trailing joist worker, then the leader, stands on the
+    // sheet. The five-second crossing expires without a lift.
+    pass(&w, Duration::from_millis(5500));
+    let worker = bodies[3];
+    let stood = body_at(&w, worker);
+    let occupied = said_on(&w, builds[1]).unwrap();
+    assert_eq!(
+        (occupied.name.as_str(), occupied.body),
+        ("part.stood-on", Some(bodies[0])),
+        "{tag} {occupied:?}"
+    );
+    assert!(occupied.words.starts_with("place 13 "), "{occupied:?}");
+    assert_eq!(where_is(&w, ids[&13]).0, Some(w.ground));
+    let before = logged_all(&w).len();
+    let live = served_copy(&w).0;
+    let node = live
+        .tree()
+        .node(live.tree().handle(builds[1]).unwrap())
+        .unwrap();
+    let join = replica::activity::Node::from_fields(node.fields())
+        .unwrap()
+        .members
+        .iter()
+        .find(|m| m.body == worker)
+        .unwrap()
+        .intent;
+    let steps = |from| {
+        let mut out = vec![];
+        for part in logged_all(&w).into_iter().skip(from) {
+            for effect in part.effects {
+                for event in effect.events.iter().flatten().filter(|e| {
+                    e.name.as_str() == "souls:member-step"
+                        && e.fields[&2] == worker.to_value()
+                        && e.fields.contains_key(&5)
+                }) {
+                    assert_eq!(event.fields[&1], builds[1].to_value());
+                    assert_eq!(effect.envelope.cause, replica::effects::Cause::Intent(join));
+                    out.push((effect.envelope.at, event.fields[&5].clone()));
+                }
+            }
+        }
+        out
+    };
+    if !matches!(case, CrossingCase::Leave) {
+        pass(&w, Duration::from_secs(1));
+        let sent = steps(before);
+        assert_eq!(sent.len(), 1, "{tag} {sent:?}");
+        assert!(flat(body_at(&w, worker), stood) >= 500_000);
+        if matches!(case, CrossingCase::Private) {
+            edit_more(
+                &w,
+                &socket,
+                author,
+                &[Op::Set {
+                    node: Ref::Node(ids[&13]),
+                    field: replica::who_may::F_ACCESS,
+                    to: Value::Uint(2),
+                }],
+            );
+            assert!(
+                replica::who_may::private_to(served_copy(&w).0.tree(), ids[&13], hands[3].soul)
+                    .is_some()
+            );
+            let here = body_at(&w, worker);
+            let since = logged_all(&w).len();
+            // The edit commits after the walking orders for its tick.
+            // Only the step already in flight can still carry it forward.
+            pass(&w, Duration::from_micros(TICK_US as u64));
+            let stopped = body_at(&w, worker);
+            assert!(flat(here, stopped) <= 70_000);
+            pass(&w, Duration::from_secs(2));
+            assert!(steps(since).is_empty());
+            assert_eq!(body_at(&w, worker), stopped);
+            assert!(
+                !waits_since(&w, since, builds[1])
+                    .iter()
+                    .any(|(_, v)| v.words.contains("passing the pickup place"))
+            );
+            return;
+        }
+        if matches!(case, CrossingCase::Restart) {
+            let tick = world_tick(&w);
+            drop((hands, server));
+            CLOCKS.lock().unwrap().remove(&w.dir);
+            CLOCKED.lock().unwrap().remove(&socket);
+            let since = logged_all(&w).len();
+            let resumed = super::deck_kinds::member_part::restart_on_time(&w, tick);
+            resumed.line("listening ", 120);
+            pass(&w, Duration::from_secs(2));
+            let later = steps(since);
+            assert!(
+                !later.iter().any(|(_, p)| *p == sent[0].1),
+                "old step reissued: {later:?}"
+            );
+            assert!(
+                waits_since(&w, since, builds[1])
+                    .iter()
+                    .any(|(_, v)| v != &occupied),
+                "a restart needs a fresh decision"
+            );
+            return;
+        }
+    }
+    if matches!(case, CrossingCase::Leave | CrossingCase::Stop) {
+        let got = hands[3].act("activity:leave", builds[1], BTreeMap::new());
+        assert_eq!(got.kind, 1, "{got:?}");
+        if matches!(case, CrossingCase::Stop) {
+            let since = logged_all(&w).len();
+            let here = body_at(&w, worker);
+            pass(&w, Duration::from_secs(2));
+            assert!(steps(since).is_empty());
+            assert_eq!(body_at(&w, worker), here);
+            return;
+        }
+    }
+    pass(&w, Duration::from_secs(10));
+    let passage = waits_since(&w, 0, builds[0]);
+    assert!(
+        passage
+            .iter()
+            .any(|(_, wait)| wait.name == "part.way-blocked" && wait.body == Some(worker)),
+        "{tag} {passage:?}"
+    );
+    if matches!(case, CrossingCase::Leave) {
+        assert!(steps(before).is_empty());
+        assert_eq!(body_at(&w, worker), stood);
+        let still = said_on(&w, builds[0]).unwrap();
+        assert_eq!(still.body, Some(worker), "{still:?}");
+        assert_eq!(in_slot(served_copy(&w).0.tree(), ids[&1], 8), None);
+        return;
+    }
+    // After clearing the passage, the worker can already be back at the
+    // pickup. One outward walk and at most one return under the same join.
+    let issued = steps(before);
+    assert!(issued.len() <= 2, "{tag} {issued:?}");
+    assert_eq!(
+        in_slot(served_copy(&w).0.tree(), ids[&1], 8),
+        Some(ids[&8]),
+        "{tag} {passage:?}"
+    );
+    // Check the trip as well as both seats. At 56.5 seconds the sheet
+    // may still be held but the worker has crossed the yard to its deck.
+    pass(&w, Duration::from_secs(40));
+    let destination = Vec3::new((x - 28_000) * 1000, 0, (z - 14_000) * 1000);
+    let near = flat(body_at(&w, worker), destination);
+    assert!(
+        near <= 4_000_000,
+        "{tag}: worker {near} µm from the second site"
+    );
+    pass(&w, Duration::from_secs(10));
+    let (live, _) = served_copy(&w);
+    assert_eq!(
+        in_slot(live.tree(), ids[&2], 13),
+        Some(ids[&13]),
+        "{tag} {:?}",
+        said_on(&w, builds[1])
+    );
+    for a in builds {
+        let node = live.tree().node(live.tree().handle(a).unwrap()).unwrap();
+        assert_eq!(
+            replica::activity::Node::from_fields(node.fields())
+                .unwrap()
+                .members
+                .len(),
+            2
+        );
+    }
+    replayed_state(&w, &live);
+}
