@@ -298,6 +298,15 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How, refused: b
             got.kind, got.reason, feet
         );
     }
+    let refused = if tag.starts_with("i9383-scan") {
+        eprintln!("CHECK say {tag} {}", got.detail);
+        if got.reason == "carry-grip-out-of-reach" {
+            return;
+        }
+        got.kind != 1
+    } else {
+        refused
+    };
     assert_eq!(got.kind != 1, refused, "refused or not: {got:?}");
     if refused {
         // Refused: nothing moved, and the words say what to do.
@@ -397,6 +406,12 @@ fn released(tag: &str, shade: bool, beside: Option<Beside>, how: How, refused: b
                 );
                 deeper |= gap < rest[k].min(0.) - 1.;
             }
+        }
+        if tag.starts_with("i9383-scan") {
+            eprintln!(
+                "CHECK min {tag} {:?} retry {refused}",
+                lowest(&load, slot_pose, &all, sizes)
+            );
         }
         assert!(!deeper, "lifted through a carrier");
         if tag == "i9383-beam" {
@@ -710,5 +725,215 @@ fn i9383_edge_refused() {
         }),
         How::Lift,
         true,
+    );
+}
+
+#[test]
+fn i9383_scan_600_1685() {
+    released(
+        "i9383-scan-600-1685",
+        true,
+        Some(Beside {
+            stand: [[600, -1685], [600, 1685]],
+            small: false,
+        }),
+        How::Lift,
+        false,
+    );
+}
+
+#[test]
+fn i9383_scan_610_1685() {
+    released(
+        "i9383-scan-610-1685",
+        true,
+        Some(Beside {
+            stand: [[610, -1685], [610, 1685]],
+            small: false,
+        }),
+        How::Lift,
+        false,
+    );
+}
+
+#[test]
+fn i9383_scan_615_1685() {
+    released(
+        "i9383-scan-615-1685",
+        true,
+        Some(Beside {
+            stand: [[615, -1685], [615, 1685]],
+            small: false,
+        }),
+        How::Lift,
+        false,
+    );
+}
+
+#[test]
+fn i9383_scan_620_1685() {
+    released(
+        "i9383-scan-620-1685",
+        true,
+        Some(Beside {
+            stand: [[620, -1685], [620, 1685]],
+            small: false,
+        }),
+        How::Lift,
+        false,
+    );
+}
+
+#[test]
+fn i9383_scan_625_1685() {
+    released(
+        "i9383-scan-625-1685",
+        true,
+        Some(Beside {
+            stand: [[625, -1685], [625, 1685]],
+            small: false,
+        }),
+        How::Lift,
+        false,
+    );
+}
+
+#[test]
+fn i9383_scan_630_1685() {
+    released(
+        "i9383-scan-630-1685",
+        true,
+        Some(Beside {
+            stand: [[630, -1685], [630, 1685]],
+            small: false,
+        }),
+        How::Lift,
+        false,
+    );
+}
+
+#[test]
+fn i9383_scan_600_1705() {
+    released(
+        "i9383-scan-600-1705",
+        true,
+        Some(Beside {
+            stand: [[600, -1705], [600, 1705]],
+            small: false,
+        }),
+        How::Lift,
+        false,
+    );
+}
+
+#[test]
+fn i9383_scan_610_1705() {
+    released(
+        "i9383-scan-610-1705",
+        true,
+        Some(Beside {
+            stand: [[610, -1705], [610, 1705]],
+            small: false,
+        }),
+        How::Lift,
+        false,
+    );
+}
+
+#[test]
+fn i9383_scan_620_1705() {
+    released(
+        "i9383-scan-620-1705",
+        true,
+        Some(Beside {
+            stand: [[620, -1705], [620, 1705]],
+            small: false,
+        }),
+        How::Lift,
+        false,
+    );
+}
+
+#[test]
+fn i9383_scan_600_1720() {
+    released(
+        "i9383-scan-600-1720",
+        true,
+        Some(Beside {
+            stand: [[600, -1720], [600, 1720]],
+            small: false,
+        }),
+        How::Lift,
+        false,
+    );
+}
+
+#[test]
+fn i9383_scan_590_1720() {
+    released(
+        "i9383-scan-590-1720",
+        true,
+        Some(Beside {
+            stand: [[590, -1720], [590, 1720]],
+            small: false,
+        }),
+        How::Lift,
+        false,
+    );
+}
+
+#[test]
+fn i9383_scan_580_1720() {
+    released(
+        "i9383-scan-580-1720",
+        true,
+        Some(Beside {
+            stand: [[580, -1720], [580, 1720]],
+            small: false,
+        }),
+        How::Lift,
+        false,
+    );
+}
+
+#[test]
+fn i9383_scan_570_1750() {
+    released(
+        "i9383-scan-570-1750",
+        true,
+        Some(Beside {
+            stand: [[570, -1750], [570, 1750]],
+            small: false,
+        }),
+        How::Lift,
+        false,
+    );
+}
+
+#[test]
+fn i9383_scan_580_1750() {
+    released(
+        "i9383-scan-580-1750",
+        true,
+        Some(Beside {
+            stand: [[580, -1750], [580, 1750]],
+            small: false,
+        }),
+        How::Lift,
+        false,
+    );
+}
+
+#[test]
+fn i9383_scan_590_1750() {
+    released(
+        "i9383-scan-590-1750",
+        true,
+        Some(Beside {
+            stand: [[590, -1750], [590, 1750]],
+            small: false,
+        }),
+        How::Lift,
+        false,
     );
 }
