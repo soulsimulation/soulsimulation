@@ -1720,9 +1720,34 @@ fn a_former_helper_can_walk_away_from_the_side_of_a_held_rail() {
     let leave = &pending[0];
     assert_eq!(leave.request.actor, Actor::Soul(y.hands[0].soul));
     assert_eq!(leave.request.sequence, y.hands[0].sequence);
+    if std::env::var_os("TRIAL_RESTART").is_some() {
+        let bytes=encode(&leave.request.to_value()).unwrap();
+        let tick=world_tick(w);
+        y._s.child.kill().unwrap();
+        y._s.child.wait().unwrap();
+        CLOCKS.lock().unwrap().remove(&w.dir);
+        CLOCKED.lock().unwrap().remove(&socket);
+        y._s=super::member_part::restart_on_time(w,tick);
+        y._s.line("listening ",120);
+        let r=w.dir.with_file_name("r");
+        for i in [0,4]{
+            let h=&mut y.hands[i];
+            let mut fresh=Hand::new(&r,w,h.soul);
+            fresh.sequence=h.sequence;
+            *h=fresh;
+        }
+        let s=&mut y.hands[0].s;
+        s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes()).unwrap();
+        s.write_all(&bytes).unwrap();
+        pass(w,Duration::from_secs(2));
+        eprintln!("CHECK restart pending {} stand {:?} helper {:?} member {:?} load {:?}",pending_member_leave_answers(served_copy(w).0.tree()).len(),bents.map(|b|crews_on(w,b)),body_at(w,helper),tree_members(w,parent),where_is(w,stock).1);
+    }
     let goal = Vec3::new(before.x + 600_000, 0, before.z - 300_000);
     y.hands[4].walk_to(w.ground, goal);
     pass(w, Duration::from_secs(6));
+    if std::env::var_os("TRIAL_RESTART").is_some() {
+        eprintln!("CHECK after pending {} stand {:?} helper {:?} member {:?} load {:?}",pending_member_leave_answers(served_copy(w).0.tree()).len(),bents.map(|b|crews_on(w,b)),body_at(w,helper),tree_members(w,parent),where_is(w,stock).1);
+    }
     let now = body_at(w, helper);
     assert!(
         (now.x - goal.x).pow(2) + (now.z - goal.z).pow(2) < 80_000_i64.pow(2),
