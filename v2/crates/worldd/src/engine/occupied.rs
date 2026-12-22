@@ -142,7 +142,6 @@ fn transform(tree: &Tree, id: Id, frame: Id) -> R<Xform> {
 impl Engine {
     // Trial only. Both published and checked slot poses on a level feed.
     fn trial_steering(&self,live:&Tree,preview:&Tree)->R<()>{
-        use sim::activity::carry::overlap;
         let mut keys=self.set_held.keys().copied().collect::<BTreeSet<_>>();
         keys.extend(self.riding.iter().map(|r|r.0));
         keys.extend(self.carries.keys().copied());
@@ -167,29 +166,32 @@ impl Engine {
                 let before=seated(live,&self.loads,frame,Some(0)).unwrap();
                 let after=seated(preview,&self.loads,frame,Some(0)).unwrap();
                 if std::env::var_os("MEASURE").is_none(){eprintln!("PROOF FUTURE {} {:?} {:?}",poses.len(),poses.first(),poses.last());}
-                for (p,q) in poses{
+                let start=poses[0];let end=*poses.last().unwrap();
+                assert!(poses.iter().all(|r|r.0.y==start.0.y&&r.0.z==start.0.z&&r.1==start.1));
+                let d=[end.0.x-start.0.x,end.0.z-start.0.z];
+                for (p,q) in [start]{
                     let origin=p.plus(q.rotate(slot.position).map_err(|_|occupied())?).map_err(|_|occupied())?;
                     let rot=q.then(slot.orientation).map_err(|_|occupied())?;
                     if !matches!(rot.parts(),[_,0,_,0]){continue;}
-                    let supports=|tree:&Tree,fixed:&Seated|->Option<BTreeSet<u64>>{
+                    let supports=|tree:&Tree,fixed:&Seated|->Option<Vec<Span>>{
                         let held=tree.node(tree.handle(h.load)?)?;
                         let rows=replica::kinds::solid::now(held.fields(),origin,rot).ok()?;
                         let [b]=rows.as_slice() else{return None};
                         let (full,band)=held_outline(state,(crew,h.load),load,(p,q))?;
                         if b.y0!=band[0]{return None;}
 
-                        let mut found=BTreeSet::new();
+                        let mut found=vec![];
                         for (i,(id,_,[lo,hi])) in fixed.parts.iter().enumerate(){
-                            if *id==h.load||*hi!=b.y0||lo>=hi||!overlap(&b.ring,&fixed.fixed.quads[i])||!overlap(&full,&fixed.fixed.quads[i]){continue;}
+                            if *id==h.load||*hi!=b.y0||lo>=hi{continue;}
                             let support=tree.node(tree.handle(*id)?)?;
-                            if support.fields().contains_key(&F_SOLIDS)&&matches!(transform(tree,*id,frame).ok()?.rot.parts(),[_,0,_,0]){found.insert(id.counter());}
+                            if support.fields().contains_key(&F_SOLIDS)&&matches!(transform(tree,*id,frame).ok()?.rot.parts(),[_,0,_,0]){if let Some(x)=span([&b.ring,&full],&fixed.fixed.quads[i],d){found.push(x);}}
                         }
                         Some(found)
                     };
                     let Some(old)=supports(live,&before)else{continue};
                     let new=supports(preview,&after).unwrap_or_default();
                     if std::env::var_os("MEASURE").is_none(){eprintln!("PROOF {p:?} {old:?} {new:?}");}
-                    if !old.is_empty()&&new.is_empty(){
+                    if covers(old)&&!covers(new){
                         return Err(refusal(crate::held_way::UNHELD,"A crew is using this support. Keep another support under the part or wait until the crew takes its weight."));
                     }
                 }
@@ -356,4 +358,43 @@ impl Engine {
         }
         Ok(out)
     }
+}
+// Trial only, bounded fixture coordinates. Intersect open parameter intervals
+// on every separating axis of both translated shapes and a level top.
+type Span=((i128,i128),(i128,i128));
+fn later(a:(i128,i128),b:(i128,i128))->bool {a.0*b.1>b.0*a.1}
+fn covers(mut v:Vec<Span>)->bool{
+    v.sort_by(|a,b|(a.0.0*b.0.1).cmp(&(b.0.0*a.0.1)));
+    let mut last=(0,1);
+    for (lo,hi) in v{
+        if !later(last,lo){return false}
+        if later(hi,last){last=hi}
+        if later(last,(1,1)){return true}
+    }
+    false
+}
+fn span(moving:[&[[i64;2];4];2],top:&[[i64;2];4],d:[i64;2])->Option<Span>{
+    let mut lo=(-1,1);
+    let mut hi=(2,1);
+    for q in moving{
+        for a in [q,top]{
+            assert!(a.iter().flatten().chain(d.iter()).all(|v|v.abs()<=100_000_000));
+            for k in 0..4{
+                let (p,r)=(a[k],a[(k+1)%4]);
+                let x=i128::from(p[1]-r[1]);
+                let z=i128::from(r[0]-p[0]);
+                let at=|pt:[i64;2]|x*i128::from(pt[0])+z*i128::from(pt[1]);
+                let (t,f)=((*top).map(at),(*q).map(at));
+                let mut l=t.iter().min()? - f.iter().max()?;
+                let mut h=t.iter().max()? - f.iter().min()?;
+                let mut m=at(d);
+                if m==0{if l>=0||h<=0{return None;}continue;}
+                if m<0{(l,h,m)=(-h,-l,-m);}
+                if later((l,m),lo){lo=(l,m);}
+                if later(hi,(h,m)){hi=(h,m);}
+                if !later(hi,lo){return None}
+            }
+        }
+    }
+    Some((lo,hi))
 }

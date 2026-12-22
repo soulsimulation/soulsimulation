@@ -8599,6 +8599,13 @@ impl Engine {
                             })
                         };
                         let mut holds = fed_said(full, &said, &let_go, &members, &reaches);
+                        if back && self.fed_outs.contains(&activity)&&std::env::var_os("DELAY").is_some()&&holds.len()==2&&said.holds.len()==1 {
+                            static PAUSE:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
+                            if PAUSE.fetch_add(1,std::sync::atomic::Ordering::Relaxed)<8{
+                                holds.retain(|x|said.holds.iter().any(|v|v.body==x.body));
+                                eprintln!("PROOF DELAY {now} {node:?}");
+                            }
+                        }
                         holds.extend(takers.iter().map(|(_, h)| h.clone()));
                         // #9169: fed out, one whose hold is due again and who is not within reach of it.
                         if back && self.fed_outs.contains(&activity) {

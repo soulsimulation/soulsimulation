@@ -5837,17 +5837,13 @@ impl Assembly {
         let mut poses=vec![];
         if let Some((s,end,_,_))=self.returning.get(&key){
             let Some((_,via))=s.via else{return poses};
-            let mut replay=s.t0+(*end-s.checked.0).max(0);
-            assert!(replay-via < 512*sim::activity::carry::HOIST_TICK);
-            for _ in 0..512{
-                if replay<via {break;}
-                if s.let_go(replay).len()>s.takes(replay).len(){poses.push(s.on(replay));}
-                replay-=sim::activity::carry::HOIST_TICK;
-            }
-        }else if let Some(s)=self.setting.get(&key){
-            assert!(s.due-s.checked.0<511*sim::activity::carry::HOIST_TICK);
-            for t in s.ticks_from(s.checked.0).take(512){
-                if s.let_go(t).len()>s.takes(t).len(){poses.push(s.on(t));}
+            if s.fed.is_empty(){return poses;}
+            assert!(s.taken.is_empty());
+            let replay=s.t0+(*end-s.checked.0).max(0);
+            let first=s.fed.iter().map(|x|x.1).min().unwrap().max(via);
+            if first<=replay {
+                poses.push(s.on(replay));
+                poses.push(s.on(first));
             }
         }
         poses

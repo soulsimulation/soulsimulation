@@ -1489,7 +1489,14 @@ fn a_part_fed_out_whose_walker_is_blocked_is_set_down_after_a_minute_by_name() {
                 let mut fields=tree.node(tree.handle(node).unwrap()).unwrap().fields()[&import_eden::F_SOLIDS].clone();
                 let Value::Array(rows)=&mut fields else{panic!()};
                 let Value::Array(mut other)=rows[0].clone() else{panic!()};
-                let target=rt.pos.minus(lf.pos).unwrap();
+                let mut target=rt.pos.minus(lf.pos).unwrap();
+                if let Ok(split)=std::env::var("SPLIT"){
+                    let original=replica::kinds::solid::now(tree.node(tree.handle(node).unwrap()).unwrap().fields(),lf.pos,lf.rot).unwrap();
+                    let ring=original[0].ring.map(|r|r[0]);
+                    let w=ring.iter().max().unwrap()-ring.iter().min().unwrap();
+                    target.x=w+1828000+split.parse::<i64>().unwrap()*1000;
+                    println!("OFFSET {} {ring:?}",target.x);
+                }
                 let x=lf.rot.rotate(Vec3::new(1000000,0,0)).unwrap();
                 let z=lf.rot.rotate(Vec3::new(0,0,1000000)).unwrap();
                 let along=|e:Vec3|(target.x*e.x+target.z*e.z)/1000000000;
@@ -1506,11 +1513,16 @@ fn a_part_fed_out_whose_walker_is_blocked_is_set_down_after_a_minute_by_name() {
                 true,
             );
             println!("OUT {} {got:?}", world_tick(&k.w));
-            if std::env::var_os("ALT").is_some(){assert_eq!(got.kind,1);}else{assert_eq!(got.reason,"part.unheld");}
+            if std::env::var_os("ALT").is_some() && std::env::var("SPLIT").unwrap_or_default()!="2"{assert_eq!(got.kind,1);}else{assert_eq!(got.reason,"part.unheld");}
             pass(&k.w, Duration::from_secs(3));
         }
         k.walk(&[(0, Bay::at(hx + 500, hz - 1300))], "clear the path");
         pass(&k.w, Duration::from_secs(14));
+        assert_eq!(holding_now(&k.w, c).len(), 2);
+        let author=creator(0xe3);
+        let got=super::member_bay::try_edit_from(&k.w,&k.w.dir.with_file_name("s"),author,600,&[Op::Set{node:Ref::Node(high[1]),field:import_eden::F_SOLIDS,to:Value::Array(vec![])}],true);
+        println!("AFTER {} {got:?}",world_tick(&k.w));
+        assert_eq!(got.kind,1);
         audit9400(&k.w, c, j, &high, false);
         println!(
             "TRIAL RECOVERY {:?} grips {}",
@@ -2913,7 +2925,14 @@ fn i9402_late_crossing() {
                 let mut fields=tree.node(tree.handle(node).unwrap()).unwrap().fields()[&import_eden::F_SOLIDS].clone();
                 let Value::Array(rows)=&mut fields else{panic!()};
                 let Value::Array(mut other)=rows[0].clone() else{panic!()};
-                let target=rt.pos.minus(lf.pos).unwrap();
+                let mut target=rt.pos.minus(lf.pos).unwrap();
+                if let Ok(split)=std::env::var("SPLIT"){
+                    let original=replica::kinds::solid::now(tree.node(tree.handle(node).unwrap()).unwrap().fields(),lf.pos,lf.rot).unwrap();
+                    let ring=original[0].ring.map(|r|r[0]);
+                    let w=ring.iter().max().unwrap()-ring.iter().min().unwrap();
+                    target.x=w+1828000+split.parse::<i64>().unwrap()*1000;
+                    println!("OFFSET {} {ring:?}",target.x);
+                }
                 let x=lf.rot.rotate(Vec3::new(1000000,0,0)).unwrap();
                 let z=lf.rot.rotate(Vec3::new(0,0,1000000)).unwrap();
                 let along=|e:Vec3|(target.x*e.x+target.z*e.z)/1000000000;
@@ -2930,11 +2949,16 @@ fn i9402_late_crossing() {
                 true,
             );
             println!("OUT {} {got:?}", world_tick(&k.w));
-            if std::env::var_os("ALT").is_some(){assert_eq!(got.kind,1);}else{assert_eq!(got.reason,"part.unheld");}
+            if std::env::var_os("ALT").is_some() && std::env::var("SPLIT").unwrap_or_default()!="2"{assert_eq!(got.kind,1);}else{assert_eq!(got.reason,"part.unheld");}
             pass(&k.w, Duration::from_secs(3));
         }
         k.walk(&[(0, Bay::at(hx + 500, hz - 1300))], "clear the path");
         pass(&k.w, Duration::from_secs(14));
+        assert_eq!(holding_now(&k.w, c).len(), 2);
+        let author=creator(0xe3);
+        let got=super::member_bay::try_edit_from(&k.w,&k.w.dir.with_file_name("s"),author,600,&[Op::Set{node:Ref::Node(high[1]),field:import_eden::F_SOLIDS,to:Value::Array(vec![])}],true);
+        println!("AFTER {} {got:?}",world_tick(&k.w));
+        assert_eq!(got.kind,1);
         audit9400(&k.w, c, j, &high, false);
         println!(
             "TRIAL RECOVERY {:?} grips {}",
