@@ -186,4 +186,29 @@ fn exercise(town: &mut Town, ground: Id, reverse: bool, case: Case) {
         assert_eq!(event(e).fields[&2], super::super::xyz(selected));
         assert_eq!(w.orders.open(back).unwrap().intent, order);
     }
+
+    if case == Case::Go {
+        let parts = parts_of(w.floor, &w.orders);
+        let take = w
+            .orders
+            .log
+            .iter()
+            .position(|e| event(e).name.as_str() == TAKE)
+            .unwrap();
+        assert!(take < before);
+        assert_eq!(
+            w.orders.log[take].envelope.at,
+            w.orders.log[before].envelope.at
+        );
+        r.controller.release(back, d).unwrap();
+        let mut resumed = Orders::new();
+        assert_eq!(
+            resumed
+                .resume(&mut r.controller, &wh, &parts, TICK)
+                .unwrap(),
+            vec![order]
+        );
+        assert_eq!(r.controller.input(back).unwrap().velocity, Vec3::ZERO);
+        assert!(resumed.open(seated).is_none());
+    }
 }

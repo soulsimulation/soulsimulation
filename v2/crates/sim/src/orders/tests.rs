@@ -938,6 +938,24 @@ fn header(root: Id) -> Header {
     Header::read(&encode(&v).expect("bytes")).expect("a header")
 }
 
+fn parts_of(floor: Id, orders: &Orders) -> Vec<Part> {
+    let hd = header(floor);
+    orders
+        .log
+        .iter()
+        .map(|e| {
+            let v = Value::Map(
+                [
+                    (1, Value::Bytes(hd.hash().to_bytes())),
+                    (2, Value::Array(vec![e.to_value()])),
+                ]
+                .into(),
+            );
+            Part::read(&encode(&v).expect("bytes")).expect("a part")
+        })
+        .collect()
+}
+
 #[test]
 fn orders_are_handed_back_from_the_log_after_a_restart() {
     let mut w = world();
@@ -965,22 +983,7 @@ fn orders_are_handed_back_from_the_log_after_a_restart() {
         w.tick();
     }
     // The log as parts on disk; the process dies.
-    let hd = header(w.floor);
-    let parts: Vec<Part> = w
-        .orders
-        .log
-        .iter()
-        .map(|e| {
-            let v = Value::Map(
-                [
-                    (1, Value::Bytes(hd.hash().to_bytes())),
-                    (2, Value::Array(vec![e.to_value()])),
-                ]
-                .into(),
-            );
-            Part::read(&encode(&v).expect("bytes")).expect("a part")
-        })
-        .collect();
+    let parts = parts_of(w.floor, &w.orders);
     let before = w.orders.spot(q);
     w.orders = Orders::new();
     for b in [h, f, q] {
