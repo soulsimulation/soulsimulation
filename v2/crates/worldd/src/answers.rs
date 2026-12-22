@@ -1588,7 +1588,7 @@ impl Config {
 /// each run of ticks, and `worldd serve`'s sleep watch reads it (`supervisor::sleep::may_sleep`).
 #[derive(Debug)]
 pub struct Quiet {
-    still: std::sync::atomic::AtomicBool,
+    state: std::sync::atomic::AtomicU8,
     /// The earliest due time over the world's due lists (world time, µs), `i64::MAX` for none.
     next: std::sync::atomic::AtomicI64,
     /// Log records written: what must be durable before the world sleeps.
@@ -1598,7 +1598,7 @@ pub struct Quiet {
 impl Default for Quiet {
     fn default() -> Quiet {
         Quiet {
-            still: std::sync::atomic::AtomicBool::new(false),
+            state: std::sync::atomic::AtomicU8::new(Self::UNPUBLISHED),
             next: std::sync::atomic::AtomicI64::new(i64::MAX),
             records: std::sync::atomic::AtomicU64::new(0),
         }
@@ -1606,23 +1606,37 @@ impl Default for Quiet {
 }
 
 impl Quiet {
+    const UNPUBLISHED: u8 = 0;
+    const BUSY: u8 = 1;
+    const STILL: u8 = 2;
+
     fn set(&self, still: bool, next: Option<Micros>, records: u64) {
         use std::sync::atomic::Ordering::SeqCst;
         self.records.store(records, SeqCst);
         self.next.store(next.unwrap_or(i64::MAX), SeqCst);
-        self.still.store(still, SeqCst);
+        self.state
+            .store(if still { Self::STILL } else { Self::BUSY }, SeqCst);
     }
 
-    /// Still, the next due time (none: nothing is due) and the log records written.
-    pub fn read(&self) -> (bool, Option<Micros>, u64) {
+    /// Still, next due time and log records written, once the clock has published a reading.
+    /// The first state is published last, after both of the other fields.
+    pub fn sample(&self) -> Option<(bool, Option<Micros>, u64)> {
         use std::sync::atomic::Ordering::SeqCst;
-        let still = self.still.load(SeqCst);
+        let state = self.state.load(SeqCst);
+        if state == Self::UNPUBLISHED {
+            return None;
+        }
         let next = self.next.load(SeqCst);
-        (
-            still,
+        Some((
+            state == Self::STILL,
             (next != i64::MAX).then_some(next),
             self.records.load(SeqCst),
-        )
+        ))
+    }
+
+    /// For callers that treat an unknown world as busy until it reports.
+    pub fn read(&self) -> (bool, Option<Micros>, u64) {
+        self.sample().unwrap_or((false, None, 0))
     }
 }
 
@@ -14689,6 +14703,20 @@ mod tests {
     use replica::sync::{self, wire};
     use sim::log::{Mem, recover};
     use std::sync::{Condvar, Mutex};
+
+    #[test]
+    fn i9346_a_real_first_busy_sample_is_distinct_from_no_sample() {
+        let quiet = Quiet::default();
+        assert_eq!(quiet.sample(), None);
+        assert_eq!(quiet.read(), (false, None, 0));
+        quiet.set(false, None, 0);
+        assert_eq!(quiet.sample(), Some((false, None, 0)));
+        quiet.set(true, Some(81), 7);
+        assert_eq!(quiet.sample(), Some((true, Some(81), 7)));
+        let first = Quiet::default();
+        first.set(true, None, 0);
+        assert_eq!(first.sample(), Some((true, None, 0)));
+    }
 
     /// K2 (#3934): a link is named a new id when the edit is lowered, so it is reserved at intake as a place is. Before,
     /// an import's links took ids the live counter then gave again: the next edit was refused `id-duplicate`.
