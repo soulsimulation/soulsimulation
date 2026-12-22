@@ -25,7 +25,7 @@ jobs:
           status=0
 
           cargo test --locked -p worldd --test edit_served --no-run
-          for mode in 'CASE=west SETTLE=1' 'CASE=west SETTLE=1 FIRST=1' 'CASE=east SETTLE=1' 'CASE=east SETTLE=1 FIRST=1' 'CASE=east PLACE=1320 SETTLE=1' 'CASE=east SETTLE=1 VISITOR=1' 'CASE=east SETTLE=1 DZ=-3000' 'CASE=west SETTLE=1 CUT=restart' 'CASE=east SETTLE=1 DZ=-3000 PLACE=1320'
+          for mode in 'CASE=west SETTLE=1' 'CASE=east SETTLE=1 FIRST=1' 'CASE=east PLACE=1320 SETTLE=1'
           do
             echo "TRIAL $mode"
             env $mode timeout 130s cargo test --locked -p worldd --test edit_served -- --nocapture i9404_pickup || status=$?

@@ -13544,6 +13544,7 @@ impl Engine {
     /// but the front, that keeps a place from it ([`Keeps`]): the back `span` behind the front, each side at its place
     /// from the carry's middle at the lift or take ([`Carry::sides`]); a member with no place is left out.
     pub(crate) fn paired(&self,a:Id,lead:Led,follower:Id)->bool {
+        eprintln!("DEPTH STATUS {} {} {:?} {:?} {}",a.counter(),self.led.get(&a)==Some(&lead),self.carries.get(&a).map(|c|(c.back,c.sides.len(),c.lifting(),c.lowering(),c.held.is_none())),self.activities.members(a).map(|m|m.len()),self.kept.contains_key(&a));
         self.led.get(&a)==Some(&lead) && lead.turn.is_none() && lead.out==lead.out_from && !self.kept.contains_key(&a)
         && self.carries.get(&a).is_some_and(|c|c.back && c.sides.is_empty()&&!c.lifting()&&!c.lowering()&&c.held.is_none())
         && self.activities.members(a).is_some_and(|m|m.len()==2&&m.iter().any(|v|v.body==lead.front)&&m.iter().any(|v|v.body==follower)&&lead.front!=follower)

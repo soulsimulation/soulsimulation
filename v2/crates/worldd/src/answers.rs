@@ -8435,6 +8435,7 @@ impl Clock {
         b.runner.paired.clear();
         if let Some(e)=self.engine.as_ref() {
             for (&(crew,follower),&(id,lead,turn,..)) in &self.carry_follows {
+                eprintln!("DEPTH SOURCE {} {} {} {} {turn} {} {} {:?} {:?} {:?}",now/50000,crew.counter(),follower.counter(),id.counter(),e.paired(crew,lead,follower),b.moving(lead.front)==Some(lead.walk),b.orders.open(follower).map(|o|(o.intent==id,o.sequence,o.body==follower,o.source.target==Some(Target::Node(lead.front)),matches!(o.what,sim::orders::What::Follow{..}))),lead.turn,(lead.out_from,lead.out));
                 if !turn && e.paired(crew,lead,follower)&&b.moving(lead.front)==Some(lead.walk)&&
                   b.orders.open(follower).is_some_and(|o|o.intent==id&&o.sequence==0&&o.body==follower&&o.source.target==Some(Target::Node(lead.front))&&matches!(o.what,sim::orders::What::Follow{..})) {
                     b.runner.paired.insert(follower,(id,lead.front,lead.walk));
