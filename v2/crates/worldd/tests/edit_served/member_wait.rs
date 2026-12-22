@@ -114,6 +114,45 @@ fn a_carrier_who_leaves_while_the_set_down_is_refused_is_told_why_and_let_go() {
 }
 
 #[test]
+fn i9356_a_blocked_departure_expires_or_cancels_without_surrendering_a_hand() {
+    let clear = waits("member-wait-clear-departure", None);
+    waits(
+        "member-wait-fixed-refused-stopped-leave",
+        Some((Blocker::Fixed, clear)),
+    );
+}
+
+pub(super) fn leave_wire(hand: &mut Hand, parent: Id, expiry: i64, cancel: bool) {
+    let replaces = cancel.then_some(hand.sequence);
+    hand.sequence += 1;
+    let request = Intent {
+        actor: Actor::Soul(hand.soul),
+        verb: Name::new(if cancel {
+            "souls:cancel"
+        } else {
+            "activity:leave"
+        })
+        .unwrap(),
+        target: (!cancel).then_some(Target::Node(parent)),
+        parameters: BTreeMap::new(),
+        sequence: hand.sequence,
+        basis: basis(hand.lineage, 0),
+        expiry,
+        resources: vec![],
+        fallbacks: vec![],
+        replaces,
+        body: None,
+        reflex: false,
+    };
+    let bytes = encode(&request.to_value()).unwrap();
+    hand.s
+        .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+        .unwrap();
+    hand.s.write_all(&bytes).unwrap();
+    clock_sent(&hand.s, hand.clock.as_ref(), hand.soul, hand.sequence);
+}
+
+#[test]
 fn i9373_a_private_build_keeps_its_leave_until_the_load_can_rest() {
     let clear = waits("member-wait-clear-private", None);
     waits(
@@ -1910,7 +1949,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     );
                     return blocked_by.expect("a blocked build").1;
                 }
-                if tag.ends_with("-leave") {
+                if !refused && tag.ends_with("-leave") {
                     // A carrier asks to leave in the wait, before the ten seconds are up: its own safe step sets the
                     // part down, the count stops and the place is not passed over.
                     assert!(waited < Duration::from_secs(8), "{waited:?}");
@@ -2053,27 +2092,125 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                             .is_some()
                         );
                     }
+                    let notice = |from: usize, fresh: bool| {
+                        let child = where_is(&w, stock).0.unwrap();
+                        let log = logged_all(&w);
+                        let events = || {
+                            log[from..]
+                                .iter()
+                                .flat_map(|p| p.effects.iter())
+                                .filter(|e| e.envelope.node == child)
+                                .flat_map(|e| e.events.iter().flatten())
+                        };
+                        let original = events()
+                            .filter(|e| e.name.as_str() == "souls:set-down-waiting")
+                            .collect::<Vec<_>>();
+                        let current = events()
+                            .filter(|e| {
+                                e.name.as_str() == "souls:member-waiting"
+                                    && e.fields.get(&2)
+                                        == Some(&Value::Bytes(b"member.leave-held".to_vec()))
+                            })
+                            .collect::<Vec<_>>();
+                        if fresh {
+                            assert!(original.is_empty(), "unchanged blockers are not repeated");
+                            assert_eq!(current.len(), 1);
+                            assert_eq!(current[0].fields.len(), 3);
+                            assert_eq!(current[0].fields.get(&3),Some(&Value::Bytes(b"someone is under the load. Clear the ground below so the crew can put it down".to_vec())));
+                        } else {
+                            assert!(current.is_empty());
+                            assert_eq!(original.len(), 1);
+                            assert_eq!(
+                                original[0].fields.get(&3),
+                                Some(&Value::Bytes(replica::edit::BURIES.as_bytes().to_vec()))
+                            );
+                            assert_eq!(
+                                original[0].fields.get(&5),
+                                Some(&Value::Array(vec![stranger.to_value()]))
+                            );
+                        }
+                        eprintln!(
+                            "{tag}: blocker notices {} fresh explanations {}",
+                            original.len(),
+                            current.len()
+                        );
+                    };
+                    let repeated = tag.ends_with("-stopped-leave") || private;
+                    if repeated {
+                        use worldd::engine::{holds_on, steps::pending_member_leave_answers};
+                        let child = where_is(&w, stock).0.unwrap();
+                        let held = || holds_on(served_copy(&w).0.tree(), child).unwrap();
+                        let hands = held();
+                        assert_eq!(hands.load, stock);
+                        assert!(hands.of(bodies[0]).is_some() && hands.of(bodies[1]).is_some());
+                        let pending = || pending_member_leave_answers(served_copy(&w).0.tree());
+                        let attempts: &[bool] = if private { &[true] } else { &[false, true] };
+                        for (attempt, &cancel) in attempts.iter().enumerate() {
+                            let before = logged_all(&w).len();
+                            let start = world_tick(&w);
+                            let limit = start + if cancel { 300 } else { 240 };
+                            leave_wire(&mut crew[0], parent, limit * TICK_US, false);
+                            pass(&w, Duration::from_millis(50));
+                            crew[0]
+                                .s
+                                .set_read_timeout(Some(Duration::from_secs(5)))
+                                .unwrap();
+                            assert_eq!(
+                                socket_read(&mut crew[0].s).kind,
+                                3,
+                                "wait reported on acceptance"
+                            );
+                            pass(&w, Duration::from_secs(10));
+                            assert_eq!(
+                                socket_read(&mut crew[0].s).kind,
+                                3,
+                                "same leave still waiting"
+                            );
+                            pass(&w, Duration::from_millis(1900));
+                            let [waiting]: [_; 1] = pending().try_into().unwrap();
+                            assert_eq!(waiting.request.sequence, crew[0].sequence);
+                            assert_eq!(waiting.request.expiry, limit * TICK_US);
+                            assert_eq!(held(), hands);
+                            assert_eq!(world_tick(&w), start + 239);
+                            notice(before, attempt > 0);
+                            if cancel {
+                                leave_wire(&mut crew[0], parent, limit * TICK_US, true);
+                            }
+                            pass(&w, Duration::from_millis(50));
+                            let mut answers = vec![socket_end(&mut crew[0].s)];
+                            if cancel {
+                                answers.push(socket_end(&mut crew[0].s));
+                                answers.sort_by_key(|got| got.kind);
+                                assert_eq!(answers.remove(0).kind, 1, "cancel accepted");
+                            }
+                            let end = answers.pop().unwrap();
+                            assert_eq!(end.kind, 2, "{end:?}");
+                            assert_eq!(
+                                end.reason,
+                                if cancel {
+                                    answers::STOPPED
+                                } else {
+                                    "intent.expired"
+                                }
+                            );
+                            assert_eq!(world_tick(&w), start + 240);
+                            assert!(pending().is_empty());
+                            assert!(member(0) && member(1));
+                            assert_eq!(held(), hands);
+                            assert_eq!(where_is(&w, stock).0, Some(child));
+                            assert_eq!(body_at(&w, stranger), stood);
+                            eprintln!(
+                                "{tag} {} at tick {} with both hands retained",
+                                end.reason,
+                                world_tick(&w)
+                            );
+                        }
+                    }
                     if leaver {
                         let before = logged_all(&w).len();
                         crew[0].send("activity:leave", parent, BTreeMap::new());
                         pass(&w, Duration::from_secs(2));
-                        let told: Vec<_> = logged_all(&w)[before..]
-                            .iter()
-                            .flat_map(|p| p.effects.iter())
-                            .flat_map(|e| e.events.iter().flatten())
-                            .filter(|e| e.name.as_str() == "souls:set-down-waiting")
-                            .cloned()
-                            .collect();
-                        eprintln!("{tag}: told after the leave was asked: {told:?}");
-                        assert_eq!(told.len(), 1, "said once on the crew: {told:?}");
-                        assert_eq!(
-                            (told[0].fields.get(&3), told[0].fields.get(&5)),
-                            (
-                                Some(&Value::Bytes(replica::edit::BURIES.as_bytes().to_vec())),
-                                Some(&Value::Array(vec![stranger.to_value()]))
-                            ),
-                            "the same reason, naming the same body"
-                        );
+                        notice(before, repeated);
                         assert!(member(0), "its leave waits");
                         assert_ne!(where_is(&w, stock).0, Some(w.ground), "the crew holds it");
                     }
@@ -2166,6 +2303,16 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                         decided = decided.or_else(&passed_over);
                     }
                     assert_eq!(decided.is_none(), leaver, "{tag}: {decided:?}");
+                    if leaver {
+                        let end = socket_end(&mut crew[0].s);
+                        assert_eq!(end.kind, 1, "{tag} fresh request at rest: {end:?}");
+                        assert!(
+                            worldd::engine::steps::pending_member_leave_answers(
+                                served_copy(&w).0.tree()
+                            )
+                            .is_empty()
+                        );
+                    }
                     eprintln!(
                         "{tag}: down {:?} after the body was sent off; said {decided:?}",
                         world_since(&w, from)

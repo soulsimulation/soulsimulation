@@ -8530,6 +8530,17 @@ impl Clock {
             e.controller_tick = Some(b.runner.tick);
             // #8305: how far the clock has got, for the waits this tick starts on work done off the clock thread.
             e.newest_due = self.newest_due;
+            e.keep_open_departures(|id, body, soul| {
+                self.open.get(&id).is_some_and(|o| {
+                    o.body == body
+                        && !expired(o.expiry, now)
+                        && match o.actor {
+                            Actor::Soul(id) => id == soul,
+                            Actor::Creator(_) => body == soul,
+                            Actor::World => false,
+                        }
+                })
+            });
             e.tick(
                 self.replica.tree(),
                 &mut b.runner.controller,
@@ -9179,6 +9190,29 @@ impl Clock {
                 }
                 // #8833: with the place to stand its refusal names, when it names one.
                 Err(t) => self.end(a.id, |c| c.told(actor, sequence, a.body, &t)),
+            }
+        }
+        // A parked departure can outlast the action deadline. Report the
+        // wait without moving that deadline or renewing the original intent.
+        if let Some(e) = self.engine.as_mut() {
+            let interval = self.deadline.min(10_000_000);
+            for id in e.departure_notices(now, interval) {
+                let Some(o) = self.open.get(&id) else {
+                    continue;
+                };
+                if !o.waiters.is_empty()
+                    && !expired(o.expiry, now)
+                    && !self.progress.iter().any(|p| p.0 == id)
+                {
+                    self.progress.push((
+                        id,
+                        o.waiters.clone(),
+                        o.actor,
+                        o.sequence,
+                        interval.min(o.expiry.saturating_sub(now)),
+                        None,
+                    ));
+                }
             }
         }
         // The ways the lifts asked for go to the way thread, each outstanding until it comes back, so lockstep waits
@@ -10988,6 +11022,18 @@ impl Clock {
         // #8311: an act a restart found open and that was not sent again before its expiry is never taken again.
         if !self.reopened.is_empty() {
             self.reopened.retain(|_, r| !expired(r.expiry, now));
+        }
+        if let Some(e) = &self.engine {
+            let expired_leaves: Vec<_> = e
+                .pending_departures()
+                .filter_map(|id| {
+                    let o = self.open.get(&id)?;
+                    expired(o.expiry, now).then_some((id, o.actor, o.sequence))
+                })
+                .collect();
+            for (id, actor, sequence) in expired_leaves {
+                self.end(id, |c| c.refusal(actor, sequence, "intent.expired"));
+            }
         }
         // 1. Due timers: acts whose deadline passed. A walk going for one stops in this tick and its end is written
         // by the deadline's name; a sit, a lie or a rise runs to its end, and the act ends with it.
