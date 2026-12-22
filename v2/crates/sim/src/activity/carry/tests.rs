@@ -4429,6 +4429,15 @@ mod on_its_own_floor {
         assert!(board.adjust_descent(100_000, restored));
         assert_eq!(board.hoist.unwrap().to, h.to);
         assert_eq!(board.hoist.unwrap().rest, h.rest);
+
+        // An offset middle turns with the slot, including in the
+        // horizontal plane. A world-y correction would miss that.
+        board.load.above = 300_000;
+        let delta = q.rotate(Vec3::new(0, board.load.above, 0)).unwrap();
+        assert_ne!([delta.x, delta.z], [0, 0]);
+        let (shifted, moved) = board.lowering_outline(pose, UP).unwrap();
+        assert_eq!(shifted, corners.map(|[x, z]| [x + delta.x, z + delta.z]));
+        assert_eq!(moved, band.map(|y| y + delta.y));
     }
 
     /// Actual lift and reversal writes. A new obstruction cuts across

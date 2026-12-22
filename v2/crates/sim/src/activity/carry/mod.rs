@@ -3227,7 +3227,7 @@ impl Carry {
     // Fixed heading throughout. Bound the slide, descent and transferred
     // middle together. This can decline a clear path near a tilted corner.
     fn tilted_path(&self, h: Hoist, fixed: &Fixed, floor: i64) -> R<()> {
-        let (mut ring, mut band) = self.lowering_outline(h.at, floor)?;
+        let (start, mut band) = self.lowering_outline(h.at, floor)?;
         let e = Load {
             turn: h.rest.2,
             ..self.load
@@ -3239,14 +3239,13 @@ impl Carry {
             .plus(h.rest.2.rotate(self.load.middle).map_err(pose_refusal)?)
             .map_err(pose_refusal)?;
         let (end, low) = self.lowering_outline(h.to, floor)?;
-        for (i, [x, z]) in [[-1, -1], [1, -1], [1, 1], [-1, 1]].into_iter().enumerate() {
-            for (j, (sign, v)) in [(x, centre.x + x * e.x), (z, centre.z + z * e.z)]
-                .into_iter()
-                .enumerate()
-            {
-                ring[i][j] = sign * (sign * ring[i][j]).max(sign * end[i][j]).max(sign * v);
-            }
-        }
+        let [x0, z0, x1, z1] = bounds(&start);
+        let [to_x0, to_z0, to_x1, to_z1] = bounds(&end);
+        let left = x0.min(to_x0).min(centre.x - e.x);
+        let right = x1.max(to_x1).max(centre.x + e.x);
+        let near = z0.min(to_z0).min(centre.z - e.z);
+        let far = z1.max(to_z1).max(centre.z + e.z);
+        let ring = [[left, near], [right, near], [right, far], [left, far]];
         band[0] = band[0].min(low[0]).min(centre.y - floor - e.y);
         band[1] = band[1].max(low[1]).max(centre.y - floor + e.y);
         if fixed.hit_but(&ring, band, &[]).is_some() {
