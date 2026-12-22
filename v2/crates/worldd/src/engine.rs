@@ -2543,20 +2543,80 @@ fn met_words(fixed: &Fixed, m: &Material, k: usize) -> String {
     }
 }
 
-/// #9353: an optional straight step can finish before the unseat commits.
-/// Check the same assigned hands at both ends of the walk against both
-/// ends of the straight transfer. Any intermediate difference is a convex
-/// combination of these four offsets, regardless of the two speeds.
+/// #9353: an optional step can finish before the unseat commits. Check
+/// both assigned hands for every combination of foot and load progress.
 fn ends_reach(t: &crate::assembly::Taken, old: [(Id, Vec3); 2]) -> bool {
-    let mut before = t.carriers.clone();
-    for c in &mut before {
-        if let Some((_, feet)) = old.iter().find(|(body, _)| *body == c.body) {
-            c.feet = *feet;
-        }
+    reach_leg(&t.carriers, old, t.from, t.to)
+}
+
+fn reach_leg(
+    carriers: &[crate::assembly::Carrier],
+    old: [(Id, Vec3); 2],
+    from: (Vec3, replica::pose::Quat),
+    to: (Vec3, replica::pose::Quat),
+) -> bool {
+    if from.1 != to.1 {
+        return false;
     }
-    [t.from, t.to].into_iter().all(|at| {
-        crate::assembly::out_of_reach(&before, at).is_ok()
-            && crate::assembly::out_of_reach(&t.carriers, at).is_ok()
+    let limit = i128::from(sim::activity::carry::GRIP_REACH).pow(2);
+    carriers.iter().all(|c| {
+        let start = old
+            .iter()
+            .find(|(body, _)| *body == c.body)
+            .map_or(c.feet, |e| e.1);
+        let feet = [start, c.feet];
+        if feet.iter().any(|&feet| {
+            [from, to].into_iter().any(|at| {
+                crate::assembly::out_of_reach(&[crate::assembly::Carrier { feet, ..*c }], at)
+                    .is_err()
+            })
+        }) {
+            return false;
+        }
+        // Track::step_line truncates towards the starting point on each
+        // tick. Both it and between stay within each coordinate's range.
+        // The exact rectangle also admits stationary grips at the limit.
+        c.hands.unwrap_or([c.grip; 2]).into_iter().all(|grip| {
+            let Ok(g) = from.1.rotate(grip) else {
+                return false;
+            };
+            let offsets = [
+                (from.0, start),
+                (from.0, c.feet),
+                (to.0, start),
+                (to.0, c.feet),
+            ]
+            .map(|(a, b)| {
+                let x = (i128::from(a.x) + i128::from(g.x) - i128::from(b.x)).abs();
+                let z = (i128::from(a.z) + i128::from(g.z) - i128::from(b.z)).abs();
+                (x, z)
+            });
+            let (x, z) = offsets
+                .iter()
+                .fold((0i128, 0i128), |(u, v), &(x, z)| (u.max(x), v.max(z)));
+            if x * x + z * z <= limit {
+                return true;
+            }
+            // A diagonal's rectangle can include corners never visited.
+            // Both exact lines give convex combinations of the four
+            // offsets. between loses <1 µm per component. Each partial
+            // end step adds <1 more, scaling previous error down. At
+            // 400 mm/s and 50 ms the remaining distance decreases by
+            // at least 19,998 µm per partial step. Both feet reach the
+            // same point, so the walk spans at most two reach radii.
+            let step = i128::from(crate::assembly::SET_IN_PACE)
+                * i128::from(sim::activity::carry::HOIST_TICK)
+                / 1_000_000;
+            let steps = if start.x == c.feet.x || start.z == c.feet.z {
+                0
+            } else {
+                2 * i128::from(sim::activity::carry::GRIP_REACH) / (step - 2)
+            };
+            let margin = steps + i128::from(from.0.x != to.0.x && from.0.z != to.0.z);
+            offsets
+                .into_iter()
+                .all(|(x, z)| (x + margin).pow(2) + (z + margin).pow(2) <= limit)
+        })
     })
 }
 
@@ -2659,7 +2719,11 @@ fn way_out(
             if joined_take {
                 return Err(crate::assembly::way_blocked(
                     None,
-                    format!("{} needs a different way out", show(part)),
+                    format!(
+                        "{} needs a different way out; next: carry leave {}",
+                        show(part),
+                        show(crew)
+                    ),
                 )
                 .refusal);
             }
@@ -5661,6 +5725,7 @@ impl Engine {
                     // put's step of its own carrier is, and the take is judged from where they go, else taken from
                     // where they stand with no walk ([`crate::assembly::unseat_ends`]).
                     let mut out = Vec::new();
+                    let original = [(front, f), (back, k)];
                     let (f, k) = match (a.verb, crew_at(f, k)) {
                         (Verb::Unseat, Some(crew)) => {
                             let check = |(f, k): (Vec3, Vec3), crew: &crate::assembly::Crew| {
@@ -5772,7 +5837,6 @@ impl Engine {
                                         }
                                     };
                                     let busy = c.carried(front) || c.carried(back);
-                                    let original = [(front, f), (back, k)];
                                     let ([f, k], walks) = crate::assembly::unseat_ends(
                                         [(front, f), (back, k)],
                                         walks,
@@ -6022,6 +6086,15 @@ impl Engine {
                             }
                             Err(r) => return Err(r),
                         };
+                        if joined_take {
+                            let mut at = check.from;
+                            for &to in &way.legs {
+                                if !reach_leg(&check.carriers, original, at, to) {
+                                    return Err(crate::assembly::way_blocked(None, format!("{} needs a stance that keeps every grip in reach; next: carry leave {}",show(part),show(activity))).refusal);
+                                }
+                                at = to;
+                            }
+                        }
                         off_middle = way.held;
                         if let (true, Some((node, slot))) = (way.legs.len() > 1, seated_in) {
                             let frame = replica::pose::Frame { node, slot };
@@ -15956,6 +16029,38 @@ mod apart_tests {
         taken.carriers[0].hands = None;
         let moved = [(a, Vec3::new(-400_000, 0, 634_000)), old[1]];
         assert!(!ends_reach(&taken, moved));
+
+        let mut edge = taken.carriers[0];
+        edge.feet = Vec3::ZERO;
+        let pose = |x, z| (Vec3::new(x, 551_000, z), Quat::IDENTITY);
+        let feet = [(a, Vec3::ZERO), (b, Vec3::ZERO)];
+        let exact = pose(700_000, 0);
+        assert!(reach_leg(&[edge], feet, exact, exact));
+        // sqrt truncates to 700,000, but the point is outside.
+        assert!(!reach_leg(&[edge], feet, exact, pose(700_000, 1)));
+        // Both endpoints fit. At halfway truncation leaves x unchanged
+        // while z has already moved out of the disc.
+        let near = pose(699_999, 1_000);
+        assert!(reach_leg(&[edge], feet, near, near));
+        let half = sim::activity::carry::between(exact, near, (0, 100_000), 50_000).unwrap();
+        assert_eq!(half, pose(700_000, 500));
+        assert!(!reach_leg(&[edge], feet, exact, near));
+        assert!(!reach_leg(
+            &[edge],
+            feet,
+            exact,
+            (exact.0, Quat::from_yaw_mdeg(1_000).unwrap())
+        ));
+        // Unrelated x/z extrema make the enclosing rectangle too large.
+        assert!(reach_leg(
+            &[edge],
+            feet,
+            pose(650_000, 100_000),
+            pose(100_000, 650_000)
+        ));
+        edge.feet = Vec3::new(550_000, 0, -550_000);
+        let held = pose(650_000, 100_000);
+        assert!(reach_leg(&[edge], feet, held, held));
     }
 
     /// #5434: a holder the world walks beside its part (a track that is no link's) still stands and holds; one
