@@ -42,6 +42,16 @@ fn a_fixed_block_beside_one_feed_leaves_the_other_end_open() {
     );
 }
 
+/// #9384: the original one-pallet case now seats at the other end.
+/// Leave the pallet and the carrying crew alone during the detour.
+#[test]
+fn i9384_one_pallet_leaves_the_opposite_feed_open() {
+    let clear = waits("member-wait-clear-pallet", None);
+    let other = waits("member-wait-pallet-end", Some((Blocker::Thing, clear)));
+    let side = |way: Way| (way.from.x - testworld::SITE_X * 1000).signum();
+    assert_eq!(side(other), -side(clear));
+}
+
 /// #9331: the cloth cannot go through the post. Restart while all four
 /// carriers are still looking for a way in, with the notice on the node.
 #[test]
@@ -429,7 +439,8 @@ fn wait_of(f: &BTreeMap<u64, Value>) -> Wait {
 pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     use std::fs;
     let blocker = blocked_by.map(|b| b.0);
-    let other_end = tag == "member-wait-other-end";
+    let pallet_end = tag == "member-wait-pallet-end";
+    let other_end = tag == "member-wait-other-end" || pallet_end;
     let search = tag == "shade-wait-search";
     let changed_walk = tag == "member-wait-search";
     let d = scratch(tag);
@@ -615,15 +626,12 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     });
     eprintln!("{tag}: {blocked_by:?} beside {beside:?}");
     if let (Some(b @ (Blocker::Thing | Blocker::Fixed)), Some(at)) = (blocker, beside) {
-        let mut thing = ground(
-            match b {
-                Blocker::Fixed if shade => "yard:post",
-                Blocker::Fixed => "yard:block",
-                _ => "mars:pallet_crates",
-            },
-            (at.x - x * 1000) / 1000,
-            (at.z - z * 1000) / 1000,
-        );
+        let kind = match b {
+            Blocker::Fixed if shade => "yard:post",
+            Blocker::Fixed => "yard:block",
+            _ => "mars:pallet_crates",
+        };
+        let mut thing = ground(kind, (at.x - x * 1000) / 1000, (at.z - z * 1000) / 1000);
         let Op::Place { name, .. } = &mut thing else {
             unreachable!()
         };
@@ -631,12 +639,8 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         ops.push(thing);
         // The same obstruction on the other side shuts the second feed too. Removing
         // the first must suffice for the crew to finish while this one stays.
-        if b == Blocker::Fixed && !shade && !other_end {
-            let mut other = ground(
-                "yard:block",
-                (x * 1000 - at.x) / 1000,
-                (at.z - z * 1000) / 1000,
-            );
+        if !shade && !other_end {
+            let mut other = ground(kind, (x * 1000 - at.x) / 1000, (at.z - z * 1000) / 1000);
             let Op::Place { name, .. } = &mut other else {
                 unreachable!()
             };
@@ -951,6 +955,8 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     }
 
     let mut feet = bodies.map(|id| body_at(&w, id));
+    let pallet = pallet_end.then(|| where_is(&w, thing.unwrap()));
+    let mut detour_samples = 0;
     let mut fit_from: Option<[Vec3; 4]> = None;
     let mut said: Vec<Wait> = Vec::new();
     let mut blocked: Option<Wait> = None;
@@ -986,6 +992,19 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 for (id, p, _) in rows.iter().filter_map(worldd::bodies::read_row) {
                     if let Some(i) = bodies.iter().position(|body| *body == id) {
                         feet[i] = p.position;
+                        if let Some((_, _, at)) = pallet
+                            && i < 2
+                            && lifted_at.is_some()
+                        {
+                            let dx = ((p.position.x - at.x).abs() - 500_000).max(0);
+                            let dz = ((p.position.z - at.z).abs() - 600_000).max(0);
+                            assert!(
+                                flat(Vec3::ZERO, Vec3::new(dx, 0, dz)) >= 280_000,
+                                "carrier {i} at {:?}",
+                                p.position
+                            );
+                            detour_samples += 1;
+                        }
                     }
                 }
             }
@@ -1182,6 +1201,9 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 world_since(&w, at) < Duration::from_secs(30),
                 "{tag}: the part is lifted, 30 s on it is not seated and the build has said nothing: {seen:?}"
             );
+        }
+        if pallet_end {
+            continue;
         }
         let Some(wait) = &blocked else { continue };
         let Some(blocker) = blocker else { continue };
@@ -1891,6 +1913,10 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         "the unrelated actor kept walking: {walked} walks"
     );
     let live = served_copy(&w).0;
+    if let Some(at) = pallet {
+        assert_eq!(where_is(&w, thing.unwrap()), at);
+        assert!(detour_samples > 0 && !left);
+    }
     if other_end {
         assert!(fitted && !away, "{said:?}");
         // The other end was open at once. A short search needs no progress notice.
