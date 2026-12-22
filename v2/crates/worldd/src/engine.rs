@@ -6398,6 +6398,9 @@ impl Engine {
         if !member || side_goes_on(carry, body).is_some() {
             return BTreeSet::new();
         }
+        if let Some((_,Some(here))) = self.kept.get(&activity){
+            eprintln!("CHOICE pending no_pose={} from_record={} samples={}",self.release_onto(c,tree,carry,None,now).len(),self.release_onto(c,tree,carry,Some(here.0),now).len(),carry.track.len());
+        }
         self.release_onto(c, tree, carry, None, now)
     }
 
@@ -6643,6 +6646,7 @@ impl Engine {
                     .ok()
             })
             .unwrap_or_default();
+        eprintln!("CHOICE {why} members={} in_way={} from_record={} offsets={asides:?}",self.activities.members(activity).map_or(0,|m|m.len()),in_way.len(),from.is_some());
         places.extend(asides.into_iter().map(Some));
         let now = by.0;
         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();
