@@ -2266,6 +2266,73 @@ pub(crate) mod support_tests {
         }
     }
 
+    /// A return can still have two contacts. Losing one joined apart
+    /// must update the real holds, even after a map check has started.
+    #[test]
+    fn i9352_an_apart_hand_can_go_when_another_still_holds() {
+        use sim::activity::carry::grips::SUPPORTED_RETURN;
+        for prepared in [false, true] {
+            let (mut e, mut tree, c, act) = fixture(None, 400_000);
+            let key = act.target.unwrap();
+            let member = e.activities.everyone(key).unwrap()[1].clone();
+            e.activities
+                .set_apart([member.role.clone()].into_iter().collect());
+            assert_eq!(e.activities.members(key).unwrap().len(), 1);
+            let mut grips = super::super::holds_on(&tree, key).unwrap();
+            grips.phase = SUPPORTED_RETURN.into();
+            grips.since = 6_000_000;
+            e.activities.next = tree.next();
+            e.activities
+                .carry_grips(
+                    &mut tree,
+                    key,
+                    &grips,
+                    (grips.since, Actor::World, Cause::World),
+                )
+                .unwrap();
+            let mut held = e.carries.remove(&key).unwrap();
+            let (_, end) = held
+                .release(
+                    &tree,
+                    grips.since,
+                    held.ground,
+                    None,
+                    "souls:world-restarted",
+                )
+                .unwrap()
+                .unwrap();
+            let pending = if prepared {
+                assert!(!held.lower(&mut tree, end - 1, || unreachable!()).unwrap());
+                e.activities.next = tree.next();
+                e.prepare_landing(&tree, key, held, end).unwrap();
+                e.assembled().0.pop()
+            } else {
+                e.carries.insert(key, held);
+                None
+            };
+            assert_eq!(prepared, pending.is_some());
+            e.carrier_leaves(
+                &c,
+                &mut tree,
+                key,
+                member.body,
+                end,
+                (act.id, member.soul),
+                super::super::Departure::Forced(None),
+            )
+            .unwrap();
+            if let Some(old) = pending {
+                assert!(e.landing_changed(&tree, &old, None));
+            }
+            assert!(e.carries[&key].lowering());
+            let remaining = e.supported_return(&tree, key).unwrap();
+            assert_eq!(remaining.since, end);
+            assert_eq!(remaining.holds.len(), 1);
+            assert_eq!(remaining.of(act.body), grips.of(act.body));
+            assert!(remaining.of(member.body).is_none());
+        }
+    }
+
     #[test]
     fn i9357_a_late_landing_does_not_consume_its_replacement() {
         let (mut e, mut tree, _, act) = fixture(None, 400_000);
