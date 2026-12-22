@@ -256,6 +256,8 @@ pub struct Setting {
     explicit: bool,
     /// An explicit fit returning to its carriers. Only uninterrupted refusals count.
     pub(crate) refused_return: Option<(Micros, Stated)>,
+    /// Only the optional landing retry is paced, never the return itself.
+    pub(crate) retry_rest: Micros,
     /// Only these installations can be stopped if a direct rest becomes necessary.
     pub(crate) returning_walks: BTreeMap<Id, u64>,
     target: Target,
@@ -2500,6 +2502,7 @@ impl Setting {
             halted: false,
             explicit: false,
             refused_return: None,
+            retry_rest: 0,
             returning_walks: BTreeMap::new(),
             target,
             due,
@@ -5937,6 +5940,9 @@ impl Assembly {
                     s.blocked.clone()
                 };
                 let since = s.refused_return.as_ref().map_or(now, |r| r.0);
+                if s.refused_return.is_none() {
+                    s.retry_rest = 0;
+                }
                 s.refused_return = blocked.map(|why| (since, why));
             }
             let delay = if let Some((last, _)) = &mut s.paused {

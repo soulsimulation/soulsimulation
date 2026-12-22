@@ -1932,13 +1932,19 @@ pub(crate) fn guard_wide_passes(
             }
             // A replacement order owns its track. Wait until there is room
             // for the pair. Never resume one worker without the other.
-            if pending
-                .iter()
-                .all(|w| !c.carried(w.body) && walk_track(c, ground, w).is_ok())
+            let explicit = asm.explicit_return(activity).is_some();
+            if (!explicit || c.check_activity_track_capacity(pending.len()).is_ok())
+                && pending
+                    .iter()
+                    .all(|w| !c.carried(w.body) && walk_track(c, ground, w).is_ok())
             {
                 for w in pending {
                     if let Ok(track) = walk_track(c, ground, &w) {
-                        let _ = fit_return::walk(Some(asm), c, activity, w.body, track);
+                        let _ = if explicit {
+                            fit_return::walk(Some(asm), c, activity, w.body, track)
+                        } else {
+                            c.carry(w.body, track)
+                        };
                     }
                 }
             } else {

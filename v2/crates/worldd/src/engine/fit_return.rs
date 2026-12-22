@@ -5,6 +5,9 @@ use crate::assembly::{Assembly, STALLED_CLEARABLE, Setting, Stated as Wait};
 use sim::walk::town::Town;
 
 const HELD: &str = "souls:way-back-held";
+fn egress() -> Refusal {
+    wait("the landing would block a way out. Clear the landing or the way back")
+}
 fn wait(detail: &str) -> Refusal {
     refusal("part.way-back-held", detail)
 }
@@ -64,6 +67,9 @@ impl Engine {
                 }
                 stale.remove(&a);
                 let check = elapsed >= STALLED_CLEARABLE;
+                if check && now < s.retry_rest {
+                    return None;
+                }
                 if !check && self.return_said.get(&a) == Some(why) {
                     return None;
                 }
@@ -80,8 +86,35 @@ impl Engine {
                         self.return_notice(tree, a, now, None);
                         continue;
                     }
-                    Ok(false) => continue,
-                    Err(r) => why = r.into(),
+                    Ok(false) => {
+                        // A late verdict changes neither the order nor the grips.
+                        // Keep reporting any change of the actual blocking body.
+                        if self
+                            .return_said
+                            .get(&a)
+                            .is_some_and(|r| r.refusal == egress())
+                        {
+                            continue;
+                        }
+                        if now - s.refused_return.as_ref().unwrap().0
+                            < STALLED_CLEARABLE + PROBE_KEPT
+                        {
+                            self.return_notice(tree, a, now, Some(why));
+                            continue;
+                        }
+                        why = wait(
+                            "the landing is still awaiting a safety check. Clear the way back",
+                        )
+                        .into();
+                    }
+                    Err(r) => {
+                        if let Some(setting) =
+                            self.asm.as_mut().and_then(|asm| asm.explicit_return(a))
+                        {
+                            setting.retry_rest = now + 250_000;
+                        }
+                        why = r.into();
+                    }
                 }
             }
             self.return_notice(tree, a, now, Some(why));
@@ -163,6 +196,10 @@ impl Engine {
         {
             return Err(changed());
         }
+        let [_, x, _, z] = at.1.parts();
+        if x != 0 || z != 0 {
+            return Err(unsafe_rest());
+        }
         let mut carry = Carry::new(
             a,
             s.part,
@@ -187,6 +224,8 @@ impl Engine {
         if ids.len() != h.holds.len()
             || (ids.len() as u64) < load.crew
             || ids.len() != members.len()
+            || s.paths()
+                .any(|w| c.carried(w.body) && !ids.contains(&w.body))
             || members.iter().any(|m| !ids.contains(&m.body))
         {
             return Err(hands());
@@ -229,7 +268,12 @@ impl Engine {
         let carriers = carriers.into_iter().map(|(_, h)| h).collect::<Vec<_>>();
         crate::assembly::out_of_reach(&carriers, at).map_err(|_| hands())?;
         let here = Some((at, Some(floor)));
-        let fixed = Fixed::of(tree, s.ground).map_err(|_| unsafe_rest())?;
+        // There can only be one outstanding probe for this activity.
+        // Avoid rebuilding the fixed scene while that check is out.
+        if self.probe_out(a) {
+            return Ok(false);
+        }
+        let (fixed, _) = fixed_seated(tree, &self.loads, s.ground).map_err(|_| unsafe_rest())?;
         if !carry.release_borne(&fixed, here) {
             return Err(unsafe_rest());
         }
@@ -252,9 +296,7 @@ impl Engine {
         {
             Judged::Pending => return Ok(false),
             Judged::Refused(_) => {
-                return Err(wait(
-                    "the landing would block a way out. Clear the landing or the way back",
-                ));
+                return Err(egress());
             }
             Judged::Clear => {}
         }
@@ -298,5 +340,61 @@ impl Engine {
             asm.ended(a)
         }
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::turning::support_tests::fixture;
+    use super::*;
+
+    #[test]
+    fn i9397_a_refused_egress_verdict_keeps_the_hands_and_retries_once() {
+        let (mut e, mut tree, _, act) = fixture(Some(Vec3::new(0, 0, 4_000_000)), 400_000);
+        e = e.with_judges(true);
+        let a = act.target.unwrap();
+        let carry = e.carries.remove(&a).unwrap();
+        let holds = holds_on(&tree, a).unwrap();
+        let fit = Some((act.id, 5_000_000));
+        let check = |e: &mut Engine, t: &Tree, now| {
+            e.judge_rest(t, &carry, now, fit, |p, live| {
+                p.release(live, now, carry.ground, None, HELD).map(|_| ())
+            })
+            .unwrap()
+        };
+        assert!(matches!(check(&mut e, &tree, 65_000_000), Judged::Pending));
+        let first = e.assembled().0.pop().unwrap();
+        // Supply the checker verdict at its real callback, independently
+        // of the test town's route layout.
+        let unsafe_exit = replica::edit::Unsafe {
+            name: replica::edit::CUTS_OFF,
+            soul: act.soul,
+            node: carry.ground,
+            at: Vec3::new(0, 0, 4_000_000),
+            thing: None,
+            slot: None,
+            place_unknown: false,
+        };
+        e.probe_answered(&first, Some(Err(vec![unsafe_exit])), None, 65_050_000);
+        let start = e.activities.stream.len();
+        for i in 0..4 {
+            let now = 65_050_000 + i * 250_000;
+            let Judged::Refused(v) = check(&mut e, &tree, now) else {
+                panic!("unsafe rest accepted")
+            };
+            assert_eq!(v[0].name, replica::edit::CUTS_OFF);
+            e.return_notice(&mut tree, a, now, Some(egress().into()));
+            assert_eq!(e.activities.stream.len(), start + 1);
+            assert_eq!(holds_on(&tree, a).unwrap().holds, holds.holds);
+            assert!(e.assembled().0.is_empty());
+        }
+        assert!(matches!(check(&mut e, &tree, 66_050_000), Judged::Pending));
+        let next = e.assembled().0.pop().unwrap();
+        assert_eq!(e.probes[&a].len(), 1);
+        e.probe_answered(&next, Some(Ok(())), None, 66_100_000);
+        assert!(matches!(check(&mut e, &tree, 66_100_000), Judged::Clear));
+        e.return_notice(&mut tree, a, 66_100_000, None);
+        assert_eq!(e.activities.stream.len(), start + 2);
+        assert!(e.assembled().0.is_empty());
     }
 }
