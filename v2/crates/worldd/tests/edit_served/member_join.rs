@@ -25,7 +25,7 @@ fn i9184_a_timber_shade_is_joined_from_beside_it() {
 /// How far from the opener or the site a join of this build is taken, µm: twice the 4 m its roles state.
 const MOST: i64 = 8_000_000;
 
-fn joined_from_the_site(tag: &str, file: &str, hash: &str) {
+fn staged(tag: &str, file: &str, hash: &str) -> (Seeded, Served, Id, PathBuf) {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let kinds = root.join("content/kinds");
@@ -74,6 +74,12 @@ fn joined_from_the_site(tag: &str, file: &str, hash: &str) {
         ops.push(op);
     }
     let site = place(&w, &socket, author, &ops)[&1];
+    (w, server, site, socket)
+}
+
+fn joined_from_the_site(tag: &str, file: &str, hash: &str) {
+    let (w, _server, site, socket) = staged(tag, file, hash);
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let (copy, _) = served_copy(&w);
     let t = copy.tree();
     let places =
@@ -146,4 +152,52 @@ fn joined_from_the_site(tag: &str, file: &str, hash: &str) {
         );
         pass(&w, Duration::from_secs(1));
     }
+}
+
+#[test]
+fn i9373_two_leaves_queued_on_one_private_join_only_release_it_once() {
+    let (w, _server, site, socket) = staged(
+        "private-queue",
+        "construction/deck_single",
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+    );
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let pin = pinned_activity(&w, "mars:carry_activity");
+    let got = hands[0].act("activity:propose", site, BTreeMap::from([(1, pin)]));
+    let build = created_by(&w, &got.entries, "mars:carry_activity@");
+    for h in &mut hands[1..] {
+        let got = h.act("activity:join", build, BTreeMap::new());
+        assert_eq!(got.kind, 1, "{got:?}");
+    }
+    super::member_wait::edit_more(
+        &w,
+        &socket,
+        creator(0xe3),
+        &[Op::Set {
+            node: Ref::Node(site),
+            field: replica::who_may::F_ACCESS,
+            to: Value::Uint(2),
+        }],
+    );
+    let proposer = hands[0].act("activity:leave", build, BTreeMap::new());
+    assert_eq!(proposer.reason, "object.private");
+    assert_eq!(tree_members(&w, build), Some(2));
+    // Both see the same join at intake. The second finds it gone at dispatch.
+    let h = &mut hands[1];
+    h.send("activity:leave", build, BTreeMap::new());
+    h.send("activity:leave", build, BTreeMap::new());
+    let first = socket_end(&mut h.s);
+    let second = socket_end(&mut h.s);
+    assert_eq!(first.kind, 1, "{first:?}");
+    assert_eq!(
+        (second.kind, second.reason.as_str()),
+        (2, "act.not-written"),
+        "{second:?}"
+    );
+    assert_eq!(tree_members(&w, build), Some(1));
+    let denied = h.act("activity:leave", build, BTreeMap::new());
+    assert_eq!(denied.reason, "object.private");
+    let join = h.act("activity:join", build, BTreeMap::new());
+    assert_eq!(join.reason, "object.private");
+    assert_eq!(tree_members(&w, build), Some(1));
 }

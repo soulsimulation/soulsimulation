@@ -11458,6 +11458,19 @@ impl Engine {
                     || self.leave_child(tree, a).is_some()))
     }
 
+    /// Only an actual join of this activity grants leave through its access mark.
+    /// Proposing it, receiving an offer or holding another crew's load cannot do so.
+    pub(crate) fn leave_join(&self, a: &Act) -> Option<(Id, Id)> {
+        if a.verb != Verb::Leave {
+            return None;
+        }
+        self.activities
+            .everyone(a.target?)?
+            .iter()
+            .find(|m| m.soul == a.soul && m.body == a.body)
+            .map(|m| (m.intent, m.link))
+    }
+
     /// #8969: the place an open offer with no node of its own was made at ([`Engine::knows_activity`]): the hiding
     /// rule is asked of that place.
     pub fn offered_at(&self, offer: Id) -> Option<Id> {

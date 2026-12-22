@@ -83,6 +83,49 @@ fn a_set_down_refused_for_a_body_is_the_builds_wait_until_the_body_goes() {
     waits("member-wait-fixed-refused", Some((Blocker::Fixed, clear)));
 }
 
+#[test]
+fn i9366_the_other_build_and_its_member_see_the_refusal() {
+    let clear = waits("member-wait-clear-second", None);
+    for tag in [
+        "member-wait-fixed-refused-second",
+        "member-wait-fixed-refused-second-busy",
+        "member-wait-fixed-refused-second-proposer",
+    ] {
+        waits(tag, Some((Blocker::Fixed, clear)));
+    }
+}
+
+#[test]
+fn i9366_the_other_member_at_a_cloth_is_still_its_own_actor() {
+    let clear = waits("shade-wait-clear-contact", None);
+    waits(
+        "shade-wait-fixed-refused-second",
+        Some((Blocker::Fixed, clear)),
+    );
+}
+
+#[test]
+fn i9366_a_private_plan_and_leave() {
+    let clear = waits("member-wait-clear-private", None);
+    waits(
+        "member-wait-fixed-refused-second-withdraw",
+        Some((Blocker::Fixed, clear)),
+    );
+    waits(
+        "member-wait-fixed-refused-second-private",
+        Some((Blocker::Fixed, clear)),
+    );
+}
+
+#[test]
+fn i9366_through_restart() {
+    let clear = waits("member-wait-clear-again", None);
+    waits(
+        "member-wait-fixed-refused-second-again",
+        Some((Blocker::Fixed, clear)),
+    );
+}
+
 /// #8717 part 1b, a carrier asks to leave while that set-down is refused: its crew says the same reason, the leave is
 /// answered once the body has gone and the part rests, and the place is not passed over.
 #[test]
@@ -420,6 +463,9 @@ fn wait_of(f: &BTreeMap<u64, Value>) -> Wait {
 pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     use std::fs;
     let blocker = blocked_by.map(|b| b.0);
+    let second = tag.contains("-refused-second");
+    let busy = tag.ends_with("-busy");
+    let proposer = tag.ends_with("-proposer");
     let other_end = tag == "member-wait-other-end";
     let search = tag == "member-wait-search";
     let d = scratch(tag);
@@ -470,7 +516,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let w = seed_entries(
         &d,
         &testworld::generate(1, 0).unwrap().text,
-        6,
+        if second { 7 } else { 6 },
         (x / 1000 - 4, z / 1000 - 5),
         Some(&entries),
     );
@@ -653,6 +699,22 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         *name = target + 2;
         ops.push(apple);
     }
+    if second {
+        let mut other = ground(field(&plan, "kind"), -14500, -7000);
+        let Op::Place { name, .. } = &mut other else {
+            unreachable!()
+        };
+        *name = 400;
+        ops.push(other);
+    }
+    if busy {
+        let mut fruit = ground("eden:apple", 2400, 2300);
+        let Op::Place { name, .. } = &mut fruit else {
+            unreachable!()
+        };
+        *name = 401;
+        ops.push(fruit);
+    }
     let ids = place(&w, &socket, author, &ops);
     let site = ids[&1];
     let stock = ids[&(target + 1)];
@@ -741,6 +803,53 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         assert_eq!(got.kind, 1, "SETUP: {got:?}");
         assert_eq!(where_is(&w, apple).0, Some(stranger), "SETUP: in its hand");
     }
+    if busy {
+        let got = stranger_hand.act("eden:take", ids[&401], BTreeMap::new());
+        assert_eq!(got.kind, 1, "{got:?}");
+        assert_eq!(where_is(&w, ids[&401]).0, Some(stranger));
+    }
+    let other = if second {
+        let mut spare = Hand::new(&socket, &w, w.souls[6]);
+        spare.walk_to(
+            w.ground,
+            if shade {
+                point(-1_800_000, -2_400_000)
+            } else {
+                point(-3_000_000, -1_600_000)
+            },
+        );
+        assert_eq!(socket_end(&mut spare.s).kind, 1);
+        let pin = pinned_activity(&w, "mars:carry_activity");
+        let ask = if proposer {
+            &mut stranger_hand
+        } else {
+            &mut spare
+        };
+        let got = ask.act("activity:propose", ids[&400], BTreeMap::from([(1, pin)]));
+        assert_eq!(got.kind, 1, "{got:?}");
+        let activity = created_by(&w, &got.entries, "mars:carry_activity@");
+        for member in [&mut spare, &mut stranger_hand]
+            .into_iter()
+            .take(if proposer { 1 } else { 2 })
+        {
+            let got = member.act("activity:join", activity, BTreeMap::new());
+            assert_eq!(got.kind, 1, "{got:?}");
+        }
+        Some(activity)
+    } else {
+        None
+    };
+    let own_join = other.and_then(|id| {
+        let (copy, _) = served_copy(&w);
+        let t = copy.tree();
+        let member = replica::activity::Node::from_fields(t.node(t.handle(id)?)?.fields())
+            .ok()?
+            .members
+            .into_iter()
+            .find(|m| m.body == stranger && m.soul == stranger_hand.soul)?;
+        assert!(t.link(member.link).is_some());
+        Some(member)
+    });
     let stood = body_at(&w, stranger);
     if own {
         std::mem::swap(&mut stranger_hand, &mut crew[3]);
@@ -1567,6 +1676,197 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                         "said once, not on every pass: {said:?}"
                     );
                     assert_eq!(body_at(&w, stranger), stood, "the body was not moved");
+                    if let Some(other) = other {
+                        let mut viewer = super::closed_links::Client::new(
+                            &socket,
+                            Actor::Soul(stranger_hand.soul),
+                        );
+                        let tick = world_tick(&w);
+                        let seq = stranger_hand.sequence;
+                        pass(&w, Duration::from_secs(45));
+                        let records = {
+                            viewer.sync();
+                            viewer.records()
+                        };
+                        let wait = |id: Id| {
+                            records.values().flatten().find_map(|r| {
+                                let Value::Map(m) = decode(r).ok()?.value else {
+                                    return None;
+                                };
+                                if m.get(&1)? != &id.to_value() {
+                                    return None;
+                                }
+                                let Value::Map(f) = m.get(&6)? else {
+                                    return None;
+                                };
+                                let Value::Map(wait) = f.get(&F_MEMBER_WAIT)? else {
+                                    return None;
+                                };
+                                (!wait.is_empty()).then(|| wait_of(wait))
+                            })
+                        };
+                        eprintln!(
+                            "CHECK other {tag} proposer={proposer} busy={busy} since {tick} now {} worker {} own {:?} other {:?} slot {:?} moved {}",
+                            world_tick(&w),
+                            replica::world_model::show(stranger),
+                            wait(other),
+                            wait(parent),
+                            where_is(&w, stock).0.map(replica::world_model::show),
+                            flat(body_at(&w, stranger), stood)
+                        );
+                        assert_eq!(wait(parent).as_ref(), Some(&now));
+                        if !proposer {
+                            assert!(wait(other).is_some());
+                        }
+                        assert_eq!(body_at(&w, stranger), stood);
+                        assert_eq!(stranger_hand.sequence, seq);
+                        assert_ne!(where_is(&w, stock).0, Some(w.ground));
+                        if busy {
+                            assert_eq!(where_is(&w, ids[&401]).0, Some(stranger));
+                        }
+                    }
+                    if tag.ends_with("-private") || tag.ends_with("-withdraw") {
+                        let other = other.unwrap();
+                        let soul = stranger_hand.soul;
+                        let private = tag.ends_with("-private");
+                        let member = |t: &replica::tree::Tree| {
+                            replica::activity::Node::from_fields(t.node(t.handle(other)?)?.fields())
+                                .ok()?
+                                .members
+                                .into_iter()
+                                .find(|m| m.body == stranger && m.soul == soul)
+                        };
+                        let original = own_join.clone().unwrap();
+                        let mut observer =
+                            super::closed_links::Client::new(&socket, Actor::Soul(soul));
+                        let mut trace = |stage: &str| {
+                            observer.sync();
+                            let records = observer.records();
+                            let visible = |id: Id| {
+                                records
+                                    .values()
+                                    .flatten()
+                                    .any(|r| super::closed_links::has(r, id))
+                            };
+                            let (copy, _) = served_copy(&w);
+                            let t = copy.tree();
+                            let row = |id: Id| {
+                                records.values().flatten().find_map(|r| {
+                                    let Value::Map(m) = decode(r).ok()?.value else {
+                                        return None;
+                                    };
+                                    if m.get(&1)? != &id.to_value() {
+                                        return None;
+                                    }
+                                    let Value::Map(fields) = m.get(&6)? else {
+                                        return None;
+                                    };
+                                    Some(fields.clone())
+                                })
+                            };
+                            let access = row(ids[&400]).and_then(|fields| {
+                                fields.get(&replica::who_may::F_ACCESS).cloned()
+                            });
+                            let listed = row(other)
+                                .and_then(|fields| {
+                                    replica::activity::Node::from_fields(&fields).ok()
+                                })
+                                .map(|a| a.members.contains(&original));
+                            eprintln!(
+                                "CHECK synced {stage} plan/access {access:?} activity lists join {listed:?} private plan/activity {:?}",
+                                [ids[&400], other]
+                                    .map(|id| replica::who_may::private_to(t, id, soul).is_some())
+                            );
+                            let same = member(t).as_ref() == Some(&original);
+                            let linked = t.link(original.link).is_some();
+                            let show = replica::world_model::show;
+                            eprintln!(
+                                "CHECK join private {private} stage {stage} activity {} worker {} intent {} link {} same {same} linked {linked} private-plan {} visible-plan/activity/link/intent {:?} moved {}",
+                                show(other),
+                                show(stranger),
+                                show(original.intent),
+                                show(original.link),
+                                replica::who_may::private_to(t, ids[&400], soul).is_some(),
+                                [ids[&400], other, original.link, original.intent].map(visible),
+                                flat(body_at(&w, stranger), stood)
+                            );
+                            (same, linked)
+                        };
+                        assert_eq!(trace("joined"), (true, true));
+                        if private {
+                            edit_more(
+                                &w,
+                                &socket,
+                                author,
+                                &[Op::Set {
+                                    node: Ref::Node(ids[&400]),
+                                    field: replica::who_may::F_ACCESS,
+                                    to: Value::Uint(2),
+                                }],
+                            );
+                        }
+                        pass(&w, Duration::from_secs(2));
+                        let before = trace("before");
+                        let got = stranger_hand.act("activity:leave", other, BTreeMap::new());
+                        eprintln!(
+                            "CHECK leave private {private} kind {} reason {:?} detail {:?}",
+                            got.kind, got.reason, got.detail
+                        );
+                        pass(&w, Duration::from_secs(2));
+                        let after = trace("after");
+                        assert_eq!(body_at(&w, stranger), stood);
+                        assert_eq!(said_on(&w, parent), Some(now.clone()));
+                        assert_eq!(before, (true, true));
+                        assert_eq!(after, (false, false)); assert_eq!(got.kind,1);
+                    }
+                    if tag.ends_with("-again") {
+                        let tick = world_tick(&w);
+                        let sequence = stranger_hand.sequence;
+                        drop((opener, crew, stranger_hand, server));
+                        CLOCKS.lock().unwrap().remove(&w.dir);
+                        CLOCKED.lock().unwrap().remove(&socket);
+                        let resumed = super::deck_kinds::member_part::restart_on_time(&w, tick);
+                        resumed.line("listening ", 120);
+                        pass(&w, Duration::from_secs(12));
+                        eprintln!(
+                            "CHECK restart member {:?} other {:?} moved {} held {:?}",
+                            said_on(&w, other.unwrap()),
+                            said_on(&w, parent),
+                            flat(body_at(&w, stranger), stood),
+                            where_is(&w, stock).0.map(replica::world_model::show)
+                        );
+                        assert_eq!(body_at(&w, stranger), stood);
+                        assert_ne!(where_is(&w, stock).0, Some(w.ground));
+                        let mut actor = Hand::new(&w.dir.with_file_name("r"), &w, w.souls[5]);
+                        actor.sequence = sequence;
+                        actor.walk_to(w.ground, stranger_at);
+                        let mut old = None;
+                        let mut rested = None;
+                        for dt in 1..=60 {
+                            pass(&w, Duration::from_millis(250));
+                            let slot = where_is(&w, stock).0;
+                            if slot != old {
+                                eprintln!(
+                                    "CHECK changed {} slot {:?} ground {} why {:?}",
+                                    dt * 5,
+                                    slot.map(replica::world_model::show),
+                                    replica::world_model::show(w.ground),
+                                    said_on(&w, parent)
+                                );
+                                old = slot;
+                            }
+                            if slot == Some(w.ground) && rested.is_none() {
+                                rested = Some(dt * 5);
+                            }
+                        }
+                        eprintln!(
+                            "CHECK restart after walk moved {} held {:?}",
+                            flat(body_at(&w, stranger), stood),
+                            where_is(&w, stock).0.map(replica::world_model::show)
+                        );
+                        assert!(rested.is_some());
+                        return blocked_by.expect("blocked").1;
+                    }
                     let leaver = tag.ends_with("-leave");
                     if leaver {
                         let before = logged_all(&w).len();
@@ -1608,6 +1908,14 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                         );
                         pass(&w, Duration::from_millis(250));
                         decided = decided.or_else(&passed_over);
+                    }
+                    if second {
+                        eprintln!(
+                            "CHECK clear {tag} proposer={proposer} busy={busy} by voluntary walk after {} ticks moved {} reason {:?}",
+                            world_tick(&w) - from,
+                            flat(body_at(&w, stranger), stood),
+                            decided
+                        );
                     }
                     assert_eq!(decided.is_none(), leaver, "{tag}: {decided:?}");
                     eprintln!(
