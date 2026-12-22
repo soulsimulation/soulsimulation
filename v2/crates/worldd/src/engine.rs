@@ -65,6 +65,7 @@ use sim::timers::DueList;
 
 mod carrier_way;
 mod carry_room;
+mod contact;
 mod fit_return;
 mod fit_room;
 mod holding_stance;
@@ -648,6 +649,9 @@ impl sim::controller::Joint for CarryJoint<'_> {
         order: &dyn Fn(Id) -> Option<Id>,
     ) {
         let e = &mut *self.e;
+        // A catch-up can include several movement samples before the
+        // engine tick. Do not revive contacts if either body walks back.
+        e.offset_contacts.retain(|_, pair| pair.still_here(c));
         e.passes
             .retain(|key, p| e.led.get(key).is_some_and(|l| l.walk == p.walk));
         for (key, led) in &e.led {
@@ -1086,6 +1090,7 @@ pub struct Engine {
     /// down (#7259, [`Engine::kept_over`]): the break-off's name, and [`Carry::release`]'s `here` for one found after a
     /// restart. Each is judged again every tick and never steps.
     kept: BTreeMap<Id, (&'static str, Option<Here>)>,
+    offset_contacts: BTreeMap<Id, contact::Contacts>,
     /// The carries whose crews a tick of the controller held where they stood, and why (#6300, [`CarryJoint`]): from
     /// the bodies' step to the engine's tick that stops each by that name.
     joint_held: BTreeMap<Id, Held>,
@@ -3879,6 +3884,7 @@ impl Engine {
             return_said: BTreeMap::new(),
             waiting_said: BTreeMap::new(),
             kept: BTreeMap::new(),
+            offset_contacts: BTreeMap::new(),
             joint_held: BTreeMap::new(),
             crossing: BTreeMap::new(),
             through: false,
@@ -6908,26 +6914,107 @@ impl Engine {
         } else {
             replica::edit::BURIES
         };
+        let named_places = places;
         let mut places: Vec<Option<[i64; 2]>> = Vec::new();
         if in_way.is_empty() && borne {
             places.push(None);
         }
+        let mut checked_offset = false;
+        let mut bends = BTreeMap::new();
         let asides = fixed
             .and_then(|f| {
+                // The leave can be judged before it has removed the old hand.
+                // A later retry sees the actual remaining assignments instead.
+                let mut held = holds_on(tree, activity);
+                if why == "souls:partner-left"
+                    && let Actor::Soul(id) = by.1
+                    && let Some(h) = &mut held
+                {
+                    let members = self.activities.everyone(activity)?;
+                    h.holds
+                        .retain(|x| !members.iter().any(|m| m.body == x.body && m.soul == id));
+                }
+                let start = carry
+                    .hoist
+                    .map(|h| h.at)
+                    .or_else(|| carry.track.last().map(|t| (t.1, t.2)))
+                    .or(from);
+                let selected = held
+                    .filter(|h| h.holds.len() == 1 && h.load == load && h.phase == grips::CARRY);
+                let Some((h, start)) = selected
+                    .zip(start)
+                    .filter(|(_, (_, q))| matches!(q.parts(), [_, 0, _, 0]))
+                else {
+                    return carry
+                        .clear_asides(here, &f, bodies, rests, PROBE_PLACES)
+                        .ok();
+                };
+                checked_offset = true;
+                let holder = self.offset_holder(tree, c, &carry, &h, start)?;
+                let check = |d: [i64; 2], q: &sim::activity::carry::Quad, band: [i64; 2]| {
+                    holder.leg([0, 0], d)
+                        && holder.can_lower(d, band[0] + carry.load.rest - carry.load.above)
+                        && rests(q, band)
+                };
+                let mut corner = |d: [i64; 2],
+                                  id: Id,
+                                  q: &sim::activity::carry::Quad,
+                                  band: [i64; 2]| {
+                    let p = beside_in(
+                        tree,
+                        c,
+                        (&Onto::with_places(ground, named_places), level),
+                        id,
+                    )?;
+                    let r = c.build(id)?.size.radius_mm() * 1000;
+                    let via =
+                        holder.corner(p, r, d, q, band[0] + carry.load.rest - carry.load.above)?;
+                    bends.insert(d, via);
+                    Some(via)
+                };
                 carry
-                    .clear_asides(here, &f, bodies, rests, PROBE_PLACES)
+                    .around_body(
+                        here,
+                        &f,
+                        bodies,
+                        check,
+                        PROBE_PLACES,
+                        &|d| holder.reaches(d),
+                        &mut corner,
+                    )
                     .ok()
             })
             .unwrap_or_default();
         places.extend(asides.into_iter().map(Some));
         let now = by.0;
         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();
+        let mut occupied = None;
         for place in places {
             carry.aside = place;
+            carry.bend = place.and_then(|d| bends.get(&d).copied());
+            if checked_offset && place.is_some() {
+                let mut plan = carry.planning_copy();
+                if !matches!(plan.release(tree, now, ground, here, why), Ok(Some(_)))
+                    // At this point one grip can still be leaving. Check
+                    // the planned landing for the remaining assignment.
+                    || self.physical_descent_clear(tree, &plan, c, now, 0).is_err()
+                    || !carry_room::offset_free(
+                        tree,
+                        c,
+                        &plan,
+                        occupied.get_or_insert_with(|| {
+                            carry_room::places_at(tree, c, Some(&*points), now)
+                        }), self.offset_contacts.get(&activity),
+                    )
+                {
+                    continue;
+                }
+            }
             let judged = self.judge_landing(tree, &carry, now, |p, t| {
                 p.release(t, now, ground, here, why).map(|_| ())
             });
             match judged {
+                Err(_) if carry.bend.is_some() => continue,
                 Ok(Judged::Clear) | Err(_) => {
                     if let Some(d) = place {
                         self.say_waiting(
@@ -6944,6 +7031,7 @@ impl Engine {
                 // Said once judged: where it goes down, or that nowhere is clear.
                 Ok(Judged::Pending) => {
                     carry.aside = None;
+                    carry.bend = None;
                     self.carries.insert(activity, carry);
                     self.kept.insert(activity, (why, here));
                     return None;
@@ -6952,6 +7040,7 @@ impl Engine {
             }
         }
         carry.aside = None;
+        carry.bend = None;
         if self.no_ground.insert(activity) {
             eprintln!(
                 "worldd: carry.no-clear-ground: {} stays where it is, unsupported: no ground below it or beside it \
@@ -7240,6 +7329,12 @@ impl Engine {
         // An interrupted lift can still be on an unchecked unseat path
         // through installed material (#8511). Preserve its original release.
         let descent = was_lowering && !matches!(departure, Departure::Member);
+        self.offset_contacts.remove(&activity);
+        if matches!(departure, Departure::Member)
+            && let Some(pair) = contact::Contacts::at_leave(self, tree, c, &carry, body)
+        {
+            self.offset_contacts.insert(activity, pair);
+        }
         let retiring = match departure {
             Departure::Forced(r) => r,
             Departure::Member => None,
@@ -7486,15 +7581,25 @@ impl Engine {
         activity: Id,
         h: &Holds,
     ) -> Vec<(Id, crate::assembly::Carrier)> {
+        let Some(ground) = self.crew_ground(tree, activity) else {
+            return Vec::new();
+        };
+        self.contact_carriers(tree, ground, activity, h, |b| slots.reach_of(b))
+    }
+    fn contact_carriers(
+        &self,
+        tree: &Tree,
+        ground: Id,
+        activity: Id,
+        h: &Holds,
+        reach: impl Fn(Id) -> i64,
+    ) -> Vec<(Id, crate::assembly::Carrier)> {
         let Some(at) = tree
             .handle(h.load)
             .and_then(|n| tree.node(n))
             .filter(|n| n.parent() == Some(activity))
             .and_then(|n| n.place())
         else {
-            return Vec::new();
-        };
-        let Some(ground) = self.crew_ground(tree, activity) else {
             return Vec::new();
         };
         let grips = tree
@@ -7525,7 +7630,7 @@ impl Engine {
                     },
                     body: hold.body,
                     feet: Vec3::ZERO,
-                    reach: slots.reach_of(hold.body),
+                    reach: reach(hold.body),
                     grip: Vec3::new(
                         at.position.x + g.x,
                         at.position.y + g.y,
@@ -7964,6 +8069,7 @@ impl Engine {
             let tr = tree.get_or_insert_with(|| live.frozen());
             self.resume_rider(tr, c, activity, load, now);
         }
+        self.retain_contacts(tree.as_ref().unwrap_or(live), c);
         if !self.carries.is_empty() {
             let tr = tree.get_or_insert_with(|| live.frozen());
             let mut gone = Vec::new();
@@ -8422,7 +8528,7 @@ impl Engine {
                 // same independent map and body checks at the transfer.
                 let change = change.and_then(|shift| {
                     self.return_room(tr, Some(c), carry, now)?;
-                    self.fit_descent_clear(tr, carry, Some(c), now, shift)?;
+                    self.release_descent_clear(tr, carry, Some(c), now, shift)?;
                     if shift < 0 {
                         let h = carry.hoist.unwrap();
                         let (outline, band) =
