@@ -173,7 +173,7 @@ impl Engine {
         rest.y += shift;
         let feet: Vec<_> = carriers.iter().map(|h| (h.body, h.feet)).collect();
         let stands = holders_stand(c, feet.iter());
-        if !d.stands.is_empty() && d.stands != stands {
+        if d.stands != stands {
             return Err(blocked());
         }
         // The held box follows the actual slot transform. The final
@@ -197,6 +197,7 @@ impl Engine {
             )
         };
         let box_at_middle = Load {
+            middle: Vec3::ZERO,
             turn: Quat::IDENTITY,
             ..k.load
         };

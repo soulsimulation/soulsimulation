@@ -8530,6 +8530,17 @@ impl Clock {
             e.controller_tick = Some(b.runner.tick);
             // #8305: how far the clock has got, for the waits this tick starts on work done off the clock thread.
             e.newest_due = self.newest_due;
+            e.keep_open_departures(|id, body, soul| {
+                self.open.get(&id).is_some_and(|o| {
+                    o.body == body
+                        && !expired(o.expiry, now)
+                        && match o.actor {
+                            Actor::Soul(id) => id == soul,
+                            Actor::Creator(_) => body == soul,
+                            Actor::World => false,
+                        }
+                })
+            });
             e.tick(
                 self.replica.tree(),
                 &mut b.runner.controller,
@@ -8554,17 +8565,6 @@ impl Clock {
             // each walk said as its step once it is under way.
             let mut joins = e.member_joins(&todo);
             let regular = todo.len();
-            e.keep_open_departures(|id, body, soul| {
-                self.open.get(&id).is_some_and(|o| {
-                    o.body == body
-                        && !expired(o.expiry, now)
-                        && match o.actor {
-                            Actor::Soul(id) => id == soul,
-                            Actor::Creator(_) => body == soul,
-                            Actor::World => false,
-                        }
-                })
-            });
             e.member_builds(
                 self.replica.tree(),
                 &self.engine_acts,

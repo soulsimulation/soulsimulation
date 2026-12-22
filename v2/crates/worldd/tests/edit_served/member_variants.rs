@@ -1005,6 +1005,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                     Load::of(content.get(plain(item.kind().as_str())).unwrap()).unwrap();
                 stock.turn = replica::pose::Quat::IDENTITY;
                 let center = pose.0.plus(pose.1.rotate(stock.middle).unwrap()).unwrap();
+                stock.middle = Vec3::ZERO;
                 let sample = (center, pose.1);
                 if let Some((prior, q)) = previous
                     && center.y < prior.y
