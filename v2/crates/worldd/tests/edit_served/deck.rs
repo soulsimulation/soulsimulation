@@ -2632,18 +2632,19 @@ fn replay(k:&mut Bay,c:Id,j:Id){
             let a=xf.as_ref().unwrap().point(Vec3::new(dx,0,dz)).unwrap();
             [a.x,a.z]
         });
-        let after=sim::activity::carry::Fixed::of(copy.tree(),w.ground).unwrap();
-        let actual=after.quads.iter().zip(&after.heights).find(|(ring,h)|{
-            h[0]==goal.y && ring.iter().all(|pt| corners.iter().any(|q|pt[0].abs_diff(q[0])<=2 && pt[1].abs_diff(q[1])<=2))
-        });
+        let r=copy.tree();
+        let after=sim::ground::scene::solids_under(r,r.handle(j).unwrap(),r.handle(w.ground).unwrap()).unwrap();
+        assert_eq!(after.len(),1);
+        let released_box=&after[0];
         let patches:Vec<_>=f.quads.iter().zip(&f.heights).filter(|(q,h)|h[1]==goal.y && sim::activity::carry::overlap(q,&corners)).collect();
-        println!("MATERIAL {idx} {short} {corners:?} {actual:?} {patches:?}");
-        let balanced=goal.y==1_902_000 && sim::activity::carry::borne_at_top(&f,goal.y,corners)
-            && actual.is_some_and(|(q,_)| sim::activity::carry::borne_at_top(&f,goal.y,*q));
+        let actual=sim::activity::carry::borne_at_top(&f,goal.y,released_box.ring);
+        println!("MATERIAL {idx} {short} {actual} {corners:?} {:?} {} {} {patches:?}",released_box.ring,released_box.y0,released_box.y1);
+        let balanced=goal.y==1_902_000 && sim::activity::carry::borne_at_top(&f,goal.y,corners);
+        assert!(released_box.y0==goal.y && released_box.y1==goal.y+89000);
         let ok=released && count==1 && max<=700_000 && balanced && last==goal && parent==Some(w.ground) && slot.is_none()
             && worldd::assembly::out_of_reach(&[who],(goal,q)).is_ok();
         println!("REST {idx} {t} {} {} {} {} {} {} {max} {released} {balanced} {ok}",hand.body.counter(),pos.x-site,feet.x-site,goal.x-site,goal.z-pos.z,goal.y);
-        if !ok {failed.push(t);if failed.len()>=4{break;}}
+        if !ok || !actual {failed.push(t);}
     }
     assert!(failed.is_empty(),"unproved {failed:?}");
 }
