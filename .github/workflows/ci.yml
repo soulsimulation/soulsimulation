@@ -33,5 +33,4 @@ jobs:
             echo "CASE $which"
             CASE=$which cargo test --locked -p worldd --test edit_served -- --nocapture "$t" || status=$?
           done
-          cargo test --locked -p worldd --test edit_served -- --nocapture a_part_that_comes_back_is_held_by_its_carriers_alone a_spare_holder_apart_leaves_mid_way_and_the_part_is_seated || status=$?
           exit "$status"

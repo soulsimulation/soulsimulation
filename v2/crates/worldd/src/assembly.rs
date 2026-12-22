@@ -3020,7 +3020,7 @@ fn fed_stating<T>(
     let (dx, dz) = (to.0.x - via.0.x, to.0.z - via.0.z);
     let slide_far = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt();
     let slide = set_in_time(i64::try_from(slide_far).unwrap_or(i64::MAX));
-    let plan = |slide: i64, lead: i64, unfed: &mut Option<Unfed>| -> R<Fed> {
+    let plan = |slide: i64, phases:Option<(i64,i64,i64)>, unfed: &mut Option<Unfed>| -> R<Fed> {
     let n = slide / tick;
     let at = |k: i64| between(via, to, (0, slide), k * tick);
     // #9131: the way's ticks, judged whole ([`crate::held_way`]): the first leg's samples (the carriers stand, each
@@ -3055,7 +3055,7 @@ fn fed_stating<T>(
             body: c.body,
             from: c.feet,
             to: beside,
-            speed: pace(c.feet, beside, slide - lead * tick),
+            speed: phases.map(|p|p.1).unwrap_or_else(||pace(c.feet,beside,slide)),
         };
         // A clear line alone does not keep a hand on the load: the walker arrives
         // early while the slide may also turn. Judge the exact controller steps
@@ -3070,6 +3070,7 @@ fn fed_stating<T>(
         };
         let mut feet = vec![c.feet];
         for j in 1..=n {
+            if let Some((at,_,speed))=phases && j>at {track.speed=speed;}
             let next = track.step_position(feet[feet.len() - 1], tick)?;
             out_of_reach(&[Carrier { feet: next, ..*c }], at(j)?)?;
             feet.push(next);
@@ -3133,7 +3134,20 @@ fn fed_stating<T>(
         .collect();
     // One who lets go on the first leg stands where it is: nobody is walked in beside a part that has not slid yet.
     let sliding: Vec<(Id, Micros)> = lets.iter().copied().filter(|l| l.1 >= 0).collect();
-    let asides = step_asides(t, carriers, (dx, dz), slide, &walks, &sliding, feed)?;
+    let preview=phases.map(|_|walked[0].1.as_slice());
+    let asides = step_asides_preview(t, carriers, (dx, dz), slide, &walks, &sliding, feed,preview)?;
+    if let Some(line)=preview{
+        let b=&asides[0];
+        let mut step=sim::controller::Track {link:None,line:vec![b.0.to],speed:b.0.speed,to:b.0.body,arrive:None,hold:false};
+        let mut side=b.0.from;
+        let room=i128::from(passing_room((feed.radius)(walks[0].body),(feed.radius)(b.0.body))*1000);
+        for (k,pair) in line.windows(2).enumerate(){
+            let there=if (k as i64)*tick>=b.1{step.step_position(side,tick)?}else{side};
+            if on_plan(pair[0],side)<room || !keep_apart((pair[0],pair[1]),(side,there),room) {return Err(refusal("pair-clear","not clear".to_owned()));}
+            side=there;
+        }
+        if side!=b.0.to || line.last()!=Some(&walks[0].to){return Err(refusal("pair-clear","short".to_owned()));}
+    }
     Ok(Fed {
         via,
         rise,
@@ -3144,9 +3158,10 @@ fn fed_stating<T>(
         asides,
     })
     };
-    let old=plan(slide,0,unfed)?;
+    let old=plan(slide,None,unfed)?;
     let ([w], [(dropping,let_at)], Some(load))=(old.walks.as_slice(),old.lets.as_slice(),feed.load) else{return Ok(old)};
-    if *let_at<=0 || via.1!=to.1 || via.0.y!=to.0.y || carriers.len()!=2 ||
+    let up=Vec3::new(0,1_000_000,0);
+    if *let_at<=0 || ![via.1,to.1].iter().all(|q|q.rotate(up).ok()==Some(up)) || via.0.y!=to.0.y || carriers.len()!=2 ||
        old.takes.iter().any(|(_,_,k,end)|*k<=*let_at && end.is_none_or(|u|u>*let_at)) {return Ok(old)}
     let Some(walker)=carriers.iter().find(|c|c.body==w.body) else{return Ok(old)};
     let Some(other)=carriers.iter().find(|c|c.body==*dropping) else{return Ok(old)};
@@ -3170,27 +3185,41 @@ fn fed_stating<T>(
     let reach=|feet|out_of_reach(&[Carrier{feet,..*walker}],safe).is_ok();
     if reach(walked_to(w,slide,*let_at)){return Ok(old)}
     eprintln!("WINDOW admission at {via:?} lost={lost:?} safe={safe:?} feet={:?} other={:?} slide={slide} let={let_at}",walker.feet,other.feet);
-    for step in 0..=40 {
-        let n=(slide/tick)*(16+step)/16;
+    let gap=|pose:(Vec3,Quat)|{
+       let g=pose.1.rotate(other.grip).unwrap();
+       (i128::from(pose.0.x+g.x-other.feet.x).pow(2)+i128::from(pose.0.z+g.z-other.feet.z).pow(2)).isqrt()
+    };
+    eprintln!("OLD prev={} release={} next={} speed={} first={:?} takes={:?}",gap(between(via,to,(0,slide),*let_at-tick)?),gap(lost),gap(between(via,to,(0,slide),*let_at+tick)?),w.speed,old.lets,old.takes);
+    for n in slide/tick..=slide/tick*3{
         let span=n*tick;
-        let Some(let_tick)=(1..=n).find(|k|between(via,to,(0,span),k*tick).is_ok_and(|p|out_of_reach(&[*other],p).is_err())) else{continue};
-        let Some(lead)=(0..n/2).find(|q|{
-            let speed=pace(w.from,w.to,span-q*tick);
-            let next=Walk{speed,..*w};
-            reach(walked_to(&next,span,let_tick*tick))
-        }) else{continue};
-        let lead=lead+1;
-        if pace(w.from,w.to,span-lead*tick)>w.speed{continue;}
-        let Ok(next)=plan(span,lead,&mut None) else{continue};
-        let ([a],[(b,start)])=(next.walks.as_slice(),next.asides.as_slice()) else{continue};
-        let room=i128::from(passing_room((feed.radius)(a.body),(feed.radius)(b.body))*1000);
-        if !passing_pair_clear(a,b,*start,span,room)? {continue;}
-        let feet=walked_to(a,span,*start);
+        let Some(k)=(1..=n).find(|j|between(via,to,(0,span),j*tick).is_ok_and(|p|out_of_reach(&[*other],p).is_err())) else{continue};
+        // Just one switch at the body's natural release. No earlier start.
+        let mut p1=sim::controller::Track{link:None,line:vec![w.to],speed:w.speed,to:w.body,arrive:None,hold:false};
+        let mut feet=w.from;
+        for _ in 0..k {feet=p1.step_position(feet,tick)?;}
         if !reach(feet){continue;}
-        eprintln!("ADJUST span={span} lead={lead} let={start} speed={} aside={} feet={feet:?}",a.speed,b.speed);
-        return Ok(next);
+        let mut lo=0i64;
+        let mut hi=w.speed;
+        while hi-lo>1{
+           let speed=lo.midpoint(hi);
+           let mut first=sim::controller::Track{link:None,line:vec![w.to],speed,to:w.body,arrive:None,hold:false};
+           let mut gate=w.from;
+           for _ in 0..k{gate=first.step_position(gate,tick)?;}
+           if reach(gate){hi=speed;}else{lo=speed;}
+        }
+        let speed=(hi+5000).min(w.speed);
+        let mut first=sim::controller::Track{link:None,line:vec![w.to],speed,to:w.body,arrive:None,hold:false};
+        let mut gate=w.from;
+        for _ in 0..k{gate=first.step_position(gate,tick)?;}
+        if !reach(gate){continue;}
+        let slower=pace(gate,w.to,span-k*tick);
+        if slower>w.speed {continue;}
+        let Ok(next)=plan(span,Some((k,speed,slower)),&mut None) else{continue};
+        let (aside,at)=next.asides[0];
+        eprintln!("PREVIEW slide={span} early={speed} later={slower} step={at} speed={} gate={gate:?} first={:?} takes={:?}",aside.speed,next.lets,next.takes);
+        return Ok(old)
     }
-    eprintln!("UNCHANGED no approved duration");
+    eprintln!("UNCHANGED no preview");
     Ok(old)
 
 }
@@ -3259,6 +3288,17 @@ fn step_asides<T>(
     walks: &[Walk],
     lets: &[(Id, Micros)],
     feed: &Feed<T>,
+) -> R<Vec<(Walk, Micros)>> {
+    step_asides_preview(t,carriers,(dx,dz),slide,walks,lets,feed,None)
+}
+fn step_asides_preview<T>(
+    t: &T,
+    carriers: &[Carrier],
+    (dx, dz): (i64, i64),
+    slide: Micros,
+    walks: &[Walk],
+    lets: &[(Id, Micros)],
+    feed: &Feed<T>,preview:Option<&[Vec3]>,
 ) -> R<Vec<(Walk, Micros)>> {
     let far = (i128::from(dx).pow(2) + i128::from(dz).pow(2))
         .isqrt()
@@ -3334,7 +3374,7 @@ fn step_asides<T>(
         })?;
         // The first tick a walker comes within the chosen distance of where it lets go from.
         let near = |w: &Walk, k: i64| {
-            let p = walked_to(w, slide, k * tick);
+            let p = preview.map_or_else(||walked_to(w,slide,k*tick),|v|v[k as usize]);
             let (x, z) = (i128::from(p.x - c.feet.x), i128::from(p.z - c.feet.z));
             (x * x + z * z).isqrt() < i128::from(distance)
         };
