@@ -2492,7 +2492,7 @@ pub fn node_bears(fixed: &Fixed, load: &Load, floor: i64, node: (Vec3, Quat)) ->
 /// A level translation bears continuously if one fixed box bears both
 /// endpoints. The set of translations for which two convex footprints
 /// overlap is convex. Separate supports at the ends alone prove no such thing.
-pub fn bears_across(
+fn bears_across(
     fixed: &Fixed,
     load: &Load,
     floor: i64,
@@ -3219,6 +3219,14 @@ impl Carry {
             floor,
         });
         Ok((at, t1))
+    }
+
+    /// Check the remaining level slide in the same frame as the descent.
+    pub fn bears_while_sliding(&self, fixed: &Fixed) -> R<bool> {
+        let Some((h, floor)) = self.hoist.and_then(|h| Some((h, h.clock.ground?))) else {
+            return Ok(false);
+        };
+        bears_across(&fixed.seen_from(floor), &self.load, floor, h.at, h.to)
     }
 
     /// The correction in height required by the solids now under a
