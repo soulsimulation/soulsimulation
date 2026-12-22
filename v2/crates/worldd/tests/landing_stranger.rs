@@ -30,6 +30,15 @@ fn p(x: i64, z: i64) -> Vec3 {
 
 /// A two-grip load with no assembly roles or joint rules.
 fn crate_entry() -> json::Value {
+    if std::env::var("PEN68").as_deref() == Ok("trunk") {
+        return json::parse(r#"{
+            "format":"souls-entry/1", "kind":"test:trunk", "owner":"thing",
+            "points":{"left":{"role":"grip","at_mm":[0,200,-1000]},"middle":{"role":"grip","at_mm":[0,200,0]},"right":{"role":"grip","at_mm":[0,200,1000]}},
+            "geometry":{"bounds_mm":[400,400,2000],"solids_mm":[[0,0,200,1000,0,0,400]]},
+            "motion":{"how":"two_hands"},"loose":{"ever":true}
+        }"#).unwrap();
+    }
+
     json::parse(
         r#"{
       "format":"souls-entry/1", "kind":"test:crate", "owner":"thing",
@@ -57,7 +66,15 @@ fn facts(d: &Path) -> String {
     ] {
         std::fs::copy(root.join(from), entries.join(to)).unwrap();
     }
-    std::fs::write(entries.join("crate.json"), crate_entry().to_json()).unwrap();
+    std::fs::write(
+        entries.join(if std::env::var("PEN68").as_deref() == Ok("trunk") {
+            "trunk.json"
+        } else {
+            "crate.json"
+        }),
+        crate_entry().to_json(),
+    )
+    .unwrap();
     let mut f = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
     let json::Value::Obj(top) = &mut f else {
         panic!("facts")
@@ -91,6 +108,14 @@ fn facts(d: &Path) -> String {
                 ),
             ]));
         }
+    }
+    if std::env::var("PEN68").as_deref() == Ok("trunk") {
+        let t = f
+            .to_json()
+            .replace("test:crate", "test:trunk")
+            .replace("0,0,300,1000,0,0,600,5,0", "0,0,200,1000,0,0,400,5,0");
+        assert!(t.contains("0,0,200,1000,0,0,400,5,0"));
+        return t;
     }
     f.to_json()
 }
@@ -956,22 +981,34 @@ fn pen_at(tag: &str, east: i64) -> (Case, Id, Vec3, Vec3) {
 fn pen_with(tag: &str, east: i64, more: &[(&str, Vec3, [i64; 2], i64)]) -> (Case, Id, Vec3, Vec3) {
     let at = p(0, 8 * M);
     let x = at.x + 4 * M;
+    let wall = if std::env::var("PEN68").as_deref() == Ok("wide") {
+        2150
+    } else {
+        1000
+    };
     let walls = [
         (
             "pen_north",
-            Vec3::new(x + 1_500_000, 0, at.z + M),
+            Vec3::new(x + 1_500_000, 0, at.z + wall * 1000),
             [1_050, 50],
         ),
         (
             "pen_south",
-            Vec3::new(x + 1_500_000, 0, at.z - M),
+            Vec3::new(x + 1_500_000, 0, at.z - wall * 1000),
             [1_050, 50],
         ),
-        ("pen_east", Vec3::new(x + 2_600_000, 0, at.z), [50, 1_050]),
+        (
+            "pen_east",
+            Vec3::new(x + 2_600_000, 0, at.z),
+            [50, wall + 50],
+        ),
     ];
     let mut c = Case::new_with(tag, |d, text| {
         let mut boxes: Vec<_> = walls
             .iter()
+            .filter(|(n, _, _)| {
+                *n != "pen_east" || std::env::var("PEN68").as_deref() != Ok("passage")
+            })
             .map(|(n, at, half)| (*n, *at, *half, 2000))
             .collect();
         boxes.extend_from_slice(more);
@@ -2359,4 +2396,134 @@ fn i9359_an_interrupted_lift_from_a_served_checkpoint() {
                 && e.fields.get(&1) == Some(&crew.to_value())
                 && e.fields.get(&3) == Some(&Value::Text(Name::new("souls:released").unwrap())))
     );
+}
+#[test]
+fn i9369_cost() {
+    let mut c = Case::new("prepared-size");
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let got = c.set_down(crew);
+    assert_eq!(got.kind, 1, "free set-down: {got:?}");
+    c.process.as_ref().unwrap().line("R69 done", 20);
+}
+#[test]
+fn i9360_narrow() {
+    let at = p(4 * M, 8 * M);
+    let case = std::env::var("PEN68").unwrap();
+    println!("R68 CASE {case}");
+    let rail = if case == "wide" { 2_150_000 } else { 600_000 };
+    let mut extras = vec![];
+    for (name, south) in [("rail_a", -1), ("rail_b", 1)] {
+        extras.push((
+            name,
+            Vec3::new(at.x - M, 0, at.z + south * rail),
+            [1550, 50],
+            500,
+        ));
+    }
+    for (name, south) in [("boundary_a", -1), ("boundary_b", 1)] {
+        extras.push((
+            name,
+            Vec3::new(at.x - M, 0, at.z + south * 1_950_000),
+            [1550, 50],
+            2000,
+        ));
+    }
+    let (mut c, crew, _, inside) = pen_with(&format!("exit-{case}"), 4 * M, &extras);
+    let (held, _, _) = axes_of(&c.w, crew);
+    println!(
+        "M49 held={held:?} start={at:?} originally={inside:?}, observer={:?}",
+        c.at(2)
+    );
+    if case == "clients" {
+        let souls = c.w.souls.clone();
+        let people: Vec<_> = souls.iter().map(|&s| body_of(&c.w, s)).collect();
+        let start = [c.at(0), c.at(1), c.at(2)];
+        let mut socket = connect_socket(&c.socket);
+        let mut frame = |gone: bool| {
+            let bits: Vec<_> = souls
+                .iter()
+                .enumerate()
+                .map(|(i, s)| {
+                    let scope = replica::encode::to_hex(&s.scope().0);
+                    (format!("soul-{scope}-{}", s.counter()), i == 2 || !gone)
+                })
+                .collect();
+            let f = worldd::away::frame(&bits, true);
+            socket
+                .write_all(&u32::try_from(f.len()).unwrap().to_be_bytes())
+                .unwrap();
+            socket.write_all(&f).unwrap();
+        };
+        frame(false);
+        std::thread::sleep(Duration::from_millis(300));
+        frame(true);
+        std::thread::sleep(Duration::from_secs(5));
+        let members = members_of(&c.w, crew);
+        let gone = logged(&c.w)
+            .iter()
+            .flat_map(|p| &p.effects)
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|e| e.name.as_str() == "souls:member-gone")
+            .count();
+        let (parent, _, at) = where_is(&c.w, c.nodes["crate"]);
+        let landed = parent == Some(c.w.ground);
+        println!(
+            "R68 closed-client members={} gone={gone} landed={landed} at={at:?} same={:?}",
+            members.len(),
+            (0..3)
+                .map(|i| c.at(i) == start[i] && body_of(&c.w, souls[i]) == people[i])
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(gone, 2);
+
+        if landed {
+            let axes = axes_of(&c.w, c.nodes["crate"]);
+            let first = logged(&c.w).len();
+            let answer = c.aim(2, Vec3::new(at.x - 6 * M, 0, at.z));
+            let mut distances = vec![];
+            for p in logged(&c.w).iter().skip(first) {
+                if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+                    for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                        if b == people[2] {
+                            distances.push(off_footprint(pose.position, axes));
+                        }
+                    }
+                }
+            }
+            let before = [c.at(0), c.at(1), c.at(2)];
+            c.restart();
+            println!(
+                "R68 closed-client kind={} why={} axes={axes:?} rows={} centres={} min={:?} before={before:?} after={:?}",
+                answer.kind,
+                answer.why,
+                distances.len(),
+                distances.iter().filter(|&&d| d == 0).count(),
+                distances.iter().min(),
+                [c.at(0), c.at(1), c.at(2)]
+            );
+        }
+        return;
+    }
+    if case == "passage" || case == "wide" {
+        let out = if case == "passage" {
+            Vec3::new(at.x + 4 * M, 0, at.z)
+        } else {
+            Vec3::new(at.x - 3 * M, 0, at.z)
+        };
+        let result = c.aim(2, out);
+        println!(
+            "R68 held exit {} {:?} {:?}",
+            result.kind,
+            c.at(2),
+            result.why
+        );
+        if distance(c.at(2), inside) > 50000 {
+            c.walk(2, inside);
+        }
+    }
+    c.hands[0].send_to("life:leave", None, BTreeMap::new());
+    assert_eq!(socket_end(&mut c.hands[0].s).kind, 1);
+    let report = c.process.as_ref().unwrap().line("R68 done", 180);
+    println!("R68 receipt {report}");
 }

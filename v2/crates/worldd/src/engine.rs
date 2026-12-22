@@ -6840,6 +6840,64 @@ impl Engine {
         } else {
             replica::edit::BURIES
         };
+        if std::env::var("PEN68").as_deref() == Ok("wide")
+            && let Some(f) = &fixed
+            && self.holders(activity).len() == 2
+            && !{
+                static ONCE: std::sync::atomic::AtomicBool =
+                    std::sync::atomic::AtomicBool::new(false);
+                ONCE.swap(true, std::sync::atomic::Ordering::SeqCst)
+            }
+        {
+            let skip = self.holders(activity);
+            let now = std::time::Instant::now();
+            let mut rows = Vec::new();
+            let mut prev = None;
+            for (i, &(_, pos, q)) in carry.track.iter().enumerate() {
+                if prev == Some((pos, q)) {
+                    continue;
+                }
+                prev = Some((pos, q));
+                let mut test = carry.planning_copy();
+                test.track.truncate(i + 1);
+                let clear = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
+                    crate::setdown::landing_blockers(t, with, c, ground, q, band)
+                        .is_ok_and(|v| v.iter().all(|id| skip.contains(id)))
+                };
+                let mut dirs = Vec::new();
+                let top = sim::activity::carry::rest_top(
+                    f,
+                    &test.load,
+                    (Vec3::new(pos.x, 0, pos.z), q),
+                    &[],
+                )
+                .unwrap();
+                let footprint = test.release_landing(None).unwrap().unwrap();
+                if test.release_borne(f, None) && clear(&footprint, [top, top + 2 * test.load.rest])
+                {
+                    dirs.push([0, 0]);
+                }
+                let options = test
+                    .accepted_asides(
+                        None,
+                        f,
+                        |q| under(c, t, (ground, level), q, &skip, places),
+                        |_, q, band| clear(q, band),
+                        320,
+                    )
+                    .unwrap();
+                dirs.extend(options);
+                rows.push((i, dirs));
+            }
+            eprintln!(
+                "R68 samples {} of {}, geometry_us={}",
+                rows.len(),
+                carry.track.len(),
+                now.elapsed().as_micros()
+            );
+            *PATH68.lock().unwrap() =
+                Some((carry.planning_copy(), self.mint.clone(), skip, by.0, rows));
+        }
         let mut places: Vec<Option<[i64; 2]>> = Vec::new();
         if in_way.is_empty() && borne {
             places.push(None);
@@ -16500,3 +16558,7 @@ mod apart_tests {
         assert!(out_of_reach(&[below], hold_at(2_100_000)).is_err());
     }
 }
+
+pub(crate) static PATH68: std::sync::Mutex<
+    Option<(Carry, Minter, Vec<Id>, Micros, Vec<(usize, Vec<[i64; 2]>)>)>,
+> = std::sync::Mutex::new(None);
