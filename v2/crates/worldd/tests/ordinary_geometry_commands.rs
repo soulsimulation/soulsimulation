@@ -245,6 +245,7 @@ struct World {
     blobs: Blobs,
     lifts: LiftHistory,
     record_lifts: bool,
+    lift_write: Option<i64>,
     tree: Tree,
     header: Header,
     rules: Rules,
@@ -535,6 +536,7 @@ impl World {
             blobs: Blobs::default(),
             lifts: LiftHistory::default(),
             record_lifts: false,
+            lift_write: None,
             pending: vec![],
             submitted: BTreeMap::new(),
             replayed: vec![],
@@ -580,7 +582,15 @@ impl World {
             if ready.is_empty() {
                 return;
             }
-            for r in ready {
+            for mut r in ready {
+                if r.step == worldd::assembly::Step::GenericLift
+                    && let Some(now) = self.lift_write.take()
+                {
+                    assert!(now > self.now);
+                    self.now = now;
+                    self.serial = now as u64 / 1000;
+                    Engine::lift_from(&mut r.effects, now);
+                }
                 if r.step == worldd::assembly::Step::GenericLanding {
                     assert!(
                         !self.engine.landing_changed(
@@ -740,6 +750,38 @@ impl World {
             at,
         );
         self.flush();
+    }
+    fn fixture_change(&mut self, change: Change) {
+        let w = self;
+        let actor = match &change {
+            Change::Create { pose, .. } => pose.frame.node,
+            Change::Remove { node } | Change::Set { node, .. } | Change::Reparent { node, .. } => {
+                *node
+            }
+            _ => unreachable!(),
+        };
+        let part = Part::of_effects(
+            w.header.hash().to_bytes(),
+            vec![Effect {
+                envelope: Envelope {
+                    sequence: w.tree.next(),
+                    at: w.now,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: actor,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change,
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            }],
+        )
+        .unwrap();
+        w.tree.commit(&w.header, &part, &w.rules).unwrap();
+        w.records.push(encode(&part.to_value()).unwrap());
     }
     fn checkpoint(&mut self, dir: &Path) {
         let mut cps = Checkpoints::open(dir, 1, self.blobs.clone()).unwrap();
@@ -2008,55 +2050,28 @@ fn i9359_a_tree_only_bystander_in_the_turn_pauses_across_restart() {
             .sum::<i64>();
         assert!(at.y > top, "at {at:?} top {top}");
         let visitor = id(40);
-        let edit = |w: &mut World, change| {
-            let part = Part::of_effects(
-                w.header.hash().to_bytes(),
-                vec![Effect {
-                    envelope: Envelope {
-                        sequence: w.tree.next(),
-                        at: w.now,
-                        cause: Cause::World,
-                        actor: Actor::World,
-                        audience: Audience::Everyone,
-                        node: id(1),
-                    },
-                    body: Body::Changes(vec![ChangeRec {
-                        change,
-                        rest: Rest::new(),
-                    }]),
-                    events: None,
-                    rest: Rest::new(),
-                }],
-            )
-            .unwrap();
-            w.tree.commit(&w.header, &part, &w.rules).unwrap();
-            w.records.push(encode(&part.to_value()).unwrap());
-        };
-        edit(
-            &mut w,
-            Change::Create {
-                node: visitor,
-                kind: full("test:walker"),
-                pose: Pose {
-                    frame: Frame {
-                        node: id(1),
-                        slot: None,
-                    },
-                    position: at,
-                    orientation: Quat::IDENTITY,
-                    support: Support::Surface {
-                        surface: id(1),
-                        height: at.y,
-                    },
+        w.fixture_change(Change::Create {
+            node: visitor,
+            kind: full("test:walker"),
+            pose: Pose {
+                frame: Frame {
+                    node: id(1),
+                    slot: None,
                 },
-                audience: Audience::Everyone,
-                fields: if custom {
-                    BTreeMap::from([(skills::wear::BODY, Value::Bytes(vec![55; 32]))])
-                } else {
-                    BTreeMap::new()
+                position: at,
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: id(1),
+                    height: at.y,
                 },
             },
-        );
+            audience: Audience::Everyone,
+            fields: if custom {
+                BTreeMap::from([(skills::wear::BODY, Value::Bytes(vec![55; 32]))])
+            } else {
+                BTreeMap::new()
+            },
+        });
         let restart = |w: &mut World, label: &str| {
             let path = dir.join(label);
             w.checkpoint(&path);
@@ -2095,28 +2110,25 @@ fn i9359_a_tree_only_bystander_in_the_turn_pauses_across_restart() {
             assert_eq!(held, place(&w, w.crew));
         }
         if custom {
-            edit(&mut w, Change::Remove { node: visitor });
+            w.fixture_change(Change::Remove { node: visitor });
         } else {
             let frame = Frame {
                 node: id(1),
                 slot: None,
             };
-            edit(
-                &mut w,
-                Change::Reparent {
-                    node: visitor,
-                    from: frame,
-                    pose: Pose {
-                        frame,
-                        position: Vec3::new(8_000_000, at.y, 0),
-                        orientation: Quat::IDENTITY,
-                        support: Support::Surface {
-                            surface: id(1),
-                            height: at.y,
-                        },
+            w.fixture_change(Change::Reparent {
+                node: visitor,
+                from: frame,
+                pose: Pose {
+                    frame,
+                    position: Vec3::new(8_000_000, at.y, 0),
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: id(1),
+                        height: at.y,
                     },
                 },
-            );
+            });
         }
         w.tick(w.now + 50_000);
         assert_ne!(held, place(&w, w.crew));
@@ -2127,6 +2139,107 @@ fn i9359_a_tree_only_bystander_in_the_turn_pauses_across_restart() {
         restart(&mut w, "moving");
         w.finish();
         assert_eq!(place(&w, id(3)), lay);
+        assert_eq!(w.lifts, LiftHistory::default());
+    }
+}
+
+#[test]
+fn i9359_a_late_map_starts_the_turn_at_transfer() {
+    let mut result = None;
+    for replayed in [false, true] {
+        let mut w = World::new(&UPRIGHT);
+        w.record_lifts = true;
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../.local")
+            .join(format!("i9359-shift-{}-{replayed}", std::process::id()));
+        let lay = |w: &World| {
+            w.tree
+                .node(w.tree.handle(id(3)).unwrap())
+                .unwrap()
+                .place()
+                .unwrap()
+        };
+        let before = lay(&w);
+        let from = w.records.len();
+        if replayed {
+            w.checkpoint(&dir);
+        }
+        w.lift_write = Some(1_200_000);
+        w.act(
+            0,
+            Verb::Lift,
+            w.crew,
+            BTreeMap::from([(1, id(3).to_value())]),
+            "lift",
+        )
+        .unwrap();
+        assert_eq!(w.now, 1_200_000);
+        w.tick(1_500_000);
+        let count = w.records.len();
+        if !replayed {
+            w.checkpoint(&dir);
+        }
+        w.restart(&dir, replayed.then_some(from));
+        w.finish();
+        assert_eq!(lay(&w), before);
+        assert_eq!(w.lifts, LiftHistory::default());
+        if let Some(expected) = &result {
+            assert!(expected == &w.records[count..]);
+        } else {
+            result = Some(w.records[count..].to_vec());
+        }
+    }
+}
+
+#[test]
+fn i9359_each_interrupted_pickup_returns_to_its_own_start() {
+    let mut w = World::new(&UPRIGHT);
+    w.record_lifts = true;
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../.local")
+        .join(format!("i9359-again-{}", std::process::id()));
+    let place = |w: &World| {
+        w.tree
+            .node(w.tree.handle(id(3)).unwrap())
+            .unwrap()
+            .place()
+            .unwrap()
+    };
+    let original = place(&w);
+    for n in 0..2 {
+        if n == 1 {
+            let frame = Frame {
+                node: id(1),
+                slot: None,
+            };
+            w.fixture_change(Change::Reparent {
+                node: id(3),
+                from: frame,
+                pose: Pose {
+                    frame,
+                    position: Vec3::new(0, 0, 20_000),
+                    orientation: original.orientation,
+                    support: original.support,
+                },
+            });
+            assert_ne!(place(&w), original);
+        }
+        let start = place(&w);
+        w.act(
+            0,
+            Verb::Lift,
+            w.crew,
+            BTreeMap::from([(1, id(3).to_value())]),
+            "lift",
+        )
+        .unwrap();
+        w.tick(w.now + 350_000);
+        assert_ne!(w.lifts, LiftHistory::default());
+        let path = dir.join(n.to_string());
+        w.checkpoint(&path);
+        w.restart(&path, None);
+        w.finish();
+        assert_eq!(place(&w), start);
         assert_eq!(w.lifts, LiftHistory::default());
     }
 }
