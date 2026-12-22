@@ -350,6 +350,13 @@ fn a_lift_a_body_holds_for_a_minute_is_ended_and_another_place_worked() {
     waits("member-wait-lift-held", Some((Blocker::Lift, NOWHERE)));
 }
 
+/// #9356. A carrier asks to leave after somebody has stopped a lift.
+/// Its original request must survive until the held load reaches a safe rest.
+#[test]
+fn i9356_a_departure_while_a_body_holds_the_lift() {
+    waits("member-leave-lift-held", Some((Blocker::Lift, NOWHERE)));
+}
+
 /// #9219 on a plan that is no rack: the shade's cloth, with no other place to work.
 #[test]
 fn a_shades_lift_a_body_holds_for_a_minute_is_ended_and_tried_again() {
@@ -948,6 +955,62 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         let stands = body_at(&w, stranger);
         eprintln!("{tag}: held at {held_at} by one at {stands:?}");
         let off = point(-10_000_000, -2_000_000);
+        if tag == "member-leave-lift-held" {
+            use sim::activity::carry::grips;
+            use worldd::engine::steps::pending_member_leave_answers;
+            let child = where_is(&w, stock).0.unwrap();
+            let held = worldd::engine::holds_on(served_copy(&w).0.tree(), child).unwrap();
+            assert_eq!(held.phase, grips::LIFT);
+            assert_eq!(held.load, stock);
+            let k = bodies.iter().position(|id| held.of(*id).is_some()).unwrap();
+            crew[k].send("activity:leave", parent, BTreeMap::new());
+            let mut pending = None;
+            for _ in 0..48 {
+                pass(&w, Duration::from_millis(250));
+                let (copy, _) = served_copy(&w);
+                let tree = copy.tree();
+                assert_eq!(
+                    where_is(&w, stock).0,
+                    Some(child),
+                    "the person below still prevents release"
+                );
+                let waiting = pending_member_leave_answers(tree);
+                assert_eq!(waiting.len(), 1);
+                assert_eq!(waiting[0].body, bodies[k]);
+                assert_eq!(*pending.get_or_insert(waiting[0].intent), waiting[0].intent);
+                assert!(joined(tree).iter().any(|m| m.body == bodies[k]));
+                let current = worldd::engine::holds_on(tree, child).unwrap();
+                assert_eq!(current.holds, held.holds);
+                for h in current.holds {
+                    let hands = sim::slots::hands::on_load(tree, h.body).unwrap();
+                    assert_eq!(
+                        (hands.activity, hands.load, hands.hands),
+                        (child, stock, h.needs())
+                    );
+                }
+            }
+            assert!(said("souls:set-down").is_empty());
+            // One initial progress reply and another at ten seconds.
+            // Waiting at the original deadline leaves the same request open.
+            crew[k]
+                .s
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            for _ in 0..2 {
+                assert_eq!(socket_read(&mut crew[k].s).kind, 3);
+            }
+            assert_eq!(body_at(&w, stranger), stands);
+            stranger_hand.walk_to(w.ground, off);
+            assert_eq!(socket_end(&mut stranger_hand.s).kind, 1);
+            let answer = socket_end(&mut crew[k].s);
+            assert_eq!(answer.kind, 1, "{answer:?}");
+            let (copy, _) = served_copy(&w);
+            assert!(!joined(copy.tree()).iter().any(|m| m.body == bodies[k]));
+            assert!(pending_member_leave_answers(copy.tree()).is_empty());
+            assert_eq!(said("souls:lift").len(), 1);
+            replayed_state(&w, &copy);
+            return NOWHERE;
+        }
         if goes_by {
             pass(&w, Duration::from_secs(2));
             stranger_hand.walk_to(w.ground, off);
@@ -1745,6 +1808,11 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                         resend(&mut worker.s);
                         pass(&w, Duration::from_secs(2));
                         assert_eq!(pending(), vec![leave.clone()]);
+                        assert_eq!(
+                            socket_read(&mut worker.s).kind,
+                            3,
+                            "reattached leave is in progress"
+                        );
                         assert!(member(0));
                         assert_ne!(where_is(&w, stock).0, Some(w.ground));
                         assert_eq!(body_at(&w, stranger), stood);
@@ -2840,7 +2908,7 @@ pub(super) fn edit_more(w: &Seeded, socket: &Path, author: (Id, Actor), ops: &[O
 /// A replay of the log stands where the world does (K18): the zone's state hash worked out from the replayed tree,
 /// the wait's field in it, and the bodies as the log's ticks last had them, is the one the world wrote with its last
 /// tick.
-fn replayed_state(w: &Seeded, live: &replica::apply::Replica) {
+pub(super) fn replayed_state(w: &Seeded, live: &replica::apply::Replica) {
     let rows = logged_all(w);
     let mut poses = BTreeMap::new();
     let mut said = None;
