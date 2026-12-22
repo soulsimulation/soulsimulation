@@ -822,7 +822,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
                         let hands = crate::assembly::authored_hands(entries, hold);
                         let previous = holders_stand(controller, [(id, pair[0])].iter())[0];
                         let current = holders_stand(controller, [(id, pair[1])].iter())[0];
-                        use sim::activity::carry::clear::{depth, meets};
+                        use sim::activity::carry::clear::{depth, without_reentry as meets};
                         let delta = pair[1].minus(pair[0]).unwrap();
                         let relative = (next[1].0.minus(delta).unwrap(), next[1].1);
                         let worse = meets(&carry.load, &[next[0], relative], &[previous])

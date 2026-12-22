@@ -27,7 +27,7 @@ jobs:
           export SETTLE=1 STOP=1 VETO=1
           cargo test --locked -p worldd --test edit_served --no-run
           export CASE=east VISITOR=1
-          for mode in 'AT=500 NEAR=-300 CLEAR=1 NEW=2180' 'AT=500 NEAR=-300 CLEAR=1 NEW=950' 'AT=780 NEAR=-300 CLEAR=1 NEW=2180' 'AT=500 NEAR=-300 CLEAR=1 NEW=2180 ORIGINAL=1'
+          for mode in 'AT=780 NEAR=-300 CLEAR=1 NEW=2180' 'AT=780 NEAR=-300 CLEAR=1 NEW=950' 'AT=780 NEAR=-300 CLEAR=1 FINISH=1' 'AT=950 NEAR=-306 CLEAR=1 FINISH=1' 'AT=950 NEAR=-306 CLEAR=1 NEW=2180'
           do
             echo "TRIAL $mode"
             env $mode timeout 150s cargo test --locked -p worldd --test edit_served -- --nocapture i9404_pickup || status=$?

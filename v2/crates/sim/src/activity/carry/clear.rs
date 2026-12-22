@@ -187,6 +187,27 @@ pub fn meets(load: &Load, track: &[(Vec3, Quat)], holders: &[Stands]) -> R<Optio
     Ok(None)
 }
 
+pub fn without_reentry(load: &Load, track: &[(Vec3, Quat)], holders: &[Stands]) -> R<Option<(Id, i64)>> {
+    let Some(first) = track.first() else {
+        return Ok(None);
+    };
+    for h in holders {
+        let began = depth(load, *first, h)?;
+        let mut worst = began;
+        for leg in track.windows(2) {
+            let (from, to) = (leg[0], leg[1]);
+            let n = reads(load, from, to)?;
+            for k in 1..=n {
+                worst = worst.max(depth(load, between(from, to, (0, n), k)?, h)?);
+            }
+        }
+        if worst > began + (if began==0 {0}else{READ}) {
+            return Ok(Some((h.body, worst)));
+        }
+    }
+    Ok(None)
+}
+
 /// How many times the way from `from` to `to` is read.
 fn reads(load: &Load, from: (Vec3, Quat), to: (Vec3, Quat)) -> R<i64> {
     let mut far = 0;
