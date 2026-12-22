@@ -76,7 +76,13 @@ impl Engine {
                 .map_err(|_| blocked())?;
             let points = self.slot_points();
             let places = carry_room::places_at(live, c, Some(&*points), now);
-            if !carry_room::offset_free(live, c, carry, &places) {
+            if !carry_room::offset_free(
+                live,
+                c,
+                carry,
+                &places,
+                self.offset_contacts.get(&carry.activity),
+            ) {
                 return Err(blocked());
             }
         }

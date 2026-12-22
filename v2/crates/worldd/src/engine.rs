@@ -65,6 +65,7 @@ use sim::timers::DueList;
 
 mod carrier_way;
 mod carry_room;
+mod contact;
 mod fit_return;
 mod fit_room;
 mod holding_stance;
@@ -1019,6 +1020,7 @@ pub struct Engine {
     /// down (#7259, [`Engine::kept_over`]): the break-off's name, and [`Carry::release`]'s `here` for one found after a
     /// restart. Each is judged again every tick and never steps.
     kept: BTreeMap<Id, (&'static str, Option<Here>)>,
+    offset_contacts: BTreeMap<Id, contact::Contacts>,
     /// The carries whose crews a tick of the controller held where they stood, and why (#6300, [`CarryJoint`]): from
     /// the bodies' step to the engine's tick that stops each by that name.
     joint_held: BTreeMap<Id, Held>,
@@ -3811,6 +3813,7 @@ impl Engine {
             return_said: BTreeMap::new(),
             waiting_said: BTreeMap::new(),
             kept: BTreeMap::new(),
+            offset_contacts: BTreeMap::new(),
             joint_held: BTreeMap::new(),
             crossing: BTreeMap::new(),
             through: false,
@@ -6930,7 +6933,7 @@ impl Engine {
                         &plan,
                         occupied.get_or_insert_with(|| {
                             carry_room::places_at(tree, c, Some(&*points), now)
-                        }),
+                        }), self.offset_contacts.get(&activity),
                     )
                 {
                     continue;
@@ -7259,6 +7262,12 @@ impl Engine {
             Departure::Forced(r) => r,
             Departure::Member => None,
         };
+        self.offset_contacts.remove(&activity);
+        if matches!(departure, Departure::Member)
+            && let Some(pair) = contact::Contacts::at_leave(self, tree, c, &carry, body)
+        {
+            self.offset_contacts.insert(activity, pair);
+        }
         let requested = carry.hoist;
         let here = self.kept.get(&activity).and_then(|k| k.1);
         let kept = match self.gone_down(c, tree, carry, here, why, w, true) {
@@ -7988,6 +7997,11 @@ impl Engine {
             let tr = tree.get_or_insert_with(|| live.frozen());
             self.resume_rider(tr, c, activity, load, now);
         }
+        self.offset_contacts.retain(|a, pair| {
+            self.carries
+                .get(a)
+                .is_some_and(|carry| pair.unchanged(tree.as_ref().unwrap_or(live), c, carry))
+        });
         if !self.carries.is_empty() {
             let tr = tree.get_or_insert_with(|| live.frozen());
             let mut gone = Vec::new();

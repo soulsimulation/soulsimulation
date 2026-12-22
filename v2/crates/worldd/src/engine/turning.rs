@@ -1745,7 +1745,7 @@ pub(crate) mod support_tests {
             held.release(&tree, t0, ground, None, "souls:carry-blocked")
                 .unwrap()
                 .unwrap();
-            let fits = |c: &Controller, h: &Carry| offset_free(&tree, c, h, &PlacesAt::new());
+            let fits = |c: &Controller, h: &Carry| offset_free(&tree, c, h, &PlacesAt::new(), None);
             assert!(!fits(&c, held));
             let short = Build {
                 height_mm: 700,
@@ -1788,7 +1788,7 @@ pub(crate) mod support_tests {
             .release(&tree, 6_020_000, ground, None, "souls:carry-blocked")
             .unwrap()
             .unwrap();
-        assert!(offset_free(&tree, &c, held, &PlacesAt::new()));
+        assert!(offset_free(&tree, &c, held, &PlacesAt::new(), None));
         assert!(
             !held
                 .lower(&mut tree, end - 100_000, || unreachable!())
@@ -1799,11 +1799,11 @@ pub(crate) mod support_tests {
         assert!(h.clock.offset_release && h.clock.changed_rest);
         assert_eq!((h.from.0.x, h.from.0.z), (h.to.0.x, h.to.0.z));
         assert!(h.at.0.y > h.to.0.y);
-        assert!(offset_free(&tree, &c, held, &PlacesAt::new()));
+        assert!(offset_free(&tree, &c, held, &PlacesAt::new(), None));
         c.add_built(humanoid(), moved, Build::STANDARD).unwrap();
-        assert!(!offset_free(&tree, &c, held, &PlacesAt::new()));
+        assert!(!offset_free(&tree, &c, held, &PlacesAt::new(), None));
         assert!(c.remove(who));
-        assert!(offset_free(&tree, &c, held, &PlacesAt::new()));
+        assert!(offset_free(&tree, &c, held, &PlacesAt::new(), None));
     }
 
     #[test]

@@ -451,7 +451,13 @@ pub(super) fn body_path(
 
 /// A world-directed offset has no moving crew to admit it. Check every
 /// occupied body against each remaining leg, including the vertical one.
-pub(super) fn offset_free(tree: &Tree, c: &Controller, carry: &Carry, places: &PlacesAt) -> bool {
+pub(super) fn offset_free(
+    tree: &Tree,
+    c: &Controller,
+    carry: &Carry,
+    places: &PlacesAt,
+    original: Option<&super::contact::Contacts>,
+) -> bool {
     let Some(h) = carry.hoist else { return false };
     let Some(node) = tree.handle(carry.board).and_then(|x| tree.node(x)) else {
         return false;
@@ -484,7 +490,12 @@ pub(super) fn offset_free(tree: &Tree, c: &Controller, carry: &Carry, places: &P
             id,
             Some(places),
         )
-        .is_some_and(|path| leg.iter().all(|s| s.clear(path)))
+        .is_some_and(|path| {
+            leg.iter().all(|s| s.clear(path))
+                || (leg.len() == 2
+                    && leg[1].clear(path)
+                    && original.is_some_and(|pair| pair.opens(tree, c, carry, id)))
+        })
     })
 }
 
