@@ -5310,6 +5310,13 @@ impl Engine {
                             .or_else(|| self.released_way(&tree, activity, a))
                     })
                     .flatten();
+                if self.released_way(&tree,activity,a).is_some() {
+                    for wrong in [Act {id:activity,..a.clone()},Act {body:activity,..a.clone()},
+                        Act {soul:activity,..a.clone()},Act {target:Some(activity),..a.clone()}]{
+                        assert!(self.released_way(&tree,activity,&wrong).is_none());
+                    }
+                    eprintln!("CHECK released original and four invalid requests");
+                }
                 self.carrier_leaves(
                     c,
                     &mut tree,
@@ -8240,6 +8247,7 @@ impl Engine {
         // A pending joined leave still has its required
         // carriers. Keep their actual offset and restart only the walk
         // to a safe rest. An incomplete crew uses normal #7270 recovery.
+        eprintln!("CHECK resume floor {floor:?} voluntary {} pending {} phase {:?}",voluntary.is_some(),self.kept_leaves.len(),holds_on(tr,activity).map(|h|h.phase));
         if let (Some(floor), Some(slots)) = (floor, voluntary)
             && self.resume_joined_leave(tr, c, slots, &mut carry, (here, floor), now)
         {

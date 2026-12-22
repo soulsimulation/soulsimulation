@@ -5937,6 +5937,20 @@ impl Engine {
         {
             return false;
         }
+        assert!(self.joined_hands(tree,carry,members));
+        assert!(!self.joined_hands(tree,carry,&members[1..]));
+        for k in 0..members.len(){
+            let mut changed=members.to_vec();
+            changed[k].intent=carry.board;
+            assert!(!self.joined_hands(tree,carry,&changed));
+            changed[k]=members[k].clone();
+            changed[k].body=carry.board;
+            assert!(!self.joined_hands(tree,carry,&changed));
+            changed[k]=members[k].clone();
+            changed[k].soul=carry.board;
+            assert!(!self.joined_hands(tree,carry,&changed));
+        }
+        eprintln!("CHECK original {} joins and {} invalid alternatives",members.len(),members.len()*3+1);
         if !tree
             .handle(carry.board)
             .and_then(|h| tree.node(h))
@@ -5996,6 +6010,7 @@ impl Engine {
         carry.sides = beside;
         carry.span = apart(f, k);
         carry.track.push((now, here.0, here.1));
+        eprintln!("CHECK positive restart {} hands at original pose",hands.len());
         true
     }
 

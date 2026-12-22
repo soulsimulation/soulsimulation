@@ -1129,6 +1129,23 @@ fn run_probe(name: &'static str, tag: &str, v: Variant, probe:&str) {
             let part=ids[&(labels.iter().position(|s|s=="beam_1_low_l").unwrap() as u64+2)];
             let held=where_is(&w,part);
             println!("HELD {now} {:?}",held.2);
+            let child=held.0.unwrap();
+            let body=*carriers[&child].last().unwrap();
+            let k=bodies.iter().position(|b|*b==body).unwrap();
+            hands[k].send("activity:leave",parent,BTreeMap::new());
+            pass(&w,Duration::from_millis(50));
+            let now=world_tick(&w);
+            let (snap,_)=served_copy(&w);
+            let tree=snap.tree();
+            let h=worldd::engine::holds_on(tree,child).unwrap();
+            let active=worldd::engine::steps::pending_member_leave_answers(tree);
+            let goal=tree.node(tree.handle(child).unwrap()).unwrap().fields().get(&sim::activity::carry::F_GOAL);
+            println!("CHECK parked t{now} {} pending {} goal {:?} grips {}",h.phase,active.len(),goal,h.holds.len());
+            assert_eq!(active.len(),1);
+            assert_eq!(active[0].body,body);
+            assert!(goal.is_none());
+            assert_eq!(h.phase,"souls:carry");
+            verify(tree,now);
             server.child.kill().unwrap();
             server.child.wait().unwrap();
             let mut prior=served_copy(&w).0;let count=logged_all(&w).len();
@@ -1141,7 +1158,11 @@ fn run_probe(name: &'static str, tag: &str, v: Variant, probe:&str) {
                 prior.apply(&p).unwrap();
                 verify(prior.tree(),p.effects.first().map_or(0,|e|e.envelope.at/TICK_US));
             }
-            println!("AFTER {:?}",where_is(&w,part));
+            println!("CHECK after restart {:?} pending {} members {:?}",where_is(&w,part).1,worldd::engine::steps::pending_member_leave_answers(prior.tree()).len(),tree_members(&w,parent));
+            assert!(worldd::engine::steps::pending_member_leave_answers(prior.tree()).is_empty());
+            assert_eq!(tree_members(&w,parent),Some(3));
+            assert_eq!(logged_all(&w).iter().flat_map(|p|&p.effects).filter(|e|e.envelope.node==parent && e.envelope.cause==replica::effects::Cause::Intent(active[0].intent) && e.events.iter().flatten().any(|v|v.name.as_str()=="souls:activity-left")).count(),1);
+
             for e in logged_all(&w).iter().flat_map(|p|p.effects.iter()).filter(|e|e.envelope.at>=now*TICK_US){
                 for ev in e.events.iter().flatten(){
                     if ev.name.as_str()==sim::activity::carry::grips::GRIPS {

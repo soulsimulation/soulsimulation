@@ -24,6 +24,5 @@ jobs:
           set -eo pipefail
           mkdir -p ../.local
           rc=0
-          cargo test -p worldd --locked --test edit_served -- --test-threads=2 --nocapture i9356_ a_lift_a_body_holds_for_a_minute || rc=1
-          cargo test -p worldd --locked --test edit_served -- --test-threads=2 --nocapture member_variants::i9350_leave member_variants::i9350_reload || rc=1
+          cargo test -p worldd --locked --test edit_served -- --test-threads=2 --nocapture member_variants::i9350_reload member_wait::i9373_ || rc=1
           exit "$rc"
