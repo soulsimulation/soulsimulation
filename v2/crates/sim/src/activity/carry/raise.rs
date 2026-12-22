@@ -464,6 +464,33 @@ impl Raise {
         )
     }
 
+    /// A symmetric part can stand either way. Before it is laid down
+    /// its top must be on the chosen side of its foot, even when both
+    /// possible approaches put that foot in exactly the same place.
+    pub fn same_approach(&self, chosen: &Self) -> bool {
+        self.along[0] * chosen.along[0] + self.along[1] * chosen.along[1] > 0
+    }
+
+    /// A conservative solid check for choosing a different approach. The
+    /// entire quarter turn fits inside the lying footprint extended by
+    /// half the thickness at either end. Include the slide to the slot
+    /// at the foot and a millimetre for the rounded axes.
+    pub fn clear_to(&self, fixed: &super::Fixed, slot: Vec3) -> bool {
+        let d = (i128::from(self.foot.x - slot.x).pow(2) + i128::from(self.foot.z - slot.z).pow(2))
+            .isqrt() as i64;
+        let pad = d + super::RESTS_ON;
+        let w = self.spec.half_width + pad;
+        let reach = self.spec.half_thick + pad;
+        let far = self.spec.height + reach;
+        let area = [(-w, -reach), (w, -reach), (w, far), (-w, far)].map(|(x, z)| {
+            let p = self.at(x, z);
+            [p.x, p.z]
+        });
+        fixed
+            .hit_but(&area, [0, far + self.spec.half_thick], &[])
+            .is_none()
+    }
+
     /// Where the lifter stands with the part raised to `r`: beside its post, `r` from the base line.
     pub fn lifter_at(&self, r: i64) -> Vec3 {
         self.lifter_for(r, Size::Standard)
@@ -603,6 +630,43 @@ mod tests {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../content/kinds/construction/rack_upright.json");
         Spec::of(&parse(&std::fs::read_to_string(root).unwrap()).unwrap()).expect("a raise")
+    }
+
+    /// The other approach needs floor, swinging room and a clear path into the slot.
+    #[test]
+    fn i9306_the_other_approach_needs_a_clear_turn_and_slide() {
+        use crate::activity::carry::Fixed;
+
+        // A 2 m folding screen, 1 m wide, lying toward +z.
+        let spec = Spec {
+            height: 2 * M,
+            half_width: M / 2,
+            half_thick: 40_000,
+            crew: 2,
+            symmetric: true,
+        };
+        let foot = Vec3::new(0, spec.half_thick, 60_000);
+        let lie = Quat::new(759_250_125, 759_250_125, 0, 0).unwrap();
+        let screen = Raise::up(spec, foot, lie, Vec3::new(M, 0, 2 * M)).unwrap();
+        let reverse = Quat::from_yaw_mdeg(180_000).unwrap().then(lie).unwrap();
+        let other = Raise::up(spec, foot, reverse, Vec3::ZERO).unwrap();
+        assert_eq!(other.foot, screen.foot);
+        assert!(!screen.same_approach(&other));
+        assert!(other.same_approach(&other));
+        let clear = |z, band| {
+            let ring = [
+                [-10_000, z],
+                [10_000, z],
+                [10_000, z + 10_000],
+                [-10_000, z + 10_000],
+            ];
+            screen.clear_to(&Fixed::with_heights(vec![ring], vec![band]), Vec3::ZERO)
+        };
+        assert!(clear(-100_000, [0, M]));
+        assert!(!clear(-30_000, [0, 100_000]), "where its foot slides");
+        assert!(!clear(M, [0, 100_000]), "under its middle");
+        assert!(!clear(M, [M, M + 10_000]), "in the turning arc");
+        assert!(clear(M, [3 * M, 4 * M]), "above the arc");
     }
 
     /// The rack upright states its foot and its raise crew; a beam states neither.
