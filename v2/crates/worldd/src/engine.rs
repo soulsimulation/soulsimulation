@@ -4963,15 +4963,28 @@ impl Engine {
                     let d=k.near_asides(&fixed,bodies,rests,200).unwrap_or_default();
                     let all=k.clear_asides(None,&fixed,bodies,rests,200).unwrap_or_default();
                     eprintln!("CHECK original leave {now} a={} b={} load={} feet {f:?} {b:?} at {:?} track {:?} near {} full {} holds {}",activity.counter(),a.body.counter(),k.board.counter(),k.node_at(f,b),k.track.last(),d.len(),all.len(),contacts.len());
-                    for shift in std::iter::once([0,0]).chain(all.into_iter().take(10)) {
-                        let mut p=k.planning_copy();
-                        let rr=p.set_down_by(&tree,now,g,(f,b),Some((a.id,a.soul)),a.id,shift);
-                        if let Some(h)=p.hoist {
-                            let across=(Vec3::new(h.to.0.x,h.from.0.y,h.to.0.z),h.from.1);
-                            let reaches=[h.from,across,h.to].map(|pose|crate::assembly::out_of_reach(&contacts,pose).map_err(|r|r.name));
-                            eprintln!("CHECK original shift {shift:?} versus {rr:?} reach {reaches:?} to {:?}",h.to);
-                        }else{eprintln!("CHECK original shift {shift:?} versus {rr:?}");}
+                    let mut counts=[0usize;6];
+                    let mut recorded=self.reaches(&tree,c,slots,activity);
+                    let hands=holds_on(&tree,activity).unwrap();
+                    for h in &mut recorded{
+                        let r=hands.of(h.body).unwrap();
+                        h.grip=r.middle();
+                        if h.hands.is_some(){h.hands=Some(r.hands);}
                     }
+                    for shift in all {
+                        let mut p=k.planning_copy();
+                        counts[0]+=1;
+                        if p.set_down_by(&tree,now,g,(f,b),Some((a.id,a.soul)),a.id,shift).is_err(){continue;}
+                        if let Some(h)=p.hoist {
+                            counts[1]+=1;
+                            let across=(Vec3::new(h.to.0.x,h.from.0.y,h.to.0.z),h.from.1);
+                            let reaches=[h.from,across,h.to].map(|pose|crate::assembly::out_of_reach(&contacts,pose).is_ok());
+                            for i in 0..3 {counts[2+i]+=usize::from(reaches[i]);}
+                            counts[5]+=usize::from(crate::assembly::out_of_reach(&recorded,(h.rest.1,h.rest.2)).is_ok());
+                            if counts[0]==1 { eprintln!("CHECK first {shift:?} at {:?} reaches {reaches:?}",h.rest); }
+                        }
+                    }
+                    eprintln!("CHECK recovery total planned start across end actual {counts:?}");
                 }
                 self.carrier_leaves(
                     c,
