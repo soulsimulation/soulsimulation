@@ -933,12 +933,9 @@ fn shared_frame_holder_clears_first_low_beam() {
 }
 
 /// E302: six Souls build the two-bay row by intents (above); then every check reads the world and its log.
-#[test]
-fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
-    use replica::effects::{Body, Change};
-    let t0 = Instant::now();
-    let mut k = Row::serve("e302-row", 6);
-    let g = k.w.ground;
+/// Build both braced bays and the first bay's joists with the same six Souls.
+fn row_to_joists(tag: &str, t0: Instant) -> (Row, Vec<Id>, [Vec<u64>; 3]) {
+    let mut k = Row::serve(tag, 6);
     // Each Soul to its own spot south of the row: the first intent gives it its body.
     k.walk(
         &(0..6)
@@ -993,6 +990,15 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
         "the others stand off west",
     );
     k.joists(1);
+    (k, bodies, [middle_raised, first_raised, last_raised])
+}
+
+#[test]
+fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
+    use replica::effects::{Body, Change};
+    let t0 = Instant::now();
+    let (mut k, bodies, [middle_raised, first_raised, last_raised]) = row_to_joists("e302-row", t0);
+    let g = k.w.ground;
     k.joists(2);
     k.walk(
         &[(2, Row::at(3_500, 4_500)), (3, Row::at(3_500, 5_700))],
@@ -2512,4 +2518,102 @@ fn four_raise_and_lower(
         }
         from = logged(&r.w).len();
     }
+}
+
+#[test]
+fn i9400_sheet() {
+    let rise=false;
+
+
+    let tag = if rise { "rise-return" } else { "slide-return" };
+    let (mut k, bodies, _) = row_to_joists(tag, Instant::now());
+    k.walk(
+        &[(2, Row::at(3_500, 4_500)), (3, Row::at(3_500, 5_700))],
+        "Souls 3 and 4 stand clear",
+    );
+    let names = ["sheet_1_1", "sheet_1_2"];
+    let ops = names
+        .iter()
+        .enumerate()
+        .map(|(n, s)| {
+            k.lying(
+                n as u64 + 1,
+                "mars:plywood_sheet",
+                Row::at([0, JOIST_PILE][n], k.plan.z(s)),
+                Quat::IDENTITY,
+            )
+        })
+        .collect();
+    let got = k.conjure(ops, "two sheets conjured");
+    for (n, s) in names.iter().enumerate() {
+        k.nodes.insert((*s).to_owned(), got.names[&(n as u64 + 1)]);
+    }
+    let z = k.plan.z("sheet_1_1");
+    k.walk(
+        &[(0, Row::at(-1_264, z)), (1, Row::at(1_264, z))],
+        "Souls 1 and 2 to the first sheet's ends",
+    );
+    let c = k.crew(0, &[1]);
+    let sheet = k.nodes["sheet_1_1"];
+    k.take(0, c, sheet, "the first sheet taken");
+    k.put_ok(0, c, "sheet_1_1");
+    k.leave(0, c, "the first sheet");
+    k.leave(1, c, "the first sheet");
+    k.walk(
+        &[(0, Row::at(-5_000, -6_000)), (1, Row::at(-5_000, -4_800))],
+        "Souls 1 and 2 stand clear",
+    );
+    let deck = floor_of(&k.w, k.nodes["sheet_1_1"]);
+    let out = k.plan.z("frame_1");
+    k.walk(
+        &[(2, Row::at(0, out - 1_500)), (3, Row::at(0, out - 2_500))],
+        "Souls 3 and 4 outside frame 1",
+    );
+
+    let target_x = 572_000;
+    {
+        for (n, x) in [(2, -target_x), (3, target_x)] {
+            let to = BTreeMap::from([(1, Value::Array(vec![int(x), int(19_000), int(267_000)]))]);
+            k.hands[n].send("eden:walk", deck, to);
+            let got = socket_end(&mut k.hands[n].s);
+            k.ok(&got, &format!("Soul {} climbs onto the first sheet", n + 1));
+        }
+    }
+    for n in [2, 3] {
+        assert_eq!(super::deck::body_on(&k.w, bodies[n]).0, deck);
+    }
+    let dx = 1264;
+    let z = k.plan.z("sheet_1_2");
+    k.walk(
+        &[
+            (0, Row::at(JOIST_PILE - dx, z)),
+            (1, Row::at(JOIST_PILE + dx, z)),
+        ],
+        "Souls 1 and 2 to the second sheet's ends",
+    );
+    let c = k.crew(0, &[1]);
+    let sheet = k.nodes["sheet_1_2"];
+    k.take(0, c, sheet, "the second sheet taken");
+    assert_ne!(k.put(0, c, "sheet_1_2").kind, 1);
+    let (hx, hz) = (2369, k.plan.z("sheet_1_2"));
+    k.walk(
+        &[(0, Row::at(hx - dx, hz)), (1, Row::at(hx + dx, hz))],
+        "the second sheet carried to where it is fed from",
+    );
+    for n in [2, 3] {
+        let role = Value::Text(Name::new("mars:stay").unwrap());
+        let got = k.hands[n].act("activity:join", c, BTreeMap::from([(1, role)]));
+        k.ok(&got, &format!("Soul {} joins apart from the crew", n + 1));
+    }
+    let params = BTreeMap::from([
+        (1, k.row.to_value()),
+        (2, Value::Uint(k.plan.number("sheet_1_2"))),
+    ]);
+    k.hands[0].send("part:put", c, params);
+
+
+    pass(&k.w,Duration::from_secs(20));
+    let supports:Vec<_>=(1..=5).map(|n|k.nodes[&format!("joist_1_{n}")]).collect();
+    super::deck::audit9400(&k.w,c,sheet,&supports,true);
+    println!("SHEET {:?}",where_is(&k.w,sheet));
 }

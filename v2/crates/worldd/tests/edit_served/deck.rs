@@ -2481,7 +2481,18 @@ fn i9400_bearing() {
         let socket=k.w.dir.with_file_name("s");
         if x>0{
             let node=high[usize::from(x>=7000)];
-            let op=Op::Set{node:Ref::Node(node),field:import_eden::F_SOLIDS,to:Value::Array(vec![])};
+            let mut to=Value::Array(vec![]);
+            if std::env::var_os("KEEP").is_some(){
+                let (copy,_)=served_copy(&k.w);
+                let t=copy.tree();
+                to=t.node(t.handle(node).unwrap()).unwrap().fields()[&import_eden::F_SOLIDS].clone();
+                let Value::Array(rows)=&mut to else{panic!()};
+                let Value::Array(row)=&mut rows[0] else{panic!()};
+                println!("BEFORE {row:?}");
+                row[5]=int(1);
+                println!("AFTER {row:?}");
+            }
+            let op=Op::Set{node:Ref::Node(node),field:import_eden::F_SOLIDS,to};
             let got=super::member_bay::try_edit_from(&k.w,&socket,creator(0xe3),200,&[op],true);
             println!("EDIT {case} {} {got:?}",world_tick(&k.w));
             if std::env::var_os("UNDO").is_some()&&got.kind==1{
@@ -2508,38 +2519,68 @@ fn i9400_bearing() {
             println!("EXIT {:?}",socket_end(&mut k.hands[0].s));
         }
         pass(&k.w,Duration::from_secs(14));
-        let (snapshot,_) = served_copy(&k.w);
+        audit9400(&k.w,c,j,&high,false);
+        println!("FINAL {:?}",where_is(&k.w,j));
+    }
+}
+pub(super) fn audit9400(w:&Seeded,c:Id,j:Id,high:&[Id],sheet:bool){
+        let (snapshot,_) = served_copy(w);
         let mut copy = replica::apply::Replica::start(snapshot.header().stored()).unwrap();
         let mut feet=BTreeMap::new();
-        for part in logged_all(&k.w){
+        for part in logged_all(w){
             if !part.effects.is_empty(){copy.apply(&part).unwrap();}
             if let Some(Value::Array(rows))=part.rest.get(&answers::BODIES){
-                for (id,pose,_) in rows.iter().filter_map(worldd::bodies::read_row){feet.insert(id,pose.position);}
+                for (id,pose,_) in rows.iter().filter_map(worldd::bodies::read_row){feet.insert(id,(pose.frame.node,pose.position));}
             }
             let Some(Value::Uint(tick))=part.rest.get(&answers::TICK) else{continue};
             let tree=copy.tree();
-            if tree.handle(c).is_none(){continue;}
+            if tree.handle(c).is_none()||tree.handle(j).is_none(){continue;}
             let Some(h)=worldd::engine::holds_on(tree,c) else{continue};
-            let world=tree.handle(k.w.ground).unwrap();
+            let world=tree.handle(w.ground).unwrap();
             let item=tree.handle(j).unwrap();
             let xf=sim::ground::scene::xform_to(tree,item,world).unwrap();
             let bottom=xf.pos.y;
             let material=sim::ground::scene::solids_under(tree,item,world).unwrap();
+            let solids:Vec<_>=material.iter().map(|a|(a.ring,a.y0,a.y1)).collect();
             let contact=|v:i64|{
-                let q=[[-v,-19000],[v,-19000],[v,19000],[-v,19000]].map(|[x,z]|{let a=xf.point(Vec3::new(x,0,z)).unwrap();[a.x,a.z]});
-                high.map(|node|{
+                let z=if sheet{if v==914000{609000}else{609500}}else{19000};let q=[[-v,-z],[v,-z],[v,z],[-v,z]].map(|[x,z]|{let a=xf.point(Vec3::new(x,0,z)).unwrap();[a.x,a.z]});
+                high.iter().map(|&node|{
                     let s=sim::ground::scene::solids_under(tree,tree.handle(node).unwrap(),world).unwrap();
                     let touching=s.iter().filter(|b|b.y1==bottom&&sim::activity::carry::overlap(&q,&b.ring)).count();
                     (s.len(),touching)
-                })
+                }).collect::<Vec<_>>()
             };
+            let mut obstacles=vec![];
+            let mut contact_rows=vec![];
+            for &node in high {
+                for b in sim::ground::scene::solids_under(tree,tree.handle(node).unwrap(),world).unwrap(){
+                    for a in &material{
+                        if sim::activity::carry::overlap(&a.ring,&b.ring){
+                            if a.y0<b.y1&&a.y1>b.y0{obstacles.push(node.counter());}
+                            if a.y0==b.y1{contact_rows.push(node.counter());}
+                        }
+                    }
+                }
+            }
+            if !obstacles.is_empty()||h.holds.len()<2{println!("ACTUAL {tick} {obstacles:?} {contact_rows:?} {solids:?}");}
             let grips=h.holds.iter().map(|a|{
                 let at=xf.point(a.middle()).unwrap();
-                let f=feet.get(&a.body).copied().unwrap_or(Vec3::ZERO);
+                let (frame,local)=feet.get(&a.body).copied().unwrap_or((w.ground,Vec3::ZERO));
+                let f=if frame==w.ground{local}else{sim::ground::scene::xform_to(tree,tree.handle(frame).unwrap(),world).unwrap().point(local).unwrap()};
                 (a.body.counter(),(i128::from(f.x-at.x).pow(2)+i128::from(f.z-at.z).pow(2)).isqrt(),at.y-f.y)
             }).collect::<Vec<_>>();
             println!("BEAR {tick} {} {} {} {} {} {:?} {:?} {:?} {}",xf.pos.x-testworld::SITE_X*1000,bottom,xf.pos.z-testworld::YARD_Z*1000,h.phase,grips.len(),contact(914000),contact(914500),grips,material.len());
         }
-        println!("FINAL {:?}",where_is(&k.w,j));
-    }
+
+}
+#[test]
+fn i9400_withdrawal(){
+    let (k,c,j,_,_)=feed_out_asked("out-support");
+    pass(&k.w,Duration::from_millis(1600));
+    let node=k.high[1];
+    let got=super::member_bay::try_edit_from(&k.w,&k.w.dir.with_file_name("s"),creator(0xe3),200,&[Op::Set{node:Ref::Node(node),field:import_eden::F_SOLIDS,to:Value::Array(vec![])}],true);
+    println!("OUT {} {got:?}",world_tick(&k.w));
+    pass(&k.w,Duration::from_secs(18));
+    audit9400(&k.w,c,j,&k.high,false);
+    println!("FINAL {:?}",where_is(&k.w,j));
 }
