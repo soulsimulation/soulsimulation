@@ -7559,8 +7559,6 @@ impl Engine {
             // clearance decides which boxes can support it and where it can slide aside.
             if let Some(floor) = floor {
                 carry.load = carry.load.at_height(here.0.y, floor);
-            }
-            if floor.is_some() {
                 carry.check_released_box(tr, &self.entries, here.1);
             }
             let why = "souls:world-restarted";
