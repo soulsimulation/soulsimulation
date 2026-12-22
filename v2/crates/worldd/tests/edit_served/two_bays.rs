@@ -933,12 +933,9 @@ fn shared_frame_holder_clears_first_low_beam() {
 }
 
 /// E302: six Souls build the two-bay row by intents (above); then every check reads the world and its log.
-#[test]
-fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
-    use replica::effects::{Body, Change};
-    let t0 = Instant::now();
-    let mut k = Row::serve("e302-row", 6);
-    let g = k.w.ground;
+/// Build both braced bays and the first bay's joists with the same six Souls.
+fn row_to_joists(tag: &str, t0: Instant) -> (Row, Vec<Id>, [Vec<u64>; 3]) {
+    let mut k = Row::serve(tag, 6);
     // Each Soul to its own spot south of the row: the first intent gives it its body.
     k.walk(
         &(0..6)
@@ -993,6 +990,15 @@ fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
         "the others stand off west",
     );
     k.joists(1);
+    (k, bodies, [middle_raised, first_raised, last_raised])
+}
+
+#[test]
+fn six_souls_build_two_bays_that_share_a_frame_by_intents() {
+    use replica::effects::{Body, Change};
+    let t0 = Instant::now();
+    let (mut k, bodies, [middle_raised, first_raised, last_raised]) = row_to_joists("e302-row", t0);
+    let g = k.w.ground;
     k.joists(2);
     k.walk(
         &[(2, Row::at(3_500, 4_500)), (3, Row::at(3_500, 5_700))],
@@ -2512,4 +2518,215 @@ fn four_raise_and_lower(
         }
         from = logged(&r.w).len();
     }
+}
+
+/// Two members climb the ladder onto the first sheet. Stop while one
+/// of them and the front carrier are sliding the second across the joists.
+#[test]
+fn i9352_a_restarted_slide_keeps_the_receiver_through_transfer() {
+    use sim::activity::carry::{Fixed, borne_at_top, overlap};
+    let (mut k, bodies, _) = row_to_joists("slide-return", Instant::now());
+    k.walk(
+        &[(2, Row::at(3_500, 4_500)), (3, Row::at(3_500, 5_700))],
+        "Souls 3 and 4 stand clear",
+    );
+    let names = ["sheet_1_1", "sheet_1_2"];
+    let ops = names
+        .iter()
+        .enumerate()
+        .map(|(n, s)| {
+            k.lying(
+                n as u64 + 1,
+                "mars:plywood_sheet",
+                Row::at([0, JOIST_PILE][n], k.plan.z(s)),
+                Quat::IDENTITY,
+            )
+        })
+        .collect();
+    let got = k.conjure(ops, "two sheets conjured");
+    for (n, s) in names.iter().enumerate() {
+        k.nodes.insert((*s).to_owned(), got.names[&(n as u64 + 1)]);
+    }
+    let z = k.plan.z("sheet_1_1");
+    k.walk(
+        &[(0, Row::at(-1_264, z)), (1, Row::at(1_264, z))],
+        "Souls 1 and 2 to the first sheet's ends",
+    );
+    let c = k.crew(0, &[1]);
+    let sheet = k.nodes["sheet_1_1"];
+    k.take(0, c, sheet, "the first sheet taken");
+    k.put_ok(0, c, "sheet_1_1");
+    k.leave(0, c, "the first sheet");
+    k.leave(1, c, "the first sheet");
+    k.walk(
+        &[(0, Row::at(-5_000, -6_000)), (1, Row::at(-5_000, -4_800))],
+        "Souls 1 and 2 stand clear",
+    );
+    let deck = floor_of(&k.w, k.nodes["sheet_1_1"]);
+    let out = k.plan.z("frame_1");
+    k.walk(
+        &[(2, Row::at(0, out - 1_500)), (3, Row::at(0, out - 2_500))],
+        "Souls 3 and 4 outside frame 1",
+    );
+
+    let target_x = 572_000;
+    {
+        for (n, x) in [(2, -target_x), (3, target_x)] {
+            let to = BTreeMap::from([(1, Value::Array(vec![int(x), int(19_000), int(267_000)]))]);
+            k.hands[n].send("eden:walk", deck, to);
+            let got = socket_end(&mut k.hands[n].s);
+            k.ok(&got, &format!("Soul {} climbs onto the first sheet", n + 1));
+        }
+    }
+    for n in [2, 3] {
+        assert_eq!(super::deck::body_on(&k.w, bodies[n]).0, deck);
+    }
+    let dx = 1264;
+    let z = k.plan.z("sheet_1_2");
+    k.walk(
+        &[
+            (0, Row::at(JOIST_PILE - dx, z)),
+            (1, Row::at(JOIST_PILE + dx, z)),
+        ],
+        "Souls 1 and 2 to the second sheet's ends",
+    );
+    let c = k.crew(0, &[1]);
+    let sheet = k.nodes["sheet_1_2"];
+    k.take(0, c, sheet, "the second sheet taken");
+    assert_ne!(k.put(0, c, "sheet_1_2").kind, 1);
+    let (hx, hz) = (2369, k.plan.z("sheet_1_2"));
+    k.walk(
+        &[(0, Row::at(hx - dx, hz)), (1, Row::at(hx + dx, hz))],
+        "the second sheet carried to where it is fed from",
+    );
+    for n in [2, 3] {
+        let role = Value::Text(Name::new("mars:stay").unwrap());
+        let got = k.hands[n].act("activity:join", c, BTreeMap::from([(1, role)]));
+        k.ok(&got, &format!("Soul {} joins apart from the crew", n + 1));
+    }
+    let params = BTreeMap::from([
+        (1, k.row.to_value()),
+        (2, Value::Uint(k.plan.number("sheet_1_2"))),
+    ]);
+    k.hands[0].send("part:put", c, params);
+
+    let mut cut = false;
+    for _ in 0..84 {
+        pass(&k.w, Duration::from_millis(100));
+        let cur = *super::deck::node_samples(&k.w, c).last().unwrap();
+        let x = cur.x - testworld::SITE_X * 1000;
+        if cur.y == 1_991_000 && (1_200_000..1_300_000).contains(&x) {
+            cut = true;
+            break;
+        }
+    }
+    assert!(cut);
+    let tick = world_tick(&k.w);
+    k.hands.clear();
+    k.s.child.kill().unwrap();
+    k.s.child.wait().unwrap();
+    let first = logged_all(&k.w).len();
+    let (mut snapshot, _) = served_copy(&k.w);
+    let mut holds = k.holds(c).unwrap();
+    let front = bodies[1];
+    let receiver = bodies[3];
+    assert_eq!(
+        holds.holds.iter().map(|h| h.body).collect::<Vec<_>>(),
+        [front, receiver]
+    );
+    let stands = [front, receiver].map(|body| super::deck::body_on(&k.w, body));
+    assert_eq!((stands[0].0, stands[1].0), (k.w.ground, deck));
+    k.s = super::deck_kinds::member_part::restart_on_time(&k.w, tick);
+    k.s.line("listening ", 120);
+    std::thread::sleep(Duration::from_secs(10));
+    k.s.child.kill().unwrap();
+    k.s.child.wait().unwrap();
+    let mut one = false;
+    let mut released = false;
+    for part in logged_all(&k.w).into_iter().skip(first) {
+        if !part.effects.is_empty() {
+            snapshot.apply(&part).unwrap();
+        }
+        for event in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+            if event.name.as_str() == GRIPS && event.fields.get(&1) == Some(&c.to_value()) {
+                holds = Holds::read(&Value::Map(event.fields.clone())).unwrap();
+            }
+        }
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                if let Some(i) = [front, receiver].iter().position(|id| *id == body) {
+                    assert_eq!((pose.frame.node, pose.position), stands[i]);
+                    assert!(
+                        matches!(pose.support, Support::Surface { .. })
+                            && pose.frame.slot.is_none()
+                    );
+                }
+            }
+        }
+        let tree = snapshot.tree();
+        let ground = tree.handle(k.w.ground).unwrap();
+        let load = tree.handle(sheet).unwrap();
+        let pose = sim::ground::scene::xform_to(tree, load, ground)
+            .or_else(|_| held_unstuck::carried_pose(tree, sheet, k.w.ground))
+            .unwrap();
+        assert_eq!(pose.pos.y, 1_991_000);
+        // The actual sheet footprint, including the transfer at the end of the prepared wait.
+        let q = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(i, j)| {
+            let p = pose.point(Vec3::new(i * 914_500, 0, j * 609_500)).unwrap();
+            [p.x, p.z]
+        });
+        let fixed = Fixed::of(tree, k.w.ground).unwrap();
+        assert!(
+            fixed
+                .quads
+                .iter()
+                .zip(&fixed.heights)
+                .any(|(quad, height)| height[1] == pose.pos.y && overlap(&q, quad))
+        );
+        released = holds.phase == sim::activity::carry::grips::RELEASED;
+        assert!(holds.holds.iter().any(|h| h.body == receiver));
+        for h in &holds.holds {
+            let i = [front, receiver]
+                .iter()
+                .position(|id| *id == h.body)
+                .unwrap();
+            let (node, local) = stands[i];
+            let feet = sim::ground::scene::xform_to(tree, tree.handle(node).unwrap(), ground)
+                .unwrap()
+                .point(local)
+                .unwrap();
+            let grip = worldd::assembly::Carrier {
+                body: h.body,
+                feet,
+                grip: h.middle(),
+                hands: None,
+                reach: sim::slots::standing_reach(sim::slots::STANDARD_BUILD),
+            };
+            worldd::assembly::out_of_reach(&[grip], (pose.pos, pose.rot)).unwrap();
+        }
+        for body in [front, receiver] {
+            assert!(
+                tree.links_at(body)
+                    .iter()
+                    .any(|link| link.other == c && tree.ty(link).as_str() == "souls:member")
+            );
+            assert_eq!(
+                sim::slots::hands::on_load(tree, body).map(|h| h.load),
+                (!released && holds.holds.iter().any(|h| h.body == body)).then_some(sheet)
+            );
+        }
+        if released {
+            assert_eq!(tree.node(load).unwrap().parent(), Some(k.w.ground));
+            assert!(borne_at_top(&fixed, pose.pos.y, q));
+            break;
+        }
+        assert_eq!(holds.until, None);
+        if holds.holds.len() == 1 {
+            one = true;
+        }
+        if one {
+            assert_eq!(holds.holds.len(), 1);
+        }
+    }
+    assert!(one && released);
 }

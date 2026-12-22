@@ -5262,10 +5262,15 @@ impl Clock {
             // #9351: a successful check or a retry can name a rest which
             // is no longer there. No effects or answer from that check.
             if r.step == crate::assembly::Step::GenericLanding
-                && self
-                    .engine
-                    .as_mut()
-                    .is_some_and(|e| e.landing_changed(self.replica.tree(), r.activity))
+                && self.engine.as_mut().is_some_and(|e| {
+                    e.landing_changed(
+                        self.replica.tree(),
+                        r.activity,
+                        self.bodies
+                            .as_ref()
+                            .map(|b| (&b.runner.controller, &b.slots)),
+                    )
+                })
             {
                 if let Ok(Some(pm)) = &mut checked {
                     kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
