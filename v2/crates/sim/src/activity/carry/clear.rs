@@ -130,6 +130,10 @@ pub fn depth(load: &Load, node: (Vec3, Quat), holder: &Stands) -> R<i64> {
 }
 
 fn box_depth(c: [Vec3; 8], holder: &Stands) -> R<i64> {
+    read_depth(c, holder, false)
+}
+
+fn read_depth(c: [Vec3; 8], holder: &Stands, witness: bool) -> R<i64> {
     let (low, high) = c
         .iter()
         .fold((i64::MAX, i64::MIN), |(l, h), p| (l.min(p.y), h.max(p.y)));
@@ -157,6 +161,9 @@ fn box_depth(c: [Vec3; 8], holder: &Stands) -> R<i64> {
     let mut deep = 0;
     for k in 0..=n {
         let y = match level {
+            // The ordinary read uses the middle of the entire box.
+            // A witness must actually lie between the shrunken caps.
+            true if witness => from.midpoint(to),
             true => low.midpoint(high),
             false => from + (to - from) * k / n,
         };
@@ -415,7 +422,7 @@ pub fn keeps_clear(
                 radius: holder.radius - margin,
                 ..holder
             };
-            if box_depth(last.1, &inside).ok()? <= 2 {
+            if read_depth(last.1, &inside, true).ok()? <= 2 {
                 return Some(false);
             }
         }
@@ -440,6 +447,43 @@ mod tests {
     /// B9's 2 m board, 0.3 m wide, lying along x at the origin.
     fn node(x: i64, y: i64, z: i64) -> (Vec3, Quat) {
         (Vec3::new(x, y, z), Quat::IDENTITY)
+    }
+
+    #[test]
+    fn i9422_wraparound_tilt_and_a_thin_box_taller_than_the_carrier() {
+        let body = holder(0, 0);
+        let yaw = |angle| Quat::from_yaw_mdeg(angle).unwrap();
+        let p = Vec3::new(0, 2_000_000, 0);
+        let test = |a, b| {
+            keeps_clear([(p, a), (p, b)], body, body.feet, |p, q| {
+                replica::kinds::solid::corners(Vec3::ZERO, Vec3::new(4_000, 1_500_000, 4_000), p, q)
+                    .ok()
+            })
+        };
+        // The middle is above the head. An actual section below it is inside.
+        assert_eq!(test(yaw(179_999), yaw(180_001)), Some(true));
+        let [w, _, x, _] = yaw(50).parts();
+        let tilted = Quat::new(w, x, 0, 0).unwrap();
+        let upright = (Vec3::ZERO, yaw(0));
+        let side = turn_margin(upright, (Vec3::ZERO, tilted), 1, &body).unwrap();
+        assert!(side > turn_margin(upright, (Vec3::ZERO, yaw(50)), 1, &body).unwrap());
+        assert_eq!(test(yaw(0), yaw(90_000)), None);
+        let clear = Vec3::new(800_000, 0, 0);
+        assert_eq!(
+            keeps_clear(
+                [upright, (Vec3::ZERO, tilted)],
+                holder(800_000, 0),
+                clear,
+                |p, q| replica::kinds::solid::corners(
+                    Vec3::ZERO,
+                    Vec3::new(5_000, 1_500_000, 5_000),
+                    p,
+                    q
+                )
+                .ok()
+            ),
+            Some(true)
+        );
     }
 
     #[test]
