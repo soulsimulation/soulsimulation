@@ -34,13 +34,10 @@ jobs:
               git restore --source=HEAD -- crates
             fi
             cargo test -p worldd --locked --release --test edit_served --no-run
-            echo "TRIAL search $rev"
-            OBSERVE=1 SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served -- --nocapture --exact member_wait::i9331_a_search_speaks_once_and_a_restart_retracts_its_notice >../.local/measure 2>&1 || rc=1
-            grep -E '^(CHECK |test result|thread |error|member-wait-search: track)' ../.local/measure
-            for COUNT in 1 0; do
-              export COUNT
-              echo "TRIAL rack $rev $COUNT"
-              BUILD=rack CASE=fixed SHADE=active CLEAR_AT=control SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --exact ten_crews::i9329_does_a_search_observe_a_removed_obstacle >../.local/measure 2>&1 || rc=1
+            for READY_AT in 0 1290 1291 1293; do
+              export READY_AT
+              echo "TRIAL rack $rev $READY_AT"
+              BUILD=rack COUNT=1 CASE=fixed SHADE=active CLEAR_AT=control SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --exact ten_crews::i9329_does_a_search_observe_a_removed_obstacle >../.local/measure 2>&1 || rc=1
               grep -E '^(SPREAD |CHECK |test result|thread |error|did not seat|already answered)' ../.local/measure
             done
           done

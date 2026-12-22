@@ -87,7 +87,12 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
     let author = creator(0xe9);
     static_creator(&w, author.0);
     let socket = d.join("s");
-    let server = serve_clocked_env(&w, &socket, &[("WORLDD_TEST_BUILD_TURNS", "1")]);
+    let ready = std::env::var("READY_AT").unwrap();
+    let server = serve_clocked_env(
+        &w,
+        &socket,
+        &[("WORLDD_TEST_BUILD_TURNS", "1"), ("READY_AT", &ready)],
+    );
     server.line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let at = |dx: i64, dz: i64| Vec3::new((x + dx) * 1000, 0, (z + dz) * 1000);
@@ -235,6 +240,15 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
         .ok()
         .and_then(|v| v.parse::<i64>().ok())
         .or(after.then_some(0));
+    let show = replica::world_model::show;
+    let bodies: Vec<_> = hands.iter().map(|h| body_of(&w, h.soul)).collect();
+    let mut positions: Vec<_> = bodies.iter().map(|b| body_at(&w, *b)).collect();
+    eprintln!(
+        "CHECK members going {} waiting {} bodies {:?}",
+        show(going),
+        show(builds[0]),
+        bodies.iter().copied().map(show).collect::<Vec<_>>()
+    );
     let mut seen = vec![];
     let mut at_bar = vec![];
     eprintln!("CHECK zero {from}");
@@ -274,6 +288,43 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                 continue;
             }
             let part = replica::effects::Part::read(&bytes).unwrap();
+            if let (Some(Value::Uint(t)), Some(Value::Array(rows))) = (
+                part.rest.get(&answers::TICK),
+                part.rest.get(&answers::BODIES),
+            ) {
+                for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                    if let Some(index) = bodies.iter().position(|b| *b == id) {
+                        positions[index] = pose.position;
+                    }
+                }
+                let at = *t as i64 - from;
+                if matches!(
+                    at,
+                    908 | 929
+                        | 931
+                        | 935
+                        | 952
+                        | 1300
+                        | 1900
+                        | 2200
+                        | 2500
+                        | 2643
+                        | 2683
+                        | 2785
+                        | 3000
+                        | 3332
+                        | 4581
+                        | 5830
+                ) {
+                    eprintln!(
+                        "CHECK positions {at} {:?}",
+                        positions
+                            .iter()
+                            .map(|p| ((p.x / 1000 - x), (p.z / 1000 - z)))
+                            .collect::<Vec<_>>()
+                    );
+                }
+            }
             if part.effects.is_empty() {
                 continue;
             }
