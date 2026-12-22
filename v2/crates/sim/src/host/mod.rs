@@ -2443,8 +2443,7 @@ impl Runner {
         if let Some((orders, followers)) = fixed
             && !followers.is_empty()
         {
-            let denied = followers.apply(self, town, orders, joint, &staged, &refused);
-            refused.extend(denied);
+            followers.apply(self, town, orders, joint, &staged, &refused);
         }
         // Those waiting at a narrow place stand in its queue; its owner's turns keep its far end clear (N8). A body
         // staying by its own order is passed (N10).

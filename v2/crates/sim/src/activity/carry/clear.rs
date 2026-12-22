@@ -63,6 +63,10 @@ fn cut(corners: &[Vec3; 8], y: i64) -> Vec<Xz> {
             at.push([part(a.x, b.x), part(a.z, b.z)]);
         }
     }
+    hull(at)
+}
+
+fn hull(mut at: Vec<Xz>) -> Vec<Xz> {
     at.sort_unstable();
     at.dedup();
     if at.len() < 3 {
@@ -210,6 +214,54 @@ fn corner_reads(a: [Vec3; 8], b: [Vec3; 8], turn: bool) -> i64 {
     (far / SWEEP_STEP + 1).saturating_mul(turns)
 }
 
+// Like the material sweep, allow for the arc between the two samples. Relative
+// translation is linear, so a bound at both ends covers the whole chord.
+pub fn arc_excess(a: Quat, b: Quat, radius: i128) -> i128 {
+    use replica::pose::{NORM_TOLERANCE, UNIT};
+    if a == b {
+        return 0;
+    }
+    let cos: i128 = a
+        .parts()
+        .into_iter()
+        .zip(b.parts())
+        .map(|(u, v)| i128::from(u) * i128::from(v))
+        .sum();
+    let norm = i128::from(UNIT).pow(2) + NORM_TOLERANCE;
+    (radius * (norm - cos.abs() + 16 * i128::from(UNIT)) + norm - 1) / norm
+}
+
+// Once clear, guard the space between readings too. In the holder's
+// frame a straight translation sweeps the convex hull of both boxes.
+// A turning corner can also bow outside its chord. Use four times
+// the ordinary turn allowance for the nonuniform quaternion blend.
+fn swept_clear(
+    a: [Vec3; 8],
+    b: [Vec3; 8],
+    from: (Vec3, Quat),
+    to: (Vec3, Quat),
+    holder: &Stands,
+) -> Option<bool> {
+    let mut pad = 0;
+    if from.1 != to.1 {
+        let mut radius = 0;
+        for corner in a {
+            let v = corner.minus(from.0).ok()?;
+            radius =
+                radius.max(i128::from(v.x).abs() + i128::from(v.y).abs() + i128::from(v.z).abs());
+        }
+        pad = i64::try_from(4 * arc_excess(from.1, to.1, radius) + 8).ok()?;
+    }
+    let all = || a.iter().chain(&b);
+    if all().all(|p| p.y < holder.feet.y - pad)
+        || all().all(|p| p.y > holder.feet.y + holder.height + pad)
+    {
+        return Some(true);
+    }
+    let polygon = hull(all().map(|p| [p.x, p.z]).collect());
+    Some(outside(&polygon, [holder.feet.x, holder.feet.z]) >= holder.radius + pad)
+}
+
 /// A step of an already held box, read relative to each carrier's
 /// own displacement. Use the same levels and read spacing as a lift.
 /// Once clear, even a sub-millimetre overlap is a new contact. At the
@@ -233,21 +285,26 @@ pub fn keeps_clear(
         return Some(true);
     }
     let n = corner_reads(a, b, from.1 != to.1);
-    // A single walking step cannot take an end more than 64 read
-    // intervals (3.2 m). Refuse an unbounded turn of an outlying solid.
+    // At most 128 intervals. A farthest corner chord of 6.4 m
+    // (3.2 m when turning) already exceeds that limit.
     if n > 128 {
         return None;
     }
-    let mut least = began;
-    for k in 1..n {
-        let (p, q) = between(from, to, (0, n), k).ok()?;
-        let at = box_depth(shape(p, q)?, &holder).ok()?;
-        if at > least + if least == 0 { 0 } else { READ } {
+    let mut last = (from, a, began);
+    for k in 1..=n {
+        let next = between(from, to, (0, n), k).ok()?;
+        let corners = if k == n { b } else { shape(next.0, next.1)? };
+        let at = if k == n {
+            end
+        } else {
+            box_depth(corners, &holder).ok()?
+        };
+        if at > last.2 || (last.2 == 0 && !swept_clear(last.1, corners, last.0, next, &holder)?) {
             return Some(false);
         }
-        least = least.min(at);
+        last = (next, corners, at);
     }
-    Some(end <= least + if least == 0 { 0 } else { READ })
+    Some(true)
 }
 
 #[cfg(test)]

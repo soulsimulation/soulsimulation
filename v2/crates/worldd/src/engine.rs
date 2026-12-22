@@ -1192,6 +1192,7 @@ pub struct Led {
 /// +across as [`Carry::place_of`] has it), the carry's heading now (from its last sample) and the front's walk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Keeps {
+    pub board: Id,
     pub activity: Id,
     pub front: Id,
     pub walker: Id,
@@ -13616,6 +13617,7 @@ impl Engine {
                 let place = [at[0] - lead[0], at[1] - lead[1]];
                 let start = [at0[0] - lead0[0], at0[1] - lead0[1]];
                 out.push(Keeps {
+                    board: carry.board,
                     activity: *a,
                     front: led.front,
                     walker: m.body,

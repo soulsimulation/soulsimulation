@@ -2,8 +2,9 @@
 use super::turning::near_chord;
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
-use replica::pose::{NORM_TOLERANCE, Quat, UNIT, Vec3};
+use replica::pose::{Quat, UNIT, Vec3};
 use replica::tree::Tree;
+use sim::activity::carry::clear::arc_excess;
 use sim::activity::carry::{Carry, Load};
 use sim::controller::Controller;
 use sim::mover::Body;
@@ -491,22 +492,6 @@ type Entries<'a> = (
     &'a std::collections::BTreeMap<String, Load>,
     &'a std::collections::BTreeMap<String, Vec<sim::activity::carry::grips::Grip>>,
 );
-
-// Like the material sweep, allow for the arc between the two samples. Relative
-// translation is linear, so a bound at both ends covers the whole chord.
-fn arc_excess(a: Quat, b: Quat, radius: i128) -> i128 {
-    if a == b {
-        return 0;
-    }
-    let cos: i128 = a
-        .parts()
-        .into_iter()
-        .zip(b.parts())
-        .map(|(u, v)| i128::from(u) * i128::from(v))
-        .sum();
-    let norm = i128::from(UNIT).pow(2) + NORM_TOLERANCE;
-    (radius * (norm - cos.abs() + 16 * i128::from(UNIT)) + norm - 1) / norm
-}
 
 fn contact_clear(
     sweep: &Sweep,

@@ -64,6 +64,7 @@ impl Pair {
         let v = control.velocity;
         let cap = i128::from(skills::close::FAST);
         (driver == self.walking
+            && runner.controller.input(leader)?.velocity == v
             && v.y == 0
             && i128::from(v.x).abs() <= cap
             && i128::from(v.z).abs() <= cap
@@ -141,10 +142,13 @@ impl Followers {
         joint: &dyn Joint,
         walks: &Staged,
         refused: &[(Id, Refusal)],
-    ) -> Vec<(Id, Refusal)> {
+    ) {
         if self.now != r.now {
-            return Vec::new();
+            return;
         }
+        // beside::step sorts by body before splitting and merges its
+        // chunks in order. Verify strict order once before any lookup.
+        let unique = walks.controls.windows(2).all(|w| w[0].0 < w[1].0);
         let mut staged = Staged::default();
         let mut followers = BTreeSet::new();
         for pair in self.pairs {
@@ -158,19 +162,21 @@ impl Followers {
                 continue;
             }
             let mut input = pair.input;
-            if let Some(v) = pair.pace(r, joint, walks, refused) {
+            if unique && let Some(v) = pair.pace(r, joint, walks, refused) {
                 input.velocity = v;
             }
             followers.insert(id);
             staged.controls.push((id, driver, input));
         }
-        let mut denied = r.guard_order_inputs(town, &followers, &mut staged);
+        // Like an ordinary standing follow, a town refusal hands on a
+        // stop. It is never a reason to end a separate walk.
+        for (_, refusal) in r.guard_order_inputs(town, &followers, &mut staged) {
+            eprintln!("standing follow input refused: {refusal}");
+        }
         let failed = hand_on(&staged, &mut r.controller);
         staged
             .controls
             .retain(|v| !failed.iter().any(|(id, _)| *id == v.0));
         orders.log_inputs(&staged, self.now);
-        denied.extend(failed);
-        denied
     }
 }
