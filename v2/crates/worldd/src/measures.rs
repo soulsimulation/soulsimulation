@@ -1447,7 +1447,7 @@ pub fn write_health(m: Arc<Measures>, path: PathBuf, every: Duration) {
         loop {
             if let Some(turns) = m.test_turns.get() {
                 if option_env!("VERIFY9376").is_some() {
-                    let counts = AUDIT
+                    let counts = SWEEP_HITS
                         .each_ref()
                         .map(|n| n.load(std::sync::atomic::Ordering::Relaxed));
                     eprintln!("CHECK memo {counts:?}");
@@ -1738,11 +1738,11 @@ mod tests {
     }
 }
 
-static AUDIT: [std::sync::atomic::AtomicU64; 15] =
+static SWEEP_HITS: [std::sync::atomic::AtomicU64; 15] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 15];
 #[inline(always)]
 pub(crate) fn audit(k: usize) {
     if option_env!("VERIFY9376").is_some() {
-        AUDIT[k].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        SWEEP_HITS[k].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 }
