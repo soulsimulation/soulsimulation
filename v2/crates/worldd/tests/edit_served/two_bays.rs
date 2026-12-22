@@ -2733,3 +2733,353 @@ fn i9352_a_restarted_slide_keeps_the_receiver_through_transfer() {
     assert!(one && released);
     assert_eq!(phases, ["souls:supported-return", "souls:released"]);
 }
+
+#[test]
+fn i9352_exit() {
+    let (mut k, bodies, _) = row_to_joists("slide-return", Instant::now());
+    k.walk(
+        &[(2, Row::at(3_500, 4_500)), (3, Row::at(3_500, 5_700))],
+        "Souls 3 and 4 stand clear",
+    );
+    let names = ["sheet_1_1", "sheet_1_2"];
+    let ops = names
+        .iter()
+        .enumerate()
+        .map(|(n, s)| {
+            k.lying(
+                n as u64 + 1,
+                "mars:plywood_sheet",
+                Row::at([0, JOIST_PILE][n], k.plan.z(s)),
+                Quat::IDENTITY,
+            )
+        })
+        .collect();
+    let got = k.conjure(ops, "two sheets conjured");
+    for (n, s) in names.iter().enumerate() {
+        k.nodes.insert((*s).to_owned(), got.names[&(n as u64 + 1)]);
+    }
+    let z = k.plan.z("sheet_1_1");
+    k.walk(
+        &[(0, Row::at(-1_264, z)), (1, Row::at(1_264, z))],
+        "Souls 1 and 2 to the first sheet's ends",
+    );
+    let c = k.crew(0, &[1]);
+    let sheet = k.nodes["sheet_1_1"];
+    k.take(0, c, sheet, "the first sheet taken");
+    k.put_ok(0, c, "sheet_1_1");
+    k.leave(0, c, "the first sheet");
+    k.leave(1, c, "the first sheet");
+    k.walk(
+        &[(0, Row::at(-5_000, -6_000)), (1, Row::at(-5_000, -4_800))],
+        "Souls 1 and 2 stand clear",
+    );
+    let deck = floor_of(&k.w, k.nodes["sheet_1_1"]);
+    let out = k.plan.z("frame_1");
+    k.walk(
+        &[(2, Row::at(0, out - 1_500)), (3, Row::at(0, out - 2_500))],
+        "Souls 3 and 4 outside frame 1",
+    );
+
+    let target_x = 572_000;
+    {
+        for (n, x) in [(2, -target_x), (3, target_x)] {
+            let to = BTreeMap::from([(1, Value::Array(vec![int(x), int(19_000), int(267_000)]))]);
+            k.hands[n].send("eden:walk", deck, to);
+            let got = socket_end(&mut k.hands[n].s);
+            k.ok(&got, &format!("Soul {} climbs onto the first sheet", n + 1));
+        }
+    }
+    for n in [2, 3] {
+        assert_eq!(super::deck::body_on(&k.w, bodies[n]).0, deck);
+    }
+    let dx = 1264;
+    let z = k.plan.z("sheet_1_2");
+    k.walk(
+        &[
+            (0, Row::at(JOIST_PILE - dx, z)),
+            (1, Row::at(JOIST_PILE + dx, z)),
+        ],
+        "Souls 1 and 2 to the second sheet's ends",
+    );
+    let c = k.crew(0, &[1]);
+    let sheet = k.nodes["sheet_1_2"];
+    k.take(0, c, sheet, "the second sheet taken");
+    assert_ne!(k.put(0, c, "sheet_1_2").kind, 1);
+    let (hx, hz) = (2369, k.plan.z("sheet_1_2"));
+    k.walk(
+        &[(0, Row::at(hx - dx, hz)), (1, Row::at(hx + dx, hz))],
+        "the second sheet carried to where it is fed from",
+    );
+    for n in [2, 3] {
+        let role = Value::Text(Name::new("mars:stay").unwrap());
+        let got = k.hands[n].act("activity:join", c, BTreeMap::from([(1, role)]));
+        k.ok(&got, &format!("Soul {} joins apart from the crew", n + 1));
+    }
+    let params = BTreeMap::from([
+        (1, k.row.to_value()),
+        (2, Value::Uint(k.plan.number("sheet_1_2"))),
+    ]);
+    k.hands[0].send("part:put", c, params);
+
+    let mut cut = false;
+    for _ in 0..84 {
+        pass(&k.w, Duration::from_millis(100));
+        let cur = *super::deck::node_samples(&k.w, c).last().unwrap();
+        let x = cur.x - testworld::SITE_X * 1000;
+        if cur.y == 1_991_000 && (1_200_000..1_300_000).contains(&x) {
+            cut = true;
+            break;
+        }
+    }
+    assert!(cut);
+
+    let which = std::env::var("WHICH").unwrap();
+    let actor = if which.starts_with("front") { 1 } else { 3 };
+    let seq = k.hands[actor].sequence;
+    let tick = world_tick(&k.w);
+    k.hands.clear();
+    k.s.child.kill().unwrap();
+    k.s.child.wait().unwrap();
+    let first = logged_all(&k.w).len();
+    let (mut snapshot, _) = served_copy(&k.w);
+    let floor = floor_of(&k.w, sheet);
+    let other = floor_of(&k.w, k.nodes["sheet_1_1"]);
+    let deck_no = format!("{floor:?}|{other:?}");
+    println!("SURFACE {:?} {:?}", floor, other);
+    let boot = |next: i64, sock: &str| {
+        let step = k.w.dir.with_file_name("clock-step");
+        let real = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_micros() as i64;
+        std::fs::write(&step, ((next + 1) * TICK_US - real).to_string()).unwrap();
+        serve_env(
+            &k.w,
+            &k.w.dir.with_file_name(sock),
+            None,
+            &[
+                ("WORLDD_TEST_CLOCK_STEP", step.to_str().unwrap()),
+                ("TEST_DECK", deck_no.as_str()),
+            ],
+        )
+    };
+    k.s = boot(tick, "r");
+    k.s.line("listening ", 120);
+    let mut hand = Hand::new(&k.w.dir.with_file_name("r"), &k.w, k.w.souls[actor]);
+    hand.sequence = seq;
+    hand.clock = None;
+    let force = which.starts_with("force");
+    let again = which.ends_with("again");
+    let expect = if which.ends_with("prepared") {
+        "RETURN-POSE prepared n=1"
+    } else {
+        "RETURN-POSE moving n=1"
+    };
+    let observed = k.s.line(expect, 60);
+    if force {
+        hand.send_to("life:leave", None, BTreeMap::new());
+    } else {
+        hand.send("activity:leave", c, BTreeMap::new());
+    }
+    println!("EXIT {which} {observed}");
+    if !again {
+        let got = socket_end(&mut hand.s);
+        println!(
+            "ANSWER {which} {} {} {:?}",
+            got.kind, got.reason, got.entries
+        );
+        assert_eq!(got.kind, 1);
+    }
+    std::thread::sleep(Duration::from_secs(5));
+    k.s.child.kill().unwrap();
+    k.s.child.wait().unwrap();
+    let stopped = part_pose(&k.w, sheet);
+    let next = logged_all(&k.w)
+        .iter()
+        .rev()
+        .find_map(|p| match p.rest.get(&answers::TICK) {
+            Some(Value::Uint(t)) => Some(*t as i64),
+            _ => None,
+        })
+        .unwrap();
+    println!(
+        "AFTER-LOSS {which} {next} {:?} {:?}",
+        stopped.pos, stopped.rot
+    );
+    k.s = boot(next, "second");
+    k.s.line("listening ", 120);
+    fn kept_leaves(parts: &[replica::effects::Part], crew: Id) -> Option<Vec<(Vec<Value>, Value)>> {
+        use replica::effects::{Body, Change};
+        let mut last = None;
+        for e in parts.iter().flat_map(|p| &p.effects) {
+            let Body::Changes(cs) = &e.body else { continue };
+            for c in cs {
+                if let Change::Set {
+                    node, field, to, ..
+                } = &c.change
+                    && *node == crew
+                    && *field == worldd::engine::steps::F_PARKED_LEAVES
+                {
+                    last = Some(to.clone());
+                }
+            }
+        }
+        let Value::Array(top) = last? else {
+            panic!("kept leaves")
+        };
+        let Value::Array(rows) = &top[1] else {
+            panic!("kept rows")
+        };
+        Some(
+            rows.iter()
+                .map(|r| match r {
+                    Value::Array(pair) => match (&pair[0], &pair[1]) {
+                        (Value::Array(ids), answer) => (ids.clone(), answer.clone()),
+                        _ => panic!("kept row"),
+                    },
+                    _ => panic!("kept row"),
+                })
+                .collect(),
+        )
+    }
+
+    /// The final answers the log holds for `intent` (progress answers left out).
+    fn final_answers(w: &Seeded, intent: Id) -> Vec<Got> {
+        logged(w)
+            .iter()
+            .flat_map(|p| match p.rest.get(&answers::ANSWERED) {
+                Some(Value::Array(rows)) => rows.clone(),
+                _ => Vec::new(),
+            })
+            .filter_map(|r| {
+                let Value::Map(row) = r else { return None };
+                if row.get(&3) != Some(&intent.to_value()) {
+                    return None;
+                }
+                let Some(Value::Bytes(frame)) = row.get(&4) else {
+                    return None;
+                };
+                (!answers::is_progress(frame)).then(|| read_answer(&decode(frame).unwrap().value))
+            })
+            .collect()
+    }
+
+    std::thread::sleep(Duration::from_secs(7));
+    k.s.child.kill().unwrap();
+    k.s.child.wait().unwrap();
+    let after = part_pose(&k.w, sheet);
+    println!("AFTER-REPLAY {which} {:?} {:?}", after.pos, after.rot);
+    assert_eq!((after.pos, after.rot), (stopped.pos, stopped.rot));
+    let mut prior = None;
+    let parts = logged_all(&k.w);
+    let mut kept = None;
+    let mut previous = None;
+    let mut releases = 0;
+    for part in parts.iter().skip(first) {
+        if part.effects.is_empty() {
+            continue;
+        }
+        snapshot.apply(part).unwrap();
+        let tree = snapshot.tree();
+        let ps = std::slice::from_ref(part);
+        if let Some(rows) = kept_leaves(ps, c) {
+            println!("PARK rows={}", rows.len());
+            if let Some((ids, _)) = rows.first() {
+                kept = Some(replica::effects::read_id(&ids[0]).unwrap());
+            }
+        }
+        let holds = worldd::engine::holds_on(tree, c);
+        let members = bodies
+            .iter()
+            .map(|&b| {
+                tree.links_at(b)
+                    .iter()
+                    .any(|l| l.other == c && tree.ty(l).as_str() == "souls:member")
+            })
+            .collect::<Vec<_>>();
+        let hands = bodies
+            .iter()
+            .map(|&b| sim::slots::hands::on_load(tree, b).is_some())
+            .collect::<Vec<_>>();
+        let landed = tree.node(tree.handle(sheet).unwrap()).unwrap().parent() == Some(k.w.ground);
+        let now = part.effects[0].envelope.at;
+        let pose = sim::ground::scene::xform_to(
+            tree,
+            tree.handle(sheet).unwrap(),
+            tree.handle(k.w.ground).unwrap(),
+        )
+        .or_else(|_| held_unstuck::carried_pose(tree, sheet, k.w.ground))
+        .unwrap();
+        if !landed || releases == 0 {
+            use sim::activity::carry::{Fixed, borne_at_top, overlap};
+            let q = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(x, z)| {
+                let v = pose.point(Vec3::new(x * 914_500, 0, z * 609_500)).unwrap();
+                [v.x, v.z]
+            });
+            let f = Fixed::of(tree, k.w.ground).unwrap();
+            let contacts = f
+                .quads
+                .iter()
+                .zip(&f.heights)
+                .filter(|(quad, h)| h[1] == pose.pos.y && overlap(&q, *quad))
+                .count();
+            let braced = sim::ground::scene::braced(tree, tree.handle(floor).unwrap());
+            let grip = holds
+                .as_ref()
+                .and_then(|h| h.of(bodies[3]))
+                .map(|h| pose.point(h.middle()).unwrap());
+            println!(
+                "TRANSFER {which} {now} landed={landed} braced={braced} contacts={contacts} balanced={} {:?} grip={grip:?} prior={prior:?}",
+                borne_at_top(&f, pose.pos.y, q),
+                pose.pos
+            );
+            prior = Some((pose.pos, grip));
+        }
+        assert!(!sim::ground::scene::braced(
+            tree,
+            tree.handle(floor).unwrap()
+        ));
+        let state = (
+            members,
+            hands,
+            landed,
+            holds.map(|h| (h.phase, h.holds.len())),
+        );
+        if previous.as_ref() != Some(&state) {
+            println!("WITNESS {which} {now} {state:?}");
+            previous = Some(state);
+        }
+        for ev in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+            if ev.name.as_str() == "souls:set-down-waiting"
+                && ev.fields.get(&1) == Some(&c.to_value())
+                && let Some(Value::Bytes(reason)) = ev.fields.get(&3)
+            {
+                println!(
+                    "DIAGNOSTIC {which} {now} {} {:?}",
+                    String::from_utf8_lossy(reason),
+                    ev.fields.get(&4)
+                );
+            }
+            if ev.name.as_str() == GRIPS && ev.fields.get(&1) == Some(&c.to_value()) {
+                let h = Holds::read(&Value::Map(ev.fields.clone())).unwrap();
+                println!("GRIP {which} {} {} {}", h.since, h.phase, h.holds.len());
+                if h.phase == "souls:released" {
+                    releases += 1;
+                }
+            }
+        }
+    }
+    if let Some(id) = kept {
+        let answers = final_answers(&k.w, id);
+        println!(
+            "RECEIPTS {which} {} {:?}",
+            answers.len(),
+            answers.iter().map(|a| a.kind).collect::<Vec<_>>()
+        );
+        assert_eq!(answers.len(), 1);
+        assert_eq!(answers[0].kind, 1);
+    }
+    let (members, hands, landed, _) = previous.unwrap();
+    assert!(landed && releases == 1 && !members[actor] && !hands.iter().any(|v| *v));
+    assert!(members[if actor == 1 { 3 } else { 1 }]);
+}
