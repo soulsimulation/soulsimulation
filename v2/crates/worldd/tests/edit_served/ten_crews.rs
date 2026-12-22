@@ -125,7 +125,7 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
         1
     };
     let target = usize::from(std::env::var("END").as_deref() == Ok("positive"));
-    let initial = std::env::var("CLEAR_AT").as_deref() == Ok("0");
+    let open_at_start = std::env::var("CLEAR_AT").as_deref() == Ok("0");
     let mut blocks = Vec::new();
     let mut coords = Vec::new();
     let mut others: Vec<(Id, Id)> = Vec::new();
@@ -158,7 +158,7 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
             (block, dx - 2_267, dz - 1_924),
             (block, dx + 2_267, dz - 1_924),
         ] {
-            if initial && n == 0 && x == [dx - 2267, dx + 2267][target] {
+            if open_at_start && n == 0 && x == [dx - 2267, dx + 2267][target] {
                 continue;
             }
             let mut op = ground(kind, x, z);
@@ -173,7 +173,7 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
         let mut pair = Vec::new();
         let staged = served_copy(&w).0;
         for (i, x) in [dx - 2267, dx + 2267].into_iter().enumerate() {
-            if initial && n == 0 && i == target {
+            if open_at_start && n == 0 && i == target {
                 continue;
             }
             let id = ids[&(joist + 1 + pair.len() as u64)];
@@ -255,7 +255,7 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
     let mut waits: Vec<Option<i64>> = vec![None; crews];
     let mut said: Vec<Vec<String>> = vec![Vec::new(); crews];
     let mut done = None;
-    let mut cleared = initial.then_some(from);
+    let mut cleared = open_at_start.then_some(from);
     let mut seat = None;
     eprintln!(
         "CHECK blocks {:?}",
