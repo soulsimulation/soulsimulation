@@ -8331,7 +8331,8 @@ impl Clock {
             // each walk said as its step once it is under way.
             let mut joins = e.member_joins(&todo);
             let regular = todo.len();
-            e.member_builds(
+            let from = self.measures.as_ref().map(|_| measures::worked_us());
+            let builds = e.member_builds(
                 self.replica.tree(),
                 &self.engine_acts,
                 b,
@@ -8346,6 +8347,22 @@ impl Clock {
                 },
                 &place_walks,
             );
+            if let (Some(m), Some(from), true) = (&self.measures, from, builds) {
+                let used = measures::worked_us().saturating_sub(from);
+                m.builds.record(used);
+                if m.test_turns.get().is_none() {
+                    eprintln!("BUILD_CPU {used}");
+                }
+                if let Some(turns) = m.test_turns.get()
+                    && let Some(crew) = e.build_turn(now)
+                {
+                    let mut turns = turns.lock().expect("test turns");
+                    // More than all 3000 ticks of the test. A delayed reader
+                    // must fail the test rather than drop a turn silently.
+                    assert!(turns.len() < 4096, "test turn buffer full");
+                    turns.push((now, crew));
+                }
+            }
             let (mut taken, walked) = b.take_places_facing(&todo, &joins, |crew, body, join| {
                 e.leads_held_walk(self.replica.tree(), crew, body, join)
             });
@@ -12754,6 +12771,13 @@ pub fn start<S: Storage + 'static>(
         .spawn(move || print_audit(audit_in))
         .map_err(io)?;
     let measures = cfg.measures.then(|| Arc::new(Measures::default()));
+    if let Some(m) = &measures
+        && cfg.lockstep
+        && std::env::var_os("WORLDD_TEST_CLOCK").is_some_and(|v| v == "1")
+        && std::env::var_os("WORLDD_TEST_BUILD_TURNS").is_some_and(|v| v == "1")
+    {
+        m.test_turns.get_or_init(Default::default);
+    }
     if let (Some(m), Some(c)) = (&measures, &checkpoints) {
         let _ = m.checkpoints.set(c.progress());
     }
