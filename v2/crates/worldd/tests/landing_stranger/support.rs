@@ -109,6 +109,16 @@ fn serve_with(w: &Seeded, socket: &Path, bucket: Option<&Path>) -> Served {
 }
 
 fn serve_env(w: &Seeded, socket: &Path, bucket: Option<&Path>, envs: &[(&str, &str)]) -> Served {
+    serve_options(w, socket, bucket, envs, &[])
+}
+
+fn serve_options(
+    w: &Seeded,
+    socket: &Path,
+    bucket: Option<&Path>,
+    envs: &[(&str, &str)],
+    options: &[&str],
+) -> Served {
     let mut command = Command::new(env!("CARGO_BIN_EXE_worldd"));
     command.envs(envs.iter().copied());
     command
@@ -119,7 +129,8 @@ fn serve_env(w: &Seeded, socket: &Path, bucket: Option<&Path>, envs: &[(&str, &s
         .args(["serve", "--dir"])
         .arg(&w.dir)
         .arg("--socket")
-        .arg(socket);
+        .arg(socket)
+        .args(options);
     if let Some(bucket) = bucket {
         command
             .arg("--store")
@@ -534,8 +545,12 @@ fn where_is(w: &Seeded, id: Id) -> (Option<Id>, Option<u64>, Vec3) {
 fn axes_of(w: &Seeded, id: Id) -> (Vec3, Vec3, Vec3) {
     let (copy, _) = served_copy(w);
     let t = copy.tree();
-    let x = sim::ground::scene::xform_to(t, t.handle(id).expect("the node"), t.handle(w.ground).unwrap())
-        .expect("on the ground");
+    let x = sim::ground::scene::xform_to(
+        t,
+        t.handle(id).expect("the node"),
+        t.handle(w.ground).unwrap(),
+    )
+    .expect("on the ground");
     let axis = |v: Vec3| x.rot.rotate(v).expect("a turn");
     (x.pos, axis(Vec3::new(M, 0, 0)), axis(Vec3::new(0, 0, M)))
 }
