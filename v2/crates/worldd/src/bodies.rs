@@ -326,6 +326,8 @@ pub struct Bodies {
     /// #9074: the world's body catalogue as a too-narrow answer names it, each preset's name and class (none: the world
     /// was not given one, and the answer keeps sim's own words).
     presets: Option<Vec<(String, Size)>>,
+    /// Larger preset classes, so sending a walk never scans the catalogue.
+    preset_classes: BTreeSet<Size>,
     /// #8354: the parts whose drawn turn is not over, as the forms last saw them ([`crate::swing::Turning`]): a walk is
     /// not sent to end in one.
     pub turning: Arc<Vec<(crate::swing::Swung, Micros)>>,
@@ -709,6 +711,7 @@ impl Bodies {
         })?;
         Ok(Bodies {
             presets: None,
+            preset_classes: BTreeSet::new(),
             turning: Arc::default(),
             planner,
             wait: None,
@@ -2055,13 +2058,7 @@ impl Bodies {
         for (body, _, order) in &w.places {
             let size = self.town.size_of(body.id);
             if size > Size::Standard && self.walked_to.contains_key(order) {
-                let classes = self
-                    .presets
-                    .iter()
-                    .flatten()
-                    .map(|(_, s)| *s)
-                    .filter(|s| *s > Size::Standard && *s < size)
-                    .collect();
+                let classes = self.preset_classes.range(..size).copied().collect();
                 w.narrow.insert(
                     *order,
                     sim::planner::NarrowAsk {
@@ -2633,12 +2630,16 @@ impl Bodies {
     /// #9074: the world's body catalogue, each preset's name and class, for a too-narrow answer's next step
     /// ([`wear_step`]). An earlier revision (`<preset>@<k>`) is left out: its preset's own name is the one worn.
     pub fn set_presets(&mut self, presets: impl IntoIterator<Item = (String, Size)>) {
-        self.presets = Some(
-            presets
-                .into_iter()
-                .filter(|(name, _)| !name.contains('@'))
-                .collect(),
-        );
+        let current: Vec<_> = presets
+            .into_iter()
+            .filter(|(name, _)| !name.contains('@'))
+            .collect();
+        self.preset_classes = current
+            .iter()
+            .map(|(_, size)| *size)
+            .filter(|&size| size > Size::Standard)
+            .collect();
+        self.presets = Some(current);
     }
 
     /// What walk `id` of `body`, refused a place to stand by `name`, answers (#5582): what keeps it from one, and what

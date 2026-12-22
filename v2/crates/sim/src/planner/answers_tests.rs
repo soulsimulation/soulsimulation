@@ -425,7 +425,7 @@ fn i9337_width_evidence_expires_with_the_place_and_the_walk() {
 }
 
 #[test]
-fn i9337_a_reachable_but_occupied_goal_gets_no_width_advice() {
+fn i9337_a_reachable_goal_gets_no_width_advice() {
     let mut t = town();
     t.prepare_classes([Size::Medium]).unwrap();
     let a = stand(&t, id(10), Vec3::ZERO);
