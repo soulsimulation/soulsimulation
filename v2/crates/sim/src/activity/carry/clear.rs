@@ -231,6 +231,46 @@ pub fn arc_excess(a: Quat, b: Quat, radius: i128) -> i128 {
     (radius * (norm - cos.abs() + 16 * i128::from(UNIT)) + norm - 1) / norm
 }
 
+// Compare with the closest point on each hull edge without rounding it
+// back to a whole micron. Relative coordinates below 2^31 keep a cross
+// product below 2^63. Its square and (radius * length)^2 fit in i128.
+fn clears_radius(points: impl Iterator<Item = Xz>, feet: Xz, radius: i64) -> Option<bool> {
+    if !(0..1 << 30).contains(&radius) {
+        return None;
+    }
+    let mut q = Vec::new();
+    for [x, z] in points {
+        let d = [x.checked_sub(feet[0])?, z.checked_sub(feet[1])?];
+        if d.iter().any(|x| x.unsigned_abs() >= 1 << 31) {
+            return None;
+        }
+        q.push(d);
+    }
+    let polygon = hull(q);
+    let r2 = i128::from(radius).pow(2);
+    let mut outside = polygon.len() < 3;
+    for (a, b) in polygon.iter().zip(polygon.iter().cycle().skip(1)) {
+        let [x, z] = a.map(i128::from);
+        let [u, v] = b.map(i128::from);
+        let (dx, dz) = (u - x, v - z);
+        let cross = x * v - z * u;
+        outside |= cross < 0;
+        let t = -x * dx - z * dz;
+        let len = dx * dx + dz * dz;
+        let inside = if t <= 0 {
+            x * x + z * z < r2
+        } else if t >= len {
+            u * u + v * v < r2
+        } else {
+            cross * cross < r2 * len
+        };
+        if inside {
+            return Some(false);
+        }
+    }
+    Some(!polygon.is_empty() && outside)
+}
+
 // Once clear, guard the space between readings too. In the holder's
 // frame a straight translation sweeps the convex hull of both boxes.
 // A turning corner can also bow outside its chord. Use four times
@@ -250,6 +290,11 @@ fn swept_clear(
             radius =
                 radius.max(i128::from(v.x).abs() + i128::from(v.y).abs() + i128::from(v.z).abs());
         }
+        // For aligned unit endpoints a,b, v=(1-t)a+tb. Rotation's
+        // quadratic numerator Q(v) differs from the linear chord
+        // by -t(1-t)Q(a-b). Dividing by |v|² adds at most the same
+        // norm again, so the bow is at most (1-a.b) times radius.
+        // Allow also for the rounded substep poses and transforms.
         pad = i64::try_from(4 * arc_excess(from.1, to.1, radius) + 8).ok()?;
     }
     let all = || a.iter().chain(&b);
@@ -258,8 +303,11 @@ fn swept_clear(
     {
         return Some(true);
     }
-    let polygon = hull(all().map(|p| [p.x, p.z]).collect());
-    Some(outside(&polygon, [holder.feet.x, holder.feet.z]) >= holder.radius + pad)
+    clears_radius(
+        all().map(|p| [p.x, p.z]),
+        [holder.feet.x, holder.feet.z],
+        holder.radius.checked_add(pad)?,
+    )
 }
 
 /// A step of an already held box, read relative to each carrier's
@@ -323,6 +371,30 @@ mod tests {
     /// B9's 2 m board, 0.3 m wide, lying along x at the origin.
     fn node(x: i64, y: i64, z: i64) -> (Vec3, Quat) {
         (Vec3::new(x, y, z), Quat::IDENTITY)
+    }
+
+    #[test]
+    fn i9422_a_diagonal_tangent_and_a_submicron_intrusion() {
+        let clear = |points: [Xz; 2]| clears_radius(points.into_iter(), [0, 0], 280_000);
+        assert_eq!(clear([[128_000, 254_000], [208_000, 194_000]]), Some(true));
+        // Closest approach 279999 + 9/13 microns.
+        assert_eq!(clear([[-12_408, 308_503], [227_592, 208_503]]), Some(false));
+        assert_eq!(clear([[227_592, 208_503], [-12_408, 308_503]]), Some(false));
+        assert_eq!(clear([[i64::MAX, 0], [0, i64::MIN]]), None);
+        assert_eq!(
+            clears_radius(
+                [
+                    [-500_000, -500_000],
+                    [500_000, -500_000],
+                    [500_000, 500_000],
+                    [-500_000, 500_000]
+                ]
+                .into_iter(),
+                [0, 0],
+                280_000
+            ),
+            Some(false)
+        );
     }
 
     #[test]
