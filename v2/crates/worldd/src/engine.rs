@@ -7344,6 +7344,9 @@ impl Engine {
             });
         if (supported.is_some() || interrupted) && !last {
             if interrupted {
+                if let Some(k) = self.carries.get_mut(&activity) {
+                    k.sides.retain(|(id, _)| *id != body);
+                }
                 // A new judgment must account for the former carrier as
                 // a possible bystander. An old reply matches only its own
                 // request, including its exact holders and effects.
@@ -7502,7 +7505,29 @@ impl Engine {
         if last && carry.lowering() {
             let t0 = carry.hoist.map_or(now, |h| h.t0);
             self.fixed.remove(&carry.ground);
+            let old=carry.hoist.unwrap();
             let found = self.retirement_rest(c, tree, &mut carry, now, retiring, was_lowering);
+            let h=carry.hoist.unwrap();
+            let n=tree.node(tree.handle(carry.board).unwrap()).unwrap();
+            let slot=n.place().unwrap();
+            let from=replica::kinds::solid::now(n.fields(),old.at.0.plus(old.at.1.rotate(slot.position).unwrap()).unwrap(),old.at.1.then(slot.orientation).unwrap()).unwrap();
+            eprintln!("CHECK bystanders {:?}",c.ids().map(|id|(id.counter(),c.body(id).unwrap().pose.position)).collect::<Vec<_>>());
+            let actual=replica::kinds::solid::now(n.fields(),h.rest.1,h.rest.2).unwrap();
+            let mut sweep=Vec::new();
+            for (before,after) in from.iter().zip(&actual){
+                let mut both=after.clone();
+                let pts=before.ring.into_iter().chain(after.ring.into_iter()).collect::<Vec<_>>();
+                let x0=pts.iter().map(|p|p[0]).min().unwrap();
+                let x1=pts.iter().map(|p|p[0]).max().unwrap();
+                let z0=pts.iter().map(|p|p[1]).min().unwrap();
+                let z1=pts.iter().map(|p|p[1]).max().unwrap();
+                both.ring=[[x0,z0],[x1,z0],[x1,z1],[x0,z1]];
+                both.y0=both.y0.min(before.y0);both.y1=both.y1.max(before.y1);
+                sweep.push(both);
+            }
+            let scan=|solids:&[replica::kinds::solid::Solid]|crate::setdown::descent_blockers(tree,(&self.entries,now),c,carry.ground,solids,0).unwrap().iter().map(|i|i.counter()).collect::<Vec<_>>();
+            eprintln!("CHECK final {now} last {} old {:?} dest {:?} found {:?} support {:?} blocked {:?} to {:?} swept {:?}",body.counter(),old.at.0,h.rest.1,found,carry.descent_change(&fixed_seated(tree,&self.loads,carry.ground).unwrap().0),scan(&from),scan(&actual),scan(&sweep));
+            eprintln!("CHECK solids {now} last {} {:?} -> {:?} feet {:?}",body.counter(),from,actual,c.body(body).map(|b|b.pose.position));
             self.probes.remove(&activity);
             let rest = found.map(|r| r.0);
             if rest != Some([0, 0]) {
@@ -8201,23 +8226,23 @@ impl Engine {
                     lower.push(*activity);
                     continue;
                 }
-                // A surviving grip can keep an interrupted return while
-                // the site is blocked. Only recheck the original vertical
-                // track, never give a reduced crew a walking or lift order.
-                if self.waiting_at_pickup(carry)
-                    && self
-                        .activities
-                        .members(*activity)
-                        .is_some_and(|m| !m.is_empty())
-                {
-                    again.push(*activity);
-                    continue;
-                }
                 let carriers = self
                     .activities
                     .members(*activity)
                     .map(|m| m.iter().map(|m| m.body).collect::<Vec<_>>());
                 let (f, k) = match carriers.as_deref() {
+                    // A single survivor may only keep the checked
+                    // emergency return. Never promote a side to an end
+                    // or authorize another lift or walk.
+                    Some([sole])
+                        if self.waiting_at_pickup(carry)
+                            && self.activities.holder(*sole) == Some(*activity)
+                            && stands_on(tr, c, carry.ground, *sole).is_ok()
+                            && carry.sides.iter().all(|(b, _)| b == sole) =>
+                    {
+                        again.push(*activity);
+                        continue;
+                    }
                     Some([f, k, ..]) => (*f, *k),
                     _ => {
                         gone.push(*activity);

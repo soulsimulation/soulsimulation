@@ -349,6 +349,8 @@ fn i9419_before_me_last() {waits("member-wait-before-last-lift-held",Some((Block
 #[test]
 fn i9419_before_me_gone() {waits("member-wait-before-gone-lift-held",Some((Blocker::Lift,NOWHERE)));}
 #[test]
+fn i9419_before_sh_side() {waits("shade-before-side-lift-held",Some((Blocker::Lift,NOWHERE)));}
+#[test]
 fn i9419_before_sh_retire() {waits("shade-before-retire-lift-held",Some((Blocker::Lift,NOWHERE)));}
 #[test]
 fn i9419_before_sh_last() {waits("shade-before-last-lift-held",Some((Blocker::Lift,NOWHERE)));}
@@ -1085,7 +1087,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
 
         if tag.contains("-before-") {
             let away=tag.contains("-gone-");
-            let gone=initial.holds[0].body;
+            let gone=if tag.contains("-side-"){initial.holds.last().unwrap().body}else{initial.holds[0].body};
             let k=bodies.iter().position(|x|*x==gone).unwrap();
             let report=|label:&str|{
                 let (world,_)=served_copy(&w);
@@ -1113,6 +1115,17 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 assert_eq!(reply.kind,1,"{reply:?}");
             }
             report("removed");
+            let current=worldd::engine::holds_on(served_copy(&w).0.tree(),child).unwrap();
+            let mut expected=initial.holds.clone();
+            expected.retain(|g|g.body!=gone);
+            assert_eq!(current.holds,expected);
+            for h in &expected {
+                let binding=sim::slots::hands::on_load(served_copy(&w).0.tree(),h.body).unwrap();
+                assert_eq!(binding.activity,child);
+                assert_eq!(binding.load,stock);
+                assert_eq!(binding.hands,h.needs());
+            }
+            eprintln!("CHECK hands {tag} {}",current.holds.len());
             if tag.contains("-last-"){
                 for h in initial.holds.iter().skip(1){
                     let hand=&mut crew[bodies.iter().position(|x|*x==h.body).unwrap()];

@@ -5156,7 +5156,7 @@ impl Clock {
                 engine.resting_geometry(&tree, at)
             })();
             match geometry {
-                Ok(effects) => r.effects.extend(effects),
+                Ok(effects) => {if r.step==Step::Probe {eprintln!("CHECK extras {}",effects.len());}r.effects.extend(effects)},
                 Err(reason) => {
                     self.seated.push((r, Err(reason.into())));
                     continue;
