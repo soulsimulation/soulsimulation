@@ -162,6 +162,7 @@ impl Followers {
                 continue;
             }
             let mut input = pair.input;
+            eprintln!("PROPOSE {:?} {:?}",pair.input.velocity,pair.pace(r,joint,walks,refused));
             if unique && let Some(v) = pair.pace(r, joint, walks, refused) {
                 input.velocity = v;
             }
@@ -173,6 +174,7 @@ impl Followers {
         for (_, refusal) in r.guard_order_inputs(town, &followers, &mut staged) {
             eprintln!("standing follow input refused: {refusal}");
         }
+        eprintln!("GUARDED {:?}",staged.controls);
         let failed = hand_on(&staged, &mut r.controller);
         staged
             .controls
