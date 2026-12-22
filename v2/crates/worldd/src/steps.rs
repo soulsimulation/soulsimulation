@@ -4339,12 +4339,36 @@ mod station_tests {
     fn i9379_side_places_expire_on_either_join_the_seat_or_the_map() {
         // The turning fixture supplies a real slotted part, ground, two
         // joins and controller positions. An approach remembers all four.
-        let (e, tree, c, mut a) = super::super::turning::support_tests::fixture(None, 400_000);
+        let (e, mut tree, c, mut a) = super::super::turning::support_tests::fixture(None, 400_000);
         let crew = a.target.unwrap();
         let k = &e.carries[&crew];
         let mut hands = e.activities.members(crew).unwrap().to_vec();
         let h = tree.handle(k.board).unwrap();
         let g = tree.handle(k.ground).unwrap();
+        // The plain carry fixture has no installed plan's slot points.
+        // Give this slot an origin just as the scene records one for a plan.
+        let row = [sim::activity::carry::SLOT, 0, 0, 0].map(Value::Uint);
+        let point = crate::carrier::set(
+            crew,
+            sim::ground::scene::F_SLOTS,
+            Value::Array(vec![Value::Array(row.to_vec())]),
+        );
+        let mut effect = crate::carrier::entry(
+            &tree,
+            crew,
+            vec![point],
+            5_000_000,
+            Cause::World,
+            Actor::World,
+        )
+        .unwrap();
+        effect.envelope.sequence = tree.next();
+        let v = Value::Map(BTreeMap::from([
+            (1, Value::Bytes(e.header.hash().to_bytes())),
+            (2, Value::Array(vec![effect.to_value()])),
+        ]));
+        let part = replica::effects::Part::read(&replica::encode::encode(&v).unwrap()).unwrap();
+        tree.apply(&e.header, &part).unwrap();
         let w = sim::ground::scene::xform_to(&tree, h, g).unwrap();
         let joins = [0, 1].map(|i| (hands[i].body, hands[i].intent));
         let mut feet = joins.map(|(b, _)| (b, stands(&c, b).unwrap().1));
