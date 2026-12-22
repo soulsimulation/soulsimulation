@@ -2568,8 +2568,14 @@ fn i9363_a_sheet_made_private_cancels_the_clearance() {
     crossed_decks("sheet-private", false, CrossingCase::Private);
 }
 
+#[test]
+fn i9363_an_occupied_exit_waits_for_room() {
+    crossed_decks("sheet-closed", false, CrossingCase::Closed);
+}
+
 #[derive(Clone, Copy)]
 enum CrossingCase {
+    Closed,
     Private,
     Work,
     Leave,
@@ -2603,7 +2609,11 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
     let w = seed_entries(
         &d,
         &testworld::generate(1, 0).unwrap().text,
-        5,
+        if matches!(case, CrossingCase::Closed) {
+            7
+        } else {
+            5
+        },
         (x / 1000 - 4, z / 1000 - 5),
         Some(&entries),
     );
@@ -2661,6 +2671,8 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
         (3880, -1151),
         (1583, -95),
         (-10000, -4000),
+        (2043, 365),
+        (1123, -555),
     ]) {
         hand.walk_to(w.ground, Vec3::new((x + dx) * 1000, 0, (z + dz) * 1000));
         let got = socket_end(&mut hand.s);
@@ -2729,6 +2741,27 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
         }
         out
     };
+    if matches!(case, CrossingCase::Closed) {
+        pass(&w, Duration::from_secs(4));
+        eprintln!(
+            "closed: {:?} {:?} steps {:?} stood {stood:?} bodies {:?}",
+            said_on(&w, builds[0]),
+            said_on(&w, builds[1]),
+            steps(before),
+            bodies.iter().map(|b| body_at(&w, *b)).collect::<Vec<_>>()
+        );
+        assert!(steps(before).is_empty());
+        assert_eq!(body_at(&w, worker), stood);
+        assert_eq!(said_on(&w, builds[0]).unwrap().body, Some(worker));
+        assert_eq!(said_on(&w, builds[1]).unwrap(), occupied);
+        for (i, dz) in [(5, 5_000), (6, -5_000)] {
+            hands[i].walk_to(w.ground, Vec3::new((x + 1583) * 1000, 0, (z + dz) * 1000));
+            assert_eq!(socket_end(&mut hands[i].s).kind, 1);
+        }
+        pass(&w, Duration::from_secs(15));
+        assert_eq!(in_slot(served_copy(&w).0.tree(), ids[&1], 8), Some(ids[&8]));
+        return;
+    }
     if !matches!(case, CrossingCase::Leave) {
         pass(&w, Duration::from_secs(1));
         let sent = steps(before);
@@ -2829,6 +2862,18 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
             pass(&w, Duration::from_secs(2));
             assert!(steps(since).is_empty());
             assert_eq!(body_at(&w, worker), here);
+            let got = hands[3].act("activity:join", builds[1], BTreeMap::new());
+            assert_eq!(got.kind, 1, "{got:?}");
+            pass(&w, Duration::from_secs(65));
+            eprintln!(
+                "resume: {:?} {:?}",
+                said_on(&w, builds[0]),
+                said_on(&w, builds[1])
+            );
+            assert_eq!(
+                in_slot(served_copy(&w).0.tree(), ids[&2], 13),
+                Some(ids[&13])
+            );
             return;
         }
     }
