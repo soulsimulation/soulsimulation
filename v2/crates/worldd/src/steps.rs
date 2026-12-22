@@ -770,6 +770,64 @@ impl LeaveWalk {
     }
 }
 
+#[test]
+fn i9340_a_lost_or_cancelled_leave_route_cannot_authorize_an_unchecked_walk() {
+    let (mut e, tree, c, act) =
+        super::turning::support_tests::board_fixture(None, 400_000, 0, 0, true, false);
+    let crew = act.target.unwrap();
+    let carry = &e.carries[&crew];
+    let ground = carry.ground;
+    let owner = (carry.board, ground, act.id, act.id);
+    let from = (Vec3::new(1_500_000, 0, 0), Vec3::new(-1_500_000, 0, 0));
+    let to = (
+        Vec3::new(1_500_000, 0, 500_000),
+        Vec3::new(-1_500_000, 0, 500_000),
+    );
+    let ask = |e: &mut Engine| {
+        e.kept_leaves.insert(act.id);
+        e.leave_walks.insert(
+            crew,
+            LeaveWalk {
+                intent: act.id,
+                owner,
+                goal: Some(to),
+                since: 0,
+                next: 0,
+                grips: Vec::new(),
+            },
+        );
+        e.ask_lay_way(&tree, &c, crew, from, to).unwrap();
+        e.ways_asked().pop().unwrap()
+    };
+    let lost = ask(&mut e);
+    e.lay_ways_gone();
+    assert!(e.lay_way_back(&lost, Ok(None)));
+    assert_eq!(
+        e.lay_ways[&crew]
+            .way
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap_err()
+            .name,
+        "carry-way-off"
+    );
+    let cancelled = ask(&mut e);
+    e.kept_leave_ended(&tree, act.id, 10_000_000);
+    assert!(!e.lay_ways.contains_key(&crew));
+    assert!(!e.leave_walks.contains_key(&crew));
+    let fresh = ask(&mut e);
+    assert!(e.lay_way_back(&cancelled, Ok(None)));
+    assert!(e.lay_ways[&crew].way.is_none());
+    let stops = vec![(fresh.to, fresh.back_to.unwrap())];
+    assert!(e.lay_way_back(&fresh, Ok(Some(stops.clone()))));
+    e.lay_ways_gone();
+    assert_eq!(
+        e.lay_ways[&crew].way.as_ref().unwrap().as_ref().unwrap(),
+        &Some(stops)
+    );
+}
+
 /// How far beyond the room a carried part's way takes a Soul that left its crew steps clear of it (#9201), µm.
 const STEP_CLEAR_MORE: i64 = 300_000;
 /// How far that Soul stands off a place of the build and off the length of a loose part a crew may take next, µm:
@@ -5640,8 +5698,17 @@ impl Engine {
             } else if now - state.since >= LED_SAID
                 || way.as_ref().is_none_or(|w| matches!(w.way, Some(Err(_))))
             {
+                let lost = way
+                    .and_then(|w| w.way.as_ref()?.as_ref().err())
+                    .filter(|r| r.name == "carry-way-off")
+                    .cloned();
                 state.goal = None;
                 state.since = now;
+                if let Some(why) = lost {
+                    // The worker cannot come back on this clock. Retain
+                    // the refusal while the direct rest is retried.
+                    return Err(why);
+                }
                 self.lay_ways.remove(&crew);
                 return Err(wait());
             } else if let Some(way) = way.filter(|w| w.way.is_some()) {
@@ -5696,6 +5763,7 @@ impl Engine {
         ) {
             Ok(()) => {
                 self.leave_walks.remove(&crew);
+                self.lay_ways.remove(&crew);
                 return Ok(None);
             }
             Err(r)
@@ -5708,6 +5776,11 @@ impl Engine {
             }
             Err(r) => return Err(r),
         };
+        if let Some(Err(why)) = self.lay_ways.get(&crew).and_then(|w| w.way.as_ref())
+            && why.name == "carry-way-off"
+        {
+            return Err(why.clone());
+        }
         let carry = self.carries.get(&crew).ok_or_else(wait)?;
         let c = &b.runner.controller;
         let fixed = Fixed::of(tree, ground).map_err(|_| wait())?;

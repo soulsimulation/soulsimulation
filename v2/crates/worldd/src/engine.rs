@@ -4221,6 +4221,7 @@ impl Engine {
         };
         if let Some(l) = self.lay_ways.get_mut(&ask.intent)
             && l.to == (ask.to, back)
+            && (l.way.is_none() || !self.leave_walks.contains_key(&ask.intent))
             && l.asked.ptr_eq(&Arc::downgrade(&ask.fixed))
         {
             l.way = Some(way);
@@ -4228,10 +4229,20 @@ impl Engine {
         true
     }
 
-    /// The way thread ended: a crew still waiting for its way goes straight.
+    /// The ordinary trip to the pile keeps its fallback. A departure
+    /// needs a checked route. Losing its checker cannot admit a walk.
     pub fn lay_ways_gone(&mut self) {
-        for l in self.lay_ways.values_mut() {
-            l.way.get_or_insert(Ok(None));
+        for (crew, l) in &mut self.lay_ways {
+            l.way.get_or_insert_with(|| {
+                if self.leave_walks.contains_key(crew) {
+                    Err(refusal(
+                        "carry-way-off",
+                        "the world cannot check a route to a supported rest. Clear the ground under the part or cancel the leave",
+                    ))
+                } else {
+                    Ok(None)
+                }
+            });
         }
     }
 
