@@ -2642,6 +2642,7 @@ fn i9352_a_restarted_slide_keeps_the_receiver_through_transfer() {
     k.s.child.kill().unwrap();
     k.s.child.wait().unwrap();
     let mut one = false;
+    let mut phases = Vec::new();
     let mut released = false;
     for part in logged_all(&k.w).into_iter().skip(first) {
         if !part.effects.is_empty() {
@@ -2650,6 +2651,7 @@ fn i9352_a_restarted_slide_keeps_the_receiver_through_transfer() {
         for event in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
             if event.name.as_str() == GRIPS && event.fields.get(&1) == Some(&c.to_value()) {
                 holds = Holds::read(&Value::Map(event.fields.clone())).unwrap();
+                phases.push(holds.phase.clone());
             }
         }
         if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
@@ -2729,4 +2731,5 @@ fn i9352_a_restarted_slide_keeps_the_receiver_through_transfer() {
         }
     }
     assert!(one && released);
+    assert_eq!(phases, ["souls:supported-return", "souls:released"]);
 }

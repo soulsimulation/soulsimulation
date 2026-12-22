@@ -11004,49 +11004,81 @@ impl Engine {
         shift: i64,
         crew: Option<(&Controller, &Slots)>,
     ) -> R<Option<Holds>> {
+        let Some(mut active) = holds_on(live, carry.activity) else {
+            return Ok(None);
+        };
+        // A second restart sees only the latest grips. A sole hand on the
+        // original feed (#9361) and a sole hand left by this operation have
+        // different obligations. A refused put's RETURN is unrelated.
+        let reduced = active.phase == grips::SUPPORTED_RETURN;
+        if !reduced && (active.phase != grips::CARRY || active.holds.len() < 2) {
+            return Ok(None);
+        }
+        let unavailable = || {
+            if reduced {
+                Err(refusal(
+                    crate::held_way::UNHELD,
+                    "the slide needs support and a hand in reach",
+                ))
+            } else {
+                // No proven reduction. Leave the original recovery alone.
+                Ok(None)
+            }
+        };
         let Some(h) = carry.hoist.filter(|h| {
             h.phase == sim::activity::carry::Phase::Release("souls:world-restarted")
                 && h.from.0.y == h.to.0.y
                 && h.from.1 == h.to.1
-                && h.from.0 != h.to.0
+                && (h.from.0 != h.to.0 || reduced)
         }) else {
-            return Ok(None);
+            return unavailable();
         };
-        let blocked = || {
-            refusal(
-                crate::held_way::UNHELD,
-                "the slide needs support and a hand in reach",
-            )
+        let Some((controller, slots)) = crew else {
+            return unavailable();
         };
-        let (controller, slots) = crew.ok_or_else(blocked)?;
-        let mut active = holds_on(live, carry.activity).ok_or_else(blocked)?;
         if self.crew_ground(live, carry.activity) != Some(carry.ground)
             || active.load != carry.board
-            || active.phase == grips::RELEASED
+            || active.until.is_some()
             || shift != 0
         {
-            return Err(blocked());
+            return unavailable();
         }
         let contacts = self.reaches_of(live, controller, slots, carry.activity, &active);
-        let n = active.holds.len();
+        let mut seen = BTreeSet::new();
         let mut kept = BTreeSet::new();
-        active.holds.retain(|g| {
-            sim::slots::hands::on_load(live, g.body)
-                .is_some_and(|bound| bound.activity == carry.activity && bound.load == carry.board)
-                && contacts.iter().any(|contact| {
-                    contact.body == g.body
-                        && [h.at, h.to]
-                            .into_iter()
-                            .all(|pose| crate::assembly::out_of_reach(&[*contact], pose).is_ok())
+        for g in &active.holds {
+            let Some(contact) = contacts.iter().find(|contact| contact.body == g.body) else {
+                return unavailable();
+            };
+            if !seen.insert(g.body)
+                || !sim::slots::hands::on_load(live, g.body).is_some_and(|bound| {
+                    bound.activity == carry.activity && bound.load == carry.board
                 })
-                && kept.insert(g.body)
-        });
-        if !crate::held_way::enough(kept.len(), carry.load.crew as usize, || {
-            carry.bears_while_sliding(fixed).unwrap_or(false)
-        }) {
-            return Err(blocked());
+                || crate::assembly::out_of_reach(&[*contact], h.at).is_err()
+            {
+                return unavailable();
+            }
+            if crate::assembly::out_of_reach(&[*contact], h.to).is_ok() {
+                kept.insert(g.body);
+            }
         }
-        Ok((n != kept.len()).then_some(active))
+        if !reduced && kept.len() == seen.len() {
+            return Ok(None);
+        }
+        let bears = carry.bears_while_sliding(fixed).unwrap_or(false);
+        if !bears || !crate::held_way::enough(kept.len(), carry.load.crew as usize, || bears) {
+            return unavailable();
+        }
+        if reduced {
+            return if kept == seen {
+                Ok(None)
+            } else {
+                unavailable()
+            };
+        }
+        active.holds.retain(|g| kept.contains(&g.body));
+        active.phase = grips::SUPPORTED_RETURN.to_owned();
+        Ok(Some(active))
     }
 
     /// Recheck a prepared end against the ground at the write, including
