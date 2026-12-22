@@ -4728,7 +4728,12 @@ impl Engine {
                 let joined = self
                     .follower_join(&tree, a.body, a.soul)
                     .is_some_and(|(id, _)| id == activity);
-                let left = self.leave_member(&mut tree, c, ask, a.body, activity);
+                // #9354: the clock can still be judging or lowering an ordinary
+                // carry after a member goes. Publish the change with the leave
+                // so a refused or parked leave never loses a hand.
+                let left = self
+                    .departing_grip(&mut tree, activity, a.body, ask)
+                    .and_then(|()| self.leave_member(&mut tree, c, ask, a.body, activity));
                 if let Err(r) = left {
                     self.activities.stream.truncate(said);
                     // The fifth order: a holder whose part would stand held by too few (B18) is not refused. Its leave
@@ -6736,6 +6741,33 @@ impl Engine {
             );
         }
         self.waiting_said.insert(activity, in_way);
+    }
+
+    /// A joined child has its own checkpoint. A spare side already
+    /// relinquished its grip in `carrier_leaves`. Release at rest keeps
+    /// the last assignments, so only edit an active carry here.
+    fn departing_grip(&mut self, tree: &mut Tree, activity: Id, body: Id, ask: Ask) -> R<()> {
+        if let Some(carry) = self.carries.get(&activity)
+            && steps::member_parent(tree, activity).is_none()
+            && self
+                .activities
+                .members(activity)
+                .is_some_and(|ms| ms.iter().any(|m| m.body == body && m.soul == ask.soul))
+            && let Some(mut g) = holds_on(tree, activity)
+            && g.load == carry.board
+            && g.phase != grips::RELEASED
+            && g.of(body).is_some()
+        {
+            g.holds.retain(|h| h.body != body);
+            self.activities.next = tree.next();
+            self.activities.carry_grips(
+                tree,
+                activity,
+                &g,
+                (ask.at, Actor::Soul(ask.soul), Cause::Intent(ask.intent)),
+            )?;
+        }
+        Ok(())
     }
 
     /// Carrier `body` leaves `activity` (a leave, or its retire), for `by`'s intent and Soul, before the leave is
