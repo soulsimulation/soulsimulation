@@ -18,6 +18,16 @@ struct Waiting {
     retry: Micros,
     notice: Micros,
     asked: Option<Micros>,
+    obstruction_said: bool,
+}
+
+impl Waiting {
+    fn delayed_obstruction(&self, now: Micros, pending: bool, blocked: bool) -> bool {
+        pending
+            && blocked
+            && !self.obstruction_said
+            && self.asked.is_some_and(|start| now - start >= 10_000_000)
+    }
 }
 
 struct Descent {
@@ -35,6 +45,12 @@ fn blocked() -> Refusal {
 }
 
 impl Departures {
+    pub(in crate::engine) fn obstruction_said(&mut self, id: Id) {
+        if let Some(w) = self.waiting.get_mut(&id) {
+            w.obstruction_said = true;
+        }
+    }
+
     pub(in crate::engine) fn forget(&mut self, id: Id) {
         self.waiting.remove(&id);
     }
@@ -51,6 +67,21 @@ impl Departures {
 }
 
 impl Engine {
+    pub(in crate::engine) fn say_obstructed_leave(
+        &mut self,
+        tree: &mut Tree,
+        crew: Id,
+        now: Micros,
+    ) -> R<()> {
+        self.activities.next = tree.next();
+        let why = refusal(
+            "member.leave-held",
+            "someone is under the load. Clear the ground below so the crew can put it down",
+        );
+        self.activities
+            .member_wait(tree, crew, now, &why, None, false)
+    }
+
     // A side carrier who can safely leave immediately keeps C5.
     pub(in crate::engine) fn required_leave(&self, tree: &Tree, crew: Id, a: &Act) -> bool {
         let Some(parent) = member_parent(tree, crew) else {
@@ -85,6 +116,7 @@ impl Engine {
             retry: 0,
             notice: 0,
             asked,
+            obstruction_said: false,
         });
     }
 
@@ -290,7 +322,7 @@ impl Engine {
             return;
         };
         let c = &b.runner.controller;
-        if self.kept.contains_key(&crew) || !self.leave_lands_on(c, t, crew, body, now).is_empty() {
+        if self.kept.contains_key(&crew) {
             return;
         }
         let since = *self
@@ -300,12 +332,32 @@ impl Engine {
             .unwrap()
             .asked
             .get_or_insert(now);
+        let blocked_now = !self.leave_lands_on(c, t, crew, body, now).is_empty();
+        // A probe parks the leave before the ordinary bystander check.
+        // Report a late arrival without naming it or retaining a new reason.
+        let pending = self.probe_out(crew);
+        if self.departures.waiting[&id].delayed_obstruction(now, pending, blocked_now)
+            && self.lift_held_for(crew, now).is_none()
+            && !self.leave_said.contains_key(&id)
+            && !self.build_waits.contains_key(&parent)
+        {
+            match self.say_obstructed_leave(t, crew, now) {
+                Ok(()) => {
+                    self.departures.obstruction_said(id);
+                    self.collect(None);
+                }
+                Err(r) => eprintln!("worldd: why a leave waits was not said: {r}"),
+            }
+        }
+        if blocked_now {
+            return;
+        }
         let why = if self.lift_held_for(crew, now).is_some() {
             Some(refusal(
                 "member.lift-held",
                 "stand clear so the crew can finish lifting and put its part down",
             ))
-        } else if self.probe_out(crew) {
+        } else if pending {
             // Count from the request, not the first tick after launch.
             // A previous bystander notice can outlive its obstruction.
             if now - since < 10_000_000
@@ -540,4 +592,38 @@ impl Engine {
         k.track.push((now, here.0, here.1));
         Some(())
     }
+}
+
+#[test]
+fn i9356_a_late_bystander_during_a_slow_check_is_explained_once_per_request() {
+    let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+    let mut d = Departures::default();
+    let start = 3_000_000;
+    for intent in [id(8), id(9)] {
+        d.waiting.insert(
+            intent,
+            Waiting {
+                body: id(1),
+                soul: id(2),
+                join: id(3),
+                crew: id(4),
+                load: id(5),
+                retry: 0,
+                notice: 0,
+                asked: Some(start),
+                obstruction_said: false,
+            },
+        );
+    }
+    let due = start + 10_000_000;
+    let w = &d.waiting[&id(8)];
+    assert!(!w.delayed_obstruction(due - 1, true, true));
+    assert!(!w.delayed_obstruction(due, true, false));
+    assert!(!w.delayed_obstruction(due, false, true));
+    assert!(w.delayed_obstruction(due, true, true));
+    d.obstruction_said(id(8));
+    assert!(!d.waiting[&id(8)].delayed_obstruction(due + 50_000, true, true));
+    assert!(d.waiting[&id(9)].delayed_obstruction(due + 50_000, true, true));
+    d.forget(id(8));
+    assert!(!d.waiting.contains_key(&id(8)));
 }

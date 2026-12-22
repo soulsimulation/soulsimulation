@@ -4970,13 +4970,7 @@ impl Engine {
                         && !self.kept_leaves.contains(&a.id)
                         && self.required_leave(&tree, activity, a)
                     {
-                        self.activities.next = tree.next();
-                        let why = refusal(
-                            "member.leave-held",
-                            "someone is under the load. Clear the ground below so the crew can put it down",
-                        );
-                        self.activities
-                            .member_wait(&mut tree, activity, now, &why, None, false)?;
+                        self.say_obstructed_leave(&mut tree, activity, now)?;
                     }
                     self.say_waiting(
                         &mut tree,
@@ -4986,6 +4980,7 @@ impl Engine {
                         in_way,
                         w,
                     );
+                    let explained = self.activities.stream.len() > said;
                     // Not kept, nothing of it is said.
                     if let Err(r) = self.keep_parked_leave(&mut tree, request, a, now) {
                         self.activities.stream.truncate(said);
@@ -4994,6 +4989,9 @@ impl Engine {
                             None => self.waiting_said.remove(&activity),
                         };
                         return Err(r);
+                    }
+                    if explained {
+                        self.departures.obstruction_said(a.id);
                     }
                     self.leave_waits.insert(a.id, request);
                     self.collect(Some((a.id, a.soul)));
