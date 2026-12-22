@@ -147,6 +147,19 @@ impl Engine {
         if !matches!(r.state, State::Asked(n) if n == ask.number) {
             return;
         }
+        if std::env::var_os("LEG_TRACE").is_some() {
+            eprintln!(
+                "CHECK plan {} crew {} part {} slot {} tried {} from {:?} target {:?} result {:?}",
+                ask.number,
+                ask.crew.counter(),
+                r.errand.part.counter(),
+                r.errand.goal.1,
+                ask.search.tried(),
+                ask.ask.from,
+                ask.ask.to,
+                way.as_ref().map_err(|e| e.refusal.name)
+            );
+        }
         r.state = match way {
             Ok(poses) => {
                 r.found += 1;
@@ -405,6 +418,17 @@ impl Engine {
         // where a body that may go by held it up, the crew holds and gives up as on a straight walk (#9201).
         let held = matches!(self.build_waits.get(&crew), Some(super::steps::BuildWait::Held(_, p, _)) if [p.x, p.z] == to.0);
         let clear = self.way_clear(tree, c, crew, errand, at, to) == Some(true);
+        if std::env::var_os("LEG_TRACE").is_some() {
+            eprintln!(
+                "CHECK leg {} crew {} part {} slot {} from {:?} target {:?} clear {clear} held {held}",
+                now / 50000,
+                crew.counter(),
+                errand.part.counter(),
+                errand.goal.1,
+                ends,
+                to
+            );
+        }
         if held && clear && matches!(self.held_by.get(&crew), Some(super::HeldBy::Body(..))) {
             self.held_again(crew, now);
             return Next::Wait;

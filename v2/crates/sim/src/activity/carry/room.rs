@@ -509,7 +509,9 @@ impl<'a> Room<'a> {
 
     fn level(&self, a: Ends, b: Ends) -> bool {
         let line = |e: Ends| [e.0[0] - e.1[0], e.0[1] - e.1[1]];
-        line(a) == line(b)
+        const USE_STRAIGHT: bool = true;
+        USE_STRAIGHT
+            && line(a) == line(b)
             && self
                 .ask
                 .held

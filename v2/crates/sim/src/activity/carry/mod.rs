@@ -2198,7 +2198,6 @@ pub fn way(fixed: &Fixed, load: &Load, from: (Xz, Xz), to: (Xz, Xz), but: &[Quad
 }
 
 /// A caller that knows the two level node poses may prove a straight leg clear by the material.
-#[track_caller]
 fn way_for(
     fixed: &Fixed,
     load: &Load,
@@ -2223,18 +2222,6 @@ fn way_for(
                 && askew(load, &plan)
                 && straight_clear(fixed, load, from, to, band)
             {
-                static READS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-                let count = READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                if count < 10
-                    || count % 1000 == 0
-                    || std::panic::Location::caller().file().ends_with("mod.rs")
-                {
-                    eprintln!(
-                        "CHECK wider {} {} from {from:?} to {to:?}",
-                        count,
-                        std::panic::Location::caller().line()
-                    );
-                }
                 return Ok(());
             }
             return refuse("carry-load-blocked", met_words("load", &q, band, f, span));
@@ -4320,16 +4307,22 @@ impl Carry {
             .zip(self.began_deep.iter().copied())
             .collect();
         let mut but = boxes;
-        let level = self.hoist.is_none()
-            && was == here
-            && (p, o) == (c, q)
-            && was.0.y == p.y
-            && p.y == (front.y + back.y) / 2 + self.load.carried
-            && was.1 == o
-            && matches!(o.parts(), [_, 0, _, 0]);
-        let checked = step_way_for(fixed, &self.load, from, to, &mut but, level)
+        let checked = step_way(fixed, &self.load, from, to, &mut but)
             .and_then(|()| no_deeper(fixed, &self.load, was, (p, o), &began, self.slack()));
         if let Err(r) = checked {
+            if std::env::var_os("LEG_TRACE").is_some() {
+                eprintln!(
+                    "CHECK stage {} crew {} part {} {:?} {:?} {} hoist {}",
+                    at / 50000,
+                    self.activity.counter(),
+                    self.board.counter(),
+                    from,
+                    to,
+                    r.name,
+                    lift.is_some()
+                );
+            }
+
             // Set down where it stopped, it rests on what its material was carried over (0.135 C7, #8569).
             let up = rest_top(fixed, &self.load, here, &[])?;
             let (c, q) = here;
