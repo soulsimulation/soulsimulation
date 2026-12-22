@@ -4795,7 +4795,7 @@ impl Engine {
                 let carried = (activity != request)
                     .then(|| self.carried_way(&tree, activity))
                     .flatten();
-                self.carrier_leaves(c, &mut tree, activity, a.body, now, (a.id, a.soul), false)?;
+                self.carrier_leaves(c, &mut tree, activity, a.body, now, (a.id, a.soul), None)?;
                 let joined = self
                     .follower_join(&tree, a.body, a.soul)
                     .is_some_and(|(id, _)| id == activity);
@@ -6822,7 +6822,7 @@ impl Engine {
         body: Id,
         now: Micros,
         by: (Id, Id),
-        retiring: bool,
+        retiring: Option<lowering::Retirement<'_>>,
     ) -> R<()> {
         // One who is not a member of the carry leaves nothing it holds.
         if !self
@@ -6969,6 +6969,7 @@ impl Engine {
                 self.activities.stream.extend(effects);
                 self.activities.next = tree.next();
                 self.fixed.remove(&ground);
+                self.probes.remove(&activity);
                 self.retirement_reply(tree, &carry, requested, false);
                 let_go(&mut self.activities, tree, activity, w);
                 self.unhold(activity);
@@ -6995,14 +6996,7 @@ impl Engine {
         if last && carry.lowering() {
             let t0 = carry.hoist.map_or(now, |h| h.t0);
             self.fixed.remove(&carry.ground);
-            let found = self.retirement_rest(
-                c,
-                tree,
-                &mut carry,
-                now,
-                retiring.then_some(body),
-                was_lowering,
-            );
+            let found = self.retirement_rest(c, tree, &mut carry, now, retiring, was_lowering);
             self.probes.remove(&activity);
             let rest = found.map(|r| r.0);
             if rest != Some([0, 0]) {
@@ -8174,6 +8168,7 @@ impl Engine {
                     }
                     Ok(false) => {}
                     Ok(true) => {
+                        self.probes.remove(&a);
                         self.landings_unmapped.remove(&a);
                         self.fixed.remove(&carry.ground);
                         changed = true;
@@ -8209,6 +8204,7 @@ impl Engine {
                                 h.rest.0 = ground.unwrap_or(h.rest.0);
                             }
                             _ => {
+                                self.probes.remove(&a);
                                 self.landings_unmapped.remove(&a);
                                 self.carries.remove(&a);
                                 self.unhold(a);
@@ -8852,16 +8848,18 @@ impl Engine {
     /// Body `body` leaves the world (C3's retire, at `now`, for `intent` of `soul`): it leaves every activity it is a
     /// member of, as a leave (a carry it was in breaks off, `souls:partner-left`, its part set down where it is), so its
     /// partners are free to lay a part down, take it over or leave. The entries, to be written before the body goes.
+    #[allow(clippy::too_many_arguments)]
     pub fn retiring(
         &mut self,
-        live: &Tree,
-        c: &mut Controller,
+        live: &replica::apply::Replica,
+        bodies: &mut crate::bodies::Bodies,
+        unmapped: u64,
         body: Id,
         intent: Id,
         soul: Id,
         now: Micros,
     ) -> Vec<Effect> {
-        let mut tree = live.frozen();
+        let mut tree = live.tree().frozen();
         let ask = Ask {
             soul,
             intent,
@@ -8875,11 +8873,23 @@ impl Engine {
             if !member {
                 continue;
             }
-            if let Err(r) =
-                self.carrier_leaves(c, &mut tree, activity, body, now, (intent, soul), true)
-            {
+            if let Err(r) = self.carrier_leaves(
+                &bodies.runner.controller,
+                &mut tree,
+                activity,
+                body,
+                now,
+                (intent, soul),
+                Some(lowering::Retirement {
+                    body,
+                    live,
+                    bodies,
+                    unmapped,
+                }),
+            ) {
                 eprintln!("worldd: a carry was not set down at a retire: {r}");
             }
+            let c = &mut bodies.runner.controller;
             let left = self.leave_member(&mut tree, c, ask, body, activity);
             // The last holder of a part B18 would leave hanging: the part is set down as its retire's first step
             // (laid beside its bay, or where it stands), each part that hangs by it laid down before it, all checked by
@@ -9098,7 +9108,7 @@ impl Engine {
             || self.raise_parked(activity);
         if carried
             && let Err(r) =
-                self.carrier_leaves(c, tree, activity, m.body, now, (m.intent, soul), false)
+                self.carrier_leaves(c, tree, activity, m.body, now, (m.intent, soul), None)
         {
             eprintln!(
                 "worldd: gone {} not let go of {}: {r}",
@@ -11215,6 +11225,13 @@ impl Engine {
                         Ok(()) => self.refused.remove(&r.activity),
                         Err(_) => self.refused.insert(r.activity),
                     };
+                    // Only the most recent successful check may
+                    // supply a prior judgment for immediate retirement.
+                    if proof.is_some() {
+                        for p in probes.iter_mut() {
+                            p.proof = None;
+                        }
+                    }
                     if let Some(p) = probes.iter_mut().find(|p| p.answer.is_none()) {
                         p.proof = proof;
                         p.answer = Some((now, a));

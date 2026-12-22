@@ -5243,7 +5243,7 @@ impl Clock {
                             {
                                 proof = Some(engine::LandingProof {
                                     basis: Arc::clone(&m.before),
-                                    judged: bodies.into_iter().map(|w| (w.body, w)).collect(),
+                                    judged: bodies,
                                     classes,
                                     unmapped: self.ground_writes.unmapped,
                                 });
@@ -6973,10 +6973,10 @@ impl Clock {
                 .leave(self.replica.tree(), self.bodies.as_mut(), body, None, now);
             // And every activity it is in, as a leave (0.135 A2): its partners are not left holding with a ghost.
             if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {
-                e.check_retirement(b, body, self.ground_writes.unmapped);
                 leaving = e.retiring(
-                    self.replica.tree(),
-                    &mut b.runner.controller,
+                    &self.replica,
+                    b,
+                    self.ground_writes.unmapped,
                     body,
                     id,
                     soul,

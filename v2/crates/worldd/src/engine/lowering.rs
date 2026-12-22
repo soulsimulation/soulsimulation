@@ -8,51 +8,48 @@ use sim::edit::safety::Who;
 #[derive(Clone, Debug)]
 pub(crate) struct LandingProof {
     pub(crate) basis: Arc<sim::ground::Versions>,
-    pub(crate) judged: BTreeMap<Id, Who>,
+    pub(crate) judged: Vec<Who>,
     pub(crate) classes: BTreeMap<Id, Size>,
     pub(crate) unmapped: u64,
 }
 
-impl Engine {
-    /// Retain a proof only if the actual bodies are still among
-    /// those checked. A new arrival or a new class needs judgment.
-    pub(crate) fn check_retirement(
-        &mut self,
-        bodies: &crate::bodies::Bodies,
-        leaving: Id,
+impl LandingProof {
+    fn current(
+        &self,
+        basis: &Arc<sim::ground::Versions>,
         unmapped: u64,
-    ) {
-        let mut sample = None;
-        for (a, p) in &mut self.probes {
-            if !self
-                .activities
-                .members(*a)
-                .is_some_and(|m| m.len() == 1 && m[0].body == leaving)
-            {
-                continue;
-            }
-            for probe in p {
-                let Some(proof) = &probe.proof else { continue };
-                let (people, classes) = sample
-                    .get_or_insert_with(|| (crate::buildsafe::moving(bodies), bodies.classes()));
-                if !Arc::ptr_eq(&proof.basis, &bodies.form_map)
-                    || proof.unmapped != unmapped
-                    || people.iter().any(|w| {
-                        w.body != leaving
-                            && (proof.judged.get(&w.body) != Some(w)
-                                || classes.get(&w.body) != proof.classes.get(&w.body))
-                    })
-                {
-                    probe.proof = None;
-                }
-            }
-        }
+        people: &[Who],
+        classes: &BTreeMap<Id, Size>,
+    ) -> bool {
+        // The order is G2's. A walker can have both a current
+        // pose and a next corner. Keep and compare both.
+        Arc::ptr_eq(&self.basis, basis)
+            && self.unmapped == unmapped
+            && self.judged == people
+            && people
+                .iter()
+                .all(|w| classes.get(&w.body) == self.classes.get(&w.body))
     }
+}
 
-    /// The other people who could rely on a route past the new rest.
-    /// Include everyone in the open ground's scene, even on a different
-    /// level or on a link. An unknown frame cannot prove exclusion.
-    fn retirement_observers(tree: &Tree, c: &Controller, ground: Id, retiring: Option<Id>) -> bool {
+pub(super) struct Retirement<'a> {
+    pub body: Id,
+    pub live: &'a replica::apply::Replica,
+    pub bodies: &'a crate::bodies::Bodies,
+    pub unmapped: u64,
+}
+
+impl Engine {
+    /// A body left out of the controller at restart can still
+    /// appear on the tree. It has no build for checking a new path.
+    /// A current successful judgment at the same place covers it.
+    fn retirement_checks(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        carry: &Carry,
+        retiring: Option<Retirement<'_>>,
+    ) -> (bool, bool, bool) {
         let scene = |mut id: Id| loop {
             let n = tree.node(tree.handle(id)?)?;
             if replica::world_model::plain(n.kind().as_str()) == sim::ground::scene::GROUND {
@@ -60,14 +57,33 @@ impl Engine {
             }
             id = n.parent()?;
         };
-        let root = scene(ground);
-        c.ids().any(|id| {
-            Some(id) != retiring
-                && (root.is_none()
-                    || c.body(id)
-                        .and_then(|m| scene(m.pose.frame.node))
-                        .is_none_or(|v| Some(v) == root))
-        })
+        let root = scene(carry.ground);
+        let affected = |id| root.is_none() || scene(id).is_none_or(|v| Some(v) == root);
+        let Some(r) = retiring else {
+            return (
+                c.ids()
+                    .any(|id| c.body(id).is_none_or(|b| affected(b.pose.frame.node))),
+                false,
+                false,
+            );
+        };
+        let tree_only = crate::buildsafe::souls(r.live, &self.rules.kinds);
+        let mut people = crate::buildsafe::judged(tree_only, &crate::buildsafe::moving(r.bodies));
+        people.retain(|w| w.body != r.body);
+        let others = people.iter().any(|w| affected(w.pose.frame.node));
+        let missing = people
+            .iter()
+            .any(|w| affected(w.pose.frame.node) && c.body(w.body).is_none());
+        let prior = self.probes.get(&carry.activity).is_some_and(|p| {
+            p.iter().any(|x| {
+                x.board == carry.board
+                    && carry.hoist.is_some_and(|h| x.rest == h.rest)
+                    && x.proof.as_ref().is_some_and(|proof| {
+                        proof.current(&r.bodies.form_map, r.unmapped, &people, &r.bodies.classes())
+                    })
+            })
+        });
+        (others, missing, prior)
     }
 
     /// No holder survives this tick (#7270). Check the current track
@@ -79,7 +95,7 @@ impl Engine {
         tree: &Tree,
         carry: &mut Carry,
         now: Micros,
-        retiring: Option<Id>,
+        retiring: Option<Retirement<'_>>,
         was_lowering: bool,
     ) -> Option<([i64; 2], &'static str)> {
         use sim::activity::carry::outline_at;
@@ -121,16 +137,15 @@ impl Engine {
         };
         // An unfinished step across must be judged again from here:
         // a body may have arrived along its way.
-        let check_routes = Self::retirement_observers(tree, c, ground, retiring);
+        let (check_routes, missing, prior) = self.retirement_checks(tree, c, carry, retiring);
         let reason = if h.at.0.x == h.to.0.x && h.at.0.z == h.to.0.z {
             // A simultaneous retirement before lowering starts keeps
             // #7353's immediate release. A track already underway may
             // rely on its probe only while the same judgment holds.
-            let prior = retiring.is_some()
-                && self.probes.get(&carry.activity).is_some_and(|p| {
-                    p.iter()
-                        .any(|x| x.board == carry.board && x.rest == h.rest && x.proof.is_some())
-                });
+            let fresh = prior && !h.clock.changed_rest;
+            if missing && !fresh {
+                return None;
+            }
             match valid(
                 carry,
                 check_routes && (h.clock.changed_rest || (was_lowering && !prior)),
@@ -141,6 +156,9 @@ impl Engine {
         } else {
             "carry-load-blocked"
         };
+        if missing {
+            return None;
+        }
         if at.1.rotate(Vec3::new(0, 1_000_000, 0)).ok()? != Vec3::new(0, 1_000_000, 0) {
             return None;
         }
@@ -294,5 +312,104 @@ impl Engine {
             clear_of_lowering(other, &tree, &[carry.board])?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::turning::support_tests::{fixture, town};
+    use super::*;
+
+    #[test]
+    fn i9351_a_tree_only_soul_and_both_walking_poses_need_their_own_judgment() {
+        let (mut e, tree, c, act) = fixture(Some(Vec3::new(0, 0, 4_000_000)), 400_000);
+        let key = act.target.unwrap();
+        let mut b = crate::bodies::Bodies::new(town(&e, &tree, &act), 50_000).unwrap();
+        b.runner.controller = c;
+        let who = b
+            .runner
+            .controller
+            .ids()
+            .find(|&id| b.runner.controller.body(id).unwrap().pose.position.z == 4_000_000)
+            .unwrap();
+        b.runner.controller.remove(who);
+        let live = replica::apply::Replica::restored(e.header.clone(), tree, 0);
+        let mut carry = e.carries.remove(&key).unwrap();
+        carry
+            .release(
+                live.tree(),
+                6_000_000,
+                carry.ground,
+                None,
+                "souls:partner-left",
+            )
+            .unwrap()
+            .unwrap();
+        let leaving = || {
+            Some(Retirement {
+                body: act.body,
+                live: &live,
+                bodies: &b,
+                unmapped: 0,
+            })
+        };
+        let c = &b.runner.controller;
+        assert_eq!(
+            e.retirement_checks(live.tree(), c, &carry, leaving()),
+            (true, true, false)
+        );
+        assert!(
+            e.retirement_rest(c, live.tree(), &mut carry, 6_050_000, leaving(), true)
+                .is_none()
+        );
+
+        let mut judged = crate::buildsafe::judged(
+            crate::buildsafe::souls(&live, &e.rules.kinds),
+            &crate::buildsafe::moving(&b),
+        );
+        judged.retain(|w| w.body != act.body);
+        assert!(judged.iter().any(|w| w.body == who));
+        let proof = LandingProof {
+            basis: Arc::clone(&b.form_map),
+            judged,
+            classes: b.classes(),
+            unmapped: 0,
+        };
+        assert!(!proof.current(&b.form_map, 1, &proof.judged, &proof.classes));
+        assert!(!proof.current(
+            &Arc::new((*b.form_map).clone()),
+            0,
+            &proof.judged,
+            &proof.classes
+        ));
+        let mut walking = proof.clone();
+        let mut next = walking.judged.last().unwrap().clone();
+        next.pose.position.x += 10_000;
+        walking.judged.push(next);
+        let check = |p: &[Who]| walking.current(&b.form_map, 0, p, &walking.classes);
+        assert!(check(&walking.judged));
+        assert!(!check(&proof.judged));
+        let mut changed = walking.judged.clone();
+        changed[proof.judged.len() - 1].pose.position.x += 100;
+        assert!(!check(&changed));
+        let h = carry.hoist.unwrap();
+        e.probes.insert(
+            key,
+            vec![Probe {
+                board: carry.board,
+                rest: h.rest,
+                answer: Some((6_000_000, Ok(()))),
+                proof: Some(proof),
+            }],
+        );
+        assert_eq!(
+            e.retirement_checks(live.tree(), c, &carry, leaving()),
+            (true, true, true)
+        );
+        e.probes.get_mut(&key).unwrap()[0].board = who;
+        assert_eq!(
+            e.retirement_checks(live.tree(), c, &carry, leaving()),
+            (true, true, false)
+        );
     }
 }
