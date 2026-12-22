@@ -2673,6 +2673,10 @@ fn i9355_crate_gone() {
     );
     assert_eq!(c.at(2), stood, "the stranger was not moved");
     audit_rows(&c.w, crew, first, "crate-gone", &hands9343);
+    if std::env::var_os("CUT").is_some(){
+        interrupted_offset(&mut c,crew,first,&hands9343);
+        return;
+    }
 
     let spot = rest;
     assert_eq!(spot.y, 0);
@@ -3572,4 +3576,54 @@ fn i9355_crate_mirror_away() {
     let got = c.hands[1].act("activity:leave", crew, BTreeMap::new());
     println!("LAST crate-mirror-away {}", got.kind);
     assert_eq!(got.kind, 1);
+}
+
+fn interrupted_offset(c:&mut Case,crew:Id,first:usize,feet:&BTreeMap<Id,Vec3>){
+    use replica::effects::{Body, Change};
+    c.hands.clear();
+    c.process.take();
+    let w=&c.w;
+    let log=w.dir.join("log");
+    let bytes=std::fs::read(&log).unwrap();
+    let mut end=sim::log::HEADER_LEN;
+    let mut n=0;
+    let mut positions=vec![];
+    for r in sim::log::recover(&bytes).unwrap().records{
+        end+=r.len()+sim::log::HEAD_LEN;
+        if sim::recorder::is_input(&r){continue;}
+        let p=replica::effects::Part::read(&r).unwrap();
+        n+=1;
+        if n<=first{continue;}
+        for e in &p.effects{
+            if let Body::Changes(cs)=&e.body{
+                for row in cs {
+                    if let Change::Motion(m)=&row.change && m.node==crew{
+                        positions.push((end,n,m.pose.position,e.envelope.at));
+                    }
+                }
+            }
+        }
+    }
+    println!("CHOSEN {positions:?}");
+    let mut failed=Vec::new();
+    for (index,(end,before,pose,time)) in positions.into_iter().take(18).enumerate(){
+        std::fs::write(&log,&bytes[..end]).unwrap();
+        let file=w.dir.with_file_name("time");
+        let epoch=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as i64;
+        std::fs::write(&file,(time+50000-epoch).to_string()).unwrap();
+        let process=serve_env(w,&c.socket,None,&[("WORLDD_TEST_CLOCK_STEP",file.to_str().unwrap())]);
+        process.line("listening ",120);
+        let until=Instant::now()+Duration::from_secs(5);
+        let tag=format!("crate-cut-{index}");
+        let (parent,_,goal)=loop{
+            let current=where_is(w,c.nodes["crate"]);
+            if current.0==Some(w.ground) || Instant::now()>=until{break current;}
+            std::thread::sleep(Duration::from_millis(150));
+        };
+        drop(process);
+        audit_rows(w,crew,before,&tag,feet);
+        println!("OFFSET {index} {pose:?} at {time} landed={} goal={goal:?}",parent==Some(w.ground));
+        if parent!=Some(w.ground) || goal.y!=0{failed.push(index);}
+    }
+    assert!(failed.is_empty(),"not released {failed:?}");
 }
