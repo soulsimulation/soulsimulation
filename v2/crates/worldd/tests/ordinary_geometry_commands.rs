@@ -1954,3 +1954,145 @@ fn i9359_an_older_origin_cannot_authorize_the_next_lay() {
         }
     }
 }
+
+#[test]
+fn i9359_a_tree_only_bystander_in_the_turn_pauses_across_restart() {
+    let mut w = World::new(&UPRIGHT);
+    w.record_lifts = true;
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../.local")
+        .join(format!("i9359-beside-{}", std::process::id()));
+    let place = |w: &World, key| {
+        w.tree
+            .node(w.tree.handle(key).unwrap())
+            .unwrap()
+            .place()
+            .unwrap()
+    };
+    let lay = place(&w, id(3));
+    w.act(
+        0,
+        Verb::Lift,
+        w.crew,
+        BTreeMap::from([(1, id(3).to_value())]),
+        "lift",
+    )
+    .unwrap();
+    w.tick(455_000);
+    // A floating onlooker immediately beside the upper end midway through the turn.
+    let half = w.load.half;
+    let sample = place(&w, w.crew);
+    let turn = sample.orientation.then(w.load.turn).unwrap();
+    let tip = sample
+        .position
+        .plus(turn.rotate(Vec3::new(0, half.y - 10_000, 0)).unwrap())
+        .unwrap();
+    let mut at = tip;
+    at.x += at.x.signum() * 160_000;
+    assert!(
+        at.x.abs() > half.x + 280_000 || at.z.abs() > half.z + 280_000,
+        "at {at:?}"
+    );
+    w.tick(740_000);
+    let from = place(&w, w.crew);
+    let first = from.orientation.then(w.load.turn).unwrap();
+    let top = from.position.y
+        + [
+            Vec3::new(half.x, 0, 0),
+            Vec3::new(0, half.y, 0),
+            Vec3::new(0, 0, half.z),
+        ]
+        .into_iter()
+        .map(|v| first.rotate(v).unwrap().y.abs())
+        .sum::<i64>();
+    assert!(at.y > top, "at {at:?} top {top}");
+    let visitor = id(40);
+    let edit = |w: &mut World, change| {
+        let part = Part::of_effects(
+            w.header.hash().to_bytes(),
+            vec![Effect {
+                envelope: Envelope {
+                    sequence: w.tree.next(),
+                    at: w.now,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: id(1),
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change,
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            }],
+        )
+        .unwrap();
+        w.tree.commit(&w.header, &part, &w.rules).unwrap();
+        w.records.push(encode(&part.to_value()).unwrap());
+    };
+    edit(
+        &mut w,
+        Change::Create {
+            node: visitor,
+            kind: full("test:walker"),
+            pose: Pose {
+                frame: Frame {
+                    node: id(1),
+                    slot: None,
+                },
+                position: at,
+                orientation: Quat::IDENTITY,
+                support: Support::Surface {
+                    surface: id(1),
+                    height: at.y,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        },
+    );
+    let restart = |w: &mut World, label: &str| {
+        let path = dir.join(label);
+        w.checkpoint(&path);
+        w.restart(&path, None);
+    };
+    restart(&mut w, "cut");
+    assert!(w.controller.body(visitor).is_none());
+    let count = w.records.len();
+    let waits = |w: &World| {
+        w.records[count..]
+            .iter()
+            .flat_map(|bytes| Part::read(bytes).unwrap().effects)
+            .flat_map(|e| e.events.unwrap_or_default())
+            .filter(|ev| {
+                ev.name.as_str() == "souls:set-down-waiting"
+                    && ev.fields.get(&3) == Some(&Value::Bytes(b"carry-load-blocked".to_vec()))
+            })
+            .count()
+    };
+    for _ in 0..20 {
+        w.tick(w.now + 50_000);
+        if waits(&w) > 0 {
+            break;
+        }
+    }
+    assert_eq!(waits(&w), 1);
+    let held = place(&w, w.crew);
+    restart(&mut w, "waiting");
+    for _ in 0..4 {
+        w.tick(w.now + 50_000);
+        assert_eq!(held, place(&w, w.crew));
+    }
+    edit(&mut w, Change::Remove { node: visitor });
+    w.tick(w.now + 50_000);
+    assert_ne!(held, place(&w, w.crew));
+    assert_eq!(
+        w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap().parent(),
+        Some(w.crew)
+    );
+    restart(&mut w, "moving");
+    w.finish();
+    assert_eq!(place(&w, id(3)), lay);
+    assert_eq!(w.lifts, LiftHistory::default());
+}
