@@ -3333,36 +3333,53 @@ fn step_asides<T>(
 /// On each side the shortest clear slide leaves the leading carrier clear of the slot. Pick the nearer of those
 /// two starts to the crew. The flag says whether its front is toward the slot there.
 pub fn fed_from<T>(t: &T, to: (Vec3, Quat), from: Vec3, feed: &Feed<T>) -> Option<(Vec3, bool)> {
-    spots_along(from, to, feed).find_map(|[x, z]| {
-        let p = Vec3::new(x, from.y, z);
-        legs_clear(t, p, to, feed).then(|| (p, front_toward(p, to)))
+    let least = feed.half_length + feed.place + FEED_CLEAR;
+    starts_along(from, to, feed).find_map(|(p, side, d)| {
+        let p = Vec3::new(p.x, from.y, p.z);
+        if legs_clear(t, p, to, feed) {
+            return Some((p, front_toward(p, to)));
+        }
+        // At most once per side: a small skew at pickup can send the shortest slide
+        // through the neighbouring part. Check the seated axis at the same distance.
+        if d != least {
+            return None;
+        }
+        let axis = feed_axis(to.1, Some(feed.load?))?;
+        let exact = spot_in(Vec3::new(to.0.x, from.y, to.0.z), axis, side, d)?;
+        (exact != p && legs_clear(t, exact, to, feed)).then(|| (exact, front_toward(exact, to)))
     })
 }
 
-/// Try each side from the slot outwards. A longer slide may lose its last hold before the part rests on anything.
-/// Compare only the next untried place on each side, so both builds and direct puts try the nearer start first
-/// without extra trials. The crew's +x side still wins ties.
+/// Joined crews walk to the feed and can stop a little short. Keep their starts
+/// on the line of the carriers, where their approach and both sweeps are judged.
 fn spots_along<T>(from: Vec3, to: (Vec3, Quat), feed: &Feed<T>) -> impl Iterator<Item = [i64; 2]> {
+    starts_along(from, to, feed).map(|(p, _, _)| [p.x, p.z])
+}
+
+/// Try each side from the slot outwards. A longer slide may lose its last hold before the part rests on anything.
+/// Compare the next untried start on each side. The crew's +x side still wins ties.
+fn starts_along<T>(
+    from: Vec3,
+    to: (Vec3, Quat),
+    feed: &Feed<T>,
+) -> impl Iterator<Item = (Vec3, i64, i64)> {
     let least = feed.half_length + feed.place + FEED_CLEAR;
-    let axis = feed_axis(to.1, feed.load);
+    let axis = feed_axis(to.1, None);
     let side = |s| {
         (least..=feed.most)
             .step_by(ADMIT_STEP as usize)
-            .filter_map(move |d| spot_in(to.0, axis?, s, d))
+            .filter_map(move |d| Some((spot_in(to.0, axis?, s, d)?, s, d)))
             .peekable()
     };
     let (mut front, mut back) = (side(1), side(-1));
-    let distance = move |p: &Vec3| {
+    let distance = move |p: Vec3| {
         (i128::from(p.x) - i128::from(from.x)).pow(2)
             + (i128::from(p.z) - i128::from(from.z)).pow(2)
     };
-    std::iter::from_fn(move || {
-        let p = match (front.peek(), back.peek()) {
-            (Some(f), Some(b)) if distance(b) < distance(f) => back.next(),
-            (Some(_), _) => front.next(),
-            (None, _) => back.next(),
-        }?;
-        Some([p.x, p.z])
+    std::iter::from_fn(move || match (front.peek(), back.peek()) {
+        (Some(f), Some(b)) if distance(b.0) < distance(f.0) => back.next(),
+        (Some(_), _) => front.next(),
+        (None, _) => back.next(),
     })
 }
 
@@ -7900,11 +7917,29 @@ mod tests {
                 turn: Quat::from_yaw_mdeg(-skew).unwrap(),
                 ..load
             };
-            let exact = Feed {
+            let crew = Quat::from_yaw_mdeg(skew).unwrap();
+            let free = Feed {
                 load: Some(&held),
                 ..Feed { ..sheet }
             };
-            let crew = Quat::from_yaw_mdeg(skew).unwrap();
+            let first = spots_along(pile, (at, crew), &free).next().unwrap();
+            assert_ne!(first[1], at.z);
+            assert_eq!(
+                fed_from(&(), (at, crew), pile, &free).unwrap().0.z,
+                first[1]
+            );
+            // The slot has a close neighbour: a skewed slide clips it, while the
+            // part can go in along its length. Both legs still have to clear.
+            let exact = Feed {
+                clear: &|_, a, _| {
+                    if a.0.x != at.x && a.0.z != at.z {
+                        Err(refusal(WAY_BLOCKED, "the next sheet"))
+                    } else {
+                        Ok(())
+                    }
+                },
+                ..free
+            };
             assert_eq!(
                 fed_from(&(), (at, crew), pile, &exact),
                 Some((Vec3::new(67_369_000, HEIGHT, -24_841_000), skew < 0))
