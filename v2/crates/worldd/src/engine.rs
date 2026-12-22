@@ -4090,6 +4090,20 @@ impl Engine {
         a: &Act,
         now: Micros,
     ) -> Result<(), Told> {
+        self.act_at(live, c, slots, town, (a, false), now)
+    }
+
+    /// Only the joined build may opt in to a nearby set-down after a fixed
+    /// obstruction ends its walk. A caller's own act always keeps its target.
+    fn act_at(
+        &mut self,
+        live: &Tree,
+        c: &mut Controller,
+        slots: &mut Slots,
+        town: &sim::walk::town::Town,
+        (a, near): (&Act, bool),
+        now: Micros,
+    ) -> Result<(), Told> {
         // A leave reads the memberships and the whole pending-leave field. Earlier acts may
         // already have changed both this tick, including rows awaiting their answer context.
         // Any other act reads the hands as this tick has left them so far (#9223), or as they stood where that cannot be read.
@@ -4099,7 +4113,14 @@ impl Engine {
             self.as_written(live)
         };
         self.told = None;
-        let r = self.act_on(current.as_ref().unwrap_or(live), c, slots, town, a, now);
+        let r = self.act_on(
+            current.as_ref().unwrap_or(live),
+            c,
+            slots,
+            town,
+            (a, near),
+            now,
+        );
         // #8833: the place to stand this act's own refusal named, if it named one: made as it was refused, and gone
         // with this call.
         let place = self.told.take();
@@ -4147,7 +4168,7 @@ impl Engine {
         c: &mut Controller,
         slots: &mut Slots,
         town: &sim::walk::town::Town,
-        a: &Act,
+        (a, near): (&Act, bool),
         now: Micros,
     ) -> R<()> {
         // A way this act asked for, come back (a lift run again, [`Engine::way_back`]): taken here, so however the act
@@ -6153,10 +6174,71 @@ impl Engine {
                     // #7353: never where its landing would be refused (a Soul it would cut off): judged off the clock
                     // before the load goes down, the crew holding it meanwhile, and refused by the guard's rule if so.
                     let planned = carry.planning_copy();
-                    let judged = self.judge_landing(&tree, &planned, now, |p, t| {
+                    let mut shift = [0, 0];
+                    let mut judged = self.judge_landing(&tree, &planned, now, |p, t| {
                         p.set_down(t, now, ground, f, k, Some(by), transfer)
                             .map(|_| ())
                     });
+                    if near
+                        && judged
+                            .as_ref()
+                            .is_err_and(|r| r.name == sim::activity::carry::UNBALANCED)
+                    {
+                        let crew = self.reaches(&tree, c, slots, activity);
+                        let fixed = Fixed::of(&tree, ground).ok();
+                        if crew.len() == holders.len()
+                            && !crew.is_empty()
+                            && let Some(fixed) = fixed
+                        {
+                            let places = carry_room::PlacesNow {
+                                points: &*points,
+                                now,
+                            };
+                            let bodies = |q: &sim::activity::carry::Quad| {
+                                under(c, &tree, (ground, level), q, &[], places)
+                            };
+                            let rests = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
+                                crate::setdown::landing_blockers(
+                                    &tree,
+                                    (&self.entries, now),
+                                    c,
+                                    ground,
+                                    q,
+                                    band,
+                                )
+                                .is_ok_and(|v| v.is_empty())
+                            };
+                            for d in planned
+                                .near_asides(&fixed, bodies, rests, PROBE_PLACES)
+                                .unwrap_or_default()
+                            {
+                                let choice = self.judge_landing(&tree, &planned, now, |p, t| {
+                                    p.set_down_by(t, now, ground, (f, k), Some(by), transfer, d)?;
+                                    let h = p.hoist.as_ref().ok_or_else(|| {
+                                        refusal("carry.landing-state", "no set-down track")
+                                    })?;
+                                    // Two translations at fixed yaw. The distance to
+                                    // each hand is bounded by the endpoints of each leg.
+                                    let across = Vec3::new(h.to.0.x, h.from.0.y, h.to.0.z);
+                                    for point in [h.from, (across, h.from.1), h.to] {
+                                        crate::assembly::out_of_reach(&crew, point)?;
+                                    }
+                                    Ok(())
+                                });
+                                if matches!(choice, Ok(Judged::Pending | Judged::Clear)) {
+                                    shift = d;
+                                    judged = choice;
+                                    break;
+                                }
+                            }
+                        }
+                        if shift == [0, 0] {
+                            return Err(refusal(
+                                sim::activity::carry::UNBALANCED,
+                                "the load would tip here. The crew is holding it and will try again when the ground below is clear.",
+                            ));
+                        }
+                    }
                     match judged {
                         Ok(Judged::Clear) | Err(_) => {}
                         Ok(Judged::Pending) => {
@@ -6182,7 +6264,8 @@ impl Engine {
                         return Err(refusal("not-carried", show(activity)));
                     };
                     // A set-down's track straight down to rest, said at once; the load leaves the slot at its end.
-                    let times = carry.set_down(&tree, now, ground, f, k, Some(by), transfer)?;
+                    let times =
+                        carry.set_down_by(&tree, now, ground, (f, k), Some(by), transfer, shift)?;
                     let board = carry.board;
                     // Answered when the load rests.
                     self.answering.insert(activity, a.id);

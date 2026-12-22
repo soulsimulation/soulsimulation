@@ -3007,6 +3007,7 @@ impl Carry {
                         h.at.0.y - floor,
                         (under, h.at.1),
                         Phase::Release(why),
+                        [0, 0],
                         None,
                     )
                     .map(Some);
@@ -3049,6 +3050,7 @@ impl Carry {
             height,
             (under, from.1),
             Phase::Release(why),
+            [0, 0],
             None,
         )
         .map(Some)
@@ -3112,6 +3114,7 @@ impl Carry {
         height: i64,
         rest: (Vec3, Quat),
         phase: Phase,
+        shift: Xz,
         by: Option<(Id, Id)>,
     ) -> R<(Micros, Micros)> {
         if tree.handle(node).is_none() {
@@ -3120,7 +3123,7 @@ impl Carry {
         // #7270: an offset release goes straight across, then straight down.
         let [dx, dz] = match phase {
             Phase::Release(_) => self.aside.take().unwrap_or([0, 0]),
-            _ => [0, 0],
+            _ => shift,
         };
         let (c, q) = rest;
         let c = Vec3::new(c.x + dx, c.y, c.z + dz);
@@ -3865,6 +3868,22 @@ impl Carry {
         by: Option<(Id, Id)>,
         transfer: Id,
     ) -> R<(Micros, Micros)> {
+        self.set_down_by(tree, at, node, (front, back), by, transfer, [0, 0])
+    }
+
+    /// A joined crew giving up a blocked walk may lower beside the original
+    /// spot after testing its sweep and reach. Ordinary set-downs stay exact.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_down_by(
+        &mut self,
+        tree: &Tree,
+        at: Micros,
+        node: Id,
+        (front, back): (Vec3, Vec3),
+        by: Option<(Id, Id)>,
+        transfer: Id,
+        shift: Xz,
+    ) -> R<(Micros, Micros)> {
         match self.hoist.map(|h| h.phase) {
             Some(Phase::Lift) => return refuse("carry-lifting", "the load is on its way up"),
             Some(_) => return refuse("carry-setting-down", "the load is on its way down"),
@@ -3875,8 +3894,20 @@ impl Carry {
         let from = self.track.last().map_or((c, q), |t| (t.1, t.2));
         let height = self.load.carried;
         let floor = Vec3::new(c.x, c.y - height, c.z);
-        let times =
-            self.lower_from(tree, at, node, from, height, (floor, q), Phase::SetDown, by)?;
+        if shift != [0, 0] && from != (c, q) {
+            return refuse(UNBALANCED, "the crew moved since the landing was checked");
+        }
+        let times = self.lower_from(
+            tree,
+            at,
+            node,
+            from,
+            height,
+            (floor, q),
+            Phase::SetDown,
+            shift,
+            by,
+        )?;
         if let Some(h) = self.hoist.as_mut() {
             h.transfer = Some(transfer);
         }
@@ -3998,6 +4029,37 @@ impl Carry {
         rests: impl Fn(&Quad, [i64; 2]) -> bool,
         most: usize,
     ) -> R<Vec<Xz>> {
+        self.asides_within(
+            here,
+            fixed,
+            bodies,
+            rests,
+            most,
+            2 * self.load.half.x.max(self.load.half.z).max(self.load.half.y),
+        )
+    }
+
+    /// The same checked sweep, limited to the nearest ring for a crew still
+    /// in place with its hands on the load.
+    pub fn near_asides(
+        &self,
+        fixed: &Fixed,
+        bodies: impl Fn(&Quad) -> BTreeSet<Id>,
+        rests: impl Fn(&Quad, [i64; 2]) -> bool,
+        most: usize,
+    ) -> R<Vec<Xz>> {
+        self.asides_within(None, fixed, bodies, rests, most, 100_000)
+    }
+
+    fn asides_within(
+        &self,
+        here: Option<((Vec3, Quat), Option<i64>)>,
+        fixed: &Fixed,
+        bodies: impl Fn(&Quad) -> BTreeSet<Id>,
+        rests: impl Fn(&Quad, [i64; 2]) -> bool,
+        most: usize,
+        far: i64,
+    ) -> R<Vec<Xz>> {
         let (Some(landing), Some((under, turn))) = (
             self.release_landing(here.map(|h| h.0))?,
             self.release_under(here),
@@ -4037,7 +4099,6 @@ impl Carry {
             [923_880, -382_683],
         ];
         const RING: i64 = 100_000;
-        let far = 2 * self.load.half.x.max(self.load.half.z).max(self.load.half.y);
         let mut found = Vec::new();
         let shifted = |d: [i64; 2]| landing.map(|p| [p[0] + d[0], p[1] + d[1]]);
         let (_, band) = load.as_held()?;

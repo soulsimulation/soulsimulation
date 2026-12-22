@@ -5202,6 +5202,7 @@ impl Engine {
             .filter(|l| l.walk == m.intent && l.front == m.body)
             .and_then(|l| l.goal);
         let mut given_up = None;
+        let mut fixed_stop = false;
         // #9242: given up while a carrier still tries to come to its place, not on the leader's walk.
         let mut unsettles = false;
         if carry.is_some() {
@@ -5257,6 +5258,7 @@ impl Engine {
                             self.build_waits.remove(&crew);
                         }
                         _ if self.held_over.remove(&crew) => {
+                            fixed_stop = by.is_none();
                             self.held_by.remove(&crew);
                             given_up = Some((*at, r.clone()));
                         }
@@ -5408,7 +5410,7 @@ impl Engine {
             .collect();
         let mut act = |e: &mut Self, c: &mut Controller, verb, params| {
             let a = at_member(&m, crew, verb, params);
-            e.act(tree, c, &mut b.slots, &b.town, &a, now).map_err(|r| {
+            e.act_at(tree, c, &mut b.slots, &b.town, (&a,fixed_stop), now).map_err(Told::words_only).map_err(|r| {
                 // A joiner issues no carry commands. This build retries the same spot
                 // while holding, just as when a body is in the way (#9306).
                 if r.name == sim::activity::carry::UNBALANCED {
@@ -5839,7 +5841,12 @@ impl Engine {
     ) -> R<Refusal> {
         let a = at_member(m, crew, Verb::SetDown, BTreeMap::new());
         let c = &mut b.runner.controller;
-        self.act(tree, c, &mut b.slots, &b.town, &a, now)?;
+        let fixed = matches!(
+            reason.tested,
+            Some(sim::activity::Tested::AtRest { loose: false, .. })
+        );
+        self.act_at(tree, c, &mut b.slots, &b.town, (&a, fixed), now)
+            .map_err(Told::words_only)?;
         if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
             return Ok(reason.refusal);
         }
