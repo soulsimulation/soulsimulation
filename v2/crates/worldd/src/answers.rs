@@ -14240,6 +14240,17 @@ fn edit_checker(
                             Ok(s) => (s, false),
                             Err(s) => (s, true),
                         };
+                        if r.step == crate::assembly::Step::Probe
+                            && !{
+                                static ONCE: std::sync::atomic::AtomicBool =
+                                    std::sync::atomic::AtomicBool::new(false);
+                                ONCE.swap(true, std::sync::atomic::Ordering::SeqCst)
+                            }
+                        {
+                            eprintln!("R69 awaiting checked map");
+                            std::thread::sleep(Duration::from_millis(1800));
+                            eprintln!("R69 resumed");
+                        }
                         let needed = snapshot
                             .map
                             .as_ref()

@@ -2360,3 +2360,39 @@ fn i9359_an_interrupted_lift_from_a_served_checkpoint() {
                 && e.fields.get(&3) == Some(&Value::Text(Name::new("souls:released").unwrap())))
     );
 }
+
+#[test]
+fn i9369_while_awaiting_a_map_an_unrelated_walker_moves() {
+    let mut c = Case::new("map-for-later");
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let starts = c.at(2);
+    c.hands[2].walk_to(c.w.ground, p(6 * M, 5 * M));
+    let until = Instant::now() + Duration::from_secs(4);
+    while c.at(2) == starts {
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    c.hands[1].send_to("carry:set-down", Some(crew), BTreeMap::new());
+    let process = c.process.as_ref().unwrap();
+    process.line("R69 awaiting checked map", 20);
+    let first = logged(&c.w).len();
+    let before = c.at(2);
+    std::thread::sleep(Duration::from_millis(800));
+    let after = c.at(2);
+    let last = logged(&c.w).len();
+    let (parent, _, _) = where_is(&c.w, c.nodes["crate"]);
+    assert_eq!(parent, Some(crew));
+    println!(
+        "R69 observer {before:?} to {after:?} parts={} distance={}",
+        last - first,
+        distance(before, after)
+    );
+    assert!(distance(before, after) > 100000);
+    process.line("R69 resumed", 20);
+    for hand in [1, 2] {
+        let done = socket_end(&mut c.hands[hand].s);
+        assert_eq!(done.kind, 1, "{done:?}");
+    }
+    assert_eq!(where_is(&c.w, c.nodes["crate"]).0, Some(c.w.ground));
+}
