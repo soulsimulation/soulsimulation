@@ -5080,6 +5080,22 @@ impl Engine {
             })
     }
 
+    /// After retirement or loss actually removes a required carrier,
+    /// the surviving lowering belongs to forced recovery (#7270).
+    /// Neither a refused departure nor a C5 reduction relinquishes it.
+    pub(super) fn lost_joined_hand(&mut self, crew: Id, body: Id) {
+        if let Some(d) = self.joined_descents.get(&crew)
+            && self.carries.get(&crew).is_some_and(|k| d.tracks(k))
+            && d.members.iter().any(|m| m.body == body)
+            && !self
+                .activities
+                .everyone(crew)
+                .is_some_and(|ms| ms.iter().any(|m| m.body == body))
+        {
+            self.joined_descents.remove(&crew);
+        }
+    }
+
     /// Restore only recorded hands on a joined crew that had
     /// accepted a departure. Never infer a holder from the pending order.
     pub(super) fn resume_joined_leave(
@@ -5616,6 +5632,20 @@ impl Engine {
                 self.activities.stream.truncate(start);
             }
             return left;
+        }
+        // C5 can let a spare side leave without ending this descent.
+        // Keep the original guard on every remaining hand. The ordinary
+        // side release re-stamps the grips at the time of this leave.
+        if let Some(d) = self.joined_descents.get_mut(&parent)
+            && let Some(k) = self.carries.get(&parent)
+            && d.tracks(k)
+            && d.members.len() as u64 > k.load.crew
+            && d.members.iter().skip(2).any(|m| m.body == body)
+            && !k.sides.iter().any(|(id, _)| *id == body)
+        {
+            d.members.retain(|m| m.body != body);
+            d.hands.holds.retain(|g| g.body != body);
+            d.hands.since = ask.at;
         }
         for a in requests {
             self.leave_waits.remove(&a.id);

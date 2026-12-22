@@ -645,6 +645,7 @@ fn i9357_first_member_retires_on_the_transfer_tick() {
             }
         }
     }
+    crate::member_wait::replayed_after_retire(&y.w,&served_copy(&y.w).0,Some(gone));
     assert_eq!(releases, 1);
     assert_eq!(
         where_is(&y.w, stock),
