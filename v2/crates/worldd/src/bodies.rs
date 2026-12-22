@@ -3336,6 +3336,20 @@ impl Bodies {
         self.step_with(Some(&world), now, joint)
     }
 
+    /// #9282: which of each body's hands hold something in `world`, by the hands `rules` say a thing takes, for the holds
+    /// a climb gives its hands: said before each step, and before [`Bodies::begin`] for a climb a restart carries on.
+    pub fn hands_in(&mut self, world: &Tree, rules: &replica::tree::Rules) {
+        let c = &self.runner.controller;
+        let full = c
+            .families()
+            .filter_map(|(b, family)| {
+                let full = sim::slots::hands::full_hands(world, rules, b, family);
+                (!full.is_empty()).then_some((b, full))
+            })
+            .collect();
+        self.runner.controller.set_full_hands(full);
+    }
+
     fn step_with(
         &mut self,
         world: Option<&World<'_>>,

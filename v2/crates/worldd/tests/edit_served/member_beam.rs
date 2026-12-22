@@ -559,6 +559,42 @@ fn member_shade_rail_after_joins() {
     }
 }
 
+/// #9278 away from the rack. A free body stops a carrier of the lifted
+/// rail. Leave it there through the set-down and pass-over, then walk it off.
+#[test]
+fn i9278_a_rail_set_down_for_a_bystander_goes_onto_both_bents_after_it_leaves() {
+    use super::member_part::{passed_over, recover_after};
+
+    let (mut y, site, stock, slot) = supported("ms-rail-wait", true);
+    y.walk(&[(2, (-2_800, 963))], "beside the rail's way");
+    let body = body_of(&y.w, y.hands[2].soul);
+    let stood = body_at(&y.w, body);
+    let who = replica::world_model::show(body);
+    let members = [1, 0, 5];
+    let parent = join(&mut y, site, &members, 6);
+    let why = "part.way-blocked";
+    until(&y.w, || reason(&y.w, why).is_some());
+    let (build, words) = reason(&y.w, why).unwrap();
+    assert_eq!(build, parent);
+    assert!(words.contains(&who), "{words}");
+    assert!(phase(&y.w, stock, "souls:lifted"));
+    assert!(!phase(&y.w, stock, "souls:set-down"));
+    pass(&y.w, Duration::from_secs(60));
+    until(&y.w, || passed_over(&y.w, why).is_some());
+    let said = passed_over(&y.w, why).unwrap();
+    assert!(
+        said.contains(&format!(
+            "place {slot} is passed over until {who} has moved"
+        )),
+        "{said}"
+    );
+    assert_eq!(body_at(&y.w, body), stood);
+    recover_after(&mut y, (site, stock, slot), &members, (2, (-2_800, 5_000)));
+    let mut both = [y.id("timber-bent-1"), y.id("timber-bent-2")];
+    both.sort();
+    assert_eq!(y.joined(stock), both);
+}
+
 // Two fresh holders stay with the supports through the first connection.
 // The second rail is the only loose part when all four workers join the parent.
 #[test]

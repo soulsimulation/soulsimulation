@@ -122,6 +122,9 @@ the floor at its top. A thing whose facts give their own `floors` or `stairs` ke
   ladder: a track, with free hands, and drawn with hands and feet on its rungs (#5563). `holds_mm` (optional) are
   those rungs, `[[x, y, z]]` foot to top in the thing's frame, on the drawn bars; each is higher than the one below by
   600 mm at most, the first over `bottom_mm`, `top_mm` over the last under it. One over `top_mm` is for hands only.
+  A saved ladder with no holds field uses the current rungs only if one ladder matches its path, direction,
+  levels, heights and width (#9283). An explicit list, even an empty one, takes precedence. This also preserves
+  older copies of the kind's rungs because the row does not distinguish them from custom rungs.
   With none given the first rung is 250 mm up and the next each 350 mm, on the face, whatever is drawn there.
 
 A body on a stair or a ladder is carried along the link's line (FOR-FABLE 8). The tick's record writes its row every
@@ -522,7 +525,26 @@ the kind at one end: `from` says what may be at the other end (`soul`, `body`, `
 `from` ends one of these takes (a slot has one signer; a lecture one speaker), `most_per` how many of these one `from`
 end may be linked to (a Soul signs up to three slots). With `"per": "parent"`, `most_per` is counted among the things of
 this kind under one parent, not across the world: one signature per Soul per guestbook, one vote per poll. The
-`most_per` need reads it (below); a world-wide `most_per` is not read from one thing. A record that points at a Soul or a thing is never a list item:
+`most_per` need reads it (below); a world-wide `most_per` is not read from one thing. `within_mm` sets a distance limit on a public link
+from a `body` or a `soul`, except the reserved `owner` link. Give a whole number from 1 to 9007199254740991 mm.
+Once the body is farther away, or its client has been away for two minutes, the world takes the link down and
+keeps the words on the stand. A role with a place has its own distance rule.
+
+A public body link with `most: 1` and `within_mm` can also follow an activity.
+For example, a question stand uses
+`"while_member": {"roles":["listener","speaker"],"lead":"speaker"}`.
+When the link is made, the world looks for exactly one matching public role held by that body in a public activity.
+The activity's `roles.now.floor` must name the specified lead role with one public holder. Losing either the original role
+or that lead ends the link. A replacement speaker starts a different talk, even on the same stand after a restart.
+
+One link type per kind may follow an activity. A kind using it leaves field 165 for the world. At the instant of
+posting, the world writes `[souls:while-member, link, body, activity, role type, lead type, role link, lead link?]`
+in the same public effect. The IDs include their minting scope, even across restarts. The last ID is omitted if
+the member is the lead. Unlinking leaves only the tag. An unrelated old value in field 165 is left alone.
+A missing or ambiguous match, or an older question with no saved roles, keeps the distance and absence rules alone.
+Joining a talk later never attaches an existing question to it.
+
+A record that points at a Soul or a thing is never a list item:
 it is a child node, declared in `children` (section 11) with a bound, and the Soul is a link on it. A sign-up sheet has up to 20
 `eden:signup_slot` children; who signed a slot is its `signed` link, found from the Soul and, through its children, from
 the sheet (`content/kinds/signup/`). What a thing admits is a check at commit by plain kind name (or category), never a hashed reference: the parent's hash covers its own `children` list but does not follow into the child kind. Holding is a change of parent, not a link.

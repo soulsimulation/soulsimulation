@@ -98,10 +98,12 @@
 pub mod clear;
 pub mod grips;
 pub mod raise;
+pub mod room;
 #[cfg(test)]
 mod tall_tests;
 #[cfg(test)]
 mod tests;
+pub mod trail;
 pub mod turn;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1786,13 +1788,35 @@ impl Fixed {
     /// [`Fixed::hit_but`] with the heights of the outline met (µm above the floor): what a refusal says was compared.
     pub fn hit_span(&self, q: &Quad, band: [i64; 2], but: &[Quad]) -> Option<(&Quad, [i64; 2])> {
         let b = bounds(q);
+        // Reuse the cell query's bounds when two successive edges already
+        // supply both axes of the overlap test. An interval that only touches
+        // separates too. Read each fixed outline as it stands on this call.
+        let axes = |p: &Quad| {
+            (p[0][0] == p[1][0] && p[1][1] == p[2][1]) || (p[0][1] == p[1][1] && p[1][0] == p[2][0])
+        };
+        let aligned = axes(q);
+        let meets_plan = |f: &Quad| {
+            if aligned || axes(f) {
+                let a = bounds(f);
+                if a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1] {
+                    return false;
+                }
+            }
+            overlap(q, f)
+        };
         for i in b[0].div_euclid(CELL)..=b[2].div_euclid(CELL) {
             for j in b[1].div_euclid(CELL)..=b[3].div_euclid(CELL) {
                 for &k in self.cells.get(&(i, j)).into_iter().flatten() {
                     let f = &self.quads[k as usize];
                     let [lo, hi] = self.heights[k as usize];
                     let meets = lo < band[1] && hi > band[0];
-                    if meets && overlap(q, f) && !but.contains(f) {
+                    if !meets {
+                        continue;
+                    }
+                    let hit = meets_plan(f);
+                    #[cfg(test)]
+                    assert_eq!(hit, overlap(q, f));
+                    if hit && !but.contains(f) {
                         return Some((f, [lo, hi]));
                     }
                 }
@@ -2318,9 +2342,28 @@ pub fn node_way(
         i128::from(load.half_length) * 2
     };
     let n = i64::try_from((far + swing) / i128::from(SWEEP_STEP) + 1).unwrap_or(i64::MAX);
+    // Equal turns stay equal throughout `between`. For a level load the rotated corners
+    // have zero rise, so keep their offsets and do the same checked additions at each sample.
+    let offsets = if from.1 == to.1 {
+        level_outline(load, (Vec3::ZERO, from.1))?
+    } else {
+        None
+    };
     for k in 0..=n {
         let at = between(from, to, (0, n), k)?;
-        let (q, band) = outline_at(load, at, floor)?;
+        let (q, band) = if let Some(corners) = &offsets {
+            let mut quad = *corners;
+            for v in &mut quad {
+                let p = at.0.plus(Vec3::new(v[0], 0, v[1])).map_err(pose_refusal)?;
+                *v = [p.x, p.z];
+            }
+            let middle = at.0.y + load.above - floor;
+            (quad, [middle - load.half.y, middle + load.half.y])
+        } else {
+            outline_at(load, at, floor)?
+        };
+        #[cfg(test)]
+        assert_eq!((q, band), outline_at(load, at, floor)?);
         if let Some(f) = fixed.hit_but(&q, band, &[]) {
             return refuse(
                 "part.way-blocked",
