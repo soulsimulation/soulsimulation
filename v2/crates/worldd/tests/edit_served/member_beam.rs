@@ -1841,3 +1841,64 @@ fn a_former_helper_can_walk_away_from_the_side_of_a_held_rail() {
     );
     super::super::member_wait::replayed_state(w, &served_copy(w).0);
 }
+
+#[test]
+fn i9356_interrupted_rest() {
+    use worldd::engine::steps::pending_member_leave_answers;
+    let (mut y, parent, child, _, stock, _) = one_part("beam-interrupted", false);
+    y.ok(0, "part:take", child, Yard::part(stock), "stock taken");
+    y.hands[5].send("activity:leave", parent, BTreeMap::new());
+    let w = &y.w;
+    let start = world_tick(w);
+    let step = || pass(w, Duration::from_millis(50));
+    while !phase(w, stock, "souls:set-down") {
+        assert!(world_tick(w) - start < 80);
+        step();
+    }
+    let top = where_is(w, child).2;
+    for _ in 0..8 {
+        step();
+    }
+    let at = where_is(w, child).2;
+    assert!(at.y < top.y);
+    let tick = world_tick(w);
+    let pending = || pending_member_leave_answers(served_copy(w).0.tree());
+    let [old]: [_; 1] = pending().try_into().unwrap();
+    let bytes = encode(&old.request.to_value()).unwrap();
+    let seq = y.hands[5].sequence;
+    eprintln!("i9356-partial tick={tick} top={} at={}", top.y, at.y);
+    y._s.child.kill().unwrap();
+    y._s.child.wait().unwrap();
+    CLOCKS.lock().unwrap().remove(&w.dir);
+    y._s = super::member_part::restart_on_time(w, tick);
+    y._s.line("listening ", 120);
+    let mut h = Hand::new(&w.dir.with_file_name("r"), w, w.souls[5]);
+    h.sequence = seq;
+    h.s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+        .unwrap();
+    h.s.write_all(&bytes).unwrap();
+    if std::env::var_os("I9356_PARTIAL_CANCEL").is_some() {
+        super::super::member_wait::leave_wire(&mut h, parent, answers::now() + 120_000_000, true);
+    }
+    for _ in 0..20 {
+        pass(w, Duration::from_millis(200));
+        let held = where_is(w, stock).0 == Some(child);
+        let pos = held.then(|| where_is(w, child).2);
+        eprintln!(
+            "i9356-interrupted held={held} parent={:?} pending={} pos={pos:?}",
+            tree_members(w, parent),
+            pending().len()
+        );
+        if !held {
+            break;
+        }
+    }
+    if pending().is_empty() {
+        let r = socket_end(&mut h.s);
+        eprintln!("i9356-interrupted reply={} {}", r.kind, r.reason);
+        if std::env::var_os("I9356_PARTIAL_CANCEL").is_some() {
+            let r = socket_end(&mut h.s);
+            eprintln!("i9356-interrupted reply={} {}", r.kind, r.reason);
+        }
+    }
+}

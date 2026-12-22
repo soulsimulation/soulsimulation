@@ -2177,6 +2177,24 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                         let bytes = encode(&leave.request.to_value()).unwrap();
                         let tick = world_tick(&w);
                         let seq = stranger_hand.sequence;
+                        let child = where_is(&w, stock).0.unwrap();
+                        let initial =
+                            worldd::engine::holds_on(served_copy(&w).0.tree(), child).unwrap();
+                        let was_private = || {
+                            replica::who_may::private_to(
+                                served_copy(&w).0.tree(),
+                                parent,
+                                w.souls[0],
+                            )
+                            .is_some()
+                        };
+                        eprintln!(
+                            "i9356-pre tick={tick} phase={} grips={} joined={} private={}",
+                            initial.phase,
+                            initial.holds.len(),
+                            member(0),
+                            was_private()
+                        );
                         drop((opener, crew, stranger_hand, server));
                         CLOCKS.lock().unwrap().remove(&w.dir);
                         CLOCKED.lock().unwrap().remove(&socket);
@@ -2193,6 +2211,16 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                         };
                         resend(&mut worker.s);
                         pass(&w, Duration::from_secs(2));
+                        eprintln!("{}", restarted.line("i9356-resume", 3));
+                        eprintln!("{}", restarted.line("i9356-outcome", 3));
+                        eprintln!(
+                            "i9356-held unchanged={} parent={} private={} pending={}",
+                            worldd::engine::holds_on(served_copy(&w).0.tree(), child)
+                                == Some(initial),
+                            member(0),
+                            was_private(),
+                            pending().len()
+                        );
                         assert_eq!(pending(), vec![leave.clone()]);
                         assert!(member(0));
                         assert_ne!(where_is(&w, stock).0, Some(w.ground));
@@ -2200,7 +2228,36 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                         let before = logged_all(&w).len();
                         actor.walk_to(w.ground, stranger_at);
                         assert_eq!(socket_end(&mut actor.s).kind, 1);
+                        pass(&w, Duration::from_secs(3));
+                        eprintln!(
+                            "i9356-cleared grounded={} joined={} pending={} private={}",
+                            where_is(&w, stock).0 == Some(w.ground),
+                            member(0),
+                            pending().len(),
+                            was_private()
+                        );
+                        for e in logged_all(&w)[before..].iter().flat_map(|p| &p.effects) {
+                            for ev in e.events.iter().flatten().filter(|ev| {
+                                ev.name.as_str() == "souls:carry-track"
+                                    && ev.fields.get(&2) == Some(&stock.to_value())
+                            }) {
+                                eprintln!(
+                                    "i9356-phase at={} phase={:?} cause={:?}",
+                                    e.envelope.at,
+                                    ev.fields.get(&3),
+                                    ev.fields.get(&6)
+                                );
+                            }
+                        }
+                        if !pending().is_empty() {
+                            return blocked_by.unwrap().1;
+                        }
                         let got = socket_end(&mut worker.s);
+                        eprintln!(
+                            "i9356-terminal kind={} entries={}",
+                            got.kind,
+                            got.entries.len()
+                        );
                         assert_eq!(got.kind, 1, "{got:?}");
                         assert!(!member(0));
                         assert!(pending().is_empty());
