@@ -1182,13 +1182,18 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 gw.write_all(&frame).unwrap();
                 // Presence can be drained after the first batch. Give
                 // the gateway its real two minutes on the world clock.
-                for _ in 0..15 {
-                    pass(&w, Duration::from_secs(10));
-                    if tree_members(&w, child) == Some(remaining.len()) {
-                        break;
-                    }
-                }
-                assert_eq!(body_at(&w, gone), stood);
+                for _ in 0..14 {pass(&w, Duration::from_secs(10));}
+                assert_eq!(body_at(&w,gone), stood);
+                assert_eq!(tree_members(&w,child),Some(2));
+                stranger_hand.walk_to(w.ground, off);
+                pass(&w,Duration::from_secs(5));
+                hand.walk_to(w.ground,Vec3::new(stood.x+1_500_000,0,stood.z));
+                pass(&w,Duration::from_secs(8));
+                assert!(said("souls:set-down").is_empty());
+                assert_eq!(where_is(&w,stock),pickup);
+                assert_eq!(tree_members(&w,child),Some(2));
+                eprintln!("CHECK no transfer after omitted rows {:?} count {}",said_on(&w,parent).map(|v|v.name),tree_members(&w,child).unwrap());
+                return NOWHERE;
             } else {
                 hand.send_to(answers::LEAVE, None, BTreeMap::new());
                 assert_eq!(socket_end(&mut hand.s).kind, 1);

@@ -8211,7 +8211,33 @@ impl Engine {
                 // Never act on a proposed grip change. Next tick even
                 // a failed write faces the complete live check again.
                 if pending_loss.contains(activity) {
+                    let original=&self.lift_contacts[activity];
+                    let pending=self.as_written(live).unwrap();
+                    assert!(original.current(self,&pending,c,carry));
+                    assert!(!original.current(self,live,c,carry));
+                    assert!(!original.awaiting_loss(self,live,c,carry,now+50_000));
+                    let dropped=holds_on(live,*activity).unwrap().holds[0].body;
+                    let survivor=holds_on(&pending,*activity).unwrap().holds[0].body;
+                    assert!(sim::slots::hands::on_load(&pending,dropped).is_none());
+                    let mut altered=Controller::new();
+                    use replica::bodies::{Class,Family,Resource};
+                    let leg=|s:&str|Resource{name:Name::new(s).unwrap(),class:Class::Locomotion,slot:None};
+                    let family=Family{name:Name::new("souls:humanoid").unwrap(),resources:vec![leg("souls:leg-left"),leg("souls:leg-right")]};
+                    let mut moved=*c.body(survivor).unwrap();
+                    moved.pose.position.x+=1;
+                    altered.add_built(family,moved,c.build(survivor).unwrap()).unwrap();
+                    assert!(!original.awaiting_loss(self,live,&altered,carry,now));
+                    assert!(!original.current(self,&pending,&altered,carry));
+                    altered.remove(survivor);
+                    assert!(!original.awaiting_loss(self,live,&altered,carry,now));
+                    let original_rows=std::mem::take(&mut self.out);
+                    assert_eq!(original_rows.len(),5);
+                    assert!(!original.awaiting_loss(self,live,c,carry,now));
+                    eprintln!("CHECK omitted exact loss {now}, prior cannot release, altered or absent stance denied");
                     continue;
+                }
+                if now>222_600_000 && now<=222_800_000 {
+                    eprintln!("CHECK after loss {now} has_proof {} lowering {} live {:?} actors {}",self.lift_contacts.contains_key(activity),carry.lowering(),holds_on(live,*activity).map(|h|h.holds.len()),self.holders(*activity).len());
                 }
                 // #5067: a load on its way down keeps to its track, whoever has gone.
                 if carry.lowering() {
@@ -9692,6 +9718,15 @@ impl Engine {
                 != Left::Again;
         }
         self.after_lift_loss(tree, c, loss, now);
+        if let Some((a,b))=loss {
+            let prior=holds_on(tree,a).unwrap();
+            assert!(self.before_lift_loss(tree,c,soul,Some(b)).is_none());
+            let n=self.activities.stream.len();
+            assert!(self.gone_one(tree,c,soul,since,now));
+            assert_eq!(self.activities.stream.len(),n);
+            assert_eq!(holds_on(tree,a).as_ref(),Some(&prior));
+            eprintln!("CHECK duplicate {now} no change to {} live hands",prior.holds.len());
+        }
         done
     }
 
