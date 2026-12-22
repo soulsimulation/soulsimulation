@@ -2443,6 +2443,7 @@ impl Runner {
                 let Some(offset)=orders.checked_pair(*id,order,*driver,leader) else{
                     eprintln!("DEPTH changed order");continue;
                 };
+                eprintln!("DEPTH ORDER {} {} {} {} {} {} {} {:?}",at/50000,id.counter(),leader.counter(),order.counter(),walk.counter(),offset[0],offset[1],driver);
                 let right=self.asks.get(&leader).is_some_and(|a|a.1==walk);
                 let ctrl=staged.controls.iter().find(|v|v.0==leader);
                 let pair=self.controller.body(*id).zip(self.controller.body(leader));

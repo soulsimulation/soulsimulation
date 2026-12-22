@@ -2484,7 +2484,7 @@ fn i9404_pickup() {
         pass(&k.w, Duration::from_secs(2));
     }
     if let Ok(near)=std::env::var("NEAR"){
-        let x=mirror()*FED_PILE + place - 500 * mirror();
+        let x=mirror()*FED_PILE + place - std::env::var("AT").unwrap().parse::<i64>().unwrap()*mirror();
         let z=dz+near.parse::<i64>().unwrap();
         k.walk(&[(4,Bay::at(x,z))],"visitor beside one carrier");
         println!("NEAR {} {} {}",world_tick(&k.w),x,z);
@@ -2547,6 +2547,7 @@ fn i9404_pickup() {
     audit9404(&k.w, c, j);
 }
 fn audit9404(w: &Seeded, c: Id, j: Id) {
+    let by=body_of(w,w.souls[4]);
     let catalogue = std::fs::read_to_string(w.dir.join("bodies.json"))
         .ok()
         .map(|text| skills::wear::Catalogue::read(&text).unwrap());
@@ -2585,6 +2586,12 @@ fn audit9404(w: &Seeded, c: Id, j: Id) {
         let material =
             replica::kinds::solid::now(tree.node(item).unwrap().fields(), xf.pos, xf.rot).unwrap();
 
+        if let Some(&(frame,local))=feet.get(&by){
+            let f=if frame==w.ground{local}else{
+                sim::ground::scene::xform_to(tree,tree.handle(frame).unwrap(),world).unwrap().point(local).unwrap()
+            };
+            println!("VIS {} {} {} {}",tick,f.x,f.y,f.z);
+        }
         for a in &h.holds {
             let (frame, local) = feet.get(&a.body).copied().unwrap_or((w.ground, Vec3::ZERO));
             let f = if frame == w.ground {
