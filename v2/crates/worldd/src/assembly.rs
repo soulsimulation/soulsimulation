@@ -6066,6 +6066,13 @@ impl Assembly {
         Some((s.t0 + (end - now) - tm).max(0))
     }
 
+    /// A straight put interrupted short of its seat has less walk left
+    /// than planned. Use the time left on that same return (#9398).
+    pub(crate) fn straight_back(&self, activity: Id, now: Micros) -> Option<Micros> {
+        let (s, end, from, _) = self.returning.get(&activity)?;
+        (s.explicit && s.via.is_none() && *from != s.end && now < *end).then_some(*end - now)
+    }
+
     /// #9131: the members apart from crew `activity` who take hold on its part's way in, each with the grip it takes
     /// (the node's frame, µm).
     pub fn taking(&self, activity: Id) -> Vec<(Id, Vec3)> {
