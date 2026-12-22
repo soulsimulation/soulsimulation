@@ -3145,9 +3145,28 @@ impl Carry {
         else {
             return refuse("carry-set-down-nowhere", "no sample of the carry");
         };
-        // Where it would rest were what is under it this high: its middle `above` the node, `rest` over that.
-        let c = Vec3::new(c.x, c.y + self.load.above - self.load.rest, c.z);
-        let (position, orientation) = self.load.resting(c, q)?;
+        let [_, x, _, z] = q.parts();
+        let (position, orientation) = if x != 0 || z != 0 {
+            // The slot's offset turns with the node. A vertical offset
+            // in the ground frame would move the load on transfer.
+            let Some(slot) = tree
+                .handle(self.board)
+                .and_then(|h| tree.node(h))
+                .filter(|n| n.parent() == Some(self.activity) && n.slot() == Some(SLOT))
+                .and_then(|n| n.place())
+            else {
+                return refuse("carry.landing-state", "no held pose on the retiring crew");
+            };
+            let offset = q.rotate(slot.position).map_err(pose_refusal)?;
+            (
+                c.plus(offset).map_err(pose_refusal)?,
+                q.then(slot.orientation).map_err(pose_refusal)?,
+            )
+        } else {
+            // A level crew holds the middle directly above its node.
+            let c = Vec3::new(c.x, c.y + self.load.above - self.load.rest, c.z);
+            self.load.resting(c, q)?
+        };
         let entries = self.put_entries(tree, node, position, orientation, transfer)?;
         self.write(tree, at, entries)
     }

@@ -5036,3 +5036,60 @@ fn i9351_a_release_across_starts_here_and_finishes_at_the_actual_transfer() {
     assert_eq!(sample(200, 200), to);
     assert_eq!(sample(100, 100), to);
 }
+
+/// No ground clears at final retirement. Preserve the actual composition
+/// of the slot and the last motion sample even if the crew is tilted.
+#[test]
+fn i9357_unsupported_retirement_preserves_the_rotated_slot() {
+    let (mut tree, mut carry, lay, transfer) = to_lift_at(0);
+    let ground = carry.ground;
+    let p = Vec3::new(lay.0.x, 2_000_000, lay.0.z);
+    let q = Quat::new(929_887_697, 309_962_566, 309_962_566, 309_962_566).unwrap();
+    let at = Pose {
+        frame: Frame {
+            node: carry.activity,
+            slot: Some(super::SLOT),
+        },
+        position: Vec3::new(0, 240_000, 0),
+        orientation: Quat::from_yaw_mdeg(37_000).unwrap(),
+        support: Support::Slot,
+    };
+    let mut entries = vec![(
+        carry.activity,
+        carry.audience,
+        EffectBody::Changes(vec![ChangeRec {
+            change: super::sample(carry.activity, 1, ground, p, q),
+            rest: Rest::new(),
+        }]),
+    )];
+    entries.extend(crate::slots::hands::transfer_at(
+        &carry.log.header,
+        carry.board,
+        carry.audience,
+        at.clone(),
+        transfer,
+    ));
+    carry.write(&mut tree, 1, entries).unwrap();
+    carry.load = carry.load.held_at(at.position, at.orientation).unwrap();
+    assert_eq!(carry.load.above, 240_000);
+    let here = Some(((p, q), Some(0)));
+    carry
+        .release(&tree, 2, ground, here, "souls:world-restarted")
+        .unwrap()
+        .unwrap();
+    assert!(!carry.lower(&mut tree, 2 + TICK, || unreachable!()).unwrap());
+    let (c, q) = carry.hoist.unwrap().at;
+    let expected = c.plus(q.rotate(at.position).unwrap()).unwrap();
+    assert_ne!(expected, c.plus(at.position).unwrap());
+    let turn = q.then(at.orientation).unwrap();
+    let end = Id::new(transfer.scope(), 999_990).unwrap();
+    carry
+        .leave_held(&mut tree, 2 + 2 * TICK, ground, None, end)
+        .unwrap();
+    let node = tree.node(tree.handle(carry.board).unwrap()).unwrap();
+    assert_eq!(node.parent(), Some(ground));
+    assert!(node.slot().is_none());
+    let final_pose = node.place().unwrap();
+    assert_eq!(final_pose.position, expected);
+    assert_eq!(final_pose.orientation, turn);
+}
