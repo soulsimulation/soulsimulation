@@ -3293,3 +3293,233 @@ fn i9341_joist_open_at_pickup() {
 fn i9341_joist_open_after_arrival() {
     opposite_end("joist-open-late", true);
 }
+
+/// #9202. The frames need real holders. After each lift the creator places a post in the route.
+/// The first post is removed after set-down. A second crew then takes the same part to the same
+/// place and meets a different post. Neither attempt reaches a fit.
+#[test]
+fn i9202_a_beam_set_down_on_the_way_twice_says_why() {
+    twice_on_way("beam-twice", false, false);
+}
+#[test]
+fn i9202_a_rail_set_down_on_the_way_twice_says_why() {
+    twice_on_way("rail-twice", true, false);
+}
+
+#[test]
+fn i9202_a_private_post_is_not_identified_on_the_build() {
+    twice_on_way("rail-private", true, true);
+}
+
+fn twice_on_way(tag: &str, shade: bool, private: bool) {
+    use super::member_bay::edit_from;
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let (file, hash, goal) = if shade {
+        (
+            "carpentry/shade_site.json",
+            "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+            "rail_l",
+        )
+    } else {
+        (
+            "construction/deck_single.json",
+            "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+            "beam_1_high_l",
+        )
+    };
+    let plan = pinned(&kinds.join(file), hash);
+    let slots = plan.get("slots").unwrap().obj().unwrap();
+    let target = number(slots, goal);
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let mut loose = None;
+    let b = building(
+        tag,
+        (file, slots),
+        |entries| std::fs::write(entries.join("yard_post.json"), POST).unwrap(),
+        None,
+        |w, stock, _, edit| {
+            let part = stock[goal];
+            loose = Some(part);
+            let mut ops: Vec<_> = stock
+                .iter()
+                .filter(|(s, id)| **id != part && number(slots, s) > 2)
+                .map(|(_, id)| Op::Remove {
+                    node: Ref::Node(*id),
+                })
+                .collect();
+            ops.push(Op::Move {
+                node: Ref::Node(part),
+                at: Spot {
+                    slot: None,
+                    position: Vec3::new((x - 8000) * 1000, 0, z * 1000),
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: w.ground,
+                        height: 0,
+                    },
+                },
+            });
+            edit(&ops);
+        },
+    );
+    let (w, site, build, socket, author, part) =
+        (&b.w, b.site, b.parent, &b.socket, b.author, loose.unwrap());
+    let (_, rules) = served_copy(w);
+    let ground = |kind: &str, dx: i64| on_ground(w, &rules, kind, ((x + dx) * 1000, z * 1000));
+    let mut log = std::fs::File::open(w.dir.join("log")).unwrap();
+    let mut base = Vec::new();
+    log.read_to_end(&mut base).unwrap();
+    let initial = sim::log::recover(&base).unwrap();
+    assert!(initial.torn.is_none());
+    let mut cursor = sim::log::At {
+        record: initial.first + initial.records.len() as u64,
+        offset: initial.end as u64,
+        crc: initial.last_crc,
+    };
+    let mut crews = Vec::new();
+    let mut reasons = Vec::new();
+    let mut post = None;
+    let mut lifts = 0;
+    let mut downs = Vec::new();
+    let start = world_tick(w);
+    while world_tick(w) - start < 1800 {
+        pass(w, Duration::from_millis(250));
+        let mut tail = Vec::new();
+        log.read_to_end(&mut tail).unwrap();
+        let chunk = sim::log::recover_from(&base, &tail, cursor)
+            .unwrap()
+            .unwrap();
+        assert!(chunk.torn.is_none());
+        cursor = sim::log::At {
+            record: chunk.first + chunk.records.len() as u64,
+            offset: chunk.end as u64,
+            crc: chunk.last_crc,
+        };
+        let rows: Vec<_> = chunk
+            .records
+            .iter()
+            .filter(|r| !sim::recorder::is_input(r))
+            .map(|r| replica::effects::Part::read(r).unwrap())
+            .collect();
+        for e in rows.iter().flat_map(|p| p.effects.iter()) {
+            for event in e.events.iter().flatten() {
+                let f = &event.fields;
+                match event.name.as_str() {
+                    "souls:carry-track" | "souls:carry-set-down"
+                        if read_id(&f[&2]).unwrap() == part =>
+                    {
+                        let Value::Text(phase) = &f[&3] else {
+                            unreachable!()
+                        };
+                        if phase.as_str() == "souls:lifted" {
+                            assert!(lifts < 2, "passed over before another lift");
+                            assert_eq!(worked_on(w, site), [target]);
+                            crews.push(read_id(&f[&1]).unwrap());
+                            lifts += 1;
+                            let dx = if lifts == 1 { -5900 } else { -3900 };
+                            // The new post is ahead of the beam and outside the carriers' paths.
+                            let mut ops = vec![ground("yard:post", dx)];
+                            let hidden = private && lifts == 2;
+                            if hidden {
+                                ops.push(Op::Set {
+                                    node: Ref::New(1),
+                                    field: replica::who_may::F_ACCESS,
+                                    to: Value::Uint(2),
+                                });
+                            }
+                            let p =
+                                edit_from(w, socket, author, 20_000 + 100 * lifts, &ops, true)[&1];
+                            assert_eq!(
+                                replica::who_may::private_to(
+                                    served_copy(w).0.tree(),
+                                    p,
+                                    w.souls[0]
+                                )
+                                .is_some(),
+                                hidden
+                            );
+                            let at = where_is(w, p).2;
+                            assert_eq!((at.x, at.z), ((x + dx) * 1000, z * 1000));
+                            post = Some(p);
+                        }
+                        if event.name.as_str() == "souls:carry-set-down" && downs.len() < 2 {
+                            assert_eq!(crews.len(), downs.len() + 1);
+                            assert_eq!(read_id(&f[&1]).unwrap(), crews[downs.len()]);
+                            assert_eq!(phase.as_str(), "souls:carry-blocked");
+                            assert_eq!(post, Some(read_id(&f[&6]).unwrap()));
+                            downs.push(e.envelope.at);
+                            if downs.len() == 1 {
+                                edit_from(
+                                    w,
+                                    socket,
+                                    author,
+                                    20_150,
+                                    &[Op::Remove {
+                                        node: Ref::Node(post.take().unwrap()),
+                                    }],
+                                    true,
+                                );
+                            }
+                        }
+                        if downs.len() < 2 {
+                            assert_ne!(phase.as_str(), "souls:fit");
+                        }
+                    }
+                    "souls:member-waiting" if e.envelope.node == build => {
+                        let r = wait_of(f);
+
+                        if r.name == "souls:carry-blocked" {
+                            assert_eq!(downs.len(), 2);
+                            assert!(e.envelope.at >= downs[1]);
+                            assert!(e.envelope.at <= downs[1] + 10_000_000);
+                            assert_eq!(r.body, None);
+                            assert_eq!(r.thing, post.filter(|_| !private));
+                            assert_eq!(r.tested, (!private).then_some(0));
+                            assert_eq!(
+                                r.words.contains(&replica::world_model::show(post.unwrap())),
+                                !private
+                            );
+                            assert!(
+                                r.words
+                                    .starts_with(&format!("place {target} is passed over"))
+                            );
+                            reasons.push(e.envelope.at);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if downs.len() >= 2 && world_tick(w) * TICK_US > downs[1] + 10_000_000 {
+            break;
+        }
+    }
+    eprintln!("{tag} set-downs {downs:?}, explanations {reasons:?}");
+    assert_eq!(downs.len(), 2);
+    assert_ne!(crews[0], crews[1]);
+    assert_eq!(reasons.len(), 1);
+    if !private {
+        let before = logged_all(w).len();
+        edit_from(
+            w,
+            socket,
+            author,
+            20_250,
+            &[Op::Remove {
+                node: Ref::Node(post.unwrap()),
+            }],
+            false,
+        );
+        pass(w, Duration::from_secs(10));
+        assert!(
+            logged_all(w)[before..]
+                .iter()
+                .flat_map(|p| p.effects.iter())
+                .flat_map(|e| e.events.iter().flatten())
+                .any(|v| v.name.as_str() == "souls:carry-track"
+                    && read_id(&v.fields[&2]).unwrap() == part
+                    && matches!(&v.fields[&3],Value::Text(s) if s.as_str()=="souls:lift")),
+            "the build retries once the post is gone"
+        );
+    }
+}

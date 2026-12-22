@@ -3,7 +3,7 @@ use super::member_unloaded::flat;
 use super::*;
 use replica::effects::{Body, Cause, Change, Effect, Part, read_id};
 use replica::rules::json::Value as J;
-use replica::world_model::plain;
+use replica::world_model::{plain, show};
 use sim::activity::carry::{F_GOAL, F_LOAD, Load, grips};
 use skills::wear::{BODY, Catalogue};
 use std::collections::BTreeSet;
@@ -949,7 +949,7 @@ fn joist_way_taken_by_another_on_the_way_is_never_gone_through() {
 }
 
 /// #9185: the same for longer than the crew's walk to its place is tried: it is refused by name, and tried again as soon
-/// as the body has moved, the crew holding its joist all the while.
+/// as the body has moved. Meanwhile the crew has set its joist down and the build says who is in the way (#9201).
 #[test]
 fn joist_way_taken_past_the_last_try_is_walked_once_it_is_free() {
     joist_idle_clearance(ClearanceTrial::Taken(false));
@@ -1224,6 +1224,7 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
     // Where the lead stands to feed the joist in (`Taken`), and when the other Soul came to stand there and went.
     let lead_place = point(3_451_000, -1_172_000);
     let mut stood: Option<i64> = None;
+    let mut build_said = false;
     let mut gone = None;
     let mut remaining = if taken { 60_000u64 } else { 45_000 };
     while remaining > 0 {
@@ -1332,6 +1333,20 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
                             if reserved {
                                 assert_eq!(parking, Some(contested));
                                 assert_eq!(approaches, 0);
+                            }
+                            if taken && e.envelope.node == parent {
+                                // #9202: the build's words and its stated fact name the same body, the one on the
+                                // lead's place.
+                                let on = body_of(&w, opener.soul);
+                                let Some(Value::Bytes(words)) = f.get(&3) else {
+                                    panic!("the build's words: {f:?}")
+                                };
+                                let words = String::from_utf8_lossy(words).into_owned();
+                                eprintln!("the build says {words:?}, tested {:?}", f.get(&5));
+                                let named = format!("{} is in the way", show(on));
+                                assert!(words.contains(&named), "{words}");
+                                assert_eq!(f.get(&5), Some(&on.to_value()));
+                                build_said = true;
                             }
                             refused = true;
                         }
@@ -1481,6 +1496,7 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
             "{after:?} with the way free"
         );
         assert_eq!(refused, trial == ClearanceTrial::Taken(false));
+        assert_eq!(build_said, refused, "the build says it too");
     }
     if controlled {
         assert!(left && parking.is_none() && personal_walk);

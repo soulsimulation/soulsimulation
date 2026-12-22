@@ -675,6 +675,11 @@ the part down and the words begin "place N is passed over until": the thing is m
 has passed when the reason names no thing. A member who joins also has the place
 tried again.
 
+A second failed delivery to the same empty place produces `souls:member-waiting` on the build. Its reason is
+`souls:carry-blocked` or `souls:carriers-apart`. Field 4 is 0 and field 6 identifies the obstacle when it is a
+known public solid. A different wait already on the build stays on its node. The build can try the place again
+when the named obstacle moves, a member joins or a minute passes. It counts only set-downs by the world before a fit.
+
 `member.place-unreachable` with 4 = 1 says a body (5) stands or sits on a builder's working place, or stands in the way
 to it. The builders have nothing to do for it: the place is tried again once that body has moved, or a minute on. Where
 the ground leads nowhere (a wall, a chair or a box there), it is tried again once that ground has changed, a Soul named as sitting there has moved, or a member joins or leaves.

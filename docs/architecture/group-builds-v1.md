@@ -66,6 +66,11 @@ counted with the others. Another cause starts its own time again, but all of the
 the part last came nearer its place. A put whose time is up is asked once more before the place is passed over. One wait
 has no such end: a member who has not yet come to its place.
 
+If the world sets a lifted part down on its way before a fit, the build counts that failed delivery against the
+empty place. The second failure passes the place over and records the reason even when a different crew took
+the part. Moving the named obstruction, a new join or a minute of world time lets the build try again. Filling
+the place clears the count. Deliberate set-downs, departures and restart recovery do not count (#9202).
+
 A member kept off its working place by a body standing there or in the way is such a wait too, and nobody joins again
 for it (#9185). The build names that body, does what needs another working place, and tries this one again once the body
 has moved, or a minute on when it has nothing else to do. Where the ground itself leads nowhere, for a chair as well as
