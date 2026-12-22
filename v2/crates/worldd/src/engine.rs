@@ -595,6 +595,9 @@ impl sim::controller::Joint for CarryJoint<'_> {
         order: &dyn Fn(Id) -> Option<Id>,
     ) {
         let e = &mut *self.e;
+        // A catch-up can include several movement samples before the
+        // engine tick. Do not revive contacts if either body walks back.
+        e.offset_contacts.retain(|_, pair| pair.still_here(c));
         e.passes
             .retain(|key, p| e.led.get(key).is_some_and(|l| l.walk == p.walk));
         for (key, led) in &e.led {
@@ -7258,16 +7261,16 @@ impl Engine {
         // An interrupted lift can still be on an unchecked unseat path
         // through installed material (#8511). Preserve its original release.
         let descent = was_lowering && !matches!(departure, Departure::Member);
-        let retiring = match departure {
-            Departure::Forced(r) => r,
-            Departure::Member => None,
-        };
         self.offset_contacts.remove(&activity);
         if matches!(departure, Departure::Member)
             && let Some(pair) = contact::Contacts::at_leave(self, tree, c, &carry, body)
         {
             self.offset_contacts.insert(activity, pair);
         }
+        let retiring = match departure {
+            Departure::Forced(r) => r,
+            Departure::Member => None,
+        };
         let requested = carry.hoist;
         let here = self.kept.get(&activity).and_then(|k| k.1);
         let kept = match self.gone_down(c, tree, carry, here, why, w, true) {

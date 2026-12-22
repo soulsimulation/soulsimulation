@@ -9,6 +9,9 @@ type Sample = (Vec3, Quat);
 
 pub(super) struct Contacts {
     start: Sample,
+    board: Id,
+    ground: Id,
+    slot: (u64, replica::tree::Place),
     original: [(Id, Pose, Build); 2],
     remaining: grips::Hold,
     boxes: [Solid; 2],
@@ -87,26 +90,44 @@ impl Contacts {
             e.offset_holder(tree, c, carry, &one, start)?;
             standing(c, who, carry.ground)
         };
+        let node = tree.node(tree.handle(carry.board)?)?;
         Some(Self {
             start,
+            board: carry.board,
+            ground: carry.ground,
+            slot: (node.slot()?, node.place()?),
             original: [check(x.body)?, check(y.body)?],
             remaining: remaining.clone(),
             boxes: boxes(tree, carry, start)?,
         })
     }
 
+    pub(super) fn still_here(&self, c: &Controller) -> bool {
+        self.original
+            .iter()
+            .all(|p| standing(c, p.0, self.ground) == Some(*p))
+    }
+
+    fn original_load(&self, tree: &Tree, carry: &Carry) -> bool {
+        carry.board == self.board
+            && carry.ground == self.ground
+            && tree
+                .handle(self.board)
+                .and_then(|id| tree.node(id))
+                .is_some_and(|n| n.slot() == Some(self.slot.0) && n.place() == Some(self.slot.1))
+            && boxes(tree, carry, self.start).as_ref() == Some(&self.boxes)
+    }
+
     // Called on every clock step even during map preparation. Once lost,
     // coming back to the same spot cannot restore this evidence.
     fn unchanged(&self, tree: &Tree, c: &Controller, carry: &Carry) -> bool {
-        self.original
-            .iter()
-            .all(|p| standing(c, p.0, carry.ground) == Some(*p))
+        self.still_here(c)
             && holds_on(tree, carry.activity).is_some_and(|h| {
                 h.load == carry.board
                     && h.phase == grips::CARRY
                     && h.holds.as_slice() == std::slice::from_ref(&self.remaining)
             })
-            && boxes(tree, carry, self.start).as_ref() == Some(&self.boxes)
+            && self.original_load(tree, carry)
     }
 
     pub(super) fn opens(&self, tree: &Tree, c: &Controller, carry: &Carry, id: Id) -> bool {
@@ -122,12 +143,17 @@ impl Contacts {
             || h.at.0.y != h.from.0.y
             || carry.bend.is_some()
             || carry.remaining_corner().is_some()
-            || standing(c, id, carry.ground) != Some((id, p, b))
-            || boxes(tree, carry, h.from).as_ref() != Some(&self.boxes)
+            || !self.still_here(c)
+            || !self.original_load(tree, carry)
+            || !(h.from.0.x.min(h.to.0.x)..=h.from.0.x.max(h.to.0.x)).contains(&h.at.0.x)
+            || !(h.from.0.z.min(h.to.0.z)..=h.from.0.z.max(h.to.0.z)).contains(&h.at.0.z)
         {
             return false;
         }
-        let d = [h.to.0.x - h.from.0.x, h.to.0.z - h.from.0.z];
+        let Ok(delta) = h.to.0.minus(h.from.0) else {
+            return false;
+        };
+        let d = [delta.x, delta.z];
         self.boxes.iter().all(|s| opens(s, p.position, b, d))
     }
 }
@@ -202,6 +228,12 @@ mod tests {
         assert!(!fits(&c, &carry, None));
         assert!(fits(&c, &carry, Some(&pair)));
         let mut wrong = carry.planning_copy();
+        wrong.hoist.as_mut().unwrap().at.0.x += 1;
+        assert!(!pair.opens(&tree, &c, &wrong, a));
+        wrong.hoist.as_mut().unwrap().at.0.x -= 1;
+        wrong.board = other;
+        assert!(!pair.opens(&tree, &c, &wrong, a));
+        wrong.board = carry.board;
         wrong.hoist.as_mut().unwrap().to.0.x += 1;
         assert!(!fits(&c, &wrong, Some(&pair)));
         wrong.hoist.as_mut().unwrap().to.0.x -= 2;
@@ -212,6 +244,7 @@ mod tests {
         assert!(!fits(&c, &carry, Some(&pair)));
         put(&mut c, other, 8_000_000, 0);
         put(&mut c, a, 1_350_000, 1);
+        assert!(!pair.opens(&tree, &c, &carry, b));
         assert!(!fits(&c, &carry, Some(&pair)));
         e.carries.insert(key, carry);
         e.offset_contacts.insert(key, pair);
