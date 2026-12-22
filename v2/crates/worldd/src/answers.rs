@@ -8554,6 +8554,11 @@ impl Clock {
             // each walk said as its step once it is under way.
             let mut joins = e.member_joins(&todo);
             let regular = todo.len();
+            e.keep_open_departures(|id, body, soul| {
+                self.open.get(&id).is_some_and(|o| {
+                    o.body == body && o.actor == Actor::Soul(soul) && !expired(o.expiry, now)
+                })
+            });
             e.member_builds(
                 self.replica.tree(),
                 &self.engine_acts,
@@ -11017,8 +11022,7 @@ impl Clock {
                 .pending_departures()
                 .filter_map(|id| {
                     let o = self.open.get(&id)?;
-                    (expired(o.expiry, now) && e.member_leave_pending(self.replica.tree(), id))
-                        .then_some((id, o.actor, o.sequence))
+                    expired(o.expiry, now).then_some((id, o.actor, o.sequence))
                 })
                 .collect();
             for (id, actor, sequence) in expired_leaves {

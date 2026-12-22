@@ -114,6 +114,45 @@ fn a_carrier_who_leaves_while_the_set_down_is_refused_is_told_why_and_let_go() {
 }
 
 #[test]
+fn i9356_a_blocked_departure_expires_or_cancels_without_surrendering_a_hand() {
+    let clear = waits("member-wait-clear-departure", None);
+    waits(
+        "member-wait-fixed-refused-stopped-leave",
+        Some((Blocker::Fixed, clear)),
+    );
+}
+
+fn leave_wire(hand: &mut Hand, parent: Id, expiry: i64, cancel: bool) {
+    let replaces = cancel.then_some(hand.sequence);
+    hand.sequence += 1;
+    let request = Intent {
+        actor: Actor::Soul(hand.soul),
+        verb: Name::new(if cancel {
+            "souls:cancel"
+        } else {
+            "activity:leave"
+        })
+        .unwrap(),
+        target: (!cancel).then_some(Target::Node(parent)),
+        parameters: BTreeMap::new(),
+        sequence: hand.sequence,
+        basis: basis(hand.lineage, 0),
+        expiry,
+        resources: vec![],
+        fallbacks: vec![],
+        replaces,
+        body: None,
+        reflex: false,
+    };
+    let bytes = encode(&request.to_value()).unwrap();
+    hand.s
+        .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+        .unwrap();
+    hand.s.write_all(&bytes).unwrap();
+    clock_sent(&hand.s, hand.clock.as_ref(), hand.soul, hand.sequence);
+}
+
+#[test]
 fn i9373_a_private_build_keeps_its_leave_until_the_load_can_rest() {
     let clear = waits("member-wait-clear-private", None);
     waits(
@@ -2052,6 +2091,57 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                             )
                             .is_some()
                         );
+                    }
+                    if tag.ends_with("-stopped-leave") {
+                        use worldd::engine::{holds_on, steps::pending_member_leave_answers};
+                        let child = where_is(&w, stock).0.unwrap();
+                        let held = || holds_on(served_copy(&w).0.tree(), child).unwrap();
+                        let hands = held();
+                        assert_eq!(hands.load, stock);
+                        assert!(hands.of(bodies[0]).is_some() && hands.of(bodies[1]).is_some());
+                        let pending = || pending_member_leave_answers(served_copy(&w).0.tree());
+                        for cancel in [false, true] {
+                            let start = world_tick(&w);
+                            let limit = start + if cancel { 300 } else { 240 };
+                            leave_wire(&mut crew[0], parent, limit * TICK_US, false);
+                            pass(&w, Duration::from_millis(11950));
+                            let [waiting]: [_; 1] = pending().try_into().unwrap();
+                            assert_eq!(waiting.request.sequence, crew[0].sequence);
+                            assert_eq!(waiting.request.expiry, limit * TICK_US);
+                            assert_eq!(held(), hands);
+                            assert_eq!(world_tick(&w), start + 239);
+                            if cancel {
+                                leave_wire(&mut crew[0], parent, limit * TICK_US, true);
+                            }
+                            pass(&w, Duration::from_millis(50));
+                            let mut answers = vec![socket_end(&mut crew[0].s)];
+                            if cancel {
+                                answers.push(socket_end(&mut crew[0].s));
+                                answers.sort_by_key(|got| got.kind);
+                                assert_eq!(answers.remove(0).kind, 1, "cancel accepted");
+                            }
+                            let end = answers.pop().unwrap();
+                            assert_eq!(end.kind, 2, "{end:?}");
+                            assert_eq!(
+                                end.reason,
+                                if cancel {
+                                    answers::STOPPED
+                                } else {
+                                    "intent.expired"
+                                }
+                            );
+                            assert_eq!(world_tick(&w), start + 240);
+                            assert!(pending().is_empty());
+                            assert!(member(0) && member(1));
+                            assert_eq!(held(), hands);
+                            assert_eq!(where_is(&w, stock).0, Some(child));
+                            assert_eq!(body_at(&w, stranger), stood);
+                            eprintln!(
+                                "{tag} {} at tick {} with both hands retained",
+                                end.reason,
+                                world_tick(&w)
+                            );
+                        }
                     }
                     if leaver {
                         let before = logged_all(&w).len();

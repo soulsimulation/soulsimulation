@@ -10,6 +10,9 @@ pub(in crate::engine) struct Departures {
 }
 
 struct Waiting {
+    body: Id,
+    soul: Id,
+    join: Id,
     crew: Id,
     load: Id,
     retry: Micros,
@@ -62,7 +65,7 @@ impl Engine {
     }
 
     pub(super) fn note_required(&mut self, tree: &Tree, a: &Act) {
-        let Some((crew, _)) = self.follower_join(tree, a.body, a.soul) else {
+        let Some((crew, join)) = self.follower_join(tree, a.body, a.soul) else {
             return;
         };
         if a.target != Some(crew) && a.target != member_parent(tree, crew) {
@@ -72,11 +75,22 @@ impl Engine {
             return;
         };
         self.departures.waiting.entry(a.id).or_insert(Waiting {
+            body: a.body,
+            soul: a.soul,
+            join,
             crew,
             load,
             retry: 0,
             notice: 0,
         });
+    }
+
+    // Clock::end can run before member steps while the tree still has
+    // the parked row. A cancelled or expired intent cannot start a step.
+    pub(crate) fn keep_open_departures(&mut self, open: impl Fn(Id, Id, Id) -> bool) {
+        self.departures
+            .waiting
+            .retain(|&id, w| open(id, w.body, w.soul));
     }
 
     pub(crate) fn pending_departures(&self) -> impl Iterator<Item = Id> + '_ {
@@ -180,7 +194,7 @@ impl Engine {
             return Ok(());
         };
         if k.hoist.and_then(|h| h.transfer) != Some(d.transfer) {
-            return Ok(());
+            return Err(blocked());
         }
         let now = self.bound_crew(t, k).ok_or_else(blocked)?;
         if now.crew != d.crew || now.assignment != d.assignment {
@@ -222,6 +236,12 @@ impl Engine {
                     .ok()?
                     .into_iter()
                     .find(|r| r.id == id)?;
+                if ask.body != w.body
+                    || ask.soul != w.soul
+                    || self.follower_join(t, w.body, w.soul) != Some((a, w.join))
+                {
+                    return None;
+                }
                 self.required_leave(t, a, &ask).then_some((id, a, ask.body))
             })
         }) else {
@@ -341,7 +361,8 @@ impl Engine {
         if (target != parent && target != crew)
             || (w.crew, w.load) != (crew, load)
             || !self.kept_leaves.contains(&ask.id)
-            || self.follower_join(t, ask.body, ask.soul)?.0 != crew
+            || (ask.body, ask.soul) != (w.body, w.soul)
+            || self.follower_join(t, ask.body, ask.soul)? != (crew, w.join)
             || !parked_leaves(t, target).ok()?.iter().any(|a| {
                 (a.id, a.body, a.soul, a.target) == (ask.id, ask.body, ask.soul, ask.target)
             })
