@@ -98,6 +98,7 @@ impl Followers {
     ) -> Self {
         let mut pairs = Vec::new();
         staged.controls.retain(|&(follower, following, input)| {
+            if std::env::var_os("PACE").is_none(){return true;}
             let Some((order, leader, offset)) = orders.fixed_place(follower, following, now) else {
                 return true;
             };
@@ -164,7 +165,7 @@ impl Followers {
             let mut input = pair.input;
             if unique && let Some(v) = pair.pace(r, joint, walks, refused) {
                 eprintln!("DEPTH PAIRED {} {} {} {} {} {} {} {} {}",self.now/50000,pair.follower.counter(),pair.leader.counter(),pair.order.counter(),pair.walk.counter(),pair.offset[0],pair.offset[1],v.x,v.z);
-                input.velocity = v;
+                if std::env::var_os("PACE").is_some(){input.velocity = v;}
             }
             followers.insert(id);
             staged.controls.push((id, driver, input));

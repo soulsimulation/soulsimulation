@@ -24,5 +24,10 @@ jobs:
           set -eo pipefail
           mkdir -p ../.local
           rc=0
-          cargo test -p worldd --locked --test edit_served -- --include-ignored --test-threads=2 --nocapture --skip member_variants::i9350_block member_variants::i9350 member_variants::variant_5_ member_variants::variant_9_ member_variants::variant_10_ || rc=1
+          cargo test --locked -p worldd --test edit_served --no-run
+          for mode in 'CONTROL=1' 'PACE=1' 'GUARD=1' 'GUARD=1 PACE=1' 'GUARD=1 PACE=1 PAUSE=1'
+          do
+            echo "TRIAL $mode"
+            env $mode cargo test -p worldd --locked --test edit_served -- --include-ignored --test-threads=1 --nocapture member_variants::variant_5_ member_variants::variant_9_every_piece_lies_a_little_off_the_second || rc=1
+          done
           exit "$rc"

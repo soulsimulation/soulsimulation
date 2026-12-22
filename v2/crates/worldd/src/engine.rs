@@ -769,6 +769,79 @@ impl sim::controller::Joint for CarryJoint<'_> {
         let Some(carry) = e.carries.get_mut(&key) else {
             return true;
         };
+        // Diagnostic only. Retain the walking request but keep these two
+        // bodies at the feet used for the checked original lift.
+        let trial = if carry.lifting()
+            && carry.sides.is_empty()
+            && carry.back
+            && std::env::var_os("PAUSE").is_some()
+        {
+            let h = carry.hoist.unwrap();
+            let members = e.activities.members(key).unwrap();
+            let [f, b] = members else { panic!() };
+            let held = holds_on(self.live, key).unwrap();
+            let board = self
+                .live
+                .node(self.live.handle(carry.board).unwrap())
+                .unwrap();
+            let slot = board.place().unwrap();
+            let entries = e
+                .grips
+                .for_kind(board.kind().as_str())
+                .map_or(&[][..], |v| v.as_slice());
+            let ids = [f.body, b.body];
+            let standing = ids.map(|body| {
+                (
+                    body,
+                    feet_on(self.live, carry.ground, &path(body).unwrap()[0]).unwrap(),
+                )
+            });
+            let target = carry.node_at(standing[0].1, standing[1].1).unwrap();
+            use sim::activity::carry::clear::meets;
+            assert_eq!(
+                meets(
+                    &carry.load,
+                    &[h.from, target],
+                    &holders_stand(controller, standing.iter())
+                )
+                .unwrap(),
+                None
+            );
+            for (body, feet) in standing {
+                let hold = held.of(body).unwrap();
+                let contact = |v| {
+                    slot.position
+                        .plus(slot.orientation.rotate(v).unwrap())
+                        .unwrap()
+                };
+                let hands =
+                    crate::assembly::authored_hands(entries, hold).then(|| hold.hands.map(contact));
+                let carrier = crate::assembly::Carrier {
+                    body,
+                    feet,
+                    reach: sim::slots::standing_reach(controller.build(body).unwrap()),
+                    grip: contact(hold.middle()),
+                    hands,
+                };
+                for sample in [h.from, target, carry.step_samples(at, target).unwrap()[1]] {
+                    crate::assembly::out_of_reach(&[carrier], sample).unwrap();
+                }
+            }
+            if at==h.t1 {eprintln!("LATCH {} {}",carry.board.counter(),at/50_000);}
+            Some(ids)
+        } else {
+            None
+        };
+        let walked = path;
+        let stay = |id| {
+            let p = walked(id)?;
+            Some(if trial.is_some_and(|v| v.contains(&id)) {
+                [p[0]; 2]
+            } else {
+                p
+            })
+        };
+        let path: &dyn Fn(Id) -> Option<[sim::mover::Body; 2]> = &stay;
         let crew = e
             .activities
             .members(key)
@@ -861,7 +934,8 @@ impl sim::controller::Joint for CarryJoint<'_> {
                 carry,
                 ends,
             )
-            && !pace::clear(live, controller, path, carry, *samples, h, &e.grips)
+            && !pace::clear(live, controller, path, carry, *samples, h, &e.grips, at)
+            && std::env::var_os("GUARD").is_some()
         {
             eprintln!("DEPTH DENIED {} {} {}",at/50000,key.counter(),carry.board.counter());
             // Neither the load nor either foot takes this step. The
@@ -878,7 +952,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
                     .and_then(Result::ok)
                     .and_then(|poses| carry_room::Sweep::held(self.live, carry, poses));
                 self.loads.insert(key, (carry.ground, sweep));
-                true
+                trial.is_none()
             }
             Some(held) => {
                 e.joint_held.insert(key, held);

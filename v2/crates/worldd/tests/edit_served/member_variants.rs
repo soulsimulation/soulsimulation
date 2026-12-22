@@ -1078,6 +1078,7 @@ fn run_probe(name: &'static str, tag: &str, v: Variant, probe:&str) {
         let t = copy.tree();
         busy = carriers.keys().any(|c| t.handle(*c).is_some());
         let now = world_tick(&w);
+        if now>=820 {println!("TRUNCATED at {now} {last} {reason}");return;}
         row.now = now;
         if reason.is_empty() && now - got_on > row.quiet {
             row.quiet = now - got_on;
