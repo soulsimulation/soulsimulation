@@ -207,10 +207,15 @@ fn i9380_departure_ends_the_wait_at_a_nearby_place() {
     station_kept("station-leave-near", DECK, "sheet_1_2", true, 0);
 }
 
-/// Fresh decision after a restart. A second person covers the same
-/// usable places after the first has left. The old body must not be named.
+/// When a second person keeps the same places, the old name must go.
 #[test]
-fn i9380_after_restart_a_second_bystander_keeps_the_same_station() {
+fn i9380_a_second_bystander_keeps_the_same_station() {
+    station_kept("station-next-near", DECK, "sheet_1_2", true, 0);
+}
+
+/// After a restart the same joins can walk on as soon as the bystander leaves.
+#[test]
+fn i9380_after_restart_the_original_crew_tries_the_same_station() {
     station_kept("station-again-near", DECK, "sheet_1_2", true, 0);
 }
 
@@ -2154,7 +2159,7 @@ fn building(
     let w = seed_entries(
         &d,
         &testworld::generate(1, 0).unwrap().text,
-        if tag == "station-again-near" { 6 } else { 5 },
+        if tag == "station-next-near" { 6 } else { 5 },
         (x / 1000 - 4, z / 1000 - 5),
         Some(&entries),
     );
@@ -2290,7 +2295,7 @@ pub(super) fn station_kept(
                 let (_, rules) = served_copy(w);
                 let [dx, dz] = Load::stand_at([0, 0], axis, [0, 410_000]);
                 edit(&[on_ground(w, &rules, "eden:stool", (at.x + dx, at.z + dz))]);
-                let [dx, dz] = Load::stand_at([0, 0], axis, [0, -800_000]);
+                let [dx, dz] = Load::stand_at([0, 0], axis, [0, -765_000]);
                 other = Vec3::new(at.x + dx, 0, at.z + dz);
                 let [dx, dz] = Load::stand_at([0, 0], axis, [0, -180_000]);
                 Vec3::new(at.x + dx, 0, at.z + dz)
@@ -2405,16 +2410,21 @@ pub(super) fn station_kept(
         }
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
         let off = Vec3::new((x - 10_000) * 1000, 0, (z - 7_500) * 1000);
-        let second = if again {
+        let second = if tag == "station-next-near" {
             let mut hand = Hand::new(&b.socket, w, w.souls[5]);
             hand.walk_to(w.ground, other);
             assert_eq!(socket_end(&mut hand.s).kind, 1);
             let at = body_at(w, body_of(w, hand.soul));
             assert!(flat(at, other) < 60_000, "expected {other:?}, got {at:?}");
-            let seq = hand.sequence;
+            Some(hand)
+        } else {
+            None
+        };
+        if again {
+            let since = logged_all(w).len();
             let opener_seq = b.opener.sequence;
             let tick = world_tick(w);
-            drop((hand, b._server, b.opener, b._crew));
+            drop((b._server, b.opener, b._crew));
             CLOCKS.lock().unwrap().remove(&w.dir);
             CLOCKED.lock().unwrap().remove(&b.socket);
             let socket = w.dir.with_file_name("r");
@@ -2425,12 +2435,14 @@ pub(super) fn station_kept(
             assert_eq!(tree_members(w, parent), Some(4));
             b.opener = Hand::new(&socket, w, w.souls[4]);
             b.opener.sequence = opener_seq;
-            let mut next = Hand::new(&socket, w, w.souls[5]);
-            next.sequence = seq;
-            Some(next)
-        } else {
-            None
-        };
+            until("same occupant after restart", 45, &mut || {
+                waits_since(w, since, parent)
+                    .iter()
+                    .any(|(_, s)| s.tested == Some(1) && s.body == Some(by))
+            });
+            assert_eq!(body_at(w, by), stands);
+            assert_eq!(filled(), slots.len() - 1);
+        }
         b.opener.walk_to(w.ground, off);
         assert_eq!(socket_end(&mut b.opener.s).kind, 1);
         if let Some(mut hand) = second {
