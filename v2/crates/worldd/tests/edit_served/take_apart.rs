@@ -1285,3 +1285,23 @@ fn i9379_a_pair_waits_then_returns_the_rail_from_the_other_side() {
 fn i9379_a_restart_during_the_leave_lands_the_rail_on_both_posts() {
     rail_trial("rail-restart", true, true)
 }
+
+#[test]
+fn i9340_route_probe() {
+    let mut y = Yard::prepare("probe-taken", BeforeJoining::CoveredPile);
+    let (beam, crew, ks) = y.in_hands(0);
+    let block = y.covered(beam, crew);
+    println!(
+        "PROBE block {:?}, crew {:?} now {} {}",
+        where_is(&y.w, block),
+        where_is(&y.w, crew),
+        world_tick(&y.w),
+        y.seen()
+    );
+    y.leave(&ks, crew, beam, false);
+    println!(
+        "PROBE rest {:?} tick {}",
+        where_is(&y.w, beam),
+        world_tick(&y.w)
+    );
+}
