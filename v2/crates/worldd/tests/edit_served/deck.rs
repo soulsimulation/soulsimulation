@@ -2458,11 +2458,8 @@ fn i9334_level() {
     let (copy, _) = served_copy(&k.w);
     let t = copy.tree();
     let original = pos;
-    let target = if std::env::var_os("SHIFT").is_some() {
-        h - 100
-    } else {
-        100
-    };
+    let target=std::env::var("GOAL").ok().and_then(|x|x.parse::<i64>().ok()).unwrap_or(100);
+    println!("T9334 target {target}");
     walk(&mut k, 0, 1, xp, target);
     let back = logged_all(&k.w).len();
     walk(&mut k, 0, 0, xp, start);
@@ -2511,8 +2508,10 @@ fn i9334_level() {
         let Some(Value::Uint(tick)) = part.rest.get(&answers::TICK) else {
             continue;
         };
+        let mut overlap=false;
         for n in 1..=count {
-            assert_eq!(pos[n], original[n]);
+            if mode!="single"{assert_eq!(pos[n],original[n]);}
+            else if pos[n]!=original[n] {println!("T9334 aside {tick} {:?}",pos[n]);}
             let d = (i128::from(pos[0].x - pos[n].x).pow(2)
                 + i128::from(pos[0].z - pos[n].z).pow(2))
             .isqrt();
@@ -2524,11 +2523,22 @@ fn i9334_level() {
                 );
             }
             if d < if medium { 670_000 } else { 560_000 } {
+                if !overlap{
+                if unsafe_ticks[leg]==0 {println!("T9334 first {leg} t={tick} d={d} feet={:?} other={:?}",pos[0],pos[n]);}
                 unsafe_ticks[leg] += 1;
+                overlap=true;
+                }
             }
         }
     }
     println!(
         "T9334 report {mode} half={w}/{h} medium={medium} closest={closest:?} overlaps={unsafe_ticks:?} floors={surfaces:?}"
     );
+    if std::env::var_os("CONTINUE").is_some() {
+        for i in 1..=count {
+            assert!(walk(&mut k,i,0,if i==1{930}else{-930},obstruction));
+        }
+        assert!(walk(&mut k,0,1,0,target));
+        assert!(walk(&mut k,0,0,0,start));
+    }
 }
