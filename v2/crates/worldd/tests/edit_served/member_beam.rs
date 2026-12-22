@@ -1769,6 +1769,7 @@ fn i9385_rail_on_holders() {
     let mut carrier = stock;
     let mut riders = BTreeMap::new();
     let mut replies = 0;
+    let mut traces = BTreeMap::<usize, (i64, i64, i64, u64, u64)>::new();
     let mut wandered = 0;
     let mut first = None;
     for row in logged_all(w) {
@@ -1799,6 +1800,22 @@ fn i9385_rail_on_holders() {
         }
         if let Some(Value::Array(rows)) = row.rest.get(&answers::BODIES) {
             for (b, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                if let Some(i) = bodies.iter().position(|id| *id == b)
+                    && let Some(Value::Uint(tick)) = row.rest.get(&answers::TICK)
+                    && *tick >= after
+                {
+                    let (x, z) = (pose.position.x, pose.position.z);
+                    let entry = traces.entry(i).or_insert((x, z, 0, 0, 0));
+                    if (x, z) != (entry.0, entry.1) {
+                        if entry.3 == 0 {
+                            entry.3 = *tick;
+                        }
+                        entry.4 = *tick;
+                        entry.2 += ((x - entry.0).pow(2) + (z - entry.1).pow(2)).isqrt();
+                        entry.0 = x;
+                        entry.1 = z;
+                    }
+                }
                 if b == bodies[4]
                     && let Some(Value::Uint(tick)) = row.rest.get(&answers::TICK)
                     && *tick >= after
@@ -1919,6 +1936,9 @@ fn i9385_rail_on_holders() {
         "CHECK motion {first:?} start {from:?} span {wandered} slot {at:?} right {}",
         y.slots["rail_r"]
     );
+    for (i, trace) in traces {
+        eprintln!("CHECK travelled {i} {trace:?}");
+    }
     if on == Some(site) {
         let mut both = [y.id("timber-bent-1"), y.id("timber-bent-2")];
         both.sort();

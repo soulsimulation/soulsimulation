@@ -12863,6 +12863,51 @@ impl Engine {
                 }
                 Some((ring, band))
             })();
+            if carry.board.counter() == 57
+                && velocity == Vec3::ZERO
+                && visible
+                    .carriers
+                    .iter()
+                    .all(|id| c.body(*id).is_some_and(|b| b.linear == Vec3::ZERO))
+                && let Some((ring, band)) = visible.outline
+                && band[1] - band[0] == 100000
+                && std::env::var("CLOUD").as_deref() == Ok("actual")
+            {
+                let mid = |i: usize| {
+                    let (a, b) = (ring[i], ring[(i + 1) % 4]);
+                    [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
+                };
+                let ends = if (mid(0)[0] - mid(2)[0]).pow(2) + (mid(0)[1] - mid(2)[1]).pow(2)
+                    > 3_000_000_i64.pow(2)
+                {
+                    (mid(0), mid(2))
+                } else {
+                    (mid(1), mid(3))
+                };
+                let points = sim::host::Carried::new(
+                    carry.board,
+                    carry.ground,
+                    ends,
+                    50_000,
+                    c1.y - carry.load.carried,
+                    velocity,
+                    visible.carriers.clone(),
+                )
+                .points;
+                static ONCE: std::sync::atomic::AtomicBool =
+                    std::sync::atomic::AtomicBool::new(false);
+                if !ONCE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    eprintln!(
+                        "CHECK actual {} ends {:?} old {} actual {} ring {:?}",
+                        t1 / 50_000,
+                        ends,
+                        visible.points.len(),
+                        points.len(),
+                        ring
+                    );
+                }
+                visible.points = points;
+            }
             out.push(visible);
         }
         // #8776: a part being set in, or on its way back from it, is still in its crew's hands, at the pose the step's
