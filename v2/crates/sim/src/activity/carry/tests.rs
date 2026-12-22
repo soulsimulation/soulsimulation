@@ -4363,6 +4363,24 @@ mod on_its_own_floor {
     }
 
     #[test]
+    fn i9352_an_even_load_can_prove_its_own_material() {
+        use super::super::Load;
+        use crate::ground::scene::solids_for_entry;
+        use replica::rules::json::parse;
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let mut b = held(&im, HIGH, true, [0, UP, 0]);
+        let text = include_str!("../../structure/fixtures/test_plywood.json");
+        let entry = parse(&text.replace("1829", "1828").replace("1219", "1218")).unwrap();
+        b.load = Load::of(&entry).unwrap();
+        assert_eq!((b.load.half.x, b.load.half.z), (914_000, 609_000));
+        let row = solids_for_entry(&entry).unwrap().unwrap();
+        let q = Quat::from_yaw_mdeg(37_000).unwrap();
+        assert!(b.match_released_box("part", &entry, &row, q).is_some());
+        b.check_released_box(&im.tree, &entry, q);
+        assert!(b.released.is_none());
+    }
+
+    #[test]
     fn i9352_a_level_return_needs_continuous_bearing_in_its_own_frame() {
         let im = import_eden::load(TWO_FLOORS).unwrap();
         let ground = im.nodes[HIGH];
