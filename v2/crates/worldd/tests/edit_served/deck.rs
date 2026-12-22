@@ -2560,7 +2560,16 @@ fn replay(k:&mut Bay,c:Id,j:Id){
     for (idx,(t,(end,pos,q,h))) in windows.into_iter().enumerate(){
         std::fs::write(&log,&bytes[..end]).unwrap();
         let first=logged_all(w).len();
-        let (mut copy,_)=served_copy(w);
+        let (mut copy,rules)=served_copy(w);
+        let check=|state:&replica::apply::Replica,phase:&str|{
+            use replica::edit::{Edit,World};
+            let (maker,actor)=creator(0xd1);
+            let edit=Edit{claim:None,intent:Id::new(Scope([0xde;16]),1).unwrap(), actor,planned:state.version(),ops:vec![Op::Set{node:Ref::Node(j),field:12,to:Value::Array(vec![])}]};
+            let checked=replica::edit::check(edit,state,&World{creator:maker,kinds:rules.kinds.clone()});
+            let outcome=checked.and_then(|c|sim::edit::plan(c,state,Some(w.ground))).map(|_|());
+            println!("EDIT {phase} {outcome:?}");
+        };
+        check(&copy,"before");
         let hand=h.holds[0].clone();
         let (floor,feet)=body_on(w,hand.body);
         assert_eq!(floor,w.ground);
@@ -2592,7 +2601,7 @@ fn replay(k:&mut Bay,c:Id,j:Id){
             }){released=true;break;}
         }
         s.child.kill().unwrap();s.child.wait().unwrap();
-        let mut count=0;
+        let mut count=0;let mut changed=false;
         for part in logged_all(w).iter().skip(first){
             if !part.effects.is_empty(){copy.apply(part).unwrap();}
             for e in &part.effects{
@@ -2600,6 +2609,7 @@ fn replay(k:&mut Bay,c:Id,j:Id){
                     for row in cs{
                         if let Change::Motion(m)=&row.change && m.node==c{
                             let p=m.pose.position;
+                            if !changed && p!=pos && p.x-site>350000 {check(&copy,"moving");changed=true;}
                             assert_eq!(m.pose.orientation,q);
                             assert!(p.y==pos.y && (p.x-site).abs()<1_511_000);
                             max=max.max(measure(p));
@@ -2618,7 +2628,7 @@ fn replay(k:&mut Bay,c:Id,j:Id){
             }
         }
         assert_eq!(body_on(w,hand.body),(floor,feet));
-        let (parent,slot,goal)=place_in(copy.tree(),w.ground,j);
+        check(&copy,"rest");let (parent,slot,goal)=place_in(copy.tree(),w.ground,j);
         let xf=sim::ground::scene::xform_to(copy.tree(),copy.tree().handle(j).unwrap(),copy.tree().handle(w.ground).unwrap()).ok();
         let short=xf.is_some_and(|p| {
             let corners=[[-914000i64,-19000],[914000,-19000],[914000,19000],[-914000,19000]].map(|[x,z]|{let r=p.point(Vec3::new(x,0,z)).unwrap();[r.x,r.z]});
