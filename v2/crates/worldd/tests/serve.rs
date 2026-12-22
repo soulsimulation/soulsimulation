@@ -3012,6 +3012,9 @@ fn a2_5487_a_world_its_alarm_started_sleeps_again_at_once() {
     let up = Instant::now();
     let status = ended_within(&mut w, Duration::from_secs(40));
     let said = w.all.lock().unwrap().join("\n");
+    for line in said.lines().filter(|s| s.starts_with("TRACE ")) {
+        println!("{line}");
+    }
     let status = status.unwrap_or_else(|| panic!("not asleep within 40 s:\n{said}"));
     assert_eq!(status.code(), Some(75), "it exits asleep:\n{said}");
     println!("A2: asleep {:?} after it listened", up.elapsed());
