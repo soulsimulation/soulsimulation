@@ -624,3 +624,22 @@ fn i7793_private_frames_are_neither_named_nor_assigned_to_holders() {
         );
     }
 }
+
+/// #9319: the crew still faces its holds on reaching the old pile. Follow the
+/// load through the return, including the last motion before its release.
+#[test]
+fn i7793_both_carriers_face_their_holds_on_returning_a_beam() {
+    let y = Yard::built("grips-9319");
+    let (beam, crew, _) = y.in_hands(0);
+    let start = world_tick(&y.w);
+    while y.down().is_empty() {
+        assert!(world_tick(&y.w) - start < 900, "first beam still up");
+        pass(&y.w, Duration::from_millis(250));
+    }
+    let (_, _, lay) = y.beams.iter().find(|r| r.1 == beam).unwrap();
+    let (parent, _, pos) = where_is(&y.w, beam);
+    assert_eq!(parent, Some(y.w.ground));
+    assert_eq!(pos, *lay);
+    assert_eq!(joints_at(&y.w, beam), 0);
+    super::member_variants::held_turn(&y.w, beam, crew);
+}
