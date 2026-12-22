@@ -407,7 +407,7 @@ pub(super) fn lowering_occupied() -> Refusal {
 /// Check a material write against another crew's last occupied pose,
 /// whether the write uses a prepared map or a direct emergency landing.
 pub(super) fn clear_of_lowering(carry: &Carry, tree: &Tree, changed: &[Id]) -> R<()> {
-    use sim::activity::carry::{outline_at, overlap};
+    use sim::activity::carry::overlap;
     use sim::ground::scene::{carried, solids_under};
     let h = carry.hoist.ok_or_else(lowering_occupied)?;
     let ground = tree.handle(carry.ground).ok_or_else(lowering_occupied)?;
@@ -423,8 +423,9 @@ pub(super) fn clear_of_lowering(carry: &Carry, tree: &Tree, changed: &[Id]) -> R
     } else {
         ground
     };
-    let (ring, [bottom, top]) =
-        outline_at(&carry.load, h.at, 0).map_err(|_| lowering_occupied())?;
+    let (ring, [bottom, top]) = carry
+        .lowering_outline(h.at, 0)
+        .map_err(|_| lowering_occupied())?;
     for id in changed {
         let Some(root) = tree.handle(*id) else {
             continue;
@@ -4799,7 +4800,12 @@ impl Engine {
                 let joined = self
                     .follower_join(&tree, a.body, a.soul)
                     .is_some_and(|(id, _)| id == activity);
-                let left = self.leave_member(&mut tree, c, ask, a.body, activity);
+                // #9354: the clock can still be judging or lowering an ordinary
+                // carry after a member goes. Publish the change with the leave
+                // so a refused or parked leave never loses a hand.
+                let left = self
+                    .departing_grip(&mut tree, activity, a.body, ask)
+                    .and_then(|()| self.leave_member(&mut tree, c, ask, a.body, activity));
                 if let Err(r) = left {
                     self.activities.stream.truncate(said);
                     // The fifth order: a holder whose part would stand held by too few (B18) is not refused. Its leave
@@ -6809,6 +6815,34 @@ impl Engine {
         self.waiting_said.insert(activity, in_way);
     }
 
+    /// A joined child has its own checkpoint. A spare side already
+    /// relinquished its grip in `carrier_leaves`. Release at rest keeps
+    /// the last assignments, so only edit an active carry here.
+    fn departing_grip(&mut self, tree: &mut Tree, activity: Id, body: Id, ask: Ask) -> R<()> {
+        if let Some(carry) = self.carries.get(&activity)
+            && steps::member_parent(tree, activity).is_none()
+            && self
+                .activities
+                .members(activity)
+                .is_some_and(|ms| ms.iter().any(|m| m.body == body && m.soul == ask.soul))
+            && let Some(mut g) = holds_on(tree, activity)
+            && g.load == carry.board
+            && g.phase != grips::RELEASED
+            && g.of(body).is_some()
+        {
+            g.holds.retain(|h| h.body != body);
+            g.since = ask.at;
+            self.activities.next = tree.next();
+            self.activities.carry_grips(
+                tree,
+                activity,
+                &g,
+                (ask.at, Actor::Soul(ask.soul), Cause::Intent(ask.intent)),
+            )?;
+        }
+        Ok(())
+    }
+
     /// Carrier `body` leaves `activity` (a leave, or its retire), for `by`'s intent and Soul, before the leave is
     /// written: a carry it is in breaks off, its load set down where it is (`souls:partner-left`, 0.135 C3), unless
     /// it is a side carrier and the load's crew is left without it (0.135 C5), when the carry goes on with its place
@@ -8070,10 +8104,7 @@ impl Engine {
                             return Err(refusal(replica::edit::BURIES, "the way down is occupied"));
                         }
                     }
-                    if shift == 0
-                        && self.landings_unmapped.contains(&a)
-                        && carry.hoist.is_some_and(|h| now >= h.t1)
-                    {
+                    if shift == 0 && carry.hoist.is_some_and(|h| now >= h.t1) {
                         self.direct_landing_clear(tr, carry, now, false)?;
                     }
                     Ok(shift)
@@ -11061,14 +11092,23 @@ impl Engine {
         {
             return false;
         }
-        let (carry, _) = self
-            .carry_landings
-            .remove(&activity)
-            .expect("prepared landing");
+        self.resume_landing(r);
+        true
+    }
+
+    /// Keep the same request and grips on a stale rest or a conflict
+    /// with another occupied lowering. The clock will say why it waits.
+    pub(super) fn resume_landing(&mut self, r: &crate::assembly::Ready) {
+        if !self.same_landing(r) {
+            return;
+        }
+        let activity = r.activity;
+        let Some((carry, _)) = self.carry_landings.remove(&activity) else {
+            return;
+        };
         self.fixed.remove(&carry.ground);
         self.carries.insert(activity, carry);
         self.retried.remove(&activity);
-        true
     }
 
     /// The verdict on `carry`'s landing as `plan` would set it going down now, on a copy of `live` (#7353): the

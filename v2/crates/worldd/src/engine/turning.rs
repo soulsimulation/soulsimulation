@@ -791,6 +791,16 @@ pub(crate) mod support_tests {
         hover_mm: i64,
         z: i64,
     ) -> (Engine, Tree, Controller, Act) {
+        board_fixture(stranger, reach, hover_mm, z, false)
+    }
+
+    fn board_fixture(
+        stranger: Option<Vec3>,
+        reach: i64,
+        hover_mm: i64,
+        z: i64,
+        solid: bool,
+    ) -> (Engine, Tree, Controller, Act) {
         let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
         let (mut tree, mut rules, ground, root) =
             (im.tree, im.rules, im.nodes["ground"], im.nodes["world"]);
@@ -854,7 +864,13 @@ pub(crate) mod support_tests {
                     kind: n(kind),
                     pose: pose(at),
                     audience: Audience::Everyone,
-                    fields: BTreeMap::new(),
+                    fields: if solid && node == board {
+                        let row =
+                            Value::Array([0, 0, 1200, 100, 0, 0, 40].map(Value::Uint).to_vec());
+                        BTreeMap::from([(sim::ground::scene::F_SOLIDS, Value::Array(vec![row]))])
+                    } else {
+                        BTreeMap::new()
+                    },
                 },
                 rest: Rest::new(),
             })
@@ -1652,6 +1668,97 @@ pub(crate) mod support_tests {
                 assert!(crosses(aside / 2, aside / 2 - 30_000));
             }
             assert!(!crosses(aside + edge + 5_000, aside + edge - 25_000));
+        }
+    }
+
+    // Stage a second already-held pose at commit. A last step of
+    // 50 mm would put the solid through it. This tests the handback
+    // to the clock, independent of how the crews reached the spot.
+    #[test]
+    fn i9351_a_prepared_landing_waits_for_another_held_load() {
+        for requested in [true, false] {
+            let (mut e, mut tree, mut c, act) = board_fixture(None, 400_000, 0, 0, true);
+            let key = act.target.unwrap();
+            let town = town(&e, &tree, &act);
+            let mut held = e.carries.remove(&key).unwrap();
+            let ground = held.ground;
+            let by = requested.then_some((act.id, act.soul));
+            let t0 = 6_000_000;
+            let (_, end) = if requested {
+                held.set_down(
+                    &tree,
+                    t0,
+                    ground,
+                    Vec3::new(1_500_000, 0, 0),
+                    Vec3::new(-1_500_000, 0, 0),
+                    by,
+                    mint_id(300),
+                )
+                .unwrap()
+            } else {
+                held.release(&tree, t0, ground, None, "souls:partner-left")
+                    .unwrap()
+                    .unwrap()
+            };
+            assert!(
+                !held
+                    .lower(&mut tree, end - HOIST_TICK, || unreachable!())
+                    .unwrap()
+            );
+            held.log.parts.clear();
+            let h = held.hoist.unwrap();
+            assert!(h.at.0.y > 30_000);
+            let mut other = held.planning_copy();
+            let second = mint_id(400);
+            other.activity = second;
+            other.board = mint_id(401);
+            other.load.half.y = 10_000;
+            other.hoist.as_mut().unwrap().at.0.y = 20_000;
+            e.activities.next = tree.next();
+            e.activities.stream.clear();
+            e.prepare_landing(&tree, key, held, end).unwrap();
+            let prepared = e.carry_ready.pop().unwrap();
+            assert_eq!(prepared.by, by);
+            let transfer = e.carry_landings[&key].1.clone();
+            e.carry_landings.insert(second, (other, transfer));
+            let refused = e
+                .direct_landing_clear(&tree, &e.carry_landings[&key].0, end, false)
+                .unwrap_err();
+            assert_eq!(refused.name, "carry.lowering-occupied");
+            e.resume_landing(&prepared);
+            let mut slots = sim::slots::Slots::new();
+            for n in 0..3 {
+                e.tick(&tree, &mut c, &mut slots, &town, end + n * HOIST_TICK);
+                let kept = e.carries[&key].hoist.unwrap();
+                assert_eq!((kept.by, kept.at), (by, h.at));
+                assert!(e.carries[&key].descent_waiting());
+                assert!(e.carry_ready.is_empty());
+                assert!(!e.landings_unmapped.contains(&key));
+            }
+            let waits = e
+                .out
+                .iter()
+                .flat_map(|e| e.events.iter().flatten())
+                .filter(|e| e.name.as_str() == "souls:set-down-waiting")
+                .collect::<Vec<_>>();
+            assert_eq!(waits.len(), 1);
+            assert_eq!(
+                waits[0].fields.get(&3),
+                Some(&Value::Bytes(b"carry.lowering-occupied".to_vec()))
+            );
+            e.carry_landings.remove(&second);
+            let now = end + 3 * HOIST_TICK;
+            e.tick(&tree, &mut c, &mut slots, &town, now);
+            assert_eq!(e.carry_ready.len(), 1);
+            let ready = e.carry_ready.pop().unwrap();
+            e.resume_landing(&prepared);
+            assert!(e.same_landing(&ready));
+            assert_eq!((ready.by, ready.holders.clone()), (by, prepared.holders));
+            assert_eq!(ready.answer_intent(), by.map(|(i, _)| i));
+            e.part_written(&ready, true, now, &tree);
+            assert!(!e.carries.contains_key(&key));
+            assert!(!e.carry_landings.contains_key(&key));
+            assert!(e.carry_ready.is_empty());
         }
     }
 
