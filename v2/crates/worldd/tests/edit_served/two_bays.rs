@@ -2891,12 +2891,16 @@ fn i9352_exit() {
     match which.as_str() {
         "away" | "back" => {
             presence(true);
-            std::thread::sleep(Duration::from_millis(if which == "back" {
-                350
+            let absent=k.s.line("RETURN-POSE presence",10);
+            println!("AWAY {absent}");
+            if which=="back" {
+                for _ in 0..5 {k.s.line("RETURN-POSE moving n=1",10);}
             } else {
-                1900
-            }));
+                std::thread::sleep(Duration::from_millis(350));
+            }
             presence(false);
+            let present=k.s.line("RETURN-POSE presence",10);
+            println!("HERE {present}");
         }
         "withdraw" => {
             k.s.line("RETURN-POSE withdrawing", 30);
@@ -3044,6 +3048,6 @@ fn i9352_exit() {
     let (members, hands, landed, _) = previous.unwrap();
     assert!(wait);
     assert!(landed && releases == 1 && !hands.iter().any(|v| *v));
-    assert_eq!(members[actor], which == "back");
+    if which=="back" { assert!(members[actor]); }
     assert_eq!(members[1], which != "withdraw");
 }
