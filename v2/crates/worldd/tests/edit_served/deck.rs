@@ -779,7 +779,7 @@ impl Bay {
             Some(&d.join("entries")),
         );
         let socket = d.join("s");
-        let s = super::serve_env(&w, &socket, None, envs);
+        let s = super::serve_clocked_env(&w, &socket,envs);
         s.line("listening ", 120);
         // The import with the entries, as the world's: the kinds' floors and stairs are nodes too.
         let texts: Vec<(String, String)> = std::fs::read_dir(d.join("entries"))
@@ -1294,12 +1294,14 @@ fn restart_over_one_support(mut k: Bay, c: Id, j: Id, site: i64) {
     let before = loop {
         let at = *node_samples(&k.w, c).last().unwrap();
         if at.x - site <= 1_000_000 {
+            let n=std::env::var("CUT_MORE").unwrap().parse::<u64>().unwrap();
+            if n>0 {pass(&k.w,Duration::from_millis(n*50));}
             break at;
         }
         assert!(std::time::Instant::now() < until, "never half-way: {at:?}");
-        std::thread::sleep(Duration::from_millis(50));
+        pass(&k.w,Duration::from_millis(50));
     };
-    let socket = k.w.dir.with_file_name("r");
+    let tick=world_tick(&k.w);
     k.hands.clear();
     let _ = k._s.child.kill();
     let _ = k._s.child.wait();
@@ -1333,7 +1335,8 @@ fn restart_over_one_support(mut k: Bay, c: Id, j: Id, site: i64) {
         stop.x - site > 650_000 && stop.y >= 1_900_000,
         "interrupted over one support: {stop:?}"
     );
-    k._s = super::serve_env(&k.w, &socket, None, &[]);
+    println!("RECORDED STOP {tick} {stop:?}");
+    k._s=super::deck_kinds::member_part::restart_on_time(&k.w,tick);
     k._s.line("listening ", 120);
     std::thread::sleep(Duration::from_secs(8));
     let (parent, slot, at) = where_is(&k.w, j);
