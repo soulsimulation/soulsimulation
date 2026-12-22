@@ -1830,7 +1830,7 @@ pub(crate) fn start_wide_return(
     }
     if (!c.carried(w.body) && !level_pass(c, town, ground, &w))
         || walk_track(c, ground, &w)
-            .and_then(|t| c.carry_on(w.body, t))
+            .and_then(|t| c.carry_for_activity(w.body, activity, t))
             .is_err()
     {
         asm.pause_return(activity, now, vec![w], None);
@@ -1888,13 +1888,14 @@ pub(crate) fn guard_wide_passes(
             }
             // A replacement order owns its track. Wait until there is room
             // for the pair. Never resume one worker without the other.
-            if pending
-                .iter()
-                .all(|w| !c.carried(w.body) && walk_track(c, ground, w).is_ok())
+            if c.check_activity_track_capacity(pending.len()).is_ok()
+                && pending
+                    .iter()
+                    .all(|w| !c.carried(w.body) && walk_track(c, ground, w).is_ok())
             {
                 for w in pending {
                     if let Ok(track) = walk_track(c, ground, &w) {
-                        let _ = c.carry(w.body, track);
+                        let _ = c.carry_for_activity(w.body, activity, track);
                     }
                 }
             } else {
@@ -8342,9 +8343,13 @@ impl Engine {
                     }
                     continue;
                 }
-                if let Err(r) =
-                    walk_track(c, ground, &w).and_then(|track| c.carry_on(w.body, track))
-                {
+                if let Err(r) = walk_track(c, ground, &w).and_then(|track| {
+                    if back {
+                        c.carry_for_activity(w.body, activity, track)
+                    } else {
+                        c.carry_on(w.body, track)
+                    }
+                }) {
                     eprintln!(
                         "worldd: {} did not step off its part's line: {r}",
                         show(w.body)
@@ -8531,7 +8536,7 @@ impl Engine {
         }
         if let Some(tr) = tree.as_mut() {
             self.stop_refused(tr, now);
-            self.came_back(tr, c, now);
+            self.came_back(tr, c, town, now);
         }
         if !self.fed_holds.is_empty() {
             let asm = self.asm.as_ref();
@@ -8580,7 +8585,9 @@ impl Engine {
                 );
                 continue;
             }
-            if let Err(r) = walk_track(c, ground, &w).and_then(|track| c.carry_on(w.body, track)) {
+            if let Err(r) = walk_track(c, ground, &w)
+                .and_then(|track| c.carry_for_activity(w.body, activity, track))
+            {
                 eprintln!(
                     "worldd: {} did not walk back beside its part: {r}",
                     show(w.body)
@@ -8766,7 +8773,13 @@ impl Engine {
     /// The crews' nodes back where their refused set-in started (0.135 A2): each crew's carry starts again there when
     /// its carriers' middle is still within [`BACK_SLACK`] of it; else (they walked off meanwhile) it breaks off there
     /// and the part is set down where it is (C3), never pulled to where they went.
-    fn came_back(&mut self, tree: &mut Tree, c: &Controller, now: Micros) {
+    fn came_back(
+        &mut self,
+        tree: &mut Tree,
+        c: &mut Controller,
+        town: &sim::walk::town::Town,
+        now: Micros,
+    ) {
         let Some(asm) = self.asm.as_mut() else { return };
         let mut back: Vec<_> = asm
             .returned(tree, now)
@@ -8815,7 +8828,28 @@ impl Engine {
                 }
                 continue;
             }
+            // The fit guard has paused these walks, not ended them. Once the
+            // mover takes over they would resume toward the old pickup and
+            // could walk under the descending part. Check the whole crew
+            // before handing off. A replaced track no longer belongs to us.
+            let Some((_, setting)) = asm.fitting().find(|(key, _)| *key == a) else {
+                continue;
+            };
+            let stops = setting
+                .paths()
+                .filter(|w| c.on_activity_track(w.body, a))
+                .map(|w| {
+                    let floors = town.surfaces_for(body_class(c, w.body))?;
+                    c.prepare_activity_track_cancel(w.body, a, floors)
+                        .ok()
+                        .flatten()
+                })
+                .collect::<Option<Vec<_>>>();
+            let Some(stops) = stops else { continue };
             if let Some((s, effects, here)) = asm.give_up_return(tree, now, a) {
+                for stop in stops {
+                    c.cancel_activity_track(stop);
+                }
                 back.push((a, s, effects, Some(here)));
             }
         }

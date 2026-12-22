@@ -617,12 +617,66 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
         }
         // Both carriers stay until the beam has been put safely down. The
         // blocked return expires before the world declares a carrier gone.
+        let (mut view, _) = served_copy(&y.w);
+        let cursor = logged_all(&y.w).len();
         pass(&y.w, Duration::from_secs(70));
         let rest = Vec3::new(paused.0.x, 0, paused.0.z);
         assert_eq!(where_is(&y.w, stock), (Some(y.w.ground), None, rest));
         assert_eq!(tree_members(&y.w, crew), Some(2));
-        assert_eq!(body_at(&y.w, body), paused.1[1]);
-        assert_eq!(body_at(&y.w, body_of(&y.w, y.hands[6].soul)), paused.1[2]);
+        // No return walk may restart as the set-down takes over. Check
+        // both carriers and the blocker from the pause through actual rest.
+        let bodies = [0, 5, 6].map(|i| body_of(&y.w, y.hands[i].soul));
+        assert_eq!(bodies.map(|b| body_at(&y.w, b)), paused.1);
+        let beam = |t: &replica::tree::Tree| {
+            sim::ground::scene::xform_to(t, t.handle(stock).unwrap(), t.handle(y.w.ground).unwrap())
+                .unwrap()
+        };
+        let start = beam(view.tree());
+        let mut last = start.pos;
+        for row in &logged_all(&y.w)[cursor..] {
+            if !row.effects.is_empty() {
+                view.apply(row).unwrap();
+                let step = beam(view.tree());
+                assert_eq!(
+                    (step.pos.x, step.pos.z, step.rot),
+                    (rest.x, rest.z, start.rot)
+                );
+                assert!(
+                    (0..=50_001).contains(&(last.y - step.pos.y)),
+                    "lowered from {last:?} to {:?}",
+                    step.pos
+                );
+                last = step.pos;
+            }
+            if let Some(Value::Array(poses)) = row.rest.get(&answers::BODIES) {
+                for (id, pose, _) in poses.iter().filter_map(worldd::bodies::read_row) {
+                    if let Some(i) = bodies.iter().position(|b| *b == id) {
+                        assert_eq!(
+                            pose.position, paused.1[i],
+                            "walk resumed as the beam came down"
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(last, rest);
+        let tree = view.tree();
+        let node = tree.node(tree.handle(stock).unwrap()).unwrap();
+        let at = node.place().unwrap();
+        let boxes = replica::kinds::solid::now(node.fields(), at.position, at.orientation).unwrap();
+        assert!(boxes.iter().any(|b| b.y0 == 0 && b.y1 > 0));
+        for b in boxes {
+            for f in paused.1 {
+                assert!(
+                    !sim::ground::scene::within(
+                        &b.ring,
+                        [f.x, f.z],
+                        sim::ground::HUMAN_RADIUS * 1000 - 1
+                    ),
+                    "beam on a body at {f:?}"
+                );
+            }
+        }
         assert!(pending(&y).is_empty());
         assert!(
             logged(&y.w)
