@@ -497,7 +497,7 @@ fn serve_store(w: &Seeded, socket: &Path, store: Option<&str>, envs: &[(&str, &s
         std::thread::spawn(move || {
             for l in BufReader::new(pipe).lines().map_while(Result::ok) {
                 // #6502: each turn's farthest hand from its feet as it begins, measured.
-                if l.starts_with("PACE") || l.starts_with("SEARCH") || l.starts_with("SWITCH") || l.starts_with("YAW") || l.starts_with("WINDOW") || l.starts_with("ADJUST") || l.starts_with("UNCHANGED") || l.contains("farthest hand from its feet") {
+                if l.starts_with("PREVIEW-FAIL") || l.starts_with("EARLY") || l.starts_with("PACE") || l.starts_with("SEARCH") || l.starts_with("SWITCH") || l.starts_with("YAW") || l.starts_with("WINDOW") || l.starts_with("ADJUST") || l.starts_with("UNCHANGED") || l.contains("farthest hand from its feet") {
                     println!("served: {l}");
                 }
                 // `SERVED_ECHO=1` shows everything the served world prints (with `--nocapture`), to read a failure.

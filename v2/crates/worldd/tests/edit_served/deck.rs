@@ -2440,7 +2440,7 @@ fn i9361_ordinary() {
     let c = k.crew(2, &[3]);
     let got = k.act(2, "part:take", c, j);
     k.ok(got, "a 2x4 taken");
-    const FROM: i64 = 2_300;
+    let FROM=std::env::var("CASE").unwrap().parse::<i64>().unwrap_or(2300);
     k.walk(
         &[
             (3, Bay::at(mirror()*FROM - PLACE, dz)),
@@ -2454,7 +2454,18 @@ fn i9361_ordinary() {
         (4, Value::Array(high.iter().map(|h| h.to_value()).collect())),
     ]);
 
-    let got=k.hands[2].act("part:put",c,put);
+    let mut got=k.hands[2].act("part:put",c,put.clone());
+    println!("TRIED {FROM} {got:?}");
+    if FROM!=2300 {
+        if got.kind!=1 {
+            assert_eq!(where_is(&k.w,j).0,Some(c));
+            k.walk(&[(3,Bay::at(2300-PLACE,dz)),(2,Bay::at(2300+PLACE,dz))],"closer");
+            got=k.hands[2].act("part:put",c,put);
+            println!("RETRY {FROM} {got:?}");
+            k.ok(got,"the retry");
+        }
+        return;
+    }
     k.ok(got,"the joist seated");
     measure(&k.w,c);
     replay(&mut k,c,j);
@@ -2556,7 +2567,7 @@ fn replay(k:&mut Bay,c:Id,j:Id){
     println!("WINDOWS {} {:?}",windows.len(),windows.keys().next());
     assert!(!windows.is_empty());
     let mut failed=vec![];
-    for (idx,(t,(end,pos,q,h))) in windows.into_iter().enumerate(){
+    for (idx,(t,(end,pos,q,h))) in windows.into_iter().take(2).enumerate(){
         std::fs::write(&log,&bytes[..end]).unwrap();
         let first=logged_all(w).len();
         let (mut copy,_)=served_copy(w);

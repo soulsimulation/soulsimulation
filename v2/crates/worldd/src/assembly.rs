@@ -3162,7 +3162,7 @@ fn fed_stating<T>(
         lets,
         takes,
         asides,
-        change:None,
+        change:phases.map(|(k,_,speed)|(k*tick,walked[0].1[k as usize],speed)),
     })
     };
     let base=std::time::Instant::now();
@@ -3182,13 +3182,16 @@ fn fed_stating<T>(
        let (q,band)=sim::activity::carry::outline_at(load,pose,floor)?;
        Ok(sim::activity::carry::borne_at_top(&fixed,band[0],q))
     };
+    let mut checked=1i64;
     let lost=between(via,to,(0,slide),*let_at)?;
     if stable(lost)?{return Ok(old)}
     let mut low=*let_at;
     let Some(mut high)=((*let_at/tick+1)..=slide/tick).find(|k|{
+      checked+=1;
       between(via,to,(0,slide),k*tick).is_ok_and(|p|stable(p).unwrap_or(false))
     }).map(|k|k*tick) else{return Ok(old)};
     for _ in 0..18{
+      checked+=1;
       let mid=low.midpoint(high);
       if stable(between(via,to,(0,slide),mid)?)? {high=mid;}else{low=mid;}
     }
@@ -3196,47 +3199,57 @@ fn fed_stating<T>(
     let reach=|feet|out_of_reach(&[Carrier{feet,..*walker}],safe).is_ok();
     if reach(walked_to(w,slide,*let_at)){return Ok(old)}
     eprintln!("WINDOW admission at {via:?} lost={lost:?} safe={safe:?} feet={:?} other={:?} slide={slide} let={let_at}",walker.feet,other.feet);
-    let gap=|pose:(Vec3,Quat)|{
-       let g=pose.1.rotate(other.grip).unwrap();
-       (i128::from(pose.0.x+g.x-other.feet.x).pow(2)+i128::from(pose.0.z+g.z-other.feet.z).pow(2)).isqrt()
-    };
-    eprintln!("OLD prev={} release={} next={} speed={} first={:?} takes={:?}",gap(between(via,to,(0,slide),*let_at-tick)?),gap(lost),gap(between(via,to,(0,slide),*let_at+tick)?),w.speed,old.lets,old.takes);
-
-    let mut checked=0;
     let mut tries=0;
+    let len=dist(w.from,w.to);
+    let gate_at=|d:i64|between((w.from,via.1),(w.to,via.1),(0,len),d.min(len)).map(|v|v.0);
+    let mut lo=0i64;
+    let mut hi=len;
+    while hi-lo>1{
+        checked+=1;
+        let d=lo.midpoint(hi);
+        if reach(gate_at(d)?){hi=d;}else{lo=d;}
+    }
+    let minimum=hi;
+    let retry=||way_blocked(None,"The last hand would be too far from a supported rest. Move the crew nearer along the part and ask to put again.").refusal;
     for ratio in [20,21,22,23,24,25,26]{
         let n=(slide/tick)*ratio/16;
         let span=n*tick;
-        let Some(k)=(1..=n).find(|j|between(via,to,(0,span),j*tick).is_ok_and(|p|out_of_reach(&[*other],p).is_err())) else{continue};
-        // Just one switch at the body's natural release. No earlier start.
-        let mut lo=0i64;
-        let mut hi=w.speed;
-        let len=dist(w.from,w.to);
-        while hi-lo>1{
-           let speed=lo.midpoint(hi);
-           let d=(speed*tick/1_000_000*k).min(len);
-           let gate=between((w.from,via.1),(w.to,via.1),(0,len),d)?.0;
-           if reach(gate){hi=speed;}else{lo=speed;}
-        }
-        let speed=(hi+5000).min(w.speed);
-        let mut first=sim::controller::Track{link:None,line:vec![w.to],speed,to:w.body,arrive:None,hold:false};
-        let mut gate=w.from;
-        for _ in 0..k{gate=first.step_position(gate,tick)?;}
+        let first=((*let_at/tick-1)*n/(slide/tick)).max(0);
+        let end=((*let_at/tick*n+slide/tick-1)/(slide/tick)).min(n);
+        let Some(k)=((first+1)..=end).find(|j|{
+            checked+=1;
+            between(via,to,(0,span),j*tick).is_ok_and(|p|out_of_reach(&[*other],p).is_err())
+        })else{continue;};
+        let speed=(((minimum+k-1)/k)*1_000_000/tick+5000).min(w.speed);
+        let d=k*(speed*tick/1_000_000);
+        checked+=1;
+        let gate=gate_at(d)?;
         if !reach(gate){continue;}
         let slower=pace(gate,w.to,span-k*tick);
         if slower>=speed {continue;}
+        let Some((b,_))=old.asides.first() else{return Err(retry())};
+        let distance=dist(b.from,b.to);
+        let earliest=(WALK_EARLY + (distance*1_000_000+STEP_MOST_PACE-1)/STEP_MOST_PACE+tick-1)/tick;
+        checked+=1;
+        let needed=gate_at(d+(earliest-1)*(slower*tick/1_000_000))?;
+        if dist(needed,b.from)<distance{eprintln!("EARLY {ratio} {k} {earliest} {}",dist(needed,b.from));continue;}
+        if checked+n+rise/tick+2>450 || tries!=0{break;}
         checked+=n+rise/tick+2;
         tries+=1;
-        let Ok(mut next)=plan(span,Some((k,speed,slower)),&mut None) else{continue};
+        let next=match plan(span,Some((k,speed,slower)),&mut None){
+            Ok(v)=>v, Err(r)=>{eprintln!("PREVIEW-FAIL {ratio} {checked} {r:?}");break}
+        };
+        let Some((_,gate,_))=next.change else{return Err(retry())};
+        if !reach(gate){return Err(retry())}
         let (aside,at)=next.asides[0];
         if at!=k*tick || next.lets.len()!=1 || next.lets[0].0!=*dropping || next.walks.len()!=1 || next.asides.len()!=1{continue;}
-        next.change=Some((at,gate,slower));
+        assert_eq!(next.change,Some((at,gate,slower)));
         eprintln!("ADJUST slide={span} early={speed} later={slower} step={at} speed={} gate={gate:?} first={:?} takes={:?}",aside.speed,next.lets,next.takes);
         eprintln!("PACE {base_us} {} {tries} {checked} {ratio} {n} {}",extra.elapsed().as_micros(),rise/tick);
         return Ok(next)
     }
     eprintln!("UNCHANGED no preview {base_us} {} {tries} {checked}",extra.elapsed().as_micros());
-    Ok(old)
+    Err(retry())
 
 }
 
@@ -5078,6 +5091,7 @@ impl Assembly {
                         feeding = Some(f);
                         w
                     }
+                    Err(r) if r.name==WAY_BLOCKED && r.detail.starts_with("The last hand")=>return Err(r),
                     Err(_) if !way_refuses() && unswept.is_some() => {
                         unclear = Some(r);
                         unswept.take().unwrap_or_default()
