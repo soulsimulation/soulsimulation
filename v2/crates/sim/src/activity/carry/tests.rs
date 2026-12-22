@@ -4446,6 +4446,26 @@ mod on_its_own_floor {
                 let now = stop + k * TICK;
                 let fixed = if blocked && waits < 5 { &wall } else { &clear };
                 let before = board.hoist.unwrap();
+                if now == before.t1 && !removed {
+                    // The last turn passes a low corner that clears
+                    // both endpoint poses and changes no support. A
+                    // stale prepared landing must fail the final read.
+                    let (_, mid) = super::super::between(before.at, before.to, (0, 2), 1).unwrap();
+                    let p = lay
+                        .0
+                        .plus(mid.rotate(Vec3::new(900_000, 0, 148_000)).unwrap())
+                        .unwrap();
+                    let rim = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+                        .map(|[a, b]| [p.x + a * 500, p.z + b * 500]);
+                    let lip = Fixed::with_heights(vec![rim], vec![[0, 40_000]]);
+                    for at in [before.at, before.to] {
+                        node_way(&lip, &board.load, 0, at, at).unwrap();
+                    }
+                    assert_eq!(
+                        board.descent_change(&lip).unwrap_err().name,
+                        "part.way-blocked"
+                    );
+                }
                 let change = board.descent_at(fixed, now);
                 if change.as_ref().is_ok_and(|d| *d != 0) {
                     assert_eq!(before.t1, now);

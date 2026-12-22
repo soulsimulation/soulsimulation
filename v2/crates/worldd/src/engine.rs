@@ -395,6 +395,69 @@ fn fixed_seated(
     Ok((with_seated(&fixed, &s), s))
 }
 
+pub(super) fn lowering_occupied() -> Refusal {
+    refusal(
+        "carry.lowering-occupied",
+        "this place is occupied during a set-down. Wait for it to clear",
+    )
+}
+
+/// Check a material write against another crew's last occupied pose,
+/// whether the write uses a prepared map or a direct emergency landing.
+pub(super) fn clear_of_lowering(carry: &Carry, tree: &Tree, changed: &[Id]) -> R<()> {
+    use sim::activity::carry::{outline_at, overlap};
+    use sim::ground::scene::{carried, solids_under};
+    let h = carry.hoist.ok_or_else(lowering_occupied)?;
+    let ground = tree.handle(carry.ground).ok_or_else(lowering_occupied)?;
+    let floor = tree.node(ground).ok_or_else(lowering_occupied)?;
+    // Interior floor frames coincide with their building. The
+    // scene reads its other children too, including the solids of
+    // another storey that project through this one.
+    let frame = if replica::world_model::plain(floor.kind().as_str()) == sim::ground::scene::FLOOR {
+        floor
+            .parent()
+            .and_then(|id| tree.handle(id))
+            .ok_or_else(lowering_occupied)?
+    } else {
+        ground
+    };
+    let (ring, [bottom, top]) =
+        outline_at(&carry.load, h.at, 0).map_err(|_| lowering_occupied())?;
+    for id in changed {
+        let Some(root) = tree.handle(*id) else {
+            continue;
+        };
+        // A changed subtree outside the scene, or one lifted into
+        // a hand, does not enter this ground's fixed geometry.
+        let mut at = Some(root);
+        while let Some(n) = at {
+            if n == frame {
+                break;
+            }
+            if carried(tree, n) {
+                at = None;
+                break;
+            }
+            at = tree
+                .node(n)
+                .and_then(|n| n.parent())
+                .and_then(|p| tree.handle(p));
+        }
+        if at.is_none() || root == ground {
+            continue;
+        }
+        let boxes = solids_under(tree, root, frame).map_err(|_| lowering_occupied())?;
+        if boxes
+            .iter()
+            .any(|s| s.y0 < top && s.y1 > bottom && overlap(&s.ring, &ring))
+        {
+            return Err(lowering_occupied());
+        }
+    }
+
+    Ok(())
+}
+
 /// Why a crew stood through a tick of the controller with its load (#6300): its load's step was refused, what the
 /// refusal says, and the way refused (where its outline's ends were, where the step would have them, and its
 /// carriers' floor) when the refusal is the ground's.
@@ -7907,7 +7970,7 @@ impl Engine {
                 }
                 // #9351: a lowering owns its live slot until its final
                 // transfer. A support can change after the order began.
-                let Some(carry) = self.carries.get_mut(&a) else {
+                let Some(carry) = self.carries.get(&a) else {
                     continue;
                 };
                 let change = self
@@ -7935,8 +7998,15 @@ impl Engine {
                             return Err(refusal(replica::edit::BURIES, "the way down is occupied"));
                         }
                     }
+                    if shift == 0
+                        && self.landings_unmapped.contains(&a)
+                        && carry.hoist.is_some_and(|h| now >= h.t1)
+                    {
+                        self.direct_landing_clear(tr, carry, now)?;
+                    }
                     Ok(shift)
                 });
+                let carry = self.carries.get_mut(&a).expect("current lowering");
                 let reason = change.as_ref().err().map(|r| r.name);
                 let renew = carry.descent_waiting() || change.as_ref().is_ok_and(|d| *d != 0);
                 if !carry.adjust_descent(now, change) {
@@ -10856,6 +10926,35 @@ impl Engine {
             .values()
             .chain(self.carry_landings.values())
             .filter(|c| c.lowering())
+    }
+
+    /// A direct fallback bypasses the map drain. Preview only the last
+    /// step, and only if someone else is still lowering. No new id or
+    /// effect of this preview is kept.
+    fn direct_landing_clear(&self, live: &Tree, carry: &Carry, now: Micros) -> R<()> {
+        let mut others = self
+            .lowering_poses()
+            .filter(|c| c.activity != carry.activity)
+            .peekable();
+        if others.peek().is_none() {
+            return Ok(());
+        }
+        let mut copy = carry.planning_copy();
+        let mut tree = live.frozen();
+        let mut mint = self.mint.clone();
+        if !copy.lower(&mut tree, now, || {
+            mint.mint()
+                .map_err(|e| refusal("id-counter-exhausted", e.to_string()))
+        })? {
+            return Err(refusal(
+                "carry.landing-state",
+                "the landing has not reached its rest",
+            ));
+        }
+        for other in others {
+            clear_of_lowering(other, &tree, &[carry.board])?;
+        }
+        Ok(())
     }
 
     /// Recheck a prepared end against the ground at the write, including

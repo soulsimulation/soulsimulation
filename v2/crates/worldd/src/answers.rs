@@ -2773,8 +2773,6 @@ fn outside_lowering(
     effects: &[Effect],
     landing: Option<Id>,
 ) -> R<()> {
-    use sim::activity::carry::{outline_at, overlap};
-    use sim::ground::scene::{carried, solids_under};
     let Some(e) = engine else {
         return Ok(());
     };
@@ -2785,65 +2783,14 @@ fn outside_lowering(
     if active.peek().is_none() {
         return Ok(());
     }
-    let blocked = || Refusal {
-        name: "carry.lowering-occupied",
-        detail: "this place is occupied during a set-down. Wait for it to clear".into(),
-    };
     let mut preview = live.frozen();
-    let part = applied(&mut preview, effects.to_vec()).map_err(|_| blocked())?;
+    let part = applied(&mut preview, effects.to_vec()).map_err(|_| engine::lowering_occupied())?;
     let changed = sim::ground::changed_itself(live.tree(), &part);
     if changed.is_empty() {
         return Ok(());
     }
-    let tree = preview.tree();
     for carry in active {
-        let h = carry.hoist.ok_or_else(blocked)?;
-        let ground = tree.handle(carry.ground).ok_or_else(blocked)?;
-        let floor = tree.node(ground).ok_or_else(blocked)?;
-        // Interior floor frames coincide with their building. The
-        // scene reads its other children too, including the solids of
-        // another storey that project through this one.
-        let frame =
-            if replica::world_model::plain(floor.kind().as_str()) == sim::ground::scene::FLOOR {
-                floor
-                    .parent()
-                    .and_then(|id| tree.handle(id))
-                    .ok_or_else(blocked)?
-            } else {
-                ground
-            };
-        let (ring, [bottom, top]) = outline_at(&carry.load, h.at, 0).map_err(|_| blocked())?;
-        for id in &changed {
-            let Some(root) = tree.handle(*id) else {
-                continue;
-            };
-            // A changed subtree outside the scene, or one lifted into
-            // a hand, does not enter this ground's fixed geometry.
-            let mut at = Some(root);
-            while let Some(n) = at {
-                if n == frame {
-                    break;
-                }
-                if carried(tree, n) {
-                    at = None;
-                    break;
-                }
-                at = tree
-                    .node(n)
-                    .and_then(|n| n.parent())
-                    .and_then(|p| tree.handle(p));
-            }
-            if at.is_none() || root == ground {
-                continue;
-            }
-            let boxes = solids_under(tree, root, frame).map_err(|_| blocked())?;
-            if boxes
-                .iter()
-                .any(|s| s.y0 < top && s.y1 > bottom && overlap(&s.ring, &ring))
-            {
-                return Err(blocked());
-            }
-        }
+        engine::clear_of_lowering(carry, preview.tree(), &changed)?;
     }
     Ok(())
 }
