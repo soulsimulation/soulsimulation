@@ -423,7 +423,7 @@ impl Drop for Row {
                 format!("FAIL: {}", self.faults.join("; ").replace(['|', '\n'], " "))
             }
         );
-        eprintln!("{line}");
+        eprintln!("WORLD-ROW {} {line}", self.now-self.from);
         if let Some(file) = std::env::var_os("NIGHTLY_ROWS") {
             let _ = std::io::stderr().write_all(format!("nightly row: {line}\n").as_bytes());
             let mut f = std::fs::OpenOptions::new()

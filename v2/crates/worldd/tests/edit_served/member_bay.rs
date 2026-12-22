@@ -497,6 +497,7 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
     let mut finished = BTreeSet::new();
     let mut last = format!("join before {}", slots[0].0);
     let mut progress = world_tick(&w);
+    let joined_at=progress;
     let mut remaining = slots[0].0.as_str();
     let mut root_starts = 0;
     loop {
@@ -713,6 +714,7 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
         );
         pass(&w, Duration::from_millis(250));
     }
+    eprintln!("COMPLETE {tag} {} {} {} {}",world_tick(&w)-joined_at,root_starts,joined_ids.len(),assigned.len());
     assert_eq!((root_starts, joined_ids.len(), assigned.len()), (1, 4, n));
     assert!(proposals.is_empty());
     assert!(pending.is_empty());
