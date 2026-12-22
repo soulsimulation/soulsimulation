@@ -1230,8 +1230,14 @@ impl Engine {
             .then_some(plan)
     }
 
+    /// Which search took a turn, for the served test clock (#9234).
+    pub(crate) fn build_turn(&self, now: Micros) -> Option<Id> {
+        self.asm.as_ref()?.tried_this_tick(now)
+    }
+
     /// Start the parent under the opening member's join and append only the places that still need a walk.
     /// A regular start owns its roles and never becomes a membership scope.
+    /// Whether the world has a joined build now.
     #[allow(clippy::too_many_arguments)]
     pub fn member_builds(
         &mut self,
@@ -1243,7 +1249,7 @@ impl Engine {
         joins: &mut BTreeMap<(Id, Id), Id>,
         busy: impl Fn(Id, Id) -> bool,
         walking: &BTreeSet<(Id, Id)>,
-    ) {
+    ) -> bool {
         self.step_clear_places(live, queued, b, now, todo, joins);
         let candidates: Vec<_> = self
             .activities
@@ -1276,10 +1282,10 @@ impl Engine {
         self.stations_off.retain(|a, _| active(a));
         self.routes_kept();
         if candidates.is_empty() {
-            return;
+            return false;
         }
         let Ok(mut tree) = self.member_tree(live) else {
-            return;
+            return true;
         };
         let mut assigned = BTreeSet::new();
         for (activity, kind, members) in candidates {
@@ -1612,6 +1618,7 @@ impl Engine {
                 self.build_wait(&mut tree, a, None, now);
             }
         }
+        true
     }
 
     /// The same final cut as Put, for each idle worker's own size. Only a destination
