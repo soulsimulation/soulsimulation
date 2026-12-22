@@ -2608,6 +2608,18 @@ fn i9352_a_restarted_slide_keeps_the_receiver_through_transfer() {
         (1, k.row.to_value()),
         (2, Value::Uint(k.plan.number("sheet_1_2"))),
     ]);
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut recorder = std::process::Command::new("node")
+        .arg("tools/playtest/return.browser.mjs")
+        .current_dir(repo)
+        .env("SCENES", &k.w.dir)
+        .spawn().unwrap();
+    for _ in 0..120 {
+        if k.w.dir.join("ready").exists() || recorder.try_wait().unwrap().is_some() { break; }
+        pass(&k.w,Duration::from_millis(100));
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    assert!(k.w.dir.join("ready").exists(), "the camera started");
     k.hands[0].send("part:put", c, params);
 
     let mut cut = false;
@@ -2639,6 +2651,8 @@ fn i9352_a_restarted_slide_keeps_the_receiver_through_transfer() {
     k.s = super::deck_kinds::member_part::restart_on_time(&k.w, tick);
     k.s.line("listening ", 120);
     std::thread::sleep(Duration::from_secs(10));
+    std::fs::write(k.w.dir.join("done"),format!("[{},{}]",tick-2,tick+60)).unwrap();
+    assert!(recorder.wait().unwrap().success());
     k.s.child.kill().unwrap();
     k.s.child.wait().unwrap();
     let mut one = false;
