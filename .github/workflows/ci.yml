@@ -22,17 +22,17 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 22
-      - name: Inspect rejected positions before and after an obstacle moves
+      - name: Check leaves during an unfinished search
         run: |
           set -eo pipefail
           mkdir -p ../.local
           cargo test -p worldd --locked --release --test edit_served --no-run
           rc=0
-          for scenario in 'fixed 1 control active' 'fixed 1 control idle' 'fixed 1 25 idle' 'fixed 10 360 idle' 'pallet 10 320 idle'; do
+          for scenario in 'fixed 1 25 idle' 'fixed 10 360 active' 'pallet 10 320 active'; do
             read -r CASE COUNT CLEAR_AT SHADE <<< "$scenario"
             export CASE COUNT CLEAR_AT SHADE
             echo "TRIAL $scenario"
             SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --exact ten_crews::i9329_does_a_search_observe_a_removed_obstacle >../.local/measure 2>&1 || rc=1
-            grep -E '^(CHECK |test result|thread |error|did not seat|already answered)' ../.local/measure
+            grep -E '^(CHECK |test result|thread |error|did not seat|already answered|assertion|leave result)' ../.local/measure
           done
           exit "$rc"
