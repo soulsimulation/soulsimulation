@@ -35,7 +35,12 @@ export function failedTests(log) {
 }
 
 /** The table a job log carries (`nightly row: | ... |`, ci.sh nightly_rows), as Markdown lines. */
-export const rowsIn = log => log.split('\n').map(l => l.match(/nightly row: (\|.*\|)\s*$/)?.[1]).filter(Boolean);
+export const rowsIn = (log, keepIncomplete = false) => log.split('\n').flatMap(line => {
+  const match = line.match(/nightly row: (\|.*\|)\s*$/);
+  if (match) return [match[1]];
+  // A broken marker still invalidates the night. Don't copy arbitrary log text into the report.
+  return keepIncomplete && line.includes('nightly row:') ? [''] : [];
+});
 
 const KEYS = /<!-- failed: (\[.*\]) -->/;
 
@@ -101,6 +106,7 @@ const gaps = new Map([
 ]);
 const required = Object.values(expected).flatMap(plans => Object.values(plans).flat()).length;
 const NIGHTS = /<!-- bay nights: (\[.*\]) -->/, KEPT = 14;
+const jobCheck = 'job check';
 const teardown = ([name, by]) => by === 'the engine alone' && /^gap 5453\b/.test(name);
 // A result's own words may hold a bar: they stay one cell.
 const cells = row => { const c = row.split(/(?<!\\)\|/).slice(1, -1).map(c => c.trim()); return [...c.slice(0, 8), c.slice(8).join(' \\| ')]; };
@@ -112,15 +118,23 @@ export function builds(jobs) {
     const [job] = matching;
     const rows = [], engine = name === ENGINE;
     const missing = new Set(Object.entries(plans).flatMap(([plan, cases]) => cases.map(c => engine ? c : plan + ' ' + c)));
-    const fail = why => rows.push([name, '-', '-', '-', '-', '-', '-', '-', 'FAIL: ' + why]);
+    const fail = why => rows.push([name, jobCheck, '-', '-', '-', '-', '-', '-', 'FAIL: ' + why]);
     if (matching.length > 1) fail('duplicate job');
+    let sawTeardown = false;
     for (const line of job?.rows ?? []) {
       const row = cells(line);
       const [first, second, places, joints, leaves, wait, ticks, time, result] = row;
-      if (/^(build|plan|-+)$/.test(first)) continue;
+      if (row.length === 9 && (row.every(c => /^-+$/.test(c)) ||
+          (first === (engine ? 'build' : 'plan') && result === 'result'))) continue;
       if (row.length !== 9 || row.some(c => !c)) { fail('incomplete row'); continue; }
-      if (engine && result === 'pass' && (!/^\d+(?:\.\d+)? s$/.test(wait) || !/^\d+$/.test(ticks))) {
+      const seconds = /^\d+(?:\.\d+)? s$/;
+      // rack-bay/nightly.mjs emits zero or a list of code/count pairs. Pass requires zero client errors.
+      const measured = engine ? /^\d+$/.test(ticks) && seconds.test(time) :
+        ticks === '0' && (time === '0' || time.split(', ').every(pair => /^[\w.:-]+ \d+$/.test(pair)));
+      if (result === 'pass' && (![places, joints, leaves].every(n => (engine ? /^\d+\/\d+$/ : /^\d+$/).test(n)) ||
+          !seconds.test(wait) || !measured)) {
         fail('missing measurements for ' + first);
+        continue;
       }
       const gap = engine && /NOT PROVED/.test(result);
       const plan = engine ? second : first, which = engine ? first : second;
@@ -129,7 +143,13 @@ export function builds(jobs) {
         key = engine ? which : plan + ' ' + which;
         if (!Object.hasOwn(plans, plan) || !plans[plan].includes(which)) key = null;
       }
-      if (key && !missing.delete(key)) fail('duplicate build ' + key);
+      if (engine && /^gap 5453\b/.test(first)) {
+        if (sawTeardown) fail('duplicate take-down');
+        sawTeardown = true;
+      } else if (!key || !missing.delete(key)) {
+        fail((key ? 'duplicate build ' + key : 'unexpected build ' + first + ', ' + second) + ' (' + result + ')');
+        continue;
+      }
       // Only engine logs have wait and stock counts. Client time occupies column six.
       rows.push(engine
         ? [first, 'the engine alone', places, joints, leaves, wait, ticks, time, result]
@@ -143,11 +163,14 @@ export function builds(jobs) {
 
 /** Taking down a beam is tracked separately from building a bay. */
 export function night({ rows, run, url, sha, date, attempt = 1, created }) {
-  const counted = rows.filter(r => !teardown(r));
+  // A failed job can also have a truncated log. Keep both explanations and
+  // name that job once, without inventing builds for either diagnostic.
+  const problems = [...new Set(rows.filter(r => r[1] === jobCheck).map(r => r[0]))];
+  const counted = rows.filter(r => r[1] !== jobCheck && !teardown(r));
   const passed = counted.filter(r => r.at(-1) === 'pass').length, gaps = counted.filter(r => /NOT PROVED/.test(r.at(-1))).length;
-  return { run: String(run), attempt: Number(attempt), created, url, sha: sha.slice(0, 9), date, passed, gaps, failed: counted.length - passed - gaps, checked: true };
+  return { run: String(run), attempt: Number(attempt), created, url, sha: sha.slice(0, 9), date, passed, gaps, problems, failed: counted.length - passed - gaps, checked: true };
 }
-const clean = n => n.checked && n.passed >= required && !n.failed && !n.gaps;
+const clean = n => n.checked && n.passed === required && !n.problems?.length && !n.failed && !n.gaps;
 const order = (a, b) => b.date.localeCompare(a.date) ||
   (a.created && b.created && b.created.localeCompare(a.created)) ||
   Number(b.run) - Number(a.run) || (b.attempt ?? 1) - (a.attempt ?? 1);
@@ -186,11 +209,14 @@ export function nightsBody({ old, now, rows }) {
   }
   const link = n => `[${n.run}](${n.url})${n.attempt > 1 ? ' attempt ' + n.attempt : ''} at ${n.sha}`;
   const verdict = n => clean(n) ? 'yes' : (n.checked || n.failed || n.gaps ? 'no' : 'unverified');
+  // Earlier reports mixed failing builds and job diagnostics in one total.
+  const failed = n => (n.problems || !n.failed) ? n.failed : n.failed + ' combined';
+  const issues = n => n.problems ? n.problems.join(', ') || '-' : 'not separated';
   const detail = latest === now ? table(now, rows) : old.match(/^The builds of [\s\S]*?(?=\n\n<!-- bay nights:)/m)?.[0] ?? 'See the latest run for details.';
   return [`**Bay builds, night by night.** Clean nights in a row: **${streak}${streak === KEPT ? ' or more' : ''}**.`,
-    'The last scheduled run on main each UTC day counts. Both jobs must succeed and prove every build. Earlier reports lack this check. Taking down a beam (#5453) is separate.', '',
-    '| night | run and main commit | passed | failed | known gaps | clean | earlier runs |', '|---|---|---|---|---|---|---|',
-    ...nights.map(([n, ...earlier]) => `| ${n.date} | ${link(n)} | ${n.passed} | ${n.failed} | ${n.gaps} | ${verdict(n)} | ${earlier.map(link).join(', ') || '-'} |`),
+    'The last scheduled run on main each UTC day counts. Both jobs must succeed and prove every build. Older combined counts can include job checks. Taking down a beam (#5453) is separate.', '',
+    '| night | run and main commit | passed | failed | known gaps | clean | jobs with problems | earlier runs |', '|---|---|---|---|---|---|---|---|',
+    ...nights.map(([n, ...earlier]) => `| ${n.date} | ${link(n)} | ${n.passed} | ${failed(n)} | ${n.gaps} | ${verdict(n)} | ${issues(n)} | ${earlier.map(link).join(', ') || '-'} |`),
     '', detail, '', `<!-- bay nights: ${JSON.stringify(nights.flat()).replaceAll('>', '\\u003e')} -->`].join('\n');
 }
 
@@ -240,7 +266,9 @@ export async function keepNights({ call, repo, run, jobs }) {
   const said = [];
   for (const j of jobs.filter(j => Object.hasOwn(expected, j.name))) {
     let rows = [];
-    try { rows = rowsIn(await (await call(`/repos/${repo}/actions/jobs/${j.id}/logs`)).text()); }
+    if (j.run_id != null && String(j.run_id) !== String(run)) continue;
+    if (j.run_attempt != null && Number(j.run_attempt) !== Number(info.run_attempt ?? 1)) continue;
+    try { rows = rowsIn(await (await call(`/repos/${repo}/actions/jobs/${j.id}/logs`)).text(), true); }
     catch { console.log(`nightly-report: ${j.name}: no bay log`); }
     said.push({ name: j.name, conclusion: j.conclusion, rows });
   }
