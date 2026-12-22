@@ -3433,7 +3433,12 @@ fn spot_along(to: (Vec3, Quat), side: i64, d: i64) -> Option<Vec3> {
 /// Whether a part held at `p` and turned as it is seated is clear on both legs of its feed: up, and over to its slot.
 fn legs_clear<T>(t: &T, p: Vec3, to: (Vec3, Quat), feed: &Feed<T>) -> bool {
     let via = (Vec3::new(p.x, to.0.y, p.z), to.1);
-    (feed.clear)(t, (p, to.1), via).is_ok() && (feed.clear)(t, via, to).is_ok()
+    let lift = (feed.clear)(t, (p, to.1), via);
+    let over = lift.and_then(|_|(feed.clear)(t, via, to));
+    if to.0.y > 1_980_000 {
+        eprintln!("worldd: T9302 {:?} -> {:?} yaw {:?} {:?}",p,to.0,to.1,over);
+    }
+    over.is_ok()
 }
 
 /// The conjugate of a unit quaternion: its inverse turn. A half turn (w 0) is written with its other sign, its one
