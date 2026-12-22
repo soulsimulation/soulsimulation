@@ -538,7 +538,21 @@ impl Engine {
                 let mut but = carry.began_in.clone().unwrap_or_default();
                 let result =
                     sim::activity::carry::step_way(&fixed, &carry.load, (f, b), (f, b), &mut but);
-                Some((result.is_ok(), but.len(), result.err().map(|r| r.name)))
+                let foot = |v: [i64; 2]| Vec3::new(v[0], 0, v[1]);
+                let pose = carry.node_at(foot(e.0), foot(e.1)).ok()?;
+                let hit = |pad| {
+                    let mut l = carry.load;
+                    l.half.x += pad;
+                    l.half.z += pad;
+                    let (q, band) = sim::activity::carry::outline_at(&l, pose, 0).unwrap();
+                    fixed.hit_but(&q, band, &[]).is_some()
+                };
+                Some((
+                    result.is_ok(),
+                    but.len(),
+                    result.err().map(|r| r.name),
+                    [0, 500, 1000, 5000, 10000].map(hit),
+                ))
             };
             eprintln!(
                 "CHECK physical crew {} part {} slot {} start {:?} goal {:?}",
