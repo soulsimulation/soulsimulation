@@ -292,6 +292,16 @@ impl Row {
 
     /// [`Row::serve`], with `more` writing the test's own entries into the world's entries folder before it is seeded.
     fn serve_with(tag: &str, souls: u64, more: impl FnOnce(&Path)) -> Row {
+        Row::serve_seeded(tag, souls, more, |_| {})
+    }
+
+    /// [`Row::serve_with`], with `seeded` changing the seeded world's files before it is served.
+    fn serve_seeded(
+        tag: &str,
+        souls: u64,
+        more: impl FnOnce(&Path),
+        seeded: impl FnOnce(&Seeded),
+    ) -> Row {
         let d = scratch(tag);
         let plan = Plan::read();
         let facts = row_world(&d, &plan);
@@ -306,6 +316,7 @@ impl Row {
         );
         let (maker_id, actor) = creator(0xe3);
         static_creator(&w, maker_id);
+        seeded(&w);
         let socket = d.join("s");
         // #7142: on the test clock, so each act lands on a named tick and a run repeats under any load.
         let s = serve_clocked(&w, &socket);
@@ -2512,4 +2523,342 @@ fn four_raise_and_lower(
         }
         from = logged(&r.w).len();
     }
+}
+
+/// Souls `short` (0-based) wear a body `height` mm tall, from the ordinary body catalogue (as `short_soul`).
+fn bodies_of_height(w: &Seeded, short: &[usize], height: u64) {
+    let bodies = format!(
+        r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"short","hash":"{}","size":"standard","height":{height},"hover":0}}]}}"#,
+        "31".repeat(32)
+    );
+    std::fs::write(w.dir.join("bodies.json"), bodies).unwrap();
+    let file = w.dir.join("world.json");
+    let mut meta = json::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let json::Value::Obj(top) = &mut meta else {
+        panic!("world")
+    };
+    let (_, json::Value::Arr(rows)) = top.iter_mut().find(|(k, _)| k == "souls").unwrap() else {
+        panic!("souls")
+    };
+    for n in short {
+        let json::Value::Arr(row) = &mut rows[*n] else {
+            panic!("a soul's row")
+        };
+        assert_eq!(row.len(), 3);
+        row.push(json::Value::s("short"));
+    }
+    std::fs::write(file, meta.to_json()).unwrap();
+}
+
+/// #9131: a sheet handed up. The two-bay row stands to its 2x4s and bay 1's first sheet is in. Souls 3 and 4 climb
+/// frame 1's ladder onto that sheet and stand on it. Souls 1 and 2 carry the second sheet from its pile to where the
+/// world says it is fed from; Souls 3 and 4 join their crew apart from it, and the sheet is put. It rises beside the
+/// bay and slides in over the 2x4s: the carrier by the bay lets its end go where its reach ends, the two above take the
+/// sheet's side grips as they come within reach, and it is seated on its three 2x4s.
+#[test]
+fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
+    let t0 = Instant::now();
+    let passage = std::env::var("PASSAGE").ok();
+    let count = if passage.is_some() { 7 } else { 6 };
+    let mut k = Row::serve_seeded(
+        "i9131-row",
+        count,
+        |_| {},
+        |w| {
+            if std::env::var_os("THIRD_MEDIUM").is_some() {
+                bodies_of_height(w, &[6], 2000);
+                let f = w.dir.join("bodies.json");
+                let src = std::fs::read_to_string(&f).unwrap();
+                std::fs::write(f, src.replace("standard", "medium")).unwrap();
+            }
+        },
+    );
+    k.walk(
+        &(0..6)
+            .map(|s| (s, Row::at(-5_000, -6_000 + 1_200 * s as i64)))
+            .collect::<Vec<_>>(),
+        "the six to the site",
+    );
+    if passage.is_some() {
+        k.walk(&[(6, Row::at(-8_000, -6_000))], "visitor clear of work");
+    }
+    let bodies: Vec<Id> = (0..count as usize)
+        .map(|s| body_of(&k.w, k.w.souls[s]))
+        .collect();
+    let (middle, _) = k.raise("frame_2", -1, (0, 1));
+    let (first, _) = k.raise("frame_1", -1, (2, 3));
+    k.beams(1);
+    k.until_braced(&["frame_1", "frame_2"]);
+    for (n, c) in [(0, middle), (1, middle), (2, first), (3, first)] {
+        k.leave(n, c, "a frame's crew");
+    }
+    k.walk(
+        &[
+            (0, Row::at(-5_000, -6_000)),
+            (1, Row::at(-5_000, -4_800)),
+            (4, Row::at(3_600, -1_000)),
+            (5, Row::at(3_600, -2_200)),
+        ],
+        "Souls 1 and 2 stand clear west, 5 and 6 east",
+    );
+    let (last, _) = k.raise("frame_3", 1, (3, 2));
+    k.beams(2);
+    k.until_braced(&["frame_1", "frame_2", "frame_3"]);
+    k.leave(2, last, "frame_3's crew");
+    k.leave(3, last, "frame_3's crew");
+    k.walk(
+        &[
+            (0, Row::at(-5_000, -6_000)),
+            (1, Row::at(-5_000, -4_800)),
+            (4, Row::at(-6_200, -6_000)),
+            (5, Row::at(-6_200, -4_800)),
+        ],
+        "the others stand off west",
+    );
+    k.joists(1);
+    k.walk(
+        &[(2, Row::at(3_500, 4_500)), (3, Row::at(3_500, 5_700))],
+        "Souls 3 and 4 stand clear",
+    );
+    println!("the row to bay 1's 2x4s in {} s", t0.elapsed().as_secs());
+
+    // The first sheet lying under its place, the second on the 2x4s' pile; the first put in by Souls 1 and 2 as the build does.
+    let names = ["sheet_1_1", "sheet_1_2"];
+    let ops = names
+        .iter()
+        .enumerate()
+        .map(|(n, s)| {
+            k.lying(
+                n as u64 + 1,
+                "mars:plywood_sheet",
+                Row::at(
+                    [0, if passage.is_some() { 0 } else { JOIST_PILE }][n],
+                    k.plan.z(s),
+                ),
+                Quat::IDENTITY,
+            )
+        })
+        .collect();
+    let got = k.conjure(ops, "two sheets conjured");
+    for (n, s) in names.iter().enumerate() {
+        k.nodes.insert((*s).to_owned(), got.names[&(n as u64 + 1)]);
+    }
+    let z = k.plan.z("sheet_1_1");
+    k.walk(
+        &[(0, Row::at(-1_264, z)), (1, Row::at(1_264, z))],
+        "Souls 1 and 2 to the first sheet's ends",
+    );
+    let c = k.crew(0, &[1]);
+    let sheet = k.nodes["sheet_1_1"];
+    k.take(0, c, sheet, "the first sheet taken");
+    k.put_ok(0, c, "sheet_1_1");
+    k.leave(0, c, "the first sheet");
+    k.leave(1, c, "the first sheet");
+    k.walk(
+        &[(0, Row::at(-5_000, -6_000)), (1, Row::at(-5_000, -4_800))],
+        "Souls 1 and 2 stand clear",
+    );
+
+    if passage.is_some() {
+        let z = k.plan.z("sheet_1_2");
+        k.walk(
+            &[(0, Row::at(-1_264, z)), (1, Row::at(1_264, z))],
+            "to next landing",
+        );
+        let c = k.crew(0, &[1]);
+        let sheet = k.nodes["sheet_1_2"];
+        k.take(0, c, sheet, "lift the exit");
+        k.put_ok(0, c, "sheet_1_2");
+        assert_eq!(joints_at(&k.w, sheet), 3);
+        k.leave(0, c, "leave exit");
+        k.leave(1, c, "leave exit");
+        k.walk(
+            &[(0, Row::at(-5_000, -6_000)), (1, Row::at(-5_000, -4_800))],
+            "clear exit",
+        );
+    }
+    // Souls 1 and 2 take the second sheet at its pile; the put from there says where it is fed from.
+    let dx = if std::env::var_os("SWAP").is_some() {
+        -1264
+    } else {
+        1264
+    };
+    if std::env::var_os("ALIGNED").is_some() {
+        let z = k.plan.z("sheet_1_2");
+        k.walk(
+            &[
+                (0, Row::at(JOIST_PILE - 2 * dx, z)),
+                (1, Row::at(JOIST_PILE + 2 * dx, z)),
+            ],
+            "line up on both ends of the sheet",
+        );
+    }
+    let z = k.plan.z("sheet_1_2");
+    k.walk(
+        &[
+            (0, Row::at(JOIST_PILE - dx, z)),
+            (1, Row::at(JOIST_PILE + dx, z)),
+        ],
+        "Souls 1 and 2 to the second sheet's ends",
+    );
+    let c = k.crew(0, &[1]);
+    let sheet = k.nodes["sheet_1_2"];
+    k.take(0, c, sheet, "the second sheet taken");
+    println!(
+        "T9262 take p={:?} a={:?} b={:?}",
+        part_pose(&k.w, sheet).rot,
+        body_at(&k.w, bodies[0]),
+        body_at(&k.w, bodies[1])
+    );
+    let far = k.put(0, c, "sheet_1_2");
+    println!("from its pile: {} {} {}", far.kind, far.reason, far.detail);
+
+    let (fx, fz) = named_place(&far.detail, worldd::assembly::FED_FROM);
+    let (hx, hz) = (fx - testworld::SITE_X, fz - testworld::YARD_Z);
+    if std::env::var_os("BASE").is_some() {
+        assert!(hx<0);
+        return;
+    }
+    assert_eq!((hx, hz), (2369, k.plan.z("sheet_1_2")));
+    k.walk(
+        &[(0, Row::at(hx - dx, hz)), (1, Row::at(hx + dx, hz))],
+        "the second sheet carried to where it is fed from",
+    );
+    let pair = std::env::var_os("PAIR").is_some();
+    if !pair {
+        for n in [2, 3] {
+            let role = Value::Text(Name::new("mars:stay").unwrap());
+            let got = k.hands[n].act("activity:join", c, BTreeMap::from([(1, role)]));
+            k.ok(&got, &format!("Soul {} joins apart from the crew", n + 1));
+        }
+    }
+    let from = parts(&k.w).len();
+    let (mut snapshot, _) = served_copy(&k.w);
+    let mut last = k.holds(c).unwrap();
+    let mut feet: Vec<_> = bodies
+        .iter()
+        .map(|b| super::deck::body_on(&k.w, *b))
+        .collect();
+    let start = logged_all(&k.w).len();
+    let with = k.put(0, c, "sheet_1_2");
+    println!(
+        "put pair={pair}: {} {} {}",
+        with.kind, with.reason, with.detail
+    );
+    for l in k.s.lines.try_iter().filter(|l| l.starts_with("worldd:")) {
+        println!("  {l}");
+    }
+    assert_eq!(with.kind, 1, "admitted with two above");
+    // Who held it, word by word, from the put on.
+    let said: Vec<Holds> = parts(&k.w)[from..]
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.name.as_str() == GRIPS && ev.fields.get(&1) == Some(&c.to_value()))
+        .filter_map(|ev| Holds::read(&Value::Map(ev.fields.clone())))
+        .collect();
+    let who = |h: &Holds| {
+        h.holds
+            .iter()
+            .map(|x| {
+                (
+                    bodies.iter().position(|b| *b == x.body).unwrap() + 1,
+                    x.grip.clone(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    for h in &said {
+        println!("  {} since {}: {:?}", h.phase, h.since, who(h));
+    }
+    let mut ticks = 0;
+    let mut low = usize::MAX;
+    let mut far = [0i128; 4];
+    let mut heights = [(i64::MAX, i64::MIN); 4];
+    let mut misses = 0;
+    let mut previous = None;
+    for part in logged_all(&k.w).into_iter().skip(start) {
+        if !part.effects.is_empty() {
+            snapshot.apply(&part).unwrap();
+        }
+        for e in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+            if e.name.as_str() == GRIPS && e.fields.get(&1) == Some(&c.to_value()) {
+                last = Holds::read(&Value::Map(e.fields.clone())).unwrap();
+            }
+        }
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                if let Some(i) = bodies.iter().position(|b| *b == body) {
+                    feet[i] = (pose.frame.node, pose.position);
+                }
+            }
+        }
+        let Some(Value::Uint(tick)) = part.rest.get(&answers::TICK) else {
+            continue;
+        };
+        if last.phase == sim::activity::carry::grips::RELEASED {
+            break;
+        }
+        if let Some(t) = previous {
+            assert_eq!(*tick, t + 1);
+        }
+        previous = Some(*tick);
+        let tree = snapshot.tree();
+        let ground = tree.handle(k.w.ground).unwrap();
+        let pose = sim::ground::scene::xform_to(tree, tree.handle(sheet).unwrap(), ground)
+            .or_else(|_| held_unstuck::carried_pose(tree, sheet, k.w.ground))
+            .unwrap();
+        low = low.min(last.holds.len());
+        ticks += 1;
+        for h in &last.holds {
+            let i = bodies.iter().position(|b| *b == h.body).unwrap();
+            let (node, local) = feet[i];
+            let stand = sim::ground::scene::xform_to(tree, tree.handle(node).unwrap(), ground)
+                .unwrap()
+                .point(local)
+                .unwrap();
+            let grip = pose.point(h.middle()).unwrap();
+            let d =
+                (i128::from(grip.x - stand.x).pow(2) + i128::from(grip.z - stand.z).pow(2)).isqrt();
+            far[i] = far[i].max(d);
+            heights[i].0 = heights[i].0.min(grip.y - stand.y);
+            heights[i].1 = heights[i].1.max(grip.y - stand.y);
+            let carrier = worldd::assembly::Carrier {
+                body: h.body,
+                feet: stand,
+                reach: sim::slots::standing_reach(sim::slots::STANDARD_BUILD),
+                grip: h.middle(),
+                hands: None,
+            };
+            if let Err(why) = worldd::assembly::out_of_reach(&[carrier], (pose.pos, pose.rot)) {
+                if misses < 3 {
+                    println!("T9302 miss {tick} {i} {stand:?} {grip:?} {why:?}");
+                }
+                misses += 1;
+            }
+        }
+    }
+    println!(
+        "T9302 pair={pair} ticks={ticks} low={low} far={far:?} heights={heights:?} misses={misses}"
+    );
+    assert!(ticks > 0 && low > 0);
+    assert_eq!(misses, 0);
+    assert_eq!(last.phase, sim::activity::carry::grips::RELEASED);
+    if !pair {
+        for n in [2, 3] {
+            assert!(
+                said.iter()
+                    .any(|h| h.holds.iter().any(|x| x.body == bodies[n])),
+                "Soul {} above holds it at some word",
+                n + 1
+            );
+        }
+    } else {
+        assert!(
+            said.iter()
+                .all(|h| h.holds.iter().all(|x| bodies[..2].contains(&x.body)))
+        );
+    }
+    assert_eq!(joints_at(&k.w, sheet), 3, "seated on its three 2x4s");
+    println!("handed up in {} s", t0.elapsed().as_secs());
 }
