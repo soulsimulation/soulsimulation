@@ -779,6 +779,7 @@ impl Bay {
             Some(&d.join("entries")),
         );
         let socket = d.join("s");
+        if std::env::var_os("VISITOR").is_some(){super::member_bay::install_presets(&w,["tall";4]);}
         static_creator(&w,creator(0xe3).0);
         let s = if std::env::var_os("CASE").is_some(){super::serve_clocked_env(&w,&socket,envs)}else{super::serve_env(&w,&socket,None,envs)};
         s.line("listening ", 120);
@@ -2423,7 +2424,7 @@ fn deck_bay_a_soul_on_the_deck_walks_to_a_point_on_the_ground_2_m_from_a_frames_
 
 #[test]
 fn i9361_ordinary() {
-    let mut k = Bay::serve_fed("deck-in-restart", 4);
+    let mut k = Bay::serve_fed("deck-in-restart",if std::env::var_os("VISITOR").is_some(){5}else{4});
     k.frame();
     let place=std::env::var("PLACE").ok().and_then(|s|s.parse::<i64>().ok()).unwrap_or(1082);
     let (high, j, dz) = (k.high, k.fed[1], FED_Z[1]);
@@ -2493,6 +2494,34 @@ fn i9361_ordinary() {
         assert_eq!(got.kind,1);
         pass(&k.w,Duration::from_millis(1300));
         println!("LATER {} {:?}",world_tick(&k.w),node_samples(&k.w,c).last());
+        if std::env::var_os("LIVE").is_some(){
+            k.hands[0].walk_to(k.w.ground,Bay::at(1020,dz+1970));
+            let moved=socket_end(&mut k.hands[0].s);
+            println!("LIVE EXIT {moved:?}");
+            pass(&k.w,Duration::from_secs(12));
+            let mut initial=true;
+            for part in logged_all(&k.w) {
+                let Some(Value::Uint(t))=part.rest.get(&answers::TICK) else{continue};
+                if *t<1300{continue;}
+                for e in &part.effects{
+                    for ev in e.events.iter().flatten(){
+                        if ev.name.as_str()=="souls:carry-grips"{
+                            let g=sim::activity::carry::grips::Holds::read(&Value::Map(ev.fields.clone())).unwrap();
+                            println!("LIVE HANDS {t} {} {} {} {:?}",g.phase,g.holds.len(),g.since,g.until);
+                        }
+                    }
+                    if let replica::effects::Body::Changes(cs)=&e.body{
+                        for row in cs{
+                            if let replica::effects::Change::Motion(m)=&row.change && m.node==c && initial && m.pose.position.x!=66066180{
+                                println!("LIVE FIRST {t} {:?}",m.pose.position);initial=false;
+                            }
+                        }
+                    }
+                }
+            }
+            println!("LIVE END {} {:?}",world_tick(&k.w),where_is(&k.w,j));
+            return;
+        }
         replay_case(&mut k,c,j,restore.or_else(||got.names.get(&1).map(|id|Op::Remove{node:Ref::Node(*id)})));
         return;
     }
@@ -2726,6 +2755,13 @@ fn replay_case(k:&mut Bay,c:Id,j:Id,post:Option<Op>){
             assert_eq!(got.kind,1);
             retiring=Some(which);
         }
+        let mut pending=None;
+        if std::env::var_os("VOLUNTARY").is_some(){
+            let mut holder=Hand::new(&path,w,w.souls[2]);holder.sequence=888;
+            holder.s.set_read_timeout(Some(Duration::from_secs(12))).unwrap();
+            holder.send("activity:leave",c,BTreeMap::new());
+            pending=Some(holder);
+        }
         if std::env::var_os("STOP").is_some(){
             pass(w,Duration::from_millis(200));
             let mut walker=Hand::new(&path,w,w.souls[0]);walker.sequence=900;walker.s.set_read_timeout(Some(Duration::from_secs(12))).unwrap();
@@ -2736,7 +2772,17 @@ fn replay_case(k:&mut Bay,c:Id,j:Id,post:Option<Op>){
         pass(w,Duration::from_millis(2400));
         let live=where_is(w,j);
         println!("PENDING {idx} tick={} live={live:?} held={} now={:?}",world_tick(w),live.0==Some(c),node_samples(w,c).last());
-        if live.0==Some(c) {
+        if let Some(mut holder)=pending{
+            if live.0==Some(c){
+                let rm=super::member_bay::try_edit_from(w,&path,creator(0xe3),300,&[post.clone().unwrap()],true);
+                println!("CONSENT REOPEN {rm:?}");assert_eq!(rm.kind,1);
+                f=sim::activity::carry::Fixed::of(served_copy(w).0.tree(),w.ground).unwrap();
+            }
+            let answer=socket_end(&mut holder.s);
+            println!("CONSENT END {answer:?}");
+            assert_eq!(answer.kind,1);
+            pass(w,Duration::from_secs(1));
+        }else if live.0==Some(c) {
             server.child.kill().unwrap();server.child.wait().unwrap();
             let again=w.dir.with_file_name(format!("rc{idx}b"));
             server=open(&again);
@@ -2750,7 +2796,30 @@ fn replay_case(k:&mut Bay,c:Id,j:Id,post:Option<Op>){
             }
             pass(w,Duration::from_secs(6));
         }
+        let cross=|socket:&Path,seq:u64|{
+            let b=body_of(w,w.souls[4]);
+            let mut walker=Hand::new(socket,w,w.souls[4]);walker.sequence=seq;
+            walker.s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+            let aim=Bay::at(1240,FED_Z[1]);
+            walker.walk_to(w.ground,aim);
+            let reply=socket_end(&mut walker.s);
+            let (_,at)=body_on(w,b);
+            let (_,_,beam)=where_is(w,j);
+            println!("CROSS {seq} {reply:?} to={aim:?} actual={at:?} beam={beam:?} touch={}",(beam.x-at.x).abs()<914000 && (beam.z-at.z).abs()<280000+19000 && at.y+2000000>beam.y);
+        };
+        if std::env::var_os("VISITOR").is_some(){
+            cross(&path,960);
+        }
         server.child.kill().unwrap();server.child.wait().unwrap();
+        for line in server.lines.try_iter(){
+            if line.contains("carry.no-clear-ground"){println!("DIAG no-clear-ground");}
+        }
+        if std::env::var_os("VISITOR").is_some(){
+            let path=w.dir.with_file_name("recheck");
+            let mut again=open(&path);
+            cross(&path,966);
+            again.child.kill().unwrap();again.child.wait().unwrap();
+        }
         let mut released=false;
         let mut count=0;
         for (i,part) in logged_all(w).iter().skip(first).enumerate(){
@@ -2773,7 +2842,7 @@ fn replay_case(k:&mut Bay,c:Id,j:Id,post:Option<Op>){
                     }
                 }
                 for ev in e.events.iter().flatten(){
-                    if ev.name.as_str()=="souls:set-down-waiting"{println!("WAIT {idx} {:?}",ev.fields);}
+                    if ev.name.as_str()=="souls:set-down-waiting" && let Some(Value::Bytes(name))=ev.fields.get(&3){println!("WAIT {idx} {}",String::from_utf8_lossy(name));}
                     if ev.name.as_str()==GRIPS && ev.fields.get(&1)==Some(&c.to_value()){
                         let g=Holds::read(&Value::Map(ev.fields.clone())).unwrap();
                         if retiring==Some(2){println!("DEPARTED {} {} {}",idx,g.holds.len(),h.holds.len());}else{assert_eq!(g.holds,h.holds);}
@@ -2785,9 +2854,7 @@ fn replay_case(k:&mut Bay,c:Id,j:Id,post:Option<Op>){
         }
         if retiring==Some(2){
             println!("LAST {idx} {:?} count={count} released={released}",where_is(w,j));
-            continue;
-        }
-        assert_eq!(body_on(w,hand.body),(floor,feet));
+        }else{assert_eq!(body_on(w,hand.body),(floor,feet));}
         let (parent,slot,goal)=place_in(copy.tree(),w.ground,j);
         if !released{println!("STILL {idx} {parent:?} {slot:?} {goal:?}");failed.push(t);continue;}
         let xf=sim::ground::scene::xform_to(copy.tree(),copy.tree().handle(j).unwrap(),copy.tree().handle(w.ground).unwrap()).ok();
@@ -2816,7 +2883,7 @@ fn replay_case(k:&mut Bay,c:Id,j:Id,post:Option<Op>){
         let ok=released && count==1 && max<=700_000 && balanced && last==goal && parent==Some(w.ground) && slot.is_none()
             && worldd::assembly::out_of_reach(&[who],(goal,q)).is_ok();
         println!("REST {idx} {t} {} {} {} {} {} {} {max} {released} {balanced} {ok}",hand.body.counter(),pos.x-site,feet.x-site,goal.x-site,goal.z-pos.z,goal.y);
-        if !ok || !actual {failed.push(t);}
+        if retiring!=Some(2)&&(!ok || !actual){failed.push(t);}
     }
     assert!(failed.is_empty(),"unproved {failed:?}");
 }

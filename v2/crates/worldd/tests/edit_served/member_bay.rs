@@ -54,11 +54,15 @@ pub(super) fn install_presets(w: &Seeded, roster: [&str; 4]) -> Catalogue {
     let mut rows = world.get("souls").unwrap().arr().unwrap().to_vec();
     assert_eq!(rows.len(), 5);
     assert_eq!(rows[4].arr().unwrap().len(), 3);
-    for (i, (row, preset)) in rows[..4].iter_mut().zip(roster).enumerate() {
+    if std::env::var_os("VISITOR").is_some(){
+        let J::Arr(row)=&mut rows[4] else{panic!()};
+        row.push(J::s("tall"));
+    } else {for (i, (row, preset)) in rows[..4].iter_mut().zip(roster).enumerate() {
         let J::Arr(row) = row else { panic!("Soul row") };
         assert_eq!(row.len(), 3);
         assert_eq!(num(&row[0]) as u64, w.souls[i].counter());
         row.push(J::s(preset));
+    }
     }
     super::member_steps::set(&mut world, "souls", J::Arr(rows));
     std::fs::write(path, world.to_json()).unwrap();

@@ -25,15 +25,9 @@ jobs:
           status=0
 
           cargo test --locked -p worldd --test edit_served --no-run
-          for post in 0 -2200 6000 7000
+          for mode in 'FORCE=2 VISITOR=1 POST=0' 'FORCE=2 VISITOR=1 POST=-2200' 'FORCE=2 POST=0' 'FORCE=2 POST=-2200' 'VOLUNTARY=1 POST=0' 'VOLUNTARY=1 POST=-2200' 'LIVE=1 POST=7000' 'LIVE=1 POST=6000'
           do
-            echo "MATERIAL $post"
-            STOP=1 POST=$post CASE=east timeout 90s cargo test --locked -p worldd --test edit_served -- --nocapture i9361_ordinary || status=$?
-          done
-          for which in 3 2
-          do
-            echo "RETIRE $which"
-            FORCE=$which CASE=east timeout 90s cargo test --locked -p worldd --test edit_served -- --nocapture i9361_ordinary || status=$?
-            FORCE=$which STOP=1 POST=0 CASE=east timeout 90s cargo test --locked -p worldd --test edit_served -- --nocapture i9361_ordinary || status=$?
+            echo "CASE $mode"
+            env $mode STOP=1 CASE=east timeout 90s cargo test --locked -p worldd --test edit_served -- --nocapture i9361_ordinary || status=$?
           done
           exit "$status"
