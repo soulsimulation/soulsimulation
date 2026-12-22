@@ -434,9 +434,21 @@ fn an_outsider_cannot_walk_into_the_paused_fit_return() {
     blocked_return("fit-block-cross", Departure::Probe, false);
 }
 
+// The carry slot is relative to its moving crew, with no furniture
+// slot point. Compose that pose until the part returns to the ground.
+fn beam_at(t: &replica::tree::Tree, stock: Id, ground: Id) -> sim::ground::scene::Xform {
+    let part = t.node(t.handle(stock).unwrap()).unwrap();
+    let slot = part.place().unwrap();
+    let parent = t.handle(part.parent().unwrap()).unwrap();
+    let frame = sim::ground::scene::xform_to(t, parent, t.handle(ground).unwrap()).unwrap();
+    sim::ground::scene::Xform {
+        pos: frame.point(slot.position).unwrap(),
+        rot: frame.rot.then(slot.orientation).unwrap(),
+    }
+}
+
 fn probe_paused_beam(y: &mut Yard, crew: Id, original: &sim::activity::carry::grips::Holds) {
     use sim::activity::carry::{Load, grips};
-    use sim::ground::scene::xform_to;
 
     let entry = json::parse(include_str!(
         "../../../../../content/kinds/construction/deck_beam.json"
@@ -448,16 +460,7 @@ fn probe_paused_beam(y: &mut Yard, crew: Id, original: &sim::activity::carry::gr
     let from = body_at(&y.w, outsider);
     let stock = original.load;
     let ground = y.w.ground;
-    let sample = |t: &replica::tree::Tree| {
-        let part = t.node(t.handle(stock).unwrap()).unwrap();
-        let slot = part.place().unwrap();
-        let parent = t.handle(part.parent().unwrap()).unwrap();
-        let frame = xform_to(t, parent, t.handle(ground).unwrap()).unwrap();
-        sim::ground::scene::Xform {
-            pos: frame.point(slot.position).unwrap(),
-            rot: frame.rot.then(slot.orientation).unwrap(),
-        }
-    };
+    let sample = |t: &replica::tree::Tree| beam_at(t, stock, ground);
     let (mut view, _) = served_copy(&y.w);
     let cursor = logged_all(&y.w).len();
     let pose = sample(view.tree());
@@ -627,10 +630,7 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
         // both carriers and the blocker from the pause through actual rest.
         let bodies = [0, 5, 6].map(|i| body_of(&y.w, y.hands[i].soul));
         assert_eq!(bodies.map(|b| body_at(&y.w, b)), paused.1);
-        let beam = |t: &replica::tree::Tree| {
-            sim::ground::scene::xform_to(t, t.handle(stock).unwrap(), t.handle(y.w.ground).unwrap())
-                .unwrap()
-        };
+        let beam = |t: &replica::tree::Tree| beam_at(t, stock, y.w.ground);
         let start = beam(view.tree());
         let mut last = start.pos;
         for row in &logged_all(&y.w)[cursor..] {
