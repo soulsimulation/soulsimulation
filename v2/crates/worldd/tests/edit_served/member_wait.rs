@@ -948,6 +948,56 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         let stands = body_at(&w, stranger);
         eprintln!("{tag}: held at {held_at} by one at {stands:?}");
         let off = point(-10_000_000, -2_000_000);
+        let observe = || {
+            let copy = served_copy(&w).0;
+            let t = copy.tree();
+            let id = t.handle(stock).unwrap();
+            let part = t.node(id).unwrap();
+            let p = part.place().unwrap();
+            let crew = part.parent().unwrap();
+            let foot = body_at(&w, stranger);
+            let (at, turn, phase) = if crew == w.ground {
+                let solid =
+                    sim::ground::scene::solids_under(t, id, t.handle(w.ground).unwrap()).unwrap();
+                eprintln!("CHECK {tag} actual solids {solid:?}");
+                (p.position, p.orientation, "down".to_string())
+            } else {
+                let carrier = t.node(t.handle(crew).unwrap()).unwrap().place().unwrap();
+                let holds = worldd::engine::holds_on(t, crew).unwrap();
+                let real = holds
+                    .holds
+                    .iter()
+                    .filter(|h| {
+                        sim::slots::hands::on_load(t, h.body).is_some_and(|g| {
+                            g.activity == crew && g.load == stock && g.hands == h.needs()
+                        })
+                    })
+                    .count();
+                (
+                    carrier
+                        .position
+                        .plus(carrier.orientation.rotate(p.position).unwrap())
+                        .unwrap(),
+                    carrier.orientation.then(p.orientation).unwrap(),
+                    format!("{} {real}/{}", holds.phase, holds.holds.len()),
+                )
+            };
+            let local = turn.unrotate(foot.minus(at).unwrap()).unwrap();
+            let (a, b) = if shade {
+                (950000, 1400000)
+            } else {
+                (914500, 19000)
+            };
+            let d = (local.x.abs() - a).max(0);
+            let e = (local.z.abs() - b).max(0);
+            let gap = (d * d + e * e).isqrt();
+            eprintln!(
+                "CHECK {tag} elapsed {:?} {phase} at {at:?} turn {:?} feet {foot:?} local {local:?} gap {gap}",
+                since(),
+                turn.parts()
+            );
+        };
+        observe();
         if goes_by {
             pass(&w, Duration::from_secs(2));
             stranger_hand.walk_to(w.ground, off);
@@ -964,8 +1014,12 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             assert!(since() < Duration::from_secs(80), "{tag}: down in 80 s");
             let now = said_on(&w, parent);
             assert!(now.as_ref().is_some_and(names), "{tag}: named: {now:?}");
+            if since() >= Duration::from_secs(59) {
+                observe();
+            }
             pass(&w, Duration::from_millis(250));
         }
+        observe();
         eprintln!("{tag}: down after {:?}", since());
         assert!(since() >= Duration::from_secs(55), "{tag}: {:?}", since());
         assert_eq!(body_at(&w, stranger), stands, "{tag}: it is not moved");

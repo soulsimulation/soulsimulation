@@ -6619,6 +6619,19 @@ impl Engine {
     pub(super) fn end_lift(&mut self, c: &Controller, tree: &mut Tree, crew: Id, now: Micros) {
         let why = "souls:lift-held";
         let world = (now, Actor::World, Cause::World);
+        if let Some(k)=self.carries.get(&crew) {
+            let mut p=k.planning_copy();
+            p.release(tree,now,k.ground,None,why).unwrap();
+            let h=p.hoist.unwrap();
+            let (ring,[y0,y1])=p.lowering_outline(h.to,0).unwrap();
+            let obj=tree.node(tree.handle(k.board).unwrap()).unwrap();
+            let solids=replica::kinds::solid::now(obj.fields(),h.rest.1,h.rest.2).unwrap();
+            let base=replica::kinds::solid::Solid{ring,y0,y1};
+            let judge=|solids:&[replica::kinds::solid::Solid]| crate::setdown::descent_blockers(tree,(&self.entries,now),c,k.ground,solids,h.at.0.y-h.to.0.y).unwrap().iter().map(|id|id.counter()).collect::<Vec<_>>();
+            let crew=holds_on(tree,crew).unwrap();
+            eprintln!("CHECK source back {} from {:?} to {:?} actual {:?} declared {:?} holders {:?}",k.back,h.at,h.to,judge(&solids),judge(std::slice::from_ref(&base)),crew.holds.iter().map(|h|h.body.counter()).collect::<Vec<_>>());
+            eprintln!("CHECK outline {base:?} solids {solids:?}");
+        }
         let Some(carry) = self.carries.remove(&crew) else {
             return;
         };
