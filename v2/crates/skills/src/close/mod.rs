@@ -553,7 +553,9 @@ impl Follow {
         offset: [i64; 2],
     ) -> Progress {
         let now = host.now();
+        let first_offset=offset;
         let offset = self.offset_now(them, offset, now);
+        let leader_pace=pace;
         let place = Vec3::new(
             them.x.saturating_add(offset[0]),
             me.y,
@@ -634,7 +636,9 @@ impl Follow {
             (pace + gap * 2 / 3).clamp(0, pace.clamp(FAST, FASTEST))
         };
         self.asked = Some((gap, now, speed));
-        go(host, along(place.x - me.x, place.z - me.z, speed));
+        let asked=along(place.x-me.x,place.z-me.z,speed);
+        eprintln!("CHECK pace {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {:?}",now/50000,me.x,me.z,them.x,them.z,first_offset[0],first_offset[1],offset[0],offset[1],leader_pace,pace,gap,speed,asked.x,asked.z,place.x,place.z,self.turn);
+        go(host, asked);
         Progress::Going
     }
 

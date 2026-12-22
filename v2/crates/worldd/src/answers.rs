@@ -8447,6 +8447,9 @@ impl Clock {
         let rules = engine.unwrap_or_else(|| self.forms.forms.rules());
         b.hands_in(self.replica.tree(), rules);
         // #6300: a crew's bodies and the load they carry take each tick of the controller together, or the crew stands.
+        for (&(crew,follower),&(id,lead,turn,place,end)) in &self.carry_follows {
+            eprintln!("CHECK span {} {} {} {} {} {} {} {} {} {:?} {:?} {:?}",now/50000,crew.counter(),follower.counter(),lead.front.counter(),turn,lead.out_from,lead.out,b.moving(lead.front)==Some(lead.walk),b.orders.open(follower).is_some_and(|o|o.intent==id),lead.turn,place,end);
+        }
         let mut ended = match self.engine.as_mut() {
             Some(e) => {
                 let mut joint = e.joint(self.replica.tree(), &b.town.versions);

@@ -28,4 +28,8 @@ jobs:
             echo "TRIAL $condition"
             AT="${condition#*:}" MODE="${condition%:*}" cargo test -p worldd --locked --test edit_served -- --nocapture member_wait::i9356_offset || rc=1
           done
+          for where in east west; do
+            echo "TRIAL $where"
+            CASE="$where" SETTLE=1 cargo test -p worldd --locked --test edit_served -- --nocapture i9404_pickup || rc=1
+          done
           exit "$rc"

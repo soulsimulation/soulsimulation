@@ -2423,6 +2423,9 @@ impl Runner {
         joint.steer(&self.controller, &mut staged.controls, at, &|id| {
             self.asks.get(&id).map(|a| a.1)
         });
+        for (who,_,v) in &staged.controls{
+            if self.crews.contains(who){ eprintln!("CHECK walk {} {} {} {}",at/50000,who.counter(),v.velocity.x,v.velocity.z); }
+        }
         refused.extend(hand_on_threads(&staged, &mut self.controller, self.threads));
         // Those waiting at a narrow place stand in its queue; its owner's turns keep its far end clear (N8). A body
         // staying by its own order is passed (N10).
