@@ -6758,6 +6758,9 @@ impl Engine {
             && g.phase != grips::RELEASED
             && g.of(body).is_some()
         {
+            let proof=sim::slots::hands::on_load(tree,body).unwrap();
+            assert_eq!((proof.activity,proof.load),(activity,g.load));
+            println!("CHECKED HAND {} {}",ask.at,g.phase);
             g.holds.retain(|h| h.body != body);
             g.since = ask.at;
             self.activities.next = tree.next();

@@ -2062,6 +2062,9 @@ fn departure_rows(w: &Seeded, crew: Id, before: usize, leaver: Id, expect_rest: 
             let mut initial = worldd::engine::holds_on(t, crew).unwrap();
             assert_eq!(initial.phase, grips::CARRY);
             assert!(initial.of(leaver).is_some());
+            let proof=sim::slots::hands::on_load(t,leaver).unwrap();
+            assert_eq!((proof.activity,proof.load),(crew,initial.load));
+            println!("HAND BEFORE at {i} needs {}",proof.hands);
             initial.holds.retain(|h| h.body != leaver);
             stayed = initial.holds;
         }
