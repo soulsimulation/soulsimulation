@@ -28,8 +28,9 @@ const CIRCLE_OF_TURNS: &str = "test:story_circle";
 const NOTICE: &str = "test:timed_notice";
 /// #7911: a post held by a keeper, whose letting go is refused while it is shut (`entry_end.rs`).
 const HELD_POST: &str = "test:held_post";
+const QUESTION: &str = "eden:conference_question";
 /// Every kind of the hall world's furniture.
-const KINDS: [&str; 14] = [
+const KINDS: [&str; 15] = [
     HALL_LECTURE,
     LECTURE,
     BENCH,
@@ -44,6 +45,7 @@ const KINDS: [&str; 14] = [
     CIRCLE_OF_TURNS,
     NOTICE,
     HELD_POST,
+    QUESTION,
 ];
 
 /// #6774: the hall's audience floor (40 standing places in rows of eight facing its stage) 12 m west and 6 m south of
@@ -67,7 +69,11 @@ const QUEUE_ENTRY: &str = r#"{
   "format": "souls-entry/1",
   "kind": "test:queue",
   "owner": "thing",
-  "links": { "waiting": { "n": 1, "from": "body", "most": 5, "audience": { "rule": "everyone" } } },
+  "links": {
+    "waiting": { "n": 1, "from": "body", "most": 5, "audience": { "rule": "everyone" } },
+    "helper": { "n": 2, "from": "body", "most": 1, "within_mm": 15000, "audience": { "rule": "everyone" } },
+    "caller": { "n": 3, "from": "body", "most": 1, "within_mm": 40000, "audience": { "rule": "everyone" } }
+  },
   "points": { "head": { "role": "stand", "at_mm": [0, 0, 2000], "yaw_mdeg": 0 } },
   "slots": {
     "in_line": {
@@ -81,6 +87,14 @@ const QUEUE_ENTRY: &str = r#"{
   "geometry": { "bounds_mm": [1200, 200, 4800] },
   "roles": { "waiting": { "need": "optional", "places": { "in": "this", "slots": ["in_line"] } } },
   "forms": {
+    "help_here": {
+      "who": "anyone", "starts": "act", "needs": [], "steps": [],
+      "effects": [{ "change": "link", "link": "helper", "from": "actor", "event": "helping" }]
+    },
+    "call_here": {
+      "who": "anyone", "starts": "act", "needs": [], "steps": [],
+      "effects": [{ "change": "link", "link": "caller", "from": "actor", "event": "calling" }]
+    },
     "join_the_line": {
       "who": "anyone",
       "starts": "act",
@@ -223,6 +237,7 @@ fn pinned(kind: &str) -> String {
         BED => 0x4c,
         NOTICE => 0x4d,
         HELD_POST => 0x4e,
+        QUESTION => 0x4f,
         _ => 0x42,
     };
     full(kind, n)
@@ -251,6 +266,9 @@ fn entry(kind: &str) -> Json {
         QUEUE => QUEUE_ENTRY,
         NOTICE => entry_end::NOTICE_ENTRY,
         HELD_POST => entry_end::HELD_POST_ENTRY,
+        QUESTION => {
+            include_str!("../../../../../content/kinds/conference/conference_question.json")
+        }
         _ => include_str!("../../../../../content/kinds/seating/bench.json"),
     })
     .unwrap()
@@ -412,6 +430,12 @@ fn furniture() -> Vec<(Id, &'static str, Vec3, BTreeMap<u64, Value>)> {
             entry_end::ground_notice(),
             NOTICE,
             entry_end::ground_notice_at(),
+            BTreeMap::new(),
+        ),
+        (
+            about_link::stand(),
+            QUESTION,
+            about_link::stand_at(),
             BTreeMap::new(),
         ),
     ]
@@ -2911,6 +2935,10 @@ mod role_part;
 
 #[path = "entry_end.rs"]
 mod entry_end;
+
+/// #9221: a link held only while its body is about the thing.
+#[path = "about_link.rs"]
+mod about_link;
 
 /// #7943: a near role's member off its seat.
 #[path = "near_member.rs"]

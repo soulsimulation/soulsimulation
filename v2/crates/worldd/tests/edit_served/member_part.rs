@@ -603,6 +603,65 @@ fn signed_foot_outside_the_native_raise_waits_before_walking() {
     assert!(!phase(&y.w, stock, "souls:set-down"));
 }
 
+/// #9306: these two obstructed routes both stop with just 11.5 mm of the
+/// sheet over the edge of the low beam. It must move clear before descending.
+fn sheet_down_clear(w: &Seeded, stock: Id) {
+    use replica::effects::{Body, Change};
+    let crew = where_carried(w, stock, "souls:set-down");
+    let start = Vec3::new(
+        (testworld::SITE_X + 1500) * 1000,
+        0,
+        (testworld::YARD_Z + 607) * 1000,
+    );
+    let edge = testworld::SITE_X * 1000 + 597_000;
+    let west = |p: Vec3| p.x - 914_500;
+    assert_eq!(edge - west(start), 11_500);
+    let (_, _, end) = where_is(w, stock);
+    assert!(west(end) > edge && end.y == 0, "landed {end:?}");
+    assert!(
+        i128::from(end.x - start.x).pow(2) + i128::from(end.z - start.z).pow(2)
+            <= 100_000_i128.pow(2)
+    );
+    let mut lowering = false;
+    let mut path = Vec::new();
+    for p in logged(w) {
+        for e in p.effects {
+            lowering |= e.events.iter().flatten().any(|ev| {
+                ev.name.as_str() == "souls:carry-track"
+                    && ev.fields[&2] == stock.to_value()
+                    && matches!(&ev.fields[&3],Value::Text(t) if t.as_str()=="souls:set-down")
+            });
+            if lowering && let Body::Changes(cs) = e.body {
+                for c in cs {
+                    if let Change::Motion(m) = c.change
+                        && m.node == crew
+                    {
+                        path.push(m.pose.position);
+                    }
+                }
+            }
+        }
+    }
+    println!("sheet {start:?} to {end:?}, {} samples", path.len());
+    assert!(path.len() >= 12, "a lowering track");
+    let mut prev = Vec3::new(start.x, 1_050_500, start.z);
+    for p in path {
+        assert!(p.y <= prev.y && p.y >= 0);
+        assert!(
+            i128::from(p.x - prev.x).pow(2)
+                + i128::from(p.z - prev.z).pow(2)
+                + i128::from(p.y - prev.y).pow(2)
+                <= 60_000_i128.pow(2),
+            "{prev:?} to {p:?}"
+        );
+        if p.y < 1_050_500 {
+            assert_eq!((p.x, p.z), (end.x, end.z), "down before clear");
+        }
+        prev = p;
+    }
+    assert_eq!(prev, end);
+}
+
 #[test]
 fn a_seated_beam_blocks_the_rear_sheet_worker() {
     let (mut y, site, stock, _) = prepare_in(
@@ -641,6 +700,7 @@ fn a_seated_beam_blocks_the_rear_sheet_worker() {
     pass(w, Duration::from_secs(90));
     assert_eq!(lifts(), before, "it is not lifted again for that place");
     assert!(!phase(w, stock, "souls:fit"));
+    sheet_down_clear(w, stock);
     y.leave(1, parent);
     assert_eq!(tree_members(&y.w, parent), Some(3));
     let t = served_copy(&y.w).0;
@@ -686,6 +746,7 @@ fn a_walk_held_up_by_a_seated_beam_is_given_up() {
         assert!(over.contains(&replica::world_model::show(id)), "{over}");
     }
     assert!(!phase(w, stock, "souls:fit"));
+    sheet_down_clear(w, stock);
     y.leave(1, parent);
     assert_eq!(tree_members(&y.w, parent), Some(3));
     let t = served_copy(&y.w).0;
@@ -716,7 +777,7 @@ fn seated_in(y: &Yard, site: Id, slot: u64, stock: Id) -> bool {
 }
 
 /// The last thing a build said under `name` of a place it passes over.
-fn passed_over(w: &Seeded, name: &str) -> Option<String> {
+pub(super) fn passed_over(w: &Seeded, name: &str) -> Option<String> {
     let parts = logged(w);
     let events = parts.iter().flat_map(|p| &p.effects);
     events
@@ -857,9 +918,120 @@ fn i9201_a_crew_held_up_by_a_passer_by_holds_and_goes_on_once_it_has_gone_by() {
     );
 }
 
+/// The #9201 walk given up with a loose joist under just one edge of the sheet.
+/// Its crew waits by name, keeps holding and can set down when the joist goes.
+#[test]
+fn i9306_a_stopped_walk_waits_for_support_and_tries_again_when_the_joist_goes() {
+    let (mut y, site, stock, _) = prepared("i9306-stays", "s1", 4_700, S1_Z, 2, None, false);
+    y.walk(&[(2, (2_400, S1_Z))], "Soul 3 into the crew's way");
+    let parent = join(&mut y, site, &[0, 1], 2);
+    until(&y.w, || reason(&y.w, "souls:crew-held-up").is_some());
+    let (crew, _) = reason(&y.w, "souls:crew-held-up").unwrap();
+    let [a, b] = [0, 1].map(|i| body_at(&y.w, body_of(&y.w, y.w.souls[i])));
+    let spot = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2 + 300_000);
+    let (_, rules) = served_copy(&y.w);
+    let kind = rules
+        .kinds
+        .keys()
+        .find(|k| replica::world_model::plain(k) == "mars:two_by_four")
+        .unwrap();
+    let place = Op::Place {
+        name: 1,
+        kind: Name::new(kind).unwrap(),
+        parent: Ref::Node(y.w.ground),
+        at: Spot {
+            slot: None,
+            position: spot,
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: y.w.ground,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let socket = y.w.dir.with_file_name("s");
+    let edit = |op| super::super::member_wait::edit_more(&y.w, &socket, creator(0xe3), &[op]);
+    edit(place);
+    let (copy, _) = served_copy(&y.w);
+    let t = copy.tree();
+    let joist = t
+        .children(t.handle(y.w.ground).unwrap())
+        .unwrap()
+        .iter()
+        .filter_map(|h| t.node(*h))
+        .find(|n| n.kind().as_str() == kind && where_is(&y.w, n.id()).2 == spot)
+        .unwrap()
+        .id();
+    pass(&y.w, Duration::from_secs(14));
+    let why = reason(&y.w, "carry.unbalanced");
+    println!(
+        "#9306 sides {a:?} {b:?}, joist {spot:?}, build {parent:?}, crew {crew:?}, held {:?}, refusal {why:?}",
+        where_is(&y.w, stock)
+    );
+    let (on, detail) = why.unwrap();
+    assert_eq!(on, parent);
+    assert!(
+        detail.contains("will try again") && !detail.contains("next: "),
+        "{detail}"
+    );
+    assert_eq!(where_is(&y.w, stock).0, Some(crew));
+    assert!(!phase(&y.w, stock, "souls:set-down"));
+    edit(Op::Remove {
+        node: Ref::Node(joist),
+    });
+    until(&y.w, || where_is(&y.w, stock).0 == Some(y.w.ground));
+    assert!(phase(&y.w, stock, "souls:set-down"));
+    assert!(passed_over(&y.w, "souls:crew-held-up").is_some());
+}
+
+/// #9278. Only the bystander moves on request. The original crew lifts the same
+/// part a second time and fits it without another set-down or a new command.
+pub(super) fn recover_after(
+    y: &mut Yard,
+    (site, stock, slot): (Id, Id, u64),
+    members: &[usize],
+    away: (usize, (i64, i64)),
+) {
+    let orders = |y: &Yard| {
+        members
+            .iter()
+            .map(|&i| y.hands[i].sequence)
+            .collect::<Vec<_>>()
+    };
+    let asked = orders(y);
+    assert!(phase(&y.w, stock, "souls:lifted"));
+    assert!(phase(&y.w, stock, "souls:set-down"));
+    assert!(!phase(&y.w, stock, "souls:fitted"));
+    y.walk(&[away], "the bystander walks clear");
+    let gone = world_tick(&y.w);
+    let seated = seated_in(y, site, slot, stock);
+    let log = logged(&y.w);
+    let phases: Vec<_> = log
+        .iter()
+        .flat_map(|p| &p.effects)
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.name.as_str() == "souls:carry-track" && ev.fields[&2] == stock.to_value())
+        .filter_map(|ev| match &ev.fields[&3] {
+            Value::Text(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect();
+    println!(
+        "#9278 seated {seated} by {:?} after departure, {phases:?}",
+        world_since(&y.w, gone)
+    );
+    assert!(seated, "the part is seated after the bystander leaves");
+    let count = |name: &str| phases.iter().filter(|&&p| p == name).count();
+    assert_eq!(count("souls:lifted"), 2);
+    assert_eq!(count("souls:set-down"), 1);
+    assert_eq!(count("souls:fitted"), 1);
+    assert_eq!(orders(y), asked, "with no command or rejoin");
+}
+
 /// #9201: the same body stays. The crew holds for it 10 s and no longer: then the world sets the sheet down where the
-/// crew stands and passes its place over, naming the body. (That the sheet is seated once the body has gone is not
-/// asserted: from where it was set down the next walk meets a seated beam, each minute anew.)
+/// crew stands and passes its place over, naming the body. Once the body leaves, the crew seats the sheet (#9278).
 #[test]
 fn i9201_a_body_that_stays_in_a_crews_way_has_the_sheet_set_down_after_10_s() {
     let (mut y, site, stock, _) = prepared("i9201-stays", "s1", 4_700, S1_Z, 2, None, false);
@@ -884,6 +1056,13 @@ fn i9201_a_body_that_stays_in_a_crews_way_has_the_sheet_set_down_after_10_s() {
     let who = replica::world_model::show(three);
     assert!(words.contains(&format!("in its way: {who}")), "{words}");
     assert_eq!(body_at(&y.w, three), stood, "nobody moves it");
+    let slot = y.slots["s1"];
+    recover_after(
+        &mut y,
+        (site, stock, slot),
+        &[0, 1],
+        (2, (2_400, S1_Z - 4_000)),
+    );
 }
 
 /// #9242: a body of no build stands where the sheet's second carrier has to come, or half a metre to either side of

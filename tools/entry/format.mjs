@@ -275,6 +275,36 @@ function faces(entry, state, links, forms, err) {
   });
 }
 
+/** #9293: `looks.shape.laid`: the records of one of the entry's list fields, each drawn in a cell of a grid as its value says
+ *  (a game's pieces on their board). `cell` and `look` name number fields of a record; the field is for everyone. */
+function laid(entry, state, err) {
+  const l = entry.looks?.shape?.laid, p = 'looks.shape.laid';
+  if (l === undefined) return;
+  if (!isObj(l)) return err(p, 'what is laid out is an object: {"field", "cell", "look", "columns", "first", "column", "row", "looks", "values"}');
+  only(l, ['field', 'cell', 'look', 'columns', 'first', 'column', 'row', 'looks', 'values'], p, err);
+  const f = typeof l.field === 'string' ? state[l.field] : undefined;
+  if (!isObj(f) || f.type !== 'list') err(`${p}.field`, 'kind.laid-no-list: names a list field of this entry\'s state');
+  else {
+    if (f.audience?.rule !== 'everyone') err(`${p}.field`, `kind.laid-not-public: "${l.field}" is not for everyone; what is laid out is seen by all who see the thing`);
+    for (const k of ['cell', 'look']) if (!(typeof l[k] === 'string' && f.of?.[l[k]]?.type === 'int')) err(`${p}.${k}`, `kind.laid-no-number: names an int of a record of "${l.field}"`);
+  }
+  if (!(Number.isInteger(l.columns) && l.columns >= 1 && l.columns <= 64)) err(`${p}.columns`, 'cells in a row, 1 to 64: cell n is column n mod it, row n / it');
+  for (const k of ['first', 'column', 'row']) if (!(Array.isArray(l[k]) && l[k].length === 3 && l[k].every(Number.isInteger))) err(`${p}.${k}`, 'three whole millimetres: the middle of cell 0, the step to the next column, the step to the next row');
+  const looks = isObj(l.looks) ? l.looks : {}, palette = isObj(entry.looks.shape.palette) ? entry.looks.shape.palette : {};
+  if (!isObj(l.looks) || !Object.keys(looks).length) err(`${p}.looks`, 'the shapes of each look by name, from the middle of a cell');
+  for (const [name, shapes] of Object.entries(looks)) if (!(Array.isArray(shapes) && shapes.length >= 1 && shapes.length <= 8 && shapes.every(s => isObj(s) && typeof s.kind === 'string' && Array.isArray(s.at) && s.at.length === 3 && !('role' in s) && !('when' in s)))) err(`${p}.looks.${name}`, 'one to eight shapes as in `shapes`, with no role and no when');
+  if (!isObj(l.values) || !Object.keys(l.values).length) return err(`${p}.values`, 'what each number of `look` is drawn as: {"look", "tint", "yaw"}');
+  for (const [n, v] of Object.entries(l.values)) {
+    const at = `${p}.values.${n}`;
+    if (!/^(0|[1-9]\d*)$/.test(n)) err(at, 'a whole number, as the record holds it');
+    if (!isObj(v)) { err(at, '{"look", "tint", "yaw"}'); continue; }
+    only(v, ['look', 'tint', 'yaw'], at, err);
+    if (!(typeof v.look === 'string' && Object.hasOwn(looks, v.look))) err(`${at}.look`, 'kind.laid-no-look: names one of `looks`');
+    if (!(typeof v.tint === 'string' && Object.hasOwn(palette, v.tint))) err(`${at}.tint`, 'kind.laid-no-tint: names a colour of the palette');
+    if ('yaw' in v && !Number.isInteger(v.yaw)) err(`${at}.yaw`, 'whole millidegrees');
+  }
+}
+
 export function validateEntry(entry) {
   const errors = [];
   const err = (path, reason) => errors.push({path, reason});
@@ -309,16 +339,35 @@ export function validateEntry(entry) {
   if (entry.vehicle !== undefined) vehicle(entry, err);
   if (entry.ride !== undefined) ride(entry, err);
   if (entry.vehicle !== undefined && entry.ride !== undefined) err('ride', 'a kind is a vehicle (steered) or a ride (a set trip), not both');
+  let watchesRole = false;
   for (const [name, l] of Object.entries(links)) {
     const p = `links.${name}`;
     if (!isObj(l)) { err(p, 'a link type is an object'); continue; }
-    only(l, ['n', 'from', 'most', 'most_per', 'per', 'audience'], p, err);
+    only(l, ['n', 'from', 'most', 'most_per', 'per', 'within_mm', 'while_member', 'audience'], p, err);
     if (!(LINK_ENDS.includes(l.from) || (typeof l.from === 'string' && KIND.test(l.from)))) err(`${p}.from`, `must be one of ${LINK_ENDS.join(', ')}, or a kind "namespace:name"`);
     if (l.most !== undefined && !(isInt(l.most) && l.most > 0)) err(`${p}.most`, 'how many may be linked at the from end to one of these, a whole number above zero');
     if (l.most_per !== undefined && !(isInt(l.most_per) && l.most_per > 0)) err(`${p}.most_per`, 'how many of these one from end may be linked to, a whole number above zero');
     // `per`: most_per counted among the things of this kind under one parent (one per Soul per guestbook), not world-wide.
     if (l.per !== undefined && !PER.includes(l.per)) err(`${p}.per`, `one of ${PER.join(', ')}: where most_per is counted`);
     else if (l.per !== undefined && l.most_per === undefined) err(`${p}.per`, 'scopes most_per; declare most_per too');
+    if (l.within_mm !== undefined && !(isInt(l.within_mm) && l.within_mm > 0 && ['body', 'soul'].includes(l.from)
+      && name !== 'owner' && l.audience?.rule === 'everyone'))
+      err(`${p}.within_mm`, 'positive whole millimetres on a public body or Soul link other than owner');
+    if (l.while_member !== undefined) {
+      const w = l.while_member, at = p + '.while_member';
+      if (!isObj(w)) err(at, 'names the roles and fields that keep a link with an activity');
+      else {
+        only(w, ['roles', 'lead'], at, err);
+        if (!(l.within_mm && l.most === 1 && l.from === 'body' && l.audience?.rule === 'everyone'))
+          err(at, 'requires one public body link with a distance');
+        const role = n => typeof n === 'string' && /^[a-z][a-z0-9_]*$/.test(n);
+        if (!(Array.isArray(w.roles) && w.roles.length && w.roles.every(role) && role(w.lead)))
+          err(at, 'name the roles to follow and their lead');
+        if (watchesRole || Object.values(state).some(f => f?.n === 165))
+          err(at, 'only one link may follow a role and its entry must leave field 165 free');
+        watchesRole = true;
+      }
+    }
     audience(l, p, links, err);
     if (name === SOUL_LINK && !(entry.owner === 'family' && l.from === 'soul' && l.most === 1)) err(p, 'the soul link is a body\'s link to its Soul: declared by a body\'s family (owner "family"), from "soul", most 1');
   }
@@ -428,6 +477,7 @@ export function validateEntry(entry) {
   for (const [key, v] of Object.entries(text)) if (typeof v !== 'string' || !IDENT.test(key)) err(`text.${key}`, 'text is a table of name to words');
   if (entry.looks !== undefined && !isObj(entry.looks)) err('looks', 'an object (its table is SA-D1a\'s)');
   faces(entry, state, links, forms, err);
+  laid(entry, state, err);
   if (entry.card !== undefined) card(entry.card, text, points, slots, err);
   crew(entry, err);
   for (const [name, h] of Object.entries(section(entry, 'howtos', err))) {

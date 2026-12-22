@@ -405,7 +405,7 @@ impl Engine {
         // where a body that may go by held it up, the crew holds and gives up as on a straight walk (#9201).
         let held = matches!(self.build_waits.get(&crew), Some(super::steps::BuildWait::Held(_, p, _)) if [p.x, p.z] == to.0);
         let clear = self.way_clear(tree, c, crew, errand, at, to) == Some(true);
-        if held && clear && self.held_by.contains_key(&crew) {
+        if held && clear && matches!(self.held_by.get(&crew), Some(super::HeldBy::Body(..))) {
             self.held_again(crew, now);
             return Next::Wait;
         }
@@ -757,7 +757,8 @@ mod tests {
         let why = super::super::refusal("souls:crew-held-up", "a body");
         let held = super::super::steps::BuildWait::Held(errand.part, p, why);
         e.build_waits.insert(crew, held);
-        e.held_by.insert(crew, (errand.part, None));
+        e.held_by
+            .insert(crew, super::super::HeldBy::Body(errand.part, None));
         let at = |e: &mut Engine, now| e.on_route(&tree, &c, crew, errand, AT, now);
         for now in [M, 5 * M, super::super::steps::LED_SAID] {
             assert!(matches!(at(&mut e, now), Next::Wait));
@@ -768,6 +769,14 @@ mod tests {
             Next::Wait
         ));
         assert!(e.held_over.contains(&crew), "given up on the next pass");
+        for t in [11 * M + 50_000, 11 * M + 100_000] {
+            assert!(e.held_over.remove(&crew));
+            assert!(
+                !e.seated_stop(&tree, crew),
+                "a landing retry while a body is in the way"
+            );
+            assert!(matches!(at(&mut e, t), Next::Wait));
+        }
         assert!(e.routes_asked().is_empty(), "searched once");
         e.build_waits.remove(&crew);
         assert!(matches!(at(&mut e, 12 * M), Next::Go(q, _) if q == p));

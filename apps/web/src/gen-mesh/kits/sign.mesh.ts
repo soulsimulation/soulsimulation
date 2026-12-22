@@ -13,6 +13,8 @@ import { CHECKERS_CELL, checkersBoard, checkersSquare, frameMediaKind, gameSquar
 import { posterMesh, posterAgeDays } from '../../../../../mars/viewer/app/engine-view/poster-sheet.ts';
 import { drawSlide, faceShows, slideOf, wordsOf, type Slide } from './slide.ts';
 import { pictureUrl } from './slide-pictures.ts';
+import type { Laid } from './laid.ts';
+import { laidGroup } from './laid.mesh.ts';
 
 type Face = { at: [number, number, number]; w: number; h: number; yaw?: number; pitch?: number; bg?: string; ink?: string; font?: string; line?: number; media?: boolean; slot?: number; fadeDays?: number;
   /** #5766: a slide face (creator-kinds.ts `textFaces`): it shows the thing's text field `shows`, lit while it has words */
@@ -345,6 +347,7 @@ registerMesh({
     bindMotionModel(ctx.model);
     const parsed = kitArgs.safeParse(ctx.args); if (!parsed.success) return null;
     const root = buildKit(parsed.data, ctx);
+    if (ctx.args.laid) root.add(laidGroup(ctx.entity.id, ctx.args.laid as Laid, ctx, !ctx.canonicalContext && !ctx.preview)); // #9293
     if (typeof document === 'undefined') return root;
     const faces = (ctx.args.faces ?? []) as Face[];
     const st = ctx.entity.state ?? {};

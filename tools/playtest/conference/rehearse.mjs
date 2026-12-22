@@ -234,8 +234,8 @@ export async function performConference({ seats, lecture, benches, question, rec
   await observe('question-start', { seat: next });
   await act(next, 'post_question', question, 'words=How do the parts fit together?');
   await observe('question-posted', { seat: next });
-  const readQuestion = async () => {
-    const answer = await command(next, 'inspect', question);
+  const readQuestion = async (reader = next) => {
+    const answer = await command(reader, 'inspect', question);
     assert(answer.ok && answer.id === question && answer.kind?.split('@')[0] === 'eden:conference_question',
       'ordinary question readback identifies the original stand');
     assert(answer.state && typeof answer.state === 'object', 'ordinary question state is available');
@@ -272,18 +272,21 @@ export async function performConference({ seats, lecture, benches, question, rec
   const answered = await readQuestion();
   assert(answered.words === original.words && flag(answered.pending, true) && flag(answered.answered, true),
     'only the author marks the original pending question answered');
-  await act(next, 'withdraw_question', question);
-  const cleared = await readQuestion();
-  assert(cleared.words === null && flag(cleared.pending, false) && flag(cleared.answered, false),
-    'author withdrawal clears the question');
-  await act(next, 'post_question', question, 'words=Another question');
-  const recovered = await readQuestion();
+  const second = seats[2];
+  assert.notEqual(second.soul, next.soul, 'two different askers');
+  const seatedAt = await parent(second);
+  assert(benches.includes(seatedAt), 'the second asker stays seated');
+  await act(second, 'post_question', question, 'words=Another question');
+  const recovered = await readQuestion(second);
   assert(typeof recovered.words === 'string' && recovered.words.length && recovered.words !== original.words &&
-    flag(recovered.pending, true) && flag(recovered.answered, false), 'successful new post proves recovery');
-  await act(next, 'withdraw_question', question);
-  const empty = await readQuestion();
-  assert(empty.words === null && flag(empty.pending, false) && flag(empty.answered, false), 'recovery leaves the stand free');
-  await observe('question-recovered', { seat: next });
+    flag(recovered.pending, true) && flag(recovered.answered, false), 'the next question takes the answered one\'s place');
+  await body(presenter, 'tell_story');
+  await act(second, 'mark_answered', question);
+  const last = await readQuestion(second);
+  assert(last.words === recovered.words && flag(last.pending, true) && flag(last.answered, true),
+    'the second question stays marked and readable');
+  assert.equal(await parent(second), seatedAt, 'the second asker kept the seat');
+  await observe('question-recovered', { seat: second });
   await closeLecture(presenter, seats.slice(1));
   if (slides.length) {
     assert.equal((await command(presenter, 'inspect', lecture)).state?.slide, null, 'stepping down clears the screen');
@@ -320,7 +323,7 @@ export async function performConference({ seats, lecture, benches, question, rec
       'conference activities must end after all participants leave');
   }
   await observe('conference-clean', { seats });
-  return { people: seats.length, presentations: 2, question: 'posted-refused-answered-withdrawn-reposted-withdrawn', handover: true, interruptedStories, ...(slides.length ? { slides: slides.length } : {}) };
+  return { people: seats.length, presentations: 2, question: 'posted-refused-answered-reposted-answered', handover: true, interruptedStories, ...(slides.length ? { slides: slides.length } : {}) };
 }
 
 /** Separate component concern: this never substitutes for the full two-presenter meeting. */
