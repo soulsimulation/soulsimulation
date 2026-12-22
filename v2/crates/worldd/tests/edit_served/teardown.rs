@@ -623,6 +623,7 @@ impl Bay {
                 "Souls 3 and 4 to a 2x4's ends",
             );
             self.unseat_and_let_go((2, 3), c, self.joists[k], &format!("2x4 j{}", k + 2));
+            println!("J2 released {} {:?} tick {}",show(self.joists[k]),where_is(&self.w,self.joists[k]),super::world_tick(&self.w));
         }
         self.clear(&[2, 3]);
     }

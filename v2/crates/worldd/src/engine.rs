@@ -2619,6 +2619,28 @@ fn way_out(
         Ok(way) => return Ok(way),
         Err(b) => *b,
     };
+    if show(part)=="10:75" && let Some((met,pose))=blocked.met {
+        use sim::activity::carry::{outline_at,overlap};
+        let (q,band)=outline_at(&held,pose,floor)?;
+        let m=Material{tree,loads,ground,floor,parts:&parts};
+        let by=met_words(fixed,&m,met);
+        eprintln!("J2 first {met} {by} raw {:?} band {band:?} q {q:?} floor {floor} pose {pose:?} from {:?} to {:?} feet {:?}",parts[met].map(show),taken.from,taken.to,taken.carriers.iter().map(|k|(show(k.body),k.feet)).collect::<Vec<_>>());
+        for (k,p) in fixed.quads.iter().enumerate(){
+            let [a,b]=fixed.heights[k];
+            let hit=overlap(&q,p)&&a<band[1]&&b>band[0];
+            if hit || parts[k].is_some_and(|id|show(id)=="10:70") || k==met {
+                let owner=met_words(fixed,&m,k);
+                eprintln!("J2 box {k} {owner} raw {:?} band [{a},{b}] quad {p:?} overlap {hit}",parts[k].map(show));
+            }
+        }
+        for &h in tree.children(tree.handle(ground).unwrap()).unwrap().iter(){
+            let n=tree.node(h).unwrap();
+            if show(n.id())=="10:76" {
+                let place=n.place().unwrap();
+                eprintln!("J2 prior j3 {:?} {:?}",place.position,place.orientation);
+            }
+        }
+    }
     let other = blocked
         .reach
         .as_ref()
