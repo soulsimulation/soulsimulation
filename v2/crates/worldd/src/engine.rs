@@ -5445,6 +5445,7 @@ impl Engine {
                     if asm.feeding(activity)
                         && let Some(h) = holds_on(&tree, activity)
                     {
+                        eprintln!("JOINS feed now={now} joined={} poses={:?} n={}",steps::member_parent(&tree,activity).is_some(),from.1,h.holds.len());
                         self.fed_holds.insert(activity, h);
                     }
                     let takes: Vec<(crate::held_way::Grip, grips::Hold)> = asm
@@ -8740,6 +8741,7 @@ impl Engine {
                         let bodies =
                             |h: &[grips::Hold]| h.iter().map(|x| x.body).collect::<Vec<_>>();
                         if bodies(&holds) != bodies(&said.holds) {
+                            eprintln!("JOINS hand now={now} joined={} out={} back={back} n={} was={} y={} phase={:?}",steps::member_parent(tr,activity).is_some(),self.fed_outs.contains(&activity),holds.len(),said.holds.len(),node.0.y,said.phase);
                             said.holds = holds;
                             said.since = now;
                             changed = true;
