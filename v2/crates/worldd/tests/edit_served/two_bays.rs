@@ -2695,7 +2695,7 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
         &[(2, Row::at(0, out - 1_500)), (3, Row::at(0, out - 2_500))],
         "Souls 3 and 4 outside frame 1",
     );
-    let target_x = if passage.as_deref()==Some("wide"){573_000}else{500_000};
+    let target_x = if passage.as_deref()!=Some("workers"){573_000}else{500_000};
     if passage.as_deref()!=Some("empty"){
     for (n, x) in [(2, -target_x), (3, target_x)] {
         let to = BTreeMap::from([(1, Value::Array(vec![int(x), int(19_000), int(250_000)]))]);
@@ -2731,12 +2731,14 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
     );
     let observe_from = logged_all(&k.w).len();
     let initial_pos=[2,3,6].map(|j|super::deck::body_on(&k.w,bodies[j]));
-    let observe_third = |w: &Seeded| {
+    let observe_third = |w: &Seeded, descent:usize| {
         let (copy,_) = served_copy(w);
         let tree = copy.tree();
         let mut pos = initial_pos.map(|(parent,p)|Some((parent, sim::ground::scene::xform_to(tree,tree.handle(parent).unwrap(),tree.handle(w.ground).unwrap()).unwrap().point(p).unwrap())));
         let mut n = 0;
         let mut least = [i128::MAX;3];
+        let mut passes = [(0u64,i128::MAX,0u64);2];
+        let mut previous = None;
         for (i, part) in logged_all(w).into_iter().enumerate() {
             if i<observe_from {continue;}
             for e in part.effects.iter().filter_map(|eff|eff.events.as_ref()).flatten() {
@@ -2759,12 +2761,25 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
             let flat=|u: Vec3,v: Vec3| (i128::from(u.x-v.x).pow(2)+i128::from(u.z-v.z).pow(2)).isqrt();
             let distances = [flat(a.1,b.1),flat(a.1,c.1),flat(b.1,c.1)];
             println!("T9262 pair {t} deck={} h={} d={distances:?} xyz={:?}",c.0==deck,a.1.y-c.1.y,c.1);
+            if let Some(last)=previous {assert_eq!(*t,last+1);}
+            previous=Some(*t);
             if (a.1.y-c.1.y).abs()<1_800_000 {
+                let pass=&mut passes[usize::from(i>=descent)];
+                pass.0+=1;
+                let min=*distances.iter().min().unwrap();
+                if pass.1>min {pass.1=min;pass.2=*t;}
+                if mode=="wide" {assert!(min>=560_000,"{t} {distances:?}");}
                 n+=1;
                 for j in 0..3 {least[j]=least[j].min(distances[j]);}
             }
         }
-        println!("T9262 pair-count {n} least {least:?}");
+        println!("T9262 pair-count {n} least {least:?} passes {passes:?}");
+        if descent!=usize::MAX {
+            for (direction,(samples,min,tick)) in passes.iter().copied().enumerate(){
+                assert!(samples>0,"no ticks in direction {direction}");
+                if mode=="workers" {assert!(min<560_000,"overlap no longer reproduced at {tick} in direction {direction}");}
+            }
+        }
     };
     let (ax,aim)={
         use sim::walk::town::Town;
@@ -2796,20 +2811,26 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
     k.hands[6].send("eden:walk", exit, corner);
     let got = socket_end(&mut k.hands[6].s);
     println!("T9262 granted {got:?} exit={:?} start={:?} ground={:?}",exit,deck,k.w.ground);
-    if got.kind != 1 {observe_third(&k.w);}
+    if got.kind != 1 {observe_third(&k.w,usize::MAX);}
     k.ok(&got, "Visitor climbs up beside the two at work");
     let third = super::deck::body_on(&k.w, bodies[6]);
     println!("the third stands at {:?}", third.1);
     if third.0 != exit {
-        observe_third(&k.w);
+        observe_third(&k.w,usize::MAX);
         println!("T9262 feet {:?} {:?}",super::deck::body_on(&k.w,bodies[2]),super::deck::body_on(&k.w,bodies[3]));
     }
     assert_eq!(third.0, exit, "Visitor is at the exit");
-    k.hands[6].walk_to(k.w.ground,Row::at(-6_200,-6_000));
+    let down=logged_all(&k.w).len();
+    let below=Row::at(0,out-1_500);
+    k.hands[6].walk_to(k.w.ground,below);
     let got = socket_end(&mut k.hands[6].s);
-    if got.kind != 1 {observe_third(&k.w);}
+    if got.kind != 1 {observe_third(&k.w,usize::MAX);}
     k.ok(&got,"Visitor goes down again");
-    observe_third(&k.w);
+    observe_third(&k.w,down);
+    let returned=super::deck::body_on(&k.w,bodies[6]);
+    println!("T9262 back {:?} goal {:?}",returned.1,below);
+    assert_eq!(returned.0,k.w.ground);
+    assert!((returned.1.x-below.x).abs()<=20_000 && (returned.1.z-below.z).abs()<=20_000);
     let still: Vec<(Id, Vec3)> = [2, 3]
         .iter()
         .map(|n| super::deck::body_on(&k.w, bodies[*n]))

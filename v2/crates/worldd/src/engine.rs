@@ -5132,6 +5132,7 @@ impl Engine {
                             .collect(),
                     };
                     let feed = crate::assembly::Feed {
+                        load: Some(&load),
                         most: 2 * load.half_length + crate::assembly::PUT_REACH,
                         half_length: load.half_length,
                         place: load.places()[1],
