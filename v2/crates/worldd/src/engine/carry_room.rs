@@ -20,6 +20,24 @@ pub(super) struct Path {
     length: i64,
 }
 
+impl Path {
+    /// A family node without a controller row stands at its recorded
+    /// position. Reserve the same length as for a seated body in a slot.
+    pub(super) fn recorded(
+        at: Vec3,
+        build: replica::kinds::sizes::Build,
+        slotted: bool,
+    ) -> Option<Self> {
+        let height = build.height_mm.checked_mul(1000)?;
+        Some(Self {
+            feet: [at; 2],
+            size: build.size,
+            height,
+            length: if slotted { height } else { 0 },
+        })
+    }
+}
+
 /// #9097: each place a body in the controller is held in (its thing and slot), with that place's point in its thing's
 /// frame now, as [`sim::setdown::body_on`] reads it: the point its thing lists, else its entry's (`points`); for a seat
 /// that runs round its thing, where its run has it. None when that is not known (nothing gives it, or its thing is away

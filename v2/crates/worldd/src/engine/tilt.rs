@@ -555,7 +555,65 @@ impl Engine {
                     g.load == carry.board && g.phase == grips::CARRY && g.of(id).is_some()
                 })
         };
+        // A walker can be on the tree before the controller has a
+        // row. A different ground cannot obstruct this turn. Floors
+        // of the same ground still count, in the working frame.
+        let scene = |mut id| loop {
+            let n = tree.node(tree.handle(id)?)?;
+            if replica::world_model::plain(n.kind().as_str()) == sim::ground::scene::GROUND {
+                return Some(id);
+            }
+            id = n.parent()?;
+        };
+        let root = scene(carry.ground);
+        let mut extra = Vec::new();
+        let unknown = || {
+            refusal(
+                "carry.return-body-unknown",
+                "wait for the body at the return to be placed",
+            )
+        };
+        for who in crate::buildsafe::souls_in(tree, &self.rules.kinds) {
+            let frame = who.pose.frame;
+            if c.body(who.body).is_some()
+                || matches!((root,scene(frame.node)),(Some(a),Some(b)) if a!=b)
+                || sim::setdown::carried_away(tree, frame, now)
+            {
+                continue;
+            }
+            // The same reader as startup. An authored body needs
+            // its catalogue. Never shrink it to a default walker.
+            let node = tree
+                .handle(who.body)
+                .and_then(|h| tree.node(h))
+                .ok_or_else(unknown)?;
+            let build = skills::wear::built(None, node.fields()).map_err(|_| unknown())?;
+            let mut at = who.pose.position;
+            if frame.slot.is_some() {
+                let offset =
+                    carry_room::place_now(tree, frame, Some(&*points), now).ok_or_else(unknown)?;
+                at = at.plus(offset).map_err(|_| unknown())?;
+            }
+            if frame.node != carry.ground {
+                at = crate::swing::into_frame(tree, frame.node, at, carry.ground)
+                    .ok_or_else(unknown)?;
+            }
+            extra.push(
+                carry_room::Path::recorded(at, build, frame.slot.is_some()).ok_or_else(unknown)?,
+            );
+        }
         for step in steps {
+            if !extra.is_empty() {
+                let sweep = carry_room::Sweep::new(&carry.load, carry.load.held()?, step)
+                    .ok_or_else(unknown)?;
+                if extra.iter().any(|p| !sweep.clear(*p)) {
+                    return Err(refusal(
+                        "carry-load-blocked",
+                        "clear the return to the original lay",
+                    ));
+                }
+            }
+
             if lift_room::body_in_rise(
                 tree,
                 c,
