@@ -42,10 +42,19 @@ fn a_fixed_block_beside_one_feed_leaves_the_other_end_open() {
     );
 }
 
-/// #9331: change the geometry during an unsuccessful search. The next pass
-/// is still running at seven seconds. Restart with the notice on the node.
+/// #9331: the cloth cannot go through the post. Restart while all four
+/// carriers are still looking for a way in, with the notice on the node.
 #[test]
 fn i9331_a_search_speaks_once_and_a_restart_retracts_its_notice() {
+    let clear = waits("shade-wait-clear-search", None);
+    waits("shade-wait-search", Some((Blocker::Fixed, clear)));
+}
+
+/// #9342: taking the extra block away while the joist is held leaves two
+/// short searches with a walk between them. Neither needs a notice. Count
+/// real progress toward the same slot between lift and the recorded refusal.
+#[test]
+fn i9342_the_crew_advances_between_short_searches() {
     let clear = waits("member-wait-clear-search", None);
     waits("member-wait-search", Some((Blocker::Fixed, clear)));
 }
@@ -421,7 +430,8 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     use std::fs;
     let blocker = blocked_by.map(|b| b.0);
     let other_end = tag == "member-wait-other-end";
-    let search = tag == "member-wait-search";
+    let search = tag == "shade-wait-search";
+    let changed_walk = tag == "member-wait-search";
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let kinds = root.join("content/kinds");
@@ -632,7 +642,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             };
             *name = target + 3;
             ops.push(other);
-            if search {
+            if changed_walk {
                 let mut third = ground("yard:block", 0, -3_600);
                 let Op::Place { name, .. } = &mut third else {
                     unreachable!()
@@ -954,6 +964,17 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let mut lifted_at = None;
     let mut search_notice = None;
     let mut changed = false;
+    let mut progress = None;
+    let mut advanced = 0;
+    let mut longest = 0;
+    // The clear run records both carriers at the selected slot.
+    let remaining_distance = |feet: [Vec3; 4]| {
+        let way = blocked_by
+            .expect("the same slot with both approaches blocked")
+            .1;
+        let middle = |a: Vec3, b: Vec3| Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+        flat(middle(feet[0], feet[1]), middle(way.to, way.other))
+    };
     let mut seen: BTreeMap<(String, bool), usize> = BTreeMap::new();
     let mut remaining = 60_000u64;
     while remaining > 0 {
@@ -966,6 +987,21 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     if let Some(i) = bodies.iter().position(|body| *body == id) {
                         feet[i] = p.position;
                     }
+                }
+            }
+            if changed_walk
+                && blocked.is_none()
+                && let Some((last, distance)) = progress
+                && let Some(Value::Uint(tick)) = part.rest.get(&answers::TICK)
+            {
+                // Only a new quarter metre toward the same slot counts. Stopping,
+                // changing the request or walking back and forth buys no time.
+                let now = i64::try_from(*tick).unwrap();
+                let left = remaining_distance(feet);
+                if distance - left >= 250_000 {
+                    advanced += distance - left;
+                    longest = longest.max(now - last);
+                    progress = Some((now, left));
                 }
             }
             for e in &part.effects {
@@ -1055,6 +1091,12 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                                 }
                                 if phase.as_str() == "souls:lifted" {
                                     lifted_at.get_or_insert(world_tick(&w));
+                                    if changed_walk {
+                                        progress.get_or_insert((
+                                            e.envelope.at / TICK_US,
+                                            remaining_distance(feet),
+                                        ));
+                                    }
                                 }
                                 fitted |= phase.as_str() == "souls:fitted";
                             }
@@ -1070,18 +1112,18 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             walked += 1;
             opener.walk_to(w.ground, far[walked % 2]);
         }
+        if changed_walk && lifted_at.is_some() && !changed {
+            edit_more(
+                &w,
+                &socket,
+                author,
+                &[Op::Remove {
+                    node: Ref::Node(ids[&(target + 4)]),
+                }],
+            );
+            changed = true;
+        }
         if search && let Some(at) = lifted_at {
-            if !changed {
-                edit_more(
-                    &w,
-                    &socket,
-                    author,
-                    &[Op::Remove {
-                        node: Ref::Node(ids[&(target + 4)]),
-                    }],
-                );
-                changed = true;
-            }
             if let Some(wait) = &blocked {
                 assert_eq!(wait.name, "member.checking-room");
                 assert_eq!(
@@ -1399,6 +1441,14 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 // Which refusal it got: the feed's, for the walk beside the part, with the thing and "cannot be
                 // carried away".
                 assert_eq!(wait.name, "part.out-of-reach", "{wait:?}");
+                if changed_walk {
+                    let (last, _) = progress.expect("the crew lifted its joist");
+                    longest = longest.max(blocked_on / TICK_US - last);
+                    eprintln!("{tag}: advanced {advanced} µm, longest interval {longest} ticks");
+                    assert!(changed && advanced >= 500_000);
+                    assert!(longest <= 200);
+                    assert!(said.iter().all(|w| w.name != "member.checking-room"));
+                }
                 if shade {
                     let notice = search_notice.expect("the search was explained before it ended");
                     assert!(notice < blocked_on);
