@@ -2622,9 +2622,12 @@ fn i9352_a_restarted_slide_keeps_the_receiver_through_transfer() {
     }
     assert!(cut);
     let tick = world_tick(&k.w);
+    let normal=std::env::var("CASE").unwrap()=="normal";
+    if !normal{
     k.hands.clear();
     k.s.child.kill().unwrap();
     k.s.child.wait().unwrap();
+    }
     let first = logged_all(&k.w).len();
     let (mut snapshot, _) = served_copy(&k.w);
     let mut holds = k.holds(c).unwrap();
@@ -2651,9 +2654,17 @@ fn i9352_a_restarted_slide_keeps_the_receiver_through_transfer() {
         std::thread::sleep(Duration::from_secs(1));
     }
     assert!(k.w.dir.join("ready").exists(), "the camera started");
+    if normal {
+        for _ in 0..32 {
+            pass(&k.w,Duration::from_millis(500));
+            if k.holds(c).is_some_and(|g|g.phase=="souls:released"){break;}
+        }
+        pass(&k.w,Duration::from_secs(6));
+    } else {
     k.s = super::deck_kinds::member_part::restart_on_time(&k.w, tick);
     k.s.line("listening ", 120);
     std::thread::sleep(Duration::from_secs(10));
+    }
     let mut rest = None;
     let mut last_tick = tick;
     for p in logged_all(&k.w).into_iter().skip(first) {
@@ -2677,12 +2688,13 @@ fn i9352_a_restarted_slide_keeps_the_receiver_through_transfer() {
     println!("CLOCK {tick} to {last_tick} via {rest:?}");
     std::fs::write(
         k.w.dir.join("done"),
-        format!("[{},{}]", tick - 2, rest.unwrap() + 17),
+        format!("[{},{}]", tick - 9, rest.unwrap() + 4),
     )
     .unwrap();
     assert!(recorder.wait().unwrap().success());
     k.s.child.kill().unwrap();
     k.s.child.wait().unwrap();
+    if normal {return;}
     let mut one = false;
     let mut phases = Vec::new();
     let mut released = false;

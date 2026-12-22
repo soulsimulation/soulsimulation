@@ -1116,16 +1116,16 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
                 for(const [id,e] of Object.entries(sampled.entities)){
                   const root=people.bodyObject(id);
                   if(!root||!e.p||Math.abs(e.p[0]-65.8)>2.4||Math.abs(e.p[2]+25.45)>1.4)continue;
-                  const state:any={id,p:e.p,bones:{},low:{},points:0},g=nativeCarry?.bodies[id],v=new THREE.Vector3();
+                  const state:any={id,p:e.p,bones:{},low:{},foot:{},points:0},g=nativeCarry?.bodies[id],v=new THREE.Vector3();
                   for(const hand of ['left','right']){
                     if(people.palmOf(id,hand,v)){
                       state[hand]=v.toArray();
                       if(g)state[hand+'Error']=v.distanceTo(new THREE.Vector3(...g.hands[hand]));
                     }
                   }
-                  if(g)state.grip=[g.phase,g.grip,g.weight,g.order];
+                  if(g)state.goal=g.hands;if(g)state.grip=[g.phase,g.grip,g.weight,g.order];
                   root.traverseVisible((o:any)=>{
-                    if(o.isBone&&/^(Head|Foot[LR]|LowerLeg[LR]|Hips)$/.test(o.name))state.bones[o.name]=o.getWorldPosition(v).toArray();
+                    if(o.isBone&&/^(Head|Foot[LR]|LowerLeg[LR]|Hips|UpperArm[LR]|LowerArm[LR]|Wrist[LR]|Shoulder[LR])$/.test(o.name))state.bones[o.name]=o.getWorldPosition(v).toArray();
                     if(!o.isSkinnedMesh||!o.skeleton?.bones||!o.geometry.attributes.skinIndex)return;
                     const geom=o.geometry,idx=geom.attributes.skinIndex,wt=geom.attributes.skinWeight;
                     for(let i=0;i<idx.count;i++){
@@ -1134,6 +1134,11 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
                       const name=o.skeleton.bones[idx.getComponent(i,k)]?.name??'';
                       o.getVertexPosition(i,v);v.applyMatrix4(o.matrixWorld);
                       state.points++;
+                      if((name==='Head'||name==='Neck')&&(!state.head||v.y>state.head[1]))state.head=v.toArray();
+                      if(e.p[1]>1&&/^(Toe|Foot|LowerLeg|UpperLeg|Knee)/.test(name)&&v.y<2.09){
+                        const a=state.foot[name]??=[];
+                        a.push(...v.toArray().map(x=>Math.round(x*10000)));
+                      }
                       if(!state.top||state.top[1]<v.y)state.top=v.toArray();
                       if(/^(Toe|Foot|LowerLeg|UpperLeg|Knee)/.test(name)){
                          if(!state.low[name]||state.low[name][1]>v.y)state.low[name]=v.toArray();

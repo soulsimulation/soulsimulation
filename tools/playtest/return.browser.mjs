@@ -2,7 +2,7 @@ import { resolvePlaywright, launchArgs } from './lib/platform.mjs';
 import { readFileSync, statSync, writeFileSync, existsSync, mkdirSync, appendFileSync } from 'node:fs';
 
 const dist='apps/web/dist', mars='mars/viewer/public', pkg='v2/target/wasm-load/pkg';
-const root=process.env.SCENES;
+const root=process.env.SCENES,dir='screens/'+process.env.CASE;
 const meta=JSON.parse(readFileSync(root+'/views/world.json'));
 const cfg={worldKey:'proof',worldPath:'/w/proof',authProvider:'none',worldEngine:true,worldId:'v2:proof',v2World:'proof',v2Stream:'/s/w/proof/'+meta.stream,v2Replica:'/pkg/replica.js',v2Views:false};
 const html=readFileSync(dist+'/index.html','utf8').replace('<head>','<head><script>window.__simConfig='+JSON.stringify(cfg)+'</script>');
@@ -45,7 +45,7 @@ try {
     shot={schema:'souls-shot/1',live:true,seconds,aspect:864/584,move:'still',track:{schema:'mars-camera-track/1',hz,duration:seconds,samples}};
     await page.goto(base+'/w/proof/?quality=phone&hour=14:00&camera-log=1&track=/__lv/shot.json&dpr=1',{waitUntil:'domcontentloaded'});
 
-    mkdirSync('screens',{recursive:true});
+    mkdirSync(dir,{recursive:true});
 
     const canvas = page.locator('canvas[aria-label="Live 3D view of the world"]');
     try {
@@ -79,7 +79,7 @@ try {
     },{fromTick,toTick},{timeout:40000});
     const lines=[];
     const traces=[];
-    for(let tick=fromTick;tick<=toTick;tick+=tick<fromTick+30||tick>toTick-24?1:5){
+    for(let tick=fromTick;tick<=toTick;tick+=tick<fromTick+38||tick>toTick-5?1:11){
       const result=await page.evaluate(async tick=>{
         window.__trialTick=tick;
         const canvas=document.querySelector('canvas[data-camera-shot="track:still"]');
@@ -97,12 +97,12 @@ try {
       const file='f'+String(tick).padStart(8,'0')+'.jpg';
       const jpeg=Buffer.from(result.data,'base64');
       if(jpeg.length<5500)throw Error('blank canvas');
-      writeFileSync('screens/'+file,jpeg);
+      writeFileSync(dir+'/'+file,jpeg);
       lines.push('file '+file,'option framerate 20','duration 0.050');
 
     }
-    writeFileSync('screens/trace.json',JSON.stringify(traces));
-    if(!traces.some(t=>t.rows.some(r=>r[0]==='souls:supported-return'&&r[1]==='point:grip_side_1'&&r[5])))throw Error('Remaining receiver missing');
-    writeFileSync('screens/take.txt',lines.join('\n')+'\n');
+    writeFileSync(dir+'/trace.json',JSON.stringify(traces));
+    if(process.env.CASE==='cut'&&!traces.some(t=>t.rows.some(r=>r[0]==='souls:supported-return'&&r[1]==='point:grip_side_1'&&r[5])))throw Error('Remaining receiver missing');
+    writeFileSync(dir+'/take.txt',lines.join('\n')+'\n');
   }
 } finally { await browser.close(); }

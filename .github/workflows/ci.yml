@@ -70,10 +70,15 @@ jobs:
         working-directory: v2
         run: |
           cargo check --locked -p sim -p worldd --tests
-          cargo test --locked -p worldd --test edit_served -- --nocapture i9352_
+          status=0
+          for branch in cut normal
+          do
+            CASE=$branch cargo test --locked -p worldd --test edit_served -- --nocapture i9352_ || status=$?
+          done
+          exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: screens
+          name: samples
           path: screens/*
           retention-days: 1
