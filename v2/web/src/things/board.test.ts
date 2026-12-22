@@ -30,7 +30,7 @@ test('the board table matches the chess table entry: its pieces field by name, a
   const cream = chess.looks.shape.shapes.filter((s) => s.tint === 'cream');
   assert.equal(cream.length, 32);
   for (const s of cream) {
-    const file = Math.round(s.at[0] / b.pitch + 3.5), rank = Math.round(s.at[2] / b.pitch + 3.5), at = squareAt(b, rank * 8 + file);
+    const file = Math.round(3.5 - s.at[0] / b.pitch), rank = Math.round(s.at[2] / b.pitch + 3.5), at = squareAt(b, rank * 8 + file);
     assert.equal((file + rank) % 2, 1);
     assert.ok(Math.abs(at.x * 1000 - s.at[0]) < 1e-6 && Math.abs(at.z * 1000 - s.at[2]) < 1e-6);
     assert.equal(s.size[0], b.pitch);
@@ -52,7 +52,7 @@ test('every board row matches its entry where content has it: the pieces field b
     const squares = e.looks.shape.shapes.filter((s) => s.size[0] === b.pitch && s.size[2] === b.pitch && s.size[1] === 4);
     assert.equal(squares.length, 32);
     for (const s of squares) {
-      const file = Math.round((s.at[0] - b.centre[0]) / b.pitch + 3.5), rank = Math.round((s.at[2] - b.centre[1]) / b.pitch + 3.5);
+      const file = Math.round(3.5 - (s.at[0] - b.centre[0]) / b.pitch), rank = Math.round((s.at[2] - b.centre[1]) / b.pitch + 3.5);
       const at = squareAt(b, rank * 8 + file);
       assert.ok(Math.abs(at.x * 1000 - s.at[0]) < 1e-6 && Math.abs(at.z * 1000 - s.at[2]) < 1e-6 && b.top === s.at[1] + s.size[1] / 2, kind);
     }
@@ -81,7 +81,7 @@ test('A1: a chess table draws its 32 pieces from its state, at their squares, in
   layer.group.updateMatrixWorld(true);
   const e1 = board.getObjectByName('w6@4')!, e8 = board.getObjectByName('b6@60')!;
   const p = new THREE.Vector3().setFromMatrixPosition(e1.matrixWorld);
-  assert.ok(p.distanceTo(new THREE.Vector3(10 + 0.035, 0.724, -3 - 0.245)) < 1e-9);
+  assert.ok(p.distanceTo(new THREE.Vector3(10 - 0.035, 0.724, -3 - 0.245)) < 1e-9);
   assert.ok(e8.getObjectByProperty('type', 'Mesh'));
   assert.notEqual((e1.children[0] as THREE.Mesh).material, (e8.children[0] as THREE.Mesh).material);
   assert.equal(piecesOf(node([[64, 1], [3, 7], [5, 0], [6, 2]]), BOARDS[chess.kind]).length, 1);
