@@ -576,7 +576,7 @@ impl World {
             for r in ready {
                 if r.step == worldd::assembly::Step::GenericLanding {
                     assert!(
-                        !self.engine.landing_changed(&self.tree, r.activity),
+                        !self.engine.landing_changed(&self.tree, &r),
                         "the actual landing callback must accept this unchanged rest"
                     );
                 }

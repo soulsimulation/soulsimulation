@@ -900,7 +900,11 @@ fn holds_parts(entry: &Json, structure: &sim::structure::Structure) -> bool {
 
 /// Every Soul's body on `copy`, in the tree's order (breadth first), as G2 judges it.
 pub fn souls(copy: &Replica, kinds: &BTreeMap<String, Kind>) -> Vec<Who> {
-    let tree = copy.tree();
+    souls_in(copy.tree(), kinds)
+}
+
+/// Same G2 observers when a world leave is planned on the current activity tree.
+pub(crate) fn souls_in(tree: &replica::tree::Tree, kinds: &BTreeMap<String, Kind>) -> Vec<Who> {
     let mut out = Vec::new();
     let mut queue = VecDeque::from([tree.root()]);
     while let Some(h) = queue.pop_front() {
