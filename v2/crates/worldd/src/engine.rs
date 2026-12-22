@@ -773,6 +773,25 @@ impl sim::controller::Joint for CarryJoint<'_> {
         let Some(carry) = e.carries.get_mut(&key) else {
             return true;
         };
+        let locked = (|| {
+            if !carry.lifting() || !carry.sides.is_empty() || !carry.back || carry.across || carry.held.is_none() {
+                return None;
+            }
+            let [a,b] = e.activities.members(key)? else {return None;};
+            let ends = [a.body,b.body];
+            let held=holds_on(self.live,key)?;
+            let board=self.live.node(self.live.handle(carry.board)?)?;
+            let entries=e.grips.for_kind(board.kind().as_str()).map_or(&[][..],Vec::as_slice);
+            let good=held.phase==grips::LIFT && held.load==carry.board && held.holds.len()==2 && ends.iter().all(|&id|{
+                held.of(id).is_some_and(|h|!crate::assembly::authored_hands(entries,h))
+                && sim::slots::hands::on_load(self.live,id).is_some_and(|b|b.activity==key && b.load==carry.board)
+            });
+            if !good {eprintln!("DEPTH MISS {} {} {:?}",at/50000,carry.board.counter(),held.phase);return None;}
+            Some((ends,held))
+        })();
+        let walked=path;
+        let stay=|id|{let pair=walked(id)?;Some(if locked.as_ref().is_some_and(|(ids,_)|ids.contains(&id)){[pair[0];2]}else{pair})};
+        let path:&dyn Fn(Id)->Option<[sim::mover::Body;2]>=&stay;
         let crew = e
             .activities
             .members(key)
@@ -841,6 +860,12 @@ impl sim::controller::Joint for CarryJoint<'_> {
                 .node_at(f, k)
                 .and_then(|node| carry.step_samples(at, node))
         });
+        if let Some((_,h))=&locked {
+            let l=carry.hoist.unwrap();
+            let target=carry.node_at(f,k).unwrap();
+            let proof=|samples|pace::clear(live,controller,path,carry,samples,h.clone(),&e.grips);
+            eprintln!("DEPTH LATCH {} {} {} {} {} {} {}",at/50000,carry.board.counter(),proof([l.from,target]),proof(*sample.as_ref().unwrap().as_ref().unwrap()),target==l.to,l.t0/50000,l.t1/50000);
+        }
         if let Err(by) = carry_room::met(
             self.live,
             controller,
@@ -891,7 +916,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
                     .and_then(Result::ok)
                     .and_then(|poses| carry_room::Sweep::held(self.live, carry, poses));
                 self.loads.insert(key, (carry.ground, sweep));
-                true
+                locked.is_none()
             }
             Some(held) => {
                 e.joint_held.insert(key, held);
