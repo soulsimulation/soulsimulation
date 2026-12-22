@@ -1174,28 +1174,61 @@ pub(crate) mod support_tests {
             .unwrap()
             .place()
             .unwrap();
-        let upstairs = build(
+        let mut upstairs = build(
             &tree,
-            vec![
-                Change::Create {
-                    node: shelf,
-                    kind: n(BOARD),
-                    pose: high,
-                    audience: Audience::Everyone,
-                    fields: BTreeMap::new(),
-                },
-                Change::Reparent {
+            vec![Change::Create {
+                node: shelf,
+                kind: n(BOARD),
+                pose: high,
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            }],
+        )
+        .0;
+        use replica::effects::TransferRec;
+        let transfer = mint_id(903);
+        let effects: Vec<_> = [
+            (
+                c.activity,
+                TransferRec::Leave {
+                    transfer,
                     node: c.activity,
-                    from: pose(ground, 0).frame,
+                    lineage: e.header.lineage,
+                    zone: e.header.zone,
                     pose: Pose {
                         position: held.position,
                         orientation: held.orientation,
                         ..pose(shelf, 0)
                     },
                 },
-            ],
-        )
-        .0;
+            ),
+            (
+                shelf,
+                TransferRec::Arrive {
+                    transfer,
+                    carried: Vec::new(),
+                },
+            ),
+        ]
+        .into_iter()
+        .zip(upstairs.next()..)
+        .map(|((node, transfer), sequence)| Effect {
+            envelope: Envelope {
+                sequence,
+                at: 5_500_000,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node,
+            },
+            body: Body::Transfer(transfer),
+            events: None,
+            rest: Rest::new(),
+        })
+        .collect();
+        upstairs
+            .commit(&e.header, &part(&e.header, &effects), &rules)
+            .unwrap();
         e.carries.get_mut(&act.target.unwrap()).unwrap().ground = shelf;
         apply(&e, &upstairs, create(0)).1.unwrap();
         let mut above = create(0);
