@@ -602,4 +602,45 @@ mod tests {
         let fresh = f.check(f.issue(&mut slot));
         assert_eq!(f.consume(&mut slot, fresh), Some(true));
     }
+
+    #[test]
+    fn i9418_cost_of_replacing_a_request() {
+        use std::time::Instant;
+        let f = Fixture::new();
+        for count in [1, 4, 8, 4, 8] {
+            for cancel_before_building in [false, true] {
+                let mut slots = (0..count).map(|_| Pending::default()).collect::<Vec<_>>();
+                let t = Instant::now();
+                let first = slots.iter_mut().map(|p| f.issue(p)).collect::<Vec<_>>();
+                let issue = t.elapsed().as_micros();
+                let mut stale = vec![];
+                let mut spent = 0;
+                for (i, w) in first.into_iter().enumerate() {
+                    let t = Instant::now();
+                    if !cancel_before_building || i == 0 {
+                        stale.push((i, f.check(w)));
+                    }
+                    spent += t.elapsed().as_micros();
+                }
+                let fresh = slots.iter_mut().map(|p| f.issue(p)).collect::<Vec<_>>();
+                let t = Instant::now();
+                let n = stale.len();
+                for (i, a) in stale {
+                    assert_eq!(f.consume(&mut slots[i], a), None);
+                }
+                let refuse = t.elapsed().as_micros();
+                let t = Instant::now();
+                let answers = fresh.into_iter().map(|w| f.check(w)).collect::<Vec<_>>();
+                let built = t.elapsed().as_micros();
+                let t = Instant::now();
+                for (s, a) in slots.iter_mut().zip(answers) {
+                    assert_eq!(f.consume(s, a), Some(true));
+                }
+                let consume = t.elapsed().as_micros();
+                eprintln!(
+                    "R18 repeated {count} issue={issue} cancel_before={cancel_before_building} completed_obsolete={n} spent={spent} refuse={refuse} build={built} take_and_drop={consume}"
+                );
+            }
+        }
+    }
 }

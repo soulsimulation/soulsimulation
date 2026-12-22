@@ -5308,6 +5308,34 @@ impl Clock {
                 }
                 continue;
             }
+            if matches!(
+                r.step,
+                crate::assembly::Step::Probe | crate::assembly::Step::GenericLanding
+            ) {
+                let check = std::time::Instant::now();
+                let result = if let (Ok(Some(pm)), Some(b)) = (&checked, &self.bodies) {
+                    let observers = buildsafe::judged(
+                        buildsafe::souls(&self.replica, &self.forms.forms.rules().kinds),
+                        &buildsafe::moving(b),
+                    );
+                    let safe = pm
+                        .judge(&observers, &b.classes())
+                        .is_ok_and(|v| v.is_empty());
+                    let current = pm
+                        .maps
+                        .as_ref()
+                        .is_some_and(|m| Arc::ptr_eq(&m.before, &b.form_map));
+                    let certified = pm.maps.as_ref().is_some_and(|m| b.check_map(m).is_ok());
+                    Some((safe, current, certified))
+                } else {
+                    None
+                };
+                eprintln!(
+                    "R18 boundary probe={} checked={result:?} us={}",
+                    r.step == crate::assembly::Step::Probe,
+                    check.elapsed().as_micros()
+                );
+            }
             // #7353: a landing judged only: its guard's verdict, against the bodies as they stand now, goes back to the
             // engine and nothing is written. Clear unless a body is in its way; stale, asked again.
             if r.step == crate::assembly::Step::Probe {
@@ -14274,7 +14302,24 @@ fn edit_checker(
                                         detail: "the zone has no open ground".into(),
                                     })?;
                                     let known = sim::edit::safety::Known::of(t);
-                                    // #7230: each body on its own class's map, as the walkers' map cuts round it.
+                                    if r.step==crate::assembly::Step::Probe{
+let mem=||crate::measures::MEMORY.get().unwrap()().unwrap().0;
+let before=mem();
+let mut peak=before;
+let start=std::time::Instant::now();
+let mut validated=Vec::new();
+for n in 0..4{
+ let t=std::time::Instant::now();
+ let part=Arc::new(part_of(copy.header(),&effects).unwrap());
+ let (g,k,v)=sim::edit::safety::check_on_classes(copy.tree(),copy.header(),&part,&snapshot.bodies,&known,&snapshot.classes).unwrap();
+ let m=buildsafe::PreparedMaps::prepare_part(&copy,part,source,&snapshot.movers);
+ peak=peak.max(mem());
+ validated.push((t.elapsed().as_micros(),v.is_empty(),m.is_ok()));
+ std::hint::black_box((&m,&k,&g,n));
+}
+eprintln!("R18 check people={} start={} checks={validated:?} total={} peak={} left={}",snapshot.movers.len(),copy.version(),start.elapsed().as_micros(),peak.saturating_sub(before),mem().saturating_sub(before));
+}
+// #7230: each body on its own class's map, as the walkers' map cuts round it.
                                     let (guard, class_guards, v) =
                                         sim::edit::safety::check_on_classes(
                                             copy.tree(),

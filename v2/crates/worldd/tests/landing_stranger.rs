@@ -90,6 +90,22 @@ fn facts(d: &Path) -> String {
                     json::parse("[[0,0,300,1000,0,0,600,5,0]]").unwrap(),
                 ),
             ]));
+            things.push(json::Value::Obj(vec![
+                ("id".into(), json::Value::s("trunk")),
+                ("ref".into(), json::Value::s("crate@1")),
+                ("def".into(), json::Value::s("crate@1")),
+                ("parent".into(), json::Value::Null),
+                (
+                    "pose".into(),
+                    json::Value::Arr([-36_000, 0, 32_000, 0].map(num).to_vec()),
+                ),
+                ("scale_ppm".into(), num(1_000_000)),
+                ("name".into(), json::Value::s("trunk")),
+                (
+                    "solids".into(),
+                    json::parse("[[0,0,300,1000,0,0,600,5,0]]").unwrap(),
+                ),
+            ]));
         }
     }
     f.to_json()
@@ -162,7 +178,7 @@ impl Case {
             .nodes
             .into_iter()
             .collect();
-        let w = seed_entries(&d, &text, 3, (-42, 35), Some(&d.join("entries")));
+        let w = seed_entries(&d, &text, 5, (-42, 35), Some(&d.join("entries")));
         if short {
             short_walker(&w);
         }
@@ -178,7 +194,7 @@ impl Case {
             hands,
             nodes,
         };
-        for i in 0..3 {
+        for i in 0..5 {
             c.walk(i, p(-6 * M + i as i64 * 2 * M, 5 * M));
         }
         c
@@ -2359,4 +2375,135 @@ fn i9359_an_interrupted_lift_from_a_served_checkpoint() {
                 && e.fields.get(&1) == Some(&crew.to_value())
                 && e.fields.get(&3) == Some(&Value::Text(Name::new("souls:released").unwrap())))
     );
+}
+
+use replica::edit::wire::{VERB, parameters};
+use replica::edit::{Op, Ref, Spot};
+use replica::pose::{Quat, Support};
+use replica::world_model::Audience;
+fn creator(n: u8) -> (Id, Actor) {
+    let id = Id::new(Scope([n; 16]), 1).unwrap();
+    (id, Actor::Creator(id))
+}
+fn edit_batch_intent(
+    w: &Seeded,
+    actor: Actor,
+    sequence: u64,
+    planned: u64,
+    ops: Vec<Op>,
+) -> Vec<u8> {
+    let i = Intent {
+        actor,
+        verb: Name::new(VERB).unwrap(),
+        target: None,
+        parameters: parameters(&ops),
+        sequence,
+        basis: basis(w.root.scope(), planned),
+        expiry: i64::MAX,
+        resources: Vec::new(),
+        fallbacks: Vec::new(),
+        replaces: None,
+        body: None,
+        reflex: false,
+    };
+    encode(&i.to_value()).unwrap()
+}
+fn on_ground(w: &Seeded, rules: &replica::tree::Rules, kind: &str, (x, z): (i64, i64)) -> Op {
+    let kind = rules
+        .kinds
+        .keys()
+        .find(|k| k.starts_with(&format!("{kind}@")))
+        .unwrap_or_else(|| panic!("the kind {kind}"))
+        .clone();
+    Op::Place {
+        name: 1,
+        kind: Name::new(&kind).unwrap(),
+        parent: Ref::Node(w.ground),
+        at: Spot {
+            slot: None,
+            position: Vec3::new(x, 0, z),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: w.ground,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    }
+}
+
+fn changer(c: &Case) -> Got {
+    let (copy, rules) = served_copy(&c.w);
+    let where_to = p(8 * M, 6 * M);
+    let op = on_ground(&c.w, &rules, "test:crate", (where_to.x, where_to.z));
+    let b = edit_batch_intent(&c.w, creator(5).1, 1, copy.version(), vec![op]);
+    let mut sock = connect_socket(&c.socket);
+    sock.set_read_timeout(Some(Duration::from_secs(25)))
+        .unwrap();
+    sock.write_all(&u32::try_from(b.len()).unwrap().to_be_bytes())
+        .unwrap();
+    sock.write_all(&b).unwrap();
+    socket_end(&mut sock)
+}
+#[test]
+fn i9418_simultaneous() {
+    let mut c = Case::new("simultaneous");
+
+    let first = c.crew("crate", p(0, 8 * M), &crate_entry());
+    for i in 0..2 {
+        c.hands.swap(i, i + 2);
+        c.w.souls.swap(i, i + 2);
+    }
+    let second = c.crew("trunk", p(0, 2 * M), &crate_entry());
+    for i in 0..2 {
+        c.hands.swap(i, i + 2);
+        c.w.souls.swap(i, i + 2);
+    }
+    let before = [c.at(0), c.at(2), c.at(4)];
+    for (i, at) in [0, 2, 4].into_iter().zip(before) {
+        c.hands[i].walk_to(c.w.ground, Vec3::new(at.x + 5 * M, 0, at.z));
+    }
+    std::thread::sleep(Duration::from_millis(800));
+    let at = [c.at(0), c.at(2), c.at(4)];
+    let t = Instant::now();
+    let got = changer(&c);
+    let after = [c.at(0), c.at(2), c.at(4)];
+    println!(
+        "R18 edit {:?} time_ms={} initial={before:?} feet={at:?} after={after:?}",
+        got,
+        t.elapsed().as_millis()
+    );
+    for i in [0, 2, 4] {
+        let answer = socket_end(&mut c.hands[i].s);
+        assert_eq!(answer.kind, 1, "walk {i} {answer:?}");
+    }
+    let walks = [c.at(0), c.at(2), c.at(4)];
+    assert!(
+        walks
+            .iter()
+            .zip(before)
+            .all(|(b, a)| distance(*b, a) > 4 * M)
+    );
+    for (i, crew) in [(1, first), (3, second)] {
+        c.hands[i].send_to("carry:set-down", Some(crew), BTreeMap::new());
+    }
+    c.hands[4].walk_to(c.w.ground, p(-5 * M, 5 * M));
+    let t = Instant::now();
+    for i in [1, 3, 4] {
+        let answer = socket_end(&mut c.hands[i].s);
+        println!("R18 done {i} {answer:?} ms={}", t.elapsed().as_millis());
+        assert_eq!(answer.kind, 1, "answer {i} {answer:?}");
+    }
+    let poses = ["crate", "trunk"].map(|k| where_is(&c.w, c.nodes[k]));
+    assert!(poses.iter().all(|p| p.0 == Some(c.w.ground)));
+    let feet = (0..5).map(|i| c.at(i)).collect::<Vec<_>>();
+    c.restart();
+    assert_eq!(
+        poses,
+        ["crate", "trunk"].map(|k| where_is(&c.w, c.nodes[k]))
+    );
+    assert_eq!(feet, (0..5).map(|i| c.at(i)).collect::<Vec<_>>());
+    println!("R18 poses={poses:?} walking={walks:?} after={feet:?}");
+    assert_eq!(got.kind, 1, "edit {got:?}");
 }
