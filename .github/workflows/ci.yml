@@ -25,7 +25,7 @@ jobs:
           status=0
 
           cargo test --locked -p worldd --test edit_served --no-run
-          for mode in 'CHANGE=1' 'CHANGE=1 ALT=1 SPLIT=2' 'CHANGE=1 ALT=1 SPLIT=-2' 'CHANGE=1 DELAY=1'
+          for mode in 'CHANGE=1 ALT=1 DELAY=1 EDGE=778 PREVIOUS=1' 'CHANGE=1 ALT=1 DELAY=1 EDGE=778' 'CHANGE=1 ALT=1 DELAY=1 EDGE=790'
           do
             echo "TRIAL $mode"
             env $mode timeout 275s cargo test --locked -p worldd --test edit_served -- --nocapture --test-threads=1 a_part_fed_out_whose_walker_ || status=$?

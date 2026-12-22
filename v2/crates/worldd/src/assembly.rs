@@ -5843,7 +5843,8 @@ impl Assembly {
             let first=s.fed.iter().map(|x|x.1).min().unwrap().max(via);
             if first<=replay {
                 poses.push(s.on(replay));
-                poses.push(s.on(first));
+                let cut=if std::env::var_os("PREVIOUS").is_some(){first}else{(first-sim::activity::carry::HOIST_TICK).max(via)};
+                poses.push(s.on(cut));
             }
         }
         poses

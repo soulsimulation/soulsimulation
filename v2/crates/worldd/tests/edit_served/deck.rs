@@ -1490,6 +1490,10 @@ fn a_part_fed_out_whose_walker_is_blocked_is_set_down_after_a_minute_by_name() {
                 let Value::Array(rows)=&mut fields else{panic!()};
                 let Value::Array(mut other)=rows[0].clone() else{panic!()};
                 let mut target=rt.pos.minus(lf.pos).unwrap();
+                if let Ok(edge)=std::env::var("EDGE"){
+                    target.x=edge.parse::<i64>().unwrap()*1000;
+                    println!("END EDGE {} {}",target.x,453000+914000+target.x);
+                }
                 if let Ok(split)=std::env::var("SPLIT"){
                     let original=replica::kinds::solid::now(tree.node(tree.handle(node).unwrap()).unwrap().fields(),lf.pos,lf.rot).unwrap();
                     let ring=original[0].ring.map(|r|r[0]);
@@ -1513,7 +1517,7 @@ fn a_part_fed_out_whose_walker_is_blocked_is_set_down_after_a_minute_by_name() {
                 true,
             );
             println!("OUT {} {got:?}", world_tick(&k.w));
-            if std::env::var_os("ALT").is_some() && std::env::var("SPLIT").unwrap_or_default()!="2"{assert_eq!(got.kind,1);}else{assert_eq!(got.reason,"part.unheld");}
+            if std::env::var_os("ALT").is_some() && std::env::var("SPLIT").unwrap_or_default()!="2" && (std::env::var_os("PREVIOUS").is_some()||std::env::var("EDGE").unwrap_or_default()!="778"){assert_eq!(got.kind,1);}else{assert_eq!(got.reason,"part.unheld");}
             pass(&k.w, Duration::from_secs(3));
         }
         k.walk(&[(0, Bay::at(hx + 500, hz - 1300))], "clear the path");
@@ -2934,6 +2938,10 @@ fn i9402_late_crossing() {
                 let Value::Array(rows)=&mut fields else{panic!()};
                 let Value::Array(mut other)=rows[0].clone() else{panic!()};
                 let mut target=rt.pos.minus(lf.pos).unwrap();
+                if let Ok(edge)=std::env::var("EDGE"){
+                    target.x=edge.parse::<i64>().unwrap()*1000;
+                    println!("END EDGE {} {}",target.x,453000+914000+target.x);
+                }
                 if let Ok(split)=std::env::var("SPLIT"){
                     let original=replica::kinds::solid::now(tree.node(tree.handle(node).unwrap()).unwrap().fields(),lf.pos,lf.rot).unwrap();
                     let ring=original[0].ring.map(|r|r[0]);
@@ -2957,7 +2965,7 @@ fn i9402_late_crossing() {
                 true,
             );
             println!("OUT {} {got:?}", world_tick(&k.w));
-            if std::env::var_os("ALT").is_some() && std::env::var("SPLIT").unwrap_or_default()!="2"{assert_eq!(got.kind,1);}else{assert_eq!(got.reason,"part.unheld");}
+            if std::env::var_os("ALT").is_some() && std::env::var("SPLIT").unwrap_or_default()!="2" && (std::env::var_os("PREVIOUS").is_some()||std::env::var("EDGE").unwrap_or_default()!="778"){assert_eq!(got.kind,1);}else{assert_eq!(got.reason,"part.unheld");}
             pass(&k.w, Duration::from_secs(3));
         }
         k.walk(&[(0, Bay::at(hx + 500, hz - 1300))], "clear the path");
