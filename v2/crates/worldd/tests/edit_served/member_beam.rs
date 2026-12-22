@@ -159,7 +159,16 @@ fn supported_sized(
             let put = BTreeMap::from([(1, y.id(site).to_value()), (2, Value::Uint(y.slots[slot]))]);
             y.ok(a, "part:put", crew, put, "seat the bent");
             y.leave(b, crew);
-            y.walk(&[(b, (-2_500, 3 * dz))], "clear the approach");
+            let away = if tag == "i9385-rail" && b == 4 {
+                match std::env::var("PRIOR").as_deref() {
+                    Ok("former") => (-2477,4381),
+                    Ok("further") => (-2425,4381),
+                    Ok("side") => (-2380,4500),
+                    Ok("end") => (-2360,4740),
+                    _ => (-2500, 3 * dz),
+                }
+            } else { (-2500, 3 * dz) };
+            y.walk(&[(b, away)], "clear the approach");
         }
     } else {
         before_frames(&mut y);
