@@ -37,6 +37,7 @@ impl Source {
 struct Attempt {
     ready: Ready,
     board: Id,
+    planned: u64,
     source: Source,
     crew: Source,
     map: Arc<sim::ground::Versions>,
@@ -109,6 +110,7 @@ impl Pending {
             crew: Source::read(live, ready.activity)?,
             ready,
             board,
+            planned: live.version(),
             source,
             map: Arc::clone(&bodies.form_map),
             unmapped,
@@ -151,12 +153,16 @@ impl Work {
     /// prepared part as the checker. No maps or frozen copy are kept by the request.
     pub(super) fn answer(
         self,
+        checked_on: &Replica,
         returned: &Ready,
         checked: Result<Option<PartMaps>, crate::setdown::PartRefusal>,
         snapshot: &buildsafe::BodySnapshot,
     ) -> Answer {
         let prepared = checked.ok().flatten().filter(|pm| {
-            if returned.by != self.ready().by
+            if checked_on.version() < self.0.planned
+                || Source::read(checked_on, self.0.board).as_ref() != Some(&self.0.source)
+                || Source::read(checked_on, self.0.ready.activity).as_ref() != Some(&self.0.crew)
+                || returned.by != self.ready().by
                 || returned.activity != self.ready().activity
                 || returned.step != self.ready().step
                 || returned.holders != self.ready().holders
@@ -314,7 +320,7 @@ mod tests {
             };
             let mut returned = work.ready().clone();
             change(&mut returned, &mut pm);
-            work.answer(&returned, Ok(Some(pm)), &snapshot)
+            work.answer(live, &returned, Ok(Some(pm)), &snapshot)
         }
 
         fn consume(&self, p: &mut Pending, a: Answer) -> Option<bool> {
@@ -409,5 +415,80 @@ mod tests {
         preview.step = Step::Probe;
         assert!(p.issue(&f.live, &f.bodies, 7, preview, 90).is_none());
         assert_eq!(f.consume(&mut p, f.check(previous)), None);
+    }
+    #[test]
+    fn i9369_a_same_tick_edit_rechecks_the_tree_including_uncontrolled_people() {
+        let f = Fixture::new();
+        let mut slot = Pending::default();
+        for case in 0..3 {
+            let a = f.check(f.issue(&mut slot));
+            let mut copy = f.live.frozen();
+            let mut pose = a.observers[0].pose;
+            let observer = a.observers[0].body;
+            pose.position.x += 1;
+            let board = a.attempt.board;
+            let activity = a.attempt.ready.activity;
+            let mut crew = Pose {
+                frame: Frame {
+                    node: a.attempt.crew.parent,
+                    slot: a.attempt.crew.slot,
+                },
+                position: a.attempt.crew.pose.position,
+                orientation: a.attempt.crew.pose.orientation,
+                support: a.attempt.crew.pose.support,
+            };
+            crew.position.z += 1;
+            let (node, change) = match case {
+                0 => (
+                    board,
+                    Change::Set {
+                        node: board,
+                        field: sim::ground::scene::F_SOLIDS,
+                        to: Value::Array(vec![]),
+                        by: None,
+                    },
+                ),
+                1 => (
+                    observer,
+                    Change::Reparent {
+                        node: observer,
+                        from: pose.frame,
+                        pose,
+                    },
+                ),
+                _ => (
+                    activity,
+                    Change::Reparent {
+                        node: activity,
+                        from: crew.frame,
+                        pose: crew,
+                    },
+                ),
+            };
+            let e = Effect {
+                envelope: Envelope {
+                    sequence: copy.version(),
+                    at: 7_000_000,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: replica::world_model::Audience::Everyone,
+                    node,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change,
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            };
+            copy.apply(&part_of(copy.header(), &[e]).unwrap()).unwrap();
+            assert!(
+                matches!(
+                    slot.take(a, &copy, Some(&f.bodies), &f.kinds, 7, 89),
+                    Some(None)
+                ),
+                "case {case}"
+            );
+        }
     }
 }

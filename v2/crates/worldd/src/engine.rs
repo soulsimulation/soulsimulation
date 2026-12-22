@@ -99,6 +99,21 @@ pub(crate) fn release_map_fixture() -> (replica::apply::Replica, Rules, Id, crat
         .unwrap()
         .unwrap();
     assert!(!held.lower(&mut tree, end - 1, || unreachable!()).unwrap());
+    // The fixture does not drain the already applied pickup and lowering samples
+    // after each tick. The worker would receive only the proposed final part.
+    let prior = held
+        .log
+        .parts
+        .drain(..)
+        .flatten()
+        .filter(|effect| {
+            matches!(
+                effect.body,
+                replica::effects::Body::Transfer(replica::effects::TransferRec::Leave { .. })
+            )
+        })
+        .count();
+    assert_eq!(prior, 1);
     e.activities.next = tree.next();
     e.prepare_landing(&tree, key, held, end).unwrap();
     let mut ready = e.assembled().0.pop().unwrap();
