@@ -286,7 +286,14 @@ impl Queue {
     }
 }
 
-type TestTurns = Mutex<Vec<(replica::time::Micros, Option<replica::ids::Id>, u64)>>;
+type TestTurns = Mutex<
+    Vec<(
+        replica::time::Micros,
+        Option<replica::ids::Id>,
+        u64,
+        [u64; 64],
+    )>,
+>;
 
 /// The world process's measures, shared by the clock, answers and health threads.
 #[derive(Default)]
@@ -1448,13 +1455,16 @@ pub fn write_health(m: Arc<Measures>, path: PathBuf, every: Duration) {
             if let Some(turns) = m.test_turns.get() {
                 let batch = std::mem::take(&mut *turns.lock().expect("test turns"));
                 let mut line = String::new();
-                for (when, crew, used) in batch {
+                for (when, crew, used, stats) in batch {
                     let _ = write!(
                         line,
                         " {when} {} {used}",
                         crew.map(replica::world_model::show)
                             .unwrap_or_else(|| "-".into())
                     );
+                    for x in stats {
+                        let _ = write!(line, " {x}");
+                    }
                 }
                 eprintln!(
                     "worldd: test turns {}{line}",
@@ -1729,5 +1739,43 @@ mod tests {
             with,
             "still canonical"
         );
+    }
+}
+
+// Trial only. Exclusive work on the clock thread, one buffered record
+// per build tick. Read the counters after the same snapshot as the turns.
+thread_local! {
+    static DIAG:std::cell::RefCell<(usize,u64,[u64;64])>=const{std::cell::RefCell::new((24,0,[0;64]))};
+}
+pub(crate) fn diag() -> [u64; 64] {
+    DIAG.with(|d| d.replace((24, 0, [0; 64])).2)
+}
+pub(crate) fn add(k: usize, n: usize) {
+    DIAG.with(|d| d.borrow_mut().2[k] += n as u64)
+}
+pub(crate) struct ScopeTime(usize);
+fn switch(k: usize, start: bool) -> usize {
+    let t = worked_us();
+    DIAG.with(|d| {
+        let mut p = d.borrow_mut();
+        let old = p.0;
+        let last = p.1;
+        if old < 24 {
+            p.2[old * 2 + 1] += t.saturating_sub(last);
+        }
+        if start {
+            p.2[k * 2] += 1;
+        }
+        p.0 = k;
+        p.1 = t;
+        old
+    })
+}
+pub(crate) fn stage(k: usize) -> ScopeTime {
+    ScopeTime(switch(k, true))
+}
+impl Drop for ScopeTime {
+    fn drop(&mut self) {
+        switch(self.0, false);
     }
 }

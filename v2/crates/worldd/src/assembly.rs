@@ -1641,6 +1641,8 @@ fn feed_block(
 
 /// All that is at rest on `ground` and takes up room there, each by itself.
 fn at_rest(tree: &Tree, ground: Id) -> Vec<AtRest> {
+    let _section = crate::measures::stage(19);
+
     use sim::ground::scene::{Scene, Terrain, carried};
     let Some(gh) = tree.handle(ground) else {
         return Vec::new();
@@ -2223,6 +2225,7 @@ struct Tries<'a, 'env, 'w> {
     current: Option<&'a search::Current<'env, 'w>>,
     spots: &'a dyn Fn(&Sought) -> Vec<[i64; 2]>,
     rounds: &'a dyn Fn() -> bool,
+    feed: bool,
     leave: usize,
 }
 
@@ -2937,6 +2940,7 @@ fn fed_stating<T>(
     feed: &Feed<T>,
     unfed: &mut Option<Unfed>,
 ) -> R<Fed> {
+    let _section = crate::measures::stage(20);
     let walkable = |body, a, b| (feed.walk)(t, body, a, b);
     let (dx, dz) = (to.0.x - from.0.x, to.0.z - from.0.z);
     let far = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt();
@@ -3952,6 +3956,8 @@ impl Assembly {
         slot: u64,
         load: Option<Id>,
     ) -> R<()> {
+        let _section = crate::measures::stage(18);
+
         let bk = kind_of(tree, bay)?;
         if !self.is_bay(bk.as_str()) {
             return Err(refusal("goal.not-a-bay", show(bay)));
@@ -4708,6 +4714,8 @@ impl Assembly {
         around: &Around,
         world: Option<&search::World<'_>>,
     ) -> R<(Vec<Effect>, Vec<Walk>)> {
+        let _section = crate::measures::stage(3);
+
         self.approaches.remove(&activity);
         self.searched = None;
         let part = *self
@@ -5049,6 +5057,7 @@ impl Assembly {
                         .is_none_or(|f| fed_from(tree, end, from.0, f).is_none())
             };
             let tries = Tries {
+                feed: false,
                 current: current(),
                 spots: &near_spots,
                 rounds: &rounds,
@@ -5116,6 +5125,7 @@ impl Assembly {
                                 let crew = carriers_at(&judged, from, at).ok()?;
                                 let mut stops = None;
                                 let mut goes = || {
+                                    let _section = crate::measures::stage(11);
                                     tried.more.set(FEED_JUDGED);
                                     fed_stating(&*tree, &crew, at, end, feed, &mut stops).is_ok()
                                 };
@@ -5150,6 +5160,7 @@ impl Assembly {
                             };
                             let reads = || Some((feed.reads)(tree));
                             let tries = Tries {
+                                feed: true,
                                 current: current(),
                                 spots: &spots,
                                 rounds: &|| false,
@@ -6482,6 +6493,8 @@ impl Assembly {
         carriers: &[Carrier],
         now: Micros,
     ) -> bool {
+        let _section = crate::measures::stage(4);
+
         let mut both = [&self.searches, &self.feeds]
             .into_iter()
             .filter_map(|s| s.get(&activity));
@@ -6533,6 +6546,8 @@ impl Assembly {
         reads: &dyn Fn() -> Option<Reads>,
         (tries, try_at): (&Tries, &TryAt),
     ) -> Option<Option<Vec3>> {
+        let _section = crate::measures::stage(6);
+
         // The comparison itself may have to read installed material or a new
         // walking surface. Only the crew whose turn this is pays that cost.
         if tries.current.is_some()
@@ -6554,12 +6569,23 @@ impl Assembly {
                 return true;
             }
             match tries.current {
-                Some(c) => same_pose && s.evidence.reusable(c),
+                Some(c) => {
+                    same_pose && {
+                        let _section = crate::measures::stage(12);
+                        s.evidence.reusable(c)
+                    }
+                }
                 None => s.reads == reads(),
             }
         });
         if !same {
-            let spots = (tries.spots)(&sought);
+            let spots = {
+                let _section = crate::measures::stage(7);
+                (tries.spots)(&sought)
+            };
+            let offset = if tries.feed { 1 } else { 0 };
+            crate::measures::add(48 + offset, 1);
+            crate::measures::add(52 + offset, spots.len());
             let search = Search {
                 sought,
                 evidence: search::Evidence::default(),
@@ -6600,7 +6626,11 @@ impl Assembly {
                 } else {
                     s.spots[(s.next - 1) % n]
                 };
-                let result = try_at(k, !fallback && s.next > n, &trial);
+                let result = {
+                    let _section = crate::measures::stage(13);
+                    try_at(k, !fallback && s.next > n, &trial)
+                };
+                crate::measures::add(58, 1 + trial.more.get());
                 turns.left = turns.left.saturating_sub(1 + trial.more.get());
                 if result == Some(at) || fallback && trial.blocked_walk.get() == Some(at) {
                     s.checking = false;
@@ -6612,8 +6642,13 @@ impl Assembly {
             s.checking = false;
             c.begin();
         }
+        let pending = s.found.is_none();
         let result = Self::advance(s, turns, activity, now, tries, try_at, most, leave);
+        if pending && result.is_some() {
+            crate::measures::add(if tries.feed { 51 } else { 50 }, 1);
+        }
         if let Some(c) = tries.current {
+            let _section = crate::measures::stage(12);
             s.evidence.finish(c, !same || same_pose);
         }
         result
@@ -6645,7 +6680,11 @@ impl Assembly {
                         return None;
                     }
                     let check = Tried::default();
-                    let place = try_at([at.x, at.z], false, &check);
+                    let place = {
+                        let _section = crate::measures::stage(14);
+                        try_at([at.x, at.z], false, &check)
+                    };
+                    crate::measures::add(59, 1 + check.more.get());
                     turns.left = turns.left.saturating_sub(1 + check.more.get());
                     s.found = Some(place.or_else(|| check.blocked_walk.get()));
                 } else {
@@ -6662,7 +6701,30 @@ impl Assembly {
             }
             s.next += 1;
             s.tried.more.set(0);
-            s.found = try_at(p, round, &s.tried).map(Some);
+            s.found = {
+                let _section = crate::measures::stage(if tries.feed {
+                    10
+                } else if round {
+                    9
+                } else {
+                    8
+                });
+                try_at(p, round, &s.tried).map(Some)
+            };
+            let cost = 1 + s.tried.more.get();
+            let index = if tries.feed {
+                if cost == 1 { 56 } else { 57 }
+            } else if round {
+                55
+            } else {
+                54
+            };
+            crate::measures::add(index, 1);
+            crate::measures::add(60, cost);
+            crate::measures::add(61, cost.saturating_sub(turns.left));
+            if s.found.is_some() {
+                crate::measures::add(62, 1);
+            }
             turns.left = turns.left.saturating_sub(1 + s.tried.more.get());
         }
         s.found
@@ -6696,6 +6758,8 @@ impl Assembly {
         now: Micros,
         late: bool,
     ) -> Option<Refusal> {
+        let _section = crate::measures::stage(23);
+
         let k = self
             .kept
             .get(&activity)
@@ -11649,6 +11713,7 @@ mod tests {
             let rounds = || self.between.is_some_and(|(_, round)| round);
             let (searches, turns) = (&mut asm.searches, &mut asm.turns);
             let tries = Tries {
+                feed: false,
                 current: None,
                 spots: &near_spots,
                 rounds: &rounds,
@@ -11777,6 +11842,7 @@ mod tests {
                     .then_some(point)
             };
             let asks = Tries {
+                feed: false,
                 current: Some(&current),
                 spots: &|_| vec![[0, 0]],
                 rounds: &|| false,
@@ -11910,6 +11976,7 @@ mod tests {
                 (free && !carried && p[0] == 41).then_some(centre)
             };
             let asks = Tries {
+                feed: false,
                 current: Some(&current),
                 spots: &|_| {
                     (0..if fallback.get() { 36 } else { 42 })

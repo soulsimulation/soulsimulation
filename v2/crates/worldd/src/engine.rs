@@ -4218,6 +4218,8 @@ impl Engine {
         (a, near): (&Act, bool),
         now: Micros,
     ) -> Result<(), Told> {
+        let _section = crate::measures::stage(2);
+
         // A leave reads the memberships and the whole pending-leave field. Earlier acts may
         // already have changed both this tick, including rows awaiting their answer context.
         // Any other act reads the hands as this tick has left them so far (#9223), or as they stood where that cannot be read.
@@ -5156,6 +5158,7 @@ impl Engine {
                     };
                     // #9186: one crew's search goes on in a tick, each in turn; any other put is worked on at once.
                     if asm.waits_turn(activity, (to, slot), from.0, &carriers, now) {
+                        crate::measures::add(63, 1);
                         return Err(refusal(crate::assembly::SEARCHING, show(activity)));
                     }
                     let reach = slots.shared_reach(&[front, back]);
@@ -5164,6 +5167,7 @@ impl Engine {
                     let record = crate::assembly::search::Recording::default();
                     let bodies: &Controller = c;
                     let walkable = |body: Id, a: Vec3, b: Vec3| {
+                        let _section = crate::measures::stage(5);
                         record.walk(a, b, None);
                         !bodies.carried(body) && way_is_ground(bodies, town, ground, body, a, b)
                     };
@@ -7274,6 +7278,8 @@ impl Engine {
         activity: Id,
         h: &Holds,
     ) -> Vec<crate::assembly::Carrier> {
+        let _section = crate::measures::stage(15);
+
         self.holds_reach(tree, slots, activity, h)
             .into_iter()
             .filter_map(|(ground, carrier)| {

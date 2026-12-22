@@ -371,6 +371,8 @@ impl Engine {
     /// Read this tick's already written effects as well as the committed world, without a second world state: the
     /// forms' first, as they are written ([`Engine::forms_wrote`]).
     pub(crate) fn member_tree(&self, live: &Tree) -> R<Tree> {
+        let _section = crate::measures::stage(0);
+
         let mut tree = live.frozen();
         if !self.forms_out.is_empty() && self.applied_to(&mut tree, self.forms_out.clone()).is_err()
         {
@@ -2241,6 +2243,8 @@ impl Engine {
         walks: &BTreeSet<(Id, Id)>,
         now: Micros,
     ) -> R<Option<(Id, Vec3, Quat)>> {
+        let _section = crate::measures::stage(22);
+
         let mut clearance = self
             .joined_clearances
             .remove(&parent)
@@ -2813,6 +2817,8 @@ impl Engine {
     }
 
     fn build_wait(&mut self, tree: &mut Tree, activity: Id, next: Option<BuildWait>, now: Micros) {
+        let _section = crate::measures::stage(21);
+
         // A wait written before a restart is on the node and not in memory (#8717): work that goes on empties it.
         let kept = || {
             let node = tree.handle(activity).and_then(|h| tree.node(h));
@@ -2893,6 +2899,8 @@ impl Engine {
         (members, free): (&[Member], &[&Member]),
         avoid: &BTreeSet<(u64, Id)>,
     ) -> R<Work> {
+        let _section = crate::measures::stage(17);
+
         let missing = || refusal("member.crew-missing", "waiting for the required members");
         let roles = &self
             .kinds
@@ -4631,6 +4639,8 @@ impl Engine {
         crew: Id,
         now: Micros,
     ) -> Option<Carried<'_>> {
+        let _section = crate::measures::stage(16);
+
         self.carried_part(tree, c, crew, self.working(c, crew, now))
     }
 
@@ -5606,6 +5616,8 @@ impl Engine {
         busy: &impl Fn(Id, Id) -> bool,
         walking: &BTreeSet<(Id, Id)>,
     ) -> R<Option<ApproachWalk>> {
+        let _section = crate::measures::stage(1);
+
         let c = &b.runner.controller;
         let stale = || refusal("member.work-changed", show(crew));
         let parent = member_parent(tree, crew).ok_or_else(stale)?;

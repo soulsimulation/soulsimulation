@@ -8445,6 +8445,7 @@ impl Clock {
             let mut joins = e.member_joins(&todo);
             let regular = todo.len();
             let from = self.measures.as_ref().map(|_| measures::worked_us());
+            measures::diag();
             let builds = e.member_builds(
                 self.replica.tree(),
                 &self.engine_acts,
@@ -8469,7 +8470,7 @@ impl Clock {
                     // More than all 3000 ticks of the test. A delayed reader
                     // must fail the test rather than drop a turn silently.
                     assert!(turns.len() < 4096, "test turn buffer full");
-                    turns.push((now, crew, used));
+                    turns.push((now, crew, used, measures::diag()));
                 }
             }
             let (mut taken, walked) = b.take_places_facing(&todo, &joins, |crew, body, join| {

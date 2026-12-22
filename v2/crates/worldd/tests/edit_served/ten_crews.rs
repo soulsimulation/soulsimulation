@@ -501,6 +501,8 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
         .collect();
     eprintln!("CHECK window {:?} {:?} {:?}", crew_names, lifted, waits);
     let mut previous = None;
+    let mut totals = [[0u64; 64]; 4];
+    let mut series = Vec::new();
     let mut times = Vec::new();
     let first_lift = lifted.iter().flatten().min().copied().unwrap_or(from);
     let last_answer = waits
@@ -525,7 +527,24 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
             previous = Some(tick);
             let crew = fields.next().unwrap();
             let cpu = fields.next().unwrap().parse::<u64>().unwrap();
+            let a: [u64; 64] = std::array::from_fn(|_| fields.next().unwrap().parse().unwrap());
             if tick >= first_lift && tick <= last_answer {
+                let who = if crew == "-" {
+                    3
+                } else if crew_names.first().and_then(Option::as_deref) == Some(crew) {
+                    1
+                } else {
+                    2
+                };
+                for i in [0, who] {
+                    for j in 0..64 {
+                        totals[i][j] += a[j];
+                    }
+                }
+                if who == 1 && waits[0].is_none_or(|w| tick <= lifted[0].unwrap() + w) {
+                    series.push((tick, a));
+                }
+
                 times.push(cpu);
                 if crew == "-" {
                     idle.push(cpu);
@@ -550,6 +569,19 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
             break;
         }
     }
+    for (i, row) in totals.iter().enumerate() {
+        eprintln!("CHECK work {i} {row:?}");
+    }
+    let mut work = [0u64; 16];
+    for (j, (tick, a)) in series.iter().enumerate() {
+        for k in 0..16 {
+            work[k] += a[48 + k];
+        }
+        if j < 3 || j + 3 >= series.len() || a[48] > 0 || a[49] > 0 || a[50] > 0 || a[51] > 0 {
+            eprintln!("CHECK cursor {j} {tick} {:?}", &a[48..]);
+        }
+    }
+    eprintln!("CHECK first {} {work:?}", series.len());
     for (what, mut v) in [
         ("all", times),
         ("one", service),
