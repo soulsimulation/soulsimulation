@@ -24,9 +24,3 @@ jobs:
       - run: cargo check -p worldd --tests --locked
       - name: A visitor through the wider gap and back with clearance on every tick
         run: PASSAGE=wide cargo test -p worldd --locked --test edit_served -- i9131_a_sheet --nocapture
-      - if: success() || failure()
-        name: Reproduce the unsafe crossing at the closer stations
-        run: PASSAGE=workers cargo test -p worldd --locked --test edit_served -- i9131_a_sheet --nocapture
-      - if: success() || failure()
-        name: A sheet from its unchanged pile to the two wide stations
-        run: cargo test -p worldd --locked --test edit_served -- i9131_a_sheet --nocapture

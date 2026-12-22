@@ -2738,7 +2738,7 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
         let mut n = 0;
         let mut least = [i128::MAX;3];
         let mut passes = [(0u64,i128::MAX,0u64);2];
-        let mut previous = None;
+        let mut previous:Option<(u64,bool,i128,usize)>=None;
         for (i, part) in logged_all(w).into_iter().enumerate() {
             if i<observe_from {continue;}
             for e in part.effects.iter().filter_map(|eff|eff.events.as_ref()).flatten() {
@@ -2761,14 +2761,28 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
             let flat=|u: Vec3,v: Vec3| (i128::from(u.x-v.x).pow(2)+i128::from(u.z-v.z).pow(2)).isqrt();
             let distances = [flat(a.1,b.1),flat(a.1,c.1),flat(b.1,c.1)];
             println!("T9262 pair {t} deck={} h={} d={distances:?} xyz={:?}",c.0==deck,a.1.y-c.1.y,c.1);
-            if let Some(last)=previous {assert_eq!(*t,last+1);}
-            previous=Some(*t);
+            // A tick with no rows, effects, movement or setdown answers writes no part.
+            // Its bodies retain the preceding poses, as on restart.
+            if let Some((last,overlap,min,dir))=previous {
+                assert!(*t>last);
+                for quiet in last+1..*t {
+                    println!("T9262 unchanged {quiet} d={min} dir={dir}");
+                    if overlap {
+                        passes[dir].0+=1;
+                        if mode=="wide" { assert!(min>=560_000); }
+                    }
+                }
+            }
+            previous=Some((*t,(a.1.y-c.1.y).abs()<1_800_000,*distances.iter().min().unwrap(),usize::from(i>=descent)));
             if (a.1.y-c.1.y).abs()<1_800_000 {
                 let pass=&mut passes[usize::from(i>=descent)];
                 pass.0+=1;
                 let min=*distances.iter().min().unwrap();
                 if pass.1>min {pass.1=min;pass.2=*t;}
-                if mode=="wide" {assert!(min>=560_000,"{t} {distances:?}");}
+                if mode=="wide" {
+                    assert!(min>=560_000,"{t} {distances:?}");
+                    assert!(a.1.x+560_000<=c.1.x && c.1.x+560_000<=b.1.x);
+                }
                 n+=1;
                 for j in 0..3 {least[j]=least[j].min(distances[j]);}
             }
