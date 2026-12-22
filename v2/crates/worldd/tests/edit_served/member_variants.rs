@@ -579,6 +579,13 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         entries.join("humanoid.json"),
     )
     .unwrap();
+    if std::env::var_os("BAR_OPEN").is_some() {
+        let path=entries.join("rack_upright_12ft.json");
+        let raw=std::fs::read_to_string(&path).unwrap();
+        let open=raw.replace("    534,\n    19,\n    0,\n    0,\n    3658","    534,\n    19,\n    0,\n    300,\n    3658");
+        assert_ne!(open,raw);
+        std::fs::write(path,open).unwrap();
+    }
     // Six Souls are born in a ring a metre round this point: the four beside the stock, then the one who proposes the
     // build and one more, who first walk out of the way.
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
@@ -674,6 +681,48 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         go(hand, to, &format!("Soul {k} to its starting place"));
     }
     let bodies = [0, 1, 2, 3, 4, 5].map(|k| body_of(&w, w.souls[k]));
+    if let Stock::Off(200,t) = v.stock && std::env::var_os("MOVE_FIRST").is_some() {
+        for (name, target) in [("beam_1_high_l",1600),("beam_1_low_l",1250)] {
+            let part=ids[&(labels.iter().position(|s|s==name).unwrap() as u64 + 2)];
+            let (_,_,before)=where_is(&w,part);
+            let x=(before.x-point(0,0).x)/1000;
+            let z=(before.z-point(0,0).z)/1000;
+            println!("STAGE {t} {name} {x} {z} -> {target}");
+            for (n,d) in [(0,760),(1,-760)] {
+                go(&mut hands[n],point(x,z+d),"walk to beam");
+            }
+            let offer=hands[0].act("activity:offer",w.ground,BTreeMap::from([
+                (1,pinned_activity(&w,"mars:carry_activity")),
+                (2,Value::Text(Name::new("mars:front").unwrap())),
+                (3,Value::Array(vec![bodies[1].to_value()])),
+            ]));
+            assert_eq!(offer.kind,1,"offer {offer:?}");
+            let crew=created_by(&w,&offer.entries,"mars:carry_activity@");
+            let accept=hands[1].act("activity:accept",crew,BTreeMap::new());
+            assert_eq!(accept.kind,1,"accept {accept:?}");
+            let lift=hands[0].act("part:take",crew,BTreeMap::from([(1,part.to_value())]));
+            assert_eq!(lift.kind,1,"lift {lift:?}");
+            for (n,d) in [(0,760),(1,-760)] {
+                hands[n].walk_to(w.ground,point(target,z+d));
+            }
+            for n in [0,1] {
+                let got=socket_end(&mut hands[n].s);
+                assert_eq!(got.kind,1,"carried {got:?}");
+            }
+            let down=hands[0].act("carry:set-down",crew,BTreeMap::new());
+            assert_eq!(down.kind,1,"down {down:?}");
+            let dest=where_is(&w,part);
+            println!("STAGED {t} {name} at {:?}",dest.2);
+            assert_eq!(dest.0,Some(w.ground));
+            for n in [0,1] {
+                let left=hands[n].act("activity:leave",crew,BTreeMap::new());
+                assert_eq!(left.kind,1,"leave {left:?}");
+            }
+        }
+        for n in [0,1] {
+            go(&mut hands[n],point(people[n].0,people[n].1),"walk back to start");
+        }
+    }
     if let Some((dx, dz, _)) = v.stranger {
         go(&mut hands[5], point(dx, dz), "the stranger");
     }
