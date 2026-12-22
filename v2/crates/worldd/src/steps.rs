@@ -5469,11 +5469,16 @@ impl Engine {
                     why = beside_its_way(why, Some(id));
                     Some((id, at))
                 }
-                None => old
+                // The same body can start walking away between the request
+                // and the landing verdict. Keep where it stood for the retry,
+                // never the moving position or a different person's name.
+                _ => old
                     .filter(|&(id, at)| {
-                        self.visible_beside(tree, parent, id)
-                            && c.body(id)
-                                .is_some_and(|p| apart(at, p.pose.position) >= LED_NEARER)
+                        current.is_none_or(|(now, _)| now == id)
+                            && self.visible_beside(tree, parent, id)
+                            && c.body(id).is_some_and(|p| {
+                                p.linear != Vec3::ZERO || apart(at, p.pose.position) >= LED_NEARER
+                            })
                     })
                     .inspect(|(id, _)| {
                         why.detail.push_str(&format!(
@@ -5481,7 +5486,6 @@ impl Engine {
                             show(*id)
                         ));
                     }),
-                _ => None,
             };
             let joins = self.build_joins(parent);
             let asm = self.asm.as_mut().ok_or_else(stale)?;
