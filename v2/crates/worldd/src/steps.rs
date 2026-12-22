@@ -1411,7 +1411,8 @@ impl Engine {
         busy: impl Fn(Id, Id) -> bool,
         walking: &BTreeSet<(Id, Id)>,
     ) {
-        self.step_clear_places(live, queued, b, now, todo, joins);
+        // Trial only. Keep both announcements, discard just these walk requests.
+        self.step_clear_places(live, queued, b, now, &mut Vec::new(), &mut BTreeMap::new());
         let candidates: Vec<_> = self
             .activities
             .memberships()
