@@ -8334,7 +8334,11 @@ impl Clock {
                 &place_walks,
             );
             if let (Some(m), Some(from), true) = (&self.measures, from, builds) {
-                m.builds.record(measures::worked_us().saturating_sub(from));
+                let used = measures::worked_us().saturating_sub(from);
+                m.builds.record(used);
+                if m.test_turns.get().is_none() {
+                    eprintln!("BUILD_CPU {used}");
+                }
                 if let Some(turns) = m.test_turns.get()
                     && let Some(crew) = e.build_turn(now)
                 {

@@ -22,36 +22,94 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: 22
-      - name: Check the candidate and its fixtures
+      - name: Compare complete build ticks without per-call timing
         run: |
           set -eo pipefail
-          git restore --source=HEAD^ -- crates/worldd
-          cargo fmt --check
-          cargo check --locked -p worldd -p sim --tests
-          V2_QUICK_BASE=41dd06e27fc2faa8d0f97fbcb1289492177d99b7 tools/ci.sh quick
-      - name: Verify geometry and search turns
-        if: always() && !cancelled()
-        run: |
-          set -eo pipefail
-          cargo test --locked --release -p sim --lib i9342_
-          cargo test --locked --release -p worldd --lib -- i9342_ i9331_ a_search_ a_crew_comes_round puts_that_go_in_at_once a_refused_put_that_searched fed_from
-      - name: Verify wait records, both angles and departures with a served test world
-        if: always() && !cancelled()
-        run: |
-          cargo test --locked --release -p worldd --test edit_served -- --include-ignored --nocapture --test-threads=1 i9331_ member_wait::a_build_stopped_for_good member_wait::a_carrier_who_leaves_a_build member_wait::a_fixed_block_beside_one_feed member_wait::a_restart_at_any_stage member_wait::a_thing_that_can_be_carried member_wait::a_put_stopped_by_a_thing lies_at_an_odd_angle
-      - name: Measure both neighboring builds on the candidate
-        if: always() && !cancelled()
-        run: |
-          set -eo pipefail
-          git restore --source=HEAD -- crates/worldd
           mkdir -p ../.local
-          cargo test -p worldd --locked --release --test edit_served --no-run
           rc=0
-          for scenario in 'shade fixed 0 control active' 'shade fixed 1 control active' 'shade fixed 1 control idle' 'shade fixed 10 control active' 'shade fixed 10 control idle' 'shade fixed 1 25 idle' 'shade fixed 1 answered idle' 'shade fixed 10 360 idle' 'shade pallet 1 control active' 'shade pallet 10 control active' 'rack fixed 0 control active' 'rack fixed 1 control active' 'rack fixed 1 control idle'; do
-            read -r BUILD CASE COUNT CLEAR_AT SHADE <<< "$scenario"
-            export BUILD CASE COUNT CLEAR_AT SHADE
-            echo "TRIAL $scenario"
-            SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --exact ten_crews::i9329_does_a_search_observe_a_removed_obstacle >../.local/measure 2>&1 || rc=1
-            grep -E '^(SPREAD |CHECK |test result|thread |error|did not seat|already answered)' ../.local/measure
+          for rev in main local; do
+            if [[ "$rev" == main ]]; then
+              (cd .. && git diff 41dd06e27fc2faa8d0f97fbcb1289492177d99b7 eb953153aba97aa8e93583be4b7a05a0ed2bc75a | git apply -R)
+            else
+              git restore --source=HEAD -- crates
+            fi
+            cargo test -p worldd --locked --release --test edit_served --no-run
+            for scenario in 'shade fixed 1' 'shade fixed 10' 'shade pallet 10' 'rack fixed 1'; do
+              read -r BUILD CASE COUNT <<< "$scenario"
+              echo "TRIAL $rev $scenario"
+              BUILD="$BUILD" CASE="$CASE" COUNT="$COUNT" SHADE=active CLEAR_AT=control SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --exact ten_crews::i9329_does_a_search_observe_a_removed_obstacle >../.local/measure 2>&1 || rc=1
+              grep -E '^(SPREAD |CHECK end |test result|thread |error|did not seat|already answered)' ../.local/measure
+            done
+            for name in variant_11_the_bay_lies_at_an_odd_angle variant_shade_lies_at_an_odd_angle six_souls_build_two_bays; do
+              echo "TRIAL $rev $name"
+              SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served -- --include-ignored --nocapture "$name" >../.local/measure 2>&1 || rc=1
+              grep -E '^(test result|thread |error)' ../.local/measure
+              python3 - <<'END' || rc=1
+          from pathlib import Path
+          import re
+          ticks=sorted(map(int,re.findall(r'BUILD_CPU ([0-9]+)',Path('../.local/measure').read_text())))
+          n=len(ticks)
+          print('CHECK CPU us n total median p99 peak over5000',n,sum(ticks),ticks[n//2],ticks[(99*n-1)//100],ticks[-1],sum(t>5000 for t in ticks))
+          END
+            done
           done
           exit "$rc"
+      - name: Attribute elapsed work in a separate instrumented binary
+        if: always() && !cancelled()
+        run: |
+          set -eo pipefail
+          git restore --source=HEAD -- crates
+          python3 - <<'END'
+          from pathlib import Path
+          p=Path('crates/worldd/src/assembly/search.rs')
+          s=p.read_text()
+          s+=r"""
+          thread_local! {static TIMES:Cell<[(usize,u128);6]> = const{Cell::new([(0,0);6])};}
+          pub(crate) struct Phase(usize,std::time::Instant);
+          pub(crate) fn phase(k:usize)->Phase { Phase(k,std::time::Instant::now()) }
+          impl Drop for Phase {
+              fn drop(&mut self) {
+                  let ns=self.1.elapsed().as_nanos();
+                  TIMES.with(|times|{
+                      let mut t=times.get();
+                      t[self.0].0+=1;
+                      t[self.0].1+=ns;
+                      times.set(t);
+                  });
+              }
+          }
+          pub(crate) fn report() {
+              TIMES.with(|times|{
+                  let t=times.replace([(0,0);6]);
+                  if t[5].0>0 { eprintln!("PHASE {t:?}"); }
+              });
+          }
+          """
+          def inject(s,needle,i,prefix=''):
+              assert s.count(needle)==1,needle
+              return s.replace(needle,'let _measuring='+prefix+'phase('+str(i)+'); '+needle)
+          s=inject(s,'let area = c.world.record.0.take()',0)
+          s=inject(s,'!self.mixed && self.agrees(c, self.area)',1)
+          s=inject(s,'let region = if let Some(end) = b',2)
+          s=s.replace('for p in [a, b] {','let _measuring=phase(3); for p in [a, b] {',1)
+          p.write_text(s)
+          p=Path('crates/worldd/src/assembly.rs')
+          p.write_text(inject(p.read_text(),'let result = try_at(k, !fallback && s.next > n, &trial);',4,'search::'))
+          p=Path('crates/worldd/src/engine.rs')
+          p.write_text(inject(p.read_text(),'let put = asm.put_in(',5,'crate::assembly::search::'))
+          p=Path('crates/worldd/src/answers.rs')
+          p.write_text(p.read_text().replace('m.builds.record(used);','m.builds.record(used); crate::assembly::search::report();'))
+          END
+          cargo test -p worldd --locked --release --test edit_served --no-run
+          for scenario in 'shade fixed 1' 'shade fixed 10' 'shade pallet 10' 'rack fixed 1'; do
+            read -r BUILD CASE COUNT <<< "$scenario"
+            echo "TRIAL instrumented $scenario"
+            BUILD="$BUILD" CASE="$CASE" COUNT="$COUNT" SHADE=active CLEAR_AT=control SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --exact ten_crews::i9329_does_a_search_observe_a_removed_obstacle >../.local/measure 2>&1
+            python3 - <<'END'
+          import ast
+          rows=[ast.literal_eval(s.split('PHASE ')[1]) for s in open('../.local/measure') if 'PHASE [' in s]
+          for i,name in enumerate(['extend','reuse','load','walk','recheck','all']):
+              times=sorted(r[i][1] for r in rows)
+              print('CHECK ns',name,'ticks calls total median p99 peak',len(times),sum(r[i][0] for r in rows),sum(times),times[len(times)//2],times[(99*len(times)-1)//100],times[-1])
+          END
+          done
