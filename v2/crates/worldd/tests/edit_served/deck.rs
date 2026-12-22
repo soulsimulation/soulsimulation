@@ -2446,6 +2446,7 @@ fn i9400_bearing() {
     let c = k.crew(2, &[3]);
     let got = k.act(2, "part:take", c, j);
     k.ok(got, "a 2x4 taken");
+    if std::env::var_os("SETTLE").is_some(){pass(&k.w,Duration::from_secs(2));}
     let FROM=std::env::var("CASE").unwrap().parse::<i64>().unwrap_or(2300);
     k.walk(
         &[
@@ -2479,7 +2480,20 @@ fn i9400_bearing() {
             println!("PAUSE {} {:?}",world_tick(&k.w),node_samples(&k.w,c).last());
         }
 
-        let socket=k.w.dir.with_file_name("s");
+        let mut socket=k.w.dir.with_file_name("s");
+        let restart=std::env::var_os("RESTART").is_some();
+        if restart{
+            k.hands.clear();
+            k._s.child.kill().unwrap(); k._s.child.wait().unwrap();
+            CLOCKS.lock().unwrap().remove(&k.w.dir);
+            let saved=world_tick(&k.w);
+            socket=k.w.dir.with_file_name("r");
+            k._s=super::deck_kinds::member_part::restart_on_time(&k.w,saved);
+            k._s.line("listening ",120);
+            k.hands.push(Hand::new(&socket,&k.w,k.w.souls[0]));
+            k.hands[0].sequence=910;
+            println!("RESTART {saved}");
+        }
         if x>0{
             let node=high[usize::from(x>=7000)];
             let mut to=Value::Array(vec![]);
@@ -2494,7 +2508,25 @@ fn i9400_bearing() {
                 println!("AFTER {row:?}");
             }
             let op=Op::Set{node:Ref::Node(node),field:import_eden::F_SOLIDS,to};
-            let got=super::member_bay::try_edit_from(&k.w,&socket,creator(0xe3),200,&[op],true);
+            let mut ops=vec![op];
+            if std::env::var_os("ALT").is_some(){
+                let node=high[0];
+                let (copy,_)=served_copy(&k.w);
+                let tree=copy.tree();let gh=tree.handle(k.w.ground).unwrap();
+                let lf=sim::ground::scene::xform_to(tree,tree.handle(node).unwrap(),gh).unwrap();
+                let rt=sim::ground::scene::xform_to(tree,tree.handle(high[1]).unwrap(),gh).unwrap();
+                let mut fields=tree.node(tree.handle(node).unwrap()).unwrap().fields()[&import_eden::F_SOLIDS].clone();
+                let Value::Array(rows)=&mut fields else{panic!()};
+                let Value::Array(mut other)=rows[0].clone() else{panic!()};
+                let target=rt.pos.minus(lf.pos).unwrap();
+                let x=lf.rot.rotate(Vec3::new(1000000,0,0)).unwrap();
+                let z=lf.rot.rotate(Vec3::new(0,0,1000000)).unwrap();
+                let along=|e:Vec3|(target.x*e.x+target.z*e.z)/1000000000;
+                other[0]=int(along(x));other[1]=int(along(z));
+                rows.push(Value::Array(other));
+                ops.push(Op::Set{node:Ref::Node(node),field:import_eden::F_SOLIDS,to:fields});
+            }
+            let got=super::member_bay::try_edit_from(&k.w,&socket,creator(0xe3),200,&ops,true);
             println!("EDIT {case} {} {got:?}",world_tick(&k.w));
             if std::env::var_os("UNDO").is_some()&&got.kind==1{
                 let author=creator(0xe3);
@@ -2519,7 +2551,7 @@ fn i9400_bearing() {
             k.hands[0].walk_to(k.w.ground,Bay::at(1020,dz+1970));
             println!("EXIT {:?}",socket_end(&mut k.hands[0].s));
         }
-        pass(&k.w,Duration::from_secs(14));
+        pass(&k.w,Duration::from_secs(if restart{4}else{14}));
         audit9400(&k.w,c,j,&high,false);
         println!("FINAL {:?}",where_is(&k.w,j));
     }
@@ -2568,6 +2600,7 @@ pub(super) fn audit9400(w:&Seeded,c:Id,j:Id,high:&[Id],sheet:bool){
                 let at=xf.point(a.middle()).unwrap();
                 let (frame,local)=feet.get(&a.body).copied().unwrap_or((w.ground,Vec3::ZERO));
                 let f=if frame==w.ground{local}else{sim::ground::scene::xform_to(tree,tree.handle(frame).unwrap(),world).unwrap().point(local).unwrap()};
+                if (980..=990).contains(tick){ println!("LIFT {tick} {} {f:?} {at:?}",a.body.counter()); }
                 (a.body.counter(),(i128::from(f.x-at.x).pow(2)+i128::from(f.z-at.z).pow(2)).isqrt(),at.y-f.y)
             }).collect::<Vec<_>>();
             println!("BEAR {tick} {} {} {} {} {} {:?} {:?} {:?} {}",xf.pos.x-testworld::SITE_X*1000,bottom,xf.pos.z-testworld::YARD_Z*1000,h.phase,grips.len(),contact(914000),contact(914500),grips,material.len());
