@@ -6034,6 +6034,26 @@ impl Clock {
                 .closing(self.replica.tree(), &|t, parent| {
                     self.closed.holds(t, parent)
                 });
+                if self.engine.as_ref().is_some_and(|e|e.active_loads()) && std::env::var("PROBE").is_ok_and(|v|v.starts_with("busy") || v=="held") {
+                   for probe in [false,true] {
+                     let mut costs=vec![];
+                     let mut geometry=false;
+                     for _ in 0..101 {
+                        let mut copy=self.replica.frozen();
+                        let mut mint=reserved.clone();
+                        let start=std::time::Instant::now();
+                        let result=sim::edit::commit_guarded_classes_with(&mut copy,&mut mint,&c,current.as_deref().unwrap_or(&souls),now,structure,
+                           current_classes.as_ref().unwrap_or(&classes),&self.timed,|live,effects|{
+                           geometry=engine::changes_material(effects);
+                           if probe {outside_carries(self.engine.as_ref(),live,effects)}else{Ok(())}
+                        });
+                        costs.push(start.elapsed().as_nanos());
+                        let _ = std::hint::black_box(result);
+                     }
+                     costs.sort();
+                     eprintln!("COMMIT-COST probe={probe} newMaterial={geometry} p50={} p95={} max={}",costs[50],costs[95],costs[100]);
+                   }
+                }
                 let mut commit = || {
                     sim::edit::commit_guarded_classes_with(
                         &mut self.replica,

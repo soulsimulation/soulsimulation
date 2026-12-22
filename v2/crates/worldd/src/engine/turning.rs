@@ -1097,6 +1097,19 @@ pub(crate) mod support_tests {
             preview
                 .commit(&e.header, &part(&e.header, &effects), &rules)
                 .unwrap();
+            if effects.iter().any(|eff|matches!(&eff.body,Body::Changes(cs) if matches!(cs[0].change,Change::Reparent{..}))){
+               let mut values=vec![];
+               for _ in 0..1001 {
+                 let start=std::time::Instant::now();
+                 let mut copy=tree.frozen();
+                 copy.commit(&e.header,&part(&e.header,&effects),&rules).unwrap();
+                 let outcome=e.clear_of_loads(tree,&copy,&effects);
+                 values.push(start.elapsed().as_nanos());
+                 let _=std::hint::black_box(outcome);
+               }
+               values.sort();
+               println!("SUBTREE effects={} p50={} p95={} max={}",effects.len(),values[500],values[950],values[1000]);
+            }
             let clear = e.clear_of_loads(tree, &preview, &effects);
             (preview, clear)
         };
