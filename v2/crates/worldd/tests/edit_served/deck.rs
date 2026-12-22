@@ -2483,10 +2483,11 @@ fn i9400_bearing() {
         let mut socket=k.w.dir.with_file_name("s");
         let restart=std::env::var_os("RESTART").is_some();
         if restart{
+            let saved=world_tick(&k.w);
             k.hands.clear();
             k._s.child.kill().unwrap(); k._s.child.wait().unwrap();
             CLOCKS.lock().unwrap().remove(&k.w.dir);
-            let saved=world_tick(&k.w);
+
             socket=k.w.dir.with_file_name("r");
             k._s=super::deck_kinds::member_part::restart_on_time(&k.w,saved);
             k._s.line("listening ",120);

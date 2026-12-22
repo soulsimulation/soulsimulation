@@ -11,6 +11,8 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
       CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: 'true'
+      MEASURE: '1'
     defaults:
       run:
         working-directory: v2
@@ -24,10 +26,10 @@ jobs:
           set -eu
           status=0
 
-          cargo test --locked -p worldd --test edit_served --no-run
-          for mode in 'POST=7000 STOP=1' 'POST=7000 STOP=1 ALT=1 UNDO=1' 'POST=6000 STOP=1' 'POST=7000 STOP=1 KEEP=1' 'POST=0 SETTLE=1' 'POST=7000 STOP=1 RESTART=1'
+          cargo test --release --locked -p worldd --test edit_served --no-run
+          for mode in 'POST=7000 STOP=1' 'POST=7000 STOP=1 ALT=1 UNDO=1' 'POST=6000 STOP=1' 'POST=7000 STOP=1 KEEP=1' 'POST=7000 STOP=1 RESTART=1' 'POST=7000 STOP=1 RESTART=1 ALT=1' 'POST=6000 STOP=1 RESTART=1' 'POST=7000 STOP=1 RESTART=1 KEEP=1'
           do
             echo "TRIAL $mode"
-            env $mode CASE=east timeout 100s cargo test --locked -p worldd --test edit_served -- --nocapture i9400_bearing || status=$?
+            env $mode CASE=east timeout 100s cargo test --release --locked -p worldd --test edit_served -- --nocapture i9400_bearing || status=$?
           done
           exit "$status"
