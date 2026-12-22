@@ -5000,6 +5000,77 @@ impl Assembly {
                             feed_block(tree, to, things(), &|fixed| meets(why, fixed))
                         };
                         let brought = crate::engine::steps::member_parent(tree, activity).is_some();
+                        // Counterfactuals for the first joist only. No changes to
+                        // the crew, planner, turns or actual search in this probe.
+                        let study = (end.0.x - 37_000_000).abs() < 3_500_000
+                            && (end.0.z + 38_000_000).abs() < 3_000_000;
+                        let time = now / 50_000;
+                        if study {
+                            thread_local! {static REPORTED: std::cell::RefCell<std::collections::BTreeSet<(i64,i64,i64,usize)>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };}
+                            let fresh = REPORTED.with(|v| {
+                                v.borrow_mut().insert((
+                                    time / 100,
+                                    from.0.x / 1000,
+                                    from.0.z / 1000,
+                                    things().len(),
+                                ))
+                            });
+                            if fresh {
+                                eprintln!(
+                                    "CHECK actual {time} {} {} hands {:?} slot {:?} crew {:?} straight {} feed {}",
+                                    show(activity),
+                                    show(part),
+                                    from,
+                                    end,
+                                    judged
+                                        .iter()
+                                        .map(|c| (show(c.body), c.feet))
+                                        .collect::<Vec<_>>(),
+                                    r.name,
+                                    why.name
+                                );
+                                for sign in [-1, 1] {
+                                    let Some((q, _, _)) = starts_along(from.0, end, feed)
+                                        .find(|(_, s, _)| *s == sign)
+                                    else {
+                                        continue;
+                                    };
+                                    let p = Vec3::new(q.x, from.0.y, q.z);
+                                    let at = (p, end.1);
+                                    let via = (Vec3::new(p.x, end.0.y, p.z), end.1);
+                                    let Ok(crew) = carriers_at(&judged, from, at) else {
+                                        eprintln!("CHECK no pose {time} {sign}");
+                                        continue;
+                                    };
+                                    let sweep = [
+                                        (feed.clear)(tree, at, via).is_ok(),
+                                        (feed.clear)(tree, via, end).is_ok(),
+                                    ];
+                                    let footing: Vec<_> = crew
+                                        .iter()
+                                        .map(|c| (feed.walk)(tree, c.body, c.feet, c.feet))
+                                        .collect();
+                                    let direct: Vec<_> = crew
+                                        .iter()
+                                        .zip(&judged)
+                                        .map(|(c, was)| (feed.walk)(tree, c.body, was.feet, c.feet))
+                                        .collect();
+                                    let bearing = [at, via, end].map(|p| (feed.bears)(tree, p));
+                                    let mut stopped = None;
+                                    let verdict =
+                                        fed_stating(tree, &crew, at, end, feed, &mut stopped)
+                                            .map(|_| "ok")
+                                            .unwrap_or_else(|r| r.name);
+                                    let met = stopped
+                                        .as_ref()
+                                        .and_then(|u| met_among(things(), &|fx| meets(u, fx)))
+                                        .map(|(id, m)| (show(id), m));
+                                    eprintln!(
+                                        "CHECK ends {time} {sign} {p:?} sweep {sweep:?} feet {footing:?} line {direct:?} bears {bearing:?} feed {verdict} met {met:?}"
+                                    );
+                                }
+                            }
+                        }
                         let feeds = &mut self.feeds;
                         let place = std::cell::OnceCell::new();
                         let mut whence = || {
@@ -5014,6 +5085,9 @@ impl Assembly {
                                 along.iter().copied().chain(about).collect()
                             };
                             let try_at = |[x, z]: [i64; 2], _: bool, tried: &Tried| {
+                                if study && along.contains(&[x, z]) {
+                                    eprintln!("CHECK tried {time} {x} {z}");
+                                }
                                 let p = Vec3::new(x, from.0.y, z);
                                 let at = (p, end.1);
                                 let crew = carriers_at(&judged, from, at).ok()?;
@@ -5103,6 +5177,9 @@ impl Assembly {
                             return Err(refusal(SEARCHING, show(activity)));
                         };
                         // Where it would work comes first: a refusal's detail is cut short where it is long.
+                        if study {
+                            eprintln!("CHECK selected {time} {place:?}");
+                        }
                         let whence = match place {
                             Some((p, front)) => {
                                 if let (Some(slot), Some(members)) = (slot, acts.members(activity))
