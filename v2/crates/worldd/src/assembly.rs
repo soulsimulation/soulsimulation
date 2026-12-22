@@ -5932,7 +5932,7 @@ impl Assembly {
                 let until = s
                     .taken
                     .iter()
-                    .filter(|(id, _, t, _)| !holding.contains(id) && *t >= from)
+                    .filter(|(id, _, t, _)| !holding.contains(id) && *t >= from && *t > s.checked.0)
                     .map(|v| v.2)
                     .min()
                     .unwrap_or(s.due);
@@ -10987,6 +10987,54 @@ mod tests {
     /// The stuck put's span and feet, and how far out its front is stepped (the second of the diagnosis's starts: its
     /// back is clear of the cut already, so only the front walks).
     const STUCK: (i64, [i64; 2], i64) = (1_870_000, [906_000, 960_000], 955_000);
+
+    #[test]
+    fn i9408_needing_the_top_follows_actual_grips_in_each_direction() {
+        let mut w = PutWorld::new();
+        w.put(STUCK.0, STUCK.1).unwrap();
+        let key = w.crew;
+        let [a, b] = w.bodies;
+        let c = w.stranger;
+        let tick = sim::activity::carry::HOIST_TICK;
+        let at = |k: i64| k * tick;
+        let point = |k: i64| (Vec3::new((k - 2) * 1000, 0, 0), Quat::IDENTITY);
+        let s = w.asm.setting.get_mut(&key).unwrap();
+        s.t0 = 0;
+        s.start = point(2);
+        s.pre = None;
+        s.via = Some((point(2), at(2)));
+        s.due = at(10);
+        s.end = point(10);
+        s.checked = (at(2), point(2));
+        s.fed = vec![(a, at(4))];
+        s.taken = vec![(c, Vec3::ZERO, at(7), Some(at(9)))];
+        // Full before the drop, sole until the first attempted take.
+        let span = |from, to| Some([point(from), point(to)]);
+        let team = std::collections::BTreeSet::from([a, b]);
+        let one = std::collections::BTreeSet::from([b]);
+        let two = std::collections::BTreeSet::from([b, c]);
+        assert_eq!(w.asm.bearing_span(key, &team, 2), span(4, 7));
+        assert_eq!(w.asm.keeping_hands(key, at(4), team.clone()), Some(1));
+        // An attempted handoff does not grant a grip in the next sample.
+        w.asm.setting.get_mut(&key).unwrap().checked = (at(7), point(7));
+        assert_eq!(w.asm.bearing_span(key, &one, 2), span(7, 10));
+        assert_eq!(w.asm.bearing_span(key, &two, 2), span(9, 10));
+        assert_eq!(w.asm.keeping_hands(key, at(8), one.clone()), Some(1));
+        assert_eq!(w.asm.keeping_hands(key, at(8), two.clone()), Some(2));
+        assert_eq!(w.asm.keeping_hands(key, at(9), two.clone()), Some(1));
+        // Return from sample eight. The receiver drops below seven.
+        // The original carrier tries again on three, strictly below four.
+        let mut s = w.asm.setting.remove(&key).unwrap();
+        s.checked = (at(12), point(8));
+        w.asm.returning.insert(key, (s, at(20), point(8), at(12)));
+        assert_eq!(w.asm.bearing_span(key, &two, 2), span(6, 3));
+        assert_eq!(w.asm.keeping_hands(key, at(14), two), Some(1));
+        assert_eq!(w.asm.keeping_hands(key, at(17), one.clone()), Some(1));
+        assert_eq!(w.asm.keeping_hands(key, at(17), team.clone()), Some(2));
+        w.asm.returning.get_mut(&key).unwrap().0.checked = (at(17), point(3));
+        assert_eq!(w.asm.bearing_span(key, &one, 2), span(3, 2));
+        assert_eq!(w.asm.bearing_span(key, &team, 2), None);
+    }
 
     #[test]
     fn i9363_a_stale_or_interrupted_passage_cannot_hold_up_a_pickup() {
