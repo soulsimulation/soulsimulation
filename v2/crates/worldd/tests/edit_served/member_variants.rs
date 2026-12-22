@@ -811,6 +811,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         .enumerate()
         .map(|(k, l)| (ids[&(k as u64 + 2)], l.as_str()))
         .collect();
+    let mut last_poses = BTreeMap::new();
     let mut cloth = None;
     let mut crews: BTreeMap<Id, String> = BTreeMap::new();
     let mut busy = true;
@@ -871,6 +872,21 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                 copy.apply(&part).unwrap();
             }
             let t = copy.tree();
+            for (&id,&label) in &staged {
+                if !(label.starts_with("frame_") || label.starts_with("beam_")) {continue;}
+                let v=sim::ground::scene::xform_to(t,t.handle(id).unwrap(),t.handle(w.ground).unwrap()).or_else(|_| held_unstuck::carried_pose(t,id,w.ground)).unwrap();
+                if let Some(parent)=t.node(t.handle(id).unwrap()).unwrap().parent()
+                    && let Some(node)=t.handle(parent).and_then(|h|t.node(h))
+                    && let Some(h)=node.fields().get(&sim::activity::carry::grips::F_GRIPS).and_then(sim::activity::carry::grips::Holds::read)
+                    && h.load==id && label.starts_with("beam_") {
+                    let count=replica::activity::Node::from_fields(node.fields()).unwrap().members.len();
+                    println!("SUPPORT {tag} {} {label} {} {count} {}",tick-row.from,h.phase,h.holds.len());
+                }
+                if last_poses.insert(id,(v.pos,v.rot))!=Some((v.pos,v.rot)) {
+                    let [a,b,c,d]=v.rot.parts();
+                    println!("POSE {tag} {} {label} {} {} {} {a} {b} {c} {d}",tick-row.from,v.pos.x-x*1000,v.pos.y,v.pos.z-z*1000);
+                }
+            }
             for e in &part.effects {
                 for ev in e.events.iter().flatten() {
                     match ev.name.as_str() {
