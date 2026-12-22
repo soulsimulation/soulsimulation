@@ -1676,10 +1676,20 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                                 }
                             });
                         assert_eq!(first_move, Some(w.ground), "the joist is safely down");
-                        let replies=log.iter().filter_map(|p|p.rest.get(&answers::ANSWERED)).filter_map(|v|match v {Value::Array(rows)=>Some(rows),_=>None}).flatten().filter(|v|{
-                            let Value::Map(row)=v else{return false};
-                            row.get(&3)==Some(&leave.intent.to_value()) && matches!(row.get(&4),Some(Value::Bytes(b)) if !answers::is_progress(b))
-                        }).count();
+                        let replies = log
+                            .iter()
+                            .filter_map(|p| p.rest.get(&answers::ANSWERED))
+                            .filter_map(|v| match v {
+                                Value::Array(rows) => Some(rows),
+                                _ => None,
+                            })
+                            .flatten()
+                            .filter(|v| {
+                                let Value::Map(row) = v else { return false };
+                                row.get(&3) == Some(&leave.intent.to_value())
+                                    && matches!(row.get(&4), Some(Value::Bytes(b)) if !answers::is_progress(b))
+                            })
+                            .count();
                         assert_eq!(replies, 1, "a single final receipt after the restart");
                         return blocked_by.expect("blocked").1;
                     }
