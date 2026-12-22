@@ -275,7 +275,8 @@ impl Yard {
     }
 
     /// The Souls `ks` leave the take-down; both are out, and answered so, within a minute.
-    fn leave(&mut self, ks: &[usize], crew: Id, beam: Id) {
+    fn leave(&mut self, ks: &[usize], crew: Id, beam: Id, restart: bool) {
+        use worldd::engine::steps::pending_member_leave_answers;
         let (mut view, _) = served_copy(&self.w);
         let cursor = logged_all(&self.w).len();
         let mut feet: BTreeMap<_, _> = who(&self.w, crew)
@@ -291,18 +292,74 @@ impl Yard {
             let there = who(&y.w, y.apart);
             ks.iter().all(|k| !there.contains(&y.bodies[*k]))
         };
-        while !out(self) {
-            assert!(
-                world_since(&self.w, asked) < Duration::from_secs(60),
-                "Souls {ks:?} (from 0) out of the take-down:{}",
-                self.seen()
+        pass(&self.w, Duration::from_millis(100));
+        let pending = pending_member_leave_answers(served_copy(&self.w).0.tree());
+        for &k in ks {
+            let ask = pending
+                .iter()
+                .find(|a| a.body == self.bodies[k])
+                .expect("pending until supported");
+            assert_eq!(ask.request.sequence, self.hands[k].sequence);
+            assert_eq!(
+                ask.request.actor,
+                replica::effects::Actor::Soul(self.hands[k].soul)
             );
-            pass(&self.w, Duration::from_secs(1));
+            assert_eq!(socket_read(&mut self.hands[k].s).kind, 3);
         }
-        println!("{ks:?} out after {:?}", world_since(&self.w, asked));
-        for k in ks {
-            let got = socket_end(&mut self.hands[*k].s);
-            assert_eq!(got.kind, 1, "Soul {} left: {got:?}", k + 1);
+        if restart {
+            let tick = world_tick(&self.w);
+            self._s.child.kill().unwrap();
+            self._s.child.wait().unwrap();
+            self._s = super::deck_kinds::member_part::restart_on_time(&self.w, tick);
+            self._s.line("listening ", 120);
+            let until = std::time::Instant::now() + Duration::from_secs(60);
+            while !out(self) {
+                assert!(
+                    std::time::Instant::now() < until,
+                    "departure after restart: {}",
+                    self.seen()
+                );
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            self._s.child.kill().unwrap();
+            self._s.child.wait().unwrap();
+        } else {
+            while !out(self) {
+                assert!(
+                    world_since(&self.w, asked) < Duration::from_secs(60),
+                    "Souls {ks:?} (from 0) out of the take-down:{}",
+                    self.seen()
+                );
+                pass(&self.w, Duration::from_secs(1));
+            }
+            println!("{ks:?} out after {:?}", world_since(&self.w, asked));
+            for k in ks {
+                let got = socket_end(&mut self.hands[*k].s);
+                assert_eq!(got.kind, 1, "Soul {} left: {got:?}", k + 1);
+            }
+        }
+        assert!(pending_member_leave_answers(served_copy(&self.w).0.tree()).is_empty());
+        let log = logged_all(&self.w);
+        for leave in &pending {
+            let finals: Vec<_> = log
+                .iter()
+                .flat_map(|row| match row.rest.get(&answers::ANSWERED) {
+                    Some(Value::Array(v)) => v.as_slice(),
+                    _ => &[],
+                })
+                .filter_map(|r| {
+                    let Value::Map(fields) = r else { return None };
+                    if fields.get(&3) != Some(&leave.intent.to_value()) {
+                        return None;
+                    }
+                    let Value::Bytes(bytes) = &fields[&4] else {
+                        panic!("answer bytes")
+                    };
+                    (!answers::is_progress(bytes))
+                        .then(|| read_answer(&decode(bytes).unwrap().value).kind)
+                })
+                .collect();
+            assert_eq!(finals, vec![1], "one final leave answer");
         }
 
         // #9340: check every sample while the load still needs its crew.
@@ -311,7 +368,7 @@ impl Yard {
         let mut landed = false;
         let mut most = 0;
         let mut samples = 0;
-        for row in &logged_all(&self.w)[cursor..] {
+        for row in &log[cursor..] {
             if !row.effects.is_empty() {
                 view.apply(row).unwrap();
             }
@@ -344,7 +401,7 @@ impl Yard {
                     "{} left before rest at {tick:?}",
                     show(id)
                 );
-                let grip = held.of(id).expect("still holding").at;
+                let grip = held.of(id).expect("still holding").middle();
                 let local = slot
                     .position
                     .plus(slot.orientation.rotate(grip).unwrap())
@@ -357,8 +414,9 @@ impl Yard {
                 let reach = (i128::from(d.x).pow(2) + i128::from(d.z).pow(2)).isqrt();
                 assert!(
                     reach <= i128::from(sim::activity::carry::GRIP_REACH),
-                    "{} {reach} µm to grip at {tick:?} feet {at:?} grip {target:?}",
-                    show(id)
+                    "{} {reach} µm to grip at {tick:?} feet {at:?} grip {target:?}, phase {}",
+                    show(id),
+                    held.phase
                 );
                 most = most.max(reach);
             }
@@ -522,7 +580,7 @@ fn i7793_two_who_carry_a_beam_out_leave_and_one_who_holds_is_told_its_leave_goes
     // The second beam in its crew's hands, on the far side of the holders from where it lay.
     let (beam, crew, ks) = y.in_hands(1);
     println!("the leaves of {ks:?}:{}", y.seen());
-    y.leave(&ks, crew, beam);
+    y.leave(&ks, crew, beam, false);
     pass(&y.w, Duration::from_secs(3));
     let (on, _, p) = where_is(&y.w, beam);
     println!("the beam under {:?} at {p:?}:{}", on.map(show), y.seen());
@@ -579,7 +637,7 @@ fn i7793_a_beam_whose_ground_is_taken_comes_down_once_it_is_clear_and_its_crew_c
     let mut y = Yard::prepare("take-apart-still-taken", BeforeJoining::CoveredPile);
     let (beam, crew, ks) = y.in_hands(0);
     let block = y.covered(beam, crew);
-    y.leave(&ks, crew, beam);
+    y.leave(&ks, crew, beam, false);
     pass(&y.w, Duration::from_secs(3));
     let on = where_is(&y.w, beam).0;
     assert_eq!(on, Some(y.w.ground), "the beam is down:{}", y.seen());
@@ -711,4 +769,16 @@ fn i7793_both_carriers_face_their_holds_on_returning_a_beam() {
     assert_eq!(pos, *lay);
     assert_eq!(joints_at(&y.w, beam), 0);
     super::member_variants::held_turn(&y.w, beam, crew);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn i9340_one_carrier_leaves_after_a_restart_while_the_original_pile_is_blocked() {
+    let mut y = Yard::prepare("take-apart-pending-leave", BeforeJoining::CoveredPile);
+    let (beam, crew, ks) = y.in_hands(0);
+    let block = y.covered(beam, crew);
+    y.leave(&ks[..1], crew, beam, true);
+    assert_eq!(where_is(&y.w, block).0, Some(y.w.ground));
+    assert_eq!(where_is(&y.w, beam).0, Some(y.w.ground));
+    assert!(who(&y.w, y.apart).contains(&y.bodies[ks[1]]));
 }

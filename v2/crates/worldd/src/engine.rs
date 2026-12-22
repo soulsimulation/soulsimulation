@@ -698,6 +698,14 @@ impl sim::controller::Joint for CarryJoint<'_> {
             };
         }
         let apart = carry.stretched(f, k) || carry.side_apart(f, k, &sides).is_some();
+        // A departure is still carried. Check the proposed feet and
+        // grip points before admitting either body or their load.
+        if let Some(walk) = e.leave_walks.get(&key)
+            && e.kept_leaves.contains(&walk.intent)
+            && (apart || !walk.reached(carry, f, k, &stands))
+        {
+            return false;
+        }
         // A temporary body obstruction holds the entire step, without staging a sample or
         // breaking the grip. The load stands through a break-off, but the bodies still need room.
         let sample = (!apart).then(|| {
@@ -7695,6 +7703,15 @@ impl Engine {
             if let Some(floor) = floor {
                 carry.load = carry.load.at_height(here.0.y, floor);
             }
+            // A pending withdrawal leave still has two real joined
+            // carriers. Keep their actual offset and restart only the walk
+            // to a safe rest. An incomplete crew uses normal #7270 recovery.
+            if let Some(floor) = floor
+                && self.resume_withdrawal(tr, c, slots, &mut carry, (here, floor), now)
+            {
+                self.carries.insert(activity, carry);
+                continue;
+            }
             let why = "souls:world-restarted";
             // #7259: never onto a body outside the crew: kept held while one stands there.
             let world = (now, Actor::World, Cause::World);
@@ -8066,6 +8083,17 @@ impl Engine {
                 }
             }
             for (a, said, way) in blocked {
+                // A new solid can invalidate a pending departure's route.
+                // Stop its walk with its grips intact. A different approach
+                // must be checked from the last accepted pose.
+                if let Some(walk) = self.leave_walks.get_mut(&a)
+                    && self.kept_leaves.contains(&walk.intent)
+                {
+                    walk.goal = None;
+                    walk.since = now;
+                    self.lay_ways.remove(&a);
+                    continue;
+                }
                 let Some(carry) = self.carries.remove(&a) else {
                     continue;
                 };
