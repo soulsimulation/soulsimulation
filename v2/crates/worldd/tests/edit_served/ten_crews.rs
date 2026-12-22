@@ -238,6 +238,7 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
     let changed = std::env::var("EDITING").as_deref() == Ok("yes");
     let mut edits = 0u64;
     let mut remote = None;
+    let mut downs = vec![None; crews];
     let mut set = None;
     while world_since(&w, from) < Duration::from_secs(150) {
         if changed
@@ -349,6 +350,7 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                             }
                             if phase.as_str() == "souls:set-down" {
                                 set.get_or_insert(tick);
+                                downs[n].get_or_insert(tick);
                             }
                             match phase.as_str() {
                                 "souls:lifted" => {
@@ -432,9 +434,7 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
             }
         }
         if seat.is_some()
-            || (!after
-                && (if idle { set.is_some() } else { done.is_some() })
-                && waits.iter().all(Option::is_some))
+            || (!after && (downs.iter().all(Option::is_some)) && waits.iter().all(Option::is_some))
         {
             break;
         }
@@ -471,6 +471,15 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
         .iter()
         .map(|id| id.map(replica::world_model::show))
         .collect();
+    for i in 0..crews {
+        eprintln!(
+            "CHECK crew {i} {} {} {} {}",
+            crew_names[i].as_deref().unwrap_or("none"),
+            lifted[i].unwrap_or(-1),
+            lifted[i].zip(waits[i]).map_or(-1, |(a, b)| a + b),
+            downs[i].unwrap_or(-1)
+        );
+    }
     let mut previous = None;
     loop {
         let line = server.line("worldd: test turns ", 10);

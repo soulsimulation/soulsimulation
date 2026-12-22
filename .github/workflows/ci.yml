@@ -36,31 +36,39 @@ jobs:
           from pathlib import Path
           p=Path('crates/worldd/src/assembly.rs')
           s=p.read_text()
-          s+=r"""
-          thread_local! {
-              static EFFORT:std::cell::Cell<(i64,[usize;3])> = const{std::cell::Cell::new((0,[0;3]))};
+          key='let stood = sought.stood.clone();'
+          assert s.count(key)==1
+          s=s.replace(key,r"""
+          if let Some(s)=searches.get(&activity)
+              && s.found.is_some()
+              && s.sought.same(&sought)
+              && (s.sought.from!=sought.from || s.sought.end!=sought.end || s.sought.carriers!=sought.carriers || s.sought.stood!=sought.stood) {
+              let a=&s.sought;
+              let b=&sought;
+              let diff=|a:&[Carrier],b:&[Carrier]|a.iter().zip(b).map(|(a,b)|[b.feet.x-a.feet.x,b.feet.y-a.feet.y,b.feet.z-a.feet.z]).collect::<Vec<_>>();
+              eprintln!("CHECK posture {} {} n={} from={} end={} judged={:?} stood={:?}",now/50_000,replica::world_model::show(activity),s.next,a.from==b.from,a.end==b.end,diff(&a.carriers,&b.carriers),diff(&a.stood,&b.stood));
+              if a.from!=b.from || a.end!=b.end {
+                  eprintln!("CHECK poses {:?} {:?} {:?} {:?}",a.from,b.from,a.end,b.end);
+              }
           }
-          fn count_checks(d:i64,k:usize){
-              EFFORT.with(|e|{let (_,mut c)=e.get(); c[k]+=1;e.set((d,c));});
+          """+key)
+          key='let t = &self.turns;'
+          assert s.count(key)==1
+          s=s.replace(key,key+r"""
+          if t.now==Some(now) && let Some(id)=t.whose {
+              eprintln!("CHECK debit {} {} {} {}",now/50_000,replica::world_model::show(id),TRIES-t.left,t.waits.values().filter(|&&v|v==t.tick).count());
           }
-          pub(crate) fn report_checks(t:i64) {
-              EFFORT.with(|e|{let (d,c)=e.take(); if c!=[0;3] {eprintln!("CHECK tried {t} {d} {} {} {}",c[0],c[1],c[2]);}});
-          }
-          """
-          for i,key in enumerate(['let try_at = |p, round: bool, t: &Tried| {','let try_at = |[x, z]: [i64; 2], _: bool, tried: &Tried| {','tried.more.set(FEED_JUDGED);']):
-              assert key in s
-              s=s.replace(key,key+f'count_checks(on_plan(from.0,end.0) as i64,{i});',1)
+          """)
           p.write_text(s)
-          p=Path('crates/worldd/src/answers.rs')
-          p.write_text(p.read_text().replace('m.builds.record(used);','m.builds.record(used); crate::assembly::report_checks(now/50_000);'))
           END
             cargo test -p worldd --locked --release --test edit_served --no-run
-            for arm in active still editing; do
+            for arm in active still; do
+              for COUNT in 1 10; do
               export SHADE=idle EDITING=no
               if [[ $arm == active ]];then export SHADE=active;fi
-              if [[ $arm == editing ]];then export EDITING=yes;fi
-              echo "TRIAL $rev $arm"
-              BUILD=shade COUNT=1 CASE=fixed CLEAR_AT=control SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --exact ten_crews::i9329_does_a_search_observe_a_removed_obstacle >../.local/measure 2>&1 || { grep -E '^(thread |error|assertion|CHECK edited |CHECK service)' ../.local/measure; exit 1; }
+              echo "TRIAL $rev $arm $COUNT"
+              BUILD=shade COUNT="$COUNT" CASE=fixed CLEAR_AT=control SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --exact ten_crews::i9329_does_a_search_observe_a_removed_obstacle >../.local/measure 2>&1 || { grep -E '^(thread |error|assertion|CHECK edited |CHECK service)' ../.local/measure; exit 1; }
               grep -E '^(SPREAD |CHECK |test result|thread |error)' ../.local/measure
+              done
             done
           done
