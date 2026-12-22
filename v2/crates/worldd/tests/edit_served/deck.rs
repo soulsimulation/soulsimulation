@@ -2580,12 +2580,9 @@ fn replay(k:&mut Bay,c:Id,j:Id){
         let mut max=measure(pos);
         let mut last=pos;
         let path=w.dir.with_file_name(format!("rc{idx}"));
-        let file=w.dir.with_file_name("clock-step");
-        let epoch=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as i64;
-        std::fs::write(&file,((t as i64+1)*TICK_US-epoch).to_string()).unwrap();
-        let mut s=serve_env(w,&path,None,&[("WORLDD_TEST_CLOCK_STEP",file.to_str().unwrap())]);
+        let mut s=serve_clocked(w,&path);
         s.line("listening ",120);
-        std::thread::sleep(Duration::from_secs(1));
+        pass(w,Duration::from_secs(1));
         let wait=logged_all(w).into_iter().skip(first).flat_map(|p|p.effects).flat_map(|e|e.events.into_iter().flatten()).filter(|e|e.name.as_str()=="souls:set-down-waiting").collect::<Vec<_>>();
         println!("WAIT {t} {pos:?} {feet:?} {wait:?}");
         assert!(!wait.is_empty());
@@ -2603,12 +2600,11 @@ fn replay(k:&mut Bay,c:Id,j:Id){
         let start=std::time::Instant::now();
         let mut released=false;
         while start.elapsed()<Duration::from_secs(9){
-            std::thread::sleep(Duration::from_millis(250));
+            pass(w,Duration::from_millis(250));
             if logged_all(w).iter().skip(first).flat_map(|p|&p.effects).flat_map(|e|e.events.iter().flatten()).any(|v|{
                 v.name.as_str()==GRIPS && v.fields.get(&1)==Some(&c.to_value()) && Holds::read(&Value::Map(v.fields.clone())).is_some_and(|g|g.phase=="souls:released")
             }){released=true;break;}
         }
-        s.child.kill().unwrap();s.child.wait().unwrap();
         let mut count=0;
         for part in logged_all(w).iter().skip(first){
             if !part.effects.is_empty(){copy.apply(part).unwrap();}
@@ -2642,6 +2638,9 @@ fn replay(k:&mut Bay,c:Id,j:Id){
         assert_eq!(props.len(),1);
         println!("BASE {case} {:?} {} {}",props[0].ring,props[0].y0,props[0].y1);
         assert_eq!(props[0].y1,pos.y);
+        let conflict=_before.hit_but(&props[0].ring,[0,pos.y],&[]);
+        println!("STATIC {case} {conflict:?}");
+        assert!(conflict.is_none());
         let short=xf.is_some_and(|p| {
             let corners=[[-914000i64,-19000],[914000,-19000],[914000,19000],[-914000,19000]].map(|[x,z]|{let r=p.point(Vec3::new(x,0,z)).unwrap();[r.x,r.z]});
             goal.y==1_902_000 && sim::activity::carry::borne_at_top(&f,goal.y,corners)
@@ -2668,6 +2667,34 @@ fn replay(k:&mut Bay,c:Id,j:Id){
             && worldd::assembly::out_of_reach(&[who],(goal,q)).is_ok();
         println!("REST {idx} {t} {} {} {} {} {} {} {max} {released} {balanced} {ok}",hand.body.counter(),pos.x-site,feet.x-site,goal.x-site,goal.z-pos.z,goal.y);
         if !ok || !actual {failed.push(t);}
+        let separation=|p:Vec3| ((i128::from(((p.x-site)-mirror()*1_748_000).abs().saturating_sub(50000).max(0)).pow(2)+i128::from((p.z-pos.z).abs().saturating_sub(50000).max(0)).pow(2)).isqrt());
+        for i in 0..w.souls.len(){
+            let b=body_of(w,w.souls[i]);
+            let (g,p)=body_on(w,b);
+            println!("PERSON {case} {i} {} {p:?} {}",g==w.ground,separation(p));
+            if g==w.ground{assert!(separation(p)>=280000);}
+        }
+        for i in 2..4{
+            let b=body_of(w,w.souls[i]);
+            let (g,p)=body_on(w,b);
+            let mut actor=Hand::new(&path,w,w.souls[i]);
+            actor.sequence=500;
+            let goal=Vec3::new(p.x,0,p.z+700000);
+            let before=logged_all(w).len();
+            actor.walk_to(g,goal);
+            let result=socket_end(&mut actor.s);
+            let mut minimum=separation(p);
+            for part in logged_all(w).into_iter().skip(before){
+                if let Some(Value::Array(rows))=part.rest.get(&answers::BODIES) {
+                    for (id,pose,_) in rows.iter().filter_map(worldd::bodies::read_row) {
+                        if id==b { minimum=minimum.min(separation(pose.position)); }
+                    }
+                }
+            }
+            println!("ROUTE {case} {i} {goal:?} {:?} {minimum} {result:?}",body_on(w,b).1);
+            assert!(minimum>=280000);
+        }
+        s.child.kill().unwrap();s.child.wait().unwrap();
     }
     assert!(failed.is_empty(),"unproved {failed:?}");
 }
