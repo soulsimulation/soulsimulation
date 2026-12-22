@@ -10969,7 +10969,7 @@ impl Clock {
     }
 
     fn tick(&mut self, n: i64, now: Micros) {
-        let on = self.measures.is_some();
+        let on = true;
         let mark = || on.then(measures::steady_us);
         let mut at = [None; measures::NPHASES + 1];
         at[0] = mark();
@@ -11481,6 +11481,7 @@ impl Clock {
             }
         }
         at[8] = mark();
+        eprintln!("DEPTH TICK {} {} {}",n,at[8].unwrap()-at[0].unwrap(),at[4].unwrap()-at[3].unwrap());
         if let Some(m) = &self.measures {
             // The Souls embodied now, for `health.json` (the home page's count, 26 Nov): off the tick's phases.
             m.souls(self.life.as_ref().map(|l| l.life.embodied().count()));
