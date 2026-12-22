@@ -6778,9 +6778,11 @@ impl Engine {
         if in_way.is_empty() && borne {
             places.push(None);
         }
+        let query = |f: &Fixed, old:bool| {
         let mut bends = BTreeMap::new();
-        let asides = fixed
+        let asides = Some(f)
             .and_then(|f| {
+                if old {return carry.clear_asides(here, f,bodies,rests,PROBE_PLACES).ok();}
                 // The leave can be judged before it has removed the old hand.
                 // A later retry sees the actual remaining assignments instead.
                 let mut held = holds_on(tree, activity);
@@ -6804,7 +6806,7 @@ impl Engine {
                     .filter(|(_, (_, q))| matches!(q.parts(), [_, 0, _, 0]))
                 else {
                     return carry
-                        .clear_asides(here, &f, bodies, rests, PROBE_PLACES)
+                        .clear_asides(here, f, bodies, rests, PROBE_PLACES)
                         .ok();
                 };
                 let holder = self.offset_holder(tree, c, &carry, &h, start)?;
@@ -6832,7 +6834,7 @@ impl Engine {
                 carry
                     .around_body(
                         here,
-                        &f,
+                        f,
                         bodies,
                         check,
                         PROBE_PLACES,
@@ -6842,6 +6844,28 @@ impl Engine {
                     .ok()
             })
             .unwrap_or_default();
+
+            (asides,bends)
+        };
+        static BENCH:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
+        let (asides,bends)=fixed.as_ref().map(|f|{
+            if BENCH.fetch_add(1,std::sync::atomic::Ordering::Relaxed)<3 {
+                let mut elapsed=[Vec::new(),Vec::new()];
+                let mut counts=[0;2];
+                for i in 0..31 {
+                    for j in [i%2,1-i%2] {
+                        let t=std::time::Instant::now();
+                        let (a,b)=std::hint::black_box(query(f,j==0));
+                        elapsed[j].push(t.elapsed().as_nanos());
+                        counts[j]=a.len();
+                        drop(b);
+                    }
+                }
+                for times in &mut elapsed { times.sort_unstable(); }
+                eprintln!("COST why={why} active={:?} old/new places={counts:?} median_ns={}/{} p95_ns={}/{}",holds_on(tree,activity).map(|h|h.holds.len()),elapsed[0][15],elapsed[1][15],elapsed[0][29],elapsed[1][29]);
+            }
+            query(f,false)
+        }).unwrap_or_default();
         places.extend(asides.into_iter().map(Some));
         let now = by.0;
         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();
