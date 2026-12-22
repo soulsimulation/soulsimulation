@@ -7554,6 +7554,9 @@ impl Engine {
             if let Some(floor) = floor {
                 carry.load = carry.load.at_height(here.0.y, floor);
             }
+            if floor.is_some() {
+                carry.check_released_box(tr, &self.entries, here.1);
+            }
             let why = "souls:world-restarted";
             // #7259: never onto a body outside the crew: kept held while one stands there.
             let world = (now, Actor::World, Cause::World);
@@ -8023,7 +8026,10 @@ impl Engine {
                     .fixed
                     .get(&carry.ground)
                     .ok_or_else(|| refusal("carry-geometry", "ground unavailable"))
-                    .and_then(|(_, _, fixed, _)| carry.descent_at(fixed, now));
+                    .and_then(|(_, _, fixed, _)| {
+                        carry.check_box_current(tr)?;
+                        carry.descent_at(fixed, now)
+                    });
                 // A deeper descent may reach a body below the originally
                 // reserved path. Existing holders remain subject to the
                 // same independent map and body checks at the transfer.
@@ -11008,8 +11014,9 @@ impl Engine {
         let Some(carry) = self.carry_landings.get(&activity) else {
             return false;
         };
-        if fixed_seated(live, &self.loads, carry.ground)
-            .is_ok_and(|(fixed, _)| matches!(carry.descent_change(&fixed), Ok(0)))
+        if carry.check_box_current(live).is_ok()
+            && fixed_seated(live, &self.loads, carry.ground)
+                .is_ok_and(|(fixed, _)| matches!(carry.descent_change(&fixed), Ok(0)))
         {
             return false;
         }

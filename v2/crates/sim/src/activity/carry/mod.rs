@@ -98,6 +98,7 @@
 pub mod clear;
 pub mod grips;
 pub mod raise;
+mod released;
 pub mod room;
 #[cfg(test)]
 mod tall_tests;
@@ -2859,6 +2860,9 @@ pub struct Carry {
     /// from the world, its load set down on the nearest clear ground, [`Carry::clear_aside`]). Taken by that
     /// break-off's track: the node goes down and across to it together.
     pub aside: Option<Xz>,
+    // A restarted load's one bounds-derived solid, if it loses part of a
+    // millimetre at release. Copies used to judge a landing retain the proof.
+    released: Option<Box<released::BoxAtRest>>,
     /// A step its carriers have taken with it whose sample is not written yet (#6300, [`Carry::stage`]).
     pub staged: Option<Staged>,
 }
@@ -2989,6 +2993,7 @@ impl Carry {
             across: false,
             staged: None,
             aside: None,
+            released: None,
         }
     }
 
@@ -3018,6 +3023,7 @@ impl Carry {
             held: self.held,
             across: self.across,
             aside: self.aside,
+            released: self.released.clone(),
             staged: self.staged,
         }
     }
@@ -3418,7 +3424,7 @@ impl Carry {
         let at = (to, q);
         let target = resting_outline(&load, at)?;
         let top = top_below(&fixed, &load, at, &[], true)?;
-        if !borne_at_top(&fixed, top, target) {
+        if !borne_at_top(&fixed, top, target) || !self.box_borne(&fixed, top, at) {
             return refuse(
                 UNBALANCED,
                 "the support changed. Clear the ground or restore the support",
@@ -4357,7 +4363,9 @@ impl Carry {
             top_below(&fixed, &load, at, &[], true),
             resting_outline(&self.load, at),
         ) {
-            (Ok(top), Ok(ring)) => borne_at_top(&fixed, top, ring),
+            (Ok(top), Ok(ring)) => {
+                borne_at_top(&fixed, top, ring) && self.box_borne(&fixed, top, at)
+            }
             _ => false,
         }
     }
@@ -4489,6 +4497,11 @@ impl Carry {
                 let top = below[0] - under.y;
                 let contact = material.map(|p| [p[0] + d[0], p[1] + d[1]]);
                 if !borne_at_top(fixed, top, contact)
+                    || !self.box_borne(
+                        fixed,
+                        top,
+                        (Vec3::new(under.x + d[0], under.y, under.z + d[1]), turn),
+                    )
                     || fixed.hit_but(&target, [top, band[1]], &[]).is_some()
                 {
                     continue;
