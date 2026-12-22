@@ -25,6 +25,7 @@ use sim::checkpoint::{Blobs, Checkpoints, replay, restore};
 use sim::controller::Controller;
 use sim::slots::Slots;
 use sim::walk::town::Town;
+use worldd::answers::LiftHistory;
 use worldd::engine::{Act, Engine, Verb};
 
 const ENTRY: &str = include_str!("../../../../content/kinds/construction/rack_upright.json");
@@ -241,6 +242,8 @@ fn controller(load: &Load, walking: bool) -> Controller {
 }
 
 struct World {
+    lifts: LiftHistory,
+    record_lifts: bool,
     tree: Tree,
     header: Header,
     rules: Rules,
@@ -528,6 +531,8 @@ impl World {
             records: vec![],
             assembly,
             crew_name,
+            lifts: LiftHistory::default(),
+            record_lifts: false,
             pending: vec![],
             submitted: BTreeMap::new(),
             replayed: vec![],
@@ -576,7 +581,11 @@ impl World {
             for r in ready {
                 if r.step == worldd::assembly::Step::GenericLanding {
                     assert!(
-                        !self.engine.landing_changed(&self.tree, &r),
+                        !self.engine.landing_changed(
+                            &self.tree,
+                            &r,
+                            Some((&self.controller, &self.slots))
+                        ),
                         "the actual landing callback must accept this unchanged rest"
                     );
                 }
@@ -600,6 +609,9 @@ impl World {
                 }
                 let part =
                     Part::of_effects(self.header.hash().to_bytes(), r.effects.clone()).unwrap();
+                if self.record_lifts {
+                    self.lifts.replay(&self.tree, &part);
+                }
                 self.tree.commit(&self.header, &part, &self.rules).unwrap();
                 self.trace.push(part.to_value());
                 self.records.push(encode(&part.to_value()).unwrap());
@@ -613,6 +625,9 @@ impl World {
         let out = self.engine.out();
         if !out.is_empty() {
             let part = Part::of_effects(self.header.hash().to_bytes(), out).unwrap();
+            if self.record_lifts {
+                self.lifts.replay(&self.tree, &part);
+            }
             self.tree.commit(&self.header, &part, &self.rules).unwrap();
             self.trace.push(part.to_value());
             self.records.push(encode(&part.to_value()).unwrap());
@@ -732,19 +747,21 @@ impl World {
             epoch: 1,
             sequence: self.tree.next(),
         };
-        cps.take(
-            &mut self.tree,
-            version,
-            self.records.len() as u64,
-            b"fixed-test-seed",
-        )
-        .unwrap();
+        let seed = if self.record_lifts {
+            self.lifts.seed()
+        } else {
+            b"fixed-test-seed".to_vec()
+        };
+        cps.take(&mut self.tree, version, self.records.len() as u64, &seed)
+            .unwrap();
         cps.wait().unwrap();
     }
     fn restart(&mut self, dir: &Path, log_from: Option<usize>) {
         let original = self.tree.to_state();
         let restored = restore(dir).unwrap().unwrap();
         assert!(restored.rejected.is_empty());
+        let expected_lifts = self.lifts.clone();
+        self.lifts = LiftHistory::read(&restored.root.seed).unwrap();
         self.tree = restored.tree;
         if let Some(from) = log_from {
             // Reopen the real disk log, validating its record framing/hash chain before replay.
@@ -764,6 +781,14 @@ impl World {
                 recovered.records, self.records,
                 "durable log records survive reopening byte for byte"
             );
+            if self.record_lifts {
+                let mut before = self.tree.frozen();
+                for record in &recovered.records[from..] {
+                    let part = Part::read(record).unwrap();
+                    self.lifts.replay(&before, &part);
+                    before.apply(&self.header, &part).unwrap();
+                }
+            }
             let count = replay(
                 &mut self.tree,
                 &self.header,
@@ -795,6 +820,8 @@ impl World {
         if self.assembly {
             engine = engine.with_structure(&self.entries);
         }
+        assert_eq!(self.lifts, expected_lifts);
+        self.lifts.install(&mut engine);
         self.engine = engine;
         self.engine
             .restore(&self.tree, &mut self.controller, &mut self.slots)
@@ -1515,7 +1542,7 @@ fn working_crew_stops_only_the_joined_walk_and_names_the_obstruction() {
 #[test]
 fn i9359_legacy_interrupted_lifts_return_to_their_original_lay() {
     for spec in std::iter::once(&UPRIGHT).chain(REMAINING.iter()) {
-        for q in 1..=3 {
+        for (q, mode) in (1..=3).flat_map(|q| (0..=3).map(move |mode| (q, mode))) {
             let mut w = World::new(spec);
             let before = w
                 .tree
@@ -1527,6 +1554,11 @@ fn i9359_legacy_interrupted_lifts_return_to_their_original_lay() {
                 .join("../../../.local")
                 .join(format!("i9359-{}-{}-{q}", std::process::id(), spec.label));
             std::fs::create_dir_all(&dir).unwrap();
+            w.record_lifts = mode != 0;
+            let from = w.records.len();
+            if mode == 2 {
+                w.checkpoint(&dir);
+            }
             w.act(
                 0,
                 Verb::Lift,
@@ -1557,9 +1589,24 @@ fn i9359_legacy_interrupted_lifts_return_to_their_original_lay() {
             assert!(t1 > t0 + 4_000, "a real lift interval");
 
             w.tick(t0 + (t1 - t0) * q / 4);
-            w.checkpoint(&dir);
-            w.restart(&dir, None);
+            if mode != 0 {
+                assert_ne!(w.lifts, LiftHistory::default());
+            }
+            if mode != 2 {
+                w.checkpoint(&dir);
+            }
+            w.restart(&dir, (mode == 2).then_some(from));
+            if mode == 3 {
+                for step in 1..=4 {
+                    w.tick(t0 + (t1 - t0) * q / 4 + step * 50_000);
+                }
+                let again = dir.join("again");
+                w.checkpoint(&again);
+                assert_ne!(w.lifts, LiftHistory::default());
+                w.restart(&again, None);
+            }
             w.finish();
+            assert_eq!(w.lifts, LiftHistory::default());
             let after = w
                 .tree
                 .node(w.tree.handle(id(3)).unwrap())

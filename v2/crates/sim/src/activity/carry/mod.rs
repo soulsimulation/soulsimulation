@@ -3451,6 +3451,31 @@ impl Carry {
         )
     }
 
+    /// The next leg of a return after a restart. A delayed tick still
+    /// checks the original samples rather than crossing a turn in one jump.
+    pub fn restart_turn(&self, now: Micros) -> R<Vec<[(Vec3, Quat); 2]>> {
+        let Some(h) = self.hoist.filter(|h| {
+            h.phase == Phase::Release("souls:world-restarted") && !h.clock.missing_origin
+        }) else {
+            return Ok(Vec::new());
+        };
+        let [_, x, _, z] = h.to.1.parts();
+        if (x == 0 && z == 0) || h.clock.tilted_top.is_some() {
+            return Ok(Vec::new());
+        }
+        let mut t = h.clock.last.unwrap_or(h.t0).min(h.t1);
+        let mut at = h.at;
+        let mut steps = Vec::new();
+        let end = now.min(h.t1);
+        while t < end {
+            t = t.saturating_add(HOIST_TICK).min(end);
+            let next = self.descent_sample(h, t)?;
+            steps.push([at, next]);
+            at = next;
+        }
+        Ok(steps)
+    }
+
     /// Check the next actual pose as well as the rest. A release
     /// aside travels across in the current turn, before going down.
     pub fn descent_at(&self, fixed: &Fixed, now: Micros) -> R<i64> {

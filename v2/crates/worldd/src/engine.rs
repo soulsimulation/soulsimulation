@@ -8106,6 +8106,7 @@ impl Engine {
                 // reserved path. Existing holders remain subject to the
                 // same independent map and body checks at the transfer.
                 let change = change.and_then(|shift| {
+                    self.return_room(tr, Some(c), carry, now)?;
                     if shift < 0 {
                         let h = carry.hoist.unwrap();
                         let (outline, band) =
@@ -11097,7 +11098,12 @@ impl Engine {
     /// earlier writes in this drain. A replaced end has no receipt. Give
     /// the original track back to the clock, with its last visible pose,
     /// grips and request intact. Never promote it to a direct landing.
-    pub fn landing_changed(&mut self, live: &Tree, r: &crate::assembly::Ready) -> bool {
+    pub fn landing_changed(
+        &mut self,
+        live: &Tree,
+        r: &crate::assembly::Ready,
+        crew: Option<(&Controller, &Slots)>,
+    ) -> bool {
         // Discard even failures before retry, fallback or reply. They
         // must never touch a replacement for the same crew.
         if !self.same_landing(r) {
@@ -11107,6 +11113,14 @@ impl Engine {
         let (carry, _) = &self.carry_landings[&activity];
         if fixed_seated(live, &self.loads, carry.ground)
             .is_ok_and(|(fixed, _)| matches!(carry.descent_change(&fixed), Ok(0)))
+            && self
+                .return_room(
+                    live,
+                    crew.map(|p| p.0),
+                    carry,
+                    carry.hoist.map_or(0, |h| h.t1),
+                )
+                .is_ok()
         {
             return false;
         }

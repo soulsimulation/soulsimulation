@@ -857,8 +857,9 @@ struct Carry {
     /// Field 9's rows that did not read, set aside by name at the restart ([`set_aside`]).
     pending_unread: Vec<Refusal>,
     /// #8311: the acts taken and not answered, field 10: each taken under its id again when sent again after a restart.
-    turns: tilt::Turns,
     opened: Vec<Reopened>,
+    /// Field 11. Unfinished ordinary lifts, only while they change tilt.
+    turns: LiftHistory,
 }
 
 impl Carry {
@@ -885,7 +886,7 @@ impl Carry {
             away: None,
             pending_setdowns: Vec::new(),
             pending_unread: Vec::new(),
-            turns: tilt::Turns::new(),
+            turns: LiftHistory::default(),
             opened: Vec::new(),
         }
     }
@@ -949,8 +950,8 @@ impl Carry {
                 ),
             );
         }
-        if !self.turns.is_empty() {
-            m.insert(11, tilt::stored(&self.turns));
+        if !self.turns.0.is_empty() {
+            m.insert(11, tilt::stored(&self.turns.0));
         }
         if !self.opened.is_empty() {
             m.insert(
@@ -1068,7 +1069,7 @@ impl Carry {
             }
         }
         if let Some(v) = m.get(&11) {
-            c.turns = tilt::read(v).ok_or_else(|| {
+            c.turns.0 = tilt::read(v).ok_or_else(|| {
                 bad("the active lifts in field 11 are malformed or have an unknown version".into())
             })?;
         }
@@ -1079,6 +1080,44 @@ impl Carry {
             }
         }
         Ok(Some(c))
+    }
+}
+
+/// The part of worldd's checkpoint carry needed to recover an ordinary
+/// lift. A replay observes each committed part on the state immediately
+/// before it, just as the live clock does when committing the pickup.
+/// No part outside normal replay has to be read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LiftHistory(tilt::Turns);
+
+impl LiftHistory {
+    /// Read a checkpoint seed, including older ones without this field.
+    pub fn read(seed: &[u8]) -> R<Self> {
+        Ok(Carry::read(seed)?.map(|c| c.turns).unwrap_or_default())
+    }
+
+    /// Write a carry for a standalone simulation with no pending client
+    /// orders. A served world keeps its other clock fields alongside it.
+    pub fn seed(&self) -> Vec<u8> {
+        Carry {
+            turns: self.clone(),
+            ..Carry::default()
+        }
+        .to_bytes()
+    }
+
+    /// Account for a committed part in log order.
+    pub fn replay(&mut self, tree: &replica::tree::Tree, part: &Part) {
+        for t in tilt::admissions(tree, &part.effects) {
+            self.0.insert(t.crew, t);
+        }
+        tilt::advance(&mut self.0, &part.effects);
+    }
+
+    /// Supply the recorded admissions before Engine::restore validates
+    /// them against the live slots, memberships, bodies and last poses.
+    pub fn install(&self, e: &mut Engine) {
+        e.turn_origins = self.0.clone();
     }
 }
 
@@ -2145,7 +2184,9 @@ struct Clock {
     reopening: Option<(Vec<u8>, u64, Id)>,
     /// The newest request to arrive, its key and sequence, and the ids its asker gave in it ([`Clock::given`]).
     arriving: Option<(Vec<u8>, u64, Vec<Id>)>,
-    turns: tilt::Turns,
+    /// Active lift origins, retained only until the tilt or return ends.
+    turns: LiftHistory,
+    /// Active order starts for the next checkpoint.
     order_records: Vec<Effect>,
     /// Each body's row of the state hash as last encoded, with the pose it encodes ([`state_hash_kept`]).
     pose_rows: PoseRows,
@@ -5289,10 +5330,15 @@ impl Clock {
             // #9351: a successful check or a retry can name a rest which
             // is no longer there. No effects or answer from that check.
             if r.step == crate::assembly::Step::GenericLanding
-                && self
-                    .engine
-                    .as_mut()
-                    .is_none_or(|e| e.landing_changed(self.replica.tree(), &r))
+                && self.engine.as_mut().is_none_or(|e| {
+                    e.landing_changed(
+                        self.replica.tree(),
+                        &r,
+                        self.bodies
+                            .as_ref()
+                            .map(|b| (&b.runner.controller, &b.slots)),
+                    )
+                })
             {
                 if let Ok(Some(pm)) = &mut checked {
                     kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
@@ -5446,7 +5492,7 @@ impl Clock {
             });
             if done.is_ok() {
                 for t in lifts {
-                    self.turns.insert(t.crew, t);
+                    self.turns.0.insert(t.crew, t);
                 }
             }
             if r.step == crate::assembly::Step::Together {
@@ -11076,7 +11122,7 @@ impl Clock {
             }
         }
         at[5] = mark();
-        tilt::advance(&mut self.turns, &self.effects);
+        tilt::advance(&mut self.turns.0, &self.effects);
         remember_orders(&mut self.order_records, &self.effects);
         // #8354: the parts this tick's effects turned, which the page draws turning for a while after.
         self.forms.turned(self.replica.tree(), &self.effects, now);
@@ -12169,7 +12215,7 @@ pub fn start<S: Storage + 'static>(
     let mut last = None;
     let mut restart = Restart::default();
     let mut blobs = Blobs::default();
-    let mut turns = tilt::Turns::new();
+    let mut turns = LiftHistory::default();
     let mut order_records = Vec::new();
     // B16: the wind-down's records and the Souls' acts replayed, to rebuild it.
     let mut wind_records: Vec<Effect> = Vec::new();
@@ -12284,10 +12330,7 @@ pub fn start<S: Storage + 'static>(
             ),
         })?;
         if !part.effects.is_empty() {
-            for t in tilt::admissions(world.tree(), &part.effects) {
-                turns.insert(t.crew, t);
-            }
-            tilt::advance(&mut turns, &part.effects);
+            turns.replay(world.tree(), &part);
             world.apply(&part)?;
         }
         restart.applied += 1;
@@ -13242,7 +13285,7 @@ pub fn start<S: Storage + 'static>(
                         }));
                         c.bodies = Some(b);
                         if let Some(e) = c.engine.as_mut() {
-                            e.turn_origins = c.turns.clone();
+                            c.turns.install(e);
                         }
                         // The activities the log holds, so their members speak in them and leave them again (E26).
                         if let (Some(e), Some(b)) = (c.engine.as_mut(), c.bodies.as_mut())
@@ -19138,7 +19181,7 @@ mod standing_order_carry_tests {
             away: Some(crate::away::Away::default().to_value()),
             pending_setdowns: Vec::new(),
             pending_unread: Vec::new(),
-            turns: tilt::Turns::new(),
+            turns: LiftHistory::default(),
             opened: vec![Reopened {
                 id: Id::new(Scope([7; 16]), 8).unwrap(),
                 key: b"actor".to_vec(),
@@ -19184,6 +19227,18 @@ mod standing_order_carry_tests {
             };
             r.push(more);
         };
+        for field in [
+            Value::Array(vec![]),
+            Value::Array(vec![Value::Uint(2), Value::Array(vec![])]),
+            Value::Array(vec![Value::Uint(1), Value::Array(vec![Value::Uint(1)])]),
+        ] {
+            refused(
+                with(&|m| {
+                    m.insert(11, field.clone());
+                }),
+                "a missing or unknown tilt version or malformed record",
+            );
+        }
         let later_key = with(&|m| {
             // Field 11 is the active tilt record (#9359). 12 is the first key no build reads.
             m.insert(12, Value::Uint(1));

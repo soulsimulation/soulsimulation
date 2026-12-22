@@ -5,7 +5,7 @@
 
 use super::*;
 use replica::effects::{Body, Change, TransferRec};
-use replica::pose::{Frame, Pose};
+use replica::pose::{Frame, Pose, Support};
 use sim::activity::carry::SLOT;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,7 +19,18 @@ pub(crate) struct Turn {
     slot: Pose,
     first: Pose,
     last: (Micros, Pose),
-    returning: bool,
+    /// The matching grip publication has its own cause. Check both
+    /// identities even after the request has already been answered.
+    grip_order: Id,
+    grips: Holds,
+    returning: Option<ReturnLeg>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ReturnLeg {
+    cut: (Micros, Pose),
+    start: Micros,
+    end: Micros,
 }
 
 pub(crate) type Turns = BTreeMap<Id, Turn>;
@@ -44,7 +55,16 @@ pub(crate) fn stored(turns: &Turns) -> Value {
                 t.first.to_value(),
                 Value::Uint(t.last.0 as u64),
                 t.last.1.to_value(),
-                Value::Uint(u64::from(t.returning)),
+                t.grip_order.to_value(),
+                Value::Map(t.grips.fields(t.crew).expect("recorded holds")),
+                Value::Array(t.returning.map_or_else(Vec::new, |leg| {
+                    vec![
+                        Value::Uint(leg.cut.0 as u64),
+                        leg.cut.1.to_value(),
+                        Value::Uint(leg.start as u64),
+                        Value::Uint(leg.end as u64),
+                    ]
+                })),
             ])
         })
         .collect();
@@ -70,7 +90,9 @@ pub(crate) fn read(v: &Value) -> Option<Turns> {
             first,
             at,
             now,
-            back,
+            grip_order,
+            grips,
+            Value::Array(back),
         ] = a.as_slice()
         else {
             return None;
@@ -86,13 +108,32 @@ pub(crate) fn read(v: &Value) -> Option<Turns> {
             slot: Pose::from_value(slot).ok()?,
             first: Pose::from_value(first).ok()?,
             last: (time(at)?, Pose::from_value(now).ok()?),
-            returning: match back {
-                Value::Uint(0) => false,
-                Value::Uint(1) => true,
+            grip_order: read_id(grip_order).ok()?,
+            grips: Holds::read(grips)?,
+            returning: match back.as_slice() {
+                [] => None,
+                [at, p, start, end] => Some(ReturnLeg {
+                    cut: (time(at)?, Pose::from_value(p).ok()?),
+                    start: time(start)?,
+                    end: time(end)?,
+                }),
                 _ => return None,
             },
         };
-        if t.end <= t.start
+        if t.order != t.grip_order
+            || t.grips.fields(crew).ok().map(Value::Map).as_ref() != Some(grips)
+            || t.grips.load != t.board
+            || t.grips.phase != grips::CARRY
+            || t.grips.since > t.start
+            || t.grips.since < 0
+            || t.returning.is_some_and(|leg| {
+                leg.cut.0 < t.start
+                    || leg.cut.0 > leg.start
+                    || leg.start >= leg.end
+                    || leg.cut.0 > t.last.0
+                    || t.last.0 >= leg.end
+            })
+            || t.end <= t.start
             || t.last.0 < t.start
             || t.slot.frame
                 != (Frame {
@@ -156,6 +197,22 @@ pub(crate) fn admissions(tree: &Tree, effects: &[Effect]) -> Vec<Turn> {
                     }
                     _ => None,
                 })?;
+                let mut hands = effects.iter().filter_map(|e| {
+                    let Cause::Intent(id) = e.envelope.cause else {
+                        return None;
+                    };
+                    let event = e.events.iter().flatten().find(|ev| {
+                        ev.name.as_str() == "souls:carry-grips"
+                            && ev.fields.get(&1) == Some(&crew.to_value())
+                            && ev.fields.get(&2) == Some(&board.to_value())
+                    })?;
+                    let h = Holds::read(&Value::Map(event.fields.clone()))?;
+                    (h.phase == grips::CARRY && h.since <= start && id == order).then_some((id, h))
+                });
+                let (grip_order, grips) = hands.next()?;
+                if hands.next().is_some() {
+                    return None;
+                }
                 let n = tree.node(tree.handle(board)?)?;
                 if n.slot().is_some() {
                     return None;
@@ -180,7 +237,9 @@ pub(crate) fn admissions(tree: &Tree, effects: &[Effect]) -> Vec<Turn> {
                     slot,
                     first,
                     last: (start, first),
-                    returning: false,
+                    grip_order,
+                    grips,
+                    returning: None,
                 })
             })() else {
                 continue;
@@ -232,7 +291,27 @@ pub(crate) fn advance(active: &mut Turns, effects: &[Effect]) {
                     "souls:lifted" | "souls:released" => {
                         active.remove(&id);
                     }
-                    "souls:lift-cancelled" | "souls:set-down" => t.returning = true,
+                    "souls:lift-cancelled" => t.returning = None,
+                    "souls:set-down" => {
+                        let (Some(start), Some(end)) = (
+                            ev.fields.get(&4).and_then(time),
+                            ev.fields.get(&5).and_then(time),
+                        ) else {
+                            continue;
+                        };
+                        if let Some(leg) = &mut t.returning {
+                            // A pause shifts the end by exactly the duration
+                            // waited. The original interpolation is unchanged.
+                            leg.start += end - leg.end;
+                            leg.end = end;
+                        } else {
+                            t.returning = Some(ReturnLeg {
+                                cut: t.last,
+                                start,
+                                end,
+                            });
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -273,6 +352,15 @@ impl Engine {
         let members = self.activities.members(crew)?;
         if holds.load != board
             || holds.holds.is_empty()
+            || holds.phase != grips::CARRY
+            || holds.until.is_some()
+            || holds
+                .holds
+                .iter()
+                .map(|h| h.body)
+                .collect::<BTreeSet<_>>()
+                .len()
+                != holds.holds.len()
             || holds
                 .holds
                 .iter()
@@ -281,7 +369,13 @@ impl Engine {
             return None;
         }
         let source = if let Some(t) = recorded {
-            if t.board != board
+            if t.order != t.grip_order
+                || t.grips.load != board
+                || t.grips.phase != holds.phase
+                || t.grips.since > t.start
+                || (t.returning.is_none() && t.grips != holds)
+                || !holds.holds.iter().all(|h| t.grips.of(h.body) == Some(h))
+                || t.board != board
                 || t.crew != crew
                 || t.last.0 != moved.at
                 || t.last.1.frame.node != body.parent()?
@@ -291,6 +385,13 @@ impl Engine {
                 || t.last.1.support != body.place()?.support
                 || t.slot.position != slot.position
                 || t.slot.orientation != slot.orientation
+                || t.slot.support != slot.support
+                || t.first.support != t.last.1.support
+                || t.first.support
+                    != (Support::Surface {
+                        surface: t.first.frame.node,
+                        height: 0,
+                    })
                 || t.first.frame != t.last.1.frame
             {
                 return None;
@@ -299,11 +400,16 @@ impl Engine {
         } else {
             carry::origin(tree, board)?
         };
-        if source.frame
-            != (Frame {
-                node: ground,
-                slot: None,
+        if source.support
+            != (Support::Surface {
+                surface: ground,
+                height: 0,
             })
+            || source.frame
+                != (Frame {
+                    node: ground,
+                    slot: None,
+                })
         {
             return None;
         }
@@ -326,8 +432,8 @@ impl Engine {
         if recorded.is_some_and(|t| t.end != t1) {
             return None;
         }
-        let returning = recorded.is_some_and(|t| t.returning);
-        let to = if returning {
+        let returning = recorded.and_then(|t| t.returning);
+        let to = if returning.is_some() {
             (
                 Vec3::new(at.0.x, height, at.0.z),
                 replica::pose::Quat::IDENTITY,
@@ -345,12 +451,34 @@ impl Engine {
             Carry::pose_at(feet(front)?, feet(back)?, load.carried).ok()?
         };
         let low = carry.low(from).ok()?.min(carry.low(to).ok()?);
-        if !returning
-            && carry
-                .floored(low, carry::between(from, to, (t0, t1), moved.at).ok()?)
-                .ok()?
-                != at
-        {
+        let sample = if let Some(leg) = returning {
+            if leg.cut.0 < t0
+                || leg.cut.0 > leg.start
+                || leg.cut.0 > moved.at
+                || moved.at >= leg.end
+                || leg.cut.1.frame
+                    != (Frame {
+                        node: body.parent()?,
+                        slot: None,
+                    })
+                || leg.cut.1.support != body.place()?.support
+            {
+                return None;
+            }
+            let turn = if body.parent()? == ground {
+                (leg.cut.1.position, leg.cut.1.orientation)
+            } else {
+                let (_, x) = carry::node_frame(tree, crew, ground)?;
+                carry::back_onto(&x, leg.cut.1.position, leg.cut.1.orientation).ok()?
+            };
+            if leg.end - leg.start != carry::hoist_time(turn.0.y.checked_sub(from.0.y)?) {
+                return None;
+            }
+            carry::across_then_down(turn, from, (leg.start, leg.end), moved.at).ok()?
+        } else {
+            carry::between(from, to, (t0, t1), moved.at).ok()?
+        };
+        if carry.floored(low, sample).ok()? != at {
             return None;
         }
         Some(Hoist {
@@ -366,5 +494,53 @@ impl Engine {
             transfer: None,
             floor: low,
         })
+    }
+}
+
+impl Engine {
+    /// A verified interrupted pickup reverses through real space. Only
+    /// current, still assigned hands are exempt from the body sweep.
+    pub(super) fn return_room(
+        &self,
+        tree: &Tree,
+        controller: Option<&Controller>,
+        carry: &Carry,
+        now: Micros,
+    ) -> R<()> {
+        let steps = carry.restart_turn(now)?;
+        if steps.is_empty() {
+            return Ok(());
+        }
+        let c = controller
+            .ok_or_else(|| refusal("carry-geometry", "no current positions for the return"))?;
+        let points = self.slot_points();
+        let places = carry_room::places_at(tree, c, Some(&*points), now);
+        let holds = holds_on(tree, carry.activity);
+        let members = self.activities.everyone(carry.activity).unwrap_or_default();
+        let assigned = |id| {
+            members.iter().any(|m| m.body == id)
+                && holds.as_ref().is_some_and(|g| {
+                    g.load == carry.board && g.phase == grips::CARRY && g.of(id).is_some()
+                })
+        };
+        for step in steps {
+            if lift_room::body_in_rise(
+                tree,
+                c,
+                carry.ground,
+                &carry.load,
+                step,
+                &places,
+                c.ids().filter(|id| !assigned(*id)),
+            )?
+            .is_some()
+            {
+                return Err(refusal(
+                    "carry-load-blocked",
+                    "clear the return to the original lay",
+                ));
+            }
+        }
+        Ok(())
     }
 }
