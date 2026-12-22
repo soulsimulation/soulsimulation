@@ -952,6 +952,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let mut left = false;
     let mut away = false;
     let mut lifted_at = None;
+    let mut search_notice = None;
     let mut changed = false;
     let mut seen: BTreeMap<(String, bool), usize> = BTreeMap::new();
     let mut remaining = 60_000u64;
@@ -1011,7 +1012,26 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                                 assert_eq!(wait_of(&kept), wait);
                             }
                             eprintln!("{tag}: wait at {}: {wait:?}", e.envelope.at);
+                            if wait.name == "member.checking-room" {
+                                assert_eq!(kept.len(), 2);
+                                assert_eq!(
+                                    wait.words,
+                                    "The crew is checking where it can stand to fit the part."
+                                );
+                                if shade && blocker == Some(Blocker::Fixed) && !away {
+                                    assert!(blocked.is_none());
+                                    assert!(search_notice.replace(e.envelope.at).is_none());
+                                    assert!(
+                                        e.envelope.at / TICK_US
+                                            - lifted_at.expect("a lifted cloth")
+                                            <= 200
+                                    );
+                                }
+                            }
+                            // Only the dedicated restart case stops at the provisional notice.
+                            // Begin each refusal clock when the actual answer is recorded.
                             if !wait.name.is_empty()
+                                && (search || wait.name != "member.checking-room")
                                 && wait.name != "member.crew-missing"
                                 && blocked.is_none()
                             {
@@ -1380,6 +1400,13 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 // carried away".
                 assert_eq!(wait.name, "part.out-of-reach", "{wait:?}");
                 if shade {
+                    let notice = search_notice.expect("the search was explained before it ended");
+                    assert!(notice < blocked_on);
+                    assert!(
+                        said.windows(2)
+                            .any(|pair| pair[0].name == "member.checking-room" && pair[1] == *wait),
+                        "{said:?}"
+                    );
                     // The post is where the cloth goes: named as that, wherever its crew stands.
                     let it = replica::world_model::show(thing.unwrap());
                     let there = format!("{it} is where it goes; ");
