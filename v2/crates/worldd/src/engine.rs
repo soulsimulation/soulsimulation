@@ -2762,6 +2762,61 @@ fn off_seat(taken: &crate::assembly::Taken, front: Id, back: Id) -> Option<(Id, 
     None
 }
 
+/// A joined pair stays on the ground throughout a planned withdrawal.
+/// Judge the same fixed assignments over every leg, and every body,
+/// including the two workers, against its swept material.
+#[allow(clippy::too_many_arguments)]
+fn clear_take_legs(
+    tree: &Tree,
+    c: &Controller,
+    entries: &Json,
+    ground: Id,
+    held: &Load,
+    t: &crate::assembly::Taken,
+    way: &sim::assembly::Way,
+    ends: [(Id, Vec3); 2],
+    now: Micros,
+) -> bool {
+    let near = lift_room::near_rise(tree, c, ground, held, t.from.0);
+    let places = carry_room::places_of(
+        tree,
+        c,
+        near.iter().copied(),
+        Some(&|tr, id, slot| crate::edit_places::point_of(tr, entries, id, slot)),
+        now,
+    );
+    let mut crew = holders_stand(c, ends.iter());
+    for h in &mut crew {
+        h.radius *= 1000;
+    }
+    let mut track = vec![t.from];
+    track.extend_from_slice(&way.legs);
+    if !matches!(
+        sim::activity::carry::clear::meets(held, &track, &crew),
+        Ok(None)
+    ) {
+        return false;
+    }
+    let mut from = t.from;
+    let Ok(slot) = held.held() else { return false };
+    for &to in &way.legs {
+        if !reach_leg(&t.carriers, ends, None, from, to) {
+            return false;
+        }
+        let Some(sweep) = carry_room::Sweep::new(held, slot, [from, to]) else {
+            return false;
+        };
+        if !near.iter().all(|&id| {
+            ends.iter().any(|w| w.0 == id)
+                || lift_room::clear_at(tree, c, ground, &sweep, &places, id, None)
+        }) {
+            return false;
+        }
+        from = to;
+    }
+    true
+}
+
 fn way_out(
     tree: &Tree,
     loads: &BTreeMap<String, Load>,
@@ -2793,7 +2848,11 @@ fn way_out(
         // A planned way out (more than one leg, or held off its carriers' middle) has not yet run on a served world:
         // until it has (#9169) it is taken only where the world refuses; elsewhere the part goes straight, as before,
         // and the world says so.
-        Ok(way) if (way.legs.len() > 1 || way.held) && !crate::assembly::way_refuses() => {
+        Ok(way)
+            if (way.legs.len() > 1 || way.held)
+                && (!joined_take || way.held)
+                && !crate::assembly::way_refuses() =>
+        {
             let words = match way.held {
                 true => {
                     "goes straight: its way out held off its carriers' middle is not taken here"
@@ -5859,7 +5918,14 @@ impl Engine {
                                 // #9169: where the world refuses a part with no clear way, its carriers are
                                 // judged where they stand, hands on the part before it moves: nobody is stepped
                                 // anywhere first.
-                                Ok(_) if crate::assembly::way_refuses() => (f, k),
+                                Ok((t, _))
+                                    if crate::assembly::way_refuses()
+                                        || joined_take
+                                            && apart(t.from.0, t.to.0)
+                                                > crate::bodies::ON_PLACE / 2 =>
+                                {
+                                    (f, k)
+                                }
                                 Ok((t, _)) => {
                                     let (len, (dx, dz)) =
                                         (apart(f, k).max(1), (f.x - k.x, f.z - k.z));
@@ -6211,6 +6277,26 @@ impl Engine {
                                 }
                                 at = to;
                             }
+                        }
+                        if joined_take
+                            && way.legs.len() > 1
+                            && !clear_take_legs(
+                                &tree,
+                                c,
+                                &self.entries,
+                                ground,
+                                &l.held_at(slot.0, slot.1)?,
+                                &check,
+                                &way,
+                                original,
+                                now,
+                            )
+                        {
+                            return Err(crate::assembly::way_blocked(
+                                None,
+                                "the crew needs clear room beside the part before lifting it out",
+                            )
+                            .refusal);
                         }
                         off_middle = way.held;
                         if let (true, Some((node, slot))) = (way.legs.len() > 1, seated_in) {

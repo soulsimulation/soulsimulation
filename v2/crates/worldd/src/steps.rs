@@ -6658,6 +6658,99 @@ impl Engine {
             .collect()
     }
 
+    /// #9379. When a straight withdrawal would cross installed material, try
+    /// both ends together across the part's line. These are working places,
+    /// never a grant. The crew still walks there and asks again at its real feet.
+    fn across_for_take(
+        &self,
+        tree: &Tree,
+        b: &crate::bodies::Bodies,
+        crew: Id,
+        stock: Id,
+        ground: Id,
+        hands: &[Member],
+        now: Micros,
+    ) -> Option<ApproachWalk> {
+        let [front, back] = hands else { return None };
+        let asm = self.asm.as_ref()?;
+        let c = &b.runner.controller;
+        let h = tree.handle(stock)?;
+        let kind = plain(tree.node(h)?.kind().as_str());
+        let load = for_ends(*self.loads.get(kind)?, c, front.body, back.body).ok()?;
+        let grips = self.grips.get(kind)?;
+        let world = sim::ground::scene::xform_to(tree, h, tree.handle(ground)?).ok()?;
+        let axis = load.lies_along(world.rot).ok()??;
+        let mid = world.point(load.middle).ok()?;
+        let [lo, hi] = load.places();
+        let stood = |body: Id, along: i64, side: i64| {
+            let [x, z] = Load::stand_at([mid.x, mid.z], axis, [along, side]);
+            let m = c.body(body)?;
+            let p = b
+                .town
+                .walk_spot(m, ground, Vec3::new(x, m.pose.position.y, z))?;
+            Some(crate::assembly::Stood {
+                body,
+                feet: p,
+                reach: b.slots.reach_of(body),
+            })
+        };
+        let (fx, _) = installed(tree, &self.loads, ground, stock)?;
+        let check = |side| {
+            let pair = crate::assembly::Crew {
+                front: stood(front.body, hi, side)?,
+                back: stood(back.body, lo, side)?,
+                load: &load,
+                grips,
+                sides: &[],
+            };
+            let feet = (pair.front.feet, pair.back.feet);
+            let (t, slot) = asm
+                .take_check(
+                    tree,
+                    &self.activities,
+                    crew,
+                    stock,
+                    feet,
+                    ground,
+                    true,
+                    b.slots.shared_reach(&[front.body, back.body]),
+                    Some(&pair),
+                )
+                .ok()?;
+            let held = load.held_at(slot.0, slot.1).ok()?;
+            let floor = t.to.0.y - held.carried;
+            let fixed = fx.seen_from(floor);
+            let ends = [(front.body, feet.0), (back.body, feet.1)];
+            let way = sim::assembly::out(&sim::assembly::Ask {
+                fixed: &fixed,
+                load: &held,
+                floor,
+                place: t.from,
+                hands: t.to,
+                held: None,
+                reach: &|pose| crate::assembly::out_of_reach(&t.carriers, pose),
+            })
+            .ok()?;
+            if !clear_take_legs(tree, c, &self.entries, ground, &held, &t, &way, ends, now) {
+                return None;
+            }
+            for (m, point) in [(front, feet.0), (back, feet.1)] {
+                let feet = stands(c, m.body).ok()?.1;
+                if apart(feet, point) > crate::bodies::ON_PLACE {
+                    check_delta(feet, point).ok()?;
+                    let face = sim::activity::carry::yaw_toward([mid.x - point.x, mid.z - point.z])
+                        .ok()?;
+                    return Some(ApproachWalk::Lead(m.clone(), ground, point, face));
+                }
+            }
+            None
+        };
+        (1..=5)
+            .flat_map(|k| [k * 100_000, -k * 100_000])
+            .filter(|n: &i64| n.abs() > crate::bodies::ON_PLACE)
+            .find_map(check)
+    }
+
     /// #7793, a take-apart crew's next step, asked as its members would ask it. Its part still seated: the unseat,
     /// asked as each member in turn; one told where to stand walks there, and the refusal is the build's wait
     /// otherwise. Its part in hand: the crew walks to where the part lay ([`sim::activity::carry::origin`]) and
@@ -6823,6 +6916,21 @@ impl Engine {
                     }
                 }
                 first.get_or_insert(told.refusal);
+            }
+            if first
+                .as_ref()
+                .is_some_and(|r| r.name == crate::assembly::WAY_BLOCKED)
+                && let Some(w @ ApproachWalk::Lead(_, _, _, _)) =
+                    self.across_for_take(tree, b, crew, stock, ground, &hands, now)
+                && let ApproachWalk::Lead(ref member, _, point, _) = w
+                && !self.takes_held_up(
+                    crew,
+                    point,
+                    stands(&b.runner.controller, member.body)?.1,
+                    now,
+                )
+            {
+                return Ok(Some(w));
             }
             return Err(first.unwrap_or_else(stale));
         };
