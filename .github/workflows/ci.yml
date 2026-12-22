@@ -22,6 +22,6 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo test --locked -p worldd --lib -- --nocapture i9386_
       - run: cargo test --locked -p worldd --test edit_served -- --nocapture i9386_ i9351_ i9320_
-      - run: cargo test --locked -p sim --lib -- edit::
-      - run: cargo test --locked -p replica --lib -- solid::
+      - run: cargo test --locked -p sim --lib -- 'edit::'
+      - run: cargo test --locked -p replica --lib -- 'solid::'
       - run: V2_QUICK_BASE=e37b9aab92 tools/ci.sh quick
