@@ -4785,3 +4785,42 @@ fn i9306_a_table_balances_on_its_actual_contact_patches() {
         table.rotate_left(1);
     }
 }
+
+#[test]
+fn i9342_material_crossing_a_cell_edge_keeps_its_order_and_floor() {
+    let edge = -4_000_000;
+    let post = |x| [[x - 50, 0], [x, 0], [x, 100], [x - 50, 100]];
+    let below = post(edge + 10);
+    let on_edge = post(edge);
+    let outside = post(edge - 1);
+    let area = [edge, 0, edge + 100, 100];
+    let top = [0, 1000];
+    let floor = Fixed::on_floor(
+        [
+            (outside, top),
+            (below, [-1000, 0]),
+            (on_edge, top),
+            (on_edge, [2000, 3000]),
+        ]
+        .into_iter(),
+        3000,
+    );
+    let here = floor.in_cells(area).collect::<Vec<_>>();
+    assert_eq!(here, [(on_edge, top), (on_edge, [2000, 3000])]);
+    // At the storey below, a box beneath the upper floor matters too.
+    let lower = floor.seen_from(0);
+    assert_eq!(
+        lower.in_cells(area).collect::<Vec<_>>(),
+        [
+            (on_edge, [3000, 4000]),
+            (on_edge, [5000, 6000]),
+            (below, [2000, 3000])
+        ]
+    );
+    assert_ne!(
+        floor
+            .in_cells([edge - 1, 0, edge + 100, 100])
+            .collect::<Vec<_>>(),
+        here
+    );
+}
