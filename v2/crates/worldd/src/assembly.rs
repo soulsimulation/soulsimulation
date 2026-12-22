@@ -3165,7 +3165,11 @@ fn fed_stating<T>(
         change:None,
     })
     };
-    let old=plan(slide,None,unfed)?; if !direct || slide/tick>128 { return Ok(old) }
+    let base=std::time::Instant::now();
+    let old=plan(slide,None,unfed)?;
+    let base_us=base.elapsed().as_micros();
+    if !direct || slide/tick>128 || rise/tick>128 { return Ok(old) }
+    let extra=std::time::Instant::now();
     let ([w], [(dropping,let_at)], Some(load))=(old.walks.as_slice(),old.lets.as_slice(),feed.load) else{return Ok(old)};
     let up=Vec3::new(0,1_000_000,0);
     if *let_at<=0 || ![via.1,to.1].iter().all(|q|q.rotate(up).ok()==Some(up)) || via.0.y!=to.0.y || carriers.len()!=2 ||
@@ -3198,6 +3202,8 @@ fn fed_stating<T>(
     };
     eprintln!("OLD prev={} release={} next={} speed={} first={:?} takes={:?}",gap(between(via,to,(0,slide),*let_at-tick)?),gap(lost),gap(between(via,to,(0,slide),*let_at+tick)?),w.speed,old.lets,old.takes);
 
+    let mut checked=0;
+    let mut tries=0;
     for ratio in [20,21,22,23,24,25,26]{
         let n=(slide/tick)*ratio/16;
         let span=n*tick;
@@ -3219,14 +3225,17 @@ fn fed_stating<T>(
         if !reach(gate){continue;}
         let slower=pace(gate,w.to,span-k*tick);
         if slower>=speed {continue;}
+        checked+=n+rise/tick+2;
+        tries+=1;
         let Ok(mut next)=plan(span,Some((k,speed,slower)),&mut None) else{continue};
         let (aside,at)=next.asides[0];
         if at!=k*tick || next.lets.len()!=1 || next.lets[0].0!=*dropping || next.walks.len()!=1 || next.asides.len()!=1{continue;}
         next.change=Some((at,gate,slower));
         eprintln!("ADJUST slide={span} early={speed} later={slower} step={at} speed={} gate={gate:?} first={:?} takes={:?}",aside.speed,next.lets,next.takes);
+        eprintln!("PACE {base_us} {} {tries} {checked} {ratio} {n} {}",extra.elapsed().as_micros(),rise/tick);
         return Ok(next)
     }
-    eprintln!("UNCHANGED no preview");
+    eprintln!("UNCHANGED no preview {base_us} {} {tries} {checked}",extra.elapsed().as_micros());
     Ok(old)
 
 }

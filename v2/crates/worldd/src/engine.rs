@@ -409,6 +409,12 @@ pub(super) fn lowering_occupied() -> Refusal {
 pub(super) fn clear_of_lowering(carry: &Carry, tree: &Tree, changed: &[Id]) -> R<()> {
     use sim::activity::carry::overlap;
     use sim::ground::scene::{carried, solids_under};
+    // The ordinary overlap check skips carried subtrees. Do not write a
+    // replacement for a solid used to admit this restart landing. On a
+    // second restart only the committed row would still be available.
+    if changed.contains(&carry.board) {
+        carry.check_box_current(tree)?;
+    }
     let h = carry.hoist.ok_or_else(lowering_occupied)?;
     let ground = tree.handle(carry.ground).ok_or_else(lowering_occupied)?;
     let floor = tree.node(ground).ok_or_else(lowering_occupied)?;
@@ -6758,8 +6764,13 @@ impl Engine {
                        let Ok((end,_))=sim::activity::carry::outline_at(&carry.load,(to,q),0) else{return false};
                        band[0]==low[0] && f.quads.iter().zip(&f.heights).any(|(u,[lo,hi])|lo<hi && *hi==low[0] && sim::activity::carry::overlap(&start,u) && sim::activity::carry::overlap(&end,u))
                    };
+                   let start=std::time::Instant::now();
                    let found=carry.accepted_asides(here,&f,bodies,valid,PROBE_PLACES).ok()?;
-                   return if found.is_empty(){carry.closer_asides(here,&f,bodies,valid,PROBE_PLACES).ok()}else{Some(found)};
+                   let us=start.elapsed().as_micros();
+                   let refine=found.is_empty();
+                   let chosen=if refine {carry.closer_asides(here,&f,bodies,valid,PROBE_PLACES).ok()}else{Some(found)};
+                   eprintln!("SEARCH {refine} {us} {} {:?}",start.elapsed().as_micros(),chosen.as_ref().and_then(|v|v.first()));
+                   return chosen;
                 }
                 carry
                     .clear_asides(here, &f, bodies, rests, PROBE_PLACES)
@@ -7734,6 +7745,7 @@ impl Engine {
             // clearance decides which boxes can support it and where it can slide aside.
             if let Some(floor) = floor {
                 carry.load = carry.load.at_height(here.0.y, floor);
+                carry.check_released_box(tr, &self.entries, here.1);
             }
             let why = "souls:world-restarted";
             // #7259: never onto a body outside the crew: kept held while one stands there.
@@ -8204,7 +8216,10 @@ impl Engine {
                     .fixed
                     .get(&carry.ground)
                     .ok_or_else(|| refusal("carry-geometry", "ground unavailable"))
-                    .and_then(|(_, _, fixed, _)| carry.descent_at(fixed, now));
+                    .and_then(|(_, _, fixed, _)| {
+                        carry.check_box_current(tr)?;
+                        carry.descent_at(fixed, now)
+                    });
                 // A deeper descent may reach a body below the originally
                 // reserved path. Existing holders remain subject to the
                 // same independent map and body checks at the transfer.
@@ -11323,7 +11338,7 @@ impl Engine {
         }
         let activity = r.activity;
         let (carry, _) = &self.carry_landings[&activity];
-        if fixed_seated(live, &self.loads, carry.ground).is_ok_and(|(fixed, _)| {
+        if carry.check_box_current(live).is_ok() && fixed_seated(live, &self.loads, carry.ground).is_ok_and(|(fixed, _)| {
             matches!(carry.descent_change(&fixed), Ok(0))
                 && matches!(self.slide_holds(live, carry, &fixed, 0, crew), Ok(None))
         }) {
