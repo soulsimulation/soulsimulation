@@ -2440,11 +2440,11 @@ fn i9361_ordinary() {
     let c = k.crew(2, &[3]);
     let got = k.act(2, "part:take", c, j);
     k.ok(got, "a 2x4 taken");
-    let from: i64 = std::env::var("CASE").unwrap().parse().unwrap();
+    let from: i64 = 2300;let offset:i64=std::env::var("CASE").unwrap().parse().unwrap();
     k.walk(
         &[
-            (3, Bay::at(mirror()*from - PLACE, dz + 580)),
-            (2, Bay::at(mirror()*from + PLACE, dz + 580)),
+            (3, Bay::at(mirror()*from - PLACE, dz + offset)),
+            (2, Bay::at(mirror()*from + PLACE, dz + offset)),
         ],
         "the 2x4 carried to where it is fed from",
     );

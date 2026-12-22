@@ -23,7 +23,7 @@ jobs:
         run: |
           set -eu
           status=0
-          for which in 2299 2302 2305
+          for which in 595 597 599 601 603
           do
             case $which in
               apart) t=i9361_apart ;;
