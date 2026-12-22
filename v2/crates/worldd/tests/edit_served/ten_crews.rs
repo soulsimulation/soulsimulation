@@ -95,6 +95,7 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) {
     let side = std::env::var("SIDE").unwrap();
     let direction = if side == "mirror" { -1 } else { 1 };
     let target = usize::from(std::env::var("END").unwrap() == "positive");
+    let initial = std::env::var("CLEAR_AT").unwrap() == "0";
     let mut blocks = Vec::new();
     let mut others: Vec<(Id, Id)> = Vec::new();
     let sites: Vec<(i64, i64)> = (0..crews as i64)
@@ -126,6 +127,9 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) {
             (block, dx - 2_267, dz - 1_924),
             (block, dx + 2_267, dz - 1_924),
         ] {
+            if initial && n == 0 && x == dx - 2_267 {
+                continue;
+            }
             let mut op = ground(kind, x, z);
             let Op::Place { name, .. } = &mut op else {
                 unreachable!()
@@ -135,7 +139,25 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) {
         }
         let ids = place_from(&w, &socket, author, 100 + 20 * n as u64, &ops);
         others.push((ids[&1], ids[&joist]));
-        blocks.push([ids[&(joist + 1)], ids[&(joist + 2)]]);
+        let live = served_copy(&w).0;
+        let mut checked = Vec::new();
+        for (i, x) in [dx - 2_267, dx + 2_267].into_iter().enumerate() {
+            if initial && n == 0 && i == 0 {
+                continue;
+            }
+            let id = ids[&(joist + 1 + checked.len() as u64)];
+            let (parent, slot, p) = place_in(live.tree(), w.ground, id);
+            assert_eq!((parent, slot), (Some(w.ground), None));
+            assert_eq!(
+                (p.x, p.z),
+                (
+                    (testworld::SITE_X + x) * 1000,
+                    (testworld::YARD_Z + dz - 1924) * 1000
+                )
+            );
+            checked.push(id);
+        }
+        blocks.push(checked);
     }
 
     // Everybody walks to where they start: four beside the going build, one out of the way who proposes, two at each
@@ -212,22 +234,15 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) {
         .ok()
         .and_then(|v| v.parse::<i64>().ok());
     eprintln!(
-        "CHECK blocks {} {}",
-        replica::world_model::show(blocks[0][0]),
-        replica::world_model::show(blocks[0][1])
+        "CHECK blocks {:?}",
+        blocks[0]
+            .iter()
+            .copied()
+            .map(replica::world_model::show)
+            .collect::<Vec<_>>()
     );
-    if clear_at == Some(0) {
-        place_from(
-            &w,
-            &socket,
-            author,
-            10_000,
-            &[Op::Remove {
-                node: Ref::Node(blocks[0][target]),
-            }],
-        );
+    if initial {
         cleared = Some(world_tick(&w));
-        assert!(served_copy(&w).0.tree().handle(blocks[0][target]).is_none());
     }
     let first = body_of(&w, hands[5].soul);
     let mut x = None;
@@ -408,6 +423,27 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) {
         lifted[0]
     );
     assert!(cleared.unwrap() < lifted[0].unwrap() || clear_at != Some(0));
+    for (n, pair) in blocks.iter().enumerate() {
+        for (i, &id) in pair.iter().enumerate() {
+            if !initial && n == 0 && i == target {
+                continue;
+            }
+            let (dx, dz) = sites[n];
+            let p = place_in(served_copy(&w).0.tree(), w.ground, id).2;
+            let offset = if pair.len() == 2 && i == 0 {
+                -2267
+            } else {
+                2267
+            };
+            assert_eq!(
+                (p.x, p.z),
+                (
+                    (testworld::SITE_X + dx + offset) * 1000,
+                    (testworld::YARD_Z + dz - 1924) * 1000
+                )
+            );
+        }
+    }
     assert!(seat.is_some(), "did not seat after removal");
 }
 #[test]

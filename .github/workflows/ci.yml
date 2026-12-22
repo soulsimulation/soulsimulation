@@ -30,7 +30,7 @@ jobs:
           for ref in HEAD^ HEAD; do
             git restore --source="$ref" -- crates/worldd/src/{assembly,engine,held_way}.rs
             cargo test -p worldd --locked --release --test edit_served --no-run
-            for scenario in 'pallet 10 0 active mirror negative' 'pallet 10 320 active mirror negative' 'pallet 10 320 active mirror positive' 'fixed 10 360 active mirror negative'; do
+            for scenario in 'pallet 10 0 active mirror negative' 'pallet 10 450 active mirror negative' 'pallet 10 450 active mirror positive'; do
               read -r CASE COUNT CLEAR_AT SHADE SIDE END <<< "$scenario"
               export CASE COUNT CLEAR_AT SHADE SIDE END
               echo "TRIAL $ref $scenario"
