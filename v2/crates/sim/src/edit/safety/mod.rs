@@ -899,6 +899,24 @@ impl Guard {
         self.sides.iter().flat_map(|s| s.near.iter().copied())
     }
 
+    /// Synthetic fixture, outside world clock.
+    pub fn test_escape(&self, w: &Who, t: &Tree) {
+        let s = self.sides.as_ref().unwrap();
+        for m in [&s.before.map, &s.after.map] {
+            let a = m
+                .spot_near(w.pose.frame.node, w.pose.position, AT_EDGE)
+                .unwrap();
+            let b = m
+                .spot_near(
+                    w.pose.frame.node,
+                    Vec3::new(-38000000, 0, 38000000),
+                    AT_EDGE,
+                )
+                .unwrap();
+            let r = m.route_in(&mut Default::default(), t, a, b, w.has);
+            eprintln!("R68 route {:?} -> {:?} ok={}", a, b, r.is_ok());
+        }
+    }
     /// A free place's stand point (#8544), `at` on `floor`'s frame, judged as a body standing there with abilities
     /// `has` would be: [`BURIES`] when it was on ground before the change and is on none after it (a box now covers
     /// it), [`CUTS_OFF`] when it had a way out to the open ground and has none after. None when the change leaves it
