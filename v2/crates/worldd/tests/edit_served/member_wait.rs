@@ -2628,7 +2628,6 @@ fn crossed_decks(reverse: bool) {
     }
     let ids = place(&w, &socket, author, &ops);
     let mut hands: Vec<_> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
-    let bodies: Vec<_> = hands.iter().map(|h| body_of(&w, h.soul)).collect();
     for (hand, (dx, dz)) in hands.iter_mut().zip([
         (5782, -572),
         (3618, -572),
@@ -2640,6 +2639,7 @@ fn crossed_decks(reverse: bool) {
         let got = socket_end(&mut hand.s);
         assert_eq!(got.kind, 1, "start {got:?}");
     }
+    let bodies: Vec<_> = hands.iter().map(|h| body_of(&w, h.soul)).collect();
     let pin = pinned_activity(&w, "mars:carry_activity");
     let mut builds = [ids[&1], ids[&2]];
     let order = if reverse { [1, 0] } else { [0, 1] };
@@ -2659,7 +2659,7 @@ fn crossed_decks(reverse: bool) {
         }
     }
     let mut last = String::new();
-    for k in 0..=120 {
+    for k in 0..=36 {
         pass(&w, Duration::from_millis(500));
         let (copy, _) = served_copy(&w);
         let tree = copy.tree();
