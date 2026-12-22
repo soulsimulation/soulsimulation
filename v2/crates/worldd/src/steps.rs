@@ -1494,6 +1494,8 @@ impl Engine {
         }
         self.build_waits.retain(|a, _| active(a));
         self.told_walks.retain(|a, _| self.activities.started(*a));
+        self.take_sides
+            .retain(|a, _| self.activities.started(*a) && !self.carries.contains_key(a));
         self.lay_tries.retain(|a, _| self.activities.started(*a));
         self.lay_ways.retain(|a, _| self.activities.started(*a));
         self.room_checks.retain(|a, _| active(a));
@@ -6291,6 +6293,64 @@ mod kept_leave_tests {
 use super::route::{Errand, Next};
 use sim::activity::carry::raise::{Raise, Spec};
 
+/// #9379. The two places refer to one seated pose and the original pair
+/// of joins. They are a walk request only. No checked sweep is cached.
+pub(super) struct TakeSide {
+    part: Id,
+    ground: Id,
+    pose: (Vec3, Quat),
+    slot: u64,
+    version: u64,
+    joins: [(Id, Id); 2],
+    goals: [Vec3; 2],
+}
+
+impl TakeSide {
+    pub(super) fn arrived(&self, a: &Act, part: Id, feet: [(Id, Vec3); 2]) -> bool {
+        part == self.part
+            && self.joins.contains(&(a.body, a.id))
+            && self
+                .joins
+                .iter()
+                .zip(feet)
+                .zip(self.goals)
+                .all(|((&(id, _), (body, p)), goal)| {
+                    id == body && apart(p, goal) <= skills::route::ON_SPOT
+                })
+    }
+
+    fn current(
+        &self,
+        tree: &Tree,
+        b: &crate::bodies::Bodies,
+        plan: Id,
+        stock: Id,
+        ground: Id,
+        hands: &[Member],
+    ) -> bool {
+        if stock != self.part
+            || ground != self.ground
+            || b.town.versions.of(ground) != self.version
+            || !hands.iter().map(|m| (m.body, m.intent)).eq(self.joins)
+        {
+            return false;
+        }
+        let (Some(h), Some(g)) = (tree.handle(stock), tree.handle(ground)) else {
+            return false;
+        };
+        tree.node(h)
+            .is_some_and(|n| n.parent() == Some(plan) && n.slot() == Some(self.slot))
+            && sim::ground::scene::xform_to(tree, h, g).is_ok_and(|w| (w.pos, w.rot) == self.pose)
+            && self.joins.iter().zip(self.goals).all(|(&(id, _), p)| {
+                b.runner.controller.body(id).is_some_and(|m| {
+                    m.pose.frame.node == ground
+                        && m.pose.frame.slot.is_none()
+                        && b.town.walk_spot(m, ground, p) == Some(p)
+                })
+            })
+    }
+}
+
 enum ApproachWalk {
     Lead(Member, Id, Vec3, Quat),
     /// One walk of a crew's way with room for its part ([`super::route`]): it turns the crew, or goes round something.
@@ -6670,7 +6730,7 @@ impl Engine {
         ground: Id,
         hands: &[Member],
         now: Micros,
-    ) -> Option<ApproachWalk> {
+    ) -> Option<TakeSide> {
         let [front, back] = hands else { return None };
         let asm = self.asm.as_ref()?;
         let c = &b.runner.controller;
@@ -6735,17 +6795,18 @@ impl Engine {
             if !clear_take_legs(tree, c, &self.entries, ground, &held, &t, &way, ends, now) {
                 return None;
             }
-            for (m, point) in [(front, feet.0), (back, feet.1)] {
-                let feet = stands(c, m.body).ok()?.1;
-                if apart(feet, point) > crate::bodies::ON_PLACE {
-                    check_delta(feet, point).ok()?;
-                    let face = sim::activity::carry::yaw_toward([mid.x - point.x, mid.z - point.z])
-                        .ok()?;
-                    return Some(ApproachWalk::Lead(m.clone(), ground, point, face));
-                }
-            }
-            None
+            Some(TakeSide {
+                part: stock,
+                ground,
+                pose: (world.pos, world.rot),
+                slot: node.slot()?,
+                version: b.town.versions.of(ground),
+                joins: [(front.body, front.intent), (back.body, back.intent)],
+                goals: [feet.0, feet.1],
+            })
         };
+        // Same 100 mm steps up to 500 mm each way as take_stations.
+        // Inside ON_PLACE the old pickup could count as a new arrival.
         (1..=5)
             .flat_map(|k| [k * 100_000, -k * 100_000])
             .filter(|n: &i64| n.abs() > crate::bodies::ON_PLACE)
@@ -6847,6 +6908,45 @@ impl Engine {
             }
             return Ok(Some(ApproachWalk::Lead(m, ground, goal, face)));
         }
+        if let Some(side) = self.take_sides.get(&crew) {
+            if !side.current(tree, b, plan, stock, ground, &hands) {
+                self.take_sides.remove(&crew);
+                self.told_walks.remove(&crew);
+            } else {
+                // The previous walk's first live tick must keep its grant.
+                // A different order cannot stand in for this member's join.
+                let center = side.pose.0;
+                let goals = side.goals;
+                for (h, point) in hands.iter().zip(goals) {
+                    let (_, feet) = stands(c, h.body)?;
+                    let live = b.walking_to_pickup(crew, h.body, h.intent, point);
+                    if !live && apart(feet, point) <= skills::route::ON_SPOT {
+                        continue;
+                    }
+                    if !live
+                        && (busy(crew, h.body) || b.asking(h.body) || b.moving(h.body).is_some())
+                    {
+                        return Ok(None);
+                    }
+                    if self.takes_held_up(crew, point, feet, now) {
+                        self.take_sides.remove(&crew);
+                        return Err(crate::assembly::way_blocked(
+                            None,
+                            format!(
+                                "the crew cannot reach both working places beside {}. Next: carry leave {}",
+                                show(stock),
+                                show(crew)
+                            ),
+                        )
+                        .refusal);
+                    }
+                    check_delta(feet, point)?;
+                    let face =
+                        sim::activity::carry::yaw_toward([center.x - point.x, center.z - point.z])?;
+                    return Ok(Some(ApproachWalk::Lead(h.clone(), ground, point, face)));
+                }
+            }
+        }
         let asked = hands
             .iter()
             .any(|h| busy(crew, h.body) || b.asking(h.body) || b.moving(h.body).is_some());
@@ -6921,18 +7021,16 @@ impl Engine {
             if first
                 .as_ref()
                 .is_some_and(|r| r.name == crate::assembly::WAY_BLOCKED)
-                && let Some(w @ ApproachWalk::Lead(_, _, _, _)) =
-                    self.across_for_take(tree, b, crew, stock, ground, &hands, now)
-                && let ApproachWalk::Lead(ref member, _, point, _) = w
-                && !self.takes_held_up(
-                    crew,
-                    point,
-                    stands(&b.runner.controller, member.body)?.1,
-                    now,
-                )
+                && let Some(side) = self.across_for_take(tree, b, crew, stock, ground, &hands, now)
+                && self
+                    .take_sides
+                    .get(&crew)
+                    .is_none_or(|old| old.goals != side.goals)
             {
-                return Ok(Some(w));
+                self.take_sides.insert(crew, side);
+                return Ok(None);
             }
+            self.take_sides.remove(&crew);
             return Err(first.unwrap_or_else(stale));
         };
         let lay = sim::activity::carry::origin(tree, stock)

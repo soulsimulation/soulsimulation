@@ -926,6 +926,8 @@ pub struct Engine {
     feeds_kept: BTreeMap<Id, FeedKept>,
     /// #7793: what was last said on a crew whose part's way back is held where it may not be let go.
     held_said: BTreeMap<Id, Refusal>,
+    /// Lateral pickup places only. No route permission survives a walk.
+    take_sides: BTreeMap<Id, steps::TakeSide>,
     /// #7793: by take-apart crew, the place one of it was last told to stand at, where it stood then, and since when.
     pub(crate) told_walks: BTreeMap<Id, (Vec3, Vec3, Micros)>,
     /// #7793: by take-apart crew, the places for laying its part down it has given up.
@@ -2826,6 +2828,7 @@ fn way_out(
     taken: &crate::assembly::Taken,
     slot: (Vec3, replica::pose::Quat),
     joined_take: bool,
+    beside: bool,
 ) -> R<sim::assembly::Way> {
     let held = load.held_at(slot.0, slot.1)?;
     let floor = taken.to.0.y - held.carried;
@@ -2845,12 +2848,11 @@ fn way_out(
         reach: &reach,
     };
     let blocked = match sim::assembly::out(&ask) {
-        // A planned way out (more than one leg, or held off its carriers' middle) has not yet run on a served world:
-        // until it has (#9169) it is taken only where the world refuses; elsewhere the part goes straight, as before,
-        // and the world says so.
+        // Only a joined pair at its selected side places uses a multi-leg
+        // withdrawal here. Holding off the middle remains diagnostic.
         Ok(way)
             if (way.legs.len() > 1 || way.held)
-                && (!joined_take || way.held)
+                && (!beside || way.held)
                 && !crate::assembly::way_refuses() =>
         {
             let words = match way.held {
@@ -3935,6 +3937,7 @@ impl Engine {
             fed_outs: std::collections::BTreeSet::new(),
             feeds_kept: BTreeMap::new(),
             held_said: BTreeMap::new(),
+            take_sides: BTreeMap::new(),
             told_walks: BTreeMap::new(),
             lay_tries: BTreeMap::new(),
             lay_ways: BTreeMap::new(),
@@ -5898,6 +5901,11 @@ impl Engine {
                     // where they stand with no walk ([`crate::assembly::unseat_ends`]).
                     let mut out = Vec::new();
                     let original = [(front, f), (back, k)];
+                    let beside = joined_take
+                        && self
+                            .take_sides
+                            .get(&activity)
+                            .is_some_and(|p| p.arrived(a, part, original));
                     let mut stride = None;
                     let (f, k) = match (a.verb, crew_at(f, k)) {
                         (Verb::Unseat, Some(crew)) => {
@@ -5918,14 +5926,7 @@ impl Engine {
                                 // #9169: where the world refuses a part with no clear way, its carriers are
                                 // judged where they stand, hands on the part before it moves: nobody is stepped
                                 // anywhere first.
-                                Ok((t, _))
-                                    if crate::assembly::way_refuses()
-                                        || joined_take
-                                            && apart(t.from.0, t.to.0)
-                                                > crate::bodies::ON_PLACE / 2 =>
-                                {
-                                    (f, k)
-                                }
+                                Ok(_) if crate::assembly::way_refuses() || beside => (f, k),
                                 Ok((t, _)) => {
                                     let (len, (dx, dz)) =
                                         (apart(f, k).max(1), (f.x - k.x, f.z - k.z));
@@ -6217,6 +6218,7 @@ impl Engine {
                             &check,
                             slot,
                             joined_take,
+                            beside,
                         ) {
                             Ok(way) => way,
                             // #9169: no clear way from where its crew stands, and it is fed out from elsewhere:
@@ -6279,7 +6281,7 @@ impl Engine {
                             }
                         }
                         if joined_take
-                            && way.legs.len() > 1
+                            && (beside || way.legs.len() > 1)
                             && !clear_take_legs(
                                 &tree,
                                 c,
