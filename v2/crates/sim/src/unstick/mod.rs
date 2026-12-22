@@ -527,16 +527,27 @@ fn back_out_within(
         // On both the goal and another body's centre there is no preferred
         // direction. Start the same twelve guarded turns along positive x.
         (1000, 0, 1000)
+    } else if n < 1000 {
+        // A sub-millimetre offset has fewer units than the turn scale.
+        // At one micrometre both components of a 30-degree turn would
+        // round to zero. Scale before taking the length and rotating.
+        let x = i128::from(at.x - from.x) * 1_000_000;
+        let z = i128::from(at.z - from.z) * 1_000_000;
+        (x, z, (x * x + z * z).isqrt())
     } else {
         (i128::from(at.x - from.x), i128::from(at.z - from.z), n)
     };
     // A queue can end at a narrow strip along the edge of a stairwell.
     // If the ordinary directions miss it, also try the floor axes. The
     // ordinary step's range and directions are unchanged.
-    let clear = |to| {
-        taken.iter().all(|&(t, other)| {
-            len(t, to) >= apart(other) && to_segment(at, to, t) >= len(t, at).min(BACK_SQUEEZE)
-        }) && world.legal(node, to)
+    let clear = |to: Vec3| {
+        // The integer length above rounds down. A last step based on it
+        // must still stay in the radius covered by the room scan.
+        i128::from(to.x - at.x).pow(2) + i128::from(to.z - at.z).pow(2) <= i128::from(limit).pow(2)
+            && taken.iter().all(|&(t, other)| {
+                len(t, to) >= apart(other) && to_segment(at, to, t) >= len(t, at).min(BACK_SQUEEZE)
+            })
+            && world.legal(node, to)
             && walks(to)
     };
     for k in 1..=limit / BACK_STEP {
@@ -1676,8 +1687,7 @@ impl Ladder {
                 &taken,
                 limit,
                 |to| {
-                    len(at, to) <= limit
-                        && town.may_walk_to(&body, to)
+                    town.may_walk_to(&body, to)
                         && rests_at(town, &body, (node, to), goal)
                         && town.walks_straight(&body, to)
                         && legal_way(town, node, at, to)
