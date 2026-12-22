@@ -229,6 +229,7 @@ mod tests {
         let ends = [id(1), id(2)];
         let board = id(3);
         let mut leg = Led {
+            departure: None,
             front: id(2),
             walk: id(4),
             turn: None,

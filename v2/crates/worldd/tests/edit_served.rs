@@ -504,6 +504,7 @@ fn serve_store(w: &Seeded, socket: &Path, store: Option<&str>, envs: &[(&str, &s
                 // A stream that stops, or is held back, while the world goes on is always shown (#9104): a wait on it
                 // says nothing of why.
                 // #8511: each part moved with no clear way, as the world says it.
+                if l.starts_with("CHECK ") || l.starts_with("DEPTH ") { eprintln!("{l}"); }
                 if l.starts_with("worldd: no clear way") {
                     println!("served: {l}");
                 }

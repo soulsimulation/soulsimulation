@@ -8441,7 +8441,22 @@ impl Clock {
         };
         // The loads being carried, where their last samples have them: walkers keep apart from each (moving-group rule
         // 3), as the walkers' map learns a load's place only when it is set down or seated.
-        if let Some(e) = self.engine.as_ref() {
+        if let Some(e) = self.engine.as_mut() {
+            e.stop_stale_departures(self.replica.tree(), b, now, |id| {
+                self.open.get(&id).is_some_and(|o| !expired(o.expiry, now))
+            });
+            // The follower also has its own order. End it before motion
+            // only if that exact order still owns the other carrier.
+            self.carry_follows
+                .retain(|&(crew, body), (order, leg, ..)| {
+                    if leg.departure.is_none() || e.still_leading(crew, *leg) {
+                        return true;
+                    }
+                    if b.orders.open(body).is_some_and(|o| o.intent == *order) {
+                        crate::orders::end(b, body, sim::orders::DISPLACED, now);
+                    }
+                    false
+                });
             // An act may have ended a join after the previous place pass, even if the body joined again.
             b.retain_place_walks(|a, body, join| join.is_none_or(|id| e.join_current(a, body, id)));
             let walks = b.place_walks();
@@ -8569,6 +8584,7 @@ impl Clock {
                 &b.town,
                 now,
             );
+            e.departures_trace(self.replica.tree(),&b.runner.controller,now);
             // 0.135 G3: members of an activity just started walk to their places; its moves begin once all have, or
             // are left off theirs where nothing more would move them (#7044).
             // A walk to a place no longer pending (its member left) ends here too. A member of any activity with
@@ -8615,14 +8631,7 @@ impl Clock {
             taken.placed.extend(acting.iter().map(|t| (t.0, t.1)));
             e.placed(self.replica.tree(), &mut b.runner.controller, &taken, now);
             if !joins.is_empty() {
-                e.member_steps_said(
-                    self.replica.tree(),
-                    &mut b.runner.controller,
-                    &todo,
-                    &walked,
-                    &joins,
-                    now,
-                );
+                e.member_steps_said(self.replica.tree(), b, &todo, &walked, &joins, now);
             }
         }
     }
@@ -9098,6 +9107,11 @@ impl Clock {
         let mut acts = Vec::new();
         if let Some(e) = self.engine.as_mut() {
             for (ask, way) in std::mem::take(&mut self.ways_back) {
+                // #9356: the whole crew needs a checked route to a rest.
+                if ask.back_to.is_some() {
+                    e.lay_way_back(&ask, way);
+                    continue;
+                }
                 if !self.open.contains_key(&ask.intent) {
                     e.way_late(ask.intent);
                     continue;
@@ -9117,6 +9131,7 @@ impl Clock {
         // The way thread ended: every lift still waiting for a way is refused by name, and none waits again.
         if std::mem::take(&mut self.ways_gone) {
             if let Some(e) = self.engine.as_mut() {
+                e.lay_ways_gone();
                 e.routes_off();
             }
             let waiting = self
@@ -9213,6 +9228,28 @@ impl Clock {
                 Err(t) => self.end(a.id, |c| c.told(actor, sequence, a.body, &t)),
             }
         }
+        // Progress is transient. Clock::end suppresses it on the tick of
+        // the final answer. Never move the act's deadline or its expiry.
+        if let Some(e) = self.engine.as_mut() {
+            let interval = self.deadline.min(10_000_000);
+            for id in e.departures_due(now, interval, |id| {
+                self.open.get(&id).is_some_and(|o| !o.waiters.is_empty())
+            }) {
+                let Some(o) = self.open.get(&id) else {
+                    continue;
+                };
+                if !self.progress.iter().any(|p| p.0 == id) && !expired(o.expiry, now) {
+                    self.progress.push((
+                        id,
+                        o.waiters.clone(),
+                        o.actor,
+                        o.sequence,
+                        interval.min(o.expiry.saturating_sub(now)),
+                        None,
+                    ));
+                }
+            }
+        }
         // The ways the lifts asked for go to the way thread, each outstanding until it comes back, so lockstep waits
         // for it before the next tick as for every check.
         let asked = self
@@ -9222,6 +9259,7 @@ impl Clock {
             .unwrap_or_default();
         for ask in asked {
             let id = ask.intent;
+            let crews = ask.back_to.is_some();
             if self
                 .ways
                 .as_ref()
@@ -9232,6 +9270,10 @@ impl Clock {
                 continue;
             }
             if let Some(e) = self.engine.as_mut() {
+                if crews {
+                    e.lay_ways_gone();
+                    continue;
+                }
                 e.way_late(id);
             }
             if let Some(o) = self.open.get(&id) {
@@ -10377,6 +10419,12 @@ impl Clock {
             );
             let mut again = None;
             let (replaces, finish) = match self.carry_follows.get(&(a, walker)).copied() {
+                Some((_, prior, ..))
+                    if prior.departure != k.led.departure
+                        || (prior.departure.is_some() && prior.walk != walk) =>
+                {
+                    (true, !going)
+                }
                 Some(_) if exact != was_exact => (true, !going),
                 Some(f) if keep_leg(f.led, k.led, f.turned, going) => continue,
                 Some(f) if f.led.walk == walk => (true, !going),
@@ -19095,6 +19143,7 @@ mod standing_order_carry_tests {
         let id = |i| Id::new(Scope([0x73; 16]), i).unwrap();
         let leg = engine::Led {
             fixed: None,
+            departure: None,
             front: id(1),
             walk: id(2),
             turn: Some(([500, 10], [1, 0])),
@@ -19137,6 +19186,7 @@ mod standing_order_carry_tests {
     fn another_leg_of_the_same_join_refreshes_the_follow() {
         let leg = engine::Led {
             fixed: None,
+            departure: None,
             front: Id::new(Scope([0x73; 16]), 1).unwrap(),
             walk: Id::new(Scope([0x73; 16]), 2).unwrap(),
             turn: None,
