@@ -6157,6 +6157,63 @@ impl Engine {
                         p.set_down(t, now, ground, f, k, Some(by), transfer)
                             .map(|_| ())
                     });
+                    if let Err(r) = &judged
+                        && r.name == sim::activity::carry::UNBALANCED
+                    {
+                        static FIRST: std::sync::atomic::AtomicBool =
+                            std::sync::atomic::AtomicBool::new(true);
+                        if FIRST.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                            let t = &tree;
+                            let fixed = Fixed::of(t, ground).unwrap();
+                            let places = carry_room::PlacesNow {
+                                points: &*points,
+                                now,
+                            };
+                            let bodies = |q: &sim::activity::carry::Quad| {
+                                under(c, t, (ground, level), q, &[], places)
+                            };
+                            let rests = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
+                                crate::setdown::landing_blockers(
+                                    t,
+                                    (&*self.entries, now),
+                                    c,
+                                    ground,
+                                    q,
+                                    band,
+                                )
+                                .is_ok_and(|v| v.is_empty())
+                            };
+                            let choices = planned
+                                .clear_asides(None, &fixed, bodies, rests, 12)
+                                .unwrap();
+                            let crew = self.reaches(t, c, slots, activity);
+                            eprintln!(
+                                "land9306 {now} {} choices {:?} crew {}",
+                                show(activity),
+                                choices,
+                                crew.len()
+                            );
+                            for d in choices {
+                                let mut shifted = planned.planning_copy();
+                                shifted.aside = Some(d);
+                                shifted.release(t, now, ground, None, "trial").unwrap();
+                                let h = shifted.hoist.unwrap();
+                                let reach = |p| {
+                                    crate::assembly::out_of_reach(&crew, p)
+                                        .err()
+                                        .map(|r| r.detail)
+                                };
+                                let across = (Vec3::new(h.to.0.x, h.from.0.y, h.to.0.z), h.to.1);
+                                eprintln!(
+                                    "land9306 offset {d:?} rest {:?} initial {:?} across {:?} last {:?}",
+                                    h.rest.1,
+                                    reach(h.from),
+                                    reach(across),
+                                    reach(h.to)
+                                );
+                            }
+                        }
+                    }
                     match judged {
                         Ok(Judged::Clear) | Err(_) => {}
                         Ok(Judged::Pending) => {

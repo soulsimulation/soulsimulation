@@ -5172,6 +5172,17 @@ impl Engine {
         } else {
             None
         };
+        if now % 500000 == 0 || (32750000..=33250000).contains(&now) {
+            eprintln!(
+                "land9306 {now} {} slot {slot} act {} leader {} join {} held {} prev {:?}",
+                show(stock),
+                show(crew),
+                show(m.body),
+                show(m.intent),
+                carry.is_some(),
+                asm.skipped(plan, 7).map(|r| &r.refusal)
+            );
+        }
         let takes = step_crew(load, raise.as_ref());
         if plan != goal
             || hands.len() as u64 != takes
@@ -5455,12 +5466,29 @@ impl Engine {
             }
             self.led_stalls.remove(&crew);
             self.led.remove(&crew);
-            let old = self.led_near.remove(&crew).and_then(|s| s.named);
+            let seen = self.led_near.remove(&crew);
+            eprintln!(
+                "land9306 {now} {} slot {slot} gave up {:?} old {:?} first {:?}",
+                show(crew),
+                why,
+                seen.and_then(|s| s.named.map(|(id, p)| (show(id), p))),
+                seen.and_then(|s| s.obstruction.map(|(id, p)| (show(id), p)))
+            );
+            let old = seen.and_then(|s| s.named);
             // The settling sample may no longer be the person beside the crew.
             // Read the way once at the actual set-down. Keep a recorded
             // position for immediate retry when that person has already gone.
             let current = self.beside_way(tree, c, crew, parent);
             let mut why = why;
+            eprintln!(
+                "land9306 {now} current {:?}",
+                current.map(|(id, p)| (
+                    show(id),
+                    p,
+                    self.visible_beside(tree, parent, id),
+                    c.body(id).map(|b| b.linear)
+                ))
+            );
             let near = match current {
                 Some((id, at))
                     if self.visible_beside(tree, parent, id)
