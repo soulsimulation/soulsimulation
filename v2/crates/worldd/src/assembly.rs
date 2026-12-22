@@ -2081,7 +2081,18 @@ fn admitted_at(
     // Each real carrier must be able to make that incoming movement too.
     let arrives = || {
         let mut crew = before.iter().zip(&moved);
-        crew.all(|(before, after)| walkable(before.body, before.feet, after.feet))
+        crew.enumerate().all(|(i, (before, after))| {
+            let ok = crate::engine::DIRECT.with(|flag| {
+                flag.set(true);
+                let ok = walkable(before.body, before.feet, after.feet);
+                flag.set(false);
+                ok
+            });
+            if !ok {
+                crate::measures::audit(if i == 0 { 15 } else { 16 })
+            }
+            ok
+        })
     };
     let set_in = || {
         // With a margin: every carrier who stands to the end (walks for no one) is [`ADMIT_MARGIN`] inside its reach

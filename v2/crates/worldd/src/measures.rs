@@ -1738,8 +1738,8 @@ mod tests {
     }
 }
 
-static SWEEP_HITS: [std::sync::atomic::AtomicU64; 15] =
-    [const { std::sync::atomic::AtomicU64::new(0) }; 15];
+static SWEEP_HITS: [std::sync::atomic::AtomicU64; 40] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 40];
 #[inline(always)]
 pub(crate) fn audit(k: usize) {
     if option_env!("VERIFY9376").is_some() {

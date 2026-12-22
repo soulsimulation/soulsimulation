@@ -2067,6 +2067,10 @@ fn body_class(c: &Controller, body: Id) -> replica::kinds::sizes::Size {
         .map_or(replica::kinds::sizes::Size::Standard, |b| b.size)
 }
 
+thread_local! {
+    pub(crate) static DIRECT:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};
+    static LAST_MISS:std::cell::RefCell<BTreeMap<Id,(Vec3,Vec3,[i64;2])>>=const{std::cell::RefCell::new(BTreeMap::new())};
+}
 /// Whether every step of the straight way from `a` to `b` on `ground` (µm), [`WALK_STEP`] apart, is ground a body of
 /// `body`'s own size stands on, as the walkers' `town` has it now (#5067: where the world may carry a carrier beside
 /// its crew's part).
@@ -2086,11 +2090,66 @@ fn way_is_ground(
         return false;
     };
     let n = (apart(a, b) / WALK_STEP).max(1);
-    let holds = |k: i64| {
+    let sample = |k: i64| {
         let at = |u: i64, v: i64| u + (i128::from(v - u) * i128::from(k) / i128::from(n)) as i64;
-        floor.holds([at(a.x, b.x), at(a.z, b.z)])
+        [at(a.x, b.x), at(a.z, b.z)]
     };
-    coarse_to_fine(n).all(holds)
+    let holds = |k| floor.holds(sample(k));
+    let failed = coarse_to_fine(n).find(|&k| !holds(k));
+    if DIRECT.get() {
+        use crate::measures::audit;
+        audit(17);
+        if let Some(k) = failed {
+            audit(if k == n {
+                18
+            } else if k == 0 {
+                19
+            } else {
+                20
+            });
+            if !holds(0) {
+                audit(21);
+            }
+            if !holds(n) {
+                audit(22);
+            }
+            if !holds(n / 2) {
+                audit(23);
+            }
+            audit(24 + ((8 * k / n).min(7) as usize));
+            let miss = sample(k);
+            LAST_MISS.with(|memo| {
+                let mut last = memo.borrow_mut();
+                if let Some((prev, other, point)) = last.insert(body, (a, b, miss))
+                    && prev == a
+                {
+                    audit(32);
+                    if point == miss {
+                        audit(33);
+                    }
+                    if (0..=n).any(|j| sample(j) == point) {
+                        audit(34);
+                    }
+                    if b == other {
+                        audit(35);
+                    }
+                    if n > 1 {
+                        let m = (apart(a, other) / WALK_STEP).max(1);
+                        let first = |u: i64, v: i64| u + (v - u) / m;
+                        if sample(1) == [first(a.x, other.x), first(a.z, other.z)] {
+                            audit(36);
+                        }
+                    }
+                }
+            });
+            if n > 1 && !holds(1) {
+                audit(37);
+            }
+        } else {
+            audit(38);
+        }
+    }
+    failed.is_none()
 }
 
 /// Every step from 0 to `n` (1 or more) once, its ends first and then ever finer between them (#9186): a way that is
