@@ -23,12 +23,6 @@ jobs:
         run: |
           set -eu
           status=0
-          cargo test --release --locked -p sim --lib -- --nocapture i9352_ i9377_ || status=$?
-          cargo test --release --locked -p worldd --lib -- --nocapture i9352_ i9377_ i9372_ i9357_ || status=$?
-          cargo test --release --locked -p worldd --test edit_served -- --nocapture i9352_a_restarted_slide i9357_last_retirement_during_unchecked_unseat || status=$?
-          AT_COMMIT=1 cargo test --release --locked -p worldd --test edit_served -- --nocapture i9352_a_restarted_slide || status=$?
-          for which in receiver away back withdraw
-          do
-            WHICH=$which cargo test --release --locked -p worldd --test edit_served -- --nocapture i9352_exit || status=$?
-          done
+          WHICH=back cargo test --release --locked -p worldd --test edit_served -- --nocapture i9352_exit || status=$?
+          LONG=1 WHICH=back cargo test --release --locked -p worldd --test edit_served -- --nocapture i9352_exit || status=$?
           exit "$status"

@@ -11365,6 +11365,9 @@ impl Clock {
                 .map(|l| l.life.embodied().map(|(soul, _)| soul).collect())
                 .unwrap_or_default();
             let i = self.away.resolve(i, embodied);
+            if let Input::Presence{here,away,..}=&i {
+                eprintln!("PRESENCE now={now} here={} away={}",here.len(),away.len());
+            }
             self.away.apply(&i, now);
             self.inputs.push(i);
             told = true;
@@ -11378,6 +11381,7 @@ impl Clock {
         }
         // Due now, and those holding a part alone whose crew changed since (still away since then).
         let mut gone = self.away.gone(now);
+        for (_,since) in &gone{eprintln!("PRESENCE gone now={now} since={since}");}
         gone.extend(e.kept_changed());
         if gone.is_empty() {
             return;

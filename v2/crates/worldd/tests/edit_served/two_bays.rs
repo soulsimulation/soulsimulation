@@ -2850,7 +2850,7 @@ fn i9352_exit() {
     std::fs::write(&step, ((tick + 1) * TICK_US - real).to_string()).unwrap();
     let mut env = vec![
         ("WORLDD_TEST_CLOCK_STEP", step.to_str().unwrap()),
-        ("WORLDD_GONE_AFTER_MS", "1000"),
+        ("WORLDD_GONE_AFTER_MS", if std::env::var_os("LONG").is_some(){"2500"}else{"1000"}),
     ];
     let text = std::fs::read_to_string(k.w.dir.join("world.kinds")).unwrap();
     let kind = text
