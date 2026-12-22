@@ -256,7 +256,14 @@ impl Engine {
 
 /// Before the mover commits either a controller sample or a catch-up
 /// step, use only actual hands that stay on through this sample.
-pub(super) fn advance(
+pub(super) fn advance(tree:&Tree,crew:Id,load:&Load,fixed:&BTreeMap<Id,FixedRead>,tracks:&mut crate::assembly::Assembly,at:Micros)->bool{
+    let now=std::time::Instant::now();
+    let result=measure(tree,crew,load,fixed,tracks,at);
+    let elapsed=now.elapsed().as_nanos();
+    eprintln!("COST MOVE {} {elapsed} {result}",at/50_000);
+    result
+}
+fn measure(
     tree: &Tree,
     crew: Id,
     load: &Load,

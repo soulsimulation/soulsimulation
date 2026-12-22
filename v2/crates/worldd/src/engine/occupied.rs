@@ -150,6 +150,17 @@ impl Engine {
     }
 
     pub(crate) fn clear_of_loads(&self, live: &Tree, preview: &Tree, effects: &[Effect]) -> R<()> {
+        let mut times=[0;31];
+        for t in &mut times{
+            let now=std::time::Instant::now();
+            let _=std::hint::black_box(self.measure(live,preview,effects));
+            *t=now.elapsed().as_nanos();
+        }
+        times.sort_unstable();
+        eprintln!("COST EDIT {} {} {} {} {} {}",self.set_held.len(),self.riding.len(),self.carries.len(),times[15],times[29],times[30]);
+        self.measure(live,preview,effects)
+    }
+    fn measure(&self, live: &Tree, preview: &Tree, effects:&[Effect])->R<()>{
         if !self.active_loads() {
             return Ok(());
         }
