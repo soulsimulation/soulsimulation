@@ -5032,6 +5032,17 @@ impl Engine {
         } else {
             None
         };
+        if now % 500000 == 0 || (32750000..=33250000).contains(&now) {
+            eprintln!(
+                "land9306 {now} {} slot {slot} act {} leader {} join {} held {} prev {:?}",
+                show(stock),
+                show(crew),
+                show(m.body),
+                show(m.intent),
+                carry.is_some(),
+                asm.skipped(plan, 7).map(|r| &r.refusal)
+            );
+        }
         let takes = step_crew(load, raise.as_ref());
         if plan != goal
             || hands.len() as u64 != takes
@@ -5283,6 +5294,16 @@ impl Engine {
             self.led_stalls.remove(&crew);
             self.led.remove(&crew);
             let near = self.led_near.remove(&crew).flatten();
+            eprintln!(
+                "land9306 {now} {} slot {slot} gave up {:?} remembered {:?}",
+                show(crew),
+                why,
+                near.map(|(id, at)| (
+                    show(id),
+                    at,
+                    c.body(id).map(|p| (p.pose.position, p.linear))
+                ))
+            );
             let joins = self.build_joins(parent);
             let asm = self.asm.as_mut().ok_or_else(stale)?;
             asm.settled(crew);
