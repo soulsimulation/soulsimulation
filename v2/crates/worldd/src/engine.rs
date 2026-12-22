@@ -13143,6 +13143,74 @@ impl Engine {
                 }
                 Some((ring, band))
             })();
+            if let Some((ring, band)) = visible.outline {
+                let [u, v, w, z] = ring;
+                let mid = |p: [i64; 2], q: [i64; 2]| [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2];
+                let (uv, vw) = (sim::reach::flat(u, v), sim::reach::flat(v, w));
+                let (ends, width) = if uv >= vw {
+                    ((mid(v, w), mid(z, u)), vw / 2)
+                } else {
+                    ((mid(u, v), mid(w, z)), uv / 2)
+                };
+                let slot = tree
+                    .node(tree.handle(carry.board).unwrap())
+                    .unwrap()
+                    .place()
+                    .unwrap();
+                let track = carry.track.as_slice();
+                let same = matches!(track,[.., (last,p,q), (t,pp,qq)] if t>last && p==pp && q==qq);
+                let bodies = visible
+                    .carriers
+                    .iter()
+                    .all(|id| c.body(*id).is_some_and(|b| b.linear == Vec3::ZERO));
+                let turn = self.led.get(a).is_some_and(|led| led.turn.is_some());
+                let kept = self.kept.contains_key(a);
+                let level = matches!(q1.parts(), [_, 0, _, 0])
+                    && matches!(slot.orientation.parts(), [_, 0, _, 0]);
+                let staged = carry
+                    .staged
+                    .is_some_and(|s| s.sample != (c1, q1) || s.node != (c1, q1));
+                let eligible = velocity == Vec3::ZERO
+                    && bodies
+                    && !turn
+                    && level
+                    && !staged
+                    && carry.hoist.is_none()
+                    && (kept || same);
+                let material = sim::host::Carried::new(
+                    carry.board,
+                    carry.ground,
+                    ends,
+                    width,
+                    c1.y - carry.load.carried,
+                    velocity,
+                    visible.carriers.clone(),
+                );
+                let wide = (plan.half_length.max(plan.half_width) - uv.max(vw) / 2).abs() > 5
+                    || (plan.half_length.min(plan.half_width) - width).abs() > 5;
+                if (eligible && wide) || carry.board.counter() == 57 {
+                    static COUNTER: std::sync::atomic::AtomicU64 =
+                        std::sync::atomic::AtomicU64::new(0);
+                    let i = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    if i < 3 || i % 100 == 0 {
+                        eprintln!(
+                            "CHECK shape {i} {} {} n {} {} eligible {eligible} wide {wide} level {level} bodies {bodies} turn {turn} staged {staged} kept {kept} same {same} hoist {:?} velocity {:?} band {band:?} slot {:?} load {:?} mid {:?}",
+                            carry.board.counter(),
+                            t1 / 50000,
+                            visible.points.len(),
+                            material.points.len(),
+                            carry.hoist.map(|h| h.phase),
+                            velocity,
+                            slot.orientation.parts(),
+                            carry.load.turn.parts(),
+                            mid(ends.0, ends.1)
+                        );
+                    }
+                }
+                if eligible && wide && std::env::var("CLOUD").as_deref() == Ok("actual") {
+                    visible.points = material.points;
+                }
+            }
             out.push(visible);
         }
         // #8776: a part being set in, or on its way back from it, is still in its crew's hands, at the pose the step's
