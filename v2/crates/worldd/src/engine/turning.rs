@@ -1039,6 +1039,117 @@ pub(crate) mod support_tests {
         };
         (engine, tree, c, act)
     }
+    #[test]
+    fn i9386_a_moved_ancestor_displaces_the_material_of_its_child() {
+        use sim::ground::scene::F_SOLIDS;
+        let (e, tree, _, act) = board_fixture(None, 400_000, 0, 0, true, false);
+        let c = &e.carries[&act.target.unwrap()];
+        let ground = c.ground;
+        let mut rules = e.rules.clone();
+        rules
+            .kinds
+            .get_mut(BOARD)
+            .unwrap()
+            .children
+            .insert("souls:board".into());
+        let (parent, child) = (mint_id(900), mint_id(901));
+        let pose = |node, x| Pose {
+            frame: Frame { node, slot: None },
+            position: Vec3::new(x, 0, 0),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: node,
+                height: 0,
+            },
+        };
+        let row = Value::Array([0, 0, 100, 100, 0, 0, 3000].map(Value::Uint).to_vec());
+        let build = |tree: &Tree, changes: Vec<Change>| {
+            let effects: Vec<_> = changes
+                .into_iter()
+                .zip(tree.next()..)
+                .map(|(change, sequence)| {
+                    let node = match &change {
+                        Change::Create { pose, .. } => pose.frame.node,
+                        Change::Reparent { node, .. }
+                        | Change::Set { node, .. }
+                        | Change::Remove { node } => *node,
+                        _ => unreachable!(),
+                    };
+                    Effect {
+                        envelope: Envelope {
+                            sequence,
+                            at: 5_500_000,
+                            cause: Cause::World,
+                            actor: Actor::World,
+                            audience: Audience::Everyone,
+                            node,
+                        },
+                        body: Body::Changes(vec![ChangeRec {
+                            change,
+                            rest: Rest::new(),
+                        }]),
+                        events: None,
+                        rest: Rest::new(),
+                    }
+                })
+                .collect();
+            let mut preview = tree.frozen();
+            preview
+                .commit(&e.header, &part(&e.header, &effects), &rules)
+                .unwrap();
+            let clear = e.clear_of_loads(tree, &preview, &effects);
+            (preview, clear)
+        };
+        let create = |x| {
+            vec![
+                Change::Create {
+                    node: parent,
+                    kind: n(BOARD),
+                    pose: pose(ground, x),
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::new(),
+                },
+                Change::Create {
+                    node: child,
+                    kind: n(BOARD),
+                    pose: pose(parent, 0),
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::from([(F_SOLIDS, Value::Array(vec![row.clone()]))]),
+                },
+            ]
+        };
+        let (far, clear) = build(&tree, create(5_000_000));
+        clear.unwrap();
+        let (near, blocked) = build(&tree, create(0));
+        assert_eq!(blocked.unwrap_err().name, "carry.occupied");
+        let moved = |x| Change::Reparent {
+            node: parent,
+            from: pose(ground, 0).frame,
+            pose: pose(ground, x),
+        };
+        assert_eq!(
+            build(&far, vec![moved(0)]).1.unwrap_err().name,
+            "carry.occupied"
+        );
+        build(&near, vec![moved(5_000_000)]).1.unwrap();
+        build(&near, vec![Change::Remove { node: parent }])
+            .1
+            .unwrap();
+        // A new row clear of the load does not turn the unchanged one
+        // into a second addition, even with a changed ancestor.
+        let distant = Value::Array([8000, 0, 100, 100, 0, 0, 3000].map(Value::Uint).to_vec());
+        let set = |rows| Change::Set {
+            node: child,
+            field: F_SOLIDS,
+            to: Value::Array(rows),
+            by: None,
+        };
+        build(&near, vec![moved(0), set(vec![distant, row.clone()])])
+            .1
+            .unwrap();
+        build(&near, vec![set(vec![])]).1.unwrap();
+    }
+
     fn mint_id(n: u64) -> Id {
         Id::new(Scope([0x73; 16]), n).unwrap()
     }
