@@ -4835,10 +4835,12 @@ impl Engine {
                 // #9354: the clock can still be judging or lowering an ordinary
                 // carry after a member goes. Publish the change with the leave
                 // so a refused or parked leave never loses a hand.
+                let next = self.activities.next;
                 let left = self
                     .departing_grip(&mut tree, activity, a.body, ask)
                     .and_then(|()| self.leave_member(&mut tree, c, ask, a.body, activity));
                 if let Err(r) = left {
+                    self.activities.next = next;
                     self.activities.stream.truncate(said);
                     // The fifth order: a holder whose part would stand held by too few (B18) is not refused. Its leave
                     // is kept and the part is laid down first, under the leave, as its holder would lay it.
@@ -6847,23 +6849,34 @@ impl Engine {
         self.waiting_said.insert(activity, in_way);
     }
 
-    /// A joined child has its own checkpoint. A spare side already
-    /// relinquished its grip in `carrier_leaves`. Release at rest keeps
-    /// the last assignments, so only edit an active carry here.
+    /// #9364: a member who joined apart may hold a load. Check the
+    /// binding while its membership link is still present. A joined child
+    /// has its own checkpoint and a spare side already let go.
+    fn departure_assignment(&self, tree: &Tree, activity: Id, body: Id, ask: Ask) -> Option<Holds> {
+        let carry = self.carries.get(&activity)?;
+        if steps::member_parent(tree, activity).is_some() {
+            return None;
+        }
+        let bound = sim::slots::hands::on_load(tree, body)?;
+        if bound.activity != activity || bound.load != carry.board {
+            return None;
+        }
+        let mut g = holds_on(tree, activity)?;
+        let members = if g.phase == grips::CARRY {
+            self.activities.everyone(activity)?
+        } else {
+            self.activities.members(activity)?
+        };
+        if !members.iter().any(|m| m.body == body && m.soul == ask.soul) {
+            return None;
+        }
+        g.holds.retain(|h| h.body != body);
+        g.since = ask.at;
+        Some(g)
+    }
+
     fn departing_grip(&mut self, tree: &mut Tree, activity: Id, body: Id, ask: Ask) -> R<()> {
-        if let Some(carry) = self.carries.get(&activity)
-            && steps::member_parent(tree, activity).is_none()
-            && self
-                .activities
-                .members(activity)
-                .is_some_and(|ms| ms.iter().any(|m| m.body == body && m.soul == ask.soul))
-            && let Some(mut g) = holds_on(tree, activity)
-            && g.load == carry.board
-            && g.phase != grips::RELEASED
-            && g.of(body).is_some()
-        {
-            g.holds.retain(|h| h.body != body);
-            g.since = ask.at;
+        if let Some(g) = self.departure_assignment(tree, activity, body, ask) {
             self.activities.next = tree.next();
             self.activities.carry_grips(
                 tree,
@@ -6873,6 +6886,39 @@ impl Engine {
             )?;
         }
         Ok(())
+    }
+
+    /// Retirement and a client gone cannot be refused for a grip write.
+    /// Keep a failed leave untouched. On success both changes go into
+    /// the same part, with the same cause as the leave.
+    fn leave_carrier(
+        &mut self,
+        tree: &mut Tree,
+        c: &mut Controller,
+        ask: Ask,
+        body: Id,
+        activity: Id,
+    ) -> R<Micros> {
+        let remaining = self.departure_assignment(tree, activity, body, ask);
+        let at = self.leave_member(tree, c, ask, body, activity)?;
+        if let Some(g) = remaining
+            && g.phase == grips::CARRY
+            && self
+                .activities
+                .everyone(activity)
+                .is_some_and(|ms| ms.iter().all(|m| m.body != body))
+        {
+            self.activities.next = tree.next();
+            if let Err(r) = self.activities.carry_grips(
+                tree,
+                activity,
+                &g,
+                (ask.at, Actor::Soul(ask.soul), Cause::Intent(ask.intent)),
+            ) {
+                eprintln!("worldd: the grips of {} were not said: {r}", show(activity));
+            }
+        }
+        Ok(at)
     }
 
     /// Carrier `body` leaves `activity` (a leave, or its retire), for `by`'s intent and Soul, before the leave is
@@ -8962,7 +9008,7 @@ impl Engine {
                 eprintln!("worldd: a carry was not set down at a retire: {r}");
             }
             let c = &mut bodies.runner.controller;
-            let left = self.leave_member(&mut tree, c, ask, body, activity);
+            let left = self.leave_carrier(&mut tree, c, ask, body, activity);
             // The last holder of a part B18 would leave hanging: the part is set down as its retire's first step
             // (laid beside its bay, or where it stands), each part that hangs by it laid down before it, all checked by
             // B18 together; when that cannot be done whole, the structure is kept as it stands, its hold left for
@@ -9189,7 +9235,7 @@ impl Engine {
             );
             return Left::Again;
         }
-        let mut left = self.leave_member(tree, c, ask, m.body, activity);
+        let mut left = self.leave_carrier(tree, c, ask, m.body, activity);
         let mut kept = false;
         if left.as_ref().is_err_and(|r| r.name == "support.holders") {
             // Its share of the hold stays on the crew's node, so the rest hold the part as B18 had it.
