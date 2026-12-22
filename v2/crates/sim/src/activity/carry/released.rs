@@ -19,6 +19,27 @@ impl Carry {
     }
 
     fn released_box(&self, tree: &Tree, entries: &Json, heading: Quat) -> Option<BoxAtRest> {
+        let node = tree.node(tree.handle(self.board)?)?;
+        let kind = node.kind().as_str();
+        let row = node.fields().get(&F_SOLIDS)?;
+        let exact = replica::kinds::defined::entry_named(tree, kind);
+        let entry = exact.as_ref().or_else(|| {
+            entries
+                .obj()?
+                .iter()
+                .map(|(_, e)| e)
+                .find(|e| e.get("kind").and_then(Json::str) == Some(plain(kind)))
+        })?;
+        self.match_released_box(kind, entry, row, heading)
+    }
+
+    pub(super) fn match_released_box(
+        &self,
+        kind: &str,
+        entry: &Json,
+        row: &Value,
+        heading: Quat,
+    ) -> Option<BoxAtRest> {
         let half = self.load.half;
         let [_, x, _, z] = heading.then(self.load.turn).ok()?.parts();
         if half.x < 1000
@@ -31,17 +52,6 @@ impl Carry {
         {
             return None;
         }
-        let node = tree.node(tree.handle(self.board)?)?;
-        let kind = node.kind().as_str();
-        let row = node.fields().get(&F_SOLIDS)?;
-        let exact = replica::kinds::defined::entry_named(tree, kind);
-        let entry = exact.as_ref().or_else(|| {
-            entries
-                .obj()?
-                .iter()
-                .map(|(_, e)| e)
-                .find(|e| e.get("kind").and_then(Json::str) == Some(plain(kind)))
-        })?;
         if entry.get("geometry")?.get("solids_mm").is_some()
             || Load::of(entry).ok()?.half != half
             || crate::ground::scene::solids_for_entry(entry).ok()?? != *row
@@ -83,6 +93,7 @@ impl Carry {
         let Ok(boxes) = now(&b.fields, at, turn) else {
             return false;
         };
-        matches!(boxes.as_slice(),[s] if s.y0==top && s.y1==top+2*self.load.rest && borne_at_top(fixed,top,s.ring))
+        let [s] = boxes.as_slice() else { return false };
+        s.y0 == top && s.y1 == top + 2 * self.load.rest && borne_at_top(fixed, top, s.ring)
     }
 }
