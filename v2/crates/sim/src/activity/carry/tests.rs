@@ -4275,6 +4275,51 @@ mod on_its_own_floor {
         );
     }
 
+    /// A changed support on an upper storey changes only the remaining
+    /// drop. The carriers keep the same track and transfer, and no part
+    /// of a world second spent blocked is later taken as travel.
+    #[test]
+    fn i9351_a_changed_support_on_an_upper_floor() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let ground = im.nodes[HIGH];
+        let fixed = Fixed::of(&im.tree, ground).unwrap();
+        let mut board = held(&im, HIGH, true, [3 * M, UP, 3 * M]);
+        let transfer = Id::new(im.nodes["world"].scope(), 999_901).unwrap();
+        let (f, b) = crew(true, 3 * M, UP, 3 * M);
+        board
+            .set_down(&im.tree, 2, ground, f, b, None, transfer)
+            .unwrap();
+        let first = board.hoist.unwrap();
+        assert_eq!(first.rest.1.y, UP + 300_000);
+        assert_eq!(board.descent_change(&fixed).unwrap(), 0);
+        let offset = [
+            [3 * M + 400_000, 2 * M],
+            [3 * M + 500_000, 2 * M],
+            [3 * M + 500_000, 4 * M],
+            [3 * M + 400_000, 4 * M],
+        ];
+        let edge = Fixed::with_heights(vec![offset], vec![[0, 300_000]]);
+        let wait = board.descent_change(&edge);
+        assert_eq!(wait.as_ref().unwrap_err().name, super::super::UNBALANCED);
+        assert!(!board.adjust_descent(2 + M, wait));
+        let held = board.hoist.unwrap();
+        assert_eq!(held.at, first.at);
+        assert_eq!(held.t1 - first.t1, M);
+        let clear = Fixed::new(Vec::new());
+        let shift = board.descent_change(&clear).unwrap();
+        assert_eq!(shift, -300_000);
+        assert!(board.adjust_descent(2 + M, Ok(shift)));
+        let next = board.hoist.unwrap();
+        assert_eq!(next.at, first.at);
+        assert_eq!(next.transfer, first.transfer);
+        assert_eq!(next.rest.1.y, UP);
+        assert_eq!(
+            next.t1 - 2 - M,
+            super::super::hoist_time(next.at.0.y - next.to.0.y)
+        );
+        assert_eq!(board.descent_change(&clear).unwrap(), 0);
+        assert_eq!(board.descent_change(&fixed).unwrap(), 300_000);
+    }
     /// A low barrier can cut across the way beside when a lift is broken
     /// off. Later on the very same lift the board passes above it.
     #[test]
