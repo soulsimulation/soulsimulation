@@ -2566,10 +2566,18 @@ fn i9363_restart_does_not_reissue_the_step_from_an_old_refusal() {
 #[test]
 fn i9363_a_sheet_made_private_cancels_the_clearance() {
     crossed_decks("sheet-private", false, CrossingCase::Private);
+    crossed_decks("sheet-private-station", false, CrossingCase::PrivateStation);
+}
+
+#[test]
+fn i9363_an_occupied_exit_waits_for_room() {
+    crossed_decks("sheet-closed", false, CrossingCase::Closed);
 }
 
 #[derive(Clone, Copy)]
 enum CrossingCase {
+    Closed,
+    PrivateStation,
     Private,
     Work,
     Leave,
@@ -2603,7 +2611,11 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
     let w = seed_entries(
         &d,
         &testworld::generate(1, 0).unwrap().text,
-        5,
+        if matches!(case, CrossingCase::Closed) {
+            7
+        } else {
+            5
+        },
         (x / 1000 - 4, z / 1000 - 5),
         Some(&entries),
     );
@@ -2661,6 +2673,8 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
         (3880, -1151),
         (1583, -95),
         (-10000, -4000),
+        (1610, 693),
+        (904, 273),
     ]) {
         hand.walk_to(w.ground, Vec3::new((x + dx) * 1000, 0, (z + dz) * 1000));
         let got = socket_end(&mut hand.s);
@@ -2700,19 +2714,22 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
     assert!(occupied.words.starts_with("place 13 "), "{occupied:?}");
     assert_eq!(where_is(&w, ids[&13]).0, Some(w.ground));
     let before = logged_all(&w).len();
-    let live = served_copy(&w).0;
-    let node = live
-        .tree()
-        .node(live.tree().handle(builds[1]).unwrap())
-        .unwrap();
-    let join = replica::activity::Node::from_fields(node.fields())
-        .unwrap()
-        .members
-        .iter()
-        .find(|m| m.body == worker)
-        .unwrap()
-        .intent;
-    let steps = |from| {
+    let worker_join = || {
+        let live = served_copy(&w).0;
+        let node = live
+            .tree()
+            .node(live.tree().handle(builds[1]).unwrap())
+            .unwrap();
+        replica::activity::Node::from_fields(node.fields())
+            .unwrap()
+            .members
+            .iter()
+            .find(|m| m.body == worker)
+            .unwrap()
+            .intent
+    };
+    let join = worker_join();
+    let steps_for = |from, cause| {
         let mut out = vec![];
         for part in logged_all(&w).into_iter().skip(from) {
             for effect in part.effects {
@@ -2721,20 +2738,64 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
                         && e.fields[&2] == worker.to_value()
                         && e.fields.contains_key(&5)
                 }) {
+                    // Later carry walks belong to the new child. Check
+                    // every walk by the waiting build under its fresh join.
+                    if cause != join && event.fields[&1] != builds[1].to_value() {
+                        continue;
+                    }
                     assert_eq!(event.fields[&1], builds[1].to_value());
-                    assert_eq!(effect.envelope.cause, replica::effects::Cause::Intent(join));
+                    assert_eq!(
+                        effect.envelope.cause,
+                        replica::effects::Cause::Intent(cause)
+                    );
                     out.push((effect.envelope.at, event.fields[&5].clone()));
                 }
             }
         }
         out
     };
+    let steps = |from| steps_for(from, join);
+    if matches!(case, CrossingCase::Closed) {
+        // The second carrier and the two bystanders leave the blocking
+        // worker no clear step. Both crews must keep naming the right body.
+        pass(&w, Duration::from_secs(4));
+        assert!(steps(before).is_empty());
+        assert_eq!(body_at(&w, worker), stood);
+        let held = said_on(&w, builds[0]).unwrap();
+        assert_eq!(
+            (held.name.as_str(), held.body),
+            ("part.way-blocked", Some(worker))
+        );
+        assert_eq!(said_on(&w, builds[1]).unwrap(), occupied);
+        for (i, dz) in [(5, 5_000), (6, 4_000)] {
+            hands[i].walk_to(w.ground, Vec3::new((x + 1583) * 1000, 0, (z + dz) * 1000));
+            assert_eq!(socket_end(&mut hands[i].s).kind, 1);
+        }
+        pass(&w, Duration::from_secs(15));
+        assert_eq!(in_slot(served_copy(&w).0.tree(), ids[&1], 8), Some(ids[&8]));
+        return;
+    }
     if !matches!(case, CrossingCase::Leave) {
         pass(&w, Duration::from_secs(1));
         let sent = steps(before);
         assert_eq!(sent.len(), 1, "{tag} {sent:?}");
         assert!(flat(body_at(&w, worker), stood) >= 500_000);
-        if matches!(case, CrossingCase::Private) {
+        if matches!(case, CrossingCase::Private | CrossingCase::PrivateStation) {
+            let station = matches!(case, CrossingCase::PrivateStation);
+            if station {
+                for _ in 0..40 {
+                    if said_on(&w, builds[1])
+                        .is_some_and(|v| v.words.contains("passing the pickup place"))
+                    {
+                        break;
+                    }
+                    pass(&w, Duration::from_millis(100));
+                }
+                let reason = said_on(&w, builds[1]).unwrap();
+                assert!(reason.words.contains("passing the pickup place"));
+                assert_eq!(reason.body, Some(bodies[0]));
+                assert_eq!(steps(before), sent);
+            }
             edit_more(
                 &w,
                 &socket,
@@ -2771,19 +2832,29 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
                     })
                 })
                 .expect("the access edit");
-            let (here, commit) = last_row_in(&parts[changed..=changed], worker).unwrap();
-            assert!(sent[0].0 / TICK_US < commit as i64);
-            // Bodies step before the next build pass cancels the grant.
-            // The existing order advances at most one tick and is not renewed.
-            pass(&w, Duration::from_micros(TICK_US as u64));
-            let (stopped, step) = last_row_in(&logged_all(&w), worker).unwrap();
-            eprintln!(
-                "clearance order tick {} access {commit} step {step} distance {} um",
-                sent[0].0 / TICK_US,
-                flat(here, stopped)
-            );
-            assert_eq!(step, commit + 1);
-            assert!(flat(here, stopped) <= 70_000);
+            let stopped = if station {
+                let here = body_at(&w, worker);
+                pass(&w, Duration::from_micros(TICK_US as u64));
+                let reason = said_on(&w, builds[1]).unwrap();
+                assert_eq!(reason.name, "object.private", "{reason:?}");
+                assert_eq!(reason.body, None);
+                here
+            } else {
+                let (here, commit) = last_row_in(&parts[changed..=changed], worker).unwrap();
+                assert!(sent[0].0 / TICK_US < commit as i64);
+                // Bodies step before the next build pass cancels the grant.
+                // The existing order advances at most one tick and is not renewed.
+                pass(&w, Duration::from_micros(TICK_US as u64));
+                let (stopped, step) = last_row_in(&logged_all(&w), worker).unwrap();
+                eprintln!(
+                    "clearance order tick {} access {commit} step {step} distance {} um",
+                    sent[0].0 / TICK_US,
+                    flat(here, stopped)
+                );
+                assert_eq!(step, commit + 1);
+                assert!(flat(here, stopped) <= 70_000);
+                stopped
+            };
             pass(&w, Duration::from_secs(2));
             assert_eq!(steps(before), sent);
             assert_eq!(body_at(&w, worker), stopped);
@@ -2829,6 +2900,16 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
             pass(&w, Duration::from_secs(2));
             assert!(steps(since).is_empty());
             assert_eq!(body_at(&w, worker), here);
+            let got = hands[3].act("activity:join", builds[1], BTreeMap::new());
+            assert_eq!(got.kind, 1, "{got:?}");
+            let replacement = worker_join();
+            assert_ne!(replacement, join);
+            pass(&w, Duration::from_secs(65));
+            assert!(!steps_for(since, replacement).is_empty());
+            assert_eq!(
+                in_slot(served_copy(&w).0.tree(), ids[&2], 13),
+                Some(ids[&13])
+            );
             return;
         }
     }
@@ -2850,6 +2931,15 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
     }
     // After clearing the passage, the worker can already be back at the
     // pickup. One outward walk and at most one return under the same join.
+    let pickup = waits_since(&w, before, builds[1]);
+    assert!(
+        pickup
+            .iter()
+            .any(|(_, wait)| wait.name == "part.way-blocked"
+                && wait.body == Some(bodies[0])
+                && wait.words.contains("passing the pickup place")),
+        "{tag} {pickup:?}"
+    );
     let issued = steps(before);
     assert!(issued.len() <= 2, "{tag} {issued:?}");
     assert_eq!(
