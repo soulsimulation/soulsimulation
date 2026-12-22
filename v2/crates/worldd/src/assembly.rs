@@ -3202,6 +3202,7 @@ fn fed_stating<T>(
     };
     eprintln!("OLD prev={} release={} next={} speed={} first={:?} takes={:?}",gap(between(via,to,(0,slide),*let_at-tick)?),gap(lost),gap(between(via,to,(0,slide),*let_at+tick)?),w.speed,old.lets,old.takes);
 
+    let mut best=None;
     let mut checked=0;
     let mut tries=0;
     for ratio in [20,21,22,23,24,25,26]{
@@ -3233,8 +3234,10 @@ fn fed_stating<T>(
         next.change=Some((at,gate,slower));
         eprintln!("ADJUST slide={span} early={speed} later={slower} step={at} speed={} gate={gate:?} first={:?} takes={:?}",aside.speed,next.lets,next.takes);
         eprintln!("PACE {base_us} {} {tries} {checked} {ratio} {n} {}",extra.elapsed().as_micros(),rise/tick);
-        return Ok(next)
+        if best.is_none(){best=Some(next);}
     }
+    eprintln!("ALL-RATIOS {base_us} {} {tries} {checked}",extra.elapsed().as_micros());
+    if let Some(next)=best{return Ok(next);}
     eprintln!("UNCHANGED no preview {base_us} {} {tries} {checked}",extra.elapsed().as_micros());
     Ok(old)
 

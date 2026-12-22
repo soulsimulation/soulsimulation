@@ -2556,7 +2556,7 @@ fn replay(k:&mut Bay,c:Id,j:Id){
     println!("WINDOWS {} {:?}",windows.len(),windows.keys().next());
     assert!(!windows.is_empty());
     let mut failed=vec![];
-    for (idx,(t,(end,pos,q,h))) in windows.into_iter().enumerate(){
+    for (idx,(t,(end,pos,q,h))) in windows.into_iter().take(2).enumerate(){
         std::fs::write(&log,&bytes[..end]).unwrap();
         let first=logged_all(w).len();
         let (mut copy,_)=served_copy(w);

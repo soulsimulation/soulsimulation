@@ -4330,7 +4330,7 @@ mod on_its_own_floor {
         let at=Vec3::new(0,UP+M+b.load.rest,0);
         let here=Some(((at,q),Some(UP)));
         b.released=Some(Box::new(b.match_released_box("beam",&entry,&row,q).unwrap()));
-        let leg=|x|[[x-8000,-M],[x+8000,-M],[x+8000,M],[x-8000,M]];
+        let leg=|x:i64|[[x-8000,-M],[x+8000,-M],[x+8000,M],[x-8000,M]];
         let target=(leg(160000),[0,M]);
         let support=Fixed::on_floor([target].into_iter(),UP);
         let blocked=Fixed::on_floor([target,(leg(1450000),[0,2*M])].into_iter(),UP);
