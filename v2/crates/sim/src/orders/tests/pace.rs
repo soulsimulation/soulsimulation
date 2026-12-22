@@ -17,8 +17,9 @@ struct Both {
 }
 
 impl Joint for Both {
-    fn carry_walk(&self, body: Id, order: Id) -> Option<(Id, Id, Id)> {
-        (body == self.back && order == self.order).then_some((self.crew, self.front, self.walk))
+    fn carry_walk(&self, body: Id, order: Id, offset: [i64; 2]) -> Option<(Id, Id, Id)> {
+        (body == self.back && order == self.order && offset == [-1_400_000, 0])
+            .then_some((self.crew, self.front, self.walk))
     }
     fn crews(&mut self, _: Micros) -> Vec<(Id, Vec<Id>)> {
         vec![(self.crew, vec![self.front, self.back])]

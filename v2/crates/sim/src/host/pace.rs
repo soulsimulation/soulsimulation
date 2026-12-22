@@ -56,7 +56,8 @@ impl Pair {
         refused: &[(Id, Refusal)],
     ) -> Option<Vec3> {
         let leader = self.leader;
-        if joint.carry_walk(self.follower, self.order) != Some((self.crew, leader, self.walk))
+        if joint.carry_walk(self.follower, self.order, self.offset)
+            != Some((self.crew, leader, self.walk))
             || runner.asks.get(&leader)?.1 != self.walk
             || !self.near(&runner.controller)
             || !runner.controller.steers(leader, self.walking)
@@ -108,7 +109,7 @@ impl Followers {
             let Some((order, leader, offset)) = orders.fixed_place(follower, following, now) else {
                 return true;
             };
-            let Some((crew, front, walk)) = joint.carry_walk(follower, order) else {
+            let Some((crew, front, walk)) = joint.carry_walk(follower, order, offset) else {
                 return true;
             };
             if leader != front

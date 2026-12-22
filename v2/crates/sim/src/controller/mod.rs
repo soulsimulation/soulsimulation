@@ -651,7 +651,7 @@ pub trait Joint {
     fn crews(&mut self, at: Micros) -> Vec<(Id, Vec<Id>)>;
     /// #9422. The activity, leader and walk that generated this carrier's
     /// standing order, while both original holders still have their ends.
-    fn carry_walk(&self, _body: Id, _order: Id) -> Option<(Id, Id, Id)> {
+    fn carry_walk(&self, _body: Id, _order: Id, _offset: [i64; 2]) -> Option<(Id, Id, Id)> {
         None
     }
 

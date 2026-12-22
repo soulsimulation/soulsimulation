@@ -1763,11 +1763,45 @@ pub(crate) struct CarryFollow {
     pub(crate) led: engine::Led,
     /// Original load. Keeping the order for another straight leg updates
     /// the walk without making it the authority for another load.
-    pub(crate) board: Id,
+    board: Id,
+    fixed: bool,
     turned: bool,
     place: [i64; 2],
     /// Offset on the plan at the end of the follow, including any turn.
     pub(crate) end: [i64; 2],
+}
+
+impl CarryFollow {
+    pub(crate) fn keeps_offset(
+        &self,
+        order: Id,
+        led: engine::Led,
+        board: Id,
+        offset: [i64; 2],
+    ) -> bool {
+        self.fixed
+            && self.order == order
+            && self.board == board
+            && self.led == led
+            && led.out == led.out_from
+            && self.end == offset
+    }
+}
+
+/// Reissuing at a turn's last pose can name the same start and end.
+/// That is a fixed walk only if the original leg itself had that offset.
+fn same_offset(
+    leg: engine::Led,
+    board: Id,
+    [start, end]: [[i64; 2]; 2],
+    finishing: bool,
+    prior: Option<&CarryFollow>,
+) -> bool {
+    start == end
+        && leg.out == leg.out_from
+        && (!finishing
+            || leg.turn.is_none()
+            || prior.is_some_and(|f| f.keeps_offset(f.order, leg, board, start)))
 }
 
 /// #8776: a carrier whose follow ended short of its place (`souls:no-way`, or `souls:follow-lost-place` in a turn), its
@@ -10461,10 +10495,18 @@ impl Clock {
             match crate::orders::accept_in(b, self.replica.tree(), &order, walker, id, now, exact) {
                 Ok(()) => {
                     self.carry_waits.remove(&(a, walker));
+                    let fixed = same_offset(
+                        k.led,
+                        k.board,
+                        [at, ends],
+                        finish || exact,
+                        self.carry_follows.get(&(a, walker)),
+                    );
                     self.carry_follows.insert(
                         (a, walker),
                         CarryFollow {
                             order: id,
+                            fixed,
                             led: k.led,
                             turned: (turn.is_some() || beyond.is_some()) && !finish,
                             place: k.place,
@@ -19047,6 +19089,48 @@ mod made_way_tests {
 #[cfg(test)]
 mod standing_order_carry_tests {
     use super::*;
+
+    #[test]
+    fn i9422_a_new_leader_and_a_finished_swing_cannot_inherit_a_fixed_step() {
+        let id = |i| Id::new(Scope([0x73; 16]), i).unwrap();
+        let leg = engine::Led {
+            front: id(1),
+            walk: id(2),
+            turn: Some(([500, 10], [1, 0])),
+            from: 0,
+            goal: None,
+            out: 0,
+            out_from: 0,
+        };
+        let a = [-2_000_000, 0];
+        let b = [0, -2_000_000];
+        let f = CarryFollow {
+            order: id(3),
+            led: leg,
+            board: id(4),
+            fixed: same_offset(leg, id(4), [a, a], false, None),
+            turned: true,
+            place: a,
+            end: a,
+        };
+        assert!(f.keeps_offset(id(3), leg, id(4), a));
+        assert!(!f.keeps_offset(id(5), leg, id(4), a));
+        assert!(!f.keeps_offset(id(3), leg, id(6), a));
+        assert!(!f.keeps_offset(
+            id(3),
+            engine::Led {
+                front: id(7),
+                ..leg
+            },
+            id(4),
+            a
+        ));
+        assert!(!f.keeps_offset(id(3), leg, id(4), b));
+        assert!(!same_offset(leg, id(4), [a, b], false, Some(&f)));
+        assert!(!same_offset(leg, id(4), [b, b], true, Some(&f)));
+        assert!(!same_offset(leg, id(4), [a, a], true, None));
+        assert!(same_offset(leg, id(4), [a, a], true, Some(&f)));
+    }
 
     #[test]
     fn another_leg_of_the_same_join_refreshes_the_follow() {

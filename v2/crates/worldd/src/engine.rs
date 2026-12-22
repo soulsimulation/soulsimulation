@@ -592,8 +592,8 @@ pub struct CarryJoint<'a> {
 }
 
 impl sim::controller::Joint for CarryJoint<'_> {
-    fn carry_walk(&self, body: Id, order: Id) -> Option<(Id, Id, Id)> {
-        self.pair_for(body, order)
+    fn carry_walk(&self, body: Id, order: Id, offset: [i64; 2]) -> Option<(Id, Id, Id)> {
+        self.pair_for(body, order, offset)
     }
 
     fn fixed_followers(&mut self, owns: &dyn Fn(Id, Id, Id, [i64; 2]) -> bool) {
@@ -603,7 +603,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
         };
         for (&(crew, body), f) in follows {
             if owns(body, f.order, f.led.front, f.end)
-                && self.pair_for(body, f.order) == Some((crew, f.led.front, f.led.walk))
+                && self.pair_for(body, f.order, f.end) == Some((crew, f.led.front, f.led.walk))
             {
                 self.fixed_walks.insert(crew);
             }

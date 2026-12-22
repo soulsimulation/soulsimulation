@@ -9,17 +9,18 @@ use sim::activity::carry::clear::{Stands, keeps_clear};
 use sim::mover::Body;
 
 impl CarryJoint<'_> {
-    pub(super) fn pair_for(&self, body: Id, order: Id) -> Option<(Id, Id, Id)> {
+    pub(super) fn pair_for(&self, body: Id, order: Id, offset: [i64; 2]) -> Option<(Id, Id, Id)> {
         let e = &self.e;
         let crew = e.activities.holder(body)?;
         let f = self.follows?.get(&(crew, body))?;
         let led = f.led;
-        if f.order != order
-            || e.carries.get(&crew)?.board != f.board
-            || led.front == body
+        if !f.keeps_offset(
+            order,
+            *e.led.get(&crew)?,
+            e.carries.get(&crew)?.board,
+            offset,
+        ) || led.front == body
             || e.activities.holder(led.front) != Some(crew)
-            || e.led.get(&crew) != Some(&led)
-            || led.out_from != led.out
             || e.kept.contains_key(&crew)
         {
             return None;
