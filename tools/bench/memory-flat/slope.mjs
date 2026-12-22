@@ -1,0 +1,75 @@
+// The memory table of #8107 from a run's samples: one row a process, its median after the warm-up, its median at the
+// end, the slope between and the verdict. Pure: samples in, rows out.
+//
+//   node tools/bench/memory-flat/slope.mjs <run folder> [--from <minute>] [--to <minute>] [--slope-mb-h <n>] [--end-pct <n>] [--json]
+//
+// A sample is {m, name, mb, n, ...}: `m` minutes since the load began, `mb` the gauge (the world's own bytes in use;
+// proportional set size for the others, summed over a service's processes), `n` how many processes it was summed over.
+// The bar (#8107, 13 Dec 2026): from the warm-up's end, the least-squares slope of the 5-minute medians is under
+// SLOPE_MB_H and the last median is within END_PCT of the first. A median, not a mean: one collection or one join does
+// not move it.
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { isMain } from '../../lib/is-main.mjs';
+
+export const SLOPE_MB_H = 5, END_PCT = 10, WARM_MIN = 20, BUCKET_MIN = 5;
+
+export const median = (xs) => { const s = xs.filter(Number.isFinite).sort((a, b) => a - b); if (!s.length) return null; const k = s.length >> 1; return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2; };
+
+/** Least squares over [{x, y}] → {slope, noise}: noise is the points' standard deviation about the line. Null under 3. */
+export function fit(points) {
+  const n = points.length;
+  if (n < 3) return null;
+  const mx = points.reduce((a, p) => a + p.x, 0) / n, my = points.reduce((a, p) => a + p.y, 0) / n;
+  const sxx = points.reduce((a, p) => a + (p.x - mx) ** 2, 0);
+  if (!sxx) return null;
+  const slope = points.reduce((a, p) => a + (p.x - mx) * (p.y - my), 0) / sxx;
+  const rest = points.reduce((a, p) => a + (p.y - my - slope * (p.x - mx)) ** 2, 0);
+  return { slope, noise: Math.sqrt(rest / (n - 2)) };
+}
+
+/** Each `bucket` minutes' median of `key`, from minute `from` to `to` → [{m: the bucket's middle, v}] */
+export function medians(samples, { from = WARM_MIN, to = Infinity, bucket = BUCKET_MIN, key = 'mb' } = {}) {
+  const by = new Map();
+  for (const s of samples) {
+    if (s.m < from || s.m >= to || !Number.isFinite(s[key])) continue;
+    const k = Math.floor((s.m - from) / bucket);
+    (by.get(k) ?? by.set(k, []).get(k)).push(s[key]);
+  }
+  return [...by].sort((a, b) => a[0] - b[0]).map(([k, xs]) => ({ m: from + (k + 0.5) * bucket, v: median(xs) }));
+}
+
+/** One process's row. A process with too few medians for a line has no verdict but `not measured`: never a pass. */
+export function row(name, samples, { slopeMbH = SLOPE_MB_H, endPct = END_PCT, ...span } = {}) {
+  const ms = medians(samples, span), line = fit(ms.map((p) => ({ x: p.m / 60, y: p.v })));
+  if (!line) return { name, first: ms[0]?.v ?? null, last: ms.at(-1)?.v ?? null, slope: null, noise: null, pct: null, verdict: 'not measured' };
+  const first = ms[0].v, last = ms.at(-1).v, pct = first ? ((last - first) / first) * 100 : 0;
+  const over = [line.slope > slopeMbH && 'slope', pct > endPct && 'end'].filter(Boolean);
+  return { name, first, last, slope: line.slope, noise: line.noise, pct, verdict: over.length ? `over (${over.join(', ')})` : 'flat' };
+}
+
+/** Every process's row, in the order they first appear; `expected` names that never appeared are `not measured`. */
+export function rows(samples, { expected = [], ...opts } = {}) {
+  const by = new Map(expected.map((n) => [n, []]));
+  for (const s of samples) (by.get(s.name) ?? by.set(s.name, []).get(s.name)).push(s);
+  return [...by].map(([name, xs]) => row(name, xs, opts));
+}
+
+export const failed = (rs) => rs.filter((r) => r.verdict !== 'flat');
+
+const f = (x, d = 1) => (x == null ? '-' : x.toFixed(d));
+export function table(rs, { from = WARM_MIN, to = null } = {}) {
+  return [`| process | minute ${from}, MB | ${to == null || to === Infinity ? 'end' : `minute ${to}`}, MB | change | slope, MB an hour | noise, MB | verdict |`, '|---|---|---|---|---|---|---|',
+    ...rs.map((r) => `| ${r.name} | ${f(r.first)} | ${f(r.last)} | ${r.pct == null ? '-' : `${r.pct >= 0 ? '+' : ''}${f(r.pct)} %`} | ${f(r.slope, 2)} | ${f(r.noise, 2)} | ${r.verdict} |`)].join('\n');
+}
+
+export const readSamples = (dir) => readFileSync(join(dir, 'samples.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+
+if (isMain(import.meta.url)) {
+  const a = process.argv.slice(2), opt = (k, d) => { const i = a.indexOf(`--${k}`); return i < 0 ? d : Number(a[i + 1]); };
+  const dir = a[0], from = opt('from', WARM_MIN), to = opt('to', Infinity);
+  const expected = existsSync(join(dir, 'expected.json')) ? JSON.parse(readFileSync(join(dir, 'expected.json'), 'utf8')) : [];
+  const rs = rows(readSamples(dir), { expected, from, to, slopeMbH: opt('slope-mb-h', SLOPE_MB_H), endPct: opt('end-pct', END_PCT) });
+  console.log(a.includes('--json') ? JSON.stringify(rs, null, 1) : table(rs, { from, to }));
+  process.exitCode = failed(rs).length ? 1 : 0;
+}
