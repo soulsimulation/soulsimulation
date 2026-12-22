@@ -98,7 +98,7 @@ function gradeContact(sample, { now, previousFrame = -1, maxAgeMs = 250, limitM 
   const crew = sample.crew, atUs = Math.round(sample.worldSeconds * 1e6);
   if (native.source !== 'souls:carry-grips' || native.units !== 'um' || native.space !== 'load-local') return invalid('native contact provenance, units or frame unavailable');
   if (!Number.isSafeInteger(atUs) || native.observedWorldUs !== atUs || !Number.isSafeInteger(native.sinceUs) || native.sinceUs > atUs) return invalid('stale or future native phase observation');
-  if (!['souls:carry', 'souls:set-in', 'souls:return', 'souls:held'].includes(native.phase)) return invalid('native contacts are not in an active holding phase');
+  if (!['souls:carry', 'souls:set-in', 'souls:return', 'souls:supported-return', 'souls:held'].includes(native.phase)) return invalid('native contacts are not in an active holding phase');
   const timed = native.phase === 'souls:set-in' || native.phase === 'souls:return';
   if ((timed && native.untilUs == null) || (native.untilUs != null && (!Number.isSafeInteger(native.untilUs) || native.untilUs <= native.sinceUs || atUs >= native.untilUs))) return invalid('native phase interval expired or missing');
   if (!id(crew?.native) || crew.source !== 'native-membership' || crew.observedWorldUs !== atUs || !Array.isArray(crew.members) || !crew.members.length || !crew.members.every(id) || !distinct(crew.members)) return invalid('whole native crew membership unavailable');
@@ -259,7 +259,7 @@ function gradeInactive(sample,{now,previousFrame=-1,maxAgeMs=250}={}){
         sample.expectedLoad={source:'native-records',atUs,matrix,previousMatrix:before.matrix,previousAtUs:before.atUs,pointsUm};previousExpected={matrix,atUs};
       }
       let result;
-      const active=observation&&['souls:carry','souls:set-in','souls:return','souls:held'].includes(observation.grips.phase);
+      const active=observation&&['souls:carry','souls:set-in','souls:return','souls:supported-return','souls:held'].includes(observation.grips.phase);
       if(active){
         result=gradeContact(sample,{now:performance.now(),previousFrame:observer.previousFrame,previousAssignments:observer.assignments??{}});
         observer.assignments??={};if(result.basis==='native-local-pair')for(const c of result.contacts){
