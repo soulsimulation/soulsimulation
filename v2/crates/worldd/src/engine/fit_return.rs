@@ -16,6 +16,13 @@ fn missing_position() -> Refusal {
     wait("the landing needs current body positions. Restore the footing or clear the way back")
 }
 
+fn check_reach(carriers: &[crate::assembly::Carrier], at: (Vec3, replica::pose::Quat)) -> R<()> {
+    crate::assembly::out_of_reach(carriers, at).map_err(|_| missing_grip())
+}
+fn missing_grip() -> Refusal {
+    wait("the carriers must stay at their grips. Clear the way back")
+}
+
 /// Only the installations for this particular return may be stopped. A
 /// replacement by the same activity gets another generation.
 pub(super) fn walk(
@@ -339,7 +346,7 @@ impl Engine {
     ) -> R<bool> {
         let changed =
             || wait("the held part or its ground changed. Restore it or clear the way back");
-        let hands = || wait("the carriers must stay at their grips. Clear the way back");
+        let hands = missing_grip;
         let footing = || {
             wait(
                 "a carrier cannot stop on the current ground. Restore the footing or clear the way back",
@@ -439,7 +446,7 @@ impl Engine {
             }
         }
         let carriers = carriers.into_iter().map(|(_, h)| h).collect::<Vec<_>>();
-        crate::assembly::out_of_reach(&carriers, at).map_err(|_| hands())?;
+        check_reach(&carriers, at)?;
         let here = Some((at, Some(floor)));
         // There can only be one outstanding probe for this activity.
         // Avoid rebuilding the fixed scene while that check is out.
@@ -458,8 +465,7 @@ impl Engine {
         // Pure translation, unchanged stances. The two endpoints bound every
         // intermediate contact. Check the lowest possible point too, in case
         // a support is removed after the descent starts.
-        crate::assembly::out_of_reach(&carriers, (Vec3::new(at.0.x, floor, at.0.z), at.1))
-            .map_err(|_| hands())?;
+        check_reach(&carriers, (Vec3::new(at.0.x, floor, at.0.z), at.1))?;
         let fit = (s.by.0, s.refused_return.as_ref().ok_or_else(changed)?.0);
         match self
             .judge_rest(tree, &carry, now, Some(fit), |engine, p, t| {
@@ -532,6 +538,48 @@ impl Engine {
 mod tests {
     use super::super::turning::support_tests::fixture;
     use super::*;
+
+    #[test]
+    fn i9398_the_former_return_pose_still_refuses_a_direct_rest() {
+        use crate::assembly::Carrier;
+        use replica::pose::Quat;
+        // Measured at 29.70 s in the interrupted straight fit before
+        // the walking correction. Grips here are in the crew frame.
+        let (e, tree, _, act) = fixture(None, 400_000);
+        let a = act.target.unwrap();
+        let hands = holds_on(&tree, a).unwrap().holds;
+        let node = (
+            Vec3::new(63_785_040, 863_393, -23_993_141),
+            Quat::new(551_915_879, 0, -921_037_658, 0).unwrap(),
+        );
+        let mut pair = [
+            Carrier {
+                body: hands[0].body,
+                feet: Vec3::new(63_174_151, 0, -23_152_029),
+                grip: Vec3::new(1_057_182, 51_000, -561_404),
+                hands: None,
+                reach: 2_060_000,
+            },
+            Carrier {
+                body: hands[1].body,
+                feet: Vec3::new(63_909_824, 0, -24_839_888),
+                grip: Vec3::new(-1_057_182, 51_000, 561_404),
+                hands: None,
+                reach: 2_060_000,
+            },
+        ];
+        let contact = node.0.plus(node.1.rotate(pair[0].grip).unwrap()).unwrap();
+        assert_eq!(contact, Vec3::new(63_781_548, 914_393, -22_796_146));
+        let refused = check_reach(&pair, node).unwrap_err();
+        assert_eq!(refused.name, "part.way-back-held");
+        assert!(refused.detail.contains("grip"));
+        for d in [699_999, 700_000, 700_001] {
+            pair[0].feet = Vec3::new(contact.x - d, 0, contact.z);
+            assert_eq!(check_reach(&pair, node).is_ok(), d <= 700_000);
+        }
+        assert_eq!(holds_on(&tree, a).unwrap().holds, hands);
+        assert!(!e.carries[&a].lowering());
+    }
 
     #[test]
     fn i9397_a_low_footprint_is_checked_again_on_reuse_and_at_commit() {
