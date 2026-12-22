@@ -8245,8 +8245,9 @@ impl Engine {
                 });
                 let change = change
                     .and_then(|shift| {
-                        let fixed = &self.fixed.get(&carry.ground).expect("checked descent").2;
-                        self.slide_holds(tr, carry, fixed, shift, Some((c, slots)))
+                        let (_, _, fixed, seated) =
+                            self.fixed.get(&carry.ground).expect("checked descent");
+                        self.slide_holds(tr, carry, (fixed, seated), shift, Some((c, slots)))
                             .map(|active| (shift, active))
                     })
                     .and_then(|(shift, active)| {
@@ -11245,7 +11246,7 @@ impl Engine {
         &self,
         live: &Tree,
         carry: &Carry,
-        fixed: &Fixed,
+        (fixed, seated): (&Fixed, &Seated),
         shift: i64,
         crew: Option<(&Controller, &Slots)>,
     ) -> R<Option<Holds>> {
@@ -11313,7 +11314,8 @@ impl Engine {
         if !reduced && kept.len() == seen.len() {
             return Ok(None);
         }
-        let bears = carry.bears_while_sliding(fixed).unwrap_or(false);
+        let bears = carry.bears_while_sliding(fixed).unwrap_or(false)
+            && carry.on_seated_material(live, &seated.fixed, |k| seated.parts.get(k).map(|p| p.0));
         if !bears || !crate::held_way::enough(kept.len(), carry.load.crew as usize, || bears) {
             return unavailable();
         }
@@ -11364,9 +11366,12 @@ impl Engine {
                 });
         if current
             && carry.check_box_current(live).is_ok()
-            && fixed_seated(live, &self.loads, carry.ground).is_ok_and(|(fixed, _)| {
+            && fixed_seated(live, &self.loads, carry.ground).is_ok_and(|(fixed, seated)| {
                 matches!(carry.descent_change(&fixed), Ok(0))
-                    && matches!(self.slide_holds(live, carry, &fixed, 0, crew), Ok(None))
+                    && matches!(
+                        self.slide_holds(live, carry, (&fixed, &seated), 0, crew),
+                        Ok(None)
+                    )
             })
         {
             return false;
