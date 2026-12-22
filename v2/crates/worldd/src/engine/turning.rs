@@ -741,8 +741,8 @@ pub(crate) mod support_tests {
         .expect("the carry kind")
     }
 
-    fn header(root: Id) -> Header {
-        let kinds = [ACTIVITY, BOARD, WALKER]
+    fn header(root: Id, ground_kind: &str) -> Header {
+        let kinds = [ACTIVITY, BOARD, WALKER, ground_kind]
             .iter()
             .map(|k| Value::Text(n(k)))
             .collect();
@@ -865,7 +865,7 @@ pub(crate) mod support_tests {
         rules.kinds.insert(BOARD.into(), kind("thing"));
         rules.kinds.insert(WALKER.into(), kind("family"));
         rules.souls.extend(souls.iter().copied());
-        let header = header(root);
+        let header = header(root, &gk);
         let feet = [
             Vec3::new(1_500_000, 0, z),
             Vec3::new(-1_500_000, 0, z),
@@ -1742,6 +1742,262 @@ pub(crate) mod support_tests {
             )
             .unwrap();
         (who, driver)
+    }
+
+    #[test]
+    fn i9355_offsets_check_a_tall_start_a_late_change_and_the_low_last_edge() {
+        use super::super::carry_room::{PlacesAt, offset_free};
+        use replica::kinds::sizes::Build;
+        for (z, short_ok) in [(0, true), (350_000, false), (700_000, false)] {
+            let start = Vec3::new(0, 0, z);
+            let (mut e, tree, mut c, act) = fixture(Some(start), 400_000);
+            let (who, _) = walk_driver(&mut c, start);
+            let held = e.carries.get_mut(&act.target.unwrap()).unwrap();
+            held.load.half.y = 100_000;
+            held.load.rest = 100_000;
+            held.aside = Some([0, 700_000]);
+            held.bend = Some([50_000, 525_000]);
+            let ground = held.ground;
+            let t0 = 6_020_000;
+            held.release(&tree, t0, ground, None, "souls:carry-blocked")
+                .unwrap()
+                .unwrap();
+            let fits = |c: &Controller, h: &Carry| offset_free(&tree, c, h, &PlacesAt::new(), None);
+            assert!(!fits(&c, held));
+            let short = Build {
+                height_mm: 700,
+                ..Build::STANDARD
+            };
+            c.admit_height(who, short).unwrap();
+            assert_eq!(fits(&c, held), short_ok);
+            if short_ok {
+                let start = held.hoist.unwrap().at;
+                let end = held.hoist.unwrap().t1;
+                c.admit_height(who, Build::STANDARD).unwrap();
+                assert!(!fits(&c, held));
+                assert!(!held.adjust_descent(
+                    t0 + 50_000,
+                    Err(super::super::refusal("carry.occupied", "occupied"))
+                ));
+                assert_eq!(held.hoist.unwrap().at, start);
+                assert_eq!(held.hoist.unwrap().t1, end + 50_000);
+                c.admit_height(who, short).unwrap();
+                assert!(fits(&c, held));
+            }
+        }
+    }
+
+    #[test]
+    fn i9355_a_vertical_extension_keeps_the_body_check_at_the_offset() {
+        use super::super::carry_room::{PlacesAt, offset_free};
+        use replica::kinds::sizes::Build;
+        let target = Vec3::new(0, 0, 700_000);
+        let (mut e, mut tree, mut c, act) = fixture(Some(target), 400_000);
+        let (who, _) = walk_driver(&mut c, target);
+        let moved = *c.body(who).unwrap();
+        assert!(c.remove(who));
+        let held = e.carries.get_mut(&act.target.unwrap()).unwrap();
+        held.load.half.y = 100_000;
+        held.load.rest = 100_000;
+        held.aside = Some([0, 700_000]);
+        let ground = held.ground;
+        let (_, end) = held
+            .release(&tree, 6_020_000, ground, None, "souls:carry-blocked")
+            .unwrap()
+            .unwrap();
+        assert!(offset_free(&tree, &c, held, &PlacesAt::new(), None));
+        assert!(
+            !held
+                .lower(&mut tree, end - 100_000, || unreachable!())
+                .unwrap()
+        );
+        assert!(held.adjust_descent(end - 50_000, Ok(20_000)));
+        let h = held.hoist.unwrap();
+        assert!(h.clock.offset_release && h.clock.changed_rest);
+        assert_eq!((h.from.0.x, h.from.0.z), (h.to.0.x, h.to.0.z));
+        assert!(h.at.0.y > h.to.0.y);
+        assert!(offset_free(&tree, &c, held, &PlacesAt::new(), None));
+        c.add_built(humanoid(), moved, Build::STANDARD).unwrap();
+        assert!(!offset_free(&tree, &c, held, &PlacesAt::new(), None));
+        assert!(c.remove(who));
+        assert!(offset_free(&tree, &c, held, &PlacesAt::new(), None));
+    }
+
+    #[test]
+    fn i9355_the_physical_end_is_checked_again_at_the_offset_write() {
+        use crate::engine::holds_on;
+        let (mut e, mut tree, mut c, act) = board_fixture(None, 400_000, 0, 0, true, false);
+        let key = act.target.unwrap();
+        let mut carry = e.carries.remove(&key).unwrap();
+        let ground = carry.ground;
+        let mut holds = holds_on(&tree, key).unwrap();
+        holds.holds.truncate(1);
+        holds.since = 5_500_000;
+        e.activities.next = tree.next();
+        e.activities
+            .carry_grips(
+                &mut tree,
+                key,
+                &holds,
+                (holds.since, Actor::World, Cause::World),
+            )
+            .unwrap();
+        carry.load.middle.y = 20_000;
+        carry.load.half.y = 20_000;
+        carry.held = Some((Vec3::ZERO, Quat::IDENTITY));
+        carry.load = carry.load.held_at(Vec3::ZERO, Quat::IDENTITY).unwrap();
+        carry.aside = Some([0, 450_000]);
+        let now = 6_000_000;
+        let (_, end) = carry
+            .release(&tree, now, ground, None, "souls:partner-left")
+            .unwrap()
+            .unwrap();
+        assert!(carry.hoist.unwrap().clock.offset_release);
+        e.physical_descent_clear(&tree, &carry, &c, now, 0).unwrap();
+        let who = c
+            .ids()
+            .find(|&id| c.body(id).unwrap().pose.position.x == 8_000_000)
+            .unwrap();
+        let mut bystander = *c.body(who).unwrap();
+        let build = c.build(who).unwrap();
+        assert!(c.remove(who));
+        assert!(e.physical_descent_clear(&tree, &carry, &c, now, 0).is_err());
+        c.add_built(humanoid(), bystander, build).unwrap();
+        // A stranger at the very same local coordinates on a different
+        // ground has no bearing on this transfer.
+        let elsewhere = mint_id(800);
+        let root = tree.node(tree.root()).unwrap().id();
+        let ground_kind = tree
+            .node(tree.handle(ground).unwrap())
+            .unwrap()
+            .kind()
+            .clone();
+        for (node, kind, parent) in [
+            (elsewhere, ground_kind, root),
+            (mint_id(801), n(WALKER), elsewhere),
+        ] {
+            let effect = Effect {
+                envelope: Envelope {
+                    sequence: tree.next(),
+                    at: now,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: parent,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change: Change::Create {
+                        node,
+                        kind,
+                        pose: Pose {
+                            frame: Frame {
+                                node: parent,
+                                slot: None,
+                            },
+                            position: Vec3::new(0, 0, 450_000),
+                            orientation: Quat::IDENTITY,
+                            support: Support::Surface {
+                                surface: parent,
+                                height: 0,
+                            },
+                        },
+                        audience: Audience::Everyone,
+                        fields: BTreeMap::new(),
+                    },
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            };
+            tree.commit(&e.header, &part(&e.header, &[effect]), &e.rules)
+                .unwrap();
+        }
+        e.release_descent_clear(&tree, &carry, Some(&c), now + 50_000, 0)
+            .unwrap();
+        e.activities.next = tree.next();
+        e.activities.stream.clear();
+        carry.log.parts.clear();
+        e.prepare_landing(&tree, key, carry, end).unwrap();
+        let ready = e.carry_ready.pop().unwrap();
+        assert!(!e.landing_changed(&tree, &ready, None));
+        assert!(!e.fit_landing_occupied(&tree, &ready, Some(&c), end + 50_000));
+        // Only the installed 40 mm high solid, extending 200 mm beyond
+        // the load, touches the newly arrived foot.
+        assert!(c.remove(who));
+        bystander.pose.position = Vec3::new(1_450_000, 0, 450_000);
+        c.add_built(humanoid(), bystander, build).unwrap();
+        assert!(e.fit_landing_occupied(&tree, &ready, Some(&c), end + 100_000));
+        assert!(!e.same_landing(&ready));
+        assert_eq!(holds_on(&tree, key).unwrap().holds, holds.holds);
+        let carry = e.carries.remove(&key).unwrap();
+        assert!(
+            e.release_descent_clear(&tree, &carry, Some(&c), end + 150_000, 0)
+                .is_err()
+        );
+        assert!(c.remove(who));
+        bystander.pose.position.x = 1_500_000;
+        c.add_built(humanoid(), bystander, build).unwrap();
+        e.release_descent_clear(&tree, &carry, Some(&c), end + 200_000, 0)
+            .unwrap();
+        assert!(
+            e.release_descent_clear(&tree, &carry, Some(&c), end + 200_000, 250_000)
+                .is_err()
+        );
+        e.prepare_landing(&tree, key, carry, end + 250_000).unwrap();
+        let retry = e.carry_ready.pop().unwrap();
+        assert!(c.remove(who));
+        assert!(e.fit_landing_occupied(&tree, &retry, Some(&c), end + 300_000));
+        assert!(!e.same_landing(&retry));
+        assert!(e.carries.contains_key(&key));
+    }
+
+    #[test]
+    fn i9355_a_walker_and_a_second_crews_carrier_meet_the_real_corner() {
+        use replica::kinds::sizes::Build;
+        use sim::controller::Joint;
+        let start = Vec3::new(1_500_000, 0, 400_000);
+        let (mut e, tree, mut c, act) = fixture(Some(start), 400_000);
+        let key = act.target.unwrap();
+        let town = town(&e, &tree, &act);
+        let (who, _) = walk_driver(&mut c, start);
+        let held = e.carries.get_mut(&key).unwrap();
+        held.load.half.y = 300_000;
+        held.load.rest = 300_000;
+        held.aside = Some([0, 400_000]);
+        held.bend = Some([390_000, 400_000]);
+        let ground = held.ground;
+        let t0 = 6_020_000;
+        held.release(&tree, t0, ground, None, "souls:carry-blocked")
+            .unwrap()
+            .unwrap();
+        let contact = |c: &mut Controller, e: &mut Engine, build: Build| {
+            c.admit_height(who, build).unwrap();
+            let mut joint = e.joint(&tree, &town.versions);
+            assert!(joint.crews(t0 + 50_000).is_empty());
+            let step = [1_500_000, 1_470_000].map(|x| {
+                let mut m = *c.body(who).unwrap();
+                m.pose.position = Vec3::new(x, 0, 400_000);
+                m
+            });
+            let walks = joint.passes(c, step);
+            let across = super::super::carry_room::avoids(
+                &joint.loads,
+                mint_id(200),
+                &tree,
+                c,
+                &|_| Some(step),
+                std::iter::once(who),
+            );
+            (walks, across)
+        };
+        assert_eq!(contact(&mut c, &mut e, Build::STANDARD), (false, false));
+        let short = Build {
+            height_mm: 700,
+            ..Build::STANDARD
+        };
+        assert_eq!(contact(&mut c, &mut e, short), (true, true));
+        e.carries.get_mut(&key).unwrap().bend = None;
+        assert_eq!(contact(&mut c, &mut e, Build::STANDARD), (true, true));
     }
 
     #[test]
