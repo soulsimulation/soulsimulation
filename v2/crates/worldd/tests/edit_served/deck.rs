@@ -660,7 +660,7 @@ fn bay_world_with(d: &Path, fed: bool, helped: bool) -> (String, BTreeMap<String
         things.push((format!("joist-{}", k + 2), 3, [x, 0, z + jz, 0]));
     }
     for (k, jz) in FED_Z.iter().enumerate().filter(|_| fed) {
-        things.push((format!("joist-{}", k + 1), 3, [x + FED_PILE, 0, z + jz, 0]));
+        things.push((format!("joist-{}", k + 1), 3, [x + mirror()*FED_PILE, 0, z + jz, 0]));
     }
     for (k, sz) in SHEETS_Z.iter().enumerate() {
         things.push((format!("sheet-{}", k + 1), 4, [x, 0, z + sz, 0]));
@@ -1496,7 +1496,7 @@ fn a_member_apart_takes_the_end_a_carrier_let_go_and_the_part_is_seated() {
     assert_eq!(joints_at(&k.w, j), 2, "j2 rests on both 1.8 m beams");
     let [apart, walker, stepper] = [0, 2, 3].map(|n| body_of(&k.w, k.w.souls[n]));
     let said = holders_said(&k.w, c);
-    println!("held by, word by word: {said:?}");
+    measure(&k.w,c); println!("held by, word by word: {said:?}");
     let took = said.iter().position(|h| h.contains(&apart));
     let took = took.expect("Soul 1 is said to hold it");
     let let_go = said.iter().rposition(|h| h.contains(&stepper));
@@ -2418,4 +2418,88 @@ fn deck_bay_a_soul_on_the_deck_walks_to_a_point_on_the_ground_2_m_from_a_frames_
     let got = socket_end(&mut k.hands[4].s);
     k.ok(got, "Soul 5 walks to the point named");
     assert_eq!(body_on(&k.w, walker).0, g, "on the open ground there");
+}
+
+#[test]
+fn i9361_ordinary() {
+    let mut k = Bay::serve_fed("deck-in-restart", 4);
+    k.frame();
+    const PLACE: i64 = 1_082;
+    let (high, j, dz) = (k.high, k.fed[1], FED_Z[1]);
+    k.walk(
+        &[(0, Bay::at(-4_000*mirror(), -1_000)), (1, Bay::at(-4_000*mirror(), 1_000))],
+        "Souls 1 and 2 off west",
+    );
+    k.walk(
+        &[
+            (2, Bay::at(mirror()*FED_PILE + PLACE, dz)),
+            (3, Bay::at(mirror()*FED_PILE - PLACE, dz)),
+        ],
+        "Souls 3 and 4 to a 2x4's ends",
+    );
+    let c = k.crew(2, &[3]);
+    let got = k.act(2, "part:take", c, j);
+    k.ok(got, "a 2x4 taken");
+    const FROM: i64 = 2_300;
+    k.walk(
+        &[
+            (3, Bay::at(mirror()*FROM - PLACE, dz)),
+            (2, Bay::at(mirror()*FROM + PLACE, dz)),
+        ],
+        "the 2x4 carried to where it is fed from",
+    );
+    let put = BTreeMap::from([
+        (1, k.bay.to_value()),
+        (2, Value::Uint(k.slots["j2"])),
+        (4, Value::Array(high.iter().map(|h| h.to_value()).collect())),
+    ]);
+
+    let got=k.hands[2].act("part:put",c,put);
+    k.ok(got,"the joist seated");
+    measure(&k.w,c);
+}
+
+fn mirror()->i64 { if std::env::var("CASE").as_deref()==Ok("west") {-1} else {1} }
+
+pub(super) fn measure(w:&Seeded,crew:Id){
+    use replica::effects::{Body, Change};
+    use sim::activity::carry::grips::{GRIPS,Holds};
+    let mut places=BTreeMap::new();
+    let mut notes=BTreeMap::new();
+    for p in logged_all(w) {
+        let Some(Value::Uint(t))=p.rest.get(&answers::TICK) else { continue };
+        let row=notes.entry(*t).or_insert((None,None,BTreeMap::new()));
+        if let Some(Value::Array(rows))=p.rest.get(&answers::BODIES) {
+            for (b,pose,_) in rows.iter().filter_map(worldd::bodies::read_row) {
+                row.2.insert(b,(pose.frame.node,pose.position));
+            }
+        }
+        for e in &p.effects {
+            for ev in e.events.iter().flatten(){
+                if ev.name.as_str()==GRIPS && ev.fields.get(&1)==Some(&crew.to_value()) && let Some(h)=Holds::read(&Value::Map(ev.fields.clone())){
+                    println!("WORD {} {:?}",t,h);
+                    row.0=Some(h);
+                }
+            }
+            if let Body::Changes(cs)=&e.body{
+                for c in cs{
+                    if let Change::Motion(h)=&c.change && h.node==crew{
+                        row.1=Some(h.pose.position);
+                    }
+                }
+            }
+        }
+    }
+    let mut holds=None;
+    for (t,(g,p,bs)) in notes{
+        places.extend(bs);
+        if g.is_some(){holds=g;}
+        if let (Some(h),Some(p))=(&holds,p) {
+            let mut at=String::new();
+            for (b,(floor,q)) in &places{
+                at+=&format!(" {}:{}:{}:{}:{}:{}",b.counter(),floor.counter(),q.x,q.y,q.z,u8::from(h.of(*b).is_some()));
+            }
+            println!("AT {t} {} {} {}{at}",p.x,p.y,p.z);
+        }
+    }
 }
