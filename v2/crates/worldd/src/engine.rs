@@ -919,6 +919,7 @@ pub struct Engine {
     build_waits: BTreeMap<Id, steps::BuildWait>,
     /// The active ordinary place walk that clears a joined crew's loaded approach.
     joined_clearances: BTreeMap<Id, steps::JoinedClearance>,
+    raise_room: steps::RaiseRoom,
     /// The working places of each joined build that a body kept a member off (#9185).
     stations_off: BTreeMap<Id, Vec<steps::StationOff>>,
     /// The leaves kept on an activity's node ([`steps::F_PARKED_LEAVES`]), by intent: however each one's request ends,
@@ -3634,6 +3635,7 @@ impl Engine {
             build_waits: BTreeMap::new(),
             stations_off: BTreeMap::new(),
             joined_clearances: BTreeMap::new(),
+            raise_room: steps::RaiseRoom::default(),
             kept_leaves: BTreeSet::new(),
             leave_said: BTreeMap::new(),
             waiting_said: BTreeMap::new(),
@@ -11098,6 +11100,7 @@ impl Engine {
         }
         let sides = match ready.step {
             crate::assembly::Step::GenericLift => {
+                self.current_clearance(tree, ready.activity)?;
                 self.carry_commits.get(&ready.activity).map(|l| &l.0.sides)
             }
             crate::assembly::Step::Taken => self.taking.get(&ready.activity).map(|t| &t.4),
