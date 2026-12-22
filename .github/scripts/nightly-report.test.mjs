@@ -237,3 +237,65 @@ test('#9325: a kept report after the first hundred comments is updated in place'
   assert.deepEqual(pages, [1, 2]);
   assert.ok(updated);
 });
+
+test('#9415: the two stopped layouts count twice, the failed job is separate', () => {
+  const rows = engine.rows.map(line => {
+    if (/^\| stock 0\.2 m off, (a quarter|three quarters) round \|/.test(line)) return line.replace('pass', 'FAIL: stopped');
+    if (line.startsWith('| somebody walks into the way |')) return '| variant 11 somebody walks into a crews way for a minute | - | - | - | - | - | - | not run | **NOT PROVED**, fails for #9242 |';
+    if (line.startsWith('| the shade, somebody in the way |')) return '| variant shade somebody walks into a rails way for a minute | - | - | - | - | - | - | not run | **NOT PROVED**, fails for #9172 |';
+    return line;
+  });
+  const red = say(null, 22, 100, [{ ...engine, conclusion: 'failure', rows }, clients]);
+  assert.match(red, /\| 24 \| 2 \| 2 \| no \| v2-worldd-nightly \|/);
+  assert.match(red, /v2-worldd-nightly \| job check .*FAIL: failure/);
+  assert.match(red, /gap 5453/);
+  assert.match(red, /in a row: \*\*0\*\*/);
+  const retry = say(red, 22, 100, [engine, clients], 2);
+  assert.match(retry, /attempt 2 .*\| 28 \| 0 \| 0 \| yes \| - \|/);
+  assert.equal(say(retry, 22, 100, []), retry);
+  assert.match(say(retry, 23, 101), /in a row: \*\*2\*\*/);
+});
+
+test('#9415: job problems veto green rows without adding a failed build', () => {
+  const broken = rowsIn('nightly row: | truncated', true);
+  for (const bad of [
+    { ...clients, conclusion: 'failure' }, { ...clients, conclusion: 'cancelled' },
+    { ...clients, rows: [...clients.rows, clients.rows[0]] },
+    { ...clients, rows: [...clients.rows, ...broken] },
+    { ...clients, rows: [...clients.rows, '| plan | truncated |'] },
+  ]) {
+    const text = say(null, 22, 100, [engine, bad]);
+    assert.match(text, /\| 28 \| 0 \| 0 \| no \| client-builds \|/);
+    assert.match(text, /in a row: \*\*0\*\*/);
+  }
+  const repeated = { ...engine, rows: [...engine.rows, engine.rows.at(-1)] };
+  assert.match(say(null, 22, 100, [repeated, clients]), /\| 28 \| 0 \| 0 \| no \| v2-worldd-nightly \|/);
+  const partial = { ...clients, rows: clients.rows.slice(0, 3), conclusion: 'failure' };
+  assert.match(say(null, 22, 100, [engine, partial]), /\| 25 \| 0 \| 0 \| no \| client-builds \|/);
+  assert.match(say(null, 22, 100, [engine, clients, clients]), /\| 28 \| 0 \| 0 \| no \| client-builds \|/);
+});
+
+test('#9415: earlier totals with mixed failures stay visible and cannot count as clean', () => {
+  const prior = { run: '100', date: '2026-12-22', url: 'run', sha: '8ea132961', passed: 24, failed: 3, gaps: 2, checked: true };
+  const next = say(`<!-- bay nights: ${JSON.stringify([prior])} -->`, 23, 101);
+  assert.match(next, /2026-12-22 .*\| 24 \| 3 combined \| 2 \| no \| not separated \|/);
+  assert.match(next, /in a row: \*\*1\*\*/);
+  assert.ok(next.includes(JSON.stringify(prior)));
+});
+
+test('#9415: a client log from another run cannot complete a night', async () => {
+  let posted;
+  const call = async (path, init) => {
+    if (init) {
+      posted = JSON.parse(init.body).body;
+      return Response.json({ html_url: 'fixture' });
+    }
+    if (path.endsWith('/runs/99')) return Response.json({ event: 'schedule', head_branch: 'main', head_sha: '0123456789ab', created_at: '2026-12-22T14:00:00Z', run_attempt: 1 });
+    if (path.startsWith('/search/')) return Response.json({ items: [{ title: 'Nightly battery', number: 5540 }] });
+    if (path.includes('/comments?')) return Response.json([]);
+    const job = path.endsWith('/jobs/1/logs') ? engine : clients;
+    return new Response(job.rows.map(row => 'nightly row: ' + row).join('\n'));
+  };
+  await keepNights({ call, repo: 'test/example', run: '99', jobs: [{ ...engine, run_id: 99 }, { ...clients, run_id: 98 }] });
+  assert.match(posted, /\| 22 \| 0 \| 0 \| no \| client-builds \|/);
+});
