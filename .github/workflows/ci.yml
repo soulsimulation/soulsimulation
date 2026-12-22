@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 10
+          fetch-depth: 20
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
@@ -34,9 +34,9 @@ jobs:
               git restore --source=HEAD -- crates
             fi
             cargo test -p worldd --locked --release --test edit_served --no-run
-            for READY_AT in 0 1290 1291 1293; do
-              export READY_AT
-              echo "TRIAL rack $rev $READY_AT"
+            for SUPPLIED in no yes; do
+              export SUPPLIED READY_AT=0
+              echo "TRIAL rack $rev $SUPPLIED"
               BUILD=rack COUNT=1 CASE=fixed SHADE=active CLEAR_AT=control SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --exact ten_crews::i9329_does_a_search_observe_a_removed_obstacle >../.local/measure 2>&1 || rc=1
               grep -E '^(SPREAD |CHECK |test result|thread |error|did not seat|already answered)' ../.local/measure
             done

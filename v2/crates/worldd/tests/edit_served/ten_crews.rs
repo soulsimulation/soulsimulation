@@ -118,12 +118,16 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
     // Both approaches are obstructed, but the carriers can pick up the
     // joist and walk to the feed. The slot itself stays empty. A pallet can
     // be carried away, so the crew waits for that particular pallet.
+    for (n, id) in &ids {
+        eprintln!("CHECK stock {n} {}", replica::world_model::show(*id));
+    }
     let deck = pinned(
         &kinds.join("construction/deck_single.json"),
         "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
     );
     let parts = deck.get("slots").unwrap().obj().unwrap();
     let open = &parts[number(parts, "joist_1_1") as usize - 1].1;
+    let supplied = std::env::var("SUPPLIED").as_deref() == Ok("yes");
     let mut blocks = Vec::new();
     let mut others: Vec<(Id, Id)> = Vec::new();
     let sites: Vec<(i64, i64)> = (0..crews as i64)
@@ -132,7 +136,11 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
     for (n, &(dx, dz)) in sites.iter().enumerate() {
         let mut ops = vec![ground(field(&deck, "kind"), dx, dz)];
         for (i, (label, slot)) in parts.iter().enumerate() {
-            if label == "joist_1_1" || (i >= 6 && slot_kind(slot) != slot_kind(open)) {
+            if label == "joist_1_1"
+                || (i >= 6
+                    && slot_kind(slot) != slot_kind(open)
+                    && !(supplied && label == "sheet_1_2"))
+            {
                 continue;
             }
             let mut op = ground(slot_kind(slot), 0, 0);
@@ -249,6 +257,7 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
         show(builds[0]),
         bodies.iter().copied().map(show).collect::<Vec<_>>()
     );
+    let mut waiting_state=vec![];
     let mut seen = vec![];
     let mut at_bar = vec![];
     eprintln!("CHECK zero {from}");
@@ -339,6 +348,11 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
             let filled: Vec<_> = (1..=slots.len() as u64)
                 .filter(|k| in_slot(copy.tree(), ids[&1], *k).is_some())
                 .collect();
+            let occupied:Vec<_>=(1..=parts.len() as u64).filter_map(|k|in_slot(copy.tree(),others[0].0,k).map(|id|(k,show(id)))).collect();
+            if occupied!=waiting_state {
+                eprintln!("CHECK waiting {now} {occupied:?}");
+                waiting_state=occupied;
+            }
             if now <= 3000 {
                 at_bar = filled.clone();
             }
