@@ -89,6 +89,7 @@ fn i9366_the_other_build_and_its_member_see_the_refusal() {
     for tag in [
         "member-wait-fixed-refused-second",
         "member-wait-fixed-refused-second-busy",
+        "member-wait-fixed-refused-second-proposer",
     ] {
         waits(tag, Some((Blocker::Fixed, clear)));
     }
@@ -433,6 +434,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let blocker = blocked_by.map(|b| b.0);
     let second = tag.contains("-refused-second");
     let busy = tag.ends_with("-busy");
+    let proposer = tag.ends_with("-proposer");
     let other_end = tag == "member-wait-other-end";
     let search = tag == "member-wait-search";
     let d = scratch(tag);
@@ -777,11 +779,21 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     }
     let other = if second {
         let mut spare = Hand::new(&socket, &w, w.souls[6]);
+        spare.walk_to(w.ground, point(-3_000_000, -1_600_000));
+        assert_eq!(socket_end(&mut spare.s).kind, 1);
         let pin = pinned_activity(&w, "mars:carry_activity");
-        let got = spare.act("activity:propose", ids[&400], BTreeMap::from([(1, pin)]));
+        let ask = if proposer {
+            &mut stranger_hand
+        } else {
+            &mut spare
+        };
+        let got = ask.act("activity:propose", ids[&400], BTreeMap::from([(1, pin)]));
         assert_eq!(got.kind, 1, "{got:?}");
         let activity = created_by(&w, &got.entries, "mars:carry_activity@");
-        for member in [&mut spare, &mut stranger_hand] {
+        for member in [&mut spare, &mut stranger_hand]
+            .into_iter()
+            .take(if proposer { 1 } else { 2 })
+        {
             let got = member.act("activity:join", activity, BTreeMap::new());
             assert_eq!(got.kind, 1, "{got:?}");
         }
@@ -1645,7 +1657,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                             })
                         };
                         eprintln!(
-                            "CHECK other busy={busy} since {tick} now {} worker {} own {:?} other {:?} slot {:?} moved {}",
+                            "CHECK other proposer={proposer} busy={busy} since {tick} now {} worker {} own {:?} other {:?} slot {:?} moved {}",
                             world_tick(&w),
                             replica::world_model::show(stranger),
                             wait(other),
@@ -1654,7 +1666,9 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                             flat(body_at(&w, stranger), stood)
                         );
                         assert_eq!(wait(parent).as_ref(), Some(&now));
-                        assert!(wait(other).is_some());
+                        if !proposer {
+                            assert!(wait(other).is_some());
+                        }
                         assert_eq!(body_at(&w, stranger), stood);
                         assert_eq!(stranger_hand.sequence, seq);
                         assert_ne!(where_is(&w, stock).0, Some(w.ground));
@@ -1706,7 +1720,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     }
                     if second {
                         eprintln!(
-                            "CHECK clear busy={busy} by voluntary walk after {} ticks moved {} reason {:?}",
+                            "CHECK clear proposer={proposer} busy={busy} by voluntary walk after {} ticks moved {} reason {:?}",
                             world_tick(&w) - from,
                             flat(body_at(&w, stranger), stood),
                             decided
