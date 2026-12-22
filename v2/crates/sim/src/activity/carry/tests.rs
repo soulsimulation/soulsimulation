@@ -4275,6 +4275,49 @@ mod on_its_own_floor {
         );
     }
 
+    /// A low barrier can cut across the way beside when a lift is broken
+    /// off. Later on the very same lift the board passes above it.
+    #[test]
+    fn i9306_an_aside_crosses_at_the_actual_height_of_the_interrupted_lift() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let barrier = [
+            [280_000, -3 * M],
+            [300_000, -3 * M],
+            [300_000, 3 * M],
+            [280_000, 3 * M],
+        ];
+        let fixed = Fixed::with_heights(vec![barrier], vec![[0, 450_000]]);
+        let mut board = held(&im, HIGH, false, [0, UP, 0]);
+        let (_, p, q) = board.track.pop().unwrap();
+        let from = Vec3::new(0, UP, 0);
+        board.back = false;
+        board
+            .take_up(0, (from, q), (p, q), 2 * M, (board.ground, from, q), true)
+            .unwrap();
+        for (height, clear) in [(300_000, false), (600_000, true)] {
+            board.hoist.as_mut().unwrap().at.0.y = UP + height;
+            let over = board
+                .clear_aside(
+                    None,
+                    &fixed,
+                    |_| BTreeSet::new(),
+                    |q, band| {
+                        // The higher path also probes rests on the barrier.
+                        // Only a rest fully across on the floor is our goal.
+                        let x = q[0][0].midpoint(q[2][0]);
+                        if (280_000..300_000).contains(&x) {
+                            assert_eq!(band[0], UP + 450_000);
+                            return false;
+                        }
+                        assert_eq!(band[0], UP);
+                        q.iter().all(|p| p[0] > 300_000)
+                    },
+                )
+                .unwrap();
+            assert_eq!(over.is_some(), clear, "at {height}: {over:?}");
+        }
+    }
+
     /// The place beside a carry broken off upstairs: straight across where a wall stands downstairs, and nowhere
     /// across the wall upstairs; alike whichever storey is the carry's ground. Only places 0.6 m or more toward +x are
     /// let rest, so every one lies across the wall's plan.
@@ -4308,6 +4351,69 @@ mod on_its_own_floor {
                     "ground {ground}, z {z}: {found:?}"
                 );
             }
+        }
+    }
+
+    /// A shelf one micrometre above the recorded underside still counts.
+    /// Farther in, going down would increase penetration, unlike leaving
+    /// the floor-to-ceiling wall below (#8766).
+    #[test]
+    fn i9306_a_release_never_descends_through_a_shelf_it_already_touches() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let ground = im.nodes[HIGH];
+        let fixed = Fixed::of(&im.tree, ground).unwrap();
+        let transfer = Id::new(im.nodes["world"].scope(), 999_998).unwrap();
+        for (x, depth, can_rest) in [
+            (3 * M, 1, true),
+            (3 * M, 20_000, false),
+            (3 * M + 400_000, 1, false),
+        ] {
+            let h = 300_000 - depth;
+            let (f, b) = crew(true, x, UP, 3 * M);
+            let mut board = held(&im, HIGH, true, [x, UP, 3 * M]);
+            let (_, mut p, turn) = board.track.pop().unwrap();
+            p.y = UP + h;
+            let here = Some(((p, turn), Some(UP)));
+            assert_eq!(
+                board.release_borne(&fixed, here),
+                can_rest,
+                "x={x} depth={depth}"
+            );
+            if can_rest {
+                let mut recovered = board.planning_copy();
+                recovered
+                    .release(&im.tree, 2, ground, here, "souls:world-restarted")
+                    .unwrap();
+                assert_eq!(recovered.hoist.unwrap().rest.1.y, UP + 300_000);
+            }
+            if !can_rest {
+                let aside = board
+                    .clear_aside(here, &fixed, |_| BTreeSet::new(), |_, _| true)
+                    .unwrap();
+                if depth == 1 {
+                    let mut recovered = board.planning_copy();
+                    recovered.aside = Some(aside.expect("can slide clear of the shelf"));
+                    recovered
+                        .release(&im.tree, 2, ground, here, "souls:world-restarted")
+                        .unwrap();
+                    let at = recovered.hoist.unwrap().rest.1;
+                    assert!(at.y == UP || at.y == UP + 300_000);
+                    if at.y == UP {
+                        assert!(
+                            (at.z - 3 * M).abs() >= 300_000 || (at.x - 3 * M).abs() >= 1_150_000
+                        );
+                    }
+                } else {
+                    assert!(aside.is_none());
+                }
+            }
+            board.load.carried = h;
+            let result = board.set_down(&im.tree, 2, ground, f, b, None, transfer);
+            assert_eq!(result.is_ok(), can_rest, "x={x} depth={depth}: {result:?}");
+            assert_eq!(
+                board.hoist.map(|h| h.rest.1.y),
+                can_rest.then_some(UP + 300_000)
+            );
         }
     }
 
@@ -4631,4 +4737,51 @@ fn a_carry_handed_over_to_another_floor_keeps_every_place_in_the_world() {
     );
     assert_eq!(carry.way.len(), before.2.len());
     assert!(carry.stopped.is_some() && before.1.is_some());
+}
+
+/// #9306: an unheld tabletop needs contact below its middle, or
+/// supports around it. A shelf under one long edge reaches both ends
+/// without bearing the table. Two corner contacts can do that too.
+#[test]
+fn i9306_a_table_balances_on_its_actual_contact_patches() {
+    use super::{Fixed, Quad, borne_at_top};
+    let rect = |x: i64, z: i64, w: i64, d: i64| {
+        [
+            [x - w, z - d],
+            [x + w, z - d],
+            [x + w, z + d],
+            [x - w, z + d],
+        ]
+    };
+    let mut table = rect(0, 0, 1_000_000, 500_000);
+    let level = 700_000;
+    let leg = |x, z| rect(x, z, 40_000, 40_000);
+    let fixed = |q: Vec<Quad>| Fixed::with_heights(q.clone(), vec![[0, level]; q.len()]);
+    let shelf = rect(0, 550_000, 1_200_000, 100_000);
+    let both = [leg(-700_000, 300_000), leg(700_000, -300_000)];
+    let across = |x| rect(x, 0, 25_000, 800_000);
+    for _ in 0..4 {
+        assert!(borne_at_top(&fixed(vec![]), 0, table));
+        assert!(borne_at_top(&fixed(vec![table]), level, table));
+        assert!(borne_at_top(&fixed(both.to_vec()), level, table));
+        assert!(borne_at_top(&fixed(vec![across(0)]), level, table));
+        assert!(borne_at_top(
+            &fixed(vec![across(-800_000), across(800_000)]),
+            level,
+            table
+        ));
+        assert!(!borne_at_top(&fixed(vec![shelf]), level, table));
+        assert!(!borne_at_top(
+            &fixed(vec![both[0], leg(700_000, -100_000)]),
+            level,
+            table
+        ));
+        assert!(!borne_at_top(&fixed(vec![across(26_000)]), level, table));
+        assert!(!borne_at_top(
+            &Fixed::with_heights(both.to_vec(), vec![[0, level], [0, level - 10_000]]),
+            level,
+            table
+        ));
+        table.rotate_left(1);
+    }
 }

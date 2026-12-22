@@ -1854,3 +1854,134 @@ fn a_body_on_the_goal_line_after_a_hold_up_is_kept_clear_and_not_moved() {
         "a carrier came within {near} µm of the body"
     );
 }
+
+/// #9306: a crate at the same place after restart, with supports
+/// under both ends or only under its long edge.
+#[test]
+fn i9306_a_restarted_crate_balances_or_moves_clear_before_it_comes_down() {
+    for (tag, ledge, blocked) in [
+        ("crate-bridged", 0, false),
+        ("crate-near-ledge", 240_000, false),
+        ("crate-edge", 290_000, false),
+        ("crate-waits", 290_000, true),
+    ] {
+        let mut c = Case::setup(
+            tag,
+            |d, text| {
+                if ledge != 0 {
+                    with_boxes(
+                        d,
+                        text,
+                        &[("shelf", p(4 * M + ledge, 8 * M), [60, 650], 300)],
+                    )
+                } else {
+                    with_boxes(
+                        d,
+                        text,
+                        &[
+                            ("north", p(4 * M, 8 * M + 500_000), [200, 50], 300),
+                            ("south", p(4 * M, 8 * M - 500_000), [200, 50], 300),
+                        ],
+                    )
+                }
+            },
+            blocked,
+        );
+        let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+        c.carry(Vec3::new(4 * M, 0, 0));
+        let load = c.nodes["crate"];
+        assert_eq!(where_is(&c.w, load).0, Some(crew));
+        let at = where_is(&c.w, crew).2;
+        let target = p(4 * M, 8 * M);
+        assert!(
+            (at.x - target.x).abs() < 50_000 && (at.z - target.z).abs() < 50_000,
+            "{at:?}"
+        );
+        if blocked {
+            c.walk(2, p(4 * M - 230_000, 8 * M));
+            assert!(under(c.at(2), at));
+        }
+        c.restart();
+        if blocked {
+            assert_eq!(where_is(&c.w, load).0, Some(crew));
+            assert_eq!(where_is(&c.w, crew).2, at);
+            c.walk(2, p(M, 8 * M));
+        }
+        let until = Instant::now() + Duration::from_secs(10);
+        let (on, slot, rest) = loop {
+            let record = where_is(&c.w, load);
+            if record.0 != Some(crew) {
+                break record;
+            }
+            assert!(
+                Instant::now() < until,
+                "the crate is still held after the restart"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        println!("{tag}: from {at:?} to {rest:?}");
+        assert_eq!((on, slot), (Some(c.w.ground), None));
+        if ledge != 0 {
+            let words = waiting_words(&c, 0);
+            assert!(
+                words.iter().any(|ev| {
+                    ev.fields.get(&2) == Some(&load.to_value())
+                        && ev.fields.get(&3) == Some(&Value::Bytes(b"carry.unbalanced".to_vec()))
+                        && ev.fields.get(&5) == Some(&Value::Array(Vec::new()))
+                        && ev.fields.contains_key(&7)
+                }),
+                "{words:?}"
+            );
+        }
+        if ledge == 290_000 {
+            // The nearest clear floor is 100 mm west.
+            assert_eq!(rest.y, 0);
+            assert!(rest.x + 300_000 <= target.x + ledge - 60_000);
+        } else if ledge == 240_000 {
+            // At 200 mm east the centre lies above the shelf itself.
+            assert_eq!(rest.y, 300_000);
+            assert!((rest.x - target.x - ledge).abs() < 60_000);
+            assert!((rest.z - target.z).abs() < 650_000);
+        } else {
+            assert_eq!(rest, Vec3::new(at.x, 300_000, at.z));
+        }
+    }
+}
+
+/// A crew asks to set down at the same unbalanced shelf. It stays put
+/// with its grips unchanged and can carry on and ask again.
+#[test]
+fn i9306_a_requested_set_down_over_an_edge_keeps_the_grips_for_a_retry() {
+    let mut c = Case::new_with("crate-ask-edge", |d, text| {
+        with_boxes(
+            d,
+            text,
+            &[("shelf", p(4 * M + 240_000, 8 * M), [60, 650], 300)],
+        )
+    });
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let load = c.nodes["crate"];
+    let at = where_is(&c.w, crew);
+    let (copy, _) = served_copy(&c.w);
+    let grips = worldd::engine::holds_on(copy.tree(), crew).unwrap();
+    let got = c.set_down(crew);
+    assert_ne!(got.kind, 1, "{got:?}");
+    assert!(
+        got.why.contains("carry.unbalanced")
+            && got.why.contains(&format!(
+                "carry to {id} <x,z>, then carry set-down {id}",
+                id = replica::world_model::show(crew)
+            )),
+        "{got:?}"
+    );
+    assert_eq!(where_is(&c.w, crew), at);
+    assert_eq!(where_is(&c.w, load).0, Some(crew));
+    let (copy, _) = served_copy(&c.w);
+    assert_eq!(worldd::engine::holds_on(copy.tree(), crew), Some(grips));
+    c.carry(Vec3::new(-2 * M, 0, 0));
+    let got = c.set_down(crew);
+    assert_eq!(got.kind, 1, "retry: {got:?}");
+    let (on, slot, p) = where_is(&c.w, load);
+    assert_eq!((on, slot, p.y), (Some(c.w.ground), None, 0));
+}
