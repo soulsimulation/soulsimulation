@@ -351,7 +351,8 @@ impl Engine {
     /// What kept `body`, a member of `build`, off its place `at` on `node` as its walk there was given up (#9185), read
     /// once then: whether the ground leads there for its size, then the bodies over that ground: the nearest on the place
     /// within the room the two keep, else, where the ground leads there, the nearest within that room of the straight way.
-    /// Where it does not, only one in a seat there is named: it is the seat that shuts the place, and nobody on their feet.
+    /// Where no walk leads to the exact point, check the seat there first. For a station with
+    /// nearby usable points, name a standing bystander only if it keeps all of those points.
     fn kept_off(
         &self,
         tree: &Tree,
