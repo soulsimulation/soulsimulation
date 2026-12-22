@@ -603,6 +603,65 @@ fn signed_foot_outside_the_native_raise_waits_before_walking() {
     assert!(!phase(&y.w, stock, "souls:set-down"));
 }
 
+/// #9306: these two obstructed routes both stop with just 11.5 mm of the
+/// sheet over the edge of the low beam. It must move clear before descending.
+fn sheet_down_clear(w: &Seeded, stock: Id) {
+    use replica::effects::{Body, Change};
+    let crew = where_carried(w, stock, "souls:set-down");
+    let start = Vec3::new(
+        (testworld::SITE_X + 1500) * 1000,
+        0,
+        (testworld::YARD_Z + 607) * 1000,
+    );
+    let edge = testworld::SITE_X * 1000 + 597_000;
+    let west = |p: Vec3| p.x - 914_500;
+    assert_eq!(edge - west(start), 11_500);
+    let (_, _, end) = where_is(w, stock);
+    assert!(west(end) > edge && end.y == 0, "landed {end:?}");
+    assert!(
+        i128::from(end.x - start.x).pow(2) + i128::from(end.z - start.z).pow(2)
+            <= 100_000_i128.pow(2)
+    );
+    let mut lowering = false;
+    let mut path = Vec::new();
+    for p in logged(w) {
+        for e in p.effects {
+            lowering |= e.events.iter().flatten().any(|ev| {
+                ev.name.as_str() == "souls:carry-track"
+                    && ev.fields[&2] == stock.to_value()
+                    && matches!(&ev.fields[&3],Value::Text(t) if t.as_str()=="souls:set-down")
+            });
+            if lowering && let Body::Changes(cs) = e.body {
+                for c in cs {
+                    if let Change::Motion(m) = c.change
+                        && m.node == crew
+                    {
+                        path.push(m.pose.position);
+                    }
+                }
+            }
+        }
+    }
+    println!("sheet {start:?} to {end:?}, {} samples", path.len());
+    assert!(path.len() >= 12, "a lowering track");
+    let mut prev = Vec3::new(start.x, 1_050_500, start.z);
+    for p in path {
+        assert!(p.y <= prev.y && p.y >= 0);
+        assert!(
+            i128::from(p.x - prev.x).pow(2)
+                + i128::from(p.z - prev.z).pow(2)
+                + i128::from(p.y - prev.y).pow(2)
+                <= 60_000_i128.pow(2),
+            "{prev:?} to {p:?}"
+        );
+        if p.y < 1_050_500 {
+            assert_eq!((p.x, p.z), (end.x, end.z), "down before clear");
+        }
+        prev = p;
+    }
+    assert_eq!(prev, end);
+}
+
 #[test]
 fn a_seated_beam_blocks_the_rear_sheet_worker() {
     let (mut y, site, stock, _) = prepare_in(
@@ -641,6 +700,7 @@ fn a_seated_beam_blocks_the_rear_sheet_worker() {
     pass(w, Duration::from_secs(90));
     assert_eq!(lifts(), before, "it is not lifted again for that place");
     assert!(!phase(w, stock, "souls:fit"));
+    sheet_down_clear(w, stock);
     y.leave(1, parent);
     assert_eq!(tree_members(&y.w, parent), Some(3));
     let t = served_copy(&y.w).0;
@@ -686,6 +746,7 @@ fn a_walk_held_up_by_a_seated_beam_is_given_up() {
         assert!(over.contains(&replica::world_model::show(id)), "{over}");
     }
     assert!(!phase(w, stock, "souls:fit"));
+    sheet_down_clear(w, stock);
     y.leave(1, parent);
     assert_eq!(tree_members(&y.w, parent), Some(3));
     let t = served_copy(&y.w).0;
