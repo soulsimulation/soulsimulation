@@ -11954,7 +11954,7 @@ mod tests {
                 leave: 0,
             };
             let count = std::cell::Cell::new(0);
-            let action = |[x, _], second, _: &Tried| {
+            let action = |[x, _]: [i64; 2], second: bool, _: &Tried| {
                 assert_eq!(x + if second { 25 } else { 0 }, count.get());
                 count.set(count.get() + 1);
                 (late && x == 24).then_some(hunt.end.0)
