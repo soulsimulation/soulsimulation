@@ -1625,6 +1625,81 @@ pub fn overlap(a: &Quad, b: &Quad) -> bool {
     true
 }
 
+/// A level slide beginning inside a box may only separate from it.
+/// A translated convex face covers its old footprint plus the strips
+/// swept by outward-moving edges. The trailing strips include material
+/// it is leaving. No box may enter the new area or touch the final
+/// footprint in depth. Check both windings, without a contact allowance.
+fn separating_slide(fixed: &Fixed, from: Quad, to: Quad, band: [i64; 2]) -> bool {
+    let delta = |a: Xz, b: Xz| {
+        [
+            i128::from(a[0]) - i128::from(b[0]),
+            i128::from(a[1]) - i128::from(b[1]),
+        ]
+    };
+    let d = delta(to[0], from[0]);
+    if (1..4).any(|i| delta(to[i], from[i]) != d) || fixed.hit_but(&to, band, &[]).is_some() {
+        return false;
+    }
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        let [x, z] = delta(from[j], from[i]);
+        let side = |[u, v]: [i128; 2]| (x * v - z * u).signum();
+        let inside = side(delta(from[(i + 2) % 4], from[i]));
+        if inside == 0
+            || (side(d) == -inside
+                && fixed
+                    .hit_but(&[from[i], from[j], to[j], to[i]], band, &[])
+                    .is_some())
+        {
+            return false;
+        }
+    }
+    // Containment alone could still allow driving farther over a
+    // small box before leaving it. On every separating axis the two
+    // directed distances out are affine in time. If a shortest one is
+    // shrinking at the start, their minimum can only decrease. Round
+    // against accepting ambiguous comparisons between different axes.
+    for k in fixed.near(bounds(&from)) {
+        let [lo, hi] = fixed.heights[k];
+        let f = &fixed.quads[k];
+        if lo >= band[1] || hi <= band[0] || !overlap(&from, f) {
+            continue;
+        }
+        let mut shrinking = i128::MAX;
+        let mut other = i128::MAX;
+        for q in [&from, f] {
+            for i in 0..4 {
+                let [x, z] = delta(q[(i + 1) % 4], q[i]);
+                let project = |[u, v]: [i128; 2]| x * v - z * u;
+                let speed = project(d);
+                let span = |r: &Quad| {
+                    let p = r.map(|v| project(delta(v, q[i])));
+                    (*p.iter().min().unwrap(), *p.iter().max().unwrap())
+                };
+                let ((a, b), (c, e)) = (span(&from), span(f));
+                let sq = x * x + z * z;
+                let len = sq.isqrt();
+                if len == 0 {
+                    return false;
+                }
+                let upper = len + i128::from(len * len != sq);
+                for (distance, rate) in [(b - c, speed), (e - a, -speed)] {
+                    if rate < 0 {
+                        shrinking = shrinking.min((distance + len - 1) / len);
+                    } else {
+                        other = other.min(distance / upper);
+                    }
+                }
+            }
+        }
+        if shrinking >= other {
+            return false;
+        }
+    }
+    true
+}
+
 fn bounds(q: &Quad) -> [i64; 4] {
     q.iter()
         .fold([i64::MAX, i64::MAX, i64::MIN, i64::MIN], |b, v| {
@@ -3361,7 +3436,15 @@ impl Carry {
                 i128::from(edge[0]) * i128::from(d[1]) == i128::from(edge[1]) * i128::from(d[0])
                     || clear(&[here[i], here[j], target[j], target[i]])
             });
-            if !clear(&target) || !strips {
+            let separates = || {
+                h.at.1 == q
+                    && h.at.0.y == to.y
+                    && x == 0
+                    && z == 0
+                    && h.clock.tilted_top.is_none()
+                    && separating_slide(&fixed, here, target, band)
+            };
+            if !clear(&target) || (!strips && !separates()) {
                 return refuse("carry-load-blocked", "the way to the rest is blocked");
             }
         }

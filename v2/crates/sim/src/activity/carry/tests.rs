@@ -5129,3 +5129,54 @@ fn i9306_a_table_balances_on_its_actual_contact_patches() {
         table.rotate_left(1);
     }
 }
+
+#[test]
+fn i9351_only_a_separating_level_slide_can_leave_a_starting_overlap() {
+    use super::{Fixed, Quad, separating_slide};
+    let rect = |x, z, w, h| [[x, z], [x + w, z], [x + w, z + h], [x, z + h]];
+    let start = rect(0, 0, 20_000, 20_000);
+    let end = rect(80_000, 40_000, 20_000, 20_000);
+    let back = rect(-15_000, 2_000, 15_500, 12_000);
+    let band = [10_000, 20_000];
+    for reverse in [true, false] {
+        for rotate in [true, false] {
+            let turn = |mut q: Quad| {
+                if reverse {
+                    q.reverse();
+                }
+                if rotate {
+                    q.map(|[x, z]| [3 * x - 4 * z, 4 * x + 3 * z])
+                } else {
+                    q
+                }
+            };
+            let slides = |from, to, f: Vec<(Quad, [i64; 2])>| {
+                let fixed = Fixed::on_floor(f.into_iter().map(|(q, b)| (turn(q), b)), 0);
+                separating_slide(&fixed, turn(from), turn(to), band)
+            };
+            assert!(slides(start, end, vec![(back, band)]));
+            // The diagonal passes both small posts between the ends.
+            for post in [
+                rect(34_000, 10_000, 100, 100),
+                rect(34_000, 34_000, 100, 100),
+            ] {
+                assert!(slides(start, end, vec![(back, band), (post, [0, 10_000])]));
+                assert!(!slides(
+                    start,
+                    end,
+                    vec![(back, band), (post, [0, 10_000]), (post, [0, 10_001])]
+                ));
+            }
+            assert!(!slides(start, end, vec![(back, band), (end, band)]));
+            // Completely inside at the start, deeper first, then out.
+            assert!(!slides(
+                start,
+                end,
+                vec![(rect(18_000, 8_000, 500, 500), band)]
+            ));
+            let mut skew = end;
+            skew[1][0] += 1;
+            assert!(!slides(start, skew, vec![(back, band)]));
+        }
+    }
+}
