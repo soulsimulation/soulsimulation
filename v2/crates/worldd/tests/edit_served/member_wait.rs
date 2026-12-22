@@ -2543,3 +2543,184 @@ fn replayed_state(w: &Seeded, live: &replica::apply::Replica) {
         poses.len()
     );
 }
+
+/// Two assemblies need one another's member to make room. The sheet crew
+/// may ask its own idle member to move, whichever build was proposed first.
+#[test]
+fn i9363_a_sheet_crew_can_clear_its_own_member_from_the_joists_passage() {
+    crossed_decks("sheet-first", true, false);
+    crossed_decks("joist-first", false, false);
+}
+
+#[test]
+fn i9363_leaving_the_sheet_crew_gives_the_other_build_no_authority() {
+    crossed_decks("sheet-leave", false, true);
+}
+
+fn crossed_decks(tag: &str, reverse: bool, leave: bool) {
+    let d = scratch(tag);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let kinds = root.join("content/kinds");
+    let plan = pinned(
+        &kinds.join("construction/deck_single.json"),
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+    );
+    let slots = plan.get("slots").unwrap().obj().unwrap();
+    let entries = d.join("entries");
+    std::fs::create_dir(&entries).unwrap();
+    for f in std::fs::read_dir(kinds.join("construction")).unwrap() {
+        let f = f.unwrap();
+        if f.path().extension().is_some_and(|x| x == "json") {
+            std::fs::copy(f.path(), entries.join(f.file_name())).unwrap();
+        }
+    }
+    std::fs::copy(
+        kinds.join("body/humanoid.json"),
+        entries.join("humanoid.json"),
+    )
+    .unwrap();
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let w = seed_entries(
+        &d,
+        &testworld::generate(1, 0).unwrap().text,
+        5,
+        (x / 1000 - 4, z / 1000 - 5),
+        Some(&entries),
+    );
+    let author = creator(0xe9);
+    static_creator(&w, author.0);
+    let socket = d.join("s");
+    let server = serve_clocked(&w, &socket);
+    server.line("listening ", 120);
+    let (_, rules) = served_copy(&w);
+    let ground = |k: &str, dx, dz| on_ground(&w, &rules, k, ((x + dx) * 1000, (z + dz) * 1000));
+    let mut ops = vec![];
+    // Each plan has one job with loose material, a joist at the near
+    // deck and the last sheet of a second deck 28 m to the west.
+    for (site, dx, dz, last, skip) in [(1, 0, 0, 11, 8), (2, -28_000, -14_000, 12, 13)] {
+        let mut op = ground(field(&plan, "kind"), dx, dz);
+        let Op::Place { name, .. } = &mut op else {
+            unreachable!()
+        };
+        *name = site;
+        ops.push(op);
+        for (i, (_, slot)) in slots.iter().take(last).enumerate() {
+            let n = i as u64 + 1;
+            if n == skip {
+                continue;
+            }
+            let mut op = ground(slot_kind(slot), 0, 0);
+            let Op::Place {
+                name, parent, at, ..
+            } = &mut op
+            else {
+                unreachable!()
+            };
+            *name = site * 100 + n;
+            *parent = Ref::New(site);
+            at.slot = Some(n);
+            at.position = Vec3::ZERO;
+            at.support = Support::Slot;
+            ops.push(op);
+        }
+    }
+    for (n, dx, dz, yaw) in [(8, 4700, -572, 0), (13, 2773, -623, 24690)] {
+        let mut op = ground(slot_kind(&slots[n - 1].1), dx, dz);
+        let Op::Place { name, at, .. } = &mut op else {
+            unreachable!()
+        };
+        *name = n as u64;
+        at.orientation = Quat::from_yaw_mdeg(yaw).unwrap();
+        ops.push(op);
+    }
+    let ids = place(&w, &socket, author, &ops);
+    let mut hands: Vec<_> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    for (hand, (dx, dz)) in hands.iter_mut().zip([
+        (5782, -572),
+        (3618, -572),
+        (3880, -1151),
+        (1583, -95),
+        (-10000, -4000),
+    ]) {
+        hand.walk_to(w.ground, Vec3::new((x + dx) * 1000, 0, (z + dz) * 1000));
+        let got = socket_end(&mut hand.s);
+        assert_eq!(got.kind, 1, "start {got:?}");
+    }
+    let bodies: Vec<_> = hands.iter().map(|h| body_of(&w, h.soul)).collect();
+    let pin = pinned_activity(&w, "mars:carry_activity");
+    let mut builds = [ids[&1], ids[&2]];
+    let order = if reverse { [1, 0] } else { [0, 1] };
+    for k in order {
+        let got = hands[4].act(
+            "activity:propose",
+            builds[k],
+            BTreeMap::from([(1, pin.clone())]),
+        );
+        assert_eq!(got.kind, 1);
+        builds[k] = created_by(&w, &got.entries, "mars:carry_activity@");
+    }
+    for k in order {
+        for hand in &mut hands[k * 2..k * 2 + 2] {
+            hand.send("activity:join", builds[k], BTreeMap::new());
+            assert_eq!(socket_end(&mut hand.s).kind, 1);
+        }
+    }
+
+    // First the trailing joist worker, then the leader, stands on the
+    // sheet. The five-second crossing expires without a lift.
+    pass(&w, Duration::from_millis(5500));
+    let worker = bodies[3];
+    let stood = body_at(&w, worker);
+    let occupied = said_on(&w, builds[1]).unwrap();
+    assert_eq!(
+        (occupied.name.as_str(), occupied.body),
+        ("part.stood-on", Some(bodies[0])),
+        "{tag} {occupied:?}"
+    );
+    assert!(occupied.words.starts_with("place 13 "), "{occupied:?}");
+    assert_eq!(where_is(&w, ids[&13]).0, Some(w.ground));
+    if leave {
+        let got = hands[3].act("activity:leave", builds[1], BTreeMap::new());
+        assert_eq!(got.kind, 1, "{got:?}");
+    }
+    pass(&w, Duration::from_secs(10));
+    let passage = waits_since(&w, 0, builds[0]);
+    assert!(
+        passage
+            .iter()
+            .any(|(_, wait)| wait.name == "part.way-blocked" && wait.body == Some(worker)),
+        "{tag} {passage:?}"
+    );
+    if leave {
+        assert_eq!(body_at(&w, worker), stood);
+        let still = said_on(&w, builds[0]).unwrap();
+        assert_eq!(still.body, Some(worker), "{still:?}");
+        assert_eq!(in_slot(served_copy(&w).0.tree(), ids[&1], 8), None);
+        return;
+    }
+    assert!(flat(body_at(&w, worker), stood) > sim::orders::ARRIVED);
+    assert_eq!(
+        in_slot(served_copy(&w).0.tree(), ids[&1], 8),
+        Some(ids[&8]),
+        "{tag} {passage:?}"
+    );
+    pass(&w, Duration::from_secs(40));
+    let (live, _) = served_copy(&w);
+    assert_eq!(
+        in_slot(live.tree(), ids[&2], 13),
+        Some(ids[&13]),
+        "{tag} {:?}",
+        said_on(&w, builds[1])
+    );
+    for a in builds {
+        let node = live.tree().node(live.tree().handle(a).unwrap()).unwrap();
+        assert_eq!(
+            replica::activity::Node::from_fields(node.fields())
+                .unwrap()
+                .members
+                .len(),
+            2
+        );
+    }
+    replayed_state(&w, &live);
+}
