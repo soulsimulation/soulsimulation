@@ -2832,7 +2832,7 @@ impl Engine {
     /// [`crate::assembly::Assembly::stalls`]): held for that long, the world ends it, the part goes down where it was
     /// taken up and its place is passed over until that body has moved. A lift that goes on ends the count, so one held
     /// by whoever only goes by costs nothing. An ordinary carry is never ended here: it is no build's.
-    fn lift_waits(
+    pub(super) fn lift_waits(
         &mut self,
         tree: &mut Tree,
         c: &Controller,
@@ -2870,7 +2870,9 @@ impl Engine {
         let (crew_id, part) = (show(crew), show(part));
         let ended = why(&|who| {
             let s = held / 1_000_000;
-            format!("{crew_id}'s lift of {part} was held by {who} for {s} s and is set down again")
+            format!(
+                "{crew_id}'s lift of {part} was held by {who} for {s} s and waits for a safe return"
+            )
         });
         let waits = why(&|who| {
             let next = match by {
@@ -2908,6 +2910,17 @@ impl Engine {
     /// where the part would come down. None when the crew is not kept so; nothing to say while its landing is judged.
     fn kept_lift(&self, tree: &Tree, (parent, crew): (Id, Id)) -> Option<Option<BuildWait>> {
         let on = self.kept_from(crew)?.first().copied();
+        if self.waiting_said.get(&crew).is_some_and(BTreeSet::is_empty)
+            && self.kept.get(&crew).is_some_and(|r| r.0 == LIFT_RETURN)
+        {
+            return Some(Some(BuildWait::Refused(
+                refusal(
+                    "member.lift-held",
+                    "the crew needs its original support and a checked return. Keep the landing clear",
+                ),
+                None,
+            )));
+        }
         let part = self.carries.get(&crew).map_or(crew, |k| k.board);
         let members = self.activities.members(parent).unwrap_or_default();
         Some(on.map(|on| {
@@ -5539,6 +5552,10 @@ mod kept_lift_tests {
         assert!(
             matches!(e.kept_lift(&tree, (parent, crew)), Some(None)),
             "its landing is judged"
+        );
+        e.waiting_said.insert(crew, BTreeSet::new());
+        assert!(
+            matches!(e.kept_lift(&tree,(parent,crew)),Some(Some(BuildWait::Refused(r,None))) if r.name=="member.lift-held")
         );
         e.waiting_said.insert(crew, BTreeSet::from([under]));
         let Some(Some(BuildWait::Refused(r, tested))) = e.kept_lift(&tree, (parent, crew)) else {

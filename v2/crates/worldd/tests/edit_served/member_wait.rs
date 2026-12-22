@@ -342,9 +342,41 @@ const NOWHERE: Way = Way {
     other: Vec3::ZERO,
 };
 
-/// #9219: a body that is no member comes to stand over the part as its lift begins, and stays. The build names it all the
-/// while; a minute on the part is down again and another place is worked with another part; the first is filled once the
-/// body has left.
+#[test]
+fn i9419_original_pair_restart() {
+    waits(
+        "member-wait-restart-lift-held",
+        Some((Blocker::Lift, NOWHERE)),
+    );
+}
+
+#[test]
+fn i9419_leave_after_timeout() {
+    waits(
+        "member-wait-depart-lift-held",
+        Some((Blocker::Lift, NOWHERE)),
+    );
+}
+
+#[test]
+fn i9419_leave_at_timeout() {
+    waits(
+        "member-wait-at-limit-lift-held",
+        Some((Blocker::Lift, NOWHERE)),
+    );
+}
+
+#[test]
+fn i9419_the_source_clears_on_the_minute_tick() {
+    waits(
+        "member-wait-clears-lift-held",
+        Some((Blocker::Lift, NOWHERE)),
+    );
+}
+
+/// At a minute the build passes the place over once. While a bystander
+/// remains over the stock, both workers keep holding it. Once the person
+/// walks clear the same crew returns the stock and works both places.
 #[test]
 fn a_lift_a_body_holds_for_a_minute_is_ended_and_another_place_worked() {
     waits("member-wait-lift-held", Some((Blocker::Lift, NOWHERE)));
@@ -703,6 +735,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let ids = place(&w, &socket, author, &ops);
     let site = ids[&1];
     let stock = ids[&(target + 1)];
+    let origin = matches!(blocker, Some(Blocker::Lift)).then(|| where_is(&w, stock));
     let thing =
         matches!(blocker, Some(Blocker::Thing | Blocker::Fixed)).then(|| ids[&(target + 2)]);
 
@@ -959,30 +992,192 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             assert!(!over, "{tag}: {waits:?}");
             return NOWHERE;
         }
-        let rests = || where_is(&w, stock).0 == Some(w.ground);
-        while !rests() {
-            assert!(since() < Duration::from_secs(80), "{tag}: down in 80 s");
-            let now = said_on(&w, parent);
-            assert!(now.as_ref().is_some_and(names), "{tag}: named: {now:?}");
-            pass(&w, Duration::from_millis(250));
-        }
-        eprintln!("{tag}: down after {:?}", since());
-        assert!(since() >= Duration::from_secs(55), "{tag}: {:?}", since());
-        assert_eq!(body_at(&w, stranger), stands, "{tag}: it is not moved");
+        let pickup = where_is(&w, stock);
+        let child = pickup.0.unwrap();
+        assert_ne!(child, w.ground);
+        let initial = worldd::engine::holds_on(served_copy(&w).0.tree(), child).unwrap();
+        let until_clear = || {
+            let copy = served_copy(&w).0;
+            let t = copy.tree();
+            assert_eq!(worldd::engine::holds_on(t, child).as_ref(), Some(&initial));
+            for h in &initial.holds {
+                assert!(
+                    sim::slots::hands::on_load(t, h.body).is_some_and(|g| g.activity == child
+                        && g.load == stock
+                        && g.hands == h.needs())
+                );
+            }
+            assert_eq!(where_is(&w, stock), pickup);
+        };
         let who = replica::world_model::show(stranger);
         let over = format!("place {first} is passed over until {who} has moved");
-        let waits = waits_since(&w, begun, parent);
         let passed = |s: &Wait| names(s) && s.words.starts_with(&over);
-        assert!(waits.iter().any(|(_, s)| passed(s)), "{tag}: {waits:?}");
+        let clears = tag.contains("-clears-");
+        let mut departure = None;
+        let at_limit = tag.contains("-at-limit-");
+        let later = tag.contains("-depart-");
+        let ask_at = if at_limit { 59_950_000 } else { 62_000_000 };
+        if clears {
+            pass(&w, Duration::from_millis(59750) - since());
+            until_clear();
+            stranger_hand.walk_to(w.ground, over_part(1150000));
+            pass(&w, Duration::from_millis(200));
+            let gap = || (body_at(&w, stranger).z - over_part(0).z).abs() - 19000;
+            assert!(gap() < 280000);
+            pass(&w, Duration::from_millis(50));
+            assert!(gap() >= 280000);
+            pass(&w, Duration::from_millis(200));
+        }
+        // Keep the single-place shade blocked for another twelve seconds.
+        let held_until = if shade { 73 } else { 65 };
+        while !clears && since() < Duration::from_secs(held_until) {
+            until_clear();
+            let now = said_on(&w, parent);
+            assert!(
+                now.as_ref().is_some_and(|s| s.body == Some(stranger)),
+                "{tag}: named: {now:?}"
+            );
+            if (at_limit || later) && departure.is_none() && since().as_micros() >= ask_at {
+                let k = bodies
+                    .iter()
+                    .position(|x| *x == initial.holds[0].body)
+                    .unwrap();
+                crew[k].send("activity:leave", parent, BTreeMap::new());
+                departure = Some(k);
+                eprintln!(
+                    "{tag} sent {:?} tick {} held_at {}",
+                    since(),
+                    world_tick(&w),
+                    held_at
+                );
+            }
+            pass(
+                &w,
+                Duration::from_millis(if at_limit && since() >= Duration::from_secs(59) {
+                    50
+                } else {
+                    250
+                }),
+            );
+        }
+        if !clears {
+            until_clear();
+            assert_eq!(body_at(&w, stranger), stands, "{tag}: no forced movement");
+            assert!(said("souls:set-down").is_empty());
+        }
+        let waits = waits_since(&w, begun, parent);
+        let skips = waits.iter().filter(|(_, s)| passed(s)).collect::<Vec<_>>();
+        assert_eq!(skips.len(), 1, "{waits:?}");
+        let after = skips[0].0 - held_at;
+        assert!((59_000_000..=62_000_000).contains(&after), "{after}");
+        if tag.contains("-restart-") {
+            let tick = world_tick(&w);
+            let soul = stranger_hand.soul;
+            let sequence = stranger_hand.sequence;
+            drop((opener, crew, stranger_hand, server));
+            CLOCKS.lock().unwrap().remove(&w.dir);
+            CLOCKED.lock().unwrap().remove(&socket);
+            let mut resumed = super::deck_kinds::member_part::restart_on_time(&w, tick);
+            resumed.line("listening ", 120);
+            let mut stranger_hand = Hand::new(&w.dir.with_file_name("r"), &w, soul);
+            stranger_hand
+                .s
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            stranger_hand.sequence = sequence;
+            pass(&w, Duration::from_secs(2));
+            until_clear();
+            assert_eq!(body_at(&w, stranger), stands);
+            assert!(
+                said_on(&w, parent)
+                    .is_some_and(|s| s.body == Some(stranger) && s.name == replica::edit::BURIES)
+            );
+            stranger_hand.walk_to(w.ground, off);
+            // Check the first return before the build picks the part up again.
+            let mut down = false;
+            for _ in 0..100 {
+                pass(&w, Duration::from_millis(50));
+                if where_is(&w, stock).0 == Some(w.ground) {
+                    down = true;
+                    break;
+                }
+            }
+            assert!(down);
+            assert_eq!(Some(where_is(&w, stock)), origin);
+            assert_ne!(body_at(&w, stranger), stands);
+            assert!(
+                worldd::engine::holds_on(served_copy(&w).0.tree(), child)
+                    .is_none_or(|h| h.phase == sim::activity::carry::grips::RELEASED)
+            );
+            resumed.child.kill().unwrap();
+            resumed.child.wait().unwrap();
+            return NOWHERE;
+        }
+        if !clears {
+            stranger_hand.walk_to(w.ground, off);
+        }
+        let rests = || where_is(&w, stock).0 == Some(w.ground);
+        while !rests() {
+            assert!(
+                since() < Duration::from_secs(80),
+                "{tag}: not down {:?}",
+                said_on(&w, parent)
+            );
+            pass(&w, Duration::from_millis(50));
+        }
+        eprintln!(
+            "{tag} down after {:?}, passed over after {after} us",
+            since()
+        );
+        assert_eq!(Some(where_is(&w, stock)), origin);
+        assert_ne!(body_at(&w, stranger), stands);
+        assert_eq!(said("souls:lift-cancelled").len(), 1);
+        assert_eq!(said("souls:set-down").len(), 1);
+        if clears {
+            assert!(since() <= Duration::from_secs(61));
+        }
+        replayed_state(&w, &served_copy(&w).0);
+        if let Some(k) = departure {
+            pass(&w, Duration::from_secs(3));
+            crew[k]
+                .s
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let answer = socket_end(&mut crew[k].s);
+            assert_eq!(answer.kind, 1);
+            let hand = &crew[k];
+            let actor = Value::Map(BTreeMap::from([
+                (1, Value::Uint(1)),
+                (2, hand.soul.to_value()),
+            ]));
+            let key = Value::Bytes(encode(&actor).unwrap());
+            let final_replies = logged_all(&w)
+                .iter()
+                .flat_map(|p| match p.rest.get(&answers::ANSWERED) {
+                    Some(Value::Array(rows)) => rows.as_slice(),
+                    _ => &[],
+                })
+                .filter_map(|row| {
+                    let Value::Map(row) = row else {
+                        return None;
+                    };
+                    if row.get(&1) != Some(&key) || row.get(&2) != Some(&Value::Uint(hand.sequence))
+                    {
+                        return None;
+                    }
+                    let Value::Bytes(frame) = row.get(&4)? else {
+                        panic!("missing reply")
+                    };
+                    (!answers::is_progress(frame)).then_some(())
+                })
+                .count();
+            assert_eq!(final_replies, 1);
+            return NOWHERE;
+        }
         if let (Some(other), Some(next)) = (other, next) {
             let second = if first == target { next } else { target };
             seated_in(&w, parent, other, (site, second), tag);
-        } else {
-            pass(&w, Duration::from_secs(12));
-            assert!(said_on(&w, parent).is_some_and(|s| names(&s)), "{tag}");
         }
-        assert!(rests(), "{tag}: not taken up again under the body");
-        stranger_hand.walk_to(w.ground, off);
         seated_in(&w, parent, stock, (site, first), tag);
         return NOWHERE;
     }
