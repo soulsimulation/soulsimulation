@@ -2548,16 +2548,30 @@ fn replayed_state(w: &Seeded, live: &replica::apply::Replica) {
 /// may ask its own idle member to move, whichever build was proposed first.
 #[test]
 fn i9363_a_sheet_crew_can_clear_its_own_member_from_the_joists_passage() {
-    crossed_decks("sheet-first", true, false);
-    crossed_decks("joist-first", false, false);
+    crossed_decks("sheet-first", true, CrossingCase::Work);
+    crossed_decks("joist-first", false, CrossingCase::Work);
 }
 
 #[test]
 fn i9363_leaving_the_sheet_crew_gives_the_other_build_no_authority() {
-    crossed_decks("sheet-leave", false, true);
+    crossed_decks("sheet-leave", false, CrossingCase::Leave);
+    crossed_decks("sheet-stop", false, CrossingCase::Stop);
 }
 
-fn crossed_decks(tag: &str, reverse: bool, leave: bool) {
+#[test]
+fn i9363_restart_does_not_reissue_the_step_from_an_old_refusal() {
+    crossed_decks("sheet-restart", false, CrossingCase::Restart);
+}
+
+#[derive(Clone, Copy)]
+enum CrossingCase {
+    Work,
+    Leave,
+    Stop,
+    Restart,
+}
+
+fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let kinds = root.join("content/kinds");
@@ -2679,9 +2693,74 @@ fn crossed_decks(tag: &str, reverse: bool, leave: bool) {
     );
     assert!(occupied.words.starts_with("place 13 "), "{occupied:?}");
     assert_eq!(where_is(&w, ids[&13]).0, Some(w.ground));
-    if leave {
+    let before = logged_all(&w).len();
+    let live = served_copy(&w).0;
+    let node = live
+        .tree()
+        .node(live.tree().handle(builds[1]).unwrap())
+        .unwrap();
+    let join = replica::activity::Node::from_fields(node.fields())
+        .unwrap()
+        .members
+        .iter()
+        .find(|m| m.body == worker)
+        .unwrap()
+        .intent;
+    let steps = |from| {
+        let mut out = vec![];
+        for part in logged_all(&w).into_iter().skip(from) {
+            for effect in part.effects {
+                for event in effect.events.iter().flatten().filter(|e| {
+                    e.name.as_str() == "souls:member-step"
+                        && e.fields[&2] == worker.to_value()
+                        && e.fields.contains_key(&5)
+                }) {
+                    assert_eq!(event.fields[&1], builds[1].to_value());
+                    assert_eq!(effect.envelope.cause, Cause::Intent(join));
+                    out.push((effect.envelope.at, event.fields[&5].clone()));
+                }
+            }
+        }
+        out
+    };
+    if !matches!(case, CrossingCase::Leave) {
+        pass(&w, Duration::from_secs(1));
+        let sent = steps(before);
+        assert_eq!(sent.len(), 1, "{tag} {sent:?}");
+        assert!(flat(body_at(&w, worker), stood) >= 500_000);
+        if matches!(case, CrossingCase::Restart) {
+            drop((hands, server));
+            CLOCKS.lock().unwrap().remove(&w.dir);
+            CLOCKED.lock().unwrap().remove(&socket);
+            let since = logged_all(&w).len();
+            let resumed = serve_clocked(&w, &d.join("again"));
+            resumed.line("listening ", 120);
+            pass(&w, Duration::from_secs(2));
+            let later = steps(since);
+            assert!(
+                !later.iter().any(|(_, p)| *p == sent[0].1),
+                "old step reissued: {later:?}"
+            );
+            assert!(
+                waits_since(&w, since, builds[1])
+                    .iter()
+                    .any(|(_, v)| v != &occupied),
+                "a restart needs a fresh decision"
+            );
+            return;
+        }
+    }
+    if matches!(case, CrossingCase::Leave | CrossingCase::Stop) {
         let got = hands[3].act("activity:leave", builds[1], BTreeMap::new());
         assert_eq!(got.kind, 1, "{got:?}");
+        if matches!(case, CrossingCase::Stop) {
+            let since = logged_all(&w).len();
+            let here = body_at(&w, worker);
+            pass(&w, Duration::from_secs(2));
+            assert!(steps(since).is_empty());
+            assert_eq!(body_at(&w, worker), here);
+            return;
+        }
     }
     pass(&w, Duration::from_secs(10));
     let passage = waits_since(&w, 0, builds[0]);
@@ -2691,14 +2770,18 @@ fn crossed_decks(tag: &str, reverse: bool, leave: bool) {
             .any(|(_, wait)| wait.name == "part.way-blocked" && wait.body == Some(worker)),
         "{tag} {passage:?}"
     );
-    if leave {
+    if matches!(case, CrossingCase::Leave) {
+        assert!(steps(before).is_empty());
         assert_eq!(body_at(&w, worker), stood);
         let still = said_on(&w, builds[0]).unwrap();
         assert_eq!(still.body, Some(worker), "{still:?}");
         assert_eq!(in_slot(served_copy(&w).0.tree(), ids[&1], 8), None);
         return;
     }
-    assert!(flat(body_at(&w, worker), stood) > sim::orders::ARRIVED);
+    // After clearing the passage, the worker can already be back at the
+    // pickup. One outward walk and at most one return under the same join.
+    let issued = steps(before);
+    assert!(issued.len() <= 2, "{tag} {issued:?}");
     assert_eq!(
         in_slot(served_copy(&w).0.tree(), ids[&1], 8),
         Some(ids[&8]),
