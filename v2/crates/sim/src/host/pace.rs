@@ -29,15 +29,22 @@ fn at_place(me: Vec3, them: Vec3, offset: [i64; 2]) -> bool {
     x.abs() <= r && z.abs() <= r && x * x + z * z <= r * r
 }
 
+pub(super) fn same_frame(c: &Controller, body: Id, leader: Id) -> bool {
+    let (Some(a), Some(b)) = (c.body(body), c.body(leader)) else {
+        return false;
+    };
+    a.pose.frame == b.pose.frame
+        && a.pose.frame.slot.is_none()
+        && !c.carried(body)
+        && !c.carried(leader)
+}
+
 impl Pair {
     fn near(&self, c: &Controller) -> bool {
         let (Some(a), Some(b)) = (c.body(self.follower), c.body(self.leader)) else {
             return false;
         };
-        a.pose.frame == b.pose.frame
-            && a.pose.frame.slot.is_none()
-            && !c.carried(self.follower)
-            && !c.carried(self.leader)
+        same_frame(c, self.follower, self.leader)
             && at_place(a.pose.position, b.pose.position, self.offset)
     }
 

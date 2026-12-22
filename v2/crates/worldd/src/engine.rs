@@ -582,6 +582,7 @@ fn write_before_break(carry: &mut Carry, tree: &mut Tree, now: Micros) {
 /// until the engine's tick, which stops its carry by the same name as ever (`souls:carry-blocked`) from where the
 /// load is. A carry on its way down, or kept from a break-off, is no crew: it never steps.
 pub struct CarryJoint<'a> {
+    fixed_walks: BTreeSet<Id>,
     pub(crate) follows: Option<&'a BTreeMap<(Id, Id), crate::answers::CarryFollow>>,
     e: &'a mut Engine,
     live: &'a Tree,
@@ -593,6 +594,20 @@ pub struct CarryJoint<'a> {
 impl sim::controller::Joint for CarryJoint<'_> {
     fn carry_walk(&self, body: Id, order: Id) -> Option<(Id, Id, Id)> {
         self.pair_for(body, order)
+    }
+
+    fn fixed_followers(&mut self, owns: &dyn Fn(Id, Id, Id, [i64; 2]) -> bool) {
+        self.fixed_walks.clear();
+        let Some(follows) = self.follows else {
+            return;
+        };
+        for (&(crew, body), f) in follows {
+            if owns(body, f.order, f.led.front, f.end)
+                && self.pair_for(body, f.order) == Some((crew, f.led.front, f.led.walk))
+            {
+                self.fixed_walks.insert(crew);
+            }
+        }
     }
 
     fn crews(&mut self, _: Micros) -> Vec<(Id, Vec<Id>)> {
@@ -858,7 +873,8 @@ impl sim::controller::Joint for CarryJoint<'_> {
         if apart {
             return true;
         }
-        if let Some(Ok(samples)) = &sample
+        if self.fixed_walks.contains(&key)
+            && let Some(Ok(samples)) = &sample
             && let Some(h) = pace::held_pair(
                 e.activities.members(key).unwrap_or_default().len(),
                 live,
@@ -7761,6 +7777,7 @@ impl Engine {
         }
         CarryJoint {
             follows: None,
+            fixed_walks: BTreeSet::new(),
             e: self,
             live,
             loads: BTreeMap::new(),
