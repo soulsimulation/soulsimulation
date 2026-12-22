@@ -619,8 +619,16 @@ impl World {
                         r.step
                     );
                 }
-                let part =
-                    Part::of_effects(self.header.hash().to_bytes(), r.effects.clone()).unwrap();
+                let mut effects = r.effects.clone();
+                if self.record_lifts {
+                    // A prior fixture edit can advance the tree while a part
+                    // waits. Use the commit sequence as Clock::crews_parts does.
+                    for (i, e) in effects.iter_mut().enumerate() {
+                        e.envelope.sequence = self.tree.next() + i as u64;
+                        e.envelope.at = self.now;
+                    }
+                }
+                let part = Part::of_effects(self.header.hash().to_bytes(), effects).unwrap();
                 if self.record_lifts {
                     self.lifts.replay(&self.tree, &part);
                 }

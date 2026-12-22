@@ -61,6 +61,10 @@ fn ends(file: &str, at: Vec3) -> [Vec3; 2] {
 
 /// N2's test world ([`world`]) with [`BEAMS`].
 fn floors_world(d: &Path) -> String {
+    floors_with_load(d, false)
+}
+
+fn floors_with_load(d: &Path, turning: bool) -> String {
     let mut f = json::parse(&world(d)).unwrap();
     let json::Value::Obj(top) = &mut f else {
         panic!("facts")
@@ -85,6 +89,9 @@ fn floors_world(d: &Path) -> String {
         if let ("things", json::Value::Arr(a)) = (k.as_str(), v) {
             for (id, parent, pose) in BEAMS {
                 let (def, name) = match id.ends_with("table") {
+                    false if turning && id == "upstairs-beam" => {
+                        ("testworld-rack-upright@1", "a loose frame")
+                    }
                     true => (TABLE.0, "a long table"),
                     false => ("testworld-rack-beam@1", "a rack beam"),
                 };
@@ -800,5 +807,68 @@ async fn i8784_a_long_table_is_carried_on_the_hall_floor_as_a_beam_is() {
         broke(&dir).is_empty(),
         "never broken off: {:?}",
         broke(&dir)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn i9359_a_turn_upstairs_returns_to_the_same_face_on_the_rotated_floor() {
+    let d = scratch("i9359-rotated");
+    let facts = floors_with_load(&d, true);
+    let socket = d.join("s");
+    let (dir, souls, served) = seed_and_serve(&d, &facts, (-48, -14), &socket, 2);
+    served.line("listening ", 180);
+    let im = import_eden::load(&facts).unwrap();
+    let (ground, floor, board) = (
+        im.nodes["ground"],
+        im.nodes["building/floor-1"],
+        im.nodes["upstairs-beam"],
+    );
+    let original = im
+        .tree
+        .node(im.tree.handle(board).unwrap())
+        .unwrap()
+        .place()
+        .unwrap();
+
+    let lineage = im.nodes["world"].scope();
+    let (url, tokens) = gateway(&socket, &souls).await;
+    let mut a = Soul::connect(&url, souls[0], lineage, &tokens[0]).await;
+    let mut b = Soul::connect(&url, souls[1], lineage, &tokens[1]).await;
+    let at = placed_at("upstairs-beam");
+    let positions = Load::of(&entry("rack_upright.json"))
+        .unwrap()
+        .places()
+        .map(|d| Vec3::new(at.x + d, 0, at.z));
+    let crew = gather_on(&mut a, &mut b, &dir, floor, ground, positions)
+        .await
+        .unwrap();
+    a.act("carry:lift", crew, BTreeMap::from([(1, board.to_value())]))
+        .await
+        .unwrap();
+    let start = Instant::now();
+    while samples_of(&dir, crew).len() < 5 {
+        assert!(start.elapsed() < Duration::from_secs(4));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    drop(served);
+    drop(a);
+    drop(b);
+    let samples = samples_of(&dir, crew);
+    let [_, x, _, z] = samples.last().unwrap().orientation.parts();
+    assert!(x != 0 || z != 0, "interrupted in the turn");
+    assert_ne!(samples.first(), samples.last());
+    let again = super::hoist::serve_again(&dir, &d.join("t"));
+    again.line("listening ", 180);
+    let start = Instant::now();
+    while moves_of(&dir, board).len() < 2 && start.elapsed() < Duration::from_secs(6) {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let end = *moves_of(&dir, board).last().unwrap();
+    assert_eq!(moves_of(&dir, board).len(), 2, "one pickup and one release");
+    assert_eq!(end.support, original.support);
+    assert_eq!(end.frame.node, floor);
+    assert_eq!(
+        (end.position, end.orientation),
+        (original.position, original.orientation)
     );
 }
