@@ -111,6 +111,8 @@
 //! Not here: the gathering walk (each Soul walks to its end), a procedure or blueprint; a straight set-in is not swept
 //! (a sheet raised from under its joists passes through them: it waits for the hand-up).
 
+pub(crate) mod search;
+
 use std::collections::BTreeMap;
 
 use crate::engine::metres;
@@ -2186,7 +2188,7 @@ fn near_spots(s: &Sought) -> Vec<[i64; 2]> {
 }
 
 /// What a search is for: another crew's place, pose or carriers is another search.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Sought {
     part: Id,
     goal: (Id, Option<u64>),
@@ -2215,6 +2217,7 @@ impl Sought {
 /// (#9202); and how many of the tick's tries it leaves to another search of the same crew, in every tick but the one it
 /// begins in.
 struct Tries<'a> {
+    current: Option<&'a search::Current<'a>>,
     spots: &'a dyn Fn(&Sought) -> Vec<[i64; 2]>,
     rounds: &'a dyn Fn() -> bool,
     leave: usize,
@@ -2237,6 +2240,7 @@ type TryAt<'a> = dyn Fn([i64; 2], bool, &Tried) -> Option<Vec3> + 'a;
 /// A put's search, carried over ticks (#9186). In memory alone: after a restart it begins again and ends the same.
 #[derive(Debug)]
 struct Search {
+    evidence: search::Evidence,
     sought: Sought,
     /// What it read as it began.
     reads: Option<Reads>,
@@ -4607,6 +4611,50 @@ impl Assembly {
         feed: Option<&Feed<Tree>>,
         around: &Around,
     ) -> R<(Vec<Effect>, Vec<Walk>)> {
+        self.put_in(
+            tree,
+            acts,
+            mint,
+            now,
+            by,
+            activity,
+            (to, slot, point),
+            joins,
+            reach,
+            from,
+            ground,
+            apart,
+            carriers,
+            places,
+            walkable,
+            feed,
+            around,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn put_in(
+        &mut self,
+        tree: &mut Tree,
+        acts: &Activities,
+        mint: &Minter,
+        now: Micros,
+        by: (Id, Id),
+        activity: Id,
+        (to, slot, point): (Id, Option<u64>, Option<Vec3>),
+        joins: Option<Vec<Id>>,
+        reach: i64,
+        from: (Vec3, Quat),
+        ground: Id,
+        apart: i64,
+        carriers: &[Carrier],
+        places: &[(Id, Vec3)],
+        walkable: &dyn Fn(Id, Vec3, Vec3) -> bool,
+        feed: Option<&Feed<Tree>>,
+        around: &Around,
+        world: Option<&search::World<'_>>,
+    ) -> R<(Vec<Effect>, Vec<Walk>)> {
         self.approaches.remove(&activity);
         self.searched = None;
         let part = *self
@@ -4771,6 +4819,9 @@ impl Assembly {
             .copied()
             .collect();
         let clear = |at| {
+            if let Some(w) = world {
+                w.record.seat();
+            }
             sim::ground::scene::cut_at(
                 tree,
                 ground,
@@ -4869,6 +4920,49 @@ impl Assembly {
             }
         };
         // #9186: where the set-in would be admitted, or [`SEARCHING`] while the search goes on.
+        let things = std::cell::OnceCell::new();
+        let things = || -> &Vec<AtRest> { things.get_or_init(|| at_rest(tree, ground)) };
+        let seat = || {
+            let boxes = sim::ground::scene::site_boxes(
+                tree,
+                gh,
+                part,
+                Frame { node: to, slot },
+                place,
+                seat_turn,
+            )
+            .ok()?;
+            Some(boxes.into_iter().map(|s| (s.ring, [s.y0, s.y1])).collect())
+        };
+        let inputs = std::cell::OnceCell::new();
+        let current = || {
+            world.zip(feed).map(|(world, f)| {
+                inputs.get_or_init(|| search::Current {
+                    world,
+                    tree,
+                    seat: &seat,
+                    things: &things,
+                    request: search::Request {
+                        ground,
+                        parent: crate::engine::steps::member_parent(tree, activity),
+                        rests,
+                        joins: joins.clone(),
+                        members: acts
+                            .members(activity)
+                            .unwrap_or_default()
+                            .iter()
+                            .map(|m| (m.body, m.intent))
+                            .collect(),
+                        grips: f.grips.to_vec(),
+                        apart: f.apart.to_vec(),
+                        load: world.load,
+                        floor: world.floor,
+                        sizes: carriers.iter().map(|m| (world.sizes)(m.body)).collect(),
+                        kinds: (pk.as_str().to_owned(), tk.as_str().to_owned()),
+                    },
+                })
+            })
+        };
         let searches = &mut self.searches;
         let turns = std::cell::RefCell::new((&mut self.turns, &mut self.searched));
         let sought = || Sought {
@@ -4902,6 +4996,7 @@ impl Assembly {
                         .is_none_or(|f| fed_from(tree, end, from.0.y, f).is_none())
             };
             let tries = Tries {
+                current: current(),
                 spots: &near_spots,
                 rounds: &rounds,
                 leave,
@@ -4931,9 +5026,6 @@ impl Assembly {
                         // #8717: the feed's walk beside the part, and the part's own way, were judged against the
                         // ground and what rests on it, never a body: what of that at rest stops it, by name.
                         // Read once, however many places are asked for.
-                        let things = std::cell::OnceCell::new();
-                        let things =
-                            || -> &Vec<AtRest> { things.get_or_init(|| at_rest(tree, ground)) };
                         let meets = |why: &Unfed, fixed: &Fixed| match *why {
                             Unfed::Walk(body, a, b) => {
                                 let room = (feed.radius)(body) + sim::ground::CUT_ROOM;
@@ -4946,6 +5038,9 @@ impl Assembly {
                         // the way can be carried off. A fixed one beside a carrier's walk is
                         // named only after exhausting the alternatives.
                         let obstacle = |why: &Unfed| {
+                            if let Some(w) = world {
+                                w.record.obstacle(why, feed);
+                            }
                             feed_block(tree, to, things(), &|fixed| meets(why, fixed))
                         };
                         let brought = crate::engine::steps::member_parent(tree, activity).is_some();
@@ -5002,6 +5097,7 @@ impl Assembly {
                             };
                             let reads = || Some((feed.reads)(tree));
                             let tries = Tries {
+                                current: current(),
                                 spots: &spots,
                                 rounds: &|| false,
                                 leave: 0,
@@ -6326,6 +6422,13 @@ impl Assembly {
         going && !self.turns.take(activity, now)
     }
 
+    /// A search actually spent tries this tick (#9234). The scheduler grants
+    /// at most one crew per tick. A request still waiting has spent none.
+    pub(crate) fn tried_this_tick(&self, now: Micros) -> Option<Id> {
+        let t = &self.turns;
+        t.whose.filter(|_| t.now == Some(now) && t.left < TRIES)
+    }
+
     /// Whether crew `activity`'s search has no answer yet.
     pub(crate) fn searching(&self, activity: Id) -> bool {
         [&self.searches, &self.feeds]
@@ -6359,14 +6462,30 @@ impl Assembly {
         (tries, try_at): (&Tries, &TryAt),
     ) -> Option<Option<Vec3>> {
         let stood = sought.stood.clone();
-        let same = searches
-            .get(&activity)
-            .is_some_and(|s| s.sought.same(&sought) && (s.found.is_none() || s.reads == reads()));
+        let mut same_pose = true;
+        let same = searches.get_mut(&activity).is_some_and(|s| {
+            if !s.sought.same(&sought) {
+                return false;
+            }
+            same_pose = s.sought == sought;
+            if s.found.is_none() {
+                return true;
+            }
+            match tries.current {
+                Some(c) => same_pose && s.evidence.reusable(c),
+                None => s.reads == reads(),
+            }
+        });
         if !same {
             let spots = (tries.spots)(&sought);
             let search = Search {
                 sought,
-                reads: reads(),
+                evidence: search::Evidence::default(),
+                reads: if tries.current.is_none() {
+                    reads()
+                } else {
+                    None
+                },
                 spots,
                 next: 0,
                 tried: Tried::default(),
@@ -6383,6 +6502,49 @@ impl Assembly {
             true => (TRIES, tries.leave),
             false => (TRIES_BEGUN, 0),
         };
+        if let Some(c) = tries.current {
+            if let Some(Some(at)) = s.found {
+                // A completed positive is only a hint. Check it again on this turn,
+                // including a blocked walk held to explain why nothing else worked.
+                if !turns.take(activity, now) || turns.left <= leave {
+                    return None;
+                }
+                let trial = Tried::default();
+                let fallback = s.tried.blocked_walk.get() == Some(at);
+                let n = s.spots.len();
+                let k = if fallback {
+                    [at.x, at.z]
+                } else {
+                    s.spots[(s.next - 1) % n]
+                };
+                let result = try_at(k, !fallback && s.next > n, &trial);
+                turns.left = turns.left.saturating_sub(1 + trial.more.get());
+                if result == Some(at) || fallback && trial.blocked_walk.get() == Some(at) {
+                    return s.found;
+                }
+                searches.remove(&activity);
+                return None;
+            }
+            c.begin();
+        }
+        let result = Self::advance(s, turns, activity, now, tries, try_at, most, leave);
+        if let Some(c) = tries.current {
+            s.evidence.finish(c, !same || same_pose);
+        }
+        result
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn advance(
+        s: &mut Search,
+        turns: &mut Turns,
+        activity: Id,
+        now: Micros,
+        tries: &Tries,
+        try_at: &TryAt,
+        most: usize,
+        leave: usize,
+    ) -> Option<Option<Vec3>> {
         while s.found.is_none() {
             let n = s.spots.len();
             let round = s.next >= n && n > 0 && *s.round.get_or_insert_with(tries.rounds);
@@ -11139,6 +11301,7 @@ mod tests {
             let rounds = || self.between.is_some_and(|(_, round)| round);
             let (searches, turns) = (&mut asm.searches, &mut asm.turns);
             let tries = Tries {
+                current: None,
                 spots: &near_spots,
                 rounds: &rounds,
                 leave: 0,
