@@ -154,6 +154,20 @@ pub(super) fn edit_from(
     ops: &[Op],
     while_moving: bool,
 ) -> BTreeMap<u64, Id> {
+    let got = try_edit_from(w, socket, author, first, ops, while_moving);
+    assert_eq!(got.kind, 1, "staging {got:?}");
+    got.names
+}
+
+/// The same request where refusal is under test.
+pub(super) fn try_edit_from(
+    w: &Seeded,
+    socket: &Path,
+    author: (Id, Actor),
+    first: u64,
+    ops: &[Op],
+    while_moving: bool,
+) -> Got {
     let mut maker = connect_socket(socket);
     maker
         .set_read_timeout(Some(Duration::from_secs(60)))
@@ -173,8 +187,7 @@ pub(super) fn edit_from(
             basis = got.version;
             continue;
         }
-        assert_eq!(got.kind, 1, "staging {got:?}");
-        return got.names;
+        return got;
     }
     panic!("stale setup")
 }

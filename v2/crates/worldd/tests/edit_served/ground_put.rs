@@ -194,6 +194,9 @@ enum ChangeAt {
     After,
     Remove,
     Wait,
+    Occupied,
+    NearEnd,
+    AtCommit,
 }
 fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
     let d = scratch(tag);
@@ -252,7 +255,10 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
             true,
         )[&1]
     };
-    let mut obstacle = if matches!(order, ChangeAt::Before | ChangeAt::Remove) {
+    let mut obstacle = if matches!(
+        order,
+        ChangeAt::Before | ChangeAt::Remove | ChangeAt::NearEnd | ChangeAt::AtCommit
+    ) {
         Some(create(100))
     } else {
         None
@@ -297,7 +303,31 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
                 false,
             );
         }
-        ChangeAt::Remove => {
+        ChangeAt::Occupied => {
+            // By this tick even the underside has entered the solid a
+            // creator wants to add. The later write has to wait.
+            pass(&y.w, Duration::from_millis(900));
+            let got = super::super::member_bay::try_edit_from(
+                &y.w,
+                &socket,
+                author,
+                200,
+                std::slice::from_ref(&pile),
+                true,
+            );
+            assert_eq!(
+                (got.kind, got.reason.as_str()),
+                (2, "carry.lowering-occupied"),
+                "{got:?}"
+            );
+        }
+        ChangeAt::Remove | ChangeAt::NearEnd | ChangeAt::AtCommit => {
+            if order == ChangeAt::NearEnd {
+                pass(&y.w, Duration::from_millis(650));
+            }
+            if order == ChangeAt::AtCommit {
+                pass(&y.w, Duration::from_millis(750));
+            }
             super::super::member_bay::edit_from(
                 &y.w,
                 &socket,
@@ -468,4 +498,27 @@ fn i9351_rail_remove() {
 #[test]
 fn i9351_an_offset_support_holds_the_descent_until_removed() {
     during_lowering("late-beam_wait", "mars:deck_beam", 1885, ChangeAt::Wait)
+}
+
+#[test]
+fn i9351_no_placement_in_the_last_held_pose() {
+    during_lowering(
+        "late-beam_occupied",
+        "mars:deck_beam",
+        1885,
+        ChangeAt::Occupied,
+    )
+}
+#[test]
+fn i9351_bearing_removed_near_the_end() {
+    during_lowering("late-beam_near", "mars:deck_beam", 1885, ChangeAt::NearEnd)
+}
+#[test]
+fn i9351_bearing_removed_at_commit() {
+    during_lowering(
+        "late-beam_commit",
+        "mars:deck_beam",
+        1885,
+        ChangeAt::AtCommit,
+    )
 }

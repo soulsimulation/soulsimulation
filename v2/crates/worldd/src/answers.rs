@@ -2762,6 +2762,87 @@ fn said(name: &str, detail: &str) -> Option<String> {
     Some(format!("{}{step}", why[..cut].trim_end()))
 }
 
+/// A carried slot is absent from the ordinary edit overlap guard. A
+/// material write may change what lies below a lowering, but it cannot
+/// create a solid through the last pose the crew still occupies.
+/// Inspect only changed subtrees on a private preview. Skip the crew
+/// being transferred by its own landing and every unrelated clock tick.
+fn outside_lowering(
+    engine: Option<&engine::Engine>,
+    live: &Replica,
+    effects: &[Effect],
+    landing: Option<Id>,
+) -> R<()> {
+    use sim::activity::carry::{outline_at, overlap};
+    use sim::ground::scene::{carried, solids_under};
+    let Some(e) = engine else {
+        return Ok(());
+    };
+    let mut active = e
+        .lowering_poses()
+        .filter(|c| Some(c.activity) != landing)
+        .peekable();
+    if active.peek().is_none() {
+        return Ok(());
+    }
+    let blocked = || Refusal {
+        name: "carry.lowering-occupied",
+        detail: "this place is occupied during a set-down. Wait for it to clear".into(),
+    };
+    let mut preview = live.frozen();
+    let part = applied(&mut preview, effects.to_vec()).map_err(|_| blocked())?;
+    let changed = sim::ground::changed_itself(live.tree(), &part);
+    if changed.is_empty() {
+        return Ok(());
+    }
+    let tree = preview.tree();
+    for carry in active {
+        let h = carry.hoist.ok_or_else(blocked)?;
+        let frame = tree.handle(carry.ground).ok_or_else(blocked)?;
+        let (ring, [bottom, top]) = outline_at(&carry.load, h.at, 0).map_err(|_| blocked())?;
+        for id in &changed {
+            let Some(root) = tree.handle(*id) else {
+                continue;
+            };
+            // A changed subtree on another floor, or one lifted into
+            // a hand, does not enter this ground's fixed geometry.
+            let mut at = Some(root);
+            while let Some(n) = at {
+                if n == frame {
+                    break;
+                }
+                if carried(tree, n) {
+                    at = None;
+                    break;
+                }
+                at = tree
+                    .node(n)
+                    .and_then(|n| n.parent())
+                    .and_then(|p| tree.handle(p));
+            }
+            if at.is_none() || root == frame {
+                continue;
+            }
+            let boxes = solids_under(tree, root, frame).map_err(|_| blocked())?;
+            if boxes
+                .iter()
+                .any(|s| s.y0 < top && s.y1 > bottom && overlap(&s.ring, &ring))
+            {
+                return Err(blocked());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn edit_lowering(r: Refusal) -> Refused {
+    Refused {
+        op: None,
+        name: r.name,
+        detail: r.detail,
+    }
+}
+
 /// Whether a crew's part refused `name` at its commit is prepared again from the world as it is then (`Engine::retry`),
 /// not refused for it: its walkers' maps went stale, or (#7584) a body took a class its guards were not made for, so
 /// the checker makes them again with the classes as they are. Past its retries it is refused by that name.
@@ -2777,7 +2858,9 @@ fn prepared_again(name: &str) -> bool {
 /// nor (#7584) for walkers' maps still stale or a body of a class its guards were not made for, past its retries: its
 /// carriers keep holding the load at its last sample and it is prepared again, so nothing lands unjudged.
 fn set_down_on_the_clock(refused: &crate::setdown::PartRefusal) -> bool {
-    refused.unsafe_bodies.is_empty() && !prepared_again(refused.name)
+    refused.unsafe_bodies.is_empty()
+        && !prepared_again(refused.name)
+        && refused.name != "carry.lowering-occupied"
 }
 
 /// The bodies a part's guard does not judge (#7128): a lift's or landing's own holders as it was prepared
@@ -4861,6 +4944,7 @@ impl Clock {
                 crate::setdown::verdict(&c.guard.judge(&bodies))?;
                 let header = self.replica.header().clone();
                 let p = sim::setdown::part(&header, 0, now, soul, Cause::Intent(id), c.entries)?;
+                outside_lowering(self.engine.as_ref(), &self.replica, &p.effects, None)?;
                 let replica = &mut self.replica;
                 let write = || {
                     applied(replica, p.effects)
@@ -5308,6 +5392,8 @@ impl Clock {
                 .map(|m| Arc::clone(&m.part));
             let done = checked.and_then(|pm| {
                 let maps = pm.and_then(|pm| pm.maps);
+                let owner = (r.step == crate::assembly::Step::GenericLanding).then_some(r.activity);
+                outside_lowering(self.engine.as_ref(), &self.replica, &r.effects, owner)?;
                 let (replica, structure) = (&mut self.replica, &self.structure);
                 // #5374 review: the bay's waits as this part leaves it, from the world at its commit.
                 let mut effects =
@@ -5624,6 +5710,8 @@ impl Clock {
                     souls,
                     maps,
                 } = k;
+                outside_lowering(self.engine.as_ref(), &self.replica, &effects, None)
+                    .map_err(edit_lowering)?;
                 let sizes = self
                     .bodies
                     .as_ref()
@@ -5816,6 +5904,15 @@ impl Clock {
                         name: "edit.stale",
                         detail: "definitions changed after preparation".into(),
                     });
+                }
+                if let Some(maps) = &prepared.4 {
+                    outside_lowering(
+                        self.engine.as_ref(),
+                        &self.replica,
+                        &maps.part.effects,
+                        None,
+                    )
+                    .map_err(edit_lowering)?;
                 }
                 if let Some(catalog) = &prepared.6.1 {
                     catalog
@@ -9202,6 +9299,7 @@ impl Clock {
             }
             let first = std::mem::take(&mut h.first);
             let done = checked.and_then(|maps| {
+                outside_lowering(self.engine.as_ref(), &self.replica, &first, None)?;
                 let (replica, structure) = (&mut self.replica, &self.structure);
                 let mut effects = first.clone();
                 for (k, e) in effects.iter_mut().enumerate() {

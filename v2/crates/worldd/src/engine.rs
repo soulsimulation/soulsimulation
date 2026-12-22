@@ -10818,6 +10818,16 @@ impl Engine {
         Ok(())
     }
 
+    /// A landing waiting for a checker still occupies the same held
+    /// material pose as a lowering in progress. Never guess its height
+    /// from the requested rest or the ordinary carrying height.
+    pub(super) fn lowering_poses(&self) -> impl Iterator<Item = &Carry> {
+        self.carries
+            .values()
+            .chain(self.carry_landings.values())
+            .filter(|c| c.lowering())
+    }
+
     /// Recheck a prepared end against the ground at the write, including
     /// earlier writes in this drain. A replaced end has no receipt. Give
     /// the original track back to the clock, with its last visible pose,
