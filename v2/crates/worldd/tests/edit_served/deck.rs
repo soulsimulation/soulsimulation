@@ -779,7 +779,7 @@ impl Bay {
             Some(&d.join("entries")),
         );
         let socket = d.join("s");
-        let s = super::serve_env(&w, &socket, None, envs);
+        let s = super::serve_clocked_env(&w, &socket,envs);
         s.line("listening ", 120);
         // The import with the entries, as the world's: the kinds' floors and stairs are nodes too.
         let texts: Vec<(String, String)> = std::fs::read_dir(d.join("entries"))
@@ -1496,7 +1496,7 @@ fn a_member_apart_takes_the_end_a_carrier_let_go_and_the_part_is_seated() {
     assert_eq!(joints_at(&k.w, j), 2, "j2 rests on both 1.8 m beams");
     let [apart, walker, stepper] = [0, 2, 3].map(|n| body_of(&k.w, k.w.souls[n]));
     let said = holders_said(&k.w, c);
-    measure(&k.w,c); println!("held by, word by word: {said:?}");
+    let mut _report=(); println!("held by, word by word: {said:?}");
     let took = said.iter().position(|h| h.contains(&apart));
     let took = took.expect("Soul 1 is said to hold it");
     let let_go = said.iter().rposition(|h| h.contains(&stepper));
@@ -2457,6 +2457,7 @@ fn i9361_ordinary() {
     let got=k.hands[2].act("part:put",c,put);
     k.ok(got,"the joist seated");
     measure(&k.w,c);
+    replay(&mut k,c,j);
 }
 
 fn mirror()->i64 { if std::env::var("CASE").as_deref()==Ok("west") {-1} else {1} }
@@ -2502,4 +2503,123 @@ pub(super) fn measure(w:&Seeded,crew:Id){
             println!("AT {t} {} {} {}{at}",p.x,p.y,p.z);
         }
     }
+}
+
+#[test]
+fn i9361_apart() {
+    let (mut k,c,j)=one_apart("deck-interval-apart");
+    let high=k.high;
+    let got=k.put(2,c,"j2",Some(&high));
+    k.ok(got,"the 2x4 fed in");
+    measure(&k.w,c);
+    replay(&mut k,c,j);
+}
+
+fn replay(k:&mut Bay,c:Id,j:Id){
+    use sim::activity::carry::grips::{GRIPS,Holds};
+    use replica::effects::{Body,Change};
+    use replica::pose::Quat;
+    let site=testworld::SITE_X*1000;
+    k.hands.clear();
+    k._s.child.kill().unwrap();
+    k._s.child.wait().unwrap();
+    let w=&k.w;
+    let log=w.dir.join("log");
+    let bytes=std::fs::read(&log).unwrap();
+    let mut at=sim::log::HEADER_LEN;
+    let mut windows=BTreeMap::new();
+    let mut hands=None;
+    let mut sample=None;
+    for r in sim::log::recover(&bytes).unwrap().records{
+        at+=r.len()+sim::log::HEAD_LEN;
+        if sim::recorder::is_input(&r){continue;}
+        let p=replica::effects::Part::read(&r).unwrap();
+        let Some(Value::Uint(t))=p.rest.get(&answers::TICK) else{continue};
+        for e in &p.effects{
+            for ev in e.events.iter().flatten(){
+                if ev.name.as_str()==GRIPS && ev.fields.get(&1)==Some(&c.to_value()){
+                    hands=Holds::read(&Value::Map(ev.fields.clone()));
+                }
+            }
+            if let Body::Changes(cs)=&e.body{
+                for row in cs{
+                    if let Change::Motion(h)=&row.change && h.node==c{
+                        sample=Some((h.pose.position,h.pose.orientation));
+                    }
+                }
+            }
+        }
+        if let (Some(h),Some((pos,q)))=(&hands,sample) && h.phase=="souls:carry" && h.holds.len()==1 && pos.y==1_902_000{
+            windows.insert(*t,(at,pos,q,h.clone()));
+        }else{windows.remove(t);}
+    }
+    println!("WINDOWS {} {:?}",windows.len(),windows.keys().next());
+    assert!(!windows.is_empty());
+    let mut failed=vec![];
+    for (idx,(t,(end,pos,q,h))) in windows.into_iter().enumerate(){
+        std::fs::write(&log,&bytes[..end]).unwrap();
+        let first=logged_all(w).len();
+        let (mut copy,_)=served_copy(w);
+        let hand=h.holds[0].clone();
+        let (floor,feet)=body_on(w,hand.body);
+        assert_eq!(floor,w.ground);
+        assert_eq!(q,Quat::IDENTITY);
+        let root=copy.tree();
+        let x=root.node(root.handle(j).unwrap()).unwrap().place().unwrap();
+        let local=x.orientation.rotate(hand.middle()).unwrap();
+        let grip=Vec3::new(local.x+x.position.x,local.y+x.position.y,local.z+x.position.z);
+        let who=worldd::assembly::Carrier{body:hand.body,feet,reach:sim::slots::standing_reach(sim::slots::STANDARD_BUILD),grip,hands:None};
+        let measure=|p:Vec3| (i128::from(p.x+grip.x-feet.x).pow(2)+i128::from(p.z+grip.z-feet.z).pow(2)).isqrt();
+        let mut max=measure(pos);
+        let mut last=pos;
+        let path=w.dir.with_file_name(format!("rc{idx}"));
+        let file=w.dir.with_file_name("clock-step");
+        let epoch=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as i64;
+        std::fs::write(&file,((t as i64+1)*TICK_US-epoch).to_string()).unwrap();
+        let mut s=serve_env(w,&path,None,&[("WORLDD_TEST_CLOCK_STEP",file.to_str().unwrap())]);
+        s.line("listening ",120);
+        let start=std::time::Instant::now();
+        let mut released=false;
+        while start.elapsed()<Duration::from_secs(9){
+            std::thread::sleep(Duration::from_millis(250));
+            if logged_all(w).iter().skip(first).flat_map(|p|&p.effects).flat_map(|e|e.events.iter().flatten()).any(|v|{
+                v.name.as_str()==GRIPS && v.fields.get(&1)==Some(&c.to_value()) && Holds::read(&Value::Map(v.fields.clone())).is_some_and(|g|g.phase=="souls:released")
+            }){released=true;break;}
+        }
+        s.child.kill().unwrap();s.child.wait().unwrap();
+        let mut count=0;
+        for part in logged_all(w).iter().skip(first){
+            if !part.effects.is_empty(){copy.apply(part).unwrap();}
+            for e in &part.effects{
+                if let Body::Changes(cs)=&e.body{
+                    for row in cs{
+                        if let Change::Motion(m)=&row.change && m.node==c{
+                            let p=m.pose.position;
+                            assert_eq!(m.pose.orientation,q);
+                            assert!(p.y==pos.y && (p.x-site).abs()<1_511_000);
+                            max=max.max(measure(p));
+                            assert!((p.x-last.x).abs()+(p.z-last.z).abs()<180_000);
+                            last=p;
+                        }
+                    }
+                }
+                for ev in e.events.iter().flatten(){
+                    if ev.name.as_str()==GRIPS && ev.fields.get(&1)==Some(&c.to_value()){
+                        let g=Holds::read(&Value::Map(ev.fields.clone())).unwrap();
+                        assert_eq!(g.holds,h.holds);
+                        if g.phase=="souls:released"{count+=1;}
+                    }
+                }
+            }
+        }
+        assert_eq!(body_on(w,hand.body),(floor,feet));
+        let (parent,slot,goal)=place_in(copy.tree(),w.ground,j);
+        let x=(goal.x-site).abs();
+        let balanced=goal.y==1_902_000 && (x<367_000 || (547_003..=596_997).contains(&x));
+        let ok=released && count==1 && max<=700_000 && balanced && last==goal && parent==Some(w.ground) && slot.is_none()
+            && worldd::assembly::out_of_reach(&[who],(goal,q)).is_ok();
+        println!("REST {idx} {t} {} {} {} {} {} {} {max} {released} {balanced} {ok}",hand.body.counter(),pos.x-site,feet.x-site,goal.x-site,goal.z-pos.z,goal.y);
+        if !ok {failed.push(t);if failed.len()>=4{break;}}
+    }
+    assert!(failed.is_empty(),"unproved {failed:?}");
 }

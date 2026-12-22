@@ -4496,6 +4496,26 @@ impl Carry {
             bodies,
             rests,
             most,
+            false,
+            2 * self.load.half.x.max(self.load.half.z).max(self.load.half.y),
+        )
+    }
+
+    pub fn closer_asides(
+        &self,
+        here: Option<((Vec3, Quat), Option<i64>)>,
+        fixed: &Fixed,
+        bodies: impl Fn(&Quad) -> BTreeSet<Id>,
+        rests: impl FnMut(Xz, &Quad, [i64; 2]) -> bool,
+        most: usize,
+    ) -> R<Vec<Xz>> {
+        self.asides_within(
+            here,
+            fixed,
+            bodies,
+            rests,
+            most,
+            true,
             2 * self.load.half.x.max(self.load.half.z).max(self.load.half.y),
         )
     }
@@ -4515,6 +4535,7 @@ impl Carry {
             bodies,
             |_, q, band| rests(q, band),
             most,
+            false,
             100_000,
         )
     }
@@ -4526,6 +4547,7 @@ impl Carry {
         bodies: impl Fn(&Quad) -> BTreeSet<Id>,
         mut rests: impl FnMut(Xz, &Quad, [i64; 2]) -> bool,
         most: usize,
+        refine:bool,
         far: i64,
     ) -> R<Vec<Xz>> {
         let (Some(landing), Some((under, turn))) = (
@@ -4573,9 +4595,11 @@ impl Carry {
         let first = bodies(&landing);
         let clear = fixed.slide_clear(material, band);
         let free = |q: &Quad| clear(q) && bodies(q).is_subset(&first);
-        let mut r = RING;
+        let increment=if refine {5_000} else {RING};
+        let mut r = increment;
         while r <= far {
             for [cx, sz] in ROUND {
+                if refine && cx!=0 && sz!=0 {continue;}
                 let d = [r * cx / 1_000_000, r * sz / 1_000_000];
                 let way = (1..=r / RING).all(|k| {
                     let s = RING * k;
@@ -4585,6 +4609,7 @@ impl Carry {
                     continue;
                 }
                 let target = shifted(d);
+                if refine && !free(&target){continue;}
                 let below = resting(d)?;
                 let top = below[0] - under.y;
                 let contact = material.map(|p| [p[0] + d[0], p[1] + d[1]]);
@@ -4609,7 +4634,7 @@ impl Carry {
                     }
                 }
             }
-            r += RING;
+            r += increment;
         }
         Ok(found)
     }

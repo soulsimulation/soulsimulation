@@ -6559,6 +6559,19 @@ impl Engine {
         why: &'static str,
         by: (Micros, Actor, Cause),
     ) -> Option<Carry> {
+        self.kept_with(c,tree,carry,here,why,by,None)
+    }
+
+    fn kept_with(
+        &mut self,
+        c: &Controller,
+        tree: &mut Tree,
+        carry: Carry,
+        here: Option<Here>,
+        why: &'static str,
+        by: (Micros, Actor, Cause),
+        slots: Option<&Slots>,
+    ) -> Option<Carry> {
         let in_way = self.release_onto(c, tree, &carry, here.map(|h| h.0), by.0);
         let (activity, load) = (carry.activity, carry.board);
         // #7353, #7408: never comes down where its landing would be refused (a Soul it would cut off): judged off the
@@ -6568,7 +6581,7 @@ impl Engine {
             // on one end, use the same geometry for a search beside it.
             let fixed = Fixed::of(tree, carry.ground).ok();
             if !fixed.as_ref().is_some_and(|f| carry.release_borne(f, here)) {
-                return self.down_beside(c, tree, carry, here, why, by, (fixed, false));
+                return self.down_beside(c, tree, carry, here, why, by, (fixed, false,slots));
             }
             let now = by.0;
             let ground = carry.ground;
@@ -6675,7 +6688,7 @@ impl Engine {
         {
             return Some(carry);
         }
-        self.down_beside(c, tree, carry, here, why, by, (fixed, borne))
+        self.down_beside(c, tree, carry, here, why, by, (fixed, borne,None))
     }
 
     /// Probe the unshifted landing only if it balances, then nearby alternatives.
@@ -6688,7 +6701,7 @@ impl Engine {
         here: Option<Here>,
         why: &'static str,
         by: (Micros, Actor, Cause),
-        (fixed, borne): (Option<Fixed>, bool),
+        (fixed, borne,slots): (Option<Fixed>, bool,Option<&Slots>),
     ) -> Option<Carry> {
         let from = here.map(|h| h.0);
         let in_way = self.release_onto(c, tree, &carry, from, by.0);
@@ -6724,6 +6737,22 @@ impl Engine {
         }
         let asides = fixed
             .and_then(|f| {
+                if why=="souls:world-restarted" && let (Some(slots),Some(((p,q),Some(floor))),Some(h))=(slots,here,holds_on(tree,activity))
+                  && h.phase==grips::CARRY && h.holds.len()==1 && h.load==load
+                  && let [contact]=self.reaches_of(tree,c,slots,activity,&h).as_slice()
+                  && sim::activity::carry::node_bears(&f,&carry.load, floor,(p,q)).unwrap_or(false)
+                  && crate::assembly::out_of_reach(&[*contact],(p,q)).is_ok()
+                {
+                   let valid=|d:[i64;2],target:&sim::activity::carry::Quad,band:[i64;2]| {
+                       let to=Vec3::new(p.x+d[0],p.y,p.z+d[1]);
+                       if crate::assembly::out_of_reach(&[*contact],(to,q)).is_err() || !rests(target,band){return false;}
+                       let Ok((start,low))=sim::activity::carry::outline_at(&carry.load,(p,q),0) else{return false};
+                       let Ok((end,_))=sim::activity::carry::outline_at(&carry.load,(to,q),0) else{return false};
+                       band[0]==low[0] && f.quads.iter().zip(&f.heights).any(|(u,[lo,hi])|lo<hi && *hi==low[0] && sim::activity::carry::overlap(&start,u) && sim::activity::carry::overlap(&end,u))
+                   };
+                   let found=carry.accepted_asides(here,&f,bodies,valid,PROBE_PLACES).ok()?;
+                   return if found.is_empty(){carry.closer_asides(here,&f,bodies,valid,PROBE_PLACES).ok()}else{Some(found)};
+                }
                 carry
                     .clear_asides(here, &f, bodies, rests, PROBE_PLACES)
                     .ok()
@@ -7701,7 +7730,7 @@ impl Engine {
             let why = "souls:world-restarted";
             // #7259: never onto a body outside the crew: kept held while one stands there.
             let world = (now, Actor::World, Cause::World);
-            let Some(mut carry) = self.kept_over(c, tr, carry, Some((here, floor)), why, world)
+            let Some(mut carry) = self.kept_with(c, tr, carry, Some((here, floor)), why, world,Some(slots))
             else {
                 continue;
             };
@@ -7902,7 +7931,7 @@ impl Engine {
                 let kept = if why == "souls:partner-left" {
                     self.gone_down(c, tr, carry, here, why, world, true)
                 } else {
-                    self.kept_over(c, tr, carry, here, why, world)
+                    self.kept_with(c,tr,carry,here,why,world,Some(slots))
                 };
                 let Some(mut carry) = kept else {
                     continue;

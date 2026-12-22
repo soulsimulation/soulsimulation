@@ -23,15 +23,13 @@ jobs:
         run: |
           set -eu
           status=0
-          for which in east west apart sheet
+          for which in east west apart
           do
             case $which in
-              apart) t=a_member_apart_takes_the_end ;;
-              sheet) t=i9361_sheet ;;
+              apart) t=i9361_apart ;;
               *) t=i9361_ordinary ;;
             esac
             echo "CASE $which"
             CASE=$which cargo test --locked -p worldd --test edit_served -- --nocapture "$t" || status=$?
           done
-          cargo test --locked -p worldd --test edit_served -- --nocapture a_part_that_comes_back_is_held_by_its_carriers_alone a_spare_holder_apart_leaves_mid_way_and_the_part_is_seated || status=$?
           exit "$status"
