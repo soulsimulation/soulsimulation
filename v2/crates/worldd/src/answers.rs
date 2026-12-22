@@ -8599,6 +8599,7 @@ impl Clock {
                         || self.forming.iter().any(|(_, act, ..)| act.body == body)
                         || (moving.contains(&body) && !place_walks.contains(&(a, body)))
                 },
+                |id| self.open.get(&id).is_some_and(|o| !expired(o.expiry, now)),
                 &place_walks,
             );
             let (mut taken, walked) = b.take_places_facing(&todo, &joins, |crew, body, join| {
@@ -9211,6 +9212,28 @@ impl Clock {
                 }
                 // #8833: with the place to stand its refusal names, when it names one.
                 Err(t) => self.end(a.id, |c| c.told(actor, sequence, a.body, &t)),
+            }
+        }
+        // Progress is transient. Clock::end suppresses it on the tick of
+        // the final answer. Never move the act's deadline or its expiry.
+        if let Some(e) = self.engine.as_mut() {
+            let interval = self.deadline.min(10_000_000);
+            for id in e.departures_due(now, interval, |id| {
+                self.open.get(&id).is_some_and(|o| !o.waiters.is_empty())
+            }) {
+                let Some(o) = self.open.get(&id) else {
+                    continue;
+                };
+                if !self.progress.iter().any(|p| p.0 == id) && !expired(o.expiry, now) {
+                    self.progress.push((
+                        id,
+                        o.waiters.clone(),
+                        o.actor,
+                        o.sequence,
+                        interval.min(o.expiry.saturating_sub(now)),
+                        None,
+                    ));
+                }
             }
         }
         // The ways the lifts asked for go to the way thread, each outstanding until it comes back, so lockstep waits
