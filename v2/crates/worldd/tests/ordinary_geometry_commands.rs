@@ -57,7 +57,12 @@ const ENTRY_SHA: &str = "6ded9673efef6d151356c39d622386f8d7cebc0740e3d2170b619db
 // crew each keep only the remaining hands. Undoing those changes restores all four previous traces byte
 // for byte. The other three cases and Take/Put stay identical.
 // Before #9354: d18d2bd0700814b9ecffcdf5e329208fbb0f25d932ea2dc25362fa7ee281b54c
-const MAIN_TRACE_SHA: &str = "fc012c2382d374a9dae42195e86475af2c4289def4bfe419cfede054fb3df549";
+// #9359 changes only the two restart cases. A lift interrupted during the turn
+// returns along that turn to the pickup pose. The log and checkpoint runs now
+// record cancellation and the shorter reverse leg. The normal set-down, leave
+// and take/put cases are byte-identical to the previous build (fc012c23,
+// 4bccdab7, 6c603f82 and e6cde01e for the four combined lift traces).
+const MAIN_TRACE_SHA: &str = "8be686c3acf03f3301ab54db794eddca35e93736b2b1ef8c83161a8d6ec454bf";
 
 struct Entry {
     label: &'static str,
@@ -85,7 +90,7 @@ const REMAINING: [Entry; 3] = [
         // #5563 adds the thin bars and `holds_mm`. Only the 32-byte entry digest differs (entry was 6abf0341, trace
         // 45f6d21d).
         // Before #9354: c2007f7152fc62d37bb8a16f5aa2359029c3090631970e967ca30f8295368305
-        expected_trace_sha: "4bccdab71981011ac364c471e8188cc97de9c52446d603c9c17bed2af2138285",
+        expected_trace_sha: "761537a68fc7310145fbe486cf01525bdd788f6069c6db2b1826a33ece40c234",
     },
     Entry {
         label: "rack_upright_6m",
@@ -98,7 +103,7 @@ const REMAINING: [Entry; 3] = [
         // Eight post-and-web solids replace bounding boxes. The declared holds change only the entry digest
         // from the first two-storey trace (9e894960).
         // Before #9354: ae65bd791d4e2af56051eca42bc9cc747a32fc03092ae9be38710029263f240a
-        expected_trace_sha: "6c603f828a8725338280b80bfc53ddf438dda119e85d12be6281e19ddfa1fb99",
+        expected_trace_sha: "1a735de4720e1d1e0a260c6e4bc6f405abe0f7def30b4befd4bb2a26197bc2c6",
     },
     Entry {
         label: "timber_bent",
@@ -106,7 +111,7 @@ const REMAINING: [Entry; 3] = [
         sha: "fa03782760b4f84880228f3b42af30d873b8539a3fd03bcac1df5f0c06c9ba2c",
         // Main trace with the 29 Nov entry: 8de681667d1796c5865465a5b6379d19d723b487de2af3eb907e15e8d66eece4
         // Before #9354: 30f3df5169c76199a795c64121604893b44299f1e0e5d0bbe9ccb1d7a24e3801
-        expected_trace_sha: "e6cde01ebda75fd6eb9ef85edd9c0defc0d0fba6946bec7ab4e99a84814debe3",
+        expected_trace_sha: "fb31069fefb18fe6440fa86d1d43d3eb8fe42cddf44bde6a1aa9e1b132c9cdd1",
     },
 ];
 
