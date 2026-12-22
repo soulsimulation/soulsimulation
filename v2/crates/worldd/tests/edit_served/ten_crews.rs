@@ -189,11 +189,11 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) {
     let mut log = std::fs::File::open(w.dir.join("log")).unwrap();
     let mut base = Vec::new();
     log.read_to_end(&mut base).unwrap();
-    let initial = sim::log::recover(&base).unwrap();
+    let recovery = sim::log::recover(&base).unwrap();
     let mut cursor = sim::log::At {
-        record: initial.first + initial.records.len() as u64,
-        offset: initial.end as u64,
-        crc: initial.last_crc,
+        record: recovery.first + recovery.records.len() as u64,
+        offset: recovery.end as u64,
+        crc: recovery.last_crc,
     };
     let (mut copy, _) = served_copy(&w);
     let pin = pinned_activity(&w, "mars:carry_activity");
