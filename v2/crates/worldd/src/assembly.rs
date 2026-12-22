@@ -5802,6 +5802,14 @@ impl Assembly {
         } = self;
         held_back.retain(|a, _| returning.contains_key(a));
         for (activity, (s, end, _, start)) in returning.iter_mut() {
+            if let Some(why) = s.blocked.as_ref()
+                && now % 5_000_000 == 0
+            {
+                eprintln!(
+                    "RETURN-BLOCKED {now} {} {}",
+                    why.refusal.name, why.refusal.detail
+                );
+            }
             // A blocked step delays both clocks. Shifting only the end of a straight
             // return changes its interpolation fraction and the load creeps ahead.
             let (delay, why) = if let Some((last, _)) = &mut s.paused {
@@ -5823,6 +5831,16 @@ impl Assembly {
             };
             let since = held_back.get(activity).map_or(now, |(at, _)| *at);
             held_back.insert(*activity, (since, why));
+            if now % 5_000_000 == 0 {
+                eprintln!(
+                    "RETURN-HELD {} part {} paused {} end {} start {}",
+                    now,
+                    show(s.part),
+                    s.paused.is_some(),
+                    *end,
+                    *start
+                );
+            }
             let dt = now.saturating_sub(delay).max(0);
             *end = end.saturating_add(dt);
             *start = start.saturating_add(dt);
