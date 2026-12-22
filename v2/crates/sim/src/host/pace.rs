@@ -159,6 +159,7 @@ impl Followers {
             }
             let mut input = pair.input;
             if let Some(v) = pair.pace(r, joint, walks, refused) {
+                eprintln!("DEPTH PAIRED {} {} {} {} {} {} {} {} {}",self.now/50000,pair.follower.counter(),pair.leader.counter(),pair.order.counter(),pair.walk.counter(),pair.offset[0],pair.offset[1],v.x,v.z);
                 input.velocity = v;
             }
             followers.insert(id);
