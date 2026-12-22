@@ -8,7 +8,9 @@ use sim::activity::carry::{HOIST_TICK as TICK, SlideContact};
 const SAMPLES: i64 = 450;
 const MAX_LEG: i64 = 128;
 
+#[track_caller]
 pub(super) fn retry() -> Refusal {
+    eprintln!("CHECK retry {}", std::panic::Location::caller());
     way_blocked(None,"The last holder needs a supported rest within reach. Bring the part closer along its length and ask to put again.").refusal
 }
 
@@ -100,7 +102,7 @@ fn covered(
         let Ok(now) = between(plan.via, to, (0, plan.slide), at) else {
             return false;
         };
-        if stop(surface, Carrier { feet, ..carrier }, now).is_none() {
+        if stop(surface, Carrier { feet, ..carrier }, now).is_none() {eprintln!("CHECK missed i={i} node={now:?} feet={feet:?}");
             return false;
         }
     }
@@ -141,6 +143,7 @@ pub(super) fn admit<T>(
     else {
         return Ok(old);
     };
+    eprintln!("CHECK old={} first={} via={:?} to={:?}",slide/TICK,first,via.1,to.1);
     if slide / TICK > MAX_LEG || old.rise / TICK > MAX_LEG {
         return Err(retry());
     }
@@ -252,7 +255,7 @@ pub(super) fn admit<T>(
         {
             return Err(retry());
         }
-        return Ok(next);
+        eprintln!("CHECK retimed={} left={left}",span/TICK); return Ok(next);
     }
     Err(retry())
 }
