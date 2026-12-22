@@ -102,7 +102,7 @@ try {
 
     }
     writeFileSync('screens/trace.json',JSON.stringify(traces));
-    if(!traces.some(t=>t.rows.some(r=>r[0]==='souls:supported-return'&&r[1]==='grip_side_1'&&r[5])))throw Error('Remaining receiver missing');
+    if(!traces.some(t=>t.rows.some(r=>r[0]==='souls:supported-return'&&r[1]==='point:grip_side_1'&&r[5])))throw Error('Remaining receiver missing');
     writeFileSync('screens/take.txt',lines.join('\n')+'\n');
   }
 } finally { await browser.close(); }
