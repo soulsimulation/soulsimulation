@@ -934,6 +934,7 @@ impl Bay {
             let got = self.act(0, "part:take", c, beam);
             self.ok(got, "a beam taken");
             if from != dx {
+                if std::env::var_os("HIGH").is_some(){pass(&self.w,Duration::from_secs(2));}
                 println!("BEAM START {slot} {}", world_tick(&self.w));
                 self.walk(
                     &[
@@ -944,6 +945,7 @@ impl Bay {
                 );
             }
             if from != dx {
+                if std::env::var_os("HIGH").is_some(){audit9404(&self.w,c,beam);}
                 println!("BEAM END {slot} {}", world_tick(&self.w));
             }
             let got = self.put(0, c, slot, None);
