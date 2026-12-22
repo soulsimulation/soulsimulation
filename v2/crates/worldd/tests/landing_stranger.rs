@@ -790,6 +790,7 @@ fn a_carrier_gone_from_the_world_sets_its_load_down_beside_a_stranger() {
     let stranger = body_of(&c.w, c.w.souls[2]);
     let first = logged(&c.w).len();
     let (_, _, held) = where_is(&c.w, crew);
+    let retired = body_of(&c.w, c.w.souls[1]);
     c.hands[1].send_to("life:leave", None, BTreeMap::new());
     let got = socket_end(&mut c.hands[1].s);
     assert_eq!(got.kind, 1, "Soul 1 leaves the world: {got:?}");
@@ -844,6 +845,7 @@ fn a_carrier_gone_from_the_world_sets_its_load_down_beside_a_stranger() {
         "saying how far aside: {said:?}"
     );
     assert_eq!(c.at(2), stood, "the stranger was not moved");
+    departure_rows(&c.w, crew, first, retired, true);
 }
 
 /// #7270: with no clear ground beside within the load's own length, a load whose carrier is gone from the world stays
@@ -2076,6 +2078,8 @@ fn departure_rows(w: &Seeded, crew: Id, before: usize, leaver: Id, expect_rest: 
             let mut initial = worldd::engine::holds_on(t, crew).unwrap();
             assert_eq!(initial.phase, grips::CARRY);
             assert!(initial.of(leaver).is_some());
+            let bound = sim::slots::hands::on_load(t, leaver).unwrap();
+            assert_eq!((bound.activity, bound.load), (crew, initial.load));
             initial.holds.retain(|h| h.body != leaver);
             stayed = initial.holds;
         }
@@ -2201,6 +2205,51 @@ fn i9354_a_spare_side_goes_and_the_two_ends_carry_on() {
     c.carry(Vec3::new(4 * M, 0, 0));
     assert_eq!(c.set_down(crew).kind, 1);
     departure_rows(&c.w, crew, first, leaver, true);
+}
+
+/// Re-form the crew after the clock released its load. Neither leaving
+/// the old activity nor replaying it may erase the next lift's grips.
+#[test]
+fn i9364_the_same_people_can_take_the_same_load_again_after_a_restart() {
+    let mut c = Case::new("grip-again");
+    let first = c.crew("crate", p(0, 8 * M), &crate_entry());
+    let by = body_of(&c.w, c.w.souls[0]);
+    let start = logged(&c.w).len();
+    assert_eq!(
+        c.hands[0]
+            .act("activity:leave", first, BTreeMap::new())
+            .kind,
+        1
+    );
+    c.walk(0, p(-3 * M, 10 * M));
+    c.settle();
+    departure_rows(&c.w, first, start, by, true);
+    assert_eq!(
+        c.hands[1]
+            .act("activity:leave", first, BTreeMap::new())
+            .kind,
+        1
+    );
+    assert!(copy_lacks(&c.w, first));
+    let (parent, _, rest) = where_is(&c.w, c.nodes["crate"]);
+    assert_eq!(parent, Some(c.w.ground));
+    c.restart();
+    let next = c.crew("crate", rest, &crate_entry());
+    assert_ne!(first, next);
+    let (copy, _) = served_copy(&c.w);
+    let held = worldd::engine::holds_on(copy.tree(), next).unwrap();
+    assert_eq!(held.holds.len(), 2);
+    for i in 0..2 {
+        let body = body_of(&c.w, c.w.souls[i]);
+        let h = sim::slots::hands::on_load(copy.tree(), body).unwrap();
+        assert_eq!((h.activity, h.load), (next, c.nodes["crate"]));
+        assert!(held.of(body).is_some());
+    }
+    assert_eq!(c.set_down(next).kind, 1);
+    let (copy, _) = served_copy(&c.w);
+    let released = worldd::engine::holds_on(copy.tree(), next).unwrap();
+    assert_eq!(released.phase, sim::activity::carry::grips::RELEASED);
+    assert_eq!(released.holds, held.holds);
 }
 
 fn rail_entry() -> json::Value {
