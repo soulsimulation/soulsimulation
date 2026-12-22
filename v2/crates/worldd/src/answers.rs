@@ -9200,9 +9200,16 @@ impl Clock {
                 let Some(o) = self.open.get(&id) else {
                     continue;
                 };
-                self.progress.retain(|p| p.0 != id);
-                self.progress
-                    .push((id, o.waiters.clone(), o.actor, o.sequence, interval, None));
+                if !self.progress.iter().any(|p| p.0 == id) && !expired(o.expiry, now) {
+                    self.progress.push((
+                        id,
+                        o.waiters.clone(),
+                        o.actor,
+                        o.sequence,
+                        interval.min(o.expiry.saturating_sub(now)),
+                        None,
+                    ));
+                }
             }
         }
         // The ways the lifts asked for go to the way thread, each outstanding until it comes back, so lockstep waits

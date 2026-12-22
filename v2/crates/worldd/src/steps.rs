@@ -1811,15 +1811,21 @@ impl Engine {
                     {
                         continue;
                     }
-                    // A begun lift stopped by a body has no scheduled
-                    // end. Keep both hands for the checked return.
+                    // A pickup returned to its source can land on the body
+                    // now blocking its lift. Keep the original track paused
+                    // until the lift can finish, then check a fresh rest.
                     if self.lift_held_for(crew, now).is_some() {
-                        if self.activities.members(crew).is_some_and(|ms| {
-                            self.joined_hands(&tree, &self.carries[&crew], ms, grips::LIFT)
-                        }) {
-                            self.end_lift(c, &mut tree, crew, now);
-                        }
+                        let why = refusal(
+                            "member.lift-held",
+                            "stand clear of the lift so the crew can finish lifting and set its part down",
+                        );
+                        self.say_leave_wait(&mut tree, crew, leave, Some(&why), now);
+                        self.collect(None);
                         continue;
+                    }
+                    if self.leave_said.get(&leave) == Some(&"member.lift-held") {
+                        self.say_leave_wait(&mut tree, crew, leave, None, now);
+                        self.collect(None);
                     }
                     match self.joined_rest(&tree, b, crew, leave, now, &busy, walking) {
                         Ok(Some((m, ground, at, face))) => {
