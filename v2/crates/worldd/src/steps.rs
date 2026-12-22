@@ -188,6 +188,33 @@ fn leads_to(b: &crate::bodies::Bodies, body: Id, node: Id, at: Vec3) -> bool {
         .is_none_or(|m| m.pose.frame.node == node && b.town.may_walk_to(m, at))
 }
 
+/// Nearby fine points on the worker's own connected walking map, if any.
+/// Require a map start explicitly. The walker's general spot lookup also
+/// serves people getting up from a seat, who can start off the map.
+pub(crate) fn station_points(
+    b: &crate::bodies::Bodies,
+    body: Id,
+    node: Id,
+    at: Vec3,
+) -> Option<Vec<Vec3>> {
+    let c = &b.runner.controller;
+    let m = c.body(body)?;
+    if node != b.town.ground
+        || m.pose.frame.node != node
+        || m.pose.frame.slot.is_some()
+        || c.carried(body)
+        || b.town.in_passage_by(m, node, at, 0)
+        || !b.town.may_walk_to(m, m.pose.position)
+    {
+        return None;
+    }
+    let points: Vec<_> = sim::spots::fine_places(at, crate::bodies::ON_PLACE)
+        .filter_map(|p| b.town.walk_spot(m, node, p))
+        .filter(|p| apart(*p, at) <= crate::bodies::ON_PLACE)
+        .collect();
+    (!points.is_empty()).then_some(points)
+}
+
 fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
     let place = format!(
         "{} could not reach the working place at ({}, {}) mm on {}",
@@ -370,58 +397,46 @@ impl Engine {
         if station
             && from.is_none()
             && on_it.is_none()
-            && node == b.town.ground
-            && let Some(m) = c.body(body)
-            && m.pose.frame.node == node
-            && m.pose.frame.slot.is_none()
-            && !c.carried(body)
-            && !b.town.in_passage_by(m, node, at, 0)
-            && b.town.may_walk_to(m, m.pose.position)
+            && let Some(points) = station_points(b, body, node, at)
         {
-            let points: Vec<_> = sim::spots::fine_places(at, crate::bodies::ON_PLACE)
-                .filter_map(|p| b.town.walk_spot(m, node, p))
-                .filter(|p| apart(*p, at) <= crate::bodies::ON_PLACE)
-                .collect();
-            if !points.is_empty() {
-                let by = c
-                    .ids()
-                    .filter_map(|id| {
-                        let o = c.body(id)?;
-                        if id == body
-                            || o.pose.frame.node != node
-                            || o.pose.frame.slot.is_some()
-                            || c.carried(id)
-                            || b.moving(id).is_some()
-                            || members.iter().any(|m| m.body == id)
-                        {
-                            return None;
-                        }
-                        // Any one fine point outside the other body's room
-                        // rules it out. Leave a mm on each axis for map rounding.
-                        let other = body_class(c, id);
-                        let room = sim::spots::still_room(size, other, true) + 1_000;
-                        if (o.pose.position.x - points[0].x).abs() > room
-                            || (o.pose.position.z - points[0].z).abs() > room
-                            || o.linear != Vec3::ZERO
-                        {
-                            return None;
-                        }
-                        let p = b.town.walk_spot(o, node, o.pose.position)?;
-                        points
-                            .iter()
-                            .all(|&q| sim::spots::kept_by_standing(size, q, true, other, p))
-                            .then_some(InTheWay {
-                                body: id,
-                                stood: Vec3::new(o.pose.position.x, 0, o.pose.position.z),
-                                member: false,
-                            })
-                    })
-                    .min_by_key(|w| (apart(w.stood, at), w.body));
-                return KeptOff {
-                    by: by.filter(|w| self.visible_beside(tree, build, w.body)),
-                    until: Until::Near(now + STATION_AGAIN, by),
-                };
-            }
+            let by = c
+                .ids()
+                .filter_map(|id| {
+                    let o = c.body(id)?;
+                    if id == body
+                        || o.pose.frame.node != node
+                        || o.pose.frame.slot.is_some()
+                        || c.carried(id)
+                        || b.moving(id).is_some()
+                        || members.iter().any(|m| m.body == id)
+                    {
+                        return None;
+                    }
+                    // Any one fine point outside the other body's room
+                    // rules it out. Leave a mm on each axis for map rounding.
+                    let other = body_class(c, id);
+                    let room = sim::spots::still_room(size, other, true) + 1_000;
+                    if (o.pose.position.x - points[0].x).abs() > room
+                        || (o.pose.position.z - points[0].z).abs() > room
+                        || o.linear != Vec3::ZERO
+                    {
+                        return None;
+                    }
+                    let p = b.town.walk_spot(o, node, o.pose.position)?;
+                    points
+                        .iter()
+                        .all(|&q| sim::spots::kept_by_standing(size, q, true, other, p))
+                        .then_some(InTheWay {
+                            body: id,
+                            stood: Vec3::new(o.pose.position.x, 0, o.pose.position.z),
+                            member: false,
+                        })
+                })
+                .min_by_key(|w| (apart(w.stood, at), w.body));
+            return KeptOff {
+                by: by.filter(|w| self.visible_beside(tree, build, w.body)),
+                until: Until::Near(now + STATION_AGAIN, by),
+            };
         }
         KeptOff {
             by: on_it.or_else(|| {
