@@ -2778,19 +2778,6 @@ fn face_holds(
         };
         let to = Vec3::new(node.0.x + g.x, k.feet.y, node.0.z + g.z);
         if let Some(facing) = sim::controller::facing_toward(k.feet, to) {
-            if let Some(b) = c.body(k.body)
-                && (k.feet.x - 68_000_000).abs() < 200_000
-                && (k.feet.z + 22_115_000).abs() < 200_000
-            {
-                eprintln!(
-                    "turn9319 hold {} {:?} to {:?} {:?} -> {:?}",
-                    replica::world_model::show(k.body),
-                    k.feet,
-                    to,
-                    b.pose.orientation,
-                    facing
-                );
-            }
             let _ = c.face(k.body, facing);
         }
     }

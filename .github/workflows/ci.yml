@@ -20,4 +20,6 @@ jobs:
           fetch-depth: 18
       - run: cargo fmt --all --check
       - run: cargo check --locked -p worldd --tests
-      - run: cargo test --locked -p worldd --test edit_served -- --nocapture i9319_
+      - run: cargo test --locked -p worldd --lib -- i9319_
+      - run: cargo test --locked -p worldd --test edit_served -- --nocapture i9319_ i9172_a_cloth
+        if: always()

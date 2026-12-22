@@ -8332,7 +8332,9 @@ impl Clock {
                 },
                 &place_walks,
             );
-            let (mut taken, walked) = b.take_places_by(&todo, &joins);
+            let (mut taken, walked) = b.take_places_facing(&todo, &joins, |crew, body, join| {
+                e.leads_held_walk(self.replica.tree(), crew, body, join)
+            });
             e.build_places_taken(
                 self.replica.tree(),
                 b,

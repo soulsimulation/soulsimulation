@@ -4287,6 +4287,17 @@ impl Bodies {
         todo: &[(Id, Id, Id, Id, Vec3, Quat)],
         joins: &BTreeMap<(Id, Id), Id>,
     ) -> (Taken, Vec<(Id, Id)>) {
+        self.take_places_facing(todo, joins, |_, _, _| false)
+    }
+
+    /// #9319: for a joined lead the given direction is the load's heading.
+    /// Its leader already faces its grip, even on the tick the walk arrives.
+    pub(crate) fn take_places_facing(
+        &mut self,
+        todo: &[(Id, Id, Id, Id, Vec3, Quat)],
+        joins: &BTreeMap<(Id, Id), Id>,
+        holds: impl Fn(Id, Id, Id) -> bool,
+    ) -> (Taken, Vec<(Id, Id)>) {
         self.retain_place_walks(|a, b, _| todo.iter().any(|t| (t.0, t.1) == (a, b)));
         self.places_off
             .retain(|k, _| todo.iter().any(|t| (t.0, t.1) == *k));
@@ -4392,20 +4403,12 @@ impl Bodies {
                 cancelled_by: Vec::new(),
             };
             if let Ok(d) = c.claim(body, &turn) {
-                if let Some(b) = c.body(body)
-                    && (b.pose.position.x - 68_000_000).abs() < 200_000
-                    && (b.pose.position.z + 22_115_000).abs() < 200_000
+                if !joins
+                    .get(&key)
+                    .is_some_and(|&join| holds(activity, body, join))
                 {
-                    eprintln!(
-                        "turn9319 arrival {} {} {:?} {:?} -> {:?}",
-                        replica::world_model::show(activity),
-                        replica::world_model::show(body),
-                        b.pose.position,
-                        b.pose.orientation,
-                        facing
-                    );
+                    let _ = c.set(body, d, Part::Facing(facing));
                 }
-                let _ = c.set(body, d, Part::Facing(facing));
                 let _ = c.release(body, d);
                 self.logged.remove(&body);
             }
@@ -5569,6 +5572,37 @@ mod taken_tests {
             assert_eq!(b.runner.asks.contains_key(&body), keep);
             assert_eq!(b.runner.granted.contains_key(&body), keep);
             assert_eq!(b.runner.controller.body(body).unwrap().pose.position, at);
+        }
+    }
+
+    #[test]
+    fn i9319_an_arrival_keeps_the_grip_facing_only_for_the_joined_leader() {
+        let (crew, body, join) = (id(100), id(2), id(102));
+        let at = Vec3::new(0, 0, 30 * M);
+        let (mut b, ground) = world(&[(body, at)]);
+        let grip = Quat::from_yaw_mdeg(-90_000).unwrap();
+        let outward = Quat::from_yaw_mdeg(90_000).unwrap();
+        for (a, j, expected) in [
+            (crew, Some(join), grip),
+            (id(104), Some(join), outward),
+            (crew, Some(id(105)), outward),
+            (crew, None, outward),
+        ] {
+            b.runner.controller.face(body, grip).unwrap();
+            let joins = j.map(|j| ((a, body), j)).into_iter().collect();
+            let (arrived, walked) = b.take_places_facing(
+                &[(a, body, id(108), ground, at, outward)],
+                &joins,
+                |a, b, j| (a, b, j) == (crew, body, join),
+            );
+            assert_eq!(arrived.placed, [(a, body)]);
+            assert!(walked.is_empty());
+            assert_eq!(b.runner.controller.input(body).unwrap().facing, expected);
+            b.step(b.runner.now + b.runner.tick);
+            assert_eq!(
+                b.runner.controller.body(body).unwrap().pose.orientation,
+                expected
+            );
         }
     }
 
