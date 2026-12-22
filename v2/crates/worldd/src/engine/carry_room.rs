@@ -463,7 +463,14 @@ pub(super) fn offset_free(tree: &Tree, c: &Controller, carry: &Carry, places: &P
             id,
             Some(places),
         )
-        .is_some_and(|path| leg.iter().all(|s| s.clear(path)))
+        .is_some_and(|path| leg.iter().enumerate().all(|(i,s)| {
+            if s.clear(path){return true;}
+            static COUNT:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
+            if COUNT.fetch_add(1,std::sync::atomic::Ordering::Relaxed)<15{
+                eprintln!("INSPECT {} {i} {:?} r={} height={} len={} centres={:?} axes={:?} h={:?} aside={:?} bend={:?}",id.counter(),path.feet[0],path.size.radius_mm(),path.height,path.length,s.centres,&s.axes[3..6],carry.load.half,carry.aside,carry.bend);
+            }
+            false
+        }))
     })
 }
 
