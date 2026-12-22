@@ -2478,8 +2478,10 @@ fn i9361_ordinary() {
         k.walk(&[(0,Bay::at(x,z))],"clear");
         let got=socket_end(&mut k.hands[2].s);
         println!("BLOCKED {which} {got:?}");
-        measure(&k.w,c);
         assert_eq!(got.kind,2);
+        assert_eq!(got.reason,"part.way-blocked");
+        pass(&k.w,Duration::from_secs(12));
+        measure(&k.w,c);
         assert_eq!(where_is(&k.w,j).0,Some(c));
         let got=k.hands[2].act("part:put",c,put);
         println!("RETRY {which} {got:?}");
