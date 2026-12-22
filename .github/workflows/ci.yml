@@ -25,7 +25,7 @@ jobs:
           status=0
 
           cargo test --locked -p worldd --test edit_served --no-run
-          for mode in 'POST=7000 STOP=1 KEEP=1' 'POST=0 STOP=1 GATE=1330000'
+          for mode in 'POST=0' 'POST=0 STOP=1' 'POST=7000 STOP=1' 'POST=6000 STOP=1' 'POST=7000 STOP=1 UNDO=1' 'POST=7000' 'POST=7000 STOP=1 KEEP=1' 'POST=0 STOP=1 GATE=1330000'
           do
             echo "TRIAL $mode"
             env $mode CASE=east timeout 100s cargo test --locked -p worldd --test edit_served -- --nocapture i9400_bearing || status=$?

@@ -779,6 +779,7 @@ impl Bay {
             Some(&d.join("entries")),
         );
         let socket = d.join("s");
+        static_creator(&w, creator(0xe3).0);
         let s = if std::env::var_os("CASE").is_some(){super::serve_clocked_env(&w,&socket,envs)}else{super::serve_env(&w,&socket,None,envs)};
         s.line("listening ", 120);
         // The import with the entries, as the world's: the kinds' floors and stairs are nodes too.
@@ -2538,9 +2539,9 @@ pub(super) fn audit9400(w:&Seeded,c:Id,j:Id,high:&[Id],sheet:bool){
             let Some(h)=worldd::engine::holds_on(tree,c) else{continue};
             let world=tree.handle(w.ground).unwrap();
             let item=tree.handle(j).unwrap();
-            let xf=sim::ground::scene::xform_to(tree,item,world).unwrap();
+            let xf=sim::ground::scene::xform_to(tree,item,world).or_else(|_|held_unstuck::carried_pose(tree,j,w.ground)).unwrap();
             let bottom=xf.pos.y;
-            let material=sim::ground::scene::solids_under(tree,item,world).unwrap();
+            let material=replica::kinds::solid::now(tree.node(item).unwrap().fields(),xf.pos,xf.rot).unwrap();
             let solids:Vec<_>=material.iter().map(|a|(a.ring,a.y0,a.y1)).collect();
             let contact=|v:i64|{
                 let z=if sheet{if v==914000{609000}else{609500}}else{19000};let q=[[-v,-z],[v,-z],[v,z],[-v,z]].map(|[x,z]|{let a=xf.point(Vec3::new(x,0,z)).unwrap();[a.x,a.z]});
