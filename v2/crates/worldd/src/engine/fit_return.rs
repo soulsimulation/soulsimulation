@@ -60,38 +60,38 @@ impl Engine {
             return Err(missing());
         }
         let occupied = || wait("someone is below the part. Clear the landing or the way back");
-        let rise = h.at.0.y - h.to.0.y;
-        let clear = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
-            let blockers = crate::setdown::descent_blockers(
-                live,
-                (&self.entries, now),
-                c,
-                carry.ground,
-                q,
-                [band[0] + shift, band[1] + rise.max(shift)],
-                [band[0] + shift, band[1] + shift],
-            )
-            .map_err(|_| missing())?;
-            if blockers.is_empty() {
-                Ok(())
-            } else {
-                Err(occupied())
-            }
-        };
-        let (q, band) = carry.lowering_outline(h.to, 0)?;
-        clear(&q, band)?;
+        let (ring, [y0, y1]) = carry.lowering_outline(h.to, 0)?;
+        let declared = replica::kinds::solid::Solid { ring, y0, y1 };
         let node = live
             .handle(carry.board)
             .and_then(|id| live.node(id))
             .ok_or_else(missing)?;
-        let solids =
+        let mut solids =
             replica::kinds::solid::now(node.fields(), h.rest.1, h.rest.2).map_err(|_| missing())?;
-        for s in solids {
-            if s.ring != q || [s.y0, s.y1] != band {
-                clear(&s.ring, [s.y0, s.y1])?;
-            }
+        if !solids.contains(&declared) {
+            solids.push(declared);
         }
-        Ok(())
+        for q in &mut solids {
+            q.y0 = q.y0.checked_add(shift).ok_or_else(missing)?;
+            q.y1 = q.y1.checked_add(shift).ok_or_else(missing)?;
+        }
+        // All boxes translate together. Read each body at this instant
+        // once, then test it against every physical box and the load.
+        let rise = (h.at.0.y - h.to.0.y - shift).max(0);
+        let blockers = crate::setdown::descent_blockers(
+            live,
+            (&self.entries, now),
+            c,
+            carry.ground,
+            &solids,
+            rise,
+        )
+        .map_err(|_| missing())?;
+        if blockers.is_empty() {
+            Ok(())
+        } else {
+            Err(occupied())
+        }
     }
 
     /// A body can enter while a checked landing is in flight. Drop
@@ -510,6 +510,28 @@ mod tests {
         let a = act.target.unwrap();
         let mut carry = e.carries.remove(&a).unwrap();
         let ground = carry.ground;
+        // The generic fixture uses a zero-thickness load. This beam has a
+        // 40 mm section and its slot is at its underside, as in the world.
+        let flat = replica::kinds::solid::Solid {
+            ring: [[0, 0]; 4],
+            y0: 0,
+            y1: 0,
+        };
+        assert!(
+            crate::setdown::descent_blockers(
+                &tree,
+                (&e.entries, 0),
+                &c,
+                ground,
+                &[flat],
+                1_050_000
+            )
+            .is_err()
+        );
+        carry.load.middle.y = 20_000;
+        carry.load.half.y = 20_000;
+        carry.held = Some((Vec3::ZERO, Quat::IDENTITY));
+        carry.load = carry.load.held_at(Vec3::ZERO, Quat::IDENTITY).unwrap();
         let first = holds_on(&tree, a).unwrap();
         let now = 6_000_000;
         let fit = Some((act.id, 1_000_000));
