@@ -2715,6 +2715,12 @@ fn replay_case(k:&mut Bay,c:Id,j:Id,post:Option<Op>){
         if stopped{
             println!("SAVED {t} {end} {}",bytes.len());
         }else{std::fs::write(&log,&bytes[..end]).unwrap();}
+        if std::env::var_os("DIRECT").is_some(){
+            for (which,withdraw) in [(2,false),(3,false),(2,true)]{
+                restored_departure(w,c,j,(t as i64+1)*TICK_US,which,withdraw);
+            }
+            return;
+        }
         let first=logged_all(w).len();
         let (mut copy,_)=served_copy(w);
         let hand=h.holds[0].clone();
@@ -2886,4 +2892,92 @@ fn replay_case(k:&mut Bay,c:Id,j:Id,post:Option<Op>){
         if retiring!=Some(2)&&(!ok || !actual){failed.push(t);}
     }
     assert!(failed.is_empty(),"unproved {failed:?}");
+}
+fn restored_departure(w:&Seeded,key:Id,board:Id,now:i64,which:usize,withdraw:bool){
+    use replica::bodies::{Class,Family,Resource};
+    use sim::controller::Controller;
+    let (mut copy,rules)=served_copy(w);
+    let header=copy.header().clone();
+    let entries=seeded_entries(w);
+    let kinds=worldd::activity_kinds::activity_kinds(&entries).unwrap();
+    let kind=copy.tree().node(copy.tree().handle(key).unwrap()).unwrap().kind().clone();
+    assert!(kinds.iter().any(|a|a.name==kind),"missing activity {kind:?}");
+    let entries=Arc::new(json::Value::Obj(entries));
+    let mut engine=worldd::engine::Engine::new(header.clone(),rules.clone(),kinds,Scope([0x57;16])).with_loads(&entries).with_structure(&entries);
+    let mut controller=Controller::new();
+    let mut slots=sim::slots::Slots::new();
+    let mut poses=BTreeMap::new();
+    for p in logged_all(w){
+        if let Some(Value::Array(rows))=p.rest.get(&answers::BODIES){
+            for (id,pose,_) in rows.iter().filter_map(worldd::bodies::read_row){
+                poses.insert(id,pose);
+            }
+        }
+    }
+    let name=|s|Name::new(s).unwrap();
+    let limb=|s,class,slot|Resource{name:name(s),class,slot};
+    let human=Family{name:name("souls:humanoid"),resources:vec![
+        limb("souls:leg-left",Class::Locomotion,None),limb("souls:leg-right",Class::Locomotion,None),
+        limb("souls:hand-left",Class::Manipulator,Some(1)),limb("souls:hand-right",Class::Manipulator,Some(2)),
+        limb("souls:eyes",Class::Gaze,None),limb("souls:voice",Class::Voice,None)]};
+    for &s in &w.souls{
+        let id=body_of(w,s);
+        let pose=poses[&id].clone();
+        controller.add(human.clone(),sim::mover::Body{height_mm:1750,id,pose,linear:Vec3::ZERO,piece:0,tri:0}).unwrap();
+    }
+    engine.restore(copy.tree(),&mut controller,&mut slots).unwrap();
+    let activity=engine.activity_groups();
+    println!("DIRECT {which} {withdraw} groups={} next={now}",activity.len());
+    let original=worldd::engine::holds_on(copy.tree(),key).unwrap();
+    assert_eq!(original.holds.len(),1);
+    let body=body_of(w,w.souls[which]);
+    assert_eq!(body==original.holds[0].body,which==2);
+    let soul=w.souls[which];
+    if withdraw{
+        engine.withdraw(&[kind]);
+    }else{
+        let mut first=worldd::away::Away::after(1_500_000);
+        let input=first.told(1,w.souls.iter().map(|&s|(s,s!=soul)).collect(),true).unwrap();
+        first.apply(&input,now-1_500_000);
+        let mut away=worldd::away::Away::after(1_500_000);
+        away.carried(&first.to_value()).unwrap();
+        assert!(away.gone(now-1).is_empty());
+        let gone=away.gone(now);
+        assert_eq!(gone,vec![(soul,now-1_500_000)]);
+        let due=engine.gone(copy.tree(),&mut controller,&slots,&gone,now);
+        println!("DUE {which} {} {:?} now={now}",due.len(),engine.kept_changed());
+    }
+    let town=sim::walk::town::Town::new_on(copy.tree().frozen(),w.ground,sim::links::Doors::new(header.clone(),rules,copy.tree().next()),4).unwrap();
+    for tick in 0..4{
+        let at=now+tick*TICK_US;
+        if withdraw{engine.withdraw_members(copy.tree(),&mut controller,&slots,at);}
+        let before=engine.out();
+        for effect in &before{
+            for ev in effect.events.iter().flatten(){
+                println!("BEFORE {tick} {} {}",effect.envelope.at,ev.name.as_str());
+            }
+        }
+        if !before.is_empty(){
+            let part=replica::effects::Part::of_effects(header.hash().to_bytes(),before).unwrap();
+            copy.apply(&part).unwrap();
+        }
+        engine.tick(copy.tree(),&mut controller,&mut slots,&town,at);
+        let after=engine.out();
+        for effect in &after{
+            for ev in effect.events.iter().flatten(){
+                println!("AFTER {tick} {} {}",effect.envelope.at,ev.name.as_str());
+            }
+        }
+        if !after.is_empty(){
+            let part=replica::effects::Part::of_effects(header.hash().to_bytes(),after).unwrap();
+            copy.apply(&part).unwrap();
+        }
+        let t=copy.tree();
+        let load=t.node(t.handle(board).unwrap()).unwrap();
+        let assigned=worldd::engine::holds_on(t,key);
+        println!("FINAL {which} {withdraw} {tick} held={} phase={:?} standing={} away={:?}",load.parent()==Some(key),assigned.as_ref().map(|g|(g.phase.to_string(),g.holds.len())),controller.body(body).is_some(),engine.kept_changed());
+        if load.parent()==Some(key){
+            assert_eq!(assigned.unwrap().holds,original.holds);
+        }else{assert_eq!(load.parent(),Some(w.ground));}
+    }
 }
