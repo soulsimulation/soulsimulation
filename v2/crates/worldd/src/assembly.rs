@@ -4959,10 +4959,20 @@ impl Assembly {
                         let brought = crate::engine::steps::member_parent(tree, activity).is_some();
                         let feeds = &mut self.feeds;
                         let place = std::cell::OnceCell::new();
+                        let axis=x.rot.then(seat_turn).map_err(pose)?;
                         let mut whence = || {
                             if !brought {
                                 return Some(
-                                    *place.get_or_init(|| fed_from(&*tree, end, from.0, feed)),
+                                    *place.get_or_init(|| {
+                                        let [x,z]=spots_along(from.0,(end.0,axis),feed).next()?;
+                                        let p=Vec3::new(x,from.0.y,z);
+                                        eprintln!("worldd: T9302 absolute {:?} held {:?} actual {:?} seat {:?}",axis,held.orientation,end.1,end.0);
+                                        if legs_clear(&*tree,p,end,feed){
+                                            Some((p,front_toward(p,end)))
+                                        }else{
+                                            fed_from(&*tree,end,from.0,feed)
+                                        }
+                                    }),
                                 );
                             }
                             let along: Vec<_> = spots_along(from.0, end, feed).collect();
