@@ -24,7 +24,7 @@ jobs:
           set -eo pipefail
           mkdir -p ../.local
           rc=0
-          git restore --source=HEAD^ -- crates/sim/src crates/worldd/src
+          git restore --source=539e6509342defc8993dcaff0523ef76772645d5 -- crates/sim/src crates/worldd/src
           cargo test -p worldd --locked --test edit_served -- --test-threads=1 --nocapture a_lift_a_body_holds_for_a_minute || rc=1
           git restore --source=HEAD -- crates/sim/src crates/worldd/src
           cargo test -p worldd --locked --test edit_served -- --test-threads=1 --nocapture i9356_a_departure || rc=1
