@@ -35,4 +35,9 @@ jobs:
             echo "LIVE $mode"
             env $mode LIVE=1 CASE=east timeout 110s cargo test --locked -p worldd --test edit_served -- --nocapture i9361_ordinary || status=$?
           done
+          for post in 0 -2200 7000
+          do
+            echo "DIRECT TEST $post"
+            POST=$post DIRECT=1 STOP=1 CASE=east timeout 100s cargo test --locked -p worldd --test edit_served -- --nocapture i9361_ordinary || status=$?
+          done
           exit "$status"

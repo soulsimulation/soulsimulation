@@ -2501,7 +2501,7 @@ fn i9361_ordinary() {
             let (snapshot,_)=served_copy(&k.w);
             let t=snapshot.tree();
             let rows=high.map(|n|t.node(t.handle(n).unwrap()).unwrap().fields().get(&import_eden::F_SOLIDS).map(|v|match v{Value::Array(a)=>a.len(),_=>usize::MAX}));
-            let members=t.node(t.handle(c).unwrap()).and_then(|n|replica::activity::Node::from_fields(n.fields())).map(|m|m.members.len());
+            let members=t.node(t.handle(c).unwrap()).and_then(|n|replica::activity::Node::from_fields(n.fields()).ok()).map(|m|m.members.len());
             let holds=worldd::engine::holds_on(t,c).map(|g|(g.phase,g.holds.len()));
             let p=node_samples(&k.w,c).last().copied().unwrap();
             let q=[[-914000,-19000],[914000,-19000],[914000,19000],[-914000,19000]].map(|[x,z]|[p.x+x,p.z+z]);
@@ -2998,6 +2998,13 @@ fn restored_departure(w:&Seeded,key:Id,board:Id,now:i64,which:usize,withdraw:boo
         }
         let t=copy.tree();
         let load=t.node(t.handle(board).unwrap()).unwrap();
+        if load.parent()==Some(w.ground){
+            let xf=sim::ground::scene::xform_to(t,t.handle(board).unwrap(),t.handle(w.ground).unwrap()).unwrap();
+            let shape=sim::ground::scene::solids_under(t,t.handle(board).unwrap(),t.handle(w.ground).unwrap()).unwrap();
+            let f=sim::activity::carry::Fixed::of(t,w.ground).unwrap();
+            let stable=sim::activity::carry::borne_at_top(&f,xf.pos.y,shape[0].ring);
+            println!("TRANSFER {which} {withdraw} pose={:?} stable={stable}",xf.pos);
+        }
         let assigned=worldd::engine::holds_on(t,key);
         println!("FINAL {which} {withdraw} {tick} held={} phase={:?} standing={} away={:?}",load.parent()==Some(key),assigned.as_ref().map(|g|(g.phase.to_string(),g.holds.len())),controller.body(body).is_some(),engine.kept_changed());
         if load.parent()==Some(key){
