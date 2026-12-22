@@ -2547,6 +2547,80 @@ mod tests {
         assert!(before.iter().any(|t| t.z > 10_000_000), "{before:?}");
     }
 
+    #[test]
+    fn i9248_one_micrometre_short_preserves_both_oblique_exits() {
+        let node = Id::new(replica::ids::Scope([7; 16]), 4).unwrap();
+        for sign in [-1, 1] {
+            let to = back_out(
+                &Open,
+                node,
+                (Vec3::ZERO, Size::Standard),
+                Vec3::new(-1, 0, 0),
+                &standard(&[Vec3::ZERO]),
+                |p| p.x >= 500_000 && sign * p.z >= 290_000,
+            )
+            .expect("a step thirty degrees from straight back");
+            assert_eq!((to.x, to.z), (519_600, sign * 300_000));
+        }
+    }
+
+    #[test]
+    fn i9248_one_micrometre_diagonal_preserves_the_step_limit() {
+        let node = Id::new(replica::ids::Scope([7; 16]), 4).unwrap();
+        let diagonal = Vec3::new(-1, 0, -1);
+        let taken = standard(&[Vec3::ZERO]);
+        let step = back_out(
+            &Open,
+            node,
+            (Vec3::ZERO, Size::Standard),
+            diagonal,
+            &taken,
+            |_| true,
+        )
+        .unwrap();
+        assert_eq!(step.x, step.z);
+        assert!((599_999..=600_000).contains(&len(step, Vec3::ZERO)));
+        for goal in [diagonal, Vec3::new(-1000, 0, -44)] {
+            let too_far = back_out(
+                &Open,
+                node,
+                (Vec3::ZERO, Size::Standard),
+                goal,
+                &taken,
+                |p| i128::from(p.x).pow(2) + i128::from(p.z).pow(2) > i128::from(BACK_MAX).pow(2),
+            );
+            assert_eq!(too_far, None);
+        }
+    }
+
+    #[test]
+    fn i9248_a_narrow_exit_on_either_side_of_a_held_landing() {
+        let node = Id::new(replica::ids::Scope([7; 16]), 4).unwrap();
+        let limit = BACK_MAX + skills::route::QUEUE_GROUND;
+        for exit in [
+            Vec3::new(0, 0, 2_600_000),
+            Vec3::new(0, 0, -2_600_000),
+            Vec3::new(2_600_000, 0, 0),
+        ] {
+            let search = |taken: &[Vec3], max| {
+                back_out_within(
+                    &Open,
+                    node,
+                    (Vec3::ZERO, Size::Standard),
+                    Vec3::new(1_000_000, 0, 1_000_000),
+                    &standard(taken),
+                    max,
+                    |p| len(exit, p) < 50_000,
+                )
+            };
+            assert_eq!(search(&[Vec3::ZERO], BACK_MAX), None);
+            assert_eq!(search(&[Vec3::ZERO], limit), Some(exit));
+            assert_eq!(search(&[Vec3::ZERO, exit], limit), None);
+            let between = Vec3::new(exit.x / 2, 0, exit.z / 2);
+            assert_eq!(search(&[Vec3::ZERO, between], limit), None);
+        }
+    }
+
     /// #5711: a walker refused 325 mm short of a crowd's front row, the way to its goal through it, steps straight back
     /// by the least step that gives it both radii from every body, passing none nearer than it is or than
     /// [`BACK_SQUEEZE`]; with a body behind it too, it turns aside; ringed, it squeezes out between two; with that room
