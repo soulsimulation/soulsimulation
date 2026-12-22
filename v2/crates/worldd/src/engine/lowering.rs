@@ -151,6 +151,10 @@ impl Engine {
         // An unfinished step across must be judged again from here:
         // a body may have arrived along its way.
         let (check_routes, missing, prior) = self.retirement_checks(tree, c, carry, retiring);
+        eprintln!(
+            "RETIRE check {check_routes} missing {missing} prior {prior} lowering {was_lowering} from {:?} to {:?}",
+            h.at, h.to
+        );
         let reason = if h.at.0.x == h.to.0.x && h.at.0.z == h.to.0.z {
             // A simultaneous retirement before lowering starts keeps
             // #7353's immediate release. A track already underway may
@@ -164,7 +168,10 @@ impl Engine {
                 check_routes && (h.clock.changed_rest || (was_lowering && !prior)),
             ) {
                 Ok(()) => return Some(([0, 0], "")),
-                Err(rule) => rule,
+                Err(rule) => {
+                    eprintln!("VETO {rule}");
+                    rule
+                }
             }
         } else {
             "carry-load-blocked"
@@ -272,11 +279,14 @@ impl Engine {
             return false;
         }
         let Ok(terrain) = Terrain::of(tree, carry.ground) else {
+            eprintln!("NO TERRAIN");
             return false;
         };
         let Ok(solids) = scene::solids_under(tree, load, ground) else {
+            eprintln!("NO SOLIDS");
             return false;
         };
+        eprintln!("SOLIDS {}", solids.len());
         !solids.is_empty()
             && solids.iter().all(|s| {
                 let height = scene::box_over_ground(terrain.as_ref(), s);
