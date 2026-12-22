@@ -34,5 +34,5 @@ jobs:
           set -eo pipefail
           rc=0
           cargo test --locked -p worldd --lib -- i9342_ i9384_ feed a_search_ a_blocked_way_is_named_in_one_place a_crew_comes_round || rc=1
-          cargo test --locked -p worldd --test edit_served -- i9341_ i9342_ i9331_ a_wait_does_not_outlive a_put_stopped_by a_fixed_block_beside a_retained_holder_does_not_keep i9278_a_rail_set_down joined_other_rail_with_fresh_holders --test-threads=2 || rc=1
+          cargo test --locked -p worldd --test edit_served -- i9341_ i9384_ a_thing_that_can_be_carried_away i9342_ i9331_ a_wait_does_not_outlive a_put_stopped_by a_fixed_block_beside a_retained_holder_does_not_keep i9278_a_rail_set_down joined_other_rail_with_fresh_holders --test-threads=2 || rc=1
           exit "$rc"
