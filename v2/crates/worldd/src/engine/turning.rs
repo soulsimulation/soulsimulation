@@ -2099,9 +2099,89 @@ pub(crate) mod support_tests {
         }
     }
 
+    #[test]
+    fn i9372_expiry_over_a_bystander_keeps_the_ordinary_restart_clearance() {
+        let run = |early: bool| {
+            let (mut e, mut tree, mut c, act) = fixture(Some(Vec3::ZERO), 400_000);
+            let key = act.target.unwrap();
+            let all = e.activities.everyone(key).unwrap().to_vec();
+            let held = e.carries.remove(&key).unwrap();
+            let board = held.board;
+            let ground = held.ground;
+            let now = 6_000_000;
+            e.activities.next = tree.next();
+            if early {
+                e.riding.push((key, board));
+            } else {
+                e.resume_rider(&mut tree, &c, key, board, now);
+                assert!(e.kept.contains_key(&key));
+            }
+            for (step, m) in all.iter().enumerate() {
+                e.activities.next = tree.next();
+                assert!(e.gone_one(&mut tree, &mut c, m.soul, 5_000_000, now));
+                assert!(e.riding.is_empty());
+                if step == 0 {
+                    let n = tree.node(tree.handle(board).unwrap()).unwrap();
+                    assert_eq!(n.parent(), Some(key));
+                    let holds = super::super::holds_on(&tree, key).unwrap();
+                    assert_eq!(holds.holds.len(), 1);
+                    assert!(holds.of(all[1].body).is_some());
+                }
+            }
+            assert!(tree.handle(key).is_none());
+            let n = tree.node(tree.handle(board).unwrap()).unwrap();
+            assert_eq!((n.parent(), n.slot()), (Some(ground), None));
+            let p = n.place().unwrap();
+            assert_eq!(p.orientation, Quat::IDENTITY);
+            assert_eq!(p.position.y, 0);
+            assert!(p.position.z.abs() >= 150_000 + 280_000, "{p:?}");
+            p.position
+        };
+        assert_eq!(run(true), run(false));
+    }
+
     /// The final member, including an apart receiver, removes the
     /// activity node. Every earlier departure leaves the load in its
     /// slot and the remaining member's assignment unchanged.
+    #[test]
+    fn i9372_expiry_consumes_only_its_rider_in_either_order() {
+        for order in [[0, 1], [1, 0]] {
+            let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+            let key = act.target.unwrap();
+            let all = e.activities.everyone(key).unwrap().to_vec();
+            e.activities
+                .set_apart([all[1].role.clone()].into_iter().collect());
+            let carry = e.carries.remove(&key).unwrap();
+            let board = carry.board;
+            let ground = carry.ground;
+            // Sentinels for the riders on either side in the restore list.
+            let mut ids = Minter::new(Scope([0x72; 16]));
+            let mut pair = || (ids.mint().unwrap(), ids.mint().unwrap());
+            let kept = [pair(), pair()];
+            e.riding = vec![kept[0], (key, board), kept[1]];
+            for (step, index) in order.into_iter().enumerate() {
+                e.activities.next = tree.next();
+                assert!(e.gone_one(&mut tree, &mut c, all[index].soul, 5_000_000, 6_000_000));
+                assert_eq!(e.riding, kept);
+                let n = tree.node(tree.handle(board).unwrap()).unwrap();
+                if step == 0 {
+                    assert_eq!(n.parent(), Some(key));
+                    let holds = super::super::holds_on(&tree, key).unwrap();
+                    assert_eq!(holds.holds.len(), 1);
+                    assert!(holds.of(all[1 - index].body).is_some());
+                    assert!(e.carries.contains_key(&key));
+                } else {
+                    assert_eq!((n.parent(), n.slot()), (Some(ground), None));
+                    assert!(tree.handle(key).is_none());
+                    assert!(!e.carries.contains_key(&key));
+                }
+                for m in &all {
+                    assert!(c.body(m.body).is_some());
+                }
+            }
+        }
+    }
+
     #[test]
     fn i9357_apart_receiver_can_leave_first_or_last_during_a_prepared_release() {
         for order in [[0, 1], [1, 0]] {
