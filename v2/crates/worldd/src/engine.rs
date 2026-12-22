@@ -7491,6 +7491,15 @@ impl Engine {
             on.entry(s.ground).or_default();
         }
         let mut unread = BTreeMap::new();
+        // An active set-in may be the only load left on the floor.
+        // Refresh its seated tops after edits just as for a carry.
+        if let Some(asm) = &self.asm {
+            for (_, s) in asm.fitting() {
+                if !s.fed.is_empty() || !s.taken.is_empty() {
+                    on.entry(s.ground).or_default();
+                }
+            }
+        }
         for (ground, carries) in on {
             let fresh = self
                 .fixed
@@ -7590,7 +7599,7 @@ impl Engine {
         self.joint_held.clear();
         self.crossing.clear();
         self.joint_asked.clear();
-        if !self.carries.is_empty() || !self.stance_face.is_empty() {
+        if !self.carries.is_empty() || !self.stance_face.is_empty() || !self.set_held.is_empty() {
             self.read_fixed(live, versions);
         }
         CarryJoint {

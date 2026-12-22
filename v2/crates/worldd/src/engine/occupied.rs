@@ -15,7 +15,9 @@ fn changed(effects: &[Effect], mut visit: impl FnMut(Id, bool)) {
             Body::Changes(rows) => {
                 for row in rows {
                     match &row.change {
-                        Change::Reparent { node, .. } => visit(*node, true),
+                        Change::Reparent { node, .. } | Change::Remove { node } => {
+                            visit(*node, true)
+                        }
                         Change::Motion(h) => visit(h.node, true),
                         Change::Create { node, fields, .. } if fields.contains_key(&F_SOLIDS) => {
                             visit(*node, false)

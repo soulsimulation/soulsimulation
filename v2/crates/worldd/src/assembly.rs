@@ -5926,7 +5926,17 @@ impl Assembly {
                         .collect();
                     from = at.max(remaining(drops)?);
                 }
-                (from <= s.due).then(|| [s.on(from), s.end])
+                // The next distinct taker may change which moves need
+                // support. Protect the attempt itself and re-read its
+                // actual assignment before allowing the next step.
+                let until = s
+                    .taken
+                    .iter()
+                    .filter(|(id, _, t, _)| !holding.contains(id) && *t >= from)
+                    .map(|v| v.2)
+                    .min()
+                    .unwrap_or(s.due);
+                (from <= s.due).then(|| [s.on(from), s.on(until)])
             }
         }
     }

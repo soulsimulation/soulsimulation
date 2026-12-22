@@ -87,21 +87,54 @@ impl Span {
         Some(Self { start, end })
     }
 
-    pub(super) fn covered(mut spans: Vec<Self>) -> bool {
+    // Open intervals that merely touch leave an unborne point. Values
+    // outside [0,1] only matter as witnesses for the two endpoints.
+    fn union(mut spans: Vec<Self>) -> Vec<Self> {
+        spans.retain(|s| s.end.0 > 0 && s.start.0 < s.start.1);
         spans.sort_unstable_by(|a, b| a.start.compare(b.start));
-        let mut far = At(0, 1);
-        for span in spans {
-            if !span.start.compare(far).is_lt() {
-                return false;
+        let mut result: Vec<Self> = Vec::new();
+        for mut s in spans {
+            if s.start.0 < 0 {
+                s.start = At(-1, 1);
             }
-            if span.end.compare(far).is_gt() {
-                far = span.end;
+            if s.end.0 > s.end.1 {
+                s.end = At(2, 1);
             }
-            if far.compare(At(1, 1)).is_gt() {
-                return true;
+            if let Some(last) = result.last_mut()
+                && s.start.compare(last.end).is_lt()
+            {
+                if s.end.compare(last.end).is_gt() {
+                    last.end = s.end;
+                }
+            } else {
+                result.push(s);
             }
         }
-        false
+        result
+    }
+    pub(super) fn covered(spans: Vec<Self>) -> bool {
+        Self::union(spans)
+            .first()
+            .is_some_and(|s| s.start.0 < 0 && s.end.0 > s.end.1)
+    }
+    // Do not trade an existing positive contact for a different one,
+    // even when an unrelated portion is already unsupported.
+    pub(super) fn preserves(old: Vec<Self>, new: Vec<Self>) -> bool {
+        let mut after = Self::union(new).into_iter().peekable();
+        for need in Self::union(old) {
+            while after
+                .peek()
+                .is_some_and(|s| s.end.compare(need.start).is_le())
+            {
+                after.next();
+            }
+            if !after.peek().is_some_and(|s| {
+                s.start.compare(need.start).is_le() && s.end.compare(need.end).is_ge()
+            }) {
+                return false;
+            }
+        }
+        true
     }
 }
 
@@ -133,6 +166,20 @@ mod tests {
         assert!(crosses(&[rect(0, 0, 40001, 1000)]));
     }
 
+    #[test]
+    fn i9408_an_existing_gap_does_not_authorize_losing_either_side() {
+        let run = |a, b| Span {
+            start: At(a, 10),
+            end: At(b, 10),
+        };
+        let old = || vec![run(-1, 4), run(7, 13)];
+        assert!(Span::preserves(old(), vec![run(-2, 5), run(4, 11)]));
+        assert!(Span::preserves(old(), vec![run(7, 11), run(-2, 4)]));
+        assert!(!Span::preserves(old(), vec![run(0, 13)]));
+        assert!(!Span::preserves(old(), vec![run(-1, 10)]));
+        assert!(!Span::preserves(old(), vec![run(-1, 1), run(1, 12)]));
+        assert!(!Span::preserves(old(), vec![run(7, 11)]));
+    }
     #[test]
     fn i9408_turn_rounding_and_unrepresentable_coordinates_do_not_supply_contact() {
         let q = [[0, 1000], [1000, 0], [0, -1000], [-1000, 0]];

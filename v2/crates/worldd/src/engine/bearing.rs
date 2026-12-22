@@ -49,30 +49,51 @@ impl Slide {
         })
     }
 
-    fn covered(&self, tree: &Tree, ground: Id, seated: &Seated) -> Option<bool> {
+    fn spans(&self, tree: &Tree, ground: Id, seated: &Seated) -> Option<Vec<Span>> {
         let frame = tree.handle(ground)?;
         let mut spans = Vec::new();
-        for (i, (id, _, [lo, hi])) in seated.parts.iter().enumerate() {
-            if *hi != self.y || lo >= hi {
+        // The seated index is a list of candidates. Count only rows on
+        // the actual installed node, never a cached top or a kind's box.
+        let mut seen = BTreeSet::new();
+        for (id, _, [lo, hi]) in &seated.parts {
+            if *hi != self.y || lo >= hi || !seen.insert(*id) {
                 continue;
             }
-            let handle = tree.handle(*id)?;
+            let Some(handle) = tree.handle(*id) else {
+                continue;
+            };
             let node = tree.node(handle)?;
-            if !node.fields().contains_key(&F_SOLIDS)
-                || !matches!(
-                    xform_to(tree, handle, frame).ok()?.rot.parts(),
-                    [_, 0, _, 0]
-                )
-            {
+            if !node.fields().contains_key(&F_SOLIDS) || node.slot().is_none() {
                 continue;
             }
-            if let Some(span) =
-                Span::contact(self.shapes.each_ref(), &seated.fixed.quads[i], self.delta)
-            {
-                spans.push(span);
+            let mut parent = handle;
+            while parent != frame && !sim::ground::scene::carried(tree, parent) {
+                let Some(next) = tree.node(parent)?.parent().and_then(|p| tree.handle(p)) else {
+                    break;
+                };
+                parent = next;
+            }
+            if parent != frame {
+                continue;
+            }
+            let x = xform_to(tree, handle, frame).ok()?;
+            if !matches!(x.rot.parts(), [_, 0, _, 0]) {
+                continue;
+            }
+            let rows = now(node.fields(), x.pos, x.rot).ok()?;
+            for row in &rows {
+                if row.y1 != self.y
+                    || row.y0 >= row.y1
+                    || rows.len() > 1 && row.y1 - row.y0 >= replica::kinds::place::FLAT * 1000
+                {
+                    continue;
+                }
+                if let Some(span) = Span::contact(self.shapes.each_ref(), &row.ring, self.delta) {
+                    spans.push(span);
+                }
             }
         }
-        Some(Span::covered(spans))
+        Some(spans)
     }
 }
 
@@ -163,8 +184,10 @@ impl Engine {
                     let pose = (here.pos, here.rot);
                     paths.push([pose; 2]);
                     if let Some(s) = setting {
-                        paths.push([pose, s.checked.1]);
-                        paths.push([s.checked.1; 2]);
+                        if pose != s.checked.1 {
+                            paths.push([pose, s.checked.1]);
+                            paths.push([s.checked.1; 2]);
+                        }
                     }
                     if let Some(lower) = carry
                         .and_then(|c| c.hoist)
@@ -179,7 +202,12 @@ impl Engine {
                         .as_ref()
                         .and_then(|a| a.bearing_span(crew, &holders, required))
                 {
-                    paths.push(span);
+                    if span[0].0.y != span[1].0.y || span[0].1 != span[1].1 {
+                        paths.push([span[0]; 2]);
+                        paths.push([span[1]; 2]);
+                    } else {
+                        paths.push(span);
+                    }
                 }
                 for path in paths {
                     let Some(slide) = Slide::at(state, crew, h.load, load, path) else {
@@ -196,10 +224,26 @@ impl Engine {
                             seated(next, &self.loads, ground, Some(0)).map_err(|_| needed())?,
                         )),
                     };
-                    if slide.covered(state, ground, before) == Some(true) {
-                        let updated =
-                            Slide::at(next, crew, h.load, load, path).ok_or_else(needed)?;
-                        if updated.covered(next, ground, after) != Some(true) {
+                    let old = slide.spans(state, ground, before).ok_or_else(needed)?;
+                    if !old.is_empty() {
+                        let new = Slide::at(next, crew, h.load, load, path)
+                            .and_then(|p| p.spans(next, ground, after))
+                            .ok_or_else(needed)?;
+                        if !Span::preserves(old, new) {
+                            return Err(needed());
+                        }
+                    }
+                    // A supported return already has a stricter promise
+                    // through its balanced endpoint. Keep it as well.
+                    if h.phase == grips::SUPPORTED_RETURN
+                        && let Some(c) = carry
+                    {
+                        let borne = |t: &Tree, s: &Seated| {
+                            c.on_seated_material(t, &self.entries, &s.fixed, |k| {
+                                s.parts.get(k).map(|p| p.0)
+                            })
+                        };
+                        if borne(state, before) && !borne(next, after) {
                             return Err(needed());
                         }
                     }
@@ -220,13 +264,12 @@ pub(super) fn advance(
     tracks: &mut crate::assembly::Assembly,
     at: Micros,
 ) -> bool {
-    if load.crew < 2 {
+    if load.crew < 2 || !tracks.feeding(crew) {
         return true;
     }
-    let Some(h) = holds_on(tree, crew) else {
-        return true;
-    };
-    let active = assigned(tree, crew, &h);
+    let active = holds_on(tree, crew)
+        .map(|h| assigned(tree, crew, &h))
+        .unwrap_or_default();
     let count = active.len();
     let Some(left) = tracks.keeping_hands(crew, at, active) else {
         return true;
@@ -247,7 +290,9 @@ pub(super) fn advance(
     };
     let covers = || {
         let slide = Slide::at(tree, crew, s.part, load, [start, node])?;
-        slide.covered(tree, s.ground, &fixed.get(&s.ground)?.3)
+        slide
+            .spans(tree, s.ground, &fixed.get(&s.ground)?.3)
+            .map(Span::covered)
     };
     if left > 0 && covers() == Some(true) {
         return true;
