@@ -7090,7 +7090,41 @@ impl Assembly {
         });
     }
 
+    pub fn volume_report(&self, now: Micros) {
+        thread_local! {static TOP:std::cell::Cell<(usize,usize)>=const{std::cell::Cell::new((0,0))};}
+        let mut sum = [0usize; 4];
+        let count = self.searches.len() + self.feeds.len();
+        for s in self.searches.values().chain(self.feeds.values()) {
+            for (a, b) in sum.iter_mut().zip(s.evidence.volumes()) {
+                *a += b;
+            }
+        }
+        let n: usize = sum.iter().sum();
+        TOP.with(|top| {
+            let last = top.get();
+            if n > last.1 || count != last.0 {
+                eprintln!(
+                    "RETAIN t={} count={} stand={} feed={} objects={sum:?} size={}",
+                    now / 50_000,
+                    count,
+                    self.searches.len(),
+                    self.feeds.len(),
+                    std::mem::size_of::<search::Evidence>()
+                );
+                top.set((count, n.max(last.1)));
+            }
+        })
+    }
+
     pub fn ended(&mut self, activity: Id) {
+        for s in [&mut self.searches, &mut self.feeds]
+            .into_iter()
+            .filter_map(|m| m.get_mut(&activity))
+        {
+            let count = s.evidence.volumes();
+            let bytes = std::mem::take(&mut s.evidence).measure();
+            eprintln!("FREE next={} objects={count:?} bytes={bytes:?}", s.next);
+        }
         self.stalls.ended(activity);
         self.sent.remove(&activity);
         self.stated.remove(&activity);

@@ -128,6 +128,8 @@ fn env<T: std::str::FromStr>(name: &str, default: T) -> T {
 /// Called first in `main`: starts the profile, and the thread that prints the settled lines (and writes the
 /// profile) once the world listens.
 pub fn start() {
+    #[cfg(feature = "heap-count")]
+    let _ = worldd::COUNTS.set(|| (count::CUR.load(Relaxed), count::TOTAL.load(Relaxed)));
     #[cfg(feature = "heap-profile")]
     {
         let out = std::env::var("WORLDD_HEAP_OUT").unwrap_or_else(|_| "dhat-heap.json".into());

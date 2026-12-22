@@ -25,6 +25,8 @@ pub mod handover;
 pub mod held_way;
 pub mod loose;
 pub mod measures;
+
+pub static COUNTS: std::sync::OnceLock<fn() -> (usize, usize)> = std::sync::OnceLock::new();
 pub mod moves;
 pub mod needs;
 pub mod no_reach;

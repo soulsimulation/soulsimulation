@@ -205,6 +205,36 @@ impl std::fmt::Debug for Evidence {
 }
 
 impl Evidence {
+    pub fn volumes(&self) -> [usize; 4] {
+        [
+            self.surfaces.len(),
+            self.bearing.len() + self.sweep.len(),
+            self.installed.len(),
+            self.things.len(),
+        ]
+    }
+    pub fn measure(self) -> [usize; 6] {
+        let now = crate::COUNTS.get().unwrap();
+        let (a, b) = now();
+        drop(self.surfaces);
+        let (c, d) = now();
+        drop((self.bearing, self.sweep));
+        let (e, f) = now();
+        drop(self.installed);
+        let (g, h) = now();
+        drop(self.things);
+        let (i, j) = now();
+        drop((self.request, self.site_boxes));
+        let (k, l) = now();
+        [
+            (a + d - b).saturating_sub(c),
+            (c + f - d).saturating_sub(e),
+            (e + h - f).saturating_sub(g),
+            (g + j - h).saturating_sub(i),
+            (i + l - j).saturating_sub(k),
+            l - b,
+        ]
+    }
     pub fn invalidate(&mut self) {
         *self = Self {
             mixed: true,
