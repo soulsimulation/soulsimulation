@@ -111,6 +111,7 @@
 //! Not here: the gathering walk (each Soul walks to its end), a procedure or blueprint; a straight set-in is not swept
 //! (a sheet raised from under its joists passes through them: it waits for the hand-up).
 
+mod handback;
 pub(crate) mod search;
 
 use std::collections::BTreeMap;
@@ -282,6 +283,7 @@ pub struct Setting {
     walked: bool,
     /// The steps off the part's line of those who let go ([`STEP_ASIDE`], [`Assembly::asides`]).
     asides: Vec<Aside>,
+    change: Option<(Micros, Vec3, i64)>,
     /// A blocked return preserves the slide time and both interrupted walks.
     paused: Option<(Micros, Vec<Walk>)>,
     /// Its carriers where its track started, every one within reach of its hold there (#5067): they stay within reach.
@@ -2482,6 +2484,7 @@ impl Setting {
             taken: Vec::new(),
             walked: true,
             asides: Vec::new(),
+            change: None,
             paused: None,
             holding,
             walks: Vec::new(),
@@ -2861,6 +2864,7 @@ pub struct Fed {
     /// Each carrier who lets go steps off the part's line from where it lets go, and when (µs after the slide starts),
     /// before a walker comes near ([`STEP_ASIDE`]).
     pub asides: Vec<(Walk, Micros)>,
+    change: Option<(Micros, Vec3, i64)>,
 }
 
 /// The usual distance off a fed part's line a carrier who let go steps, µm, before a carrier walked in beside the part comes
@@ -2916,7 +2920,7 @@ pub fn fed<T>(
     to: (Vec3, Quat),
     feed: &Feed<T>,
 ) -> R<Fed> {
-    fed_stating(t, carriers, from, to, feed, &mut None)
+    fed_stating(t, carriers, from, to, feed, &mut None, None)
 }
 
 /// What at rest a feed was refused for (#8717). The thing met there is the caller's to name.
@@ -2936,8 +2940,8 @@ fn fed_stating<T>(
     to: (Vec3, Quat),
     feed: &Feed<T>,
     unfed: &mut Option<Unfed>,
+    handoff: Option<&mut bool>,
 ) -> R<Fed> {
-    let walkable = |body, a, b| (feed.walk)(t, body, a, b);
     let (dx, dz) = (to.0.x - from.0.x, to.0.z - from.0.z);
     let far = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt();
     if far > i128::from(feed.most) {
@@ -3025,10 +3029,46 @@ fn fed_stating<T>(
             set_in_time(dist(from.0, via.0))
         };
     }
-    let tick = sim::activity::carry::HOIST_TICK;
+
     let (dx, dz) = (to.0.x - via.0.x, to.0.z - via.0.z);
     let slide_far = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt();
     let slide = set_in_time(i64::try_from(slide_far).unwrap_or(i64::MAX));
+    let plan = |span, phases, why: &mut Option<Unfed>| {
+        feed_track(t, carriers, feed, from, via, to, rise, span, phases, why)
+    };
+    let (old, path) = plan(slide, None, unfed)?;
+    let Some(rejected) = handoff else {
+        return Ok(old);
+    };
+    handback::admit(
+        t,
+        feed,
+        carriers,
+        from.0,
+        to,
+        old,
+        &path,
+        |duration, pace| plan(duration, Some(pace), &mut None),
+    )
+    .inspect_err(|_| *rejected = true)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn feed_track<T>(
+    t: &T,
+    carriers: &[Carrier],
+    feed: &Feed<T>,
+    from: (Vec3, Quat),
+    via: (Vec3, Quat),
+    to: (Vec3, Quat),
+    rise: i64,
+    slide: i64,
+    phases: Option<(i64, i64, i64)>,
+    unfed: &mut Option<Unfed>,
+) -> R<(Fed, Vec<Vec3>)> {
+    let tick = sim::activity::carry::HOIST_TICK;
+    let (dx, dz) = (to.0.x - via.0.x, to.0.z - via.0.z);
+    let walkable = |body, a, b| (feed.walk)(t, body, a, b);
     let n = slide / tick;
     let at = |k: i64| between(via, to, (0, slide), k * tick);
     // #9131: the way's ticks, judged whole ([`crate::held_way`]): the first leg's samples (the carriers stand, each
@@ -3063,7 +3103,9 @@ fn fed_stating<T>(
             body: c.body,
             from: c.feet,
             to: beside,
-            speed: pace(c.feet, beside, slide),
+            speed: phases
+                .map(|p| p.1)
+                .unwrap_or_else(|| pace(c.feet, beside, slide)),
         };
         // A clear line alone does not keep a hand on the load: the walker arrives
         // early while the slide may also turn. Judge the exact controller steps
@@ -3078,6 +3120,11 @@ fn fed_stating<T>(
         };
         let mut feet = vec![c.feet];
         for j in 1..=n {
+            if let Some((at, _, speed)) = phases
+                && j > at
+            {
+                track.speed = speed;
+            }
             let next = track.step_position(feet[feet.len() - 1], tick)?;
             out_of_reach(&[Carrier { feet: next, ..*c }], at(j)?)?;
             feet.push(next);
@@ -3141,8 +3188,59 @@ fn fed_stating<T>(
         .collect();
     // One who lets go on the first leg stands where it is: nobody is walked in beside a part that has not slid yet.
     let sliding: Vec<(Id, Micros)> = lets.iter().copied().filter(|l| l.1 >= 0).collect();
-    let asides = step_asides(t, carriers, (dx, dz), slide, &walks, &sliding, feed)?;
-    Ok(Fed {
+    if let Some((k, _, _)) = phases
+        && (walked.len() != 1 || sliding.len() != 1 || k <= 0 || k >= n)
+    {
+        return Err(handback::retry());
+    }
+    let preview = phases.map(|_| walked[0].1.as_slice());
+    let asides = if preview.is_some() {
+        step_asides_preview(
+            t,
+            carriers,
+            (dx, dz),
+            slide,
+            &walks,
+            &sliding,
+            feed,
+            preview,
+        )?
+    } else {
+        step_asides(t, carriers, (dx, dz), slide, &walks, &sliding, feed)?
+    };
+    if let Some(line) = preview {
+        if asides.len() != 1 {
+            return Err(handback::retry());
+        }
+        let b = &asides[0];
+        let mut step = sim::controller::Track {
+            link: None,
+            line: vec![b.0.to],
+            speed: b.0.speed,
+            to: b.0.body,
+            arrive: None,
+            hold: false,
+        };
+        let mut side = b.0.from;
+        let room =
+            i128::from(passing_room((feed.radius)(walks[0].body), (feed.radius)(b.0.body)) * 1000);
+        for (k, pair) in line.windows(2).enumerate() {
+            let there = if (k as i64) * tick >= b.1 {
+                step.step_position(side, tick)?
+            } else {
+                side
+            };
+            if on_plan(pair[0], side) < room || !keep_apart((pair[0], pair[1]), (side, there), room)
+            {
+                return Err(handback::retry());
+            }
+            side = there;
+        }
+        if side != b.0.to || line.last() != Some(&walks[0].to) {
+            return Err(handback::retry());
+        }
+    }
+    let fed = Fed {
         via,
         rise,
         slide,
@@ -3150,7 +3248,16 @@ fn fed_stating<T>(
         lets,
         takes,
         asides,
-    })
+        change: phases.map(|(k, _, speed)| (k * tick, walked[0].1[k as usize], speed)),
+    };
+    Ok((
+        fed,
+        if walked.len() == 1 {
+            walked.pop().unwrap().1
+        } else {
+            Vec::new()
+        },
+    ))
 }
 
 /// Where walk `w`, set off as a slide of `slide` µs starts, has its body `at` µs into the slide (its pace brings it
@@ -3209,6 +3316,19 @@ fn step_asides<T>(
     walks: &[Walk],
     lets: &[(Id, Micros)],
     feed: &Feed<T>,
+) -> R<Vec<(Walk, Micros)>> {
+    step_asides_preview(t, carriers, (dx, dz), slide, walks, lets, feed, None)
+}
+#[allow(clippy::too_many_arguments)]
+fn step_asides_preview<T>(
+    t: &T,
+    carriers: &[Carrier],
+    (dx, dz): (i64, i64),
+    slide: Micros,
+    walks: &[Walk],
+    lets: &[(Id, Micros)],
+    feed: &Feed<T>,
+    preview: Option<&[Vec3]>,
 ) -> R<Vec<(Walk, Micros)>> {
     let far = (i128::from(dx).pow(2) + i128::from(dz).pow(2))
         .isqrt()
@@ -3284,7 +3404,7 @@ fn step_asides<T>(
         })?;
         // The first tick a walker comes within the chosen distance of where it lets go from.
         let near = |w: &Walk, k: i64| {
-            let p = walked_to(w, slide, k * tick);
+            let p = preview.map_or_else(|| walked_to(w, slide, k * tick), |v| v[k as usize]);
             let (x, z) = (i128::from(p.x - c.feet.x), i128::from(p.z - c.feet.z));
             (x * x + z * z).isqrt() < i128::from(distance)
         };
@@ -5065,12 +5185,22 @@ impl Assembly {
         let mut walks = match (straight, feed.filter(|_| rests)) {
             (Ok(w), _) => w,
             (Err(mut r), Some(feed)) => {
-                match fed_stating(&*tree, carriers, from, end, feed, &mut unfed) {
+                let mut rejected = false;
+                match fed_stating(
+                    &*tree,
+                    carriers,
+                    from,
+                    end,
+                    feed,
+                    &mut unfed,
+                    Some(&mut rejected),
+                ) {
                     Ok(f) => {
                         let w = f.walks.clone();
                         feeding = Some(f);
                         w
                     }
+                    Err(r) if rejected => return Err(r),
                     Err(_) if !way_refuses() && unswept.is_some() => {
                         unclear = Some(r);
                         unswept.take().unwrap_or_default()
@@ -5117,7 +5247,8 @@ impl Assembly {
                                 let mut stops = None;
                                 let mut goes = || {
                                     tried.more.set(FEED_JUDGED);
-                                    fed_stating(&*tree, &crew, at, end, feed, &mut stops).is_ok()
+                                    fed_stating(&*tree, &crew, at, end, feed, &mut stops, None)
+                                        .is_ok()
                                 };
                                 let will = match along.contains(&[x, z]) {
                                     true => {
@@ -5676,6 +5807,10 @@ impl Assembly {
                 taken,
                 walked,
                 asides,
+                change: feeding.as_ref().and_then(|f| {
+                    f.change
+                        .map(|(delay, p, speed)| (now + f.rise + delay, p, speed))
+                }),
                 ..Setting::new(
                     part,
                     target,
@@ -5873,6 +6008,18 @@ impl Assembly {
 
     /// A mid-slide reversal can change the speed. Keep the exact track for
     /// cancellation if a body walks into its path on the way back.
+    /// Consume the scheduled slowdown once. The caller must also match the time, exact feet and running order.
+    pub(crate) fn pace_at(&mut self, activity: Id, now: Micros) -> Option<(Micros, Vec3, i64)> {
+        let s = self.setting.get_mut(&activity)?;
+        let (at, _, _) = s.change?;
+        if now < at {
+            return None;
+        }
+        s.change.take()
+    }
+    pub(crate) fn paced(&mut self, activity: Id, speed: i64) {
+        self.setting.get_mut(&activity).unwrap().walks[0].speed = speed;
+    }
     pub(crate) fn wide_return(&mut self, activity: Id, w: &Walk) -> bool {
         let Some((s, ..)) = self.returning.get_mut(&activity) else {
             return false;

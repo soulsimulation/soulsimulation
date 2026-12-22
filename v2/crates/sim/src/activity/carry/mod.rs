@@ -4524,6 +4524,30 @@ impl Carry {
             bodies,
             rests,
             most,
+            None,
+            2 * self.load.half.x.max(self.load.half.z).max(self.load.half.y),
+        )
+    }
+
+    /// On a supported return, try the centre of a support along
+    /// the held axis, clipped to the person's remaining reach.
+    /// This is a fallback after the ordinary ring search.
+    pub fn closer_asides(
+        &self,
+        here: Option<((Vec3, Quat), Option<i64>)>,
+        fixed: &Fixed,
+        bodies: impl Fn(&Quad) -> BTreeSet<Id>,
+        rests: impl FnMut(Xz, &Quad, [i64; 2]) -> bool,
+        most: usize,
+        reachable: &dyn Fn(Xz) -> bool,
+    ) -> R<Vec<Xz>> {
+        self.asides_within(
+            here,
+            fixed,
+            bodies,
+            rests,
+            most,
+            Some(reachable),
             2 * self.load.half.x.max(self.load.half.z).max(self.load.half.y),
         )
     }
@@ -4543,10 +4567,12 @@ impl Carry {
             bodies,
             |_, q, band| rests(q, band),
             most,
+            None,
             100_000,
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn asides_within(
         &self,
         here: Option<((Vec3, Quat), Option<i64>)>,
@@ -4554,6 +4580,7 @@ impl Carry {
         bodies: impl Fn(&Quad) -> BTreeSet<Id>,
         mut rests: impl FnMut(Xz, &Quad, [i64; 2]) -> bool,
         most: usize,
+        refine: Option<&dyn Fn(Xz) -> bool>,
         far: i64,
     ) -> R<Vec<Xz>> {
         let (Some(landing), Some((under, turn))) = (
@@ -4601,6 +4628,98 @@ impl Carry {
         let first = bodies(&landing);
         let clear = fixed.slide_clear(material, band);
         let free = |q: &Quad| clear(q) && bodies(q).is_subset(&first);
+        let mut admit = |d: Xz| -> R<bool> {
+            let target = shifted(d);
+
+            let below = resting(d)?;
+            let top = below[0] - under.y;
+            let contact = material.map(|p| [p[0] + d[0], p[1] + d[1]]);
+            if !borne_at_top(fixed, top, contact)
+                || !self.box_borne(
+                    fixed,
+                    top,
+                    (Vec3::new(under.x + d[0], under.y, under.z + d[1]), turn),
+                )
+                || fixed.hit_but(&target, [top, band[1]], &[]).is_some()
+            {
+                return Ok(false);
+            }
+            // The track goes across at the held height before lowering.
+            // The four strips swept by the edges close gaps between probes.
+            let clear = (0..4).all(|i| {
+                let j = (i + 1) % 4;
+                let strip = [landing[i], landing[j], target[j], target[i]];
+                let edge = [landing[j][0] - landing[i][0], landing[j][1] - landing[i][1]];
+                i128::from(edge[0]) * i128::from(d[1]) == i128::from(edge[1]) * i128::from(d[0])
+                    || free(&strip)
+            });
+            Ok(clear && rests(d, &target, below))
+        };
+        if let Some(reach) = refine {
+            if far > 4_000_000 || fixed.quads.len() > 512 || !reach([0, 0]) {
+                return Ok(found);
+            }
+            let Some([ux, uz]) = load.lies_along(turn.then(load.turn).map_err(pose_refusal)?)?
+            else {
+                return Ok(found);
+            };
+            let (x, z) = (i128::from(ux), i128::from(uz));
+            let size = (x * x + z * z).isqrt();
+            if size == 0 {
+                return Ok(found);
+            }
+            let mut axes = Vec::new();
+            for (q, h) in fixed.quads.iter().zip(&fixed.heights) {
+                if h[0] >= h[1] || h[1] != band[0] || !overlap(q, &material) {
+                    continue;
+                }
+                if axes.len() >= 4 {
+                    return Ok(found);
+                }
+                let dot = q
+                    .iter()
+                    .map(|[a, b]| {
+                        (i128::from(*a) - i128::from(under.x)) * x
+                            + (i128::from(*b) - i128::from(under.z)) * z
+                    })
+                    .sum::<i128>();
+                let delta = dot / (size * 4);
+                if delta == 0 || delta.abs() > i128::from(far) {
+                    continue;
+                }
+                let step = |k: i64| {
+                    [
+                        (i128::from(k) * delta.signum() * x / size) as i64,
+                        (i128::from(k) * delta.signum() * z / size) as i64,
+                    ]
+                };
+                let mut lo = 0i64;
+                let mut hi = delta.abs() as i64 + 1;
+                while lo + 1 < hi {
+                    let mid = lo.midpoint(hi);
+                    if reach(step(mid)) { lo = mid } else { hi = mid }
+                }
+                let d = step(lo);
+                if lo > 0 && reach(d) {
+                    axes.push((lo, d));
+                }
+            }
+            axes.sort();
+            axes.dedup();
+            for (n, d) in axes {
+                if (1..=n / RING)
+                    .all(|k| free(&shifted([d[0] * k * RING / n, d[1] * k * RING / n])))
+                    && free(&shifted(d))
+                    && admit(d)?
+                {
+                    found.push(d);
+                    if found.len() >= most {
+                        break;
+                    }
+                }
+            }
+            return Ok(found);
+        }
         let mut r = RING;
         while r <= far {
             for [cx, sz] in ROUND {
@@ -4609,33 +4728,7 @@ impl Carry {
                     let s = RING * k;
                     free(&shifted([s * cx / 1_000_000, s * sz / 1_000_000]))
                 });
-                if !way {
-                    continue;
-                }
-                let target = shifted(d);
-                let below = resting(d)?;
-                let top = below[0] - under.y;
-                let contact = material.map(|p| [p[0] + d[0], p[1] + d[1]]);
-                if !borne_at_top(fixed, top, contact)
-                    || !self.box_borne(
-                        fixed,
-                        top,
-                        (Vec3::new(under.x + d[0], under.y, under.z + d[1]), turn),
-                    )
-                    || fixed.hit_but(&target, [top, band[1]], &[]).is_some()
-                {
-                    continue;
-                }
-                // The track goes across at the held height before lowering.
-                // The four strips swept by the edges close gaps between probes.
-                let clear = (0..4).all(|i| {
-                    let j = (i + 1) % 4;
-                    let strip = [landing[i], landing[j], target[j], target[i]];
-                    let edge = [landing[j][0] - landing[i][0], landing[j][1] - landing[i][1]];
-                    i128::from(edge[0]) * i128::from(d[1]) == i128::from(edge[1]) * i128::from(d[0])
-                        || free(&strip)
-                });
-                if clear && rests(d, &target, below) {
+                if way && admit(d)? {
                     found.push(d);
                     if found.len() >= most {
                         return Ok(found);

@@ -1715,6 +1715,33 @@ impl Controller {
         Ok(true)
     }
 
+    /// Reduce the speed of the same live one-segment order at the
+    /// agreed handoff, only while its owner still controls its track.
+    pub fn slow_owned_walk(
+        &mut self,
+        body: Id,
+        expected: &Track,
+        on: &Surface,
+        speed: i64,
+    ) -> bool {
+        if expected.line.len() != 1
+            || speed <= 0
+            || speed >= expected.speed
+            || !matches!(self.check_track_cancel(body, expected, on), Ok(Some(_)))
+        {
+            return false;
+        }
+        let Ok(s) = self.slot(body) else { return false };
+        if s.track_activity.is_some() {
+            return false;
+        }
+        let Some(track) = s.track.as_mut() else {
+            return false;
+        };
+        track.speed = speed;
+        true
+    }
+
     fn check_track_cancel(&self, body: Id, expected: &Track, on: &Surface) -> R<Option<Moved>> {
         if expected.link.is_some()
             || expected.arrive.is_some()

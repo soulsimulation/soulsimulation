@@ -1917,6 +1917,27 @@ pub(crate) fn guard_wide_passes(
             }
             blocked = Some((*w, level, from, in_way.map(|o| o.id)));
         }
+        if !back
+            && blocked.is_none()
+            && let Some((at, gate, speed)) = asm.pace_at(activity, now)
+        {
+            let w = pair[0];
+            let from = c.body(w.body).and_then(feet);
+            let matches = now == at
+                && from == Some(gate)
+                && town
+                    .surfaces_for(body_class(c, w.body))
+                    .and_then(|m| m.get(&ground))
+                    .is_some_and(|on| {
+                        walk_track(c, ground, &w)
+                            .is_ok_and(|track| c.slow_owned_walk(w.body, &track, on, speed))
+                    });
+            if matches {
+                asm.paced(activity, speed);
+            } else {
+                blocked = Some((w, true, from, None));
+            }
+        }
         if blocked.is_none() && back {
             let mut pending = asm.resume_return(activity);
             pending.retain(|w| c.body(w.body).is_some());
@@ -6615,6 +6636,20 @@ impl Engine {
         why: &'static str,
         by: (Micros, Actor, Cause),
     ) -> Option<Carry> {
+        self.kept_with(c, tree, carry, here, why, by, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn kept_with(
+        &mut self,
+        c: &Controller,
+        tree: &mut Tree,
+        carry: Carry,
+        here: Option<Here>,
+        why: &'static str,
+        by: (Micros, Actor, Cause),
+        slots: Option<&Slots>,
+    ) -> Option<Carry> {
         let in_way = self.release_onto(c, tree, &carry, here.map(|h| h.0), by.0);
         let (activity, load) = (carry.activity, carry.board);
         // #7353, #7408: never comes down where its landing would be refused (a Soul it would cut off): judged off the
@@ -6624,7 +6659,7 @@ impl Engine {
             // on one end, use the same geometry for a search beside it.
             let fixed = Fixed::of(tree, carry.ground).ok();
             if !fixed.as_ref().is_some_and(|f| carry.release_borne(f, here)) {
-                return self.down_beside(c, tree, carry, here, why, by, (fixed, false));
+                return self.down_beside(c, tree, carry, here, why, by, (fixed, false, slots));
             }
             let now = by.0;
             let ground = carry.ground;
@@ -6731,7 +6766,7 @@ impl Engine {
         {
             return Some(carry);
         }
-        self.down_beside(c, tree, carry, here, why, by, (fixed, borne))
+        self.down_beside(c, tree, carry, here, why, by, (fixed, borne, None))
     }
 
     /// Probe the unshifted landing only if it balances, then nearby alternatives.
@@ -6744,7 +6779,7 @@ impl Engine {
         here: Option<Here>,
         why: &'static str,
         by: (Micros, Actor, Cause),
-        (fixed, borne): (Option<Fixed>, bool),
+        (fixed, borne, slots): (Option<Fixed>, bool, Option<&Slots>),
     ) -> Option<Carry> {
         let from = here.map(|h| h.0);
         let in_way = self.release_onto(c, tree, &carry, from, by.0);
@@ -6780,6 +6815,68 @@ impl Engine {
         }
         let asides = fixed
             .and_then(|f| {
+                if why == "souls:world-restarted"
+                    && let (Some(slots), Some(((p, q), Some(floor))), Some(h)) =
+                        (slots, here, holds_on(tree, activity))
+                    && h.phase == grips::CARRY
+                    && h.holds.len() == 1
+                    && h.load == load
+                    && let [contact] = self.reaches_of(tree, c, slots, activity, &h).as_slice()
+                    && sim::activity::carry::node_bears(&f, &carry.load, floor, (p, q))
+                        .unwrap_or(false)
+                    && crate::assembly::out_of_reach(&[*contact], (p, q)).is_ok()
+                {
+                    let valid =
+                        |d: [i64; 2], target: &sim::activity::carry::Quad, band: [i64; 2]| {
+                            let to = Vec3::new(p.x + d[0], p.y, p.z + d[1]);
+                            if crate::assembly::out_of_reach(&[*contact], (to, q)).is_err()
+                                || !rests(target, band)
+                            {
+                                return false;
+                            }
+                            let Ok((start, low)) =
+                                sim::activity::carry::outline_at(&carry.load, (p, q), 0)
+                            else {
+                                return false;
+                            };
+                            let Ok((end, _)) =
+                                sim::activity::carry::outline_at(&carry.load, (to, q), 0)
+                            else {
+                                return false;
+                            };
+                            band[0] == low[0]
+                                && f.quads.iter().zip(&f.heights).any(|(u, [lo, hi])| {
+                                    lo < hi
+                                        && *hi == low[0]
+                                        && sim::activity::carry::overlap(&start, u)
+                                        && sim::activity::carry::overlap(&end, u)
+                                })
+                        };
+                    let found = carry
+                        .accepted_asides(here, &f, bodies, valid, PROBE_PLACES)
+                        .ok()?;
+                    let refine = found.is_empty();
+                    let chosen = if refine {
+                        carry
+                            .closer_asides(here, &f, bodies, valid, PROBE_PLACES, &|d| {
+                                let mut strict = *contact;
+                                strict.hands = Some(strict.hands.unwrap_or([strict.grip; 2]));
+                                crate::assembly::out_of_reach(
+                                    &[strict],
+                                    (Vec3::new(p.x + d[0], p.y, p.z + d[1]), q),
+                                )
+                                .is_ok()
+                            })
+                            .ok()
+                    } else {
+                        Some(found)
+                    };
+                    // If the save already predates a reachable return,
+                    // retain its existing recovery contract (#9389).
+                    if chosen.as_ref().is_some_and(|v| !v.is_empty()) {
+                        return chosen;
+                    }
+                }
                 carry
                     .clear_asides(here, &f, bodies, rests, PROBE_PLACES)
                     .ok()
@@ -7575,13 +7672,21 @@ impl Engine {
     fn rider_before_departure(&mut self, tr: &mut Tree, c: &Controller, activity: Id, now: Micros) {
         if let Some(i) = self.riding.iter().position(|(a, _)| *a == activity) {
             let (_, load) = self.riding.remove(i);
-            self.resume_rider(tr, c, activity, load, now);
+            self.resume_rider(tr, c, activity, load, now, None);
         }
     }
 
     /// Recover from the actual slot and start the ordinary restart
     /// release. This takes no motion sample.
-    fn resume_rider(&mut self, tr: &mut Tree, c: &Controller, activity: Id, load: Id, now: Micros) {
+    fn resume_rider(
+        &mut self,
+        tr: &mut Tree,
+        c: &Controller,
+        activity: Id,
+        load: Id,
+        now: Micros,
+        slots: Option<&Slots>,
+    ) {
         let found = tr.handle(activity).and_then(|h| tr.node(h)).and_then(|n| {
             Some((
                 n.parent()?,
@@ -7655,7 +7760,8 @@ impl Engine {
         let why = "souls:world-restarted";
         // #7259: never onto a body outside the crew: kept held while one stands there.
         let world = (now, Actor::World, Cause::World);
-        let Some(mut carry) = self.kept_over(c, tr, carry, Some((here, floor)), why, world) else {
+        let Some(mut carry) = self.kept_with(c, tr, carry, Some((here, floor)), why, world, slots)
+        else {
             return;
         };
         match self.broke_off(&mut carry, tr, now, Some((here, floor)), why, None) {
@@ -7806,7 +7912,7 @@ impl Engine {
         // 0.135 C3: loads found riding at a restart are set down where their carry last had them.
         for (activity, load) in std::mem::take(&mut self.riding) {
             let tr = tree.get_or_insert_with(|| live.frozen());
-            self.resume_rider(tr, c, activity, load, now);
+            self.resume_rider(tr, c, activity, load, now, Some(slots));
         }
         if !self.carries.is_empty() {
             let tr = tree.get_or_insert_with(|| live.frozen());
@@ -7992,7 +8098,7 @@ impl Engine {
                 let kept = if why == "souls:partner-left" {
                     self.gone_down(c, tr, carry, here, why, world, true)
                 } else {
-                    self.kept_over(c, tr, carry, here, why, world)
+                    self.kept_with(c, tr, carry, here, why, world, Some(slots))
                 };
                 let Some(mut carry) = kept else {
                     continue;
