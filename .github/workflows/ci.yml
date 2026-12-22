@@ -23,5 +23,5 @@ jobs:
       - run: cargo check -p worldd -p sim --locked --tests
       - run: V2_QUICK_BASE=00415e0dbfee7924248091755e6e8c30ab7900e1 tools/ci.sh quick
       - run: cargo test -p sim --locked --lib -- i9359_ i9397_ i9352_ i9355_ i9351_ a_carry_handed_over_to_another_floor
-      - run: cargo test -p worldd --locked --lib -- engine::turning:: i9359_ i9397_ i9352_ i9355_ i9351_ a_second_crew_cannot_step_under a_release_aside_reserves
+      - run: cargo test -p worldd --locked --lib -- engine::turning i9359_ i9397_ i9352_ i9355_ i9351_ a_second_crew_cannot_step_under a_release_aside_reserves
       - run: cargo test -p worldd --locked --test landing_stranger -- --test-threads=4 i9355_ i9354_ i9359_ a_waiting_leave_outlives
