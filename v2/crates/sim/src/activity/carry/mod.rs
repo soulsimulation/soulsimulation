@@ -335,6 +335,7 @@ pub struct LiftClock {
     // A tilted recovery has no verified level lay to return to (#9359).
     // Preserve the admitted height only while its support stays put.
     tilted_top: Option<i64>,
+    missing_origin: bool,
 }
 
 /// A lift's or a set-down's track (#5067): the carry's node goes from `from` at `t0` to `to` at `t1` (the open ground's
@@ -362,6 +363,29 @@ pub struct Hoist {
     /// the track's two ends. A sample whose blended turn would take a corner lower is raised to it ([`Carry::floored`]),
     /// so a standing frame laid flat as it is lifted never swings through the floor.
     pub floor: i64,
+}
+
+impl Hoist {
+    /// A tilt without a verified lift source cannot be lowered or
+    /// transferred. Keep its actual occupied pose for the crew.
+    pub fn unverified(now: Micros, ground: Id, at: (Vec3, Quat)) -> Self {
+        Self {
+            clock: LiftClock {
+                missing_origin: true,
+                ..Default::default()
+            },
+            phase: Phase::Release("souls:world-restarted"),
+            t0: now,
+            t1: now + HOIST_TICK,
+            from: at,
+            to: at,
+            at,
+            rest: (ground, at.0, at.1),
+            by: None,
+            transfer: None,
+            floor: at.0.y,
+        }
+    }
 }
 
 /// The inverse turn of `q` in its one byte form (a half turn, whose w is zero, is its own inverse).
@@ -3433,6 +3457,12 @@ impl Carry {
         let Some(h) = self.hoist.filter(|h| h.phase != Phase::Lift) else {
             return refuse("carry.landing-state", "no lowering track");
         };
+        if h.clock.missing_origin {
+            return refuse(
+                "carry.lift-source-missing",
+                "restore the interrupted lift from an earlier checkpoint",
+            );
+        }
         // h.to and h.rest are in the same work frame, even if the
         // activity node publishes samples in its parent's frame. Never
         // apply a correction across unmatched frames.

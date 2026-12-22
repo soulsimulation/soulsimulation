@@ -1511,3 +1511,68 @@ fn working_crew_stops_only_the_joined_walk_and_names_the_obstruction() {
     assert_eq!(b.moving(front), Some(id(334)));
     assert!(w.engine.out().is_empty());
 }
+
+#[test]
+fn i9359_legacy_interrupted_lifts_return_to_their_original_lay() {
+    for spec in std::iter::once(&UPRIGHT).chain(REMAINING.iter()) {
+        for q in 1..=3 {
+            let mut w = World::new(spec);
+            let before = w
+                .tree
+                .node(w.tree.handle(id(3)).unwrap())
+                .unwrap()
+                .place()
+                .unwrap();
+            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../.local")
+                .join(format!("i9359-{}-{}-{q}", std::process::id(), spec.label));
+            std::fs::create_dir_all(&dir).unwrap();
+            w.act(
+                0,
+                Verb::Lift,
+                w.crew,
+                BTreeMap::from([(1, id(3).to_value())]),
+                "lift",
+            )
+            .unwrap();
+            let (t0, t1) = w
+                .records
+                .iter()
+                .flat_map(|bytes| Part::read(bytes).unwrap().effects)
+                .flat_map(|effect| effect.events.unwrap_or_default())
+                .find_map(|event| {
+                    if event.name.as_str() != "souls:carry-track"
+                        || event.fields.get(&3) != Some(&label("souls:lift"))
+                    {
+                        return None;
+                    }
+                    match (event.fields.get(&4), event.fields.get(&5)) {
+                        (Some(Value::Uint(t0)), Some(Value::Uint(t1))) => {
+                            Some((*t0 as i64, *t1 as i64))
+                        }
+                        _ => None,
+                    }
+                })
+                .expect("the admitted lift publishes its real track interval");
+            assert!(t1 > t0 + 4_000, "a real lift interval");
+
+            w.tick(t0 + (t1 - t0) * q / 4);
+            w.checkpoint(&dir);
+            w.restart(&dir, None);
+            w.finish();
+            let after = w
+                .tree
+                .node(w.tree.handle(id(3)).unwrap())
+                .unwrap()
+                .place()
+                .unwrap();
+            assert_eq!(
+                (after.position, after.orientation),
+                (before.position, before.orientation),
+                "{} at {q}/4",
+                spec.label
+            );
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+}
