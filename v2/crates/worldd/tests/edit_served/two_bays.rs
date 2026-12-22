@@ -2754,6 +2754,41 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
         println!("STOP {tick} {point:?}");
         k.s = super::deck_kinds::member_part::restart_on_time(&k.w, tick);
         k.s.line("listening ", 120);
+        if which == "twice" {
+            for _ in 0..4 {
+                k.s.line("RETURN-POSE moving n=1", 120);
+            }
+            k.s.child.kill().unwrap();
+            k.s.child.wait().unwrap();
+            let resumed = k.holds(c).unwrap();
+            assert_eq!(resumed.holds.len(), 1);
+            assert_eq!(resumed.holds[0].body, bodies[3]);
+            let next = logged_all(&k.w)
+                .iter()
+                .rev()
+                .find_map(|p| match p.rest.get(&answers::TICK) {
+                    Some(Value::Uint(t)) => Some(*t as i64),
+                    _ => None,
+                })
+                .unwrap();
+            println!(
+                "SECOND STOP {next} {:?}",
+                super::deck::node_samples(&k.w, c).last()
+            );
+            let step = k.w.dir.with_file_name("clock-step");
+            let real = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_micros() as i64;
+            std::fs::write(&step, ((next + 1) * TICK_US - real).to_string()).unwrap();
+            k.s = serve_env(
+                &k.w,
+                &k.w.dir.with_file_name("second"),
+                None,
+                &[("WORLDD_TEST_CLOCK_STEP", step.to_str().unwrap())],
+            );
+            k.s.line("listening ", 120);
+        }
         std::thread::sleep(Duration::from_secs(15));
         k.s.child.kill().unwrap();
         k.s.child.wait().unwrap();
@@ -2789,6 +2824,12 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
         for part in logged_all(&k.w).into_iter().skip(start) {
             if !part.effects.is_empty() {
                 snapshot.apply(&part).unwrap();
+                println!(
+                    "ENVELOPE {:?} from={} to={}",
+                    part.rest.get(&answers::TICK),
+                    part.effects.first().unwrap().envelope.at,
+                    part.effects.last().unwrap().envelope.at
+                );
             }
             for e in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
                 if e.name.as_str() == GRIPS && e.fields.get(&1) == Some(&c.to_value()) {
@@ -2837,6 +2878,28 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
                 .or_else(|_| held_unstuck::carried_pose(tree, sheet, k.w.ground))
                 .unwrap();
             let transfer = last.phase == sim::activity::carry::grips::RELEASED;
+            if which != "rise" {
+                assert_eq!(pose.pos.y, 1991000);
+                assert!(last.holds.iter().any(|h| h.body == bodies[3]));
+                let fixed = sim::activity::carry::Fixed::of(tree, k.w.ground).unwrap();
+                let q = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(i, j)| {
+                    let p = pose.point(Vec3::new(i * 914500, 0, j * 609500)).unwrap();
+                    [p.x, p.z]
+                });
+                assert!(
+                    fixed
+                        .quads
+                        .iter()
+                        .zip(&fixed.heights)
+                        .any(|(quad, height)| height[1] == pose.pos.y
+                            && sim::activity::carry::overlap(&q, quad))
+                );
+                if transfer {
+                    assert!(sim::activity::carry::borne_at_top(&fixed, pose.pos.y, q));
+                } else {
+                    assert!(last.until.is_none());
+                }
+            }
             low = low.min(last.holds.len());
             ticks += 1;
             for h in &last.holds {
@@ -2898,7 +2961,8 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
             "T9302 pair={pair} ticks={ticks} low={low} far={far:?} heights={heights:?} misses={misses}"
         );
         assert_eq!(last.phase, sim::activity::carry::grips::RELEASED);
-        assert!(ticks > 0 && low >= 2);
+        assert!(ticks > 0);
+        assert_eq!(low, if which == "rise" { 2 } else { 1 });
         assert_eq!(misses, 0);
         return;
     }
