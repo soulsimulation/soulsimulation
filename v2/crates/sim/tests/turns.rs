@@ -218,6 +218,7 @@ fn swap(seed: u64, turns: bool, stay: bool, ladder: bool) -> Run {
         .unwrap_or_else(|e| panic!("refused: {}: {}", e.name, e.detail));
         r.ticks += 1;
         let now = r.c.now;
+        measure(&r);
         // Each still body the ladder steps aside (#6178), each tick while it steps: how far it stands inside the walk's
         // room of another body on its level beyond how far inside it stood as it began.
         if let Some(l) = &ladder {
@@ -435,6 +436,106 @@ fn a4_only_the_owner_writes_and_reads_a_mark_a_tick_later() {
         gaps[0] / 1000,
         gaps[gaps.len() / 2] / 1000
     );
+}
+
+#[derive(Default, Clone)]
+struct Seen {
+    near: i64,
+    under: [u64; 4],
+    off: u64,
+    was: std::collections::BTreeSet<Id>,
+    landed_at: i64,
+    still: i64,
+}
+thread_local! { static SEEN: std::cell::RefCell<Seen> = std::cell::RefCell::new(Seen::default()); }
+
+fn pairs(r: &Run, mut each: impl FnMut(Id, Id, i64)) {
+    let c = &r.c.controller;
+    let all: Vec<(Id, Id, Vec3)> = c
+        .bodies()
+        .filter(|b| !c.carried(b.id) && !r.c.staying.contains(&b.id))
+        .map(|b| (b.id, sim::walk::node_of(b), b.pose.position))
+        .collect();
+    for (i, a) in all.iter().enumerate() {
+        for b in &all[i + 1..] {
+            if a.1 == b.1 && (a.2.x - b.2.x).abs() < 600_000 && (a.2.z - b.2.z).abs() < 600_000 {
+                each(a.0, b.0, dist(a.2, b.2));
+            }
+        }
+    }
+}
+
+fn measure(r: &Run) {
+    use sim::unstick::Unstick;
+    let c = &r.c.controller;
+    SEEN.with(|s| {
+        let mut s = s.borrow_mut();
+        if r.ticks == 1 {
+            *s = Seen { near: i64::MAX, ..Seen::default() };
+        }
+        pairs(r, |_, _, d| {
+            s.near = s.near.min(d);
+            for (k, m) in [314_000, 300_000, 200_000, 100_000].into_iter().enumerate() {
+                s.under[k] += u64::from(d < m);
+            }
+        });
+        s.off += c
+            .bodies()
+            .filter(|b| !c.carried(b.id) && !r.c.staying.contains(&b.id))
+            .filter(|b| !r.t.legal(sim::walk::node_of(b), b.pose.position))
+            .count() as u64;
+        let on: std::collections::BTreeSet<Id> = c
+            .bodies()
+            .filter(|b| c.carrying(b.id) == Some(r.stair))
+            .map(|b| b.id)
+            .collect();
+        if s.was.iter().any(|i| !on.contains(i)) {
+            s.landed_at = r.c.now;
+        }
+        let waits = r.c.fields.values().any(|f| waiting(Some(f)).is_some());
+        if waits {
+            s.still = s.still.max(r.c.now - s.landed_at);
+        } else {
+            s.landed_at = r.c.now;
+        }
+        s.was = on;
+    });
+}
+
+#[test]
+#[ignore = "a trial's measure"]
+fn zz_measure() {
+    let v = std::env::var("SEEDS").unwrap();
+    let (a, b) = v.split_once('-').unwrap();
+    let next = std::sync::atomic::AtomicU64::new(a.parse().unwrap());
+    let last: u64 = b.parse().unwrap();
+    let packed = std::env::var("PACKED").is_ok();
+    let one = || loop {
+        let seed = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if seed > last {
+            return;
+        }
+        let r = swap(seed, true, !packed, packed);
+        let (mut rest, mut rest_near) = (0, i64::MAX);
+        pairs(&r, |x, y, d| {
+            if arrived(&r.c, x).is_some() && arrived(&r.c, y).is_some() {
+                rest_near = rest_near.min(d);
+                rest += u64::from(d < 540_000);
+            }
+        });
+        let s = SEEN.with(|s| s.borrow().clone());
+        println!(
+            "MEAS {} {seed} arrive {} ends {} ticks {} near {} u314 {} u300 {} u200 {} u100 {} off {} still {} rest540 {rest} restnear {}",
+            if packed { "packed" } else { "cross" },
+            r.arrived, by_the_ends(&r), r.ticks, s.near / 1000, s.under[0], s.under[1], s.under[2], s.under[3],
+            s.off, s.still / 1_000_000, rest_near.min(9_999_000) / 1000
+        );
+    };
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(one);
+        }
+    });
 }
 
 /// A5: a body staying on the stair by its own order is left out of the turn state, and the walkers pass it.
