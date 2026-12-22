@@ -73,7 +73,14 @@ fn exercise(town: &mut Town, ground: Id, reverse: bool, case: Case) {
     let mut w = if case == Case::RefusedFrame {
         world()
     } else {
-        world_on(Some(ground))
+        // A controller probe must use the same surface and triangle
+        // numbering as the follower guard, not the flat test square.
+        let mut w = world_on(Some(ground));
+        let surfaces = town
+            .surfaces_for(replica::kinds::sizes::Size::Standard)
+            .unwrap();
+        w.floors.insert(ground, surfaces[&ground].clone());
+        w
     };
     let (front, back) = if reverse {
         (w.body(1400, 5000), w.body(0, 5000))
@@ -139,6 +146,7 @@ fn exercise(town: &mut Town, ground: Id, reverse: bool, case: Case) {
     assert_eq!(takes.len(), 1);
     assert_eq!(takes[0].intent, ticket);
     let moving = |id| (id == front).then_some(walk);
+    assert!(staged.controls.iter().any(|v| v.0 == back));
     let followers = Followers::take(&r, &w.orders, &both, 0, &mut staged, moving);
     assert!(!staged.controls.iter().any(|v| v.0 == back));
     w.orders.finish(&mut r.controller, &staged, 0);
