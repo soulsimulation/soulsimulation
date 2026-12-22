@@ -6774,13 +6774,17 @@ impl Engine {
         if in_way.is_empty() && borne {
             places.push(None);
         }
+        eprintln!("FIXED {} here {:?}", fixed.is_some(), here);
         let asides = fixed
             .and_then(|f| {
                 carry
                     .clear_asides(here, &f, bodies, rests, PROBE_PLACES)
+                    .inspect(|v| eprintln!("FIND {} admissible", v.len()))
+                    .inspect_err(|r| eprintln!("FIND failure {r}"))
                     .ok()
             })
             .unwrap_or_default();
+        eprintln!("CHOICE board {} at {} asides {asides:?}", show(load), by.0);
         places.extend(asides.into_iter().map(Some));
         let now = by.0;
         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();
@@ -7108,6 +7112,11 @@ impl Engine {
             // The last member going takes the crew's node with it: a load with no clear ground to come down on is left
             // where it is held, on the ground and out of the crew, unsupported.
             if last && let Some(mut carry) = self.carries.remove(&activity) {
+                eprintln!(
+                    "LAST {now} pending {} refused {}",
+                    self.probe_out(activity),
+                    self.landing_refused(activity)
+                );
                 self.kept.remove(&activity);
                 let transfer = self
                     .mint

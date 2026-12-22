@@ -4570,9 +4570,14 @@ impl Carry {
         let first = bodies(&landing);
         let clear = fixed.slide_clear(material, band);
         let free = |q: &Quad| clear(q) && bodies(q).is_subset(&first);
+        let mut scanned = 0;
+        let mut way_count = 0;
+        let mut contacts = 0;
+        let mut swept = 0;
         let mut r = RING;
         while r <= far {
             for [cx, sz] in ROUND {
+                scanned += 1;
                 let d = [r * cx / 1_000_000, r * sz / 1_000_000];
                 let way = (1..=r / RING).all(|k| {
                     let s = RING * k;
@@ -4581,6 +4586,7 @@ impl Carry {
                 if !way {
                     continue;
                 }
+                way_count += 1;
                 let target = shifted(d);
                 let below = resting(d)?;
                 let top = below[0] - under.y;
@@ -4597,6 +4603,7 @@ impl Carry {
                 }
                 // The track goes across at the held height before lowering.
                 // The four strips swept by the edges close gaps between probes.
+                contacts += 1;
                 let clear = (0..4).all(|i| {
                     let j = (i + 1) % 4;
                     let strip = [landing[i], landing[j], target[j], target[i]];
@@ -4604,6 +4611,9 @@ impl Carry {
                     i128::from(edge[0]) * i128::from(d[1]) == i128::from(edge[1]) * i128::from(d[0])
                         || free(&strip)
                 });
+                if clear {
+                    swept += 1;
+                }
                 if clear && rests(d, &target, below) {
                     found.push(d);
                     if found.len() >= most {
@@ -4613,6 +4623,9 @@ impl Carry {
             }
             r += RING;
         }
+        eprintln!(
+            "ASIDES far {far} scanned {scanned} way {way_count} contact {contacts} swept {swept}"
+        );
         Ok(found)
     }
 
