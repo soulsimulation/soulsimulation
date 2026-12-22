@@ -12,6 +12,10 @@ fn wait(detail: &str) -> Refusal {
     refusal("part.way-back-held", detail)
 }
 
+fn missing_position() -> Refusal {
+    wait("the landing needs current body positions. Restore the footing or clear the way back")
+}
+
 fn check_reach(carriers: &[crate::assembly::Carrier], at: (Vec3, replica::pose::Quat)) -> R<()> {
     crate::assembly::out_of_reach(carriers, at).map_err(|_| missing_grip())
 }
@@ -39,11 +43,9 @@ pub(super) fn walk(
 }
 
 impl Engine {
-    /// A fit can stop with a carrier standing beside the grip but
-    /// underneath the part. Even a beam too low to cut the walking
-    /// map must miss every body down to the feet. Use the actual
-    /// transfer transform and the same class checks as other rests.
-    pub(super) fn fit_descent_clear(
+    /// Check the return of an explicit fit and a level offset with
+    /// one remaining carrier, including the live pose at commit.
+    pub(super) fn release_descent_clear(
         &self,
         live: &Tree,
         carry: &Carry,
@@ -51,20 +53,55 @@ impl Engine {
         now: Micros,
         shift: i64,
     ) -> R<()> {
-        let Some(h) = carry
-            .hoist
-            .filter(|h| h.phase == sim::activity::carry::Phase::Release(HELD))
-        else {
-            return Ok(());
-        };
-        let missing = || {
-            wait(
-                "the landing needs current body positions. Restore the footing or clear the way back",
-            )
-        };
-        let c = controller.ok_or_else(missing)?;
+        let Some(h) = carry.hoist else { return Ok(()) };
+        if h.phase == sim::activity::carry::Phase::Release(HELD) {
+            let c = controller.ok_or_else(missing_position)?;
+            return self.physical_descent_clear(live, carry, c, now, shift);
+        }
+        if h.clock.offset_release
+            && h.from.1 == h.to.1
+            && matches!(h.at.1.parts(), [_, 0, _, 0])
+            && holds_on(live, carry.activity).is_some_and(|v| {
+                v.load == carry.board && v.phase == grips::CARRY && v.holds.len() == 1
+            })
+        {
+            let blocked = || {
+                refusal(
+                    replica::edit::BURIES,
+                    "the offset lowering needs clear ground and current body positions",
+                )
+            };
+            let c = controller.ok_or_else(blocked)?;
+            self.physical_descent_clear(live, carry, c, now, shift)
+                .map_err(|_| blocked())?;
+            let points = self.slot_points();
+            let places = carry_room::places_at(live, c, Some(&*points), now);
+            if !carry_room::offset_free(
+                live,
+                c,
+                carry,
+                &places,
+                self.offset_contacts.get(&carry.activity),
+            ) {
+                return Err(blocked());
+            }
+        }
+        Ok(())
+    }
+
+    /// Even a beam too low to cut the walking map must miss every
+    /// body down to the feet. Include the released material itself.
+    pub(super) fn physical_descent_clear(
+        &self,
+        live: &Tree,
+        carry: &Carry,
+        c: &Controller,
+        now: Micros,
+        shift: i64,
+    ) -> R<()> {
+        let h = carry.hoist.ok_or_else(missing_position)?;
         if h.rest.0 != carry.ground || self.retirement_checks(live, c, carry, None).1 {
-            return Err(missing());
+            return Err(missing_position());
         }
         let occupied = || wait("someone is below the part. Clear the landing or the way back");
         let (ring, [y0, y1]) = carry.lowering_outline(h.to, 0)?;
@@ -72,15 +109,15 @@ impl Engine {
         let node = live
             .handle(carry.board)
             .and_then(|id| live.node(id))
-            .ok_or_else(missing)?;
-        let mut solids =
-            replica::kinds::solid::now(node.fields(), h.rest.1, h.rest.2).map_err(|_| missing())?;
+            .ok_or_else(missing_position)?;
+        let mut solids = replica::kinds::solid::now(node.fields(), h.rest.1, h.rest.2)
+            .map_err(|_| missing_position())?;
         if !solids.contains(&declared) {
             solids.push(declared);
         }
         for q in &mut solids {
-            q.y0 = q.y0.checked_add(shift).ok_or_else(missing)?;
-            q.y1 = q.y1.checked_add(shift).ok_or_else(missing)?;
+            q.y0 = q.y0.checked_add(shift).ok_or_else(missing_position)?;
+            q.y1 = q.y1.checked_add(shift).ok_or_else(missing_position)?;
         }
         // All boxes translate together. Read each body at this instant
         // once, then test it against every physical box and the load.
@@ -93,7 +130,7 @@ impl Engine {
             &solids,
             rise,
         )
-        .map_err(|_| missing())?;
+        .map_err(|_| missing_position())?;
         if blockers.is_empty() {
             Ok(())
         } else {
@@ -114,7 +151,7 @@ impl Engine {
             .carry_landings
             .get(&r.activity)
             .is_some_and(|(carry, _)| {
-                self.fit_descent_clear(live, carry, controller, now, 0)
+                self.release_descent_clear(live, carry, controller, now, 0)
                     .is_err()
             })
         {
@@ -449,7 +486,7 @@ impl Engine {
                             && h.to.1 == at.1
                     })
                 {
-                    engine.fit_descent_clear(t, p, Some(c), now, 0)
+                    engine.release_descent_clear(t, p, Some(c), now, 0)
                 } else {
                     Err(unsafe_rest())
                 }
@@ -587,7 +624,7 @@ mod tests {
         let ask = |e: &mut Engine, c: &Controller, now| {
             e.judge_rest(&tree, &carry, now, fit, |engine, p, t| {
                 p.release(t, now, ground, None, HELD)?;
-                engine.fit_descent_clear(t, p, Some(c), now, 0)
+                engine.release_descent_clear(t, p, Some(c), now, 0)
             })
         };
         let place = |c: &mut Controller, x| {
@@ -613,10 +650,10 @@ mod tests {
         // At 300 mm clear of the solid, this body is outside physical
         // contact but inside the walking cut. Only a higher rest makes
         // that cut. Losing the support restores the low clear case.
-        e.fit_descent_clear(&tree, &carry, Some(&c), now + 150_000, 0)
+        e.release_descent_clear(&tree, &carry, Some(&c), now + 150_000, 0)
             .unwrap();
         assert!(
-            e.fit_descent_clear(&tree, &carry, Some(&c), now + 150_000, 250_000)
+            e.release_descent_clear(&tree, &carry, Some(&c), now + 150_000, 250_000)
                 .is_err()
         );
         let end = carry.hoist.unwrap().t1;
@@ -629,9 +666,13 @@ mod tests {
         assert_eq!(holds_on(&tree, a).unwrap().holds, first.holds);
         let held = &e.carries[&a];
         place(&mut c, 1_500_000);
-        e.fit_descent_clear(&tree, held, Some(&c), end, 0).unwrap();
+        e.release_descent_clear(&tree, held, Some(&c), end, 0)
+            .unwrap();
         assert!(c.remove(act.body));
-        assert!(e.fit_descent_clear(&tree, held, Some(&c), end, 0).is_err());
+        assert!(
+            e.release_descent_clear(&tree, held, Some(&c), end, 0)
+                .is_err()
+        );
     }
 
     #[test]
