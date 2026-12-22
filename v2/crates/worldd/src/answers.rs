@@ -8586,14 +8586,7 @@ impl Clock {
             taken.placed.extend(acting.iter().map(|t| (t.0, t.1)));
             e.placed(self.replica.tree(), &mut b.runner.controller, &taken, now);
             if !joins.is_empty() {
-                e.member_steps_said(
-                    self.replica.tree(),
-                    &mut b.runner.controller,
-                    &todo,
-                    &walked,
-                    &joins,
-                    now,
-                );
+                e.member_steps_said(self.replica.tree(), b, &todo, &walked, &joins, now);
             }
         }
     }
@@ -9200,9 +9193,16 @@ impl Clock {
                 let Some(o) = self.open.get(&id) else {
                     continue;
                 };
-                self.progress.retain(|p| p.0 != id);
-                self.progress
-                    .push((id, o.waiters.clone(), o.actor, o.sequence, interval, None));
+                if !self.progress.iter().any(|p| p.0 == id) && !expired(o.expiry, now) {
+                    self.progress.push((
+                        id,
+                        o.waiters.clone(),
+                        o.actor,
+                        o.sequence,
+                        interval.min(o.expiry.saturating_sub(now)),
+                        None,
+                    ));
+                }
             }
         }
         // The ways the lifts asked for go to the way thread, each outstanding until it comes back, so lockstep waits
@@ -10367,6 +10367,12 @@ impl Clock {
             );
             let mut again = None;
             let (replaces, finish) = match self.carry_follows.get(&(a, walker)).copied() {
+                Some((_, prior, ..))
+                    if prior.departure != k.led.departure
+                        || (prior.departure.is_some() && prior.walk != walk) =>
+                {
+                    (true, !going)
+                }
                 Some(_) if exact != was_exact => (true, !going),
                 Some((_, prior, turned, ..)) if keep_leg(prior, k.led, turned, going) => continue,
                 Some((_, prior, ..)) if prior.walk == walk => (true, !going),

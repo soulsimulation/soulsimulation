@@ -967,12 +967,28 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             let mut pending = None;
             let asked = world_tick(&w);
             loop {
-                assert!(world_since(&w, asked) < Duration::from_secs(12));
-                pass(&w, Duration::from_millis(50));
+                let elapsed = world_since(&w, asked);
+                assert!(elapsed < Duration::from_secs(85));
+                if elapsed == Duration::from_secs(65) {
+                    assert_eq!(body_at(&w, stranger), stands);
+                    assert_eq!(said_on(&w, parent).unwrap().name, "member.lift-held");
+                    assert!(said("souls:set-down").is_empty());
+                    stranger_hand.walk_to(w.ground, off);
+                }
+                pass(
+                    &w,
+                    Duration::from_millis(if elapsed < Duration::from_secs(65) {
+                        250
+                    } else {
+                        50
+                    }),
+                );
                 let (copy, _) = served_copy(&w);
                 let tree = copy.tree();
                 let (owner, slot, _) = place_in(tree, w.ground, stock);
                 if owner != Some(child) {
+                    assert!(elapsed >= Duration::from_secs(65));
+                    assert_ne!(body_at(&w, stranger), stands);
                     assert_eq!((owner, slot), (Some(w.ground), None));
                     let n = tree.node(tree.handle(stock).unwrap()).unwrap();
                     assert_eq!(
@@ -1004,6 +1020,10 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                 assert_eq!(*pending.get_or_insert(waiting[0].intent), waiting[0].intent);
                 assert!(joined(tree).iter().any(|m| m.body == bodies[k]));
                 let current = worldd::engine::holds_on(tree, child).unwrap();
+                if elapsed < Duration::from_secs(65) {
+                    assert_eq!(current.phase, grips::LIFT);
+                    assert_eq!(body_at(&w, stranger), stands);
+                }
                 assert_eq!(current.holds, held.holds);
                 for h in current.holds {
                     let hands = sim::slots::hands::on_load(tree, h.body).unwrap();
@@ -1015,6 +1035,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             }
             assert!(pending.is_some());
             assert_eq!(said("souls:set-down").len(), 1);
+
             let answer = socket_end(&mut crew[k].s);
             assert_eq!(answer.kind, 1, "{answer:?}");
             let (copy, _) = served_copy(&w);
