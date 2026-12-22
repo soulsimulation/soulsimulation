@@ -797,7 +797,7 @@ pub(crate) mod support_tests {
         board_fixture(stranger, reach, hover_mm, z, false, receiver)
     }
 
-    fn board_fixture(
+    pub(in crate::engine) fn board_fixture(
         stranger: Option<Vec3>,
         reach: i64,
         hover_mm: i64,

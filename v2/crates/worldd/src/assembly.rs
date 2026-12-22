@@ -254,6 +254,12 @@ pub struct Setting {
     /// Whether its last step on the way back was refused: it stands until what is in its way leaves.
     pub(crate) halted: bool,
     explicit: bool,
+    /// An explicit fit returning to its carriers. Only uninterrupted refusals count.
+    pub(crate) refused_return: Option<(Micros, Stated)>,
+    /// Only the optional landing retry is paced, never the return itself.
+    pub(crate) retry_rest: Micros,
+    /// Only these installations can be stopped if a direct rest becomes necessary.
+    pub(crate) returning_walks: BTreeMap<Id, u64>,
     target: Target,
     due: Micros,
     pub by: (Id, Id),
@@ -2498,6 +2504,9 @@ impl Setting {
             blocked: None,
             halted: false,
             explicit: false,
+            refused_return: None,
+            retry_rest: 0,
+            returning_walks: BTreeMap::new(),
             target,
             due,
             by,
@@ -5882,6 +5891,32 @@ impl Assembly {
         }
     }
 
+    pub(crate) fn paused_fit(&self, key: Id) -> Option<(Id, Micros)> {
+        let (s, ..) = self.returning.get(&key)?;
+        Some((s.by.0, s.refused_return.as_ref()?.0))
+    }
+
+    pub(crate) fn explicit_return(&mut self, key: Id) -> Option<&mut Setting> {
+        let (s, ..) = self.returning.get_mut(&key)?;
+        s.explicit.then_some(s)
+    }
+
+    /// Transfer the stationary pose only after the landing and every track to stop
+    /// have been checked. A failed write leaves the return and its deadline intact.
+    pub(crate) fn stage_return(&mut self, tree: &mut Tree, key: Id, now: Micros) -> R<Vec<Effect>> {
+        let s = self.explicit_return(key).expect("current explicit return");
+        let (ground, here) = (s.ground, s.checked.1);
+        self.hand_off(
+            tree,
+            now,
+            key,
+            ground,
+            (Owner::Mover, Owner::Mover),
+            here,
+            Vec3::ZERO,
+        )
+    }
+
     pub(crate) fn pause_return(&mut self, activity: Id, now: Micros, stopped: Vec<Walk>) {
         if let Some((s, ..)) = self.returning.get_mut(&activity) {
             s.paused.get_or_insert((now, Vec::new())).1.extend(stopped);
@@ -5902,6 +5937,18 @@ impl Assembly {
         for (s, end, _, start) in self.returning.values_mut() {
             // A blocked step delays both clocks. Shifting only the end of a straight
             // return changes its interpolation fraction and the load creeps ahead.
+            if s.explicit {
+                let blocked = if s.paused.is_some() {
+                    Some(refusal("part.way-back-held", "a carrier cannot walk back beside the part. Clear the path or restore the footing").into())
+                } else {
+                    s.blocked.clone()
+                };
+                let since = s.refused_return.as_ref().map_or(now, |r| r.0);
+                if s.refused_return.is_none() {
+                    s.retry_rest = 0;
+                }
+                s.refused_return = blocked.map(|why| (since, why));
+            }
             let delay = if let Some((last, _)) = &mut s.paused {
                 std::mem::replace(last, now)
             } else if s.blocked.take().is_some() {
@@ -8748,6 +8795,48 @@ mod tests {
         e.test_fit_written(key, step);
         let mut joint = e.joint(&world.tree, &Default::default());
         assert!(joint.crews(end + 30_050_000).is_empty());
+    }
+
+    #[test]
+    fn i9397_only_consecutive_refusals_hold_an_explicit_return() {
+        for explicit in [false, true] {
+            let mut w = PutWorld::new();
+            w.put(1_960_000, [980_000, 980_000]).unwrap();
+            let key = w.crew;
+            let asm = &mut w.asm;
+            let mut s = asm.setting.remove(&key).unwrap();
+            s.explicit = explicit;
+            let at = s.due;
+            s.checked = (at, s.end);
+            asm.stop(&mut w.tree, at, key, s).unwrap();
+            let deadline = asm.returning[&key].1;
+            let pause = at + 50_000;
+            let resumed = pause + STALLED_CLEARABLE;
+            let stop = |asm: &mut Assembly, at, why| {
+                asm.hold_return(key, refusal(OCCUPIED, why));
+                asm.keep_returns(at);
+                asm.returning[&key].0.refused_return.as_ref().map(|r| r.0)
+            };
+            assert_eq!(stop(asm, pause, "first"), explicit.then_some(pause));
+            assert_eq!(
+                stop(asm, resumed - 50_000, "second"),
+                explicit.then_some(pause)
+            );
+            let due = deadline + STALLED_CLEARABLE;
+            assert_eq!(asm.returning[&key].1, due);
+            // Clear at the exact boundary. No timeout or extra shift on a clear step.
+            asm.keep_returns(resumed);
+            assert!(asm.returning[&key].0.refused_return.is_none());
+            assert_eq!(asm.returning[&key].1, due);
+            let (s, p, back) = asm.fit_step(key, resumed).unwrap();
+            assert!(back);
+            assert_ne!(s.checked.1, p);
+            s.checked = (resumed, p);
+            let next = resumed + 50_000;
+            assert_eq!(stop(asm, next, "again"), explicit.then_some(next));
+            assert_eq!(asm.returning[&key].1, due + 50_000);
+            assert_eq!(asm.tracks(next)[0].node, p);
+        }
     }
 
     #[test]
