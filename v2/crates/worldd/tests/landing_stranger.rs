@@ -2474,9 +2474,9 @@ fn audit_rows(w: &Seeded, crew: Id, before: usize, tag: &str, feet: &BTreeMap<Id
         };
         let h = worldd::engine::holds_on(t, crew);
         let Some(g) = h else { continue };
-        let part=t.handle(g.load).unwrap();
-        let x=sim::ground::scene::xform_to(t,part,t.handle(w.ground).unwrap()).or_else(|_|carried_pose(t,g.load,w.ground)).unwrap();
-        let solids=replica::kinds::solid::now(t.node(part).unwrap().fields(),x.pos,x.rot).unwrap();
+        let load_handle=t.handle(g.load).unwrap();
+        let x=sim::ground::scene::xform_to(t,load_handle,t.handle(w.ground).unwrap()).or_else(|_|carried_pose(t,g.load,w.ground)).unwrap();
+        let solids=replica::kinds::solid::now(t.node(load_handle).unwrap().fields(),x.pos,x.rot).unwrap();
         assert!(!solids.is_empty());
         for (id,f) in &current{
             let Some(person)=t.handle(*id).and_then(|x|t.node(x)) else{continue};
