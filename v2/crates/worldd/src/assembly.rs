@@ -3020,6 +3020,7 @@ fn fed_stating<T>(
     let (dx, dz) = (to.0.x - via.0.x, to.0.z - via.0.z);
     let slide_far = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt();
     let slide = set_in_time(i64::try_from(slide_far).unwrap_or(i64::MAX));
+    let plan = |slide: i64, lead: i64, unfed: &mut Option<Unfed>| -> R<Fed> {
     let n = slide / tick;
     let at = |k: i64| between(via, to, (0, slide), k * tick);
     // #9131: the way's ticks, judged whole ([`crate::held_way`]): the first leg's samples (the carriers stand, each
@@ -3054,7 +3055,7 @@ fn fed_stating<T>(
             body: c.body,
             from: c.feet,
             to: beside,
-            speed: pace(c.feet, beside, slide),
+            speed: pace(c.feet, beside, slide - lead * tick),
         };
         // A clear line alone does not keep a hand on the load: the walker arrives
         // early while the slide may also turn. Judge the exact controller steps
@@ -3142,11 +3143,69 @@ fn fed_stating<T>(
         takes,
         asides,
     })
+    };
+    let old=plan(slide,0,unfed)?;
+    let ([w], [(dropping,let_at)], Some(load))=(old.walks.as_slice(),old.lets.as_slice(),feed.load) else{return Ok(old)};
+    if *let_at<=0 || via.1!=to.1 || via.0.y!=to.0.y || carriers.len()!=2 ||
+       old.takes.iter().any(|(_,_,k,end)|*k<=*let_at && end.is_none_or(|u|u>*let_at)) {return Ok(old)}
+    let Some(walker)=carriers.iter().find(|c|c.body==w.body) else{return Ok(old)};
+    let Some(other)=carriers.iter().find(|c|c.body==*dropping) else{return Ok(old)};
+    let Some(fixed)=(feed.reads)(t).fixed else{return Ok(old)};
+    let floor=from.0.y-load.carried;
+    let stable=|pose|->R<bool>{
+       let (q,band)=sim::activity::carry::outline_at(load,pose,floor)?;
+       Ok(sim::activity::carry::borne_at_top(&fixed,band[0],q))
+    };
+    let lost=between(via,to,(0,slide),*let_at)?;
+    if stable(lost)?{return Ok(old)}
+    let mut low=*let_at;
+    let Some(mut high)=((*let_at/tick+1)..=slide/tick).find(|k|{
+      between(via,to,(0,slide),k*tick).is_ok_and(|p|stable(p).unwrap_or(false))
+    }).map(|k|k*tick) else{return Ok(old)};
+    for _ in 0..18{
+      let mid=low.midpoint(high);
+      if stable(between(via,to,(0,slide),mid)?)? {high=mid;}else{low=mid;}
+    }
+    let safe=between(via,to,(0,slide),high)?;
+    let reach=|feet|out_of_reach(&[Carrier{feet,..*walker}],safe).is_ok();
+    if reach(walked_to(w,slide,*let_at)){return Ok(old)}
+    eprintln!("WINDOW admission at {via:?} lost={lost:?} safe={safe:?} feet={:?} other={:?} slide={slide} let={let_at}",walker.feet,other.feet);
+    for step in 0..=40 {
+        let n=(slide/tick)*(16+step)/16;
+        let span=n*tick;
+        let Some(let_tick)=(1..=n).find(|k|between(via,to,(0,span),k*tick).is_ok_and(|p|out_of_reach(&[*other],p).is_err())) else{continue};
+        let Some(lead)=(0..n/2).find(|q|{
+            let speed=pace(w.from,w.to,span-q*tick);
+            let next=Walk{speed,..*w};
+            reach(walked_to(&next,span,let_tick*tick))
+        }) else{continue};
+        let lead=lead+1;
+        if pace(w.from,w.to,span-lead*tick)>w.speed{continue;}
+        let Ok(next)=plan(span,lead,&mut None) else{continue};
+        let ([a],[(b,start)])=(next.walks.as_slice(),next.asides.as_slice()) else{continue};
+        let room=i128::from(passing_room((feed.radius)(a.body),(feed.radius)(b.body))*1000);
+        if !passing_pair_clear(a,b,*start,span,room)? {continue;}
+        let feet=walked_to(a,span,*start);
+        if !reach(feet){continue;}
+        eprintln!("ADJUST span={span} lead={lead} let={start} speed={} aside={} feet={feet:?}",a.speed,b.speed);
+        return Ok(next);
+    }
+    eprintln!("UNCHANGED no approved duration");
+    Ok(old)
+
 }
 
 /// Where walk `w`, set off as a slide of `slide` µs starts, has its body `at` µs into the slide (its pace brings it
 /// there [`WALK_EARLY`] before the slide ends: [`pace`]).
 fn walked_to(w: &Walk, slide: Micros, at: Micros) -> Vec3 {
+    if w.speed!=pace(w.from,w.to,slide) {
+        let mut line=sim::controller::Track{link:None,line:vec![w.to],speed:w.speed,to:w.body,arrive:None,hold:false};
+        let mut feet=w.from;
+        for _ in 0..at/sim::activity::carry::HOIST_TICK{
+            feet=line.step_position(feet,sim::activity::carry::HOIST_TICK).unwrap();
+        }
+        return feet;
+    }
     let whole = i128::from((slide - WALK_EARLY).max(WALK_EARLY));
     let done = i128::from(at.clamp(0, slide)).min(whole);
     let k = |a: i64, b: i64| a + i64::try_from(i128::from(b - a) * done / whole).unwrap_or(0);
