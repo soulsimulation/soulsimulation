@@ -2591,7 +2591,7 @@ mod each_step {
 mod turning {
     use replica::rules::json::parse;
 
-    use super::super::turn::{BUDGET, Ends, STEP, search, turn_way};
+    use super::super::turn::{self, BUDGET, Ends, STEP, search, turn_way};
     use super::super::{Fixed, Load, Quad, len, outline, step_way, sweep_load};
 
     const M: i64 = 1_000_000;
@@ -2682,6 +2682,48 @@ mod turning {
             "R2: the beam turned through the 1.2 m door in {poses} poses, from 0 to {} degrees",
             heading(end)
         );
+    }
+
+    /// #7793: a crew with a beam on one side of two standing frames carries it to the other side, a body beside each
+    /// frame on its straight line there: a way round the frames, its last pose the one it lays the beam from (both
+    /// ends, turned as asked). With nothing between, none is needed.
+    #[test]
+    fn i7793_a_crew_carries_a_beam_round_the_frames_it_stood_between() {
+        let mut load = beam();
+        load.carried = M;
+        let post = |z: i64| wall(-610_000, z - 38_000, 610_000, z + 38_000);
+        let body = |z: i64| wall(-580_000, z - 230_000, -120_000, z + 230_000);
+        let quads = vec![
+            post(-1_448_000),
+            post(1_448_000),
+            body(-1_836_000),
+            body(1_836_000),
+        ];
+        let fixed = Fixed::with_heights(
+            quads,
+            vec![
+                [0, 3_658_000],
+                [0, 3_658_000],
+                [0, 1_800_000],
+                [0, 1_800_000],
+            ],
+        );
+        let at = |x: i64| ([x, 1_832_000], [x, -1_832_000]);
+        let (from, to) = (at(-972_000), at(2_400_000));
+        let way = turn::way_between(&load, &fixed, from, to, 20_000)
+            .expect("a way")
+            .expect("not straight");
+        let poses = walked(&fixed, &load, &way);
+        let end = *way.last().unwrap();
+        for (p, q) in [(end.0, to.0), (end.1, to.1)] {
+            assert!(len([p[0] - q[0], p[1] - q[1]]) <= STEP, "{end:?}");
+        }
+        println!(
+            "round the frames in {} walks, {poses} poses: {way:?}",
+            way.len()
+        );
+        let open = Fixed::new(Vec::new());
+        assert_eq!(turn::way_between(&load, &open, from, to, 1), Ok(None));
     }
 
     /// #2814 A2: twenty starts along the wall (moved along it and away from it, either end first), each carried into
