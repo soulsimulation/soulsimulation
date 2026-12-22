@@ -7990,6 +7990,31 @@ impl Engine {
                 let Some(carry) = self.carries.get(&a) else {
                     continue;
                 };
+                if let Some(h)=carry.hoist && !carry.descent_waiting() && h.phase==sim::activity::carry::Phase::Release("souls:world-restarted") {
+                    let at=h.at.0;
+                    let fixed=&self.fixed.get(&carry.ground).unwrap().2;
+                    if h.at==h.from {
+                        eprintln!("RETURN-POSE load {:?} to {:?} turn {:?} bearing={:?} end_bearing={:?} balance={:?}",h.from,h.to,carry.load.turn,
+                        sim::activity::carry::node_bears(fixed,&carry.load,0,h.at),
+                        sim::activity::carry::node_bears(fixed,&carry.load,0,h.to),carry.descent_change(fixed));
+                        for m in self.activities.everyone(a).unwrap_or_default(){
+                            let Ok(feet)=stands_on(tr,c,carry.ground,m.body) else {continue};
+                            let spare=spare_hands(c,tr,&self.rules,carry.board,m.body);
+                            for (g,n) in Self::grips_held(&self.grips,&self.loads,tr,a) {
+                                let ds=[h.at,h.to].map(|(p,q)|{
+                                    let v=p.plus(q.rotate(g.at).unwrap()).unwrap();
+                                    (i128::from(v.x-feet.x).pow(2)+i128::from(v.z-feet.z).pow(2)).isqrt()
+                                });
+                                eprintln!("RETURN-POSE {} {:?} spare={spare} {} holds={} local={:?} d={ds:?} hands={:?}",show(m.body),feet,n.grip,g.by.contains(&m.body),g.at,g.hands);
+                            }
+                        }
+                    }
+                    for grip in self.reaches(tr,c,slots,a) {
+                        let current=at.plus(h.at.1.rotate(grip.grip).unwrap()).unwrap();
+                        let goal=h.to.0.plus(h.to.1.rotate(grip.grip).unwrap()).unwrap();
+                        eprintln!("RETURN-POSE now={now} {} feet={:?} current={current:?} goal={goal:?} max={} result={:?}",show(grip.body),grip.feet,grip.reach,crate::assembly::out_of_reach(&[grip],h.to));
+                    }
+                }
                 let change = self
                     .fixed
                     .get(&carry.ground)
