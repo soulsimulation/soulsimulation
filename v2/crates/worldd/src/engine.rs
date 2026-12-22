@@ -7997,11 +7997,7 @@ impl Engine {
             let tr = tree.get_or_insert_with(|| live.frozen());
             self.resume_rider(tr, c, activity, load, now);
         }
-        self.offset_contacts.retain(|a, pair| {
-            self.carries
-                .get(a)
-                .is_some_and(|carry| pair.unchanged(tree.as_ref().unwrap_or(live), c, carry))
-        });
+        self.retain_contacts(tree.as_ref().unwrap_or(live), c);
         if !self.carries.is_empty() {
             let tr = tree.get_or_insert_with(|| live.frozen());
             let mut gone = Vec::new();

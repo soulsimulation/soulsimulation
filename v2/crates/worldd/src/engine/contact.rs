@@ -42,6 +42,16 @@ fn standing(c: &Controller, id: Id, ground: Id) -> Option<(Id, Pose, Build)> {
         .then_some((id, p, c.build(id)?))
 }
 
+impl Engine {
+    pub(super) fn retain_contacts(&mut self, tree: &Tree, c: &Controller) {
+        self.offset_contacts.retain(|a, pair| {
+            self.carries
+                .get(a)
+                .is_some_and(|carry| pair.unchanged(tree, c, carry))
+        });
+    }
+}
+
 impl Contacts {
     pub(super) fn at_leave(
         e: &Engine,
@@ -87,7 +97,7 @@ impl Contacts {
 
     // Called on every clock step even during map preparation. Once lost,
     // coming back to the same spot cannot restore this evidence.
-    pub(super) fn unchanged(&self, tree: &Tree, c: &Controller, carry: &Carry) -> bool {
+    fn unchanged(&self, tree: &Tree, c: &Controller, carry: &Carry) -> bool {
         self.original
             .iter()
             .all(|p| standing(c, p.0, carry.ground) == Some(*p))
@@ -143,4 +153,71 @@ fn opens(s: &Solid, p: Vec3, b: Build, [dx, dz]: [i64; 2]) -> bool {
         distance += gap * gap;
     }
     distance > 0 && distance < i128::from(b.size.radius_mm() * 1000).pow(2)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::turning::support_tests::{board_fixture, humanoid};
+
+    #[test]
+    fn i9355_a_straight_slide_can_only_open_the_original_end_contacts() {
+        let (mut e, mut tree, mut c, act) = board_fixture(None, 400_000, 0, 0, true, false);
+        let key = act.target.unwrap();
+        let mut carry = e.carries.remove(&key).unwrap();
+        let mut g = holds_on(&tree, key).unwrap();
+        let a = g.holds[0].body;
+        let b = g.holds[1].body;
+        let other = c.ids().find(|id| *id != a && *id != b).unwrap();
+        let put = |c: &mut Controller, id, x, z| {
+            let mut body = *c.body(id).unwrap();
+            let build = c.build(id).unwrap();
+            assert!(c.remove(id));
+            body.pose.position = Vec3::new(x, 0, z);
+            c.add_built(humanoid(), body, build).unwrap();
+        };
+        put(&mut c, a, 1_350_000, 0);
+        put(&mut c, b, -1_350_000, 0);
+        carry.load.middle.y = 20_000;
+        carry.load.half = Vec3::new(1_200_000, 20_000, 100_000);
+        carry.held = Some((Vec3::ZERO, Quat::IDENTITY));
+        carry.load = carry.load.held_at(Vec3::ZERO, Quat::IDENTITY).unwrap();
+        let pair = Contacts::at_leave(&e, &tree, &c, &carry, a).unwrap();
+        assert!(Contacts::at_leave(&e, &tree, &c, &carry, other).is_none());
+        g.holds.remove(0);
+        e.activities.next = tree.next();
+        e.activities
+            .carry_grips(&mut tree, key, &g, (5_500_000, Actor::World, Cause::World))
+            .unwrap();
+        assert!(Contacts::at_leave(&e, &tree, &c, &carry, a).is_none());
+        assert!(pair.unchanged(&tree, &c, &carry));
+        carry.aside = Some([0, 450_000]);
+        carry
+            .release(&tree, 6_000_000, carry.ground, None, "souls:partner-left")
+            .unwrap()
+            .unwrap();
+        let fits = |c: &Controller, carry: &Carry, proof: Option<&Contacts>| {
+            carry_room::offset_free(&tree, c, carry, &carry_room::PlacesAt::new(), proof)
+        };
+        assert!(!fits(&c, &carry, None));
+        assert!(fits(&c, &carry, Some(&pair)));
+        let mut wrong = carry.planning_copy();
+        wrong.hoist.as_mut().unwrap().to.0.x += 1;
+        assert!(!fits(&c, &wrong, Some(&pair)));
+        wrong.hoist.as_mut().unwrap().to.0.x -= 2;
+        assert!(!fits(&c, &wrong, Some(&pair)));
+        wrong.hoist.as_mut().unwrap().to.1 = Quat::from_yaw_mdeg(1_000).unwrap();
+        assert!(!pair.opens(&tree, &c, &wrong, a));
+        put(&mut c, other, 1_350_000, 0);
+        assert!(!fits(&c, &carry, Some(&pair)));
+        put(&mut c, other, 8_000_000, 0);
+        put(&mut c, a, 1_350_000, 1);
+        assert!(!fits(&c, &carry, Some(&pair)));
+        e.carries.insert(key, carry);
+        e.offset_contacts.insert(key, pair);
+        e.retain_contacts(&tree, &c);
+        put(&mut c, a, 1_350_000, 0);
+        e.retain_contacts(&tree, &c);
+        assert!(!fits(&c, &e.carries[&key], e.offset_contacts.get(&key)));
+    }
 }
