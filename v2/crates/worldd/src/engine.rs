@@ -407,6 +407,12 @@ pub(super) fn lowering_occupied() -> Refusal {
 pub(super) fn clear_of_lowering(carry: &Carry, tree: &Tree, changed: &[Id]) -> R<()> {
     use sim::activity::carry::overlap;
     use sim::ground::scene::{carried, solids_under};
+    // The ordinary overlap check skips carried subtrees. Do not write a
+    // replacement for a solid used to admit this restart landing. On a
+    // second restart only the committed row would still be available.
+    if changed.contains(&carry.board) {
+        carry.check_box_current(tree)?;
+    }
     let h = carry.hoist.ok_or_else(lowering_occupied)?;
     let ground = tree.handle(carry.ground).ok_or_else(lowering_occupied)?;
     let floor = tree.node(ground).ok_or_else(lowering_occupied)?;

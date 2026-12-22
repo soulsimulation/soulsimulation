@@ -4298,7 +4298,12 @@ mod on_its_own_floor {
         let at = Vec3::new(0, UP + M + b.load.rest, 0);
         let here = Some(((at, q), Some(UP)));
         let leg = |x| [[x - 50000, -M], [x, -M], [x, M], [x - 50000, M]];
-        let fixed = Fixed::with_heights(vec![leg(-1_371_250), leg(150_000)], vec![[UP, UP + M]; 2]);
+        let fixed = Fixed::on_floor(
+            [leg(-1_371_250), leg(150_000)]
+                .into_iter()
+                .map(|ring| (ring, [0, M])),
+            UP,
+        );
         assert!(b.release_borne(&fixed, here));
         b.released = Some(Box::new(
             b.match_released_box("beam", &entry, &row, q).unwrap(),
