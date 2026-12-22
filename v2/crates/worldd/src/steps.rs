@@ -1582,6 +1582,12 @@ impl Engine {
                     })
                 });
                 if let Some((crew, ask)) = pending {
+                    if now%5_000_000==0 {
+                        let c=&b.runner.controller;
+                        let k=&self.carries[&crew];
+                        let people=self.activities.members(crew).unwrap().iter().map(|m|(m.body.counter(),busy(crew,m.body),b.asking(m.body),b.moving(m.body).is_some(),c.body(m.body).map(|p|p.linear))).collect::<Vec<_>>();
+                        eprintln!("CHECK LEAVE {now} ask {} working {} kept {} by {:?} diagnostic {:?} hoist {:?} people {people:?}",ask.body.counter(),self.working(c,crew,now),self.kept.contains_key(&crew),self.leave_lands_on(c,&tree,crew,ask.body,now), self.leave_said.get(&ask.id),k.hoist.map(|h|h.phase));
+                    }
                     let leave = ask.id;
                     let c = &b.runner.controller;
                     // #7250: the accepted request already names the body
@@ -1611,6 +1617,7 @@ impl Engine {
                     match self.joined_rest(&tree, b, crew, leave, now, &busy) {
                         Ok(()) => (),
                         Err(r) => {
+                            if self.leave_said.get(&leave) != Some(&r.name) {eprintln!("CHECK refusal {now} {r:?}");}
                             // Also seen by the whole build. Never relay an
                             // unreviewed detail naming a private obstruction.
                             let why = match r.name {
