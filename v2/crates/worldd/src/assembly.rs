@@ -6857,9 +6857,18 @@ impl Assembly {
             .and_then(|s| s.tested)
     }
 
-    /// Keeps what `stated`, said of crew `activity` outside a put, was tested against (#9202): its refusal, as it is.
+    /// A crew awaiting its landing still owns the delivery even when no
+    /// obstacle can be named. Keep that refusal until its next ask or exit.
     pub(crate) fn keep_stated(&mut self, activity: Id, stated: Stated) -> Refusal {
-        Self::state(&mut self.stated, activity, stated)
+        let refusal = stated.refusal.clone();
+        self.stated.insert(activity, stated);
+        refusal
+    }
+
+    pub(crate) fn stated_by(&self, activity: Id, reason: &Refusal) -> bool {
+        self.stated
+            .get(&activity)
+            .is_some_and(|s| &s.refusal == reason)
     }
 
     /// Forgets what crew `activity`'s last refusal was tested against, before its next put is asked (#8717).
@@ -7663,6 +7672,39 @@ mod tests {
                 .detail
                 .ends_with("lifted for it 4 times and set down on the way")
         );
+    }
+
+    #[test]
+    fn i9202_an_anonymous_landing_refusal_still_belongs_to_its_crew() {
+        let at = Vec3::new(8_000_000, 0, 3_000_000);
+        let mut w = PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor);
+        let [a, b] = w.bodies;
+        let why = refusal(
+            "member.place-unreachable",
+            "a carrier could not reach its working place",
+        );
+        w.asm.keep_stated(
+            a,
+            Stated {
+                refusal: why.clone(),
+                tested: Some(Tested::Body(b)),
+            },
+        );
+        assert_eq!(w.asm.tested(a, &why), Some(Tested::Body(b)));
+        w.asm.keep_stated(a, why.clone().into());
+        assert_eq!(w.asm.tested(a, &why), None);
+        assert!(w.asm.stated_by(a, &why));
+        assert!(!w.asm.stated_by(b, &why));
+        assert!(
+            !w.asm
+                .stated_by(a, &refusal(why.name, "a different refusal"))
+        );
+        w.asm.keep_stated(b, why.clone().into());
+        w.asm.unstate(a);
+        assert!(!w.asm.stated_by(a, &why));
+        assert!(w.asm.stated_by(b, &why));
+        w.asm.ended(b);
+        assert!(!w.asm.stated_by(b, &why));
     }
 
     #[test]

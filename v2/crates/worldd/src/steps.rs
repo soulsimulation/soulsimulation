@@ -2985,7 +2985,7 @@ impl Engine {
             let (site, slot) = goal_of(tree, crew)?;
             (plan == site
                 && member_parent(tree, crew) == Some(activity)
-                && asm.tested(crew, reason).is_some())
+                && asm.stated_by(crew, reason))
             .then(|| (slot, refusal(reason.name, cause)))
         })
     }
