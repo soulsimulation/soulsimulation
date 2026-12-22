@@ -1033,7 +1033,7 @@ pub struct Engine {
     carry_commits: BTreeMap<Id, (Carry, Option<(Id, Id)>)>,
     /// Each crew's final landing prepared and waiting for its commit through the walkers' maps (#7128): the carry,
     /// its load at its track's last sample, kept until the landing is written or refused.
-    carry_landings: BTreeMap<Id, (Carry, Effect)>,
+    carry_landings: BTreeMap<Id, (Carry, LandingIdentity)>,
     /// Crews whose landing could not be prepared, or was refused for a reason other than bodies in its way (#7128):
     /// set down on the clock as before this cut, never left hanging ([`Engine::landing_unmapped`]).
     landings_unmapped: BTreeSet<Id>,
@@ -1497,6 +1497,29 @@ struct Probe {
 enum HeldBy {
     Body(Id, Option<Micros>),
     Seated(Id, Id),
+}
+
+/// Re-preparation can reuse a requested transfer and its timestamp
+/// while a member or one of the assigned hands has changed.
+#[derive(Clone, Debug)]
+struct LandingIdentity {
+    transfer: Effect,
+    release: Option<Holds>,
+    holders: Vec<Id>,
+}
+
+fn release_hands(effects: &[Effect], activity: Id) -> Option<Holds> {
+    effects
+        .iter()
+        .flat_map(|e| e.events.iter().flatten())
+        .find_map(|ev| {
+            if ev.name.as_str() != "souls:carry-grips"
+                || ev.fields.get(&1) != Some(&activity.to_value())
+            {
+                return None;
+            }
+            Holds::read(&Value::Map(ev.fields.clone())).filter(|h| h.phase == grips::RELEASED)
+        })
 }
 
 /// A landing's verdict for a load about to go down (#7353): clear, still out, or refused for the Souls it names.
@@ -6901,9 +6924,12 @@ impl Engine {
                 ),
             ));
         }
+        // leave_one removes the node only with its final member.
+        // A receiver may be apart from the walking crew yet remain
+        // a member, including the sole member of a lowering.
         let last = self
             .activities
-            .members(activity)
+            .everyone(activity)
             .is_some_and(|m| m.len() == 1);
         // A prepared landing is still in the crew's slot. Retiring
         // its last member removes that node now, before the map drain.
@@ -11044,14 +11070,19 @@ impl Engine {
             self.carries.insert(activity,carry);
             return Err(refusal("carry.landing-state","missing landing transfer"));
         };
+        let identity = LandingIdentity {
+            transfer,
+            release: release_hands(&effects, activity),
+            holders: self.holders(activity),
+        };
         self.carry_ready.push(crate::assembly::Ready {
             by: h.by,
             activity,
             step: crate::assembly::Step::GenericLanding,
             effects,
-            holders: self.holders(activity),
+            holders: identity.holders.clone(),
         });
-        self.carry_landings.insert(activity, (carry, transfer));
+        self.carry_landings.insert(activity, (carry, identity));
         Ok(())
     }
 
@@ -11064,8 +11095,11 @@ impl Engine {
     fn same_landing(&self, r: &crate::assembly::Ready) -> bool {
         self.carry_landings
             .get(&r.activity)
-            .is_some_and(|(carry, transfer)| {
-                carry.hoist.is_some_and(|h| h.by == r.by) && r.effects.contains(transfer)
+            .is_some_and(|(carry, identity)| {
+                carry.hoist.is_some_and(|h| h.by == r.by)
+                    && r.effects.contains(&identity.transfer)
+                    && identity.holders == r.holders
+                    && identity.release == release_hands(&r.effects, r.activity)
             })
     }
 
@@ -11089,9 +11123,26 @@ impl Engine {
             return true;
         }
         let activity = r.activity;
-        let (carry, _) = &self.carry_landings[&activity];
-        if fixed_seated(live, &self.loads, carry.ground)
-            .is_ok_and(|(fixed, _)| matches!(carry.descent_change(&fixed), Ok(0)))
+        let (carry, identity) = &self.carry_landings[&activity];
+        // A client going away changes membership before the grip row
+        // reaches the replica. A preparation in this same tick may
+        // still have read the previous assignments. Judge the actual
+        // row again at commit, including a reassigned hand on the
+        // same body. A joined crew has its own release history.
+        let current = steps::member_parent(live, activity).is_some()
+            || (identity.holders == self.holders(activity)
+                && match (&identity.release, holds_on(live, activity)) {
+                    (None, None) => true,
+                    (Some(released), Some(h)) => {
+                        h.load == carry.board
+                            && h.load == released.load
+                            && h.holds == released.holds
+                    }
+                    _ => false,
+                });
+        if current
+            && fixed_seated(live, &self.loads, carry.ground)
+                .is_ok_and(|(fixed, _)| matches!(carry.descent_change(&fixed), Ok(0)))
         {
             return false;
         }
