@@ -63,6 +63,7 @@ use sim::moves::{Moves, Reach};
 use sim::slots::Slots;
 use sim::timers::DueList;
 
+mod bearing;
 mod carrier_way;
 mod carry_room;
 mod fit_return;
@@ -683,6 +684,12 @@ impl sim::controller::Joint for CarryJoint<'_> {
         }
         let places_at = self.places_at.as_ref().expect("read above");
         let e = &mut *self.e;
+        if let Some((load, ..)) = e.set_held.get(&key)
+            && let Some(asm) = e.asm.as_mut()
+            && !bearing::advance(self.live, key, load, &e.fixed, asm, at)
+        {
+            return false;
+        }
         if let Some((load, ..)) = e.set_held.get(&key)
             && let Some(asm) = e.asm.as_mut()
             && let Some(step) = asm.fit_step(key, at)
@@ -8556,6 +8563,7 @@ impl Engine {
             let mut places_at = None;
             for key in s.fitting().map(|(key, _)| key).collect::<Vec<_>>() {
                 if let Some((load, ..)) = self.set_held.get(&key)
+                    && bearing::advance(tr, key, load, &self.fixed, s, now)
                     && let Some(step) = s.fit_step(key, now)
                 {
                     let places_at = places_at.get_or_insert_with(|| {

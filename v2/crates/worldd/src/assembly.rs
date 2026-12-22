@@ -5856,6 +5856,111 @@ impl Assembly {
             .chain(self.returning.iter().map(|(&k, (s, ..))| (k, s)))
     }
 
+    /// Remaining level slide that the hands actually present cannot
+    /// carry alone. A scheduled take is only an attempt. On the way
+    /// back its sample is the first tick strictly before let-go.
+    pub(crate) fn bearing_span(
+        &self,
+        key: Id,
+        holding: &std::collections::BTreeSet<Id>,
+        required: usize,
+    ) -> Option<[(Vec3, Quat); 2]> {
+        let (s, back) = match self.returning.get(&key) {
+            Some((s, end, ..)) => (s, Some(*end)),
+            None => (self.setting.get(&key)?, None),
+        };
+        let (_, via) = s.via?;
+        let n = holding.len();
+        let remaining = |mut drops: Vec<Micros>| {
+            if n < required {
+                return None;
+            }
+            drops.sort_unstable();
+            if back.is_some() {
+                drops.reverse();
+            }
+            drops.get(n - required).copied()
+        };
+        match back {
+            Some(end) => {
+                let at = s.t0.saturating_add(end.saturating_sub(s.checked.0).max(0));
+                if at < via {
+                    return None;
+                }
+                let tick = sim::activity::carry::HOIST_TICK;
+                let before = |t: Micros| t.saturating_sub(tick).max(via);
+                let mut from = at;
+                if n >= required {
+                    let drops = s
+                        .taken
+                        .iter()
+                        .filter(|(id, ..)| holding.contains(id))
+                        .map(|r| before(r.2))
+                        .collect();
+                    from = at.min(remaining(drops)?);
+                }
+                let until = s
+                    .fed
+                    .iter()
+                    .filter(|(id, t)| !holding.contains(id) && *t <= from)
+                    .map(|(_, t)| before(*t))
+                    .max()
+                    .unwrap_or(via);
+                Some([s.on(from), s.on(until)])
+            }
+            None => {
+                let at = s.checked.0.max(via);
+                let mut from = at;
+                if n >= required {
+                    let drops = s
+                        .fed
+                        .iter()
+                        .filter(|(id, _)| holding.contains(id))
+                        .map(|r| r.1)
+                        .chain(
+                            s.taken
+                                .iter()
+                                .filter(|(id, ..)| holding.contains(id))
+                                .filter_map(|r| r.3),
+                        )
+                        .collect();
+                    from = at.max(remaining(drops)?);
+                }
+                (from <= s.due).then(|| [s.on(from), s.end])
+            }
+        }
+    }
+
+    /// Membership on an already-running track. Remove hands due to
+    /// leave at this sample. The next assigned grip is not present
+    /// until the grip record itself has changed.
+    pub(crate) fn keeping_hands(
+        &self,
+        key: Id,
+        at: Micros,
+        mut now: std::collections::BTreeSet<Id>,
+    ) -> Option<usize> {
+        let (s, t) = match self.returning.get(&key) {
+            Some((s, end, ..)) => (s, s.t0.saturating_add(end.saturating_sub(at).max(0))),
+            None => (self.setting.get(&key)?, at),
+        };
+        let (_, via) = s.via?;
+        if t < via || (s.fed.is_empty() && s.taken.is_empty()) {
+            return None;
+        }
+        for (id, drop) in &s.fed {
+            if *drop <= t {
+                now.remove(id);
+            }
+        }
+        for (id, _, from, until) in &s.taken {
+            if t < *from || until.is_some_and(|to| to <= t) {
+                now.remove(id);
+            }
+        }
+        Some(now.len())
+    }
+
     pub(crate) fn fit_step(
         &mut self,
         key: Id,

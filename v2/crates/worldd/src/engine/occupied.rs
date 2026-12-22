@@ -141,7 +141,10 @@ fn transform(tree: &Tree, id: Id, frame: Id) -> R<Xform> {
 
 impl Engine {
     pub(crate) fn active_loads(&self) -> bool {
-        self.carries.values().any(|c| !c.lowering())
+        !self.carries.is_empty()
+            || !self.set_held.is_empty()
+            || !self.carry_landings.is_empty()
+            || !self.riding.is_empty()
     }
 
     pub(crate) fn clear_of_loads(&self, live: &Tree, preview: &Tree, effects: &[Effect]) -> R<()> {
@@ -155,7 +158,11 @@ impl Engine {
         // The controller has stepped. The crew effects that survived
         // that step are written after creator edits. Check those as
         // well as the last recorded pose, never a proposed step.
-        let mut pending = None;
+        let pending = (!self.out.is_empty() || !self.forms_out.is_empty())
+            .then(|| self.member_tree(live))
+            .transpose()
+            .map_err(|_| occupied())?;
+        self.keep_bearing(live, preview, pending.as_ref())?;
         let mut frames = BTreeMap::new();
         for carry in self.carries.values().filter(|c| !c.lowering()) {
             let frame = frame_of(live, carry.ground)?;
@@ -188,9 +195,6 @@ impl Engine {
             };
             if additions.is_empty() {
                 continue;
-            }
-            if pending.is_none() && (!self.out.is_empty() || !self.forms_out.is_empty()) {
-                pending = Some(self.member_tree(live).map_err(|_| occupied())?);
             }
             let attached = |tree: &Tree| {
                 tree.handle(carry.board)
