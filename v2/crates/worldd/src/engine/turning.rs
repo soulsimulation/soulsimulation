@@ -817,6 +817,20 @@ pub(crate) mod support_tests {
         receiver: bool,
         entry: Option<&replica::rules::json::Value>,
     ) -> (Engine, Tree, Controller, Act) {
+        oriented_fixture(stranger, reach, hover_mm, z, solid, receiver, entry, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn oriented_fixture(
+        stranger: Option<Vec3>,
+        reach: i64,
+        hover_mm: i64,
+        z: i64,
+        solid: bool,
+        receiver: bool,
+        entry: Option<&replica::rules::json::Value>,
+        turn: Option<Quat>,
+    ) -> (Engine, Tree, Controller, Act) {
         let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
         let (mut tree, mut rules, ground, root) =
             (im.tree, im.rules, im.nodes["ground"], im.nodes["world"]);
@@ -988,6 +1002,9 @@ pub(crate) mod support_tests {
         let mut carry = Carry::new(a, board, ground, Audience::Everyone, header, rules);
         if let Some(entry) = entry {
             carry.load = sim::activity::carry::Load::of(entry).unwrap();
+            if let Some(q) = turn {
+                carry.load.turn = q;
+            }
             engine.loads.insert(BOARD.into(), carry.load);
         }
         carry
@@ -1014,8 +1031,8 @@ pub(crate) mod support_tests {
                 .zip([1, -1])
                 .map(|(b, side)| {
                     let p = Vec3::new(side * (1_500_000 - reach), 0, 0);
-                    assert_eq!(held.1, Quat::IDENTITY);
-                    let p = p.minus(held.0).unwrap();
+                    assert_eq!(held.1, turn.unwrap_or(Quat::IDENTITY));
+                    let p = held.1.unrotate(p.minus(held.0).unwrap()).unwrap();
                     Hold {
                         body: *b,
                         grip: "end".into(),
@@ -1863,6 +1880,119 @@ pub(crate) mod support_tests {
             }
         }
         assert_eq!(results, [(30_000, 2), (0, 2), (30_000, 2), (0, 2)]);
+    }
+
+    // A 2.5 m rail held slightly diagonally. Its grips stay within
+    // 0.4 m of the two carriers at either angle.
+    fn stationary_rail(yaw: i64) -> (Engine, Tree, Controller, Act) {
+        let entry = replica::rules::json::parse(
+            r#"{
+                "format":"souls-entry/1","kind":"souls:board","owner":"thing",
+                "points":{"a":{"role":"grip","at_mm":[-1200,50,0]},
+                          "b":{"role":"grip","at_mm":[1200,50,0]}},
+                "geometry":{"bounds_mm":[2500,100,100]}
+            }"#,
+        )
+        .unwrap();
+        oriented_fixture(
+            None,
+            300_000,
+            0,
+            0,
+            false,
+            false,
+            Some(&entry),
+            Some(Quat::from_yaw_mdeg(yaw).unwrap()),
+        )
+    }
+
+    #[test]
+    fn check_carried_cost(){
+        for (angle,moving) in [(0,false),(8000,false),(8000,true)]{
+            let (mut e,tree,c,act)=stationary_rail(angle);
+            let held=e.carries.get_mut(&act.target.unwrap()).unwrap();
+            let (t,p,q)=*held.track.last().unwrap();
+            held.track=vec![(t-50_000,p,if moving {Quat::from_yaw_mdeg(1_000).unwrap()} else {q}),(t,p,q)];
+            let n=20000;
+            let mut rows=Vec::new();
+            let mut size=0;
+            for _ in 0..5{
+                let begin=std::time::Instant::now();
+                for _ in 0..n{
+                    let out=std::hint::black_box(e.carried_loads(&tree,&c));
+                    size=out[0].points.len();
+                }
+                rows.push(begin.elapsed().as_nanos()/n);
+            }
+            rows.sort();
+            eprintln!("CHECK cost yaw {angle} turning {moving} points {size} wall ns {rows:?}");
+        }
+    }
+    #[test]
+    fn stationary_points_follow_the_rail_at_either_angle_and_only_at_rest() {
+        for yaw in [-8000, 0, 8000] {
+            let (mut e, tree, c, act) = stationary_rail(yaw);
+            let a = act.target.unwrap();
+            let view = |e: &Engine| e.carried_loads(&tree, &c).remove(0);
+            let held = e.carries.get_mut(&a).unwrap();
+            let (t, p, q) = *held.track.last().unwrap();
+            let twist = Quat::from_yaw_mdeg(1000).unwrap();
+            held.track = vec![(t - 50_000, p, twist), (t, p, q)];
+            let turning = view(&e);
+            assert_eq!(turning.velocity, Vec3::ZERO);
+            e.carries.get_mut(&a).unwrap().track[0].2 = q;
+            let still = view(&e);
+            assert_eq!(turning.outline, still.outline);
+            assert_eq!(turning.carriers, still.carriers);
+            if yaw == 0 {
+                assert_eq!(turning, still);
+            } else {
+                assert_ne!(turning.points, still.points);
+                let turn = Quat::from_yaw_mdeg(yaw).unwrap();
+                let xs: Vec<_> = still
+                    .points
+                    .iter()
+                    .map(|pt| {
+                        let local = turn.unrotate(Vec3::new(pt.x - p.x, 0, pt.z - p.z)).unwrap();
+                        assert!(local.z.abs() <= 3);
+                        local.x
+                    })
+                    .collect();
+                assert!(
+                    *xs.iter().min().unwrap() <= -1_099_990
+                        && *xs.iter().max().unwrap() >= 1_099_990
+                );
+            }
+            let tilt = Quat::new(0, 1 << 30, 0, 0).unwrap();
+            e.carries.get_mut(&a).unwrap().track[0].2 = tilt;
+            assert!(!super::super::still_askew(
+                &tree,
+                &e.carries[&a],
+                (p, tilt),
+                None
+            ));
+            e.carries.get_mut(&a).unwrap().track[0].2 = q;
+            let staged = sim::activity::carry::Staged {
+                node: (p, q),
+                sample: (p, twist),
+                lift: None,
+            };
+            e.carries.get_mut(&a).unwrap().staged = Some(staged);
+            assert_eq!(turning.points, view(&e).points);
+            e.carries.get_mut(&a).unwrap().staged = None;
+            e.carries.get_mut(&a).unwrap().track[0].1.x -= 10_000;
+            let walking = view(&e);
+            assert_ne!(walking.velocity, Vec3::ZERO);
+            assert_eq!(turning.points, walking.points);
+            e.carries.get_mut(&a).unwrap().track[0].1 = p;
+            assert_eq!(still, view(&e));
+            let held = e.carries.get_mut(&a).unwrap();
+            held.track.clear();
+            held.span = 0;
+            e.kept
+                .insert(a, ("souls:world-restarted", Some(((p, q), Some(0)))));
+            assert_eq!(still, view(&e));
+        }
     }
 
     #[test]
