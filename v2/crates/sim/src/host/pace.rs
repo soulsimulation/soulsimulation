@@ -134,7 +134,7 @@ impl Followers {
         Self { now, pairs }
     }
 
-    pub(super) fn apply(
+    pub(crate) fn apply(
         self,
         r: &mut Runner,
         town: &mut Town,

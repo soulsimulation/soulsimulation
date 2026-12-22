@@ -326,6 +326,51 @@ mod tests {
     }
 
     #[test]
+    fn i9422_between_two_clear_readings_a_short_step_can_cross_the_radius() {
+        let body = holder(0, 0);
+        let check = |z| {
+            keeps_clear(
+                [node(-20_000, 600_000, z), node(20_000, 600_000, z)],
+                body,
+                body.feet,
+                |p, q| {
+                    replica::kinds::solid::corners(Vec3::ZERO, Vec3::new(5_000, 5_000, 5_000), p, q)
+                        .ok()
+                },
+            )
+        };
+        // 40 mm is shorter than one ordinary read. Both ends are clear.
+        assert_eq!(check(284_800), Some(false));
+        assert_eq!(check(285_000), Some(true));
+    }
+
+    #[test]
+    fn i9422_check_relative_motion_even_at_the_last_micron_and_bound_the_turn_work() {
+        let body = holder(0, 0);
+        let check = |z, end, feet| {
+            keeps_clear(
+                [node(0, 600_000, z), node(0, 600_000, end)],
+                body,
+                Vec3::new(0, 0, feet),
+                |p, q| {
+                    replica::kinds::solid::corners(
+                        Vec3::ZERO,
+                        Vec3::new(1_000_000, 50_000, 150_000),
+                        p,
+                        q,
+                    )
+                    .ok()
+                },
+            )
+        };
+        assert_eq!(check(350_000, 350_000, 1), Some(false));
+        assert_eq!(check(350_000, 420_000, 70_000), Some(true));
+        assert_eq!(check(350_000, 430_000, 0), Some(true));
+        assert_eq!(check(430_000, 430_000, 1), Some(false));
+        assert_eq!(check(450_000, 6_850_000, 0), None);
+    }
+
+    #[test]
     fn a_load_straight_up_beside_a_body_meets_nobody_and_one_brought_across_it_does() {
         let load = Load::board();
         let beside = holder(500_000, 450_000);

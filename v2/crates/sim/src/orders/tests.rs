@@ -290,9 +290,15 @@ struct World {
     sequences: BTreeMap<Id, u64>,
 }
 
+mod pace;
+
 fn world() -> World {
+    world_on(None)
+}
+
+fn world_on(ground: Option<Id>) -> World {
     let mut mint = Minter::new(Scope([0xb7; 16]));
-    let floor = mint.mint().expect("id");
+    let floor = ground.unwrap_or_else(|| mint.mint().expect("id"));
     let corners = vec![
         [-29_000, 0, -29_000],
         [29_000, 0, -29_000],
