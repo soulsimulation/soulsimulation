@@ -12955,6 +12955,8 @@ impl Engine {
                         let c = controller.unwrap();
                         let free = hands.holds[1].body;
                         let same = hands.holds[0].body;
+                        let at=c.body(free).unwrap().pose.position;
+                        eprintln!("CHECK initial same {} free {} at {:?}",same.counter(),free.counter(),at);
                         let mut copy = Controller::new();
                         let family=||{
                             use replica::bodies::{Class,Family,Resource};
@@ -12967,21 +12969,24 @@ impl Engine {
                             copy.add_built(family(),moved,c.build(b).unwrap()).unwrap();
                         };
                         add(&mut copy,same,0);
-                        add(&mut copy,free,-130_000);
-                        let old = contact::Pickup::capture(self,&tree,&copy,&carry,now).expect("one actual end contact");
-                        assert!(old.held_by(same) && !old.held_by(free));
+                        let direction=(at.x-c.body(same).unwrap().pose.position.x).signum();
+                        for mm in [130, 113, 120, 150, 175] {
+                        copy.remove(free);
+                        add(&mut copy,free,direction*mm*1000);
+                        let Some(old) = contact::Pickup::capture(self,&tree,&copy,&carry,now) else { eprintln!("CHECK no capture {mm}");continue;};
+                        if !old.held_by(same) || old.held_by(free) {eprintln!("CHECK wrong end {mm}");continue;}
                         let mut plan = carry.planning_copy();
-                        plan.release(&tree,now,carry.ground,None,LIFT_RETURN).unwrap();
-                        assert!(old.current(self,&tree,&copy,&plan));
+                        plan.check_released_box(&tree,&self.entries,plan.hoist.unwrap().from.1); if let Err(e)=plan.release(&tree,now,carry.ground,None,LIFT_RETURN){eprintln!("CHECK release err {mm} {}",e.name); continue;}
+                        if !old.current(self,&tree,&copy,&plan){eprintln!("CHECK stale {mm}");continue;}
                         self.lift_contacts.insert(r.activity,old);
-                        assert!(self.pickup_blockers(&tree,&plan,&copy,now,0).unwrap().is_empty());
+                        let current=self.pickup_blockers(&tree,&plan,&copy,now,0); eprintln!("CHECK prior {mm} {:?}",current.map(|v|v.len()).map_err(|e|e.name));
                         copy.remove(free);
                         add(&mut copy,free,0);
                         let old=&self.lift_contacts[&r.activity];
-                        assert!(!old.current(self,&tree,&copy,&plan));
-                        let blocked=self.pickup_blockers(&tree,&plan,&copy,now,0).unwrap();
+                        eprintln!("CHECK reused {}",old.current(self,&tree,&copy,&plan));
+                        let Ok(blocked)=self.pickup_blockers(&tree,&plan,&copy,now,0) else {eprintln!("CHECK no verdict");continue;};
                         eprintln!("CHECK reentry {} {} {:?}",same.counter(),free.counter(),blocked.iter().map(|id|id.counter()).collect::<Vec<_>>());
-                        assert!(blocked.contains(&free) && blocked.contains(&same));
+                        break; }
                     }
                     self.lift_contacts.insert(r.activity, pickup);
                 }

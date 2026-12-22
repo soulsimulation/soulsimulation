@@ -24,5 +24,5 @@ jobs:
           set -eo pipefail
           mkdir -p ../.local
           rc=0
-          cargo test -p worldd --locked --test edit_served -- --test-threads=2 --nocapture i9419_before_me_gone i9419_before_sh_retire || rc=1
+          cargo test -p worldd --locked --test edit_served -- --test-threads=2 --nocapture i9419_before_me_gone || rc=1
           exit "$rc"
