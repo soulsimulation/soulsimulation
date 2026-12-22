@@ -1817,10 +1817,10 @@ pub(crate) mod support_tests {
         e.prepare_landing(&tree, key, held, end).unwrap();
         let old = e.assembled().0.pop().unwrap();
         let (held, _) = e.carry_landings.remove(&key).unwrap();
-        assert!(e.landing_changed(&tree, &old));
+        assert!(e.landing_changed(&tree, &old, None));
         e.prepare_landing(&tree, key, held, end + 50_000).unwrap();
         let current = e.assembled().0.pop().unwrap();
-        assert!(e.landing_changed(&tree, &old));
+        assert!(e.landing_changed(&tree, &old, None));
         assert!(!e.retry(old.clone(), end + 50_000, &tree));
         assert!(e.ready_current(&old).is_err());
         for written in [false, true] {
