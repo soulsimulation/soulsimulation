@@ -23,6 +23,6 @@ jobs:
         run: |
           set -eu
           status=0
-          WHICH=back cargo test --locked -p worldd --test edit_served -- --nocapture i9352_exit || status=$?
-          NAMED=1 WHICH=back cargo test --locked -p worldd --test edit_served -- --nocapture i9352_exit || status=$?
+          BARRIER=1 WHICH=back cargo test --locked -p worldd --test edit_served -- --nocapture i9352_exit || status=$?
+          FAST=1 WHICH=back cargo test --locked -p worldd --test edit_served -- --nocapture i9352_exit || status=$?
           exit "$status"

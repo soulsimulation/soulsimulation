@@ -1685,6 +1685,7 @@ impl World {
 }
 
 /// The machine's clock, in µs from the Unix epoch.
+static SEEN_TICK: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
 pub fn now() -> Micros {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -10788,7 +10789,7 @@ impl Clock {
         from
     }
 
-    fn tick(&mut self, n: i64, now: Micros) {
+    fn tick(&mut self, n: i64, now: Micros) { SEEN_TICK.store(now,std::sync::atomic::Ordering::SeqCst);
         let on = self.measures.is_some();
         let mark = || on.then(measures::steady_us);
         let mut at = [None; measures::NPHASES + 1];
@@ -11369,6 +11370,9 @@ impl Clock {
                 eprintln!("PRESENCE now={now} here={} away={} wall={}",here.len(),away.len(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros());
             }
             self.away.apply(&i, now);
+            if std::env::var_os("BARRIER").is_some() && matches!(&i,Input::Presence{away,..} if away.len()==1) {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
             self.inputs.push(i);
             told = true;
         }
@@ -13356,7 +13360,7 @@ pub fn start<S: Storage + 'static>(
                         }
                     }
                     Event::Presence(conn, rows, whole) => {
-                        eprintln!("PRESENCE received wall={} count={}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros(),rows.iter().filter(|(_,v)|*v).count());
+                        eprintln!("PRESENCE received tick={} wall={} count={}",SEEN_TICK.load(std::sync::atomic::Ordering::SeqCst),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros(),rows.iter().filter(|(_,v)|*v).count());
                         c.presence.extend(c.away.told(conn, rows, whole));
                     }
                     Event::PresenceEnded(conn) => c.presence.extend(c.away.ended(conn)),
@@ -14643,7 +14647,7 @@ pub fn serve(world: Door, mut stream: UnixStream) {
         // #5378: the gateway's word of whose clients are connected; it answers nothing.
         if let Some((rows, whole)) = crate::away::read_frame(&bytes) {
             told.store(true, SeqCst);
-            eprintln!("PRESENCE ingress wall={} current={} count={}",std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros(),now(),rows.iter().filter(|(_,v)|*v).count());
+            eprintln!("PRESENCE ingress tick={} wall={} current={} count={}",SEEN_TICK.load(std::sync::atomic::Ordering::SeqCst),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros(),now(),rows.iter().filter(|(_,v)|*v).count());
             if world.events.send(Event::Presence(n, rows, whole)).is_err() {
                 return end();
             }

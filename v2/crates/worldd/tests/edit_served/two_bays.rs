@@ -2893,6 +2893,11 @@ fn i9352_exit() {
     println!("EXIT {which} {observed}");
     match which.as_str() {
         "away" | "back" => {
+            if std::env::var_os("FAST").is_some(){
+                let shifted = step.with_extension("new");
+                std::fs::write(&shifted,((tick+1)*TICK_US-real+3_000_000).to_string()).unwrap();
+                std::fs::rename(shifted,&step).unwrap();
+            }
             presence(true);
             std::thread::sleep(Duration::from_millis(if which == "back" {
                 20
