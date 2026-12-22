@@ -4131,9 +4131,18 @@ impl Carry {
             };
             clear && bodies(q).is_subset(&first)
         };
-        let mut r = RING;
+        let measure = band[0] > 1_000_000;
+        if measure {
+            for k in fixed.near(bounds(&material)) {
+                if fixed.heights[k][1].abs_diff(band[0]) < 30_000 {
+                    eprintln!("RETURN-POSE support {:?} {:?}",fixed.heights[k],fixed.quads[k]);
+                }
+            }
+        }
+        let mut r = if measure { 1_000 } else { RING };
         while r <= far {
             for [cx, sz] in ROUND {
+                if measure && cx != -1_000_000 { continue; }
                 let d = [r * cx / 1_000_000, r * sz / 1_000_000];
                 let way = (1..=r / RING).all(|k| {
                     let s = RING * k;
@@ -4167,7 +4176,7 @@ impl Carry {
                     }
                 }
             }
-            r += RING;
+            r += if measure { 1_000 } else { RING };
         }
         Ok(found)
     }
