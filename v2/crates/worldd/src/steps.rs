@@ -4756,6 +4756,14 @@ fn up(spec: Spec, (at, q): (Vec3, Quat), feet: Vec3) -> R<Raise> {
     Raise::up(spec, at, q, feet)
 }
 
+fn fed_trace(now: Micros, line: String) {
+    use std::io::Write as _;
+    if let Some(dir)=std::env::var_os("TRACE_DIR")
+        && let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(std::path::PathBuf::from(dir).join("events.log")) {
+            writeln!(file, "{} {line}",now/1000).unwrap();
+        }
+}
+
 fn at_member(m: &Member, crew: Id, verb: Verb, params: BTreeMap<u64, Value>) -> Act {
     Act {
         id: m.intent,
@@ -5289,6 +5297,7 @@ impl Engine {
         // (#8717 part 1b). A set-down refused (a body where the part would rest) leaves the crew holding: that refusal
         // is the build's wait, asked again each pass.
         if let Some((_, why)) = given_up {
+            fed_trace(now, format!("DOWN walk {} {}",why.name, why.detail));
             act(self, c, Verb::SetDown, BTreeMap::new())?;
             if !self.carries.get(&crew).is_some_and(|k| k.lowering()) {
                 // Its landing is judged for the very pose it was asked at ([`Engine::judge_landing`]). A carrier that
@@ -5433,6 +5442,11 @@ impl Engine {
                 } else {
                     let put = BTreeMap::from([(1, plan.to_value()), (2, Value::Uint(slot))]);
                     let r = act(self, c, Verb::Put, put);
+                    if let Err(ref why) = r {
+                        if why.name != crate::assembly::SEARCHING {
+                            fed_trace(now,format!("PUT ({},{}) {} {}",actual.0.x,actual.0.z,why.name,why.detail));
+                        }
+                    } else {fed_trace(now,format!("OK ({},{})",actual.0.x,actual.0.z));}
                     let asm = self.asm.as_mut().ok_or_else(stale)?;
                     match r {
                         Ok(()) => {
@@ -5481,6 +5495,7 @@ impl Engine {
                 now,
             );
             if given_up.is_some() || up || continued {
+                fed_trace(now,format!("DOWN put {} {}",r.name,r.detail));
                 // Refused where it is, the crew holds on: a put given up may have its way clear by now, so it is asked
                 // again. Not while its landing is still being judged, which is no refusal.
                 if let Err(why) = act(self, c, Verb::SetDown, BTreeMap::new()) {
