@@ -4363,6 +4363,30 @@ mod on_its_own_floor {
     }
 
     #[test]
+    fn i9355_half_angles_stay_within_the_original_visit_count() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let board = held(&im, HIGH, false, [0, UP, 0]);
+        let fixed = Fixed::new(Vec::new());
+        let mut count = 0;
+        let places = board
+            .around_body(
+                None,
+                &fixed,
+                |_| BTreeSet::new(),
+                |_, _, _| {
+                    count += 1;
+                    false
+                },
+                4,
+                &|_| true,
+                &mut |_, _, _, _| None,
+            )
+            .unwrap();
+        assert!(places.is_empty());
+        assert_eq!(count, 16 * 20);
+    }
+
+    #[test]
     fn i9355_the_bend_reserves_only_its_remaining_legs_and_stops_at_a_changed_site() {
         use super::super::{HOIST_TICK, hoist_time, leg_distance};
         let im = import_eden::load(TWO_FLOORS).unwrap();

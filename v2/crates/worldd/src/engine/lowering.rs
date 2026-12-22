@@ -78,16 +78,7 @@ impl OffsetHolder {
     /// Linear interpolation is convex. Rounding truncates each component
     /// towards its starting value, so enclose that error all along the leg.
     pub(super) fn leg(&self, a: [i64; 2], b: [i64; 2]) -> bool {
-        let limit = sim::activity::carry::GRIP_REACH;
-        self.relative.iter().all(|p| {
-            let error = |u: i64, v: i64| if u == v { 0 } else { (u - v).signum() };
-            let dx = error(a[0], b[0]);
-            let dz = error(a[1], b[1]);
-            [a, b].iter().all(|[x, z]| {
-                let bound = |n: i64, e: i64| i128::from(n.abs().max((n + e).abs())).pow(2);
-                bound(p.x + x, dx) + bound(p.z + z, dz) <= i128::from(limit).pow(2)
-            })
-        })
+        self.relative.iter().all(|&p| leg_in_reach(p, a, b))
     }
 
     pub(super) fn can_lower(&self, d: [i64; 2], y: i64) -> bool {
@@ -121,6 +112,30 @@ impl OffsetHolder {
         sim::activity::carry::bend_times(via, d, self.start.0.y - y)?;
         (self.leg([0, 0], via) && self.leg(via, d)).then_some(via)
     }
+}
+
+fn leg_in_reach(p: Vec3, a: [i64; 2], b: [i64; 2]) -> bool {
+    let limit = i128::from(sim::activity::carry::GRIP_REACH).pow(2);
+    // A rounded sample never leaves the rectangle spanned by the endpoints.
+    // This includes an inward step from the exact radius.
+    let extent = |u: i64, v: i64| i128::from(u.abs().max(v.abs())).pow(2);
+    if extent(p.x + a[0], p.x + b[0]) + extent(p.z + a[1], p.z + b[1]) <= limit {
+        return true;
+    }
+    let dx = (a[0] - b[0]).signum();
+    let dz = (a[1] - b[1]).signum();
+    [a, b]
+        .iter()
+        .all(|[x, z]| extent(p.x + x, p.x + x + dx) + extent(p.z + z, p.z + z + dz) <= limit)
+}
+
+#[test]
+fn i9355_a_hand_exactly_at_the_limit_can_move_in_but_never_past_it() {
+    let p = Vec3::new(420_000, 0, 560_000);
+    assert!(leg_in_reach(p, [0, 0], [-50_000, -50_000]));
+    assert!(leg_in_reach(p, [-50_000, -50_000], [0, 0]));
+    assert!(!leg_in_reach(p, [-50_000, -50_000], [1, 0]));
+    assert!(!leg_in_reach(p, [0, 1], [-50_000, -50_000]));
 }
 
 /// Keep just the inputs used by the successful guard, never the
