@@ -501,6 +501,9 @@ async fn i8784_a_crew_upstairs_carries_and_sets_down_and_a_restart_sets_it_down_
     assert_eq!(slot.frame.slot,Some(sim::activity::carry::SLOT));
     let fields=im.tree.node(im.tree.handle(beam).unwrap()).unwrap().fields();
     let mut reads=0;
+    let peak=samples.iter().map(|s|sim::activity::carry::back_onto(&x,s.position,s.orientation).unwrap().0.y).max().unwrap();
+    println!("PEAK bottom={peak} floor={} slot={:?} offset={:?}",at.y,slot.frame.slot,slot.position);
+    assert!(peak>at.y);
     let mut worst=0;
     for sample in &samples{
         assert_eq!(sample.frame.node,ground);
@@ -514,7 +517,8 @@ async fn i8784_a_crew_upstairs_carries_and_sets_down_and_a_restart_sets_it_down_
             let c=x.point(Vec3::new(point[0],a.y0,point[1])).unwrap();
             worst=worst.max((other[0]-c.x).abs()).max((other[1]-c.z).abs()).max((b.y0-c.y).abs());
         }
-        if a.y0>=4_000_000{
+        if p.y==peak{
+            assert_eq!(a.y0,peak+slot.position.y);
             let [cx,cz]=[0,1].map(|i|a.ring.iter().map(|p|p[i]).sum::<i64>()/4);
             let test=[[cx-10000,cz-10000],[cx+10000,cz-10000],[cx+10000,cz+10000],[cx-10000,cz+10000]];
             let hit=|top|a.y0<top && a.y1>3_000_000 && sim::activity::carry::overlap(&test,&a.ring);
