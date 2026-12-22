@@ -316,6 +316,8 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
         }
         let end = y.hands[0].act("carry:set-down", crew, BTreeMap::new());
         assert_eq!(end.kind, 1, "{end:?}");
+        // The answer can precede the last sample and the map transfer.
+        pass(&y.w, Duration::from_secs(3));
         assert_eq!(where_is(&y.w, stock).0, Some(y.w.ground));
         return;
     }
