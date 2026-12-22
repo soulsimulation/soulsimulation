@@ -448,16 +448,21 @@ impl Engine {
         let rest = (ground, source.position, source.orientation);
         let from = load.lying((rest.1, rest.2)).ok()?;
         let t0 = recorded.map_or(holds.since, |t| t.start);
-        if let Some(t) = recorded {
-            let first = if body.parent()? == ground {
-                (t.first.position, t.first.orientation)
-            } else {
-                let (_, x) = carry::node_frame(tree, crew, ground)?;
-                carry::back_onto(&x, t.first.position, t.first.orientation).ok()?
-            };
-            if first != from {
-                return None;
+        // Compare in the frame that actually recorded the sample.
+        // A rotated floor rounds the forward transform. Inverting the
+        // rounded coordinates need not recover the local integer pose.
+        let parent = body.parent()?;
+        let written = |(p, q)| {
+            if parent == ground {
+                return Some((p, q));
             }
+            let (_, x) = carry::node_frame(tree, crew, ground)?;
+            Some((x.point(p).ok()?, x.rot.then(q).ok()?))
+        };
+        if let Some(t) = recorded
+            && written(from)? != (t.first.position, t.first.orientation)
+        {
+            return None;
         }
         let height = floor.checked_add(load.carried)?;
         let t1 = t0.checked_add(carry::hoist_time(height.checked_sub(from.0.y)?))?;
@@ -510,7 +515,9 @@ impl Engine {
         } else {
             carry::between(from, to, (t0, t1), moved.at).ok()?
         };
-        if carry.floored(low, sample).ok()? != at {
+        if written(carry.floored(low, sample).ok()?)?
+            != (body.place()?.position, body.place()?.orientation)
+        {
             return None;
         }
         Some(Hoist {
