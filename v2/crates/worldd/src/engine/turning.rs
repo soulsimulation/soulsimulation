@@ -1766,7 +1766,7 @@ pub(crate) mod support_tests {
     fn i9357_final_retirement_requires_a_verified_rest() {
         let tilt = Quat::new(929_887_697, 309_962_566, 309_962_566, 309_962_566).unwrap();
         for (q, can_land) in [(tilt, false), (Quat::IDENTITY, true)] {
-            let (mut e, tree, _, act) = board_fixture(None, 400_000, 0, 0, true);
+            let (mut e, tree, c, act) = board_fixture(None, 400_000, 0, 0, true);
             let key = act.target.unwrap();
             let mut carry = e.carries.remove(&key).unwrap();
             let requested = Some((act.id, act.soul));
@@ -1787,8 +1787,14 @@ pub(crate) mod support_tests {
             carry.hoist.as_mut().unwrap().by = requested;
             let h = carry.hoist.unwrap();
             e.answering.insert(key, act.id);
-            let rest =
-                e.retirement_rest(&Controller::new(), &tree, &mut carry, 6_050_000, None, true);
+            // With all three bodies missing from the controller the old
+            // fixture has no proof. With the real bodies it is a clear,
+            // low beam in the open and only the tilt prevents landing.
+            assert!(
+                e.retirement_rest(&Controller::new(), &tree, &mut carry, 6_050_000, None, true)
+                    .is_none()
+            );
+            let rest = e.retirement_rest(&c, &tree, &mut carry, 6_050_000, None, true);
             assert_eq!(rest.map(|r| r.0), can_land.then_some([0, 0]));
             if !can_land {
                 assert_eq!(carry.hoist.unwrap().at, h.at);
