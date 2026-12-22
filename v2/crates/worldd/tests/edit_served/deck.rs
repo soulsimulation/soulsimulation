@@ -2544,7 +2544,17 @@ fn i9404_pickup() {
             println!("PUT {} {} {}", world_tick(&k.w), got.kind, got.reason);
         }
     }
-    audit9404(&k.w, c, j);
+    pass(&k.w, Duration::from_secs(8));
+    println!("SETTLED {}",world_tick(&k.w));
+    if std::env::var_os("FINISH").is_some() {
+        let got=k.put(2,c,"j2",Some(&high));
+        println!("FINISH {} {} {}",world_tick(&k.w),got.kind,got.reason);
+    } else {
+        let got=k.hands[2].act("activity:leave",c,BTreeMap::new());
+        println!("QUIT {} {} {}",world_tick(&k.w),got.kind,got.reason);
+    }
+    pass(&k.w,Duration::from_secs(4));
+    audit9404(&k.w,c,j);
 }
 fn audit9404(w: &Seeded, c: Id, j: Id) {
     let by=body_of(w,w.souls[4]);

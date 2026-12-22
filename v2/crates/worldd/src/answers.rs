@@ -10289,6 +10289,7 @@ impl Clock {
         self.carry_follows
             .retain(|&(a, f), (order, led, .., place)| {
                 let open = b.orders.open(f).is_some_and(|o| o.intent == *order);
+                eprintln!("DEPTH OWN {} {} {} {} {} {} {} {} {} {:?} {:?}",now/50000,a.counter(),f.counter(),order.counter(),led.walk.counter(),led.front.counter(),open,place[0],place[1],b.orders.ended(f).map(|e|(e.0.counter(),e.1)),b.orders.open(f).map(|o|o.sequence));
                 // Stopped early in a turn, its place has swung further from it than a follower keeps up with.
                 let unreached = [skills::close::NO_WAY, skills::close::LOST_PLACE];
                 if !open
