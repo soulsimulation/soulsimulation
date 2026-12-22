@@ -5024,3 +5024,15 @@ fn i9306_a_table_balances_on_its_actual_contact_patches() {
         table.rotate_left(1);
     }
 }
+
+#[test]
+fn i9351_a_release_across_starts_here_and_finishes_at_the_actual_transfer() {
+    let from = (Vec3::new(0, 650_000, 0), Quat::IDENTITY);
+    let to = (Vec3::new(0, 102_000, 600_000), Quat::IDENTITY);
+    let sample = |end, t| super::across_then_down(from, to, (100, end), t).unwrap();
+    assert_eq!(sample(200, 100), from);
+    assert_eq!(sample(200, 120).0.y, from.0.y);
+    assert_eq!(sample(200, 180).0.z, to.0.z);
+    assert_eq!(sample(200, 200), to);
+    assert_eq!(sample(100, 100), to);
+}
