@@ -1667,7 +1667,12 @@ fn i9385_rail_on_holders() {
     use replica::effects::{Body, Change, read_id};
     use replica::world_model::show;
     let bodies: Vec<_> = y.hands.iter().map(|h| body_of(w, h.soul)).collect();
-    let permits = std::env::var("LEAVE").as_deref() == Ok("yes");
+    let permits = std::env::var("LEAVE").as_deref() != Ok("no");
+    let ask_tick = if std::env::var("LEAVE").as_deref() == Ok("early") {
+        1500
+    } else {
+        1600
+    };
     let after: u64 = std::env::var("MOVE").unwrap().parse().unwrap();
     let mut moved = false;
     let mut asked = None;
@@ -1716,7 +1721,7 @@ fn i9385_rail_on_holders() {
             );
             moved = true;
         }
-        if permits && asked.is_none() && world_tick(w) > 1600 {
+        if permits && asked.is_none() && world_tick(w) > ask_tick {
             asked = Some(world_tick(w));
             y.hands[0].send("activity:leave", parent, BTreeMap::new());
             eprintln!(
@@ -1754,6 +1759,7 @@ fn i9385_rail_on_holders() {
     let mut positions = BTreeMap::new();
     let mut carrier = stock;
     let mut riders = BTreeMap::new();
+    let mut replies = 0;
     for row in logged_all(w) {
         if let Some(Value::Array(rows)) = row.rest.get(&answers::ANSWERED) {
             for entry in rows {
@@ -1769,6 +1775,9 @@ fn i9385_rail_on_holders() {
                         && let Some(Value::Bytes(b)) = f.get(&4)
                     {
                         let got = read_answer(&decode(b).unwrap().value);
+                        if i == 0 && asked.is_some() && got.kind != 3 {
+                            replies += 1;
+                        }
                         eprintln!(
                             "CHECK answer {i} {} {} {} {}",
                             h.sequence, got.kind, got.reason, got.detail
@@ -1873,7 +1882,9 @@ fn i9385_rail_on_holders() {
         (on, at) == (Some(site), Some(slot))
     );
     if permits {
+        eprintln!("CHECK leave terminals {replies}");
         if tree_members(w, parent) == Some(2) {
+            assert_eq!(replies, 1);
             let answer = socket_end(&mut y.hands[0].s);
             assert_eq!(answer.kind, 1);
         }

@@ -27,9 +27,9 @@ jobs:
           set -eo pipefail
           mkdir -p ../.local
           rc=0
-          for scenario in '450 positive no 810 2400 0' '450 positive no 1300 2400 0' '450 positive no 1700 2400 0' '450 positive yes 1700 2400 0' 'control both no 1700 2400 0' 'control both yes 1700 2400 0' '450 positive no 1700 600 0' '450 positive yes 1700 600 0' '450 positive no 1700 200 -1000' '450 positive no 1700 200 1000'; do
-            read -r CLEAR_AT END LEAVE MOVE DX DZ <<< "$scenario"
-            export CLEAR_AT END LEAVE MOVE DX DZ
+          for scenario in '450 positive no 9000 no' '450 positive yes 9000 no' '450 positive early 9000 no' '450 positive early 9000 yes' '450 positive no 9000 yes' '450 positive yes 9000 yes' 'control both no 9000 yes' 'control both yes 9000 yes' '450 negative no 9000 yes' '450 positive yes 1700 no' '450 positive yes 1700 yes'; do
+            read -r CLEAR_AT END LEAVE MOVE ALTERNATE <<< "$scenario"
+            export CLEAR_AT END LEAVE MOVE ALTERNATE DX=2400 DZ=0
             echo "TRIAL rail $scenario"
             SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served i9385_rail -- --nocapture || rc=1
           done

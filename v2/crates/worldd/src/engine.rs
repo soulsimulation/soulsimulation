@@ -6264,92 +6264,11 @@ impl Engine {
                             now,
                         },
                     );
-                    if !in_way.is_empty() {
-                        let planned = carry.planning_copy();
-                        thread_local! { static COUNT:std::cell::Cell<usize>=const{std::cell::Cell::new(0)}; }
-                        if COUNT.with(|n| {
-                            n.set(n.get() + 1);
-                            n.get() < 3
-                        }) {
-                            let crew = self.reaches(&tree, c, slots, activity);
-                            let fixed = Fixed::of(&tree, ground).unwrap();
-                            let places = carry_room::PlacesNow {
-                                points: &*points,
-                                now,
-                            };
-                            let bodies = |q: &sim::activity::carry::Quad| {
-                                under(c, &tree, (ground, level), q, &[], places)
-                            };
-                            let rests = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
-                                crate::setdown::landing_blockers(
-                                    &tree,
-                                    (&self.entries, now),
-                                    c,
-                                    ground,
-                                    q,
-                                    band,
-                                )
-                                .is_ok_and(|v| v.is_empty())
-                            };
-                            let small = planned.near_asides(&fixed, bodies, rests, 16).unwrap();
-                            let all = planned
-                                .clear_asides(None, &fixed, bodies, rests, 2048)
-                                .unwrap();
-                            let mut reasons = BTreeMap::new();
-                            let mut admitted = vec![];
-                            let landing = planned.landing(f, k).unwrap();
-                            for &d in &all {
-                                let mut plan = planned.planning_copy();
-                                let check = (|| -> R<()> {
-                                    plan.set_down_by(
-                                        &tree,
-                                        now,
-                                        ground,
-                                        (f, k),
-                                        Some((a.id, a.soul)),
-                                        transfer,
-                                        d,
-                                    )?;
-                                    let h = plan.hoist.as_ref().unwrap();
-                                    let across = Vec3::new(h.to.0.x, h.from.0.y, h.to.0.z);
-                                    for p in [h.from, (across, h.from.1), h.to] {
-                                        crate::assembly::out_of_reach(&crew, p)?;
-                                    }
-                                    Ok(())
-                                })();
-                                match check {
-                                    Ok(()) => {
-                                        let target = landing.map(|[x, z]| [x + d[0], z + d[1]]);
-                                        let clear = under(
-                                            c,
-                                            &tree,
-                                            (ground, level),
-                                            &target,
-                                            &holders,
-                                            places,
-                                        )
-                                        .is_empty();
-                                        admitted.push((d, clear));
-                                    }
-                                    Err(e) => *reasons.entry(e.name).or_insert(0) += 1,
-                                }
-                            }
-                            eprintln!(
-                                "CHECK alternatives {now} near {near} hands {} holders {} first {:?} candidates {} admitted {} {:?} reasons {reasons:?}",
-                                crew.len(),
-                                holders.len(),
-                                small,
-                                all.len(),
-                                admitted.len(),
-                                admitted
-                            );
-                            eprintln!(
-                                "CHECK landing {now} {:?} from {:?} to {:?}",
-                                planned.landing(f, k).unwrap(),
-                                f,
-                                k
-                            );
-                        }
+                    let landing = carry.landing(f, k)?;
+                    let trial = !in_way.is_empty()
+                        && self.judges
+                        && std::env::var("ALTERNATE").as_deref() == Ok("yes");
+                    if !in_way.is_empty() && !trial {
                         return Err(refusal(
                             replica::edit::BURIES,
                             format!(
@@ -6367,15 +6286,20 @@ impl Engine {
                     // before the load goes down, the crew holding it meanwhile, and refused by the guard's rule if so.
                     let planned = carry.planning_copy();
                     let mut shift = [0, 0];
-                    let mut judged = self.judge_landing(&tree, &planned, now, |p, t| {
-                        p.set_down(t, now, ground, f, k, Some(by), transfer)
-                            .map(|_| ())
-                    });
-                    if near
-                        && self.judges
-                        && judged
-                            .as_ref()
-                            .is_err_and(|r| r.name == sim::activity::carry::UNBALANCED)
+                    let mut judged = if trial {
+                        Err(refusal(replica::edit::BURIES, "landing occupied"))
+                    } else {
+                        self.judge_landing(&tree, &planned, now, |p, t| {
+                            p.set_down(t, now, ground, f, k, Some(by), transfer)
+                                .map(|_| ())
+                        })
+                    };
+                    if self.judges
+                        && (trial
+                            || (near
+                                && judged
+                                    .as_ref()
+                                    .is_err_and(|r| r.name == sim::activity::carry::UNBALANCED)))
                     {
                         let crew = self.reaches(&tree, c, slots, activity);
                         let fixed = Fixed::of(&tree, ground).ok();
@@ -6405,6 +6329,19 @@ impl Engine {
                                 .near_asides(&fixed, bodies, rests, PROBE_PLACES)
                                 .unwrap_or_default()
                             {
+                                if trial {
+                                    let shifted = landing.map(|[x, z]| [x + d[0], z + d[1]]);
+                                    if !bodies(&shifted).is_empty() {
+                                        continue;
+                                    }
+                                    if self
+                                        .unjudged
+                                        .get(&activity)
+                                        .is_some_and(|n| *n >= PROBE_TRIES)
+                                    {
+                                        continue;
+                                    }
+                                }
                                 let choice = self.judge_landing(&tree, &planned, now, |p, t| {
                                     p.set_down_by(t, now, ground, (f, k), Some(by), transfer, d)?;
                                     let h = p.hoist.as_ref().ok_or_else(|| {
@@ -6418,6 +6355,21 @@ impl Engine {
                                     }
                                     Ok(())
                                 });
+                                if trial {
+                                    thread_local! {static COUNT:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
+                                    if COUNT.with(|n| {
+                                        n.set(n.get() + 1);
+                                        n.get() <= 20
+                                    }) {
+                                        let state = match &choice {
+                                            Ok(Judged::Pending) => "pending",
+                                            Ok(Judged::Clear) => "clear",
+                                            Ok(Judged::Refused(_)) => "refused",
+                                            Err(r) => r.name,
+                                        };
+                                        eprintln!("CHECK candidate {now} {d:?} {state}");
+                                    }
+                                }
                                 if matches!(choice, Ok(Judged::Pending | Judged::Clear)) {
                                     shift = d;
                                     judged = choice;
@@ -6426,6 +6378,12 @@ impl Engine {
                             }
                         }
                         if shift == [0, 0] {
+                            if trial {
+                                return Err(refusal(
+                                    replica::edit::BURIES,
+                                    "alternate unavailable",
+                                ));
+                            }
                             return Err(refusal(
                                 sim::activity::carry::UNBALANCED,
                                 "the load would tip here. The crew is holding it and will try again when the ground below is clear.",
