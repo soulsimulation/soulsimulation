@@ -5385,7 +5385,7 @@ fn askew_straight_step() {
         Fixed, Hoist, Load, Phase,
         room::{Ask, walk_clear},
     };
-    let pin = |x, z| {
+    let pin = |x: i64, z: i64| {
         [
             [x - 100, z - 100],
             [x + 100, z - 100],
