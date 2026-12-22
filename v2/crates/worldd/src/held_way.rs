@@ -513,6 +513,7 @@ mod tests {
         let to = (Vec3::new(0, floor, 600 * MM), Quat::IDENTITY);
         let loose = grips.map(free);
         let feed = |apart| Feed::<()> {
+            load: None,
             most: 5_000 * MM,
             half_length: 500 * MM,
             place: 0,
