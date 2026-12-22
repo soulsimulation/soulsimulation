@@ -576,7 +576,7 @@ impl Engine {
     pub(crate) fn member_steps_said(
         &mut self,
         live: &Tree,
-        c: &mut Controller,
+        b: &mut crate::bodies::Bodies,
         places: &[(Id, Id, Id, Id, Vec3, replica::pose::Quat)],
         walked: &[(Id, Id)],
         joins: &BTreeMap<(Id, Id), Id>,
@@ -601,7 +601,16 @@ impl Engine {
                     body,
                     &BTreeMap::from([(CREW_WALK, activity.to_value())]),
                 );
-                self.walked(live, c, body, join, now, true, Some((node, point)), heading);
+                self.walked(
+                    live,
+                    &mut b.runner.controller,
+                    body,
+                    join,
+                    now,
+                    true,
+                    Some((node, point)),
+                    heading,
+                );
                 if let Some(w) = self.leave_walks.get(&activity)
                     && w.waypoint == Some(point)
                     && w.owner.2 == join
@@ -609,6 +618,7 @@ impl Engine {
                     && (leg.front, leg.walk, leg.goal) == (body, join, Some(point))
                 {
                     leg.departure = Some(w.intent);
+                    b.departure_started(key, join, point, w.intent);
                 }
             }
             if let Err(r) = self.member_walk_said(live, key, (soul, join), (node, point), now) {
@@ -5483,25 +5493,25 @@ impl Engine {
             .led
             .iter()
             .filter_map(|(&crew, &leg)| {
-                let id = leg.departure?;
+                let leave = leg.departure?;
                 let exact = leg
                     .goal
-                    .is_some_and(|p| b.walking_to(crew, leg.front, leg.walk, p));
-                (!exact || !open(id) || !self.departure_current(tree, b, crew, leg, now))
-                    .then_some((crew, leg, exact))
+                    .is_some_and(|p| b.walking_for((crew, leg.front), leg.walk, p, leave));
+                (!exact || !open(leave) || !self.departure_current(tree, b, crew, leg, now))
+                    .then_some(crew)
             })
             .collect();
-        for (crew, leg, exact) in stale {
+        for crew in stale {
             self.led.remove(&crew);
-            if exact {
-                b.retain_place_walks(|a, body, join| {
-                    (a, body, join) != (crew, leg.front, Some(leg.walk))
-                });
-            }
-            // Never keep the grant through a corner. Retain the checked path
-            // and its original time limit for the next waypoint. The existing
-            // pending pass discards invalidated inputs and the expired path.
         }
+        // Even when a landing already removed its leader, the old place
+        // walk must end before motion. A new walk starts with no such tag.
+        b.retain_departures(|a, body, join, goal, leave| {
+            self.led.get(&a).is_some_and(|leg| {
+                (leg.front, leg.walk, leg.goal, leg.departure)
+                    == (body, join, Some(goal), Some(leave))
+            })
+        });
     }
 
     pub(crate) fn still_leading(&self, crew: Id, leg: super::Led) -> bool {
