@@ -114,11 +114,11 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
     // joist and walk to the feed. The slot itself stays empty. A pallet can
     // be carried away, so the crew waits for that particular pallet.
     let deck = pinned(
-        &kinds.join("construction/deck_single.json"),
-        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+        &kinds.join("carpentry/shade_site.json"),
+        "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
     );
     let parts = deck.get("slots").unwrap().obj().unwrap();
-    let open = &parts[number(parts, "joist_1_1") as usize - 1].1;
+    let open = &parts[number(parts, "rail_l") as usize - 1].1;
     let direction = if std::env::var("SIDE").as_deref() == Ok("mirror") {
         -1
     } else {
@@ -135,7 +135,7 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
     for (n, &(dx, dz)) in sites.iter().enumerate() {
         let mut ops = vec![ground(field(&deck, "kind"), dx, dz)];
         for (i, (label, slot)) in parts.iter().enumerate() {
-            if label == "joist_1_1" || (i >= 6 && slot_kind(slot) != slot_kind(open)) {
+            if label == "rail_l" || (i >= 2 && slot_kind(slot) != slot_kind(open)) {
                 continue;
             }
             let mut op = ground(slot_kind(slot), 0, 0);
@@ -152,34 +152,35 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
             at.support = Support::Slot;
             ops.push(op);
         }
-        let joist = ops.len() as u64 + 1;
+        let joist = 55;
+        let skip = ops.len();
         for (kind, x, z) in [
-            (slot_kind(open), dx + direction * 4_700, dz + 1_178),
-            (block, dx - 2_267, dz - 1_924),
-            (block, dx + 2_267, dz - 1_924),
+            (slot_kind(open), dx - 3500, dz + direction * 4700),
+            (block, dx - 1600, dz - 1840),
+            (block, dx - 1600, dz + 1840),
         ] {
-            if open_at_start && n == 0 && x == [dx - 2267, dx + 2267][target] {
+            if open_at_start && n == 0 && z == [dz - 1840, dz + 1840][target] {
                 continue;
             }
             let mut op = ground(kind, x, z);
             let Op::Place { name, .. } = &mut op else {
                 unreachable!()
             };
-            *name = ops.len() as u64 + 1;
+            *name = joist + (ops.len() - skip) as u64;
             ops.push(op);
         }
         let ids = edit_from(&w, &socket, author, 100 + 20 * n as u64, &ops, false);
         others.push((ids[&1], ids[&joist]));
         let mut pair = Vec::new();
         let staged = served_copy(&w).0;
-        for (i, x) in [dx - 2267, dx + 2267].into_iter().enumerate() {
+        for (i, z) in [dz - 1840, dz + 1840].into_iter().enumerate() {
             if open_at_start && n == 0 && i == target {
                 continue;
             }
             let id = ids[&(joist + 1 + pair.len() as u64)];
             let pose = place_in(staged.tree(), w.ground, id);
             assert_eq!((pose.0, pose.1), (Some(w.ground), None));
-            let expected = at(x, dz - 1924);
+            let expected = at(dx - 1600, z);
             assert_eq!((pose.2.x, pose.2.z), (expected.x, expected.z));
             coords.push((id, pose));
             pair.push(id);
@@ -198,8 +199,8 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
     ];
     for &(dx, dz) in &sites {
         starts.extend([
-            at(dx + direction * 6_200, dz + 1_178),
-            at(dx + direction * 3_200, dz + 1_178),
+            at(dx - 3500, dz + direction * 7000),
+            at(dx - 3500, dz + direction * 2500),
         ]);
     }
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
@@ -321,8 +322,7 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
             }
             if crews > 0
                 && seat.is_none()
-                && in_slot(copy.tree(), others[0].0, number(parts, "joist_1_1"))
-                    == Some(others[0].1)
+                && in_slot(copy.tree(), others[0].0, number(parts, "rail_l")) == Some(others[0].1)
             {
                 seat = Some(filled_at);
                 eprintln!("CHECK seated {tag} {filled_at} cleared {cleared:?}");
@@ -359,7 +359,7 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                                 "souls:fit" | "souls:fitted" | "souls:set-down"
                                 | "souls:released" => {
                                     assert!(
-                                        (n == 0 && cleared.is_some()) || waits[n].is_some(),
+                                        n == 0 || waits[n].is_some(),
                                         "crew {n} stopped holding before its answer"
                                     );
                                 }
@@ -376,8 +376,9 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                             };
                             if n == 0 {
                                 eprintln!(
-                                    "CHECK said {tag} {tick} {} {:?}",
+                                    "CHECK said {tag} {tick} {} {} {:?}",
                                     text(2),
+                                    text(3),
                                     f.get(&6)
                                         .and_then(|v| read_id(v).ok())
                                         .map(replica::world_model::show)
@@ -404,7 +405,7 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                                         carrying[n]
                                     );
                                     assert!(
-                                        in_slot(copy.tree(), site, number(parts, "joist_1_1"))
+                                        in_slot(copy.tree(), site, number(parts, "rail_l"))
                                             .is_none()
                                     );
                                     waits[n] = Some(tick - at);

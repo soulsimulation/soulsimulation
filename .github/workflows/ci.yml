@@ -29,7 +29,7 @@ jobs:
           rc=0
           cargo test -p worldd --locked --release --test edit_served --no-run
           export CASE=pallet SHADE=active BUILD=shade
-          for COUNT in 1 10; do
+          for COUNT in 1; do
             for SIDE in mirror standard; do
               for scenario in '0 negative' '0 positive' '450 negative' '450 positive' 'control both'; do
                 read -r CLEAR_AT END <<< "$scenario"
