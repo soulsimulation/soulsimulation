@@ -643,3 +643,98 @@ fn i7793_both_carriers_face_their_holds_on_returning_a_beam() {
     assert_eq!(joints_at(&y.w, beam), 0);
     super::member_variants::held_turn(&y.w, beam, crew);
 }
+
+fn probe(leave: bool) {
+    let mut y = Yard::built(if leave { "probe-out" } else { "probe-in" });
+    let (mut view, _) = served_copy(&y.w);
+    let cursor = logged_all(&y.w).len();
+    let (beam, crew, ks) = y.in_hands(1);
+    let asked = world_tick(&y.w);
+    if leave {
+        for k in &ks {
+            y.hands[*k].send("activity:leave", y.apart, BTreeMap::new());
+        }
+    }
+    pass(&y.w, Duration::from_secs(8));
+    let log = logged_all(&y.w);
+    let mut last = String::new();
+    let mut worst = 0;
+    let mut bad = 0;
+    let mut tick = 0;
+    for (i, row) in log.iter().enumerate().skip(cursor) {
+        if !row.effects.is_empty() {
+            view.apply(row).unwrap();
+        }
+        if let Some(Value::Uint(t)) = row.rest.get(&answers::TICK) {
+            tick = *t;
+        }
+        if log
+            .get(i + 1)
+            .is_some_and(|r| r.rest.get(&answers::TICK) == Some(&Value::Uint(tick)))
+        {
+            continue;
+        }
+        let tree = view.tree();
+        let Some(held) = worldd::engine::holds_on(tree, crew) else {
+            continue;
+        };
+        if held.load != beam {
+            continue;
+        }
+        let part = tree.node(tree.handle(beam).unwrap()).unwrap();
+        if part.parent() != Some(crew) {
+            continue;
+        }
+        let slot = part.place().unwrap();
+        let frame = tree
+            .node(tree.handle(crew).unwrap())
+            .unwrap()
+            .place()
+            .unwrap();
+        for k in &ks {
+            let id = y.bodies[*k];
+            let (at, bt) = last_row_in(&log[..=i], id).unwrap();
+            let Some(g) = held.of(id) else {
+                continue;
+            };
+            let grip = g.middle();
+            let local = slot
+                .position
+                .plus(slot.orientation.rotate(grip).unwrap())
+                .unwrap();
+            let target = frame
+                .position
+                .plus(frame.orientation.rotate(local).unwrap())
+                .unwrap();
+            let d = target.minus(at).unwrap();
+            let reach = (i128::from(d.x).pow(2) + i128::from(d.z).pow(2)).isqrt();
+            if last != held.phase
+                || (reach > 700000 && bad < 4)
+                || (reach > worst && reach > 700000 && worst + 10000 < reach)
+                || tick == asked
+            {
+                println!(
+                    "9340 leave={leave} asked={asked} tick={tick} body={} last={bt} phase={} reach={reach} at={at:?} grip={target:?} frame={:?} part={:?}",
+                    show(id),
+                    held.phase,
+                    frame.position,
+                    slot.position
+                );
+            }
+            if reach > 700000 {
+                bad += 1;
+            }
+            worst = worst.max(reach);
+        }
+        last = held.phase.to_string();
+    }
+    println!("9340 leave={leave} max={worst} bad={bad}");
+}
+#[test]
+fn i9340_probe_stay() {
+    probe(false)
+}
+#[test]
+fn i9340_probe_leave() {
+    probe(true)
+}
