@@ -27,8 +27,8 @@ jobs:
           set -eo pipefail
           mkdir -p ../.local
           rc=0
-          for label in fresh memo;do
-            if [[ "$label" == fresh ]]; then unset I9376; else export I9376=1; fi
+          for label in verify;do
+            if [[ "$label" == fresh ]]; then unset I9376; else export VERIFY9376=1 I9376=1; fi
             cargo test -p worldd --locked --release --test edit_served --no-run
             for scenario in 'shade fixed 0 active control' 'shade fixed 1 active control' 'shade fixed 10 active control' 'shade fixed 1 idle control' 'shade fixed 10 idle control' 'shade pallet 1 active control' 'shade pallet 10 active control' 'shade pallet 1 idle control' 'shade pallet 10 idle control' 'rack fixed 1 active control' 'rack fixed 10 active control' 'shade fixed 1 idle 25' 'shade fixed 10 idle 360' 'shade fixed 1 idle 25 yes' 'shade fixed 10 idle 360 yes' 'shade fixed 1 idle 25 no 50' 'shade fixed 10 idle 360 no 100' 'shade fixed 1 idle 25 no 100'; do
               read -r BUILD CASE COUNT SHADE CLEAR_AT LEAVE RESTORE <<< "$scenario"
