@@ -4246,6 +4246,18 @@ impl Engine {
     /// still speak in one and leave it: each started one takes its members' role claims again through `c`.
     /// The things on a course are handed to `slots` with the courses the log left them (#3603).
     pub fn restore(&mut self, live: &Tree, c: &mut Controller, slots: &mut Slots) -> R<()> {
+        // Diagnostic only. Supply a different boot input for one holder
+        // before claims are restored, without touching the grip record.
+        let owner=c.ids().find(|id|id.counter()==2 && c.body(*id).unwrap().pose.position==Vec3::new(70782000,0,-22822000));
+        if let Some(id)=owner {
+            let mut person=*c.body(id).unwrap();
+            let build=c.build(id).unwrap();
+            let kind=c.claims(id).unwrap().family().clone();
+            person.pose.position.x-=100000;
+            assert!(c.remove(id));
+            c.add_built(kind,person,build).unwrap();
+            eprintln!("CHECK deeper {:?}",person.pose.position);
+        }
         let kinds = self.kinds.clone();
         self.activities =
             Activities::restore(self.header.clone(), self.rules.clone(), kinds, live, c)?;
