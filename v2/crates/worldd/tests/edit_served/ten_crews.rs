@@ -237,18 +237,82 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
             && cleared.is_none()
             && lifted[0].is_some_and(|a| world_tick(&w) - a >= delay)
         {
-            assert!(waits[0].is_none(), "already answered");
-            let action = Op::Remove {
-                node: Ref::Node(blocks[0][1]),
-            };
+            assert!(waits.iter().all(Option::is_none));
             let before = world_tick(&w);
-            place_from(&w, &socket, author, 10_000, &[action]);
-            cleared = Some(world_tick(&w));
-            eprintln!(
-                "CHECK remove {tag} {before} {cleared:?} lift {:?}",
-                lifted[0]
-            );
-            assert!(served_copy(&w).0.tree().handle(blocks[0][1]).is_none());
+            let (live, _) = served_copy(&w);
+            for (n, &(_, part)) in others.iter().enumerate() {
+                let carry = carrying[n].unwrap();
+                assert_eq!(place_in(live.tree(), w.ground, part).0, Some(carry));
+                eprintln!(
+                    "CHECK pending {n} {} lift {} request {before}",
+                    replica::world_model::show(carry),
+                    lifted[n].unwrap()
+                );
+            }
+            for (i, hand) in hands[5..].iter_mut().enumerate() {
+                hand.send("activity:leave", builds[i / 2], BTreeMap::new());
+            }
+            let mut answers = vec![None; crews * 2];
+            let clock = clock_of(&w.dir).unwrap();
+            while world_since(&w, before) < Duration::from_secs(60) {
+                pass(&w, Duration::from_millis(50));
+                let now = world_tick(&w);
+                for (i, hand) in hands[5..].iter().enumerate() {
+                    let key = (encode(&hand.soul.to_value()).unwrap(), hand.sequence);
+                    if answers[i].is_none() && clock.lock().unwrap().answered.contains(&key) {
+                        answers[i] = Some(now - before);
+                    }
+                }
+                if answers.iter().all(Option::is_some) {
+                    break;
+                }
+            }
+            eprintln!("CHECK leave {} elapsed {:?}", world_tick(&w), answers);
+            assert!(answers.iter().all(Option::is_some));
+            for hand in &mut hands[5..] {
+                let got = socket_end(&mut hand.s);
+                assert_eq!(got.kind, 1, "leave result {got:?}");
+            }
+            let resting = || {
+                let (live, _) = served_copy(&w);
+                let t = live.tree();
+                others
+                    .iter()
+                    .enumerate()
+                    .map(|(n, &(site, part))| {
+                        for id in blocks[n] {
+                            assert!(t.handle(id).is_some());
+                        }
+                        for id in [builds[n], carrying[n].unwrap()] {
+                            if let Some(h) = t.handle(id) {
+                                let fields = t.node(h).unwrap().fields();
+                                assert!(
+                                    replica::activity::Node::from_fields(fields)
+                                        .unwrap()
+                                        .members
+                                        .is_empty()
+                                );
+                                assert!(
+                                    fields
+                                        .get(&sim::activity::F_MEMBER_WAIT)
+                                        .is_none_or(|v| matches!(v,Value::Map(m) if m.is_empty()))
+                                );
+                            }
+                        }
+                        assert!(in_slot(t, site, number(parts, "joist_1_1")).is_none());
+                        let (parent, slot, at) = place_in(t, w.ground, part);
+                        assert_eq!(parent, Some(w.ground));
+                        assert_eq!(slot, None);
+                        at
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let first = resting();
+            pass(&w, Duration::from_secs(5));
+            assert_eq!(first, resting());
+            eprintln!("CHECK stable {crews} at {}", world_tick(&w));
+            cleared = Some(before);
+            break;
         }
         pass(&w, Duration::from_millis(500));
         let mut tail = Vec::new();
@@ -467,7 +531,7 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
         spread(&health, "ticks")
     );
     if clear_at.is_some() {
-        assert!(seat.is_some(), "did not seat after removal");
+        assert!(cleared.is_some(), "did not reach request");
     }
     Figures {
         turns,

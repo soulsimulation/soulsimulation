@@ -1618,6 +1618,9 @@ impl Engine {
                 self.build_wait(&mut tree, a, None, now);
             }
         }
+        if let Some(a) = self.asm.as_ref() {
+            a.volume_report(now);
+        }
         true
     }
 
