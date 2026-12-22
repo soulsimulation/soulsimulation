@@ -1894,6 +1894,24 @@ impl Engine {
         if let Some(place) = clear.filter(|_| !up) {
             return Ok(vec![place]);
         }
+        if up || now / 50_000 % 100 == 0 {
+            let show = replica::world_model::show;
+            let pos = c.body(on).map(|m| m.pose.position);
+            let sheet = tree
+                .handle(stock)
+                .and_then(|h| tree.node(h))
+                .and_then(|n| n.place())
+                .map(|p| p.position);
+            let stood = on_floor_of(tree, stock, foot(on).into_iter()).is_some();
+            eprintln!(
+                "CHECK under {} {} crew {} part {} point {sheet:?} body {} pos {pos:?} stood {stood} up {up}",
+                now / 50_000,
+                show(parent),
+                show(crew),
+                show(stock),
+                show(on)
+            );
+        }
         let refusal = match on_floor_of(tree, stock, foot(on).into_iter()) {
             Some(_) => sim::structure::on_part(tree, stock, on, false),
             None => part_blocked(tree, &self.closed, on, stock),

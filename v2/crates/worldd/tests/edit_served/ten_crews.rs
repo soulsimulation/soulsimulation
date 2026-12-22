@@ -285,28 +285,36 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
     eprintln!("CHECK zero {from}");
     let mut departed = false;
     let mut waiting_bar = vec![];
-    while world_since(&w, from) < Duration::from_secs(300) {
-        if supplied == "walk" && !departed && world_tick(&w) - from >= 3000 {
+    let limit = if supplied == "shared" { 900 } else { 600 };
+    while world_since(&w, from) < Duration::from_secs(limit) {
+        if supplied != "shared" && !departed && world_tick(&w) - from >= 3000 {
             departed = true;
-            let start = body_at(&w, bodies[6]);
-            let got = hands[6].act("activity:leave", builds[0], BTreeMap::new());
-            eprintln!(
-                "CHECK leave {} {} kind {} old {start:?}",
-                world_tick(&w),
-                show(bodies[6]),
-                got.kind
-            );
-            if got.kind == 1 {
-                hands[6].walk_to(w.ground, at(-8_000, -8_000));
-                let got = socket_end(&mut hands[6].s);
-                let end = body_at(&w, bodies[6]);
+            for i in [6usize, 5] {
+                let start = body_at(&w, bodies[i]);
+                let got = hands[i].act("activity:leave", builds[0], BTreeMap::new());
                 eprintln!(
-                    "CHECK walked {} {} kind {} end {end:?} moved {}",
+                    "CHECK leave {} {} kind {} old {start:?}",
                     world_tick(&w),
-                    show(bodies[6]),
-                    got.kind,
-                    flat(start, end)
+                    show(bodies[i]),
+                    got.kind
                 );
+                assert_eq!(got.kind, 1);
+            }
+            if supplied == "clear" {
+                for i in [6usize, 5] {
+                    let start = body_at(&w, bodies[i]);
+                    hands[i].walk_to(w.ground, at(9_000 + (i as i64 - 5) * 1_500, -9_000));
+                    let got = socket_end(&mut hands[i].s);
+                    let end = body_at(&w, bodies[i]);
+                    eprintln!(
+                        "CHECK walked {} {} kind {} end {end:?} moved {}",
+                        world_tick(&w),
+                        show(bodies[i]),
+                        got.kind,
+                        flat(start, end)
+                    );
+                    assert_eq!(got.kind, 1);
+                }
             }
         }
         if let Some(delay) = clear_at
@@ -354,24 +362,26 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                     }
                 }
                 let at = *t as i64 - from;
-                if matches!(
-                    at,
-                    908 | 929
-                        | 931
-                        | 935
-                        | 952
-                        | 1300
-                        | 1900
-                        | 2200
-                        | 2500
-                        | 2643
-                        | 2683
-                        | 2785
-                        | 3000
-                        | 3332
-                        | 4581
-                        | 5830
-                ) {
+                if at % 1200 == 0
+                    || matches!(
+                        at,
+                        908 | 929
+                            | 931
+                            | 935
+                            | 952
+                            | 1300
+                            | 1900
+                            | 2200
+                            | 2500
+                            | 2643
+                            | 2683
+                            | 2785
+                            | 3000
+                            | 3332
+                            | 4581
+                            | 5830
+                    )
+                {
                     eprintln!(
                         "CHECK positions {at} {:?}",
                         positions
@@ -401,6 +411,9 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
             if occupied != waiting_state {
                 eprintln!("CHECK waiting {now} {occupied:?}");
                 waiting_state = occupied;
+            }
+            if matches!(now, 6000 | 12000 | 17990) {
+                eprintln!("CHECK state {now} rack {filled:?} other {waiting_state:?}");
             }
             if now <= 3000 {
                 waiting_bar = waiting_state.clone();
@@ -488,6 +501,7 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                                 _ => String::new(),
                             };
                             if n == 0 {
+                                eprintln!("CHECK reason {} {} {}", tick - from, text(2), text(3));
                                 eprintln!(
                                     "CHECK said {tag} {tick} {} {:?}",
                                     text(2),
