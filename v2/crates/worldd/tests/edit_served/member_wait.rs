@@ -83,6 +83,17 @@ fn a_set_down_refused_for_a_body_is_the_builds_wait_until_the_body_goes() {
     waits("member-wait-fixed-refused", Some((Blocker::Fixed, clear)));
 }
 
+#[test]
+fn i9366_the_other_build_and_its_member_see_the_refusal() {
+    let clear = waits("member-wait-clear-second", None);
+    for tag in [
+        "member-wait-fixed-refused-second",
+        "member-wait-fixed-refused-second-busy",
+    ] {
+        waits(tag, Some((Blocker::Fixed, clear)));
+    }
+}
+
 /// #8717 part 1b, a carrier asks to leave while that set-down is refused: its crew says the same reason, the leave is
 /// answered once the body has gone and the part rests, and the place is not passed over.
 #[test]
@@ -420,6 +431,8 @@ fn wait_of(f: &BTreeMap<u64, Value>) -> Wait {
 pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     use std::fs;
     let blocker = blocked_by.map(|b| b.0);
+    let second = tag.contains("-refused-second");
+    let busy = tag.ends_with("-busy");
     let other_end = tag == "member-wait-other-end";
     let search = tag == "member-wait-search";
     let d = scratch(tag);
@@ -470,7 +483,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     let w = seed_entries(
         &d,
         &testworld::generate(1, 0).unwrap().text,
-        6,
+        if second { 7 } else { 6 },
         (x / 1000 - 4, z / 1000 - 5),
         Some(&entries),
     );
@@ -653,6 +666,22 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         *name = target + 2;
         ops.push(apple);
     }
+    if second {
+        let mut other = ground(field(&plan, "kind"), -14500, -7000);
+        let Op::Place { name, .. } = &mut other else {
+            unreachable!()
+        };
+        *name = 400;
+        ops.push(other);
+    }
+    if busy {
+        let mut fruit = ground("eden:apple", 2400, 2300);
+        let Op::Place { name, .. } = &mut fruit else {
+            unreachable!()
+        };
+        *name = 401;
+        ops.push(fruit);
+    }
     let ids = place(&w, &socket, author, &ops);
     let site = ids[&1];
     let stock = ids[&(target + 1)];
@@ -741,6 +770,25 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         assert_eq!(got.kind, 1, "SETUP: {got:?}");
         assert_eq!(where_is(&w, apple).0, Some(stranger), "SETUP: in its hand");
     }
+    if busy {
+        let got = stranger_hand.act("eden:take", ids[&401], BTreeMap::new());
+        assert_eq!(got.kind, 1, "{got:?}");
+        assert_eq!(where_is(&w, ids[&401]).0, Some(stranger));
+    }
+    let other = if second {
+        let mut spare = Hand::new(&socket, &w, w.souls[6]);
+        let pin = pinned_activity(&w, "mars:carry_activity");
+        let got = spare.act("activity:propose", ids[&400], BTreeMap::from([(1, pin)]));
+        assert_eq!(got.kind, 1, "{got:?}");
+        let activity = created_by(&w, &got.entries, "mars:carry_activity@");
+        for member in [&mut spare, &mut stranger_hand] {
+            let got = member.act("activity:join", activity, BTreeMap::new());
+            assert_eq!(got.kind, 1, "{got:?}");
+        }
+        Some(activity)
+    } else {
+        None
+    };
     let stood = body_at(&w, stranger);
     if own {
         std::mem::swap(&mut stranger_hand, &mut crew[3]);
@@ -1567,6 +1615,53 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                         "said once, not on every pass: {said:?}"
                     );
                     assert_eq!(body_at(&w, stranger), stood, "the body was not moved");
+                    if let Some(other) = other {
+                        let mut viewer = super::closed_links::Client::new(
+                            &socket,
+                            Actor::Soul(stranger_hand.soul),
+                        );
+                        let tick = world_tick(&w);
+                        let seq = stranger_hand.sequence;
+                        pass(&w, Duration::from_secs(45));
+                        let records = {
+                            viewer.sync();
+                            viewer.records()
+                        };
+                        let wait = |id: Id| {
+                            records.values().flatten().find_map(|r| {
+                                let Value::Map(m) = decode(r).ok()?.value else {
+                                    return None;
+                                };
+                                if m.get(&1)? != &id.to_value() {
+                                    return None;
+                                }
+                                let Value::Map(f) = m.get(&6)? else {
+                                    return None;
+                                };
+                                let Value::Map(wait) = f.get(&F_MEMBER_WAIT)? else {
+                                    return None;
+                                };
+                                (!wait.is_empty()).then(|| wait_of(wait))
+                            })
+                        };
+                        eprintln!(
+                            "CHECK other busy={busy} since {tick} now {} worker {} own {:?} other {:?} slot {:?} moved {}",
+                            world_tick(&w),
+                            replica::world_model::show(stranger),
+                            wait(other),
+                            wait(parent),
+                            where_is(&w, stock).0.map(replica::world_model::show),
+                            flat(body_at(&w, stranger), stood)
+                        );
+                        assert_eq!(wait(parent).as_ref(), Some(&now));
+                        assert!(wait(other).is_some());
+                        assert_eq!(body_at(&w, stranger), stood);
+                        assert_eq!(stranger_hand.sequence, seq);
+                        assert_ne!(where_is(&w, stock).0, Some(w.ground));
+                        if busy {
+                            assert_eq!(where_is(&w, ids[&401]).0, Some(stranger));
+                        }
+                    }
                     let leaver = tag.ends_with("-leave");
                     if leaver {
                         let before = logged_all(&w).len();
@@ -1608,6 +1703,14 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                         );
                         pass(&w, Duration::from_millis(250));
                         decided = decided.or_else(&passed_over);
+                    }
+                    if second {
+                        eprintln!(
+                            "CHECK clear busy={busy} by voluntary walk after {} ticks moved {} reason {:?}",
+                            world_tick(&w) - from,
+                            flat(body_at(&w, stranger), stood),
+                            decided
+                        );
                     }
                     assert_eq!(decided.is_none(), leaver, "{tag}: {decided:?}");
                     eprintln!(
