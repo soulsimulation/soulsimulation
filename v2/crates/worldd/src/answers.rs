@@ -2798,13 +2798,26 @@ fn outside_lowering(
     let tree = preview.tree();
     for carry in active {
         let h = carry.hoist.ok_or_else(blocked)?;
-        let frame = tree.handle(carry.ground).ok_or_else(blocked)?;
+        let ground = tree.handle(carry.ground).ok_or_else(blocked)?;
+        let floor = tree.node(ground).ok_or_else(blocked)?;
+        // Interior floor frames coincide with their building. The
+        // scene reads its other children too, including the solids of
+        // another storey that project through this one.
+        let frame =
+            if replica::world_model::plain(floor.kind().as_str()) == sim::ground::scene::FLOOR {
+                floor
+                    .parent()
+                    .and_then(|id| tree.handle(id))
+                    .ok_or_else(blocked)?
+            } else {
+                ground
+            };
         let (ring, [bottom, top]) = outline_at(&carry.load, h.at, 0).map_err(|_| blocked())?;
         for id in &changed {
             let Some(root) = tree.handle(*id) else {
                 continue;
             };
-            // A changed subtree on another floor, or one lifted into
+            // A changed subtree outside the scene, or one lifted into
             // a hand, does not enter this ground's fixed geometry.
             let mut at = Some(root);
             while let Some(n) = at {
@@ -2820,7 +2833,7 @@ fn outside_lowering(
                     .and_then(|n| n.parent())
                     .and_then(|p| tree.handle(p));
             }
-            if at.is_none() || root == frame {
+            if at.is_none() || root == ground {
                 continue;
             }
             let boxes = solids_under(tree, root, frame).map_err(|_| blocked())?;

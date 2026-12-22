@@ -3172,6 +3172,12 @@ impl Carry {
         let Some(h) = self.hoist.filter(|h| h.phase != Phase::Lift) else {
             return refuse("carry.landing-state", "no lowering track");
         };
+        // h.to and h.rest are in the same work frame, even if the
+        // activity node publishes samples in its parent's frame. Never
+        // apply a correction across unmatched frames.
+        if h.rest.0 != self.ground {
+            return refuse("carry.landing-state", "the lowering floor changed");
+        }
         let Some(floor) = h.clock.ground else {
             return refuse("carry.landing-state", "no lowering floor");
         };

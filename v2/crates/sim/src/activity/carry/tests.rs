@@ -4352,6 +4352,43 @@ mod on_its_own_floor {
         assert_eq!(h.transfer, Some(transfer));
     }
 
+    /// A lift cut short reverses from an intermediate height. On
+    /// another storey an old support is a height above that floor,
+    /// never a height above the origin of the building.
+    #[test]
+    fn i9351_an_interrupted_lift_reverses_to_its_own_storey() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let ground = im.nodes[HIGH];
+        let fixed = Fixed::of(&im.tree, ground).unwrap();
+        let mut board = held(&im, HIGH, true, [3 * M, UP, 3 * M]);
+        let (_, p, q) = board.track.pop().unwrap();
+        let under = Vec3::new(3 * M, UP + 300_000, 3 * M);
+        let rest = board.load.resting(under, q).unwrap();
+        let from = board.load.lying(rest).unwrap();
+        board.back = true;
+        board
+            .take_up(0, from, (p, q), 2 * M, (ground, rest.0, rest.1), true)
+            .unwrap();
+        board.hoist.as_mut().unwrap().at.0.y = UP + 600_000;
+        board
+            .release(&im.tree, 300_000, ground, None, "souls:partner-left")
+            .unwrap();
+        assert_eq!(board.descent_change(&fixed).unwrap(), 0);
+        let shift = board.descent_change(&Fixed::new(vec![])).unwrap();
+        assert_eq!(shift, -300_000);
+        let at = board.hoist.unwrap().at;
+        assert!(board.adjust_descent(350_000, Ok(shift)));
+        let h = board.hoist.unwrap();
+        assert_eq!(h.from, at);
+        assert_eq!(h.rest.0, ground);
+        assert_eq!(board.low(h.to).unwrap(), UP);
+        assert_eq!(
+            board.load.resting(Vec3::new(3 * M, UP, 3 * M), q).unwrap(),
+            (h.rest.1, h.rest.2)
+        );
+        board.hoist.as_mut().unwrap().rest.0 = im.nodes[LOW];
+        assert!(board.descent_change(&fixed).is_err());
+    }
     /// A low barrier can cut across the way beside when a lift is broken
     /// off. Later on the very same lift the board passes above it.
     #[test]
