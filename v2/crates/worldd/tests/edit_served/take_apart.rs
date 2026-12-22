@@ -21,6 +21,7 @@ struct Yard {
     author: (Id, Actor),
     edits: u64,
     obstruction: Option<(Id, Id)>,
+    post: Option<Op>,
 }
 
 fn at(dx: i64, dz: i64) -> Vec3 {
@@ -113,7 +114,7 @@ impl Yard {
             entries.join("humanoid.json"),
         )
         .unwrap();
-        if blocked {
+        if blocked || matches!(before, BeforeJoining::CoveredPile) {
             std::fs::copy(kinds.join("seating/stool.json"), entries.join("stool.json")).unwrap();
         }
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
@@ -127,7 +128,11 @@ impl Yard {
         let author = creator(0xe3);
         static_creator(&w, author.0);
         let socket = d.join("s");
-        let s = serve_clocked(&w, &socket);
+        let s = if std::env::var_os("LATE_CHECK").is_some() {
+            serve_clocked_env(&w, &socket, &[("LATE_CHECK", "1")])
+        } else {
+            serve_clocked(&w, &socket)
+        };
         s.line("listening ", 120);
         let (_, rules) = served_copy(&w);
         let bay = on_ground(
@@ -320,7 +325,16 @@ impl Yard {
                 false,
             );
         }
+        let post = obstruction.map(|_| {
+            on_ground(
+                &w,
+                &rules,
+                "eden:stool",
+                ((x + 4575) * 1000, (z + 1885) * 1000),
+            )
+        });
         Yard {
+            post,
             w,
             socket,
             _s: s,
@@ -500,6 +514,89 @@ impl Yard {
                 replica::effects::Actor::Soul(self.hands[k].soul)
             );
             assert_eq!(socket_read(&mut self.hands[k].s).kind, 3);
+        }
+        if let Some(post) = self.post.take() {
+            let late = std::env::var_os("LATE_CHECK").is_some();
+            self.edits += 100;
+            let got = super::member_bay::try_edit_from(
+                &self.w,
+                &self.socket,
+                self.author,
+                self.edits,
+                &[post],
+                true,
+            );
+            let lead = who(&self.w, crew)[0];
+            println!(
+                "STOOL now={} {:?} body={} feet={:?}",
+                world_tick(&self.w),
+                got,
+                show(lead),
+                body_at(&self.w, lead)
+            );
+            if late {
+                assert_eq!(got.kind, 1);
+                let blocker = got.names[&1];
+                pass(&self.w, Duration::from_secs(13));
+                println!(
+                    "STOOL waited {} {:?} pending {}",
+                    world_tick(&self.w),
+                    body_at(&self.w, lead),
+                    pending_member_leave_answers(served_copy(&self.w).0.tree()).len()
+                );
+                assert_eq!(
+                    pending_member_leave_answers(served_copy(&self.w).0.tree()).len(),
+                    ks.len()
+                );
+                let after = logged_all(&self.w);
+                let mut reasons = Vec::new();
+                for part in &after[cursor..] {
+                    for e in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+                        if e.name.as_str() == "souls:member-waiting"
+                            && e.fields.get(&1) == Some(&crew.to_value())
+                        {
+                            let get = |n| match e.fields.get(&n) {
+                                Some(Value::Bytes(b)) => String::from_utf8_lossy(b).to_string(),
+                                _ => String::new(),
+                            };
+                            reasons.push(get(2));
+                            println!(
+                                "WHY {:?} {} {}",
+                                part.rest.get(&answers::TICK),
+                                get(2),
+                                get(3)
+                            );
+                        }
+                    }
+                }
+                assert!(reasons.iter().any(|r| r == "member.leave-held"));
+                let mut n = 0;
+                for part in &after[cursor..] {
+                    if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+                        for (_, pose, _) in rows
+                            .iter()
+                            .filter_map(worldd::bodies::read_row)
+                            .filter(|(id, _, _)| *id == lead)
+                        {
+                            n += 1;
+                            assert!(
+                                pose.position.x + 280000 <= 69575000 - 180000,
+                                "body enters stool {:?}",
+                                pose.position
+                            );
+                        }
+                    }
+                }
+                println!("WHY body rows {n}");
+                assert!(n > 0);
+                self.edit(Op::Remove {
+                    node: Ref::Node(blocker),
+                });
+                println!("WHY removed {}", world_tick(&self.w));
+            } else {
+                assert_eq!(got.reason, "edit.would-bury");
+                assert!(got.names.is_empty());
+            }
         }
         if restart {
             let tick = world_tick(&self.w);
@@ -1284,4 +1381,24 @@ fn i9379_a_pair_waits_then_returns_the_rail_from_the_other_side() {
 #[test]
 fn i9379_a_restart_during_the_leave_lands_the_rail_on_both_posts() {
     rail_trial("rail-restart", true, true)
+}
+
+#[test]
+fn i9340_route_probe() {
+    let mut y = Yard::prepare("probe-taken", BeforeJoining::CoveredPile);
+    let (beam, crew, ks) = y.in_hands(0);
+    let block = y.covered(beam, crew);
+    println!(
+        "PROBE block {:?}, crew {:?} now {} {}",
+        where_is(&y.w, block),
+        where_is(&y.w, crew),
+        world_tick(&y.w),
+        y.seen()
+    );
+    y.leave(&ks, crew, beam, false);
+    println!(
+        "PROBE rest {:?} tick {}",
+        where_is(&y.w, beam),
+        world_tick(&y.w)
+    );
 }

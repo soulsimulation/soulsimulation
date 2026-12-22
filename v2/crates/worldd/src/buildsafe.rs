@@ -1562,6 +1562,14 @@ pub fn moving(bodies: &Bodies) -> Vec<Who> {
         else {
             continue;
         };
+        if (187000000..187900000).contains(&runner.now) {
+            eprintln!(
+                "LEAVE-ROUTE edit {} {} current {:?} next {x} {z}",
+                runner.now,
+                replica::world_model::show(b.id),
+                b.pose.position
+            );
+        }
         let y = if node == b.pose.frame.node {
             b.pose.position.y
         } else {

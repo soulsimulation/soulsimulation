@@ -5683,6 +5683,11 @@ impl Engine {
         }
         state.grips = grips;
         let in_flight = walking.contains(&(crew, m.body));
+        eprintln!(
+            "LEAVE-ROUTE sample {now} goal {:?} front {front:?} back {back:?} led {:?} walk {in_flight}",
+            state.goal,
+            self.led.get(&crew).map(|l| l.goal)
+        );
         if let Some((to, behind)) = state.goal {
             let way = self
                 .lay_ways
@@ -5762,6 +5767,7 @@ impl Engine {
             now,
         ) {
             Ok(()) => {
+                eprintln!("LEAVE-ROUTE direct {now}");
                 self.leave_walks.remove(&crew);
                 self.lay_ways.remove(&crew);
                 return Ok(None);
@@ -5804,6 +5810,10 @@ impl Engine {
         let offset = Vec3::new(dx, 0, dz);
         let to = front.plus(offset).map_err(|_| wait())?;
         let behind = back.plus(offset).map_err(|_| wait())?;
+        eprintln!(
+            "LEAVE-ROUTE ask {now} crew {} {front:?} {back:?} to {to:?} {behind:?} why {refused:?}",
+            show(crew)
+        );
         self.ask_lay_way(tree, c, crew, (front, back), (to, behind))?;
         let state = self.leave_walks.get_mut(&crew).unwrap();
         state.goal = Some((to, behind));
