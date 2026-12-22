@@ -741,8 +741,8 @@ pub(crate) mod support_tests {
         .expect("the carry kind")
     }
 
-    fn header(root: Id) -> Header {
-        let kinds = [ACTIVITY, BOARD, WALKER]
+    fn header(root: Id, ground_kind: &str) -> Header {
+        let kinds = [ACTIVITY, BOARD, WALKER, ground_kind]
             .iter()
             .map(|k| Value::Text(n(k)))
             .collect();
@@ -851,7 +851,7 @@ pub(crate) mod support_tests {
         rules.kinds.insert(BOARD.into(), kind("thing"));
         rules.kinds.insert(WALKER.into(), kind("family"));
         rules.souls.extend(souls.iter().copied());
-        let header = header(root);
+        let header = header(root, &gk);
         let feet = [
             Vec3::new(1_500_000, 0, z),
             Vec3::new(-1_500_000, 0, z),
