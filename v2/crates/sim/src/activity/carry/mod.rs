@@ -2196,62 +2196,113 @@ fn sweep_met(path: &[Xz], fixed: &Fixed, load: &Load, span: i64) -> R<Result<u64
 /// than it is: where that meets something its own outline is asked ([`askew`], #6034), no corner of it more than a quarter
 /// of a [`SWEEP_STEP`] from where it was asked before.
 pub fn way(fixed: &Fixed, load: &Load, from: (Xz, Xz), to: (Xz, Xz), but: &[Quad]) -> R<()> {
-    let real = load;
-    let (load, band) = load.as_held()?;
+    let (plan, band) = load.as_held()?;
     let moved = |a: Xz, b: Xz| len([b[0] - a[0], b[1] - a[1]]);
     let far = moved(from.0, to.0).max(moved(from.1, to.1));
     let n = far.div_euclid(SWEEP_STEP) + 1;
-    let between = |a: Xz, b: Xz, k: i64| {
-        let d = scale([b[0] - a[0], b[1] - a[1]], k, n);
-        [a[0] + d[0], a[1] + d[1]]
-    };
-    for k in 1..=n {
-        let q = outline(between(from.0, to.0, k), between(from.1, to.1, k), &load);
-        let Some((f, span)) = fixed.hit_span(&q, band, but) else {
-            continue;
+    let at = |k, count| {
+        let between = |a: Xz, b: Xz| {
+            let d = scale([b[0] - a[0], b[1] - a[1]], k, count);
+            [a[0] + d[0], a[1] + d[1]]
         };
-        let blocked =
-            |q: &Quad, f, span| refuse("carry-load-blocked", met_words("load", q, band, f, span));
-        // Its corner swings further than its carriers walk, by as much as it is further from the middle than they are.
-        let reach = len([real.half.x, real.half.z]);
-        let half = len([from.0[0] - from.1[0], from.0[1] - from.1[1]]).max(2) / 2;
-        let more = 4 * (1 + reach.div_euclid(half));
-        for j in 1..=more {
-            let i = (k - 1) * more + j;
-            let at = |a: Xz, b: Xz| {
-                let d = scale([b[0] - a[0], b[1] - a[1]], i, n * more);
-                [a[0] + d[0], a[1] + d[1]]
-            };
-            let Some(own) = askew(real, at(from.0, to.0), at(from.1, to.1))? else {
-                return blocked(&q, f, span);
-            };
-            if let Some((f, span)) = fixed.hit_span(&own, band, but) {
-                return blocked(&own, f, span);
-            }
+        (between(from.0, to.0), between(from.1, to.1))
+    };
+    // Keep the first bounds refusal as the answer when a closer check cannot be made.
+    let hit = (1..=n).find_map(|k| {
+        let (a, b) = at(k, n);
+        let q = outline(a, b, &plan);
+        fixed.hit_span(&q, band, but).map(|(f, span)| (q, f, span))
+    });
+    if hit.is_none() && but.is_empty() {
+        return Ok(());
+    }
+    let blocked = || match hit {
+        Some((q, f, span)) => refuse("carry-load-blocked", met_words("load", &q, band, f, span)),
+        None => refuse(
+            "carry-load-blocked",
+            "the carried outline cannot be checked safely",
+        ),
+    };
+    if !askew(load, &plan) {
+        return if hit.is_some() { blocked() } else { Ok(()) };
+    }
+
+    // Check the entire way, including intervals whose last bounds sample was clear.
+    // At most this many extra samples per interval and per request. A carrier moves
+    // at most d in an interval. From the nearer endpoint it moves at most half
+    // that, so the two ends together can shorten the span by at most d. Allow
+    // another 6 µm for rounding both points at both ends of that comparison.
+    const PER_INTERVAL: i64 = 64;
+    const TOTAL: i64 = 4096;
+    const CORNER: i64 = SWEEP_STEP / 4;
+    if n > TOTAL {
+        return blocked();
+    }
+    let d = far / n + 1;
+    let reach = len([load.half.x, load.half.z]) + 1;
+    let mut left = TOTAL;
+    let mut allowed = but.to_vec();
+    let mut last: Option<Quad> = None;
+    let mut start = from;
+    for k in 1..=n {
+        let end = at(k, n);
+        let span = moved(start.0, start.1).min(moved(end.0, end.1)) - d - 6;
+        if span <= 0 {
+            return blocked();
         }
+        // Corner travel is at most translation plus radius times angular travel.
+        // The relative velocity of the ends is at most twice the faster end's.
+        let travel = i128::from(d)
+            + (2 * i128::from(reach) * i128::from(d) + i128::from(span) - 1) / i128::from(span);
+        let count = 1 + travel / i128::from(CORNER - 500);
+        if count > i128::from(PER_INTERVAL.min(left)) {
+            return blocked();
+        }
+        let count = count as i64;
+        left -= count;
+        for j in (if k == 1 { 0 } else { 1 })..=count {
+            let (a, b) = at((k - 1) * count + j, n * count);
+            let q = own_outline(load, a, b)?;
+            // Include the actual rounded yaw, not just its ideal interpolation.
+            if last.is_some_and(|p| p.into_iter().zip(q).any(|(a, b)| moved(a, b) >= CORNER)) {
+                return blocked();
+            }
+            if let Some((f, span)) = fixed.hit_span(&q, band, &allowed) {
+                return refuse("carry-load-blocked", met_words("load", &q, band, f, span));
+            }
+            // The first separated sample spends an initial overlap exception.
+            allowed.retain(|f| overlap(&q, f));
+            last = Some(q);
+        }
+        start = end;
     }
     Ok(())
 }
 
-/// The own outline ([`level_outline`]) of a load held askew, its node between `front` and `back` (#6034). None for one
-/// that lies along or across that line, whose bounds are its outline, and for one turned off level.
-fn askew(load: &Load, front: Xz, back: Xz) -> R<Option<Quad>> {
-    let (held, _) = load.as_held()?;
+/// Only a level load held diagonally can use a tighter rectangle.
+fn askew(load: &Load, held: &Load) -> bool {
+    let [_, qx, _, qz] = load.turn.parts();
     let h = load.half;
     let lies = |x: i64, z: i64| (held.half_length - x).abs() + (held.half_width - z).abs() <= 2;
-    if lies(h.x, h.z) || lies(h.z, h.x) {
-        return Ok(None);
-    }
-    let on = |p: Xz| Vec3::new(p[0], 0, p[1]);
-    level_outline(load, Carry::pose_at(on(front), on(back), load.carried)?)
+    qx == 0 && qz == 0 && !lies(h.x, h.z) && !lies(h.z, h.x)
 }
 
-/// The outline a carry's step reads of `load` with its node between `front` and `back`: its own when it is held askew
-/// ([`askew`]), else its bounds as it is held ([`Load::as_held`]).
+fn own_outline(load: &Load, front: Xz, back: Xz) -> R<Quad> {
+    let on = |p: Xz| Vec3::new(p[0], 0, p[1]);
+    let pose = Carry::pose_at(on(front), on(back), load.carried)?;
+    match level_outline(load, pose)? {
+        Some(q) => Ok(q),
+        None => refuse("carry-load-blocked", "the carried outline is off level"),
+    }
+}
+
+/// The outline a carry's step reads between the two ends.
 pub(crate) fn held_outline(load: &Load, front: Xz, back: Xz) -> R<Quad> {
-    match askew(load, front, back)? {
-        Some(own) => Ok(own),
-        None => Ok(outline(front, back, &load.as_held()?.0)),
+    let (held, _) = load.as_held()?;
+    if askew(load, &held) {
+        own_outline(load, front, back)
+    } else {
+        Ok(outline(front, back, &held))
     }
 }
 

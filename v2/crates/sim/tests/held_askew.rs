@@ -154,3 +154,77 @@ fn a_load_that_lies_square_is_judged_by_its_bounds() {
         }
     }
 }
+
+fn small_post([x, z]: [i64; 2]) -> Quad {
+    [
+        [x - 100, z - 100],
+        [x + 100, z - 100],
+        [x + 100, z + 100],
+        [x - 100, z + 100],
+    ]
+}
+
+fn slant(width: i64) -> Load {
+    Load {
+        turn: Quat::from_yaw_mdeg(45_000).unwrap(),
+        half: Vec3::new(M, 20_000, width),
+        ..Load::board()
+    }
+}
+
+/// The thin edge meets a pin before the first bounds sample. That sample
+/// is clear. A second post meets only the wider bounds at the final sample.
+#[test]
+fn an_earlier_interval_is_checked_even_when_its_last_pose_is_clear() {
+    let load = slant(1_000);
+    let a = ends([0, 0], M, 0);
+    let b = ends([0, 96_000], M, 0);
+    let plan = load.as_held().unwrap().0;
+    let [x, z] = *own(&load, a).iter().max_by_key(|p| p[0]).unwrap();
+    let pin = small_post([x - 800, z + 24_000]);
+    let wide = small_post([x - 800, plan.half_width + 70_000]);
+    let fixed = Fixed::new(vec![pin, wide]);
+    let e = on((a, b), 1, 2);
+    assert!(fixed.hits(&own(&load, a)).is_empty());
+    assert!(fixed.hits(&outline(e.0, e.1, &plan)).is_empty());
+    assert_eq!(fixed.hits(&outline(b.0, b.1, &plan)), [wide]);
+    assert_eq!(fixed.hits(&own(&load, on((a, b), 1, 4))), [pin]);
+    assert!(way(&Fixed::new(vec![wide]), &load, a, b, &[]).is_ok());
+    assert_eq!(
+        way(&fixed, &load, a, b, &[]).unwrap_err().name,
+        "carry-load-blocked"
+    );
+}
+
+/// The diagonal between both horizontal and vertical holds clears the post.
+/// Re-entering the post after that clearance spends an exception twice.
+#[test]
+fn a_turn_cannot_leave_and_reenter_an_initial_contact() {
+    let load = slant(100_000);
+    let a = ends([0, 0], M, -45_000);
+    let b = ends([0, 0], M, 45_000);
+    let post = small_post([78_000, 78_000]);
+    let fixed = Fixed::new(vec![post]);
+    let middle = on((a, b), 1, 2);
+    assert_eq!(fixed.hits(&own(&load, a)), [post]);
+    assert!(fixed.hits(&own(&load, middle)).is_empty());
+    assert_eq!(fixed.hits(&own(&load, b)), [post]);
+    assert!(way(&fixed, &load, a, middle, &[post]).is_ok());
+    assert_eq!(
+        way(&fixed, &load, a, b, &[post]).unwrap_err().name,
+        "carry-load-blocked"
+    );
+}
+
+#[test]
+fn nearly_coincident_carriers_keep_the_bounds_refusal() {
+    let load = slant(100_000);
+    let post = small_post([490_000, 490_000]);
+    let fixed = Fixed::new(vec![post]);
+    let a = ends([0, 0], 1, 0);
+    let b = ends([0, 0], 2, 0);
+    assert_eq!(
+        way(&fixed, &load, a, b, &[]).unwrap_err().name,
+        "carry-load-blocked"
+    );
+}
