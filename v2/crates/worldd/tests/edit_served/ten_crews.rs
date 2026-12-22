@@ -168,7 +168,12 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
             *name = ops.len() as u64 + 1;
             ops.push(op);
         }
-        if supplied == "nearby" {
+        if matches!(supplied.as_str(), "nearby" | "common" | "west") {
+            let (dx, dz) = match supplied.as_str() {
+                "common" => (0, 5500),
+                "west" => (-10000, 0),
+                _ => (dx, dz),
+            };
             for (label, sx, sz, yaw) in staging(parts, &root, true) {
                 if !label.starts_with("sheet_") {
                     continue;
@@ -285,9 +290,12 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
     eprintln!("CHECK zero {from}");
     let mut departed = false;
     let mut waiting_bar = vec![];
-    let limit = if supplied == "shared" { 900 } else { 600 };
+    let limit = 900;
     while world_since(&w, from) < Duration::from_secs(limit) {
-        if supplied != "shared" && !departed && world_tick(&w) - from >= 3000 {
+        if matches!(supplied.as_str(), "leave" | "clear")
+            && !departed
+            && world_tick(&w) - from >= 3000
+        {
             departed = true;
             for i in [6usize, 5] {
                 let start = body_at(&w, bodies[i]);
@@ -420,7 +428,12 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                 at_bar = filled.clone();
             }
             if seen != filled {
-                eprintln!("CHECK slots {now} {filled:?}");
+                let using: Vec<_> = filled
+                    .iter()
+                    .filter(|k| **k >= 12)
+                    .map(|k| (*k, show(in_slot(copy.tree(), ids[&1], *k).unwrap())))
+                    .collect();
+                eprintln!("CHECK slots {now} {filled:?} {using:?}");
                 seen = filled;
             }
             if done.is_none()
