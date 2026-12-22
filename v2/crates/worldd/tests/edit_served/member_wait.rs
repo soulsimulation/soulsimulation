@@ -2322,7 +2322,14 @@ pub(super) fn station_kept(
     };
     let until = |what: &str, secs: u64, done: &mut dyn FnMut() -> bool| {
         let from = world_tick(w);
+        let deadline = std::time::Instant::now() + Duration::from_secs(600);
         while !done() {
+            if again {
+                assert!(
+                    clock_of(&w.dir).is_some() && std::time::Instant::now() < deadline,
+                    "{tag}: clock stalled waiting for {what}"
+                );
+            }
             assert!(
                 world_since(w, from) < Duration::from_secs(secs),
                 "{tag}: {what}: {} filled, {:?}",
@@ -2388,32 +2395,39 @@ pub(super) fn station_kept(
         }
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
         let off = Vec3::new((x - 10_000) * 1000, 0, (z - 7_500) * 1000);
-        let mut spare = again.then(|| {
+        let second = if again {
             let mut hand = Hand::new(&b.socket, w, w.souls[5]);
             hand.walk_to(w.ground, other);
             assert_eq!(socket_end(&mut hand.s).kind, 1);
             let at = body_at(w, body_of(w, hand.soul));
             assert!(flat(at, other) < 60_000, "expected {other:?}, got {at:?}");
-            hand
-        });
-        b.opener.walk_to(w.ground, off);
-        assert_eq!(socket_end(&mut b.opener.s).kind, 1);
-        if let Some(hand) = spare.take() {
-            let second = body_of(w, hand.soul);
             let seq = hand.sequence;
+            let opener_seq = b.opener.sequence;
             let tick = world_tick(w);
             drop((hand, b._server, b.opener, b._crew));
             CLOCKS.lock().unwrap().remove(&w.dir);
             CLOCKED.lock().unwrap().remove(&b.socket);
-            let since = logged_all(w).len();
-            b._server = super::deck_kinds::member_part::restart_on_time(w, tick);
+            let socket = w.dir.with_file_name("r");
+            b._server = serve_clocked(w, &socket);
             b._server.line("listening ", 120);
-            let mut next = Hand::new(&w.dir.with_file_name("r"), w, w.souls[5]);
+            pass(w, Duration::from_millis(100));
+            assert!(world_tick(w) > tick);
+            assert_eq!(tree_members(w, parent), Some(4));
+            b.opener = Hand::new(&socket, w, w.souls[4]);
+            b.opener.sequence = opener_seq;
+            let mut next = Hand::new(&socket, w, w.souls[5]);
             next.sequence = seq;
+            Some(next)
+        } else {
+            None
+        };
+        b.opener.walk_to(w.ground, off);
+        assert_eq!(socket_end(&mut b.opener.s).kind, 1);
+        if let Some(mut hand) = second {
+            let second = body_of(w, hand.soul);
+            let since = logged_all(w).len();
             until("second occupant", 45, &mut || {
-                waits_since(w, since, parent)
-                    .iter()
-                    .any(|(_, s)| s.tested == Some(1) && s.body == Some(second))
+                said_on(w, parent).is_some_and(|s| s.tested == Some(1) && s.body == Some(second))
             });
             assert!(
                 !waits_since(w, since, parent)
@@ -2421,8 +2435,8 @@ pub(super) fn station_kept(
                     .any(|(_, s)| s.body == Some(by))
             );
             assert_eq!(filled(), slots.len() - 1);
-            next.walk_to(w.ground, Vec3::new(off.x, 0, off.z + 2_000_000));
-            assert_eq!(socket_end(&mut next.s).kind, 1);
+            hand.walk_to(w.ground, Vec3::new(off.x, 0, off.z + 2_000_000));
+            assert_eq!(socket_end(&mut hand.s).kind, 1);
         }
         let still = stool_in(w);
         if near {
