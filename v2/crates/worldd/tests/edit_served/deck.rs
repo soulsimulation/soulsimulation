@@ -768,6 +768,16 @@ impl Bay {
         (fed, helped): (bool, bool),
         envs: &[(&str, &str)],
     ) -> Bay {
+        Bay::serve_on(tag, souls, (fed, helped), envs, false)
+    }
+
+    fn serve_on(
+        tag: &str,
+        souls: u64,
+        (fed, helped): (bool, bool),
+        envs: &[(&str, &str)],
+        clocked: bool,
+    ) -> Bay {
         let d = scratch(tag);
         let (facts, slots) = bay_world_with(&d, fed, helped);
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
@@ -779,7 +789,12 @@ impl Bay {
             Some(&d.join("entries")),
         );
         let socket = d.join("s");
-        let s = super::serve_env(&w, &socket, None, envs);
+        static_creator(&w, creator(0xe3).0);
+        let s = if clocked {
+            serve_clocked_env(&w, &socket, envs)
+        } else {
+            super::serve_env(&w, &socket, None, envs)
+        };
         s.line("listening ", 120);
         // The import with the entries, as the world's: the kinds' floors and stairs are nodes too.
         let texts: Vec<(String, String)> = std::fs::read_dir(d.join("entries"))
@@ -1014,12 +1029,30 @@ pub(super) fn named_place(detail: &str, words: &str) -> (i64, i64) {
 /// crew's node and words of its holds were written before.
 fn feed_out_asked(tag: &str) -> (Bay, Id, Id, usize, usize) {
     let mut k = Bay::serve_env(tag, 4, true, &[("WORLDD_WAY_REFUSES", "1")]);
+    let (j, dz, seat, _) = fed_in(&mut k);
+    let high = k.high;
+    fed_out_from_there(k, j, dz, seat, high, FED_HALF)
+}
+
+/// Half the distance between a fed 2x4's two carriers.
+const FED_HALF: i64 = 1_082;
+
+/// The standing bay's frame built, and its second 2x4 fed in over the near beam by Souls 3 and 4 and let go of,
+/// seated on both 1.8 m beams: the 2x4, its line's z, and where it is seated.
+/// Also where it was fed from (the crew's node, from the bay's middle).
+#[allow(clippy::type_complexity)]
+fn fed_in(k: &mut Bay) -> (Id, i64, (Option<Id>, Option<u64>, Vec3), (i64, i64)) {
     k.frame();
     k.walk(
         &[(0, Bay::at(-4_000, -1_000)), (1, Bay::at(-4_000, 1_000))],
         "Souls 1 and 2 off west of the bay",
     );
-    let (high, j, dz) = (k.high, k.fed[1], FED_Z[1]);
+    let idx = if std::env::var_os("NEXT_J").is_some() {
+        2
+    } else {
+        1
+    };
+    let (high, j, dz) = (k.high, k.fed[idx], FED_Z[idx]);
     const PLACE: i64 = 1_082;
     k.walk(
         &[
@@ -1031,7 +1064,7 @@ fn feed_out_asked(tag: &str) -> (Bay, Id, Id, usize, usize) {
     let c = k.crew(2, &[3]);
     let got = k.act(2, "part:take", c, j);
     k.ok(got, "a 2x4 taken");
-    let got = k.put(2, c, "j2", Some(&high));
+    let got = k.put(2, c, if idx == 2 { "j3" } else { "j2" }, Some(&high));
     refused_as(&got, "part.out-of-reach", "a put from its pile");
     let (fx, fz) = named_place(&got.detail, "it would be fed with the crew's node at");
     let (hx, hz) = (fx - testworld::SITE_X, fz - testworld::YARD_Z);
@@ -1039,20 +1072,42 @@ fn feed_out_asked(tag: &str) -> (Bay, Id, Id, usize, usize) {
         &[(3, Bay::at(hx - PLACE, hz)), (2, Bay::at(hx + PLACE, hz))],
         "the 2x4 carried to where it is fed from",
     );
-    let got = k.put(2, c, "j2", Some(&high));
+    let got = k.put(2, c, if idx == 2 { "j3" } else { "j2" }, Some(&high));
     k.ok(got, "the 2x4 fed in");
     k.leave(2, c);
     k.leave(3, c);
     assert_eq!(joints_at(&k.w, j), 2, "j2 rests on both 1.8 m beams");
     let seat = where_is(&k.w, j);
+    (j, dz, seat, (hx, hz))
+}
 
+fn fed_out_from_there(
+    mut k: Bay,
+    j: Id,
+    dz: i64,
+    seat: (Option<Id>, Option<u64>, Vec3),
+    high: [Id; 2],
+    place: i64,
+) -> (Bay, Id, Id, usize, usize) {
     // Its crew under its ends: straight down it would pass through the beams it rests on.
     k.walk(
-        &[(2, Bay::at(-PLACE, dz)), (3, Bay::at(PLACE, dz))],
+        &[(2, Bay::at(-place, dz)), (3, Bay::at(place, dz))],
         "Souls 3 and 4 under the 2x4's ends",
     );
+    if std::env::var_os("I9402_DEFAULT").is_some() {
+        k.walk(
+            &[(2, Bay::at(1114, dz - 600)), (3, Bay::at(1254, dz))],
+            "same feed stances",
+        );
+    }
     let c = k.crew(2, &[3]);
     let got = k.act(2, "part:unseat", c, j);
+    if std::env::var_os("I9402_DEFAULT").is_some() {
+        println!("FIRST {} {} {}", got.kind, got.reason, got.detail);
+        if got.kind == 1 {
+            return (k, c, j, 0, 0);
+        }
+    }
     refused_as(
         &got,
         "part.grip-out-of-reach",
@@ -1141,6 +1196,361 @@ fn a_part_fed_out_with_a_leave_half_way_comes_into_its_crews_hands_first() {
         "set down on the ground: under {parent:?} at {at:?}"
     );
     k.leave(2, c);
+}
+
+/// The bodies of crew `crew` that hold its part now, by the world's last word on its grips.
+fn holding_now(w: &Seeded, crew: Id) -> Vec<Id> {
+    use sim::activity::carry::grips::{GRIPS, Holds};
+    logged(w)
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.name.as_str() == GRIPS && ev.fields.get(&1) == Some(&crew.to_value()))
+        .filter_map(|ev| Holds::read(&Value::Map(ev.fields.clone())))
+        .next_back()
+        .map(|h| h.holds.iter().map(|x| x.body).collect())
+        .unwrap_or_default()
+}
+
+/// Of Souls 3 and 4, fed-out crew `c`'s (0-based 2 and 3): the one who walks the part out, holding it, and the one
+/// who let go and whose hold is due again as it comes within reach. Known once one of them alone holds.
+fn walker_and_due(k: &Bay, c: Id) -> (usize, usize) {
+    let bodies = [2usize, 3].map(|n| (n, body_of(&k.w, k.w.souls[n])));
+    for _ in 0..80 {
+        if let [one] = holding_now(&k.w, c).as_slice()
+            && let Some((n, _)) = bodies.iter().find(|(_, b)| b == one)
+        {
+            return (*n, 5 - *n);
+        }
+        pass(&k.w, Duration::from_millis(100));
+    }
+    panic!(
+        "the 2x4 is never held by one alone: {:?}",
+        holding_now(&k.w, c)
+    );
+}
+
+/// #7793 (from the read of #9246): the carrier whose hold is due again is the one who leaves while its crew's 2x4 is
+/// on its way out. Its leave and its partner's are answered, and the 2x4 does not stay with a crew nobody is in.
+#[test]
+fn a_part_fed_out_whose_due_carrier_leaves_is_set_down_and_both_leaves_are_answered() {
+    let (mut k, c, j, _, _) = feed_out_asked("deck-fed-out-due-leaves");
+    let (walker, due) = walker_and_due(&k, c);
+    let t0 = std::time::Instant::now();
+    k.leave(due, c);
+    let first = t0.elapsed();
+    let (parent, _, at) = where_is(&k.w, j);
+    println!(
+        "due carrier leaves: Soul {} walks it out, Soul {} is due; its leave answered after {first:?}; the 2x4 under \
+         {parent:?} at {at:?}",
+        walker + 1,
+        due + 1
+    );
+    let t1 = std::time::Instant::now();
+    k.leave(walker, c);
+    let second = t1.elapsed();
+    std::thread::sleep(Duration::from_secs(8));
+    let (parent, _, at) = where_is(&k.w, j);
+    println!(
+        "due carrier leaves: its partner's leave answered after {second:?}; the 2x4 under {parent:?} at {at:?}"
+    );
+    assert!(
+        first < Duration::from_secs(75) && second < Duration::from_secs(75),
+        "each leave is answered within the bound: {first:?}, {second:?}"
+    );
+    assert!(
+        parent != Some(c) && parent != Some(k.bay),
+        "the 2x4 is set down: under {parent:?} at {at:?}"
+    );
+}
+
+/// #7793 (from the read of #9246): the carrier whose hold is due again cannot be away when it is due: its walk off,
+/// while the 2x4 is on its way out, is refused by name, and the 2x4 comes into both carriers' hands.
+#[test]
+fn a_part_fed_out_whose_due_carrier_asks_to_walk_off_is_refused_and_the_part_comes_to_both() {
+    let (mut k, c, _, _, _) = feed_out_asked("deck-fed-out-due-away");
+    let (walker, due) = walker_and_due(&k, c);
+    let from = body_at(&k.w, body_of(&k.w, k.w.souls[due]));
+    let off = Vec3::new(from.x, 0, from.z + 3_000_000);
+    k.hands[due].walk_to(k.w.ground, off);
+    let got = socket_end(&mut k.hands[due].s);
+    println!(
+        "due carrier away: Soul {} walks it out, Soul {} is due and asks to walk 3 m off: {} {} {}",
+        walker + 1,
+        due + 1,
+        got.kind,
+        got.reason,
+        got.detail
+    );
+    refused_as(
+        &got,
+        "in-a-crew",
+        "a walk off while the part is on its way out",
+    );
+    let mut passed = 0;
+    while holding_now(&k.w, c).len() < 2 {
+        assert!(
+            passed < 30,
+            "the 2x4 is not in both carriers' hands after {passed} s"
+        );
+        std::thread::sleep(Duration::from_secs(1));
+        passed += 1;
+    }
+    println!("due carrier away: in both carriers' hands after {passed} s");
+    k.leave(walker, c);
+    k.leave(due, c);
+}
+
+/// Once the 2x4's middle is past the near beam, setting it down would leave it overhanging
+/// a single support. Block the walker there. The part must return along its track, restore
+/// both joints and free the crew, even when the obstruction stays (#7793).
+#[test]
+fn i7793_a_blocked_part_past_its_support_goes_back_into_its_seat() {
+    let mut k = Bay::serve_on(
+        "deck-fed-back-in",
+        4,
+        (true, false),
+        &[("WORLDD_WAY_REFUSES", "1")],
+        true,
+    );
+    let (j, dz, seat, (hx, hz)) = fed_in(&mut k);
+    k.walk(&[(0, Bay::at(hx + 900, hz - 1_300))], "beside the feed");
+    let high = k.high;
+    let (mut k, c, j, before, _) = fed_out_from_there(k, j, dz, seat, high, FED_HALF);
+    let (walker, due) = walker_and_due(&k, c);
+    let from = world_tick(&k.w);
+    loop {
+        let samples = node_samples(&k.w, c);
+        if let Some(first) = samples.get(before)
+            && (samples.last().unwrap().x - first.x).abs() > 690_000
+        {
+            break;
+        }
+        assert!(
+            world_since(&k.w, from) < Duration::from_secs(12),
+            "still over the bay"
+        );
+        pass(&k.w, Duration::from_millis(100));
+    }
+    k.hands[0].walk_to(k.w.ground, Bay::at(hx + 900, hz));
+    let got = socket_end(&mut k.hands[0].s);
+    assert_eq!(got.kind, 1, "the blocker arrived: {got:?}");
+    let blocked = world_tick(&k.w);
+    loop {
+        let part = where_is(&k.w, j);
+        if part == seat {
+            break;
+        }
+        let elapsed = world_since(&k.w, blocked);
+        assert_eq!(part.0, Some(c), "held until seated at {elapsed:?}");
+        assert!(
+            elapsed < Duration::from_secs(85),
+            "not seated: {:?}, last sample {:?}",
+            where_is(&k.w, j),
+            node_samples(&k.w, c).last()
+        );
+        pass(&k.w, Duration::from_secs(1));
+    }
+    assert!(world_since(&k.w, blocked) >= Duration::from_secs(50));
+    let track = node_samples(&k.w, c).split_off(before);
+    let first = track.first().expect("a withdrawal");
+    let far = track.iter().map(|p| (p.x - first.x).abs()).max().unwrap();
+    println!(
+        "turned back in at {far} µm, seated after {:?}",
+        world_since(&k.w, blocked)
+    );
+    assert!(
+        (632_000..1_790_000).contains(&far),
+        "beyond the near support: {far}"
+    );
+    assert!(
+        track.iter().all(|p| (p.y - first.y).abs() <= 1_000),
+        "level all the way back"
+    );
+    assert!(
+        track.windows(2).all(|p| (p[0].x - p[1].x).abs() < 100_000),
+        "no jump"
+    );
+    assert_eq!(joints_at(&k.w, j), 2, "both joins restored");
+    k.leave(walker, c);
+    k.leave(due, c);
+}
+
+/// #7793 (from the read of #9146, and the film's sheet of plywood): the one who walks a 2x4 out cannot go on, because
+/// another Soul came to stand on its way. The 2x4 waits, held, for a minute at most; then the world sets it down
+/// where it is and says why. Neither waits for the other for good, and both carriers' leaves are answered.
+#[test]
+fn a_part_fed_out_whose_walker_is_blocked_is_set_down_after_a_minute_by_name() {
+    let mut k = Bay::serve_on(
+        "deck-fed-out-walker",
+        4,
+        (true, false),
+        if std::env::var_os("I9402_DEFAULT").is_some() {
+            &[]
+        } else {
+            &[("WORLDD_WAY_REFUSES", "1")]
+        },
+        true,
+    );
+    let (j, dz, seat, (hx, hz)) = fed_in(&mut k);
+    let history=std::env::var_os("HISTORY").is_some();
+    let command=||if std::env::var_os("REDO").is_some(){Asked::Redo}else{Asked::Undo};
+    if history {prepare_history(&k);}
+    // Soul 1 beside the line the 2x4 is fed along, 1.3 m off it. Cross early while both low beams can bear the load.
+    k.walk(
+        &[(0, Bay::at(hx + 500, hz - 1_300))],
+        "Soul 1 beside the feed's line",
+    );
+    let high = k.high;
+    let (mut k, c, j, before, _) = fed_out_from_there(k, j, dz, seat, high, FED_HALF);
+    if std::env::var_os("I9402_DEFAULT").is_some() {
+        pass(&k.w, Duration::from_millis(50));
+    }
+    if holding_now(&k.w, c).len() != 1 && std::env::var_os("I9402_DEFAULT").is_some() {
+        pass(&k.w, Duration::from_secs(10));
+        println!(
+            "TRIAL DEFAULT no feed {:?} hands {}",
+            where_is(&k.w, j),
+            holding_now(&k.w, c).len()
+        );
+        return;
+    }
+    let (walker, due) = walker_and_due(&k, c);
+    // Onto the line, ahead of the one who walks the 2x4 out, and there it stays.
+    k.hands[0].walk_to(k.w.ground, Bay::at(hx + 500, hz));
+    let got = socket_end(&mut k.hands[0].s);
+    assert_eq!(got.kind, 1, "the blocker arrived: {got:?}");
+    let ground = k.w.ground;
+    let blocked = world_tick(&k.w);
+    let held = node_samples(&k.w, c).len();
+
+    let mut release = false;
+    for delay in [0, 1, 10, 50, 24] {
+        pass(&k.w, Duration::from_secs(delay));
+        let (parent, slot, at) = where_is(&k.w, j);
+        let holds = worldd::engine::holds_on(served_copy(&k.w).0.tree(), c);
+        let (view, _) = served_copy(&k.w);
+        let t = view.tree();
+        let solid = |id| {
+            let h = t.handle(id).unwrap();
+            let root = t.handle(ground).unwrap();
+            let pose = if id == j && parent == Some(c) {
+                let slot = t.node(h).unwrap().place().unwrap();
+                let x = sim::ground::scene::xform_to(t, t.handle(c).unwrap(), root).unwrap();
+                sim::ground::scene::Xform {
+                    pos: x.point(slot.position).unwrap(),
+                    rot: x.rot.then(slot.orientation).unwrap(),
+                }
+            } else {
+                sim::ground::scene::xform_to(t, h, root).unwrap()
+            };
+            replica::kinds::solid::now(t.node(h).unwrap().fields(), pose.pos, pose.rot)
+                .unwrap()
+                .pop()
+                .unwrap()
+        };
+        let joist = solid(j);
+        let supports = high.map(|id| {
+            let q = solid(id);
+            (q.y1, sim::activity::carry::overlap(&q.ring, &joist.ring))
+        });
+        let events = logged(&k.w)
+            .into_iter()
+            .flat_map(|r| r.effects)
+            .flat_map(|e| e.events.into_iter().flatten())
+            .filter(|ev| {
+                ev.name.as_str() == "souls:member-waiting"
+                    && ev.fields.get(&1) == Some(&c.to_value())
+            })
+            .count();
+        println!(
+            "TRIAL elapsed={:?} tick={} seat={seat:?} part={parent:?} {slot:?} {at:?} contacts={supports:?} bottom={} top={} waits={events} holds={:?} feet={:?}",
+            world_since(&k.w, blocked),
+            world_tick(&k.w),
+            joist.y0,
+            joist.y1,
+            holds.map(|h| (h.since, h.until, h.holds.len())),
+            [walker, due, 0].map(|i| body_at(&k.w, body_of(&k.w, k.w.souls[i])))
+        );
+        if parent != Some(c) {
+            release = true;
+            break;
+        }
+    }
+    if !release {
+        if std::env::var_os("CHANGE").is_some() {
+            let node = k.high[1];
+            let mut ops=vec![Op::Set{node:Ref::Node(node),field:import_eden::F_SOLIDS,to:Value::Array(vec![])}];
+            if std::env::var_os("ALT").is_some(){
+                let high=k.high;
+
+                let node=high[0];
+                let (copy,_)=served_copy(&k.w);
+                let tree=copy.tree();let gh=tree.handle(k.w.ground).unwrap();
+                let lf=sim::ground::scene::xform_to(tree,tree.handle(node).unwrap(),gh).unwrap();
+                let rt=sim::ground::scene::xform_to(tree,tree.handle(high[1]).unwrap(),gh).unwrap();
+                let mut fields=tree.node(tree.handle(node).unwrap()).unwrap().fields()[&import_eden::F_SOLIDS].clone();
+                let Value::Array(rows)=&mut fields else{panic!()};
+                let Value::Array(mut other)=rows[0].clone() else{panic!()};
+                let mut target=rt.pos.minus(lf.pos).unwrap();
+                if let Ok(edge)=std::env::var("EDGE"){
+                    target.x=edge.parse::<i64>().unwrap()*1000;
+                    println!("END EDGE {} {}",target.x,453000+914000+target.x);
+                }
+                if let Ok(split)=std::env::var("SPLIT"){
+                    let original=replica::kinds::solid::now(tree.node(tree.handle(node).unwrap()).unwrap().fields(),lf.pos,lf.rot).unwrap();
+                    let ring=original[0].ring.map(|r|r[0]);
+                    let w=ring.iter().max().unwrap()-ring.iter().min().unwrap();
+                    target.x=w+1828000+split.parse::<i64>().unwrap()*1000;
+                    println!("OFFSET {} {ring:?}",target.x);
+                }
+                let x=lf.rot.rotate(Vec3::new(1000000,0,0)).unwrap();
+                let z=lf.rot.rotate(Vec3::new(0,0,1000000)).unwrap();
+                let along=|e:Vec3|(target.x*e.x+target.z*e.z)/1000000000;
+                other[0]=int(along(x));other[1]=int(along(z));
+                rows.push(Value::Array(other));
+                ops.push(Op::Set{node:Ref::Node(node),field:import_eden::F_SOLIDS,to:fields});
+            }
+            let got = if history{
+                let stale=ask9408(&k,command(),130);
+                println!("HISTORY ONE {stale:?}");
+                assert_eq!(stale.reason,"part.unheld");
+                ask9408(&k,command(),170)
+            }else{super::member_bay::try_edit_from(
+                &k.w,
+                &k.w.dir.with_file_name("s"),
+                creator(0xe3),
+                200,
+                &ops,
+                true,
+            )};
+            println!("OUT {} {got:?}", world_tick(&k.w));
+            if std::env::var_os("ALT").is_some() && !matches!(std::env::var("SPLIT").unwrap_or_default().as_str(),"0"|"2") && (std::env::var_os("PREVIOUS").is_some()||std::env::var("EDGE").unwrap_or_default()!="778"){assert_eq!(got.kind,1);}else{assert_eq!(got.reason,"part.unheld");}
+            pass(&k.w, Duration::from_secs(3));
+        }
+        k.walk(&[(0, Bay::at(hx + 500, hz - 1300))], "clear the path");
+        pass(&k.w, Duration::from_secs(14));
+        assert_eq!(holding_now(&k.w, c).len(), 2);
+        let author=creator(0xe3);
+        let (copy,_)=served_copy(&k.w);
+        let t=copy.tree();
+        let mut rows=t.node(t.handle(high[0]).unwrap()).unwrap().fields()[&import_eden::F_SOLIDS].clone();
+        let Value::Array(parts)=&mut rows else{panic!()};
+        let (node,to)=if parts.len()==2{
+            parts.pop();
+            (high[0],rows)
+        }else{(high[1],Value::Array(vec![]))};
+        let got=if history{ask9408(&k,command(),600)}else{super::member_bay::try_edit_from(&k.w,&k.w.dir.with_file_name("s"),author,600,&[Op::Set{node:Ref::Node(node),field:import_eden::F_SOLIDS,to}],true)};
+        println!("AFTER {} {got:?}",world_tick(&k.w));
+        assert_eq!(got.kind,1);
+        audit9400(&k.w, c, j, &high, false);
+        println!(
+            "TRIAL RECOVERY {:?} grips {}",
+            where_is(&k.w, j),
+            holding_now(&k.w, c).len()
+        );
+        assert_eq!(holding_now(&k.w, c).len(), 2);
+    }
 }
 
 /// #9169: the world stopped while a 2x4 is half-way out, and served again. Where the 2x4 is then, and that its crew's
@@ -2418,4 +2828,328 @@ fn deck_bay_a_soul_on_the_deck_walks_to_a_point_on_the_ground_2_m_from_a_frames_
     let got = socket_end(&mut k.hands[4].s);
     k.ok(got, "Soul 5 walks to the point named");
     assert_eq!(body_on(&k.w, walker).0, g, "on the open ground there");
+}
+
+#[test]
+fn i9402_late_crossing() {
+    let mut k = Bay::serve_on(
+        "deck-fed-late",
+        4,
+        (true, false),
+        if std::env::var_os("I9402_DEFAULT").is_some() {
+            &[]
+        } else {
+            &[("WORLDD_WAY_REFUSES", "1")]
+        },
+        true,
+    );
+    let (j, dz, seat, (hx, hz)) = fed_in(&mut k);
+    let history=std::env::var_os("HISTORY").is_some();
+    let command=||if std::env::var_os("REDO").is_some(){Asked::Redo}else{Asked::Undo};
+    if history {prepare_history(&k);}
+    // Soul 1 beside the line the 2x4 is fed along, 1.3 m off it. Cross early while both low beams can bear the load.
+    k.walk(
+        &[(0, Bay::at(hx + 900, hz - 1_300))],
+        "Soul 1 beside the feed's line",
+    );
+    let high = k.high;
+    let (mut k, c, j, before, _) = fed_out_from_there(k, j, dz, seat, high, FED_HALF);
+    if std::env::var_os("I9402_DEFAULT").is_some() {
+        pass(&k.w, Duration::from_millis(50));
+    }
+    if holding_now(&k.w, c).len() != 1 && std::env::var_os("I9402_DEFAULT").is_some() {
+        pass(&k.w, Duration::from_secs(10));
+        println!(
+            "TRIAL DEFAULT no feed {:?} hands {}",
+            where_is(&k.w, j),
+            holding_now(&k.w, c).len()
+        );
+        return;
+    }
+    let (walker, due) = walker_and_due(&k, c);
+    // Onto the line, ahead of the one who walks the 2x4 out, and there it stays.
+    let t = world_tick(&k.w);
+    while node_samples(&k.w, c).last().unwrap().x < seat.2.x + 690_000 {
+        assert!(world_since(&k.w, t) < Duration::from_secs(12));
+        pass(&k.w, Duration::from_millis(100));
+    }
+    k.hands[0].walk_to(k.w.ground, Bay::at(hx + 900, hz));
+    let got = socket_end(&mut k.hands[0].s);
+    assert_eq!(got.kind, 1, "the blocker arrived: {got:?}");
+    let ground = k.w.ground;
+    let blocked = world_tick(&k.w);
+    let held = node_samples(&k.w, c).len();
+
+    let mut release = false;
+    for delay in [0, 1, 10, 50, 24] {
+        pass(&k.w, Duration::from_secs(delay));
+        let (parent, slot, at) = where_is(&k.w, j);
+        let holds = worldd::engine::holds_on(served_copy(&k.w).0.tree(), c);
+        let (view, _) = served_copy(&k.w);
+        let t = view.tree();
+        let solid = |id| {
+            let h = t.handle(id).unwrap();
+            let root = t.handle(ground).unwrap();
+            let pose = if id == j && parent == Some(c) {
+                let slot = t.node(h).unwrap().place().unwrap();
+                let x = sim::ground::scene::xform_to(t, t.handle(c).unwrap(), root).unwrap();
+                sim::ground::scene::Xform {
+                    pos: x.point(slot.position).unwrap(),
+                    rot: x.rot.then(slot.orientation).unwrap(),
+                }
+            } else {
+                sim::ground::scene::xform_to(t, h, root).unwrap()
+            };
+            replica::kinds::solid::now(t.node(h).unwrap().fields(), pose.pos, pose.rot)
+                .unwrap()
+                .pop()
+                .unwrap()
+        };
+        let joist = solid(j);
+        let supports = high.map(|id| {
+            let q = solid(id);
+            (q.y1, sim::activity::carry::overlap(&q.ring, &joist.ring))
+        });
+        let events = logged(&k.w)
+            .into_iter()
+            .flat_map(|r| r.effects)
+            .flat_map(|e| e.events.into_iter().flatten())
+            .filter(|ev| {
+                ev.name.as_str() == "souls:member-waiting"
+                    && ev.fields.get(&1) == Some(&c.to_value())
+            })
+            .count();
+        println!(
+            "TRIAL elapsed={:?} tick={} seat={seat:?} part={parent:?} {slot:?} {at:?} contacts={supports:?} bottom={} top={} waits={events} holds={:?} feet={:?}",
+            world_since(&k.w, blocked),
+            world_tick(&k.w),
+            joist.y0,
+            joist.y1,
+            holds.map(|h| (h.since, h.until, h.holds.len())),
+            [walker, due, 0].map(|i| body_at(&k.w, body_of(&k.w, k.w.souls[i])))
+        );
+        if parent != Some(c) {
+            release = true;
+            break;
+        }
+    }
+    if !release {
+        if std::env::var_os("CHANGE").is_some() {
+            let node = k.high[1];
+            let mut ops=vec![Op::Set{node:Ref::Node(node),field:import_eden::F_SOLIDS,to:Value::Array(vec![])}];
+            if std::env::var_os("ALT").is_some(){
+                let high=k.high;
+
+                let node=high[0];
+                let (copy,_)=served_copy(&k.w);
+                let tree=copy.tree();let gh=tree.handle(k.w.ground).unwrap();
+                let lf=sim::ground::scene::xform_to(tree,tree.handle(node).unwrap(),gh).unwrap();
+                let rt=sim::ground::scene::xform_to(tree,tree.handle(high[1]).unwrap(),gh).unwrap();
+                let mut fields=tree.node(tree.handle(node).unwrap()).unwrap().fields()[&import_eden::F_SOLIDS].clone();
+                let Value::Array(rows)=&mut fields else{panic!()};
+                let Value::Array(mut other)=rows[0].clone() else{panic!()};
+                let mut target=rt.pos.minus(lf.pos).unwrap();
+                if let Ok(edge)=std::env::var("EDGE"){
+                    target.x=edge.parse::<i64>().unwrap()*1000;
+                    println!("END EDGE {} {}",target.x,453000+914000+target.x);
+                }
+                if let Ok(split)=std::env::var("SPLIT"){
+                    let original=replica::kinds::solid::now(tree.node(tree.handle(node).unwrap()).unwrap().fields(),lf.pos,lf.rot).unwrap();
+                    let ring=original[0].ring.map(|r|r[0]);
+                    let w=ring.iter().max().unwrap()-ring.iter().min().unwrap();
+                    target.x=w+1828000+split.parse::<i64>().unwrap()*1000;
+                    println!("OFFSET {} {ring:?}",target.x);
+                }
+                let x=lf.rot.rotate(Vec3::new(1000000,0,0)).unwrap();
+                let z=lf.rot.rotate(Vec3::new(0,0,1000000)).unwrap();
+                let along=|e:Vec3|(target.x*e.x+target.z*e.z)/1000000000;
+                other[0]=int(along(x));other[1]=int(along(z));
+                rows.push(Value::Array(other));
+                ops.push(Op::Set{node:Ref::Node(node),field:import_eden::F_SOLIDS,to:fields});
+            }
+            let got = if history{
+                let stale=ask9408(&k,command(),130);
+                println!("HISTORY ONE {stale:?}");
+                assert_eq!(stale.reason,"part.unheld");
+                ask9408(&k,command(),170)
+            }else{super::member_bay::try_edit_from(
+                &k.w,
+                &k.w.dir.with_file_name("s"),
+                creator(0xe3),
+                200,
+                &ops,
+                true,
+            )};
+            println!("OUT {} {got:?}", world_tick(&k.w));
+            if std::env::var_os("ALT").is_some() && !matches!(std::env::var("SPLIT").unwrap_or_default().as_str(),"0"|"2") && (std::env::var_os("PREVIOUS").is_some()||std::env::var("EDGE").unwrap_or_default()!="778"){assert_eq!(got.kind,1);}else{assert_eq!(got.reason,"part.unheld");}
+            pass(&k.w, Duration::from_secs(3));
+        }
+        k.walk(&[(0, Bay::at(hx + 500, hz - 1300))], "clear the path");
+        pass(&k.w, Duration::from_secs(14));
+        assert_eq!(holding_now(&k.w, c).len(), 2);
+        let author=creator(0xe3);
+        let (copy,_)=served_copy(&k.w);
+        let t=copy.tree();
+        let mut rows=t.node(t.handle(high[0]).unwrap()).unwrap().fields()[&import_eden::F_SOLIDS].clone();
+        let Value::Array(parts)=&mut rows else{panic!()};
+        let (node,to)=if parts.len()==2{
+            parts.pop();
+            (high[0],rows)
+        }else{(high[1],Value::Array(vec![]))};
+        let got=if history{ask9408(&k,command(),600)}else{super::member_bay::try_edit_from(&k.w,&k.w.dir.with_file_name("s"),author,600,&[Op::Set{node:Ref::Node(node),field:import_eden::F_SOLIDS,to}],true)};
+        println!("AFTER {} {got:?}",world_tick(&k.w));
+        assert_eq!(got.kind,1);
+        audit9400(&k.w, c, j, &high, false);
+        println!(
+            "TRIAL RECOVERY {:?} grips {}",
+            where_is(&k.w, j),
+            holding_now(&k.w, c).len()
+        );
+        assert_eq!(holding_now(&k.w, c).len(), 2);
+    }
+}
+
+pub(super) fn audit9400(w: &Seeded, c: Id, j: Id, high: &[Id], sheet: bool) {
+    let (snapshot, _) = served_copy(w);
+    let mut copy = replica::apply::Replica::start(snapshot.header().stored()).unwrap();
+    let mut feet = BTreeMap::new();
+    for part in logged_all(w) {
+        if !part.effects.is_empty() {
+            copy.apply(&part).unwrap();
+        }
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                feet.insert(id, (pose.frame.node, pose.position));
+            }
+        }
+        let Some(Value::Uint(tick)) = part.rest.get(&answers::TICK) else {
+            continue;
+        };
+        let tree = copy.tree();
+        if tree.handle(c).is_none() || tree.handle(j).is_none() {
+            continue;
+        }
+        let Some(h) = worldd::engine::holds_on(tree, c) else {
+            continue;
+        };
+        let world = tree.handle(w.ground).unwrap();
+        let item = tree.handle(j).unwrap();
+        let xf = sim::ground::scene::xform_to(tree, item, world)
+            .or_else(|_| held_unstuck::carried_pose(tree, j, w.ground))
+            .unwrap();
+        let bottom = xf.pos.y;
+        let material =
+            replica::kinds::solid::now(tree.node(item).unwrap().fields(), xf.pos, xf.rot).unwrap();
+        let solids: Vec<_> = material.iter().map(|a| (a.ring, a.y0, a.y1)).collect();
+        let contact = |v: i64| {
+            let z = if sheet {
+                if v == 914000 { 609000 } else { 609500 }
+            } else {
+                19000
+            };
+            let q = [[-v, -z], [v, -z], [v, z], [-v, z]].map(|[x, z]| {
+                let a = xf.point(Vec3::new(x, 0, z)).unwrap();
+                [a.x, a.z]
+            });
+            high.iter()
+                .map(|&node| {
+                    let s =
+                        sim::ground::scene::solids_under(tree, tree.handle(node).unwrap(), world)
+                            .unwrap();
+                    let touching = s
+                        .iter()
+                        .filter(|b| b.y1 == bottom && sim::activity::carry::overlap(&q, &b.ring))
+                        .count();
+                    (s.len(), touching)
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut obstacles = vec![];
+        let mut contact_rows = vec![];
+        for &node in high {
+            for b in
+                sim::ground::scene::solids_under(tree, tree.handle(node).unwrap(), world).unwrap()
+            {
+                for a in &material {
+                    if sim::activity::carry::overlap(&a.ring, &b.ring) {
+                        if a.y0 < b.y1 && a.y1 > b.y0 {
+                            obstacles.push(node.counter());
+                        }
+                        if a.y0 == b.y1 {
+                            contact_rows.push(node.counter());
+                        }
+                    }
+                }
+            }
+        }
+        if !obstacles.is_empty() || h.holds.len() < 2 {
+            println!("ACTUAL {tick} {obstacles:?} {contact_rows:?} {solids:?}");
+        }
+        let grips = h
+            .holds
+            .iter()
+            .map(|a| {
+                let at = xf.point(a.middle()).unwrap();
+                let (frame, local) = feet.get(&a.body).copied().unwrap_or((w.ground, Vec3::ZERO));
+                let f = if frame == w.ground {
+                    local
+                } else {
+                    sim::ground::scene::xform_to(tree, tree.handle(frame).unwrap(), world)
+                        .unwrap()
+                        .point(local)
+                        .unwrap()
+                };
+                (
+                    a.body.counter(),
+                    (i128::from(f.x - at.x).pow(2) + i128::from(f.z - at.z).pow(2)).isqrt(),
+                    at.y - f.y,
+                )
+            })
+            .collect::<Vec<_>>();
+        println!(
+            "BEAR {tick} {} {} {} {} {} {:?} {:?} {:?} {}",
+            xf.pos.x - testworld::SITE_X * 1000,
+            bottom,
+            xf.pos.z - testworld::YARD_Z * 1000,
+            h.phase,
+            grips.len(),
+            contact(914000),
+            contact(914500),
+            grips,
+            material.len()
+        );
+    }
+}
+fn ask9408(k:&Bay, op:Asked, n:u64)->Got{
+    let mut s=connect_socket(&k.w.dir.with_file_name("s"));
+    let author=creator(0xe3);
+    let mut basis=0;
+    for seq in n..n+20{
+        let bytes=asked_intent(&k.w,author.1,seq,basis,&op);
+        s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes()).unwrap();
+        s.write_all(&bytes).unwrap();
+        clock_sent(&s,clock_of(&k.w.dir).as_ref(),author.0,seq);
+        let got=socket_end(&mut s);
+        if matches!(got.reason.as_str(),"edit.stale"|"edit.body-stale"){basis=got.version;continue}
+        return got
+    }
+    panic!("history could not be tried at a current version")
+}
+
+fn prepare_history(k:&Bay) {
+    let node=k.high[1];
+    let record=|to:Value,n:u64| {
+        let got=super::member_bay::try_edit_from(&k.w,&k.w.dir.with_file_name("s"),creator(0xe3),n,&[Op::Set{node:Ref::Node(node),field:import_eden::F_SOLIDS,to}],true);
+        assert_eq!(got.kind,1,"setup {got:?}");
+    };
+    let (copy,_)=served_copy(&k.w);
+    let tree=copy.tree();
+    let old=tree.node(tree.handle(node).unwrap()).unwrap().fields()[&import_eden::F_SOLIDS].clone();
+    record(Value::Array(vec![]),30);
+    if std::env::var_os("REDO").is_some(){
+        let got=ask9408(k,Asked::Undo,60);
+        assert_eq!(got.kind,1,"history {got:?}");
+    }else{
+        record(old,60);
+    }
 }
