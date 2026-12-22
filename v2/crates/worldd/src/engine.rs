@@ -69,6 +69,7 @@ mod fit_room;
 mod holding_stance;
 mod lift_room;
 mod lowering;
+use lowering::Departure;
 pub(crate) use lowering::LandingProof;
 mod named;
 mod raise;
@@ -4822,7 +4823,15 @@ impl Engine {
                 let carried = (activity != request)
                     .then(|| self.carried_way(&tree, activity))
                     .flatten();
-                self.carrier_leaves(c, &mut tree, activity, a.body, now, (a.id, a.soul), None)?;
+                self.carrier_leaves(
+                    c,
+                    &mut tree,
+                    activity,
+                    a.body,
+                    now,
+                    (a.id, a.soul),
+                    Departure::Member,
+                )?;
                 let joined = self
                     .follower_join(&tree, a.body, a.soul)
                     .is_some_and(|(id, _)| id == activity);
@@ -6946,7 +6955,7 @@ impl Engine {
         body: Id,
         now: Micros,
         by: (Id, Id),
-        retiring: Option<lowering::Retirement<'_>>,
+        departure: Departure<'_>,
     ) -> R<()> {
         // One who is not a member of the carry leaves nothing it holds.
         if !self
@@ -7056,6 +7065,14 @@ impl Engine {
         let w = (now, Actor::Soul(by.1), Cause::Intent(by.0));
         let why = "souls:partner-left";
         let was_lowering = carry.lowering();
+        // A lowering or its pending transfer has a checked current pose.
+        // An interrupted lift can still be on an unchecked unseat path
+        // through installed material (#8511). Preserve its original release.
+        let descent = was_lowering && !matches!(departure, Departure::Member);
+        let retiring = match departure {
+            Departure::Forced(r) => r,
+            Departure::Member => None,
+        };
         let requested = carry.hoist;
         let here = self.kept.get(&activity).and_then(|k| k.1);
         let kept = match self.gone_down(c, tree, carry, here, why, w, true) {
@@ -7091,7 +7108,11 @@ impl Engine {
                     .mint()
                     .map_err(|e| refusal("id-counter-exhausted", e.to_string()))?;
                 let ground = carry.ground;
-                carry.leave_held(tree, now, ground, here.map(|h| h.0), transfer)?;
+                if descent {
+                    carry.leave_lowering(tree, now, ground, transfer)?;
+                } else {
+                    carry.leave_held(tree, now, ground, here.map(|h| h.0), transfer)?;
+                }
                 let effects: Vec<Effect> = carry.log.parts.drain(..).flatten().collect();
                 self.activities.stream.extend(effects);
                 self.activities.next = tree.next();
@@ -7146,7 +7167,11 @@ impl Engine {
                     .mint
                     .mint()
                     .map_err(|e| refusal("id-counter-exhausted", e.to_string()))?;
-                carry.leave_held(tree, now, carry.ground, here.map(|h| h.0), transfer)?;
+                if descent {
+                    carry.leave_lowering(tree, now, carry.ground, transfer)?;
+                } else {
+                    carry.leave_held(tree, now, carry.ground, here.map(|h| h.0), transfer)?;
+                }
             } else {
                 let mint = &mut self.mint;
                 carry.lower(tree, now, || {
@@ -9004,12 +9029,12 @@ impl Engine {
                 body,
                 now,
                 (intent, soul),
-                Some(lowering::Retirement {
+                Departure::Forced(Some(lowering::Retirement {
                     body,
                     live,
                     bodies,
                     unmapped,
-                }),
+                })),
             ) {
                 eprintln!("worldd: a carry was not set down at a retire: {r}");
             }
@@ -9231,8 +9256,15 @@ impl Engine {
             || self.raising.contains_key(&activity)
             || self.raise_parked(activity);
         if carried
-            && let Err(r) =
-                self.carrier_leaves(c, tree, activity, m.body, now, (m.intent, soul), None)
+            && let Err(r) = self.carrier_leaves(
+                c,
+                tree,
+                activity,
+                m.body,
+                now,
+                (m.intent, soul),
+                Departure::Forced(None),
+            )
         {
             eprintln!(
                 "worldd: gone {} not let go of {}: {r}",
