@@ -5891,10 +5891,10 @@ impl Assembly {
 
     /// Transfer the stationary pose only after the landing and every track to stop
     /// have been checked. A failed write leaves the return and its deadline intact.
-    pub(crate) fn end_return(&mut self, tree: &mut Tree, key: Id, now: Micros) -> R<Vec<Effect>> {
+    pub(crate) fn stage_return(&mut self, tree: &mut Tree, key: Id, now: Micros) -> R<Vec<Effect>> {
         let s = self.explicit_return(key).expect("current explicit return");
         let (ground, here) = (s.ground, s.checked.1);
-        let effects = self.hand_off(
+        self.hand_off(
             tree,
             now,
             key,
@@ -5902,9 +5902,7 @@ impl Assembly {
             (Owner::Mover, Owner::Mover),
             here,
             Vec3::ZERO,
-        )?;
-        self.returning.remove(&key);
-        Ok(effects)
+        )
     }
 
     pub(crate) fn pause_return(&mut self, activity: Id, now: Micros, stopped: Vec<Walk>) {
@@ -8536,6 +8534,48 @@ mod tests {
         e.test_fit_written(key, step);
         let mut joint = e.joint(&world.tree, &Default::default());
         assert!(joint.crews(end + 30_050_000).is_empty());
+    }
+
+    #[test]
+    fn i9397_only_consecutive_refusals_hold_an_explicit_return() {
+        for explicit in [false, true] {
+            let mut w = PutWorld::new();
+            w.put(1_960_000, [980_000, 980_000]).unwrap();
+            let key = w.crew;
+            let asm = &mut w.asm;
+            let mut s = asm.setting.remove(&key).unwrap();
+            s.explicit = explicit;
+            let at = s.due;
+            s.checked = (at, s.end);
+            asm.stop(&mut w.tree, at, key, s).unwrap();
+            let deadline = asm.returning[&key].1;
+            let pause = at + 50_000;
+            let resumed = pause + STALLED_CLEARABLE;
+            let stop = |asm: &mut Assembly, at, why| {
+                asm.hold_return(key, refusal(OCCUPIED, why));
+                asm.keep_returns(at);
+                asm.returning[&key].0.refused_return.as_ref().map(|r| r.0)
+            };
+            assert_eq!(stop(asm, pause, "first"), explicit.then_some(pause));
+            assert_eq!(
+                stop(asm, resumed - 50_000, "second"),
+                explicit.then_some(pause)
+            );
+            let due = deadline + STALLED_CLEARABLE;
+            assert_eq!(asm.returning[&key].1, due);
+            // Clear at the exact boundary. No timeout or extra shift on a clear step.
+            asm.keep_returns(resumed);
+            assert!(asm.returning[&key].0.refused_return.is_none());
+            assert_eq!(asm.returning[&key].1, due);
+            let (s, p, back) = asm.fit_step(key, resumed).unwrap();
+            assert!(back);
+            assert_ne!(s.checked.1, p);
+            s.checked = (resumed, p);
+            let next = resumed + 50_000;
+            assert_eq!(stop(asm, next, "again"), explicit.then_some(next));
+            assert_eq!(asm.returning[&key].1, due + 50_000);
+            assert_eq!(asm.tracks(next)[0].node, p);
+        }
     }
 
     #[test]

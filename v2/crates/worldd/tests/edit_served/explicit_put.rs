@@ -411,6 +411,12 @@ fn a_straight_blocked_return_keeps_its_public_deadline_current() {
     blocked_return("fit-block-straight", Departure::Stay, true);
 }
 
+/// #9397: a supported direct release after a minute without a clear step.
+#[test]
+fn a_return_blocked_for_a_minute_is_given_up_and_the_part_set_down_by_name() {
+    blocked_return("fit-block-long", Departure::Long, false);
+}
+
 #[test]
 fn a_blocked_return_keeps_an_ordinary_leave_until_the_load_is_safe() {
     blocked_return("fit-block-leave", Departure::Leave, false);
@@ -428,9 +434,21 @@ fn an_outsider_cannot_walk_into_the_paused_fit_return() {
     blocked_return("fit-block-cross", Departure::Probe, false);
 }
 
+// The carry slot is relative to its moving crew, with no furniture
+// slot point. Compose that pose until the part returns to the ground.
+fn beam_at(t: &replica::tree::Tree, stock: Id, ground: Id) -> sim::ground::scene::Xform {
+    let part = t.node(t.handle(stock).unwrap()).unwrap();
+    let slot = part.place().unwrap();
+    let parent = t.handle(part.parent().unwrap()).unwrap();
+    let frame = sim::ground::scene::xform_to(t, parent, t.handle(ground).unwrap()).unwrap();
+    sim::ground::scene::Xform {
+        pos: frame.point(slot.position).unwrap(),
+        rot: frame.rot.then(slot.orientation).unwrap(),
+    }
+}
+
 fn probe_paused_beam(y: &mut Yard, crew: Id, original: &sim::activity::carry::grips::Holds) {
     use sim::activity::carry::{Load, grips};
-    use sim::ground::scene::xform_to;
 
     let entry = json::parse(include_str!(
         "../../../../../content/kinds/construction/deck_beam.json"
@@ -442,16 +460,7 @@ fn probe_paused_beam(y: &mut Yard, crew: Id, original: &sim::activity::carry::gr
     let from = body_at(&y.w, outsider);
     let stock = original.load;
     let ground = y.w.ground;
-    let sample = |t: &replica::tree::Tree| {
-        let part = t.node(t.handle(stock).unwrap()).unwrap();
-        let slot = part.place().unwrap();
-        let parent = t.handle(part.parent().unwrap()).unwrap();
-        let frame = xform_to(t, parent, t.handle(ground).unwrap()).unwrap();
-        sim::ground::scene::Xform {
-            pos: frame.point(slot.position).unwrap(),
-            rot: frame.rot.then(slot.orientation).unwrap(),
-        }
-    };
+    let sample = |t: &replica::tree::Tree| beam_at(t, stock, ground);
     let (mut view, _) = served_copy(&y.w);
     let cursor = logged_all(&y.w).len();
     let pose = sample(view.tree());
@@ -539,6 +548,8 @@ enum Departure {
     Probe,
     Leave,
     Gone,
+    /// #7793: the blocker stays for more than a minute.
+    Long,
 }
 
 fn blocked_return(tag: &str, departure: Departure, straight: bool) {
@@ -586,6 +597,7 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
             "straight track {start:?} to {far:?}"
         );
     }
+    let before_cancel = logged_all(&y.w).len();
     cancel_fit(&y);
     let held = |y: &Yard| worldd::engine::holds_on(served_copy(&y.w).0.tree(), crew).unwrap();
     let positions = |y: &Yard| {
@@ -603,13 +615,173 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
     let began = world_tick(&y.w) * TICK_US;
     assert_eq!(first.phase, grips::RETURN);
     let pending = |y: &Yard| pending_member_leave_answers(served_copy(&y.w).0.tree());
-    match departure {
-        Departure::Stay | Departure::Probe => {}
-        Departure::Leave => y.hands[5].send("activity:leave", crew, BTreeMap::new()),
-        Departure::Gone => {
-            disconnect(&mut y, crew, soul);
-            pass(&y.w, Duration::from_micros(worldd::away::GONE_AFTER as u64));
+    let check_wait = |y: &Yard| {
+        let mut notes = Vec::new();
+        for row in &logged_all(&y.w)[before_cancel..] {
+            for e in &row.effects {
+                for ev in e.events.iter().flatten().filter(|ev| {
+                    ev.name.as_str() == "souls:member-waiting"
+                        && ev.fields.get(&1) == Some(&crew.to_value())
+                }) {
+                    notes.push((e.envelope.at, ev.fields.clone()));
+                }
+            }
         }
+        let blocker = body_of(&y.w, y.hands[6].soul);
+        assert_eq!(notes[0].1[&2], Value::Bytes(b"site.occupied".to_vec()));
+        assert_eq!(notes[0].1[&4], Value::Uint(1));
+        assert_eq!(notes[0].1[&5], blocker.to_value());
+        assert!((began..=began + 5_000_000).contains(&notes[0].0));
+        assert_eq!(notes.last().unwrap().1[&2], Value::Bytes(Vec::new()));
+        assert_eq!(
+            notes
+                .iter()
+                .filter(|(_, f)| f.get(&2) == Some(&Value::Bytes(b"site.occupied".to_vec())))
+                .count(),
+            1
+        );
+        (notes[0].0, notes.last().unwrap().0)
+    };
+    if matches!(departure, Departure::Long | Departure::Gone) {
+        if matches!(departure, Departure::Gone) {
+            disconnect(&mut y, crew, soul);
+        }
+        // Both carriers stay until the beam has been put safely down. The
+        // blocked return expires before the world declares a carrier gone.
+        let (mut view, _) = served_copy(&y.w);
+        let cursor = logged_all(&y.w).len();
+        pass(&y.w, Duration::from_secs(70));
+        let (notice, clear) = check_wait(&y);
+        assert!((50_000_000..=51_000_000).contains(&(clear - notice)));
+        let rest = Vec3::new(paused.0.x, 0, paused.0.z);
+        assert_eq!(where_is(&y.w, stock), (Some(y.w.ground), None, rest));
+        assert_eq!(tree_members(&y.w, crew), Some(2));
+        // No return walk may restart as the set-down takes over. Check
+        // both carriers and the blocker from the pause through actual rest.
+        let bodies = [0, 5, 6].map(|i| body_of(&y.w, y.hands[i].soul));
+        assert_eq!(bodies.map(|b| body_at(&y.w, b)), paused.1);
+        let beam = |t: &replica::tree::Tree| beam_at(t, stock, y.w.ground);
+        let start = beam(view.tree());
+        let mut last = start.pos;
+        for row in &logged_all(&y.w)[cursor..] {
+            if !row.effects.is_empty() {
+                view.apply(row).unwrap();
+                let step = beam(view.tree());
+                let actual = worldd::engine::holds_on(view.tree(), crew).unwrap();
+                assert_eq!(actual.holds, first.holds);
+                for (i, b) in bodies[..2].iter().enumerate() {
+                    let contact = step.point(actual.of(*b).unwrap().middle()).unwrap();
+                    let d = contact.minus(paused.1[i]).unwrap();
+                    assert!(
+                        i128::from(d.x).pow(2) + i128::from(d.z).pow(2) <= 700_000i128.pow(2),
+                        "contact {contact:?} out of reach at {:?}",
+                        paused.1[i]
+                    );
+                }
+                assert_eq!(
+                    (step.pos.x, step.pos.z, step.rot),
+                    (rest.x, rest.z, start.rot)
+                );
+                assert!(
+                    (0..=50_001).contains(&(last.y - step.pos.y)),
+                    "lowered from {last:?} to {:?}",
+                    step.pos
+                );
+                last = step.pos;
+            }
+            if let Some(Value::Array(poses)) = row.rest.get(&answers::BODIES) {
+                for (id, pose, _) in poses.iter().filter_map(worldd::bodies::read_row) {
+                    if let Some(i) = bodies.iter().position(|b| *b == id) {
+                        assert_eq!(
+                            pose.position, paused.1[i],
+                            "walk resumed as the beam came down"
+                        );
+                    }
+                }
+            }
+        }
+        assert_eq!(last, rest);
+        let tree = view.tree();
+        let node = tree.node(tree.handle(stock).unwrap()).unwrap();
+        let at = node.place().unwrap();
+        let boxes = replica::kinds::solid::now(node.fields(), at.position, at.orientation).unwrap();
+        assert!(boxes.iter().any(|b| b.y0 == 0 && b.y1 > 0));
+        for b in boxes {
+            for f in paused.1 {
+                assert!(
+                    !sim::ground::scene::within(
+                        &b.ring,
+                        [f.x, f.z],
+                        sim::ground::HUMAN_RADIUS * 1000 - 1
+                    ),
+                    "beam on a body at {f:?}"
+                );
+            }
+        }
+        assert!(pending(&y).is_empty());
+        assert!(
+            logged(&y.w)
+                .iter()
+                .flat_map(|p| &p.effects)
+                .flat_map(|e| e.events.iter().flatten())
+                .any(|ev| ev.name.as_str() == "souls:carry-set-down"
+                    && ev.fields.get(&1) == Some(&crew.to_value())
+                    && ev.fields.get(&2) == Some(&stock.to_value())
+                    && ev.fields.get(&3)
+                        == Some(&Value::Text(Name::new("souls:way-back-held").unwrap())))
+        );
+        if matches!(departure, Departure::Gone) {
+            // Keep the obstruction in place across the disconnect deadline,
+            // then walk it away and give stale work a chance to resume.
+            pass(
+                &y.w,
+                Duration::from_micros((worldd::away::GONE_AFTER - 70_000_000) as u64),
+            );
+            assert_eq!(tree_members(&y.w, crew), Some(1));
+            y.walk(
+                &[(6, (-5_500, 0))],
+                "clear the original stock after departure",
+            );
+            pass(&y.w, Duration::from_secs(5));
+            assert_eq!(where_is(&y.w, stock), (Some(y.w.ground), None, rest));
+            check_left(&y, crew, stock, body, paused.1[1]);
+            let mut gone = 0;
+            for e in logged_all(&y.w).iter().flat_map(|p| &p.effects) {
+                for ev in e.events.iter().flatten().filter(|ev| {
+                    ev.name.as_str() == replica::activity::MEMBER_GONE
+                        && ev.fields[&1] == crew.to_value()
+                }) {
+                    assert_eq!(e.envelope.actor, Actor::World);
+                    assert_eq!(ev.fields[&2], body.to_value());
+                    assert_eq!(ev.fields[&3], soul.to_value());
+                    let Value::Uint(since) = ev.fields[&4] else {
+                        panic!("away since")
+                    };
+                    let elapsed = e.envelope.at - since as i64;
+                    println!("disconnected carrier out after {elapsed} us, beam at {rest:?}");
+                    assert!(
+                        (worldd::away::GONE_AFTER..=worldd::away::GONE_AFTER + TICK_US)
+                            .contains(&elapsed)
+                    );
+                    gone += 1;
+                }
+            }
+            assert_eq!(gone, 1);
+        } else {
+            y.ok(
+                5,
+                "activity:leave",
+                crew,
+                BTreeMap::new(),
+                "a carrier leaves",
+            );
+        }
+        assert_eq!(put_answer(&y, crew, stock).1.reason, answers::STOPPED);
+        unseated(&y, site, stock, slot);
+        return;
+    }
+    if matches!(departure, Departure::Leave) {
+        y.hands[5].send("activity:leave", crew, BTreeMap::new());
     }
     pass(&y.w, Duration::from_secs(35));
     assert_eq!(positions(&y), paused);
@@ -661,13 +833,8 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
         unseated(&y, site, stock, slot);
     }
     y.walk(&[(6, (-5_500, 0))], "move away from the original stock");
-    // A world retry can be up to AGAIN later. Preserve the five-second recovery bound.
-    let retry = if matches!(departure, Departure::Gone) {
-        worldd::away::AGAIN as u64
-    } else {
-        0
-    };
-    pass(&y.w, Duration::from_secs(5) + Duration::from_micros(retry));
+    pass(&y.w, Duration::from_secs(5));
+    check_wait(&y);
     if matches!(departure, Departure::Stay | Departure::Probe) {
         assert_eq!(held(&y).phase, grips::CARRY);
         assert_eq!(where_is(&y.w, stock).0, Some(crew));
@@ -688,56 +855,57 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
             );
         }
     } else {
-        assert_eq!(tree_members(&y.w, crew), Some(1));
-        assert_eq!(where_is(&y.w, stock).0, Some(y.w.ground));
-        assert_eq!(body_at(&y.w, body), pickup);
-        assert!(pending(&y).is_empty());
-        let rows = logged_all(&y.w);
-        let left = rows
-            .iter()
-            .position(|p| {
-                p.effects.iter().any(|e| {
-                    e.envelope.node == crew
-                        && e.events
-                            .iter()
-                            .flatten()
-                            .any(|v| v.name.as_str() == "souls:activity-left")
-                })
-            })
-            .expect("leave recorded");
-        // The carrier finished the return before leaving. No stale track can move it afterwards.
-        assert_eq!(last_row_in(&rows[..=left], body).unwrap().0, pickup);
-        for p in &rows[left + 1..] {
-            let Some(Value::Array(poses)) = p.rest.get(&answers::BODIES) else {
-                continue;
-            };
-            for (_, pose, _) in poses
-                .iter()
-                .filter_map(worldd::bodies::read_row)
-                .filter(|v| v.0 == body)
-            {
-                assert_eq!(pose.position, pickup);
-            }
-        }
-        if let Some(id) = request {
-            let left = socket_end(&mut y.hands[5].s);
-            assert_eq!(left.kind, 1, "{left:?}");
-            assert_eq!(answer_once(&rows, &y.hands[5], id).kind, left.kind);
-        } else {
-            assert_eq!(
-                rows.iter()
-                    .flat_map(|p| &p.effects)
-                    .flat_map(|e| e.events.iter().flatten())
-                    .filter(|ev| ev.name.as_str() == replica::activity::MEMBER_GONE
-                        && ev.fields[&1] == crew.to_value()
-                        && ev.fields[&3] == soul.to_value())
-                    .count(),
-                1
-            );
-        }
+        check_left(&y, crew, stock, body, pickup);
+        let id = request.expect("the ordinary leave was kept");
+        let left = socket_end(&mut y.hands[5].s);
+        assert_eq!(left.kind, 1, "{left:?}");
+        assert_eq!(
+            answer_once(&logged_all(&y.w), &y.hands[5], id).kind,
+            left.kind
+        );
     }
     assert_eq!(put_answer(&y, crew, stock).1.reason, answers::STOPPED);
     unseated(&y, site, stock, slot);
+}
+
+fn check_left(y: &Yard, crew: Id, stock: Id, body: Id, stopped: Vec3) {
+    assert_eq!(tree_members(&y.w, crew), Some(1));
+    assert_eq!(where_is(&y.w, stock).0, Some(y.w.ground));
+    assert_eq!(body_at(&y.w, body), stopped);
+    assert!(
+        worldd::engine::steps::pending_member_leave_answers(served_copy(&y.w).0.tree()).is_empty()
+    );
+    let rows = logged_all(&y.w);
+    let left: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| {
+            p.effects.iter().any(|e| {
+                e.envelope.node == crew
+                    && e.events
+                        .iter()
+                        .flatten()
+                        .any(|v| v.name.as_str() == "souls:activity-left")
+            })
+        })
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(left.len(), 1, "one recorded leave");
+    let left = left[0];
+    // The carrier stayed until the beam was safe. No stale track can move it afterwards.
+    assert_eq!(last_row_in(&rows[..=left], body).unwrap().0, stopped);
+    for p in &rows[left + 1..] {
+        let Some(Value::Array(poses)) = p.rest.get(&answers::BODIES) else {
+            continue;
+        };
+        for (_, pose, _) in poses
+            .iter()
+            .filter_map(worldd::bodies::read_row)
+            .filter(|v| v.0 == body)
+        {
+            assert_eq!(pose.position, stopped);
+        }
+    }
 }
 
 fn disconnect(y: &mut Yard, crew: Id, soul: Id) {

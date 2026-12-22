@@ -243,12 +243,25 @@ impl Engine {
             }
             Judged::Clear => {}
         }
+        // Stage the handoff and release together. A failed effect must not
+        // consume the return or let old walking tracks resume without it.
+        let mut staged = tree.frozen();
         let effects = self
             .asm
             .as_mut()
             .ok_or_else(changed)?
-            .end_return(tree, a, now)
+            .stage_return(&mut staged, a, now)
             .map_err(|_| changed())?;
+        let start = self.activities.stream.len();
+        if self
+            .broke_off(&mut carry, &mut staged, now, here, HELD, Some(s.by))
+            .is_err()
+        {
+            self.activities.stream.truncate(start);
+            self.activities.next = tree.next();
+            return Err(changed());
+        }
+        *tree = staged;
         self.send(vec![(s.by, effects)]);
         for stop in stops {
             c.cancel_activity_track(stop)
@@ -256,7 +269,7 @@ impl Engine {
         self.walk_back.retain(|(id, ..)| *id != a);
         self.set_held.remove(&a);
         self.set_sides.remove(&a);
-        self.broke_off(&mut carry, tree, now, here, HELD, Some(s.by))?;
+
         self.carries.insert(a, carry);
         if let Some(asm) = self.asm.as_mut() {
             asm.ended(a)
