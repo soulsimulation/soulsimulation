@@ -19,18 +19,13 @@ jobs:
         with:
           fetch-depth: 32
           persist-credentials: false
-      - name: Compare the same contacts and original joist assertions on both revisions
+      - name: Interrupt the original joist on consecutive recorded ticks
         run: |
           set -eu
-          mkdir -p .local
-          git diff HEAD^ HEAD -- crates/worldd/src/engine.rs >.local/contacts.patch
-          git restore --source=cf69ddaf53 -- crates/worldd/src crates/sim/src
-          git apply .local/contacts.patch
-          check() { cargo test -p worldd --locked --test edit_served -- --test-threads=1 --nocapture a_part_cut_off_half_over_a_beam i9306_a_holder_apart; }
           status=0
-          echo 'Original lowering'
-          check || status=$?
-          git restore --source=HEAD -- crates/worldd/src crates/sim/src
-          echo 'With the slide guard'
-          check || status=$?
+          for tick in 0 1 2 3 4 5
+          do
+            echo "At tick $tick after reaching the interruption"
+            CUT_MORE=$tick cargo test -p worldd --locked --test edit_served -- --nocapture a_part_cut_off_half_over_a_beam || status=$?
+          done
           exit "$status"
