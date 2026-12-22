@@ -24,3 +24,4 @@ jobs:
           set -eo pipefail
           mkdir -p ../.local
           TRIAL_RESTART=yes cargo test -p worldd --locked --test edit_served -- a_former_helper_can_walk --nocapture
+          TRIAL_HOLD=yes cargo test -p worldd --locked --test edit_served -- a_former_helper_can_walk --nocapture

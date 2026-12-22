@@ -7790,6 +7790,7 @@ impl Engine {
         let why = "souls:world-restarted";
         // #7259: never onto a body outside the crew: kept held while one stands there.
         let world = (now, Actor::World, Cause::World);
+        eprintln!("CHECK found {} over {}",show(carry.board), self.release_onto(c,tr,&carry,Some(here),now).len());
         let Some(mut carry) = self.kept_over(c, tr, carry, Some((here, floor)), why, world) else {
             return;
         };
@@ -13427,6 +13428,11 @@ impl Engine {
                 velocity,
                 carriers,
             );
+            if self.kept.contains_key(a) {
+                eprintln!("CHECK kept {} hands {} members {} points {} eligible {}",
+                   show(carry.board),visible.carriers.len(),self.activities.members(*a).map_or(0,|v|v.len()),visible.points.len(),
+                   still_askew(tree,carry,(c1,q1),self.kept.get(a).and_then(|k|k.1)));
+            }
             visible.outline = outline;
             out.push(visible);
         }

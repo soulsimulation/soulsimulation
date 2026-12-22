@@ -1702,6 +1702,28 @@ fn a_former_helper_can_walk_away_from_the_side_of_a_held_rail() {
     assert_ne!(child, site);
     let before = body_at(w, helper);
     assert_eq!(y.hands[4].crew, None);
+    if std::env::var_os("TRIAL_HOLD").is_some() {
+        pass(w,Duration::from_secs(5));
+        assert_eq!(where_is(w,stock).0,Some(child));
+        let tick=world_tick(w);
+        y._s.child.kill().unwrap();
+        y._s.child.wait().unwrap();
+        CLOCKS.lock().unwrap().remove(&w.dir);
+        CLOCKED.lock().unwrap().remove(&socket);
+        y._s=super::member_part::restart_on_time(w,tick);
+        y._s.line("listening ",120);
+        let r=w.dir.with_file_name("r");
+        for i in [0,4]{
+            let h=&mut y.hands[i];
+            let mut fresh=Hand::new(&r,w,h.soul);
+            fresh.sequence=h.sequence;
+            *h=fresh;
+        }
+        pass(w,Duration::from_secs(2));
+        eprintln!("CHECK no leave stand {:?} member {:?} load {:?}",bents.map(|b|crews_on(w,b)),tree_members(w,parent),where_is(w,stock).1);
+        super::super::member_wait::replayed_state(w,&served_copy(w).0);
+        return;
+    }
     y.hands[0].send("activity:leave", parent, BTreeMap::new());
     pass(w, Duration::from_secs(5));
     assert_eq!(tree_members(w, parent), Some(3));
