@@ -15,7 +15,16 @@ impl Carry {
     /// Only recover the single bounds box the entry would supply today,
     /// and only when that exact row is already present on the load.
     pub fn check_released_box(&mut self, tree: &Tree, entries: &Json, heading: Quat) {
-        self.released = self.released_box(tree, entries, heading).map(Box::new);
+        self.released = if self.rounded_sides() {
+            self.released_box(tree, entries, heading).map(Box::new)
+        } else {
+            None
+        };
+    }
+
+    fn rounded_sides(&self) -> bool {
+        let half = self.load.half;
+        half.x % 1000 != 0 || half.z % 1000 != 0
     }
 
     fn released_box(&self, tree: &Tree, entries: &Json, heading: Quat) -> Option<BoxAtRest> {
@@ -48,7 +57,6 @@ impl Carry {
         if half.x < 1000
             || half.z < 1000
             || half.y <= 0
-            || (half.x % 1000 == 0 && half.z % 1000 == 0)
             || x != 0
             || z != 0
             || self.load.rest != half.y
@@ -107,20 +115,31 @@ impl Carry {
     pub fn on_seated_material(
         &self,
         tree: &Tree,
+        entries: &Json,
         seats: &Fixed,
         source: impl Fn(usize) -> Option<Id>,
     ) -> bool {
-        self.seated_material(tree, seats, source).unwrap_or(false)
+        self.seated_material(tree, entries, seats, source)
+            .unwrap_or(false)
     }
 
     fn seated_material(
         &self,
         tree: &Tree,
+        entries: &Json,
         seats: &Fixed,
         source: impl Fn(usize) -> Option<Id>,
     ) -> Option<bool> {
         let h = self.hoist?;
-        let b = self.released.as_ref()?;
+        // Even sides need no extra check on an ordinary landing. Only
+        // here, establish the same identity before letting go of a grip.
+        let exact;
+        let b = if self.rounded_sides() {
+            self.released.as_deref()?
+        } else {
+            exact = self.released_box(tree, entries, h.at.1)?;
+            &exact
+        };
         let ground = tree.handle(self.ground)?;
         let load = tree.node(tree.handle(self.board)?)?;
         let held = load.place()?;

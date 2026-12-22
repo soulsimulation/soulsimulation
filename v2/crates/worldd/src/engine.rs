@@ -11347,7 +11347,9 @@ impl Engine {
             return Ok(None);
         }
         let bears = carry.bears_while_sliding(fixed).unwrap_or(false)
-            && carry.on_seated_material(live, &seated.fixed, |k| seated.parts.get(k).map(|p| p.0));
+            && carry.on_seated_material(live, &self.entries, &seated.fixed, |k| {
+                seated.parts.get(k).map(|p| p.0)
+            });
         if !bears || !crate::held_way::enough(kept.len(), carry.load.crew as usize, || bears) {
             return unavailable();
         }
@@ -15290,7 +15292,17 @@ mod joint_tests {
             .unwrap()
             .effects
             .remove(0);
-        e.carry_landings.insert(crew, (preparing, effect));
+        e.carry_landings.insert(
+            crew,
+            (
+                preparing,
+                LandingIdentity {
+                    transfer: effect,
+                    release: None,
+                    holders: Vec::new(),
+                },
+            ),
+        );
         assert_eq!(e.crew_ground(&im.tree, crew), Some(floor));
     }
 
