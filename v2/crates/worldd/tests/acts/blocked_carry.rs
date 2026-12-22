@@ -1125,3 +1125,206 @@ fn i9372_a_retire_and_an_expiry_share_one_release() {
         check_release(&store, crew, Some(owners), &retiring, false);
     }
 }
+
+#[test]
+fn i9372_seated_by_the_load_before_expiry() {
+    for restart in [false, true] {
+        let store = Mem::default();
+        let g = ground();
+        let fixture = || built_with(false, true, Some((comer(), comer_from())));
+        let run = || {
+            let g = ground();
+            let fixture = || built_with(false, true, Some((comer(), comer_from())));
+            let mut cfg = Config::new(LINEAGE, 1);
+            cfg.lockstep = true;
+            cfg.gone_after = 1_000_000;
+            cfg.measures = false;
+            cfg.tick = Duration::from_micros(50_000);
+            cfg.bodies = Some(Box::new(move |_| {
+                let r = fixture();
+                let town = Town::new(
+                    r.tree().frozen(),
+                    g,
+                    Doors::new(r.header().clone(), tree_rules(), r.tree().to_state().next),
+                )
+                .unwrap();
+                let frame = Frame {
+                    node: g,
+                    slot: None,
+                };
+                let placed: Vec<_> = positions()
+                    .into_iter()
+                    .chain([(comer(), comer_from())])
+                    .map(|(body, p)| {
+                        town.surfaces[&g]
+                            .place(body, frame, p, Quat::IDENTITY)
+                            .unwrap()
+                    })
+                    .collect();
+                let mut b = Bodies::new(town, 50_000)?;
+                for body in placed {
+                    b.add_body(humanoid(), body)?;
+                }
+                for mut p in sofa_places(g) {
+                    let off = sofa_by_the_load().minus(sofa_at()).unwrap();
+                    p.point = p.point.plus(off).unwrap();
+                    b.add_place(p)?;
+                }
+                Ok(b)
+            }));
+            cfg.engine = Some((
+                tree_rules(),
+                vec![activity(CARRY, ["test:front", "test:back"])],
+            ));
+            let Json::Obj(mut kinds) = entries() else {
+                unreachable!()
+            };
+            kinds.iter_mut().find(|(k, _)| k == PLANK).unwrap().1 = panel();
+            let rules = Rules {
+                kinds: Json::Obj(kinds).into(),
+                moves: Json::Obj(Vec::new()),
+            };
+
+            let world = answers::start(fixture(), rules, store.clone(), cfg).unwrap();
+            Clock {
+                run: Run {
+                    world,
+                    store: store.clone(),
+                    path: std::path::PathBuf::new(),
+                },
+                sequences: BTreeMap::new(),
+                seated: false,
+            }
+        };
+        let mut clock = run();
+        let [(front, _), (back, _)] = positions();
+        clock
+            .run
+            .world
+            .events
+            .send(answers::Event::Presence(
+                1,
+                vec![(front, true), (back, true)],
+                true,
+            ))
+            .unwrap();
+        let carry = Value::Text(name(&fullname(CARRY)));
+        let made = clock.act(1, front, "activity:propose", g, p(&[(1, carry)]));
+        let crew = clock.run.created(&made, CARRY);
+        for (tick, body, role) in [(3, front, "test:front"), (5, back, "test:back")] {
+            let role = p(&[(1, Value::Text(name(role)))]);
+            clock.act(tick, body, "activity:join", crew, role);
+        }
+        clock.act(7, front, "activity:start", crew, BTreeMap::new());
+        let part = p(&[(1, plank().to_value())]);
+        clock.act(9, front, "carry:lift", crew, part);
+        clock.to(40);
+        let sat = clock.ask(41, comer(), "test:sit_first", sofa(), BTreeMap::new());
+        clock.to(140);
+        terminal(&sat).expect("seated under the load");
+        let held = |clock: &Clock| {
+            let bytes = clock.run.store.0.lock().unwrap().bytes.clone();
+            let mut r = built_with(false, true, Some((comer(), comer_from())));
+            for record in recover(&bytes).unwrap().records {
+                if !sim::recorder::is_input(&record) {
+                    r.apply(&Part::read(&record).unwrap()).unwrap();
+                }
+            }
+            (parent(&r, plank()), parent(&r, comer()))
+        };
+        let holding = (Some(crew), Some(carry::SLOT));
+        assert_eq!(held(&clock), (holding, (Some(sofa()), Some(1))));
+
+        let who = replica::world_model::show(comer());
+        let refused = |rx: &Receiver<Vec<u8>>| {
+            let f = rx
+                .try_iter()
+                .find(|f| answers::progress_of(f).is_none())
+                .expect("a terminal answer");
+            (
+                answer_in(&f).1.expect_err("refused"),
+                arm_reach::words_in(&f),
+            )
+        };
+        let down = clock.ask(141, front, "carry:set-down", crew, BTreeMap::new());
+        clock.to(143);
+        let (rule, words) = refused(&down);
+        assert_eq!(rule, replica::edit::BURIES, "{words}");
+        assert!(words.contains(&who), "names who sits there: {words}");
+        let heading = p(&[(
+            3,
+            Value::Array(vec![Value::Uint(0), Value::Uint(0), Value::Uint(20_000)]),
+        )]);
+        let turn = clock.ask(144, front, "carry:turn", crew, heading);
+        clock.to(146);
+        let (rule, words) = refused(&turn);
+        assert_eq!(rule, "carry-turn-way-occupied", "{words}");
+        assert_eq!(held(&clock).0, holding, "the crew holds the load still");
+
+        clock
+            .run
+            .world
+            .events
+            .send(answers::Event::PresenceEnded(1))
+            .unwrap();
+        clock.to(165);
+        clock
+            .run
+            .world
+            .events
+            .send(answers::Event::Presence(
+                2,
+                vec![(front, false), (back, false)],
+                true,
+            ))
+            .unwrap();
+        clock.to(166);
+        assert_eq!(held(&clock), (holding, (Some(sofa()), Some(1))));
+        if restart {
+            clock.run.world.stop();
+            clock = run();
+        }
+        clock.to(210);
+        assert_eq!(held(&clock).1, (Some(sofa()), Some(1)));
+        clock.run.world.stop();
+        let replay = run();
+        replay.to(230);
+        replay.run.world.stop();
+        let bytes = store.0.lock().unwrap().bytes.clone();
+        let mut r = fixture();
+        let mut transfers = 0;
+        for record in recover(&bytes).unwrap().records {
+            if sim::recorder::is_input(&record) {
+                continue;
+            }
+            let part = Part::read(&record).unwrap();
+            for e in &part.effects {
+                if let Body::Transfer(replica::effects::TransferRec::Leave { node, pose, .. }) =
+                    &e.body
+                    && *node == plank()
+                    && pose.frame.node == g
+                {
+                    eprintln!(
+                        "CLOCK restart {restart} at {} released {:?}",
+                        e.envelope.at, pose.position
+                    );
+                    transfers += 1;
+                }
+                if e.envelope.at > 8_250_000 {
+                    for ev in e.events.iter().flatten() {
+                        eprintln!("CLOCK {} {}", e.envelope.at, ev.name.as_str());
+                    }
+                }
+            }
+            r.apply(&part).unwrap();
+        }
+        let t = r.tree();
+        let n = t.node(t.handle(plank()).unwrap()).unwrap();
+        eprintln!(
+            "CLOCK final restart {restart} {:?} crew remains {} transfers {transfers}",
+            n.place().unwrap().position,
+            t.handle(crew).is_some()
+        );
+        assert_eq!(transfers, 1);
+    }
+}
