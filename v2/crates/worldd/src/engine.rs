@@ -6199,6 +6199,85 @@ impl Engine {
                         },
                     );
                     if !in_way.is_empty() {
+                        // A read-only probe of the nearest ring. Never submit a
+                        // map or an order and never touch the live carry.
+                        thread_local! {static FIRST: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };}
+                        if FIRST.with(|probe| probe.replace(false)) {
+                            let planned = carry.planning_copy();
+                            let crew = self.reaches(&tree, c, slots, activity);
+                            let fixed = Fixed::of(&tree, ground).unwrap();
+                            let places = carry_room::PlacesNow {
+                                points: &*points,
+                                now,
+                            };
+                            let bodies = |q: &sim::activity::carry::Quad| {
+                                under(c, &tree, (ground, level), q, &[], places)
+                            };
+                            let material = std::cell::Cell::new(0);
+                            let touching = std::cell::Cell::new(0);
+                            let guarded = std::cell::Cell::new(0);
+                            let counts = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
+                                material.set(material.get() + 1);
+                                if !bodies(q).is_empty() {
+                                    touching.set(touching.get() + 1);
+                                }
+                                let valid = crate::setdown::landing_blockers(
+                                    &tree,
+                                    (&self.entries, now),
+                                    c,
+                                    ground,
+                                    q,
+                                    band,
+                                )
+                                .is_ok_and(|v| v.is_empty());
+                                if !valid {
+                                    guarded.set(guarded.get() + 1);
+                                }
+                                valid
+                            };
+                            let candidates =
+                                planned.near_asides(&fixed, bodies, counts, 16).unwrap();
+                            let mut track = 0;
+                            let mut reachable = vec![];
+                            for &d in &candidates {
+                                let mut trial = planned.planning_copy();
+                                if trial
+                                    .set_down_by(
+                                        &tree,
+                                        now,
+                                        ground,
+                                        (f, k),
+                                        Some((a.id, a.soul)),
+                                        transfer,
+                                        d,
+                                    )
+                                    .is_err()
+                                {
+                                    continue;
+                                }
+                                track += 1;
+                                let h = trial.hoist.unwrap();
+                                let across = Vec3::new(h.to.0.x, h.from.0.y, h.to.0.z);
+                                if !crew.is_empty()
+                                    && crew.len() == holders.len()
+                                    && [h.from, (across, h.from.1), h.to]
+                                        .iter()
+                                        .all(|&at| crate::assembly::out_of_reach(&crew, at).is_ok())
+                                {
+                                    reachable.push(d);
+                                }
+                            }
+                            eprintln!(
+                                "CHECK ring {} crew {} holders {} near {near} from 16 reached {} under {} guard_refused {} candidates {} track {track} reachable {reachable:?}",
+                                show(activity),
+                                crew.len(),
+                                holders.len(),
+                                material.get(),
+                                touching.get(),
+                                guarded.get(),
+                                candidates.len()
+                            );
+                        }
                         return Err(refusal(
                             replica::edit::BURIES,
                             format!(
