@@ -2234,9 +2234,18 @@ struct Tried {
 /// One try of a search: a place, and whether the crew comes round to it.
 type TryAt<'a> = dyn Fn([i64; 2], bool, &Tried) -> Option<Vec3> + 'a;
 
+#[derive(Debug, Default)]
+struct CheckCount {
+    spots: std::collections::BTreeSet<[i64; 2]>,
+    feeds: std::collections::BTreeSet<[i64; 2]>,
+    full: usize,
+    changed: bool,
+}
+
 /// A put's search, carried over ticks (#9186). In memory alone: after a restart it begins again and ends the same.
 #[derive(Debug)]
 struct Search {
+    count: CheckCount,
     sought: Sought,
     /// What it read as it began.
     reads: Option<Reads>,
@@ -6372,6 +6381,7 @@ impl Assembly {
         if !same {
             let spots = (tries.spots)(&sought);
             let search = Search {
+                count: Default::default(),
                 sought,
                 reads: reads(),
                 spots,
@@ -6390,6 +6400,18 @@ impl Assembly {
             true => (TRIES, tries.leave),
             false => (TRIES_BEGUN, 0),
         };
+        let activity_tick = now / 50_000;
+        if same && s.found.is_none() && !s.count.changed && s.reads != reads() {
+            s.count.changed = true;
+            eprintln!(
+                "CHECK drift {} {} {} {}",
+                show(activity),
+                activity_tick,
+                s.spots.len(),
+                s.next
+            );
+        }
+        let before = s.next;
         while s.found.is_none() {
             let n = s.spots.len();
             let round = s.next >= n && n > 0 && *s.round.get_or_insert_with(tries.rounds);
@@ -6407,7 +6429,37 @@ impl Assembly {
             s.next += 1;
             s.tried.more.set(0);
             s.found = try_at(p, round, &s.tried).map(Some);
+            s.count.spots.insert(p);
+            if s.tried.more.get() > 0 {
+                s.count.full += 1;
+                s.count.feeds.insert(p);
+            }
+            if s.next == 1 || s.next % 100 == 0 || s.next == n || s.found.is_some() {
+                eprintln!(
+                    "CHECK visited {} {} n {} tried {} unique {} full {} distinct {} round {} from {} {}",
+                    show(activity),
+                    activity_tick,
+                    n,
+                    s.next,
+                    s.count.spots.len(),
+                    s.count.full,
+                    s.count.feeds.len(),
+                    round,
+                    s.sought.from.0.x / 1000,
+                    s.sought.from.0.z / 1000
+                );
+            }
             turns.left = turns.left.saturating_sub(1 + s.tried.more.get());
+        }
+        if s.next != before {
+            eprintln!(
+                "CHECK completed {} {} n {} tried {} result {:?}",
+                show(activity),
+                activity_tick,
+                s.spots.len(),
+                s.next,
+                s.found
+            );
         }
         s.found
     }

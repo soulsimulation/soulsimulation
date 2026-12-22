@@ -215,7 +215,29 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
     let mut waits: Vec<Option<i64>> = vec![None; crews];
     let mut said: Vec<Vec<String>> = vec![Vec::new(); crews];
     let mut done = None;
+    let mut cleared = None;
+    let mut seat = None;
+    let clear_at = std::env::var("CLEAR_AT")
+        .ok()
+        .and_then(|v| v.parse::<i64>().ok());
     while world_since(&w, from) < Duration::from_secs(150) {
+        if let Some(delay) = clear_at
+            && cleared.is_none()
+            && lifted[0].is_some_and(|a| world_tick(&w) - a >= delay)
+        {
+            assert!(waits[0].is_none(), "already answered");
+            let action = Op::Remove {
+                node: Ref::Node(blocks[0][1]),
+            };
+            let before = world_tick(&w);
+            place_from(&w, &socket, author, 10_000, &[action]);
+            cleared = Some(world_tick(&w));
+            eprintln!(
+                "CHECK remove {tag} {before} {cleared:?} lift {:?}",
+                lifted[0]
+            );
+            assert!(served_copy(&w).0.tree().handle(blocks[0][1]).is_none());
+        }
         pass(&w, Duration::from_millis(500));
         let mut tail = Vec::new();
         log.read_to_end(&mut tail).unwrap();
@@ -247,6 +269,13 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
             {
                 done = Some(filled_at - from);
             }
+            if seat.is_none()
+                && in_slot(copy.tree(), others[0].0, number(parts, "joist_1_1"))
+                    == Some(others[0].1)
+            {
+                seat = Some(filled_at);
+                eprintln!("CHECK seated {tag} {filled_at} cleared {cleared:?}");
+            }
             for e in &part.effects {
                 let tick = e.envelope.at / TICK_US;
                 for ev in e.events.iter().flatten() {
@@ -260,6 +289,12 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                             let Value::Text(phase) = &f[&3] else {
                                 panic!("a carry phase")
                             };
+                            if n == 0 {
+                                eprintln!(
+                                    "CHECK phase {tag} {tick} {} {phase:?}",
+                                    replica::world_model::show(read_id(&f[&1]).unwrap())
+                                );
+                            }
                             match phase.as_str() {
                                 "souls:lifted" => {
                                     if waits[n].is_none() {
@@ -273,7 +308,7 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                                 "souls:fit" | "souls:fitted" | "souls:set-down"
                                 | "souls:released" => {
                                     assert!(
-                                        waits[n].is_some(),
+                                        (n == 0 && cleared.is_some()) || waits[n].is_some(),
                                         "crew {n} stopped holding before its answer"
                                     );
                                 }
@@ -288,6 +323,18 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                                 Some(Value::Bytes(b)) => String::from_utf8_lossy(b).into_owned(),
                                 _ => String::new(),
                             };
+                            if n == 0 {
+                                eprintln!(
+                                    "CHECK said {tag} {tick} {} {:?}",
+                                    text(2),
+                                    f.get(&6)
+                                        .and_then(|v| read_id(v).ok())
+                                        .map(replica::world_model::show)
+                                );
+                            }
+                            if n == 0 && cleared.is_some() {
+                                continue;
+                            }
                             match (lifted[n], text(2).as_str()) {
                                 (_, "") => {}
                                 (Some(at), ANSWER) if waits[n].is_none() => {
@@ -326,10 +373,15 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                 }
             }
         }
-        if done.is_some() && waits.iter().all(Option::is_some) {
+        if seat.is_some() || (done.is_some() && waits.iter().all(Option::is_some)) {
             break;
         }
     }
+    eprintln!(
+        "CHECK end {tag} now {} lift {:?} clear {cleared:?} seated {seat:?} waits {waits:?}",
+        world_tick(&w),
+        lifted[0]
+    );
     let places = (1..=slots.len() as u64)
         .filter(|k| in_slot(copy.tree(), ids[&1], *k).is_some())
         .count();
@@ -401,6 +453,9 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
         spread(&health, "builds"),
         spread(&health, "ticks")
     );
+    if clear_at.is_some() {
+        assert!(seat.is_some(), "did not seat after removal");
+    }
     Figures {
         turns,
         build: done.unwrap_or(world_tick(&w) - from),
@@ -563,4 +618,16 @@ fn ten_permanent_obstructions() {
     );
     let [_, p99, max] = spread(&ten.health, "builds");
     assert!(p99 <= WORK_MOST[0] && max <= WORK_MOST[1]);
+}
+
+#[test]
+#[ignore = "diagnostic"]
+fn i9329_does_a_search_observe_a_removed_obstacle() {
+    let n = std::env::var("COUNT").unwrap().parse::<usize>().unwrap();
+    let obstruction = if std::env::var("CASE").unwrap() == "fixed" {
+        Obstruction::Fixed
+    } else {
+        Obstruction::Pallet
+    };
+    world("probe", n, obstruction);
 }
