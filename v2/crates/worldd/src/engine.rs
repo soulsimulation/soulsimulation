@@ -8247,6 +8247,7 @@ impl Engine {
                 // reserved path. Existing holders remain subject to the
                 // same independent map and body checks at the transfer.
                 let change = change.and_then(|shift| {
+                    self.fit_descent_clear(tr, carry, Some(c), now, shift)?;
                     if shift < 0 {
                         let h = carry.hoist.unwrap();
                         let (outline, band) =
@@ -11324,7 +11325,7 @@ impl Engine {
         now: Micros,
         plan: impl FnOnce(&mut Carry, &mut Tree) -> R<()>,
     ) -> R<Judged> {
-        self.judge_rest(live, carry, now, None, plan)
+        self.judge_rest(live, carry, now, None, |_, p, t| plan(p, t))
     }
 
     fn judge_rest(
@@ -11333,7 +11334,7 @@ impl Engine {
         carry: &Carry,
         now: Micros,
         fit: Option<(Id, Micros)>,
-        plan: impl FnOnce(&mut Carry, &mut Tree) -> R<()>,
+        plan: impl FnOnce(&Self, &mut Carry, &mut Tree) -> R<()>,
     ) -> R<Judged> {
         if fit.is_some() && !self.judges {
             return Ok(Judged::Pending);
@@ -11344,7 +11345,7 @@ impl Engine {
         let activity = carry.activity;
         let mut copy = carry.planning_copy();
         let mut tree = live.frozen();
-        plan(&mut copy, &mut tree)?;
+        plan(self, &mut copy, &mut tree)?;
         // Where it would rest: its track's end, or (set down at once, as a carry found after a restart with no sample
         // is) where its last sample has it.
         let rest = match copy.hoist {
