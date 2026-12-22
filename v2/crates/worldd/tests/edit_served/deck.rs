@@ -329,9 +329,6 @@ impl Deck {
             rail = Some(c);
             let got = self.take(0, c, rails[k]);
             self.ok(got, "a rail taken");
-            if from != dx {
-                println!("BEAM END {slot} {}", world_tick(&self.w));
-            }
             let got = self.put(0, c, slot, None);
             self.ok(got, slot);
             assert_eq!(joints_at(&self.w, rails[k]), 2, "{slot} joins both bents");
