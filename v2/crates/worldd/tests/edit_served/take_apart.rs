@@ -494,6 +494,13 @@ impl Yard {
             self.hands[*k].send("activity:leave", self.apart, BTreeMap::new());
         }
         let asked = world_tick(&self.w);
+        eprintln!(
+            "CHECK ask {} crew={} beam={} bodies={:?}",
+            asked,
+            crew.counter(),
+            beam.counter(),
+            feet.keys().map(|k| k.counter()).collect::<Vec<_>>()
+        );
         let out = |y: &Yard| {
             let there = who(&y.w, y.apart);
             ks.iter().all(|k| !there.contains(&y.bodies[*k]))
