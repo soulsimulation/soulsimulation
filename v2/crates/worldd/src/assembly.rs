@@ -3040,16 +3040,9 @@ fn fed_stating<T>(
     let Some((rejected, contact)) = handoff else {
         return Ok(old);
     };
-    handback::admit(
-        t,
-        feed,
-        carriers,
-        contact,
-        to,
-        old,
-        &path,
-        |duration, pace| plan(duration, Some(pace), &mut None),
-    )
+    handback::admit(t, carriers, contact, to, old, &path, |duration, pace| {
+        plan(duration, Some(pace), &mut None)
+    })
     .inspect_err(|_| *rejected = true)
 }
 

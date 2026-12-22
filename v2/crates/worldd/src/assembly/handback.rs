@@ -110,7 +110,6 @@ fn covered(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn admit<T>(
     t: &T,
-    feed: &Feed<T>,
     carriers: &[Carrier],
     contact: &Contact<T>,
     to: PoseAt,
@@ -118,9 +117,7 @@ pub(super) fn admit<T>(
     path: &[Vec3],
     plan: impl FnOnce(i64, Pace) -> R<(Fed, Vec<Vec3>)>,
 ) -> R<Fed> {
-    let ([w], [(dropping, let_at)], Some(_)) =
-        (old.walks.as_slice(), old.lets.as_slice(), feed.load)
-    else {
+    let ([w], [(dropping, let_at)]) = (old.walks.as_slice(), old.lets.as_slice()) else {
         return Ok(old);
     };
     let (slide, via) = (old.slide, old.via);
