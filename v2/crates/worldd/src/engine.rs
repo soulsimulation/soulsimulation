@@ -13776,6 +13776,11 @@ impl Engine {
     /// Carrying together (`v2/docs/moving-group.md` rule 3): every carrier of a lifted carry whose front has walked,
     /// but the front, that keeps a place from it ([`Keeps`]): the back `span` behind the front, each side at its place
     /// from the carry's middle at the lift or take ([`Carry::sides`]); a member with no place is left out.
+    pub(crate) fn paired(&self,a:Id,lead:Led,follower:Id)->bool {
+        self.led.get(&a)==Some(&lead) && lead.turn.is_none() && lead.out==lead.out_from && !self.kept.contains_key(&a)
+        && self.carries.get(&a).is_some_and(|c|c.back && !c.across && c.sides.is_empty()&&!c.lifting()&&!c.lowering()&&c.held.is_some())
+        && self.activities.members(a).is_some_and(|m|m.len()==2&&m.iter().any(|v|v.body==lead.front)&&m.iter().any(|v|v.body==follower)&&lead.front!=follower)
+    }
     pub fn carry_follows(&self) -> Vec<Keeps> {
         let mut out = Vec::new();
         for (a, led) in &self.led {

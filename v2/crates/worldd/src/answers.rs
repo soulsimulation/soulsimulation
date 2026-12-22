@@ -8447,6 +8447,16 @@ impl Clock {
         let rules = engine.unwrap_or_else(|| self.forms.forms.rules());
         b.hands_in(self.replica.tree(), rules);
         // #6300: a crew's bodies and the load they carry take each tick of the controller together, or the crew stands.
+        b.runner.paired.clear();
+        if let Some(e)=self.engine.as_ref() {
+            for (&(crew,follower),&(id,lead,turn,..)) in &self.carry_follows {
+                eprintln!("DEPTH ELIGIBLE {} {} {} {} {} {} {}",crew.counter(),follower.counter(),lead.front.counter(),turn,e.paired(crew,lead,follower),b.moving(lead.front)==Some(lead.walk),b.orders.open(follower).is_some_and(|o|o.intent==id));
+                if std::env::var_os("ORIGINAL").is_none() && !turn && e.paired(crew,lead,follower)&&b.moving(lead.front)==Some(lead.walk)&&
+                  b.orders.open(follower).is_some_and(|o|o.intent==id&&o.sequence==0&&o.body==follower&&o.source.target==Some(Target::Node(lead.front))&&matches!(o.what,sim::orders::What::Follow{..})) {
+                    b.runner.paired.insert(follower,(id,lead.front,lead.walk));
+                }
+            }
+        }
         let mut ended = match self.engine.as_mut() {
             Some(e) => {
                 let mut joint = e.joint(self.replica.tree(), &b.town.versions);

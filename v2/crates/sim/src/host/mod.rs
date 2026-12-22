@@ -914,6 +914,8 @@ pub struct Runner {
     carried: Vec<Carried>,
     /// The bodies in a crew, as the world last read them (#5605): their marks say so to the spot tables. Set by the
     /// world each tick ([`Runner::crews`]).
+    pub paired:BTreeMap<Id,(Id,Id,Id)>,
+    pub pending_follow:Staged,
     crews: BTreeSet<Id>,
     /// The bodies the world's contacts say hold something now (#7756): a current member of an activity its contacts
     /// name, never membership alone. Set by the world each tick ([`Runner::holders`]).
@@ -1612,6 +1614,8 @@ impl Runner {
             out_places: BTreeMap::new(),
             out_lines: BTreeMap::new(),
             carried: Vec::new(),
+            paired:BTreeMap::new(),
+            pending_follow:Staged::default(),
             crews: BTreeSet::new(),
             holders: BTreeSet::new(),
             activity_memberships: BTreeMap::new(),
@@ -2249,16 +2253,23 @@ impl Runner {
         // The carries that landed by HOLD_MAX in the last tick were the ladder's to step out after it (#6263): a
         // runner with no ladder keeps none.
         self.controller.landed_by_bound();
-        let r = self.run_in(town, planned, &mut wants, joint);
+        let r = self.run_in(town, planned, &mut wants, joint,None);
         (wants, r)
     }
 
+    pub fn tick_paired(&mut self,town:&mut Town,plan:&Planned,joint:&mut dyn crate::controller::Joint,orders:&mut crate::orders::Orders)->(Wants,Result<(),Refusal>){
+        let mut wants=Wants::default();
+        self.controller.landed_by_bound();
+        let r=self.run_in(town,Some(plan),&mut wants,joint,Some(orders));
+        (wants,r)
+    }
     fn run_in(
         &mut self,
         town: &mut Town,
         planned: Option<&Planned>,
         wants: &mut Wants,
         joint: &mut dyn crate::controller::Joint,
+        orders:Option<&mut crate::orders::Orders>,
     ) -> Result<(), Refusal> {
         town.body_classes = self.classes();
         town.water.grounds = self.controller.grounds();
@@ -2423,6 +2434,29 @@ impl Runner {
         joint.steer(&self.controller, &mut staged.controls, at, &|id| {
             self.asks.get(&id).map(|a| a.1)
         });
+        if let Some(orders)=orders && !self.pending_follow.controls.is_empty(){
+            let mut steps=std::mem::take(&mut self.pending_follow);
+            let mut walkers=BTreeSet::new();
+            for (id,_,input) in &mut steps.controls {
+                walkers.insert(*id);
+                let &(order,leader,walk)=self.paired.get(id).unwrap();
+                assert_eq!(orders.open(*id).unwrap().intent,order);
+                let right=self.asks.get(&leader).is_some_and(|a|a.1==walk);
+                let ctrl=staged.controls.iter().find(|v|v.0==leader);
+                let pair=self.controller.body(*id).zip(self.controller.body(leader));
+                let ready=pair.is_some_and(|(a,b)|a.pose.frame==b.pose.frame)&& !self.controller.carried(*id)&&!self.controller.carried(leader);
+                if right&&ready&&let Some((_,_,now))=ctrl{
+                    let v=now.velocity;
+                    if v.y==0 && i128::from(v.x).pow(2)+i128::from(v.z).pow(2)<=i128::from(skills::close::FAST).pow(2){
+                        input.velocity=v;
+                    }
+                }
+                eprintln!("DEPTH DRIVER {} {} {} {} {right} {ready} {:?} {:?}",at/50000,id.counter(),leader.counter(),order.counter(),ctrl.map(|s|s.2.velocity),input.velocity);
+            }
+            let denied=self.guard_order_inputs(town,&walkers,&mut steps);
+            for (_,reason) in &denied { eprintln!("DEPTH refused {reason}"); }
+            orders.finish(&mut self.controller,&steps,at);
+        }
         refused.extend(hand_on_threads(&staged, &mut self.controller, self.threads));
         // Those waiting at a narrow place stand in its queue; its owner's turns keep its far end clear (N8). A body
         // staying by its own order is passed (N10).
