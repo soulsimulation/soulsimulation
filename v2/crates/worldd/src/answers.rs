@@ -5308,6 +5308,36 @@ impl Clock {
                 }
                 continue;
             }
+            if std::env::var("PEN68").as_deref() == Ok("simultaneous")
+                && matches!(
+                    r.step,
+                    crate::assembly::Step::Probe | crate::assembly::Step::GenericLanding
+                )
+            {
+                let check = std::time::Instant::now();
+                let result = if let (Ok(Some(pm)), Some(b)) = (&checked, &self.bodies) {
+                    let observers = buildsafe::judged(
+                        buildsafe::souls(&self.replica, &self.forms.forms.rules().kinds),
+                        &buildsafe::moving(b),
+                    );
+                    let safe = pm
+                        .judge(&observers, &b.classes())
+                        .is_ok_and(|v| v.is_empty());
+                    let current = pm
+                        .maps
+                        .as_ref()
+                        .is_some_and(|m| Arc::ptr_eq(&m.before, &b.form_map));
+                    let certified = pm.maps.as_ref().is_some_and(|m| b.check_map(m).is_ok());
+                    Some((safe, current, certified))
+                } else {
+                    None
+                };
+                eprintln!(
+                    "R18 boundary probe={} checked={result:?} us={}",
+                    r.step == crate::assembly::Step::Probe,
+                    check.elapsed().as_micros()
+                );
+            }
             // #7353: a landing judged only: its guard's verdict, against the bodies as they stand now, goes back to the
             // engine and nothing is written. Clear unless a body is in its way; stale, asked again.
             if r.step == crate::assembly::Step::Probe {
@@ -14274,7 +14304,115 @@ fn edit_checker(
                                         detail: "the zone has no open ground".into(),
                                     })?;
                                     let known = sim::edit::safety::Known::of(t);
-                                    // #7230: each body on its own class's map, as the walkers' map cuts round it.
+                                    if r.step==crate::assembly::Step::Probe && let Some(mut state)={let mut l=crate::engine::PATH68.lock().unwrap();l.take()}{
+let case=std::env::var("PEN68").unwrap();
+if case=="clients"||case=="short"{state.2.clear();}
+let rows=crate::engine::choices68(&state,copy.tree(),&snapshot.movers);
+let (carry,mint,skip,now,_,_,_,_)=state;
+    let mut observers=buildsafe::judged(buildsafe::souls(&copy,&kinds),&snapshot.bodies);
+    observers.retain(|m|!skip.contains(&m.body));
+    let movers:Vec<_>=snapshot.movers.iter().filter(|m|!skip.contains(&m.moved.id)).cloned().collect();
+    let start=std::time::Instant::now();
+    eprintln!("R68 observers={} movers={} skipped={} classes={} first={:?}",observers.len(),movers.len(),skip.len(),snapshot.classes.len(),carry.track.first());
+    assert_eq!(observers.len(),if case=="clients"||case=="short"{3}else{1});
+let mem=||crate::measures::MEMORY.get().unwrap()().unwrap().0;
+let initial=mem();
+let mut peak=initial;
+let mut first_bad=None;
+let mut previous:Option<([i64;2],Vec3)>=None;
+for (idx,dirs) in rows{
+let (tick,here,turn)=carry.track[idx];
+let mut check=|d:[i64;2]|{
+            let mut test=carry.planning_copy();
+            test.track.truncate(idx+1);
+            let mut tree=copy.tree().frozen();
+let emergency=d[0]==i64::MIN;
+if emergency{
+let mut mint=mint.clone();
+test.leave_held(&mut tree,now,test.ground,None,mint.mint().unwrap()).unwrap();
+}else{
+            test.aside=(d!=[0,0]).then_some(d);
+            test.release(&tree,now,test.ground,None,"souls:partner-left").unwrap();
+            let mut mint=mint.clone();
+            if let Some(h)=test.hoist {
+                assert!(test.lower(&mut tree,h.t1.max(now),|| Ok(mint.mint().unwrap())).unwrap());
+            }
+}
+            let mut scratch=r.clone();
+            scratch.effects=test.log.parts.drain(..).flatten().collect();
+            let mut candidate=scratch.town_part();
+            for (k,e) in candidate.iter_mut().enumerate(){e.envelope.sequence=copy.version()+k as u64;}
+            let pose=candidate.iter().find_map(|e| if let Body::Transfer(TransferRec::Leave{pose,..})=&e.body{Some(pose)}else{None}).unwrap();
+            if !emergency{assert_eq!((pose.position.x,pose.position.z),(here.x+d[0],here.z+d[1]));}
+            let p=Arc::new(part_of(copy.header(),&candidate).unwrap());
+            let (guard,classes,v)=sim::edit::safety::check_on_classes(copy.tree(),copy.header(),&p,&observers,&known,&snapshot.classes).unwrap();
+
+if !v.is_empty(){return false}
+let maps=buildsafe::PreparedMaps::prepare_part(&copy,Arc::clone(&p),source,&movers);
+peak=peak.max(mem());
+std::hint::black_box((&guard,&classes,&maps)); maps.is_ok()
+};
+let elapsed=std::time::Instant::now();
+let mut n=0usize;
+let mut witness=None;
+let result;
+let mut order=Vec::new();
+if dirs.contains(&[0,0]){order.push([0,0]);}
+if let Some((d,at))=previous{
+let retained=[at.x-here.x,at.z-here.z];
+for key in [retained,d] {
+if dirs.contains(&key) && !order.contains(&key) {order.push(key);}
+}
+}
+let origin=carry.track.first().unwrap().1;
+let advance=|d:&&[i64;2]|d[0]*(origin.x-here.x)+d[1]*(origin.z-here.z);
+if let Some(back)=dirs.iter().filter(|d|d[0]!=i64::MIN && advance(d)>0).max_by_key(advance) && !order.contains(back){order.push(*back);}
+for &d in &dirs{if !order.contains(&d){order.push(d);}}
+let mut probes=Vec::new();
+for &d in &order{
+ let t=std::time::Instant::now();
+ let ok=check(d);
+ probes.push(t.elapsed().as_micros());
+ n+=1;
+ if ok {witness=Some(d); break}
+}
+if let Some(d)=witness {result=if d[0]==i64::MIN{"unsupported"}else{"safe"}; if result=="safe"{previous=Some((d,Vec3::new(here.x+d[0],here.y,here.z+d[1])));}}
+else{result="exhausted";if first_bad.is_none(){first_bad=Some(idx);}}
+let us=elapsed.elapsed().as_micros();
+let mut full=None;
+let verify=std::time::Instant::now();
+let mut count=0;
+for &d in &dirs{
+ count+=1;
+ if check(d){full=Some(d); break;}
+}
+assert_eq!(full.is_some(),witness.is_some());
+if let Some(d)=witness{assert!(check(d));}
+let blocked=if n>4{"unknown"}else{result};
+eprintln!("R68 costs {case} i={idx} t={tick} ok={} values={probes:?}",witness.is_some());
+let worst=probes.iter().max().copied().unwrap_or(0);
+eprintln!("R68 test {case} i={idx} x={} z={} t={tick} yaw={:?} options={} bounded={blocked} witness={witness:?} n={n} us={us} worst={worst} first4={} nearest={full:?} calls={count} verify={} peak={} kept={}",here.x,here.z,turn,dirs.len(),probes.iter().take(4).sum::<u128>(),verify.elapsed().as_micros(),peak.saturating_sub(initial),mem().saturating_sub(initial));
+}
+    eprintln!("R68 done first={first_bad:?} us={}",start.elapsed().as_micros());
+}
+if std::env::var("PEN68").as_deref()==Ok("simultaneous") && r.step==crate::assembly::Step::Probe{
+let mem=||crate::measures::MEMORY.get().unwrap()().unwrap().0;
+let before=mem();
+let mut peak=before;
+let start=std::time::Instant::now();
+let mut validated=Vec::new();
+for n in 0..4{
+ let t=std::time::Instant::now();
+ let part=Arc::new(part_of(copy.header(),&effects).unwrap());
+ let (g,k,v)=sim::edit::safety::check_on_classes(copy.tree(),copy.header(),&part,&snapshot.bodies,&known,&snapshot.classes).unwrap();
+ let m=buildsafe::PreparedMaps::prepare_part(&copy,part,source,&snapshot.movers);
+ peak=peak.max(mem());
+ validated.push((t.elapsed().as_micros(),v.is_empty(),m.is_ok()));
+ std::hint::black_box((&m,&k,&g,n));
+}
+eprintln!("R18 check people={} start={} checks={validated:?} total={} peak={} left={}",snapshot.movers.len(),copy.version(),start.elapsed().as_micros(),peak.saturating_sub(before),mem().saturating_sub(before));
+}
+// #7230: each body on its own class's map, as the walkers' map cuts round it.
                                     let (guard, class_guards, v) =
                                         sim::edit::safety::check_on_classes(
                                             copy.tree(),
