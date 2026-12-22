@@ -423,17 +423,22 @@ impl Drop for Row {
                 format!("FAIL: {}", self.faults.join("; ").replace(['|', '\n'], " "))
             }
         );
-        eprintln!("{line}");
-        if let Some(file) = std::env::var_os("NIGHTLY_ROWS") {
-            let _ = std::io::stderr().write_all(format!("nightly row: {line}\n").as_bytes());
-            let mut f = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(file)
-                .expect("the rows' file");
-            // One write a row: the variants run side by side.
-            f.write_all(format!("{line}\n").as_bytes()).expect("a row");
-        }
+        write_row(&line);
+    }
+}
+
+/// Writes one row of the nightly table, to the log and to `NIGHTLY_ROWS`.
+pub(super) fn write_row(line: &str) {
+    eprintln!("{line}");
+    if let Some(file) = std::env::var_os("NIGHTLY_ROWS") {
+        let _ = std::io::stderr().write_all(format!("nightly row: {line}\n").as_bytes());
+        let mut f = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(file)
+            .expect("the rows' file");
+        // One write a row: the variants run side by side.
+        f.write_all(format!("{line}\n").as_bytes()).expect("a row");
     }
 }
 
