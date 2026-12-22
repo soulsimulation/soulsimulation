@@ -2026,7 +2026,7 @@ fn holders_stand<'a>(
         sim::activity::carry::clear::Stands {
             body: *body,
             feet: *feet,
-            radius: build.size.radius_mm(),
+            radius: build.size.radius_mm() * 1000,
             height: build.height_mm * 1000,
         }
     })
