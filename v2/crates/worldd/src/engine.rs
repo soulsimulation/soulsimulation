@@ -773,6 +773,26 @@ impl sim::controller::Joint for CarryJoint<'_> {
         let Some(carry) = e.carries.get_mut(&key) else {
             return true;
         };
+        // Keep the walk pending. The controller still tries each body
+        // on a copy. All checks below read the feet we intend to keep.
+        let lock = pace::lifting_pair(
+            self.live,
+            carry,
+            e.activities.members(key).unwrap_or_default(),
+            &e.grips,
+        );
+        let still = |id| {
+            let pair = path(id)?;
+            Some(
+                if lock.as_ref().is_some_and(|(ends, _)| ends.contains(&id)) {
+                    [pair[0]; 2]
+                } else {
+                    pair
+                },
+            )
+        };
+        let path: &dyn Fn(Id) -> Option<[sim::mover::Body; 2]> =
+            if lock.is_some() { &still } else { path };
         let crew = e
             .activities
             .members(key)
@@ -841,6 +861,29 @@ impl sim::controller::Joint for CarryJoint<'_> {
                 .node_at(f, k)
                 .and_then(|node| carry.step_samples(at, node))
         });
+        if let Some((_, holds)) = lock.as_ref()
+            && let Some(Ok(step)) = &sample
+        {
+            let safe =
+                |pair| pace::clear(live, controller, path, carry, pair, holds.clone(), &e.grips);
+            // Test the entire lift before advancing, then each real
+            // interval with current material and current reach.
+            if carry
+                .hoist
+                .is_some_and(|h| h.at == h.from && !safe([h.from, h.to]))
+                || !safe(*step)
+            {
+                e.joint_held.insert(
+                    key,
+                    Held {
+                        said: "the carriers cannot keep their grip and room through this lift"
+                            .into(),
+                        way: None,
+                    },
+                );
+                return false;
+            }
+        }
         if let Err(by) = carry_room::met(
             self.live,
             controller,
@@ -891,7 +934,9 @@ impl sim::controller::Joint for CarryJoint<'_> {
                     .and_then(Result::ok)
                     .and_then(|poses| carry_room::Sweep::held(self.live, carry, poses));
                 self.loads.insert(key, (carry.ground, sweep));
-                true
+                // A successful lift sample advances the load but the
+                // controller discards both trial strides together.
+                lock.is_none()
             }
             Some(held) => {
                 e.joint_held.insert(key, held);

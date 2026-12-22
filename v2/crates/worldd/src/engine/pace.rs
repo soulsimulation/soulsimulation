@@ -110,18 +110,49 @@ impl CarryJoint<'_> {
     }
 }
 
-pub(super) fn held_pair(count: usize, tree: &Tree, c: &Carry, ends: [Id; 2]) -> Option<Holds> {
-    if count != 2
-        || c.hoist.is_some()
-        || !c.back
-        || c.across
-        || !c.sides.is_empty()
-        || c.held.is_none()
+/// #9404. The last sample of a lift can already be staged while
+/// the write that publishes its end is still pending. Keep that
+/// sample in the same stance through additional controller steps.
+pub(super) fn lifting_pair(
+    tree: &Tree,
+    c: &Carry,
+    members: &[replica::activity::Member],
+    grips: &BTreeMap<String, Vec<Grip>>,
+) -> Option<([Id; 2], Holds)> {
+    if !c.lifting() && c.staged.and_then(|s| s.lift).is_none() {
+        return None;
+    }
+    let [a, b] = members else {
+        return None;
+    };
+    let ends = [a.body, b.body];
+    let h = pair(tree, c, ends, grips::LIFT)?;
+    let board = tree.node(tree.handle(c.board)?)?;
+    let entries = grips
+        .for_kind(board.kind().as_str())
+        .map_or(&[][..], Vec::as_slice);
+    if h.holds
+        .iter()
+        .any(|hold| crate::assembly::authored_hands(entries, hold))
     {
         return None;
     }
+    Some((ends, h))
+}
+
+pub(super) fn held_pair(count: usize, tree: &Tree, c: &Carry, ends: [Id; 2]) -> Option<Holds> {
+    if count != 2 || c.hoist.is_some() {
+        return None;
+    }
+    pair(tree, c, ends, grips::CARRY)
+}
+
+fn pair(tree: &Tree, c: &Carry, ends: [Id; 2], phase: &str) -> Option<Holds> {
+    if !c.back || c.across || !c.sides.is_empty() || c.held.is_none() {
+        return None;
+    }
     let h = holds_on(tree, c.activity)?;
-    if h.load != c.board || h.phase != grips::CARRY || h.holds.len() != 2 {
+    if h.load != c.board || h.phase != phase || h.holds.len() != 2 {
         return None;
     }
     for body in ends {
@@ -222,6 +253,80 @@ pub(super) fn clear(
 mod tests {
     use super::*;
     use replica::ids::Scope;
+
+    #[test]
+    fn i9404_the_controller_cannot_walk_off_before_the_lift_is_written() {
+        use crate::engine::turning::support_tests::{board_fixture, town};
+        use replica::effects::{Actor, Cause};
+        use sim::controller::Joint;
+        let (mut e, mut tree, c, act) = board_fixture(None, 400_000, 0, 0, true, false);
+        let key = act.target.unwrap();
+        let town = town(&e, &tree, &act);
+        let mut holds = holds_on(&tree, key).unwrap();
+        let [front, back] =
+            [holds.holds[0].body, holds.holds[1].body].map(|id| c.body(id).unwrap().pose.position);
+        let carry = e.carries.get_mut(&key).unwrap();
+        let lay = (Vec3::ZERO, Quat::IDENTITY);
+        let target = carry.node_at(front, back).unwrap();
+        carry.back = true;
+        let (start, finish) = carry
+            .take_up(
+                6_000_000,
+                lay,
+                target,
+                3_000_000,
+                (carry.ground, lay.0, lay.1),
+                false,
+            )
+            .unwrap();
+        holds.phase = grips::LIFT.into();
+        holds.since = start;
+        holds.until = Some(finish);
+        e.activities.next = tree.next();
+        e.activities
+            .carry_grips(&mut tree, key, &holds, (start, Actor::World, Cause::World))
+            .unwrap();
+        let step = |id| {
+            let before = *c.body(id)?;
+            let mut after = before;
+            after.pose.position.x += 50_000;
+            Some([before, after])
+        };
+        let mut joint = e.joint(&tree, &town.versions);
+        for at in [start + 50_000, finish, finish + 50_000, finish + 100_000] {
+            joint.crews(at);
+            assert!(!joint.admit(key, at, &c, &step));
+            assert!(joint.e.joint_held.is_empty());
+            let carry = &joint.e.carries[&key];
+            assert_eq!(carry.lifting(), at < finish);
+            let staged = carry.staged.unwrap();
+            assert!(staged.lift.is_some());
+            assert_eq!(staged.node, target);
+            if at >= finish {
+                assert_eq!(staged.sample, target);
+            }
+        }
+        let write = finish + 100_000;
+        e.carries
+            .get_mut(&key)
+            .unwrap()
+            .write_staged(&mut tree, write)
+            .unwrap();
+        holds.phase = grips::CARRY.into();
+        holds.since = write;
+        holds.until = None;
+        e.activities.next = tree.next();
+        e.activities
+            .carry_grips(&mut tree, key, &holds, (write, Actor::World, Cause::World))
+            .unwrap();
+        let mut joint = e.joint(&tree, &town.versions);
+        joint.crews(write + 50_000);
+        assert!(joint.admit(key, write + 50_000, &c, &step));
+        assert_eq!(
+            e.carries[&key].staged.unwrap().sample.0.x,
+            target.0.x + 50_000
+        );
+    }
 
     #[test]
     fn i9422_the_fixed_leg_survives_the_last_order_only_on_those_ends() {
