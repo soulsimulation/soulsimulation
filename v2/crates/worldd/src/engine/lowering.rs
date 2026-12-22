@@ -109,6 +109,7 @@ impl Engine {
         was_lowering: bool,
     ) -> Option<([i64; 2], &'static str)> {
         let ground = carry.ground;
+        carry.check_box_current(tree).ok()?;
         let here = carry.lowering_here()?;
         let (at, Some(level)) = here else { return None };
         let (fixed, _) = fixed_seated(tree, &self.loads, ground).ok()?;
