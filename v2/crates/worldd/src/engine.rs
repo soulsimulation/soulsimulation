@@ -742,6 +742,39 @@ impl sim::controller::Joint for CarryJoint<'_> {
                     feet_on(self.live, carry.ground, &path(body).unwrap()[0]).unwrap(),
                 )
             });
+            let mut predicted = *e.projected.get(&key).unwrap_or(&false);
+            let shifted = ids.map(|body| {
+                let [a, b] = path(body)
+                    .unwrap()
+                    .map(|s| feet_on(self.live, carry.ground, &s).unwrap());
+                b.minus(a).unwrap()
+            });
+            if !e.projected.contains_key(&key) && shifted.iter().any(|d| *d != Vec3::ZERO) {
+                let positions = holders_stand(controller, current.iter());
+                let guess = |d: Vec3| {
+                    let scale = |v: i64| v * ((h.t1 - h.t0) as i64) / (4 * 50_000);
+                    let lag = Vec3::new(scale(d.x), 0, scale(d.z));
+                    let track = [h.from, (h.from.0.minus(lag).unwrap(), h.from.1)];
+                    meets(&carry.load, &track, &positions).unwrap().is_some()
+                };
+                for d in shifted {
+                    if d == Vec3::ZERO {
+                        continue;
+                    }
+                    let full = guess(d);
+                    let half = guess(Vec3::new(d.x / 2, 0, d.z / 2));
+                    let sideways = guess(Vec3::new(d.z, 0, -d.x));
+                    eprintln!(
+                        "CHECK {} {} delta={} {} {full} {half} {sideways}",
+                        carry.board.counter(),
+                        at / 50_000,
+                        d.x,
+                        d.z
+                    );
+                    predicted |= full;
+                }
+                e.projected.insert(key, predicted);
+            }
             let legal = |step: usize| {
                 let next = ids.map(|body| {
                     feet_on(self.live, carry.ground, &path(body).unwrap()[step]).unwrap()
@@ -757,7 +790,8 @@ impl sim::controller::Joint for CarryJoint<'_> {
                     let path = [poses[0], rel(poses[1]), rel(target)];
                     let before = depth(&carry.load, path[0], &who[0]).unwrap();
                     let after = depth(&carry.load, path[1], &who[0]).unwrap();
-                    let blocked = meets(&carry.load, &path, &who).unwrap().is_some();
+                    let blocked = meets(&carry.load, &path, &who).unwrap().is_some()
+                        || meets(&carry.load, &path[1..], &who).unwrap().is_some();
                     let hold = held.of(body).unwrap();
                     let contact = |v| {
                         slot.position
@@ -790,7 +824,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
                 }
                 clear
             };
-            if !legal(1) {
+            if predicted || !legal(1) {
                 assert!(
                     legal(0),
                     "cannot lift while still at {} on {}",
@@ -986,6 +1020,7 @@ pub struct Engine {
     kinds: Vec<ActivityKind>,
     activities: Activities,
     carries: BTreeMap<Id, Carry>,
+    projected: BTreeMap<Id, bool>,
     due: DueList,
     moves: Moves,
     mint: Minter,
@@ -3861,6 +3896,7 @@ impl Engine {
             header,
             rules,
             carries: BTreeMap::new(),
+            projected: BTreeMap::new(),
             due: DueList::new(),
             moves: Moves::new(),
             mint: Minter::new(scope),

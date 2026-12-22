@@ -2473,6 +2473,7 @@ fn i9404_pickup() {
         ],
         "Souls 3 and 4 to a 2x4's ends",
     );
+    if std::env::var_os("VISITOR").is_some(){k.walk(&[(4,Bay::at(2300,dz))],"walker on the route");}
     let c = k.crew(2, &[3]);
     let got = k.act(2, "part:take", c, j);
     k.ok(got, "a 2x4 taken");
@@ -2489,7 +2490,7 @@ fn i9404_pickup() {
     let mut orders = [(3, mirror() * FROM - place), (2, mirror() * FROM + place)];
     if std::env::var_os("FIRST").is_some(){orders.reverse();}
     for (n, x) in orders {
-        k.hands[n].walk_to(k.w.ground, Bay::at(x, dz));
+        k.hands[n].walk_to(k.w.ground, Bay::at(x, dz+std::env::var("DZ").ok().and_then(|n|n.parse::<i64>().ok()).unwrap_or(0)));
     }
     if let Ok(edge) = std::env::var("CUT") {
         pass(&k.w, Duration::from_millis(600));
@@ -2525,7 +2526,7 @@ fn i9404_pickup() {
         if std::env::var_os("PUT").is_none() {
             pass(&k.w, Duration::from_secs(1));
         }
-        if mirror() == 1 {
+        if mirror() == 1 && std::env::var_os("VISITOR").is_none() && std::env::var_os("DZ").is_none(){
             let got = k.put(2, c, "j2", Some(&high));
             println!("PUT {} {} {}", world_tick(&k.w), got.kind, got.reason);
         }
