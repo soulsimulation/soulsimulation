@@ -2447,13 +2447,10 @@ impl Runner {
                 let ctrl=staged.controls.iter().find(|v|v.0==leader);
                 let pair=self.controller.body(*id).zip(self.controller.body(leader));
                 let ready=pair.is_some_and(|(a,b)|a.pose.frame==b.pose.frame)&& !self.controller.carried(*id)&&!self.controller.carried(leader);
-                let gap=pair.map(|(a,b)|{
-                    let d=a.pose.position.minus(b.pose.position).unwrap();
-                    ((i128::from(d.x)-i128::from(offset[0])).pow(2)+(i128::from(d.z)-i128::from(offset[1])).pow(2)).isqrt()
-                }).unwrap_or(i128::MAX);
+                let close=pair.is_some_and(|(a,b)|crate::orders::Orders::same_pace(a.pose.frame,b.pose.frame,a.pose.position,b.pose.position,offset,walk,self.asks.get(&leader).map(|a|a.1)));
                 let first_skipped=std::env::var_os("SKIP").is_some() && self.controller.body(*id).is_some_and(|p|p.linear==Vec3::ZERO) && input.velocity==Vec3::ZERO;
-                let close=gap<=i128::from(skills::close::THERE);
-                eprintln!("DEPTH GAP {} {} {} {} {} {}",at/50000,id.counter(),gap,right,ready,first_skipped);
+
+                eprintln!("DEPTH GAP {} {} {} {} {} {}",at/50000,id.counter(),close,right,ready,first_skipped);
                 if !first_skipped && close && right&&ready&&let Some((_,_,now))=ctrl{
                     let v=now.velocity;
                     if v.y==0 && i128::from(v.x).pow(2)+i128::from(v.z).pow(2)<=i128::from(skills::close::FAST).pow(2){

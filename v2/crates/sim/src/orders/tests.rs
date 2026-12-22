@@ -1771,3 +1771,34 @@ fn i9143_the_head_of_a_line_for_a_role_is_offered_its_act_and_lapses_if_it_sends
     }
     assert_eq!(told(&w, TAKE, orders[2]).len(), 2, "offered again");
 }
+
+#[test]
+fn i9412_current_pair() {
+    let mut w=world();
+    let a=w.body(0,0);let b=w.body(1400,0);
+    let mut i=w.intent(a,"souls:follow",Some(b),vec![(4,Value::Array(vec![super::int(-1_400_000), Value::Uint(0)]))],20_000_000);
+    let ordinary=w.accept(&i).unwrap();
+    let driver=w.orders.open[&a].driver;
+    assert!(w.orders.checked_pair(a,ordinary,driver,b).is_none());
+    i.sequence=0;
+    let id=w.accept(&i).unwrap();
+    let d=w.orders.open[&a].driver;
+    let offset=w.orders.checked_pair(a,id,d,b).unwrap();
+    assert!(w.orders.checked_pair(a,ordinary,d,b).is_none());
+    assert!(w.orders.checked_pair(a,id,d,a).is_none());
+    let f=w.c.body(a).unwrap().pose.frame;
+    let other=Frame{node:b,slot:None};
+    let ok=|at,frame,walk|Orders::same_pace(f,frame,at,w.at(b),offset,a,walk);
+    assert!(ok(w.at(a),f,Some(a)));
+    assert!(!ok(w.at(a),f,Some(b)));
+    assert!(!ok(w.at(a),other,Some(a)));
+    assert!(!ok(w.at(a),f,None));
+    assert!(ok(Vec3::new(10_000,0,0),f,Some(a)));
+    assert!(!ok(Vec3::new(10_000,0,1),f,Some(a)));
+    assert!(!ok(Vec3::new(i64::MAX,0,i64::MIN),f,Some(a)));
+    let wh=W{floor:w.floor,slots:&w.slots,gone:false};
+    let (_,stage)=w.orders.stage(&mut w.c,&wh,20_000_001);
+    w.orders.finish(&mut w.c,&stage,20_000_001);
+    assert!(stage.controls.is_empty());
+    assert!(w.orders.checked_pair(a,id,d,b).is_none());
+}

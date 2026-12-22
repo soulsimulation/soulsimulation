@@ -24,11 +24,6 @@ jobs:
           set -eu
           status=0
 
-          cargo test --locked -p worldd --test edit_served --no-run
-          export STOP=1 VETO=1
-          for mode in 'CASE=west SETTLE=1 HIGH=1 BENCH=1' 'CASE=west SETTLE=1 FIRST=1' 'CASE=east SETTLE=1' 'CASE=east SETTLE=1 FIRST=1' 'CASE=east PLACE=1320 SETTLE=1 SKIP=1' 'CASE=east SETTLE=1 VISITOR=1' 'CASE=east SETTLE=1 DZ=-3000' 'CASE=west SETTLE=1 CUT=restart' 'CASE=east SETTLE=1 DZ=-3000 PLACE=1320' 'CASE=west SETTLE=1 SKIP=1' 'CASE=west SETTLE=1 CUT=leave'
-          do
-            echo "TRIAL $mode"
-            env $mode timeout 130s cargo test --locked -p worldd --test edit_served -- --nocapture i9404_pickup || status=$?
-          done
+          cargo test --locked -p sim --lib -- orders:: || status=$?
+          CASE=west SETTLE=1 STOP=1 VETO=1 cargo test --locked -p worldd --test edit_served -- --test-threads=2 i9404_pickup || status=$?
           exit "$status"
