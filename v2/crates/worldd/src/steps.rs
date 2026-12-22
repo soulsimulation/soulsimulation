@@ -222,19 +222,21 @@ fn around_stations(
     off: &[StationOff],
     now: Micros,
     choose: impl Fn(&BTreeSet<(u64, Id)>) -> R<Work>,
-    crossing: impl Fn(&Work) -> Option<Refusal>,
-) -> R<Work> {
+    crossing: impl Fn(&Work) -> Option<crate::assembly::Stated>,
+) -> Result<Work, crate::assembly::Stated> {
     let without = |late: bool| {
         let (mut avoid, mut said) = (BTreeSet::new(), None);
         loop {
             let work = match choose(&avoid) {
                 Ok(work) => work,
-                Err(r) => return Err(said.unwrap_or(r)),
+                Err(r) => return Err(said.unwrap_or_else(|| r.into())),
             };
             if let Some((part, slot)) = work.0
                 && let Some(r) = crossing(&work)
-                && avoid.insert((slot, part))
             {
+                if !avoid.insert((slot, part)) {
+                    return Err(r);
+                }
                 said.get_or_insert(r);
                 continue;
             }
@@ -244,7 +246,7 @@ fn around_stations(
             });
             match (kept, work.0) {
                 (Some(s), Some((part, slot))) if avoid.insert((slot, part)) => {
-                    said.get_or_insert_with(|| s.said.clone());
+                    said.get_or_insert_with(|| s.said.clone().into());
                 }
                 _ => return Ok(work),
             }
@@ -1497,7 +1499,8 @@ impl Engine {
                             joins.insert((a, m.body), m.intent);
                         }
                         Ok((None, p))
-                    }),
+                    })
+                    .map_err(crate::assembly::Stated::from),
                 None => {
                     let off = self.stations_off.get(&activity);
                     around_stations(
@@ -1533,7 +1536,10 @@ impl Engine {
                         todo.push((activity, m.body, m.soul, node, point, face));
                         joins.insert((activity, m.body), m.intent);
                     }
-                    let wait = self.refused_wait(&tree, activity, r);
+                    let wait = match r.tested {
+                        Some(body) => BuildWait::Refused(r.refusal, Some(body)),
+                        None => self.refused_wait(&tree, activity, r.refusal),
+                    };
                     self.build_wait(&mut tree, activity, Some(wait), now);
                     continue;
                 }
@@ -2115,7 +2121,7 @@ impl Engine {
         parent: Id,
         free: &[&Member],
         work: &Work,
-    ) -> Option<Refusal> {
+    ) -> Option<crate::assembly::Stated> {
         let record = self.joined_clearances.get(&parent)?;
         let need = record.crossing.as_ref()?;
         record.walk.as_ref()?;
@@ -2141,8 +2147,8 @@ impl Engine {
         {
             return None;
         }
-        Some(refusal(
-            "part.way-blocked",
+        Some(crate::assembly::way_blocked(
+            Some(sim::activity::Tested::Body(carrier)),
             format!("{} is passing the pickup place", show(carrier)),
         ))
     }
@@ -3887,7 +3893,7 @@ mod station_tests {
         assert_eq!(job(&[off(11, 60)], 0).unwrap(), Some((id(12), 1)));
         assert_eq!(job(&[off(11, 60)], 60).unwrap(), Some((id(12), 1)));
         let both = [off(11, 60), off(12, 90)];
-        let said = job(&both, 59).unwrap_err();
+        let said = job(&both, 59).unwrap_err().refusal;
         assert_eq!(
             (said.name, said.detail.as_str()),
             ("member.place-unreachable", "11")
@@ -3895,8 +3901,17 @@ mod station_tests {
         assert_eq!(job(&both, 60).unwrap(), Some((id(11), 1)));
         // #9363: do not reclaim a crossing station even when its ordinary
         // timer has expired. Another piece or another place can be used now.
-        let across =
-            |w: &Work| (w.0 == Some((id(11), 1))).then(|| refusal("part.way-blocked", "crossing"));
+        let across = |w: &Work| {
+            (w.0 == Some((id(11), 1))).then(|| {
+                crate::assembly::way_blocked(Some(sim::activity::Tested::Body(id(8))), "crossing")
+            })
+        };
+        assert_eq!(
+            around_stations(&[], 0, |_| choose(&BTreeSet::new()), across)
+                .unwrap_err()
+                .tested,
+            Some(sim::activity::Tested::Body(id(8)))
+        );
         assert_eq!(
             around_stations(&[], 0, choose, across).unwrap().0,
             Some((id(12), 1))
