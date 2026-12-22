@@ -49,11 +49,48 @@ use replica::effects::{Part, Refusal};
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::pose::{Support, Vec3};
+use std::collections::BTreeSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::thread::JoinHandle;
 use std::time::Duration;
+
+/// Intermediate preset classes in the world, once each. No preset names cross the queue.
+#[derive(Clone, Debug)]
+pub struct NarrowAsk {
+    pub abilities: crate::routes::Mask,
+    pub classes: BTreeSet<Size>,
+}
+
+/// #9337: optional evidence for a refused walk, valid only at the same starting point and goal.
+#[derive(Clone, Debug)]
+pub struct Narrow {
+    pub order: Id,
+    pub from: (Id, Vec3),
+    pub target: crate::spots::Target,
+    pub size: Size,
+    pub abilities: crate::routes::Mask,
+    pub words: String,
+    pub reach: BTreeSet<Size>,
+}
+
+impl Narrow {
+    /// After the batch's map check, the walk and the body's relevant state must still match.
+    pub fn matches(
+        &self,
+        town: &Town,
+        body: &crate::mover::Body,
+        order: Id,
+        target: crate::spots::Target,
+    ) -> bool {
+        self.order == order
+            && self.target == target
+            && self.from == (body.pose.frame.node, body.pose.position)
+            && self.size == town.size_of(body.id)
+            && self.abilities == town.water.has(body.id)
+    }
+}
 
 /// A walk's refusal when its walker stands on no ground now: the ground changed under it after the tick that asked.
 pub const GROUND_CHANGED: &str = "walk.ground-changed";
@@ -341,6 +378,16 @@ impl Planner {
                 || Some(Err(FAILED)),
             );
             if let Some(r) = placed {
+                if matches!(r, Err("spot-none-free"))
+                    && let Some(ask) = w.narrow.get(order)
+                    // Advice is optional. A failed search must not replace the actual refusal.
+                    && let Some(proof) = self.isolated(
+                        |me| me.narrow(body, *target, *order, ask, &mut out.searched),
+                        || None,
+                    )
+                {
+                    out.narrow.insert(body.id, proof);
+                }
                 out.places.insert(body.id, (*order, r));
             }
         }
@@ -430,6 +477,53 @@ impl Planner {
             }
         };
         Some(r)
+    }
+
+    /// #8950, #9040: only a missing way that a standard body has can be blamed on width.
+    fn narrow(
+        &mut self,
+        body: &crate::mover::Body,
+        target: crate::spots::Target,
+        order: Id,
+        ask: &NarrowAsk,
+        searched: &mut u64,
+    ) -> Option<Narrow> {
+        let size = self.town.size_of(body.id);
+        if size <= Size::Standard || self.town.water.has(body.id) != ask.abilities {
+            return None;
+        }
+        let mut plan = |class| {
+            let view = self.town.view_for_size(class).ok()?;
+            *searched += 1;
+            Some(view.plan(body, target.node, target.point()))
+        };
+        if !plan(size)?.is_err_and(|e| crate::routes::no_way(&e)) {
+            return None;
+        }
+        let legs = plan(Size::Standard)?.ok()?;
+        let words = self.town.view_for(body.id).ok()?.too_narrow_on(&legs)?;
+        // #9074: small fits inside standard. A larger class can fit this link but fail at a later one.
+        let mut reach = BTreeSet::from([Size::Small, Size::Standard]);
+        for &class in &ask.classes {
+            if class > Size::Standard
+                && class < size
+                && let Ok(view) = self.town.view_for_size(class)
+            {
+                *searched += 1;
+                if view.plan(body, target.node, target.point()).is_ok() {
+                    reach.insert(class);
+                }
+            }
+        }
+        Some(Narrow {
+            order,
+            from: (body.pose.frame.node, body.pose.position),
+            target,
+            size,
+            abilities: ask.abilities,
+            words,
+            reach,
+        })
     }
 
     /// A form question's answer: its walk's legs or its line, from where the body stands, or the planner's refusal.

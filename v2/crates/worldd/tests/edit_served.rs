@@ -6920,6 +6920,49 @@ impl Hand {
     }
 }
 
+/// #9337: without the building's stairs there is no way up for any class. A larger
+/// walker's refusal used to search on the clock and lose the connection.
+#[test]
+fn i9337_a_disconnected_floor_gets_one_refusal_then_another_walk() {
+    use json::Value as J;
+    let mut facts = json::parse(&testworld::generate(1, 0).unwrap().text).unwrap();
+    let mut things = facts.get("things").unwrap().arr().unwrap().to_vec();
+    let building = things
+        .iter_mut()
+        .find(|v| v.get("id").unwrap().str().unwrap() == "building")
+        .unwrap();
+    let J::Obj(fields) = building else {
+        panic!("building")
+    };
+    fields.retain(|(name, _)| name != "stairs");
+    member_steps::set(&mut facts, "things", J::Arr(things));
+    let text = facts.to_json();
+    let up = import_eden::load(&text).unwrap().nodes["building/floor-1"];
+    let d = scratch("disconnected");
+    let w = seed(&d, &text, 5, (-40, 30));
+    member_bay::install_presets(&w, ["medium"; 4]);
+    let socket = d.join("s");
+    let server = serve_clocked(&w, &socket);
+    server.line("listening ", 120);
+    for i in [4, 0] {
+        // standard, medium
+        let mut hand = Hand::new(&socket, &w, w.souls[i]);
+        let x = (-40 + 2 * i as i64) * M;
+        hand.walk_to(w.ground, v3(x, 0, 31 * M));
+        assert_eq!(socket_end(&mut hand.s).kind, 1);
+        hand.walk_to(up, v3(0, 0, 0));
+        let got = socket_end(&mut hand.s);
+        assert_eq!(got.kind, 2, "{got:?}");
+        assert_eq!(got.reason, "spot-none-free");
+        assert!(got.detail.contains("can be reached on foot"), "{got:?}");
+        assert!(!got.detail.contains("wear"), "{got:?}");
+        hand.walk_to(w.ground, v3(x, 0, 30 * M));
+        let back = socket_end(&mut hand.s);
+        assert_eq!(back.kind, 1, "{back:?}");
+        assert!(back.version > got.version);
+    }
+}
+
 /// Every part the served world has logged, in order.
 fn logged(w: &Seeded) -> Vec<replica::effects::Part> {
     logged_all(w)

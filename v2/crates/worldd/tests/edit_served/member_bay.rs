@@ -154,6 +154,20 @@ pub(super) fn edit_from(
     ops: &[Op],
     while_moving: bool,
 ) -> BTreeMap<u64, Id> {
+    let got = try_edit_from(w, socket, author, first, ops, while_moving);
+    assert_eq!(got.kind, 1, "staging {got:?}");
+    got.names
+}
+
+/// The same request where refusal is under test.
+pub(super) fn try_edit_from(
+    w: &Seeded,
+    socket: &Path,
+    author: (Id, Actor),
+    first: u64,
+    ops: &[Op],
+    while_moving: bool,
+) -> Got {
     let mut maker = connect_socket(socket);
     maker
         .set_read_timeout(Some(Duration::from_secs(60)))
@@ -167,14 +181,13 @@ pub(super) fn edit_from(
         maker.write_all(&bytes).unwrap();
         clock_sent(&maker, clock_of(&w.dir).as_ref(), author.0, seq);
         let got = socket_end(&mut maker);
-        // The take-down stages its obstruction with a crew already moving. A stale check
+        // The test stages its obstruction with a crew already moving. A stale check
         // changed no part of the yard. Submit the same edit against the current world.
         if got.reason == "edit.stale" || (while_moving && got.reason == "edit.body-stale") {
             basis = got.version;
             continue;
         }
-        assert_eq!(got.kind, 1, "staging {got:?}");
-        return got.names;
+        return got;
     }
     panic!("stale setup")
 }

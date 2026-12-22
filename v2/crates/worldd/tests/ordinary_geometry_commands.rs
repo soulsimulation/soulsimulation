@@ -51,7 +51,12 @@ const ENTRY_SHA: &str = "6ded9673efef6d151356c39d622386f8d7cebc0740e3d2170b619db
 // #9006: only the upright's entry hash at the trace's head moves (its 32 bytes from byte 4; main's bc9c7ea8).
 // #9070: the same 32 bytes only, for the upright and the 12 ft upright: today's code with their #9006 entries still
 // writes 4bf16b0a and 6d96a63d.
-const MAIN_TRACE_SHA: &str = "d18d2bd0700814b9ecffcdf5e329208fbb0f25d932ea2dc25362fa7ee281b54c";
+// #9354: only the interrupted leave changes. One carry-grips effect before activity-left removes body 5.
+// The following effects and final sequence advance by one. The released event, its field and the stored
+// crew each keep only the remaining hands. Undoing those changes restores all four previous traces byte
+// for byte. The other three cases and Take/Put stay identical.
+// Before #9354: d18d2bd0700814b9ecffcdf5e329208fbb0f25d932ea2dc25362fa7ee281b54c
+const MAIN_TRACE_SHA: &str = "fc012c2382d374a9dae42195e86475af2c4289def4bfe419cfede054fb3df549";
 
 struct Entry {
     label: &'static str,
@@ -78,7 +83,8 @@ const REMAINING: [Entry; 3] = [
         // #9070 retires member_stand_mm for its `crew` section, its places on its own y (entry was d27e85c2).
         // #5563 adds the thin bars and `holds_mm`. Only the 32-byte entry digest differs (entry was 6abf0341, trace
         // 45f6d21d).
-        expected_trace_sha: "c2007f7152fc62d37bb8a16f5aa2359029c3090631970e967ca30f8295368305",
+        // Before #9354: c2007f7152fc62d37bb8a16f5aa2359029c3090631970e967ca30f8295368305
+        expected_trace_sha: "4bccdab71981011ac364c471e8188cc97de9c52446d603c9c17bed2af2138285",
     },
     Entry {
         label: "rack_upright_6m",
@@ -90,14 +96,16 @@ const REMAINING: [Entry; 3] = [
         // #9142 adds the tall frame's beam seats, ladders and drawn rungs (entry ef743bb3, trace 7079b414 before).
         // Eight post-and-web solids replace bounding boxes. The declared holds change only the entry digest
         // from the first two-storey trace (9e894960).
-        expected_trace_sha: "ae65bd791d4e2af56051eca42bc9cc747a32fc03092ae9be38710029263f240a",
+        // Before #9354: ae65bd791d4e2af56051eca42bc9cc747a32fc03092ae9be38710029263f240a
+        expected_trace_sha: "6c603f828a8725338280b80bfc53ddf438dda119e85d12be6281e19ddfa1fb99",
     },
     Entry {
         label: "timber_bent",
         bytes: include_str!("../../../../content/kinds/carpentry/timber_bent.json"),
         sha: "fa03782760b4f84880228f3b42af30d873b8539a3fd03bcac1df5f0c06c9ba2c",
         // Main trace with the 29 Nov entry: 8de681667d1796c5865465a5b6379d19d723b487de2af3eb907e15e8d66eece4
-        expected_trace_sha: "30f3df5169c76199a795c64121604893b44299f1e0e5d0bbe9ccb1d7a24e3801",
+        // Before #9354: 30f3df5169c76199a795c64121604893b44299f1e0e5d0bbe9ccb1d7a24e3801
+        expected_trace_sha: "e6cde01ebda75fd6eb9ef85edd9c0defc0d0fba6946bec7ab4e99a84814debe3",
     },
 ];
 
@@ -566,6 +574,12 @@ impl World {
                 return;
             }
             for r in ready {
+                if r.step == worldd::assembly::Step::GenericLanding {
+                    assert!(
+                        !self.engine.landing_changed(&self.tree, r.activity),
+                        "the actual landing callback must accept this unchanged rest"
+                    );
+                }
                 self.engine.ready_current(&r).unwrap();
                 // Assembly keeps its existing support check; an ordinary lift and landing are written with the
                 // walkers' maps as an assembly's commits are (#7128).
@@ -1013,6 +1027,69 @@ fn artifact(base: std::ffi::OsString, spec: &Entry) -> std::path::PathBuf {
         let mut path = base;
         path.push(format!(".{}", spec.label));
         path.into()
+    }
+}
+
+#[test]
+fn i9351_an_interrupted_lift_keeps_its_return_time_through_the_landing_callback() {
+    for spec in std::iter::once(&UPRIGHT).chain(REMAINING.iter()) {
+        for quarter in 1..=3 {
+            let mut w = World::new(spec);
+            w.act(
+                0,
+                Verb::Lift,
+                w.crew,
+                BTreeMap::from([(1, id(3).to_value())]),
+                "lift",
+            )
+            .unwrap();
+            let track = |w: &World, phase| {
+                w.records
+                    .iter()
+                    .flat_map(|bytes| Part::read(bytes).unwrap().effects)
+                    .flat_map(|e| e.events.unwrap_or_default())
+                    .find_map(|e| {
+                        if e.name.as_str() != "souls:carry-track"
+                            || e.fields.get(&3) != Some(&label(phase))
+                        {
+                            return None;
+                        }
+                        match (e.fields.get(&4), e.fields.get(&5)) {
+                            (Some(Value::Uint(a)), Some(Value::Uint(b))) => {
+                                Some((*a as i64, *b as i64))
+                            }
+                            _ => None,
+                        }
+                    })
+                    .unwrap()
+            };
+            let (start, end) = track(&w, "souls:lift");
+            for k in 1..=quarter {
+                w.tick(start + (end - start) * k / 4);
+            }
+            w.act(1, Verb::Leave, w.crew, BTreeMap::new(), "leave")
+                .unwrap();
+            let (_, due) = track(&w, "souls:set-down");
+            let first = (w.now / 1_000_000 + 1) * 1_000_000;
+            w.finish();
+            let written =
+                w.records
+                    .iter()
+                    .flat_map(|r| Part::read(r).unwrap().effects)
+                    .filter_map(|e| match e.body {
+                        Body::Transfer(replica::effects::TransferRec::Leave {
+                            node, pose, ..
+                        }) if node == id(3) && pose.frame.node == id(1) => Some(e.envelope.at),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+            assert_eq!(
+                written,
+                [first.max(due)],
+                "{} at quarter {quarter}",
+                spec.label
+            );
+        }
     }
 }
 

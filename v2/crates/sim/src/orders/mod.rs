@@ -545,7 +545,7 @@ fn isqrt(n: i128) -> i128 {
     if n <= 0 { 0 } else { n.isqrt() }
 }
 
-fn apart(a: Vec3, b: Vec3) -> i64 {
+pub(crate) fn apart(a: Vec3, b: Vec3) -> i64 {
     let (dx, dz) = (i128::from(b.x - a.x), i128::from(b.z - a.z));
     i64::try_from(isqrt(dx * dx + dz * dz)).unwrap_or(i64::MAX)
 }
