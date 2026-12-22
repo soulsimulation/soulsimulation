@@ -1492,6 +1492,10 @@ const PROBE_PLACES: usize = 4;
 /// when: none while it is out.
 #[derive(Clone, Debug)]
 struct Probe {
+    // A trial landing for a particular explicit fit and uninterrupted pause.
+    // It has no authority over a later ordinary set-down of this same load.
+    fit: Option<(Id, Micros)>,
+    ordinary_waiting: bool,
     // Only while this check is out. An old answer must not unblock a
     // later order or attach its proof to a replacement landing.
     pending: Option<Box<crate::assembly::Ready>>,
@@ -7785,7 +7789,7 @@ impl Engine {
             // the order sent).
             self.probes.retain(|a, p| {
                 if !carries.contains_key(a) && !self.carry_landings.contains_key(a) {
-                    p.retain(|x| x.answer.is_none());
+                    p.retain(|x| x.fit.is_some() || x.answer.is_none());
                 }
                 !p.is_empty()
             });
@@ -8684,6 +8688,7 @@ impl Engine {
             self.came_back(tr, c, now);
             self.blocked_returns(tr, c, slots, town, now);
         }
+        self.expire_return_probes();
         if !self.fed_holds.is_empty() {
             let asm = self.asm.as_ref();
             self.fed_holds
@@ -11294,6 +11299,20 @@ impl Engine {
         now: Micros,
         plan: impl FnOnce(&mut Carry, &mut Tree) -> R<()>,
     ) -> R<Judged> {
+        self.judge_rest(live, carry, now, None, plan)
+    }
+
+    fn judge_rest(
+        &mut self,
+        live: &Tree,
+        carry: &Carry,
+        now: Micros,
+        fit: Option<(Id, Micros)>,
+        plan: impl FnOnce(&mut Carry, &mut Tree) -> R<()>,
+    ) -> R<Judged> {
+        if fit.is_some() && !self.judges {
+            return Ok(Judged::Pending);
+        }
         if !self.judges {
             return Ok(Judged::Clear);
         }
@@ -11322,7 +11341,7 @@ impl Engine {
         });
         if let Some(p) = probes
             .iter()
-            .find(|p| p.board == carry.board && p.rest == rest)
+            .find(|p| p.fit == fit && p.board == carry.board && p.rest == rest)
         {
             return Ok(match &p.answer {
                 None => Judged::Pending,
@@ -11330,14 +11349,18 @@ impl Engine {
                 Some((_, Err(v))) => Judged::Refused(v.clone()),
             });
         }
-        if probes.iter().any(|p| p.answer.is_none()) {
+        if let Some(p) = probes.iter_mut().find(|p| p.answer.is_none()) {
+            // One request out per activity, across both kinds. An ordinary
+            // order waiting for that slot will rerun, never inherit a result.
+            p.ordinary_waiting |= fit.is_none();
             return Ok(Judged::Pending);
         }
         // Asked too often without a verdict (its maps late each time): judged by its own guard as it lands instead.
-        if self
-            .unjudged
-            .get(&activity)
-            .is_some_and(|n| *n >= PROBE_TRIES)
+        if fit.is_none()
+            && self
+                .unjudged
+                .get(&activity)
+                .is_some_and(|n| *n >= PROBE_TRIES)
         {
             self.unjudged.remove(&activity);
             return Ok(Judged::Clear);
@@ -11371,6 +11394,8 @@ impl Engine {
             holders: self.holders(activity),
         };
         self.probes.entry(activity).or_default().push(Probe {
+            fit,
+            ordinary_waiting: false,
             pending: Some(Box::new(request.clone())),
             proof: None,
             board: carry.board,
@@ -11447,6 +11472,23 @@ impl Engine {
         }) else {
             return;
         };
+        if probes[i].fit.is_some() {
+            let wake = probes[i].ordinary_waiting;
+            match answer {
+                Some(a) => {
+                    probes[i].pending = None;
+                    probes[i].answer = Some((now, a));
+                    probes[i].proof = proof;
+                }
+                None => {
+                    probes.remove(i);
+                }
+            }
+            if wake {
+                self.unhold(r.activity);
+            }
+            return;
+        }
         match answer {
             Some(a) => {
                 self.unjudged.remove(&r.activity);

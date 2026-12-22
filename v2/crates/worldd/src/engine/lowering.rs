@@ -334,6 +334,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn i9397_a_return_probe_cannot_release_a_later_ordinary_order() {
+        let (mut e, tree, _, act) = fixture(None, 400_000);
+        e = e.with_judges(true);
+        let key = act.target.unwrap();
+        let carry = e.carries.remove(&key).unwrap();
+        let fit = Some((act.id, 4_000_000));
+        let ask = |e: &mut Engine, when, owner| {
+            e.judge_rest(&tree, &carry, when, owner, |p, t| {
+                p.release(t, when, carry.ground, None, "souls:partner-left")
+                    .map(|_| ())
+            })
+            .unwrap()
+        };
+        e.unjudged.insert(key, PROBE_TRIES);
+        // Even a checker repeatedly late on this crew cannot grant the trial.
+        assert!(matches!(ask(&mut e, 6_000_000, fit), Judged::Pending));
+        let old = e.assembled().0.pop().unwrap();
+        e.probe_answered(&old, None, None, 6_050_000);
+        assert_eq!(e.unjudged.remove(&key), Some(PROBE_TRIES));
+        assert!(matches!(ask(&mut e, 6_100_000, fit), Judged::Pending));
+        let late = e.assembled().0.pop().unwrap();
+        assert!(matches!(ask(&mut e, 6_150_000, None), Judged::Pending));
+        assert!(e.assembled().0.is_empty(), "one pending check per crew");
+        e.probe_answered(&late, Some(Ok(())), None, 6_200_000);
+        assert!(matches!(ask(&mut e, 6_250_000, None), Judged::Pending));
+        let ordinary = e.assembled().0.pop().unwrap();
+        // No active return and no prior notice. Discard the trial alone.
+        e.expire_return_probes();
+        assert_eq!(e.probes[&key].len(), 1);
+        e.held.insert(key, vec![act]);
+        e.probe_answered(&late, Some(Err(vec![])), None, 6_300_000);
+        assert!(e.held.contains_key(&key));
+        assert!(e.probe_out(key));
+        assert!(!e.landing_refused(key));
+        e.probe_answered(&ordinary, Some(Err(vec![])), None, 6_350_000);
+        assert!(e.landing_refused(key));
+        assert!(!e.held.contains_key(&key));
+    }
+
+    #[test]
     fn i9357_only_the_current_probe_can_answer_or_release_its_order() {
         let (mut e, tree, _, act) = fixture(None, 400_000);
         e = e.with_judges(true);
@@ -463,6 +503,8 @@ mod tests {
         e.probes.insert(
             key,
             vec![Probe {
+                fit: None,
+                ordinary_waiting: false,
                 pending: None,
                 board: carry.board,
                 rest: h.rest,

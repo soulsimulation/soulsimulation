@@ -5884,6 +5884,11 @@ impl Assembly {
         }
     }
 
+    pub(crate) fn paused_fit(&self, key: Id) -> Option<(Id, Micros)> {
+        let (s, ..) = self.returning.get(&key)?;
+        Some((s.by.0, s.refused_return.as_ref()?.0))
+    }
+
     pub(crate) fn explicit_return(&mut self, key: Id) -> Option<&mut Setting> {
         let (s, ..) = self.returning.get_mut(&key)?;
         s.explicit.then_some(s)

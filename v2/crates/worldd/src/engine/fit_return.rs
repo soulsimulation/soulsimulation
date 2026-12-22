@@ -29,6 +29,21 @@ pub(super) fn walk(
 }
 
 impl Engine {
+    /// A pending request still owns its checker slot through its callback.
+    /// Discard finished verdicts on progress or termination, including if no
+    /// notice was published. A successful lowering can retain its prior proof.
+    pub(super) fn expire_return_probes(&mut self) {
+        let asm = &self.asm;
+        self.probes.retain(|a, probes| {
+            probes.retain(|p| {
+                p.fit.is_none()
+                    || p.answer.is_none()
+                    || p.fit == asm.as_ref().and_then(|s| s.paused_fit(*a))
+            });
+            !probes.is_empty()
+        })
+    }
+
     pub(super) fn blocked_returns(
         &mut self,
         tree: &mut Tree,
@@ -56,7 +71,6 @@ impl Engine {
             })
             .collect();
         for a in stale {
-            self.probes.remove(&a);
             self.return_notice(tree, a, now, None);
         }
         for (a, mut why, s) in due {
@@ -229,8 +243,9 @@ impl Engine {
         // a support is removed after the descent starts.
         crate::assembly::out_of_reach(&carriers, (Vec3::new(at.0.x, floor, at.0.z), at.1))
             .map_err(|_| hands())?;
+        let fit = (s.by.0, s.refused_return.as_ref().ok_or_else(changed)?.0);
         match self
-            .judge_landing(tree, &carry, now, |p, t| {
+            .judge_rest(tree, &carry, now, Some(fit), |p, t| {
                 p.release(t, now, s.ground, here, HELD).map(|_| ())
             })
             .map_err(|_| unsafe_rest())?
@@ -270,6 +285,14 @@ impl Engine {
         self.set_held.remove(&a);
         self.set_sides.remove(&a);
 
+        // This exact rest is now a real lowering. Its matching proof alone
+        // can be reused for an immediate final retirement.
+        if let Some(p) = self.probes.get_mut(&a).and_then(|ps| {
+            ps.iter_mut()
+                .find(|p| p.fit == Some(fit) && carry.hoist.is_some_and(|h| h.rest == p.rest))
+        }) {
+            p.fit = None;
+        }
         self.carries.insert(a, carry);
         if let Some(asm) = self.asm.as_mut() {
             asm.ended(a)
