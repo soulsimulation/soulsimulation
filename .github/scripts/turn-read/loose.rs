@@ -17,7 +17,6 @@ fn first_loose_turn() {
     });
     let stock = y.id("two-by-four");
     let g = y.w.ground;
-    let bodies = [0, 1].map(|k| body_of(&y.w, y.w.souls[k]));
     assert_eq!(where_is(&y.w, stock), (Some(g), None, y.at(0, J4_Z)));
     let solid = |w: &Seeded| {
         let (copy, _) = served_copy(w);
@@ -41,6 +40,7 @@ fn first_loose_turn() {
     };
     solid(&y.w);
     y.walk(&[(0, (-1082, J4_Z)), (1, (1082, J4_Z))], "at both ends");
+    let bodies = [0, 1].map(|k| body_of(&y.w, y.w.souls[k]));
     let crew = y.crew(0, &[1]);
     y.ok(0, "part:take", crew, Yard::part(stock), "loose board");
     track_said(&y.w, crew, "souls:lifted");
