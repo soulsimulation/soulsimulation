@@ -3293,3 +3293,154 @@ fn i9341_joist_open_at_pickup() {
 fn i9341_joist_open_after_arrival() {
     opposite_end("joist-open-late", true);
 }
+#[test]
+fn i9202_a_beam_set_down_on_the_way_twice_says_why() {
+    twice_on_way("beam-twice", false);
+}
+#[test]
+fn i9202_a_rail_set_down_on_the_way_twice_says_why() {
+    twice_on_way("rail-twice", true);
+}
+fn twice_on_way(tag: &str, shade: bool) {
+    use super::member_bay::edit_from;
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let (file, hash, goal) = if shade {
+        (
+            "carpentry/shade_site.json",
+            "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+            "rail_l",
+        )
+    } else {
+        (
+            "construction/deck_single.json",
+            "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+            "beam_1_high_l",
+        )
+    };
+    let plan = pinned(&kinds.join(file), hash);
+    let slots = plan.get("slots").unwrap().obj().unwrap();
+    let target = number(slots, goal);
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let mut loose = None;
+    let b = building(
+        tag,
+        (file, slots),
+        |entries| std::fs::write(entries.join("yard_post.json"), POST).unwrap(),
+        None,
+        |w, stock, _, edit| {
+            let part = stock[goal];
+            loose = Some(part);
+            let mut ops: Vec<_> = stock
+                .iter()
+                .filter(|(s, id)| **id != part && number(slots, s) > 2)
+                .map(|(_, id)| Op::Remove {
+                    node: Ref::Node(*id),
+                })
+                .collect();
+            ops.push(Op::Move {
+                node: Ref::Node(part),
+                at: Spot {
+                    slot: None,
+                    position: Vec3::new((x - 8000) * 1000, 0, z * 1000),
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: w.ground,
+                        height: 0,
+                    },
+                },
+            });
+            edit(&ops);
+        },
+    );
+    let (w, site, build, socket, author, part) =
+        (&b.w, b.site, b.parent, &b.socket, b.author, loose.unwrap());
+    let (_, rules) = served_copy(w);
+    let ground = |kind: &str, dx: i64| on_ground(w, &rules, kind, ((x + dx) * 1000, z * 1000));
+    let mut cursor = 0;
+    let mut post = None;
+    let mut lifts = 0;
+    let mut downs = Vec::new();
+    let start = world_tick(w);
+    while world_tick(w) - start < 1800 {
+        pass(w, Duration::from_millis(250));
+        let log = logged_all(w);
+        for e in log[cursor..].iter().flat_map(|p| p.effects.iter()) {
+            for event in e.events.iter().flatten() {
+                let f = &event.fields;
+                match event.name.as_str() {
+                    "souls:carry-track" | "souls:carry-set-down"
+                        if read_id(&f[&2]).unwrap() == part =>
+                    {
+                        let Value::Text(phase) = &f[&3] else {
+                            unreachable!()
+                        };
+                        eprintln!(
+                            "CHECK {tag} {} {} {} {:?} {:?}",
+                            e.envelope.at / TICK_US,
+                            event.name.as_str(),
+                            phase.as_str(),
+                            f.get(&6).and_then(|v| read_id(v).ok()),
+                            worked_on(w, site)
+                        );
+                        if phase.as_str() == "souls:lifted" {
+                            assert_eq!(worked_on(w, site), [target]);
+                            lifts += 1;
+                            let dx = if lifts == 1 { -5900 } else { -3900 };
+                            let p = edit_from(
+                                w,
+                                socket,
+                                author,
+                                20_000 + 100 * lifts,
+                                &[ground("yard:post", dx)],
+                                true,
+                            )[&1];
+                            let at = where_is(w, p).2;
+                            assert_eq!((at.x, at.z), ((x + dx) * 1000, z * 1000));
+                            post = Some(p);
+                        }
+                        if event.name.as_str() == "souls:carry-set-down" {
+                            assert_eq!(phase.as_str(), "souls:carry-blocked");
+                            assert_eq!(post, Some(read_id(&f[&6]).unwrap()));
+                            downs.push(e.envelope.at);
+                            if downs.len() == 1 {
+                                edit_from(
+                                    w,
+                                    socket,
+                                    author,
+                                    20_150,
+                                    &[Op::Remove {
+                                        node: Ref::Node(post.take().unwrap()),
+                                    }],
+                                    true,
+                                );
+                            }
+                        }
+                        assert_ne!(phase.as_str(), "souls:fit");
+                    }
+                    "souls:member-waiting" if e.envelope.node == build => {
+                        let r = wait_of(f);
+                        eprintln!("CHECK wait {tag} {} {r:?}", e.envelope.at / TICK_US);
+                        if downs.len() == 2 && r.name == "souls:carry-blocked" {
+                            assert!(e.envelope.at <= downs[1] + 10_000_000);
+                            assert_eq!(r.thing, post);
+                            assert!(
+                                r.words
+                                    .starts_with(&format!("place {target} is passed over"))
+                            );
+                            return;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        cursor = log.len();
+        if downs.len() >= 2 && world_tick(w) * TICK_US > downs[1] + 10_000_000 {
+            break;
+        }
+    }
+    panic!(
+        "missing reason {lifts} lifts {downs:?} {:?}",
+        said_on(w, build)
+    );
+}

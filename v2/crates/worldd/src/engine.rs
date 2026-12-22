@@ -3335,6 +3335,16 @@ impl Engine {
         self.broke_off_with(carry, tree, now, here, why, by, BTreeMap::new())
     }
 
+    // An obstruction in a crew's account can become a wait shared with the whole build,
+    // including later joiners. Only a public, still visible node can be identified.
+    fn open_obstacle(&self, tree: &Tree, id: Id) -> bool {
+        tree.handle(id).and_then(|h| tree.node(h)).is_some_and(|n| {
+            n.audience() == replica::world_model::Audience::Everyone
+                && shown_as(tree, Some(&self.closed), id) == id
+                && !matches!(replica::who_may::ownership(tree, id), Some((_, true, _)))
+        })
+    }
+
     /// [`Engine::broke_off`], its `souls:carry-set-down` with the fields `more` too (#5441: who was off its place).
     #[allow(clippy::too_many_arguments)]
     fn broke_off_with(
@@ -3347,7 +3357,31 @@ impl Engine {
         by: Option<(Id, Id)>,
         more: BTreeMap<u64, Value>,
     ) -> R<()> {
+        // #9202: read before the break-off, which may end the crew's goal. Only a way that ended by itself: nobody asked
+        // for this set-down, nobody left, and the world was not started again meanwhile.
+        let short = (by.is_none()
+            && here.is_none()
+            && !carry.lowering()
+            && !carry.lifting()
+            && matches!(why, "souls:carry-blocked" | "souls:carriers-apart"))
+        .then(|| {
+            let place = goal_of(tree, carry.activity)?;
+            let parent = steps::member_parent(tree, carry.activity)?;
+            // A separation may also name a person. Never publish that as a fixed obstacle.
+            let met = more.get(&6).and_then(|v| read_id(v).ok()).filter(|&t| {
+                self.open_obstacle(tree, t)
+                    && tree
+                        .handle(t)
+                        .and_then(|h| sim::ground::scene::solids_under(tree, h, tree.root()).ok())
+                        .is_some_and(|v| !v.is_empty())
+            });
+            Some((place, parent, met))
+        })
+        .flatten();
         break_off(carry, &mut self.activities, tree, now, here, why, by, more)?;
+        if let Some((place, parent, met)) = short {
+            self.count_set_down(tree, parent, place, (why, met), now);
+        }
         self.set_down_why.insert(carry.activity, (why, now));
         self.waiting_said.remove(&carry.activity);
         self.kept.remove(&carry.activity);

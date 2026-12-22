@@ -183,14 +183,34 @@ fn leads_to(b: &crate::bodies::Bodies, body: Id, node: Id, at: Vec3) -> bool {
         .is_none_or(|m| m.pose.frame.node == node && b.town.may_walk_to(m, at))
 }
 
-fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
-    let place = format!(
+/// Which working place `body` could not reach.
+fn place_words(body: Id, node: Id, at: Vec3) -> String {
+    format!(
         "{} could not reach the working place at ({}, {}) mm on {}",
         show(body),
         at.x / 1000,
         at.z / 1000,
         show(node)
-    );
+    )
+}
+
+/// [`off_place`] for a crew whose walk with its part is given up (#9201): what kept its leader off, and the body that
+/// names, with where it stood, as the fact stated beside it: both say the same one. A member of the build is named in
+/// the words alone, for nobody is asked to move it. When the place is tried again is said by what passes it over
+/// ([`crate::assembly::Assembly::skip`]).
+fn off_given_up(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> (Refusal, Option<(Id, Vec3)>) {
+    let place = place_words(body, node, at);
+    let detail = match (kept.by, kept.until) {
+        (Some(w), _) => format!("{place}: {} is in the way", show(w.body)),
+        (None, Until::Ground) => format!("{place}: no ground leads there for it"),
+        (None, Until::At(_)) => format!("{place}, though the ground leads there"),
+    };
+    let named = kept.by.filter(|w| !w.member).map(|w| (w.body, w.stood));
+    (refusal("member.place-unreachable", detail), named)
+}
+
+fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
+    let place = place_words(body, node, at);
     const WAIT: &str = "The builders have nothing to do for this: the place is tried again";
     let detail = match (kept.by, kept.until) {
         (Some(w), until) => {
@@ -2837,6 +2857,46 @@ impl Engine {
         }
     }
 
+    /// A self-ended carry has no pending order to answer. Record its second failure on
+    /// the original build before it takes other work. Do not replace a different wait.
+    pub(super) fn count_set_down(
+        &mut self,
+        tree: &mut Tree,
+        parent: Id,
+        place: (Id, u64),
+        why: (&'static str, Option<Id>),
+        now: Micros,
+    ) {
+        if self
+            .scope(tree, parent)
+            .is_none_or(|(plan, _)| plan != place.0)
+            || self.scope_leaving(tree, parent)
+            || crate::assembly::in_slot(tree, place.0, place.1).is_some()
+        {
+            return;
+        }
+        let joins = self.build_joins(parent);
+        let Some(said) = self
+            .asm
+            .as_mut()
+            .and_then(|a| a.fell_short(tree, place, why, joins, now))
+        else {
+            return;
+        };
+        // The enclosing break-off collects these events alongside the set-down.
+        let keep = !self.build_waits.contains_key(&parent);
+        self.activities.next = tree.next();
+        if self
+            .activities
+            .member_wait(tree, parent, now, &said.refusal, said.tested, keep)
+            .is_ok()
+            && keep
+        {
+            self.build_waits
+                .insert(parent, BuildWait::Refused(said.refusal, said.tested));
+        }
+    }
+
     /// A joined worker has already received the join receipt. Publish late
     /// physical refusals on the worker's current construction scope.
     pub(crate) fn member_refused(
@@ -3820,6 +3880,46 @@ mod station_tests {
         ] {
             let r = off_place(id(6), id(1), at, &kept);
             assert_eq!((r.name, r.detail), ("member.place-unreachable", said));
+        }
+    }
+
+    /// #9202: a crew's walk given up for a body names it in its words and as its fact, one and the same; a member, whom
+    /// nobody is asked to move, and the ground are in the words alone. When it is tried again is not said here.
+    #[test]
+    fn a_walk_given_up_names_one_body_in_its_words_and_its_fact() {
+        let id = |n| Id::new(Scope([7; 16]), n).unwrap();
+        let at = Vec3::new(67_000_000, 0, -26_081_000);
+        let stood = Vec3::new(67_100_000, 0, -26_081_000);
+        let there = |member| {
+            Some(InTheWay {
+                body: id(9),
+                stood,
+                member,
+            })
+        };
+        let place = "07:6 could not reach the working place at (67000, -26081) mm on 07:1";
+        for (by, until, said, named) in [
+            (
+                there(false),
+                Until::Ground,
+                ": 07:9 is in the way",
+                Some((id(9), stood)),
+            ),
+            (
+                there(false),
+                Until::At(0),
+                ": 07:9 is in the way",
+                Some((id(9), stood)),
+            ),
+            (there(true), Until::At(0), ": 07:9 is in the way", None),
+            (None, Until::Ground, ": no ground leads there for it", None),
+            (None, Until::At(0), ", though the ground leads there", None),
+        ] {
+            let (r, fact) = off_given_up(id(6), id(1), at, &KeptOff { by, until });
+            assert_eq!(
+                (r.name, r.detail, fact),
+                ("member.place-unreachable", format!("{place}{said}"), named)
+            );
         }
     }
 
@@ -5698,6 +5798,9 @@ impl Engine {
             .filter(|l| l.walk == m.intent && l.front == m.body)
             .and_then(|l| l.goal);
         let mut given_up = None;
+        // A failed station walk records the person on that walk. None inside Some means that
+        // no outside body may be named. Neither case can fall back to a nearer bystander.
+        let mut off_walk = None;
         let mut fixed_stop = false;
         // #9242: given up while a carrier still tries to come to its place, not on the leader's walk.
         let mut unsettles = false;
@@ -5769,7 +5872,20 @@ impl Engine {
                     at,
                     kept,
                 }) if *join == m.intent => {
-                    given_up = Some((*at, off_place(*body, *node, *at, kept)));
+                    let (why, named) = if kept.by.is_some_and(|w| !self.open_obstacle(tree, w.body))
+                    {
+                        (
+                            refusal(
+                                "member.place-unreachable",
+                                "a carrier could not reach its working place",
+                            ),
+                            None,
+                        )
+                    } else {
+                        off_given_up(*body, *node, *at, kept)
+                    };
+                    off_walk = Some(named);
+                    given_up = Some((*at, why));
                 }
                 _ => {}
             }
@@ -5950,6 +6066,17 @@ impl Engine {
                 if unsettles {
                     self.led.remove(&crew);
                 }
+                if let Some(named) = off_walk {
+                    let tested = named.map(|(body, _)| sim::activity::Tested::Body(body));
+                    let asm = self.asm.as_mut().ok_or_else(stale)?;
+                    return Err(asm.keep_stated(
+                        crew,
+                        crate::assembly::Stated {
+                            refusal: why,
+                            tested,
+                        },
+                    ));
+                }
                 return Err(why);
             }
             self.led_stalls.remove(&crew);
@@ -5958,34 +6085,37 @@ impl Engine {
             // The settling sample may no longer be the person beside the crew.
             // Read the way once at the actual set-down. Keep a recorded
             // position for immediate retry when that person has already gone.
-            let current = self.beside_way(tree, c, crew, parent);
             let mut why = why;
-            let near = match current {
-                Some((id, at))
-                    if self.visible_beside(tree, parent, id)
-                        && c.body(id).is_some_and(|p| p.linear == Vec3::ZERO) =>
-                {
-                    why = beside_its_way(why, Some(id));
+            let near = off_walk.unwrap_or_else(|| {
+                let current = self.beside_way(tree, c, crew, parent);
+                match current {
                     Some((id, at))
+                        if self.visible_beside(tree, parent, id)
+                            && c.body(id).is_some_and(|p| p.linear == Vec3::ZERO) =>
+                    {
+                        why = beside_its_way(why, Some(id));
+                        Some((id, at))
+                    }
+                    // The same body can start walking away between the request
+                    // and the landing verdict. Keep where it stood for the retry,
+                    // never the moving position or a different person's name.
+                    _ => old
+                        .filter(|&(id, at)| {
+                            current.is_none_or(|(now, _)| now == id)
+                                && self.visible_beside(tree, parent, id)
+                                && c.body(id).is_some_and(|p| {
+                                    p.linear != Vec3::ZERO
+                                        || apart(at, p.pose.position) >= LED_NEARER
+                                })
+                        })
+                        .inspect(|(id, _)| {
+                            why.detail.push_str(&format!(
+                                "; {} stood beside its way while the crew waited",
+                                show(*id)
+                            ));
+                        }),
                 }
-                // The same body can start walking away between the request
-                // and the landing verdict. Keep where it stood for the retry,
-                // never the moving position or a different person's name.
-                _ => old
-                    .filter(|&(id, at)| {
-                        current.is_none_or(|(now, _)| now == id)
-                            && self.visible_beside(tree, parent, id)
-                            && c.body(id).is_some_and(|p| {
-                                p.linear != Vec3::ZERO || apart(at, p.pose.position) >= LED_NEARER
-                            })
-                    })
-                    .inspect(|(id, _)| {
-                        why.detail.push_str(&format!(
-                            "; {} stood beside its way while the crew waited",
-                            show(*id)
-                        ));
-                    }),
-            };
+            });
             let joins = self.build_joins(parent);
             let asm = self.asm.as_mut().ok_or_else(stale)?;
             asm.settled(crew);
