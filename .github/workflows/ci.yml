@@ -5,7 +5,7 @@ permissions:
 jobs:
   focused:
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 26
     env:
       BRAIN_MODE: fake
       CARGO_PROFILE_DEV_DEBUG: '0'
@@ -19,6 +19,22 @@ jobs:
         with:
           fetch-depth: 32
           persist-credentials: false
-      - run: cargo fmt --check -p worldd
-      - run: cargo check --locked -p worldd --tests
-      - run: cargo test -p worldd --locked --test edit_served -- --test-threads=1 --nocapture member_variants::i9356_
+      - name: Compare the same short departures without dispatch and with the held leave
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 287df071204e787fb2d7b883f9aec337bec29e57
+          mkdir -p ../.local
+          git worktree add --detach ../.local/no-dispatch HEAD^
+          rc=0
+          for mode in no-dispatch direct; do
+            echo "Departure control $mode"
+            here=.
+            if test "$mode" = no-dispatch; then here=../.local/no-dispatch/v2; fi
+            (
+              cd "$here"
+              cargo fmt --check -p worldd
+              cargo check --locked -p worldd --tests
+            )
+            (cd "$here" && cargo test -p worldd --locked --test edit_served -- --test-threads=1 --nocapture member_variants::i9356_) || rc=1
+          done
+          exit "$rc"
