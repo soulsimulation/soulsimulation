@@ -97,6 +97,9 @@ impl OffsetHolder {
         q: &sim::activity::carry::Quad,
         y: i64,
     ) -> Option<[i64; 2]> {
+        // Leave room for the sweep's rounding guard and the rounded
+        // corners on each axis. The actual sweep still has to pass.
+        let r = r + 16;
         let mut via = [0, 0];
         for i in 0..2 {
             let lo = p[i] - r - q.iter().map(|v| v[i]).max()?;

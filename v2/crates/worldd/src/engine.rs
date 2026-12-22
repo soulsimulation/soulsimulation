@@ -6847,6 +6847,7 @@ impl Engine {
         places.extend(asides.into_iter().map(Some));
         let now = by.0;
         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();
+        let mut occupied = None;
         for place in places {
             carry.aside = place;
             carry.bend = place.and_then(|d| bends.get(&d).copied());
@@ -6858,7 +6859,7 @@ impl Engine {
                             tree,
                             c,
                             &plan,
-                            &carry_room::places_at(tree, c, Some(&*points), now),
+                            occupied.get_or_insert_with(|| carry_room::places_at(tree, c, Some(&*points), now)),
                         )
                 };
                 if measure_offset("candidate", test) {
