@@ -1060,6 +1060,208 @@ pub(crate) mod support_tests {
         };
         (engine, tree, c, act)
     }
+    #[test]
+    fn i9386_a_moved_ancestor_displaces_the_material_of_its_child() {
+        use sim::ground::scene::F_SOLIDS;
+        let (mut e, tree, _, act) = board_fixture(None, 400_000, 0, 0, false, false);
+        let c = &e.carries[&act.target.unwrap()];
+        let ground = c.ground;
+        let mut rules = e.rules.clone();
+        rules
+            .kinds
+            .get_mut(BOARD)
+            .unwrap()
+            .children
+            .extend(["souls:board".into(), "souls:carry".into()]);
+        let (parent, child) = (mint_id(900), mint_id(901));
+        let pose = |node, x| Pose {
+            frame: Frame { node, slot: None },
+            position: Vec3::new(x, 0, 0),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: node,
+                height: 0,
+            },
+        };
+        let row = Value::Array([0, 0, 100, 100, 0, 0, 3000].map(Value::Uint).to_vec());
+        let apply = |e: &Engine, tree: &Tree, changes: Vec<Change>| {
+            let effects: Vec<_> = changes
+                .into_iter()
+                .zip(tree.next()..)
+                .map(|(change, sequence)| {
+                    let node = match &change {
+                        Change::Create { pose, .. } => pose.frame.node,
+                        Change::Reparent { node, .. }
+                        | Change::Set { node, .. }
+                        | Change::Remove { node } => *node,
+                        _ => unreachable!(),
+                    };
+                    Effect {
+                        envelope: Envelope {
+                            sequence,
+                            at: 5_500_000,
+                            cause: Cause::World,
+                            actor: Actor::World,
+                            audience: Audience::Everyone,
+                            node,
+                        },
+                        body: Body::Changes(vec![ChangeRec {
+                            change,
+                            rest: Rest::new(),
+                        }]),
+                        events: None,
+                        rest: Rest::new(),
+                    }
+                })
+                .collect();
+            let mut preview = tree.frozen();
+            preview
+                .commit(&e.header, &part(&e.header, &effects), &rules)
+                .unwrap();
+            let clear = e.clear_of_loads(tree, &preview, &effects);
+            (preview, clear)
+        };
+        let create = |x| {
+            vec![
+                Change::Create {
+                    node: parent,
+                    kind: n(BOARD),
+                    pose: pose(ground, x),
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::new(),
+                },
+                Change::Create {
+                    node: child,
+                    kind: n(BOARD),
+                    pose: pose(parent, 0),
+                    audience: Audience::Everyone,
+                    fields: BTreeMap::from([(F_SOLIDS, Value::Array(vec![row.clone()]))]),
+                },
+            ]
+        };
+        let build = |tree: &Tree, changes| apply(&e, tree, changes);
+        // This test board has no stored definition or catalogue entry.
+        // Its carry envelope alone supplies no solid. Neither does an
+        // explicitly empty list.
+        let material = |rows| Change::Set {
+            node: c.board,
+            field: F_SOLIDS,
+            to: Value::Array(rows),
+            by: None,
+        };
+        build(&tree, create(0)).1.unwrap();
+        let empty = build(&tree, vec![material(vec![])]).0;
+        build(&empty, create(0)).1.unwrap();
+        let board = Value::Array([0, 0, 1200, 100, 0, 0, 40].map(Value::Uint).to_vec());
+        let tree = build(&empty, vec![material(vec![board])]).0;
+        let (far, clear) = build(&tree, create(5_000_000));
+        clear.unwrap();
+        let (near, blocked) = build(&tree, create(0));
+        assert_eq!(blocked.unwrap_err().name, "carry.occupied");
+        let moved = |x| Change::Reparent {
+            node: parent,
+            from: pose(ground, 0).frame,
+            pose: pose(ground, x),
+        };
+        assert_eq!(
+            build(&far, vec![moved(0)]).1.unwrap_err().name,
+            "carry.occupied"
+        );
+        build(&near, vec![moved(5_000_000)]).1.unwrap();
+        build(&near, vec![Change::Remove { node: parent }])
+            .1
+            .unwrap();
+        // A new row clear of the load does not turn the unchanged one
+        // into a second addition, even with a changed ancestor.
+        let distant = Value::Array([8000, 0, 100, 100, 0, 0, 3000].map(Value::Uint).to_vec());
+        let set = |rows| Change::Set {
+            node: child,
+            field: F_SOLIDS,
+            to: Value::Array(rows),
+            by: None,
+        };
+        build(&near, vec![moved(0), set(vec![distant, row.clone()])])
+            .1
+            .unwrap();
+        build(&near, vec![set(vec![])]).1.unwrap();
+
+        // An upstairs crew and the edited post belong to sibling
+        // branches. Both must use the ground coordinates.
+        let shelf = mint_id(902);
+        let mut high = pose(ground, 0);
+        high.position.y = 4_000_000;
+        let held = tree
+            .node(tree.handle(c.activity).unwrap())
+            .unwrap()
+            .place()
+            .unwrap();
+        let mut upstairs = build(
+            &tree,
+            vec![Change::Create {
+                node: shelf,
+                kind: n(BOARD),
+                pose: high,
+                audience: Audience::Everyone,
+                fields: BTreeMap::new(),
+            }],
+        )
+        .0;
+        use replica::effects::TransferRec;
+        let transfer = mint_id(903);
+        let effects: Vec<_> = [
+            (
+                c.activity,
+                TransferRec::Leave {
+                    transfer,
+                    node: c.activity,
+                    lineage: e.header.lineage,
+                    zone: e.header.zone,
+                    pose: Pose {
+                        position: held.position,
+                        orientation: held.orientation,
+                        ..pose(shelf, 0)
+                    },
+                },
+            ),
+            (
+                shelf,
+                TransferRec::Arrive {
+                    transfer,
+                    carried: Vec::new(),
+                },
+            ),
+        ]
+        .into_iter()
+        .zip(upstairs.next()..)
+        .map(|((node, transfer), sequence)| Effect {
+            envelope: Envelope {
+                sequence,
+                at: 5_500_000,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node,
+            },
+            body: Body::Transfer(transfer),
+            events: None,
+            rest: Rest::new(),
+        })
+        .collect();
+        upstairs
+            .commit(&e.header, &part(&e.header, &effects), &rules)
+            .unwrap();
+        e.carries.get_mut(&act.target.unwrap()).unwrap().ground = shelf;
+        apply(&e, &upstairs, create(0)).1.unwrap();
+        let mut above = create(0);
+        if let Change::Create { pose, .. } = &mut above[0] {
+            pose.position.y = 4_000_000;
+        }
+        assert_eq!(
+            apply(&e, &upstairs, above).1.unwrap_err().name,
+            "carry.occupied"
+        );
+    }
+
     fn mint_id(n: u64) -> Id {
         Id::new(Scope([0x73; 16]), n).unwrap()
     }
