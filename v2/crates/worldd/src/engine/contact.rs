@@ -285,3 +285,101 @@ mod tests {
         assert!(!fits(&c, &e.carries[&key], e.offset_contacts.get(&key)));
     }
 }
+
+/// A cancelled pickup may leave walkable stock exactly where it lay
+/// under the people who already held its ends. No movement is allowed.
+/// This proof is made only at the successful pickup, never on recovery.
+#[derive(PartialEq, Eq)]
+pub(super) struct Pickup {
+    parent: Id,
+    target: (Id, u64),
+    load: Load,
+    place: replica::tree::Place,
+    start: Sample,
+    boxes: [Solid; 2],
+    hands: Holds,
+    members: Vec<replica::activity::Member>,
+    feet: Vec<(Id, Pose, Build)>,
+}
+
+impl Pickup {
+    pub(super) fn read(e: &Engine, t: &Tree, c: &Controller, k: &Carry) -> Option<Self> {
+        let a = k.activity;
+        let h = k.hoist?;
+        let start = h.from;
+        if !k.back
+            || h.at != start
+            || k.staged.is_some()
+            || k.aside.is_some()
+            || h.rest.0 != k.ground
+            || !(k.lifting()
+                || h.phase == sim::activity::carry::Phase::Release(super::LIFT_RETURN)
+                    && h.to == start)
+        {
+            return None;
+        }
+        let parent = steps::member_parent(t, a)?;
+        let target = goal_of(t, a)?;
+        let n = t.node(t.handle(k.board)?)?;
+        let place = n.place()?;
+        let p = start.0.plus(start.1.rotate(place.position).ok()?).ok()?;
+        let q = start.1.then(place.orientation).ok()?;
+        if h.rest != (k.ground, p, q) {
+            return None;
+        }
+        let boxes = boxes(t, k, start)?;
+        let hands = holds_on(t, a)?;
+        let members = e.activities.members(a)?;
+        if hands.phase != grips::LIFT
+            || hands.load != k.board
+            || members.len() < 2
+            || (members.len() as u64) < k.load.crew
+            || members.len() != hands.holds.len()
+        {
+            return None;
+        }
+        let mut feet = Vec::new();
+        for m in members {
+            let g = hands.of(m.body)?;
+            if e.follower_join(t, m.body, m.soul) != Some((a, m.intent))
+                || sim::slots::hands::on_load(t, m.body)?.hands != g.needs()
+            {
+                return None;
+            }
+            let mut one = hands.clone();
+            one.holds.retain(|x| x.body == m.body);
+            e.offset_holder(t, c, k, &one, start)?;
+            let f = standing(c, m.body, k.ground)?;
+            let y = f.1.position.y;
+            if !matches!(f.1.support,replica::pose::Support::Surface {surface,height:0} if surface==k.ground)
+                || boxes
+                    .iter()
+                    .any(|b| b.y0 < y || b.y1 > y + sim::ground::BODY_LOW * 1000)
+            {
+                return None;
+            }
+            feet.push(f);
+        }
+        Some(Self {
+            parent,
+            target,
+            load: k.load,
+            place,
+            start,
+            boxes,
+            hands,
+            members: members.to_vec(),
+            feet,
+        })
+    }
+
+    pub(super) fn standing(&self, c: &Controller) -> bool {
+        self.feet
+            .iter()
+            .all(|f| standing(c, f.0, f.1.frame.node) == Some(*f))
+    }
+
+    pub(super) fn held_by(&self, id: Id) -> bool {
+        self.hands.of(id).is_some()
+    }
+}

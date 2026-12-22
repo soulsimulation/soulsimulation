@@ -342,6 +342,35 @@ const NOWHERE: Way = Way {
     other: Vec3::ZERO,
 };
 
+#[test]
+fn i9419_original_pair_restart() {
+    waits(
+        "member-wait-restart-lift-held",
+        Some((Blocker::Lift, NOWHERE)),
+    );
+}
+#[test]
+fn i9419_leave_after_timeout() {
+    waits(
+        "member-wait-depart-lift-held",
+        Some((Blocker::Lift, NOWHERE)),
+    );
+}
+#[test]
+fn i9419_leave_at_timeout() {
+    waits(
+        "member-wait-at-limit-lift-held",
+        Some((Blocker::Lift, NOWHERE)),
+    );
+}
+
+#[test]
+fn i9419_the_source_clears_on_the_minute_tick() {
+    waits(
+        "member-wait-clears-lift-held",
+        Some((Blocker::Lift, NOWHERE)),
+    );
+}
 /// #9219: a body that is no member comes to stand over the part as its lift begins, and stays. The build names it all the
 /// while; a minute on the part is down again and another place is worked with another part; the first is filled once the
 /// body has left.
@@ -959,30 +988,155 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             assert!(!over, "{tag}: {waits:?}");
             return NOWHERE;
         }
-        let rests = || where_is(&w, stock).0 == Some(w.ground);
-        while !rests() {
-            assert!(since() < Duration::from_secs(80), "{tag}: down in 80 s");
-            let now = said_on(&w, parent);
-            assert!(now.as_ref().is_some_and(names), "{tag}: named: {now:?}");
-            pass(&w, Duration::from_millis(250));
-        }
-        eprintln!("{tag}: down after {:?}", since());
-        assert!(since() >= Duration::from_secs(55), "{tag}: {:?}", since());
-        assert_eq!(body_at(&w, stranger), stands, "{tag}: it is not moved");
+        let pickup = where_is(&w, stock);
+        let child = pickup.0.unwrap();
+        assert_ne!(child, w.ground);
+        let initial = worldd::engine::holds_on(served_copy(&w).0.tree(), child).unwrap();
+        for h in &initial.holds {eprintln!("CHECK before {} {:?}",h.body.counter(),body_at(&w,h.body));}
+        let until_clear = || {
+            let copy = served_copy(&w).0;
+            let t = copy.tree();
+            assert_eq!(worldd::engine::holds_on(t, child).as_ref(), Some(&initial));
+            for h in &initial.holds {
+                assert!(
+                    sim::slots::hands::on_load(t, h.body).is_some_and(|g| g.activity == child
+                        && g.load == stock
+                        && g.hands == h.needs())
+                );
+            }
+            assert_eq!(where_is(&w, stock), pickup);
+        };
         let who = replica::world_model::show(stranger);
         let over = format!("place {first} is passed over until {who} has moved");
-        let waits = waits_since(&w, begun, parent);
         let passed = |s: &Wait| names(s) && s.words.starts_with(&over);
-        assert!(waits.iter().any(|(_, s)| passed(s)), "{tag}: {waits:?}");
+        let clears = tag.contains("-clears-");
+        let mut departure = None;
+        let at_limit = tag.contains("-at-limit-");
+        let later = tag.contains("-depart-");
+        let ask_at = if at_limit { 59_950_000 } else { 62_000_000 };
+        if clears {
+            pass(&w, Duration::from_millis(59750) - since());
+            until_clear();
+            stranger_hand.walk_to(w.ground, over_part(1150000));
+            pass(&w, Duration::from_millis(200));
+            let gap = || (body_at(&w, stranger).z - over_part(0).z).abs() - 19000;
+            assert!(gap() < 280000);
+            pass(&w, Duration::from_millis(50));
+            assert!(gap() >= 280000);
+            pass(&w, Duration::from_millis(200));
+        }
+        while !clears && since() < Duration::from_secs(65) {
+            until_clear();
+            let now = said_on(&w, parent);
+            assert!(
+                now.as_ref().is_some_and(|s| s.body == Some(stranger)),
+                "{tag}: named: {now:?}"
+            );
+            if (at_limit || later) && departure.is_none() && since().as_micros() >= ask_at {
+                let k = bodies
+                    .iter()
+                    .position(|x| *x == initial.holds[0].body)
+                    .unwrap();
+                crew[k].send("activity:leave", parent, BTreeMap::new());
+                departure = Some(k);
+                eprintln!(
+                    "CHECK {tag} sent {:?} tick {} held_at {}",
+                    since(),
+                    world_tick(&w),
+                    held_at
+                );
+            }
+            pass(
+                &w,
+                Duration::from_millis(if at_limit && since() >= Duration::from_secs(59) {
+                    50
+                } else {
+                    250
+                }),
+            );
+        }
+        if !clears {
+            until_clear();
+            assert_eq!(body_at(&w, stranger), stands, "{tag}: no forced movement");
+            assert!(said("souls:set-down").is_empty());
+        }
+        let waits = waits_since(&w, begun, parent);
+        let skips = waits.iter().filter(|(_, s)| passed(s)).collect::<Vec<_>>();
+        assert_eq!(skips.len(), 1, "{waits:?}");
+        let after = skips[0].0 - held_at;
+        assert!((59_000_000..=62_000_000).contains(&after), "{after}");
+        if tag.contains("-restart-") {
+            let tick = world_tick(&w);
+            let soul = stranger_hand.soul;
+            let sequence = stranger_hand.sequence;
+            drop((opener, crew, stranger_hand, server));
+            CLOCKS.lock().unwrap().remove(&w.dir);
+            CLOCKED.lock().unwrap().remove(&socket);
+            let mut resumed = super::deck_kinds::member_part::restart_on_time(&w, tick);
+            resumed.line("listening ", 120);
+            let mut stranger_hand = Hand::new(&w.dir.with_file_name("r"), &w, soul);
+            stranger_hand
+                .s
+                .set_read_timeout(Some(Duration::from_secs(10)))
+                .unwrap();
+            stranger_hand.sequence = sequence;
+            pass(&w, Duration::from_secs(2));
+            eprintln!(
+                "CHECK restart blocked {:?} {:?} {:?} holds {:?}",
+                where_is(&w, stock),
+                body_at(&w, stranger),
+                said_on(&w, parent),
+                worldd::engine::holds_on(served_copy(&w).0.tree(), child).map(|h| h.phase)
+            );
+            assert_ne!(where_is(&w, stock).0, Some(w.ground));
+            stranger_hand.walk_to(w.ground, off);
+            pass(&w, Duration::from_secs(5));
+            eprintln!(
+                "CHECK restart moved {:?} {:?} {:?} holds {:?}",
+                where_is(&w, stock),
+                body_at(&w, stranger),
+                said_on(&w, parent),
+                worldd::engine::holds_on(served_copy(&w).0.tree(), child).map(|h| h.phase)
+            );
+            resumed.child.kill().unwrap();
+            resumed.child.wait().unwrap();
+            return NOWHERE;
+        }
+        if !clears {
+            stranger_hand.walk_to(w.ground, off);
+        }
+        let rests = || where_is(&w, stock).0 == Some(w.ground);
+        while !rests() {
+            assert!(
+                since() < Duration::from_secs(80),
+                "{tag}: not down {:?}",
+                said_on(&w, parent)
+            );
+            pass(&w, Duration::from_millis(50));
+        }
+        eprintln!("CHECK {tag} down after {:?}, waits {waits:?}", since());
+        assert_ne!(body_at(&w, stranger), stands);
+        assert_eq!(said("souls:lift-cancelled").len(), 1);
+        assert_eq!(said("souls:set-down").len(), 1);
+        if clears {
+            assert!(since() <= Duration::from_secs(61));
+        }
+        replayed_state(&w, &served_copy(&w).0);
+        if let Some(k) = departure {
+            pass(&w, Duration::from_secs(3));
+            crew[k]
+                .s
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let answer = socket_end(&mut crew[k].s);
+            eprintln!("CHECK {tag} after {:?} {answer:?}", since());
+            assert_eq!(answer.kind, 1);
+            return NOWHERE;
+        }
         if let (Some(other), Some(next)) = (other, next) {
             let second = if first == target { next } else { target };
             seated_in(&w, parent, other, (site, second), tag);
-        } else {
-            pass(&w, Duration::from_secs(12));
-            assert!(said_on(&w, parent).is_some_and(|s| names(&s)), "{tag}");
         }
-        assert!(rests(), "{tag}: not taken up again under the body");
-        stranger_hand.walk_to(w.ground, off);
         seated_in(&w, parent, stock, (site, first), tag);
         return NOWHERE;
     }
