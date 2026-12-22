@@ -1,0 +1,27 @@
+--- a/v2/crates/worldd/src/steps.rs
++++ b/v2/crates/worldd/src/steps.rs
+@@ -5391,2 +5391,8 @@
+             let admitted = self.raise_slot(tree, ground, plan, slot, &geo, stock);
++            if std::env::var_os("TRACE_FRAME").is_some() {
++                static CT: std::sync::atomic::AtomicU32=std::sync::atomic::AtomicU32::new(0);
++                if CT.fetch_add(1,std::sync::atomic::Ordering::Relaxed)<100 {
++                    eprintln!("WALK now={now} a={actual:?} dest={lay:?} err={} admitted={} front={front:?} at={at:?} back={back:?}", apart(actual.0,lay.0),admitted.is_ok());
++                }
++            }
+             if apart(actual.0, lay.0) <= skills::route::AT_SPOT
+--- a/v2/crates/sim/src/activity/carry/mod.rs
++++ b/v2/crates/sim/src/activity/carry/mod.rs
+@@ -4006,3 +4006,12 @@
+     fn up_on(&self, fixed: &Fixed, own: &[Quad], c: Vec3, q: Quat) -> R<i64> {
+-        rest_top(fixed, &self.load, (c, q), own)
++        let top=rest_top(fixed, &self.load, (c, q), own)?;
++        if std::env::var_os("TRACE_FRAME").is_some() && top>0 {
++            static D:std::sync::Once=std::sync::Once::new();
++            let ring=resting_outline(&self.load,(c,q))?;
++            D.call_once(|| {
++                let solid:Vec<_>=fixed.quads.iter().zip(&fixed.heights).filter(|(b,_)|overlap(b,&ring)).collect();
++                eprintln!("ACTUAL c={c:?} q={q:?} ring={ring:?} top={top} solid={solid:?}");
++            });
++        }
++        Ok(top)
+     }

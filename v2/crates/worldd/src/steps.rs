@@ -5070,6 +5070,28 @@ impl Engine {
             .map_err(|_| invalid_station())?;
         check_delta(at, p)?;
         let normal = ((p, lie), None);
+        if std::env::var_os("TRACE_FRAME").is_some() {
+            static START: std::sync::Once = std::sync::Once::new();
+            START.call_once(|| {
+                use sim::activity::carry::*;
+                let (fixed, _) = fixed_seated(tree, &self.loads, ground).unwrap();
+                let here = fixed.seen_from(at.y);
+                eprintln!("PROBE slot={slot} at={at:?} foot={foot} symmetric={} explicit={}",spec.symmetric,entry.1.get("approach_mdeg").is_some());
+                let slot_ring=[[-534000,-19000],[534000,-19000],[534000,19000],[-534000,19000]].map(|[x,z]| [x+at.x,z+at.z]);
+                eprintln!("SLOT ring={slot_ring:?} hit={:?}",here.hit_span(&slot_ring,[0,spec.height],&[]));
+                for o in [0,180_000] {
+                    let q=Quat::from_yaw_mdeg(o).unwrap().then(lie).unwrap();
+                    let d=q.rotate(Vec3::new(0,foot,0)).unwrap();
+                    let v=at.plus(Vec3::new(d.x,spec.half_thick,d.z)).unwrap();
+                    let l=load.lying((v,q)).unwrap();
+                    let ring=resting_outline(load,l).unwrap();
+                    let top=rest_top(&here,load,l,&[]).unwrap();
+                    let geom=up(spec,(v,q),at).unwrap();
+                    let solid:Vec<_>=here.quads.iter().zip(&here.heights).filter(|(b,_)|overlap(b,&ring)).collect();
+                    eprintln!("PROBE o={o} v={v:?} centre={:?} q={q:?} ring={ring:?} top={top} balanced={} clear={} solid={solid:?}",l.0,top==0||borne_at_top(&here,top,ring),geom.clear_to(&here,at));
+                }
+            });
+        }
         // A symmetric part can stand either way. Keep a declared approach
         // and any balanced lay unchanged. Otherwise try its opposite on
         // clear floor before asking the crew to walk and turn (#9306).
@@ -5443,6 +5465,10 @@ impl Engine {
         // (#8717 part 1b). A set-down refused (a body where the part would rest) leaves the crew holding: that refusal
         // is the build's wait, asked again each pass.
         if let Some((_, why)) = given_up {
+            if std::env::var_os("TRACE_FRAME").is_some() {
+                static G: std::sync::Once=std::sync::Once::new();
+                G.call_once(|| eprintln!("GIVEUP {now} {} {}",why.name,why.detail));
+            }
             if let Err(r) = act(self, c, Verb::SetDown, BTreeMap::new()) {
                 // An upright stalled over a single edge still needs its hands.
                 // Once the recorded obstruction really clears, retry the walk
@@ -5597,6 +5623,12 @@ impl Engine {
             let (at, face) = guide(carry, center, turn)?;
             let geo = up(spec, actual, front)?;
             let admitted = self.raise_slot(tree, ground, plan, slot, &geo, stock);
+            if std::env::var_os("TRACE_FRAME").is_some() {
+                static CT: std::sync::atomic::AtomicU32=std::sync::atomic::AtomicU32::new(0);
+                if CT.fetch_add(1,std::sync::atomic::Ordering::Relaxed)<100 {
+                    eprintln!("WALK now={now} a={actual:?} dest={lay:?} rev={opposite:?} err={} admitted={} front={front:?} at={at:?} back={back:?}", apart(actual.0,lay.0),admitted.is_ok());
+                }
+            }
             if apart(actual.0, lay.0) <= skills::route::AT_SPOT
                 && actual.0.y == lay.0.y
                 && admitted.is_ok()

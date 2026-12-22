@@ -4239,6 +4239,14 @@ impl Carry {
         };
         let fixed = fixed.seen_from(c.y);
         let top = top_below(&fixed, load, (c, q), &own, phase.is_some())?;
+        if std::env::var_os("TRACE_FRAME").is_some() && matches!(phase,Some(Phase::SetDown)) {
+            static D:std::sync::Once=std::sync::Once::new();
+            let ring=resting_outline(load,(c,q))?;
+            D.call_once(|| {
+                let solid:Vec<_>=fixed.quads.iter().zip(&fixed.heights).filter(|(b,_)|overlap(b,&ring)).collect();
+                eprintln!("ACTUAL c={c:?} q={q:?} ring={ring:?} top={top} balanced={} solid={solid:?}",top==0||borne_at_top(&fixed,top,ring));
+            });
+        }
         // A requested set-down is at this spot. The world chooses a place
         // beside it only on a break-off, never on the crew's behalf here.
         if matches!(phase, Some(Phase::SetDown))
