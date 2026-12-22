@@ -285,3 +285,212 @@ mod tests {
         assert!(!fits(&c, &e.carries[&key], e.offset_contacts.get(&key)));
     }
 }
+
+/// A cancelled pickup may leave walkable stock exactly where it lay
+/// under the people who already held its ends. No movement is allowed.
+/// This proof is made only at the successful pickup, never on recovery.
+pub(super) struct Pickup {
+    original: Facts,
+    contacts: Vec<Id>,
+}
+
+impl Pickup {
+    pub(super) fn capture(
+        e: &Engine,
+        t: &Tree,
+        c: &Controller,
+        k: &Carry,
+        now: Micros,
+    ) -> Option<Self> {
+        let original = Facts::read(e, t, c, k)?;
+        if original.members.len() < 2 || (original.members.len() as u64) < k.load.crew {
+            return None;
+        }
+        let mut contacts =
+            crate::setdown::descent_blockers(t, (&e.entries, now), c, k.ground, &original.boxes, 0)
+                .ok()?;
+        contacts.retain(|id| original.hands.of(*id).is_some());
+        (!contacts.is_empty()).then_some(Self { original, contacts })
+    }
+
+    pub(super) fn current(&self, e: &Engine, t: &Tree, c: &Controller, k: &Carry) -> bool {
+        Facts::read(e, t, c, k).as_ref() == Some(&self.original)
+    }
+
+    pub(super) fn standing(&self, c: &Controller) -> bool {
+        self.original
+            .feet
+            .iter()
+            .all(|f| standing(c, f.0, f.1.frame.node) == Some(*f))
+    }
+
+    // A disconnection has already removed its member from the engine
+    // but the grip edit is written at the end of this same tick. Retain
+    // only through this one gap, never use the proposed tree to release.
+    pub(super) fn awaiting_loss(
+        &self,
+        e: &Engine,
+        t: &Tree,
+        c: &Controller,
+        k: &Carry,
+        now: Micros,
+    ) -> bool {
+        let after = &self.original.hands;
+        if after.since != now || after.holds.is_empty() || !e.returning_pickup(k) {
+            return false;
+        }
+        let Some(before) = holds_on(t, k.activity) else {
+            return false;
+        };
+        before.load == after.load
+            && before.phase == after.phase
+            && before.until == after.until
+            && before.holds.len() > after.holds.len()
+            && after.holds.iter().all(|g| before.of(g.body) == Some(g))
+            && e.as_written(t)
+                .is_some_and(|pending| self.current(e, &pending, c, k))
+    }
+
+    pub(super) fn held_by(&self, id: Id) -> bool {
+        self.contacts.contains(&id)
+    }
+}
+
+impl Engine {
+    /// The parent can be removed before the carrying child. Verify the
+    /// exact join and every contact while both are still live.
+    pub(super) fn before_lift_loss(
+        &self,
+        t: &Tree,
+        c: &Controller,
+        soul: Id,
+        body: Option<Id>,
+    ) -> Option<(Id, Id)> {
+        self.lift_contacts.iter().find_map(|(&a, p)| {
+            let member = p
+                .original
+                .members
+                .iter()
+                .find(|m| m.soul == soul && body.is_none_or(|id| id == m.body))?;
+            let k = self
+                .carries
+                .get(&a)
+                .or_else(|| self.carry_landings.get(&a).map(|r| &r.0))?;
+            (self.returning_pickup(k) && p.current(self, t, c, k)).then_some((a, member.body))
+        })
+    }
+
+    /// Never learn a new overlap from departure. Only the departing
+    /// person may be missing and every survivor must still be unchanged.
+    pub(super) fn after_lift_loss(
+        &mut self,
+        t: &Tree,
+        c: &Controller,
+        loss: Option<(Id, Id)>,
+        now: Micros,
+    ) {
+        let Some((a, id)) = loss else { return };
+        let Some(mut p) = self.lift_contacts.remove(&a) else {
+            return;
+        };
+        let old = &mut p.original;
+        old.hands.holds.retain(|g| g.body != id);
+        old.hands.since = now;
+        old.feet.retain(|f| f.0 != id);
+        old.members.retain(|m| m.body != id);
+        p.contacts.retain(|x| *x != id);
+        if !p.contacts.is_empty()
+            && self.activities.holder(id) != Some(a)
+            && self
+                .carries
+                .get(&a)
+                .is_some_and(|k| p.current(self, t, c, k))
+        {
+            self.lift_contacts.insert(a, p);
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct Facts {
+    parent: Id,
+    target: (Id, u64),
+    load: Load,
+    place: replica::tree::Place,
+    start: Sample,
+    boxes: [Solid; 2],
+    hands: Holds,
+    members: Vec<replica::activity::Member>,
+    feet: Vec<(Id, Pose, Build)>,
+}
+
+impl Facts {
+    fn read(e: &Engine, t: &Tree, c: &Controller, k: &Carry) -> Option<Self> {
+        let a = k.activity;
+        let h = k.hoist?;
+        let start = h.from;
+        if !k.back
+            || h.at != start
+            || k.staged.is_some()
+            || k.aside.is_some()
+            || h.rest.0 != k.ground
+            || !(k.lifting()
+                || h.phase == sim::activity::carry::Phase::Release(super::LIFT_RETURN)
+                    && h.to == start)
+        {
+            return None;
+        }
+        let parent = steps::member_parent(t, a)?;
+        let target = goal_of(t, a)?;
+        let n = t.node(t.handle(k.board)?)?;
+        let place = n.place()?;
+        let p = start.0.plus(start.1.rotate(place.position).ok()?).ok()?;
+        let q = start.1.then(place.orientation).ok()?;
+        if h.rest != (k.ground, p, q) {
+            return None;
+        }
+        let boxes = boxes(t, k, start)?;
+        let hands = holds_on(t, a)?;
+        let members = e.activities.members(a)?;
+        if hands.phase != grips::LIFT
+            || hands.load != k.board
+            || members.is_empty()
+            || members.len() != hands.holds.len()
+        {
+            return None;
+        }
+        let mut feet = Vec::new();
+        for m in members {
+            let g = hands.of(m.body)?;
+            if e.follower_join(t, m.body, m.soul) != Some((a, m.intent))
+                || sim::slots::hands::on_load(t, m.body)?.hands != g.needs()
+            {
+                return None;
+            }
+            let mut one = hands.clone();
+            one.holds.retain(|x| x.body == m.body);
+            e.offset_holder(t, c, k, &one, start)?;
+            let f = standing(c, m.body, k.ground)?;
+            let y = f.1.position.y;
+            if !matches!(f.1.support,replica::pose::Support::Surface {surface,height:0} if surface==k.ground)
+                || boxes
+                    .iter()
+                    .any(|b| b.y0 < y || b.y1 > y + sim::ground::BODY_LOW * 1000)
+            {
+                return None;
+            }
+            feet.push(f);
+        }
+        Some(Self {
+            parent,
+            target,
+            load: k.load,
+            place,
+            start,
+            boxes,
+            hands,
+            members: members.to_vec(),
+            feet,
+        })
+    }
+}
