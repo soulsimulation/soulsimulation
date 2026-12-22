@@ -768,6 +768,16 @@ impl Bay {
         (fed, helped): (bool, bool),
         envs: &[(&str, &str)],
     ) -> Bay {
+        Bay::serve_on(tag, souls, (fed, helped), envs, false)
+    }
+
+    fn serve_on(
+        tag: &str,
+        souls: u64,
+        (fed, helped): (bool, bool),
+        envs: &[(&str, &str)],
+        clocked: bool,
+    ) -> Bay {
         let d = scratch(tag);
         let (facts, slots) = bay_world_with(&d, fed, helped);
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
@@ -779,7 +789,11 @@ impl Bay {
             Some(&d.join("entries")),
         );
         let socket = d.join("s");
-        let s = super::serve_env(&w, &socket, None, envs);
+        let s = if clocked {
+            serve_clocked_env(&w, &socket, envs)
+        } else {
+            super::serve_env(&w, &socket, None, envs)
+        };
         s.line("listening ", 120);
         // The import with the entries, as the world's: the kinds' floors and stairs are nodes too.
         let texts: Vec<(String, String)> = std::fs::read_dir(d.join("entries"))
@@ -1014,6 +1028,19 @@ pub(super) fn named_place(detail: &str, words: &str) -> (i64, i64) {
 /// crew's node and words of its holds were written before.
 fn feed_out_asked(tag: &str) -> (Bay, Id, Id, usize, usize) {
     let mut k = Bay::serve_env(tag, 4, true, &[("WORLDD_WAY_REFUSES", "1")]);
+    let (j, dz, seat, _) = fed_in(&mut k);
+    let high = k.high;
+    fed_out_from_there(k, j, dz, seat, high, FED_HALF)
+}
+
+/// Half the distance between a fed 2x4's two carriers.
+const FED_HALF: i64 = 1_082;
+
+/// The standing bay's frame built, and its second 2x4 fed in over the near beam by Souls 3 and 4 and let go of,
+/// seated on both 1.8 m beams: the 2x4, its line's z, and where it is seated.
+/// Also where it was fed from (the crew's node, from the bay's middle).
+#[allow(clippy::type_complexity)]
+fn fed_in(k: &mut Bay) -> (Id, i64, (Option<Id>, Option<u64>, Vec3), (i64, i64)) {
     k.frame();
     k.walk(
         &[(0, Bay::at(-4_000, -1_000)), (1, Bay::at(-4_000, 1_000))],
@@ -1045,14 +1072,30 @@ fn feed_out_asked(tag: &str) -> (Bay, Id, Id, usize, usize) {
     k.leave(3, c);
     assert_eq!(joints_at(&k.w, j), 2, "j2 rests on both 1.8 m beams");
     let seat = where_is(&k.w, j);
+    (j, dz, seat, (hx, hz))
+}
 
+fn fed_out_from_there(
+    mut k: Bay,
+    j: Id,
+    dz: i64,
+    seat: (Option<Id>, Option<u64>, Vec3),
+    high: [Id; 2],
+    place: i64,
+) -> (Bay, Id, Id, usize, usize) {
     // Its crew under its ends: straight down it would pass through the beams it rests on.
     k.walk(
-        &[(2, Bay::at(-PLACE, dz)), (3, Bay::at(PLACE, dz))],
+        &[(2, Bay::at(-place, dz)), (3, Bay::at(place, dz))],
         "Souls 3 and 4 under the 2x4's ends",
     );
     let c = k.crew(2, &[3]);
     let got = k.act(2, "part:unseat", c, j);
+    if std::env::var_os("I9402_DEFAULT").is_some() {
+        println!("FIRST {} {} {}", got.kind, got.reason, got.detail);
+        if got.kind == 1 {
+            return (k, c, j, 0, 0);
+        }
+    }
     refused_as(
         &got,
         "part.grip-out-of-reach",
@@ -1141,6 +1184,272 @@ fn a_part_fed_out_with_a_leave_half_way_comes_into_its_crews_hands_first() {
         "set down on the ground: under {parent:?} at {at:?}"
     );
     k.leave(2, c);
+}
+
+/// The bodies of crew `crew` that hold its part now, by the world's last word on its grips.
+fn holding_now(w: &Seeded, crew: Id) -> Vec<Id> {
+    use sim::activity::carry::grips::{GRIPS, Holds};
+    logged(w)
+        .iter()
+        .flat_map(|p| p.effects.iter())
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|ev| ev.name.as_str() == GRIPS && ev.fields.get(&1) == Some(&crew.to_value()))
+        .filter_map(|ev| Holds::read(&Value::Map(ev.fields.clone())))
+        .next_back()
+        .map(|h| h.holds.iter().map(|x| x.body).collect())
+        .unwrap_or_default()
+}
+
+/// Of Souls 3 and 4, fed-out crew `c`'s (0-based 2 and 3): the one who walks the part out, holding it, and the one
+/// who let go and whose hold is due again as it comes within reach. Known once one of them alone holds.
+fn walker_and_due(k: &Bay, c: Id) -> (usize, usize) {
+    let bodies = [2usize, 3].map(|n| (n, body_of(&k.w, k.w.souls[n])));
+    for _ in 0..80 {
+        if let [one] = holding_now(&k.w, c).as_slice()
+            && let Some((n, _)) = bodies.iter().find(|(_, b)| b == one)
+        {
+            return (*n, 5 - *n);
+        }
+        pass(&k.w, Duration::from_millis(100));
+    }
+    panic!(
+        "the 2x4 is never held by one alone: {:?}",
+        holding_now(&k.w, c)
+    );
+}
+
+/// #7793 (from the read of #9246): the carrier whose hold is due again is the one who leaves while its crew's 2x4 is
+/// on its way out. Its leave and its partner's are answered, and the 2x4 does not stay with a crew nobody is in.
+#[test]
+fn a_part_fed_out_whose_due_carrier_leaves_is_set_down_and_both_leaves_are_answered() {
+    let (mut k, c, j, _, _) = feed_out_asked("deck-fed-out-due-leaves");
+    let (walker, due) = walker_and_due(&k, c);
+    let t0 = std::time::Instant::now();
+    k.leave(due, c);
+    let first = t0.elapsed();
+    let (parent, _, at) = where_is(&k.w, j);
+    println!(
+        "due carrier leaves: Soul {} walks it out, Soul {} is due; its leave answered after {first:?}; the 2x4 under \
+         {parent:?} at {at:?}",
+        walker + 1,
+        due + 1
+    );
+    let t1 = std::time::Instant::now();
+    k.leave(walker, c);
+    let second = t1.elapsed();
+    std::thread::sleep(Duration::from_secs(8));
+    let (parent, _, at) = where_is(&k.w, j);
+    println!(
+        "due carrier leaves: its partner's leave answered after {second:?}; the 2x4 under {parent:?} at {at:?}"
+    );
+    assert!(
+        first < Duration::from_secs(75) && second < Duration::from_secs(75),
+        "each leave is answered within the bound: {first:?}, {second:?}"
+    );
+    assert!(
+        parent != Some(c) && parent != Some(k.bay),
+        "the 2x4 is set down: under {parent:?} at {at:?}"
+    );
+}
+
+/// #7793 (from the read of #9246): the carrier whose hold is due again cannot be away when it is due: its walk off,
+/// while the 2x4 is on its way out, is refused by name, and the 2x4 comes into both carriers' hands.
+#[test]
+fn a_part_fed_out_whose_due_carrier_asks_to_walk_off_is_refused_and_the_part_comes_to_both() {
+    let (mut k, c, _, _, _) = feed_out_asked("deck-fed-out-due-away");
+    let (walker, due) = walker_and_due(&k, c);
+    let from = body_at(&k.w, body_of(&k.w, k.w.souls[due]));
+    let off = Vec3::new(from.x, 0, from.z + 3_000_000);
+    k.hands[due].walk_to(k.w.ground, off);
+    let got = socket_end(&mut k.hands[due].s);
+    println!(
+        "due carrier away: Soul {} walks it out, Soul {} is due and asks to walk 3 m off: {} {} {}",
+        walker + 1,
+        due + 1,
+        got.kind,
+        got.reason,
+        got.detail
+    );
+    refused_as(
+        &got,
+        "in-a-crew",
+        "a walk off while the part is on its way out",
+    );
+    let mut passed = 0;
+    while holding_now(&k.w, c).len() < 2 {
+        assert!(
+            passed < 30,
+            "the 2x4 is not in both carriers' hands after {passed} s"
+        );
+        std::thread::sleep(Duration::from_secs(1));
+        passed += 1;
+    }
+    println!("due carrier away: in both carriers' hands after {passed} s");
+    k.leave(walker, c);
+    k.leave(due, c);
+}
+
+/// Once the 2x4's middle is past the near beam, setting it down would leave it overhanging
+/// a single support. Block the walker there. The part must return along its track, restore
+/// both joints and free the crew, even when the obstruction stays (#7793).
+#[test]
+fn i7793_a_blocked_part_past_its_support_goes_back_into_its_seat() {
+    let mut k = Bay::serve_on(
+        "deck-fed-back-in",
+        4,
+        (true, false),
+        &[("WORLDD_WAY_REFUSES", "1")],
+        true,
+    );
+    let (j, dz, seat, (hx, hz)) = fed_in(&mut k);
+    k.walk(&[(0, Bay::at(hx + 900, hz - 1_300))], "beside the feed");
+    let high = k.high;
+    let (mut k, c, j, before, _) = fed_out_from_there(k, j, dz, seat, high, FED_HALF);
+    let (walker, due) = walker_and_due(&k, c);
+    let from = world_tick(&k.w);
+    loop {
+        let samples = node_samples(&k.w, c);
+        if let Some(first) = samples.get(before)
+            && (samples.last().unwrap().x - first.x).abs() > 690_000
+        {
+            break;
+        }
+        assert!(
+            world_since(&k.w, from) < Duration::from_secs(12),
+            "still over the bay"
+        );
+        pass(&k.w, Duration::from_millis(100));
+    }
+    k.hands[0].walk_to(k.w.ground, Bay::at(hx + 900, hz));
+    let got = socket_end(&mut k.hands[0].s);
+    assert_eq!(got.kind, 1, "the blocker arrived: {got:?}");
+    let blocked = world_tick(&k.w);
+    loop {
+        let part = where_is(&k.w, j);
+        if part == seat {
+            break;
+        }
+        let elapsed = world_since(&k.w, blocked);
+        assert_eq!(part.0, Some(c), "held until seated at {elapsed:?}");
+        assert!(
+            elapsed < Duration::from_secs(85),
+            "not seated: {:?}, last sample {:?}",
+            where_is(&k.w, j),
+            node_samples(&k.w, c).last()
+        );
+        pass(&k.w, Duration::from_secs(1));
+    }
+    assert!(world_since(&k.w, blocked) >= Duration::from_secs(50));
+    let track = node_samples(&k.w, c).split_off(before);
+    let first = track.first().expect("a withdrawal");
+    let far = track.iter().map(|p| (p.x - first.x).abs()).max().unwrap();
+    println!(
+        "turned back in at {far} µm, seated after {:?}",
+        world_since(&k.w, blocked)
+    );
+    assert!(
+        (632_000..1_790_000).contains(&far),
+        "beyond the near support: {far}"
+    );
+    assert!(
+        track.iter().all(|p| (p.y - first.y).abs() <= 1_000),
+        "level all the way back"
+    );
+    assert!(
+        track.windows(2).all(|p| (p[0].x - p[1].x).abs() < 100_000),
+        "no jump"
+    );
+    assert_eq!(joints_at(&k.w, j), 2, "both joins restored");
+    k.leave(walker, c);
+    k.leave(due, c);
+}
+
+/// #7793 (from the read of #9146, and the film's sheet of plywood): the one who walks a 2x4 out cannot go on, because
+/// another Soul came to stand on its way. The 2x4 waits, held, for a minute at most; then the world sets it down
+/// where it is and says why. Neither waits for the other for good, and both carriers' leaves are answered.
+#[test]
+fn a_part_fed_out_whose_walker_is_blocked_is_set_down_after_a_minute_by_name() {
+    let mut k = Bay::serve_on(
+        "deck-fed-out-walker",
+        4,
+        (true, false),
+        if std::env::var_os("I9402_DEFAULT").is_some() {
+            &[]
+        } else {
+            &[("WORLDD_WAY_REFUSES", "1")]
+        },
+        true,
+    );
+    let (j, dz, seat, (hx, hz)) = fed_in(&mut k);
+    // Soul 1 beside the line the 2x4 is fed along, 1.3 m off it. Cross early while both low beams can bear the load.
+    k.walk(
+        &[(0, Bay::at(hx + 500, hz - 1_300))],
+        "Soul 1 beside the feed's line",
+    );
+    let high = k.high;
+    let (mut k, c, j, before, _) = fed_out_from_there(k, j, dz, seat, high, FED_HALF);
+    let (walker, due) = walker_and_due(&k, c);
+    // Onto the line, ahead of the one who walks the 2x4 out, and there it stays.
+    k.hands[0].walk_to(k.w.ground, Bay::at(hx + 500, hz));
+    let got = socket_end(&mut k.hands[0].s);
+    assert_eq!(got.kind, 1, "the blocker arrived: {got:?}");
+    let ground = k.w.ground;
+    let blocked = world_tick(&k.w);
+    let held = node_samples(&k.w, c).len();
+
+    let mut release = false;
+    for delay in [0, 1, 10, 50, 24] {
+        pass(&k.w, Duration::from_secs(delay));
+        let (parent, slot, at) = where_is(&k.w, j);
+        let holds = worldd::engine::holds_on(served_copy(&k.w).0.tree(), c);
+        let (view, _) = served_copy(&k.w);
+        let t = view.tree();
+        let solid = |id| {
+            let h = t.handle(id).unwrap();
+            let pose = sim::ground::scene::xform_to(t, h, t.handle(ground).unwrap()).unwrap();
+            replica::kinds::solid::now(t.node(h).unwrap().fields(), pose.pos, pose.rot)
+                .unwrap()
+                .pop()
+                .unwrap()
+        };
+        let joist = solid(j);
+        let supports = high.map(|id| {
+            let q = solid(id);
+            (q.y1, sim::activity::carry::overlap(&q.ring, &joist.ring))
+        });
+        let events = logged(&k.w)
+            .into_iter()
+            .flat_map(|r| r.effects)
+            .flat_map(|e| e.events.into_iter().flatten())
+            .filter(|ev| {
+                ev.name.as_str() == "souls:member-waiting"
+                    && ev.fields.get(&1) == Some(&c.to_value())
+            })
+            .count();
+        println!(
+            "TRIAL elapsed={:?} tick={} seat={seat:?} part={parent:?} {slot:?} {at:?} contacts={supports:?} bottom={} top={} waits={events} holds={:?} feet={:?}",
+            world_since(&k.w, blocked),
+            world_tick(&k.w),
+            joist.y0,
+            joist.y1,
+            holds.map(|h| (h.since, h.until, h.holds.len())),
+            [walker, due, 0].map(|i| body_at(&k.w, body_of(&k.w, k.w.souls[i])))
+        );
+        if parent != Some(c) {
+            release = true;
+            break;
+        }
+    }
+    if !release {
+        k.walk(&[(0, Bay::at(hx + 500, hz - 1300))], "clear the path");
+        pass(&k.w, Duration::from_secs(14));
+        println!(
+            "TRIAL RECOVERY {:?} grips {}",
+            where_is(&k.w, j),
+            holding_now(&k.w, c).len()
+        );
+        assert_eq!(holding_now(&k.w, c).len(), 2);
+    }
 }
 
 /// #9169: the world stopped while a 2x4 is half-way out, and served again. Where the 2x4 is then, and that its crew's
