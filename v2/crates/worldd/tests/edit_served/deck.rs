@@ -2531,17 +2531,47 @@ pub(super) fn measure(w:&Seeded,crew:Id){
             if let Body::Changes(cs)=&e.body{
                 for c in cs{
                     if let Change::Motion(h)=&c.change && h.node==crew{
-                        row.1=Some(h.pose.position);
+                        row.1=Some((h.pose.position,h.pose.orientation));
                     }
                 }
             }
         }
     }
     let mut holds=None;
+    let (copy,_)=served_copy(w); let tree=copy.tree();
+    let text=std::fs::read_to_string(fixtures().join("test_two_by_four.json")).unwrap();
+    let grips=sim::activity::carry::grips::grips_of(&replica::rules::json::parse(&text).unwrap()).unwrap();
+    let(mut far,mut model,mut handmax,mut count,mut display)=(0,0,0,0,0);
+    let mut pose=None;
     for (t,(g,p,bs)) in notes{
         places.extend(bs);
         if g.is_some(){holds=g;}
-        if let (Some(h),Some(p))=(&holds,p) {
+        if p.is_some(){pose=p;}
+        if let (Some(h),Some((p,q)))=(&holds,pose) {
+            if h.phase=="souls:carry"||h.phase=="souls:return" {
+                let slot=tree.node(tree.handle(h.load).unwrap()).unwrap().place().unwrap();
+                assert_eq!(tree.node(tree.handle(h.load).unwrap()).unwrap().parent(),Some(crew));
+                for g in &h.holds{
+                   let (floor,feet)=places[&g.body];
+                   assert_eq!(floor,w.ground);
+                   let contact=|v|slot.position.plus(slot.orientation.rotate(v).unwrap()).unwrap();
+                   let authored=worldd::assembly::authored_hands(&grips,g);
+                   let hands=g.hands.map(contact);
+                   let carrier=worldd::assembly::Carrier{body:g.body,feet,reach:sim::slots::standing_reach(sim::slots::STANDARD_BUILD),grip:contact(g.middle()),hands:authored.then_some(hands)};
+                   let assess=|grip|{
+                      let v=p.plus(q.rotate(grip).unwrap()).unwrap();
+                      (i128::from(v.x-feet.x).pow(2)+i128::from(v.z-feet.z).pow(2)).isqrt()
+                   };
+                   let centre=assess(carrier.grip);
+                   if centre>far{far=centre;model=t;}
+                   handmax=handmax.max(hands.map(assess).into_iter().max().unwrap());
+                   count+=1;
+                   assert!(!authored);
+                   if worldd::assembly::out_of_reach(&[worldd::assembly::Carrier{hands:Some(hands),..carrier}],(p,q)).is_err(){display+=1;}
+                   assert!(worldd::assembly::out_of_reach(&[carrier],(p,q)).is_ok(),"{t} {carrier:?} {p:?}");
+                }
+            }
+
             let mut at=String::new();
             for (b,(floor,q)) in &places{
                 at+=&format!(" {}:{}:{}:{}:{}:{}",b.counter(),floor.counter(),q.x,q.y,q.z,u8::from(h.of(*b).is_some()));
@@ -2549,6 +2579,7 @@ pub(super) fn measure(w:&Seeded,crew:Id){
             println!("AT {t} {} {} {}{at}",p.x,p.y,p.z);
         }
     }
+    println!("CHECKED count={count} tick={model} centre={far} hands={handmax} display={display}");
 }
 
 #[test]
