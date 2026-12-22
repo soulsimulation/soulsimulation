@@ -885,6 +885,7 @@ fn check_release(
     let bodies = positions().map(|p| p.0);
     let clients = owners.unwrap_or(bodies);
     let mut seen = [false; 2];
+    let mut lifted = false;
     let mut transfers = Vec::new();
     let bytes = store.0.lock().unwrap().bytes.clone();
     for record in recover(&bytes).unwrap().records {
@@ -913,7 +914,28 @@ fn check_release(
             if let Body::Transfer(replica::effects::TransferRec::Leave { node, pose, .. }) = &e.body
                 && *node == plank()
             {
-                assert_eq!(pose.frame.node, ground());
+                if pose.frame.node == crew {
+                    assert!(!lifted);
+                    assert_eq!(pose.frame.slot, Some(carry::SLOT));
+                    assert_eq!(pose.support, Support::Slot);
+                    lifted = true;
+                    continue;
+                }
+                assert!(lifted);
+                assert_eq!(
+                    pose.frame,
+                    Frame {
+                        node: ground(),
+                        slot: None
+                    }
+                );
+                assert_eq!(
+                    pose.support,
+                    Support::Surface {
+                        surface: ground(),
+                        height: 0
+                    }
+                );
                 assert_eq!(pose.position, origin());
                 transfers.push(e.envelope.at);
             }
