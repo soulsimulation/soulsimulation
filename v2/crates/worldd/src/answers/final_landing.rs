@@ -246,12 +246,13 @@ mod tests {
     impl Fixture {
         fn new() -> Self {
             let (live, rules, ground, ready) = engine::release_map_fixture();
-            let town = sim::walk::town::Town::new(
+            let mut town = sim::walk::town::Town::new(
                 live.tree().frozen(),
                 ground,
                 sim::links::Doors::new(live.header().clone(), rules.clone(), live.version()),
             )
             .unwrap();
+            town.prepare_classes([Size::Large]).unwrap();
             let bodies = Bodies::new(town, 50_000).unwrap();
             Self {
                 live,
@@ -490,5 +491,56 @@ mod tests {
                 "case {case}"
             );
         }
+    }
+    #[test]
+    fn i9369_a_real_controller_change_invalidates_the_check_but_retains_the_new_one() {
+        use replica::bodies::{Class, Resource};
+        let mut f = Fixture::new();
+        let mut slot = Pending::default();
+        let old = f.check(f.issue(&mut slot));
+        let id = old.observers[0].body;
+        let enter = |b: &mut Bodies, size| {
+            let build = Build {
+                size,
+                ..Build::STANDARD
+            };
+            let ground = b.town.ground;
+            let frame = Frame {
+                node: ground,
+                slot: None,
+            };
+            let at = Vec3::new(-40_000_000, 0, 30_000_000);
+            let moved = b.town.surfaces_for(size).unwrap()[&ground]
+                .place_built(id, frame, at, Quat::IDENTITY, build)
+                .unwrap();
+            let family = Family {
+                name: Name::new("souls:humanoid").unwrap(),
+                resources: vec![Resource {
+                    name: Name::new("souls:legs").unwrap(),
+                    class: Class::Locomotion,
+                    slot: None,
+                }],
+            };
+            b.add_body_built(family, moved, build).unwrap();
+        };
+        enter(&mut f.bodies, Size::Standard);
+        assert_eq!(f.consume(&mut slot, old), Some(false));
+        let standard = f.check(f.issue(&mut slot));
+        assert!(f.bodies.runner.controller.remove(id));
+        enter(&mut f.bodies, Size::Large);
+        assert_eq!(f.consume(&mut slot, standard), Some(false));
+        let large = f.check(f.issue(&mut slot));
+        let (_, mut maps) = slot
+            .take(large, &f.live, Some(&f.bodies), &f.kinds, 7, 89)
+            .unwrap()
+            .unwrap();
+        assert_eq!(maps.rebinds.len(), 1);
+        maps.reprepare(&[f.bodies.runner.controller.build_basis(id).unwrap()])
+            .unwrap();
+        let gone = f.check(f.issue(&mut slot));
+        assert!(f.bodies.runner.controller.remove(id));
+        assert_eq!(f.consume(&mut slot, gone), Some(false));
+        let fresh = f.check(f.issue(&mut slot));
+        assert_eq!(f.consume(&mut slot, fresh), Some(true));
     }
 }
