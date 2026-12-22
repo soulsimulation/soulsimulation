@@ -785,10 +785,8 @@ pub struct Engine {
     /// #9011: for each held-up crew, where it was held (never told as a point aside) and the points aside it was told
     /// (not told again while another point is clear).
     aside_told: BTreeMap<Id, AsideTold>,
-    /// #9201: the led carries whose walk was last held up by a body that is not of the crew, each with that body and,
-    /// once its build has seen it, since when ([`Engine::held_up`]). Such a body may go by: the crew holds for it up
-    /// to [`steps::LED_SAID`] before its part is set down. Held up by anything else, a carry is not here.
-    held_by: BTreeMap<Id, (Id, Option<Micros>)>,
+    /// What stopped this walk, retained across set-down checks (#9201, #9306).
+    held_by: BTreeMap<Id, HeldBy>,
     /// #9201: the led carries whose held-up walk, asked again from where the crew stands, is the same walk: given up
     /// on the build's next pass.
     held_over: BTreeSet<Id>,
@@ -1415,6 +1413,14 @@ const PROBE_PLACES: usize = 4;
 struct Probe {
     rest: (Id, Vec3, replica::pose::Quat),
     answer: Option<(Micros, Result<(), Vec<replica::edit::Unsafe>>)>,
+}
+
+/// A body that may move, with the time the build first waited for it, or
+/// the part and site a carrier would walk into. An unknown cause never authorizes moving the landing.
+#[derive(Clone, Copy)]
+enum HeldBy {
+    Body(Id, Option<Micros>),
+    Seated(Id, Id),
 }
 
 /// A landing's verdict for a load about to go down (#7353): clear, still out, or refused for the Souls it names.
@@ -6180,6 +6186,7 @@ impl Engine {
                             .map(|_| ())
                     });
                     if near
+                        && self.judges
                         && judged
                             .as_ref()
                             .is_err_and(|r| r.name == sim::activity::carry::UNBALANCED)
@@ -12172,6 +12179,10 @@ impl Engine {
             }
             let turn = self.turn_of(a, body, goal, heading);
             let from = self.off(&*c, live, a, Some(body)).map_or(0, |o| o.over);
+            // One crew can walk under the same join more than once.
+            // Nothing that stopped a previous walk applies to this one.
+            self.held_by.remove(&a);
+            self.held_over.remove(&a);
             self.led.insert(
                 a,
                 Led {
@@ -12895,16 +12906,25 @@ impl Engine {
                     show(from),
                     show(to)
                 ),
-                (None, Some((who, part, holder)), _) => format!(
-                    "{} would walk into {}, seated in {}",
-                    show(who),
-                    show(part),
-                    show(holder)
-                ),
+                (None, Some((who, part, holder)), _) => {
+                    held_by.push((*a, HeldBy::Seated(part, holder)));
+                    format!(
+                        "{} would walk into {}, seated in {}",
+                        show(who),
+                        show(part),
+                        show(holder)
+                    )
+                }
                 (None, None, Some(o)) => {
                     let way = in_the_way(tree, carry.ground, *a, o.at, o.place, &others);
                     // #9201: a body that is not of the crew may go by; a part, the ground or nothing does not.
-                    held_by.extend(way.filter(|id| c.body(*id).is_some()).map(|id| (*a, id)));
+                    if let Some(id) = way.filter(|id| c.body(*id).is_some()) {
+                        let since = match self.held_by.get(a) {
+                            Some(HeldBy::Body(who, since)) if *who == id => *since,
+                            _ => None,
+                        };
+                        held_by.push((*a, HeldBy::Body(id, since)));
+                    }
                     off_words(&o, way)
                 }
                 (None, None, None) => continue,
@@ -12941,18 +12961,9 @@ impl Engine {
             t.extend(aside);
         }
         for (a, _, _) in &out {
-            match held_by.iter().find(|(x, _)| x == a) {
-                Some(&(_, body)) => {
-                    let was = self.held_by.get(a).filter(|(b, _)| *b == body);
-                    let since = was.and_then(|(_, since)| *since);
-                    self.held_by.insert(*a, (body, since));
-                }
-                None => {
-                    self.held_by.remove(a);
-                }
-            }
+            self.held_by.remove(a);
         }
-        let carries = &self.carries;
+        self.held_by.extend(held_by);
         self.held_by.retain(|a, _| carries.contains_key(a));
         out
     }

@@ -5237,9 +5237,7 @@ impl Engine {
                     // Held up by a body that is not of the crew, the crew holds: such a body may go by. The way clear
                     // of it, the walk is asked again; after [`LED_SAID`] it is given up as any other. Held up by what
                     // does not leave by itself (a seated part, the ground, one of the crew), it is given up at once.
-                    let by = self.held_by.get(&crew).copied().and_then(|(id, since)| {
-                        Some((id, c.body(id)?.pose.position, since.unwrap_or(now)))
-                    });
+                    let by = self.held_by.get(&crew).copied();
                     let clear = |(id, at): (Id, Vec3)| {
                         hands.iter().all(|h| {
                             c.body(h.body).is_none_or(|p| {
@@ -5252,14 +5250,17 @@ impl Engine {
                     // Given up only once the walk asked again from where the crew stands is the same walk (below):
                     // another approach from here is walked first.
                     match by {
-                        Some((id, p, _)) if clear((id, p)) => {
+                        Some(HeldBy::Body(id, _))
+                            if c.body(id).is_none_or(|p| clear((id, p.pose.position))) =>
+                        {
                             self.held_by.remove(&crew);
                             self.held_over.remove(&crew);
                             self.build_waits.remove(&crew);
                         }
                         _ if self.held_over.remove(&crew) => {
-                            fixed_stop = by.is_none();
-                            self.held_by.remove(&crew);
+                            // Keep the original cause across a refused or pending
+                            // landing. A passing body never becomes a fixed stop.
+                            fixed_stop = self.seated_stop(tree, crew);
                             given_up = Some((*at, r.clone()));
                         }
                         _ => {}
@@ -5810,12 +5811,18 @@ impl Engine {
         }
     }
 
+    pub(super) fn seated_stop(&self, tree: &Tree, crew: Id) -> bool {
+        matches!(self.held_by.get(&crew), Some(HeldBy::Seated(part,site))
+            if tree.handle(*part).and_then(|h|tree.node(h))
+                .is_some_and(|n|n.parent()==Some(*site) && n.slot().is_some()))
+    }
+
     /// #9201: the walk `crew` was held up on, asked again, would be held up again. For a body that may go by the crew
     /// holds up to [`LED_SAID`]; else, and after that, the walk is given up on the next pass.
     pub(super) fn held_again(&mut self, crew: Id, now: Micros) {
-        match self.held_by.get(&crew).copied() {
-            Some((id, since)) if now - since.unwrap_or(now) < LED_SAID => {
-                self.held_by.insert(crew, (id, Some(since.unwrap_or(now))));
+        match self.held_by.get_mut(&crew) {
+            Some(HeldBy::Body(_, since)) if now - since.unwrap_or(now) < LED_SAID => {
+                since.get_or_insert(now);
             }
             _ => {
                 self.held_over.insert(crew);
