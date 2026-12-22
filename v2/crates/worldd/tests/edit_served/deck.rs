@@ -2494,7 +2494,7 @@ pub(super) fn measure(w:&Seeded,crew:Id){
     for (t,(g,p,bs)) in notes{
         places.extend(bs);
         if g.is_some(){holds=g;}
-        if let (Some(h),Some(p))=(&holds,p) && h.phase=="souls:set-in"{
+        if let (Some(h),Some(p))=(&holds,p) {
             let mut at=String::new();
             for (b,(floor,q)) in &places{
                 at+=&format!(" {}:{}:{}:{}:{}:{}",b.counter(),floor.counter(),q.x,q.y,q.z,u8::from(h.of(*b).is_some()));
