@@ -283,7 +283,16 @@ test('#9415: earlier totals with mixed failures stay visible and cannot count as
   assert.ok(next.includes(JSON.stringify(prior)));
 });
 
-test('#9415: a client log from another run cannot complete a night', async () => {
+test('#9415: client error and refusal counts must be numeric', () => {
+  for (const column of [7, 8]) {
+    const row = clients.rows[0].split('|');
+    row[column] = 'missing';
+    const altered = { ...clients, rows: [row.join('|'), ...clients.rows.slice(1)] };
+    assert.match(say(null, 22, 100, [engine, altered]), /\| 27 \| 0 \| 0 \| no \| client-builds \|/);
+  }
+});
+
+test('#9415: a client log from another run or attempt cannot complete a night', async () => {
   let posted;
   const call = async (path, init) => {
     if (init) {
@@ -296,6 +305,9 @@ test('#9415: a client log from another run cannot complete a night', async () =>
     const job = path.endsWith('/jobs/1/logs') ? engine : clients;
     return new Response(job.rows.map(row => 'nightly row: ' + row).join('\n'));
   };
-  await keepNights({ call, repo: 'test/example', run: '99', jobs: [{ ...engine, run_id: 99 }, { ...clients, run_id: 98 }] });
-  assert.match(posted, /\| 22 \| 0 \| 0 \| no \| client-builds \|/);
+  for (const other of [{ run_id: 98 }, { run_id: 99, run_attempt: 2 }]) {
+    posted = null;
+    await keepNights({ call, repo: 'test/example', run: '99', jobs: [{ ...engine, run_id: 99, run_attempt: 1 }, { ...clients, ...other }] });
+    assert.match(posted, /\| 22 \| 0 \| 0 \| no \| client-builds \|/);
+  }
 });

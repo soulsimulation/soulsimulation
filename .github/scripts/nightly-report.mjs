@@ -128,8 +128,11 @@ export function builds(jobs) {
           (first === (engine ? 'build' : 'plan') && result === 'result'))) continue;
       if (row.length !== 9 || row.some(c => !c)) { fail('incomplete row'); continue; }
       const seconds = /^\d+(?:\.\d+)? s$/;
+      // rack-bay/nightly.mjs emits zero or a list of code/count pairs. Pass requires zero client errors.
+      const measured = engine ? /^\d+$/.test(ticks) && seconds.test(time) :
+        ticks === '0' && (time === '0' || time.split(', ').every(pair => /^[\w.:-]+ \d+$/.test(pair)));
       if (result === 'pass' && (![places, joints, leaves].every(n => (engine ? /^\d+\/\d+$/ : /^\d+$/).test(n)) ||
-          !seconds.test(wait) || (engine && (!/^\d+$/.test(ticks) || !seconds.test(time))))) {
+          !seconds.test(wait) || !measured)) {
         fail('missing measurements for ' + first);
         continue;
       }
@@ -264,6 +267,7 @@ export async function keepNights({ call, repo, run, jobs }) {
   for (const j of jobs.filter(j => Object.hasOwn(expected, j.name))) {
     let rows = [];
     if (j.run_id != null && String(j.run_id) !== String(run)) continue;
+    if (j.run_attempt != null && Number(j.run_attempt) !== Number(info.run_attempt ?? 1)) continue;
     try { rows = rowsIn(await (await call(`/repos/${repo}/actions/jobs/${j.id}/logs`)).text(), true); }
     catch { console.log(`nightly-report: ${j.name}: no bay log`); }
     said.push({ name: j.name, conclusion: j.conclusion, rows });
