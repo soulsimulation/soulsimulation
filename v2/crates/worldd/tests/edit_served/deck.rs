@@ -2612,3 +2612,99 @@ fn check_fixed_walk(w: &Seeded, crew: Id, part: Id, [sent, reverse, denied]: [i6
     assert_eq!(endings, 4, "four no-way endings during the reverse walk");
     assert!(down, "actual transfer to the ground");
 }
+
+/// The crew can request a walk as soon as it takes the joist. Both
+/// feet stay planted while the actual joist rises to carrying height.
+#[test]
+fn i9404_the_first_walk_starts_on_the_step_after_the_lift() {
+    use sim::activity::carry::{GRIP_REACH, grips, hoist_time};
+    let mut k = Bay::serve_on("joist-up", 4, (true, false), &[], true);
+    k.frame();
+    let (part, z) = (k.fed[1], FED_Z[1]);
+    k.walk(
+        &[(0, Bay::at(-4000, -1000)), (1, Bay::at(-4000, 1000))],
+        "previous crew clear",
+    );
+    let ends = [(3, -1082), (2, 1082)];
+    k.walk(
+        &ends.map(|(i, x)| (i, Bay::at(FED_PILE + x, z))),
+        "at the joist",
+    );
+    let crew = k.crew(2, &[3]);
+    let got = k.act(2, "part:take", crew, part);
+    k.ok(got, "take");
+    let start = world_tick(&k.w);
+    for (i, x) in ends {
+        k.hands[i].walk_to(k.w.ground, Bay::at(2300 + x, z));
+    }
+    for (i, _) in ends {
+        let answer = socket_end(&mut k.hands[i].s);
+        k.ok(answer, "walk without another request");
+    }
+    let carriers = ends.map(|(i, _)| body_of(&k.w, k.w.souls[i]));
+    let (snapshot, _) = served_copy(&k.w);
+    let mut copy = replica::apply::Replica::start(snapshot.header().stored()).unwrap();
+    let mut feet = BTreeMap::new();
+    let mut first = None;
+    let mut top = None;
+    let mut next = start;
+    for row in logged_all(&k.w) {
+        if !row.effects.is_empty() {
+            copy.apply(&row).unwrap();
+        }
+        if let Some(Value::Array(rows)) = row.rest.get(&answers::BODIES) {
+            for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                feet.insert(id, pose);
+            }
+        }
+        let Some(Value::Uint(t)) = row.rest.get(&answers::TICK) else {
+            continue;
+        };
+        let tick = i64::try_from(*t).unwrap();
+        if tick < start {
+            continue;
+        }
+        assert_eq!(tick, next);
+        next += 1;
+        let tree = copy.tree();
+        let held = worldd::engine::holds_on(tree, crew).unwrap();
+        assert_eq!(held.load, part);
+        let xf = sim::ground::scene::xform_to(
+            tree,
+            tree.handle(part).unwrap(),
+            tree.handle(k.w.ground).unwrap(),
+        )
+        .or_else(|_| held_unstuck::carried_pose(tree, part, k.w.ground))
+        .unwrap();
+        let pair = carriers.map(|id| {
+            assert_eq!(feet[&id].frame.node, k.w.ground);
+            let foot = feet[&id].position;
+            let grip = xf.point(held.of(id).unwrap().middle()).unwrap();
+            let d = grip.minus(foot).unwrap();
+            assert!(
+                i128::from(d.x).pow(2) + i128::from(d.z).pow(2) <= i128::from(GRIP_REACH).pow(2)
+            );
+            assert!(d.y <= sim::slots::standing_reach(skills::wear::DEFAULT));
+            foot
+        });
+        let (origin, stance, heading) = *first.get_or_insert((xf.pos, pair, xf.rot));
+        if let Some(high) = top {
+            let stride = xf.pos.minus(high).unwrap();
+            assert!(stride.x < 0);
+            for (p, before) in pair.into_iter().zip(stance) {
+                assert_eq!(p.minus(before).unwrap(), stride);
+            }
+            return;
+        }
+        assert_eq!(pair, stance, "feet at tick {tick}");
+        assert_eq!((xf.pos.x, xf.pos.z, xf.rot), (origin.x, origin.z, heading));
+        if held.phase == grips::CARRY {
+            assert!(xf.pos.y > origin.y);
+            assert_eq!((tick - start) * 50_000, hoist_time(xf.pos.y - origin.y));
+            top = Some(xf.pos);
+        } else {
+            assert_eq!(held.phase, grips::LIFT);
+        }
+    }
+    panic!("missing first stride after handoff");
+}
