@@ -518,7 +518,7 @@ pub fn back_out(
     } else {
         (i128::from(at.x - from.x), i128::from(at.z - from.z), n)
     };
-    for k in 1..=BACK_MAX / BACK_STEP {
+    for k in 1..=2 * BACK_MAX / BACK_STEP {
         let d = i128::from(k * BACK_STEP);
         for (c, s) in BACK_TURNS {
             let (c, s) = (i128::from(c), i128::from(s));
@@ -1251,7 +1251,21 @@ impl Ladder {
     ) -> Option<Vec3> {
         let body = *runner.controller.body(who)?;
         let (node, at, size) = (node_of(&body), body.pose.position, size_of(runner, who));
-        let to = back_out(town, node, (at, size), goal, taken, |to| {
+        let queue = |p| town.in_passage_by(&body,node,p,skills::route::QUEUE_GROUND);
+        eprintln!("QTRACE start {at:?} goal {goal:?} queue start {} goal {} count {}",queue(at),queue(goal), taken.len());
+        for kind in 0..5 {
+            let trial=back_out(town, node, (at,size), goal, taken, |to| {
+                may(to) && town.may_walk_to(&body,to) && town.walks_straight(&body,to) && match kind {
+                    0 => true,
+                    1 => town.walk_spot(&body,node,to).is_some(),
+                    2 => !queue(to),
+                    3 => rests_at(town,&body,(node,to),goal),
+                    _ => false,
+                }
+            });
+            eprintln!("QTRACE guard {kind} trial {trial:?} d {:?} queue {:?}",trial.map(|to|len(at,to)),trial.map(queue));
+        }
+        let to = back_out(town, node, (at, size), goal, taken, |to| { if len(at,to) > BACK_MAX { return false; }
             may(to)
                 && town.may_walk_to(&body, to)
                 && rests_at(town, &body, (node, to), goal)
