@@ -2216,8 +2216,8 @@ impl Sought {
 /// What a search tries: its places in order; whether its crew comes round to them once none has a straight way to it
 /// (#9202); and how many of the tick's tries it leaves to another search of the same crew, in every tick but the one it
 /// begins in.
-struct Tries<'a> {
-    current: Option<&'a search::Current<'a>>,
+struct Tries<'a, 'env, 'w> {
+    current: Option<&'a search::Current<'env, 'w>>,
     spots: &'a dyn Fn(&Sought) -> Vec<[i64; 2]>,
     rounds: &'a dyn Fn() -> bool,
     leave: usize,
@@ -11310,6 +11310,144 @@ mod tests {
             let found = Assembly::look(searches, turns, (crew, now), sought, &reads, asks);
             asm.put_ended(crew, Some(found.map_or(SEARCHING, |_| "part.out-of-reach")));
             found
+        }
+    }
+
+    /// #9342: exercise the real cursor and turn accounting at a negative 16 m cell edge.
+    /// Only the last position works, and only on a floor with the walk clear.
+    #[test]
+    fn i9342_the_walk_changes_between_search_turns() {
+        use replica::kinds::sizes::Size;
+        use sim::mover::Surface;
+        let w = PutWorld::new();
+        let hunt = Hunt::new(0);
+        let centre = Vec3::new(-16_000_000, 0, 0);
+        let foot = [centre.x, centre.z];
+        let patch = |x| sim::ground::Piece {
+            outline: vec![],
+            vertices: vec![[x - 500, 0, -500], [x + 500, 0, -500], [x, 0, 500]],
+            triangles: vec![[0, 1, 2]],
+            ground: sim::gaits::Ground::Dry,
+        };
+        let floor = Surface::new(w.ground, vec![patch(-16_000)]);
+        let recut = Surface::new(w.ground, vec![patch(30_000), patch(-16_000)]);
+        let pit = Surface::new(w.ground, vec![patch(30_000)]);
+        assert!(floor.holds(foot) && recut.holds(foot) && !pit.holds(foot));
+        let post = |x: i64| {
+            [
+                [x, -50_000],
+                [x + 100_000, -50_000],
+                [x + 100_000, 50_000],
+                [x, 50_000],
+            ]
+        };
+        let empty = Fixed::new(vec![]);
+        let far = Fixed::new(vec![post(40_000_000)]);
+        let closed = Fixed::new(vec![post(centre.x - 50_000)]);
+        let run = |asm: &mut Assembly, k: i64, fx: &Fixed, ground: &Surface, carried: bool| {
+            let record = search::Recording::default();
+            let sizes = |_| (Some(Size::Standard), carried);
+            let world = search::World {
+                record: &record,
+                load: w.load,
+                floor: 0,
+                sizes: &sizes,
+                surface: &|_| Some(ground),
+                fixed: &|_| Some(fx),
+                installed: &|_| Some(fx),
+            };
+            let things = vec![];
+            let current = search::Current {
+                world: &world,
+                tree: &w.tree,
+                seat: &|| Some(vec![]),
+                things: &|| &things,
+                request: search::Request {
+                    ground: w.ground,
+                    parent: None,
+                    rests: false,
+                    joins: vec![],
+                    members: vec![],
+                    grips: vec![],
+                    apart: vec![],
+                    load: w.load,
+                    floor: 0,
+                    sizes: vec![sizes(w.bodies[0])],
+                    kinds: ("part".into(), "goal".into()),
+                },
+            };
+            let sought = Sought {
+                part: w.crew,
+                goal: (w.crew, Some(1)),
+                from: hunt.from,
+                end: hunt.end,
+                ends: hunt.ends(),
+                carriers: hunt.carriers.clone(),
+                stood: hunt.carriers.clone(),
+            };
+            let n = std::cell::Cell::new(0);
+            let action = |p: [i64; 2], _: bool, _: &Tried| {
+                n.set(n.get() + 1);
+                record.walk(centre, centre, None);
+                record.walk(centre, centre, Some(280_000));
+                let free = ground.holds(foot) && fx.hit(&post(centre.x - 50_000)).is_none();
+                (free && !carried && p[0] == 41).then_some(centre)
+            };
+            let asks = Tries {
+                current: Some(&current),
+                spots: &|_| (0..42).map(|i| [i, 0]).collect(),
+                rounds: &|| false,
+                leave: 0,
+            };
+            let a = Assembly::look(
+                &mut asm.searches,
+                &mut asm.turns,
+                (w.crew, k * 50_000),
+                sought,
+                &|| None,
+                (&asks, &action),
+            );
+            (a, n.get())
+        };
+        let mut asm = PutWorld::new().asm;
+        assert_eq!(run(&mut asm, 1, &closed, &floor, false), (None, 12));
+        // A temporary removal cannot restart the scan. Reinstalling the obstacle
+        // before the last turn cannot make the mixed result reusable either.
+        assert_eq!(run(&mut asm, 2, &empty, &floor, false), (None, 24));
+        assert_eq!(run(&mut asm, 3, &closed, &floor, false), (Some(None), 6));
+        assert_eq!(run(&mut asm, 4, &closed, &floor, false), (None, 12));
+        assert_eq!(run(&mut asm, 5, &closed, &floor, false), (None, 24));
+        assert_eq!(run(&mut asm, 6, &closed, &floor, false), (Some(None), 6));
+        assert_eq!(run(&mut asm, 7, &closed, &recut, false), (Some(None), 0));
+        assert_eq!(run(&mut asm, 8, &far, &recut, false), (None, 12));
+        assert_eq!(run(&mut asm, 9, &empty, &floor, false), (None, 24));
+        assert_eq!(
+            run(&mut asm, 10, &empty, &floor, false),
+            (Some(Some(centre)), 6)
+        );
+        assert_eq!(
+            run(&mut asm, 11, &far, &recut, false),
+            (Some(Some(centre)), 1)
+        );
+        assert_eq!(asm.turns.left, TRIES - 1);
+        // Compare a newly closed walk or changed footing against a fresh search.
+        for (fx, ground, carried) in [
+            (&closed, &floor, false),
+            (&empty, &pit, false),
+            (&empty, &floor, true),
+        ] {
+            let mut saved = PutWorld::new().asm;
+            let mut fresh = PutWorld::new().asm;
+            for k in 1..=3 {
+                let _ = run(&mut saved, k, &empty, &floor, false);
+            }
+            for k in 4..=6 {
+                let actual = run(&mut saved, k, fx, ground, carried);
+                assert_eq!(actual, run(&mut fresh, k, fx, ground, carried));
+                if k == 6 {
+                    assert_eq!(actual, (Some(None), 6));
+                }
+            }
         }
     }
 

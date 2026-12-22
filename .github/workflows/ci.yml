@@ -27,6 +27,7 @@ jobs:
           set -eo pipefail
           mkdir -p ../.local
           cargo check -p worldd --locked --tests
+          cargo test -p worldd --locked --release --lib i9342_ -- --nocapture
           cargo test -p worldd --locked --release --test edit_served --no-run
           rc=0
           for scenario in 'fixed 1 control active' 'fixed 1 control idle' 'fixed 10 control active' 'fixed 10 control idle' 'fixed 1 25 idle' 'fixed 10 360 idle'; do

@@ -138,15 +138,15 @@ pub(super) struct Request {
     pub kinds: (String, String),
 }
 
-pub(super) struct Current<'a> {
-    pub world: &'a World<'a>,
+pub(super) struct Current<'a, 'w> {
+    pub world: &'a World<'w>,
     pub tree: &'a Tree,
     pub request: Request,
     pub things: &'a dyn Fn() -> &'a Vec<AtRest>,
     pub seat: &'a dyn Fn() -> Option<Vec<BoxAt>>,
 }
 
-impl Current<'_> {
+impl Current<'_, '_> {
     pub fn begin(&self) {
         self.world.record.0.set(Some(Areas::default()));
     }
@@ -175,7 +175,7 @@ impl std::fmt::Debug for Evidence {
 }
 
 impl Evidence {
-    pub fn finish(&mut self, c: &Current<'_>, same_pose: bool) {
+    pub fn finish(&mut self, c: &Current<'_, '_>, same_pose: bool) {
         let area = c.world.record.0.take().expect("search began");
         if self.mixed {
             return;
@@ -192,11 +192,11 @@ impl Evidence {
         self.area.seat |= area.seat;
     }
 
-    pub fn reusable(&mut self, c: &Current<'_>) -> bool {
+    pub fn reusable(&mut self, c: &Current<'_, '_>) -> bool {
         !self.mixed && self.agrees(c, self.area)
     }
 
-    fn agrees(&mut self, c: &Current<'_>, a: Areas) -> bool {
+    fn agrees(&mut self, c: &Current<'_, '_>, a: Areas) -> bool {
         let w = c.world;
         if *self.request.get_or_insert_with(|| c.request.clone()) != c.request {
             return false;
