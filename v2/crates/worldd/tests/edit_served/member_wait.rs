@@ -959,30 +959,60 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
             assert!(!over, "{tag}: {waits:?}");
             return NOWHERE;
         }
-        let rests = || where_is(&w, stock).0 == Some(w.ground);
-        while !rests() {
-            assert!(since() < Duration::from_secs(80), "{tag}: down in 80 s");
-            let now = said_on(&w, parent);
-            assert!(now.as_ref().is_some_and(names), "{tag}: named: {now:?}");
-            pass(&w, Duration::from_millis(250));
-        }
-        eprintln!("{tag}: down after {:?}", since());
-        assert!(since() >= Duration::from_secs(55), "{tag}: {:?}", since());
-        assert_eq!(body_at(&w, stranger), stands, "{tag}: it is not moved");
+        let pickup = where_is(&w, stock);
+        let child = pickup.0.unwrap();
+        assert_ne!(child, w.ground);
+        let initial = worldd::engine::holds_on(served_copy(&w).0.tree(), child).unwrap();
+        let until_clear = || {
+            let copy = served_copy(&w).0;
+            let t = copy.tree();
+            assert_eq!(worldd::engine::holds_on(t, child).as_ref(), Some(&initial));
+            for h in &initial.holds {
+                assert!(
+                    sim::slots::hands::on_load(t, h.body).is_some_and(|g| g.activity == child
+                        && g.load == stock
+                        && g.hands == h.needs())
+                );
+            }
+            assert_eq!(where_is(&w, stock), pickup);
+        };
         let who = replica::world_model::show(stranger);
         let over = format!("place {first} is passed over until {who} has moved");
-        let waits = waits_since(&w, begun, parent);
         let passed = |s: &Wait| names(s) && s.words.starts_with(&over);
-        assert!(waits.iter().any(|(_, s)| passed(s)), "{tag}: {waits:?}");
+        while since() < Duration::from_secs(65) {
+            until_clear();
+            let now = said_on(&w, parent);
+            assert!(
+                now.as_ref().is_some_and(|s| s.body == Some(stranger)),
+                "{tag}: named: {now:?}"
+            );
+            pass(&w, Duration::from_millis(250));
+        }
+        until_clear();
+        assert_eq!(body_at(&w, stranger), stands, "{tag}: no forced movement");
+        assert!(said("souls:set-down").is_empty());
+        let waits = waits_since(&w, begun, parent);
+        let skips = waits.iter().filter(|(_, s)| passed(s)).collect::<Vec<_>>();
+        assert_eq!(skips.len(), 1, "{waits:?}");
+        let after = skips[0].0 - held_at;
+        assert!((59_000_000..=62_000_000).contains(&after), "{after}");
+        stranger_hand.walk_to(w.ground, off);
+        let rests = || where_is(&w, stock).0 == Some(w.ground);
+        while !rests() {
+            assert!(
+                since() < Duration::from_secs(80),
+                "{tag}: not down {:?}",
+                said_on(&w, parent)
+            );
+            pass(&w, Duration::from_millis(50));
+        }
+        eprintln!("CHECK {tag} down after {:?}, waits {waits:?}", since());
+        assert_ne!(body_at(&w, stranger), stands);
+        replayed_state(&w, &served_copy(&w).0);
         if let (Some(other), Some(next)) = (other, next) {
             let second = if first == target { next } else { target };
             seated_in(&w, parent, other, (site, second), tag);
-        } else {
-            pass(&w, Duration::from_secs(12));
-            assert!(said_on(&w, parent).is_some_and(|s| names(&s)), "{tag}");
         }
-        assert!(rests(), "{tag}: not taken up again under the body");
-        stranger_hand.walk_to(w.ground, off);
         seated_in(&w, parent, stock, (site, first), tag);
         return NOWHERE;
     }

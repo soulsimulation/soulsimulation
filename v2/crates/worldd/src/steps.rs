@@ -2870,7 +2870,9 @@ impl Engine {
         let (crew_id, part) = (show(crew), show(part));
         let ended = why(&|who| {
             let s = held / 1_000_000;
-            format!("{crew_id}'s lift of {part} was held by {who} for {s} s and is set down again")
+            format!(
+                "{crew_id}'s lift of {part} was held by {who} for {s} s and waits for a safe return"
+            )
         });
         let waits = why(&|who| {
             let next = match by {
