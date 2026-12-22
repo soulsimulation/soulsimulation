@@ -794,6 +794,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let mut anchors = feet;
     let (mut inside, mut inside_from) = (false, third_at);
     let mut leaver: Option<usize> = None;
+    let mut leaving_crew=None;
     let mut wants_change = v.change;
     let mut stranger = v.stranger;
     let mut first_word: Option<i64> = None;
@@ -871,6 +872,22 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                 copy.apply(&part).unwrap();
             }
             let t = copy.tree();
+            if let Some(a)=leaving_crew{
+                if let Some(g)=worldd::engine::holds_on(t,a){
+                    let members=|id|replica::activity::Node::from_fields(t.node(t.handle(id).unwrap()).unwrap().fields()).unwrap().members.into_iter().map(|m|m.body).collect::<BTreeSet<_>>();
+                    let crew=members(a);
+                    let whole=members(parent);
+                    let linked=g.holds.iter().filter(|h|crew.contains(&h.body)&&whole.contains(&h.body)).count();
+                    let bound=g.holds.iter().filter(|h|sim::slots::hands::on_load(t,h.body).is_some()).count();
+                    println!("JOIN {tag} {} {} {} {} {linked} {bound}",tick-row.from,g.phase,crew.len(),g.holds.len());
+                    if g.phase=="souls:released"{leaving_crew=None;}
+                }
+                for e in part.effects.iter().filter(|e|[a,parent].contains(&e.envelope.node)){
+                    for ev in e.events.iter().flatten(){
+                        println!("EDGE {tag} {} {} {} {}",tick-row.from,e.envelope.sequence, e.envelope.node==parent,ev.name.as_str());
+                    }
+                }
+            }
             for e in &part.effects {
                 for ev in e.events.iter().flatten() {
                     match ev.name.as_str() {
@@ -1017,6 +1034,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             && !placed.is_empty()
             && let Some(crew) = lifting.and_then(|c| carriers.get(&c))
         {
+            leaving_crew=lifting;
             wants_change = false;
             let body = crew.last().expect("a carrier");
             let k = bodies
