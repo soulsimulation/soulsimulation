@@ -1020,6 +1020,9 @@ pub struct Engine {
     answering: BTreeMap<Id, Id>,
     /// Set-downs whose load rests (or whose carry is gone), to be answered with their receipts.
     answered: Vec<Id>,
+    /// Pending set-downs that the last retirement could not complete
+    /// at the requested place. Answered through the ordinary refusals.
+    interrupted_landings: Vec<(Id, Id, Refusal)>,
     /// #9110: the bodies whose own walks ended since the last tick's holds were taken ([`Engine::walk_ends_hold`]).
     walk_ends: Vec<Id>,
     /// Each crew's lift prepared and waiting for its commit through the walkers' maps (#7128): the carry it starts
@@ -3713,6 +3716,7 @@ impl Engine {
             landed: BTreeSet::new(),
             answering: BTreeMap::new(),
             answered: Vec::new(),
+            interrupted_landings: Vec::new(),
             walk_ends: Vec::new(),
             carry_commits: BTreeMap::new(),
             carry_landings: BTreeMap::new(),
@@ -6923,6 +6927,46 @@ impl Engine {
         Some((d, reason))
     }
 
+    /// A final retirement can succeed without fulfilling the explicit
+    /// request already on the way down. Check the actual transfer in
+    /// the original rest frame. A change of support height alone is OK.
+    fn retirement_reply(
+        &mut self,
+        tree: &Tree,
+        carry: &Carry,
+        requested: Option<sim::activity::carry::Hoist>,
+        supported: bool,
+    ) {
+        let Some(h) = requested else { return };
+        let Some((id, soul)) = h.by else { return };
+        if self.answering.get(&carry.activity) != Some(&id) {
+            return;
+        }
+        let (ground, at, turn) = h.rest;
+        if supported
+            && tree
+                .handle(carry.board)
+                .and_then(|b| tree.node(b))
+                .is_some_and(|n| {
+                    n.parent() == Some(ground)
+                        && n.slot().is_none()
+                        && n.place().is_some_and(|p| {
+                            p.position.x == at.x && p.position.z == at.z && p.orientation == turn
+                        })
+                })
+        {
+            return;
+        }
+        let detail = if supported {
+            "The last carrier left. The load had to rest at another place. Inspect its position before continuing."
+        } else {
+            "The last carrier left without a safe rest. The load remains unsupported at its last position."
+        };
+        self.answering.remove(&carry.activity);
+        self.interrupted_landings
+            .push((id, soul, refusal("act.interrupted", detail)));
+    }
+
     /// Carrier `body` leaves `activity` (a leave, or its retire), for `by`'s intent and Soul, before the leave is
     /// written: a carry it is in breaks off, its load set down where it is (`souls:partner-left`, 0.135 C3), unless
     /// it is a side carrier and the load's crew is left without it (0.135 C5), when the carry goes on with its place
@@ -7035,6 +7079,7 @@ impl Engine {
         // set down beside it, [`Engine::gone_down`]).
         let w = (now, Actor::Soul(by.1), Cause::Intent(by.0));
         let why = "souls:partner-left";
+        let requested = carry.hoist;
         let here = self.kept.get(&activity).and_then(|k| k.1);
         let kept = match self.gone_down(c, tree, carry, here, why, w, true) {
             // #7353: the last member gone leaves nobody to hold the load while its landing is judged: it comes straight
@@ -7073,6 +7118,8 @@ impl Engine {
                 let effects: Vec<Effect> = carry.log.parts.drain(..).flatten().collect();
                 self.activities.stream.extend(effects);
                 self.activities.next = tree.next();
+                self.fixed.remove(&ground);
+                self.retirement_reply(tree, &carry, requested, false);
                 let_go(&mut self.activities, tree, activity, w);
                 self.unhold(activity);
             }
@@ -7143,6 +7190,7 @@ impl Engine {
                     w,
                 )?;
             }
+            self.retirement_reply(tree, &carry, requested, rest.is_some());
             let_go(&mut self.activities, tree, activity, w);
             self.unhold(activity);
         } else if carry.lowering() {
@@ -11014,13 +11062,14 @@ impl Engine {
     /// refused when their track ended (the intent, its Soul and why).
     pub fn assembled(&mut self) -> (Vec<crate::assembly::Ready>, Vec<(Id, Id, Refusal)>) {
         let mut ready = std::mem::take(&mut self.carry_ready);
-        let refused = match self.asm.as_mut() {
+        let mut refused = match self.asm.as_mut() {
             Some(s) => {
                 ready.append(&mut s.ready);
                 std::mem::take(&mut s.refused)
             }
             None => Vec::new(),
         };
+        refused.append(&mut self.interrupted_landings);
         (ready, refused)
     }
 
