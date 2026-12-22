@@ -65,6 +65,7 @@ use sim::timers::DueList;
 
 mod carrier_way;
 mod carry_room;
+mod fit_return;
 mod fit_room;
 mod holding_stance;
 mod lift_room;
@@ -937,8 +938,6 @@ pub struct Engine {
     fed_outs: std::collections::BTreeSet<Id>,
     /// #7793: by crew, what its feed-out was last refused with ([`kept_feed`]).
     feeds_kept: BTreeMap<Id, FeedKept>,
-    /// #7793: what was last said on a crew whose part's way back is held where it may not be let go.
-    held_said: BTreeMap<Id, Refusal>,
     /// Lateral pickup places only. No route permission survives a walk.
     take_sides: BTreeMap<Id, steps::TakeSide>,
     /// #7793: by take-apart crew, the place one of it was last told to stand at, where it stood then, and since when.
@@ -1049,6 +1048,8 @@ pub struct Engine {
     kept_leaves: BTreeSet<Id>,
     /// Why each kept holder's leave last waited, as the world said it ([`Engine::holder_leave_step`]), by intent.
     leave_said: BTreeMap<Id, &'static str>,
+    /// Live notices for blocked explicit returns, separate from a parked leave.
+    return_said: BTreeMap<Id, crate::assembly::Stated>,
     /// The crews keeping their load held as breaking off would set it down on bodies outside them (#7250, #7259), and
     /// the bodies the world last said were in the way ([`Engine::say_waiting`]); forgotten when it breaks off or its
     /// carry goes on.
@@ -1580,6 +1581,10 @@ const PROBE_PLACES: usize = 4;
 /// when: none while it is out.
 #[derive(Clone, Debug)]
 struct Probe {
+    // A trial landing for a particular explicit fit and uninterrupted pause.
+    // It has no authority over a later ordinary set-down of this same load.
+    fit: Option<(Id, Micros)>,
+    ordinary_waiting: bool,
     // Only while this check is out. An old answer must not unblock a
     // later order or attach its proof to a replacement landing.
     pending: Option<Box<crate::assembly::Ready>>,
@@ -1958,7 +1963,7 @@ pub(crate) fn start_wide_return(
     }
     if (!c.carried(w.body) && !level_pass(c, town, ground, &w))
         || walk_track(c, ground, &w)
-            .and_then(|t| c.carry_for_activity(w.body, activity, t))
+            .and_then(|t| fit_return::walk(Some(asm), c, activity, w.body, t))
             .is_err()
     {
         asm.pause_return(activity, now, vec![w], None);
@@ -2016,14 +2021,19 @@ pub(crate) fn guard_wide_passes(
             }
             // A replacement order owns its track. Wait until there is room
             // for the pair. Never resume one worker without the other.
-            if c.check_activity_track_capacity(pending.len()).is_ok()
+            let explicit = asm.explicit_return(activity).is_some();
+            if (!explicit || c.check_activity_track_capacity(pending.len()).is_ok())
                 && pending
                     .iter()
                     .all(|w| !c.carried(w.body) && walk_track(c, ground, w).is_ok())
             {
                 for w in pending {
                     if let Ok(track) = walk_track(c, ground, &w) {
-                        let _ = c.carry_for_activity(w.body, activity, track);
+                        let _ = if explicit {
+                            fit_return::walk(Some(asm), c, activity, w.body, track)
+                        } else {
+                            c.carry(w.body, track)
+                        };
                     }
                 }
             } else {
@@ -2557,6 +2567,7 @@ fn installed(
     Some((fixed.with(&quads, &heights), parts))
 }
 
+#[cfg(test)]
 use sim::activity::carry::borne_at_top;
 
 /// The thing on `ground` a box of its fixed geometry belongs to (#8511, to name it): of the things under the ground
@@ -3980,7 +3991,6 @@ impl Engine {
             ways_out: BTreeMap::new(),
             fed_outs: std::collections::BTreeSet::new(),
             feeds_kept: BTreeMap::new(),
-            held_said: BTreeMap::new(),
             take_sides: BTreeMap::new(),
             told_walks: BTreeMap::new(),
             lay_tries: BTreeMap::new(),
@@ -4054,6 +4064,7 @@ impl Engine {
             joined_clearances: BTreeMap::new(),
             kept_leaves: BTreeSet::new(),
             leave_said: BTreeMap::new(),
+            return_said: BTreeMap::new(),
             waiting_said: BTreeMap::new(),
             kept: BTreeMap::new(),
             joint_held: BTreeMap::new(),
@@ -8316,7 +8327,7 @@ impl Engine {
             // the order sent).
             self.probes.retain(|a, p| {
                 if !carries.contains_key(a) && !self.carry_landings.contains_key(a) {
-                    p.retain(|x| x.answer.is_none());
+                    p.retain(|x| x.fit.is_some() || x.answer.is_none());
                 }
                 !p.is_empty()
             });
@@ -9033,7 +9044,7 @@ impl Engine {
                 }
                 if let Err(r) = walk_track(c, ground, &w).and_then(|track| {
                     if back {
-                        c.carry_for_activity(w.body, activity, track)
+                        fit_return::walk(self.asm.as_mut(), c, activity, w.body, track)
                     } else {
                         c.carry_on(w.body, track)
                     }
@@ -9224,8 +9235,10 @@ impl Engine {
         }
         if let Some(tr) = tree.as_mut() {
             self.stop_refused(tr, now);
-            self.came_back(tr, c, town, now);
+            self.came_back(tr, c, now);
+            self.blocked_returns(tr, c, slots, town, now);
         }
+        self.expire_return_probes();
         if !self.fed_holds.is_empty() {
             let asm = self.asm.as_ref();
             self.fed_holds
@@ -9233,8 +9246,6 @@ impl Engine {
             self.fed_takes
                 .retain(|a, _| asm.is_some_and(|s| s.busy(*a)));
             self.fed_outs.retain(|a| asm.is_some_and(|s| s.busy(*a)));
-            self.held_said
-                .retain(|a, _| asm.is_some_and(|s| s.busy(*a)));
         }
         // #5067: those who walked beside a part whose seating was refused walk back beside it, from where each is, while
         // the part is on its way back.
@@ -9274,7 +9285,7 @@ impl Engine {
                 continue;
             }
             if let Err(r) = walk_track(c, ground, &w)
-                .and_then(|track| c.carry_for_activity(w.body, activity, track))
+                .and_then(|track| fit_return::walk(self.asm.as_mut(), c, activity, w.body, track))
             {
                 eprintln!(
                     "worldd: {} did not walk back beside its part: {r}",
@@ -9461,106 +9472,10 @@ impl Engine {
     /// The crews' nodes back where their refused set-in started (0.135 A2): each crew's carry starts again there when
     /// its carriers' middle is still within [`BACK_SLACK`] of it; else (they walked off meanwhile) it breaks off there
     /// and the part is set down where it is (C3), never pulled to where they went.
-    fn came_back(
-        &mut self,
-        tree: &mut Tree,
-        c: &mut Controller,
-        town: &sim::walk::town::Town,
-        now: Micros,
-    ) {
+    fn came_back(&mut self, tree: &mut Tree, c: &Controller, now: Micros) {
         let Some(asm) = self.asm.as_mut() else { return };
-        let mut back: Vec<_> = asm
-            .returned(tree, now)
-            .into_iter()
-            .map(|(a, s, e)| (a, s, e, None))
-            .collect();
-        // #7793: after a minute try to end a blocked return with a named
-        // set-down. The crew needs both a supported part and sound footing.
-        for a in asm.overdue_returns(now, crate::assembly::STALLED_CLEARABLE) {
-            // Let go only where it would be borne on both sides of its middle. Else a part on its way out of its place
-            // goes back into it, whose way is the one it came; blocked there too it comes out again, and is held here
-            // for another minute at most. Its crew says who or what is in the way, each time.
-            if !asm
-                .returning_part(a)
-                .is_some_and(|(part, ground, start_y)| {
-                    Self::borne_where_held(&self.loads, tree, a, part, ground, start_y)
-                })
-            {
-                let Some(why) = asm.return_held(a).cloned() else {
-                    continue;
-                };
-                let turned = asm.turn_back_in(tree, now, a);
-                let turned_in = turned.is_some();
-                if let Some((ground, by, due, walks)) = turned {
-                    self.walk_back.retain(|(x, _, _)| *x != a);
-                    let span = due - now;
-                    for w in walks {
-                        let at = c.body(w.body).and_then(feet).unwrap_or(w.from);
-                        let speed = crate::assembly::pace(at, w.to, span);
-                        self.walk_back
-                            .push((a, ground, crate::assembly::Walk { speed, ..w }));
-                    }
-                    let word = (now, Actor::Soul(by.1), Cause::Intent(by.0));
-                    let acts = &mut self.activities;
-                    if let Err(r) = regrip(acts, tree, a, grips::SET_IN, Some(due), word) {
-                        eprintln!("worldd: the grips of {} were not said: {r}", show(a));
-                    }
-                }
-                let new = self.held_said.insert(a, why.clone()).as_ref() != Some(&why);
-                if new || turned_in {
-                    self.activities.next = tree.next();
-                    let said = self.activities.member_wait(tree, a, now, &why, None, false);
-                    if let Err(r) = said {
-                        eprintln!("worldd: why {} is held was not said: {r}", show(a));
-                    }
-                }
-                continue;
-            }
-            // The fit guard has paused these walks. Once the
-            // mover takes over they would resume toward the old pickup and
-            // could walk under the descending part. Check the whole crew
-            // before handing off. A replaced track no longer belongs to us.
-            // This crew can neither turn (no active carry during a return)
-            // nor issue holder stances (those require HELD grips).
-            let Some((_, setting)) = asm.fitting().find(|(key, _)| *key == a) else {
-                continue;
-            };
-            let stops = setting
-                .paths()
-                .filter(|w| c.on_activity_track(w.body, a))
-                .map(|w| {
-                    let floors = town.surfaces_for(body_class(c, w.body))?;
-                    c.prepare_activity_track_cancel(w.body, a, floors)
-                        .ok()
-                        .flatten()
-                })
-                .collect::<Option<Vec<_>>>();
-            let Some(stops) = stops else {
-                // Retry against the current class surfaces while held. If
-                // the original way clears first, the return resumes as usual.
-                let why = refusal(
-                    "part.way-back-held",
-                    "a carrier cannot stop on the current ground; next: clear the way back or restore its footing",
-                );
-                if self.held_said.get(&a) != Some(&why) {
-                    self.activities.next = tree.next();
-                    match self.activities.member_wait(tree, a, now, &why, None, false) {
-                        Ok(()) => {
-                            self.held_said.insert(a, why);
-                        }
-                        Err(r) => eprintln!("worldd: why {} is held was not said: {r}", show(a)),
-                    }
-                }
-                continue;
-            };
-            if let Some((s, effects, here)) = asm.give_up_return(tree, now, a) {
-                for stop in stops {
-                    c.cancel_activity_track(stop);
-                }
-                back.push((a, s, effects, Some(here)));
-            }
-        }
-        for (activity, s, effects, given_up) in back {
+        let back = asm.returned(tree, now);
+        for (activity, s, effects) in back {
             self.send(vec![(s.by, effects)]);
             // #9131: the part is its carriers' again. One apart who held it on the way holds it no more: a carry's holds
             // name its carriers, who are what turns to the load and what its next put is judged on.
@@ -9593,11 +9508,7 @@ impl Engine {
                 self.header.clone(),
                 self.rules.clone(),
             );
-            // Given up on its way (#7793), its node is not at the height it is carried at: it has no sample, and goes
-            // down from where it is to its carriers' floor.
-            if given_up.is_none() {
-                carry.track.push((now, s.start.0, s.start.1));
-            }
+            carry.track.push((now, s.start.0, s.start.1));
             carry.span = s.span;
             // Its side carriers keep their places, as they kept their grips (#5067).
             carry.sides = self.set_sides.remove(&activity).unwrap_or_default();
@@ -9619,8 +9530,8 @@ impl Engine {
                 },
                 _ => None,
             };
-            let near = given_up.is_none()
-                && middle.is_some_and(|m| apart(Vec3::new(m[0], 0, m[1]), s.start.0) <= BACK_SLACK);
+            let near =
+                middle.is_some_and(|m| apart(Vec3::new(m[0], 0, m[1]), s.start.0) <= BACK_SLACK);
             if near {
                 self.carries.insert(activity, carry);
                 let word = (now, Actor::Soul(s.by.1), Cause::Intent(s.by.0));
@@ -9638,15 +9549,11 @@ impl Engine {
             }
             // #7259: never onto a body outside the crew: kept held while one stands there.
             let w = (now, Actor::Soul(s.by.1), Cause::Intent(s.by.0));
-            let why = match given_up {
-                Some(_) => "souls:way-back-held",
-                None => "souls:carriers-apart",
-            };
-            let here = given_up.map(|at| (at, Some(s.start.0.y - carry.load.carried)));
-            let Some(mut carry) = self.kept_over(c, tree, carry, here, why, w) else {
+            let why = "souls:carriers-apart";
+            let Some(mut carry) = self.kept_over(c, tree, carry, None, why, w) else {
                 continue;
             };
-            match self.broke_off(&mut carry, tree, now, here, why, Some(s.by)) {
+            match self.broke_off(&mut carry, tree, now, None, why, Some(s.by)) {
                 Ok(()) => {
                     if carry.lowering() {
                         self.carries.insert(activity, carry);
@@ -11742,50 +11649,6 @@ impl Engine {
         Some(self.loads.for_kind(n.kind().as_str())?.half)
     }
 
-    /// #7793: whether `part`, set down straight under crew `activity`'s node as it is now, would be borne on both sides
-    /// of its middle: on its carriers' floor, or on fixed boxes at the height it would rest at
-    /// ([`sim::activity::carry::rest_top`]) that reach, along its length, to either side of its middle. One resting
-    /// on a single box off its middle would tip: it is not let go there. Missing geometry cannot establish support.
-    fn borne_where_held(
-        loads: &BTreeMap<String, Load>,
-        tree: &Tree,
-        activity: Id,
-        part: Id,
-        ground: Id,
-        start_y: i64,
-    ) -> bool {
-        use sim::activity::carry::{rest_top, resting_outline};
-        let Some(at) = tree
-            .handle(activity)
-            .and_then(|h| tree.node(h))
-            .and_then(|n| n.place())
-            .map(|p| (p.position, p.orientation))
-        else {
-            return false;
-        };
-        let held = tree.handle(part).and_then(|h| tree.node(h)).and_then(|n| {
-            let l = loads.for_kind(n.kind().as_str())?;
-            let p = n.place()?;
-            l.held_at(p.position, p.orientation).ok()
-        });
-        let Some(load) = held else {
-            return false;
-        };
-        let Some((fixed, _)) = installed(tree, loads, ground, activity) else {
-            return false;
-        };
-        // Use the same floor and actual node height as the release below.
-        // A fed part can be well above its carriers' usual height (#9306).
-        let floor = start_y - load.carried;
-        let fixed = fixed.seen_from(floor);
-        let load = load.at_height(at.0.y, floor);
-        let (Ok(top), Ok(q)) = (rest_top(&fixed, &load, at, &[]), resting_outline(&load, at))
-        else {
-            return false;
-        };
-        borne_at_top(&fixed, top, q)
-    }
-
     /// The load `part` is as its kind's entry states it, turned as it is held in its crew's slot (0.135 C4's
     /// `Load`), so a carry that breaks off sets it down the way it is held.
     fn held_load(&self, tree: &Tree, part: Id, admitted: Option<Load>) -> Option<Load> {
@@ -12001,6 +11864,20 @@ impl Engine {
         now: Micros,
         plan: impl FnOnce(&mut Carry, &mut Tree) -> R<()>,
     ) -> R<Judged> {
+        self.judge_rest(live, carry, now, None, plan)
+    }
+
+    fn judge_rest(
+        &mut self,
+        live: &Tree,
+        carry: &Carry,
+        now: Micros,
+        fit: Option<(Id, Micros)>,
+        plan: impl FnOnce(&mut Carry, &mut Tree) -> R<()>,
+    ) -> R<Judged> {
+        if fit.is_some() && !self.judges {
+            return Ok(Judged::Pending);
+        }
         if !self.judges {
             return Ok(Judged::Clear);
         }
@@ -12029,7 +11906,7 @@ impl Engine {
         });
         if let Some(p) = probes
             .iter()
-            .find(|p| p.board == carry.board && p.rest == rest)
+            .find(|p| p.fit == fit && p.board == carry.board && p.rest == rest)
         {
             return Ok(match &p.answer {
                 None => Judged::Pending,
@@ -12037,14 +11914,18 @@ impl Engine {
                 Some((_, Err(v))) => Judged::Refused(v.clone()),
             });
         }
-        if probes.iter().any(|p| p.answer.is_none()) {
+        if let Some(p) = probes.iter_mut().find(|p| p.answer.is_none()) {
+            // One request out per activity, across both kinds. An ordinary
+            // order waiting for that slot will rerun, never inherit a result.
+            p.ordinary_waiting |= fit.is_none();
             return Ok(Judged::Pending);
         }
         // Asked too often without a verdict (its maps late each time): judged by its own guard as it lands instead.
-        if self
-            .unjudged
-            .get(&activity)
-            .is_some_and(|n| *n >= PROBE_TRIES)
+        if fit.is_none()
+            && self
+                .unjudged
+                .get(&activity)
+                .is_some_and(|n| *n >= PROBE_TRIES)
         {
             self.unjudged.remove(&activity);
             return Ok(Judged::Clear);
@@ -12078,6 +11959,8 @@ impl Engine {
             holders: self.holders(activity),
         };
         self.probes.entry(activity).or_default().push(Probe {
+            fit,
+            ordinary_waiting: false,
             pending: Some(Box::new(request.clone())),
             proof: None,
             board: carry.board,
@@ -12154,6 +12037,23 @@ impl Engine {
         }) else {
             return;
         };
+        if probes[i].fit.is_some() {
+            let wake = probes[i].ordinary_waiting;
+            match answer {
+                Some(a) => {
+                    probes[i].pending = None;
+                    probes[i].answer = Some((now, a));
+                    probes[i].proof = proof;
+                }
+                None => {
+                    probes.remove(i);
+                }
+            }
+            if wake {
+                self.unhold(r.activity);
+            }
+            return;
+        }
         match answer {
             Some(a) => {
                 self.unjudged.remove(&r.activity);

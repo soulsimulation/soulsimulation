@@ -254,6 +254,12 @@ pub struct Setting {
     /// Whether its last step on the way back was refused: it stands until what is in its way leaves.
     pub(crate) halted: bool,
     explicit: bool,
+    /// An explicit fit returning to its carriers. Only uninterrupted refusals count.
+    pub(crate) refused_return: Option<(Micros, Stated)>,
+    /// Only the optional landing retry is paced, never the return itself.
+    pub(crate) retry_rest: Micros,
+    /// Only these installations can be stopped if a direct rest becomes necessary.
+    pub(crate) returning_walks: BTreeMap<Id, u64>,
     target: Target,
     due: Micros,
     pub by: (Id, Id),
@@ -286,8 +292,6 @@ pub struct Setting {
     paused: Option<(Micros, Vec<Walk>)>,
     /// #7793: why it is paused, naming who or what is in the way.
     paused_by: Option<Refusal>,
-    /// #7793: whether this is a part's way out of its place ([`Setting::out`]), not a refused put's way back.
-    taken_out: bool,
     /// Its carriers where its track started, every one within reach of its hold there (#5067): they stay within reach.
     /// Not those walked to their places (#5528): the world carries each there, into reach, along its walk.
     pub holding: Vec<Id>,
@@ -1357,9 +1361,6 @@ impl Stalls {
         self.least.remove(&activity);
     }
 }
-
-/// Ground, originating order, due time and walkers to restart for a withdrawal that turns back in.
-type TurnBack = (Id, (Id, Id), Micros, Vec<Walk>);
 
 /// Where a thing was when a place was passed over for it: its parent, its slot and its pose there.
 type Rested = (Option<Id>, Option<u64>, Vec3, Quat);
@@ -2505,6 +2506,9 @@ impl Setting {
             blocked: None,
             halted: false,
             explicit: false,
+            refused_return: None,
+            retry_rest: 0,
+            returning_walks: BTreeMap::new(),
             target,
             due,
             by,
@@ -2522,7 +2526,6 @@ impl Setting {
             asides: Vec::new(),
             paused: None,
             paused_by: None,
-            taken_out: false,
             holding,
             walks: Vec::new(),
         }
@@ -2546,7 +2549,6 @@ impl Setting {
         let end = (w.place, due);
         Setting {
             checked: (due, w.place),
-            taken_out: true,
             ..Setting::new(
                 w.part, target, w.by, w.ground, w.reach, hands, end, w.span, holding,
             )
@@ -5898,121 +5900,36 @@ impl Assembly {
     }
 
     /// #7793: the crews whose way back has been held where it is for `bound` without a break.
+    #[cfg(test)]
     pub(crate) fn overdue_returns(&self, now: Micros, bound: Micros) -> Vec<Id> {
         let due = |(a, (since, _)): (&Id, &(Micros, Refusal))| (now - since >= bound).then_some(*a);
         self.held_back.iter().filter_map(due).collect()
     }
 
-    /// The part, ground and normal carrying height on the crew's way back.
-    pub(crate) fn returning_part(&self, activity: Id) -> Option<(Id, Id, i64)> {
-        self.returning
-            .get(&activity)
-            .map(|(s, ..)| (s.part, s.ground, s.start.0.y))
+    pub(crate) fn paused_fit(&self, key: Id) -> Option<(Id, Micros)> {
+        let (s, ..) = self.returning.get(&key)?;
+        Some((s.by.0, s.refused_return.as_ref()?.0))
     }
 
-    /// #7793: crew `activity`'s way out of its place, held where it is, is turned round at `now`: the part goes back
-    /// into the place it came from along the same track, at the same pace, and is seated there as a put seats it (its
-    /// turn, its joins, the checks at the track's end). Those who walk beside it walk back to where they stood, each
-    /// walk returned for the caller to start; those who had let go step aside again as it passes. A way in that is
-    /// blocked too is refused and stopped as any set-in's, so the part goes out again. None for a refused put's way
-    /// back (its place is what refused it), and where the part came out of no slot.
-    pub(crate) fn turn_back_in(
-        &mut self,
-        tree: &Tree,
-        now: Micros,
-        activity: Id,
-    ) -> Option<TurnBack> {
-        let (s, end, ..) = self.returning.get(&activity)?;
-        let to = s.target.to;
-        let slot = to.slot.filter(|_| s.taken_out)?;
-        let place = |id: Id| {
-            let n = tree.handle(id).and_then(|h| tree.node(h))?;
-            n.place().map(|p| (p.position, p.orientation))
-        };
-        let here = place(activity)?;
-        let (th, gh) = (tree.handle(to.node)?, tree.handle(s.ground)?);
-        let held = place(s.part)?.1;
-        let (pk, tk) = (kind_of(tree, s.part).ok()?, kind_of(tree, to.node).ok()?);
-        let turn = self
-            .seating_turn(
-                pk.as_str(),
-                tk.as_str(),
-                Some(slot),
-                s.end.1.then(held).ok()?,
-                xform_to(tree, th, gh).ok()?.rot,
-            )
-            .ok()?;
-        let on = &self.seating.structure;
-        let mut joins = Vec::new();
-        for other in default_joins(tree, on, th, slot, &|_| true) {
-            let kind = kind_of(tree, other).ok()?;
-            joins.push((
-                Name::new(on.joint_type(pk.as_str(), kind.as_str())?)?,
-                other,
-            ));
-        }
-        // The way out runs the way in backwards: at `now` it is where that was at `replay`.
-        let by = now - (s.t0 + (*end - now).max(0));
-        let (mut s, ..) = self.returning.remove(&activity)?;
-        self.held_back.remove(&activity);
-        s.target.turn = turn;
-        s.target.joins = joins;
-        s.t0 += by;
-        s.due += by;
-        for (_, t) in s.via.iter_mut().chain(s.pre.iter_mut()) {
-            *t += by;
-        }
-        for (_, t) in &mut s.fed {
-            *t += by;
-        }
-        for a in &mut s.asides {
-            a.at += by;
-            a.there += by;
-            if std::mem::take(&mut a.back) {
-                a.out = false;
-            }
-        }
-        (s.paused, s.paused_by, s.blocked, s.halted) = (None, None, None, false);
-        s.checked = (now, here);
-        // A turn during the slide restarts its walkers here, from their current feet.
-        // Before the slide, leave them to slides() at its recorded start. Never start both.
-        s.walked = s.via.is_some_and(|(_, at)| at <= now);
-        let walks = if s.walked {
-            s.walks.clone()
-        } else {
-            Vec::new()
-        };
-        let out = (s.ground, s.by, s.due, walks);
-        self.setting.insert(activity, s);
-        Some(out)
+    pub(crate) fn explicit_return(&mut self, key: Id) -> Option<&mut Setting> {
+        let (s, ..) = self.returning.get_mut(&key)?;
+        s.explicit.then_some(s)
     }
 
-    /// #7793: crew `activity`'s way back is given up where it is: its node is handed back to its mover at its last
-    /// sample, for the engine to set its part down there. The setting, the entries, and that pose.
-    pub(crate) fn give_up_return(
-        &mut self,
-        tree: &mut Tree,
-        now: Micros,
-        activity: Id,
-    ) -> Option<(Setting, Vec<Effect>, (Vec3, Quat))> {
-        let here = tree
-            .handle(activity)
-            .and_then(|h| tree.node(h))
-            .and_then(|n| n.place())
-            .map(|p| (p.position, p.orientation))?;
-        let ground = self.returning.get(&activity)?.0.ground;
-        let owners = (Owner::Mover, Owner::Mover);
-        match self.hand_off(tree, now, activity, ground, owners, here, Vec3::ZERO) {
-            Ok(effects) => {
-                let (s, ..) = self.returning.remove(&activity)?;
-                self.held_back.remove(&activity);
-                Some((s, effects, here))
-            }
-            Err(r) => {
-                eprintln!("worldd: a crew's held way back was not given up: {r}");
-                None
-            }
-        }
+    /// Transfer the stationary pose only after the landing and every track to stop
+    /// have been checked. A failed write leaves the return and its deadline intact.
+    pub(crate) fn stage_return(&mut self, tree: &mut Tree, key: Id, now: Micros) -> R<Vec<Effect>> {
+        let s = self.explicit_return(key).expect("current explicit return");
+        let (ground, here) = (s.ground, s.checked.1);
+        self.hand_off(
+            tree,
+            now,
+            key,
+            ground,
+            (Owner::Mover, Owner::Mover),
+            here,
+            Vec3::ZERO,
+        )
     }
 
     pub(crate) fn pause_return(
@@ -6051,6 +5968,18 @@ impl Assembly {
         for (activity, (s, end, _, start)) in returning.iter_mut() {
             // A blocked step delays both clocks. Shifting only the end of a straight
             // return changes its interpolation fraction and the load creeps ahead.
+            if s.explicit {
+                let blocked = if s.paused.is_some() {
+                    Some(refusal("part.way-back-held", "a carrier cannot walk back beside the part. Clear the path or restore the footing").into())
+                } else {
+                    s.blocked.clone()
+                };
+                let since = s.refused_return.as_ref().map_or(now, |r| r.0);
+                if s.refused_return.is_none() {
+                    s.retry_rest = 0;
+                }
+                s.refused_return = blocked.map(|why| (since, why));
+            }
             let (delay, why) = if let Some((last, _)) = &mut s.paused {
                 let said = s.paused_by.as_ref().map(|r| r.detail.as_str());
                 let why = refusal(
@@ -6069,7 +5998,9 @@ impl Assembly {
                 continue;
             };
             let since = held_back.get(activity).map_or(now, |(at, _)| *at);
-            held_back.insert(*activity, (since, why));
+            if !s.explicit {
+                held_back.insert(*activity, (since, why));
+            }
             let dt = now.saturating_sub(delay).max(0);
             *end = end.saturating_add(dt);
             *start = start.saturating_add(dt);
@@ -8663,6 +8594,48 @@ mod tests {
         e.test_fit_written(key, step);
         let mut joint = e.joint(&world.tree, &Default::default());
         assert!(joint.crews(end + 30_050_000).is_empty());
+    }
+
+    #[test]
+    fn i9397_only_consecutive_refusals_hold_an_explicit_return() {
+        for explicit in [false, true] {
+            let mut w = PutWorld::new();
+            w.put(1_960_000, [980_000, 980_000]).unwrap();
+            let key = w.crew;
+            let asm = &mut w.asm;
+            let mut s = asm.setting.remove(&key).unwrap();
+            s.explicit = explicit;
+            let at = s.due;
+            s.checked = (at, s.end);
+            asm.stop(&mut w.tree, at, key, s).unwrap();
+            let deadline = asm.returning[&key].1;
+            let pause = at + 50_000;
+            let resumed = pause + STALLED_CLEARABLE;
+            let stop = |asm: &mut Assembly, at, why| {
+                asm.hold_return(key, refusal(OCCUPIED, why));
+                asm.keep_returns(at);
+                asm.returning[&key].0.refused_return.as_ref().map(|r| r.0)
+            };
+            assert_eq!(stop(asm, pause, "first"), explicit.then_some(pause));
+            assert_eq!(
+                stop(asm, resumed - 50_000, "second"),
+                explicit.then_some(pause)
+            );
+            let due = deadline + STALLED_CLEARABLE;
+            assert_eq!(asm.returning[&key].1, due);
+            // Clear at the exact boundary. No timeout or extra shift on a clear step.
+            asm.keep_returns(resumed);
+            assert!(asm.returning[&key].0.refused_return.is_none());
+            assert_eq!(asm.returning[&key].1, due);
+            let (s, p, back) = asm.fit_step(key, resumed).unwrap();
+            assert!(back);
+            assert_ne!(s.checked.1, p);
+            s.checked = (resumed, p);
+            let next = resumed + 50_000;
+            assert_eq!(stop(asm, next, "again"), explicit.then_some(next));
+            assert_eq!(asm.returning[&key].1, due + 50_000);
+            assert_eq!(asm.tracks(next)[0].node, p);
+        }
     }
 
     #[test]

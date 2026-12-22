@@ -117,7 +117,10 @@ fn explicit_put_cancelled_mid_fit_never_seats() {
 }
 
 fn cancel_fit(y: &Yard) {
-    let hand = &y.hands[0];
+    cancel_pending(y, 0);
+}
+fn cancel_pending(y: &Yard, index: usize) {
+    let hand = &y.hands[index];
     let mut cancel = Hand::new(&y.w.dir.with_file_name("s"), &y.w, hand.soul);
     let i = Intent {
         actor: Actor::Soul(hand.soul),
@@ -411,7 +414,7 @@ fn a_straight_blocked_return_keeps_its_public_deadline_current() {
     blocked_return("fit-block-straight", Departure::Stay, true);
 }
 
-/// #7793: no way back waits without end. Blocked for more than a minute, it is given up where it is.
+/// #9397: a supported direct release after a minute without a clear step.
 #[test]
 fn a_return_blocked_for_a_minute_is_given_up_and_the_part_set_down_by_name() {
     blocked_return("fit-block-long", Departure::Long, false);
@@ -543,12 +546,28 @@ fn probe_paused_beam(y: &mut Yard, crew: Id, original: &sim::activity::carry::gr
     );
 }
 
+#[test]
+fn i9397_a_straight_return_waits_for_reach_then_recovers_held() {
+    blocked_return("fit-back-reach", Departure::Held, true);
+}
+#[test]
+fn i9397_withdrawing_the_parked_leave_keeps_both_hands_on_the_return() {
+    blocked_return("fit-back-withdraw", Departure::Withdraw, false);
+}
+#[test]
+fn i9397_restart_while_the_way_back_is_held_keeps_one_original_answer() {
+    blocked_return("fit-back-restart", Departure::Restart, false);
+}
+
 enum Departure {
     Stay,
     Probe,
     Leave,
     Gone,
-    /// #7793: the blocker stays for more than a minute.
+    Restart,
+    Withdraw,
+    Held,
+    /// #9397: the blocker stays for more than a minute.
     Long,
 }
 
@@ -597,6 +616,7 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
             "straight track {start:?} to {far:?}"
         );
     }
+    let before_cancel = logged_all(&y.w).len();
     cancel_fit(&y);
     let held = |y: &Yard| worldd::engine::holds_on(served_copy(&y.w).0.tree(), crew).unwrap();
     let positions = |y: &Yard| {
@@ -614,6 +634,33 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
     let began = world_tick(&y.w) * TICK_US;
     assert_eq!(first.phase, grips::RETURN);
     let pending = |y: &Yard| pending_member_leave_answers(served_copy(&y.w).0.tree());
+    let check_wait = |y: &Yard| {
+        let mut notes = Vec::new();
+        for row in &logged_all(&y.w)[before_cancel..] {
+            for e in &row.effects {
+                for ev in e.events.iter().flatten().filter(|ev| {
+                    ev.name.as_str() == "souls:member-waiting"
+                        && ev.fields.get(&1) == Some(&crew.to_value())
+                }) {
+                    notes.push((e.envelope.at, ev.fields.clone()));
+                }
+            }
+        }
+        let blocker = body_of(&y.w, y.hands[6].soul);
+        assert_eq!(notes[0].1[&2], Value::Bytes(b"site.occupied".to_vec()));
+        assert_eq!(notes[0].1[&4], Value::Uint(1));
+        assert_eq!(notes[0].1[&5], blocker.to_value());
+        assert!((began..=began + 5_000_000).contains(&notes[0].0));
+        assert_eq!(notes.last().unwrap().1[&2], Value::Bytes(Vec::new()));
+        assert_eq!(
+            notes
+                .iter()
+                .filter(|(_, f)| f.get(&2) == Some(&Value::Bytes(b"site.occupied".to_vec())))
+                .count(),
+            1
+        );
+        (notes[0].0, notes.last().unwrap().0)
+    };
     if matches!(departure, Departure::Long | Departure::Gone) {
         if matches!(departure, Departure::Gone) {
             disconnect(&mut y, crew, soul);
@@ -623,6 +670,8 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
         let (mut view, _) = served_copy(&y.w);
         let cursor = logged_all(&y.w).len();
         pass(&y.w, Duration::from_secs(70));
+        let (notice, clear) = check_wait(&y);
+        assert!((50_000_000..=51_000_000).contains(&(clear - notice)));
         let rest = Vec3::new(paused.0.x, 0, paused.0.z);
         assert_eq!(where_is(&y.w, stock), (Some(y.w.ground), None, rest));
         assert_eq!(tree_members(&y.w, crew), Some(2));
@@ -637,6 +686,17 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
             if !row.effects.is_empty() {
                 view.apply(row).unwrap();
                 let step = beam(view.tree());
+                let actual = worldd::engine::holds_on(view.tree(), crew).unwrap();
+                assert_eq!(actual.holds, first.holds);
+                for (i, b) in bodies[..2].iter().enumerate() {
+                    let contact = step.point(actual.of(*b).unwrap().middle()).unwrap();
+                    let d = contact.minus(paused.1[i]).unwrap();
+                    assert!(
+                        i128::from(d.x).pow(2) + i128::from(d.z).pow(2) <= 700_000i128.pow(2),
+                        "contact {contact:?} out of reach at {:?}",
+                        paused.1[i]
+                    );
+                }
                 assert_eq!(
                     (step.pos.x, step.pos.z, step.rot),
                     (rest.x, rest.z, start.rot)
@@ -739,6 +799,19 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
         unseated(&y, site, stock, slot);
         return;
     }
+    if matches!(departure, Departure::Withdraw) {
+        y.hands[5].send("activity:leave", crew, BTreeMap::new());
+        pass(&y.w, Duration::from_secs(5));
+        let parked = pending(&y);
+        assert_eq!(parked.len(), 1);
+        let req = parked[0].intent;
+        cancel_pending(&y, 5);
+        assert_eq!(
+            answer_once(&logged_all(&y.w), &y.hands[5], req).reason,
+            answers::STOPPED
+        );
+        assert!(pending(&y).is_empty());
+    }
     if matches!(departure, Departure::Leave) {
         y.hands[5].send("activity:leave", crew, BTreeMap::new());
     }
@@ -769,6 +842,40 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
     assert_eq!(said.until.map(|t| t - now), first.until.map(|t| t - began));
     assert_eq!(said.since, first.since);
     assert_eq!(said.holds, first.holds);
+    if matches!(departure, Departure::Restart) {
+        let tick = world_tick(&y.w);
+        y._s.child.kill().unwrap();
+        y._s.child.wait().unwrap();
+        y._s = super::super::member_part::restart_on_time(&y.w, tick);
+        y._s.line("listening ", 120);
+        let start = Instant::now();
+        while where_is(&y.w, stock).0 != Some(y.w.ground) {
+            assert!(
+                start.elapsed() < Duration::from_secs(30),
+                "restart did not recover"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!(
+            where_is(&y.w, stock).2,
+            Vec3::new(paused.0.x, 0, paused.0.z)
+        );
+        assert_eq!(tree_members(&y.w, crew), Some(2));
+        assert_eq!(put_answer(&y, crew, stock).1.reason, answers::STOPPED);
+        unseated(&y, site, stock, slot);
+        return;
+    }
+    if matches!(departure, Departure::Held) {
+        pass(&y.w, Duration::from_secs(40));
+        assert_eq!(positions(&y), paused);
+        assert_eq!(held(&y).holds, first.holds);
+        assert_eq!(held(&y).phase, grips::RETURN);
+        assert!(
+            reason(&y.w, "part.way-back-held")
+                .is_some_and(|(a, w)| a == crew && w.contains("grip"))
+        );
+        assert!(!phase(&y.w, stock, "souls:set-down"));
+    }
     if matches!(departure, Departure::Probe) {
         let carriers = [0, 5].map(|i| body_of(&y.w, y.hands[i].soul));
         assert_eq!(first.load, stock);
@@ -793,7 +900,11 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
     }
     y.walk(&[(6, (-5_500, 0))], "move away from the original stock");
     pass(&y.w, Duration::from_secs(5));
-    if matches!(departure, Departure::Stay | Departure::Probe) {
+    check_wait(&y);
+    if matches!(
+        departure,
+        Departure::Stay | Departure::Probe | Departure::Withdraw | Departure::Held
+    ) {
         assert_eq!(held(&y).phase, grips::CARRY);
         assert_eq!(where_is(&y.w, stock).0, Some(crew));
         if matches!(departure, Departure::Probe) {
