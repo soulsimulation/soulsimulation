@@ -6778,6 +6778,7 @@ impl Engine {
         if in_way.is_empty() && borne {
             places.push(None);
         }
+        let mut checked_offset = false;
         let mut bends = BTreeMap::new();
         let asides = fixed
             .and_then(|f| {
@@ -6807,6 +6808,7 @@ impl Engine {
                         .clear_asides(here, &f, bodies, rests, PROBE_PLACES)
                         .ok();
                 };
+                checked_offset = true;
                 let holder = self.offset_holder(tree, c, &carry, &h, start)?;
                 let check = |d: [i64; 2], q: &sim::activity::carry::Quad, band: [i64; 2]| {
                     holder.leg([0, 0], d)
@@ -6848,6 +6850,21 @@ impl Engine {
         for place in places {
             carry.aside = place;
             carry.bend = place.and_then(|d| bends.get(&d).copied());
+            if checked_offset && place.is_some() {
+                let test = || {
+                    let mut plan = carry.planning_copy();
+                    !matches!(plan.release(tree, now, ground, here, why), Ok(Some(_)))
+                        || !carry_room::offset_free(
+                            tree,
+                            c,
+                            &plan,
+                            &carry_room::places_at(tree, c, Some(&*points), now),
+                        )
+                };
+                if measure_offset("candidate", test) {
+                    continue;
+                }
+            }
             let judged = self.judge_landing(tree, &carry, now, |p, t| {
                 p.release(t, now, ground, here, why).map(|_| ())
             });
@@ -8299,6 +8316,25 @@ impl Engine {
                     .ok_or_else(|| refusal("carry-geometry", "ground unavailable"))
                     .and_then(|(_, _, fixed, _)| {
                         carry.check_box_current(tr)?;
+                        if measure_offset("tick", || {
+                            carry.hoist.is_some_and(|h| {
+                                h.clock.offset_release && h.from.1 == h.to.1
+                            }) && holds_on(tr, a)
+                                .is_some_and(|v| v.phase == grips::CARRY && v.holds.len() == 1)
+                                && !carry_room::offset_free(
+                                    tr,
+                                    c,
+                                    carry,
+                                    places_at.get_or_insert_with(|| {
+                                        carry_room::places_at(tr, c, Some(&*points), now)
+                                    }),
+                                )
+                        }) {
+                            return Err(refusal(
+                                replica::edit::BURIES,
+                                "the offset lowering would touch a body",
+                            ));
+                        }
                         carry.descent_at(fixed, now)
                     });
                 // A deeper descent may reach a body below the originally
@@ -16215,4 +16251,21 @@ mod apart_tests {
         assert!(out_of_reach(&[below], hold_at(1_900_000)).is_ok());
         assert!(out_of_reach(&[below], hold_at(2_100_000)).is_err());
     }
+}
+
+fn measure_offset(tag: &str, mut test: impl FnMut() -> bool) -> bool {
+    static S: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    if S.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 90 {
+        let mut v = vec![];
+        let mut failed = false;
+        for _ in 0..31 {
+            let t = std::time::Instant::now();
+            failed = std::hint::black_box(test());
+            v.push(t.elapsed().as_nanos());
+        }
+        v.sort();
+        eprintln!("COST {tag} {} {} {failed}", v[15], v[29]);
+        return failed;
+    }
+    test()
 }

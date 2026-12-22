@@ -143,7 +143,7 @@ fn serve_env(w: &Seeded, socket: &Path, bucket: Option<&Path>, envs: &[(&str, &s
         std::thread::spawn(move || {
             for l in BufReader::new(pipe).lines().map_while(Result::ok) {
                 // `SERVED_ECHO=1` shows everything the served world prints (with `--nocapture`), to read a failure.
-                if l.starts_with("worldd: k18d-edit-stage ")
+                if l.starts_with("COST ") || l.starts_with("worldd: k18d-edit-stage ")
                     || std::env::var_os("SERVED_ECHO").is_some()
                 {
                     eprintln!("{l}");

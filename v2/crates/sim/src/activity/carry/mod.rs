@@ -361,6 +361,9 @@ pub struct LiftClock {
     /// The descent now targets a rest other than the original one.
     /// Its old landing judgment cannot authorize an emergency write.
     pub changed_rest: bool,
+    /// The release began beside its original position. A changed support
+    /// can restart the descent vertically above that same offset.
+    pub offset_release: bool,
     // A tilted recovery has no verified level lay to return to (#9359).
     // Preserve the admitted height only while its support stays put.
     tilted_top: Option<i64>,
@@ -3379,6 +3382,7 @@ impl Carry {
         let floor = self.low(from)?.min(self.low(to)?);
         self.hoist = Some(Hoist {
             clock: LiftClock {
+                offset_release: matches!(phase, Phase::Release(_)) && [dx, dz] != [0, 0],
                 ground: Some(rest.0.y),
                 tilted_top: {
                     let [_, x, _, z] = from.1.parts();
