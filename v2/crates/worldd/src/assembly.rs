@@ -2237,6 +2237,10 @@ type TryAt<'a> = dyn Fn([i64; 2], bool, &Tried) -> Option<Vec3> + 'a;
 /// A put's search, carried over ticks (#9186). In memory alone: after a restart it begins again and ends the same.
 #[derive(Debug)]
 struct Search {
+    audit: Option<Snapshot>,
+    audit_us: u64,
+    audit_n: u64,
+    audit_max: u64,
     sought: Sought,
     /// What it read as it began.
     reads: Option<Reads>,
@@ -6372,6 +6376,10 @@ impl Assembly {
         if !same {
             let spots = (tries.spots)(&sought);
             let search = Search {
+                audit: None,
+                audit_us: 0,
+                audit_n: 0,
+                audit_max: 0,
                 sought,
                 reads: reads(),
                 spots,
@@ -11459,5 +11467,146 @@ mod tests {
                 && i128::from(p.x - target.x).pow(2) + i128::from(p.z - target.z).pow(2)
                     <= i128::from(PUT_REACH).pow(2)
         );
+    }
+}
+
+type SpotBox = ([[i64; 2]; 4], [i64; 2]);
+#[derive(Debug)]
+struct Snapshot {
+    ground: u64,
+    boxes: Option<Vec<SpotBox>>,
+    seen: Option<Vec<SpotBox>>,
+    installed: Option<Vec<SpotBox>>,
+    rests: Vec<(Id, bool, usize, Vec<SpotBox>)>,
+    floors: Vec<Option<Vec<[[i128; 2]; 3]>>>,
+    grip: Vec<crate::held_way::Grip>,
+    apart: Vec<crate::held_way::Stands>,
+    load: sim::activity::carry::Load,
+    level: i64,
+    sizes: Vec<(replica::kinds::sizes::Size, bool)>,
+}
+
+impl Assembly {
+    pub(crate) fn inspect_search<'a>(
+        &mut self,
+        activity: Id,
+        now: Micros,
+        tree: &Tree,
+        ground: Id,
+        revision: u64,
+        fx: &dyn Fn() -> Option<&'a Fixed>,
+        installed: &dyn Fn() -> Option<&'a Fixed>,
+        load: sim::activity::carry::Load,
+        floor: i64,
+        feed: &Feed<Tree>,
+        carriers: &[(replica::kinds::sizes::Size, bool)],
+        surface: &dyn Fn(replica::kinds::sizes::Size) -> Option<&'a sim::mover::Surface>,
+    ) {
+        for (name, s) in [
+            ("stand", self.searches.get_mut(&activity)),
+            ("feed", self.feeds.get_mut(&activity)),
+        ] {
+            let Some(s) = s else { continue };
+            let at = s.sought.end.0;
+            let mid = [at.x, at.z];
+            let r = 11_000_000;
+            let project = |f: &Fixed| {
+                f.quads
+                    .iter()
+                    .copied()
+                    .zip(f.heights.iter().copied())
+                    .filter(|(q, _)| {
+                        (0..2).all(|i| {
+                            q.iter().any(|p| p[i] >= mid[i] - r)
+                                && q.iter().any(|p| p[i] <= mid[i] + r)
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let start = crate::measures::worked_us();
+            let boxes = fx().map(project);
+            let seen = fx().map(|f| project(&f.seen_from(floor)));
+            let a = crate::measures::worked_us();
+            let ins = installed().map(project);
+            let b = crate::measures::worked_us();
+            let rests = at_rest(tree, ground)
+                .into_iter()
+                .filter_map(|t| {
+                    let q = project(&t.boxes);
+                    (!q.is_empty()).then(|| (t.id, t.loose, filled(tree, t.id), q))
+                })
+                .collect();
+            let c = crate::measures::worked_us();
+            let mut classes = carriers.iter().map(|p| p.0).collect::<Vec<_>>();
+            classes.sort();
+            classes.dedup();
+            let floors = classes
+                .into_iter()
+                .map(|size| surface(size).map(|f| f.inspect_hold(mid, r)))
+                .collect();
+            let sample = Snapshot {
+                ground: revision,
+                boxes,
+                seen,
+                installed: ins,
+                rests,
+                floors,
+                grip: feed.grips.to_vec(),
+                apart: feed.apart.to_vec(),
+                load,
+                level: floor,
+                sizes: carriers.to_vec(),
+            };
+            let d = crate::measures::worked_us();
+            let changed = if let Some(old) = s.audit.replace(sample) {
+                let n = s.audit.as_ref().unwrap();
+                [
+                    old.ground != n.ground,
+                    old.boxes != n.boxes,
+                    old.seen != n.seen,
+                    old.installed != n.installed,
+                    old.rests != n.rests,
+                    old.floors != n.floors,
+                    old.grip != n.grip
+                        || old.apart != n.apart
+                        || old.load != n.load
+                        || old.level != n.level
+                        || old.sizes != n.sizes,
+                ]
+            } else {
+                [false; 7]
+            };
+            let total = crate::measures::worked_us() - start;
+            s.audit_us += total;
+            s.audit_n += 1;
+            s.audit_max = s.audit_max.max(total);
+            if changed.iter().any(|&v| v) || s.audit_n == 1 || s.audit_n % 100 == 0 {
+                eprintln!(
+                    "AUDIT {name} t={} step={} done={} delta={} cost={}/{}/{}/{} n={} avg={} max={} tris={}",
+                    now / 50_000,
+                    s.next,
+                    s.found.is_some(),
+                    changed
+                        .map(|v| if v { '1' } else { '0' })
+                        .iter()
+                        .collect::<String>(),
+                    a - start,
+                    b - a,
+                    c - b,
+                    d - c,
+                    s.audit_n,
+                    s.audit_us / s.audit_n,
+                    s.audit_max,
+                    s.audit
+                        .as_ref()
+                        .unwrap()
+                        .floors
+                        .iter()
+                        .flatten()
+                        .map(Vec::len)
+                        .sum::<usize>()
+                );
+            }
+        }
     }
 }

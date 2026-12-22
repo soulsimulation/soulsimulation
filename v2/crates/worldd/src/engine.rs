@@ -5221,6 +5221,26 @@ impl Engine {
                             Some(carry.place_from_node(p).map(|o| (m.body, o)))
                         })
                         .collect::<Result<_, _>>()?;
+                    if std::env::var_os("TRIAL_READS").is_some() {
+                        let sizes = carriers
+                            .iter()
+                            .map(|c| (body_class(bodies, c.body), bodies.carried(c.body)))
+                            .collect::<Vec<_>>();
+                        asm.inspect_search(
+                            activity,
+                            now,
+                            &tree,
+                            ground,
+                            town.versions.of(ground),
+                            &|| geometry(&tree).as_ref(),
+                            &|| installed_at(&tree).map(|v| &v.0),
+                            load,
+                            floor,
+                            &feed,
+                            &sizes,
+                            &|size| town.surfaces_for(size)?.get(&ground),
+                        );
+                    }
                     let put = asm.put(
                         &mut tree,
                         &self.activities,
