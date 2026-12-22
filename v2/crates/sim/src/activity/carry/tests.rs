@@ -4414,16 +4414,20 @@ mod on_its_own_floor {
         let clear = Fixed::new(vec![]);
         assert_eq!(board.descent_change(&clear).unwrap(), 0);
         let support = [[-M, -M], [M, -M], [M, M], [-M, M]];
-        let shelf = Fixed::with_heights(vec![support], vec![[UP, UP + 150_000]]);
+        // Absolute bands in the building, read from the upper floor.
+        let shelf = Fixed::on_floor(std::iter::once((support, [UP, UP + 150_000])), 0);
         let change = board.descent_at(&shelf, 50_000);
-        assert!(change.is_err());
+        assert_eq!(change.as_ref().unwrap_err().name, super::super::UNBALANCED);
         assert!(!board.adjust_descent(50_000, change));
         assert_eq!(board.hoist.unwrap().at, pose);
         assert!(board.descent_waiting());
         let (corners, band) = board.lowering_outline(pose, UP).unwrap();
         let [x, z] = corners[2];
         let post = [[x - 5000, z - 5000], [x, z - 5000], [x, z], [x - 5000, z]];
-        let block = Fixed::with_heights(vec![post], vec![[UP + band[1] - 5000, UP + band[1]]]);
+        let block = Fixed::on_floor(
+            std::iter::once((post, [UP + band[1] - 5000, UP + band[1]])),
+            0,
+        );
         assert!(board.descent_change(&block).is_err());
         let restored = board.descent_at(&clear, 100_000);
         assert!(board.adjust_descent(100_000, restored));
