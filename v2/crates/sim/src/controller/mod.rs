@@ -649,6 +649,12 @@ pub trait Joint {
     /// The crews of the tick that ends at `at`: each by its key, with its bodies. A body named by two crews is the
     /// first's.
     fn crews(&mut self, at: Micros) -> Vec<(Id, Vec<Id>)>;
+    /// #9422. The activity, leader and walk that generated this carrier's
+    /// standing order, while both original holders still have their ends.
+    fn carry_walk(&self, _body: Id, _order: Id) -> Option<(Id, Id, Id)> {
+        None
+    }
+
     /// An active leader can take a short way round a body with its crew before the walk
     /// input goes through the usual driver check, logging, mover and atomic admission.
     fn steer(
@@ -1226,6 +1232,10 @@ impl Controller {
     /// The body's input now.
     pub fn input(&self, body: Id) -> Option<&Input> {
         self.get(body).map(|s| &s.input)
+    }
+
+    pub(crate) fn steers(&self, body: Id, driver: Driver) -> bool {
+        self.get(body).is_some_and(|s| s.steers(driver).is_ok())
     }
 
     /// The body's claims (T9's view: who holds what).

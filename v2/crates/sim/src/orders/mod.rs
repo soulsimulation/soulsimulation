@@ -575,6 +575,36 @@ impl Orders {
         self.ended.get(&body).map(|(i, r)| (*i, r.as_str()))
     }
 
+    /// The fixed place the crew asked this carrier to keep, under this
+    /// exact live order. A heading can name the very same end offset.
+    pub(crate) fn fixed_place(
+        &self,
+        body: Id,
+        driver: Driver,
+        now: Micros,
+    ) -> Option<(Id, Id, [i64; 2])> {
+        let o = self.open.get(&body)?;
+        let order = &o.order;
+        let What::Follow {
+            leader,
+            at: Some(offset),
+            turn,
+            beside: None,
+            ..
+        } = order.what
+        else {
+            return None;
+        };
+        (!o.paused
+            && o.driver == driver
+            && order.body == body
+            && order.sequence == 0
+            && order.source.target == Some(Aim::Node(leader))
+            && order.expires > now
+            && turn.is_none_or(|(_, end)| end == offset))
+        .then_some((order.intent, leader, offset))
+    }
+
     /// The open order on `body`, if any.
     pub fn open(&self, body: Id) -> Option<&Order> {
         self.open.get(&body).map(|o| &o.order)
@@ -1429,6 +1459,13 @@ impl Orders {
     /// Hand the checked staged inputs to the controller and log those exact inputs under their original orders.
     pub fn finish(&mut self, c: &mut Controller, staged: &crate::host::Staged, now: Micros) {
         let _ = hand_on(staged, c);
+        self.log_inputs(staged, now);
+    }
+
+    /// Log a checked input only under its own standing order. The ordinary
+    /// batch is recorded before takes. A fixed follower whose input depended
+    /// on a walk is recorded once that walk has handed on its input.
+    pub(crate) fn log_inputs(&mut self, staged: &crate::host::Staged, now: Micros) {
         for (b, d, input) in &staged.controls {
             let Some(o) = self.open.get_mut(b) else {
                 continue;

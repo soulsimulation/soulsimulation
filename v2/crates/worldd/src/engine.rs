@@ -70,6 +70,7 @@ mod fit_room;
 mod holding_stance;
 mod lift_room;
 mod lowering;
+mod pace;
 pub(crate) mod tilt;
 use lowering::Departure;
 pub(crate) use lowering::LandingProof;
@@ -580,6 +581,7 @@ fn write_before_break(carry: &mut Carry, tree: &mut Tree, now: Micros) {
 /// until the engine's tick, which stops its carry by the same name as ever (`souls:carry-blocked`) from where the
 /// load is. A carry on its way down, or kept from a break-off, is no crew: it never steps.
 pub struct CarryJoint<'a> {
+    pub(crate) follows: Option<&'a BTreeMap<(Id, Id), crate::answers::CarryFollow>>,
     e: &'a mut Engine,
     live: &'a Tree,
     loads: BTreeMap<Id, (Id, Option<carry_room::Sweep>)>,
@@ -588,6 +590,10 @@ pub struct CarryJoint<'a> {
 }
 
 impl sim::controller::Joint for CarryJoint<'_> {
+    fn carry_walk(&self, body: Id, order: Id) -> Option<(Id, Id, Id)> {
+        self.pair_for(body, order)
+    }
+
     fn crews(&mut self, _: Micros) -> Vec<(Id, Vec<Id>)> {
         let e = &*self.e;
         // Sample before the first crew moves. Unprocessed and refused crews
@@ -847,6 +853,19 @@ impl sim::controller::Joint for CarryJoint<'_> {
         }
         if apart {
             return true;
+        }
+        if let Some(Ok(samples)) = &sample
+            && let Some(h) = pace::held_pair(
+                e.activities.members(key).unwrap_or_default().len(),
+                live,
+                carry,
+                ends,
+            )
+            && !pace::clear(live, controller, path, carry, *samples, h, &e.grips)
+        {
+            // Neither the load nor either foot takes this step. The
+            // original walk and follow keep their usual stall limits.
+            return false;
         }
         // Its ground's geometry is not read: nobody steps into what is not known. The engine's tick stops the carry.
         let Some((_, _, fixed, _)) = e.fixed.get(&carry.ground) else {
@@ -7635,6 +7654,7 @@ impl Engine {
             self.read_fixed(live, versions);
         }
         CarryJoint {
+            follows: None,
             e: self,
             live,
             loads: BTreeMap::new(),

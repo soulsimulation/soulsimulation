@@ -3415,7 +3415,8 @@ impl Bodies {
             }
             // A refusal of one body's input is the controller's and leaves the others going; its walk ends by name.
             // A skill that panics is ended by K11's wrapper in the runner (`unit-panicked`); the tick goes on.
-            let order_lines = crate::orders::step(self, at, world.map(|w| w.tree));
+            let (order_lines, followers) =
+                crate::orders::step(self, at, world.map(|w| w.tree), joint);
             self.wind_step(at);
             self.step_back_now();
             let mut planned = std::mem::take(&mut self.planned);
@@ -3435,9 +3436,13 @@ impl Bodies {
                     Some((id, b.pose, b.linear))
                 })
                 .collect();
-            let (mut wants, _) =
-                self.runner
-                    .tick_planned_jointly(&mut self.town, &planned, &mut *joint);
+            let (mut wants, _) = self.runner.tick_with_followers(
+                &mut self.town,
+                &planned,
+                &mut *joint,
+                &mut self.orders,
+                followers,
+            );
             for (id, pose, linear) in before {
                 let Some(b) = self.runner.controller.body(id) else {
                     self.motion_starts.remove(&id);
