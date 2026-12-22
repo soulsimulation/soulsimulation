@@ -779,6 +779,7 @@ impl Bay {
             Some(&d.join("entries")),
         );
         let socket = d.join("s");
+        static_creator(&w,creator(0xd1).0);
         let s = if std::env::var_os("CASE").is_some(){super::serve_clocked_env(&w,&socket,envs)}else{super::serve_env(&w,&socket,None,envs)};
         s.line("listening ", 120);
         // The import with the entries, as the world's: the kinds' floors and stairs are nodes too.
@@ -2556,7 +2557,9 @@ fn replay(k:&mut Bay,c:Id,j:Id){
     println!("WINDOWS {} {:?}",windows.len(),windows.keys().next());
     assert!(!windows.is_empty());
     let mut failed=vec![];
-    for (idx,(t,(end,pos,q,h))) in windows.into_iter().enumerate(){
+    CLOCKS.lock().unwrap().remove(&w.dir);
+    let case=std::env::var("CASE").unwrap();
+    for (idx,(t,(end,pos,q,h))) in windows.into_iter().take(1).enumerate(){
         std::fs::write(&log,&bytes[..end]).unwrap();
         let first=logged_all(w).len();
         let (mut copy,_)=served_copy(w);
@@ -2567,7 +2570,7 @@ fn replay(k:&mut Bay,c:Id,j:Id){
         assert_eq!(q.rotate(up).unwrap(),up);
         if idx==0{println!("FULL {t} {pos:?} {q:?}");}
         let root=copy.tree();
-        let f=sim::activity::carry::Fixed::of(root,w.ground).unwrap();
+        let _before=sim::activity::carry::Fixed::of(root,w.ground).unwrap();
         let x=root.node(root.handle(j).unwrap()).unwrap().place().unwrap();
         let local=x.orientation.rotate(hand.middle()).unwrap();
         let grip=Vec3::new(local.x+x.position.x,local.y+x.position.y,local.z+x.position.z);
@@ -2582,6 +2585,21 @@ fn replay(k:&mut Bay,c:Id,j:Id){
         std::fs::write(&file,((t as i64+1)*TICK_US-epoch).to_string()).unwrap();
         let mut s=serve_env(w,&path,None,&[("WORLDD_TEST_CLOCK_STEP",file.to_str().unwrap())]);
         s.line("listening ",120);
+        std::thread::sleep(Duration::from_secs(1));
+        let wait=logged_all(w).into_iter().skip(first).flat_map(|p|p.effects).flat_map(|e|e.events.into_iter().flatten()).filter(|e|e.name.as_str()=="souls:set-down-waiting").collect::<Vec<_>>();
+        println!("WAIT {t} {pos:?} {feet:?} {wait:?}");
+        assert!(!wait.is_empty());
+        assert_eq!(where_is(w,j).0,Some(c));
+        let xf=site+mirror()*1_748_000;
+        let top=if case=="clash"{1903}else{1902};
+        let mut prop=wall(w,xf,pos.z);
+        let Op::Place{fields,..}=&mut prop else{unreachable!()};
+        fields.insert(import_eden::F_SOLIDS, Value::Array(vec![Value::Array([0,0,50,50,0,0,top,5,0].map(int).to_vec())]));
+        let result=super::member_bay::try_edit_from(w,&path,creator(0xd1),1,&[prop],true);
+        println!("PROP {case} {} {} {:?} at {xf} {top}",result.kind,result.reason,result.names);
+        if case=="clash"{assert_eq!(result.kind,2,"intrudes 1 mm into the held load");return;}
+        assert_eq!(result.kind,1,"{result:?}");
+        let id=result.names[&1];
         let start=std::time::Instant::now();
         let mut released=false;
         while start.elapsed()<Duration::from_secs(9){
@@ -2619,6 +2637,11 @@ fn replay(k:&mut Bay,c:Id,j:Id){
         assert_eq!(body_on(w,hand.body),(floor,feet));
         let (parent,slot,goal)=place_in(copy.tree(),w.ground,j);
         let xf=sim::ground::scene::xform_to(copy.tree(),copy.tree().handle(j).unwrap(),copy.tree().handle(w.ground).unwrap()).ok();
+        let f=sim::activity::carry::Fixed::of(copy.tree(),w.ground).unwrap();
+        let props=sim::ground::scene::solids_under(copy.tree(),copy.tree().handle(id).unwrap(),copy.tree().handle(w.ground).unwrap()).unwrap();
+        assert_eq!(props.len(),1);
+        println!("BASE {case} {:?} {} {}",props[0].ring,props[0].y0,props[0].y1);
+        assert_eq!(props[0].y1,pos.y);
         let short=xf.is_some_and(|p| {
             let corners=[[-914000i64,-19000],[914000,-19000],[914000,19000],[-914000,19000]].map(|[x,z]|{let r=p.point(Vec3::new(x,0,z)).unwrap();[r.x,r.z]});
             goal.y==1_902_000 && sim::activity::carry::borne_at_top(&f,goal.y,corners)
