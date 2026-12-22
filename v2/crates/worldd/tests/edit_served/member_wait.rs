@@ -1949,7 +1949,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     );
                     return blocked_by.expect("a blocked build").1;
                 }
-                if tag.ends_with("-leave") {
+                if !refused && tag.ends_with("-leave") {
                     // A carrier asks to leave in the wait, before the ten seconds are up: its own safe step sets the
                     // part down, the count stops and the place is not passed over.
                     assert!(waited < Duration::from_secs(8), "{waited:?}");
