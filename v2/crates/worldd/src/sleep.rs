@@ -187,7 +187,7 @@ pub fn watch(
                 k+=1;
                 let enough=spell.look(still,next,t);
                 if k<=5 || enough {
-                    eprintln!("TRACE watch {k} published={} still={still} next={next:?} records={records} alarm={:?} sleep={enough}", quiet.published.load(std::sync::atomic::Ordering::SeqCst),spell.alarm);
+                    eprintln!("TRACE watch {k} now={t} published={} still={still} next={next:?} records={records} alarm={:?} sleep={enough}", quiet.published.load(std::sync::atomic::Ordering::SeqCst),spell.alarm);
                 }
                 quiet.observed.store(true,std::sync::atomic::Ordering::SeqCst);
                 if !enough {

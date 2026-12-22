@@ -13366,6 +13366,12 @@ pub fn start<S: Storage + 'static>(
                 if let Some(m) = &c.measures {
                     m.ticked(&ticker.stats);
                 }
+                if !thread_quiet.first.load(std::sync::atomic::Ordering::SeqCst) {
+                    eprintln!(
+                        "TRACE sky {:?}",
+                        c.sky.as_ref().and_then(|h| h.due.next_due())
+                    );
+                }
                 thread_quiet.set(c.still(), c.next_due(), c.records);
                 let Ok(due) = ticker.due() else { break };
                 let wait = due - pace.now();

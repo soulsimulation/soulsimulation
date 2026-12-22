@@ -3007,7 +3007,27 @@ fn a2_5487_a_world_its_alarm_started_sleeps_again_at_once() {
         OsStr::new("--world-name"),
         OsStr::new("5487a2"),
     ];
-    let mut w = serve_env(&dir, &socket, &args, &[]);
+    let phase: i64 = std::env::var("WORLDD_TEST_PHASE").unwrap().parse().unwrap();
+    let epoch = i64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_micros(),
+    )
+    .unwrap();
+    let offset = (phase * 1_000_000 - epoch).rem_euclid(3_600_000_000);
+    let step = d.join("clock-step");
+    std::fs::write(&step, offset.to_string()).unwrap();
+    println!(
+        "TRACE target epoch {} phase {phase}",
+        (epoch + offset) / 1_000_000
+    );
+    let mut w = serve_env(
+        &dir,
+        &socket,
+        &args,
+        &[("WORLDD_TEST_CLOCK_STEP", step.to_str().unwrap())],
+    );
     w.line("listening");
     let up = Instant::now();
     let status = ended_within(&mut w, Duration::from_secs(40));

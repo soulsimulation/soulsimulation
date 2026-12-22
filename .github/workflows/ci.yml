@@ -27,7 +27,7 @@ jobs:
       - name: Compare alarm starts and the first clock reading
         run: |
           set -eo pipefail
-          git diff HEAD^ HEAD -- crates/worldd > ../.local/readings.patch
+          git diff HEAD^^ HEAD -- crates/worldd > ../.local/readings.patch
           git -C ../.local/previous apply ../readings.patch
           export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/.local/target"
           rc=0
@@ -36,10 +36,10 @@ jobs:
             echo "TRIAL $ref clock guards"
             cargo test --locked -p worldd --bin worldd -- sleep::tests
             cargo test --locked -p worldd --test serve --no-run
-            for order in natural observer; do
+            for order in 3549 1800; do
               echo "TRIAL $ref $order"
               unset WORLDD_TRIAL_WATCH_FIRST
-              if [[ "$order" = observer ]]; then export WORLDD_TRIAL_WATCH_FIRST=1; fi
+              export WORLDD_TEST_PHASE=$order
               cargo test --locked -p worldd --test serve -- --exact --nocapture a2_5487_a_world_its_alarm_started_sleeps_again_at_once >"$GITHUB_WORKSPACE/.local/trial" 2>&1 || rc=1
               grep -E '^(TRACE |test result:|A2: asleep|not asleep within|thread )' "$GITHUB_WORKSPACE/.local/trial"
             done
