@@ -134,6 +134,9 @@
 // worldd's real clock (`Real`): the one place the process reads time.
 #![allow(clippy::disallowed_methods)]
 
+// #9369 is exercised against real prepared parts before #9360 enables retirement.
+#[cfg(test)]
+mod final_landing;
 mod support_facts;
 
 use crate::acts::{self, Acts};

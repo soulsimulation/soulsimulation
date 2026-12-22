@@ -84,6 +84,34 @@ mod route;
 pub mod steps;
 mod turning;
 
+/// A real near-final motion and its predicted transfer for checking the map in isolation.
+/// The test grants no holder exemption. It never applies this part or changes membership.
+#[cfg(test)]
+pub(crate) fn release_map_fixture() -> (replica::apply::Replica, Rules, Id, crate::assembly::Ready)
+{
+    let (mut e, mut tree, _, act) =
+        turning::support_tests::board_fixture(None, 400_000, 0, 0, true, false);
+    let key = act.target.unwrap();
+    let mut held = e.carries.remove(&key).unwrap();
+    let ground = held.ground;
+    let (_, end) = held
+        .release(&tree, 6_000_000, ground, None, "souls:carry-blocked")
+        .unwrap()
+        .unwrap();
+    assert!(!held.lower(&mut tree, end - 1, || unreachable!()).unwrap());
+    e.activities.next = tree.next();
+    e.prepare_landing(&tree, key, held, end).unwrap();
+    let mut ready = e.assembled().0.pop().unwrap();
+    ready.holders.clear();
+    let version = tree.next();
+    (
+        replica::apply::Replica::restored(e.header, tree, version),
+        e.rules,
+        ground,
+        ready,
+    )
+}
+
 type R<T> = Result<T, Refusal>;
 
 fn refusal(name: &'static str, detail: impl Into<String>) -> Refusal {
