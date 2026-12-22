@@ -6797,26 +6797,104 @@ impl Engine {
         } else {
             replica::edit::BURIES
         };
+        let named_places = places;
         let mut places: Vec<Option<[i64; 2]>> = Vec::new();
         if in_way.is_empty() && borne {
             places.push(None);
         }
+        let mut checked_offset = false;
+        let mut bends = BTreeMap::new();
         let asides = fixed
             .and_then(|f| {
+                // The leave can be judged before it has removed the old hand.
+                // A later retry sees the actual remaining assignments instead.
+                let mut held = holds_on(tree, activity);
+                if why == "souls:partner-left"
+                    && let Actor::Soul(id) = by.1
+                    && let Some(h) = &mut held
+                {
+                    let members = self.activities.everyone(activity)?;
+                    h.holds
+                        .retain(|x| !members.iter().any(|m| m.body == x.body && m.soul == id));
+                }
+                let start = carry
+                    .hoist
+                    .map(|h| h.at)
+                    .or_else(|| carry.track.last().map(|t| (t.1, t.2)))
+                    .or(from);
+                let selected = held
+                    .filter(|h| h.holds.len() == 1 && h.load == load && h.phase == grips::CARRY);
+                let Some((h, start)) = selected
+                    .zip(start)
+                    .filter(|(_, (_, q))| matches!(q.parts(), [_, 0, _, 0]))
+                else {
+                    return carry
+                        .clear_asides(here, &f, bodies, rests, PROBE_PLACES)
+                        .ok();
+                };
+                checked_offset = true;
+                let holder = self.offset_holder(tree, c, &carry, &h, start)?;
+                let check = |d: [i64; 2], q: &sim::activity::carry::Quad, band: [i64; 2]| {
+                    holder.leg([0, 0], d)
+                        && holder.can_lower(d, band[0] + carry.load.rest - carry.load.above)
+                        && rests(q, band)
+                };
+                let mut corner = |d: [i64; 2],
+                                  id: Id,
+                                  q: &sim::activity::carry::Quad,
+                                  band: [i64; 2]| {
+                    let p = beside_in(
+                        tree,
+                        c,
+                        (&Onto::with_places(ground, named_places), level),
+                        id,
+                    )?;
+                    let r = c.build(id)?.size.radius_mm() * 1000;
+                    let via =
+                        holder.corner(p, r, d, q, band[0] + carry.load.rest - carry.load.above)?;
+                    bends.insert(d, via);
+                    Some(via)
+                };
                 carry
-                    .clear_asides(here, &f, bodies, rests, PROBE_PLACES)
+                    .around_body(
+                        here,
+                        &f,
+                        bodies,
+                        check,
+                        PROBE_PLACES,
+                        &|d| holder.reaches(d),
+                        &mut corner,
+                    )
                     .ok()
             })
             .unwrap_or_default();
         places.extend(asides.into_iter().map(Some));
         let now = by.0;
         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();
+        let mut occupied = None;
         for place in places {
             carry.aside = place;
+            carry.bend = place.and_then(|d| bends.get(&d).copied());
+            if checked_offset && place.is_some() {
+                let mut plan = carry.planning_copy();
+                if !matches!(plan.release(tree, now, ground, here, why), Ok(Some(_)))
+                    || !carry_room::offset_free(
+                        tree,
+                        c,
+                        &plan,
+                        occupied.get_or_insert_with(|| {
+                            carry_room::places_at(tree, c, Some(&*points), now)
+                        }),
+                    )
+                {
+                    continue;
+                }
+            }
             let judged = self.judge_landing(tree, &carry, now, |p, t| {
                 p.release(t, now, ground, here, why).map(|_| ())
             });
             match judged {
+                Err(_) if carry.bend.is_some() => continue,
                 Ok(Judged::Clear) | Err(_) => {
                     if let Some(d) = place {
                         self.say_waiting(
@@ -6833,6 +6911,7 @@ impl Engine {
                 // Said once judged: where it goes down, or that nowhere is clear.
                 Ok(Judged::Pending) => {
                     carry.aside = None;
+                    carry.bend = None;
                     self.carries.insert(activity, carry);
                     self.kept.insert(activity, (why, here));
                     return None;
@@ -6841,6 +6920,7 @@ impl Engine {
             }
         }
         carry.aside = None;
+        carry.bend = None;
         if self.no_ground.insert(activity) {
             eprintln!(
                 "worldd: carry.no-clear-ground: {} stays where it is, unsupported: no ground below it or beside it \
@@ -7375,15 +7455,25 @@ impl Engine {
         activity: Id,
         h: &Holds,
     ) -> Vec<(Id, crate::assembly::Carrier)> {
+        let Some(ground) = self.crew_ground(tree, activity) else {
+            return Vec::new();
+        };
+        self.contact_carriers(tree, ground, activity, h, |b| slots.reach_of(b))
+    }
+    fn contact_carriers(
+        &self,
+        tree: &Tree,
+        ground: Id,
+        activity: Id,
+        h: &Holds,
+        reach: impl Fn(Id) -> i64,
+    ) -> Vec<(Id, crate::assembly::Carrier)> {
         let Some(at) = tree
             .handle(h.load)
             .and_then(|n| tree.node(n))
             .filter(|n| n.parent() == Some(activity))
             .and_then(|n| n.place())
         else {
-            return Vec::new();
-        };
-        let Some(ground) = self.crew_ground(tree, activity) else {
             return Vec::new();
         };
         let grips = tree
@@ -7414,7 +7504,7 @@ impl Engine {
                     },
                     body: hold.body,
                     feet: Vec3::ZERO,
-                    reach: slots.reach_of(hold.body),
+                    reach: reach(hold.body),
                     grip: Vec3::new(
                         at.position.x + g.x,
                         at.position.y + g.y,
@@ -8303,6 +8393,25 @@ impl Engine {
                     .ok_or_else(|| refusal("carry-geometry", "ground unavailable"))
                     .and_then(|(_, _, fixed, _)| {
                         carry.check_box_current(tr)?;
+                        if carry
+                            .hoist
+                            .is_some_and(|h| h.clock.offset_release && h.from.1 == h.to.1)
+                            && holds_on(tr, a)
+                                .is_some_and(|v| v.phase == grips::CARRY && v.holds.len() == 1)
+                            && !carry_room::offset_free(
+                                tr,
+                                c,
+                                carry,
+                                places_at.get_or_insert_with(|| {
+                                    carry_room::places_at(tr, c, Some(&*points), now)
+                                }),
+                            )
+                        {
+                            return Err(refusal(
+                                replica::edit::BURIES,
+                                "the offset lowering would touch a body",
+                            ));
+                        }
                         carry.descent_at(fixed, now)
                     });
                 // A deeper descent may reach a body below the originally
