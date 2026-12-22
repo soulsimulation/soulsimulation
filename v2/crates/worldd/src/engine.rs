@@ -6649,6 +6649,17 @@ impl Engine {
             .then_some(now - since)
     }
 
+    // The minute crossed, but clearance or a judgment still holds
+    // the pickup at its last sample. Never resume a forward lift.
+    fn waiting_at_pickup(&self, k: &Carry) -> bool {
+        k.back
+            && k.lifting()
+            && self
+                .kept
+                .get(&k.activity)
+                .is_some_and(|r| r.0 == LIFT_RETURN)
+    }
+
     /// #9219: ends carry `crew`'s begun lift, held for `why`: broken off as every break-off of the world is
     /// ([`Engine::kept_over`]), so its load goes down where it was taken up, never onto a body. While one stands there it
     /// is kept, the lift over, and goes down once that ground is clear.
@@ -7325,12 +7336,35 @@ impl Engine {
         // as it does while its transfer is pending above. A remaining
         // carrier keeps the original descent, never an offset release.
         let interrupted = matches!(departure, Departure::Forced(_))
-            && self
-                .carries
-                .get(&activity)
-                .and_then(|k| k.hoist)
-                .is_some_and(|h| h.phase == sim::activity::carry::Phase::Release(LIFT_RETURN));
+            && self.carries.get(&activity).is_some_and(|k| {
+                self.waiting_at_pickup(k)
+                    || k.hoist.is_some_and(|h| {
+                        h.phase == sim::activity::carry::Phase::Release(LIFT_RETURN)
+                    })
+            });
         if (supported.is_some() || interrupted) && !last {
+            if interrupted {
+                // A new judgment must account for the former carrier as
+                // a possible bystander. An old reply matches only its own
+                // request, including its exact holders and effects.
+                if let Some(probes) = self.probes.get_mut(&activity) {
+                    probes.retain(|p| {
+                        if p.fit.is_some() {
+                            return true;
+                        }
+                        if let Some(sent) = &p.pending {
+                            self.carry_ready.retain(|r| {
+                                r.activity != activity
+                                    || r.step != sent.step
+                                    || r.holders != sent.holders
+                                    || r.effects != sent.effects
+                            });
+                        }
+                        false
+                    });
+                }
+                self.no_break_off(activity);
+            }
             self.drop_grip(
                 tree,
                 activity,
@@ -8165,6 +8199,18 @@ impl Engine {
                 // #5067: a load on its way down keeps to its track, whoever has gone.
                 if carry.lowering() {
                     lower.push(*activity);
+                    continue;
+                }
+                // A surviving grip can keep an interrupted return while
+                // the site is blocked. Only recheck the original vertical
+                // track, never give a reduced crew a walking or lift order.
+                if self.waiting_at_pickup(carry)
+                    && self
+                        .activities
+                        .members(*activity)
+                        .is_some_and(|m| !m.is_empty())
+                {
+                    again.push(*activity);
                     continue;
                 }
                 let carriers = self

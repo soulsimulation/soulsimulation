@@ -343,9 +343,13 @@ const NOWHERE: Way = Way {
 };
 
 #[test]
+fn i9419_before_me_retire() {waits("member-wait-before-retire-lift-held",Some((Blocker::Lift,NOWHERE)));}
+#[test]
 fn i9419_before_me_last() {waits("member-wait-before-last-lift-held",Some((Blocker::Lift,NOWHERE)));}
 #[test]
 fn i9419_before_me_gone() {waits("member-wait-before-gone-lift-held",Some((Blocker::Lift,NOWHERE)));}
+#[test]
+fn i9419_before_sh_retire() {waits("shade-before-retire-lift-held",Some((Blocker::Lift,NOWHERE)));}
 #[test]
 fn i9419_before_sh_last() {waits("shade-before-last-lift-held",Some((Blocker::Lift,NOWHERE)));}
 #[test]

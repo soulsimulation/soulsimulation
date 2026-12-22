@@ -349,7 +349,8 @@ impl Engine {
                 .carries
                 .get(&a)
                 .or_else(|| self.carry_landings.get(&a).map(|r| &r.0))?;
-            (k.hoist?.phase == sim::activity::carry::Phase::Release(LIFT_RETURN)
+            ((self.waiting_at_pickup(k)
+                || k.hoist?.phase == sim::activity::carry::Phase::Release(LIFT_RETURN))
                 && p.current(self, t, c, k))
             .then_some((a, member.body))
         })

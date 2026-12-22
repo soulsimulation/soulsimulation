@@ -223,7 +223,11 @@ impl Engine {
         let contacts = self.contact_carriers(live, carry.ground, a, &holds, |body| {
             c.build(body).map_or(i64::MIN, sim::slots::standing_reach)
         });
-        if contacts.len() != holds.holds.len() {
+        if contacts.len() != holds.holds.len()
+            || !self.activities.members(a).is_some_and(|m| {
+                m.len() == holds.holds.len() && m.iter().all(|b| holds.of(b.body).is_some())
+            })
+        {
             return Err(missing_grip());
         }
         for (_, mut hand) in contacts {
@@ -799,25 +803,159 @@ mod tests {
         (e, tree, c, act, carry)
     }
 
+    #[test]
+    fn i9419_a_second_holder_cannot_acquire_another_holders_contact() {
+        use super::super::turning::support_tests::humanoid;
+        let (e, tree, mut c, _, mut carry) = interrupted_pickup();
+        let a = carry.activity;
+        let at = 6_000_000;
+        let g = holds_on(&tree, a).unwrap();
+        let h = carry.hoist.as_mut().unwrap();
+        h.at = h.from;
+        carry
+            .release(&tree, at, carry.ground, None, LIFT_RETURN)
+            .unwrap();
+        let closer = |c: &mut Controller, i: usize| {
+            let b = g.holds[i].body;
+            let mut m = *c.body(b).unwrap();
+            let build = c.build(b).unwrap();
+            let x = m.pose.position.x;
+            m.pose.position.x = x - x.signum() * 100_000;
+            c.remove(b);
+            c.add_built(humanoid(), m, build).unwrap();
+        };
+        closer(&mut c, 0);
+        let original = e.pickup_blockers(&tree, &carry, &c, at, 0).unwrap();
+        assert_eq!(original, [g.holds[0].body]);
+        closer(&mut c, 1);
+        let mut current = e.pickup_blockers(&tree, &carry, &c, at, 0).unwrap();
+        current.retain(|b| !original.contains(b));
+        assert_eq!(current, [g.holds[1].body]);
+    }
 
     #[test]
-    fn i9419_loss() {
-      for prepared in [false,true]{
-        let (mut e,mut tree,mut c,act,mut carry)=interrupted_pickup();
-        let at=6_000_000;
-        let a=carry.activity;
-        let (_,end)=carry.release(&tree,at,carry.ground,None,LIFT_RETURN).unwrap().unwrap();
-        let pending=if prepared {
-            e.prepare_landing(&tree,a,carry,end).unwrap();
-            e.assembled().0.pop()
-        }else{e.carries.insert(a,carry);None};
-        let m=e.activities.members(a).unwrap()[0].clone();
-        e.carrier_leaves(&c,&mut tree,a,m.body,at,(act.id,m.soul),Departure::Forced(None)).unwrap();
-        e.leave_carrier(&mut tree,&mut c,Ask{soul:m.soul,intent:act.id,at},m.body,a).unwrap();
-        if let Some(p)=pending {assert!(e.landing_changed(&tree,&p,None));}
-        eprintln!("CHECK loss {prepared} live {:?} held {:?} carry {:?}",e.activities.members(a).map(|m|m.len()),holds_on(&tree,a).map(|h|(h.phase,h.holds.len())),e.carries.get(&a).map(|k|(k.lowering(),e.pickup_blockers(&tree,k,&c,end,0))));
-      }
+    fn i9419_a_real_loss_drops_only_that_hand_before_or_during_transfer() {
+        enum Loss {
+            AtSource,
+            AboveSource,
+            Lowering,
+            Prepared,
+        }
+        for when in [
+            Loss::AtSource,
+            Loss::AboveSource,
+            Loss::Lowering,
+            Loss::Prepared,
+        ] {
+            let (mut e, mut tree, mut c, act, mut carry) = interrupted_pickup();
+            let a = carry.activity;
+            let at = 6_000_000;
+            let mut end = at;
+            let waiting = matches!(when, Loss::AtSource | Loss::AboveSource);
+            let prepared = matches!(when, Loss::Prepared);
+            e.judges = true;
+            if matches!(when, Loss::AtSource) {
+                let h = carry.hoist.as_mut().unwrap();
+                h.at = h.from;
+            }
+            let pose = carry.hoist.unwrap().at;
+            if !waiting {
+                end = carry
+                    .release(&tree, at, carry.ground, None, LIFT_RETURN)
+                    .unwrap()
+                    .unwrap()
+                    .1;
+            }
+            let pending = if prepared {
+                e.prepare_landing(&tree, a, carry, end).unwrap();
+                Some(e.assembled().0.pop().unwrap())
+            } else if waiting {
+                e.carries.insert(a, carry);
+                e.end_lift(&c, &mut tree, a, at);
+                assert!(e.waiting_at_pickup(&e.carries[&a]));
+                Some(e.assembled().0.pop().unwrap())
+            } else {
+                e.carries.insert(a, carry);
+                None
+            };
+            let first = holds_on(&tree, a).unwrap();
+            let m = e.activities.members(a).unwrap()[0].clone();
+            let now = if prepared { end } else { at + 50_000 };
+            e.carrier_leaves(
+                &c,
+                &mut tree,
+                a,
+                m.body,
+                now,
+                (act.id, m.soul),
+                Departure::Forced(None),
+            )
+            .unwrap();
+            e.leave_carrier(
+                &mut tree,
+                &mut c,
+                Ask {
+                    soul: m.soul,
+                    intent: act.id,
+                    at: now,
+                },
+                m.body,
+                a,
+            )
+            .unwrap();
+            let remaining = holds_on(&tree, a).unwrap();
+            assert_eq!(remaining.holds, first.holds[1..]);
+            assert_eq!(remaining.since, now);
+            if let Some(p) = pending {
+                if waiting {
+                    assert_eq!(e.carries[&a].hoist.unwrap().at, pose);
+                    assert!(!e.probe_out(a));
+                    e.end_lift(&c, &mut tree, a, now);
+                    let fresh = e.assembled().0.pop().unwrap();
+                    assert_eq!(fresh.holders, [remaining.holds[0].body]);
+                    e.probe_answered(&p, Some(Ok(())), None, now);
+                    assert!(e.probe_out(a));
+                    e.probe_answered(&fresh, Some(Ok(())), None, now);
+                    e.end_lift(&c, &mut tree, a, now + 50_000);
+                    let h = e.carries[&a].hoist.unwrap();
+                    assert_eq!(h.at, pose);
+                    assert_eq!(h.to.0, Vec3::ZERO);
+                    end = h.t1;
+                } else {
+                    assert!(e.landing_changed(&tree, &p, None));
+                }
+            }
+            let k = &e.carries[&a];
+            assert!(k.lowering());
+            assert!(e.pickup_blockers(&tree, k, &c, end, 0).unwrap().is_empty());
+        }
     }
+
+    #[test]
+    fn i9419_a_changed_hand_invalidates_the_old_release() {
+        let (mut e, mut tree, c, _, mut carry) = interrupted_pickup();
+        let a = carry.activity;
+        let (_, end) = carry
+            .release(&tree, 6_000_000, carry.ground, None, LIFT_RETURN)
+            .unwrap()
+            .unwrap();
+        e.prepare_landing(&tree, a, carry, end).unwrap();
+        let ready = e.assembled().0.pop().unwrap();
+        let mut hands = holds_on(&tree, a).unwrap();
+        hands.holds[0].hands[0].x += 1000;
+        e.activities.next = tree.next();
+        e.activities
+            .carry_grips(&mut tree, a, &hands, (end, Actor::World, Cause::World))
+            .unwrap();
+        assert!(e.landing_changed(&tree, &ready, None));
+        assert!(!e.same_landing(&ready));
+        let held = e.carries.remove(&a).unwrap();
+        e.prepare_landing(&tree, a, held, end + 50_000).unwrap();
+        let fresh = e.assembled().0.pop().unwrap();
+        assert_eq!(release_hands(&fresh.effects, a).unwrap().holds, hands.holds);
+        assert!(!e.fit_landing_occupied(&tree, &fresh, Some(&c), end + 50_000));
+    }
+
     #[test]
     fn i9419_a_clear_return_checks_motion_and_the_last_moment_of_transfer() {
         use super::super::turning::support_tests::humanoid;
