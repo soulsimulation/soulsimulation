@@ -1059,6 +1059,7 @@ fn working_crew() -> (World, Id) {
         &mut walks,
         &mut BTreeMap::new(),
         |_, _| false,
+        |_| true,
         &Default::default(),
     );
     std::mem::swap(&mut b.runner.controller, &mut w.controller);
@@ -1564,6 +1565,7 @@ fn working_crew_stops_only_the_joined_walk_and_names_the_obstruction() {
         &mut todo,
         &mut joins,
         |_, _| false,
+        |_| true,
         &walking,
     );
     let face = sim::activity::carry::yaw_toward([0, 1_000_000]).unwrap();

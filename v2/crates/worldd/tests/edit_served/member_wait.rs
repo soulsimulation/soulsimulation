@@ -343,6 +343,48 @@ const NOWHERE: Way = Way {
 };
 
 #[test]
+fn i9356_a_carrier_retires_during_the_pending_leaves_descent() {
+    waits("member-leave-retire", None);
+}
+
+#[test]
+fn i9356_the_landing_checks_the_changed_support_during_descent() {
+    waits("member-leave-support", None);
+}
+
+#[test]
+fn i9356_a_restart_partway_down_keeps_the_joined_leave() {
+    waits("member-leave-halfway", None);
+}
+
+#[test]
+fn i9356_a_cancelled_leave_cannot_order_a_later_rest() {
+    waits("member-leave-cancel", None);
+}
+
+#[test]
+fn i9356_a_restart_obeys_the_departing_carriers_expiry() {
+    waits("member-leave-restart-expire", None);
+}
+
+#[test]
+fn i9356_a_leave_expires_under_the_original_crossing() {
+    waits("member-leave-expire", None);
+}
+
+/// A low crossing beam bears one end only. Both hands stay with the
+/// original crew until the ground is clear and the load has been released.
+#[test]
+fn i9356_a_pending_leave_rechecks_the_ground_without_walking() {
+    waits("member-leave-crossing", None);
+}
+
+#[test]
+fn i9356_a_second_leave_does_not_release_the_first_grip() {
+    waits("member-leave-twice", None);
+}
+
+#[test]
 fn i9419_retiring_a_holder_releases_only_the_survivor() {
     waits(
         "member-wait-clears-retire-lift-held",
@@ -403,6 +445,13 @@ fn i9419_the_source_clears_on_the_minute_tick() {
 #[test]
 fn a_lift_a_body_holds_for_a_minute_is_ended_and_another_place_worked() {
     waits("member-wait-lift-held", Some((Blocker::Lift, NOWHERE)));
+}
+
+/// #9356. A carrier asks to leave after somebody has stopped a lift.
+/// Its original request must survive until the held load reaches a safe rest.
+#[test]
+fn i9356_a_departure_while_a_body_holds_the_lift() {
+    waits("member-leave-lift-held", Some((Blocker::Lift, NOWHERE)));
 }
 
 /// #9219 on a plan that is no rack: the shade's cloth, with no other place to work.
@@ -874,6 +923,387 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     };
     assert_eq!(looked(served_copy(&w).0.tree()), None);
 
+    if matches!(
+        tag,
+        "member-leave-crossing"
+            | "member-leave-twice"
+            | "member-leave-restart-expire"
+            | "member-leave-retire"
+            | "member-leave-support"
+            | "member-leave-halfway"
+            | "member-leave-expire"
+            | "member-leave-cancel"
+    ) {
+        use super::member_bay::edit_from;
+        use sim::activity::carry::grips;
+        use worldd::engine::steps::pending_member_leave_answers;
+        let start = world_tick(&w);
+        let (child, held) = loop {
+            pass(&w, Duration::from_millis(50));
+            assert!(world_since(&w, start) < Duration::from_secs(40));
+            if let (Some(child), Some(_), _) = where_is(&w, stock)
+                && let Some(h) = worldd::engine::holds_on(served_copy(&w).0.tree(), child)
+                && h.phase == grips::CARRY
+            {
+                break (child, h);
+            }
+        };
+        let feet = || {
+            held.holds
+                .iter()
+                .map(|h| body_at(&w, h.body))
+                .collect::<Vec<_>>()
+        };
+        let mut beam = ground(open, *dx + 350, joist_z);
+        let Op::Place { at, name, .. } = &mut beam else {
+            unreachable!()
+        };
+        *name = 1;
+        at.orientation = Quat::from_yaw_mdeg(90_000).unwrap();
+        let crossing = edit_from(&w, &socket, author, 20_000, &[beam], true)[&1];
+        let k = bodies.iter().position(|b| held.of(*b).is_some()).unwrap();
+        let before = logged_all(&w).len();
+        let expires = tag == "member-leave-expire";
+        let cancel = tag == "member-leave-cancel";
+        let reboot = tag == "member-leave-restart-expire";
+        let ask = |hand: &mut Hand, replace: bool| {
+            hand.sequence += 1;
+            let request = Intent {
+                actor: Actor::Soul(hand.soul),
+                verb: Name::new(if replace {
+                    "souls:cancel"
+                } else {
+                    "activity:leave"
+                })
+                .unwrap(),
+                target: (!replace).then_some(Target::Node(parent)),
+                parameters: BTreeMap::new(),
+                sequence: hand.sequence,
+                basis: basis(hand.lineage, 0),
+                expiry: world_tick(&w) * TICK_US
+                    + if expires {
+                        3_000_000
+                    } else if reboot {
+                        8_000_000
+                    } else {
+                        120_000_000
+                    },
+                resources: Vec::new(),
+                fallbacks: Vec::new(),
+                replaces: replace.then_some(hand.sequence - 1),
+                body: None,
+                reflex: false,
+            };
+            let bytes = encode(&request.to_value()).unwrap();
+            hand.s
+                .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+                .unwrap();
+            hand.s.write_all(&bytes).unwrap();
+            clock_sent(&hand.s, hand.clock.as_ref(), hand.soul, request.sequence);
+        };
+        ask(&mut crew[k], false);
+        pass(&w, Duration::from_secs(1));
+        let pending = || pending_member_leave_answers(served_copy(&w).0.tree());
+        let [first]: [_; 1] = pending().try_into().unwrap();
+        assert_eq!(first.body, bodies[k]);
+        let original = feet();
+        let bytes = encode(&first.request.to_value()).unwrap();
+        let repeat = |s: &mut UnixStream| {
+            s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+                .unwrap();
+            s.write_all(&bytes).unwrap();
+        };
+        let terminals = |id: Id| {
+            logged_all(&w).iter()
+                .filter_map(|p| p.rest.get(&answers::ANSWERED))
+                .filter_map(|v| match v {
+                    Value::Array(a) => Some(a),
+                    _ => None,
+                })
+                .flatten()
+                .filter(|r| {
+                    matches!(r,Value::Map(m)
+                        if m.get(&3)==Some(&id.to_value())
+                        && matches!(m.get(&4),Some(Value::Bytes(bytes)) if !answers::is_progress(bytes)))
+                })
+                .count()
+        };
+        if reboot {
+            let tick = world_tick(&w);
+            let soul = crew[k].soul;
+            drop((opener, crew, stranger_hand, server));
+            CLOCKS.lock().unwrap().remove(&w.dir);
+            CLOCKED.lock().unwrap().remove(&socket);
+            let mut resumed = super::deck_kinds::member_part::restart_on_time(&w, tick);
+            resumed.line("listening ", 120);
+            let mut hand = Hand::new(&w.dir.with_file_name("r"), &w, soul);
+            hand.s
+                .set_read_timeout(Some(Duration::from_secs(15)))
+                .unwrap();
+            repeat(&mut hand.s);
+            let progress = socket_answer(&mut hand.s);
+            assert_eq!(progress.kind, 3, "{progress:?}");
+            assert_eq!(pending(), vec![first.clone()]);
+            let ended = socket_end(&mut hand.s);
+            assert_eq!(ended.reason, "intent.expired", "{ended:?}");
+            repeat(&mut hand.s);
+            assert_eq!(socket_end(&mut hand.s).reason, "intent.expired");
+            resumed.child.kill().unwrap();
+            resumed.child.wait().unwrap();
+            assert!(pending().is_empty());
+            let copy = served_copy(&w).0;
+            assert!(joined(copy.tree()).iter().any(|m| m.body == bodies[k]));
+            assert_eq!(terminals(first.intent), 1);
+            replayed_state(&w, &copy);
+            return NOWHERE;
+        }
+        if expires || cancel {
+            if cancel {
+                let mut other = Hand::new(&socket, &w, crew[k].soul);
+                other.sequence = crew[k].sequence;
+                ask(&mut other, true);
+                let stopped = socket_end(&mut other.s);
+                assert_eq!(stopped.kind, 1, "{stopped:?}");
+                crew[k].sequence = other.sequence;
+            }
+            pass(&w, Duration::from_secs(4));
+            assert!(pending().is_empty(), "{tag} still held");
+            let ended = socket_end(&mut crew[k].s);
+            assert_eq!(ended.kind, 2, "{ended:?}");
+            eprintln!("CHECK {tag} first refusal {ended:?}");
+            if expires {
+                assert_eq!(ended.reason, "intent.expired");
+                // A duplicate has the original sequence. Let the clock
+                // wait for this second frame before advancing past it.
+                let hand = &mut crew[k];
+                hand.s
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                repeat(&mut hand.s);
+                clock_sent(&hand.s, hand.clock.as_ref(), hand.soul, hand.sequence);
+                pass(&w, Duration::from_millis(250));
+                assert_eq!(socket_end(&mut crew[k].s).reason, ended.reason);
+            }
+            assert!(
+                joined(served_copy(&w).0.tree())
+                    .iter()
+                    .any(|m| m.body == bodies[k])
+            );
+            eprintln!(
+                "CHECK {tag} ended {ended:?} wait {:?}",
+                looked(served_copy(&w).0.tree())
+            );
+            assert!(
+                looked(served_copy(&w).0.tree())
+                    .is_none_or(|r| r.name != sim::activity::carry::UNBALANCED)
+            );
+            edit_from(
+                &w,
+                &socket,
+                author,
+                20_150,
+                &[Op::Remove {
+                    node: Ref::Node(crossing),
+                }],
+                true,
+            );
+            pass(&w, Duration::from_secs(3));
+            assert!(pending().is_empty());
+            let copy = served_copy(&w).0;
+            assert!(joined(copy.tree()).iter().any(|m| m.body == bodies[k]));
+            assert_eq!(terminals(first.intent), 1);
+            crew[k].send("activity:leave", parent, BTreeMap::new());
+            pass(&w, Duration::from_secs(3));
+            let fresh = socket_end(&mut crew[k].s);
+            assert_eq!(fresh.kind, 1, "{fresh:?}");
+            assert!(
+                !joined(served_copy(&w).0.tree())
+                    .iter()
+                    .any(|m| m.body == bodies[k])
+            );
+            assert_eq!(terminals(first.intent), 1);
+            let copy = served_copy(&w).0;
+            replayed_state(&w, &copy);
+            return NOWHERE;
+        }
+        let count = if tag == "member-leave-twice" {
+            crew[k].send("activity:leave", parent, BTreeMap::new());
+            2
+        } else {
+            1
+        };
+        for _ in 0..11 {
+            pass(&w, Duration::from_secs(1));
+            let copy = served_copy(&w).0;
+            let t = copy.tree();
+            let waiting = pending_member_leave_answers(t);
+            assert_eq!(waiting.len(), count);
+            assert!(waiting.contains(&first));
+            assert_eq!(feet(), original);
+            assert_eq!(worldd::engine::holds_on(t, child).unwrap(), held);
+            for h in &held.holds {
+                assert!(joined(t).iter().any(|m| m.body == h.body));
+                let hands = sim::slots::hands::on_load(t, h.body).unwrap();
+                assert_eq!(
+                    (hands.activity, hands.load, hands.hands),
+                    (child, stock, h.needs())
+                );
+            }
+        }
+        let reason = looked(served_copy(&w).0.tree()).unwrap();
+        eprintln!("CHECK {tag} wait {reason:?}");
+        assert_eq!(reason.name, sim::activity::carry::UNBALANCED);
+        let ids = pending();
+        edit_from(
+            &w,
+            &socket,
+            author,
+            20_150,
+            &[Op::Remove {
+                node: Ref::Node(crossing),
+            }],
+            true,
+        );
+        let mut retired = None;
+        let mut support = None;
+        if matches!(
+            tag,
+            "member-leave-retire" | "member-leave-support" | "member-leave-halfway"
+        ) {
+            let height = || {
+                let copy = served_copy(&w).0;
+                let tree = copy.tree();
+                tree.node(tree.handle(child).unwrap())
+                    .unwrap()
+                    .place()
+                    .unwrap()
+                    .position
+                    .y
+            };
+            let top = height();
+            let start = world_tick(&w);
+            while height() > top * 3 / 4 {
+                assert!(world_since(&w, start) < Duration::from_secs(6));
+                pass(&w, Duration::from_millis(50));
+            }
+            let halfway = height();
+            eprintln!("CHECK {tag} held {top} now {halfway}");
+            assert!(halfway > top / 3);
+            assert_eq!(pending(), vec![first.clone()]);
+            assert_eq!(where_is(&w, stock).0, Some(child));
+            if tag == "member-leave-halfway" {
+                let tick = world_tick(&w);
+                let soul = crew[k].soul;
+                drop((opener, crew, stranger_hand, server));
+                CLOCKS.lock().unwrap().remove(&w.dir);
+                CLOCKED.lock().unwrap().remove(&socket);
+                let mut resumed = super::deck_kinds::member_part::restart_on_time(&w, tick);
+                resumed.line("listening ", 120);
+                let mut hand = Hand::new(&w.dir.with_file_name("r"), &w, soul);
+                hand.s
+                    .set_read_timeout(Some(Duration::from_secs(12)))
+                    .unwrap();
+                repeat(&mut hand.s);
+                let reply = socket_end(&mut hand.s);
+                assert_eq!(reply.kind, 1, "{reply:?}");
+                resumed.child.kill().unwrap();
+                resumed.child.wait().unwrap();
+                assert!(pending().is_empty());
+                assert_eq!(terminals(first.intent), 1);
+                let copy = served_copy(&w).0;
+                assert!(!joined(copy.tree()).iter().any(|m| m.body == bodies[k]));
+                assert_eq!(where_is(&w, stock).0, Some(w.ground));
+                replayed_state(&w, &copy);
+                return NOWHERE;
+            }
+            if tag == "member-leave-retire" {
+                let other = bodies
+                    .iter()
+                    .position(|b| *b != bodies[k] && held.of(*b).is_some())
+                    .unwrap();
+                retired = Some(bodies[other]);
+                crew[other].send_to(answers::LEAVE, None, BTreeMap::new());
+                let lost = socket_end(&mut crew[other].s);
+                assert_eq!(lost.kind, 1, "{lost:?}");
+                assert!(
+                    !joined(served_copy(&w).0.tree())
+                        .iter()
+                        .any(|m| m.body == bodies[other])
+                );
+            } else {
+                let mut base = ground(open, *dx, joist_z);
+                let Op::Place { name, at, .. } = &mut base else {
+                    unreachable!()
+                };
+                *name = 1;
+                at.orientation = Quat::from_yaw_mdeg(*yaw).unwrap();
+                support = Some(edit_from(&w, &socket, author, 20_250, &[base], true)[&1]);
+            }
+        }
+        let changed = world_tick(&w);
+        while !pending().is_empty() {
+            assert!(world_since(&w, changed) < Duration::from_secs(10));
+            pass(&w, Duration::from_millis(100));
+        }
+        assert_eq!(where_is(&w, stock).0, Some(w.ground));
+        if let Some(base) = support {
+            use sim::activity::carry::{Fixed, borne_at_top};
+            use sim::ground::scene::solids_under;
+            let copy = served_copy(&w).0;
+            let tree = copy.tree();
+            let actual = |id| {
+                let solids = solids_under(
+                    tree,
+                    tree.handle(id).unwrap(),
+                    tree.handle(w.ground).unwrap(),
+                )
+                .unwrap();
+                assert_eq!(solids.len(), 1);
+                solids.into_iter().next().unwrap()
+            };
+            let (bottom, top) = (actual(base), actual(stock));
+            eprintln!("CHECK joist base {bottom:?} landing {top:?}");
+            assert_eq!(bottom.y0, 0);
+            assert_eq!(bottom.y1, top.y0);
+            assert_eq!(bottom.y1 - bottom.y0, top.y1 - top.y0);
+            let fixed = Fixed::with_heights(vec![bottom.ring], vec![[bottom.y0, bottom.y1]]);
+            assert!(borne_at_top(&fixed, top.y0, top.ring));
+        }
+        for _ in 0..count {
+            let got = socket_end(&mut crew[k].s);
+            assert_eq!(got.kind, 1, "{got:?}");
+        }
+        pass(&w, Duration::from_millis(250));
+        let rows = logged_all(&w);
+        for ask in ids {
+            assert_eq!(terminals(ask.intent), 1);
+        }
+        let events = || {
+            rows[before..]
+                .iter()
+                .flat_map(|p| &p.effects)
+                .filter(|e| e.envelope.node == child)
+                .flat_map(|e| e.events.iter().flatten())
+        };
+        assert!(!events().any(|e| e.name.as_str() == "souls:member-step"
+            && e.fields.get(&3) == Some(&Value::Text(Name::new("souls:walk").unwrap()))));
+        assert_eq!(
+            rows[before..]
+                .iter()
+                .flat_map(|p| &p.effects)
+                .filter(
+                    |e| e.envelope.node == child && e.envelope.actor == Actor::Soul(crew[k].soul)
+                )
+                .flat_map(|e| e.events.iter().flatten())
+                .filter(|e| e.name.as_str() == "souls:activity-left")
+                .count(),
+            1
+        );
+        let copy = served_copy(&w).0;
+        assert!(!joined(copy.tree()).iter().any(|m| m.body == bodies[k]));
+        replayed_after_retire(&w, &copy, retired);
+        return NOWHERE;
+    }
     if blocker == Some(Blocker::Pickup) && (own || shade) && !holds {
         if shade {
             stranger_hand.send("activity:join", parent, BTreeMap::new());
@@ -1004,6 +1434,96 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
         let stands = body_at(&w, stranger);
         eprintln!("{tag}: held at {held_at} by one at {stands:?}");
         let off = point(-10_000_000, -2_000_000);
+        if tag == "member-leave-lift-held" {
+            use sim::activity::carry::grips;
+            use worldd::engine::steps::pending_member_leave_answers;
+            let child = where_is(&w, stock).0.unwrap();
+            let held = worldd::engine::holds_on(served_copy(&w).0.tree(), child).unwrap();
+            assert_eq!(held.phase, grips::LIFT);
+            assert_eq!(held.load, stock);
+            let k = bodies.iter().position(|id| held.of(*id).is_some()).unwrap();
+            crew[k].send("activity:leave", parent, BTreeMap::new());
+            let mut pending = None;
+            let asked = world_tick(&w);
+            loop {
+                let elapsed = world_since(&w, asked);
+                assert!(elapsed < Duration::from_secs(85));
+                if elapsed == Duration::from_secs(65) {
+                    assert_eq!(body_at(&w, stranger), stands);
+                    assert_eq!(said_on(&w, parent).unwrap().name, "member.lift-held");
+                    assert!(said("souls:set-down").is_empty());
+                    stranger_hand.walk_to(w.ground, off);
+                }
+                pass(
+                    &w,
+                    Duration::from_millis(if elapsed < Duration::from_secs(65) {
+                        250
+                    } else {
+                        50
+                    }),
+                );
+                let (copy, _) = served_copy(&w);
+                let tree = copy.tree();
+                let (owner, slot, _) = place_in(tree, w.ground, stock);
+                if owner != Some(child) {
+                    assert!(elapsed >= Duration::from_secs(65));
+                    assert_ne!(body_at(&w, stranger), stands);
+                    assert_eq!((owner, slot), (Some(w.ground), None));
+                    let n = tree.node(tree.handle(stock).unwrap()).unwrap();
+                    assert_eq!(
+                        n.kind().as_str().split('@').next(),
+                        Some("mars:two_by_four")
+                    );
+                    let p = n.place().unwrap();
+                    let at = body_at(&w, stranger);
+                    let v = at
+                        .minus(p.position)
+                        .and_then(|d| p.orientation.unrotate(d))
+                        .unwrap();
+                    let [_, x, _, z] = p.orientation.parts();
+                    assert_eq!((x, z), (0, 0));
+                    // The complete horizontal footprint of the 1829 by 38 mm joist.
+                    let dx = (v.x.abs() - 914_500).max(0);
+                    let dz = (v.z.abs() - 19_000).max(0);
+                    let gap = (dx * dx + dz * dz).isqrt();
+                    eprintln!(
+                        "CHECK release {:?} local {v:?} gap {gap} bystander {stands:?} to {at:?}",
+                        world_since(&w, asked)
+                    );
+                    assert!(gap >= 280_000);
+                    break;
+                }
+                let waiting = pending_member_leave_answers(tree);
+                assert_eq!(waiting.len(), 1);
+                assert_eq!(waiting[0].body, bodies[k]);
+                assert_eq!(*pending.get_or_insert(waiting[0].intent), waiting[0].intent);
+                assert!(joined(tree).iter().any(|m| m.body == bodies[k]));
+                let current = worldd::engine::holds_on(tree, child).unwrap();
+                if elapsed < Duration::from_secs(65) {
+                    assert_eq!(current.phase, grips::LIFT);
+                    assert_eq!(body_at(&w, stranger), stands);
+                }
+                assert_eq!(current.holds, held.holds);
+                for h in current.holds {
+                    let hands = sim::slots::hands::on_load(tree, h.body).unwrap();
+                    assert_eq!(
+                        (hands.activity, hands.load, hands.hands),
+                        (child, stock, h.needs())
+                    );
+                }
+            }
+            assert!(pending.is_some());
+            assert_eq!(said("souls:set-down").len(), 1);
+
+            let answer = socket_end(&mut crew[k].s);
+            assert_eq!(answer.kind, 1, "{answer:?}");
+            let (copy, _) = served_copy(&w);
+            assert!(!joined(copy.tree()).iter().any(|m| m.body == bodies[k]));
+            assert!(pending_member_leave_answers(copy.tree()).is_empty());
+            assert_eq!(said("souls:lift").len(), 1);
+            replayed_state(&w, &copy);
+            return NOWHERE;
+        }
         if goes_by {
             pass(&w, Duration::from_secs(2));
             stranger_hand.walk_to(w.ground, off);
@@ -2084,6 +2604,17 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                         assert_eq!(leave.request.target, Some(Target::Node(parent)));
                         assert_eq!(leave.request.actor, Actor::Soul(crew[0].soul));
                         assert_eq!(leave.body, bodies[0]);
+                        // Progress follows the same blocked intent through the
+                        // original deadline, without a replacement leave.
+                        crew[0]
+                            .s
+                            .set_read_timeout(Some(Duration::from_secs(10)))
+                            .unwrap();
+                        assert_eq!(socket_read(&mut crew[0].s).kind, 3);
+                        pass(&w, Duration::from_secs(10));
+                        assert_eq!(socket_read(&mut crew[0].s).kind, 3);
+                        let [same]: [_; 1] = pending().try_into().unwrap();
+                        assert_eq!(same.intent, leave.intent);
                         let bytes = encode(&leave.request.to_value()).unwrap();
                         let tick = world_tick(&w);
                         let seq = stranger_hand.sequence;
@@ -2104,6 +2635,11 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                         resend(&mut worker.s);
                         pass(&w, Duration::from_secs(2));
                         assert_eq!(pending(), vec![leave.clone()]);
+                        assert_eq!(
+                            socket_read(&mut worker.s).kind,
+                            3,
+                            "reattached leave is in progress"
+                        );
                         assert!(member(0));
                         assert_ne!(where_is(&w, stock).0, Some(w.ground));
                         assert_eq!(body_at(&w, stranger), stood);
