@@ -1505,6 +1505,55 @@ pub(crate) mod support_tests {
     }
 
     #[test]
+    fn i9355_a_walker_and_a_second_crews_carrier_meet_the_real_corner() {
+        use replica::kinds::sizes::Build;
+        use sim::controller::Joint;
+        let start = Vec3::new(1_500_000, 0, 400_000);
+        let (mut e, tree, mut c, act) = fixture(Some(start), 400_000);
+        let key = act.target.unwrap();
+        let town = town(&e, &tree, &act);
+        let (who, _) = walk_driver(&mut c, start);
+        let held = e.carries.get_mut(&key).unwrap();
+        held.load.half.y = 300_000;
+        held.load.rest = 300_000;
+        held.aside = Some([0, 400_000]);
+        held.bend = Some([390_000, 400_000]);
+        let ground = held.ground;
+        let t0 = 6_020_000;
+        held.release(&tree, t0, ground, None, "souls:carry-blocked")
+            .unwrap()
+            .unwrap();
+        let contact = |c: &mut Controller, e: &mut Engine, build: Build| {
+            c.admit_height(who, build).unwrap();
+            let mut joint = e.joint(&tree, &town.versions);
+            assert!(joint.crews(t0 + 50_000).is_empty());
+            let step = [1_500_000, 1_470_000].map(|x| {
+                let mut m = *c.body(who).unwrap();
+                m.pose.position = Vec3::new(x, 0, 400_000);
+                m
+            });
+            let walks = joint.passes(c, step);
+            let across = super::super::carry_room::avoids(
+                &joint.loads,
+                mint_id(200),
+                &tree,
+                c,
+                &|_| Some(step),
+                std::iter::once(who),
+            );
+            (walks, across)
+        };
+        assert_eq!(contact(&mut c, &mut e, Build::STANDARD), (false, false));
+        let short = Build {
+            height_mm: 700,
+            ..Build::STANDARD
+        };
+        assert_eq!(contact(&mut c, &mut e, short), (true, true));
+        e.carries.get_mut(&key).unwrap().bend = None;
+        assert_eq!(contact(&mut c, &mut e, Build::STANDARD), (true, true));
+    }
+
+    #[test]
     fn a_set_down_reserves_the_remaining_descent_after_the_first_sample() {
         descent(0);
     }

@@ -181,6 +181,7 @@ impl Engine {
         let straight = plan.release_borne(&fixed, Some(here));
         let try_place = |plan: &mut Carry, d: [i64; 2]| {
             plan.hoist = None;
+            plan.bend = None;
             plan.aside = Some(d);
             plan.release(tree, now, ground, Some(here), "souls:partner-left")
                 .is_ok()

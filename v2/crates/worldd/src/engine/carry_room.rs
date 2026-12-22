@@ -184,9 +184,16 @@ impl Sweep {
         if over == h.at {
             return Some(down);
         }
-        let mut across = at([h.at, over])?;
+        let via = carry.remaining_corner();
+        let mut across = at([via.unwrap_or(h.at), over])?;
         across.reserve(0)?;
         across.descent = Some(Box::new(down));
+        if let Some(corner) = via {
+            let mut first = at([h.at, corner])?;
+            first.reserve(0)?;
+            first.descent = Some(Box::new(across));
+            return Some(first);
+        }
         Some(across)
     }
 

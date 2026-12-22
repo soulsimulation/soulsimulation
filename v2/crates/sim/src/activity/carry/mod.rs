@@ -3087,6 +3087,17 @@ impl Carry {
 
     /// Whether the node is on a set-down's track, the crew's or a release's (#5067): the load goes down to rest and
     /// leaves the crew's slot at its end ([`Carry::lower`]).
+    pub fn remaining_corner(&self) -> Option<(Vec3, Quat)> {
+        let [x, z] = self.bend?;
+        let h = self
+            .hoist
+            .filter(|h| matches!(h.phase, Phase::Release(_)))?;
+        (h.clock.last.unwrap_or(h.t0) < h.t0 + h.clock.paused + hoist_time(leg_distance(x, z)))
+            .then_some((
+                Vec3::new(h.from.0.x + x, h.from.0.y, h.from.0.z + z),
+                h.from.1,
+            ))
+    }
     pub fn lowering(&self) -> bool {
         self.hoist.is_some_and(|h| h.phase != Phase::Lift)
     }
@@ -3326,6 +3337,10 @@ impl Carry {
             self.bend = None;
         }
         let t1 = if let Some([x, z]) = self.bend {
+            let [_, qx, _, qz] = from.1.parts();
+            if qx != 0 || qz != 0 {
+                return refuse("carry-load-blocked", "the part must stay level");
+            }
             if leg_distance(x, z) > 1_200_000
                 || leg_distance(dx - x, dz - z) + drop > 1_200_000
                 || drop < 0
@@ -3537,21 +3552,18 @@ impl Carry {
                 });
                 clear(&target) && strips
             };
-            if let Some([dx, dz]) = self.bend
-                && h.clock.last.unwrap_or(h.t0)
-                    < h.t0 + h.clock.paused + hoist_time(leg_distance(dx, dz))
-            {
-                let via = here.map(|p| {
-                    [
-                        p[0] + h.from.0.x + dx - h.at.0.x,
-                        p[1] + h.from.0.z + dz - h.at.0.z,
-                    ]
-                });
+            let strips = if let Some((corner, turn)) = self.remaining_corner() {
+                if turn != h.at.1 || turn != q || x != 0 || z != 0 {
+                    return refuse("carry-load-blocked", "the turn changed");
+                }
+                let via = here.map(|p| [p[0] + corner.x - h.at.0.x, p[1] + corner.z - h.at.0.z]);
                 if !sweep(here, via) || !sweep(via, target) {
                     return refuse("carry-load-blocked", "the way beside is blocked");
                 }
-            }
-            let strips = sweep(here, target);
+                true
+            } else {
+                sweep(here, target)
+            };
             let separates = || {
                 h.at.1 == q
                     && h.at.0.y == to.y
@@ -3824,18 +3836,18 @@ impl Carry {
             })
             .transpose()?;
         // A place aside is a step from the node, not a point: turned, never shifted.
-        let aside = self
-            .aside
-            .map(|a| -> R<Xz> {
-                let (o, to) = (plan([0, 0])?, plan(a)?);
-                Ok([to[0] - o[0], to[1] - o[1]])
-            })
-            .transpose()?;
+        let turn_step = |a| -> R<Xz> {
+            let (o, to) = (plan([0, 0])?, plan(a)?);
+            Ok([to[0] - o[0], to[1] - o[1]])
+        };
+        let aside = self.aside.map(turn_step).transpose()?;
+        let bend = self.bend.map(turn_step).transpose()?;
         self.track = track;
         self.stopped = stopped;
         self.way = way;
         self.began_in = began_in;
         self.aside = aside;
+        self.bend = bend;
         self.ground = to;
         Ok(())
     }
@@ -4731,88 +4743,113 @@ impl Carry {
         let first = bodies(&landing);
         let clear = fixed.slide_clear(material, band);
 
-        let mut r = RING;
-        while r <= far {
-            let mut secondary = Vec::new();
-            for [cx, sz] in ROUND {
-                let d = [r * cx / 1_000_000, r * sz / 1_000_000];
-                let target = shifted(d);
-                let below = resting(d)?;
-                let top = below[0] - under.y;
-                let contact = material.map(|p| [p[0] + d[0], p[1] + d[1]]);
-                if !borne_at_top(fixed, top, contact)
-                    || !self.box_borne(
-                        fixed,
-                        top,
-                        (Vec3::new(under.x + d[0], under.y, under.z + d[1]), turn),
-                    )
-                    || fixed.hit_but(&target, [top, band[1]], &[]).is_some()
-                {
-                    continue;
-                }
-                if !rests(d, &target, below) {
-                    continue;
-                }
-                let blocked = |a: Xz, b: Xz| -> Option<Option<Id>> {
-                    let q = shifted(a);
-                    let end = shifted(b);
-                    let dir = [b[0] - a[0], b[1] - a[1]];
-                    let allowed = bodies(&q);
-                    if !allowed.is_subset(&first) {
-                        return Some(None);
+        for directions in [
+            ROUND,
+            [
+                [980785, 195090],
+                [831470, 555570],
+                [555570, 831470],
+                [195090, 980785],
+                [-195090, 980785],
+                [-555570, 831470],
+                [-831470, 555570],
+                [-980785, 195090],
+                [-980785, -195090],
+                [-831470, -555570],
+                [-555570, -831470],
+                [-195090, -980785],
+                [195090, -980785],
+                [555570, -831470],
+                [831470, -555570],
+                [980785, -195090],
+            ],
+        ] {
+            let mut r = RING;
+            while r <= far {
+                let mut secondary = Vec::new();
+                for [cx, sz] in directions {
+                    let d = [r * cx / 1_000_000, r * sz / 1_000_000];
+                    let target = shifted(d);
+                    let below = resting(d)?;
+                    let top = below[0] - under.y;
+                    let contact = material.map(|p| [p[0] + d[0], p[1] + d[1]]);
+                    if !borne_at_top(fixed, top, contact)
+                        || !self.box_borne(
+                            fixed,
+                            top,
+                            (Vec3::new(under.x + d[0], under.y, under.z + d[1]), turn),
+                        )
+                        || fixed.hit_but(&target, [top, band[1]], &[]).is_some()
+                    {
+                        continue;
                     }
-                    let hit = |o: &Quad| {
-                        if !clear(o) {
+                    if !rests(d, &target, below) {
+                        continue;
+                    }
+                    let blocked = |a: Xz, b: Xz| -> Option<Option<Id>> {
+                        let q = shifted(a);
+                        let end = shifted(b);
+                        let dir = [b[0] - a[0], b[1] - a[1]];
+                        let allowed = bodies(&q);
+                        if !allowed.is_subset(&first) {
                             return Some(None);
                         }
-                        bodies(o).difference(&allowed).next().copied().map(Some)
+                        let hit = |o: &Quad| {
+                            if !clear(o) {
+                                return Some(None);
+                            }
+                            bodies(o).difference(&allowed).next().copied().map(Some)
+                        };
+                        let n = (leg_distance(dir[0], dir[1]) + RING - 1) / RING;
+                        if n == 0 || n > (far + RING - 1) / RING {
+                            return Some(None);
+                        }
+                        for k in 1..=n {
+                            let p = shifted([a[0] + k * dir[0] / n, a[1] + k * dir[1] / n]);
+                            if let Some(v) = hit(&p) {
+                                return Some(v);
+                            }
+                        }
+                        for i in 0..4 {
+                            let j = (i + 1) % 4;
+                            if i128::from(q[j][0] - q[i][0]) * i128::from(dir[1])
+                                != i128::from(q[j][1] - q[i][1]) * i128::from(dir[0])
+                                && let Some(v) = hit(&[q[i], q[j], end[j], end[i]])
+                            {
+                                return Some(v);
+                            }
+                        }
+                        None
                     };
-                    let n = (leg_distance(dir[0], dir[1]) + RING - 1) / RING;
-                    if n == 0 || n > (far + RING - 1) / RING {
-                        return Some(None);
-                    }
-                    for k in 1..=n {
-                        let p = shifted([a[0] + k * dir[0] / n, a[1] + k * dir[1] / n]);
-                        if let Some(v) = hit(&p) {
-                            return Some(v);
+                    let valid = match blocked([0, 0], d) {
+                        None => true,
+                        Some(None) => false,
+                        Some(Some(id)) => {
+                            if let Some(m) = corner(d, id, &landing, below)
+                                && blocked([0, 0], m).is_none()
+                                && blocked(m, d).is_none()
+                            {
+                                secondary.push(d);
+                            }
+                            false
                         }
-                    }
-                    for i in 0..4 {
-                        let j = (i + 1) % 4;
-                        if i128::from(q[j][0] - q[i][0]) * i128::from(dir[1])
-                            != i128::from(q[j][1] - q[i][1]) * i128::from(dir[0])
-                            && let Some(v) = hit(&[q[i], q[j], end[j], end[i]])
-                        {
-                            return Some(v);
+                    };
+                    if valid {
+                        found.push(d);
+                        if found.len() >= most {
+                            return Ok(found);
                         }
-                    }
-                    None
-                };
-                let valid = match blocked([0, 0], d) {
-                    None => true,
-                    Some(None) => false,
-                    Some(Some(id)) => {
-                        if let Some(m) = corner(d, id, &landing, below)
-                            && blocked([0, 0], m).is_none()
-                            && blocked(m, d).is_none()
-                        {
-                            secondary.push(d);
-                        }
-                        false
-                    }
-                };
-                if valid {
-                    found.push(d);
-                    if found.len() >= most {
-                        return Ok(found);
                     }
                 }
+                found.extend(secondary.into_iter().take(most - found.len()));
+                if found.len() >= most {
+                    break;
+                }
+                r += RING;
             }
-            found.extend(secondary.into_iter().take(most - found.len()));
-            if found.len() >= most {
+            if !found.is_empty() {
                 break;
             }
-            r += RING;
         }
         Ok(found)
     }
