@@ -2882,6 +2882,7 @@ pub struct Carry {
     /// from the world, its load set down on the nearest clear ground, [`Carry::clear_aside`]). Taken by that
     /// break-off's track: the node goes down and across to it together.
     pub aside: Option<Xz>,
+    pub bend: Option<Xz>,
     // A restarted load's one bounds-derived solid, if it loses part of a
     // millimetre at release. Copies used to judge a landing retain the proof.
     released: Option<Box<released::BoxAtRest>>,
@@ -3015,6 +3016,7 @@ impl Carry {
             across: false,
             staged: None,
             aside: None,
+            bend: None,
             released: None,
         }
     }
@@ -3045,6 +3047,7 @@ impl Carry {
             held: self.held,
             across: self.across,
             aside: self.aside,
+            bend: self.bend,
             released: self.released.clone(),
             staged: self.staged,
         }
@@ -3314,7 +3317,10 @@ impl Carry {
         );
         let across =
             i64::try_from((i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt()).unwrap_or(0);
-        let t1 = at + hoist_time(drop + across);
+        let t1 = if let Some([x,z])=self.bend {
+            let len=|a:i64,b:i64|(i128::from(a).pow(2)+i128::from(b).pow(2)).isqrt() as i64;
+            at+hoist_time(len(x,z))+hoist_time(len(dx-x,dz-z)+drop)
+        }else{at + hoist_time(drop + across)};
         let floor = self.low(from)?.min(self.low(to)?);
         self.hoist = Some(Hoist {
             clock: LiftClock {
@@ -3447,6 +3453,12 @@ impl Carry {
     /// Exact sample of the admitted path, including a turn back to
     /// the original heading on an interrupted lift.
     fn descent_sample(&self, h: Hoist, now: Micros) -> R<(Vec3, Quat)> {
+        if let Some([x,z])=self.bend {
+            let t0=h.t0+h.clock.paused;
+            let via=(Vec3::new(h.from.0.x+x,h.from.0.y,h.from.0.z+z),h.from.1);
+            let t=t0+hoist_time((i128::from(x).pow(2)+i128::from(z).pow(2)).isqrt() as i64);
+            return self.floored(h.floor, if now<=t{between(h.from,via,(t0,t),now)?}else{across_then_down(via,h.to,(t,h.t1),now)?});
+        }
         self.floored(
             h.floor,
             across_then_down(h.from, h.to, (h.t0 + h.clock.paused, h.t1), now)?,
@@ -3583,6 +3595,7 @@ impl Carry {
         if shift != 0 {
             // A turn can extend only at its old end. Its last checked
             // sample is due now and is the new leg's first sample.
+            self.bend=None;
             h.from = if h.at.1 == h.to.1 { h.at } else { h.to };
             h.clock.changed_rest = true;
             h.to.0.y += shift;
@@ -4488,6 +4501,7 @@ impl Carry {
         most: usize,
     ) -> R<Vec<Xz>> {
         self.asides_within(
+            |_,_,_|None,
             here,
             fixed,
             bodies,
@@ -4507,6 +4521,7 @@ impl Carry {
         most: usize,
     ) -> R<Vec<Xz>> {
         self.asides_within(
+            |_,_,_|None,
             None,
             fixed,
             bodies,
@@ -4516,8 +4531,9 @@ impl Carry {
         )
     }
 
-    fn asides_within(
+    pub fn asides_within(
         &self,
+        mut corner:impl FnMut(Xz,Id,&Quad)->Option<Xz>,
         here: Option<((Vec3, Quat), Option<i64>)>,
         fixed: &Fixed,
         bodies: impl Fn(&Quad) -> BTreeSet<Id>,
@@ -4569,18 +4585,11 @@ impl Carry {
         let (_, band) = load.as_held()?;
         let first = bodies(&landing);
         let clear = fixed.slide_clear(material, band);
-        let free = |q: &Quad| clear(q) && bodies(q).is_subset(&first);
+
         let mut r = RING;
         while r <= far {
             for [cx, sz] in ROUND {
                 let d = [r * cx / 1_000_000, r * sz / 1_000_000];
-                let way = (1..=r / RING).all(|k| {
-                    let s = RING * k;
-                    free(&shifted([s * cx / 1_000_000, s * sz / 1_000_000]))
-                });
-                if !way {
-                    continue;
-                }
                 let target = shifted(d);
                 let below = resting(d)?;
                 let top = below[0] - under.y;
@@ -4595,16 +4604,33 @@ impl Carry {
                 {
                     continue;
                 }
-                // The track goes across at the held height before lowering.
-                // The four strips swept by the edges close gaps between probes.
-                let clear = (0..4).all(|i| {
-                    let j = (i + 1) % 4;
-                    let strip = [landing[i], landing[j], target[j], target[i]];
-                    let edge = [landing[j][0] - landing[i][0], landing[j][1] - landing[i][1]];
-                    i128::from(edge[0]) * i128::from(d[1]) == i128::from(edge[1]) * i128::from(d[0])
-                        || free(&strip)
-                });
-                if clear && rests(d, &target, below) {
+                if !rests(d,&target,below){continue;}
+                let blocked=|a:Xz,b:Xz|->Option<Option<Id>>{
+                    let q=shifted(a);
+                    let end=shifted(b);
+                    let dir=[b[0]-a[0],b[1]-a[1]];
+                    let hit=|o:&Quad|{
+                        if !clear(o){return Some(None);}
+                        bodies(o).difference(&first).next().copied().map(Some)
+                    };
+                    let n=(r/RING).max(1);
+                    for k in 1..=n{
+                        let p=shifted([a[0]+k*dir[0]/n,a[1]+k*dir[1]/n]);
+                        if let Some(v)=hit(&p){return Some(v);}
+                    }
+                    for i in 0..4{
+                        let j=(i+1)%4;
+                        if i128::from(q[j][0]-q[i][0])*i128::from(dir[1])!=i128::from(q[j][1]-q[i][1])*i128::from(dir[0])
+                            && let Some(v)=hit(&[q[i],q[j],end[j],end[i]]){return Some(v);}
+                    }
+                    None
+                };
+                let valid=match blocked([0,0],d){
+                    None=>true,
+                    Some(None)=>false,
+                    Some(Some(id))=>corner(d,id,&landing).is_some_and(|m|blocked([0,0],m).is_none() && blocked(m,d).is_none()),
+                };
+                if valid {
                     found.push(d);
                     if found.len() >= most {
                         return Ok(found);
