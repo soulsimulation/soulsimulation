@@ -494,6 +494,13 @@ impl Yard {
             self.hands[*k].send("activity:leave", self.apart, BTreeMap::new());
         }
         let asked = world_tick(&self.w);
+        eprintln!(
+            "CHECK ask {} crew={} beam={} bodies={:?}",
+            asked,
+            crew.counter(),
+            beam.counter(),
+            feet.keys().map(|k| k.counter()).collect::<Vec<_>>()
+        );
         let out = |y: &Yard| {
             let there = who(&y.w, y.apart);
             ks.iter().all(|k| !there.contains(&y.bodies[*k]))
@@ -1385,4 +1392,125 @@ fn i9379_a_pair_waits_then_returns_the_rail_from_the_other_side() {
 #[test]
 fn i9379_a_restart_during_the_leave_lands_the_rail_on_both_posts() {
     rail_trial("rail-restart", true, true)
+}
+
+#[test]
+fn i9340_expiry_rail() {
+    expiry_rail(false)
+}
+#[test]
+fn i9340_expiry_rail_restart() {
+    expiry_rail(true)
+}
+fn expiry_rail(reboot: bool) {
+    use worldd::engine::steps::pending_member_leave_answers;
+    let mut y = Yard::prepare("expire-rail", BeforeJoining::Rails);
+    let (rail, crew, ks) = y.in_hands(0);
+    let k = ks[0];
+    let w = &y.w;
+    let soul = y.hands[k].soul;
+    let tick = world_tick(w);
+    let expiry = tick * TICK_US + 250_000;
+    let ask = |hand: &mut Hand, expiry: i64| {
+        hand.sequence += 1;
+        let req = Intent {
+            actor: Actor::Soul(soul),
+            verb: Name::new("activity:leave").unwrap(),
+            target: Some(Target::Node(y.apart)),
+            parameters: BTreeMap::new(),
+            sequence: hand.sequence,
+            basis: basis(hand.lineage, 0),
+            expiry,
+            resources: Vec::new(),
+            fallbacks: Vec::new(),
+            replaces: None,
+            body: None,
+            reflex: false,
+        };
+        let bytes = encode(&req.to_value()).unwrap();
+        hand.s
+            .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        hand.s.write_all(&bytes).unwrap();
+        clock_sent(&hand.s, hand.clock.as_ref(), soul, req.sequence);
+    };
+    ask(&mut y.hands[k], expiry);
+    pass(w, Duration::from_millis(100));
+    let pending = || pending_member_leave_answers(served_copy(w).0.tree());
+    let [first]: [_; 1] = pending().try_into().unwrap();
+    assert_eq!(first.request.expiry, expiry);
+    assert_eq!(first.body, y.bodies[k]);
+    assert_eq!(first.request.sequence, y.hands[k].sequence);
+    assert_eq!(socket_read(&mut y.hands[k].s).kind, 3);
+    let bytes = encode(&first.request.to_value()).unwrap();
+    let repeat = |s: &mut UnixStream| {
+        s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+            .unwrap();
+        s.write_all(&bytes).unwrap();
+    };
+    let terminals = |id: Id| {
+        logged_all(&w).iter()
+                .filter_map(|p| p.rest.get(&answers::ANSWERED))
+                .filter_map(|v| match v {
+                    Value::Array(a) => Some(a),
+                    _ => None,
+                })
+                .flatten()
+                .filter(|r| {
+                    matches!(r,Value::Map(m)
+                        if m.get(&3)==Some(&id.to_value())
+                        && matches!(m.get(&4),Some(Value::Bytes(bytes)) if !answers::is_progress(bytes)))
+                })
+                .count()
+    };
+
+    let seq = first.request.sequence;
+    if reboot {
+        let now = world_tick(w);
+        y._s.child.kill().unwrap();
+        y._s.child.wait().unwrap();
+        CLOCKS.lock().unwrap().remove(&w.dir);
+        CLOCKED.lock().unwrap().remove(&y.socket);
+        y._s = super::deck_kinds::member_part::restart_on_time(w, now);
+        y._s.line("listening ", 120);
+        let mut hand = Hand::new(&w.dir.with_file_name("r"), w, soul);
+        hand.s
+            .set_read_timeout(Some(Duration::from_secs(15)))
+            .unwrap();
+        hand.sequence = seq;
+        y.hands[k] = hand;
+        repeat(&mut y.hands[k].s);
+    } else {
+        pass(w, Duration::from_millis(300));
+    }
+    let end = socket_end(&mut y.hands[k].s);
+    eprintln!(
+        "CHECK expiry reboot={reboot} start={tick} now={} expiry={expiry} first={seq} end={end:?} parent={} crew={} slot={} pending={} terminals={}",
+        world_tick(w),
+        who(w, y.apart).contains(&y.bodies[k]),
+        who(w, crew).contains(&y.bodies[k]),
+        place_in(served_copy(w).0.tree(), w.ground, rail).0 == Some(crew),
+        pending().len(),
+        terminals(first.intent)
+    );
+    assert_eq!(end.reason, "intent.expired");
+    assert!(pending().is_empty());
+    assert!(who(w, y.apart).contains(&y.bodies[k]));
+    assert_eq!(terminals(first.intent), 1);
+    repeat(&mut y.hands[k].s);
+    if !reboot {
+        pass(w, Duration::from_millis(100));
+    }
+    assert_eq!(socket_end(&mut y.hands[k].s).reason, "intent.expired");
+    ask(&mut y.hands[k], world_tick(w) * TICK_US + 30_000_000);
+    assert_eq!(y.hands[k].sequence, seq + 1);
+    let next = socket_end(&mut y.hands[k].s);
+    eprintln!(
+        "CHECK replacement reboot={reboot} now={} end={next:?}",
+        world_tick(w)
+    );
+    assert_eq!(next.kind, 1);
+    assert!(!who(w, y.apart).contains(&y.bodies[k]));
+    assert!(pending().is_empty());
+    assert_eq!(terminals(first.intent), 1);
 }
