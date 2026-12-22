@@ -1540,6 +1540,14 @@ impl Engine {
         Some((carry.ground, ways))
     }
 
+    pub(super) fn withdrawal_crew(&self, tree: &Tree, crew: Id) -> bool {
+        member_parent(tree, crew).is_some_and(|parent| {
+            self.activities
+                .memberships()
+                .any(|(a, k, _)| a == parent && self.member_takes_apart(k))
+        })
+    }
+
     /// #9356. The resting part is now on the floor, and its old goal
     /// may already be gone. Keep the original join's step clear only for
     /// the carrier whose accepted departure waited for this release.
@@ -1552,10 +1560,7 @@ impl Engine {
                 a.id == ask.id && a.soul == ask.soul && a.body == ask.body && a.target == ask.target
             })
             || self.follower_join(tree, ask.body, ask.soul)?.0 != crew
-            || self
-                .activities
-                .memberships()
-                .any(|(a, k, _)| a == parent && self.member_takes_apart(k))
+            || self.withdrawal_crew(tree, crew)
         {
             return None;
         }
@@ -1823,10 +1828,32 @@ impl Engine {
                                 self.kept_leaves.contains(&ask.id)
                                     && self.joined_leave(&tree, crew, ask)
                             })
-                            .map(|ask| (crew, ask.id))
+                            .map(|ask| (crew, ask))
                     })
                 });
-                if let Some((crew, leave)) = pending {
+                if let Some((crew, ask)) = pending {
+                    let leave = ask.id;
+                    if !self.member_takes_apart(&kind) {
+                        let c = &b.runner.controller;
+                        // #7250: the accepted request already names the body
+                        // below this load. Do not route around that wait.
+                        if !self
+                            .leave_lands_on(c, &tree, crew, ask.body, now)
+                            .is_empty()
+                        {
+                            continue;
+                        }
+                        // A begun lift stopped by a body has no scheduled
+                        // end. Keep both hands for the checked return.
+                        if self.lift_held_for(crew, now).is_some() {
+                            if self.activities.members(crew).is_some_and(|ms| {
+                                self.joined_hands(&tree, &self.carries[&crew], ms)
+                            }) {
+                                self.end_lift(c, &mut tree, crew, now);
+                            }
+                            continue;
+                        }
+                    }
                     match self.joined_rest(&tree, b, crew, leave, now, &busy, walking) {
                         Ok(Some((m, ground, at, face))) => {
                             todo.push((crew, m.body, m.soul, ground, at, face));
@@ -5911,7 +5938,6 @@ impl Engine {
             && self
                 .carries
                 .get(&crew)
-                .or_else(|| self.carry_landings.get(&crew).map(|(k, _)| k))
                 .is_some_and(|k| side_goes_on(k, ask.body).is_none())
             && self.activities.members(crew).is_some_and(|ms| {
                 ms.iter().any(|m| {
@@ -5999,7 +6025,16 @@ impl Engine {
             next: 0,
             grips: Vec::new(),
         });
-        if state.intent != leave || state.owner != owner {
+        // An approach survives the normal change in where feet stand,
+        // never a different hand assignment or a change in reach.
+        let same_grips = state.grips.len() == grips.len()
+            && state.grips.iter().zip(&grips).all(|(old, now)| {
+                crate::assembly::Carrier {
+                    feet: now.feet,
+                    ..*old
+                } == *now
+            });
+        if state.intent != leave || state.owner != owner || !same_grips {
             state.intent = leave;
             state.owner = owner;
             self.lay_ways.remove(&crew);

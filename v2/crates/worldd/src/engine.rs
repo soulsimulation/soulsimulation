@@ -5251,7 +5251,8 @@ impl Engine {
                 }
                 // #9340: the joined order still owns each required hand
                 // until the part rests. Only the interrupted crew may move.
-                if self.joined_leave(&tree, activity, a) {
+                let joined = self.joined_leave(&tree, activity, a);
+                if joined && self.withdrawal_crew(&tree, activity) {
                     return self.holder_leave_step(live, c, slots, town, activity, a, None, now);
                 }
                 // 0.135 C3: a carrier's leave breaks the carry off; its load is set down where it is (a lift's track
@@ -5293,6 +5294,9 @@ impl Engine {
                     self.leave_waits.insert(a.id, request);
                     self.collect(Some((a.id, a.soul)));
                     return Ok(());
+                }
+                if joined {
+                    return self.holder_leave_step(live, c, slots, town, activity, a, None, now);
                 }
                 self.leave_waits.remove(&a.id);
                 self.waiting_said.remove(&activity);
