@@ -4352,6 +4352,36 @@ mod on_its_own_floor {
         assert_eq!(h.transfer, Some(transfer));
     }
 
+
+    #[test]
+    fn probe9351() {
+        let im=import_eden::load(TWO_FLOORS).unwrap();
+        let ground=im.nodes[HIGH];
+        let mut board=held(&im,HIGH,true,[3*M,UP,3*M]);
+        let transfer=Id::new(im.nodes["world"].scope(),999_902).unwrap();
+        let (f,b)=crew(true,3*M,UP,3*M);
+        board.set_down(&im.tree,2,ground,f,b,None,transfer).unwrap();
+        for &(n,off) in &[(0,false),(1,false),(1,true),(16,false),(16,true),(128,false),(128,true),(1024,false)] {
+            let boxes=(0..n).map(|i|{
+                let width=if off{500_000}else{1_000_000};
+                let x=if off{3*M+100_000}else{3*M-500_000};
+                let lo=x+width*i/n;
+                let hi=x+width*(i+1)/n;
+                [[lo,2*M],[hi,2*M],[hi,4*M],[lo,4*M]]
+            }).collect();
+            let fixed=Fixed::with_heights(boxes,vec![[0,300_000];n as usize]);
+            assert_eq!(board.descent_change(&fixed).is_ok(),!off);
+            let count=if n<128{2000}else{200};
+            for _ in 0..3{
+                let t=std::time::Instant::now();
+                for _ in 0..count{
+                    let _=std::hint::black_box(board.descent_change(std::hint::black_box(&fixed)));
+                }
+                println!("load9351 pieces={n} unbalanced={off} avg={}ns",t.elapsed().as_nanos()/count);
+            }
+        }
+    }
+
     /// A low barrier can cut across the way beside when a lift is broken
     /// off. Later on the very same lift the board passes above it.
     #[test]
