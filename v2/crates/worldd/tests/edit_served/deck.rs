@@ -2457,17 +2457,26 @@ fn i9361_ordinary() {
 
     if let Ok(case)=std::env::var("POST") {
         let x=case.parse::<i64>().unwrap();
+        let stopped=std::env::var_os("STOP").is_some();
+        if stopped{k.walk(&[(0,Bay::at(1020,dz+1970))],"stand nearby");}
         let n=node_samples(&k.w,c).len();
         k.hands[2].send("part:put", c, put.clone());
         for _ in 0..175{
             let rows=node_samples(&k.w,c);
-            if rows[n..].iter().any(|p|p.x-testworld::SITE_X*1000<=1_480_000){break;}
+            if rows[n..].iter().any(|p|p.x-testworld::SITE_X*1000<=if stopped {1_150_000}else{1_480_000}){break;}
             pass(&k.w,Duration::from_millis(50));
+        }
+        if stopped{
+            k.hands[0].walk_to(k.w.ground,Bay::at(1020,dz));
+            let crossed=socket_end(&mut k.hands[0].s);
+            k.ok(crossed,"crossing into the track");
+            pass(&k.w,Duration::from_secs(1));
+            println!("PAUSE {} {:?}",world_tick(&k.w),node_samples(&k.w,c).last());
         }
         let here=Bay::at(x,dz);
         let mut obstacle=wall(&k.w,here.x,here.z);
         let Op::Place{fields,..}=&mut obstacle else{unreachable!()};
-        fields.insert(import_eden::F_SOLIDS,Value::Array(vec![Value::Array([0,0,50,50,0,0,2000,5,0].map(int).to_vec())]));
+        fields.insert(import_eden::F_SOLIDS,Value::Array(vec![Value::Array([0,0,50,50,0,1903,1990,5,0].map(int).to_vec())]));
         let socket=k.w.dir.with_file_name("s");
         let edit=if x>=4000 {Op::Remove{node:Ref::Node(high[if x==4000{0}else{1}])}}else{obstacle};
         let got=super::member_bay::try_edit_from(&k.w,&socket,creator(0xe3),200,&[edit],true);
@@ -2649,9 +2658,13 @@ fn replay(k:&mut Bay,c:Id,j:Id){
                 }
             }
         }
-        if let (Some(h),Some((pos,q)))=(&hands,sample) && h.phase=="souls:carry" && h.holds.len()==1 && pos.y==1_902_000{
+        if let (Some(h),Some((pos,q)))=(&hands,sample) && h.phase==(if std::env::var_os("STOP").is_some(){"souls:return"}else{"souls:carry"}) && h.holds.len()==1 && pos.y==1_902_000{
             windows.insert(*t,(at,pos,q,h.clone()));
         }else{windows.remove(t);}
+    }
+    if std::env::var_os("STOP").is_some() {
+        let tick=world_tick(w);
+        windows.retain(|t,_|*t+7>=tick as u64);
     }
     println!("WINDOWS {} {:?}",windows.len(),windows.keys().next());
     assert!(!windows.is_empty());
