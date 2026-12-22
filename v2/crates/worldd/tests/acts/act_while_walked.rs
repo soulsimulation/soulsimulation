@@ -364,9 +364,9 @@ fn turn(r: &Replica) -> Option<usize> {
     (0..5).find(|k| link_of(r, wheel(), ":turn", member(*k)).is_some())
 }
 
-/// Every hand of the table is in the hand of the one who drew it, and no body holds two.
-fn own_hands(g: &Game) {
-    let after = g.after_each_part(|r| (0..5).map(|k| held_by(r, member(k))).collect::<Vec<_>>());
+/// Every hand of the table stays with the one of the first `n` who drew it, and no body holds two.
+fn own_hands(g: &Game, n: usize) {
+    let after = g.after_each_part(|r| (0..n).map(|k| held_by(r, member(k))).collect::<Vec<_>>());
     let mut whose: BTreeMap<Id, usize> = BTreeMap::new();
     for hands in after {
         for (k, held) in hands.iter().enumerate() {
@@ -417,7 +417,7 @@ fn i9214_four_come_one_turns_back_and_the_rest_play_while_a_fifth_walks_up() {
     assert!(seated(&g.now(), member(4)), "the fifth sits");
     let a = g.all(vec![at(4, "test:draw_a_hand")], 20);
     assert!(a[0].is_ok(), "and draws: {a:?}");
-    own_hands(&g);
+    own_hands(&g, 5);
     g.world.stop();
 }
 
@@ -450,6 +450,6 @@ fn i9214_four_walkers_over_a_restart_all_sit_and_play() {
     println!("#9214 after a restart: {a:?}");
     assert_eq!(a.len(), 13, "each answered once: {a:?}");
     assert!(a.iter().all(|(_, r)| r.is_ok()), "none refused: {a:?}");
-    own_hands(&g);
+    own_hands(&g, 4);
     g.world.stop();
 }
