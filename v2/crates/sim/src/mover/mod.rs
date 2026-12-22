@@ -524,6 +524,39 @@ impl Surface {
         (0..3).all(|k| orient(v[k], v[(k + 1) % 3], p) >= 0)
     }
 
+    /// A sufficient test for equal [`Self::holds`] on a closed rectangle (µm, xz low then high).
+    /// Compare exactly what that predicate uses, including cell membership at an edge. A different
+    /// triangulation of the same floor may require another search. Heights and links play no part.
+    pub fn same_holds_in(&self, other: &Self, area: [i64; 4]) -> bool {
+        if Arc::ptr_eq(&self.cut, &other.cut) {
+            return true;
+        }
+        let lo = |i: usize| cell(area[i].into());
+        let hi = |i: usize| cell(area[i + 2].into());
+        // A long walk can cross many cells. Decline an expensive proof.
+        if (0..2).any(|i| hi(i) - lo(i) > 8) {
+            return false;
+        }
+        let triangles = |s: &Self, at| {
+            let mut list = Vec::new();
+            for &k in s.cut.cells.get(&at).into_iter().flat_map(|ks| ks.iter()) {
+                for (v, ..) in &s.cut.pieces[k as usize].tris {
+                    if (0..2).all(|i| {
+                        v.iter().any(|p| p[i] >= i128::from(area[i]))
+                            && v.iter().any(|p| p[i] <= i128::from(area[i + 2]))
+                    }) {
+                        list.push(*v);
+                    }
+                }
+            }
+            list.sort_unstable();
+            list.dedup();
+            list
+        };
+        (lo(0)..=hi(0))
+            .all(|x| (lo(1)..=hi(1)).all(|z| triangles(self, (x, z)) == triangles(other, (x, z))))
+    }
+
     /// Whether `p` (µm, x and z) lies in a triangle of more than no area, its edges included, found through the
     /// cells: when it does, `crate::ground::exits::piece_of` finds a piece holding it too (the same triangles, the same
     /// test), without reading every triangle of the surface.

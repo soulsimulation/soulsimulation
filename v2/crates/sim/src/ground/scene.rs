@@ -2700,7 +2700,7 @@ pub fn cut_at(
 }
 
 /// The boxes of `part` with the pose `place`, `turn` in the frame `to`, in the frame of the ground `g`.
-fn site_boxes(
+pub fn site_boxes(
     tree: &Tree,
     g: Handle,
     part: Id,

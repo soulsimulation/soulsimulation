@@ -1898,6 +1898,20 @@ impl Fixed {
         out
     }
 
+    /// All material indexed in cells touched by a closed rectangle, in encounter order.
+    /// Reading the box bounds avoids enumerating every cell of a long, diagonal journey.
+    pub fn in_cells(&self, area: [i64; 4]) -> impl Iterator<Item = (Quad, [i64; 2])> + '_ {
+        let cells = area.map(|x| x.div_euclid(CELL));
+        self.quads
+            .iter()
+            .copied()
+            .zip(self.heights.iter().copied())
+            .filter(move |(q, _)| {
+                let b = bounds(q).map(|x| x.div_euclid(CELL));
+                (0..2).all(|i| b[i] <= cells[i + 2] && cells[i] <= b[i + 2])
+            })
+    }
+
     /// The indices of the outlines indexed in the cells that meet the box `b`, each once.
     fn near(&self, b: [i64; 4]) -> BTreeSet<usize> {
         let mut seen = BTreeSet::new();
