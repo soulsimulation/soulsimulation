@@ -665,6 +665,22 @@ fn bay_world_with(d: &Path, fed: bool, helped: bool) -> (String, BTreeMap<String
     for (k, sz) in SHEETS_Z.iter().enumerate() {
         things.push((format!("sheet-{}", k + 1), 4, [x, 0, z + sz, 0]));
     }
+    let (w, h) = test_extents();
+    for (j, (_, r, pose)) in things.iter_mut().enumerate() {
+        if *r == 4 {
+            *pose = [x, 1991, z + if pose[2] < z { -h } else { h }, 0];
+        } else if *r == 5 {
+            *pose = [x - w - 1250, 0, z - h - h / 2, 0];
+        } else {
+            *pose = [x + 10_000 + j as i64 * 3000, 0, z + 12_000, 0];
+        }
+    }
+    let file = entries.join("test_plywood.json");
+    let sheet = std::fs::read_to_string(&file)
+        .unwrap()
+        .replace("1829", &(w * 2).to_string())
+        .replace("1219", &(h * 2).to_string());
+    std::fs::write(file, sheet).unwrap();
     for (k, v) in top.iter_mut() {
         match (k.as_str(), v) {
             ("kinds", json::Value::Arr(a)) => {
@@ -778,6 +794,12 @@ impl Bay {
             ((x - 4_000) / 1000, (z - 5_000) / 1000),
             Some(&d.join("entries")),
         );
+        if std::env::var_os("MEDIUM").is_some() {
+            bodies_of_height(&w, &[0], 2000);
+            let file = w.dir.join("bodies.json");
+            let spec = std::fs::read_to_string(&file).unwrap();
+            std::fs::write(file, spec.replace("standard", "medium")).unwrap();
+        }
         let socket = d.join("s");
         let s = super::serve_env(&w, &socket, None, envs);
         s.line("listening ", 120);
@@ -2289,4 +2311,183 @@ fn deck_bay_a_soul_on_the_deck_walks_to_a_point_on_the_ground_2_m_from_a_frames_
     let got = socket_end(&mut k.hands[4].s);
     k.ok(got, "Soul 5 walks to the point named");
     assert_eq!(body_on(&k.w, walker).0, g, "on the open ground there");
+}
+
+fn bodies_of_height(w: &Seeded, short: &[usize], height: u64) {
+    let bodies = format!(
+        r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"short","hash":"{}","size":"standard","height":{height},"hover":0}}]}}"#,
+        "31".repeat(32)
+    );
+    std::fs::write(w.dir.join("bodies.json"), bodies).unwrap();
+    let file = w.dir.join("world.json");
+    let mut meta = json::parse(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    let json::Value::Obj(top) = &mut meta else {
+        panic!("world")
+    };
+    let (_, json::Value::Arr(rows)) = top.iter_mut().find(|(k, _)| k == "souls").unwrap() else {
+        panic!("souls")
+    };
+    for n in short {
+        let json::Value::Arr(row) = &mut rows[*n] else {
+            panic!("a soul's row")
+        };
+        assert_eq!(row.len(), 3);
+        row.push(json::Value::s("short"));
+    }
+    std::fs::write(file, meta.to_json()).unwrap();
+}
+
+fn test_extents() -> (i64, i64) {
+    if std::env::var_os("SMALL").is_some() {
+        (914, 610)
+    } else {
+        (1500, 1600)
+    }
+}
+
+#[test]
+fn i9334_level() {
+    let mode = std::env::var("MODE").unwrap();
+    let medium = std::env::var_os("MEDIUM").is_some();
+    let (w, h) = test_extents();
+    let mut k = Bay::serve("two-floors", 3);
+    k.walk(
+        &[
+            (0, Bay::at(-5500, -2100)),
+            (1, Bay::at(-5500, -3500)),
+            (2, Bay::at(-5500, -4900)),
+        ],
+        "To the foot of the stair",
+    );
+    let ids = [0usize, 1, 2].map(|i| body_of(&k.w, k.w.souls[i]));
+    let floors = k.decks;
+    let walk = |k: &mut Bay, n: usize, to: usize, x: i64, z: i64| {
+        let point = v3(x * 1000, 19000, z * 1000);
+        let params = BTreeMap::from([(
+            1,
+            Value::Array(vec![int(point.x), int(point.y), int(point.z)]),
+        )]);
+        k.hands[n].send("eden:walk", floors[to], params);
+        let got = socket_end(&mut k.hands[n].s);
+        let at = body_on(&k.w, ids[n]);
+        println!(
+            "T9334 walk {n} goal={to}/{x}/{z} actual={}/{:?} kind={} {} {}",
+            at.0.counter(),
+            at.1,
+            got.kind,
+            got.reason,
+            got.detail
+        );
+        at.0 == floors[to]
+    };
+    println!(
+        "T9334 case {mode} half={w}/{h} medium={medium} decks={:?}",
+        floors.map(|id| id.counter())
+    );
+    let start = if h > 1000 { -850 } else { -220 };
+    let obstruction = if h > 1000 { 1150 } else { 460 };
+    let gap = match mode.as_str() {
+        "wide" => {
+            if medium {
+                820
+            } else {
+                610
+            }
+        }
+        "single" => 0,
+        _ => 486,
+    };
+    let count = match mode.as_str() {
+        "empty" => 0,
+        "single" => 1,
+        _ => 2,
+    };
+    for i in 1..=count {
+        assert!(walk(
+            &mut k,
+            i,
+            0,
+            if i == 1 { gap } else { -gap },
+            obstruction
+        ));
+    }
+    assert!(walk(&mut k, 0, 0, 0, start));
+    let from = logged_all(&k.w).len();
+    let mut pos = ids.map(|id| body_in_ground(&k.w, id));
+    let (copy, _) = served_copy(&k.w);
+    let t = copy.tree();
+    let original = pos;
+    let target = if std::env::var_os("SHIFT").is_some() {
+        h - 100
+    } else {
+        100
+    };
+    walk(&mut k, 0, 1, 0, target);
+    let back = logged_all(&k.w).len();
+    walk(&mut k, 0, 0, 0, start);
+    let mut closest = [i128::MAX; 2];
+    let mut unsafe_ticks = [0usize; 2];
+    let mut surfaces = [
+        std::collections::BTreeSet::new(),
+        std::collections::BTreeSet::new(),
+    ];
+    for (i, part) in logged_all(&k.w).into_iter().enumerate().skip(from) {
+        let leg = usize::from(i >= back);
+        for e in part.effects.iter().flat_map(|e| e.events.iter().flatten()) {
+            if e.name.as_str() == answers::MOVE_ENDED
+                && let Some(Value::Bytes(word)) = e.fields.get(&2)
+            {
+                println!(
+                    "T9334 end {leg} {} away={:?} node={:?} by={:?}",
+                    String::from_utf8_lossy(word),
+                    e.fields.get(&7),
+                    [4, 11].map(|key| e
+                        .fields
+                        .get(&key)
+                        .and_then(|v| replica::effects::read_id(v).ok())
+                        .map(|id| id.counter())),
+                    e.fields.get(&3)
+                );
+            }
+        }
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            for (id, p, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                if let Some(n) = ids.iter().position(|b| *b == id) {
+                    pos[n] = sim::ground::scene::xform_to(
+                        t,
+                        t.handle(p.frame.node).unwrap(),
+                        t.handle(k.w.ground).unwrap(),
+                    )
+                    .unwrap()
+                    .point(p.position)
+                    .unwrap();
+                    if n == 0 {
+                        surfaces[leg].insert(p.frame.node.counter());
+                    }
+                }
+            }
+        }
+        let Some(Value::Uint(tick)) = part.rest.get(&answers::TICK) else {
+            continue;
+        };
+        for n in 1..=count {
+            assert_eq!(pos[n], original[n]);
+            let d = (i128::from(pos[0].x - pos[n].x).pow(2)
+                + i128::from(pos[0].z - pos[n].z).pow(2))
+            .isqrt();
+            if d < closest[leg] {
+                closest[leg] = d;
+                println!(
+                    "T9334 closest leg={leg} t={tick} n={n} d={d} feet={:?} other={:?}",
+                    pos[0], pos[n]
+                );
+            }
+            if d < if medium { 670_000 } else { 560_000 } {
+                unsafe_ticks[leg] += 1;
+            }
+        }
+    }
+    println!(
+        "T9334 report {mode} half={w}/{h} medium={medium} closest={closest:?} overlaps={unsafe_ticks:?} floors={surfaces:?}"
+    );
 }
