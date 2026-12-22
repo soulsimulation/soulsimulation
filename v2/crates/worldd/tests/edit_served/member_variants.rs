@@ -795,6 +795,10 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let (mut inside, mut inside_from) = (false, third_at);
     let mut leaver: Option<usize> = None;
     let mut wants_change = v.change;
+    let mut required: Option<(Id, Id, Vec<Id>)> = None;
+    let mut previous: Option<(Vec3, replica::pose::Quat)> = None;
+    let mut checks = 0;
+    let mut overlap = 0;
     let mut stranger = v.stranger;
     let mut first_word: Option<i64> = None;
     let mut walks_in = v.walks_in.map(|(part, [_, to])| (part, to));
@@ -964,6 +968,77 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                     _ => {}
                 }
             }
+            // A leave cannot free a required pair even for one tick.
+            // Read the persisted grip and the actual slot at every sample.
+            if let Some((a, load, holders)) = &required {
+                use sim::activity::carry::{Load, SLOT, clear};
+                let item = t.node(t.handle(*load).unwrap()).unwrap();
+                let held = item.parent() == Some(*a);
+                let at = item.place().unwrap();
+                let pose = if held {
+                    assert_eq!(item.slot(), Some(SLOT));
+                    for id in [*a, parent] {
+                        let members = replica::activity::Node::from_fields(
+                            t.node(t.handle(id).unwrap()).unwrap().fields(),
+                        )
+                        .unwrap()
+                        .members;
+                        for &body in holders {
+                            assert!(members.iter().any(|m| m.body == body));
+                            let on = sim::slots::hands::on_load(t, body).unwrap();
+                            assert_eq!((on.activity, on.load), (*a, *load));
+                        }
+                    }
+                    let root = t.node(t.handle(*a).unwrap()).unwrap().place().unwrap();
+                    (
+                        root.position
+                            .plus(root.orientation.rotate(at.position).unwrap())
+                            .unwrap(),
+                        root.orientation.then(at.orientation).unwrap(),
+                    )
+                } else {
+                    assert_eq!(item.parent(), Some(w.ground));
+                    assert_eq!(item.slot(), None);
+                    (at.position, at.orientation)
+                };
+                let mut stock =
+                    Load::of(content.get(plain(item.kind().as_str())).unwrap()).unwrap();
+                stock.turn = replica::pose::Quat::IDENTITY;
+                let center = pose.0.plus(pose.1.rotate(stock.middle).unwrap()).unwrap();
+                stock.middle = Vec3::ZERO;
+                let sample = (center, pose.1);
+                if let Some((prior, q)) = previous
+                    && center.y < prior.y
+                {
+                    let standard = replica::kinds::sizes::Build::STANDARD;
+                    let stands: Vec<_> = holders
+                        .iter()
+                        .map(|&body| clear::Stands {
+                            body,
+                            feet: feet[bodies.iter().position(|&b| b == body).unwrap()],
+                            radius: standard.size.radius_mm() * 1000,
+                            height: standard.height_mm * 1000,
+                        })
+                        .collect();
+                    for h in &stands {
+                        overlap = overlap.max(clear::depth(&stock, sample, h).unwrap());
+                    }
+                    assert_eq!(
+                        clear::meets(&stock, &[(prior, q), sample], &stands).unwrap(),
+                        None,
+                        "{tag} descent tick {tick}"
+                    );
+                    checks += 1;
+                }
+                previous = Some(sample);
+                if !held {
+                    assert!(checks > 0);
+                    eprintln!(
+                        "{tag} checked {checks} descending segments with maximum holder overlap {overlap} um"
+                    );
+                    required = None;
+                }
+            }
             row.places.0 = placed.len();
             if moved || !part.effects.is_empty() {
                 inside = solid.iter().any(|(id, boxes)| {
@@ -1024,6 +1099,9 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                 .position(|b| b == body)
                 .expect("one of the four");
             eprintln!("{name}: Soul {k} leaves with the part in its hands, a fifth joins");
+            let a = lifting.unwrap();
+            let holds = worldd::engine::holds_on(t, a).unwrap();
+            required = Some((a, holds.load, holds.holds.iter().map(|g| g.body).collect()));
             hands[k].send("activity:leave", parent, BTreeMap::new());
             leaver = Some(k);
             join(&mut hands[5]);
