@@ -134,6 +134,16 @@ impl Engine {
                 .and_then(|h| live.node(h))
                 .and_then(|n| n.parent())
                 .ok_or_else(occupied)?;
+            // The scene of a building includes the other floors too.
+            let parent = live
+                .handle(frame)
+                .and_then(|h| live.node(h))
+                .ok_or_else(occupied)?;
+            let frame = if plain(parent.kind().as_str()) == sim::ground::scene::FLOOR {
+                parent.parent().ok_or_else(occupied)?
+            } else {
+                frame
+            };
             let additions = match frames.entry(frame) {
                 std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
                 std::collections::btree_map::Entry::Vacant(e) => {
@@ -177,11 +187,14 @@ impl Engine {
             return Err(occupied());
         }
         let slot = part.place().ok_or_else(occupied)?;
-        let crew = node(carry.activity)?.place().ok_or_else(occupied)?;
-        let mut poses = vec![Xform {
-            pos: crew.position,
-            rot: crew.orientation,
-        }];
+        let mut poses = vec![
+            xform_to(
+                live,
+                live.handle(carry.activity).ok_or_else(occupied)?,
+                live.handle(frame).ok_or_else(occupied)?,
+            )
+            .map_err(|_| occupied())?,
+        ];
         if let Some(s) = carry.staged {
             let (p, q) = s.sample;
             let f = xform_to(
@@ -208,12 +221,26 @@ impl Engine {
                 .map(|(_, e)| e)
                 .find(|e| e.get("kind").and_then(Json::str) == Some(plain(kind)))
         });
+        let matches = |l: &Load| l.half == carry.load.half && l.middle == carry.load.middle;
+        let entry = entry.filter(|e| Load::of(e).is_ok_and(|l| matches(&l)));
         let from_entry = entry
             .map(sim::ground::scene::solids_for_entry)
             .transpose()
             .map_err(|_| occupied())?
             .flatten();
-        let rows = recorded.or(from_entry.as_ref()).ok_or_else(occupied)?;
+        // The held reader may supply the geometry from the active
+        // entry only for an admitted load of that shape. A missing
+        // entry by itself supplies neither material nor a veto.
+        let rows = match recorded {
+            Some(rows) => rows,
+            None => match from_entry
+                .as_ref()
+                .filter(|_| self.loads.for_kind(kind).is_some_and(matches))
+            {
+                Some(rows) => rows,
+                None => return Ok(Vec::new()),
+            },
+        };
         // A single exact row derived from an odd bound loses 0.5 mm
         // at either end. Only the recognized box occupies that strip.
         let half = carry.load.half;
@@ -222,8 +249,6 @@ impl Engine {
             && entry.is_some_and(|e| {
                 e.get("geometry")
                     .is_some_and(|g| g.get("solids_mm").is_none())
-                    && Load::of(e)
-                        .is_ok_and(|load| load.half == half && load.middle == carry.load.middle)
             });
         let mut out = Vec::new();
         for pose in poses {
