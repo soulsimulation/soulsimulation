@@ -1571,7 +1571,7 @@ impl Engine {
                                 avoid,
                             )
                         },
-                        |work| self.crossing_station(c, activity, &free, work),
+                        |work| self.crossing_station(c, activity, &free, work, now),
                     )
                 }
             };
@@ -2208,6 +2208,7 @@ impl Engine {
         parent: Id,
         free: &[&Member],
         work: &Work,
+        now: Micros,
     ) -> Option<Refusal> {
         let record = self.joined_clearances.get(&parent)?;
         let need = record.crossing.as_ref()?;
