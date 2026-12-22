@@ -1837,6 +1837,38 @@ impl Fixed {
         }
     }
 
+    /// The same clearance rule while choosing an aside and while
+    /// rechecking its remaining sweep before the next sample.
+    fn slide_clear(&self, material: Quad, band: [i64; 2]) -> impl Fn(&Quad) -> bool + '_ {
+        // A shelf already touching within RESTS_ON may be slid off at
+        // constant height. Keep checking every other solid, even a second
+        // box with the same footprint but a different height.
+        let touching = self
+            .near(bounds(&material))
+            .into_iter()
+            .filter(|&k| {
+                let [lo, hi] = self.heights[k];
+                lo < band[1]
+                    && hi > band[0]
+                    && hi.abs_diff(band[0]) <= RESTS_ON as u64
+                    && overlap(&material, &self.quads[k])
+            })
+            .collect::<BTreeSet<_>>();
+        move |q: &Quad| {
+            if touching.is_empty() {
+                self.hit_but(q, band, &[]).is_none()
+            } else {
+                self.near(bounds(q)).into_iter().all(|k| {
+                    let [lo, hi] = self.heights[k];
+                    touching.contains(&k)
+                        || lo >= band[1]
+                        || hi <= band[0]
+                        || !overlap(q, &self.quads[k])
+                })
+            }
+        }
+    }
+
     /// The first fixed outline `q` overlaps that a walking body meets (a height span within [`BODY_LOW`] to
     /// [`BODY_HIGH`] of its floor), if any.
     pub fn hit(&self, q: &Quad) -> Option<&Quad> {
@@ -3169,6 +3201,21 @@ impl Carry {
     /// lowering. Never choose a new place. Zero authorizes the existing
     /// track, including its final transfer, only on balanced contact.
     pub fn descent_change(&self, fixed: &Fixed) -> R<i64> {
+        self.descent_at(fixed, self.hoist.map_or(0, |h| h.t1))
+    }
+
+    /// Exact sample of the admitted path, including a turn back to
+    /// the original heading on an interrupted lift.
+    fn descent_sample(&self, h: Hoist, now: Micros) -> R<(Vec3, Quat)> {
+        self.floored(
+            h.floor,
+            across_then_down(h.from, h.to, (h.t0 + h.clock.paused, h.t1), now)?,
+        )
+    }
+
+    /// Check the next actual pose as well as the rest. A release
+    /// aside travels across in the current turn, before going down.
+    pub fn descent_at(&self, fixed: &Fixed, now: Micros) -> R<i64> {
         let Some(h) = self.hoist.filter(|h| h.phase != Phase::Lift) else {
             return refuse("carry.landing-state", "no lowering track");
         };
@@ -3194,9 +3241,10 @@ impl Carry {
             );
         }
         let across = h.at.0.x != to.x || h.at.0.z != to.z;
-        if across && h.at.1 == q {
+        if across {
+            let target = resting_outline(&load, (to, h.at.1))?;
             let (here, band) = outline_at(&load, h.at, floor)?;
-            let clear = |p: &Quad| fixed.hit_but(p, band, &[]).is_none();
+            let clear = fixed.slide_clear(here, band);
             let strips = (0..4).all(|i| {
                 let j = (i + 1) % 4;
                 let edge = [here[j][0] - here[i][0], here[j][1] - here[i][1]];
@@ -3206,6 +3254,13 @@ impl Carry {
             });
             if !clear(&target) || !strips {
                 return refuse("carry-load-blocked", "the way to the rest is blocked");
+            }
+        }
+        if h.at.1 != q {
+            let sample = self.descent_sample(h, now)?;
+            let (ring, band) = outline_at(&load, sample, floor)?;
+            if fixed.hit_but(&ring, band, &[]).is_some() {
+                return refuse("carry-load-blocked", "the turn back to the rest is blocked");
             }
         }
         let shift = floor + top - self.low(h.to)?;
@@ -3271,10 +3326,7 @@ impl Carry {
         else {
             return Ok(false);
         };
-        let (p, q) = self.floored(
-            h.floor,
-            across_then_down(h.from, h.to, (h.t0 + h.clock.paused, h.t1), at)?,
-        )?;
+        let (p, q) = self.descent_sample(h, at)?;
         let mut entries = vec![(
             self.activity,
             self.audience,
@@ -4207,34 +4259,8 @@ impl Carry {
         let shifted = |d: [i64; 2]| landing.map(|p| [p[0] + d[0], p[1] + d[1]]);
         let (_, band) = load.as_held()?;
         let first = bodies(&landing);
-        // A shelf already touching within RESTS_ON may be slid off at
-        // constant height. Keep checking every other solid, even a second
-        // box with the same footprint but a different height.
-        let touching = fixed
-            .near(bounds(&material))
-            .into_iter()
-            .filter(|&k| {
-                let [lo, hi] = fixed.heights[k];
-                lo < band[1]
-                    && hi > band[0]
-                    && hi.abs_diff(band[0]) <= RESTS_ON as u64
-                    && overlap(&material, &fixed.quads[k])
-            })
-            .collect::<BTreeSet<_>>();
-        let free = |q: &Quad| {
-            let clear = if touching.is_empty() {
-                fixed.hit_but(q, band, &[]).is_none()
-            } else {
-                fixed.near(bounds(q)).into_iter().all(|k| {
-                    let [lo, hi] = fixed.heights[k];
-                    touching.contains(&k)
-                        || lo >= band[1]
-                        || hi <= band[0]
-                        || !overlap(q, &fixed.quads[k])
-                })
-            };
-            clear && bodies(q).is_subset(&first)
-        };
+        let clear = fixed.slide_clear(material, band);
+        let free = |q: &Quad| clear(q) && bodies(q).is_subset(&first);
         let mut r = RING;
         while r <= far {
             for [cx, sz] in ROUND {

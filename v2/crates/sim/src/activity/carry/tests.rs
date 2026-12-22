@@ -4389,6 +4389,40 @@ mod on_its_own_floor {
         board.hoist.as_mut().unwrap().rest.0 = im.nodes[LOW];
         assert!(board.descent_change(&fixed).is_err());
     }
+
+    /// The midway turn sweeps through material that is clear of both
+    /// ends. The crew must wait there until it can safely turn back.
+    #[test]
+    fn i9351_a_turn_back_checks_the_actual_intermediate_heading() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let ground = im.nodes[HIGH];
+        let mut board = held(&im, HIGH, true, [3 * M, UP, 3 * M]);
+        let (_, p, q) = board.track.pop().unwrap();
+        let rest = Vec3::new(p.x, UP, p.z);
+        let t = Quat::from_yaw_mdeg(90_000).unwrap();
+        board
+            .take_up(0, (rest, q), (p, t), 2 * M, (ground, rest, q), true)
+            .unwrap();
+        board.hoist.as_mut().unwrap().at = (p, t);
+        board
+            .release(&im.tree, M, ground, None, "souls:partner-left")
+            .unwrap();
+        let h = board.hoist.unwrap();
+        let now = (h.t0 + h.t1) / 2;
+        let (_, turn) = board.descent_sample(h, now).unwrap();
+        let point = p
+            .plus(turn.rotate(Vec3::new(750_000, 0, 0)).unwrap())
+            .unwrap();
+        let quad = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+            .map(|[a, b]| [point.x + a * 25_000, point.z + b * 25_000]);
+        let fixed = Fixed::with_heights(vec![quad], vec![[0, 2 * M]]);
+        assert_eq!(board.descent_change(&fixed).unwrap(), 0);
+        assert_eq!(
+            board.descent_at(&fixed, now).unwrap_err().name,
+            "carry-load-blocked"
+        );
+        assert_eq!(board.descent_at(&Fixed::new(vec![]), now).unwrap(), 0);
+    }
     /// A low barrier can cut across the way beside when a lift is broken
     /// off. Later on the very same lift the board passes above it.
     #[test]
@@ -4499,6 +4533,7 @@ mod on_its_own_floor {
                     .release(&im.tree, 2, ground, here, "souls:world-restarted")
                     .unwrap();
                 assert_eq!(recovered.hoist.unwrap().rest.1.y, UP + 300_000);
+                assert_eq!(recovered.descent_change(&fixed).unwrap(), 0);
             }
             if !can_rest {
                 let aside = board
@@ -4510,6 +4545,7 @@ mod on_its_own_floor {
                     recovered
                         .release(&im.tree, 2, ground, here, "souls:world-restarted")
                         .unwrap();
+                    assert_eq!(recovered.descent_change(&fixed).unwrap(), 0);
                     let at = recovered.hoist.unwrap().rest.1;
                     assert!(at.y == UP || at.y == UP + 300_000);
                     if at.y == UP {

@@ -7914,7 +7914,7 @@ impl Engine {
                     .fixed
                     .get(&carry.ground)
                     .ok_or_else(|| refusal("carry-geometry", "ground unavailable"))
-                    .and_then(|(_, _, fixed, _)| carry.descent_change(fixed));
+                    .and_then(|(_, _, fixed, _)| carry.descent_at(fixed, now));
                 // A deeper descent may reach a body below the originally
                 // reserved path. Existing holders remain subject to the
                 // same independent map and body checks at the transfer.
