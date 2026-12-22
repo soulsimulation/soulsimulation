@@ -400,6 +400,9 @@ struct Row {
 
 impl Drop for Row {
     fn drop(&mut self) {
+        if self.name.starts_with("i9356-") {
+            return;
+        }
         let s = |ticks: i64| ticks as f64 * TICK_US as f64 / 1e6;
         if std::thread::panicking() && self.faults.is_empty() {
             self.faults.push("the test panicked".into());
@@ -539,6 +542,84 @@ for (const r of out.rows) console.log([r.place, r.atMm[0], r.atMm[2], r.yawMdeg]
         .collect()
 }
 
+#[test]
+fn i9356_rack_original() {
+    run(
+        "i9356-rack",
+        "i9356-rack",
+        Variant {
+            change: true,
+            ..PLAIN
+        },
+    )
+}
+#[test]
+fn i9356_shade_original() {
+    run(
+        "i9356-shade",
+        "i9356-shade",
+        Variant {
+            plan: SHADE,
+            change: true,
+            ..PLAIN
+        },
+    )
+}
+#[test]
+fn i9356_front() {
+    run(
+        "i9356-front",
+        "i9356-front",
+        Variant {
+            change: true,
+            ..PLAIN
+        },
+    )
+}
+#[test]
+fn i9356_retirement() {
+    run(
+        "i9356-retire",
+        "i9356-retire",
+        Variant {
+            change: true,
+            ..PLAIN
+        },
+    )
+}
+#[test]
+fn i9356_steady_retirement() {
+    run(
+        "i9356-steady-retire",
+        "i9356-steady-retire",
+        Variant {
+            change: true,
+            ..PLAIN
+        },
+    )
+}
+#[test]
+fn i9356_steady() {
+    run(
+        "i9356-steady",
+        "i9356-steady",
+        Variant {
+            change: true,
+            ..PLAIN
+        },
+    )
+}
+#[test]
+fn i9356_next_load() {
+    run(
+        "i9356-next",
+        "i9356-next",
+        Variant {
+            change: true,
+            ..PLAIN
+        },
+    )
+}
 fn run(name: &'static str, tag: &str, v: Variant) {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -794,6 +875,15 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let mut anchors = feet;
     let (mut inside, mut inside_from) = (false, third_at);
     let mut leaver: Option<usize> = None;
+    let observe = tag.starts_with("i9356-");
+    let mut wait_for = None;
+    let mut lifted_at = None;
+    let mut selected: Option<(Id, Id, usize, Vec3, i64)> = None;
+    let mut release = None;
+    let mut first_move = None;
+    let mut before = None;
+    let mut changed = None;
+    let mut unsafe_at = None;
     let mut wants_change = v.change;
     let mut stranger = v.stranger;
     let mut first_word: Option<i64> = None;
@@ -871,6 +961,112 @@ fn run(name: &'static str, tag: &str, v: Variant) {
                 copy.apply(&part).unwrap();
             }
             let t = copy.tree();
+            if let Some((crew, load, k, start, _)) = selected {
+                let dt = tick - row.from;
+                let person = bodies[k];
+                let members = |id| {
+                    t.handle(id)
+                        .and_then(|h| t.node(h))
+                        .and_then(|n| replica::activity::Node::from_fields(n.fields()).ok())
+                        .map(|a| {
+                            a.members
+                                .into_iter()
+                                .map(|m| m.body)
+                                .collect::<BTreeSet<_>>()
+                        })
+                        .unwrap_or_default()
+                };
+                let child = members(crew);
+                let whole = members(parent);
+                let link = child.contains(&person) && whole.contains(&person);
+                let present = t.handle(person).is_some();
+                let h = worldd::engine::holds_on(t, crew);
+                let n = t.node(t.handle(load).unwrap()).unwrap();
+                let held = n.parent() == Some(crew) && n.slot() == Some(sim::activity::carry::SLOT);
+                let p = n.place().unwrap();
+                let base = if held {
+                    Some(t.node(t.handle(crew).unwrap()).unwrap().place().unwrap())
+                } else {
+                    None
+                };
+                let project = |v| {
+                    let q = p.position.plus(p.orientation.rotate(v).unwrap()).unwrap();
+                    if let Some(base) = base {
+                        base.position
+                            .plus(base.orientation.rotate(q).unwrap())
+                            .unwrap()
+                    } else {
+                        q
+                    }
+                };
+                let mut low = i64::MAX;
+                for b in &solid[&load] {
+                    for x in b[0] {
+                        for y in b[1] {
+                            for z in b[2] {
+                                low = low.min(project(v3(x * 1000, y * 1000, z * 1000)).y)
+                            }
+                        }
+                    }
+                }
+                let mut assignments = 0;
+                let mut declared = 0;
+                let mut own = false;
+                let mut hand_dist = -1;
+                if let Some(g) = &h {
+                    assert_eq!(g.load, load);
+                    for r in &g.holds {
+                        let bound = sim::slots::hands::on_load(t, r.body).is_some_and(|a| {
+                            a.activity == crew && a.load == load && a.hands == r.needs()
+                        });
+                        if r.body == person {
+                            own = bound;
+                            hand_dist = flat(feet[k], project(r.middle()));
+                        }
+                        declared += 1;
+                        assignments += usize::from(
+                            bound && child.contains(&r.body) && whole.contains(&r.body),
+                        );
+                    }
+                }
+                if !link {
+                    changed.get_or_insert(dt);
+                }
+                if held && low > 0 && (assignments < declared || assignments < 2) {
+                    unsafe_at.get_or_insert(dt);
+                }
+                if !held {
+                    release.get_or_insert(dt);
+                }
+                let delta = flat(feet[k], start);
+                if !link && present {
+                    let point = *before.get_or_insert(feet[k]);
+                    if point != feet[k] {
+                        first_move.get_or_insert(dt);
+                    }
+                }
+                if release.is_none() || release.is_some_and(|r| dt <= r + 6) {
+                    let phase = h.as_ref().map_or("none", |g| g.phase.as_str());
+                    let foot = feet[k];
+                    let at = project(v3(0, 0, 0));
+                    eprintln!(
+                        "OBS {tag} {dt} held={held} {phase} present={present} member={link} assigned={own} real={assignments}/{declared} bottom={low} foot={},{},{} delta={delta} grip={hand_dist} load={},{},{}",
+                        foot.x, foot.y, foot.z, at.x, at.y, at.z
+                    );
+                }
+                for e in &part.effects {
+                    if [crew, parent].contains(&e.envelope.node) {
+                        for ev in e.events.iter().flatten() {
+                            eprintln!(
+                                "EDGE {tag} {dt} {} {} {}",
+                                e.envelope.sequence,
+                                e.envelope.node == parent,
+                                ev.name.as_str()
+                            );
+                        }
+                    }
+                }
+            }
             for e in &part.effects {
                 for ev in e.events.iter().flatten() {
                     match ev.name.as_str() {
@@ -1005,6 +1201,43 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             ));
             break;
         }
+        if observe {
+            if let Some((_, _, k, _, sent)) = selected {
+                let dt = now - row.from;
+                if release.is_some_and(|r| dt > r + 7) || dt > sent + 160 {
+                    let ans = answered(&hands[k]);
+                    eprintln!(
+                        "RESULT {tag} request={sent} changed={changed:?} step={first_move:?} unsupported={unsafe_at:?} release={release:?} answered={ans}"
+                    );
+                    assert!(release.is_some() && ans, "no release or answer");
+                    let end = socket_end(&mut hands[k].s);
+                    assert_eq!(end.kind, 1, "{tag} answer");
+                    assert!(unsafe_at.is_none(), "{tag} missing hand above ground");
+                    return;
+                }
+            } else {
+                assert!(now - row.from < 3000, "no selected carry");
+                if wait_for.is_none()
+                    && placed.len() >= if tag.ends_with("next") { 2 } else { 1 }
+                    && let Some(a) = lifting
+                {
+                    wait_for = Some(a);
+                }
+                if let Some(a) = wait_for {
+                    if tag.contains("steady") {
+                        if phases.get(&a).is_some_and(|s| s == "souls:lifted")
+                            && now - *lifted_at.get_or_insert(now) >= 10
+                        {
+                            lifting = Some(a);
+                        } else {
+                            lifting = None;
+                        }
+                    }
+                } else {
+                    lifting = None;
+                }
+            }
+        }
         // What this variant changes on the way.
         if let Some(k) = fourth
             && world_since(&w, third_at) >= v.fourth_after
@@ -1018,15 +1251,39 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             && let Some(crew) = lifting.and_then(|c| carriers.get(&c))
         {
             wants_change = false;
-            let body = crew.last().expect("a carrier");
+            let body = if observe && tag.ends_with("front") {
+                &crew[0]
+            } else {
+                crew.last().expect("a carrier")
+            };
             let k = bodies
                 .iter()
                 .position(|b| b == body)
                 .expect("one of the four");
-            eprintln!("{name}: Soul {k} leaves with the part in its hands, a fifth joins");
-            hands[k].send("activity:leave", parent, BTreeMap::new());
+            if !observe {
+                eprintln!("{name}: Soul {k} leaves with the part in its hands, a fifth joins");
+            }
+            if observe {
+                let child = lifting.unwrap();
+                let initial = worldd::engine::holds_on(t, child).unwrap();
+                assert!(initial.of(*body).is_some());
+                eprintln!(
+                    "ASK {tag} {} {} {} k={k}",
+                    now - row.from,
+                    staged[&initial.load],
+                    initial.phase
+                );
+                selected = Some((child, initial.load, k, feet[k], now - row.from));
+            }
             leaver = Some(k);
-            join(&mut hands[5]);
+            if observe && tag.ends_with("retire") {
+                hands[k].send_to(answers::LEAVE, None, BTreeMap::new());
+            } else {
+                hands[k].send("activity:leave", parent, BTreeMap::new());
+                if !observe || matches!(tag, "i9356-rack" | "i9356-shade") {
+                    join(&mut hands[5]);
+                }
+            }
         }
         if v.walks_in.is_some() {
             nearest = (0..4)
@@ -1100,6 +1357,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         pass(&w, Duration::from_millis(250));
     }
 
+    assert!(!observe, "prefix missed departure");
     // Every joint the plan names, between the parts in its places.
     let t = copy.tree();
     let at: BTreeMap<Id, u64> = placed.iter().map(|(k, id)| (*id, *k)).collect();
