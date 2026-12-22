@@ -2787,7 +2787,7 @@ fn clear_take_legs(
     );
     let mut crew = holders_stand(c, ends.iter());
     for h in &mut crew {
-        h.radius *= 1000;
+        h.radius = class_radius(c, h.body) * 1000;
     }
     let mut track = vec![t.from];
     track.extend_from_slice(&way.legs);

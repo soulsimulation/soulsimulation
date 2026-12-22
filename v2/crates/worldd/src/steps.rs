@@ -6675,7 +6675,8 @@ impl Engine {
         let asm = self.asm.as_ref()?;
         let c = &b.runner.controller;
         let h = tree.handle(stock)?;
-        let kind = plain(tree.node(h)?.kind().as_str());
+        let node = tree.node(h)?;
+        let kind = plain(node.kind().as_str());
         let load = for_ends(*self.loads.get(kind)?, c, front.body, back.body).ok()?;
         let grips = self.grips.get(kind)?;
         let world = sim::ground::scene::xform_to(tree, h, tree.handle(ground)?).ok()?;
