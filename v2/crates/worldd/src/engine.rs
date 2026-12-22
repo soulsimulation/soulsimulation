@@ -6768,7 +6768,11 @@ impl Engine {
                    let found=carry.accepted_asides(here,&f,bodies,valid,PROBE_PLACES).ok()?;
                    let us=start.elapsed().as_micros();
                    let refine=found.is_empty();
-                   let chosen=if refine {carry.closer_asides(here,&f,bodies,valid,PROBE_PLACES).ok()}else{Some(found)};
+                   let chosen=if refine {carry.closer_asides(here,&f,bodies,valid,PROBE_PLACES,&|d|{
+                       let mut strict=*contact;
+                       strict.hands=Some(strict.hands.unwrap_or([strict.grip;2]));
+                       crate::assembly::out_of_reach(&[strict],(Vec3::new(p.x+d[0],p.y,p.z+d[1]),q)).is_ok()
+                   }).ok()}else{Some(found)};
                    eprintln!("SEARCH {refine} {us} {} {:?}",start.elapsed().as_micros(),chosen.as_ref().and_then(|v|v.first()));
                    return chosen;
                 }

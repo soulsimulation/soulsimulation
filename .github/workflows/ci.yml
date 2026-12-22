@@ -23,6 +23,7 @@ jobs:
         run: |
           set -eu
           status=0
+          cargo test --locked -p sim --lib -- --nocapture i9361_ || status=$?
           for which in west east apart
           do
             case $which in

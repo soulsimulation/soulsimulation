@@ -4315,6 +4315,47 @@ mod on_its_own_floor {
         assert!(!board.bears_while_sliding(&bridge).unwrap());
     }
 
+    #[test]
+    fn i9361_rotated_second_load_at_support_middle(){
+        use super::super::Load;
+        use crate::ground::scene::solids_for_entry;
+        use replica::rules::json::parse;
+        let im=import_eden::load(TWO_FLOORS).unwrap();
+        let mut b=held(&im,HIGH,true,[0,UP,0]);
+        b.track.clear();
+        let entry=parse(include_str!("../../structure/fixtures/test_deck_beam.json")).unwrap();
+        b.load=Load::of(&entry).unwrap();
+        let row=solids_for_entry(&entry).unwrap().unwrap();
+        let q=Quat::IDENTITY;
+        let at=Vec3::new(0,UP+M+b.load.rest,0);
+        let here=Some(((at,q),Some(UP)));
+        b.released=Some(Box::new(b.match_released_box("beam",&entry,&row,q).unwrap()));
+        let leg=|x|[[x-8000,-M],[x+8000,-M],[x+8000,M],[x-8000,M]];
+        let target=(leg(160000),[0,M]);
+        let support=Fixed::on_floor([target].into_iter(),UP);
+        let blocked=Fixed::on_floor([target,(leg(1450000),[0,2*M])].into_iter(),UP);
+        let dense=Fixed::on_floor(std::iter::repeat_n(target,513),UP);
+        let none=|_:&super::super::Quad|std::collections::BTreeSet::new();
+        assert!(!b.release_borne(&support,here));
+        let reach=|d:[i64;2]|d[0].abs()<=175000 && d[1]==0;
+        let check=|f:&Fixed,expected:bool|{
+            let start=std::time::Instant::now();
+            let ordinary=b.accepted_asides(here,f,none,|d,_,band|reach(d)&&band[0]==UP+M,2).unwrap();
+            let regular=start.elapsed().as_micros();
+            let extra=b.closer_asides(here,f,none,|d,_,band|reach(d)&&band[0]==UP+M,2,&reach).unwrap();
+            println!("MIDDLE {expected} {} {ordinary:?} {extra:?} {regular} {}",f.quads.len(),start.elapsed().as_micros()-regular);
+            assert!(ordinary.is_empty());
+            if expected{assert_eq!(extra,vec![[160000,0]]);}else{assert!(extra.is_empty());}
+        };
+        check(&support,true);
+        check(&blocked,false);
+        check(&dense,false);
+        let limited=b.closer_asides(here,&support,none,|_,_,_|true,2,&|d|d[0]<=150000).unwrap();
+        assert!(limited.is_empty());
+        let shifted=Some(((Vec3::new(160000,at.y,0),q),Some(UP)));
+        assert!(b.release_borne(&support,shifted));
+    }
+
     /// A changed support on an upper storey changes only the remaining
     /// drop. The carriers keep the same track and transfer, and no part
     /// of a world second spent blocked is later taken as travel.
