@@ -366,6 +366,27 @@ pub struct Hoist {
 }
 
 impl Hoist {
+    /// Continue a verified return where its last written sample stopped.
+    /// Preserve the interpolation interval across a blocked or delayed restart.
+    /// The first fresh sample checks at most one tick and a resumed track
+    /// states its adjusted end when it is clear to move.
+    pub fn resume_return(&mut self, ground: i64, last: Micros, now: Micros) -> Option<()> {
+        if self.phase != Phase::Release("souls:world-restarted") {
+            return None;
+        }
+        let last = last.max(self.t0);
+        let paused = now.checked_sub(last)?.saturating_sub(HOIST_TICK).max(0);
+        self.t1 = self.t1.checked_add(paused)?;
+        self.clock = LiftClock {
+            ground: Some(ground),
+            last: Some(last.checked_add(paused)?),
+            paused,
+            waiting: paused != 0,
+            ..Default::default()
+        };
+        Some(())
+    }
+
     /// A tilt without a verified lift source cannot be lowered or
     /// transferred. Keep its actual occupied pose for the crew.
     pub fn unverified(now: Micros, ground: Id, at: (Vec3, Quat), announced: bool) -> Self {

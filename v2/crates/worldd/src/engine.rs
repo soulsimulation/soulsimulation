@@ -7574,7 +7574,8 @@ impl Engine {
         let recorded = self.turn_origins.remove(&activity);
         let announced = self.turn_notices.remove(&activity) == Some(load);
         if x != 0 || z != 0 {
-            let Some(h) = self.interrupted_lift(tr, c, &carry, (here, floor), recorded.as_ref())
+            let Some(h) =
+                self.interrupted_lift(tr, c, &carry, (here, floor), recorded.as_ref(), now)
             else {
                 carry.hoist = Some(sim::activity::carry::Hoist::unverified(
                     now, ground, here, announced,
@@ -7584,6 +7585,12 @@ impl Engine {
             };
             carry.back = true;
             carry.hoist = Some(h);
+            if carry.lowering() {
+                // The return is already admitted. Each step, including
+                // this one, still needs the ordinary descent checks.
+                self.carries.insert(activity, carry);
+                return;
+            }
         } else if let Some(floor) = floor {
             carry.load = carry.load.at_height(here.0.y, floor);
         }

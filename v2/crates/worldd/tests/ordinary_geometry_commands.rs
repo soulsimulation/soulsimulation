@@ -2263,3 +2263,139 @@ fn i9359_each_interrupted_pickup_returns_to_its_own_start() {
         assert_eq!(w.lifts, LiftHistory::default());
     }
 }
+
+#[test]
+fn i9359_one_hand_can_leave_during_the_same_return_across_restarts() {
+    let mut control = None;
+    for log in [false, true] {
+        let mut w = World::new(&UPRIGHT);
+        w.record_lifts = true;
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../.local")
+            .join(format!("i9359-one-{}-{log}", std::process::id()));
+        let lay = w
+            .tree
+            .node(w.tree.handle(id(3)).unwrap())
+            .unwrap()
+            .place()
+            .unwrap();
+        w.act(
+            0,
+            Verb::Lift,
+            w.crew,
+            BTreeMap::from([(1, id(3).to_value())]),
+            "lift",
+        )
+        .unwrap();
+        let Value::Map(fields) = replica::encode::decode(&w.lifts.seed()).unwrap().value else {
+            panic!()
+        };
+        let Value::Array(ext) = &fields[&11] else {
+            panic!()
+        };
+        let Value::Array(rows) = &ext[1] else {
+            panic!()
+        };
+        let Value::Array(turn) = &rows[0] else {
+            panic!()
+        };
+        let (Value::Uint(start), Value::Uint(end)) = (&turn[3], &turn[4]) else {
+            panic!()
+        };
+        let t1 = *end as i64;
+        w.tick(t1 - 250_000);
+        assert!(w.now > *start as i64);
+        let cut = dir.join("cut");
+        w.checkpoint(&cut);
+        if log {
+            for name in ["early", "late", "again"] {
+                w.checkpoint(&dir.join(name));
+            }
+        }
+        w.restart(&cut, None);
+        let first = w.records.len();
+        let reopen = |w: &mut World, name: &str| {
+            if log {
+                w.restart(&dir.join(name), Some(first));
+            } else {
+                let path = dir.join(name);
+                w.checkpoint(&path);
+                w.restart(&path, None);
+            }
+        };
+        w.tick(w.now + 50_000);
+        w.tick(w.now + 50_000);
+        let gone = id(10);
+        let before = worldd::engine::holds_on(&w.tree, w.crew).unwrap();
+        assert!(
+            w.engine
+                .gone(&w.tree, &mut w.controller, &[(gone, w.now - 1)], w.now)
+                .is_empty()
+        );
+        w.flush();
+        let after = worldd::engine::holds_on(&w.tree, w.crew).unwrap();
+        assert_eq!(after.holds.len() + 1, before.holds.len());
+        assert!(after.holds.iter().all(|h| before.of(h.body) == Some(h)));
+        assert!(w.now < t1);
+        reopen(&mut w, "early");
+        while w.now <= t1 {
+            w.tick(w.now + 50_000);
+        }
+        assert_eq!(worldd::engine::holds_on(&w.tree, w.crew).unwrap(), after);
+        // A pause can move the return interval past the lift end,
+        // but never move the actual cut into a completed lift.
+        let Value::Map(mut stale) = replica::encode::decode(&w.lifts.seed()).unwrap().value else {
+            panic!()
+        };
+        let Value::Array(ext) = stale.get_mut(&11).unwrap() else {
+            panic!()
+        };
+        let Value::Array(rows) = &mut ext[1] else {
+            panic!()
+        };
+        let Value::Array(record) = &mut rows[0] else {
+            panic!()
+        };
+        let Value::Array(back) = &mut record[12] else {
+            panic!()
+        };
+        let (Value::Uint(start), Value::Uint(end)) = (&back[2], &back[3]) else {
+            panic!()
+        };
+        let duration = end - start;
+        back[0] = Value::Uint(t1 as u64);
+        back[2] = Value::Uint(t1 as u64);
+        back[3] = Value::Uint(t1 as u64 + duration);
+        assert!(LiftHistory::read(&encode(&Value::Map(stale)).unwrap()).is_err());
+        reopen(&mut w, "late");
+        for _ in 0..2 {
+            w.tick(w.now + 50_000);
+        }
+        reopen(&mut w, "again");
+        w.finish();
+        assert_eq!(
+            w.tree
+                .node(w.tree.handle(id(3)).unwrap())
+                .unwrap()
+                .place()
+                .unwrap(),
+            lay
+        );
+        let records = &w.records[first..];
+        let cancelled = records
+            .iter()
+            .flat_map(|b| Part::read(b).unwrap().effects)
+            .flat_map(|e| e.events.unwrap_or_default())
+            .filter(|ev| {
+                ev.name.as_str() == "souls:carry-track"
+                    && ev.fields.get(&3) == Some(&label("souls:lift-cancelled"))
+            })
+            .count();
+        assert_eq!(cancelled, 1, "only the actual interruption cancels a lift");
+        if let Some(expected) = &control {
+            assert!(expected == records);
+        } else {
+            control = Some(records.to_vec());
+        }
+    }
+}

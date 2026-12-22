@@ -138,6 +138,7 @@ pub(crate) fn read(v: &Value) -> Option<(Turns, Notices)> {
             || t.grips.since < 0
             || t.returning.is_some_and(|leg| {
                 leg.cut.0 < t.start
+                    || leg.cut.0 >= t.end
                     || leg.cut.0 > leg.start
                     || leg.start >= leg.end
                     || leg.cut.0 > t.last.0
@@ -365,6 +366,7 @@ impl Engine {
         carry: &Carry,
         here: Here,
         recorded: Option<&Turn>,
+        now: Micros,
     ) -> Option<Hoist> {
         let (at, floor) = here;
         let floor = floor?;
@@ -488,8 +490,10 @@ impl Engine {
             Carry::pose_at(feet(front)?, feet(back)?, load.carried).ok()?
         };
         let low = carry.low(from).ok()?.min(carry.low(to).ok()?);
+        let mut back = None;
         let sample = if let Some(leg) = returning {
             if leg.cut.0 < t0
+                || leg.cut.0 >= t1
                 || leg.cut.0 > leg.start
                 || leg.cut.0 > moved.at
                 || moved.at >= leg.end
@@ -511,6 +515,7 @@ impl Engine {
             if leg.end - leg.start != carry::hoist_time(turn.0.y.checked_sub(from.0.y)?) {
                 return None;
             }
+            back = Some((leg, turn));
             carry::across_then_down(turn, from, (leg.start, leg.end), moved.at).ok()?
         } else {
             carry::between(from, to, (t0, t1), moved.at).ok()?
@@ -520,7 +525,7 @@ impl Engine {
         {
             return None;
         }
-        Some(Hoist {
+        let mut h = Hoist {
             clock: Default::default(),
             phase: Phase::Lift,
             t0,
@@ -532,7 +537,18 @@ impl Engine {
             by: None,
             transfer: None,
             floor: low,
-        })
+        };
+        if let Some((leg, turn)) = back {
+            // The cut belongs to the original lift. A restart on the
+            // way back is still the same lowering, even past lift end.
+            h.phase = Phase::Release("souls:world-restarted");
+            h.t0 = leg.start;
+            h.t1 = leg.end;
+            h.from = turn;
+            h.to = from;
+            h.resume_return(floor, moved.at, now)?;
+        }
+        Some(h)
     }
 }
 
