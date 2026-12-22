@@ -245,6 +245,7 @@ struct World {
     blobs: Blobs,
     lifts: LiftHistory,
     record_lifts: bool,
+    restarts: u8,
     lift_write: Option<i64>,
     tree: Tree,
     header: Header,
@@ -536,6 +537,7 @@ impl World {
             blobs: Blobs::default(),
             lifts: LiftHistory::default(),
             record_lifts: false,
+            restarts: 0,
             lift_write: None,
             pending: vec![],
             submitted: BTreeMap::new(),
@@ -620,7 +622,11 @@ impl World {
                     );
                 }
                 let mut effects = r.effects.clone();
-                if self.record_lifts {
+                if self.record_lifts
+                    && effects
+                        .first()
+                        .is_some_and(|e| e.envelope.sequence != self.tree.next())
+                {
                     // A prior fixture edit can advance the tree while a part
                     // waits. Use the commit sequence as Clock::crews_parts does.
                     for (i, e) in effects.iter_mut().enumerate() {
@@ -873,7 +879,7 @@ impl World {
             self.header.clone(),
             self.rules.clone(),
             vec![crew_kind(self.load.crew, self.crew_name)],
-            Scope([0x67; 16]),
+            Scope([0x67 + self.restarts; 16]),
         )
         .with_loads(&self.entries);
         if self.assembly {
@@ -881,6 +887,7 @@ impl World {
         }
         assert_eq!(self.lifts, expected_lifts);
         self.lifts.install(&mut engine);
+        self.restarts += 1;
         self.engine = engine;
         self.engine
             .restore(&self.tree, &mut self.controller, &mut self.slots)
