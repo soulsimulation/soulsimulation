@@ -2363,7 +2363,7 @@ fn short_soul(w: &Seeded, n: usize) {
 }
 
 /// A thing the size of the pallet of crates that no crew can carry: it has no grip, no take and no carrying crew.
-const BLOCK: &str = r#"{"format": "souls-entry/1", "kind": "yard:block", "owner": "thing",
+pub(super) const BLOCK: &str = r#"{"format": "souls-entry/1", "kind": "yard:block", "owner": "thing",
   "geometry": {"bounds_mm": [1000, 1100, 1200]},
   "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#;
 
