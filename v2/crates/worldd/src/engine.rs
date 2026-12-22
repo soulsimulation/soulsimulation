@@ -69,7 +69,7 @@ mod fit_room;
 mod holding_stance;
 mod lift_room;
 mod lowering;
-mod tilt;
+pub(crate) mod tilt;
 pub(crate) use lowering::LandingProof;
 mod named;
 mod raise;
