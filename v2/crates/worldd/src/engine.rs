@@ -63,6 +63,7 @@ use sim::moves::{Moves, Reach};
 use sim::slots::Slots;
 use sim::timers::DueList;
 
+mod bearing;
 mod carrier_way;
 mod carry_room;
 mod fit_return;
@@ -8558,6 +8559,15 @@ impl Engine {
                 if let Some((load, ..)) = self.set_held.get(&key)
                     && let Some(step) = s.fit_step(key, now)
                 {
+                    bearing::observe(
+                        tr,
+                        key,
+                        load,
+                        self.fixed.get(&step.0.ground).map(|f| &f.3),
+                        (&*step.0, step.1, step.2),
+                        now,
+                        "before",
+                    );
                     let places_at = places_at.get_or_insert_with(|| {
                         let points = Arc::clone(&self.seat_entries);
                         let points = move |t: &Tree, thing, slot| {
@@ -8744,6 +8754,22 @@ impl Engine {
                             eprintln!("worldd: the grips of {} were not said: {r}", show(activity));
                         }
                     }
+                }
+                if let Some((load, ..)) = self.set_held.get(&activity)
+                    && let Some((_, s)) = self
+                        .asm
+                        .as_ref()
+                        .and_then(|a| a.fitting().find(|q| q.0 == activity))
+                {
+                    bearing::observe(
+                        tr,
+                        activity,
+                        load,
+                        self.fixed.get(&s.ground).map(|f| &f.3),
+                        (s, node, back),
+                        now,
+                        "after",
+                    );
                 }
                 if back {
                     // #9169: the part waits where it is, borne and held by the rest, until that one has its hold.
