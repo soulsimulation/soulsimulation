@@ -2636,7 +2636,7 @@ fn i9352_exit() {
     hand.sequence = seq;
     hand.clock = None;
     let force = which.starts_with("force");
-    std::thread::sleep(Duration::from_millis(200));
+    println!("ASK {which} {}", k.s.line("RETURN-POSE moving", 60));
     if force {
         hand.send_to("life:leave", None, BTreeMap::new());
     } else {
