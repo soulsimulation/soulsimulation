@@ -6401,7 +6401,8 @@ impl Engine {
         if let Some((_,Some(here))) = self.kept.get(&activity){
             eprintln!("CHOICE pending no_pose={} from_record={} samples={}",self.release_onto(c,tree,carry,None,now).len(),self.release_onto(c,tree,carry,Some(here.0),now).len(),carry.track.len());
         }
-        self.release_onto(c, tree, carry, None, now)
+        let saved = self.kept.get(&activity).and_then(|k| k.1.map(|h|h.0));
+        self.release_onto(c, tree, carry, saved, now)
     }
 
     /// The bodies outside `carry`'s crew standing where breaking it off now would rest its load (#7250, #7259): lowered

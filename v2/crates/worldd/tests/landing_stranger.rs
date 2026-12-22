@@ -2850,3 +2850,247 @@ fn i9355_rail_restart() {
     println!("LAST rail-restart {}", got.kind);
     assert_eq!(got.kind, 1);
 }
+
+#[test]
+fn i9355_crate_clear_after_restart() {
+    let mut c = Case::under_load("crate-clear-after");
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let (a, b) = (c.at(0), c.at(1));
+    let center = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+    c.walk(2, center);
+    assert!(
+        under(c.at(2), center),
+        "the stranger stands where the load would rest"
+    );
+    let first9343 = logged(&c.w).len();
+    let hands9343 = [0, 1]
+        .map(|i| body_of(&c.w, c.w.souls[i]))
+        .into_iter()
+        .zip([a, b])
+        .collect();
+    let leaver = body_of(&c.w, c.w.souls[1]);
+    c.hands[1].send("activity:leave", crew, BTreeMap::new());
+    let end = Instant::now() + Duration::from_secs(20);
+    let rows = loop {
+        if let Some(rows) = kept_leaves(&logged(&c.w), crew).filter(|r| !r.is_empty()) {
+            break rows;
+        }
+        assert!(Instant::now() < end, "the leave was never kept");
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    // One row: this leave, and its answer written with it (never an empty answer in the log).
+    assert_eq!(rows.len(), 1, "one kept leave: {rows:?}");
+    let (ids, answer) = &rows[0];
+    let intent = replica::effects::read_id(&ids[0]).unwrap();
+    assert_eq!(ids[2], leaver.to_value(), "the leaver's body");
+    assert_eq!(ids[3], crew.to_value(), "the activity it leaves");
+    assert!(
+        matches!(answer, Value::Array(a) if a.len() == 4 && a[0] == ids[0]),
+        "the accepted request is kept with it: {answer:?}"
+    );
+    // Past the act's deadline, on the world's own clock: still waiting, never timed out.
+    past_deadline(&mut c, 0);
+    assert!(
+        final_answers(&c.w, intent).is_empty(),
+        "not answered while it waits"
+    );
+    let kept = logged(&c.w);
+    assert_eq!(
+        kept_leaves(&kept, crew).map(|rows| rows.len()),
+        Some(1),
+        "still kept as the world stops"
+    );
+    let before=c.at(2);
+    c.restart();
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(c.at(2),before);
+    assert!(final_answers(&c.w,intent).is_empty());
+    let (copy,_) = served_copy(&c.w);
+    let tree=copy.tree();
+    assert_eq!(worldd::engine::holds_on(tree,crew).unwrap().holds.len(),2);
+    for who in 0..2 {assert!(sim::slots::hands::on_load(tree,body_of(&c.w,c.w.souls[who])).is_some());}
+    c.walk(2,Vec3::new(center.x+3*M,0,center.z));
+    println!("WOKE crate {before:?} {:?}",c.at(2));
+    // The kept leave is asked again against the world as the restart left it, and goes through once its load can come
+    // down clear of the stranger (#7259): answered once, a receipt.
+    let end = Instant::now() + Duration::from_secs(20);
+    let got = loop {
+        let got = final_answers(&c.w, intent);
+        if !got.is_empty() {
+            break got;
+        }
+        assert!(Instant::now() < end, "the kept leave was never answered");
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    // The clock lowers the load, clear of every body.
+    let end = Instant::now() + Duration::from_secs(20);
+    let at = loop {
+        let (parent, _, at) = where_is(&c.w, c.nodes["crate"]);
+        if parent == Some(c.w.ground) {
+            break at;
+        }
+        assert!(Instant::now() < end, "the load never came down");
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    c.settle();
+    for hand in 0..3 {
+        assert!(
+            !under(c.at(hand), at),
+            "never on body {hand}: {:?}, load {at:?}",
+            c.at(hand)
+        );
+    }
+    // A later tick of the world's: still answered once.
+    let probe = c.hands[0].act("test:clock-probe", c.w.ground, BTreeMap::new());
+    assert_eq!(probe.kind, 2, "the clock probe changes nothing");
+    audit_rows(&c.w, crew, first9343, "crate-clear-after", &hands9343);
+    let got_again = final_answers(&c.w, intent);
+    assert_eq!(got_again.len(), 1, "answered once: {got_again:?}");
+    let parts = logged(&c.w);
+    assert!(
+        parts[kept.len()..].iter().any(|p| matches!(p.rest.get(&answers::ANSWERED),
+            Some(Value::Array(rows)) if rows.iter().any(|r| matches!(r, Value::Map(m) if m.get(&3) == Some(&intent.to_value()))))),
+        "answered by the restarted world"
+    );
+    assert_eq!(got[0].kind, 1, "the leave is done: {:?}", got[0]);
+    assert!(
+        kept_leaves(&parts, crew).is_none_or(|rows| rows.is_empty()) || copy_lacks(&c.w, crew),
+        "the kept row is cleared once the leave goes through"
+    );
+
+    let spot = at;
+    assert_eq!(spot.y, 0);
+    let from = c.at(2);
+    let shift = if from.x > spot.x { 2 * M } else { -2 * M };
+    c.walk(2, Vec3::new(from.x + shift, 0, from.z));
+    c.settle();
+    let to = c.at(2);
+    println!("EXIT crate-clear-after {spot:?} {from:?} {to:?}");
+    assert!(distance(from, to) > M);
+    let got = c.hands[0].act("activity:leave", crew, BTreeMap::new());
+    println!("LAST crate-clear-after {}", got.kind);
+    assert_eq!(got.kind, 1);
+}
+
+#[test]
+fn i9355_rail_clear_after_restart() {
+    let mut c = Case::setup("rail-clear-after", |d, _| rail_facts(d), true);
+    let crew = c.crew("rail", p(0, 8 * M), &rail_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let (a, b) = (c.at(0), c.at(1));
+    let center = Vec3::new((a.x + b.x) / 2, 0, (a.z + b.z) / 2);
+    c.walk(2, center);
+    assert!(
+        rail_under(c.at(2), center),
+        "the stranger stands where the load would rest"
+    );
+    let first9343 = logged(&c.w).len();
+    let hands9343 = [0, 1]
+        .map(|i| body_of(&c.w, c.w.souls[i]))
+        .into_iter()
+        .zip([a, b])
+        .collect();
+    let leaver = body_of(&c.w, c.w.souls[1]);
+    c.hands[1].send("activity:leave", crew, BTreeMap::new());
+    let end = Instant::now() + Duration::from_secs(20);
+    let rows = loop {
+        if let Some(rows) = kept_leaves(&logged(&c.w), crew).filter(|r| !r.is_empty()) {
+            break rows;
+        }
+        assert!(Instant::now() < end, "the leave was never kept");
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    // One row: this leave, and its answer written with it (never an empty answer in the log).
+    assert_eq!(rows.len(), 1, "one kept leave: {rows:?}");
+    let (ids, answer) = &rows[0];
+    let intent = replica::effects::read_id(&ids[0]).unwrap();
+    assert_eq!(ids[2], leaver.to_value(), "the leaver's body");
+    assert_eq!(ids[3], crew.to_value(), "the activity it leaves");
+    assert!(
+        matches!(answer, Value::Array(a) if a.len() == 4 && a[0] == ids[0]),
+        "the accepted request is kept with it: {answer:?}"
+    );
+    // Past the act's deadline, on the world's own clock: still waiting, never timed out.
+    past_deadline(&mut c, 0);
+    assert!(
+        final_answers(&c.w, intent).is_empty(),
+        "not answered while it waits"
+    );
+    let kept = logged(&c.w);
+    assert_eq!(
+        kept_leaves(&kept, crew).map(|rows| rows.len()),
+        Some(1),
+        "still kept as the world stops"
+    );
+    let before=c.at(2);
+    c.restart();
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(c.at(2),before);
+    assert!(final_answers(&c.w,intent).is_empty());
+    let (copy,_) = served_copy(&c.w);
+    let tree=copy.tree();
+    assert_eq!(worldd::engine::holds_on(tree,crew).unwrap().holds.len(),2);
+    for who in 0..2 {assert!(sim::slots::hands::on_load(tree,body_of(&c.w,c.w.souls[who])).is_some());}
+    c.walk(2,Vec3::new(center.x+3*M,0,center.z));
+    println!("WOKE rail {before:?} {:?}",c.at(2));
+    // The kept leave is asked again against the world as the restart left it, and goes through once its load can come
+    // down clear of the stranger (#7259): answered once, a receipt.
+    let end = Instant::now() + Duration::from_secs(20);
+    let got = loop {
+        let got = final_answers(&c.w, intent);
+        if !got.is_empty() {
+            break got;
+        }
+        assert!(Instant::now() < end, "the kept leave was never answered");
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    // The clock lowers the load, clear of every body.
+    let end = Instant::now() + Duration::from_secs(20);
+    let at = loop {
+        let (parent, _, at) = where_is(&c.w, c.nodes["rail"]);
+        if parent == Some(c.w.ground) {
+            break at;
+        }
+        assert!(Instant::now() < end, "the load never came down");
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    c.settle();
+    for hand in 0..3 {
+        assert!(
+            !rail_under(c.at(hand), at),
+            "never on body {hand}: {:?}, load {at:?}",
+            c.at(hand)
+        );
+    }
+    // A later tick of the world's: still answered once.
+    let probe = c.hands[0].act("test:clock-probe", c.w.ground, BTreeMap::new());
+    assert_eq!(probe.kind, 2, "the clock probe changes nothing");
+    audit_rows(&c.w, crew, first9343, "rail-clear-after", &hands9343);
+    let got_again = final_answers(&c.w, intent);
+    assert_eq!(got_again.len(), 1, "answered once: {got_again:?}");
+    let parts = logged(&c.w);
+    assert!(
+        parts[kept.len()..].iter().any(|p| matches!(p.rest.get(&answers::ANSWERED),
+            Some(Value::Array(rows)) if rows.iter().any(|r| matches!(r, Value::Map(m) if m.get(&3) == Some(&intent.to_value()))))),
+        "answered by the restarted world"
+    );
+    assert_eq!(got[0].kind, 1, "the leave is done: {:?}", got[0]);
+    assert!(
+        kept_leaves(&parts, crew).is_none_or(|rows| rows.is_empty()) || copy_lacks(&c.w, crew),
+        "the kept row is cleared once the leave goes through"
+    );
+
+    let spot = at;
+    assert_eq!(spot.y, 0);
+    let from = c.at(2);
+    let shift = if from.x > spot.x { 2 * M } else { -2 * M };
+    c.walk(2, Vec3::new(from.x + shift, 0, from.z));
+    c.settle();
+    let to = c.at(2);
+    println!("EXIT rail-clear-after {spot:?} {from:?} {to:?}");
+    assert!(distance(from, to) > M);
+    let got = c.hands[0].act("activity:leave", crew, BTreeMap::new());
+    println!("LAST rail-clear-after {}", got.kind);
+    assert_eq!(got.kind, 1);
+}
