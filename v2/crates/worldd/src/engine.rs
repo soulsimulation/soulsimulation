@@ -2453,6 +2453,9 @@ fn owner_of(
             let (Some(w), Some(d)) = (along(b), along(d)) else {
                 continue;
             };
+            if matches!(&*show(n.id()),"10:76"|"10:70"){
+                eprintln!("J2 candidate {} ctr {at:?} y {y} own y {} height {} delta {} size {} passes {}",show(n.id()),a.y,half.y,(y-a.y).abs(),w.isqrt()*d.isqrt(),(y-a.y).abs()<=half.y+SLACK);
+            }
             if (y - a.y).abs() > half.y + SLACK {
                 continue;
             }
@@ -2619,6 +2622,28 @@ fn way_out(
         Ok(way) => return Ok(way),
         Err(b) => *b,
     };
+    if show(part)=="10:75" && let Some((met,pose))=blocked.met {
+        use sim::activity::carry::{outline_at,overlap};
+        let (q,band)=outline_at(&held,pose,floor)?;
+        let m=Material{tree,loads,ground,floor,parts:&parts};
+        let by=met_words(fixed,&m,met);
+        eprintln!("J2 first {met} {by} raw {:?} band {band:?} q {q:?} floor {floor} pose {pose:?} from {:?} to {:?} feet {:?}",parts[met].map(show),taken.from,taken.to,taken.carriers.iter().map(|k|(show(k.body),k.feet)).collect::<Vec<_>>());
+        for (k,p) in fixed.quads.iter().enumerate(){
+            let [a,b]=fixed.heights[k];
+            let hit=overlap(&q,p)&&a<band[1]&&b>band[0];
+            if hit || parts[k].is_some_and(|id|show(id)=="10:70") || k==met {
+                let owner=met_words(fixed,&m,k);
+                eprintln!("J2 box {k} {owner} raw {:?} band [{a},{b}] quad {p:?} overlap {hit}",parts[k].map(show));
+            }
+        }
+        for &h in tree.children(tree.handle(ground).unwrap()).unwrap().iter(){
+            let n=tree.node(h).unwrap();
+            if show(n.id())=="10:76" {
+                let place=n.place().unwrap();
+                eprintln!("J2 prior j3 {:?} {:?}",place.position,place.orientation);
+            }
+        }
+    }
     let other = blocked
         .reach
         .as_ref()
@@ -7051,6 +7076,13 @@ impl Engine {
             }
             return Ok(());
         }
+        if show(carry.board)=="10:76"{
+            let here=self.kept.get(&activity).and_then(|k|k.1);
+            let last=self.activities.everyone(activity).is_some_and(|m|m.len()==1);
+            let ph=tree.handle(carry.board).unwrap();
+            let x=sim::ground::scene::xform_to(tree,ph,tree.handle(carry.ground).unwrap()).unwrap();
+            eprintln!("J2 finalholder {last} at {now} world {:?} {:?} track {:?} here {:?} hoist {:?} release-borne {:?}",x.pos,x.rot,carry.track.last(),here,carry.hoist.map(|h|(h.from,h.at,h.to,h.t0,h.t1)),Fixed::of(tree,carry.ground).ok().map(|f|carry.release_borne(&f,here)));
+        }
         // #7270: never onto a body outside the crew (a leave was judged before it, #7250; a retire or a Soul gone is
         // set down beside it, [`Engine::gone_down`]).
         let w = (now, Actor::Soul(by.1), Cause::Intent(by.0));
@@ -7091,6 +7123,7 @@ impl Engine {
                     .mint()
                     .map_err(|e| refusal("id-counter-exhausted", e.to_string()))?;
                 let ground = carry.ground;
+                eprintln!("J2 unsupported {} {now} first {:?} last {:?}",show(carry.board),carry.hoist.map(|h|h.at),carry.track.last());
                 carry.leave_held(tree, now, ground, here.map(|h| h.0), transfer)?;
                 let effects: Vec<Effect> = carry.log.parts.drain(..).flatten().collect();
                 self.activities.stream.extend(effects);
