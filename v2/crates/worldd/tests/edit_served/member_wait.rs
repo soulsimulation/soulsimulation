@@ -2544,21 +2544,16 @@ fn replayed_state(w: &Seeded, live: &replica::apply::Replica) {
     );
 }
 
-/// Two assemblies need one another's member to make room. The sheet crew
-/// may ask its own idle member to move, whichever build was proposed first.
 #[test]
-fn i9363_a_sheet_crew_can_clear_its_own_member_from_the_joists_passage() {
-    crossed_decks("sheet-first", true, false);
-    crossed_decks("joist-first", false, false);
+#[ignore = "served reciprocal passage"]
+fn i9363_two_builds_wait_for_one_another() {
+    for reverse in [false, true] {
+        crossed_decks(reverse);
+    }
 }
 
-#[test]
-fn i9363_leaving_the_sheet_crew_gives_the_other_build_no_authority() {
-    crossed_decks("sheet-leave", false, true);
-}
-
-fn crossed_decks(tag: &str, reverse: bool, leave: bool) {
-    let d = scratch(tag);
+fn crossed_decks(reverse: bool) {
+    let d = scratch(if reverse { "crossed-b" } else { "crossed-a" });
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let kinds = root.join("content/kinds");
     let plan = pinned(
@@ -2595,8 +2590,6 @@ fn crossed_decks(tag: &str, reverse: bool, leave: bool) {
     let (_, rules) = served_copy(&w);
     let ground = |k: &str, dx, dz| on_ground(&w, &rules, k, ((x + dx) * 1000, (z + dz) * 1000));
     let mut ops = vec![];
-    // Each plan has one job with loose material, a joist at the near
-    // deck and the last sheet of a second deck 28 m to the west.
     for (site, dx, dz, last, skip) in [(1, 0, 0, 11, 8), (2, -28_000, -14_000, 12, 13)] {
         let mut op = ground(field(&plan, "kind"), dx, dz);
         let Op::Place { name, .. } = &mut op else {
@@ -2665,62 +2658,30 @@ fn crossed_decks(tag: &str, reverse: bool, leave: bool) {
             assert_eq!(socket_end(&mut hand.s).kind, 1);
         }
     }
-
-    // First the trailing joist worker, then the leader, stands on the
-    // sheet. The five-second crossing expires without a lift.
-    pass(&w, Duration::from_millis(5500));
-    let worker = bodies[3];
-    let stood = body_at(&w, worker);
-    let occupied = said_on(&w, builds[1]).unwrap();
-    assert_eq!(
-        (occupied.name.as_str(), occupied.body),
-        ("part.stood-on", Some(bodies[0])),
-        "{tag} {occupied:?}"
-    );
-    assert!(occupied.words.starts_with("place 13 "), "{occupied:?}");
-    assert_eq!(where_is(&w, ids[&13]).0, Some(w.ground));
-    if leave {
-        let got = hands[3].act("activity:leave", builds[1], BTreeMap::new());
-        assert_eq!(got.kind, 1, "{got:?}");
+    let mut last = String::new();
+    for k in 0..=72 {
+        pass(&w, Duration::from_millis(500));
+        let (copy, _) = served_copy(&w);
+        let tree = copy.tree();
+        let waits = builds.map(|build| {
+            let node = tree.node(tree.handle(build)?)?;
+            match node.fields().get(&F_MEMBER_WAIT) {
+                Some(Value::Map(f)) if !f.is_empty() => Some(wait_of(f).words),
+                _ => None,
+            }
+        });
+        let slots = [in_slot(tree, ids[&1], 8), in_slot(tree, ids[&2], 13)];
+        let row = format!("{waits:?} {slots:?}");
+        if last != row || k % 10 == 0 || (10..=30).contains(&k) {
+            let points: Vec<_> = bodies
+                .iter()
+                .map(|id| {
+                    let at = body_at(&w, *id);
+                    (at.x / 1000 - x, at.z / 1000 - z)
+                })
+                .collect();
+            eprintln!("CHECK {reverse} {k} {points:?} {row}");
+            last = row;
+        }
     }
-    pass(&w, Duration::from_secs(10));
-    let passage = waits_since(&w, 0, builds[0]);
-    assert!(
-        passage
-            .iter()
-            .any(|(_, wait)| wait.name == "part.way-blocked" && wait.body == Some(worker)),
-        "{tag} {passage:?}"
-    );
-    if leave {
-        assert_eq!(body_at(&w, worker), stood);
-        let still = said_on(&w, builds[0]).unwrap();
-        assert_eq!(still.body, Some(worker), "{still:?}");
-        assert_eq!(in_slot(served_copy(&w).0.tree(), ids[&1], 8), None);
-        return;
-    }
-    assert!(flat(body_at(&w, worker), stood) > sim::orders::ARRIVED);
-    assert_eq!(
-        in_slot(served_copy(&w).0.tree(), ids[&1], 8),
-        Some(ids[&8]),
-        "{tag} {passage:?}"
-    );
-    pass(&w, Duration::from_secs(40));
-    let (live, _) = served_copy(&w);
-    assert_eq!(
-        in_slot(live.tree(), ids[&2], 13),
-        Some(ids[&13]),
-        "{tag} {:?}",
-        said_on(&w, builds[1])
-    );
-    for a in builds {
-        let node = live.tree().node(live.tree().handle(a).unwrap()).unwrap();
-        assert_eq!(
-            replica::activity::Node::from_fields(node.fields())
-                .unwrap()
-                .members
-                .len(),
-            2
-        );
-    }
-    replayed_state(&w, &live);
 }

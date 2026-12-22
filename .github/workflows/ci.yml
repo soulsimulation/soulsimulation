@@ -23,4 +23,4 @@ jobs:
         with:
           node-version: 22
       - name: Verify joist and sheet in both orders
-        run: cargo test -p worldd --locked --test edit_served -- i9363_ --nocapture --test-threads=1
+        run: SERVED_ECHO=1 cargo test -p worldd --locked --test edit_served -- --ignored i9363_ --nocapture --test-threads=1

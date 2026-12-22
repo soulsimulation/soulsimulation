@@ -1478,6 +1478,18 @@ impl Engine {
             };
             let c = &b.runner.controller;
             if child.is_none() && work.is_ok() {
+                if self
+                    .joined_clearances
+                    .get(&activity)
+                    .is_some_and(|r| r.crossing.is_some())
+                {
+                    eprintln!(
+                        "CHECK priority {} {} {:?}",
+                        now / 50_000,
+                        show(activity),
+                        work
+                    );
+                }
                 self.joined_clearances.remove(&activity);
             }
             let (job, places) = match work {
@@ -2052,6 +2064,7 @@ impl Engine {
         }
         let (index, child, need) =
             self.crossed_passage(tree, &b.runner.controller, scope, free, now)?;
+        let need_for_log = (need.walk.from, need.walk.to);
         let path = ClearancePath::Passage(need.walk);
         let mut record = old
             .filter(|p| p.child == child && p.crossing.as_ref() == Some(&need))
@@ -2071,6 +2084,13 @@ impl Engine {
             walks,
             now,
             &mut record,
+        );
+        eprintln!(
+            "CHECK walk {} {} {:?} {:?}",
+            now / 50_000,
+            show(free[index].body),
+            need_for_log,
+            place
         );
         self.joined_clearances.insert(parent, record);
         place.ok().flatten().map(|p| (index, p))
