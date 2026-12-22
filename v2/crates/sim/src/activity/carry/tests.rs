@@ -4362,6 +4362,91 @@ mod on_its_own_floor {
         assert!(b.match_released_box("part", &entry, &row, q).is_none());
     }
 
+    #[test]
+    fn i9355_the_bend_reserves_only_its_remaining_legs_and_stops_at_a_changed_site() {
+        use super::super::{HOIST_TICK, hoist_time, leg_distance};
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let mut board = held(&im, HIGH, false, [0, UP, 0]);
+        board.aside = Some([400_000, 0]);
+        board.bend = Some([300_000, 80_000]);
+        let ground = board.ground;
+        board
+            .release(&im.tree, 0, ground, None, "souls:partner-left")
+            .unwrap();
+        let h = board.hoist.unwrap();
+        let first = hoist_time(leg_distance(300_000, 80_000));
+        let end = h.t1;
+        assert_eq!(
+            end,
+            first + hoist_time(leg_distance(100_000, 80_000) + 1_050_000)
+        );
+        let post = |x, z| {
+            Fixed::with_heights(
+                vec![[[x, z], [x + 5000, z], [x + 5000, z + 5000], [x, z + 5000]]],
+                vec![[0, 2 * M]],
+            )
+        };
+        let corner = post(300_000, 1_070_000);
+        let chord = post(180_000, -999_000);
+        assert_eq!(
+            board.descent_at(&corner, HOIST_TICK).unwrap_err().name,
+            BLOCKED
+        );
+        assert_eq!(board.descent_at(&chord, HOIST_TICK).unwrap(), 0);
+        let mut last = h.from;
+        let mut pause = 0;
+        for i in 1..=end / HOIST_TICK {
+            let now = i * HOIST_TICK + pause;
+            if i * HOIST_TICK == first + HOIST_TICK {
+                assert!(board.remaining_corner().is_none());
+                let block = board.descent_at(&post(488_000, 1_010_000), now);
+                assert_eq!(block.as_ref().unwrap_err().name, BLOCKED);
+                pause = M;
+                assert!(!board.adjust_descent(now + pause - HOIST_TICK, block));
+                assert_eq!(board.hoist.unwrap().at, last);
+                assert_eq!(board.hoist.unwrap().t1, end + pause);
+            }
+            let now = i * HOIST_TICK + pause;
+            let check = board.descent_at(&chord, now);
+            assert!(board.adjust_descent(now, check));
+            let next = board.descent_sample(board.hoist.unwrap(), now).unwrap();
+            let d = next.0.minus(last.0).unwrap();
+            assert!(
+                i128::from(d.x).pow(2) + i128::from(d.y).pow(2) + i128::from(d.z).pow(2)
+                    <= i128::from(HOIST_TICK + 2).pow(2)
+            );
+            assert_eq!(next.1, h.from.1);
+            let track = board.hoist.as_mut().unwrap();
+            track.at = next;
+            track.clock.last = Some(now);
+            if i * HOIST_TICK == first {
+                assert_eq!([next.0.x, next.0.z], [300_000, 80_000]);
+            }
+            if next.0.y < last.0.y && next.0.y > UP + 700_000 {
+                let shelf = Fixed::with_heights(
+                    vec![[
+                        [200_000, -2 * M],
+                        [600_000, -2 * M],
+                        [600_000, 2 * M],
+                        [200_000, 2 * M],
+                    ]],
+                    vec![[0, 100_000]],
+                );
+                let mut dropped = board.planning_copy();
+                assert_eq!(dropped.descent_at(&shelf, now).unwrap(), 100_000);
+                assert!(dropped.adjust_descent(now, Ok(100_000)));
+                assert_eq!(dropped.descent_at(&chord, now).unwrap(), -100_000);
+                assert!(dropped.adjust_descent(now, Ok(-100_000)));
+                let track = dropped.hoist.unwrap();
+                assert_eq!(track.from, next);
+                assert_eq!(track.to, h.to);
+                assert!(dropped.bend.is_none());
+            }
+            last = next;
+        }
+        assert_eq!(last, h.to);
+    }
+
     /// A changed support on an upper storey changes only the remaining
     /// drop. The carriers keep the same track and transfer, and no part
     /// of a world second spent blocked is later taken as travel.
@@ -5115,6 +5200,7 @@ fn a_carry_handed_over_to_another_floor_keeps_every_place_in_the_world() {
     carry.stopped = Some(((Vec3::new(-57 * M, 0, 61 * M), Quat::IDENTITY), 400_000));
     carry.way = vec![([-58 * M, 62 * M], [-58 * M, 60 * M])];
     carry.aside = Some([3 * M, 4 * M]);
+    carry.bend = Some([300_000, 400_000]);
     let before = (carry.track.clone(), carry.stopped, carry.way.clone());
 
     carry.staged = Some(super::Staged {
@@ -5151,6 +5237,10 @@ fn a_carry_handed_over_to_another_floor_keeps_every_place_in_the_world() {
         "a step aside keeps its length: {len}"
     );
     assert_ne!(a, [3 * M, 4 * M], "turned with the floor");
+    let b = carry.bend.unwrap();
+    for i in 0..2 {
+        assert!((10 * b[i] - a[i]).abs() <= 20);
+    }
     assert_eq!(carry.span, 2 * M);
     carry.keep_floor(&mut tree, 1_000).unwrap();
     let kept = tree

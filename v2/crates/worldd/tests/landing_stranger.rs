@@ -2055,7 +2055,13 @@ fn departure_rows(w: &Seeded, crew: Id, before: usize, leaver: Id, expect_rest: 
     let mut after = 0;
     let mut released = false;
     let mut departure = None;
+    let mut feet = BTreeMap::new();
     for (i, p) in logged(w).into_iter().enumerate() {
+        if let Some(Value::Array(rows)) = p.rest.get(&answers::BODIES) {
+            for (body, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                feet.insert(body, pose.position);
+            }
+        }
         if !p.effects.is_empty() {
             copy.apply(&p).unwrap();
         }
@@ -2137,6 +2143,31 @@ fn departure_rows(w: &Seeded, crew: Id, before: usize, leaver: Id, expect_rest: 
         );
         assert!(sim::slots::hands::on_load(t, leaver).is_none());
         let load = t.node(t.handle(h.load).unwrap()).unwrap();
+        // These entries use the default grip midpoint. Follow the actual
+        // assignment on every sample, including its change of parent.
+        if let [hold] = h.holds.as_slice() {
+            let slot = load.place().unwrap();
+            let at = slot
+                .position
+                .plus(slot.orientation.rotate(hold.middle()).unwrap())
+                .unwrap();
+            let contact = if load.parent() == Some(crew) {
+                let p = n.place().unwrap();
+                p.position.plus(p.orientation.rotate(at).unwrap()).unwrap()
+            } else {
+                at
+            };
+            let d = contact.minus(feet[&hold.body]).unwrap();
+            assert!(
+                i128::from(d.x).pow(2) + i128::from(d.z).pow(2)
+                    <= i128::from(sim::activity::carry::GRIP_REACH).pow(2),
+                "grip offset {d:?} at record {i}"
+            );
+            assert!(
+                d.y > -worldd::assembly::HOLD_BELOW
+                    && d.y <= sim::slots::standing_reach(replica::kinds::sizes::Build::STANDARD)
+            );
+        }
         if h.phase == grips::RELEASED {
             assert_eq!(load.parent(), Some(w.ground));
             assert!(released);
@@ -2271,4 +2302,64 @@ fn i9354_the_last_carrier_of_a_rail_leaves_after_release() {
     assert!(members_of(&c.w, crew).is_empty());
     assert_eq!(where_is(&c.w, c.nodes["rail"]).0, Some(c.w.ground));
     departure_rows(&c.w, crew, first, leaver, true);
+}
+
+#[test]
+fn i9355_the_opposite_end_and_a_narrower_load_keep_the_actual_remaining_grip() {
+    for (name, leaver) in [("crate", 0), ("rail", 1)] {
+        let (mut c, at, entry) = if name == "rail" {
+            let at = p(-4 * M, 8 * M);
+            let c = Case::setup(
+                "offset-rail",
+                |d, text| {
+                    let facts = with_boxes(d, text, &[("rail", at, [180, 1200], 200)]);
+                    std::fs::write(d.join("entries/rail.json"), rail_entry().to_json()).unwrap();
+                    facts
+                },
+                true,
+            );
+            (c, at, rail_entry())
+        } else {
+            (Case::under_load("offset-front"), p(0, 8 * M), crate_entry())
+        };
+        let crew = c.crew(name, at, &entry);
+        c.carry(Vec3::new(2 * M, 0, 0));
+        let middle = middle_of(c.at(0), c.at(1));
+        c.walk(2, middle);
+        let stood = c.at(2);
+        assert!(under(stood, middle));
+        let first = logged(&c.w).len();
+        let body = body_of(&c.w, c.w.souls[leaver]);
+        c.hands[leaver].send_to("life:leave", None, BTreeMap::new());
+        assert_eq!(socket_end(&mut c.hands[leaver].s).kind, 1);
+        let end = Instant::now() + Duration::from_secs(20);
+        let spot = loop {
+            let (parent, _, at) = where_is(&c.w, c.nodes[name]);
+            if parent == Some(c.w.ground) {
+                break at;
+            }
+            assert!(Instant::now() < end, "{name} is still held");
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        assert_eq!(spot.y, 0);
+        assert_eq!(c.at(2), stood);
+        departure_rows(&c.w, crew, first, body, true);
+        let dx = if stood.x > spot.x { 2 * M } else { -2 * M };
+        c.walk(2, Vec3::new(stood.x + dx, 0, stood.z));
+        self::rest(
+            &c.w,
+            &c.socket,
+            &[
+                body_of(&c.w, c.w.souls[1 - leaver]),
+                body_of(&c.w, c.w.souls[2]),
+            ],
+        );
+        assert!(distance(stood, c.at(2)) > M);
+        assert_eq!(
+            c.hands[1 - leaver]
+                .act("activity:leave", crew, BTreeMap::new())
+                .kind,
+            1
+        );
+    }
 }
