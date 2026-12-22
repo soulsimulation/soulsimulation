@@ -949,7 +949,7 @@ fn c6263_q0_q3_a_held_carry_ends_on_a_surface_whatever_its_order() {
         }
         let w = *c.controller.body(walker).expect("the walker");
         let node = sim::walk::node_of(&w);
-        assert!(stepping.is_none() && steps > 0, "Q{mode}: step ended");
+        eprintln!("TRACE {mode} {steps} {stepping:?} {:?}",w.pose.position); assert!(stepping.is_none() && steps > 0, "Q{mode}: step ended");
         println!("#9248 Q{mode} {steps} steps, peak {peak} um per tick");
         assert!(peak <= SPEED * TICK / 1_000_000 + 2);
         assert_eq!(node, if mode == 3 { f0 } else { f1 });
