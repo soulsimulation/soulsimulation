@@ -2476,11 +2476,11 @@ fn i9422_a_fixed_walk_does_not_drive_a_clear_joist_back_into_its_carriers() {
     let reverse = world_tick(&k.w);
     k.hands[3].walk_to(k.w.ground, Bay::at(2180, z));
     let got = socket_end(&mut k.hands[3].s);
-    refused_as(&got, "goal-unreachable", "no closing back into the load");
     let denied = world_tick(&k.w);
     k.leave(2, crew);
     pass(&k.w, Duration::from_secs(4));
     check_fixed_walk(&k.w, crew, part, [sent, reverse, denied]);
+    refused_as(&got, "goal-unreachable", "no closing back into the load");
 }
 
 fn check_fixed_walk(w: &Seeded, crew: Id, part: Id, [sent, reverse, denied]: [i64; 3]) {
