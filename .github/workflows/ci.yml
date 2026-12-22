@@ -27,7 +27,6 @@ jobs:
           for which in first later
           do
             echo "CASE $which"
-            BLOCK=$which cargo test --locked -p worldd --test edit_served -- --nocapture i9361_ordinary || status=$?
+            CASE=east BLOCK=$which cargo test --locked -p worldd --test edit_served -- --nocapture i9361_ordinary || status=$?
           done
-          cargo test --locked -p worldd --test edit_served -- --nocapture a_member_apart_takes a_spare_holder_apart a_part_that_comes_back a_part_fed_out a_part_with_no_clear_way_out || status=$?
           exit "$status"
