@@ -1224,15 +1224,187 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     let all: Vec<usize> = last_in.into_iter().chain(leaver).collect();
     row.leaves.1 = all.len();
     let from = world_tick(&w);
+    // Read the same crew and part on each side of the exit interval.
+    let watched = carriers.keys().find_map(|&a| {
+        let h = worldd::engine::holds_on(copy.tree(), a)?;
+        h.of(bodies[0])?;
+        h.of(bodies[1])?;
+        Some((a, h.load))
+    });
+    let report = |stage: &str, hands: &[Hand]| {
+        let Some((child, load)) = watched else {
+            eprintln!("EXIT {tag} {stage} no pair");
+            return;
+        };
+        let snapshot = served_copy(&w).0;
+        let t = snapshot.tree();
+        let at = world_tick(&w) - row.from;
+        let held = worldd::engine::holds_on(t, child);
+        let rows = worldd::engine::steps::pending_member_leave_answers(t);
+        let pose = |id| {
+            t.handle(id)
+                .and_then(|h| t.node(h))
+                .and_then(|n| n.place())
+                .map(|p| (p.position, p.orientation.parts()))
+        };
+        let reason = |id| {
+            t.handle(id).and_then(|h| t.node(h)).and_then(|n| {
+                let Value::Map(m) = n.fields().get(&F_MEMBER_WAIT)? else {
+                    return None;
+                };
+                let Value::Bytes(s) = m.get(&2)? else {
+                    return None;
+                };
+                Some(
+                    String::from_utf8_lossy(s)
+                        .chars()
+                        .filter(|c| c.is_ascii_alphanumeric() || ".-:".contains(*c))
+                        .take(56)
+                        .collect::<String>(),
+                )
+            })
+        };
+        let phase = held.as_ref().map(|h| h.phase.as_str());
+        let slot = in_slot(t, child, sim::activity::carry::SLOT) == Some(load);
+        eprintln!(
+            "EXIT {tag} {stage} t={at} phase={phase:?} same_slot={slot} crew={:?} part_local={:?} parent_wait={:?} child_wait={:?} rows={}",
+            pose(child),
+            pose(load),
+            reason(parent),
+            reason(child),
+            rows.len()
+        );
+        for k in 0..4 {
+            let hand = &hands[k];
+            let b = bodies[k];
+            let member = |id| {
+                t.handle(id)
+                    .and_then(|h| t.node(h))
+                    .and_then(|n| replica::activity::Node::from_fields(n.fields()).ok())
+                    .is_some_and(|n| n.members.iter().any(|m| m.body == b))
+            };
+            let assigned = held
+                .as_ref()
+                .filter(|h| h.load == load)
+                .and_then(|h| h.of(b))
+                .map(|g| g.needs());
+            let on = sim::slots::hands::on_load(t, b)
+                .filter(|h| h.load == load && h.activity == child)
+                .map(|h| h.hands);
+            let pending = rows
+                .iter()
+                .filter(|r| {
+                    r.body == b
+                        && r.request.sequence == hand.sequence
+                        && r.request.actor == Actor::Soul(hand.soul)
+                        && r.request.target == Some(Target::Node(parent))
+                })
+                .count();
+            eprintln!(
+                "EXIT {tag} {stage} seat={k} parent={} crew={} assigned={assigned:?} bound={on:?} parked={pending} terminal={} feet={:?}",
+                member(parent),
+                member(child),
+                answered(hand),
+                body_at(&w, b)
+            );
+        }
+    };
+    report("sent", &hands);
+    let mut first_sample = true;
     while !all.iter().all(|k| answered(&hands[*k])) && world_tick(&w) - from < LEAVE_MOST {
         pass(&w, Duration::from_millis(250));
+        if first_sample {
+            report("first", &hands);
+            first_sample = false;
+        }
     }
+    report("end", &hands);
     for k in all {
         if !answered(&hands[k]) {
+            // No reply is read from these seats by the fixture. Sample only
+            // bytes already waiting, after its unchanged observation interval.
+            let hand = &mut hands[k];
+            let actor = encode(&Value::Map(BTreeMap::from([
+                (1, Value::Uint(1)),
+                (2, hand.soul.to_value()),
+            ])))
+            .unwrap();
+            let parked =
+                worldd::engine::steps::pending_member_leave_answers(served_copy(&w).0.tree())
+                    .into_iter()
+                    .find(|r| {
+                        r.body == bodies[k]
+                            && r.request.sequence == hand.sequence
+                            && r.request.actor == Actor::Soul(hand.soul)
+                    });
+            let mut progress = 0;
+            let mut same_row = 0;
+            let mut terminal = 0;
+            let mut other = 0;
+            let mut left = Vec::new();
+            let mut buf = Vec::new();
+            if hand.s.set_nonblocking(true).is_ok() {
+                let _ = std::io::Read::take(&mut hand.s, 65536).read_to_end(&mut buf);
+                let _ = hand.s.set_nonblocking(false);
+            }
+            let mut bytes = &buf[..];
+            while bytes.len() >= 4 {
+                let n = u32::from_be_bytes(bytes[..4].try_into().unwrap()) as usize;
+                if n > bytes.len() - 4 {
+                    break;
+                }
+                let data = &bytes[4..4 + n];
+                bytes = &bytes[4 + n..];
+                let Ok(v) = decode(data) else { continue };
+                let Value::Map(m) = v.value else { continue };
+                let Some(Value::Map(a)) = m.get(&2) else {
+                    continue;
+                };
+                if a.get(&1).and_then(|who| encode(who).ok()).as_ref() != Some(&actor)
+                    || a.get(&2) != Some(&Value::Uint(hand.sequence))
+                {
+                    other += 1;
+                    continue;
+                }
+                if answers::is_progress(data) {
+                    progress += 1;
+                    if parked
+                        .as_ref()
+                        .is_some_and(|r| a.get(&4) == Some(&r.intent.to_value()))
+                    {
+                        same_row += 1;
+                    }
+                    if left.len() < 12
+                        && let Some(Value::Uint(us)) = a.get(&answers::LEFT)
+                    {
+                        left.push(*us);
+                    }
+                } else if matches!(a.get(&3), Some(Value::Uint(1 | 2))) {
+                    terminal += 1;
+                } else {
+                    other += 1;
+                }
+            }
+            eprintln!(
+                "EXIT {tag} seat={k} progress={progress} matched_parked={same_row} left_us={left:?} terminal_frames={terminal} other={other} partial_bytes={}",
+                bytes.len()
+            );
             row.faults.push(format!("Soul {k}'s leave has no answer"));
             continue;
         }
-        let got = socket_end(&mut hands[k].s);
+        // The ordinary socket_end loop, counting accepted frames as well.
+        let mut accepted = 0;
+        let got = loop {
+            let reply = socket_answer(&mut hands[k].s);
+            if reply.kind != 3 {
+                break reply;
+            }
+            accepted += 1;
+        };
+        eprintln!(
+            "EXIT {tag} seat={k} accepted={accepted} terminal_kind={}",
+            got.kind
+        );
         if got.kind == 1 {
             row.leaves.0 += 1;
             // #9201: the one who left with a part in its hands is walked clear. Its leave's answer says so, with how
