@@ -8540,6 +8540,7 @@ impl Clock {
                 &b.town,
                 now,
             );
+            e.departures_trace(self.replica.tree(), &b.runner.controller, now);
             // 0.135 G3: members of an activity just started walk to their places; its moves begin once all have, or
             // are left off theirs where nothing more would move them (#7044).
             // A walk to a place no longer pending (its member left) ends here too. A member of any activity with
