@@ -2322,12 +2322,18 @@ pub(super) fn station_kept(
     };
     let until = |what: &str, secs: u64, done: &mut dyn FnMut() -> bool| {
         let from = world_tick(w);
-        let deadline = std::time::Instant::now() + Duration::from_secs(600);
+        // The resumed server runs in real time. Its old test clock has no
+        // ticks left, so keep a wall deadline for that phase as well.
+        let began = std::time::Instant::now();
+        let real_time = again && clock_of(&w.dir).is_none();
         while !done() {
             if again {
+                let cap = if real_time { secs } else { 600 };
                 assert!(
-                    clock_of(&w.dir).is_some() && std::time::Instant::now() < deadline,
-                    "{tag}: clock stalled waiting for {what}"
+                    began.elapsed() < Duration::from_secs(cap),
+                    "{tag}: {what} timed out, {} filled, {:?}",
+                    filled(),
+                    said_on(w, parent)
                 );
             }
             assert!(
@@ -2340,7 +2346,11 @@ pub(super) fn station_kept(
         }
         eprintln!(
             "{tag}: {what} after {:?}, {} filled",
-            world_since(w, from),
+            if real_time {
+                began.elapsed()
+            } else {
+                world_since(w, from)
+            },
             filled()
         );
     };
@@ -2408,10 +2418,10 @@ pub(super) fn station_kept(
             CLOCKS.lock().unwrap().remove(&w.dir);
             CLOCKED.lock().unwrap().remove(&b.socket);
             let socket = w.dir.with_file_name("r");
-            b._server = serve_clocked(w, &socket);
+            b._server = super::deck_kinds::member_part::restart_on_time(w, tick);
             b._server.line("listening ", 120);
             pass(w, Duration::from_millis(100));
-            assert!(world_tick(w) > tick);
+            assert!(clock_of(&w.dir).is_none());
             assert_eq!(tree_members(w, parent), Some(4));
             b.opener = Hand::new(&socket, w, w.souls[4]);
             b.opener.sequence = opener_seq;
