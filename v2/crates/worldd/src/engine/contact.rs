@@ -50,7 +50,7 @@ impl Engine {
         self.offset_contacts.retain(|a, pair| {
             self.carries
                 .get(a)
-                .is_some_and(|carry| pair.unchanged(tree, c, carry))
+                .is_some_and(|carry| {let ok=pair.unchanged(tree,c,carry);eprintln!("EDGE keep {ok} {:?} {:?}",holds_on(tree,*a).map(|h|(h.phase,h.holds.len())),carry.hoist.map(|h|(h.at.0,h.to.0)));ok})
         });
     }
 }
@@ -72,7 +72,7 @@ impl Contacts {
         }
         let &(_, p, q) = carry.track.last()?;
         let start = (p, q);
-        let h = holds_on(tree, a)?;
+        eprintln!("EDGE pose {:?} {:?}",carry.track.last(),boxes(tree,carry,start));let h = holds_on(tree, a)?;
         let [x, y] = h.holds.as_slice() else {
             return None;
         };
@@ -87,7 +87,7 @@ impl Contacts {
         let check = |who| {
             let mut one = h.clone();
             one.holds.retain(|g| g.body == who);
-            e.offset_holder(tree, c, carry, &one, start)?;
+            eprintln!("EDGE hand {} {} {}",who.counter(),e.offset_holder(tree,c,carry,&one,start).is_some(),standing(c,who,carry.ground).is_some());e.offset_holder(tree, c, carry, &one, start)?;
             standing(c, who, carry.ground)
         };
         let node = tree.node(tree.handle(carry.board)?)?;
@@ -154,7 +154,7 @@ impl Contacts {
             return false;
         };
         let d = [delta.x, delta.z];
-        self.boxes.iter().all(|s| opens(s, p.position, b, d))
+        {let ok=self.boxes.iter().all(|s| opens(s,p.position,b,d));eprintln!("EDGE admits {:?} {:?} {} {ok}",h.at.0,d,id.counter());ok}
     }
 }
 

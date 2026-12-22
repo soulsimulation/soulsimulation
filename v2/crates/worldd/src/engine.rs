@@ -7271,6 +7271,7 @@ impl Engine {
             Departure::Forced(r) => r,
             Departure::Member => None,
         };
+        eprintln!("EDGE break {} {} {:?}",now,self.offset_contacts.contains_key(&activity),holds_on(tree,activity).map(|g|g.phase));
         let requested = carry.hoist;
         let here = self.kept.get(&activity).and_then(|k| k.1);
         let kept = match self.gone_down(c, tree, carry, here, why, w, true) {
