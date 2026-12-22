@@ -2051,7 +2051,26 @@ impl Bodies {
     }
 
     /// Hands a batch to the planner, counted (S8).
-    fn send(&mut self, w: Wants) {
+    fn send(&mut self, mut w: Wants) {
+        for (body, _, order) in &w.places {
+            let size = self.town.size_of(body.id);
+            if size > Size::Standard && self.walked_to.contains_key(order) {
+                let classes = self
+                    .presets
+                    .iter()
+                    .flatten()
+                    .map(|(_, s)| *s)
+                    .filter(|s| *s > Size::Standard && *s < size)
+                    .collect();
+                w.narrow.insert(
+                    *order,
+                    sim::planner::NarrowAsk {
+                        abilities: self.town.water.has(body.id),
+                        classes,
+                    },
+                );
+            }
+        }
         let before = self.planner.pending();
         self.planner.send(w);
         self.sent += (self.planner.pending() - before) as u64;
@@ -2629,6 +2648,7 @@ impl Bodies {
         world: Option<&World<'_>>,
         id: Id,
         body: Id,
+        planned: &Planned,
         name: &str,
     ) -> Option<Refusal> {
         let (name, detail) = match name {
@@ -2640,62 +2660,30 @@ impl Bodies {
                 let (t, point) = *self.walked_to.get(&id)?;
                 let to = self.goal(world, body, t, point).ok()?;
                 let from = self.pose(body)?;
-                // #8950: a body of a larger class with no way there that a standard body has (a cottage's stair, for a
-                // large one) is told the first link on the standard body's way too narrow for it, as a route refused
-                // for it says it: the link, both widths and a next step. At most two route searches, on this refused
-                // walk only. #9040: only when its own refusal is a missing way (not off its ground, nor a lack of an
-                // ability, where a smaller body is the wrong advice).
-                if let Some(b) = self.runner.controller.body(body).cloned()
-                    && self.town.size_of(body) > Size::Standard
-                    && self.town.view_for(body).is_ok_and(|v| {
-                        v.plan(&b, to.node, to.point())
-                            .is_err_and(|e| sim::routes::no_way(&e))
-                    })
-                    && let Some(legs) = self
-                        .town
-                        .view_for_size(Size::Standard)
-                        .ok()
-                        .and_then(|v| v.plan(&b, to.node, to.point()).ok())
-                    && let Some(words) = self
-                        .town
-                        .view_for(body)
-                        .ok()
-                        .and_then(|v| v.too_narrow_on(&legs))
+                // #9337: use only this refusal's evidence, never search for an explanation on the clock.
+                if planned
+                    .map
+                    .as_ref()
+                    .is_some_and(|m| Arc::ptr_eq(m, &self.form_map))
+                    && let Some(proof) = planned.narrow.get(&body)
+                    && proof.order == id
+                    && proof.target == to
+                    && proof.from == from
+                    && proof.size == self.town.size_of(body)
+                    && proof.abilities == self.town.water.has(body)
                 {
-                    // #9074: the next step in the world's own presets whose class has a way there, or that none
-                    // does, as many named as an answer's detail holds whole. A class fitting this link may not fit a
-                    // later one, or have ground to the goal: each class above standard is asked for its own route
-                    // (standard's is found above, and small's lies inside it), at most once each, on this refused
-                    // walk only.
-                    let size = self.town.size_of(body);
-                    let asked: BTreeSet<Size> = self
-                        .presets
-                        .iter()
-                        .flatten()
-                        .map(|(_, s)| *s)
-                        .filter(|s| *s < size && *s > Size::Standard)
-                        .collect();
-                    let mut reach: BTreeSet<Size> = [Size::Small, Size::Standard].into();
-                    for class in asked {
-                        if self
-                            .town
-                            .view_for_size(class)
-                            .is_ok_and(|v| v.plan(&b, to.node, to.point()).is_ok())
-                        {
-                            reach.insert(class);
-                        }
-                    }
+                    let words = &proof.words;
                     let detail = self
                         .presets
                         .as_deref()
                         .and_then(|p| {
                             (1..=WEAR_NAMED).rev().find_map(|most| {
-                                let step = wear_step(p, |s| reach.contains(&s), most);
+                                let step = wear_step(p, |s| proof.reach.contains(&s), most);
                                 let said = words.replacen(sim::routes::WEAR_STEP, &step, 1);
                                 (said.len() <= replica::intents::DETAIL_MOST).then_some(said)
                             })
                         })
-                        .unwrap_or(words);
+                        .unwrap_or_else(|| words.clone());
                     return Some(Refusal {
                         name: "spot-none-free",
                         detail,
@@ -3590,7 +3578,7 @@ impl Bodies {
                     how = Ok(());
                 }
                 if let Err(name) = &how
-                    && let Some(said) = self.no_spot_said(world, id, body, name)
+                    && let Some(said) = self.no_spot_said(world, id, body, &planned, name)
                 {
                     self.no_spot.insert(id, said);
                 }
