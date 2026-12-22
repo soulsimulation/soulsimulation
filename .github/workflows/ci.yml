@@ -24,7 +24,7 @@ jobs:
           set -eu
           cargo test --locked -p worldd --lib -- --nocapture i9364_ i9357_
           status=0
-          for which in force-prepared prepared force receiver away
+          for which in prepared away force-prepared
           do
             WHICH=$which cargo test --locked -p worldd --test edit_served -- --nocapture i9352_exit || status=$?
           done

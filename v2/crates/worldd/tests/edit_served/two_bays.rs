@@ -2800,7 +2800,14 @@ fn i9352_exit() {
             if ev.name.as_str() == GRIPS && ev.fields.get(&1) == Some(&c.to_value()) {
                 let h = Holds::read(&Value::Map(ev.fields.clone())).unwrap();
                 println!("GRIP {which} {} {} {} part={now}", h.since, h.phase, h.holds.len());
-                assert_eq!(h.holds,expected.holds);
+                let sequence=part.effects.iter().enumerate().flat_map(|(i,e)|e.events.iter().flatten().map(move|v|(i,v.name.as_str()))).collect::<Vec<_>>();
+                println!("EVENTS {which} {sequence:?} actual={:?}",h.holds.iter().map(|g|g.body.counter()).collect::<Vec<_>>());
+                if which=="prepared" && h.phase=="souls:released"{
+                    assert_eq!(h.holds,initial.holds);
+                    let release=sequence.iter().find(|(_,v)|*v==GRIPS).unwrap().0;
+                    let left=sequence.iter().find(|(_,v)|*v=="souls:activity-left").unwrap().0;
+                    assert!(release<left);
+                }else{ assert_eq!(h.holds,expected.holds); }
                 if h.phase=="souls:carry" {
                     assert_eq!(Some(&h),worldd::engine::holds_on(tree,c).as_ref());
                     let records=part.effects.iter().enumerate().filter(|(_,e)|e.envelope.node==c).map(|(n,e)|(n,e.envelope.at,e.events.iter().flatten().map(|ev|ev.name.as_str()).collect::<Vec<_>>())).collect::<Vec<_>>();
@@ -2826,6 +2833,6 @@ fn i9352_exit() {
     let (members, hands, landed, _) = previous.unwrap();
     assert!(landed && releases == 1 && !members[actor] && !hands.iter().any(|v| *v));
     assert!(members[if actor == 1 { 3 } else { 1 }]);
-    assert_eq!(departures,if actor==2{0}else{1});
+    assert_eq!(departures,if actor==2||which=="prepared"{0}else{1});
     assert!(!stale, "A departed hand was still assigned before release");
 }

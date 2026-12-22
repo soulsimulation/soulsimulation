@@ -11091,6 +11091,10 @@ impl Engine {
             return Err(error);
         }
         let_go(&mut self.activities, &mut candidate, activity, word);
+        eprintln!("REPREP {now} tree={:?} members={:?} generated={:?}",
+            holds_on(live,activity).map(|h|h.holds.iter().map(|g|g.body.counter()).collect::<Vec<_>>()),
+            self.activities.everyone(activity).map(|ms|ms.iter().map(|m|m.body.counter()).collect::<Vec<_>>()),
+            holds_on(&candidate,activity).map(|h|h.holds.iter().map(|g|g.body.counter()).collect::<Vec<_>>()));
         effects.extend(self.activities.stream.drain(start..));
         // The transfer effect includes the actual load, transfer id,
         // target pose and the time and sequence of this preparation.
