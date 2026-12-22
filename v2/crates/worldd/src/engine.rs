@@ -6781,6 +6781,7 @@ impl Engine {
                     .ok()
             })
             .unwrap_or_default();
+        eprintln!("CHOICE board {} at {} asides {asides:?}", show(load), by.0);
         places.extend(asides.into_iter().map(Some));
         let now = by.0;
         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();
@@ -7108,6 +7109,11 @@ impl Engine {
             // The last member going takes the crew's node with it: a load with no clear ground to come down on is left
             // where it is held, on the ground and out of the crew, unsupported.
             if last && let Some(mut carry) = self.carries.remove(&activity) {
+                eprintln!(
+                    "LAST {now} pending {} refused {}",
+                    self.probe_out(activity),
+                    self.landing_refused(activity)
+                );
                 self.kept.remove(&activity);
                 let transfer = self
                     .mint
