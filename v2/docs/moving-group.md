@@ -149,7 +149,10 @@ names who stands there and the next step (ask them to stand clear, or carry it e
 A member's leave that would break the carry off is judged the same way (#7250), and waits rather than being refused:
 where the load would come straight down, a body outside the crew keeps the leave pending and the crew holding; the
 leave is asked again each tick and goes through once the place is clear. A side carrier the carry goes on without does
-not wait. The break-offs the world starts itself are judged the same way (#7259): carriers apart, a blocked step, a
+not wait. A carrier a joined build's load needs keeps its hands on it while its leave waits, whatever keeps the load from
+coming straight down (#9356): it is told every 10 s that it waits, and a request that runs out is refused
+`intent.expired` in words that say it is still in the crew and still holds its part; a new request waits again. No
+leave moves the load sideways to end sooner. The break-offs the world starts itself are judged the same way (#7259): carriers apart, a blocked step, a
 part brought back to carriers who are apart, and a carry found riding after a restart. While a body outside the crew
 stands where the load would come down, the carry is kept, its load held where its last sample had it (or where it was
 found); it never steps while kept, is judged again each tick, and breaks off as it would have once the place is clear.

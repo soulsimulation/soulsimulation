@@ -142,7 +142,15 @@ impl Engine {
         }
         let holds = sim::slots::hands::on_load(t, w.body)
             .is_some_and(|on| (on.activity, on.load) == (w.crew, w.load));
-        let detail = match (holds, self.leave_said.get(&id)) {
+        // One leave of a crew is tried at a time: the reason said for it is every waiting carrier's.
+        let why = self.leave_said.get(&id).or_else(|| {
+            self.departures
+                .waiting
+                .iter()
+                .filter(|(_, o)| o.crew == w.crew)
+                .find_map(|(other, _)| self.leave_said.get(other))
+        });
+        let detail = match (holds, why) {
             (true, Some(why)) => format!(
                 "you are still in the crew and still hold its part: it could not be put down in time ({why}). Nothing was let go. Ask to leave again to keep waiting"
             ),

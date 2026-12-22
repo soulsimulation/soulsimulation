@@ -1226,7 +1226,14 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             placed.len()
         );
         row.now = world_tick(&w);
-        no_rest(name, &w, &mut hands, &bodies, parent, carriers.keys().copied());
+        no_rest(
+            name,
+            &w,
+            &mut hands,
+            &bodies,
+            parent,
+            carriers.keys().copied(),
+        );
         return;
     }
 
@@ -1435,7 +1442,13 @@ fn no_rest(
             _ => String::new(),
         }
     };
-    let near = |a: Vec3, b: Vec3| (a.x - b.x).abs().max((a.y - b.y).abs()).max((a.z - b.z).abs()) <= 1000;
+    let near = |a: Vec3, b: Vec3| {
+        (a.x - b.x)
+            .abs()
+            .max((a.y - b.y).abs())
+            .max((a.z - b.z).abs())
+            <= 1000
+    };
     let before = facts("before");
     let same = |when: &str| {
         let now = facts(when);
@@ -1471,7 +1484,10 @@ fn no_rest(
     pass(w, Duration::from_millis(250));
     for k in (0..4).filter(|k| !holders.contains(k)) {
         let (_, got) = ends(&mut hands[k]);
-        assert_eq!(got.kind, 1, "{name}: Soul {k} holds nothing and goes: {got:?}");
+        assert_eq!(
+            got.kind, 1,
+            "{name}: Soul {k} holds nothing and goes: {got:?}"
+        );
     }
     // 2. The carriers wait: watched every 5 s to the tick before their requests run out.
     let mut samples = 0;
@@ -1505,11 +1521,22 @@ fn no_rest(
             "{name}: Soul {k} was told it waits {waits} times, then {} {:?}",
             got.reason, got.detail
         );
-        assert_eq!((got.kind, got.reason.as_str()), (2, "intent.expired"), "{got:?}");
+        assert_eq!(
+            (got.kind, got.reason.as_str()),
+            (2, "intent.expired"),
+            "{got:?}"
+        );
         assert!(got.detail.contains("still hold its part"), "{got:?}");
-        assert!(waits >= 12, "{name}: told every 10 s, {waits} times in 120 s");
+        assert!(got.detail.contains("could not be put down in time ("), "{got:?}");
+        assert!(
+            waits >= 12,
+            "{name}: told every 10 s, {waits} times in 120 s"
+        );
     }
-    assert!(parked().is_empty(), "{name}: no leave is kept after its answer");
+    assert!(
+        parked().is_empty(),
+        "{name}: no leave is kept after its answer"
+    );
     same("after the requests ran out");
     // 4. One asks again: the same wait, and its own cancel ends it. Still nothing let go.
     let k = holders[0];
@@ -1520,9 +1547,17 @@ fn no_rest(
         .s
         .set_read_timeout(Some(Duration::from_secs(5)))
         .unwrap();
-    assert_eq!(socket_read(&mut hands[k].s).kind, 3, "{name}: the second request waits");
+    assert_eq!(
+        socket_read(&mut hands[k].s).kind,
+        3,
+        "{name}: the second request waits"
+    );
     pass(w, Duration::from_secs(10));
-    assert_eq!(socket_read(&mut hands[k].s).kind, 3, "{name}: and still waits");
+    assert_eq!(
+        socket_read(&mut hands[k].s).kind,
+        3,
+        "{name}: and still waits"
+    );
     let rows = parked();
     assert_eq!(rows.len(), 1, "{name}");
     assert_eq!(rows[0].request.sequence, hands[k].sequence, "{name}");
@@ -1540,7 +1575,9 @@ fn no_rest(
     assert!(parked().is_empty(), "{name}");
     pass(w, Duration::from_secs(5));
     same("after the second request was cancelled");
-    eprintln!("{name}: a second request waited 10 s and was cancelled; hands, part and feet as before");
+    eprintln!(
+        "{name}: a second request waited 10 s and was cancelled; hands, part and feet as before"
+    );
 }
 
 /// #9319: follow one load through the crew slot, from the lift to the release. A real
