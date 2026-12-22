@@ -310,6 +310,46 @@ fn swept_clear(
     )
 }
 
+// In the box's frame the feet are an inverse turn of a line. On any
+// prefix of one read interval, bound the bow away from the chord by
+// m*u*(1-u), u from zero to one on the prefix. With the quaternion
+// chord d <= 1/4, the squared length before normalizing is >= 63/64.
+// Angular speed <= (128/63)d and acceleration <= 2(64/63)^2 d³,
+// so half the second derivative is bounded by 3d²r + 3d*travel.
+// The cylinder's axis can swing too. Its speed is at most three
+// times the horizontal quaternion component of the relative turn.
+// Transport both endpoint cylinders to that axis before interpolating.
+// Each contributes at most that speed times its extent times u*(1-u).
+fn turn_margin((p, a): (Vec3, Quat), (q, b): (Vec3, Quat), n: i64, body: &Stands) -> Option<i64> {
+    use replica::pose::UNIT;
+    if a == b {
+        return Some(0);
+    }
+    let one = i128::from(UNIT);
+    let chord = |sign: i128| {
+        a.parts()
+            .into_iter()
+            .zip(b.parts())
+            .map(|(x, y)| (i128::from(x) - sign * i128::from(y)).abs())
+            .sum::<i128>()
+    };
+    let d = chord(1).min(chord(-1)) + 16;
+    if d > one / 4 {
+        return None;
+    }
+    let [_, x, _, z] = b.then(super::inverse(a).ok()?).ok()?.parts();
+    let tilt = i128::from(x).abs() + i128::from(z).abs() + 8;
+    let length = |v: Vec3| i128::from(v.x).abs() + i128::from(v.y).abs() + i128::from(v.z).abs();
+    let r = length(p).max(length(q));
+    let travel = length(q.minus(p).ok()?);
+    let extent = i128::from(body.height) + i128::from(body.radius);
+    let k = one * i128::from(n);
+    let bow = 3 * d * (d * r + one * travel) / (k * k);
+    let axis = 6 * tilt * extent / k;
+    // Include integer position, section, and composed turn rounding.
+    i64::try_from(bow + axis + 32 + 64 * (r + extent) / one).ok()
+}
+
 /// A step of an already held box, read relative to each carrier's
 /// own displacement. Use the same levels and read spacing as a lift.
 /// Once clear, even a sub-millimetre overlap is a new contact. At the
@@ -320,10 +360,20 @@ pub fn keeps_clear(
     feet: Vec3,
     shape: impl Fn(Vec3, Quat) -> Option<[Vec3; 8]>,
 ) -> Option<bool> {
-    let [from, (p, q)] = track;
-    let to = (p.minus(feet.minus(holder.feet).ok()?).ok()?, q);
+    let [(p, a), (q, b)] = track;
+    let from = (p.minus(holder.feet).ok()?, a);
+    let to = (q.minus(feet).ok()?, b);
+    let holder = Stands {
+        feet: Vec3::ZERO,
+        ..holder
+    };
     let a = shape(from.0, from.1)?;
     let b = shape(to.0, to.1)?;
+    // Reject outlying rows before distances or interval counts.
+    let bounded = |p: &Vec3| [p.x, p.y, p.z].iter().all(|v| v.unsigned_abs() < 1 << 30);
+    if !a.iter().chain(&b).chain([&from.0, &to.0]).all(bounded) {
+        return None;
+    }
     let began = box_depth(a, &holder).ok()?;
     let end = box_depth(b, &holder).ok()?;
     if end > began {
@@ -338,6 +388,7 @@ pub fn keeps_clear(
     if n > 128 {
         return None;
     }
+    let margin = turn_margin(from, to, n, &holder)?;
     let mut last = (from, a, began);
     for k in 1..=n {
         let next = between(from, to, (0, n), k).ok()?;
@@ -349,6 +400,24 @@ pub fn keeps_clear(
         };
         if at > last.2 || (last.2 == 0 && !swept_clear(last.1, corners, last.0, next, &holder)?) {
             return Some(false);
+        }
+        if last.2 > 0 && margin > 0 {
+            // One point of contact strictly inside both height caps
+            // and the radius by m. Interpolating it with any later
+            // contact in this interval leaves (1-u)*m of room for
+            // the bow above. Thus there was no intervening clearance.
+            if margin >= holder.radius || margin >= holder.height / 2 {
+                return Some(false);
+            }
+            let inside = Stands {
+                feet: Vec3::new(0, margin, 0),
+                height: holder.height - 2 * margin,
+                radius: holder.radius - margin,
+                ..holder
+            };
+            if box_depth(last.1, &inside).ok()? <= 2 {
+                return Some(false);
+            }
         }
         last = (next, corners, at);
     }
@@ -371,6 +440,25 @@ mod tests {
     /// B9's 2 m board, 0.3 m wide, lying along x at the origin.
     fn node(x: i64, y: i64, z: i64) -> (Vec3, Quat) {
         (Vec3::new(x, y, z), Quat::IDENTITY)
+    }
+
+    #[test]
+    fn i9422_a_rotating_contact_needs_room_inside_both_height_caps_and_the_radius() {
+        let q = Quat::from_yaw_mdeg(37_000).unwrap();
+        let next = Quat::from_yaw_mdeg(37_001).unwrap();
+        let test = |x, y| {
+            let p = Vec3::new(x, y, 0);
+            keeps_clear([(p, q), (p, next)], holder(0, 0), Vec3::ZERO, |p, q| {
+                replica::kinds::solid::corners(Vec3::ZERO, Vec3::new(5_000, 5_000, 5_000), p, q)
+                    .ok()
+            })
+        };
+        assert_eq!(test(0, 600_000), Some(true));
+        assert_eq!(test(0, -4_999), Some(false));
+        assert_eq!(test(0, 1_754_999), Some(false));
+        assert_eq!(test(0, 1_756_000), Some(true));
+        assert_eq!(test(286_979, 600_000), Some(false));
+        assert_eq!(test(287_100, 600_000), Some(true));
     }
 
     #[test]
