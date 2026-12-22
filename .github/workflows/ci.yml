@@ -34,7 +34,7 @@ jobs:
               git restore --source=HEAD -- crates
             fi
             cargo test -p worldd --locked --release --test edit_served --no-run
-            for SUPPLIED in common west nearby; do
+            for SUPPLIED in shared common west nearby; do
               export SUPPLIED READY_AT=0
               echo "TRIAL rack $rev $SUPPLIED"
               BUILD=rack COUNT=1 CASE=fixed SHADE=active CLEAR_AT=control SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --exact ten_crews::i9329_does_a_search_observe_a_removed_obstacle >../.local/measure 2>&1 || rc=1

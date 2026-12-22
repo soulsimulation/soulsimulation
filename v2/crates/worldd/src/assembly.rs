@@ -1357,6 +1357,9 @@ type Rested = (Option<Id>, Option<u64>, Vec3, Quat);
 /// A place passed over (#8717 part 1b): what the build says of it, the thing its fact names with where that was at the
 /// refusing pass, and the joins of the build's members then. Kept in memory only.
 struct Skipped {
+    /// Only a witnessed foot on loose stock. Kept for the build that tried to
+    /// lift it, never a reservation, never a reason to defer its next try.
+    floor: Option<(Id, Id, Rested)>,
     said: Stated,
     thing: Option<(Id, Option<Rested>)>,
     joins: std::collections::BTreeSet<Id>,
@@ -5738,6 +5741,19 @@ impl Assembly {
         Ok(())
     }
 
+    /// Only the forward step actually admitted for this part. In particular,
+    /// neither the return nor an interrupted attempt owns a passage.
+    pub(crate) fn passing(&self, crew: Id, part: Id, ground: Id, walk: Walk) -> bool {
+        self.setting.get(&crew).is_some_and(|s| {
+            s.part == part
+                && s.ground == ground
+                && s.blocked.is_none()
+                && !s.halted
+                && s.paused.is_none()
+                && (s.walks.contains(&walk) || s.asides.iter().any(|a| a.walk == walk && !a.back))
+        })
+    }
+
     pub(crate) fn fitting(&self) -> impl Iterator<Item = (Id, &Setting)> {
         self.setting
             .iter()
@@ -6961,6 +6977,7 @@ impl Assembly {
         self.skipped.insert(
             (plan, slot),
             Skipped {
+                floor: None,
                 said,
                 thing,
                 joins,
@@ -7015,6 +7032,7 @@ impl Assembly {
             tested: reason.tested,
         };
         let skipped = Skipped {
+            floor: None,
             said,
             thing,
             joins,
@@ -7030,6 +7048,34 @@ impl Assembly {
     /// What the build says of place `slot` of `plan` while it is passed over.
     pub(crate) fn skipped(&self, plan: Id, slot: u64) -> Option<&Stated> {
         self.skipped.get(&(plan, slot)).map(|s| &s.said)
+    }
+
+    /// Pair the current pass with the stock the worker actually stood on.
+    pub(crate) fn keep_floor(&mut self, tree: &Tree, place: (Id, u64), parent: Id, stock: Id) {
+        if let Some(skip) = self.skipped.get_mut(&place) {
+            skip.floor = rested(tree, stock).map(|pose| (parent, stock, pose));
+        }
+    }
+
+    /// A changed load, build or set of joins does not transfer this observation.
+    pub(crate) fn occupied_floors<'a>(
+        &'a self,
+        tree: &'a Tree,
+        parent: Id,
+        plan: Id,
+        members: &'a [replica::activity::Member],
+    ) -> impl Iterator<Item = (u64, Id, Id, Micros)> + 'a {
+        self.skipped
+            .range((plan, 0)..=(plan, u64::MAX))
+            .filter_map(move |(&(_, slot), skip)| {
+                let (build, stock, pose) = skip.floor?;
+                let (body, _) = skip.stood?;
+                (build == parent
+                    && skip.joins.len() == members.len()
+                    && members.iter().all(|m| skip.joins.contains(&m.intent))
+                    && rested(tree, stock) == Some(pose))
+                .then_some((slot, stock, body, skip.again?))
+            })
     }
 
     /// What a passed-over place's reason was tested against, read with exactly the refusal the build says of it.
@@ -7542,6 +7588,50 @@ mod tests {
             );
         }
         assert!(asm.refused(crew, 60 * s, Stall::of(body_in_the_way), 3_000_000, spot));
+    }
+
+    #[test]
+    fn i9363_a_floor_wait_does_not_pass_to_a_replacement_or_follow_the_sheet() {
+        let world = |x| {
+            PutWorld::resting(
+                sim::ground::scene::GROUND,
+                Vec3::new(x, 0, 3_000_000),
+                [1_000_000, 0],
+                Rests::Floor,
+            )
+        };
+        let (mut w, moved) = (world(8_000_000), world(8_100_000));
+        let place = (w.ground, 13);
+        let stock = w.holders[0];
+        let members = w.acts.everyone(w.crew).unwrap();
+        assert_eq!(members.len(), 2);
+        let joins = members.iter().map(|m| m.intent).collect();
+        let reason = Stated {
+            refusal: refusal("part.stood-on", String::new()),
+            tested: Some(Tested::Body(w.stranger)),
+        };
+        w.asm
+            .skip(&w.tree, place, reason, joins, Some(Vec3::ZERO), 0);
+        assert!(
+            w.asm
+                .occupied_floors(&w.tree, w.crew, w.ground, members)
+                .next()
+                .is_none()
+        );
+        w.asm.keep_floor(&w.tree, place, w.crew, stock);
+        let fact = |tree: &Tree, parent, hands: &[replica::activity::Member]| {
+            w.asm.occupied_floors(tree, parent, w.ground, hands).next()
+        };
+        assert_eq!(
+            fact(&w.tree, w.crew, members),
+            Some((13, stock, w.stranger, TRIED_AGAIN_AFTER))
+        );
+        assert_eq!(fact(&w.tree, w.stranger, members), None);
+        assert_eq!(fact(&w.tree, w.crew, &members[..1]), None);
+        let mut replacement = members.to_vec();
+        replacement[0].intent = w.stranger;
+        assert_eq!(fact(&w.tree, w.crew, &replacement), None);
+        assert_eq!(fact(&moved.tree, w.crew, members), None);
     }
 
     /// #8717 part 2: a place passed over for a body says it waits for that body to move, and keeps where it stood.
@@ -10336,6 +10426,38 @@ mod tests {
     /// The stuck put's span and feet, and how far out its front is stepped (the second of the diagnosis's starts: its
     /// back is clear of the cut already, so only the front walks).
     const STUCK: (i64, [i64; 2], i64) = (1_870_000, [906_000, 960_000], 955_000);
+
+    #[test]
+    fn i9363_a_stale_or_interrupted_passage_cannot_hold_up_a_pickup() {
+        let mut w = PutWorld::new();
+        let walk = w.put(STUCK.0, STUCK.1).unwrap()[0];
+        let key = w.crew;
+        let load = w.asm.setting[&key].part;
+        let ground = w.ground;
+        let active = |asm: &Assembly| asm.passing(key, load, ground, walk);
+        assert!(active(&w.asm));
+        assert!(!w.asm.passing(
+            key,
+            load,
+            ground,
+            Walk {
+                to: walk.from,
+                ..walk
+            }
+        ));
+        assert!(!w.asm.passing(key, ground, ground, walk));
+        assert!(!w.asm.passing(key, load, key, walk));
+        w.asm.setting.get_mut(&key).unwrap().halted = true;
+        assert!(!active(&w.asm));
+        let s = w.asm.setting.get_mut(&key).unwrap();
+        s.halted = false;
+        s.blocked = Some(refusal(OCCUPIED, "incoming").into());
+        assert!(!active(&w.asm));
+        let mut seat = w.asm.setting.remove(&key).unwrap();
+        seat.blocked = None;
+        w.asm.committing.insert(key, seat);
+        assert!(!active(&w.asm));
+    }
 
     /// Where a body stands `out` µm beyond the front's new point on its line, and `side` µm off it.
     fn beyond(out: i64, side: i64) -> Vec3 {
