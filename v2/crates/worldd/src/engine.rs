@@ -917,6 +917,8 @@ pub struct Engine {
     lift_holds: LiftHolds,
     /// The last reported reason a joined build waits, cleared when it changes.
     build_waits: BTreeMap<Id, steps::BuildWait>,
+    /// The unanswered put of a joined build. Begins afresh after a restart.
+    room_checks: BTreeMap<Id, steps::RoomCheck>,
     /// The active ordinary place walk that clears a joined crew's loaded approach.
     joined_clearances: BTreeMap<Id, steps::JoinedClearance>,
     /// The working places of each joined build that a body kept a member off (#9185).
@@ -3632,6 +3634,7 @@ impl Engine {
             led_near: BTreeMap::new(),
             lift_holds: BTreeMap::new(),
             build_waits: BTreeMap::new(),
+            room_checks: BTreeMap::new(),
             stations_off: BTreeMap::new(),
             joined_clearances: BTreeMap::new(),
             kept_leaves: BTreeSet::new(),
@@ -4043,6 +4046,12 @@ impl Engine {
         // 0.135 C3: a carry is not stored, so a load still riding its carry is set down at the first tick.
         for a in self.activities.ids() {
             let Some(h) = live.handle(a) else { continue };
+            if steps::checking_room(
+                live.node(h)
+                    .and_then(|n| n.fields().get(&sim::activity::F_MEMBER_WAIT)),
+            ) {
+                self.build_waits.insert(a, steps::BuildWait::CheckingRoom);
+            }
             for &k in live.children(h).into_iter().flatten() {
                 if let Some(n) = live.node(k)
                     && n.slot() == Some(sim::activity::carry::SLOT)

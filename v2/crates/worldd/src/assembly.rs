@@ -2328,7 +2328,7 @@ pub(crate) struct Asked {
 
 impl Asked {
     /// Whether `o` asks the same with the crew where it was ([`unshifted`]).
-    fn same(&self, o: &Asked) -> bool {
+    pub(crate) fn same(&self, o: &Asked) -> bool {
         (self.part, self.goal) == (o.part, o.goal)
             && unshifted(self.held, o.held)
             && self.crew.len() == o.crew.len()
