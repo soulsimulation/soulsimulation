@@ -54,6 +54,10 @@ impl Engine {
         shift: i64,
     ) -> R<()> {
         let Some(h) = carry.hoist else { return Ok(()) };
+        if h.phase == sim::activity::carry::Phase::Release("souls:world-restarted") && let Some(c)=controller {
+            eprintln!("CHECK reboot_down {now} end {} pose {:?} -> {:?} clear {:?}",h.t1,h.at.0,h.to.0,self.physical_descent_clear(live,carry,c,now,shift));
+            if let Some(h)=holds_on(live,carry.activity) { for m in h.holds { eprintln!("CHECK reboot_hand {now} {} {:?} {:?}",m.body.counter(),h.phase,c.body(m.body).map(|b|b.pose.position)); } }
+        }
         if h.phase == sim::activity::carry::Phase::Release(HELD) {
             let c = controller.ok_or_else(missing_position)?;
             return self.physical_descent_clear(live, carry, c, now, shift);
@@ -131,6 +135,7 @@ impl Engine {
             rise,
         )
         .map_err(|_| missing_position())?;
+        eprintln!("CHECK reboot_blockers {now} {:?}",blockers.iter().map(|x|x.counter()).collect::<Vec<_>>());
         if blockers.is_empty() {
             Ok(())
         } else {
