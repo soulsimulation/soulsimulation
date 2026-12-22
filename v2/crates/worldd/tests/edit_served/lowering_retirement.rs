@@ -111,11 +111,16 @@ pub(super) fn run(test: Lowering, last: FinalRest, pending: bool) {
                 vec![pile.clone()]
             };
             if walls {
-                let centre = if last == FinalRest::LateWall { 0 } else { 600 };
+                // Leave the second carrier clear of the end post.
+                let (centre, side) = if last == FinalRest::LateWall {
+                    (0, 1450)
+                } else {
+                    (600, 1200)
+                };
                 for (kind, dx, dz) in [
-                    ("yard:side", 1200, centre - 1550),
-                    ("yard:side", 1200, centre + 1550),
-                    ("yard:back", 2350, centre),
+                    ("yard:side", side, centre - 1550),
+                    ("yard:side", side, centre + 1550),
+                    ("yard:back", side + 1150, centre),
                 ] {
                     let mut wall = on_ground(
                         &y.w,
@@ -327,26 +332,19 @@ pub(super) fn run(test: Lowering, last: FinalRest, pending: bool) {
             )
         ),
         FinalRest::Stranger { .. } | FinalRest::LateWall => {
-            // The eastward slide would cross this person. The
-            // equally near westward one clears both them and the stock.
             let who = body_of(&y.w, y.w.souls[2]);
             let pos = last_row_in(&logged_all(&y.w), who).unwrap().0;
             let d = pos.minus(y.at(-3200, 0)).unwrap();
             assert!(d.x.abs() < 20_000 && d.z.abs() < 20_000);
             y.walk(&[(2, (-6500, 0))], "still able to walk through the opening");
-            assert_eq!(
-                at,
-                Vec3::new(
-                    held.x
-                        - if last == FinalRest::LateWall {
-                            200_000
-                        } else {
-                            1_400_000
-                        },
-                    0,
-                    held.z
-                )
-            );
+            // The straight stack needs just one step east. Over
+            // the crossed stock east would hit the person, so go west.
+            let dx = if last == FinalRest::LateWall {
+                100_000
+            } else {
+                -1_400_000
+            };
+            assert_eq!(at, Vec3::new(held.x + dx, 0, held.z));
         }
         FinalRest::Pen => {
             assert!(
