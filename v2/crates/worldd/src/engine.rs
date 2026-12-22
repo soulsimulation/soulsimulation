@@ -1027,6 +1027,8 @@ pub struct Engine {
     leave_waits: BTreeMap<Id, Id>,
     /// Earliest retry of a refused direct set-down, by original leave.
     departure_retry: BTreeMap<Id, Micros>,
+    /// Exact crew and hand assignment for a pending departure's vertical set-down.
+    joined_descents: BTreeMap<Id, steps::JoinedDescent>,
     /// When to tell each departing carrier that its request still waits for a safe rest.
     departure_notice: BTreeMap<Id, Micros>,
     /// #6034: each crew's way with room for its part, those asked since the last call to [`Engine::routes_asked`], how
@@ -3846,6 +3848,7 @@ impl Engine {
             leave_waits: BTreeMap::new(),
             departure_notice: BTreeMap::new(),
             departure_retry: BTreeMap::new(),
+            joined_descents: BTreeMap::new(),
             routes: BTreeMap::new(),
             routes_asked: Vec::new(),
             ways_judged: BTreeMap::new(),
@@ -7851,6 +7854,12 @@ impl Engine {
     ) {
         let versions = &town.versions;
         self.landed.clear();
+        self.joined_descents.retain(|crew, d| {
+            self.carries
+                .get(crew)
+                .or_else(|| self.carry_landings.get(crew).map(|p| &p.0))
+                .is_some_and(|k| d.tracks(k))
+        });
         if !self.steered.is_empty() {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
             self.out.extend(home);
@@ -11479,6 +11488,16 @@ impl Engine {
         shift: i64,
         crew: Option<(&Controller, &Slots)>,
     ) -> R<Option<Holds>> {
+        // Both the next sample and the prepared transfer must still have
+        // the original hands in reach. Independent carries are unchanged.
+        if let Some(d) = self
+            .joined_descents
+            .get(&carry.activity)
+            .filter(|d| d.tracks(carry))
+        {
+            self.check_joined_descent(live, carry, d, shift, crew)?;
+            return Ok(None);
+        }
         // The restart creates this release, and break_off keeps its phase
         // through subsequent departures while the lowering is in flight.
         let Some(h) = carry

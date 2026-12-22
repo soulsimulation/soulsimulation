@@ -5,6 +5,19 @@ use super::*;
 #[path = "raise_room.rs"]
 mod raise_room;
 pub(super) use raise_room::RaiseRoom;
+pub(super) struct JoinedDescent {
+    pub(super) transfer: Id,
+    members: Vec<Member>,
+    hands: Holds,
+}
+
+impl JoinedDescent {
+    pub(super) fn tracks(&self, carry: &Carry) -> bool {
+        carry.hoist.is_some_and(|h| {
+            h.transfer == Some(self.transfer) && h.phase == sim::activity::carry::Phase::SetDown
+        })
+    }
+}
 
 /// How long a crew that holds its part may have a carrier still on its way to its place by it before its build says
 /// so, µs of world time (#8717): the carrier goes on, and the build says why it waits.
@@ -5257,6 +5270,57 @@ impl Engine {
 
     /// A pending leave only asks for the same checked straight set-down
     /// as a carrier. No new movement or release while the part cannot rest.
+    /// A direct rest translates vertically at fixed orientation. Each hand
+    /// therefore stays at one horizontal distance, and its height is bounded
+    /// by the endpoints, even when the support moves and the leg restarts.
+    /// Check the final contacts in the material frame too, at the transfer.
+    pub(super) fn check_joined_descent(
+        &self,
+        tree: &Tree,
+        carry: &Carry,
+        d: &JoinedDescent,
+        shift: i64,
+        bodies: Option<(&Controller, &Slots)>,
+    ) -> R<()> {
+        let lost = || {
+            refusal(
+                "member.leave-held",
+                "the original crew must hold its part in reach",
+            )
+        };
+        let (c, slots) = bodies.ok_or_else(lost)?;
+        let h = carry.hoist.ok_or_else(lost)?;
+        if self.activities.members(carry.activity) != Some(d.members.as_slice())
+            || holds_on(tree, carry.activity).as_ref() != Some(&d.hands)
+            || !self.joined_hands(tree, carry, &d.members, grips::CARRY)
+            || h.rest.0 != carry.ground
+            || h.at.1 != h.to.1
+            || h.at.0.x != h.to.0.x
+            || h.at.0.z != h.to.0.z
+        {
+            return Err(lost());
+        }
+        carry.check_box_current(tree)?;
+        let mut contacts = self.reaches_of(tree, c, slots, carry.activity, &d.hands);
+        if contacts.len() != d.members.len() {
+            return Err(lost());
+        }
+        let mut to = h.to;
+        to.0.y += shift;
+        crate::assembly::out_of_reach(&contacts, h.at)?;
+        crate::assembly::out_of_reach(&contacts, to)?;
+        for g in &mut contacts {
+            let held = d.hands.of(g.body).ok_or_else(lost)?;
+            g.grip = held.middle();
+            if g.hands.is_some() {
+                g.hands = Some(held.hands);
+            }
+        }
+        let (_, mut rest, turn) = h.rest;
+        rest.y += shift;
+        crate::assembly::out_of_reach(&contacts, (rest, turn))
+    }
+
     fn joined_rest(
         &mut self,
         tree: &Tree,
@@ -5302,14 +5366,6 @@ impl Engine {
         for h in &members[1..] {
             stands_on(tree, c, ground, h.body)?;
         }
-        let grips = self.reaches(tree, c, &b.slots, crew);
-        if !members
-            .iter()
-            .all(|m| grips.iter().any(|g| g.body == m.body))
-            || grips.len() != members.len()
-        {
-            return Err(wait());
-        }
         if members.iter().any(|h| {
             b.asking(h.body)
                 || b.moving(h.body).is_some()
@@ -5326,15 +5382,46 @@ impl Engine {
         }
         self.departure_retry
             .insert(leave, now.saturating_add(1_000_000));
+        let ordered = by_holders(tree, crew, members);
+        let front = stands_on(tree, c, ground, ordered[0].body)?;
+        let back = stands_on(tree, c, ground, ordered[1].body)?;
+        let mut planned = carry.planning_copy();
+        // The copy emits no effects. Use the real transfer id only once
+        // the ordinary set-down, including its landing judge, has started.
+        planned.set_down(
+            tree,
+            now,
+            ground,
+            front,
+            back,
+            Some((m.intent, m.soul)),
+            m.intent,
+        )?;
+        let mut d = JoinedDescent {
+            transfer: m.intent,
+            members: members.to_vec(),
+            hands: holds_on(tree, crew).ok_or_else(wait)?,
+        };
+        self.check_joined_descent(tree, &planned, &d, 0, Some((c, &b.slots)))?;
         let act = at_member(&m, crew, Verb::SetDown, BTreeMap::new());
-        self.act(
+        let result = self.act(
             tree,
             &mut b.runner.controller,
             &mut b.slots,
             &b.town,
             &act,
             now,
-        )
+        );
+        if let Some(id) = self
+            .carries
+            .get(&crew)
+            .and_then(|k| k.hoist)
+            .and_then(|h| h.transfer)
+        {
+            d.transfer = id;
+            self.joined_descents.insert(crew, d);
+        }
+        result
     }
 
     fn scope_leaving(&self, tree: &Tree, parent: Id) -> bool {
