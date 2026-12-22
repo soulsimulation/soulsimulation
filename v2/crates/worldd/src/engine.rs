@@ -2828,7 +2828,7 @@ fn way_out(
     taken: &crate::assembly::Taken,
     slot: (Vec3, replica::pose::Quat),
     joined_take: bool,
-    beside: bool,
+    at_side_places: bool,
 ) -> R<sim::assembly::Way> {
     let held = load.held_at(slot.0, slot.1)?;
     let floor = taken.to.0.y - held.carried;
@@ -2852,7 +2852,7 @@ fn way_out(
         // withdrawal here. Holding off the middle remains diagnostic.
         Ok(way)
             if (way.legs.len() > 1 || way.held)
-                && (!beside || way.held)
+                && (!at_side_places || way.held)
                 && !crate::assembly::way_refuses() =>
         {
             let words = match way.held {
@@ -5903,7 +5903,7 @@ impl Engine {
                     let original = [(front, f), (back, k)];
                     // Re-read both joins and the seated pose at use. A hint
                     // survives between ticks but never authorizes an unseat.
-                    let beside = joined_take
+                    let at_side_places = joined_take
                         && self.take_sides.get(&activity).is_some_and(|p| {
                             p.current(&tree, c, town, part, ground, members)
                                 && p.arrived(a, original)
@@ -5928,7 +5928,7 @@ impl Engine {
                                 // #9169: where the world refuses a part with no clear way, its carriers are
                                 // judged where they stand, hands on the part before it moves: nobody is stepped
                                 // anywhere first.
-                                Ok(_) if crate::assembly::way_refuses() || beside => (f, k),
+                                Ok(_) if crate::assembly::way_refuses() || at_side_places => (f, k),
                                 Ok((t, _)) => {
                                     let (len, (dx, dz)) =
                                         (apart(f, k).max(1), (f.x - k.x, f.z - k.z));
@@ -6220,7 +6220,7 @@ impl Engine {
                             &check,
                             slot,
                             joined_take,
-                            beside,
+                            at_side_places,
                         ) {
                             Ok(way) => way,
                             // #9169: no clear way from where its crew stands, and it is fed out from elsewhere:
@@ -6283,7 +6283,7 @@ impl Engine {
                             }
                         }
                         if joined_take
-                            && (beside || way.legs.len() > 1)
+                            && (at_side_places || way.legs.len() > 1)
                             && !clear_take_legs(
                                 &tree,
                                 c,
