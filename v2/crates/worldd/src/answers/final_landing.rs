@@ -10,6 +10,8 @@ type Kinds = BTreeMap<String, replica::world_model::Kind>;
 
 #[derive(PartialEq)]
 struct Source {
+    // Also catches a reparent or field change that was subsequently reversed.
+    changed: u64,
     parent: Id,
     slot: Option<u64>,
     kind: Name,
@@ -22,6 +24,7 @@ impl Source {
     fn read(live: &Replica, id: Id) -> Option<Self> {
         let node = live.tree().node(live.tree().handle(id)?)?;
         Some(Self {
+            changed: *live.changed_at().get(&id)?,
             parent: node.parent()?,
             slot: node.slot(),
             kind: node.kind().clone(),
@@ -40,6 +43,7 @@ struct Attempt {
     planned: u64,
     source: Source,
     crew: Source,
+    frames: Vec<(Id, u64)>,
     map: Arc<sim::ground::Versions>,
     unmapped: u64,
     until: Micros,
@@ -47,6 +51,18 @@ struct Attempt {
 
 #[derive(Default)]
 pub(super) struct Pending(Option<Arc<Attempt>>);
+
+impl Attempt {
+    fn still_held(&self, live: &Replica) -> bool {
+        live.version() >= self.planned
+            && Source::read(live, self.board).as_ref() == Some(&self.source)
+            && Source::read(live, self.ready.activity).as_ref() == Some(&self.crew)
+            && self
+                .frames
+                .iter()
+                .all(|(id, v)| live.changed_at().get(id) == Some(v))
+    }
+}
 
 pub(super) struct Work(Arc<Attempt>);
 
@@ -106,7 +122,14 @@ impl Pending {
         {
             return None;
         }
+        let frames = live
+            .path(ready.activity)?
+            .into_iter()
+            .skip(1)
+            .map(|id| Some((id, *live.changed_at().get(&id)?)))
+            .collect::<Option<_>>()?;
         let attempt = Arc::new(Attempt {
+            frames,
             crew: Source::read(live, ready.activity)?,
             ready,
             board,
@@ -154,14 +177,11 @@ impl Work {
     pub(super) fn answer(
         self,
         checked_on: &Replica,
-        returned: &Ready,
-        checked: Result<Option<PartMaps>, crate::setdown::PartRefusal>,
+        (returned, checked): PartChecked,
         snapshot: &buildsafe::BodySnapshot,
     ) -> Answer {
         let prepared = checked.ok().flatten().filter(|pm| {
-            if checked_on.version() < self.0.planned
-                || Source::read(checked_on, self.0.board).as_ref() != Some(&self.0.source)
-                || Source::read(checked_on, self.0.ready.activity).as_ref() != Some(&self.0.crew)
+            if !self.0.still_held(checked_on)
                 || returned.by != self.ready().by
                 || returned.activity != self.ready().activity
                 || returned.step != self.ready().step
@@ -215,15 +235,32 @@ impl Answer {
         if now >= a.until
             || a.unmapped != unmapped
             || !Arc::ptr_eq(&a.map, &bodies.form_map)
-            || Source::read(live, a.board)? != a.source
-            || Source::read(live, a.ready.activity)? != a.crew
+            || !a.still_held(live)
         {
             return None;
         }
         let moving = buildsafe::moving(bodies);
         let observers = buildsafe::judged(buildsafe::souls(live, kinds), &moving);
         let classes = bodies.classes();
-        if moving != self.moving || observers != self.observers || classes != self.classes {
+        // Moving bodies are always judged anew, including their next corner.
+        // Only those on a replaced surface need a certified rebind. Tree-only
+        // people have no controller certificate, so keep those exact.
+        let owners = |rows: &[Who]| {
+            rows.iter()
+                .map(|w| (w.body, w.soul))
+                .collect::<BTreeSet<_>>()
+        };
+        let controlled = owners(&moving);
+        let tree_only = |rows: &[Who]| {
+            rows.iter()
+                .filter(|w| !controlled.contains(&(w.body, w.soul)))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        if controlled != owners(&self.moving)
+            || tree_only(&observers) != tree_only(&self.observers)
+            || classes != self.classes
+        {
             return None;
         }
         pm.commit_verdict(&observers, &classes).ok()?;
@@ -321,7 +358,7 @@ mod tests {
             };
             let mut returned = work.ready().clone();
             change(&mut returned, &mut pm);
-            work.answer(live, &returned, Ok(Some(pm)), &snapshot)
+            work.answer(live, (returned, Ok(Some(pm))), &snapshot)
         }
 
         fn consume(&self, p: &mut Pending, a: Answer) -> Option<bool> {
@@ -421,7 +458,7 @@ mod tests {
     fn i9369_a_same_tick_edit_rechecks_the_tree_including_uncontrolled_people() {
         let f = Fixture::new();
         let mut slot = Pending::default();
-        for case in 0..3 {
+        for case in 0..4 {
             let a = f.check(f.issue(&mut slot));
             let mut copy = f.live.frozen();
             let mut pose = a.observers[0].pose;
@@ -438,6 +475,7 @@ mod tests {
                 orientation: a.attempt.crew.pose.orientation,
                 support: a.attempt.crew.pose.support,
             };
+            let initial = crew;
             crew.position.z += 1;
             let (node, change) = match case {
                 0 => (
@@ -482,7 +520,23 @@ mod tests {
                 events: None,
                 rest: Rest::new(),
             };
-            copy.apply(&part_of(copy.header(), &[e]).unwrap()).unwrap();
+            copy.apply(&part_of(copy.header(), &[e.clone()]).unwrap())
+                .unwrap();
+            if case == 3 {
+                let mut reverse = e;
+                reverse.envelope.sequence = copy.version();
+                reverse.body = Body::Changes(vec![ChangeRec {
+                    change: Change::Reparent {
+                        node,
+                        from: initial.frame,
+                        pose: initial,
+                    },
+                    rest: Rest::new(),
+                }]);
+                copy.apply(&part_of(copy.header(), &[reverse]).unwrap())
+                    .unwrap();
+                assert!(Source::read(&copy, node).unwrap().pose == a.attempt.crew.pose);
+            }
             assert!(
                 matches!(
                     slot.take(a, &copy, Some(&f.bodies), &f.kinds, 7, 89),
@@ -499,7 +553,7 @@ mod tests {
         let mut slot = Pending::default();
         let old = f.check(f.issue(&mut slot));
         let id = old.observers[0].body;
-        let enter = |b: &mut Bodies, size| {
+        let enter = |b: &mut Bodies, size, x| {
             let build = Build {
                 size,
                 ..Build::STANDARD
@@ -509,7 +563,7 @@ mod tests {
                 node: ground,
                 slot: None,
             };
-            let at = Vec3::new(-40_000_000, 0, 30_000_000);
+            let at = Vec3::new(x, 0, 30_000_000);
             let moved = b.town.surfaces_for(size).unwrap()[&ground]
                 .place_built(id, frame, at, Quat::IDENTITY, build)
                 .unwrap();
@@ -523,11 +577,16 @@ mod tests {
             };
             b.add_body_built(family, moved, build).unwrap();
         };
-        enter(&mut f.bodies, Size::Standard);
+        enter(&mut f.bodies, Size::Standard, -40_000_000);
         assert_eq!(f.consume(&mut slot, old), Some(false));
+        let walked = f.check(f.issue(&mut slot));
+        assert!(f.bodies.runner.controller.remove(id));
+        enter(&mut f.bodies, Size::Standard, -39_999_000);
+        assert_ne!(walked.moving, buildsafe::moving(&f.bodies));
+        assert_eq!(f.consume(&mut slot, walked), Some(true));
         let standard = f.check(f.issue(&mut slot));
         assert!(f.bodies.runner.controller.remove(id));
-        enter(&mut f.bodies, Size::Large);
+        enter(&mut f.bodies, Size::Large, -40_000_000);
         assert_eq!(f.consume(&mut slot, standard), Some(false));
         let large = f.check(f.issue(&mut slot));
         let (_, mut maps) = slot
