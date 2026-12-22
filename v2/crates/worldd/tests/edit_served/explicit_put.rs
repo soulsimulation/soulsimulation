@@ -423,7 +423,7 @@ fn a_blocked_return_keeps_an_ordinary_leave_until_the_load_is_safe() {
 }
 
 #[test]
-fn a_blocked_return_is_given_up_before_its_disconnected_carrier_is_gone() {
+fn a_blocked_return_defers_a_disconnected_carriers_departure() {
     blocked_return("fit-block-gone", Departure::Gone, false);
 }
 
@@ -611,80 +611,82 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
     let began = world_tick(&y.w) * TICK_US;
     assert_eq!(first.phase, grips::RETURN);
     let pending = |y: &Yard| pending_member_leave_answers(served_copy(&y.w).0.tree());
-    if matches!(departure, Departure::Long) {
-        // #7793: held where it is for a minute, the way back is given up there: the beam is set down where it is,
-        // at rest on the ground and level, by name, clear of the one who stood in its way; its crew is free again.
+    if matches!(departure, Departure::Long | Departure::Gone) {
+        if matches!(departure, Departure::Gone) {
+            disconnect(&mut y, crew, soul);
+        }
+        // Both carriers stay until the beam has been put safely down. The
+        // blocked return expires before the world declares a carrier gone.
         pass(&y.w, Duration::from_secs(70));
-        let (parent, _, at) = where_is(&y.w, stock);
-        let whys: Vec<String> = logged(&y.w)
-            .iter()
-            .flat_map(|p| p.effects.iter())
-            .flat_map(|e| e.events.iter().flatten())
-            .filter(|ev| ev.name.as_str().contains("set-down"))
-            .map(|ev| format!("{}: {:?}", ev.name.as_str(), ev.fields.get(&3)))
-            .collect();
-        let blocker = body_at(&y.w, body_of(&y.w, y.hands[6].soul));
-        println!(
-            "held a minute: the beam under {parent:?} at {at:?}, paused at {:?}; the blocker at {blocker:?}; said \
-             {whys:?}",
-            paused.0
-        );
-        assert_eq!(parent, Some(y.w.ground), "set down on the ground");
+        let rest = Vec3::new(paused.0.x, 0, paused.0.z);
+        assert_eq!(where_is(&y.w, stock), (Some(y.w.ground), None, rest));
+        assert_eq!(tree_members(&y.w, crew), Some(2));
+        assert_eq!(body_at(&y.w, body), paused.1[1]);
+        assert_eq!(body_at(&y.w, body_of(&y.w, y.hands[6].soul)), paused.1[2]);
+        assert!(pending(&y).is_empty());
         assert!(
-            (0..300_000).contains(&at.y),
-            "at rest on the ground, not under it and not in the air: {at:?}"
+            logged(&y.w)
+                .iter()
+                .flat_map(|p| &p.effects)
+                .flat_map(|e| e.events.iter().flatten())
+                .any(|ev| ev.name.as_str() == "souls:carry-set-down"
+                    && ev.fields.get(&1) == Some(&crew.to_value())
+                    && ev.fields.get(&2) == Some(&stock.to_value())
+                    && ev.fields.get(&3)
+                        == Some(&Value::Text(Name::new("souls:way-back-held").unwrap())))
         );
-        assert!(
-            whys.iter().any(|w| w.contains("way-back-held")),
-            "the world says why: {whys:?}"
-        );
-        assert!(
-            (at.x - paused.0.x).abs() < 100_000 && (at.z - paused.0.z).abs() < 100_000,
-            "under where it was held: {at:?} from {:?}",
-            paused.0
-        );
-        assert_eq!(blocker, paused.1[2], "the one in its way was not moved");
-        y.ok(
-            5,
-            "activity:leave",
-            crew,
-            BTreeMap::new(),
-            "a carrier leaves",
-        );
+        if matches!(departure, Departure::Gone) {
+            // Keep the obstruction in place across the disconnect deadline,
+            // then walk it away and give stale work a chance to resume.
+            pass(
+                &y.w,
+                Duration::from_micros((worldd::away::GONE_AFTER - 70_000_000) as u64),
+            );
+            assert_eq!(tree_members(&y.w, crew), Some(1));
+            y.walk(
+                &[(6, (-5_500, 0))],
+                "clear the original stock after departure",
+            );
+            pass(&y.w, Duration::from_secs(5));
+            assert_eq!(where_is(&y.w, stock), (Some(y.w.ground), None, rest));
+            check_left(&y, crew, stock, body, paused.1[1]);
+            let mut gone = 0;
+            for e in logged_all(&y.w).iter().flat_map(|p| &p.effects) {
+                for ev in e.events.iter().flatten().filter(|ev| {
+                    ev.name.as_str() == replica::activity::MEMBER_GONE
+                        && ev.fields[&1] == crew.to_value()
+                }) {
+                    assert_eq!(e.envelope.actor, Actor::World);
+                    assert_eq!(ev.fields[&2], body.to_value());
+                    assert_eq!(ev.fields[&3], soul.to_value());
+                    let Value::Uint(since) = ev.fields[&4] else {
+                        panic!("away since")
+                    };
+                    let elapsed = e.envelope.at - since as i64;
+                    println!("disconnected carrier out after {elapsed} us, beam at {rest:?}");
+                    assert!(
+                        (worldd::away::GONE_AFTER..=worldd::away::GONE_AFTER + TICK_US)
+                            .contains(&elapsed)
+                    );
+                    gone += 1;
+                }
+            }
+            assert_eq!(gone, 1);
+        } else {
+            y.ok(
+                5,
+                "activity:leave",
+                crew,
+                BTreeMap::new(),
+                "a carrier leaves",
+            );
+        }
+        assert_eq!(put_answer(&y, crew, stock).1.reason, answers::STOPPED);
+        unseated(&y, site, stock, slot);
         return;
     }
-    match departure {
-        Departure::Stay | Departure::Probe | Departure::Long => {}
-        Departure::Leave => y.hands[5].send("activity:leave", crew, BTreeMap::new()),
-        Departure::Gone => {
-            disconnect(&mut y, crew, soul);
-            pass(&y.w, Duration::from_micros(worldd::away::GONE_AFTER as u64));
-            // #7793: a way back is held a minute at most, and a Soul is gone after two: the beam is set down where
-            // it was held, by name, before its disconnected carrier is taken out. Nothing is left waiting on it.
-            let (parent, _, at) = where_is(&y.w, stock);
-            let said = logged(&y.w)
-                .iter()
-                .flat_map(|p| p.effects.iter())
-                .flat_map(|e| e.events.iter().flatten())
-                .any(|ev| {
-                    ev.name.as_str() == "souls:carry-set-down"
-                        && ev.fields.get(&3)
-                            == Some(&Value::Text(Name::new("souls:way-back-held").unwrap()))
-                });
-            println!(
-                "gone: the beam under {parent:?} at {at:?}; crew members {:?}; leaves kept {}",
-                tree_members(&y.w, crew),
-                pending(&y).len()
-            );
-            assert_eq!(parent, Some(y.w.ground), "set down on the ground");
-            assert!(
-                (0..300_000).contains(&at.y),
-                "at rest on the ground: {at:?}"
-            );
-            assert!(said, "the world said why");
-            assert!(pending(&y).is_empty(), "no leave is kept waiting");
-            return;
-        }
+    if matches!(departure, Departure::Leave) {
+        y.hands[5].send("activity:leave", crew, BTreeMap::new());
     }
     pass(&y.w, Duration::from_secs(35));
     assert_eq!(positions(&y), paused);
@@ -736,13 +738,7 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
         unseated(&y, site, stock, slot);
     }
     y.walk(&[(6, (-5_500, 0))], "move away from the original stock");
-    // A world retry can be up to AGAIN later. Preserve the five-second recovery bound.
-    let retry = if matches!(departure, Departure::Gone) {
-        worldd::away::AGAIN as u64
-    } else {
-        0
-    };
-    pass(&y.w, Duration::from_secs(5) + Duration::from_micros(retry));
+    pass(&y.w, Duration::from_secs(5));
     if matches!(departure, Departure::Stay | Departure::Probe) {
         assert_eq!(held(&y).phase, grips::CARRY);
         assert_eq!(where_is(&y.w, stock).0, Some(crew));
@@ -763,56 +759,57 @@ fn blocked_return(tag: &str, departure: Departure, straight: bool) {
             );
         }
     } else {
-        assert_eq!(tree_members(&y.w, crew), Some(1));
-        assert_eq!(where_is(&y.w, stock).0, Some(y.w.ground));
-        assert_eq!(body_at(&y.w, body), pickup);
-        assert!(pending(&y).is_empty());
-        let rows = logged_all(&y.w);
-        let left = rows
-            .iter()
-            .position(|p| {
-                p.effects.iter().any(|e| {
-                    e.envelope.node == crew
-                        && e.events
-                            .iter()
-                            .flatten()
-                            .any(|v| v.name.as_str() == "souls:activity-left")
-                })
-            })
-            .expect("leave recorded");
-        // The carrier finished the return before leaving. No stale track can move it afterwards.
-        assert_eq!(last_row_in(&rows[..=left], body).unwrap().0, pickup);
-        for p in &rows[left + 1..] {
-            let Some(Value::Array(poses)) = p.rest.get(&answers::BODIES) else {
-                continue;
-            };
-            for (_, pose, _) in poses
-                .iter()
-                .filter_map(worldd::bodies::read_row)
-                .filter(|v| v.0 == body)
-            {
-                assert_eq!(pose.position, pickup);
-            }
-        }
-        if let Some(id) = request {
-            let left = socket_end(&mut y.hands[5].s);
-            assert_eq!(left.kind, 1, "{left:?}");
-            assert_eq!(answer_once(&rows, &y.hands[5], id).kind, left.kind);
-        } else {
-            assert_eq!(
-                rows.iter()
-                    .flat_map(|p| &p.effects)
-                    .flat_map(|e| e.events.iter().flatten())
-                    .filter(|ev| ev.name.as_str() == replica::activity::MEMBER_GONE
-                        && ev.fields[&1] == crew.to_value()
-                        && ev.fields[&3] == soul.to_value())
-                    .count(),
-                1
-            );
-        }
+        check_left(&y, crew, stock, body, pickup);
+        let id = request.expect("the ordinary leave was kept");
+        let left = socket_end(&mut y.hands[5].s);
+        assert_eq!(left.kind, 1, "{left:?}");
+        assert_eq!(
+            answer_once(&logged_all(&y.w), &y.hands[5], id).kind,
+            left.kind
+        );
     }
     assert_eq!(put_answer(&y, crew, stock).1.reason, answers::STOPPED);
     unseated(&y, site, stock, slot);
+}
+
+fn check_left(y: &Yard, crew: Id, stock: Id, body: Id, stopped: Vec3) {
+    assert_eq!(tree_members(&y.w, crew), Some(1));
+    assert_eq!(where_is(&y.w, stock).0, Some(y.w.ground));
+    assert_eq!(body_at(&y.w, body), stopped);
+    assert!(
+        worldd::engine::steps::pending_member_leave_answers(served_copy(&y.w).0.tree()).is_empty()
+    );
+    let rows = logged_all(&y.w);
+    let left: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| {
+            p.effects.iter().any(|e| {
+                e.envelope.node == crew
+                    && e.events
+                        .iter()
+                        .flatten()
+                        .any(|v| v.name.as_str() == "souls:activity-left")
+            })
+        })
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(left.len(), 1, "one recorded leave");
+    let left = left[0];
+    // The carrier stayed until the beam was safe. No stale track can move it afterwards.
+    assert_eq!(last_row_in(&rows[..=left], body).unwrap().0, stopped);
+    for p in &rows[left + 1..] {
+        let Some(Value::Array(poses)) = p.rest.get(&answers::BODIES) else {
+            continue;
+        };
+        for (_, pose, _) in poses
+            .iter()
+            .filter_map(worldd::bodies::read_row)
+            .filter(|v| v.0 == body)
+        {
+            assert_eq!(pose.position, stopped);
+        }
+    }
 }
 
 fn disconnect(y: &mut Yard, crew: Id, soul: Id) {
