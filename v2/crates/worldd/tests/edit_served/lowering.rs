@@ -34,7 +34,10 @@ fn setup(tag: &str, kind: &str, station: i64, order: ChangeAt) -> Lowering {
     let d = scratch(tag);
     // Load both families of parts. The ground itself has no plan or slots.
     let _ = super::super::shade::shade_world(&d, false);
-    let stranger = matches!(order, ChangeAt::Retire(FinalRest::Stranger { .. }));
+    let stranger = matches!(
+        order,
+        ChangeAt::Retire(FinalRest::Stranger { .. } | FinalRest::LateWall)
+    );
     if stranger {
         for (kind, width) in [("side", 2200), ("back", 3200)] {
             let entry = format!(
