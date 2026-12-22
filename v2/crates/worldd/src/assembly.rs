@@ -111,7 +111,7 @@
 //! Not here: the gathering walk (each Soul walks to its end), a procedure or blueprint; a straight set-in is not swept
 //! (a sheet raised from under its joists passes through them: it waits for the hand-up).
 
-mod handback;
+pub(crate) mod handback;
 pub(crate) mod search;
 
 use std::collections::BTreeMap;
@@ -2940,7 +2940,7 @@ fn fed_stating<T>(
     to: (Vec3, Quat),
     feed: &Feed<T>,
     unfed: &mut Option<Unfed>,
-    handoff: Option<&mut bool>,
+    handoff: Option<(&mut bool, &handback::Contact<T>)>,
 ) -> R<Fed> {
     let (dx, dz) = (to.0.x - from.0.x, to.0.z - from.0.z);
     let far = (i128::from(dx).pow(2) + i128::from(dz).pow(2)).isqrt();
@@ -3037,14 +3037,14 @@ fn fed_stating<T>(
         feed_track(t, carriers, feed, from, via, to, rise, span, phases, why)
     };
     let (old, path) = plan(slide, None, unfed)?;
-    let Some(rejected) = handoff else {
+    let Some((rejected, contact)) = handoff else {
         return Ok(old);
     };
     handback::admit(
         t,
         feed,
         carriers,
-        from.0,
+        contact,
         to,
         old,
         &path,
@@ -4803,6 +4803,7 @@ impl Assembly {
             feed,
             around,
             None,
+            None,
         )
     }
 
@@ -4827,6 +4828,7 @@ impl Assembly {
         feed: Option<&Feed<Tree>>,
         around: &Around,
         world: Option<&search::World<'_>>,
+        contact: Option<&handback::Contact<Tree>>,
     ) -> R<(Vec<Effect>, Vec<Walk>)> {
         self.approaches.remove(&activity);
         self.searched = None;
@@ -5193,7 +5195,7 @@ impl Assembly {
                     end,
                     feed,
                     &mut unfed,
-                    Some(&mut rejected),
+                    contact.map(|f| (&mut rejected, f)),
                 ) {
                     Ok(f) => {
                         let w = f.walks.clone();

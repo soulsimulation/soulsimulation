@@ -99,6 +99,7 @@ pub mod clear;
 pub mod grips;
 pub mod raise;
 mod released;
+pub use released::SlideContact;
 pub mod room;
 #[cfg(test)]
 mod tall_tests;
@@ -4529,25 +4530,23 @@ impl Carry {
         )
     }
 
-    /// On a supported return, try the centre of a support along
-    /// the held axis, clipped to the person's remaining reach.
-    /// This is a fallback after the ordinary ring search.
-    pub fn closer_asides(
+    /// Judge a specified supported return under all the same body,
+    /// sweep and landing guards as a place found beside the load.
+    pub fn exact_aside(
         &self,
         here: Option<((Vec3, Quat), Option<i64>)>,
         fixed: &Fixed,
         bodies: impl Fn(&Quad) -> BTreeSet<Id>,
         rests: impl FnMut(Xz, &Quad, [i64; 2]) -> bool,
-        most: usize,
-        reachable: &dyn Fn(Xz) -> bool,
+        d: Xz,
     ) -> R<Vec<Xz>> {
         self.asides_within(
             here,
             fixed,
             bodies,
             rests,
-            most,
-            Some(reachable),
+            1,
+            Some(d),
             2 * self.load.half.x.max(self.load.half.z).max(self.load.half.y),
         )
     }
@@ -4580,7 +4579,7 @@ impl Carry {
         bodies: impl Fn(&Quad) -> BTreeSet<Id>,
         mut rests: impl FnMut(Xz, &Quad, [i64; 2]) -> bool,
         most: usize,
-        refine: Option<&dyn Fn(Xz) -> bool>,
+        exact: Option<Xz>,
         far: i64,
     ) -> R<Vec<Xz>> {
         let (Some(landing), Some((under, turn))) = (
@@ -4655,68 +4654,16 @@ impl Carry {
             });
             Ok(clear && rests(d, &target, below))
         };
-        if let Some(reach) = refine {
-            if far > 4_000_000 || fixed.quads.len() > 512 || !reach([0, 0]) {
-                return Ok(found);
-            }
-            let Some([ux, uz]) = load.lies_along(turn.then(load.turn).map_err(pose_refusal)?)?
-            else {
-                return Ok(found);
-            };
-            let (x, z) = (i128::from(ux), i128::from(uz));
-            let size = (x * x + z * z).isqrt();
-            if size == 0 {
-                return Ok(found);
-            }
-            let mut axes = Vec::new();
-            for (q, h) in fixed.quads.iter().zip(&fixed.heights) {
-                if h[0] >= h[1] || h[1] != band[0] || !overlap(q, &material) {
-                    continue;
-                }
-                if axes.len() >= 4 {
-                    return Ok(found);
-                }
-                let dot = q
-                    .iter()
-                    .map(|[a, b]| {
-                        (i128::from(*a) - i128::from(under.x)) * x
-                            + (i128::from(*b) - i128::from(under.z)) * z
-                    })
-                    .sum::<i128>();
-                let delta = dot / (size * 4);
-                if delta == 0 || delta.abs() > i128::from(far) {
-                    continue;
-                }
-                let step = |k: i64| {
-                    [
-                        (i128::from(k) * delta.signum() * x / size) as i64,
-                        (i128::from(k) * delta.signum() * z / size) as i64,
-                    ]
-                };
-                let mut lo = 0i64;
-                let mut hi = delta.abs() as i64 + 1;
-                while lo + 1 < hi {
-                    let mid = lo.midpoint(hi);
-                    if reach(step(mid)) { lo = mid } else { hi = mid }
-                }
-                let d = step(lo);
-                if lo > 0 && reach(d) {
-                    axes.push((lo, d));
-                }
-            }
-            axes.sort();
-            axes.dedup();
-            for (n, d) in axes {
-                if (1..=n / RING)
+        if let Some(d) = exact {
+            let n = len(d);
+            if n > 0
+                && n <= far
+                && (1..=n / RING)
                     .all(|k| free(&shifted([d[0] * k * RING / n, d[1] * k * RING / n])))
-                    && free(&shifted(d))
-                    && admit(d)?
-                {
-                    found.push(d);
-                    if found.len() >= most {
-                        break;
-                    }
-                }
+                && free(&shifted(d))
+                && admit(d)?
+            {
+                found.push(d);
             }
             return Ok(found);
         }

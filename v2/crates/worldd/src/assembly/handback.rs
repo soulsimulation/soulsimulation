@@ -3,7 +3,7 @@
 //! return to a balance from there without ordering a further step.
 //! This never asks for another route, a new grip or a faster walk.
 use super::*;
-use sim::activity::carry::{HOIST_TICK as TICK, borne_at_top, outline_at, overlap};
+use sim::activity::carry::{HOIST_TICK as TICK, SlideContact};
 
 const SAMPLES: i64 = 450;
 const MAX_LEG: i64 = 128;
@@ -21,57 +21,68 @@ fn alone(f: &Fed, at: i64) -> bool {
         .any(|(_, _, k, end)| *k <= at && end.is_none_or(|u| u > at))
 }
 
-/// The load in the scene has whole-mm half-sides. Require balance
-/// both before and after that rounding, even for a half-mm edge.
-struct SurfaceAt<'a> {
-    fixed: &'a Fixed,
-    load: &'a Load,
-    floor: i64,
-}
+pub(crate) type Contact<'a, T> = dyn Fn(&T, PoseAt) -> Option<SlideContact> + 'a;
 
-impl SurfaceAt<'_> {
-    fn stable(&self, at: PoseAt) -> bool {
-        let Ok((q, band)) = outline_at(self.load, at, self.floor) else {
-            return false;
-        };
-        if !borne_at_top(self.fixed, band[0], q) {
-            return false;
-        }
-        let mut smaller = *self.load;
-        smaller.half.x -= smaller.half.x % 1000;
-        smaller.half.z -= smaller.half.z % 1000;
-        if smaller.half == self.load.half {
-            return true;
-        }
-        outline_at(&smaller, at, self.floor)
-            .is_ok_and(|(q, _)| borne_at_top(self.fixed, band[0], q))
+/// Project onto one real top at this cut's own orientation. Clip the
+/// displacement to the intersection of the hands' reach circles. One
+/// candidate, using the same rounding and checks before and after a cut.
+pub(crate) fn stop(surface: &SlideContact, hand: Carrier, now: PoseAt) -> Option<[i64; 2]> {
+    out_of_reach(&[hand], now).ok()?;
+    if surface.stable(now) {
+        return Some([0, 0]);
     }
-
-    fn bears_between(&self, from: PoseAt, to: PoseAt) -> bool {
-        let Ok((a, band)) = outline_at(self.load, from, self.floor) else {
-            return false;
-        };
-        let Ok((b, _)) = outline_at(self.load, to, self.floor) else {
-            return false;
-        };
-        self.fixed
-            .quads
-            .iter()
-            .zip(&self.fixed.heights)
-            .any(|(q, [lo, hi])| lo < hi && *hi == band[0] && overlap(&a, q) && overlap(&b, q))
+    let ([ux, uz], ring) = surface.axis(now)?;
+    if ux.unsigned_abs() > 4_000_000 || uz.unsigned_abs() > 4_000_000 {
+        return None;
     }
+    let (mut x, mut z) = (i128::from(ux), i128::from(uz));
+    let norm = x * x + z * z;
+    if norm == 0 {
+        return None;
+    }
+    let dot = ring
+        .iter()
+        .map(|p| {
+            (i128::from(p[0]) - i128::from(now.0.x)) * x
+                + (i128::from(p[1]) - i128::from(now.0.z)) * z
+        })
+        .sum::<i128>();
+    x *= dot.signum();
+    z *= dot.signum();
+    let mut along = dot.abs() / 4;
+    // |axis| <= 6 m and each grip starts within 700 mm. The
+    // discriminant in micrometres is below 2^87.
+    for grip in hand.hands.unwrap_or([hand.grip; 2]) {
+        let p = now.0.plus(now.1.rotate(grip).ok()?).ok()?;
+        let dx = i128::from(p.x) - i128::from(hand.feet.x);
+        let dz = i128::from(p.z) - i128::from(hand.feet.z);
+        let spare = i128::from(GRIP_REACH).pow(2) - dx * dx - dz * dz;
+        if spare < 0 {
+            return None;
+        }
+        let b = dx * x + dz * z;
+        along = along.min((b * b + norm * spare).isqrt() - b);
+    }
+    let d = [
+        i64::try_from(x * along / norm).ok()?,
+        i64::try_from(z * along / norm).ok()?,
+    ];
+    let goal = (now.0.plus(Vec3::new(d[0], 0, d[1])).ok()?, now.1);
+    let mut exact = hand;
+    exact.hands = Some(hand.hands.unwrap_or([hand.grip; 2]));
+    out_of_reach(&[exact], goal).ok()?;
+    (d != [0, 0] && surface.through(now, goal)).then_some(d)
 }
 
 /// For each sole grip keep a reachable balanced contact in the same
 /// support patch, or prove balance at the current point. Include any
 /// interval after a further member has come and gone.
 fn covered(
-    surface: &SurfaceAt<'_>,
+    surface: &SlideContact,
     carrier: Carrier,
     to: PoseAt,
     plan: &Fed,
     path: &[Vec3],
-    safe: PoseAt,
     budget: &mut i64,
 ) -> bool {
     let [(_, start)] = plan.lets.as_slice() else {
@@ -89,15 +100,7 @@ fn covered(
         let Ok(now) = between(plan.via, to, (0, plan.slide), at) else {
             return false;
         };
-        let goal = (safe.0, now.1);
-        let hand = Carrier { feet, ..carrier };
-        if out_of_reach(&[hand], goal).is_ok()
-            && surface.stable(goal)
-            && surface.bears_between(now, goal)
-        {
-            continue;
-        }
-        if !surface.stable(now) {
+        if stop(surface, Carrier { feet, ..carrier }, now).is_none() {
             return false;
         }
     }
@@ -109,13 +112,13 @@ pub(super) fn admit<T>(
     t: &T,
     feed: &Feed<T>,
     carriers: &[Carrier],
-    from: Vec3,
+    contact: &Contact<T>,
     to: PoseAt,
     old: Fed,
     path: &[Vec3],
     plan: impl FnOnce(i64, Pace) -> R<(Fed, Vec<Vec3>)>,
 ) -> R<Fed> {
-    let ([w], [(dropping, let_at)], Some(load)) =
+    let ([w], [(dropping, let_at)], Some(_)) =
         (old.walks.as_slice(), old.lets.as_slice(), feed.load)
     else {
         return Ok(old);
@@ -152,12 +155,7 @@ pub(super) fn admit<T>(
         .iter()
         .find(|c| c.body == *dropping)
         .ok_or_else(retry)?;
-    let fixed = (feed.reads)(t).fixed.ok_or_else(retry)?;
-    let surface = SurfaceAt {
-        fixed: &fixed,
-        load,
-        floor: from.y - load.carried,
-    };
+    let surface = contact(t, via).ok_or_else(retry)?;
     let at = |delay| between(via, to, (0, slide), delay);
     let mut left = SAMPLES;
     let mut low = first * TICK;
@@ -182,7 +180,7 @@ pub(super) fn admit<T>(
     let safe = at(high)?;
     let reach = |feet| out_of_reach(&[Carrier { feet, ..walker }], safe).is_ok();
     if reach(*path.get(first as usize).ok_or_else(retry)?) {
-        return if covered(&surface, walker, to, &old, path, safe, &mut left) {
+        return if covered(&surface, walker, to, &old, path, &mut left) {
             Ok(old)
         } else {
             Err(retry())
@@ -253,7 +251,7 @@ pub(super) fn admit<T>(
         if !matches!(next.lets.as_slice(),[(body,when)] if body==dropping && *when==k*TICK)
             || !matches!(next.asides.as_slice(),[(_,when)] if *when==k*TICK)
             || !matches!(next.walks.as_slice(),[a] if a.body==w.body && a.to==w.to)
-            || !covered(&surface, walker, to, &next, &line, safe, &mut left)
+            || !covered(&surface, walker, to, &next, &line, &mut left)
         {
             return Err(retry());
         }

@@ -4086,7 +4086,13 @@ impl Engine {
     /// written before the refusal stays, as at [`Engine::gone`] (#7343): a carry broken off is broken off in the
     /// engine's maps and in the tree alike, so nothing is rolled back. Each open offer of a withdrawn kind ends first
     /// ([`Activities::end_withdrawn_offers`]). The entries are the world's, in [`Engine::out`].
-    pub fn withdraw_members(&mut self, live: &Tree, c: &mut Controller, now: Micros) {
+    pub fn withdraw_members(
+        &mut self,
+        live: &Tree,
+        c: &mut Controller,
+        slots: &Slots,
+        now: Micros,
+    ) {
         let first = self.out.len();
         let mut tree = live.frozen();
         self.activities.next = tree.next();
@@ -4105,6 +4111,7 @@ impl Engine {
                 match self.leave_for_world(
                     &mut tree,
                     c,
+                    slots,
                     activity,
                     m.soul,
                     WorldLeave::Withdrawn,
@@ -5414,6 +5421,10 @@ impl Engine {
                         Some(&feed),
                         &around,
                         Some(&world),
+                        Some(&|t, at| {
+                            let (scene, origins) = installed_at(t)?;
+                            carry.slide_contact(t, &entries, floor, at, scene, origins)
+                        }),
                     );
                     asm.put_ended(activity, put.as_ref().err().map(|r| r.name));
                     let (effects, walks) = put?;
@@ -6826,56 +6837,39 @@ impl Engine {
                         .unwrap_or(false)
                     && crate::assembly::out_of_reach(&[*contact], (p, q)).is_ok()
                 {
-                    let valid =
-                        |d: [i64; 2], target: &sim::activity::carry::Quad, band: [i64; 2]| {
-                            let to = Vec3::new(p.x + d[0], p.y, p.z + d[1]);
-                            if crate::assembly::out_of_reach(&[*contact], (to, q)).is_err()
-                                || !rests(target, band)
-                            {
-                                return false;
-                            }
-                            let Ok((start, low)) =
-                                sim::activity::carry::outline_at(&carry.load, (p, q), 0)
-                            else {
-                                return false;
+                    if let Some((scene, origins)) = installed(tree, &self.loads, ground, activity)
+                        && let Some(surface) = carry.slide_contact(
+                            tree,
+                            &self.entries,
+                            floor,
+                            (p, q),
+                            &scene,
+                            &origins,
+                        )
+                    {
+                        let valid =
+                            |d: [i64; 2], target: &sim::activity::carry::Quad, band: [i64; 2]| {
+                                let to = (Vec3::new(p.x + d[0], p.y, p.z + d[1]), q);
+                                band[0] == p.y + carry.load.above - carry.load.rest
+                                    && crate::assembly::out_of_reach(&[*contact], to).is_ok()
+                                    && surface.through((p, q), to)
+                                    && rests(target, band)
                             };
-                            let Ok((end, _)) =
-                                sim::activity::carry::outline_at(&carry.load, (to, q), 0)
-                            else {
-                                return false;
-                            };
-                            band[0] == low[0]
-                                && f.quads.iter().zip(&f.heights).any(|(u, [lo, hi])| {
-                                    lo < hi
-                                        && *hi == low[0]
-                                        && sim::activity::carry::overlap(&start, u)
-                                        && sim::activity::carry::overlap(&end, u)
-                                })
-                        };
-                    let found = carry
-                        .accepted_asides(here, &f, bodies, valid, PROBE_PLACES)
-                        .ok()?;
-                    let refine = found.is_empty();
-                    let chosen = if refine {
-                        carry
-                            .closer_asides(here, &f, bodies, valid, PROBE_PLACES, &|d| {
-                                let mut strict = *contact;
-                                strict.hands = Some(strict.hands.unwrap_or([strict.grip; 2]));
-                                crate::assembly::out_of_reach(
-                                    &[strict],
-                                    (Vec3::new(p.x + d[0], p.y, p.z + d[1]), q),
-                                )
-                                .is_ok()
-                            })
-                            .ok()
-                    } else {
-                        Some(found)
-                    };
-                    // If the save already predates a reachable return,
-                    // retain its existing recovery contract (#9389).
-                    if chosen.as_ref().is_some_and(|v| !v.is_empty()) {
-                        return chosen;
+                        if let Some(d) = crate::assembly::handback::stop(&surface, *contact, (p, q))
+                            && d != [0, 0]
+                            && let Ok(v) = carry.exact_aside(here, &f, bodies, valid, d)
+                            && !v.is_empty()
+                        {
+                            return Some(v);
+                        }
+                        if let Ok(v) = carry.accepted_asides(here, &f, bodies, valid, PROBE_PLACES)
+                            && !v.is_empty()
+                        {
+                            return Some(v);
+                        }
                     }
+                    // Earlier saves can already be outside reach of every
+                    // supported position. Their recovery belongs to #9389.
                 }
                 carry
                     .clear_asides(here, &f, bodies, rests, PROBE_PLACES)
@@ -7669,10 +7663,17 @@ impl Engine {
     /// Restore this crew before a retirement or expired client can
     /// remove its last member and the slot with it. Consume exactly
     /// this rider. The first motion step still owns the others.
-    fn rider_before_departure(&mut self, tr: &mut Tree, c: &Controller, activity: Id, now: Micros) {
+    fn rider_before_departure(
+        &mut self,
+        tr: &mut Tree,
+        c: &Controller,
+        slots: &Slots,
+        activity: Id,
+        now: Micros,
+    ) {
         if let Some(i) = self.riding.iter().position(|(a, _)| *a == activity) {
             let (_, load) = self.riding.remove(i);
-            self.resume_rider(tr, c, activity, load, now, None);
+            self.resume_rider(tr, c, activity, load, now, Some(slots));
         }
     }
 
@@ -9207,7 +9208,13 @@ impl Engine {
             if !member {
                 continue;
             }
-            self.rider_before_departure(&mut tree, &bodies.runner.controller, activity, now);
+            self.rider_before_departure(
+                &mut tree,
+                &bodies.runner.controller,
+                &bodies.slots,
+                activity,
+                now,
+            );
             if let Err(r) = self.carrier_leaves(
                 &bodies.runner.controller,
                 &mut tree,
@@ -9326,6 +9333,7 @@ impl Engine {
         &mut self,
         live: &Tree,
         c: &mut Controller,
+        slots: &Slots,
         souls: &[(Id, Micros)],
         now: Micros,
     ) -> Vec<Id> {
@@ -9333,7 +9341,7 @@ impl Engine {
         let mut tree = live.frozen();
         let later = souls
             .iter()
-            .filter(|(soul, since)| !self.gone_one(&mut tree, c, *soul, *since, now))
+            .filter(|(soul, since)| !self.gone_one(&mut tree, c, slots, *soul, *since, now))
             .map(|(soul, _)| *soul)
             .collect();
         self.collect(None);
@@ -9378,14 +9386,16 @@ impl Engine {
         &mut self,
         tree: &mut Tree,
         c: &mut Controller,
+        slots: &Slots,
         soul: Id,
         since: Micros,
         now: Micros,
     ) -> bool {
         let mut done = true;
         for activity in self.activities.ids() {
-            done &= self.leave_for_world(tree, c, activity, soul, WorldLeave::Gone(since), now)
-                != Left::Again;
+            done &=
+                self.leave_for_world(tree, c, slots, activity, soul, WorldLeave::Gone(since), now)
+                    != Left::Again;
         }
         done
     }
@@ -9394,10 +9404,12 @@ impl Engine {
     /// own leave would: a carry breaks off, a crew's hold is let go or its share kept, the one alone holding a part up
     /// keeps holding and is named once (`souls:hold-kept`). `why` says what the rest are told: `souls:member-gone`
     /// for a Soul gone, nothing here for a withdrawn kind (its end is told by [`Engine::withdraw_members`]).
+    #[allow(clippy::too_many_arguments)]
     fn leave_for_world(
         &mut self,
         tree: &mut Tree,
         c: &mut Controller,
+        slots: &Slots,
         activity: Id,
         soul: Id,
         why: WorldLeave,
@@ -9437,7 +9449,7 @@ impl Engine {
         };
         // A carry breaks off as at its own leave; a part on its way up or down is asked again later. A crew holding
         // its part with no carry loses the hold only once the leave is taken (below): one left holding keeps it.
-        self.rider_before_departure(tree, c, activity, now);
+        self.rider_before_departure(tree, c, slots, activity, now);
         let carried = self.carries.contains_key(&activity)
             || self.carry_landings.contains_key(&activity)
             || self.raising.contains_key(&activity)

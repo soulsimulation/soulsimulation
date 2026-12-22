@@ -220,6 +220,174 @@ fn contacts(
     Some(boxes)
 }
 
+/// Material shared by a feed and its possible interrupted returns.
+/// The contact rows are individual level boxes in the carry's ground
+/// frame, with no top inferred from a projected or absent solid.
+pub struct SlideContact {
+    load: Load,
+    row: BoxAtRest,
+    in_slot: (Vec3, Quat),
+    floor: i64,
+    tops: Fixed,
+    scene: Fixed,
+}
+
+impl Carry {
+    #[allow(clippy::too_many_arguments)]
+    pub fn slide_contact(
+        &self,
+        tree: &Tree,
+        entries: &Json,
+        floor: i64,
+        at: (Vec3, Quat),
+        scene: &Fixed,
+        origins: &[Option<Id>],
+    ) -> Option<SlideContact> {
+        if scene.quads.len() > 512 || scene.quads.len() != origins.len() {
+            return None;
+        }
+        let load = self.load.at_height(at.0.y, floor);
+        let top = at.0.y + load.above - load.rest;
+        let part = tree.node(tree.handle(self.board)?)?;
+        if part.parent() != Some(self.activity) || part.slot() != Some(SLOT) || top <= floor {
+            return None;
+        }
+        let held = part.place()?;
+        let ground = tree.handle(self.ground)?;
+        let row = self.released_box(tree, entries, at.1)?;
+        let mut rings = Vec::new();
+        let mut heights = Vec::new();
+        let mut seen = std::collections::BTreeSet::new();
+        for &id in origins.iter().flatten() {
+            if !seen.insert(id) {
+                continue;
+            }
+            let h = tree.handle(id)?;
+            let n = tree.node(h)?;
+            if n.slot().is_none() || carried(tree, h) {
+                continue;
+            }
+            let x = xform_to(tree, h, ground).ok()?;
+            if !matches!(x.rot.parts(), [_, 0, _, 0]) {
+                continue;
+            }
+            for s in now(n.fields(), x.pos, x.rot).ok()? {
+                if s.y0 < s.y1 && s.y1 == top {
+                    if rings.len() == 64 {
+                        return None;
+                    }
+                    rings.push(s.ring);
+                    heights.push([s.y0, s.y1]);
+                }
+            }
+        }
+        Some(SlideContact {
+            load,
+            row,
+            in_slot: (held.position, held.orientation),
+            floor,
+            tops: Fixed::with_heights(rings, heights),
+            scene: scene.seen_from(floor).into_owned(),
+        })
+    }
+}
+
+impl SlideContact {
+    fn face(&self, (p, q): (Vec3, Quat)) -> Option<Quad> {
+        let at = p.plus(q.rotate(self.in_slot.0).ok()?).ok()?;
+        let rot = q.then(self.in_slot.1).ok()?;
+        if !matches!(rot.parts(), [_, 0, _, 0]) {
+            return None;
+        }
+        let current = now(&self.row.fields, at, rot).ok()?.pop()?;
+        let low = p.y + self.load.above - self.load.rest;
+        if current.y0 != low || current.y1 != low + 2 * self.load.rest {
+            return None;
+        }
+        let (placed, turn) = self.load.resting(Vec3::new(p.x, low, p.z), q).ok()?;
+        if now(&self.row.fields, placed, turn).ok()?.pop()? != current {
+            return None;
+        }
+        Some(current.ring)
+    }
+
+    pub fn stable(&self, at: (Vec3, Quat)) -> bool {
+        let Some(ring) = self.face(at) else {
+            return false;
+        };
+        let Ok(Some(full)) = level_outline(&self.load, at) else {
+            return false;
+        };
+        let top = at.0.y + self.load.above - self.load.rest;
+        borne_at_top(&self.tops, top, full)
+            && borne_at_top(&self.tops, top, ring)
+            && borne_at_top(&self.scene, top - self.floor, full)
+            && borne_at_top(&self.scene, top - self.floor, ring)
+    }
+
+    pub fn axis(&self, at: (Vec3, Quat)) -> Option<([i64; 2], Quad)> {
+        let face = self.face(at)?;
+        let nearest = *self
+            .tops
+            .quads
+            .iter()
+            .filter(|r| overlap(r, &face))
+            .min_by_key(|r| {
+                let [x, z] = r.iter().fold([0i128; 2], |[x, z], p| {
+                    [
+                        x + i128::from(p[0]) - i128::from(at.0.x),
+                        z + i128::from(p[1]) - i128::from(at.0.z),
+                    ]
+                });
+                x * x + z * z
+            })?;
+        Some((
+            self.load
+                .lies_along(at.1.then(self.load.turn).ok()?)
+                .ok()??,
+            nearest,
+        ))
+    }
+
+    /// Same heading and height throughout. A convex top touching at
+    /// both ends bears the entire translation. Sweep all four edges.
+    pub fn through(&self, at: (Vec3, Quat), goal: (Vec3, Quat)) -> bool {
+        if goal.1 != at.1 || goal.0.y != at.0.y || !self.stable(goal) {
+            return false;
+        }
+        let (Some(a), Some(b)) = (self.face(at), self.face(goal)) else {
+            return false;
+        };
+        if !self
+            .tops
+            .quads
+            .iter()
+            .any(|q| overlap(&a, q) && overlap(&b, q))
+        {
+            return false;
+        }
+        let (Ok(Some(start)), Ok(Some(end))) = (
+            level_outline(&self.load, at),
+            level_outline(&self.load, goal),
+        ) else {
+            return false;
+        };
+        let Ok((_, band)) = self.load.as_held() else {
+            return false;
+        };
+        let clear = self.scene.slide_clear(start, band);
+        let dx = i128::from(goal.0.x) - i128::from(at.0.x);
+        let dz = i128::from(goal.0.z) - i128::from(at.0.z);
+        clear(&end)
+            && (0..4).all(|i| {
+                let j = (i + 1) % 4;
+                i128::from(start[j][0] - start[i][0]) * dz
+                    == i128::from(start[j][1] - start[i][1]) * dx
+                    || clear(&[start[i], start[j], end[j], end[i]])
+            })
+    }
+}
+
 #[cfg(test)]
 #[test]
 fn i9352_projection_and_open_space_do_not_bear_a_return() {

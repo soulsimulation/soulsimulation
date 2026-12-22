@@ -1114,7 +1114,14 @@ pub(crate) mod support_tests {
         let key = act.target.unwrap();
         let m = e.activities.everyone(key).unwrap()[2].clone();
         let initial = super::super::holds_on(&tree, key).unwrap();
-        assert!(e.gone_one(&mut tree, &mut c, m.soul, 5_000_000, 6_000_000));
+        assert!(e.gone_one(
+            &mut tree,
+            &mut c,
+            &sim::slots::Slots::new(),
+            m.soul,
+            5_000_000,
+            6_000_000
+        ));
         assert!(c.body(m.body).is_some());
         assert_eq!(e.activities.everyone(key).unwrap().len(), 2);
         let g = super::super::holds_on(&tree, key).unwrap();
@@ -2120,7 +2127,14 @@ pub(crate) mod support_tests {
             e.riding = vec![kept[0], (key, board), kept[1]];
             for (step, index) in order.into_iter().enumerate() {
                 e.activities.next = tree.next();
-                assert!(e.gone_one(&mut tree, &mut c, all[index].soul, 5_000_000, 6_000_000));
+                assert!(e.gone_one(
+                    &mut tree,
+                    &mut c,
+                    &sim::slots::Slots::new(),
+                    all[index].soul,
+                    5_000_000,
+                    6_000_000
+                ));
                 assert_eq!(e.riding, kept);
                 let n = tree.node(tree.handle(board).unwrap()).unwrap();
                 if step == 0 {
@@ -2165,7 +2179,14 @@ pub(crate) mod support_tests {
                 e.prepare_landing(&tree, key, held, now).unwrap();
                 let ready = e.assembled().0.pop().unwrap();
                 e.activities.next = tree.next();
-                assert!(e.gone_one(&mut tree, &mut c, all[index].soul, 5_000_000, now));
+                assert!(e.gone_one(
+                    &mut tree,
+                    &mut c,
+                    &sim::slots::Slots::new(),
+                    all[index].soul,
+                    5_000_000,
+                    now
+                ));
                 assert!(e.landing_changed(&tree, &ready, None));
                 let n = tree
                     .node(tree.handle(board).expect("the load survives its crew"))

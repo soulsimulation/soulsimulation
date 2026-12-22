@@ -11379,7 +11379,7 @@ impl Clock {
             return;
         };
         if e.withdrawing() {
-            e.withdraw_members(self.replica.tree(), &mut b.runner.controller, now);
+            e.withdraw_members(self.replica.tree(), &mut b.runner.controller, &b.slots, now);
         }
     }
 
@@ -11409,7 +11409,13 @@ impl Clock {
         if gone.is_empty() {
             return;
         }
-        for soul in e.gone(self.replica.tree(), &mut b.runner.controller, &gone, now) {
+        for soul in e.gone(
+            self.replica.tree(),
+            &mut b.runner.controller,
+            &b.slots,
+            &gone,
+            now,
+        ) {
             self.away.again(soul, now);
         }
         // #5759, #5774: one seated by a form on another thing's seat (a lecture's listener, not a sleeper in its own tent),
