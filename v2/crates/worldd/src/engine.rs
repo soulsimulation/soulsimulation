@@ -858,6 +858,10 @@ impl sim::controller::Joint for CarryJoint<'_> {
         };
         match joint_step(carry, at, (f, k), fixed) {
             None => {
+                if let Some(Ok(pair)) = &sample {
+                    shadow42::stage(self.live, carry, at, ends, path, *pair, e.led.get(&key));
+                    shadow42::proposed(carry, at, ends, path, *pair, true);
+                }
                 let sweep = sample
                     .and_then(Result::ok)
                     .and_then(|poses| carry_room::Sweep::held(self.live, carry, poses));
@@ -6895,6 +6899,29 @@ impl Engine {
             replica::edit::BURIES
         };
         let named_places = places;
+        if false
+            && let Some(f) = &fixed
+            && self.holders(activity).len() == 2
+            && !{
+                static ONCE: std::sync::atomic::AtomicBool =
+                    std::sync::atomic::AtomicBool::new(false);
+                ONCE.swap(true, std::sync::atomic::Ordering::SeqCst)
+            }
+        {
+            let tick = std::time::Instant::now();
+            let state = (
+                carry.planning_copy(),
+                self.mint.clone(),
+                self.holders(activity),
+                by.0,
+                f.clone(),
+                Arc::clone(&entries),
+                Arc::clone(&points),
+                level,
+            );
+            *PATH68.lock().unwrap() = Some(state);
+            eprintln!("R68 capture_us={}", tick.elapsed().as_micros());
+        }
         let mut places: Vec<Option<[i64; 2]>> = Vec::new();
         if in_way.is_empty() && borne {
             places.push(None);
@@ -8319,7 +8346,22 @@ impl Engine {
                                 )
                             });
                             match met {
-                                Ok(()) => carry.step(tr, now, f, k, g),
+                                Ok(()) => {
+                                    if let Ok(samples) = carry
+                                        .node_at(f, k)
+                                        .and_then(|node| carry.step_samples(now, node))
+                                    {
+                                        shadow42::proposed(
+                                            carry,
+                                            now,
+                                            ends,
+                                            &|id| Some([*c.body(id)?; 2]),
+                                            samples,
+                                            false,
+                                        );
+                                    }
+                                    carry.step(tr, now, f, k, g)
+                                }
                                 Err(by) => {
                                     lift_held(&mut self.lift_holds, activity, by, now);
                                     carry.hold_lift(now);
@@ -11736,6 +11778,26 @@ impl Engine {
         }
         if !self.judges {
             return Ok(Judged::Clear);
+        }
+
+        if std::env::var("PEN68").as_deref() == Ok("short")
+            && !{
+                static ONCE: std::sync::atomic::AtomicBool =
+                    std::sync::atomic::AtomicBool::new(false);
+                ONCE.swap(true, std::sync::atomic::Ordering::SeqCst)
+            }
+        {
+            let state = (
+                carry.planning_copy(),
+                self.mint.clone(),
+                self.holders(carry.activity),
+                now,
+                Fixed::of(live, carry.ground).unwrap(),
+                Arc::clone(&self.entries),
+                self.slot_points(),
+                level_of(carry, None),
+            );
+            *PATH68.lock().unwrap() = Some(state);
         }
         let activity = carry.activity;
         let mut copy = carry.planning_copy();
@@ -16672,5 +16734,296 @@ mod apart_tests {
         };
         assert!(out_of_reach(&[below], hold_at(1_900_000)).is_ok());
         assert!(out_of_reach(&[below], hold_at(2_100_000)).is_err());
+    }
+}
+
+pub(crate) type Saved68 = (
+    Carry,
+    Minter,
+    Vec<Id>,
+    Micros,
+    Fixed,
+    Arc<Json>,
+    Arc<sim::setdown::SlotPoints>,
+    i64,
+);
+pub(crate) static PATH68: std::sync::Mutex<Option<Saved68>> = std::sync::Mutex::new(None);
+pub(crate) fn choices68(
+    state: &Saved68,
+    t: &Tree,
+    movers: &[sim::controller::BuildBasis],
+) -> Vec<(usize, Vec<[i64; 2]>)> {
+    use replica::bodies::{Class, Family, Resource};
+    let (carry, _, skip, now, f, entries, points, level) = state;
+    let ground = carry.ground;
+    let level = *level;
+    let with = (&**entries, *now);
+    let places = carry_room::PlacesNow {
+        points: &**points,
+        now: *now,
+    };
+    let mut controller = Controller::new();
+    for b in movers {
+        controller
+            .add_built(
+                Family {
+                    name: Name::new("souls:humanoid").unwrap(),
+                    resources: vec![Resource {
+                        name: Name::new("souls:legs").unwrap(),
+                        class: Class::Locomotion,
+                        slot: None,
+                    }],
+                },
+                b.moved.clone(),
+                b.build,
+            )
+            .unwrap();
+    }
+    let c = &controller;
+    let case = std::env::var("PEN68").unwrap();
+    let mut rows = Vec::new();
+    let clock = std::time::Instant::now();
+    let mut prev = None;
+    for (i, &(_, pos, q)) in carry.track.iter().enumerate() {
+        if (case == "clients" || case == "short") && i + 1 != carry.track.len() {
+            continue;
+        }
+
+        if case != "turn"
+            && i != 0
+            && i + 1 != carry.track.len()
+            && !(-33_900_000..=-33_200_000).contains(&pos.x)
+        {
+            continue;
+        }
+        if prev == Some((pos, q)) {
+            continue;
+        }
+        prev = Some((pos, q));
+        let mut test = carry.planning_copy();
+        test.track.truncate(i + 1);
+        let clear = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
+            crate::setdown::landing_blockers(t, with, c, ground, q, band)
+                .is_ok_and(|v| v.iter().all(|id| skip.contains(id)))
+        };
+        let mut dirs = Vec::new();
+        let top =
+            sim::activity::carry::rest_top(f, &test.load, (Vec3::new(pos.x, 0, pos.z), q), &[])
+                .unwrap();
+        let footprint = test.release_landing(None).unwrap().unwrap();
+        if test.release_borne(f, None) && clear(&footprint, [top, top + 2 * test.load.rest]) {
+            dirs.push([0, 0]);
+        }
+        let options = test
+            .accepted_asides(
+                None,
+                f,
+                |q| under(c, t, (ground, level), q, &skip, places),
+                |_, q, band| clear(q, band),
+                320,
+            )
+            .unwrap();
+        dirs.extend(options);
+        let low = pos.y + test.load.above - test.load.rest;
+        if clear(&footprint, [low, low + 2 * test.load.rest]) {
+            dirs.push([i64::MIN, i64::MIN]);
+        }
+        rows.push((i, dirs));
+    }
+    eprintln!(
+        "R68 samples {} of {}, geometry_us={}",
+        rows.len(),
+        carry.track.len(),
+        clock.elapsed().as_micros()
+    );
+
+    rows
+}
+
+pub(crate) mod shadow42 {
+    use super::*;
+    use std::sync::Mutex;
+    type Pair = (Vec3, replica::pose::Quat);
+    struct Proposal {
+        crew: Id,
+        load: Id,
+        ground: Id,
+        at: Micros,
+        ends: [Id; 2],
+        feet: [sim::mover::Body; 2],
+        pair: [Pair; 2],
+        joint: bool,
+        lift: bool,
+        cost: u128,
+    }
+    static PROPOSED: Mutex<Vec<Proposal>> = Mutex::new(Vec::new());
+    pub(super) fn proposed(
+        carry: &Carry,
+        at: Micros,
+        ends: [Id; 2],
+        path: &dyn Fn(Id) -> Option<[sim::mover::Body; 2]>,
+        pair: [Pair; 2],
+        joint: bool,
+    ) {
+        let start = std::time::Instant::now();
+        let [Some(a), Some(b)] = ends.map(path) else {
+            return;
+        };
+        if a[0].pose == a[1].pose && b[0].pose == b[1].pose && pair[0] == pair[1] {
+            return;
+        }
+        let mut v = PROPOSED.lock().unwrap();
+        if v.len() < 128 {
+            v.push(Proposal {
+                crew: carry.activity,
+                load: carry.board,
+                ground: carry.ground,
+                at,
+                ends,
+                feet: [a[1], b[1]],
+                pair,
+                joint,
+                lift: carry.lifting() || carry.staged.is_some_and(|s| s.lift.is_some()),
+                cost: start.elapsed().as_nanos(),
+            });
+        }
+    }
+    pub(crate) fn folded(e: &Engine, b: &crate::bodies::Bodies, t: &Tree, now: Micros) {
+        verify(e, b, t, now);
+        let mut v = PROPOSED.lock().unwrap();
+        if v.is_empty() {
+            return;
+        }
+        let timer = std::time::Instant::now();
+        let who = crate::buildsafe::moving(b);
+        let duration = timer.elapsed().as_nanos();
+        for (idx, p) in v.iter().enumerate() {
+            let last = !v[idx + 1..].iter().any(|r| r.crew == p.crew);
+            let c = &b.runner.controller;
+            let before = std::time::Instant::now();
+            let node = holding_stance::part_pose(t, p.crew, p.ground).map(|x| (x.pos, x.rot));
+            let slotted =
+                crate::assembly::in_slot(t, p.crew, sim::activity::carry::SLOT) == Some(p.load);
+            let live = e.carries.get(&p.crew);
+            let written = live.and_then(|k| {
+                k.hoist
+                    .map(|h| h.at)
+                    .or_else(|| k.track.last().map(|x| (x.1, x.2)))
+            });
+            let row = p.ends.map(|id| c.build_basis(id));
+            let feet = (0..2).all(|i| {
+                row[i].as_ref().is_some_and(|r| {
+                    r.moved.pose.position == p.feet[i].pose.position
+                        && r.moved.pose.frame == p.feet[i].pose.frame
+                })
+            });
+            let turn = (0..2).all(|i| {
+                row[i]
+                    .as_ref()
+                    .is_some_and(|r| r.moved.pose.orientation == p.feet[i].pose.orientation)
+            });
+            let actors = (0..2).all(|i| {
+                who.iter()
+                    .any(|m| m.body == p.ends[i] && m.pose.position == p.feet[i].pose.position)
+            });
+            let nonzero = p.pair[0].1 != p.pair[1].1;
+            let check = before.elapsed().as_nanos();
+            eprintln!(
+                "R68 trace {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {} {}",
+                now,
+                p.at,
+                p.crew.counter(),
+                p.load.counter(),
+                p.joint,
+                p.lift,
+                last,
+                slotted,
+                node == Some(p.pair[1]),
+                written == Some(p.pair[1]),
+                feet,
+                turn,
+                actors,
+                nonzero,
+                who.len(),
+                duration,
+                p.cost,
+                check,
+                p.pair[1].0.y
+            );
+            if last && (node != Some(p.pair[1]) || !feet) {
+                eprintln!(
+                    "R68 difference old={:?} next={:?} actual={node:?} internal={written:?}",
+                    p.pair[0], p.pair[1]
+                );
+            }
+        }
+        v.clear();
+    }
+    use crate::bodies::Bodies;
+    type Verdict = Box<dyn FnOnce(&Engine, &Bodies, &Tree, Micros) + Send>;
+    static MARKS: Mutex<Vec<Verdict>> = Mutex::new(Vec::new());
+    static BEFORE: Mutex<BTreeMap<Id, replica::bodies::Body>> = Mutex::new(BTreeMap::new());
+    pub(crate) fn begin(b: &Bodies) {
+        let mut before = BEFORE.lock().unwrap();
+        before.clear();
+        for m in b.runner.controller.bodies() {
+            before.insert(m.id, b.runner.controller.claims(m.id).unwrap().clone());
+        }
+    }
+    fn order(l: &Led) -> (Id, Id, Option<Vec3>, Option<([i64; 2], [i64; 2])>) {
+        (l.front, l.walk, l.goal, l.turn)
+    }
+    pub(super) fn stage(
+        t: &Tree,
+        k: &Carry,
+        at: Micros,
+        ends: [Id; 2],
+        path: &dyn Fn(Id) -> Option<[sim::mover::Body; 2]>,
+        pair: [Pair; 2],
+        led: Option<&Led>,
+    ) {
+        let start = std::time::Instant::now();
+        let [Some(a), Some(b)] = ends.map(path) else {
+            return;
+        };
+        let Some(s) = k.staged else { return };
+        let proposed = s.sample;
+        let crew = k.activity;
+        let board = k.board;
+        let g = k.ground;
+        let grant = led.map(order);
+        let old = holding_stance::part_pose(t, crew, g).map(|p| (p.pos, p.rot));
+        let assigned = holds_on(t, crew).map(|h| h.holds);
+        let still = pair[0] == pair[1] && a[0].pose == a[1].pose && b[0].pose == b[1].pose;
+        let one =
+            (a[0].pose.position == a[1].pose.position) ^ (b[0].pose.position == b[1].pose.position);
+        let borrowed = start.elapsed().as_nanos();
+        let mut copy = t.frozen();
+        let tree_copy = start.elapsed().as_nanos();
+        let mut model = k.planning_copy();
+        let copied = start.elapsed().as_nanos();
+        let n = model.track.len();
+        let ok = model.write_staged(&mut copy, at).is_ok();
+        let projected = holding_stance::part_pose(&copy, crew, g).map(|p| (p.pos, p.rot));
+        let done = start.elapsed().as_nanos();
+        let mut marks = MARKS.lock().unwrap();
+        if marks.len() > 64 {
+            return;
+        }
+        marks.push(Box::new(move|e,bodies,t,now|{
+        let m=&bodies.runner.controller;
+        let live=holding_stance::part_pose(t,crew,g).map(|p|(p.pos,p.rot));
+        let match_arms=holds_on(t,crew).is_some_and(|h|h.load==board&&Some(h.holds)==assigned);
+        let feet=m.body(ends[0]).is_some_and(|p|p.pose==a[1].pose)&&m.body(ends[1]).is_some_and(|p|p.pose==b[1].pose);
+        let same=grant==e.led.get(&crew).map(order);
+        let claims=BEFORE.lock().unwrap();
+        let bindings=ends.iter().all(|id|claims.get(id)==m.claims(*id));
+        eprintln!("R68 apply {} {} {still} {one} {} {same} {bindings} {match_arms} {feet} {} {ok} {} {} {} {n} {borrowed} {} {} {}",crew.counter(),now-at,grant.is_some(),old==Some(pair[0]),proposed==pair[1],projected==Some(pair[1]),projected==live,tree_copy-borrowed,copied-tree_copy,done-copied);
+    }));
+    }
+    fn verify(e: &Engine, b: &Bodies, t: &Tree, now: Micros) {
+        for f in MARKS.lock().unwrap().drain(..) {
+            f(e, b, t, now)
+        }
     }
 }
