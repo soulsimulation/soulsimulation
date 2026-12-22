@@ -92,7 +92,7 @@ impl Hold {
 }
 
 /// Whether `n` holders are enough for a load of `crew` that `bears` on a support or does not.
-fn enough(n: usize, crew: usize, bears: impl FnOnce() -> bool) -> bool {
+pub(crate) fn enough(n: usize, crew: usize, bears: impl FnOnce() -> bool) -> bool {
     n >= crew || (n >= 1 && bears())
 }
 
