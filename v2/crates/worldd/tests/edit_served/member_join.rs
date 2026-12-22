@@ -25,7 +25,7 @@ fn i9184_a_timber_shade_is_joined_from_beside_it() {
 /// How far from the opener or the site a join of this build is taken, µm: twice the 4 m its roles state.
 const MOST: i64 = 8_000_000;
 
-fn joined_from_the_site(tag: &str, file: &str, hash: &str) {
+fn staged(tag: &str, file: &str, hash: &str) -> (Seeded, Served, Id, PathBuf) {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let kinds = root.join("content/kinds");
@@ -74,6 +74,12 @@ fn joined_from_the_site(tag: &str, file: &str, hash: &str) {
         ops.push(op);
     }
     let site = place(&w, &socket, author, &ops)[&1];
+    (w, server, site, socket)
+}
+
+fn joined_from_the_site(tag: &str, file: &str, hash: &str) {
+    let (w, _server, site, socket) = staged(tag, file, hash);
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let (copy, _) = served_copy(&w);
     let t = copy.tree();
     let places =
@@ -146,4 +152,123 @@ fn joined_from_the_site(tag: &str, file: &str, hash: &str) {
         );
         pass(&w, Duration::from_secs(1));
     }
+}
+
+#[test]
+fn i9373_two_leaves_queued_on_one_private_join_only_release_it_once() {
+    let (w, _server, site, socket) = staged(
+        "private-queue",
+        "construction/deck_single",
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+    );
+    let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let pin = pinned_activity(&w, "mars:carry_activity");
+    let got = hands[0].act("activity:propose", site, BTreeMap::from([(1, pin)]));
+    let build = created_by(&w, &got.entries, "mars:carry_activity@");
+    for h in &mut hands[1..] {
+        let got = h.act("activity:join", build, BTreeMap::new());
+        assert_eq!(got.kind, 1, "{got:?}");
+    }
+    super::member_wait::edit_more(
+        &w,
+        &socket,
+        creator(0xe3),
+        &[Op::Set {
+            node: Ref::Node(site),
+            field: replica::who_may::F_ACCESS,
+            to: Value::Uint(2),
+        }],
+    );
+    let proposer = hands[0].act("activity:leave", build, BTreeMap::new());
+    assert_eq!(proposer.reason, "object.private");
+    assert_eq!(tree_members(&w, build), Some(2));
+    // Both see the same join at intake. The second finds it gone at dispatch.
+    let h = &mut hands[1];
+    let first = h.sequence + 1;
+    let second = first + 1;
+    let request = |sequence| Intent {
+        actor: Actor::Soul(h.soul),
+        sequence,
+        verb: Name::new("activity:leave").unwrap(),
+        target: Some(Target::Node(build)),
+        parameters: BTreeMap::new(),
+        basis: basis(h.lineage, 0),
+        expiry: i64::MAX,
+        resources: vec![],
+        fallbacks: vec![],
+        replaces: None,
+        body: None,
+        reflex: false,
+    };
+    let before = logged_all(&w).len();
+    let mut original = None;
+    for _ in 0..2 {
+        for seq in [first, second] {
+            let bytes = encode(&request(seq).to_value()).unwrap();
+            h.s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+                .unwrap();
+            h.s.write_all(&bytes).unwrap();
+            clock_sent(&h.s, h.clock.as_ref(), h.soul, seq);
+        }
+        pass(&w, Duration::from_millis(50));
+        // A refusal can arrive before the earlier request's receipt.
+        let mut replies = BTreeMap::new();
+        for _ in 0..2 {
+            let mut len = [0; 4];
+            h.s.read_exact(&mut len).unwrap();
+            let mut bytes = vec![0; u32::from_be_bytes(len) as usize];
+            h.s.read_exact(&mut bytes).unwrap();
+            let frame = decode(&bytes).unwrap().value;
+            let Value::Map(envelope) = &frame else {
+                panic!()
+            };
+            let Value::Map(answer) = &envelope[&2] else {
+                panic!()
+            };
+            let Value::Uint(seq) = answer[&2] else {
+                panic!()
+            };
+            replies.insert(seq, read_answer(&frame));
+        }
+        assert_eq!(replies[&first].kind, 1, "{replies:?}");
+        assert_eq!(
+            (replies[&second].kind, replies[&second].reason.as_str()),
+            (2, "act.not-written"),
+            "{replies:?}"
+        );
+        assert!(replies[&second].detail.is_empty());
+        let got = &replies[&first].entries;
+        assert_eq!(original.get_or_insert_with(|| got.clone()), got);
+        assert_eq!(tree_members(&w, build), Some(1));
+    }
+    let log = logged_all(&w);
+    let mut intents = BTreeMap::new();
+    for p in &log[before..] {
+        let Some(Value::Array(rows)) = p.rest.get(&answers::ANSWERED) else {
+            continue;
+        };
+        for row in rows {
+            let Value::Map(f) = row else { panic!() };
+            let Value::Uint(seq) = f[&2] else { panic!() };
+            let id = replica::effects::read_id(&f[&3]).unwrap();
+            assert!(intents.insert(seq, id).is_none(), "one answer per request");
+        }
+    }
+    let effects = |id| {
+        log[before..]
+            .iter()
+            .flat_map(|p| &p.effects)
+            .filter(move |e| e.envelope.cause == replica::effects::Cause::Intent(id))
+    };
+    assert!(
+        effects(intents[&first]).any(|e| e.envelope.node == build
+            && original.as_ref().unwrap().contains(&e.envelope.sequence))
+    );
+    assert_eq!(effects(intents[&second]).count(), 0);
+    h.sequence = second;
+    let denied = h.act("activity:leave", build, BTreeMap::new());
+    assert_eq!(denied.reason, "object.private");
+    let join = h.act("activity:join", build, BTreeMap::new());
+    assert_eq!(join.reason, "object.private");
+    assert_eq!(tree_members(&w, build), Some(1));
 }

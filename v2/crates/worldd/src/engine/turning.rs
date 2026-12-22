@@ -1778,6 +1778,127 @@ pub(crate) mod support_tests {
         }
     }
 
+    /// A material change to the riding node is relevant while lowering
+    /// and at the prepared end, even though it is absent from the map.
+    #[test]
+    fn i9377_lowering_checks_the_same_box_until_the_actual_transfer() {
+        use super::super::clear_of_lowering;
+        use replica::rules::json::parse;
+        use sim::ground::scene::{F_SOLIDS, solids_for_entry, solids_under};
+        let (mut e, mut tree, _, act) = fixture(None, 400_000);
+        let key = act.target.unwrap();
+        let mut held = e.carries.remove(&key).unwrap();
+        let board = held.board;
+        let ground = held.ground;
+        let entry = include_str!("../../../sim/src/structure/fixtures/test_two_by_four.json")
+            .replace("mars:test_two_by_four", "souls:board");
+        let entries = parse(&format!("{{\"sample\":{entry}}}")).unwrap();
+        let entry = entries.get("sample").unwrap();
+        // Rebuild as a restart does. No earlier walking samples survive it.
+        let (_, at, heading) = held.track.pop().unwrap();
+        held.track.clear();
+        let place = tree
+            .node(tree.handle(board).unwrap())
+            .unwrap()
+            .place()
+            .unwrap();
+        held.load = sim::activity::carry::Load::of(entry)
+            .unwrap()
+            .held_at(place.position, place.orientation)
+            .unwrap()
+            .at_height(at.y, 0);
+        let row = solids_for_entry(entry).unwrap().unwrap();
+        let header = e.header.clone();
+        let rules = e.rules.clone();
+        let set = |tree: &mut Tree, field, to, at| {
+            let effect = Effect {
+                envelope: Envelope {
+                    sequence: tree.next(),
+                    at,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: board,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change: Change::Set {
+                        node: board,
+                        field,
+                        to,
+                        by: None,
+                    },
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            };
+            tree.commit(&header, &part(&header, &[effect]), &rules)
+                .unwrap();
+        };
+        set(&mut tree, F_SOLIDS, row.clone(), 5_100_000);
+        held.check_released_box(&tree, &entries, heading);
+        let (_, end) = held
+            .release(
+                &tree,
+                6_000_000,
+                ground,
+                Some(((at, heading), Some(0))),
+                "souls:world-restarted",
+            )
+            .unwrap()
+            .unwrap();
+        let mut same = tree.frozen();
+        set(&mut same, F_SOLIDS, row, 6_000_001);
+        clear_of_lowering(&held, &same, &[board]).unwrap();
+        set(&mut same, 501, Value::Uint(1), 6_000_002);
+        clear_of_lowering(&held, &same, &[board]).unwrap();
+        let mut changed = tree.frozen();
+        set(&mut changed, F_SOLIDS, Value::Array(Vec::new()), 6_000_001);
+        assert!(clear_of_lowering(&held, &changed, &[board]).is_err());
+
+        assert!(
+            !held
+                .lower(&mut tree, end - HOIST_TICK, || unreachable!())
+                .unwrap()
+        );
+        let mut actual = held.planning_copy();
+        held.log.parts.clear();
+        e.activities.next = tree.next();
+        e.activities.stream.clear();
+        e.prepare_landing(&tree, key, held, end).unwrap();
+        assert!(clear_of_lowering(e.lowering_poses().next().unwrap(), &changed, &[board]).is_err());
+        let ready = e.carry_ready.pop().unwrap();
+        assert!(!e.landing_changed(&tree, &ready));
+        assert!(e.landing_changed(&changed, &ready));
+        assert!(e.carries[&key].check_box_current(&changed).is_err());
+        actual.check_box_current(&tree).unwrap();
+        assert!(actual.lower(&mut tree, end, || Ok(mint_id(600))).unwrap());
+        let solids = solids_under(
+            &tree,
+            tree.handle(board).unwrap(),
+            tree.handle(ground).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(solids.len(), 1);
+        let b = &solids[0];
+        assert_eq!((b.y0, b.y1), (0, 89000));
+        assert!(
+            b.ring
+                .iter()
+                .all(|p| p[0].abs() == 914000 && p[1].abs() == 19000)
+        );
+        set(&mut tree, F_SOLIDS, Value::Array(Vec::new()), end + 1);
+        assert!(
+            solids_under(
+                &tree,
+                tree.handle(board).unwrap(),
+                tree.handle(ground).unwrap()
+            )
+            .unwrap()
+            .is_empty()
+        );
+    }
+
     // Stage a second already-held pose at commit. A last step of
     // 50 mm would put the solid through it. This tests the handback
     // to the clock, independent of how the crews reached the spot.
@@ -1826,12 +1947,13 @@ pub(crate) mod support_tests {
             e.prepare_landing(&tree, key, held, end).unwrap();
             let prepared = e.carry_ready.pop().unwrap();
             assert_eq!(prepared.by, by);
-            e.carry_landings.insert(second, other);
+            let transfer = e.carry_landings[&key].1.clone();
+            e.carry_landings.insert(second, (other, transfer));
             let refused = e
-                .direct_landing_clear(&tree, &e.carry_landings[&key], end)
+                .direct_landing_clear(&tree, &e.carry_landings[&key].0, end, false)
                 .unwrap_err();
             assert_eq!(refused.name, "carry.lowering-occupied");
-            assert!(e.resume_landing(key));
+            e.resume_landing(&prepared);
             let mut slots = sim::slots::Slots::new();
             for n in 0..3 {
                 e.tick(&tree, &mut c, &mut slots, &town, end + n * HOIST_TICK);
@@ -1857,6 +1979,8 @@ pub(crate) mod support_tests {
             e.tick(&tree, &mut c, &mut slots, &town, now);
             assert_eq!(e.carry_ready.len(), 1);
             let ready = e.carry_ready.pop().unwrap();
+            e.resume_landing(&prepared);
+            assert!(e.same_landing(&ready));
             assert_eq!((ready.by, ready.holders.clone()), (by, prepared.holders));
             assert_eq!(ready.answer_intent(), by.map(|(i, _)| i));
             e.part_written(&ready, true, now, &tree);
@@ -1864,6 +1988,199 @@ pub(crate) mod support_tests {
             assert!(!e.carry_landings.contains_key(&key));
             assert!(e.carry_ready.is_empty());
         }
+    }
+
+    #[test]
+    fn i9357_final_retirement_requires_a_verified_rest() {
+        let tilt = Quat::new(929_887_697, 309_962_566, 309_962_566, 309_962_566).unwrap();
+        for (q, can_land) in [(tilt, false), (Quat::IDENTITY, true)] {
+            let (mut e, tree, c, act) = board_fixture(None, 400_000, 0, 0, true, false);
+            let key = act.target.unwrap();
+            let mut carry = e.carries.remove(&key).unwrap();
+            let requested = Some((act.id, act.soul));
+            let mut from = carry.track.last().unwrap().1;
+            from.y = 2_000_000;
+            carry.track.clear();
+            let ground = carry.ground;
+            carry
+                .release(
+                    &tree,
+                    6_000_000,
+                    ground,
+                    Some(((from, q), Some(0))),
+                    "souls:world-restarted",
+                )
+                .unwrap()
+                .unwrap();
+            carry.hoist.as_mut().unwrap().by = requested;
+            let h = carry.hoist.unwrap();
+            e.answering.insert(key, act.id);
+            // With all three bodies missing from the controller the old
+            // fixture has no proof. With the real bodies it is a clear,
+            // low beam in the open and only the tilt prevents landing.
+            assert!(
+                e.retirement_rest(&Controller::new(), &tree, &mut carry, 6_050_000, None, true)
+                    .is_none()
+            );
+            let rest = e.retirement_rest(&c, &tree, &mut carry, 6_050_000, None, true);
+            assert_eq!(rest.map(|r| r.0), can_land.then_some([0, 0]));
+            if !can_land {
+                assert_eq!(carry.hoist.unwrap().at, h.at);
+                e.retirement_reply(&tree, &carry, Some(h), false);
+                assert_eq!(e.interrupted_landings.len(), 1);
+                let (id, soul, why) = &e.interrupted_landings[0];
+                assert_eq!((*id, *soul), (act.id, act.soul));
+                assert_eq!(why.name, "act.interrupted");
+                assert!(why.detail.contains("unsupported"));
+                assert!(!e.answering.contains_key(&key));
+            }
+        }
+    }
+
+    /// The same transfer can be prepared twice at the same tick. The
+    /// replica may not yet have seen a grip change on the first read.
+    #[test]
+    fn i9357_same_transfer_after_a_hand_changes() {
+        for departed in [false, true] {
+            let (mut e, mut tree, _, act) = fixture(None, 400_000);
+            let key = act.target.unwrap();
+            let mut held = e.carries.remove(&key).unwrap();
+            let (_, end) = held
+                .set_down(
+                    &tree,
+                    6_000_000,
+                    held.ground,
+                    Vec3::new(1_500_000, 0, 0),
+                    Vec3::new(-1_500_000, 0, 0),
+                    Some((act.id, act.soul)),
+                    mint_id(300),
+                )
+                .unwrap();
+            assert!(
+                !held
+                    .lower(&mut tree, end - HOIST_TICK, || unreachable!())
+                    .unwrap()
+            );
+            held.log.parts.clear();
+            let mut latest = tree.frozen();
+            let mut grips = super::super::holds_on(&tree, key).unwrap();
+            for (i, current) in [&mut tree, &mut latest].into_iter().enumerate() {
+                if i == 1 {
+                    if departed {
+                        grips.holds.pop();
+                    } else {
+                        grips.holds[0].hands[0].x += 1;
+                    }
+                }
+                e.activities.next = current.next();
+                e.activities
+                    .carry_grips(current, key, &grips, (end, Actor::World, Cause::World))
+                    .unwrap();
+            }
+            e.activities.stream.clear();
+            e.activities.next = tree.next();
+            e.prepare_landing(&tree, key, held, end).unwrap();
+            let old = e.carry_ready.pop().unwrap();
+            let initial = e.carry_landings[&key].1.clone();
+            assert!(e.landing_changed(&latest, &old));
+            let held = e.carries.remove(&key).unwrap();
+            e.activities.next = latest.next();
+            e.prepare_landing(&latest, key, held, end).unwrap();
+            let current = e.carry_ready.pop().unwrap();
+            let final_record = &e.carry_landings[&key].1;
+            assert_eq!(initial.transfer, final_record.transfer);
+            assert_ne!(initial.release, final_record.release);
+            assert_eq!(final_record.release.as_ref().unwrap().holds, grips.holds);
+            assert!(e.landing_changed(&latest, &old));
+            assert!(!e.retry(old.clone(), end, &latest));
+            e.part_written(&old, false, end, &latest);
+            assert!(e.same_landing(&current));
+            assert!(!e.landing_changed(&latest, &current));
+        }
+    }
+
+    /// The final member, including an apart receiver, removes the
+    /// activity node. Every earlier departure leaves the load in its
+    /// slot and the remaining member's assignment unchanged.
+    #[test]
+    fn i9357_apart_receiver_can_leave_first_or_last_during_a_prepared_release() {
+        for order in [[0, 1], [1, 0]] {
+            let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+            let key = act.target.unwrap();
+            let all = e.activities.everyone(key).unwrap().to_vec();
+            e.activities
+                .set_apart([all[1].role.clone()].into_iter().collect());
+            let mut held = e.carries.remove(&key).unwrap();
+            let board = held.board;
+            let ground = held.ground;
+            let (_, end) = held
+                .release(&tree, 6_000_000, ground, None, "souls:carry-blocked")
+                .unwrap()
+                .unwrap();
+            assert!(!held.lower(&mut tree, end - 1, || unreachable!()).unwrap());
+            let original = super::super::holds_on(&tree, key).unwrap();
+            for (k, index) in order.into_iter().enumerate() {
+                let now = end + k as i64 * 50_000;
+                e.activities.next = tree.next();
+                held.log.parts.clear();
+                e.prepare_landing(&tree, key, held, now).unwrap();
+                let ready = e.assembled().0.pop().unwrap();
+                e.activities.next = tree.next();
+                assert!(e.gone_one(&mut tree, &mut c, all[index].soul, 5_000_000, now));
+                assert!(e.landing_changed(&tree, &ready));
+                let n = tree
+                    .node(tree.handle(board).expect("the load survives its crew"))
+                    .unwrap();
+                if k == 1 {
+                    assert!(tree.handle(key).is_none());
+                    assert_eq!((n.parent(), n.slot()), (Some(ground), None));
+                    assert!(!e.carries.contains_key(&key));
+                    break;
+                }
+                assert_eq!(e.activities.everyone(key).unwrap().len(), 1);
+                assert_eq!(e.activities.members(key).unwrap().len(), index);
+                let now_holds = super::super::holds_on(&tree, key).unwrap();
+                let other = all[1 - index].body;
+                assert_eq!(now_holds.holds.len(), 1);
+                assert_eq!(now_holds.of(other), original.of(other));
+                assert_eq!(
+                    (n.parent(), n.slot()),
+                    (Some(key), Some(sim::activity::carry::SLOT))
+                );
+                held = e.carries.remove(&key).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn i9357_a_late_landing_does_not_consume_its_replacement() {
+        let (mut e, mut tree, _, act) = fixture(None, 400_000);
+        let key = act.target.unwrap();
+        let mut held = e.carries.remove(&key).unwrap();
+        let (_, end) = held
+            .release(&tree, 6_000_000, held.ground, None, "souls:carry-blocked")
+            .unwrap()
+            .unwrap();
+        assert!(!held.lower(&mut tree, end - 1, || unreachable!()).unwrap());
+        e.activities.next = tree.next();
+        e.prepare_landing(&tree, key, held, end).unwrap();
+        let old = e.assembled().0.pop().unwrap();
+        let (held, _) = e.carry_landings.remove(&key).unwrap();
+        assert!(e.landing_changed(&tree, &old));
+        e.prepare_landing(&tree, key, held, end + 50_000).unwrap();
+        let current = e.assembled().0.pop().unwrap();
+        assert!(e.landing_changed(&tree, &old));
+        assert!(!e.retry(old.clone(), end + 50_000, &tree));
+        assert!(e.ready_current(&old).is_err());
+        for written in [false, true] {
+            e.part_written(&old, written, end + 50_000, &tree);
+            assert!(e.same_landing(&current));
+            assert!(!e.retried.contains_key(&key));
+            assert!(e.answered().is_empty());
+        }
+        assert!(e.ready_current(&current).is_ok());
+        assert!(e.retry(current, end + 50_000, &tree));
+        assert_eq!(e.assembled().0.len(), 1);
     }
 
     #[test]

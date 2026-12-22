@@ -4321,6 +4321,89 @@ mod on_its_own_floor {
         );
     }
 
+    /// The deck beam is 2743 mm along its local z axis. At a quarter
+    /// turn its material reaches the left support by 250 µm. The loose
+    /// box would miss by 250 µm. The upper floor is not at world zero.
+    #[test]
+    fn i9377_a_rotated_beam_needs_both_outlines_on_the_upper_floor() {
+        use super::super::Load;
+        use crate::ground::scene::solids_for_entry;
+        use replica::rules::json::parse;
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let mut b = held(&im, HIGH, true, [0, UP, 0]);
+        b.track.clear();
+        let text = include_str!("../../structure/fixtures/test_deck_beam.json");
+        let entry = parse(text).unwrap();
+        b.load = Load::of(&entry).unwrap();
+        let row = solids_for_entry(&entry).unwrap().unwrap();
+        let q = Quat::IDENTITY;
+        let at = Vec3::new(0, UP + M + b.load.rest, 0);
+        let here = Some(((at, q), Some(UP)));
+        let leg = |x| [[x - 50000, -M], [x, -M], [x, M], [x - 50000, M]];
+        let fixed = Fixed::on_floor(
+            [leg(-1_371_250), leg(150_000)]
+                .into_iter()
+                .map(|ring| (ring, [0, M])),
+            UP,
+        );
+        assert!(b.release_borne(&fixed, here));
+        b.released = Some(Box::new(
+            b.match_released_box("beam", &entry, &row, q).unwrap(),
+        ));
+        assert!(!b.release_borne(&fixed, here));
+        let shifted = Some(((Vec3::new(-1000, at.y, 0), q), Some(UP)));
+        assert!(b.release_borne(&fixed, shifted));
+        let options = |blocked: bool| {
+            b.clear_aside(
+                here,
+                &fixed,
+                |_| std::collections::BTreeSet::new(),
+                |_, band| !blocked && band[0] == UP + M,
+            )
+            .unwrap()
+        };
+        assert!(options(false).unwrap()[0] < 0);
+        assert_eq!(options(true), None);
+        assert!(b.planning_copy().check_box_current(&im.tree).is_err());
+    }
+
+    #[test]
+    fn i9377_only_an_actual_derived_row_gets_the_extra_check() {
+        use super::super::Load;
+        use crate::ground::scene::solids_for_entry;
+        use replica::encode::Value;
+        use replica::rules::json::parse;
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let mut b = held(&im, HIGH, true, [0, UP, 0]);
+        let text = include_str!("../../structure/fixtures/test_two_by_four.json");
+        let entry = parse(text).unwrap();
+        b.load = Load::of(&entry).unwrap();
+        let row = solids_for_entry(&entry).unwrap().unwrap();
+        let q = Quat::from_yaw_mdeg(37_000).unwrap();
+        assert!(b.match_released_box("part", &entry, &row, q).is_some());
+        let Value::Array(rows) = &row else {
+            unreachable!()
+        };
+        for actual in [
+            Value::Array(vec![]),
+            Value::Array([rows.clone(), rows.clone()].concat()),
+        ] {
+            assert!(b.match_released_box("part", &entry, &actual, q).is_none());
+        }
+        for boxes in ["[]", "[[0,0,914,19,0,0,89]]"] {
+            let declared = parse(&text.replace(
+                "\"bounds_mm\":",
+                &format!("\"solids_mm\":{boxes},\"bounds_mm\":"),
+            ))
+            .unwrap();
+            assert!(b.match_released_box("part", &declared, &row, q).is_none());
+        }
+        let tip = Quat::new(1 << 29, 1 << 29, 1 << 29, 1 << 29).unwrap();
+        assert!(b.match_released_box("part", &entry, &row, tip).is_none());
+        b.load.half.z = 500;
+        assert!(b.match_released_box("part", &entry, &row, q).is_none());
+    }
+
     /// A changed support on an upper storey changes only the remaining
     /// drop. The carriers keep the same track and transfer, and no part
     /// of a world second spent blocked is later taken as travel.
@@ -5180,6 +5263,75 @@ fn i9306_a_table_balances_on_its_actual_contact_patches() {
 }
 
 #[test]
+fn i9351_a_release_across_starts_here_and_finishes_at_the_actual_transfer() {
+    let from = (Vec3::new(0, 650_000, 0), Quat::IDENTITY);
+    let to = (Vec3::new(0, 102_000, 600_000), Quat::IDENTITY);
+    let sample = |end, t| super::across_then_down(from, to, (100, end), t).unwrap();
+    assert_eq!(sample(200, 100), from);
+    assert_eq!(sample(200, 120).0.y, from.0.y);
+    assert_eq!(sample(200, 180).0.z, to.0.z);
+    assert_eq!(sample(200, 200), to);
+    assert_eq!(sample(100, 100), to);
+}
+
+/// No ground clears at final retirement. Preserve the actual composition
+/// of the slot and the last motion sample even if the crew is tilted.
+#[test]
+fn i9357_unsupported_retirement_preserves_the_rotated_slot() {
+    let (mut tree, mut carry, lay, transfer) = to_lift_at(0);
+    let ground = carry.ground;
+    let p = Vec3::new(lay.0.x, 2_000_000, lay.0.z);
+    let q = Quat::new(929_887_697, 309_962_566, 309_962_566, 309_962_566).unwrap();
+    let at = Pose {
+        frame: Frame {
+            node: carry.activity,
+            slot: Some(super::SLOT),
+        },
+        position: Vec3::new(0, 240_000, 0),
+        orientation: Quat::from_yaw_mdeg(37_000).unwrap(),
+        support: Support::Slot,
+    };
+    let mut entries = vec![(
+        carry.activity,
+        carry.audience,
+        EffectBody::Changes(vec![ChangeRec {
+            change: super::sample(carry.activity, 1, ground, p, q),
+            rest: Rest::new(),
+        }]),
+    )];
+    entries.extend(crate::slots::hands::transfer_at(
+        &carry.log.header,
+        carry.board,
+        carry.audience,
+        at,
+        transfer,
+    ));
+    carry.write(&mut tree, 1, entries).unwrap();
+    carry.load = carry.load.held_at(at.position, at.orientation).unwrap();
+    assert_eq!(carry.load.above, 240_000);
+    let here = Some(((p, q), Some(0)));
+    carry
+        .release(&tree, 2, ground, here, "souls:world-restarted")
+        .unwrap()
+        .unwrap();
+    assert!(!carry.lower(&mut tree, 2 + TICK, || unreachable!()).unwrap());
+    let (c, q) = carry.hoist.unwrap().at;
+    let expected = c.plus(q.rotate(at.position).unwrap()).unwrap();
+    assert_ne!(expected, c.plus(at.position).unwrap());
+    let turn = q.then(at.orientation).unwrap();
+    let end = Id::new(transfer.scope(), 999_990).unwrap();
+    carry
+        .leave_lowering(&mut tree, 2 + 2 * TICK, ground, end)
+        .unwrap();
+    let node = tree.node(tree.handle(carry.board).unwrap()).unwrap();
+    assert_eq!(node.parent(), Some(ground));
+    assert!(node.slot().is_none());
+    let final_pose = node.place().unwrap();
+    assert_eq!(final_pose.position, expected);
+    assert_eq!(final_pose.orientation, turn);
+}
+
+#[test]
 fn i9351_only_a_separating_level_slide_can_leave_a_starting_overlap() {
     use super::{Fixed, Quad, separating_slide};
     let rect = |x, z, w, h| [[x, z], [x + w, z], [x + w, z + h], [x, z + h]];
@@ -5228,4 +5380,43 @@ fn i9351_only_a_separating_level_slide_can_leave_a_starting_overlap() {
             assert!(!slides(start, skew, vec![(back, band)]));
         }
     }
+}
+
+#[test]
+fn i9342_material_crossing_a_cell_edge_keeps_its_order_and_floor() {
+    let edge = -4_000_000;
+    let post = |x| [[x - 50, 0], [x, 0], [x, 100], [x - 50, 100]];
+    let below = post(edge + 10);
+    let on_edge = post(edge);
+    let outside = post(edge - 1);
+    let area = [edge, 0, edge + 100, 100];
+    let top = [0, 1000];
+    let floor = Fixed::on_floor(
+        [
+            (outside, top),
+            (below, [-1000, 0]),
+            (on_edge, top),
+            (on_edge, [2000, 3000]),
+        ]
+        .into_iter(),
+        3000,
+    );
+    let here = floor.in_cells(area).collect::<Vec<_>>();
+    assert_eq!(here, [(on_edge, top), (on_edge, [2000, 3000])]);
+    // At the storey below, a box beneath the upper floor matters too.
+    let lower = floor.seen_from(0);
+    assert_eq!(
+        lower.in_cells(area).collect::<Vec<_>>(),
+        [
+            (on_edge, [3000, 4000]),
+            (on_edge, [5000, 6000]),
+            (below, [2000, 3000])
+        ]
+    );
+    assert_ne!(
+        floor
+            .in_cells([edge - 1, 0, edge + 100, 100])
+            .collect::<Vec<_>>(),
+        here
+    );
 }
