@@ -7247,7 +7247,12 @@ impl Engine {
         if last && carry.lowering() {
             let t0 = carry.hoist.map_or(now, |h| h.t0);
             self.fixed.remove(&carry.ground);
+            eprintln!(
+                "RETURN-POSE forced at {:?}",
+                carry.hoist.map(|h| (h.at, h.to))
+            );
             let found = self.retirement_rest(c, tree, &mut carry, now, retiring, was_lowering);
+            eprintln!("RETURN-POSE chosen {found:?}");
             self.probes.remove(&activity);
             let rest = found.map(|r| r.0);
             if rest != Some([0, 0]) {
@@ -7771,6 +7776,56 @@ impl Engine {
         now: Micros,
     ) {
         let versions = &town.versions;
+        if let Ok(n) = std::env::var("TEST_DECK") {
+            if now % 500_000 == 0 {
+                let (target, other) = n.split_once('|').unwrap();
+                if let Some((_, surf)) = town
+                    .surfaces
+                    .iter()
+                    .find(|(id, _)| format!("{id:?}") == target)
+                {
+                    let pt = surf.pieces().iter().next().map(|p| p.outline.clone());
+                    eprintln!(
+                        "RETURN-POSE CURVE {now} center={} at={pt:?}",
+                        surf.holds([0, 0])
+                    );
+                }
+                let has = |name: &str| town.surfaces.keys().any(|id| format!("{id:?}") == name);
+                eprintln!(
+                    "RETURN-POSE FLOOR {now} mapped={} other={}",
+                    has(target),
+                    has(other)
+                );
+            }
+        }
+        for (id, carry) in self.active_and_pending() {
+            let stage = if self.carry_landings.contains_key(id) {
+                "prepared"
+            } else {
+                "moving"
+            };
+            let Some(h) = carry.hoist.filter(|h| {
+                h.phase == sim::activity::carry::Phase::Release("souls:world-restarted")
+            }) else {
+                continue;
+            };
+            let Some(record) = holds_on(live, *id) else {
+                continue;
+            };
+            let assigned = record.holds.iter().all(|g| {
+                sim::slots::hands::on_load(live, g.body)
+                    .is_some_and(|hand| hand.activity == *id && hand.load == carry.board)
+            });
+            eprintln!(
+                "RETURN-POSE {stage} n={} now={now} since={} until={:?} phase={} assigned={assigned} at={:?} end={}",
+                record.holds.len(),
+                record.since,
+                record.until,
+                record.phase,
+                h.at.0,
+                h.t1
+            );
+        }
         self.landed.clear();
         if !self.steered.is_empty() {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
