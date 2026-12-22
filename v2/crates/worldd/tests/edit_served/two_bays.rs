@@ -2760,16 +2760,22 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
         }
         println!("T9262 pair-count {n} least {least:?}");
     };
+    let aim=if std::env::var_os("EDGE").is_some(){-268_000}else{100_000};
     let corner = BTreeMap::from([(
         1,
-        Value::Array(vec![int(0), int(19_000), int(100_000)]),
+        Value::Array(vec![int(0), int(19_000), int(aim)]),
     )]);
     k.hands[6].send("eden:walk", exit, corner);
     let got = socket_end(&mut k.hands[6].s);
+    println!("T9262 granted {got:?} exit={:?} start={:?} ground={:?}",exit,deck,k.w.ground);
     if got.kind != 1 {observe_third(&k.w);}
     k.ok(&got, "Visitor climbs up beside the two at work");
     let third = super::deck::body_on(&k.w, bodies[6]);
     println!("the third stands at {:?}", third.1);
+    if third.0 != exit {
+        observe_third(&k.w);
+        println!("T9262 feet {:?} {:?}",super::deck::body_on(&k.w,bodies[2]),super::deck::body_on(&k.w,bodies[3]));
+    }
     assert_eq!(third.0, exit, "Visitor is at the exit");
     k.hands[6].walk_to(k.w.ground,Row::at(-6_200,-6_000));
     let got = socket_end(&mut k.hands[6].s);

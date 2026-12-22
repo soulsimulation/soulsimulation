@@ -23,10 +23,13 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo check -p worldd --tests --locked
       - if: success() || failure()
-        run: PASSAGE=empty cargo test -p worldd --locked --test edit_served -- i9131_a_sheet --nocapture
+        run: PASSAGE=wide EDGE=1 cargo test -p worldd --locked --test edit_served -- i9131_a_sheet --nocapture
       - if: success() || failure()
         run: PASSAGE=workers cargo test -p worldd --locked --test edit_served -- i9131_a_sheet --nocapture
       - if: success() || failure()
         run: PASSAGE=wide cargo test -p worldd --locked --test edit_served -- i9131_a_sheet --nocapture
       - if: success() || failure()
         run: PASSAGE=workers THIRD_MEDIUM=1 cargo test -p worldd --locked --test edit_served -- i9131_a_sheet --nocapture
+
+      - if: success() || failure()
+        run: PASSAGE=empty THIRD_MEDIUM=1 cargo test -p worldd --locked --test edit_served -- i9131_a_sheet --nocapture
