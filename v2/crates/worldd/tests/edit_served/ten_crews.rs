@@ -235,7 +235,41 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
         .ok()
         .and_then(|v| v.parse::<i64>().ok())
         .or(after.then_some(0));
+    let changed = std::env::var("EDITING").as_deref() == Ok("yes");
+    let mut edits = 0u64;
+    let mut remote = None;
+    let mut set = None;
     while world_since(&w, from) < Duration::from_secs(150) {
+        if changed
+            && edits < 8
+            && let (Some(lift), Some(wait)) = (lifted[0], waits[0])
+            && world_tick(&w) >= lift + wait + 10 + 25 * edits as i64
+        {
+            let first = 20_000 + 20 * edits;
+            if let Some(id) = remote.take() {
+                place_from(
+                    &w,
+                    &socket,
+                    author,
+                    first,
+                    &[Op::Remove {
+                        node: Ref::Node(id),
+                    }],
+                );
+                assert!(served_copy(&w).0.tree().handle(id).is_none());
+            } else {
+                let mut op = ground("yard:block", 12_000, -6_000);
+                let Op::Place { name, .. } = &mut op else {
+                    unreachable!()
+                };
+                *name = 1;
+                let placed = place_from(&w, &socket, author, first, &[op]);
+                remote = Some(placed[&1]);
+                assert!(served_copy(&w).0.tree().handle(placed[&1]).is_some());
+            }
+            edits += 1;
+            eprintln!("CHECK edited {} {edits}", world_tick(&w));
+        }
         if let Some(delay) = clear_at
             && cleared.is_none()
             && (!after || named.is_some())
@@ -312,6 +346,9 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                                     "CHECK phase {tag} {tick} {} {phase:?}",
                                     replica::world_model::show(read_id(&f[&1]).unwrap())
                                 );
+                            }
+                            if phase.as_str() == "souls:set-down" {
+                                set.get_or_insert(tick);
                             }
                             match phase.as_str() {
                                 "souls:lifted" => {
@@ -395,7 +432,9 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
             }
         }
         if seat.is_some()
-            || (!after && (idle || done.is_some()) && waits.iter().all(Option::is_some))
+            || (!after
+                && (if idle { set.is_some() } else { done.is_some() })
+                && waits.iter().all(Option::is_some))
         {
             break;
         }
@@ -423,6 +462,10 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
     };
     // Read through the snapshot taken after the last tick. No turn writes
     // from the clock thread, and no simulation event or public health label.
+    if changed {
+        assert_eq!(edits, 8);
+    }
+    let mut later = 0;
     let mut turns = vec![0; crews];
     let crew_names: Vec<_> = carrying
         .iter()
@@ -446,15 +489,19 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                 .position(|name| name.as_deref() == Some(crew))
                 && let Some(start) = lifted[n]
                 && tick >= start
-                && waits[n].is_none_or(|wait| tick <= start + wait)
             {
-                turns[n] += 1;
+                if waits[n].is_none_or(|wait| tick <= start + wait) {
+                    turns[n] += 1;
+                } else if set.is_none_or(|end| tick <= end) {
+                    later += 1;
+                }
             }
         }
         if snapshot >= first + 2 {
             break;
         }
     }
+    eprintln!("CHECK service {:?} {later} {set:?}", turns);
     if crews > 0 && waits.iter().all(Option::is_some) {
         let last_lift = lifted.iter().flatten().max().unwrap();
         let first_answer = lifted
