@@ -509,8 +509,7 @@ impl<'a> Room<'a> {
 
     fn level(&self, a: Ends, b: Ends) -> bool {
         let line = |e: Ends| [e.0[0] - e.1[0], e.0[1] - e.1[1]];
-        const USE_STRAIGHT: bool = true;
-        USE_STRAIGHT
+        a != b
             && line(a) == line(b)
             && self
                 .ask
@@ -609,6 +608,20 @@ impl<'a> Room<'a> {
     /// where it is sent.
     fn begin(&self) -> R<Result<Vec<Ends>, Seek>> {
         let (from, to) = (self.ask.from, self.ask.to);
+        if std::env::var_os("LEG_TRACE").is_some() {
+            let diagnose = |a| -> R<_> {
+                let e = self.node(a);
+                let permitted: Vec<_> = self.still_in(a)?.into_iter().map(|v| v.0).collect();
+                let permits =
+                    |can| way_for(self.fixed, &self.ask.load, e, e, &permitted, can).is_ok();
+                Ok((permits(false), permits(true), permitted.len()))
+            };
+            eprintln!(
+                "CHECK gates old/new/initial {:?} {:?} from {from:?} to {to:?}",
+                diagnose(from),
+                diagnose(to)
+            );
+        }
         self.met(to, to)?;
         // A carrier that comes to stand nearer a thing than it may, from further off, cannot by any way.
         if self.kept(from, to)?.is_some() {

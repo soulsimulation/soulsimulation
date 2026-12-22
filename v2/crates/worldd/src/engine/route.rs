@@ -530,6 +530,25 @@ impl Engine {
         let Some((ask, fixed, read)) = self.crew_ask(tree, c, crew, at, (front, back)) else {
             return go;
         };
+        if std::env::var_os("LEG_TRACE").is_some()
+            && let Some(carry) = self.carries.get(&crew)
+        {
+            let gates = |e| {
+                let (f, b) = carry.held_ends(e).ok()?;
+                let mut but = carry.began_in.clone().unwrap_or_default();
+                let result =
+                    sim::activity::carry::step_way(&fixed, &carry.load, (f, b), (f, b), &mut but);
+                Some((result.is_ok(), but.len(), result.err().map(|r| r.name)))
+            };
+            eprintln!(
+                "CHECK physical crew {} part {} slot {} start {:?} goal {:?}",
+                crew.counter(),
+                errand.part.counter(),
+                errand.goal.1,
+                gates(ask.from),
+                gates(ask.to)
+            );
+        }
         let fixed = Arc::new(fixed.into_owned());
         self.route_number += 1;
         self.routes.insert(

@@ -26,13 +26,7 @@ jobs:
         run: |
           set -eo pipefail
           rc=0
-          for mode in main planned; do
-            path=crates/sim/src/activity/carry/room.rs
-            git show "HEAD:v2/$path" > "$path"
-            if [ "$mode" = main ]; then
-              sed -i 's/USE_STRAIGHT: bool = true/USE_STRAIGHT: bool = false/' "$path"
-              grep -q 'USE_STRAIGHT: bool = false' "$path"
-            fi
+          for mode in preflight; do
             for turn in 0 1; do
               echo "TRIAL $mode $turn time"
               TURN=$turn cargo test --release --locked -p worldd --test edit_served -- variant_4_the_stock --ignored --nocapture --test-threads=1 || rc=1
