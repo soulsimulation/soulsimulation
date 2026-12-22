@@ -4947,12 +4947,7 @@ impl Assembly {
                         parent: crate::engine::steps::member_parent(tree, activity),
                         rests,
                         joins: joins.clone(),
-                        members: acts
-                            .members(activity)
-                            .unwrap_or_default()
-                            .iter()
-                            .map(|m| (m.body, m.intent))
-                            .collect(),
+                        members: acts.members(activity).unwrap_or_default().to_vec(),
                         grips: f.grips.to_vec(),
                         apart: f.apart.to_vec(),
                         load: world.load,
@@ -5112,6 +5107,7 @@ impl Assembly {
                         let far = brought && on_plan(from.0, end.0) > i128::from(feed.most);
                         // A straight set-in admitted from nearby keeps its own answer, as before the feed (the client
                         // carries the crew there and asks again): the feed's is for a part with no such place.
+                        let mut just_fed = None;
                         let near = match r.name {
                             "part.grip-out-of-reach" | "part.out-of-reach" => {
                                 let clear =
@@ -5123,7 +5119,10 @@ impl Assembly {
                                     // anew where it arrives. The search is needed no more. Asked until it is known,
                                     // once a search.
                                     Err(goes_on) if goes_on.name == SEARCHING && far => {
-                                        let fed = &mut || whence().map(|p| p.is_some());
+                                        let fed = &mut || {
+                                            just_fed = whence();
+                                            just_fed.map(|p| p.is_some())
+                                        };
                                         if !Self::fed_instead(&mut self.searches, activity, fed) {
                                             return Err(goes_on);
                                         }
@@ -5144,7 +5143,9 @@ impl Assembly {
                             );
                             return Err(r);
                         }
-                        let Some(place) = whence() else {
+                        // A search that just used the tick's last try has already
+                        // answered this put. Do not ask for a second turn to read it.
+                        let Some(place) = just_fed.or_else(whence) else {
                             return Err(refusal(SEARCHING, show(activity)));
                         };
                         // Where it would work comes first: a refusal's detail is cut short where it is long.
@@ -6461,6 +6462,14 @@ impl Assembly {
         reads: &dyn Fn() -> Option<Reads>,
         (tries, try_at): (&Tries, &TryAt),
     ) -> Option<Option<Vec3>> {
+        // The comparison itself may have to read installed material or a new
+        // walking surface. Only the crew whose turn this is pays that cost.
+        if tries.current.is_some()
+            && searches.get(&activity).is_some_and(|s| s.found.is_some())
+            && !turns.take(activity, now)
+        {
+            return None;
+        }
         let stood = sought.stood.clone();
         let mut same_pose = true;
         let same = searches.get_mut(&activity).is_some_and(|s| {
@@ -6476,6 +6485,9 @@ impl Assembly {
                 None => s.reads == reads(),
             }
         });
+        if let Some(s)=searches.get(&activity).filter(|s|s.found.is_some()) && std::env::var_os("SHOW_USE").is_some(){
+            eprintln!("USE complete at={} distance={} positions={} same={} exact={} positive={} fallback={}", now/50_000,on_plan(sought.from.0,sought.end.0),s.next,same,same_pose,s.found.flatten().is_some(),s.tried.blocked_walk.get().is_some());
+        }
         if !same {
             let spots = (tries.spots)(&sought);
             let search = Search {
@@ -6530,6 +6542,9 @@ impl Assembly {
         let result = Self::advance(s, turns, activity, now, tries, try_at, most, leave);
         if let Some(c) = tries.current {
             s.evidence.finish(c, !same || same_pose);
+            if result.is_some() && std::env::var_os("SHOW_USE").is_some() {
+                eprintln!("USE end at={} distance={} positions={} positive={} fallback={}", now/50_000,on_plan(s.sought.from.0,s.sought.end.0),s.next,result.flatten().is_some(),s.tried.blocked_walk.get().is_some());
+            }
         }
         result
     }
@@ -6545,11 +6560,27 @@ impl Assembly {
         most: usize,
         leave: usize,
     ) -> Option<Option<Vec3>> {
+        let earlier = s.tried.blocked_walk.get();
         while s.found.is_none() {
             let n = s.spots.len();
             let round = s.next >= n && n > 0 && *s.round.get_or_insert_with(tries.rounds);
             let Some(&p) = s.spots.get(if round { s.next - n } else { s.next }) else {
-                s.found = Some(s.tried.blocked_walk.get());
+                // The first blocked walk may have been seen many turns ago.
+                // Check that exact position again before offering it. A position
+                // found on this turn has already been checked in this world.
+                if let Some(at) = earlier
+                    && tries.current.is_some()
+                {
+                    if !turns.take(activity, now) || turns.left <= leave {
+                        return None;
+                    }
+                    let check = Tried::default();
+                    let place = try_at([at.x, at.z], false, &check);
+                    turns.left = turns.left.saturating_sub(1 + check.more.get());
+                    s.found = Some(place.or_else(|| check.blocked_walk.get()));
+                } else {
+                    s.found = Some(s.tried.blocked_walk.get());
+                }
                 break;
             };
             if !turns.take(activity, now) {
@@ -11344,6 +11375,8 @@ mod tests {
         let empty = Fixed::new(vec![]);
         let far = Fixed::new(vec![post(40_000_000)]);
         let closed = Fixed::new(vec![post(centre.x - 50_000)]);
+        let fallback = std::cell::Cell::new(false);
+        let reads = std::cell::Cell::new(0);
         let run = |asm: &mut Assembly, k: i64, fx: &Fixed, ground: &Surface, carried: bool| {
             let record = search::Recording::default();
             let sizes = |_| (Some(Size::Standard), carried);
@@ -11352,7 +11385,10 @@ mod tests {
                 load: w.load,
                 floor: 0,
                 sizes: &sizes,
-                surface: &|_| Some(ground),
+                surface: &|_| {
+                    reads.set(reads.get() + 1);
+                    Some(ground)
+                },
                 fixed: &|_| Some(fx),
                 installed: &|_| Some(fx),
             };
@@ -11386,16 +11422,26 @@ mod tests {
                 stood: hunt.carriers.clone(),
             };
             let n = std::cell::Cell::new(0);
-            let action = |p: [i64; 2], _: bool, _: &Tried| {
+            let action = |p: [i64; 2], _: bool, t: &Tried| {
                 n.set(n.get() + 1);
                 record.walk(centre, centre, None);
                 record.walk(centre, centre, Some(280_000));
                 let free = ground.holds(foot) && fx.hit(&post(centre.x - 50_000)).is_none();
+                if fallback.get() {
+                    if p[0] == 0 && !free && !carried {
+                        t.blocked_walk.set(Some(Vec3::ZERO));
+                    }
+                    return None;
+                }
                 (free && !carried && p[0] == 41).then_some(centre)
             };
             let asks = Tries {
                 current: Some(&current),
-                spots: &|_| (0..42).map(|i| [i, 0]).collect(),
+                spots: &|_| {
+                    (0..if fallback.get() { 36 } else { 42 })
+                        .map(|i| [i, 0])
+                        .collect()
+                },
                 rounds: &|| false,
                 leave: 0,
             };
@@ -11430,6 +11476,17 @@ mod tests {
             (Some(Some(centre)), 1)
         );
         assert_eq!(asm.turns.left, TRIES - 1);
+        // Another crew gets this tick. Even the read comparison must wait.
+        assert!(asm.turns.take(w.stranger, 12 * 50_000));
+        reads.set(0);
+        assert_eq!(run(&mut asm, 12, &far, &recut, false), (None, 0));
+        assert_eq!(reads.get(), 0);
+        assert_eq!(
+            run(&mut asm, 13, &far, &recut, false),
+            (Some(Some(centre)), 1)
+        );
+        asm.ended(w.crew);
+        assert!(!asm.searches.contains_key(&w.crew));
         // Compare a newly closed walk or changed footing against a fresh search.
         for (fx, ground, carried) in [
             (&closed, &floor, false),
@@ -11448,6 +11505,16 @@ mod tests {
                     assert_eq!(actual, (Some(None), 6));
                 }
             }
+        }
+        // The last ordinary try spends the whole second tick. On the next one
+        // check the remembered blocked walk once, even if the obstacle was removed.
+        fallback.set(true);
+        for (fx, answer) in [(&closed, Some(Vec3::ZERO)), (&empty, None)] {
+            let mut saved = PutWorld::new().asm;
+            assert_eq!(run(&mut saved, 1, &closed, &floor, false), (None, 12));
+            assert_eq!(run(&mut saved, 2, &closed, &floor, false), (None, 24));
+            assert_eq!(run(&mut saved, 3, fx, &floor, false), (Some(answer), 1));
+            assert_eq!(saved.turns.left, TRIES - 1);
         }
     }
 

@@ -129,7 +129,7 @@ pub(super) struct Request {
     pub parent: Option<Id>,
     pub rests: bool,
     pub joins: Vec<Id>,
-    pub members: Vec<(Id, Id)>,
+    pub members: Vec<replica::activity::Member>,
     pub grips: Vec<crate::held_way::Grip>,
     pub apart: Vec<crate::held_way::Stands>,
     pub load: Load,

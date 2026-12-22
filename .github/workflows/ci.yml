@@ -27,14 +27,20 @@ jobs:
           set -eo pipefail
           mkdir -p ../.local
           cargo check -p worldd --locked --tests
-          cargo test -p worldd --locked --release --lib i9342_ -- --nocapture
+          cargo test -p worldd --locked --release --lib -- --nocapture i9342_ a_search_ a_crew_comes_round
           cargo test -p worldd --locked --release --test edit_served --no-run
           rc=0
           for scenario in 'fixed 1 control active' 'fixed 1 control idle' 'fixed 10 control active' 'fixed 10 control idle' 'fixed 1 25 idle' 'fixed 10 360 idle'; do
             read -r CASE COUNT CLEAR_AT SHADE <<< "$scenario"
             export CASE COUNT CLEAR_AT SHADE
             echo "TRIAL $scenario"
+            unset SHOW_USE
+            if [[ $COUNT == 1 ]]; then export SHOW_USE=1; fi
             SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --exact ten_crews::i9329_does_a_search_observe_a_removed_obstacle >../.local/measure 2>&1 || rc=1
-            grep -E '^(SPREAD |CHECK |test result|thread |error|did not seat|already answered)' ../.local/measure
+            grep -E '^(USE |SPREAD |CHECK |test result|thread |error|did not seat|already answered)' ../.local/measure
           done
+          unset SHADE CLEAR_AT CASE COUNT SHOW_USE
+          echo "TRIAL angle and walk tests"
+          SERVED_ECHO=1 cargo test -p worldd --release --locked --test edit_served -- --ignored --nocapture --test-threads=1 lies_at_an_odd_angle >../.local/measure 2>&1 || rc=1
+          grep -E '^(test result|thread |error|nightly row:|\| )' ../.local/measure
           exit "$rc"
