@@ -160,6 +160,14 @@ pub fn landing_blockers(
             && band[0] < p.y + BODY_HIGH * 1000
             && cut_round(outline, [p.x, p.z], radius);
         if touches || off_ground {
+            static LOG: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            if LOG.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 12 {
+                eprintln!(
+                    "FIT-COST at {now} body {} {p:?} radius {radius} touches {touches} cut {off_ground} {band:?} {outline:?}",
+                    show(id)
+                );
+            }
+
             blocked.push(id);
         }
     }

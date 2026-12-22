@@ -57,6 +57,7 @@ impl Engine {
         };
         let c = controller.ok_or_else(missing)?;
         if h.rest.0 != carry.ground || self.retirement_checks(live, c, carry, None).1 {
+            eprintln!("FIT-COST missing position");
             return Err(missing());
         }
         let occupied = || wait("someone is below the part. Clear the landing or the way back");
@@ -525,7 +526,10 @@ mod tests {
             assert!(c.remove(act.body));
             c.add_built(humanoid(), body, build).unwrap();
         };
-        assert!(matches!(ask(&mut e, &c, now), Ok(Judged::Pending)));
+        assert!(matches!(
+            ask(&mut e, &c, now).map_err(|r| eprintln!("FIT-COST {r:?}")),
+            Ok(Judged::Pending)
+        ));
         let sent = e.assembled().0.pop().unwrap();
         e.probe_answered(&sent, Some(Ok(())), None, now + 50_000);
         // The declared half length is 1m. The actual 40mm high
