@@ -963,3 +963,152 @@ fn explicit_put_whose_search_outlasts_its_deadline_says_the_world_is_still_looki
     unseated(&y, site, stock, slot);
     assert_eq!(where_is(&y.w, stock).0, Some(crew));
 }
+
+fn measure_return(tag: &str, straight: bool) {
+    use sim::activity::carry::grips;
+    use worldd::engine::steps::pending_member_leave_answers;
+    let (mut y, crew, site, stock, slot) = prepare_put(tag, false);
+    if straight {
+        y.walk(
+            &[(0, (-1_950, 850))],
+            "bring the held stock within a straight fit",
+        );
+    }
+    let soul = y.hands[5].soul;
+    let body = body_of(&y.w, soul);
+
+    let centre = y.at(0, 0);
+    let approach = where_is(&y.w, crew).2;
+    let x = (approach.x - centre.x) / 1000;
+    println!(
+        "RETURN approach={:?} x={x}",
+        approach.minus(centre).unwrap()
+    );
+    let wait = if straight { 1_250 } else { 3_000 };
+    y.walk(
+        &[(
+            6,
+            if straight {
+                (x - 700, 0)
+            } else {
+                (-4_000, -2_500)
+            },
+        )],
+        "beside the held load",
+    );
+    let start = where_is(&y.w, crew).2;
+    let put = BTreeMap::from([(1, site.to_value()), (2, Value::Uint(slot))]);
+    y.hands[0].send("part:put", crew, put);
+    pass(&y.w, Duration::from_millis(wait));
+    assert!(phase(&y.w, stock, "souls:fit"));
+    y.walk(&[(6, (x, 0))], "enter the now empty pickup place");
+    let far = where_is(&y.w, crew).2;
+    if straight {
+        assert!(
+            far.x > start.x && far.y < start.y && far.y > centre.y + 500_000,
+            "straight track {start:?} to {far:?}"
+        );
+    }
+    let before_cancel = logged_all(&y.w).len();
+    let cursor = logged_all(&y.w).len();
+    cancel_fit(&y);
+    let held = |y: &Yard| worldd::engine::holds_on(served_copy(&y.w).0.tree(), crew).unwrap();
+    let positions = |y: &Yard| {
+        (
+            where_is(&y.w, crew).2,
+            [0, 5, 6].map(|i| body_at(&y.w, body_of(&y.w, y.hands[i].soul))),
+        )
+    };
+    pass(&y.w, Duration::from_secs(10));
+    let paused = positions(&y);
+    println!("held return {start:?} from {far:?} waiting {paused:?}");
+    assert!(start.x < paused.0.x && paused.0.x < far.x);
+    assert!(paused.0.x - paused.1[2].x >= 280_000 + 25_500);
+    let first = held(&y);
+    let began = world_tick(&y.w) * TICK_US;
+    assert_eq!(first.phase, grips::RETURN);
+    let pending = |y: &Yard| pending_member_leave_answers(served_copy(&y.w).0.tree());
+    assert!(first.of(body).is_some());
+    let mut before = 0;
+    for sample in [35, 49, 50, 51, 55, 65, 125] {
+        pass(&y.w, Duration::from_secs(sample - before));
+        before = sample;
+        let (copy, _) = served_copy(&y.w);
+        let t = copy.tree();
+        let grips = worldd::engine::holds_on(t, crew);
+        let status = grips.as_ref().map(|h| {
+            (
+                h.phase.clone(),
+                h.holds.len(),
+                h.holds == first.holds,
+                h.since,
+                h.until,
+            )
+        });
+        let at = where_is(&y.w, stock);
+        eprintln!(
+            "MEASURE {tag} t={} since {} begin {} held {:?} stock {} {:?} feet_static {} members {:?} pending {}",
+            world_tick(&y.w) * TICK_US,
+            sample,
+            began,
+            status,
+            if at.0 == Some(crew) {
+                "crew"
+            } else if at.0 == Some(y.w.ground) {
+                "ground"
+            } else {
+                "other"
+            },
+            at.2,
+            positions(&y) == paused,
+            tree_members(&y.w, crew),
+            pending(&y).len()
+        );
+    }
+    let mut events = std::collections::BTreeMap::new();
+    for e in logged_all(&y.w)[cursor..].iter().flat_map(|p| &p.effects) {
+        for ev in e.events.iter().flatten() {
+            let count = events.entry(ev.name.as_str().to_owned()).or_insert(0);
+            *count += 1;
+            if *count == 1 || ev.name.as_str() == "souls:member-waiting" {
+                let words: Vec<_> = ev
+                    .fields
+                    .values()
+                    .filter_map(|v| match v {
+                        Value::Text(t) => Some(t.as_str().to_owned()),
+                        Value::Bytes(b) => std::str::from_utf8(b).ok().map(String::from),
+                        _ => None,
+                    })
+                    .collect();
+                eprintln!(
+                    "MENTION {tag} {} {} {words:?}",
+                    e.envelope.at,
+                    ev.name.as_str()
+                );
+            }
+        }
+    }
+    eprintln!("COUNTS {tag} {events:?}");
+    let reply = put_answer(&y, crew, stock).1;
+    eprintln!("REPLY {tag} {:?}", reply.reason);
+    assert_eq!(reply.reason, answers::STOPPED);
+    unseated(&y, site, stock, slot);
+    y.walk(&[(6, (-5500, 0))], "clear the original stock");
+    pass(&y.w, Duration::from_secs(5));
+    let (copy, _) = served_copy(&y.w);
+    let after = worldd::engine::holds_on(copy.tree(), crew);
+    eprintln!(
+        "CLEARED {tag} phase {:?} stock {:?} members {:?}",
+        after.map(|g| g.phase),
+        where_is(&y.w, stock).2,
+        tree_members(&y.w, crew)
+    );
+}
+#[test]
+fn i9397_measured_return() {
+    measure_return("fit-9397", false)
+}
+#[test]
+fn i9397_measured_straight() {
+    measure_return("fit-9397-line", true)
+}

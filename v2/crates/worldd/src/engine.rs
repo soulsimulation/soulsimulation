@@ -1961,6 +1961,12 @@ pub(crate) fn guard_wide_passes(
             }
         }
         if back {
+            if now % 5_000_000 == 0 {
+                eprintln!(
+                    "RETURN-WIDE {now} walker {} level {level} from {from:?} in_way {in_way:?}",
+                    show(walk.body)
+                );
+            }
             asm.pause_return(activity, now, stopped);
         } else {
             // #8717: what stops the pass is stated as the put states it: what is at rest, else the body in the way.

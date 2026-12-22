@@ -116,6 +116,7 @@ impl Engine {
         a: Id,
         s: &Setting,
     ) -> R<bool> {
+        let debug = now % 10_000_000 == 0;
         let changed =
             || wait("the held part or its ground changed. Restore it or clear the way back");
         let hands = || wait("the carriers must stay at their grips. Clear the way back");
@@ -147,6 +148,9 @@ impl Engine {
         if node.parent() != Some(expected.0)
             || (p.position, p.orientation) != (expected.1, expected.2)
         {
+            if debug {
+                eprintln!("RETURN-POSE actual={p:?} expected={expected:?}");
+            }
             return Err(changed());
         }
         let mut carry = Carry::new(
@@ -212,8 +216,16 @@ impl Engine {
                 );
             }
         }
+        if debug {
+            eprintln!("RETURN-REACH {at:?} floor {floor} holds {h:?}");
+        }
         let carriers = carriers.into_iter().map(|(_, h)| h).collect::<Vec<_>>();
-        crate::assembly::out_of_reach(&carriers, at).map_err(|_| hands())?;
+        crate::assembly::out_of_reach(&carriers, at).map_err(|r| {
+            if debug {
+                eprintln!("RETURN-HAND {r:?}");
+            }
+            hands()
+        })?;
         let here = Some((at, Some(floor)));
         let fixed = Fixed::of(tree, s.ground).map_err(|_| unsafe_rest())?;
         if !carry.release_borne(&fixed, here) {
@@ -228,7 +240,12 @@ impl Engine {
         // intermediate contact. Check the lowest possible point too, in case
         // a support is removed after the descent starts.
         crate::assembly::out_of_reach(&carriers, (Vec3::new(at.0.x, floor, at.0.z), at.1))
-            .map_err(|_| hands())?;
+            .map_err(|r| {
+                if debug {
+                    eprintln!("RETURN-HAND {r:?}");
+                }
+                hands()
+            })?;
         match self
             .judge_landing(tree, &carry, now, |p, t| {
                 p.release(t, now, s.ground, here, HELD).map(|_| ())
@@ -259,6 +276,9 @@ impl Engine {
         {
             self.activities.stream.truncate(start);
             self.activities.next = tree.next();
+            if debug {
+                eprintln!("RETURN-POSE actual={p:?} expected={expected:?}");
+            }
             return Err(changed());
         }
         *tree = staged;
