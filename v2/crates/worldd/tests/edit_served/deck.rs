@@ -768,6 +768,16 @@ impl Bay {
         (fed, helped): (bool, bool),
         envs: &[(&str, &str)],
     ) -> Bay {
+        Self::serve_on(tag, souls, (fed, helped), envs, false)
+    }
+
+    fn serve_on(
+        tag: &str,
+        souls: u64,
+        (fed, helped): (bool, bool),
+        envs: &[(&str, &str)],
+        clocked: bool,
+    ) -> Bay {
         let d = scratch(tag);
         let (facts, slots) = bay_world_with(&d, fed, helped);
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
@@ -779,7 +789,11 @@ impl Bay {
             Some(&d.join("entries")),
         );
         let socket = d.join("s");
-        let s = super::serve_env(&w, &socket, None, envs);
+        let s = if clocked {
+            super::serve_clocked_env(&w, &socket, envs)
+        } else {
+            super::serve_env(&w, &socket, None, envs)
+        };
         s.line("listening ", 120);
         // The import with the entries, as the world's: the kinds' floors and stairs are nodes too.
         let texts: Vec<(String, String)> = std::fs::read_dir(d.join("entries"))
@@ -2418,4 +2432,149 @@ fn deck_bay_a_soul_on_the_deck_walks_to_a_point_on_the_ground_2_m_from_a_frames_
     let got = socket_end(&mut k.hands[4].s);
     k.ok(got, "Soul 5 walks to the point named");
     assert_eq!(body_on(&k.w, walker).0, g, "on the open ground there");
+}
+
+/// An ordinary order can end during staging, a tick before the leader
+/// would stop. Replay both bodies and the actual timber on those ticks.
+#[test]
+fn i9422_a_fixed_walk_does_not_drive_a_clear_joist_back_into_its_carriers() {
+    let mut k = Bay::serve_on("joist-fixed", 5, (true, false), &[], true);
+    k.frame();
+    k.walk(&[(4, Bay::at(3300, -3500))], "visitor starts clear");
+    let (part, z) = (k.fed[1], FED_Z[1]);
+    k.walk(
+        &[(0, Bay::at(-4000, -1000)), (1, Bay::at(-4000, 1000))],
+        "previous crew clear",
+    );
+    let offset = 1082;
+    k.walk(
+        &[
+            (2, Bay::at(FED_PILE + offset, z)),
+            (3, Bay::at(FED_PILE - offset, z)),
+        ],
+        "at the joist",
+    );
+    let crew = k.crew(2, &[3]);
+    let got = k.act(2, "part:take", crew, part);
+    k.ok(got, "take");
+    pass(&k.w, Duration::from_secs(2));
+    k.walk(
+        &[(4, Bay::at(FED_PILE + offset - 780, z - 300))],
+        "visitor beside the follower",
+    );
+    let sent = world_tick(&k.w);
+    for (i, x) in [(3, 2300 - offset), (2, 2300 + offset)] {
+        k.hands[i].walk_to(k.w.ground, Bay::at(x, z));
+    }
+    pass(&k.w, Duration::from_millis(1200));
+    k.walk(&[(4, Bay::at(7000, -3500))], "visitor walks away");
+    for i in [3, 2] {
+        let got = socket_end(&mut k.hands[i].s);
+        k.ok(got, "first walk");
+    }
+    pass(&k.w, Duration::from_secs(9));
+    let reverse = world_tick(&k.w);
+    k.hands[3].walk_to(k.w.ground, Bay::at(2180, z));
+    let got = socket_end(&mut k.hands[3].s);
+    refused_as(&got, "goal-unreachable", "no closing back into the load");
+    let denied = world_tick(&k.w);
+    k.leave(2, crew);
+    pass(&k.w, Duration::from_secs(4));
+    check_fixed_walk(&k.w, crew, part, [sent, reverse, denied]);
+}
+
+fn check_fixed_walk(w: &Seeded, crew: Id, part: Id, [sent, reverse, denied]: [i64; 3]) {
+    use sim::activity::carry::grips;
+    let (snapshot, _) = served_copy(w);
+    let mut copy = replica::apply::Replica::start(snapshot.header().stored()).unwrap();
+    let carriers = [2, 3].map(|i| body_of(w, w.souls[i]));
+    let mut feet = BTreeMap::new();
+    let mut prior = None;
+    let mut clear = [false; 2];
+    let (mut first, mut last, mut endings, mut down) = (None, 0, 0, false);
+    let build = skills::wear::DEFAULT;
+    let reason = Value::Text(Name::new(sim::orders::NO_WAY).unwrap());
+    for row in logged_all(w) {
+        if !row.effects.is_empty() {
+            copy.apply(&row).unwrap();
+        }
+        if let Some(Value::Array(rows)) = row.rest.get(&answers::BODIES) {
+            for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                feet.insert(id, pose);
+            }
+        }
+        let Some(Value::Uint(t)) = row.rest.get(&answers::TICK) else {
+            continue;
+        };
+        let tick = i64::try_from(*t).unwrap();
+        if tick < sent {
+            continue;
+        }
+        let tree = copy.tree();
+        let held = worldd::engine::holds_on(tree, crew).unwrap();
+        assert_eq!(held.load, part);
+        let item = tree.handle(part).unwrap();
+        let ground = tree.handle(w.ground).unwrap();
+        let xf = sim::ground::scene::xform_to(tree, item, ground)
+            .or_else(|_| held_unstuck::carried_pose(tree, part, w.ground))
+            .unwrap();
+        if tick > denied {
+            if held.phase == grips::RELEASED {
+                assert_eq!(xf.pos.y, 0);
+                down = true;
+                break;
+            }
+            continue;
+        }
+        assert_eq!(held.phase, grips::CARRY);
+        let material =
+            replica::kinds::solid::now(tree.node(item).unwrap().fields(), xf.pos, xf.rot).unwrap();
+        assert!(!material.is_empty());
+        let pair = carriers.map(|id| {
+            assert!(held.of(id).is_some());
+            assert_eq!(feet[&id].frame.node, w.ground);
+            feet[&id].position
+        });
+        if let Some((old, centre)) = prior.replace((pair, xf.pos))
+            && (old, centre) != (pair, xf.pos)
+        {
+            if first.is_none() {
+                first = Some(tick);
+                let stride = pair[0].minus(old[0]).unwrap();
+                assert!(stride.x < 0);
+                assert_eq!(stride, pair[1].minus(old[1]).unwrap());
+                assert_eq!(stride, xf.pos.minus(centre).unwrap());
+            }
+            last = tick;
+        }
+        for (i, p) in pair.into_iter().enumerate() {
+            let touches = material.iter().any(|r| {
+                r.y0 < p.y + build.height_mm * 1000
+                    && r.y1 > p.y
+                    && sim::ground::scene::within(
+                        &r.ring,
+                        [p.x, p.z],
+                        build.size.radius_mm() * 1000,
+                    )
+            });
+            assert!(!clear[i] || !touches, "carrier {i} at {tick}");
+            clear[i] |= !touches;
+        }
+        if tick > reverse {
+            endings += row
+                .effects
+                .iter()
+                .filter(|e| e.envelope.node == carriers[0])
+                .flat_map(|e| e.events.iter().flatten())
+                .filter(|ev| {
+                    ev.name.as_str() == sim::host::restart::ORDER_ENDED
+                        && ev.fields.get(&2) == Some(&reason)
+                })
+                .count();
+        }
+    }
+    assert!(first.is_some_and(|t| t < last) && last < reverse);
+    assert_eq!(clear, [true, true]);
+    assert_eq!(endings, 4, "four no-way endings during the reverse walk");
+    assert!(down, "actual transfer to the ground");
 }
