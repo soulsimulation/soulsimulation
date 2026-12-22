@@ -1633,6 +1633,81 @@ pub fn overlap(a: &Quad, b: &Quad) -> bool {
     true
 }
 
+/// A level slide beginning inside a box may only separate from it.
+/// A translated convex face covers its old footprint plus the strips
+/// swept by outward-moving edges. The trailing strips include material
+/// it is leaving. No box may enter the new area or touch the final
+/// footprint in depth. Check both windings, without a contact allowance.
+fn separating_slide(fixed: &Fixed, from: Quad, to: Quad, band: [i64; 2]) -> bool {
+    let delta = |a: Xz, b: Xz| {
+        [
+            i128::from(a[0]) - i128::from(b[0]),
+            i128::from(a[1]) - i128::from(b[1]),
+        ]
+    };
+    let d = delta(to[0], from[0]);
+    if (1..4).any(|i| delta(to[i], from[i]) != d) || fixed.hit_but(&to, band, &[]).is_some() {
+        return false;
+    }
+    for i in 0..4 {
+        let j = (i + 1) % 4;
+        let [x, z] = delta(from[j], from[i]);
+        let side = |[u, v]: [i128; 2]| (x * v - z * u).signum();
+        let inside = side(delta(from[(i + 2) % 4], from[i]));
+        if inside == 0
+            || (side(d) == -inside
+                && fixed
+                    .hit_but(&[from[i], from[j], to[j], to[i]], band, &[])
+                    .is_some())
+        {
+            return false;
+        }
+    }
+    // Containment alone could still allow driving farther over a
+    // small box before leaving it. On every separating axis the two
+    // directed distances out are affine in time. If a shortest one is
+    // shrinking at the start, their minimum can only decrease. Round
+    // against accepting ambiguous comparisons between different axes.
+    for k in fixed.near(bounds(&from)) {
+        let [lo, hi] = fixed.heights[k];
+        let f = &fixed.quads[k];
+        if lo >= band[1] || hi <= band[0] || !overlap(&from, f) {
+            continue;
+        }
+        let mut shrinking = i128::MAX;
+        let mut other = i128::MAX;
+        for q in [&from, f] {
+            for i in 0..4 {
+                let [x, z] = delta(q[(i + 1) % 4], q[i]);
+                let project = |[u, v]: [i128; 2]| x * v - z * u;
+                let speed = project(d);
+                let span = |r: &Quad| {
+                    let p = r.map(|v| project(delta(v, q[i])));
+                    (*p.iter().min().unwrap(), *p.iter().max().unwrap())
+                };
+                let ((a, b), (c, e)) = (span(&from), span(f));
+                let sq = x * x + z * z;
+                let len = sq.isqrt();
+                if len == 0 {
+                    return false;
+                }
+                let upper = len + i128::from(len * len != sq);
+                for (distance, rate) in [(b - c, speed), (e - a, -speed)] {
+                    if rate < 0 {
+                        shrinking = shrinking.min((distance + len - 1) / len);
+                    } else {
+                        other = other.min(distance / upper);
+                    }
+                }
+            }
+        }
+        if shrinking >= other {
+            return false;
+        }
+    }
+    true
+}
+
 fn bounds(q: &Quad) -> [i64; 4] {
     q.iter()
         .fold([i64::MAX, i64::MAX, i64::MIN, i64::MIN], |b, v| {
@@ -3288,6 +3363,53 @@ impl Carry {
         Ok(())
     }
 
+    // A lift turning back to its recorded lay can finish with the
+    // crew's local x pointing straight up. Its projection supplies no
+    // heading. Use the material's actual face for the contact test and
+    // the composed corner bounds along the original timed track.
+    fn turning_back(&self, h: Hoist, fixed: &Fixed, floor: i64, now: Micros) -> R<i64> {
+        let (_, p, turn) = h.rest;
+        let centre = p
+            .plus(turn.rotate(self.load.middle).map_err(pose_refusal)?)
+            .map_err(pose_refusal)?;
+        let material = Load {
+            turn,
+            above: 0,
+            ..self.load
+        };
+        let Some(face) = level_outline(&material, (centre, Quat::IDENTITY))? else {
+            return refuse(UNBALANCED, "the original lay has no level face");
+        };
+        let bottom = centre.y - self.load.half.y - floor;
+        if bottom < 0 || !borne_at_top(fixed, bottom, face) {
+            return refuse(UNBALANCED, "restore the support under the original lay");
+        }
+
+        // Include the actual end of this step even for a delayed check.
+        // Sample both legs on the track clock. Allow for the corner
+        // swing as well as the rise needed to keep above the floor.
+        let from = h.clock.last.unwrap_or(h.t0);
+        let until = now.min(h.t1).max(from);
+        let extent = self.load.half;
+        let radius = extent.x + extent.y + extent.z + self.load.above.abs();
+        let delta = h.at.0.minus(h.to.0).map_err(pose_refusal)?;
+        let distance = delta.x.abs() + delta.y.abs() + delta.z.abs();
+        let n = 1 + (distance + 4 * radius) / SWEEP_STEP;
+        for k in 0..=n {
+            let time = from + (until - from) * k / n;
+            let sample = if k == 0 {
+                h.at
+            } else {
+                self.descent_sample(h, time)?
+            };
+            let (quad, band) = self.lowering_outline(sample, floor)?;
+            if band[0] < bottom || fixed.hit_but(&quad, band, &[]).is_some() {
+                return refuse("part.way-blocked", "clear the return to the original lay");
+            }
+        }
+        Ok(0)
+    }
+
     /// The correction in height required by the solids now under a
     /// lowering. Never choose a new place. Zero authorizes the existing
     /// track, including its final transfer. Tilted recovery retains its
@@ -3323,6 +3445,10 @@ impl Carry {
         let fixed = fixed.seen_from(floor);
         let load = self.load.at_height(h.at.0.y, floor);
         let (to, q) = h.to;
+        let [_, x, _, z] = q.parts();
+        if h.clock.tilted_top.is_none() && (x != 0 || z != 0) {
+            return self.turning_back(h, &fixed, floor, now);
+        }
         let at = (to, q);
         let target = resting_outline(&load, at)?;
         let top = top_below(&fixed, &load, at, &[], true)?;
@@ -3344,7 +3470,15 @@ impl Carry {
                 i128::from(edge[0]) * i128::from(d[1]) == i128::from(edge[1]) * i128::from(d[0])
                     || clear(&[here[i], here[j], target[j], target[i]])
             });
-            if !clear(&target) || !strips {
+            let separates = || {
+                h.at.1 == q
+                    && h.at.0.y == to.y
+                    && x == 0
+                    && z == 0
+                    && h.clock.tilted_top.is_none()
+                    && separating_slide(&fixed, here, target, band)
+            };
+            if !clear(&target) || (!strips && !separates()) {
                 return refuse("carry-load-blocked", "the way to the rest is blocked");
             }
         }
