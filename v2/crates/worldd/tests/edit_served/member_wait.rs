@@ -3379,7 +3379,7 @@ fn twice_on_way(tag: &str, shade: bool) {
                             e.envelope.at / TICK_US,
                             event.name.as_str(),
                             phase.as_str(),
-                            f.get(&6).map(|v| read_id(v).unwrap()),
+                            f.get(&6).and_then(|v| read_id(v).ok()),
                             worked_on(w, site)
                         );
                         if phase.as_str() == "souls:lifted" {
