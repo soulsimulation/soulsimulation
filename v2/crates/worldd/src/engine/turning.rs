@@ -805,6 +805,18 @@ pub(crate) mod support_tests {
         solid: bool,
         receiver: bool,
     ) -> (Engine, Tree, Controller, Act) {
+        entry_fixture(stranger, reach, hover_mm, z, solid, receiver, None)
+    }
+
+    fn entry_fixture(
+        stranger: Option<Vec3>,
+        reach: i64,
+        hover_mm: i64,
+        z: i64,
+        solid: bool,
+        receiver: bool,
+        entry: Option<&replica::rules::json::Value>,
+    ) -> (Engine, Tree, Controller, Act) {
         let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
         let (mut tree, mut rules, ground, root) =
             (im.tree, im.rules, im.nodes["ground"], im.nodes["world"]);
@@ -868,7 +880,12 @@ pub(crate) mod support_tests {
                     kind: n(kind),
                     pose: pose(at),
                     audience: Audience::Everyone,
-                    fields: if solid && node == board {
+                    fields: if let Some(entry) = entry.filter(|_| node == board) {
+                        let solids = sim::ground::scene::solids_for_entry(entry)
+                            .unwrap()
+                            .unwrap();
+                        BTreeMap::from([(sim::ground::scene::F_SOLIDS, solids)])
+                    } else if solid && node == board {
                         let row =
                             Value::Array([0, 0, 1200, 100, 0, 0, 40].map(Value::Uint).to_vec());
                         BTreeMap::from([(sim::ground::scene::F_SOLIDS, Value::Array(vec![row]))])
@@ -969,6 +986,10 @@ pub(crate) mod support_tests {
                 .unwrap();
         }
         let mut carry = Carry::new(a, board, ground, Audience::Everyone, header, rules);
+        if let Some(entry) = entry {
+            carry.load = sim::activity::carry::Load::of(entry).unwrap();
+            engine.loads.insert(BOARD.into(), carry.load);
+        }
         carry
             .lift(
                 &mut tree,
@@ -2102,7 +2123,19 @@ pub(crate) mod support_tests {
     #[test]
     fn i9372_expiry_over_a_bystander_keeps_the_ordinary_restart_clearance() {
         let run = |early: bool| {
-            let (mut e, mut tree, mut c, act) = fixture(Some(Vec3::ZERO), 400_000);
+            // Unlike the zero-thickness generic plank, give the load both
+            // the declared resting bounds and the material they generate.
+            let entry = replica::rules::json::parse(
+                r#"{
+              "format":"souls-entry/1","kind":"souls:board","owner":"thing",
+              "points":{"a":{"role":"grip","at_mm":[-1100,20,0]},
+                        "b":{"role":"grip","at_mm":[1100,20,0]}},
+              "geometry":{"bounds_mm":[2400,40,300]}
+            }"#,
+            )
+            .unwrap();
+            let (mut e, mut tree, mut c, act) =
+                entry_fixture(Some(Vec3::ZERO), 400_000, 0, 0, false, false, Some(&entry));
             let key = act.target.unwrap();
             let all = e.activities.everyone(key).unwrap().to_vec();
             let held = e.carries.remove(&key).unwrap();
@@ -2133,6 +2166,7 @@ pub(crate) mod support_tests {
             assert_eq!((n.parent(), n.slot()), (Some(ground), None));
             let p = n.place().unwrap();
             assert_eq!(p.orientation, Quat::IDENTITY);
+            eprintln!("occupied restart early {early} rest {:?}", p.position);
             assert_eq!(p.position.y, 0);
             assert!(p.position.z.abs() >= 150_000 + 280_000, "{p:?}");
             p.position
