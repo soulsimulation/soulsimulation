@@ -8169,7 +8169,17 @@ impl Engine {
             self.carries
                 .get(a)
                 .or_else(|| self.carry_landings.get(a).map(|r| &r.0))
-                .is_some_and(|k| h.current(self, tree.as_ref().unwrap_or(live), c, k))
+                .is_some_and(|k| {
+                    let t=tree.as_ref().unwrap_or(live);
+                    let ok=h.current(self,t,c,k);
+                    if !ok || (now>=222_550_000 && now<=222_750_000){
+                        let logged=|t:&Tree|holds_on(t,*a).map(|v|(v.since,v.holds.iter().map(|g|g.body.counter()).collect::<Vec<_>>()));
+                        let proposed=self.member_tree(live).ok();
+                        let pending=proposed.as_ref().is_some_and(|tr|h.current(self,tr,c,k));
+                        eprintln!("CHECK tick {now} ok {ok} pending {pending} actor {:?} raw {:?} t {:?} proposed {:?} writes {} flags {}",self.holders(*a).iter().map(|b|b.counter()).collect::<Vec<_>>(),logged(live),logged(t),proposed.as_ref().map(&logged),self.out.len(), self.hands_written());
+                    }
+                    ok
+                })
         });
         self.lift_contacts = pickups;
         if !self.carries.is_empty() {
@@ -8203,6 +8213,9 @@ impl Engine {
                 if carry.lowering() {
                     lower.push(*activity);
                     continue;
+                }
+                if now>=222_550_000 && now<=222_750_000{
+                    eprintln!("CHECK controller {now} {} live {:?} real {:?}",self.lift_contacts.contains_key(activity),holds_on(tr,*activity).map(|v|v.holds.len()),self.holders(*activity).len());
                 }
                 let carriers = self
                     .activities
@@ -12968,7 +12981,9 @@ impl Engine {
                             moved.pose.position.x+=dx;
                             copy.add_built(family(),moved,c.build(b).unwrap()).unwrap();
                         };
-                        add(&mut copy,same,0);
+                        for id in c.ids().filter(|id|*id!=free) {
+                            add(&mut copy,id,if id.counter()==10{-7_000_000}else{0});
+                        }
                         let direction=(at.x-c.body(same).unwrap().pose.position.x).signum();
                         for mm in [130, 113, 120, 150, 175] {
                         copy.remove(free);
