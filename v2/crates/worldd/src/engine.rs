@@ -7268,6 +7268,7 @@ impl Engine {
         {
             self.offset_contacts.insert(activity, pair);
         }
+        eprintln!("EDGE break {} {} {:?}",now,self.offset_contacts.contains_key(&activity),holds_on(tree,activity).map(|g|g.phase));
         let requested = carry.hoist;
         let here = self.kept.get(&activity).and_then(|k| k.1);
         let kept = match self.gone_down(c, tree, carry, here, why, w, true) {
@@ -8000,7 +8001,7 @@ impl Engine {
         self.offset_contacts.retain(|a, pair| {
             self.carries
                 .get(a)
-                .is_some_and(|carry| pair.unchanged(tree.as_ref().unwrap_or(live), c, carry))
+                .is_some_and(|carry| {let ok=pair.unchanged(tree.as_ref().unwrap_or(live), c, carry);eprintln!("EDGE keep {now} {ok} {:?}",carry.hoist.map(|h| (h.at.0,h.to.0)));ok})
         });
         if !self.carries.is_empty() {
             let tr = tree.get_or_insert_with(|| live.frozen());

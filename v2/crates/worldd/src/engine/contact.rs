@@ -118,7 +118,7 @@ impl Contacts {
             return false;
         }
         let d = [h.to.0.x - h.from.0.x, h.to.0.z - h.from.0.z];
-        self.boxes.iter().all(|s| opens(s, p.position, b, d))
+        {let ok=self.boxes.iter().all(|s| opens(s,p.position,b,d));eprintln!("EDGE admits {:?} {:?} {} {ok}",h.at.0,d,id.counter());ok}
     }
 }
 
