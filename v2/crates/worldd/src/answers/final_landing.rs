@@ -128,12 +128,17 @@ impl Pending {
         kinds: &Kinds,
         unmapped: u64,
         now: Micros,
-    ) -> Option<Option<buildsafe::PreparedMaps>> {
+    ) -> Option<Option<(Ready, buildsafe::PreparedMaps)>> {
         if !Arc::ptr_eq(self.0.as_ref()?, &answer.attempt) {
             return None;
         }
         self.0 = None;
-        Some(bodies.and_then(|b| answer.current(live, b, kinds, unmapped, now)))
+        let request = Arc::clone(&answer.attempt);
+        Some(
+            bodies
+                .and_then(|b| answer.current(live, b, kinds, unmapped, now))
+                .map(|maps| (request.ready.clone(), maps)),
+        )
     }
 }
 
@@ -146,10 +151,19 @@ impl Work {
     /// prepared part as the checker. No maps or frozen copy are kept by the request.
     pub(super) fn answer(
         self,
+        returned: &Ready,
         checked: Result<Option<PartMaps>, crate::setdown::PartRefusal>,
         snapshot: &buildsafe::BodySnapshot,
     ) -> Answer {
         let prepared = checked.ok().flatten().filter(|pm| {
+            if returned.by != self.ready().by
+                || returned.activity != self.ready().activity
+                || returned.step != self.ready().step
+                || returned.holders != self.ready().holders
+                || returned.effects != self.ready().effects
+            {
+                return false;
+            }
             let Some(m) = &pm.maps else {
                 return false;
             };
@@ -248,6 +262,9 @@ mod tests {
         }
 
         fn check(&self, work: Work) -> Answer {
+            self.check_with(work, |_, _| {})
+        }
+        fn check_with(&self, work: Work, change: impl FnOnce(&mut Ready, &mut PartMaps)) -> Answer {
             let b = &self.bodies;
             let live = &self.live;
             let mut effects = work.ready().town_part();
@@ -287,17 +304,17 @@ mod tests {
             assert!(v.is_empty(), "{v:?}");
             let maps = buildsafe::PreparedMaps::prepare_part(live, part, &source, &snapshot.movers)
                 .unwrap();
-            work.answer(
-                Ok(Some(PartMaps {
-                    ground_check: None,
-                    maps: Some(maps),
-                    guard,
-                    class_guards,
-                    souls,
-                    holders: BTreeSet::new(),
-                })),
-                &snapshot,
-            )
+            let mut pm = PartMaps {
+                ground_check: None,
+                maps: Some(maps),
+                guard,
+                class_guards,
+                souls,
+                holders: BTreeSet::new(),
+            };
+            let mut returned = work.ready().clone();
+            change(&mut returned, &mut pm);
+            work.answer(&returned, Ok(Some(pm)), &snapshot)
         }
 
         fn consume(&self, p: &mut Pending, a: Answer) -> Option<bool> {
@@ -361,5 +378,36 @@ mod tests {
             );
             assert!(slot.0.is_none());
         }
+    }
+    #[test]
+    fn i9369_no_preview_or_mismatched_transfer_can_clear_a_final_landing() {
+        let f = Fixture::new();
+        let mut p = Pending::default();
+        for case in 0..7 {
+            let w = f.issue(&mut p);
+            let a = f.check_with(w, |returned, pm| match case {
+                0 => returned.step = Step::Probe,
+                1 => returned.by = Some((returned.activity, returned.activity)),
+                2 => returned.effects[0].envelope.at += 1,
+                3 => returned.holders.push(returned.activity),
+                4 => {
+                    pm.holders.insert(returned.activity);
+                }
+                5 => returned.activity = pm.souls[0].body,
+                6 => {
+                    let part = &mut pm.maps.as_mut().unwrap().part;
+                    let mut effects = part.effects.clone();
+                    effects[0].envelope.at += 1;
+                    *part = Arc::new(part_of(f.live.header(), &effects).unwrap());
+                }
+                _ => unreachable!(),
+            });
+            assert_eq!(f.consume(&mut p, a), Some(false), "{case}");
+        }
+        let previous = f.issue(&mut p);
+        let mut preview = f.ready.clone();
+        preview.step = Step::Probe;
+        assert!(p.issue(&f.live, &f.bodies, 7, preview, 90).is_none());
+        assert_eq!(f.consume(&mut p, f.check(previous)), None);
     }
 }
