@@ -123,6 +123,13 @@ fn a_load_held_askew_goes_where_its_own_outline_does() {
             let l = load(kind, askew);
             for (far, turn, most) in [(400_000, 30_000, 43_000), (70_000, 2_000, 8_000)] {
                 let all = steps(&l, 600, far, turn);
+                eprintln!(
+                    "CHECK depth {kind} {askew} far {far} old {:?} extra {:?} accepted {} old_lost {}",
+                    all.iter().filter(|s| s.0).map(|s| s.2).max(),
+                    all.iter().filter(|s| !s.0 && s.1).map(|s| s.2).max(),
+                    all.iter().filter(|s| !s.0 && s.1).count(),
+                    all.iter().filter(|s| s.0 && !s.1).count()
+                );
                 assert!(
                     all.iter().all(|s| s.1 || !s.0),
                     "{kind} {askew}: its bounds were clear"
@@ -227,4 +234,32 @@ fn nearly_coincident_carriers_keep_the_bounds_refusal() {
         way(&fixed, &load, a, b, &[]).unwrap_err().name,
         "carry-load-blocked"
     );
+}
+
+#[test]
+fn compare_sweeps() {
+    let a = ends([0, 0], M, 0);
+    let b = ends([0, 70_000], M, 2_000);
+    for (angle, post) in [
+        (0, [2 * M, 0]),
+        (45_000, [2 * M, 0]),
+        (45_000, [600_000, 600_000]),
+        (45_000, [0, 0]),
+    ] {
+        let l = Load {
+            turn: Quat::from_yaw_mdeg(angle).unwrap(),
+            ..slant(50_000)
+        };
+        let fixed = Fixed::new(vec![small_post(post)]);
+        let mut samples = Vec::new();
+        for _ in 0..5 {
+            let begin = std::time::Instant::now();
+            for _ in 0..2000 {
+                let _ = std::hint::black_box(way(&fixed, &l, a, b, &[]));
+            }
+            samples.push(begin.elapsed().as_nanos() / 2000);
+        }
+        samples.sort();
+        eprintln!("CHECK sweep angle {angle} post {post:?} ns {samples:?}");
+    }
 }
