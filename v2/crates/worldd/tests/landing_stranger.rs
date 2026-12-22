@@ -2009,6 +2009,9 @@ fn i9333_read_grips_through_a_carrier_leaving() {
         let load = c.nodes["crate"];
         let first = logged(&c.w).len();
         let held = where_is(&c.w, crew).2;
+        let feet = [c.at(0), c.at(1)];
+        let ids = [0, 1].map(|i| body_of(&c.w, c.w.souls[i]));
+        let fixed = ids.into_iter().zip(feet).collect::<BTreeMap<_, _>>();
         let got = if ask {
             c.set_down(crew)
         } else {
@@ -2031,10 +2034,11 @@ fn i9333_read_grips_through_a_carrier_leaving() {
             "case9333 {tag} held {held:?} rest {:?} members {count}",
             rest.2
         );
-        audit_rows(&c.w, crew, first, tag);
+        assert_eq!([c.at(0), c.at(1)], feet);
+        audit_rows(&c.w, crew, first, tag, &fixed);
     }
 }
-fn audit_rows(w: &Seeded, crew: Id, before: usize, tag: &str) {
+fn audit_rows(w: &Seeded, crew: Id, before: usize, tag: &str, feet: &BTreeMap<Id, Vec3>) {
     let mut rules = replica::tree::Rules::default();
     let text = std::fs::read_to_string(w.dir.join("world.kinds")).unwrap();
     for line in text.lines() {
@@ -2172,8 +2176,29 @@ fn audit_rows(w: &Seeded, crew: Id, before: usize, tag: &str) {
             .collect::<Vec<_>>();
         if let Some(at) = at {
             let pos = n.place().map(|p| p.position);
+            let mut reach = Vec::new();
+            if let (Some(node), Some(slot)) = (
+                n.place(),
+                t.handle(g.load)
+                    .and_then(|h| t.node(h))
+                    .filter(|x| x.parent() == Some(crew))
+                    .and_then(|x| x.place()),
+            ) {
+                for hold in &g.holds {
+                    let hands = slot
+                        .position
+                        .plus(slot.orientation.rotate(hold.middle()).unwrap())
+                        .unwrap();
+                    let point = node
+                        .position
+                        .plus(node.orientation.rotate(hands).unwrap())
+                        .unwrap();
+                    let d = point.minus(feet[&hold.body]).unwrap();
+                    reach.push((i128::from(d.x).pow(2) + i128::from(d.z).pow(2)).isqrt());
+                }
+            }
             println!(
-                "row9333 {tag} {at} members {} holds {} {} {pos:?} {changes:?}",
+                "row9333 {tag} {at} members {} holds {} {} {pos:?} {reach:?} {changes:?}",
                 ms.len(),
                 g.holds.len(),
                 g.phase
