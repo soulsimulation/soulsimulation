@@ -2406,7 +2406,7 @@ fn i9355_crate_gone() {
     let from = c.at(2);
     let shift = if from.x > spot.x { 2 * M } else { -2 * M };
     c.walk(2, Vec3::new(from.x + shift, 0, from.z));
-    c.settle();
+    rest(&c.w, &c.socket, &[body_of(&c.w, c.w.souls[0]), stranger]);
     let to = c.at(2);
     println!("EXIT crate-gone {spot:?} {from:?} {to:?}");
     assert!(distance(from, to) > M);
@@ -2730,7 +2730,7 @@ fn i9355_rail_gone() {
     let from = c.at(2);
     let shift = if from.x > spot.x { 2 * M } else { -2 * M };
     c.walk(2, Vec3::new(from.x + shift, 0, from.z));
-    c.settle();
+    rest(&c.w, &c.socket, &[body_of(&c.w, c.w.souls[0]), stranger]);
     let to = c.at(2);
     println!("EXIT rail-gone {spot:?} {from:?} {to:?}");
     assert!(distance(from, to) > M);
