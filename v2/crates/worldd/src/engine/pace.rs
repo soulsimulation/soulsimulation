@@ -199,14 +199,14 @@ pub(super) fn clear(
         // The slot supplies the load's transform. Check its full bounds
         // and each recorded box separately, preserving openings and odd
         // half-sides. No solid is inferred for an absent or empty row.
-        if !keeps_clear(samples, holder, end, |p, q| {
+        if !keeps_clear(samples, holder, end, slot.position, |p, q| {
             let (at, rot) = pose(p, q)?;
             solid::corners(carry.load.middle, carry.load.half, at, rot).ok()
         })? {
             return Some(false);
         }
         for row in rows {
-            if !keeps_clear(samples, holder, end, |p, q| {
+            if !keeps_clear(samples, holder, end, slot.position, |p, q| {
                 let (at, rot) = pose(p, q)?;
                 solid::row_corners(row, at, rot).ok()
             })? {
