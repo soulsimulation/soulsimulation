@@ -3370,7 +3370,7 @@ impl Carry {
             };
             let (quad, band) = self.lowering_outline(sample, floor)?;
             if band[0] < bottom || fixed.hit_but(&quad, band, &[]).is_some() {
-                return refuse("part.way-blocked", "clear the return to the original lay");
+                return refuse("carry-load-blocked", "clear the return to the original lay");
             }
         }
         Ok(0)

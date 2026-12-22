@@ -4568,7 +4568,7 @@ mod on_its_own_floor {
                     }
                     assert_eq!(
                         board.descent_change(&lip).unwrap_err().name,
-                        "part.way-blocked"
+                        "carry-load-blocked"
                     );
                 }
                 let change = board.descent_at(fixed, now);
