@@ -6697,6 +6697,9 @@ impl Engine {
         };
         let (fx, _) = installed(tree, &self.loads, ground, stock)?;
         let check = |side| {
+            if now % 1_000_000 == 0 {
+                eprintln!("SIDE {now} check {side}");
+            }
             let pair = crate::assembly::Crew {
                 front: stood(front.body, hi, side)?,
                 back: stood(back.body, lo, side)?,
@@ -6741,6 +6744,10 @@ impl Engine {
                     check_delta(feet, point).ok()?;
                     let face = sim::activity::carry::yaw_toward([mid.x - point.x, mid.z - point.z])
                         .ok()?;
+                    eprintln!(
+                        "SIDE {now} {} headed for {point:?} from {feet:?}",
+                        show(m.body)
+                    );
                     return Some(ApproachWalk::Lead(m.clone(), ground, point, face));
                 }
             }
@@ -6846,6 +6853,29 @@ impl Engine {
                 b.release_pickup(parent, h.body, h.intent);
             }
             return Ok(Some(ApproachWalk::Lead(m, ground, goal, face)));
+        }
+        // Retain the pickup walk until it ends. Dropping it on the
+        // first tick spent walking cancels the approach before it starts.
+        if !self.carries.contains_key(&crew)
+            && let Some(&(point, _, _)) = self.told_walks.get(&crew)
+            && let Some(h) = hands
+                .iter()
+                .find(|h| b.walking_to_pickup(crew, h.body, h.intent, point))
+        {
+            let ph = tree.handle(stock).ok_or_else(stale)?;
+            let n = tree.node(ph).ok_or_else(stale)?;
+            if n.parent() != Some(plan) || n.slot().is_none() {
+                return Err(stale());
+            }
+            let gh = tree.handle(ground).ok_or_else(stale)?;
+            let mid = sim::ground::scene::xform_to(tree, ph, gh)
+                .map_err(|_| stale())?
+                .pos;
+            let face = sim::activity::carry::yaw_toward([mid.x - point.x, mid.z - point.z])?;
+            eprintln!("SIDE continue {now} {} to {point:?}", show(h.body));
+            if !self.takes_held_up(crew, point, stands(c, h.body)?.1, now) {
+                return Ok(Some(ApproachWalk::Lead(h.clone(), ground, point, face)));
+            }
         }
         let asked = hands
             .iter()
