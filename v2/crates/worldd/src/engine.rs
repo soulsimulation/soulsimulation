@@ -6643,6 +6643,39 @@ impl Engine {
                     .ok()
             })
             .unwrap_or_default();
+        if let Some((at, q)) = from
+            && let Some(h) = holds_on(tree, activity)
+            && let Some(slot) = tree
+                .handle(load)
+                .and_then(|t| tree.node(t))
+                .and_then(|n| n.place())
+        {
+            eprintln!(
+                "RETURN-POSE {why} borne={borne} blocked={} at={at:?} options={asides:?}",
+                in_way.len()
+            );
+            for grip in &h.holds {
+                if let Ok(feet) = stands_on(tree, c, ground, grip.body) {
+                    let local = slot
+                        .position
+                        .plus(slot.orientation.rotate(grip.middle()).unwrap())
+                        .unwrap();
+                    let start = at.plus(q.rotate(local).unwrap()).unwrap();
+                    let far = asides
+                        .iter()
+                        .map(|d| {
+                            (i128::from(start.x - feet.x + d[0]).pow(2)
+                                + i128::from(start.z - feet.z + d[1]).pow(2))
+                            .isqrt()
+                        })
+                        .collect::<Vec<_>>();
+                    eprintln!(
+                        "RETURN-POSE {} start={start:?} feet={feet:?} d={far:?}",
+                        grip.grip
+                    );
+                }
+            }
+        }
         places.extend(asides.into_iter().map(Some));
         let now = by.0;
         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();
