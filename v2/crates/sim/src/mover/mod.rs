@@ -162,6 +162,50 @@ pub struct Surface {
     cut: Arc<Cut>,
 }
 
+type WalkTriangle = ((i64, i64), [[i128; 2]; 3]);
+
+/// A bounded record of the ground tested by [`Surface::holds`]. The weak handle permits
+/// a fast identity check without keeping the old terrain, pieces or cells alive.
+#[derive(Default)]
+pub struct WalkPatch {
+    cut: std::sync::Weak<Cut>,
+    area: Option<[i64; 4]>,
+    triangles: Vec<WalkTriangle>,
+}
+
+impl WalkPatch {
+    /// Extend the closed rectangle (µm, xz low then high) only if every earlier read
+    /// still agrees. A different triangulation can force a new search. The cell matters
+    /// at a boundary. Heights and links play no part in [`Surface::holds`].
+    pub fn observe(&mut self, now: &Surface, mut area: [i64; 4]) -> bool {
+        if let Some(old) = self.area {
+            if self.cut.as_ptr() != Arc::as_ptr(&now.cut) {
+                let Some(current) = now.walk_triangles(old) else {
+                    return false;
+                };
+                if self.triangles != current {
+                    return false;
+                }
+                self.cut = Arc::downgrade(&now.cut);
+            }
+            for i in 0..2 {
+                area[i] = area[i].min(old[i]);
+                area[i + 2] = area[i + 2].max(old[i + 2]);
+            }
+            if old == area {
+                return true;
+            }
+        }
+        let Some(current) = now.walk_triangles(area) else {
+            return false;
+        };
+        self.triangles = current;
+        self.cut = Arc::downgrade(&now.cut);
+        self.area = Some(area);
+        true
+    }
+}
+
 /// A surface's pieces as cut, with what the mover finds in them. Each piece and each cell's list is shared on its own,
 /// so a copy of the cut is a list of handles: a cut again writes only the pieces and cells it changes.
 #[derive(Clone)]
@@ -524,37 +568,34 @@ impl Surface {
         (0..3).all(|k| orient(v[k], v[(k + 1) % 3], p) >= 0)
     }
 
-    /// A sufficient test for equal [`Self::holds`] on a closed rectangle (µm, xz low then high).
-    /// Compare exactly what that predicate uses, including cell membership at an edge. A different
-    /// triangulation of the same floor may require another search. Heights and links play no part.
-    pub fn same_holds_in(&self, other: &Self, area: [i64; 4]) -> bool {
-        if Arc::ptr_eq(&self.cut, &other.cut) {
-            return true;
-        }
+    fn walk_triangles(&self, area: [i64; 4]) -> Option<Vec<WalkTriangle>> {
         let lo = |i: usize| cell(area[i].into());
         let hi = |i: usize| cell(area[i + 2].into());
-        // A long walk can cross many cells. Decline an expensive proof.
         if (0..2).any(|i| hi(i) - lo(i) > 8) {
-            return false;
+            return None;
         }
-        let triangles = |s: &Self, at| {
-            let mut list = Vec::new();
-            for &k in s.cut.cells.get(&at).into_iter().flat_map(|ks| ks.iter()) {
-                for (v, ..) in &s.cut.pieces[k as usize].tris {
-                    if (0..2).all(|i| {
-                        v.iter().any(|p| p[i] >= i128::from(area[i]))
-                            && v.iter().any(|p| p[i] <= i128::from(area[i + 2]))
-                    }) {
-                        list.push(*v);
+        let mut list = Vec::new();
+        for x in lo(0)..=hi(0) {
+            for z in lo(1)..=hi(1) {
+                let at = (x, z);
+                for &k in self.cut.cells.get(&at).into_iter().flat_map(|ks| ks.iter()) {
+                    for (v, ..) in &self.cut.pieces[k as usize].tris {
+                        if (0..2).all(|i| {
+                            v.iter().any(|p| p[i] >= i128::from(area[i]))
+                                && v.iter().any(|p| p[i] <= i128::from(area[i + 2]))
+                        }) {
+                            if list.len() == 1024 {
+                                return None;
+                            }
+                            list.push((at, *v));
+                        }
                     }
                 }
             }
-            list.sort_unstable();
-            list.dedup();
-            list
-        };
-        (lo(0)..=hi(0))
-            .all(|x| (lo(1)..=hi(1)).all(|z| triangles(self, (x, z)) == triangles(other, (x, z))))
+        }
+        list.sort_unstable();
+        list.dedup();
+        Some(list)
     }
 
     /// Whether `p` (µm, x and z) lies in a triangle of more than no area, its edges included, found through the

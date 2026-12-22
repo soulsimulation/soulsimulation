@@ -5,12 +5,12 @@
 
 use super::*;
 use replica::kinds::sizes::Size;
-use sim::mover::Surface;
+use sim::mover::{Surface, WalkPatch};
 use std::cell::Cell;
 
 type Area = [i64; 4];
 type FrameState = (Option<Id>, Option<u64>, Option<replica::tree::Place>);
-type Obstacle = (Id, bool, usize, Vec<BoxAt>);
+type Obstacle = (Id, bool, usize, BoxAt);
 type BoxAt = ([[i64; 2]; 4], [i64; 2]);
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -156,15 +156,41 @@ impl Current<'_, '_> {
     }
 }
 
-// Retain the cut by shared handle. No surface or tree is rebuilt for a search.
+// Never accept a prefix. In a dense scene finish the scan normally without keeping
+// its result. On growth, prove the entire previous area before taking the union.
+const MAX_BOXES: usize = 1024;
+
+fn extend<T: Copy + PartialEq, I: Iterator<Item = T>>(
+    old: &mut Vec<T>,
+    region: &mut Region,
+    next: Region,
+    now: impl Fn(Area) -> I,
+) -> bool {
+    if let Some(b) = region.0
+        && now(b).ne(old.iter().copied())
+    {
+        return false;
+    }
+    let before = region.0;
+    region.merge(next);
+    if before != region.0 {
+        *old = now(region.0.unwrap()).take(MAX_BOXES + 1).collect();
+        if old.len() > MAX_BOXES {
+            return false;
+        }
+    }
+    true
+}
+
 #[derive(Default)]
 pub(super) struct Evidence {
     request: Option<Request>,
     area: Areas,
-    surfaces: Vec<(Size, Surface)>,
-    fixed: Option<Fixed>,
-    installed: Option<Fixed>,
-    things: Option<Vec<Obstacle>>,
+    surfaces: Vec<(Size, WalkPatch)>,
+    bearing: Vec<BoxAt>,
+    sweep: Vec<BoxAt>,
+    installed: Vec<BoxAt>,
+    things: Vec<Obstacle>,
     site_boxes: Option<Vec<BoxAt>>,
     mixed: bool,
 }
@@ -180,7 +206,10 @@ impl std::fmt::Debug for Evidence {
 
 impl Evidence {
     pub fn invalidate(&mut self) {
-        self.mixed = true;
+        *self = Self {
+            mixed: true,
+            ..Self::default()
+        };
     }
 
     pub fn finish(&mut self, c: &Current<'_, '_>, same_pose: bool) {
@@ -189,14 +218,10 @@ impl Evidence {
             return;
         }
         if area.uncertain || !same_pose || !self.agrees(c, area) {
-            self.mixed = true;
+            self.invalidate();
             return;
         }
         self.area.ground.merge(area.ground);
-        self.area.installed.merge(area.installed);
-        self.area.sweep.merge(area.sweep);
-        self.area.bearing.merge(area.bearing);
-        self.area.loose.merge(area.loose);
         self.area.site_boxes |= area.site_boxes;
     }
 
@@ -210,32 +235,38 @@ impl Evidence {
             return false;
         }
         if let Some(b) = a.ground.0 {
-            for &(size, _) in &c.request.sizes {
+            for (i, &(size, _)) in c.request.sizes.iter().enumerate() {
                 let Some(size) = size else {
                     return false;
                 };
+                if c.request.sizes[..i].iter().any(|(s, _)| *s == Some(size)) {
+                    continue;
+                }
                 let Some(now) = (w.surface)(size) else {
                     return false;
                 };
-                if let Some((_, old)) = self.surfaces.iter().find(|(k, _)| *k == size) {
-                    if !old.same_holds_in(now, b) {
-                        return false;
+                let patch = match self.surfaces.iter_mut().find(|(k, _)| *k == size) {
+                    Some((_, old)) => old,
+                    None => {
+                        self.surfaces.push((size, WalkPatch::default()));
+                        &mut self.surfaces.last_mut().unwrap().1
                     }
-                } else {
-                    self.surfaces.push((size, now.clone()));
+                };
+                if !patch.observe(now, b) {
+                    return false;
                 }
             }
         }
-        if let Some(b) = a.installed.0 {
+        if a.installed.0.is_some() {
             let Some(now) = (w.installed)(c.tree) else {
                 return false;
             };
-            if self
-                .installed
-                .get_or_insert_with(|| now.clone())
-                .in_cells(b)
-                .ne(now.in_cells(b))
-            {
+            if !extend(
+                &mut self.installed,
+                &mut self.area.installed,
+                a.installed,
+                |b| now.in_cells(b),
+            ) {
                 return false;
             }
         }
@@ -243,74 +274,67 @@ impl Evidence {
             let Some(now) = (w.fixed)(c.tree) else {
                 return false;
             };
-            let old = self.fixed.get_or_insert_with(|| now.clone());
-            if let Some(b) = a.bearing.0
-                && old.in_cells(b).ne(now.in_cells(b))
+            if a.bearing.0.is_some()
+                && !extend(&mut self.bearing, &mut self.area.bearing, a.bearing, |b| {
+                    now.in_cells(b)
+                })
             {
                 return false;
             }
-            if let Some(b) = a.sweep.0
-                && old
-                    .seen_from(w.floor)
-                    .in_cells(b)
-                    .ne(now.seen_from(w.floor).in_cells(b))
-            {
-                return false;
+            if a.sweep.0.is_some() {
+                let floor = now.seen_from(w.floor);
+                if !extend(&mut self.sweep, &mut self.area.sweep, a.sweep, |b| {
+                    floor.in_cells(b)
+                }) {
+                    return false;
+                }
             }
         }
         if a.site_boxes {
             let Some(now) = (c.site_boxes)() else {
                 return false;
             };
-            if *self.site_boxes.get_or_insert_with(|| now.clone()) != now {
+            if now.len() > MAX_BOXES || *self.site_boxes.get_or_insert_with(|| now.clone()) != now {
                 return false;
             }
         }
-        if let Some(b) = a.loose.0 {
-            // Save full object identity and classification. A change outside the walk can
-            // still make a multi-box object movable or fill its first slot.
+        if a.loose.0.is_some() {
+            // A change outside the walk can still make a multi-box object movable or fill its first slot.
             let current = (c.things)();
-            let old = self.things.get_or_insert_with(|| {
-                current
-                    .iter()
-                    .map(|t| {
-                        (
-                            t.id,
-                            t.loose,
-                            filled(c.tree, t.id),
-                            t.boxes
-                                .quads
-                                .iter()
-                                .copied()
-                                .zip(t.boxes.heights.iter().copied())
-                                .collect(),
-                        )
-                    })
-                    .collect()
+            return extend(&mut self.things, &mut self.area.loose, a.loose, |b| {
+                current.iter().flat_map(move |t| {
+                    t.boxes
+                        .quads
+                        .iter()
+                        .copied()
+                        .zip(t.boxes.heights.iter().copied())
+                        .filter(move |(q, _)| {
+                            (0..2).all(|i| {
+                                q.iter().any(|p| p[i] >= b[i]) && q.iter().any(|p| p[i] <= b[i + 2])
+                            })
+                        })
+                        .map(move |v| (t.id, t.loose, filled(c.tree, t.id), v))
+                })
             });
-            let meets = |(q, _): &BoxAt| {
-                (0..2).all(|i| q.iter().any(|p| p[i] >= b[i]) && q.iter().any(|p| p[i] <= b[i + 2]))
-            };
-            let before = old.iter().flat_map(|(id, loose, n, boxes)| {
-                boxes
-                    .iter()
-                    .copied()
-                    .filter(meets)
-                    .map(move |v| (*id, *loose, *n, v))
-            });
-            let after = current.iter().flat_map(|t| {
-                t.boxes
-                    .quads
-                    .iter()
-                    .copied()
-                    .zip(t.boxes.heights.iter().copied())
-                    .filter(meets)
-                    .map(move |v| (t.id, t.loose, filled(c.tree, t.id), v))
-            });
-            if before.ne(after) {
-                return false;
-            }
         }
         true
     }
+}
+
+#[test]
+fn i9342_extension_preserves_the_old_reads_or_abandons_reuse() {
+    let mut items = Vec::new();
+    let mut area = Region::default();
+    let left = Region(Some([-1, 0, 0, 0]));
+    let right = Region(Some([1, 0, 2, 0]));
+    assert!(extend(&mut items, &mut area, left, |b| b[0]..=b[2]));
+    assert!(!extend(&mut items, &mut area, right, |b| 0..=b[2]));
+    assert!(extend(&mut items, &mut area, right, |b| b[0]..=b[2]));
+    assert_eq!(items, [-1, 0, 1, 2]);
+    assert!(!extend(
+        &mut items,
+        &mut area,
+        Region(Some([2, 0, MAX_BOXES as i64, 0])),
+        |b| b[0]..=b[2]
+    ));
 }
