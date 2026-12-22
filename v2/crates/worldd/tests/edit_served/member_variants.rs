@@ -805,7 +805,8 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             .map(|m| (m.body, (m.soul, m.intent)))
             .collect::<BTreeMap<_, _>>()
     };
-    let mut leaving_crew: Option<(Id, grips::Holds, BTreeMap<Id, (Id, Id)>)> = None;
+    type OriginalJoins = BTreeMap<Id, (Id, Id)>;
+    let mut leaving_crew: Option<(Id, grips::Holds, OriginalJoins)> = None;
     let mut samples = 0;
     let mut released = None;
     let mut wants_change = v.change;
