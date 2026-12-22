@@ -2193,6 +2193,51 @@ fn i9354_a_spare_side_goes_and_the_two_ends_carry_on() {
     departure_rows(&c.w, crew, first, leaver, true);
 }
 
+/// Re-form the crew after the clock released its load. Neither leaving
+/// the old activity nor replaying it may erase the next lift's grips.
+#[test]
+fn i9364_the_same_people_can_take_the_same_load_again_after_a_restart() {
+    let mut c = Case::new("grip-again");
+    let first = c.crew("crate", p(0, 8 * M), &crate_entry());
+    let by = body_of(&c.w, c.w.souls[0]);
+    let start = logged(&c.w).len();
+    assert_eq!(
+        c.hands[0]
+            .act("activity:leave", first, BTreeMap::new())
+            .kind,
+        1
+    );
+    c.walk(0, p(-3 * M, 10 * M));
+    c.settle();
+    departure_rows(&c.w, first, start, by, true);
+    assert_eq!(
+        c.hands[1]
+            .act("activity:leave", first, BTreeMap::new())
+            .kind,
+        1
+    );
+    assert!(copy_lacks(&c.w, first));
+    let (parent, _, rest) = where_is(&c.w, c.nodes["crate"]);
+    assert_eq!(parent, Some(c.w.ground));
+    c.restart();
+    let next = c.crew("crate", rest, &crate_entry());
+    assert_ne!(first, next);
+    let (copy, _) = served_copy(&c.w);
+    let held = worldd::engine::holds_on(copy.tree(), next).unwrap();
+    assert_eq!(held.holds.len(), 2);
+    for i in 0..2 {
+        let body = body_of(&c.w, c.w.souls[i]);
+        let h = sim::slots::hands::on_load(copy.tree(), body).unwrap();
+        assert_eq!((h.activity, h.load), (next, c.nodes["crate"]));
+        assert!(held.of(body).is_some());
+    }
+    assert_eq!(c.set_down(next).kind, 1);
+    let (copy, _) = served_copy(&c.w);
+    let released = worldd::engine::holds_on(copy.tree(), next).unwrap();
+    assert_eq!(released.phase, sim::activity::carry::grips::RELEASED);
+    assert_eq!(released.holds, held.holds);
+}
+
 fn rail_entry() -> json::Value {
     json::parse(
         r#"{

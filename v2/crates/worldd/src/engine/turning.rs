@@ -712,7 +712,7 @@ pub(crate) mod support_tests {
     }
 
     /// The carry: two roles, front and back, each holding its body's legs.
-    fn carry_kind() -> ActivityKind {
+    fn carry_kind(receiver: bool) -> ActivityKind {
         let role = |r: &str| {
             Value::Map(BTreeMap::from([
                 (1, Value::Text(n(r))),
@@ -726,15 +726,17 @@ pub(crate) mod support_tests {
                 ),
             ]))
         };
+        let mut roles = vec![role("souls:carry-front"), role("souls:carry-back")];
+        if receiver {
+            roles.push(role("souls:receiver"));
+        }
         ActivityKind::from_value(&Value::Map(BTreeMap::from([
             (1, Value::Text(n(ACTIVITY))),
             (2, Value::Uint(1)),
-            (
-                3,
-                Value::Array(vec![role("souls:carry-front"), role("souls:carry-back")]),
-            ),
+            (3, Value::Array(roles)),
             (4, Value::Uint(60_000_000)),
             (5, Value::Uint(400_000)),
+            (6, Value::Uint(if receiver { 3 } else { 2 })),
         ])))
         .expect("the carry kind")
     }
@@ -782,7 +784,7 @@ pub(crate) mod support_tests {
         reach: i64,
         hover_mm: i64,
     ) -> (Engine, Tree, Controller, Act) {
-        shifted_fixture(stranger, reach, hover_mm, 0)
+        shifted_fixture(stranger, reach, hover_mm, 0, false)
     }
 
     fn shifted_fixture(
@@ -790,6 +792,7 @@ pub(crate) mod support_tests {
         reach: i64,
         hover_mm: i64,
         z: i64,
+        receiver: bool,
     ) -> (Engine, Tree, Controller, Act) {
         let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
         let (mut tree, mut rules, ground, root) =
@@ -907,7 +910,7 @@ pub(crate) mod support_tests {
         let mut engine = Engine::new(
             header.clone(),
             rules.clone(),
-            vec![carry_kind()],
+            vec![carry_kind(receiver)],
             Scope([0x72; 16]),
         );
         let ask = |who: usize, intent| Ask {
@@ -926,7 +929,14 @@ pub(crate) mod support_tests {
                 ground,
             )
             .unwrap();
-        for (who, role) in ["souls:carry-front", "souls:carry-back"].iter().enumerate() {
+        let mut roles = vec!["souls:carry-front", "souls:carry-back"];
+        if receiver {
+            engine
+                .activities
+                .set_apart([n("souls:receiver")].into_iter().collect());
+            roles.push("souls:receiver");
+        }
+        for (who, role) in roles.iter().enumerate() {
             engine
                 .activities
                 .join(
@@ -956,7 +966,7 @@ pub(crate) mod support_tests {
             .step(&mut tree, 5_000_000, feet[0], feet[1], &Fixed::new(vec![]))
             .unwrap();
         let held = carry.load.held().unwrap();
-        let holds = Holds {
+        let mut holds = Holds {
             load: board,
             phase: sim::activity::carry::grips::CARRY.into(),
             since: 0,
@@ -977,6 +987,16 @@ pub(crate) mod support_tests {
                 })
                 .collect(),
         };
+        if receiver {
+            // As during a hand-up: both regular members remain, but the
+            // receiver now holds one of the two grips.
+            holds.holds[1] = Hold {
+                body: bodies[2],
+                grip: "side".into(),
+                at: Vec3::ZERO,
+                hands: [Vec3::ZERO; 2],
+            };
+        }
         engine.activities.next = tree.next();
         engine
             .activities
@@ -1006,16 +1026,22 @@ pub(crate) mod support_tests {
         Id::new(Scope([0x73; 16]), n).unwrap()
     }
 
+    fn with_receiver() -> (Engine, Tree, Controller, Act) {
+        let pair = shifted_fixture(Some(Vec3::new(0, 0, 500_000)), 400_000, 0, 0, true);
+        let key = pair.3.target.unwrap();
+        assert_eq!(pair.0.activities.members(key).unwrap().len(), 2);
+        assert_eq!(pair.0.activities.everyone(key).unwrap().len(), 3);
+        pair
+    }
+
     /// A member who joined apart can still have a hand on the load.
-    /// A namesake, a different load and a repeated departure cannot take it.
+    /// A different Soul, body or load cannot take it.
     #[test]
     fn i9364_a_departure_requires_the_actual_member_and_bearer() {
-        let (mut e, mut tree, _, act) = fixture(None, 400_000);
+        let (mut e, mut tree, _, act) = with_receiver();
         let key = act.target.unwrap();
-        let m = e.activities.everyone(key).unwrap()[1].clone();
-        e.activities
-            .set_apart([m.role.clone()].into_iter().collect());
-        assert_eq!(e.activities.members(key).unwrap().len(), 1);
+        let m = e.activities.everyone(key).unwrap()[2].clone();
+        let spare = e.activities.everyone(key).unwrap()[1].clone();
         let before = super::super::holds_on(&tree, key).unwrap();
         let ask = Ask {
             soul: m.soul,
@@ -1023,6 +1049,16 @@ pub(crate) mod support_tests {
             at: 6_000_000,
         };
         let untouched = (tree.next(), e.activities.stream.len());
+        e.departing_grip(
+            &mut tree,
+            key,
+            spare.body,
+            Ask {
+                soul: spare.soul,
+                ..ask
+            },
+        )
+        .unwrap();
         e.departing_grip(
             &mut tree,
             key,
@@ -1057,13 +1093,13 @@ pub(crate) mod support_tests {
 
     #[test]
     fn i9364_a_client_away_keeps_its_body_and_only_the_other_grip_survives() {
-        let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+        let (mut e, mut tree, mut c, act) = with_receiver();
         let key = act.target.unwrap();
-        let m = e.activities.everyone(key).unwrap()[1].clone();
+        let m = e.activities.everyone(key).unwrap()[2].clone();
         let initial = super::super::holds_on(&tree, key).unwrap();
         assert!(e.gone_one(&mut tree, &mut c, m.soul, 5_000_000, 6_000_000));
         assert!(c.body(m.body).is_some());
-        assert_eq!(e.activities.everyone(key).unwrap().len(), 1);
+        assert_eq!(e.activities.everyone(key).unwrap().len(), 2);
         let g = super::super::holds_on(&tree, key).unwrap();
         assert_eq!(g.phase, sim::activity::carry::grips::CARRY);
         assert_eq!(g.since, 6_000_000);
@@ -1117,7 +1153,7 @@ pub(crate) mod support_tests {
         use Response8442::*;
         const DT: i64 = 50_000;
         let crew_z = if entrance { 41_325_000 } else { 40_950_000 };
-        let (mut e, mut tree, mut c, act) = shifted_fixture(None, 400_000, 0, crew_z);
+        let (mut e, mut tree, mut c, act) = shifted_fixture(None, 400_000, 0, crew_z, false);
         let key = act.target.unwrap();
         let ground = e.carries[&key].ground;
         let doors = sim::links::Doors::new(e.header.clone(), e.rules.clone(), tree.next());
