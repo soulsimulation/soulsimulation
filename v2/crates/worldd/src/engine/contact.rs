@@ -222,6 +222,14 @@ mod tests {
         carry.load.half = Vec3::new(1_200_000, 20_000, 100_000);
         carry.held = Some((Vec3::ZERO, Quat::IDENTITY));
         carry.load = carry.load.held_at(Vec3::ZERO, Quat::IDENTITY).unwrap();
+        let &(_,point,rot)=carry.track.last().unwrap();
+        let start=(point,rot);
+        eprintln!("CASE {:?} {:?} lift={} staged={} joined={} boxes={:?} place={:?}",start,g,carry.hoist.is_some(),carry.staged.is_some(),steps::member_parent(&tree,key).is_some(),boxes(&tree,&carry,start),tree.node(tree.handle(carry.board).unwrap()).unwrap().place());
+        for who in [a,b] {
+            let mut one=g.clone();
+            one.holds.retain(|g|g.body==who);
+            eprintln!("CASE hand {} assignment={} standing={} seen={} bind={} member={} build={:?} real={:?} input={:?}",who.counter(),e.offset_holder(&tree,&c,&carry,&one,start).is_some(),standing(&c,who,carry.ground).is_some(),e.activities.holder(who)==Some(key),sim::slots::hands::on_load(&tree,who).is_some(),e.activities.everyone(key).unwrap().iter().any(|m|m.body==who),c.build(who),c.body(who),c.input(who).map(|i|i.stance));
+        }
         let pair = Contacts::at_leave(&e, &tree, &c, &carry, a).unwrap();
         assert!(Contacts::at_leave(&e, &tree, &c, &carry, other).is_none());
         g.holds.remove(0);
