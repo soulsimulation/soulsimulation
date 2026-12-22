@@ -87,9 +87,8 @@ fn a_set_down_refused_for_a_body_is_the_builds_wait_until_the_body_goes() {
 fn i9366_the_other_build_and_its_member_see_the_refusal() {
     let clear = waits("member-wait-clear-second", None);
     for tag in [
-        "member-wait-fixed-refused-second",
-        "member-wait-fixed-refused-second-busy",
-        "member-wait-fixed-refused-second-proposer",
+        "member-wait-fixed-refused-second-edge",
+        "member-wait-fixed-refused-second-inner",
     ] {
         waits(tag, Some((Blocker::Fixed, clear)));
     }
@@ -1576,7 +1575,12 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                         let got = stranger_hand.act("activity:join", parent, BTreeMap::new());
                         assert_eq!(got.kind, 1, "{got:?}");
                     }
-                    let off = 250_000 * (z - beside.expect("the thing's place").z).signum();
+                    let edge = if tag.ends_with("-edge") {
+                        295_000
+                    } else {
+                        275_000
+                    };
+                    let off = edge * (z - beside.expect("the thing's place").z).signum();
                     stranger_hand.walk_to(w.ground, Vec3::new(x, 0, z + off));
                     let got = socket_end(&mut stranger_hand.s);
                     assert_eq!(got.kind, 1, "the stranger's walk: {got:?}");
