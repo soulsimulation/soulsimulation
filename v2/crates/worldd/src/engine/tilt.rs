@@ -34,13 +34,15 @@ struct ReturnLeg {
 }
 
 pub(crate) type Turns = BTreeMap<Id, Turn>;
+pub(crate) type Notices = BTreeMap<Id, Id>;
+pub(crate) const MISSING: &str = "carry.lift-source-missing";
 
 fn time(v: &Value) -> Option<Micros> {
     let Value::Uint(t) = v else { return None };
     Micros::try_from(*t).ok()
 }
 
-pub(crate) fn stored(turns: &Turns) -> Value {
+pub(crate) fn stored(turns: &Turns, notices: &Notices) -> Value {
     let rows = turns
         .values()
         .map(|t| {
@@ -68,12 +70,20 @@ pub(crate) fn stored(turns: &Turns) -> Value {
             ])
         })
         .collect();
-    Value::Array(vec![Value::Uint(1), Value::Array(rows)])
+    let stops = notices
+        .iter()
+        .map(|(crew, board)| Value::Array(vec![crew.to_value(), board.to_value()]))
+        .collect();
+    Value::Array(vec![
+        Value::Uint(1),
+        Value::Array(rows),
+        Value::Array(stops),
+    ])
 }
 
-pub(crate) fn read(v: &Value) -> Option<Turns> {
+pub(crate) fn read(v: &Value) -> Option<(Turns, Notices)> {
     let Value::Array(fields) = v else { return None };
-    let [Value::Uint(1), Value::Array(rows)] = fields.as_slice() else {
+    let [Value::Uint(1), Value::Array(rows), Value::Array(stops)] = fields.as_slice() else {
         return None;
     };
     let mut out = Turns::new();
@@ -145,7 +155,20 @@ pub(crate) fn read(v: &Value) -> Option<Turns> {
             return None;
         }
     }
-    Some(out)
+    let mut notices = Notices::new();
+    for v in stops {
+        let Value::Array(a) = v else { return None };
+        let [crew, board] = a.as_slice() else {
+            return None;
+        };
+        if notices
+            .insert(read_id(crew).ok()?, read_id(board).ok()?)
+            .is_some()
+        {
+            return None;
+        }
+    }
+    Some((out, notices))
 }
 
 /// Read before applying the transfer. No state changes on a rejected part.
@@ -252,13 +275,10 @@ pub(crate) fn admissions(tree: &Tree, effects: &[Effect]) -> Vec<Turn> {
 
 /// Advance only with written samples. Never let the original lay of an
 /// earlier pickup survive the end of the track or a transfer out.
-pub(crate) fn advance(active: &mut Turns, effects: &[Effect]) {
-    if active.is_empty() {
-        return;
-    }
+pub(crate) fn advance(active: &mut Turns, notices: &mut Notices, effects: &[Effect]) {
     for e in effects {
         match &e.body {
-            Body::Changes(cs) => {
+            Body::Changes(cs) if !active.is_empty() => {
                 for c in cs {
                     if let Change::Motion(m) = &c.change
                         && let Some(t) = active.get_mut(&m.node)
@@ -269,17 +289,29 @@ pub(crate) fn advance(active: &mut Turns, effects: &[Effect]) {
                 }
             }
             Body::Transfer(TransferRec::Leave { node, pose, .. }) => {
+                notices.retain(|_, b| *b != *node);
                 active.retain(|_, t| t.board != *node || t.slot.frame == pose.frame)
             }
             _ => {}
         }
         for ev in e.events.iter().flatten() {
+            if ev.name.as_str() == "souls:set-down-waiting"
+                && let Some(Value::Bytes(reason)) = ev.fields.get(&3)
+                && reason.as_slice() == MISSING.as_bytes()
+                && let (Some(a), Some(b)) = (
+                    ev.fields.get(&1).and_then(|v| read_id(v).ok()),
+                    ev.fields.get(&2).and_then(|v| read_id(v).ok()),
+                )
+            {
+                notices.insert(a, b);
+            }
             if ev.name.as_str() != "souls:carry-track" {
                 continue;
             }
             let Some(id) = ev.fields.get(&1).and_then(|v| read_id(v).ok()) else {
                 continue;
             };
+            notices.remove(&id);
             let Some(t) = active.get_mut(&id) else {
                 continue;
             };

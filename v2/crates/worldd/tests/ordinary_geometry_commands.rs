@@ -1645,3 +1645,123 @@ fn i9359_legacy_interrupted_lifts_return_to_their_original_lay() {
         }
     }
 }
+
+#[test]
+fn i9359_a_stale_interrupted_turn_never_moves_the_load() {
+    for returning in [false, true] {
+        for fault in 0..if returning { 8 } else { 7 } {
+            let mut w = World::new(&UPRIGHT);
+            w.record_lifts = true;
+            let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../.local")
+                .join(format!(
+                    "i9359-stale-{}-{returning}-{fault}",
+                    std::process::id()
+                ));
+            w.act(
+                0,
+                Verb::Lift,
+                w.crew,
+                BTreeMap::from([(1, id(3).to_value())]),
+                "lift",
+            )
+            .unwrap();
+            w.tick(455_000);
+            if returning {
+                let cut = dir.join("cut");
+                w.checkpoint(&cut);
+                w.restart(&cut, None);
+                for _ in 0..4 {
+                    w.tick(w.now + 50_000);
+                }
+            }
+            let Value::Map(mut fields) = replica::encode::decode(&w.lifts.seed()).unwrap().value
+            else {
+                panic!()
+            };
+            let Value::Array(ext) = fields.get_mut(&11).unwrap() else {
+                panic!()
+            };
+            let Value::Array(rows) = &mut ext[1] else {
+                panic!()
+            };
+            let Value::Array(row) = &mut rows[0] else {
+                panic!()
+            };
+            let shift = |v: &mut Value| {
+                let mut p = Pose::from_value(v).unwrap();
+                p.position.x += 1;
+                *v = p.to_value();
+            };
+            match fault {
+                0 => row[2] = id(99).to_value(),
+                1 => {
+                    let Value::Map(g) = &mut row[11] else {
+                        panic!()
+                    };
+                    g.insert(3, label("souls:released"));
+                }
+                2 => shift(&mut row[5]),
+                3 => row[7] = row[9].clone(),
+                4 => shift(&mut row[9]),
+                5 => {
+                    let mut p = Pose::from_value(&row[9]).unwrap();
+                    p.support = Support::Surface {
+                        surface: id(1),
+                        height: 1,
+                    };
+                    row[9] = p.to_value();
+                }
+                6 => {
+                    let Value::Uint(t) = row[8] else { panic!() };
+                    row[8] = Value::Uint(t + 1);
+                }
+                _ => {
+                    let Value::Array(leg) = &mut row[12] else {
+                        panic!()
+                    };
+                    shift(&mut leg[1]);
+                }
+            }
+            let got = LiftHistory::read(&encode(&Value::Map(fields)).unwrap());
+            if fault < 2 {
+                assert!(got.is_err());
+                continue;
+            }
+            w.lifts = got.unwrap();
+            let count = w.records.len();
+            let place = |w: &World, key| {
+                w.tree
+                    .node(w.tree.handle(key).unwrap())
+                    .unwrap()
+                    .place()
+                    .unwrap()
+            };
+            let poses = (place(&w, w.crew), place(&w, id(3)));
+            for n in 0..2 {
+                let path = dir.join(n.to_string());
+                w.checkpoint(&path);
+                w.restart(&path, None);
+                for _ in 0..20 {
+                    w.tick(w.now + 50_000);
+                    assert_eq!(
+                        poses,
+                        (place(&w, w.crew), place(&w, id(3))),
+                        "fault {fault} returning {returning}"
+                    );
+                }
+                let waits = w.records[count..]
+                    .iter()
+                    .flat_map(|bytes| Part::read(bytes).unwrap().effects)
+                    .flat_map(|e| e.events.unwrap_or_default())
+                    .filter(|ev| {
+                        ev.name.as_str() == "souls:set-down-waiting"
+                            && ev.fields.get(&3)
+                                == Some(&Value::Bytes(b"carry.lift-source-missing".to_vec()))
+                    })
+                    .count();
+                assert_eq!(waits, 1, "fault {fault} returning {returning} restart {n}");
+            }
+        }
+    }
+}

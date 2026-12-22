@@ -908,7 +908,9 @@ pub struct Engine {
     joining: Option<Arc<Json>>,
     /// Loads found riding a carry at a restart, set down at the first tick (0.135 C3): (activity, load).
     riding: Vec<(Id, Id)>,
+    /// Interrupted lift origins and holds already announced for them.
     pub(crate) turn_origins: tilt::Turns,
+    pub(crate) turn_notices: tilt::Notices,
     /// How often each retiring holder's set-down has been checked again (0.135 A2): its maps go stale as its body goes.
     retried: BTreeMap<Id, u8>,
     /// When each crew's seating at a track's end was first found stale (FOR-FABLE 15), and how long it may wait.
@@ -3677,6 +3679,7 @@ impl Engine {
             fed_takes: BTreeMap::new(),
             riding: Vec::new(),
             turn_origins: tilt::Turns::new(),
+            turn_notices: tilt::Notices::new(),
             retried: BTreeMap::new(),
             seat_since: BTreeMap::new(),
             seat_wait: std::env::var("WORLDD_SEAT_WAIT_S")
@@ -7619,11 +7622,14 @@ impl Engine {
             // clearance decides which boxes can support it and where it can slide aside.
             let [_, x, _, z] = here.1.parts();
             let recorded = self.turn_origins.remove(&activity);
+            let announced = self.turn_notices.remove(&activity) == Some(load);
             if x != 0 || z != 0 {
                 let Some(h) =
                     self.interrupted_lift(tr, c, &carry, (here, floor), recorded.as_ref())
                 else {
-                    carry.hoist = Some(sim::activity::carry::Hoist::unverified(now, ground, here));
+                    carry.hoist = Some(sim::activity::carry::Hoist::unverified(
+                        now, ground, here, announced,
+                    ));
                     self.carries.insert(activity, carry);
                     continue;
                 };

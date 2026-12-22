@@ -368,10 +368,11 @@ pub struct Hoist {
 impl Hoist {
     /// A tilt without a verified lift source cannot be lowered or
     /// transferred. Keep its actual occupied pose for the crew.
-    pub fn unverified(now: Micros, ground: Id, at: (Vec3, Quat)) -> Self {
+    pub fn unverified(now: Micros, ground: Id, at: (Vec3, Quat), announced: bool) -> Self {
         Self {
             clock: LiftClock {
                 missing_origin: true,
+                announced,
                 ..Default::default()
             },
             phase: Phase::Release("souls:world-restarted"),

@@ -950,8 +950,8 @@ impl Carry {
                 ),
             );
         }
-        if !self.turns.0.is_empty() {
-            m.insert(11, tilt::stored(&self.turns.0));
+        if !self.turns.0.is_empty() || !self.turns.1.is_empty() {
+            m.insert(11, tilt::stored(&self.turns.0, &self.turns.1));
         }
         if !self.opened.is_empty() {
             m.insert(
@@ -1069,7 +1069,7 @@ impl Carry {
             }
         }
         if let Some(v) = m.get(&11) {
-            c.turns.0 = tilt::read(v).ok_or_else(|| {
+            (c.turns.0, c.turns.1) = tilt::read(v).ok_or_else(|| {
                 bad("the active lifts in field 11 are malformed or have an unknown version".into())
             })?;
         }
@@ -1088,7 +1088,7 @@ impl Carry {
 /// before it, just as the live clock does when committing the pickup.
 /// No part outside normal replay has to be read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct LiftHistory(tilt::Turns);
+pub struct LiftHistory(tilt::Turns, tilt::Notices);
 
 impl LiftHistory {
     /// Read a checkpoint seed, including older ones without this field.
@@ -1111,13 +1111,14 @@ impl LiftHistory {
         for t in tilt::admissions(tree, &part.effects) {
             self.0.insert(t.crew, t);
         }
-        tilt::advance(&mut self.0, &part.effects);
+        tilt::advance(&mut self.0, &mut self.1, &part.effects);
     }
 
     /// Supply the recorded admissions before Engine::restore validates
     /// them against the live slots, memberships, bodies and last poses.
     pub fn install(&self, e: &mut Engine) {
         e.turn_origins = self.0.clone();
+        e.turn_notices = self.1.clone();
     }
 }
 
@@ -11122,7 +11123,7 @@ impl Clock {
             }
         }
         at[5] = mark();
-        tilt::advance(&mut self.turns.0, &self.effects);
+        tilt::advance(&mut self.turns.0, &mut self.turns.1, &self.effects);
         remember_orders(&mut self.order_records, &self.effects);
         // #8354: the parts this tick's effects turned, which the page draws turning for a while after.
         self.forms.turned(self.replica.tree(), &self.effects, now);
