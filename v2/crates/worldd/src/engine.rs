@@ -860,6 +860,8 @@ pub struct Engine {
     pub(crate) lay_tries: BTreeMap<Id, LayTries>,
     /// #7793: by take-apart crew, its way to where its part is laid.
     pub(crate) lay_ways: BTreeMap<Id, LayWay>,
+    // A joined withdrawal's single approach to a rest while leave is pending.
+    leave_walks: BTreeMap<Id, steps::LeaveWalk>,
     /// The crews whose take is on its track into their hands (#5067): their holds are said in the phase `souls:lift`
     /// until the track ends (`souls:lifted`), then `souls:carry`, the part in their hands.
     take_lifting: BTreeSet<Id>,
@@ -3704,6 +3706,7 @@ impl Engine {
             told_walks: BTreeMap::new(),
             lay_tries: BTreeMap::new(),
             lay_ways: BTreeMap::new(),
+            leave_walks: BTreeMap::new(),
             joining: None,
             library: crate::moves::library().unwrap_or_else(|r| {
                 eprintln!("worldd: no moves for activities: {r}");
@@ -4883,6 +4886,11 @@ impl Engine {
                 {
                     self.keep_parked_leave(&mut tree, request, a, now)?;
                     return Ok(());
+                }
+                // #9340: the joined order still owns both hands until a
+                // withdrawal rests. Only the interrupted crew may move.
+                if self.withdrawal_leave(&tree, activity, a) {
+                    return self.holder_leave_step(live, c, slots, town, activity, a, None, now);
                 }
                 // 0.135 C3: a carrier's leave breaks the carry off; its load is set down where it is (a lift's track
                 // ended by name and gone back down, #5067). A side carrier's with the load's crew left does not (C5).

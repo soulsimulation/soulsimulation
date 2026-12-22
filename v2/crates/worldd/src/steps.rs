@@ -621,6 +621,15 @@ type Carried<'a> = (&'a Carry, &'a [Member], (Id, u64));
 
 type Place = (Id, Id, Id, Id, Vec3, Quat);
 
+/// A single short approach under the original joins. The parked leave,
+/// never a cached destination, is what authorizes it.
+pub(super) struct LeaveWalk {
+    intent: Id,
+    goal: Option<(Vec3, Vec3)>,
+    next: usize,
+    since: Micros,
+}
+
 /// How far beyond the room a carried part's way takes a Soul that left its crew steps clear of it (#9201), µm.
 const STEP_CLEAR_MORE: i64 = 300_000;
 /// How far that Soul stands off a place of the build and off the length of a loose part a crew may take next, µm:
@@ -1302,6 +1311,8 @@ impl Engine {
         self.told_walks.retain(|a, _| self.activities.started(*a));
         self.lay_tries.retain(|a, _| self.activities.started(*a));
         self.lay_ways.retain(|a, _| self.activities.started(*a));
+        self.leave_walks
+            .retain(|a, w| self.kept_leaves.contains(&w.intent) && self.carries.contains_key(a));
         self.joined_clearances.retain(|a, _| active(a));
         self.stations_off.retain(|a, _| active(a));
         self.routes_kept();
@@ -1352,8 +1363,40 @@ impl Engine {
                 (act.target == Some(activity) || owner == Some(activity))
                     && self.member(activity, act.body)
             };
-            if self.scope_leaving(&tree, activity)
-                || queued.iter().any(explicit)
+            if self.scope_leaving(&tree, activity) {
+                if self.member_takes_apart(&kind) {
+                    let pending = self.carries.keys().copied().find_map(|crew| {
+                        if member_parent(&tree, crew) != Some(activity) {
+                            return None;
+                        }
+                        [activity, crew].into_iter().find_map(|where_kept| {
+                            parked_leaves(&tree, where_kept)
+                                .ok()?
+                                .into_iter()
+                                .find(|ask| {
+                                    self.kept_leaves.contains(&ask.id)
+                                        && self.withdrawal_leave(&tree, crew, ask)
+                                })
+                                .map(|ask| (crew, ask.id))
+                        })
+                    });
+                    if let Some((crew, leave)) = pending {
+                        match self.withdrawal_rest(&tree, b, crew, leave, now, &busy, walking) {
+                            Ok(Some((m, ground, at, face))) => {
+                                todo.push((crew, m.body, m.soul, ground, at, face));
+                                joins.insert((crew, m.body), m.intent);
+                            }
+                            Ok(None) => (),
+                            Err(r) => {
+                                self.say_leave_wait(&mut tree, crew, leave, Some(&r), now);
+                                self.collect(None);
+                            }
+                        }
+                    }
+                }
+                continue;
+            }
+            if queued.iter().any(explicit)
                 || (members.len() > 1 && self.release_workers(&mut tree, b, activity, now, queued))
             {
                 continue;
@@ -4655,6 +4698,181 @@ impl Engine {
         } else {
             None
         }
+    }
+
+    /// A genuine member asking about this child or the build it joined.
+    /// Spare side carriers keep the ordinary transfer to the remaining crew.
+    pub(super) fn withdrawal_leave(&self, tree: &Tree, crew: Id, ask: &Act) -> bool {
+        let Some(parent) = member_parent(tree, crew) else {
+            return false;
+        };
+        (ask.target == Some(parent) || ask.target == Some(crew))
+            && self
+                .carries
+                .get(&crew)
+                .is_some_and(|k| side_goes_on(k, ask.body).is_none())
+            && self
+                .follower_join(tree, ask.body, ask.soul)
+                .is_some_and(|(a, _)| a == crew)
+            && self
+                .activities
+                .memberships()
+                .any(|(a, k, _)| a == parent && self.member_takes_apart(k))
+    }
+
+    /// #9340: try the ordinary straight set-down first. If that rest would
+    /// tip, find a nearby supported place and have the carriers walk there.
+    /// Nothing here releases a grip or completes the pending leave.
+    #[allow(clippy::too_many_arguments)]
+    fn withdrawal_rest(
+        &mut self,
+        tree: &Tree,
+        b: &mut crate::bodies::Bodies,
+        crew: Id,
+        leave: Id,
+        now: Micros,
+        busy: &impl Fn(Id, Id) -> bool,
+        walking: &BTreeSet<(Id, Id)>,
+    ) -> R<Option<(Member, Id, Vec3, Quat)>> {
+        let c = &b.runner.controller;
+        if self.working(c, crew, now) || self.kept.contains_key(&crew) {
+            return Ok(None);
+        }
+        let wait = || {
+            refusal(
+                "member.leave-held",
+                "the crew holds its part until it can reach a supported rest; next: clear the way and the ground below",
+            )
+        };
+        let members = self.activities.members(crew).ok_or_else(wait)?;
+        let m = members.first().ok_or_else(wait)?.clone();
+        let k = members.get(1).ok_or_else(wait)?;
+        if members.iter().any(|h| {
+            self.follower_join(tree, h.body, h.soul) != Some((crew, h.intent))
+                || c.carried(h.body)
+                || busy(crew, h.body)
+        }) {
+            return Err(wait());
+        }
+        let (ground, front) = stands(c, m.body)?;
+        let back = stands_on(tree, c, ground, k.body)?;
+        let state = self.leave_walks.entry(crew).or_insert(LeaveWalk {
+            intent: leave,
+            goal: None,
+            since: 0,
+            next: 0,
+        });
+        if state.intent != leave {
+            *state = LeaveWalk {
+                intent: leave,
+                goal: None,
+                since: 0,
+                next: 0,
+            };
+        }
+        let in_flight = walking.contains(&(crew, m.body));
+        if let Some((to, behind)) = state.goal {
+            let way = self
+                .lay_ways
+                .get(&crew)
+                .filter(|l| l.to == ([to.x, to.z], [behind.x, behind.z]));
+            if apart(front, to) <= skills::route::AT_SPOT {
+                state.goal = None;
+                state.since = 0;
+                self.lay_ways.remove(&crew);
+                if in_flight {
+                    return Ok(None);
+                }
+            } else if now - state.since >= LED_SAID
+                || way.is_none_or(|w| matches!(w.way, Some(Err(_))))
+            {
+                state.goal = None;
+                state.since = now;
+                self.lay_ways.remove(&crew);
+                return Err(wait());
+            } else if way.is_some_and(|w| w.way.is_some()) {
+                let axis = [to.x - behind.x, to.z - behind.z];
+                let face = sim::activity::carry::yaw_toward(axis)?;
+                let params = BTreeMap::from([(CREW_WALK, crew.to_value())]);
+                if let Some(r) = self.bound(tree, m.body, "carry:walk", Some(ground), &params) {
+                    return Err(r);
+                }
+                return Ok(Some((m, ground, to, face)));
+            } else {
+                return Ok(None);
+            }
+        }
+        if in_flight
+            || members.iter().any(|h| {
+                b.asking(h.body)
+                    || b.moving(h.body).is_some()
+                    || c.body(h.body).is_none_or(|p| p.linear != Vec3::ZERO)
+            })
+        {
+            return Err(wait());
+        }
+        if state.since != 0 && now - state.since < 1_000_000 {
+            return Ok(None);
+        }
+        let next = state.next;
+        state.since = now;
+        let act = at_member(&m, crew, Verb::SetDown, BTreeMap::new());
+        let refused = match self.act(
+            tree,
+            &mut b.runner.controller,
+            &mut b.slots,
+            &b.town,
+            &act,
+            now,
+        ) {
+            Ok(()) => {
+                self.leave_walks.remove(&crew);
+                return Ok(None);
+            }
+            Err(r)
+                if matches!(
+                    r.name,
+                    sim::activity::carry::UNBALANCED | replica::edit::BURIES
+                ) =>
+            {
+                r
+            }
+            Err(r) => return Err(r),
+        };
+        let carry = self.carries.get(&crew).ok_or_else(wait)?;
+        let c = &b.runner.controller;
+        let fixed = Fixed::of(tree, ground).map_err(|_| wait())?;
+        let points = self.slot_points();
+        let places = carry_room::PlacesNow {
+            points: &*points,
+            now,
+        };
+        let bodies = |q: &sim::activity::carry::Quad| {
+            under(c, tree, (ground, level_of(carry, None)), q, &[], places)
+        };
+        let rests = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
+            crate::setdown::landing_blockers(tree, (&self.entries, now), c, ground, q, band)
+                .is_ok_and(|v| v.is_empty())
+        };
+        let options = carry.clear_asides(None, &fixed, bodies, rests, PROBE_PLACES)?;
+        let Some([dx, dz]) = options.get(next).copied() else {
+            self.leave_walks.get_mut(&crew).unwrap().next = 0;
+            return Err(refused);
+        };
+        let offset = Vec3::new(dx, 0, dz);
+        let to = front.plus(offset).map_err(|_| wait())?;
+        let behind = back.plus(offset).map_err(|_| wait())?;
+        self.ask_lay_way(tree, c, crew, (front, back), (to, behind))?;
+        self.leave_walks.insert(
+            crew,
+            LeaveWalk {
+                intent: leave,
+                goal: Some((to, behind)),
+                next: next + 1,
+                since: now,
+            },
+        );
+        Err(wait())
     }
 
     fn scope_leaving(&self, tree: &Tree, parent: Id) -> bool {
