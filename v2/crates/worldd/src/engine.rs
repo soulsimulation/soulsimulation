@@ -7491,6 +7491,109 @@ impl Engine {
         from
     }
 
+    /// Restore this crew before a retirement or expired client can
+    /// remove its last member and the slot with it. Consume exactly
+    /// this rider. The first motion step still owns the others.
+    fn rider_before_departure(&mut self, tr: &mut Tree, c: &Controller, activity: Id, now: Micros) {
+        if let Some(i) = self.riding.iter().position(|(a, _)| *a == activity) {
+            let (_, load) = self.riding.remove(i);
+            self.resume_rider(tr, c, activity, load, now);
+        }
+    }
+
+    /// Recover from the actual slot and start the ordinary restart
+    /// release. This takes no motion sample.
+    fn resume_rider(&mut self, tr: &mut Tree, c: &Controller, activity: Id, load: Id, now: Micros) {
+        let found = tr.handle(activity).and_then(|h| tr.node(h)).and_then(|n| {
+            Some((
+                n.parent()?,
+                n.audience(),
+                n.place().map(|p| (p.position, p.orientation))?,
+            ))
+        });
+        let Some((ground, audience, here)) = found else {
+            return;
+        };
+        // #8784: a crew whose carry worked on a floor has its load set down there, from where the node is, said in
+        // that floor's frame: the floor its carry kept on its node, never guessed from where its members stand.
+        let kept = tr.handle(activity).and_then(|h| tr.node(h)).and_then(|n| {
+            match n.fields().get(&sim::activity::carry::F_FLOOR) {
+                Some(Value::Array(v)) => v.first().and_then(|v| read_id(v).ok()),
+                _ => None,
+            }
+        });
+        let (ground, here) = kept
+            .and_then(|f| {
+                let (_, x) = sim::activity::carry::node_frame(tr, activity, f)?;
+                let at = sim::activity::carry::back_onto(&x, here.0, here.1).ok()?;
+                Some((f, at))
+            })
+            .unwrap_or((ground, here));
+        let carry = Carry::new(
+            activity,
+            load,
+            ground,
+            audience,
+            self.header.clone(),
+            self.rules.clone(),
+        );
+        // #5067: a raise part way goes on down its own track until the part lies; never set down leaning.
+        let Some(mut carry) = self.raise_resumed(tr, activity, load, ground, here, carry, c, now)
+        else {
+            return;
+        };
+        // 0.135 C4: set down the way it is held, as its entry states it.
+        if let Some((l, at, held)) = tr.handle(load).and_then(|h| tr.node(h)).and_then(|n| {
+            let p = n.place()?;
+            Some((
+                self.loads.for_kind(n.kind().as_str())?,
+                p.position,
+                p.orientation,
+            ))
+        }) {
+            carry.load = l.held_at(at, held).unwrap_or(Load { turn: held, ..*l });
+        }
+        // #5067: from where the node is, down a set-down's track to rest on its carriers' floor (a lift cut off
+        // by the restart left the node between the floor and carrying height).
+        let floor = self
+            .activities
+            .members(activity)
+            .unwrap_or(&[])
+            .iter()
+            .filter_map(|m| c.body(m.body))
+            .find(|m| {
+                m.pose.frame.node == ground
+                    && m.pose.frame.slot.is_none()
+                    && matches!(m.pose.support, replica::pose::Support::Surface { .. })
+            })
+            .and_then(feet)
+            .map(|at| at.y);
+        // A restarted load can be partway through a lift or lowering. Its actual held
+        // clearance decides which boxes can support it and where it can slide aside.
+        if let Some(floor) = floor {
+            carry.load = carry.load.at_height(here.0.y, floor);
+            carry.check_released_box(tr, &self.entries, here.1);
+        }
+        let why = "souls:world-restarted";
+        // #7259: never onto a body outside the crew: kept held while one stands there.
+        let world = (now, Actor::World, Cause::World);
+        let Some(mut carry) = self.kept_over(c, tr, carry, Some((here, floor)), why, world) else {
+            return;
+        };
+        match self.broke_off(&mut carry, tr, now, Some((here, floor)), why, None) {
+            Ok(()) => {
+                if carry.lowering() {
+                    self.carries.insert(activity, carry);
+                }
+                self.set_down_by_world(tr, now, activity, load, why);
+            }
+            Err(r) => eprintln!(
+                "worldd: {} was not set down after the restart: {r}",
+                show(load)
+            ),
+        }
+    }
+
     /// The engine's part of a tick at `now`: its due timers (a leave let go, an offer or a pair lapsed), then one
     /// sample of each carry between its carriers, checked against the fixed geometry of its ground as the walkers'
     /// ground `versions` have it (0.135 C7).
@@ -7625,96 +7728,7 @@ impl Engine {
         // 0.135 C3: loads found riding at a restart are set down where their carry last had them.
         for (activity, load) in std::mem::take(&mut self.riding) {
             let tr = tree.get_or_insert_with(|| live.frozen());
-            let found = tr.handle(activity).and_then(|h| tr.node(h)).and_then(|n| {
-                Some((
-                    n.parent()?,
-                    n.audience(),
-                    n.place().map(|p| (p.position, p.orientation))?,
-                ))
-            });
-            let Some((ground, audience, here)) = found else {
-                continue;
-            };
-            // #8784: a crew whose carry worked on a floor has its load set down there, from where the node is, said in
-            // that floor's frame: the floor its carry kept on its node, never guessed from where its members stand.
-            let kept = tr.handle(activity).and_then(|h| tr.node(h)).and_then(|n| {
-                match n.fields().get(&sim::activity::carry::F_FLOOR) {
-                    Some(Value::Array(v)) => v.first().and_then(|v| read_id(v).ok()),
-                    _ => None,
-                }
-            });
-            let (ground, here) = kept
-                .and_then(|f| {
-                    let (_, x) = sim::activity::carry::node_frame(tr, activity, f)?;
-                    let at = sim::activity::carry::back_onto(&x, here.0, here.1).ok()?;
-                    Some((f, at))
-                })
-                .unwrap_or((ground, here));
-            let carry = Carry::new(
-                activity,
-                load,
-                ground,
-                audience,
-                self.header.clone(),
-                self.rules.clone(),
-            );
-            // #5067: a raise part way goes on down its own track until the part lies; never set down leaning.
-            let Some(mut carry) =
-                self.raise_resumed(tr, activity, load, ground, here, carry, c, now)
-            else {
-                continue;
-            };
-            // 0.135 C4: set down the way it is held, as its entry states it.
-            if let Some((l, at, held)) = tr.handle(load).and_then(|h| tr.node(h)).and_then(|n| {
-                let p = n.place()?;
-                Some((
-                    self.loads.for_kind(n.kind().as_str())?,
-                    p.position,
-                    p.orientation,
-                ))
-            }) {
-                carry.load = l.held_at(at, held).unwrap_or(Load { turn: held, ..*l });
-            }
-            // #5067: from where the node is, down a set-down's track to rest on its carriers' floor (a lift cut off
-            // by the restart left the node between the floor and carrying height).
-            let floor = self
-                .activities
-                .members(activity)
-                .unwrap_or(&[])
-                .iter()
-                .filter_map(|m| c.body(m.body))
-                .find(|m| {
-                    m.pose.frame.node == ground
-                        && m.pose.frame.slot.is_none()
-                        && matches!(m.pose.support, replica::pose::Support::Surface { .. })
-                })
-                .and_then(feet)
-                .map(|at| at.y);
-            // A restarted load can be partway through a lift or lowering. Its actual held
-            // clearance decides which boxes can support it and where it can slide aside.
-            if let Some(floor) = floor {
-                carry.load = carry.load.at_height(here.0.y, floor);
-                carry.check_released_box(tr, &self.entries, here.1);
-            }
-            let why = "souls:world-restarted";
-            // #7259: never onto a body outside the crew: kept held while one stands there.
-            let world = (now, Actor::World, Cause::World);
-            let Some(mut carry) = self.kept_over(c, tr, carry, Some((here, floor)), why, world)
-            else {
-                continue;
-            };
-            match self.broke_off(&mut carry, tr, now, Some((here, floor)), why, None) {
-                Ok(()) => {
-                    if carry.lowering() {
-                        self.carries.insert(activity, carry);
-                    }
-                    self.set_down_by_world(tr, now, activity, load, why);
-                }
-                Err(r) => eprintln!(
-                    "worldd: {} was not set down after the restart: {r}",
-                    show(load)
-                ),
-            }
+            self.resume_rider(tr, c, activity, load, now);
         }
         if !self.carries.is_empty() {
             let tr = tree.get_or_insert_with(|| live.frozen());
@@ -8989,6 +9003,7 @@ impl Engine {
             if !member {
                 continue;
             }
+            self.rider_before_departure(&mut tree, &bodies.runner.controller, activity, now);
             if let Err(r) = self.carrier_leaves(
                 &bodies.runner.controller,
                 &mut tree,
@@ -9218,6 +9233,7 @@ impl Engine {
         };
         // A carry breaks off as at its own leave; a part on its way up or down is asked again later. A crew holding
         // its part with no carry loses the hold only once the leave is taken (below): one left holding keeps it.
+        self.rider_before_departure(tree, c, activity, now);
         let carried = self.carries.contains_key(&activity)
             || self.carry_landings.contains_key(&activity)
             || self.raising.contains_key(&activity)
