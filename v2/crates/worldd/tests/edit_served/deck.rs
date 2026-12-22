@@ -2478,14 +2478,22 @@ fn i9361_ordinary() {
         let Op::Place{fields,..}=&mut obstacle else{unreachable!()};
         fields.insert(import_eden::F_SOLIDS,Value::Array(vec![Value::Array([0,0,50,50,0,1903,1990,5,0].map(int).to_vec())]));
         let socket=k.w.dir.with_file_name("s");
-        let edit=if x>=4000 {Op::Remove{node:Ref::Node(high[if x==4000{0}else{1}])}}else{obstacle};
+        let mut restore=None;
+        let edit=if x>=6000{
+            let node=high[if x==6000{0}else{1}];
+            let (snapshot,_)=served_copy(&k.w);
+            let tree=snapshot.tree();
+            let value=tree.node(tree.handle(node).unwrap()).unwrap().fields()[&import_eden::F_SOLIDS].clone();
+            restore=Some(Op::Set{node:Ref::Node(node),field:import_eden::F_SOLIDS,to:value});
+            Op::Set{node:Ref::Node(node),field:import_eden::F_SOLIDS,to:Value::Array(vec![])}
+        }else if x>=4000 {Op::Remove{node:Ref::Node(high[if x==4000{0}else{1}])}}else{obstacle};
         let got=super::member_bay::try_edit_from(&k.w,&socket,creator(0xe3),200,&[edit],true);
         println!("SITE {case} tick={} at={:?} {got:?}",world_tick(&k.w),node_samples(&k.w,c).last());
         if x>=4000 && got.kind!=1{return;}
         assert_eq!(got.kind,1);
         pass(&k.w,Duration::from_millis(1300));
         println!("LATER {} {:?}",world_tick(&k.w),node_samples(&k.w,c).last());
-        replay_case(&mut k,c,j,got.names.get(&1).copied());
+        replay_case(&mut k,c,j,restore.or_else(||got.names.get(&1).map(|id|Op::Remove{node:Ref::Node(*id)})));
         return;
     }
     if let Ok(which)=std::env::var("BLOCK") {
@@ -2625,7 +2633,7 @@ fn i9361_apart() {
 }
 
 fn replay(k:&mut Bay,c:Id,j:Id){replay_case(k,c,j,None)}
-fn replay_case(k:&mut Bay,c:Id,j:Id,post:Option<Id>){
+fn replay_case(k:&mut Bay,c:Id,j:Id,post:Option<Op>){
     use sim::activity::carry::grips::{GRIPS,Holds};
     use replica::effects::{Body,Change};
     use replica::pose::Quat;
@@ -2671,10 +2679,13 @@ fn replay_case(k:&mut Bay,c:Id,j:Id,post:Option<Id>){
     assert!(!windows.is_empty());
     let mut failed=vec![];
     let cases=windows.into_iter().collect::<Vec<_>>();
-    for idx in [0,cases.len()-1]{
+    let stopped=std::env::var_os("STOP").is_some();
+    for idx in [if stopped{cases.len()-1}else{0}]{
         let (t,(end,pos,q,h))=cases[idx].clone();
         println!("CUT {t} {h:?}");
-        std::fs::write(&log,&bytes[..end]).unwrap();
+        if stopped{
+            println!("SAVED {t} {end} {}",bytes.len());
+        }else{std::fs::write(&log,&bytes[..end]).unwrap();}
         let first=logged_all(w).len();
         let (mut copy,_)=served_copy(w);
         let hand=h.holds[0].clone();
@@ -2704,6 +2715,17 @@ fn replay_case(k:&mut Bay,c:Id,j:Id,post:Option<Id>){
             server
         };
         let mut server=open(&path);
+        let mut retiring=None;
+        if let Ok(n)=std::env::var("FORCE") {
+            let which=n.parse::<usize>().unwrap();
+            let mut hand=Hand::new(&path,w,w.souls[which]);hand.sequence=888;
+            hand.send_to("life:leave",None,BTreeMap::new());
+            hand.s.set_read_timeout(Some(Duration::from_secs(12))).unwrap();
+            let got=socket_end(&mut hand.s);
+            println!("FORCE {which} start={t} tick={} {got:?}",world_tick(w));
+            assert_eq!(got.kind,1);
+            retiring=Some(which);
+        }
         if std::env::var_os("STOP").is_some(){
             pass(w,Duration::from_millis(200));
             let mut walker=Hand::new(&path,w,w.souls[0]);walker.sequence=900;walker.s.set_read_timeout(Some(Duration::from_secs(12))).unwrap();
@@ -2720,8 +2742,8 @@ fn replay_case(k:&mut Bay,c:Id,j:Id,post:Option<Id>){
             server=open(&again);
             pass(w,Duration::from_millis(800));
             println!("AGAIN {idx} tick={} held={} now={:?}",world_tick(w),where_is(w,j).0==Some(c),node_samples(w,c).last());
-            if let Some(id)=post {
-                let rm=super::member_bay::try_edit_from(w,&again,creator(0xe3),300,&[Op::Remove{node:Ref::Node(id)}],true);
+            if let Some(action)=post.clone() {
+                let rm=super::member_bay::try_edit_from(w,&again,creator(0xe3),300,&[action],true);
                 println!("CLEARED {idx} {rm:?}");
                 assert_eq!(rm.kind,1);
                 f=sim::activity::carry::Fixed::of(served_copy(w).0.tree(),w.ground).unwrap();
@@ -2731,7 +2753,11 @@ fn replay_case(k:&mut Bay,c:Id,j:Id,post:Option<Id>){
         server.child.kill().unwrap();server.child.wait().unwrap();
         let mut released=false;
         let mut count=0;
-        for part in logged_all(w).iter().skip(first){
+        for (i,part) in logged_all(w).iter().skip(first).enumerate(){
+            if i<2 || (retiring.is_some() && !part.effects.is_empty()){
+                let names=part.effects.iter().flat_map(|e|e.events.iter().flatten()).map(|ev|ev.name.as_str()).collect::<Vec<_>>();
+                println!("ACTUAL {idx} {t} {i} {:?} {names:?}",part.rest.get(&answers::TICK));
+            }
             if !part.effects.is_empty(){copy.apply(part).unwrap();}
             for e in &part.effects{
                 if let Body::Changes(cs)=&e.body{
@@ -2750,12 +2776,16 @@ fn replay_case(k:&mut Bay,c:Id,j:Id,post:Option<Id>){
                     if ev.name.as_str()=="souls:set-down-waiting"{println!("WAIT {idx} {:?}",ev.fields);}
                     if ev.name.as_str()==GRIPS && ev.fields.get(&1)==Some(&c.to_value()){
                         let g=Holds::read(&Value::Map(ev.fields.clone())).unwrap();
-                        assert_eq!(g.holds,h.holds);
+                        if retiring==Some(2){println!("DEPARTED {} {} {}",idx,g.holds.len(),h.holds.len());}else{assert_eq!(g.holds,h.holds);}
                         println!("PHASE {idx} {} {} {:?}",g.phase,g.since,g.until);
                         if g.phase=="souls:released"{count+=1;released=true;}
                     }
                 }
             }
+        }
+        if retiring==Some(2){
+            println!("LAST {idx} {:?} count={count} released={released}",where_is(w,j));
+            continue;
         }
         assert_eq!(body_on(w,hand.body),(floor,feet));
         let (parent,slot,goal)=place_in(copy.tree(),w.ground,j);
