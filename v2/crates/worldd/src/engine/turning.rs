@@ -1875,6 +1875,45 @@ pub(crate) mod support_tests {
     /// activity node. Every earlier departure leaves the load in its
     /// slot and the remaining member's assignment unchanged.
     #[test]
+    fn i9372_expiry_consumes_only_its_rider_in_either_order() {
+        for order in [[0, 1], [1, 0]] {
+            let (mut e, mut tree, mut c, act) = fixture(None, 400_000);
+            let key = act.target.unwrap();
+            let all = e.activities.everyone(key).unwrap().to_vec();
+            e.activities
+                .set_apart([all[1].role.clone()].into_iter().collect());
+            let carry = e.carries.remove(&key).unwrap();
+            let board = carry.board;
+            let ground = carry.ground;
+            // Sentinels for the riders on either side in the restore list.
+            let mut ids = Minter::new(Scope([0x72; 16]));
+            let mut pair = || (ids.mint().unwrap(), ids.mint().unwrap());
+            let kept = [pair(), pair()];
+            e.riding = vec![kept[0], (key, board), kept[1]];
+            for (step, index) in order.into_iter().enumerate() {
+                e.activities.next = tree.next();
+                assert!(e.gone_one(&mut tree, &mut c, all[index].soul, 5_000_000, 6_000_000));
+                assert_eq!(e.riding, kept);
+                let n = tree.node(tree.handle(board).unwrap()).unwrap();
+                if step == 0 {
+                    assert_eq!(n.parent(), Some(key));
+                    let holds = super::super::holds_on(&tree, key).unwrap();
+                    assert_eq!(holds.holds.len(), 1);
+                    assert!(holds.of(all[1 - index].body).is_some());
+                    assert!(e.carries.contains_key(&key));
+                } else {
+                    assert_eq!((n.parent(), n.slot()), (Some(ground), None));
+                    assert!(tree.handle(key).is_none());
+                    assert!(!e.carries.contains_key(&key));
+                }
+                for m in &all {
+                    assert!(c.body(m.body).is_some());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn i9357_apart_receiver_can_leave_first_or_last_during_a_prepared_release() {
         for order in [[0, 1], [1, 0]] {
             let (mut e, mut tree, mut c, act) = fixture(None, 400_000);

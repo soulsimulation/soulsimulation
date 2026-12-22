@@ -847,8 +847,7 @@ mod crew_tick;
 
 #[test]
 fn i9372_both_clients_due_on_the_first_clock_tick() {
-    let mut failures = Vec::new();
-    for restart in [false, true] {
+    for (restart, reconnect) in [(false, false), (true, false), (true, true)] {
         let store = Mem::default();
         let run = || Clock::resume(false, 50_000, false, store.clone(), 1_000_000);
         let mut clock = run();
@@ -909,8 +908,27 @@ fn i9372_both_clients_due_on_the_first_clock_tick() {
             clock.run.world.stop();
             clock = run();
         }
+        if reconnect {
+            // A fresh gateway word on the deadline keeps both clients
+            // present. The ordinary restart release still runs.
+            clock
+                .run
+                .world
+                .events
+                .send(answers::Event::Presence(
+                    3,
+                    vec![(front, true), (back, true)],
+                    true,
+                ))
+                .unwrap();
+        }
         clock.to(100);
         clock.run.world.stop();
+        if restart {
+            let replay = run();
+            replay.to(120);
+            replay.run.world.stop();
+        }
         let bytes = store.0.lock().unwrap().bytes.clone();
         let mut r = fixture(false);
         let mut gone = Vec::new();
@@ -943,23 +961,18 @@ fn i9372_both_clients_due_on_the_first_clock_tick() {
             .handle(plank())
             .and_then(|h| t.node(h))
             .and_then(|n| n.parent());
-        println!(
-            "DEADLINE restart={restart} gone={gone:?} transfers={transfers:?} on_ground={} crew={}",
-            after == Some(ground()),
-            t.handle(crew).is_some()
-        );
-        if gone.len() != 2
-            || transfers.len() != 1
-            || after != Some(ground())
-            || t.handle(crew).is_some()
-        {
-            failures.push(restart);
+        assert_eq!(after, Some(ground()));
+        assert!(t.handle(front).is_some() && t.handle(back).is_some());
+        assert_eq!(t.handle(crew).is_some(), reconnect);
+        assert_eq!(transfers.len(), 1);
+        if reconnect {
+            assert!(gone.is_empty());
+            assert!(transfers[0] > 3_050_000);
+        } else {
+            assert_eq!(gone, [3_050_000; 2]);
+            assert_eq!(transfers, [3_050_000]);
         }
     }
-    assert!(
-        failures.is_empty(),
-        "bad departure, restarted = {failures:?}"
-    );
 }
 
 // Use ordinary body-of links so the clock adopts the same physical
