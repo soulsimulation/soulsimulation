@@ -5105,7 +5105,46 @@ impl Assembly {
                                     *place.get_or_init(|| fed_from(&*tree, end, from.0, feed)),
                                 );
                             }
-                            let along: Vec<_> = spots_along(from.0, end, feed).collect();
+                            let mut along: Vec<_> = spots_along(from.0, end, feed).collect();
+                            // Trial only. If the crew reached a movable obstruction,
+                            // give a clear opposite start first place. The real
+                            // search still has to judge it and the crew has to walk.
+                            if (end.0.x - 37_000_000).abs() < 3_500_000
+                                && (end.0.z + 38_000_000).abs() < 3_000_000
+                            {
+                                let mut starts = starts_along(from.0, end, feed);
+                                let check = |q: Vec3| {
+                                    let p = Vec3::new(q.x, from.0.y, q.z);
+                                    let at = (p, end.1);
+                                    if !legs_clear(tree, p, end, feed) {
+                                        return None;
+                                    }
+                                    let crew = carriers_at(&judged, from, at).ok()?;
+                                    let mut stopped = None;
+                                    match fed_stating(tree, &crew, at, end, feed, &mut stopped) {
+                                        Ok(_) => Some(true),
+                                        Err(_)
+                                            if stopped.as_ref().and_then(&obstacle)
+                                                == Some(FeedBlock::Free) =>
+                                        {
+                                            Some(false)
+                                        }
+                                        _ => None,
+                                    }
+                                };
+                                if let Some((near, s, _)) = starts.next()
+                                    && on_plan(from.0, near) < 300_000
+                                    && check(near) == Some(false)
+                                    && let Some((other, _, _)) =
+                                        starts.find(|(_, side, _)| *side != s)
+                                    && check(other) == Some(true)
+                                    && let Some(index) =
+                                        along.iter().position(|p| *p == [other.x, other.z])
+                                {
+                                    along[..=index].rotate_right(1);
+                                }
+                            }
+
                             let spots = |s: &Sought| {
                                 let about = spots_about(s.from.0, s.end.0, feed.most);
                                 along.iter().copied().chain(about).collect()
@@ -6492,6 +6531,13 @@ impl Assembly {
                 && same_carriers(&s.sought.stood, carriers)
         });
         going && !self.turns.take(activity, now)
+    }
+
+    /// A search actually spent tries this tick (#9234). The scheduler grants
+    /// at most one crew per tick. A request still waiting has spent none.
+    pub(crate) fn tried_this_tick(&self, now: Micros) -> Option<Id> {
+        let t = &self.turns;
+        t.whose.filter(|_| t.now == Some(now) && t.left < TRIES)
     }
 
     /// Whether crew `activity`'s search has no answer yet.
