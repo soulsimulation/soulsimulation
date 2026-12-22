@@ -6801,6 +6801,87 @@ impl Engine {
         self.waiting_said.insert(activity, in_way);
     }
 
+    /// No holder survives this tick (#7270). Check the current track
+    /// first. If its rest is no longer legal, search from the actual
+    /// occupied pose, never the carrying height or the preview's end.
+    fn retirement_rest(
+        &self,
+        c: &Controller,
+        tree: &Tree,
+        carry: &mut Carry,
+        now: Micros,
+    ) -> Option<[i64; 2]> {
+        use sim::activity::carry::outline_at;
+        let ground = carry.ground;
+        let here = carry.lowering_here()?;
+        let (at, Some(level)) = here else { return None };
+        let (fixed, _) = fixed_seated(tree, &self.loads, ground).ok()?;
+        let points = self.slot_points();
+        let places = carry_room::PlacesNow {
+            points: &*points,
+            now,
+        };
+        let bodies =
+            |q: &sim::activity::carry::Quad| under(c, tree, (ground, level), q, &[], places);
+        let clear = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
+            crate::setdown::landing_blockers(tree, (&self.entries, now), c, ground, q, band)
+                .is_ok_and(|v| v.is_empty())
+        };
+        let h = carry.hoist?;
+        let (_, high) = outline_at(&carry.load, at, 0).ok()?;
+        let valid = |plan: &mut Carry| {
+            if !matches!(plan.descent_change(&fixed), Ok(0)) {
+                return false;
+            }
+            let Some(end) = plan.hoist.as_mut() else {
+                return false;
+            };
+            let Ok((q, band)) = outline_at(&plan.load, end.to, 0) else {
+                return false;
+            };
+            if !clear(&q, [band[0], high[1].max(band[1])]) {
+                return false;
+            }
+            end.t1 = now;
+            self.direct_landing_clear(tree, plan, now).is_ok()
+        };
+        // An unfinished step across has to be judged from here too,
+        // since someone may have arrived along the way.
+        if h.at.0.x == h.to.0.x && h.at.0.z == h.to.0.z && valid(carry) {
+            return Some([0, 0]);
+        }
+        // Never treat an inclined load in mid-turn as a level one.
+        if at.1.rotate(Vec3::new(0, 1_000_000, 0)).ok()? != Vec3::new(0, 1_000_000, 0) {
+            return None;
+        }
+        let mut plan = carry.planning_copy();
+        plan.track.clear();
+        plan.hoist = None;
+        let straight = plan.release_borne(&fixed, Some(here));
+        let try_place = |plan: &mut Carry, d: [i64; 2]| {
+            plan.hoist = None;
+            plan.aside = Some(d);
+            plan.release(tree, now, ground, Some(here), "souls:partner-left")
+                .is_ok()
+                && valid(plan)
+        };
+        let d = if straight && try_place(&mut plan, [0, 0]) {
+            [0, 0]
+        } else {
+            plan.hoist = None;
+            plan.clear_asides(Some(here), &fixed, bodies, clear, usize::MAX)
+                .ok()?
+                .into_iter()
+                .find(|&d| try_place(&mut plan, d))?
+        };
+        let mut end = plan.hoist?;
+        end.transfer = h.transfer;
+        end.by = h.by;
+        end.t0 = h.t0;
+        carry.hoist = Some(end);
+        Some(d)
+    }
+
     /// Carrier `body` leaves `activity` (a leave, or its retire), for `by`'s intent and Soul, before the leave is
     /// written: a carry it is in breaks off, its load set down where it is (`souls:partner-left`, 0.135 C3), unless
     /// it is a side carrier and the load's crew is left without it (0.135 C5), when the carry goes on with its place
@@ -6962,27 +7043,50 @@ impl Engine {
         // leave of the last waits) takes the node with it, so its load is set down at once.
         if last && carry.lowering() {
             let t0 = carry.hoist.map_or(now, |h| h.t0);
-            if let Some(h) = carry.hoist.as_mut() {
-                h.t1 = now;
+            self.fixed.remove(&carry.ground);
+            let rest = self.retirement_rest(c, tree, &mut carry, now);
+            if rest != Some([0, 0]) {
+                self.say_waiting(
+                    tree,
+                    (activity, carry.board),
+                    (sim::activity::carry::UNBALANCED, why),
+                    (None, rest),
+                    BTreeSet::new(),
+                    w,
+                );
             }
-            let mint = &mut self.mint;
-            carry.lower(tree, now, || {
-                mint.mint()
-                    .map_err(|e| refusal("id-counter-exhausted", e.to_string()))
-            })?;
+            if rest.is_none() {
+                eprintln!(
+                    "worldd: carry.no-clear-ground: {} stays where it is, unsupported at last retirement",
+                    show(carry.board)
+                );
+                let transfer = self
+                    .mint
+                    .mint()
+                    .map_err(|e| refusal("id-counter-exhausted", e.to_string()))?;
+                carry.leave_held(tree, now, carry.ground, here.map(|h| h.0), transfer)?;
+            } else {
+                let mint = &mut self.mint;
+                carry.lower(tree, now, || {
+                    mint.mint()
+                        .map_err(|e| refusal("id-counter-exhausted", e.to_string()))
+                })?;
+            }
             let effects: Vec<Effect> = carry.log.parts.drain(..).flatten().collect();
             self.activities.stream.extend(effects);
             self.activities.next = tree.next();
             let w = (now, Actor::Soul(by.1), Cause::Intent(by.0));
-            self.activities.carry_track(
-                tree,
-                activity,
-                carry.board,
-                "souls:released",
-                (t0, now),
-                None,
-                w,
-            )?;
+            if rest.is_some() {
+                self.activities.carry_track(
+                    tree,
+                    activity,
+                    carry.board,
+                    "souls:released",
+                    (t0, now),
+                    None,
+                    w,
+                )?;
+            }
             let_go(&mut self.activities, tree, activity, w);
             self.unhold(activity);
         } else if carry.lowering() {

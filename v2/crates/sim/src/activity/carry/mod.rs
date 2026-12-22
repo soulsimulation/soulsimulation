@@ -437,6 +437,11 @@ pub fn across_then_down(
     (t0, t1): (Micros, Micros),
     at: Micros,
 ) -> R<(Vec3, Quat)> {
+    // A forced last retirement can finish both legs in the same
+    // tick. Its last sample must agree with the transfer.
+    if at >= t1 {
+        return Ok(to);
+    }
     let (a, b) = (from.0, to.0);
     let across = (i128::from(b.x - a.x).pow(2) + i128::from(b.z - a.z).pow(2)).isqrt();
     if across == 0 {
@@ -3127,7 +3132,14 @@ impl Carry {
         here: Option<(Vec3, Quat)>,
         transfer: Id,
     ) -> R<()> {
-        let Some((c, q)) = self.track.last().map(|t| (t.1, t.2)).or(here) else {
+        // A retiring crew can be partway through its lift or release.
+        // The ordinary track still names its carrying height then.
+        let Some((c, q)) = self
+            .hoist
+            .map(|h| h.at)
+            .or_else(|| self.track.last().map(|t| (t.1, t.2)))
+            .or(here)
+        else {
             return refuse("carry-set-down-nowhere", "no sample of the carry");
         };
         // Where it would rest were what is under it this high: its middle `above` the node, `rest` over that.
@@ -3279,6 +3291,13 @@ impl Carry {
             );
         }
         Ok(shift)
+    }
+
+    /// The last written pose and the floor under this descent. A
+    /// forced retire can lose its final holder between samples.
+    pub fn lowering_here(&self) -> Option<((Vec3, Quat), Option<i64>)> {
+        let h = self.hoist.filter(|h| h.phase != Phase::Lift)?;
+        Some((h.at, Some(h.clock.ground?)))
     }
 
     /// A visible hold ends with a fresh statement of the track times.

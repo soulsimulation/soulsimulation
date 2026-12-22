@@ -197,11 +197,26 @@ enum ChangeAt {
     Occupied,
     NearEnd,
     AtCommit,
+    Retire(FinalRest),
+}
+
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum FinalRest {
+    Clear,
+    Added,
+    Removed,
+    Edge,
+    Pen,
 }
 fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
     let d = scratch(tag);
     // Load both families of parts. The ground itself has no plan or slots.
     let _ = super::super::shade::shade_world(&d, false);
+    if order == ChangeAt::Retire(FinalRest::Pen) {
+        std::fs::write(d.join("entries/yard_post.json"),r#"{"format": "souls-entry/1", "kind": "yard:post", "owner": "thing",
+          "geometry": {"bounds_mm": [200, 2400, 200]},
+          "motion": {"how": "fixed"}, "loose": {"ever": true}, "text": {"card": "card"}, "card": {"text": "card"}}"#).unwrap();
+    }
     let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
     let w = seed_entries(
         &d,
@@ -263,7 +278,10 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
     assert_eq!(where_is(&y.w, stock).0, Some(crew));
 
     let mut pile = on_ground(&y.w, &rules, kind, ((x - 4000) * 1000, z * 1000));
-    if order == ChangeAt::Wait {
+    if matches!(
+        order,
+        ChangeAt::Wait | ChangeAt::Retire(FinalRest::Edge | FinalRest::Pen)
+    ) {
         let Op::Place { at, .. } = &mut pile else {
             unreachable!()
         };
@@ -280,6 +298,145 @@ fn during_lowering(tag: &str, kind: &str, station: i64, order: ChangeAt) {
             true,
         )[&1]
     };
+
+    if let ChangeAt::Retire(last) = order {
+        let old = (last == FinalRest::Removed).then(|| create(100));
+        y.hands[0].send_to(answers::LEAVE, None, BTreeMap::new());
+        let first = socket_end(&mut y.hands[0].s);
+        assert_eq!(first.kind, 1, "{first:?}");
+        track_said(&y.w, crew, "souls:set-down");
+        let start = world_tick(&y.w);
+        pass(&y.w, Duration::from_millis(300));
+        match last {
+            FinalRest::Added | FinalRest::Edge => {
+                create(200);
+            }
+            FinalRest::Pen => {
+                let mut ops = vec![pile.clone()];
+                for (dx, dz) in [(-175, -600), (175, -600), (0, 1550)] {
+                    let mut post = on_ground(
+                        &y.w,
+                        &rules,
+                        "yard:post",
+                        ((x - 4000 + dx) * 1000, (z + dz) * 1000),
+                    );
+                    if let Op::Place { name, .. } = &mut post {
+                        *name = ops.len() as u64 + 1;
+                    }
+                    ops.push(post);
+                }
+                super::super::member_bay::edit_from(&y.w, &socket, author, 200, &ops, true);
+            }
+            FinalRest::Removed => {
+                super::super::member_bay::edit_from(
+                    &y.w,
+                    &socket,
+                    author,
+                    200,
+                    &[Op::Remove {
+                        node: Ref::Node(old.unwrap()),
+                    }],
+                    true,
+                );
+            }
+            FinalRest::Clear => {}
+        }
+        let (copy, _) = served_copy(&y.w);
+        let t = copy.tree();
+        let member =
+            replica::activity::Node::from_fields(t.node(t.handle(crew).unwrap()).unwrap().fields())
+                .unwrap()
+                .members;
+        assert_eq!(member.len(), 1);
+        let part = t.node(t.handle(stock).unwrap()).unwrap();
+        assert_eq!(part.parent(), Some(crew));
+        let frame =
+            sim::ground::scene::xform_to(t, t.handle(crew).unwrap(), t.handle(y.w.ground).unwrap())
+                .unwrap();
+        let held = frame.point(part.place().unwrap().position).unwrap();
+        let asked = world_tick(&y.w);
+        let index = logged_all(&y.w).len();
+        y.hands[1].send_to(answers::LEAVE, None, BTreeMap::new());
+        let got = socket_end(&mut y.hands[1].s);
+        assert_eq!(got.kind, 1, "{got:?}");
+        let end = world_tick(&y.w);
+        assert_eq!(end, asked + 1);
+        pass(&y.w, Duration::from_secs(2));
+        let mut transfers = 0;
+        let mut removed = 0;
+        let mut waits = 0;
+        let mut view = copy;
+        for row in &logged_all(&y.w)[index..] {
+            if !row.effects.is_empty() {
+                view.apply(row).unwrap();
+            }
+            assert!(view.tree().handle(stock).is_some());
+            for effect in &row.effects {
+                for event in effect.events.iter().flatten() {
+                    if event.name.as_str() == "souls:set-down-waiting" {
+                        waits += 1;
+                    }
+                }
+                if let Body::Changes(cs) = &effect.body {
+                    for c in cs {
+                        if let replica::effects::Change::Remove { node } = &c.change {
+                            assert_ne!(*node, stock);
+                            if *node == crew {
+                                assert_eq!(transfers, 1);
+                                removed += 1;
+                            }
+                        }
+                    }
+                }
+                if let Body::Transfer(TransferRec::Leave { node, .. }) = &effect.body
+                    && *node == stock
+                {
+                    transfers += 1;
+                }
+            }
+        }
+        assert_eq!((transfers, removed), (1, 1));
+        assert_eq!(
+            waits,
+            usize::from(matches!(last, FinalRest::Pen | FinalRest::Edge))
+        );
+        let t = view.tree();
+        assert!(t.handle(crew).is_none());
+        let replayed = t.node(t.handle(stock).unwrap()).unwrap();
+        assert_eq!(replayed.parent(), Some(y.w.ground));
+        assert_eq!(
+            track_phases(&y.w, crew)
+                .iter()
+                .filter(|p| p.as_str() == "souls:released")
+                .count(),
+            usize::from(last != FinalRest::Pen)
+        );
+        let (on, slot, at) = where_is(&y.w, stock);
+        println!(
+            "retire9351 {last:?} track={start} asked={asked} end={end} held={held:?} placed={at:?} phases={:?}",
+            track_phases(&y.w, crew)
+        );
+        assert_eq!((on, slot), (Some(y.w.ground), None));
+        assert_eq!(replayed.place().unwrap().position, at);
+        match last {
+            FinalRest::Clear | FinalRest::Removed => {
+                assert_eq!(at, y.at(-4000, 0))
+            }
+            FinalRest::Added | FinalRest::Edge => assert_eq!(
+                at,
+                Vec3::new(
+                    held.x,
+                    102_000,
+                    held.z + if last == FinalRest::Edge { 600_000 } else { 0 }
+                )
+            ),
+            FinalRest::Pen => {
+                assert!(held.y > 102_000);
+                assert_eq!(at, held)
+            }
+        }
+        return;
+    }
     let mut obstacle = if matches!(
         order,
         ChangeAt::Before | ChangeAt::Remove | ChangeAt::NearEnd | ChangeAt::AtCommit
@@ -578,5 +735,55 @@ fn i9351_bearing_removed_at_commit() {
         "mars:deck_beam",
         1885,
         ChangeAt::AtCommit,
+    )
+}
+
+#[test]
+fn i9351_last_retire_clear() {
+    during_lowering(
+        "last-retire-clear",
+        "mars:deck_beam",
+        1885,
+        ChangeAt::Retire(FinalRest::Clear),
+    )
+}
+
+#[test]
+fn i9351_last_retire_added() {
+    during_lowering(
+        "last-retire-added",
+        "mars:deck_beam",
+        1885,
+        ChangeAt::Retire(FinalRest::Added),
+    )
+}
+
+#[test]
+fn i9351_last_retire_removed() {
+    during_lowering(
+        "last-retire-removed",
+        "mars:deck_beam",
+        1885,
+        ChangeAt::Retire(FinalRest::Removed),
+    )
+}
+
+#[test]
+fn i9351_last_retire_edge() {
+    during_lowering(
+        "last-retire-edge",
+        "mars:deck_beam",
+        1885,
+        ChangeAt::Retire(FinalRest::Edge),
+    )
+}
+
+#[test]
+fn i9351_last_retire_pen() {
+    during_lowering(
+        "last-retire-pen",
+        "mars:deck_beam",
+        1885,
+        ChangeAt::Retire(FinalRest::Pen),
     )
 }
