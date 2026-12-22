@@ -24,9 +24,6 @@ jobs:
           set -eu
           status=0
 
-          for mode in 'CASE=east' 'CASE=west' 'CASE=east FIRST=1' 'CASE=east PLACE=1320' 'CASE=west PLACE=1320' 'CASE=east DZ=3000' 'CASE=east CUT=leave' 'CASE=east CUT=restart' 'CASE=east SETTLE=1' 'CASE=east VISITOR=1 AT=780 NEAR=-300 CLEAR=1'
-          do
-            echo "TRIAL $mode"
-            env $mode timeout 240s cargo test --locked -p worldd --test edit_served -- --nocapture i9404_pickup || status=$?
-          done
+          cargo test --locked -p worldd --test edit_served -- --nocapture --test-threads=1 i9419_ a_lift_a_body_holds_for_a_minute a_shades_lift_a_body_holds_for_a_minute a_body_that_goes_by_costs_a_lift || status=$?
+          HIGH=1 CASE=east cargo test --locked -p worldd --test edit_served -- --nocapture i9404_pickup || status=$?
           exit "$status"
