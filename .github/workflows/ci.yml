@@ -25,10 +25,19 @@ jobs:
           status=0
 
           cargo test --locked -p worldd --test edit_served --no-run
+          for which in first later
+          do
+            BLOCK=$which CASE=east cargo test --locked -p worldd --test edit_served -- --nocapture i9361_ordinary || status=$?
+          done
+          for which in east west
+          do
+            CASE=$which cargo test --locked -p worldd --test edit_served -- --nocapture i9361_ordinary || status=$?
+          done
+          CASE=apart cargo test --locked -p worldd --test edit_served -- --nocapture i9361_apart || status=$?
           for post in -200 0 -2200 4000 5000
           do
             echo "STOP $post"
             STOP=1 POST=$post CASE=east cargo test --locked -p worldd --test edit_served -- --nocapture i9361_ordinary || status=$?
           done
-          POST=0 CASE=east cargo test --locked -p worldd --test edit_served -- --nocapture i9361_ordinary || status=$?
+          OLDER=1 STOP=1 POST=0 CASE=east cargo test --locked -p worldd --test edit_served -- --nocapture i9361_ordinary || status=$?
           exit "$status"

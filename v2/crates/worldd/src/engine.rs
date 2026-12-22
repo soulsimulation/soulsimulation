@@ -1372,8 +1372,10 @@ fn regrip(
     let Some(mut h) = holds_on(tree, activity) else {
         return Ok(());
     };
-    h.phase = phase.to_owned();
-    h.since = by.0;
+    if !(h.phase=="souls:supported-feed" && phase==grips::RETURN) {
+        h.phase = phase.to_owned();
+        h.since = by.0;
+    }
     h.until = until;
     activities.next = tree.next();
     activities.carry_grips(tree, activity, &h, by)
@@ -6663,6 +6665,11 @@ impl Engine {
     ) -> Option<Carry> {
         let in_way = self.release_onto(c, tree, &carry, here.map(|h| h.0), by.0);
         let (activity, load) = (carry.activity, carry.board);
+        if why=="souls:world-restarted" && holds_on(tree,activity).is_some_and(|h|h.phase==grips::SUPPORTED_RETURN && h.holds.len()==1){
+            let f=Fixed::of(tree,carry.ground).ok();
+            let borne=f.as_ref().is_some_and(|f|carry.release_borne(f,here));
+            return self.down_beside(c,tree,carry,here,why,by,(f,borne,slots));
+        }
         // #7353, #7408: never comes down where its landing would be refused (a Soul it would cut off): judged off the
         // clock first, kept held meanwhile.
         if in_way.is_empty() {
@@ -6821,7 +6828,8 @@ impl Engine {
             replica::edit::BURIES
         };
         let mut places: Vec<Option<[i64; 2]>> = Vec::new();
-        if in_way.is_empty() && borne {
+        let protected=holds_on(tree,activity).is_some_and(|h|h.phase==grips::SUPPORTED_RETURN);
+        if !protected && in_way.is_empty() && borne {
             places.push(None);
         }
         let asides = fixed
@@ -6829,7 +6837,7 @@ impl Engine {
                 if why == "souls:world-restarted"
                     && let (Some(slots), Some(((p, q), Some(floor))), Some(h)) =
                         (slots, here, holds_on(tree, activity))
-                    && h.phase == grips::CARRY
+                    && (h.phase == grips::CARRY || protected)
                     && h.holds.len() == 1
                     && h.load == load
                     && let [contact] = self.reaches_of(tree, c, slots, activity, &h).as_slice()
@@ -6847,6 +6855,10 @@ impl Engine {
                             &origins,
                         )
                     {
+                        if protected && surface.stable((p,q)) && in_way.is_empty() && borne {
+                            places.push(None);
+                            return None;
+                        }
                         let valid =
                             |d: [i64; 2], target: &sim::activity::carry::Quad, band: [i64; 2]| {
                                 let to = (Vec3::new(p.x + d[0], p.y, p.z + d[1]), q);
@@ -6871,6 +6883,7 @@ impl Engine {
                     // Earlier saves can already be outside reach of every
                     // supported position. Their recovery belongs to #9389.
                 }
+                if protected{return None;}
                 carry
                     .clear_asides(here, &f, bodies, rests, PROBE_PLACES)
                     .ok()
@@ -6885,6 +6898,7 @@ impl Engine {
                 p.release(t, now, ground, here, why).map(|_| ())
             });
             match judged {
+                Err(_) if protected=>continue,
                 Ok(Judged::Clear) | Err(_) => {
                     if let Some(d) = place {
                         self.say_waiting(
@@ -7761,6 +7775,9 @@ impl Engine {
         let why = "souls:world-restarted";
         // #7259: never onto a body outside the crew: kept held while one stands there.
         let world = (now, Actor::World, Cause::World);
+        if holds_on(tr,activity).is_some_and(|h|h.load==load && h.phase=="souls:supported-feed"){
+            regrip(&mut self.activities,tr,activity,grips::SUPPORTED_RETURN,None,world).unwrap();
+        }
         let Some(mut carry) = self.kept_with(c, tr, carry, Some((here, floor)), why, world, slots)
         else {
             return;
@@ -7945,6 +7962,10 @@ impl Engine {
                 // #5067: a load on its way down keeps to its track, whoever has gone.
                 if carry.lowering() {
                     lower.push(*activity);
+                    continue;
+                }
+                if self.kept.contains_key(activity) && self.supported_return(tr,*activity).is_some(){
+                    again.push(*activity);
                     continue;
                 }
                 let carriers = self
@@ -8683,7 +8704,7 @@ impl Engine {
                                 t.activity,
                                 t.node,
                                 t.holding.to_vec(),
-                                (t.let_go, t.taken),
+                                (t.let_go, t.taken,t.supported_feed),
                                 t.until,
                                 t.back,
                                 t.by,
@@ -8692,7 +8713,7 @@ impl Engine {
                         .collect()
                 })
                 .unwrap_or_default();
-            for (activity, node, holding, (let_go, taken), until, back, by) in tracks {
+            for (activity, node, holding, (let_go, taken, checked), until, back, by) in tracks {
                 // FOR-FABLE 6: a fed part's holds are said without a carrier who has let go, and with it again when
                 // the part is back within its reach.
                 // Review of #5386: one who let go is said again only where it reaches its hold from where it stands
@@ -8747,7 +8768,15 @@ impl Engine {
                     }
                     // A pause extends straight and fed returns alike. A later deadline
                     // preserves the contact start and the hands still holding the part.
-                    if back && said.phase == grips::RETURN && said.until != Some(until) {
+                    if checked && std::env::var_os("OLDER").is_none(){
+                        let phase=if said.holds.len()==1 {"souls:supported-feed"}else if back{grips::RETURN}else{grips::CARRY};
+                        if said.phase!=phase{
+                            said.phase=phase.to_owned();
+                            said.since=now;
+                            changed=true;
+                        }
+                    }
+                    if back && matches!(said.phase.as_str(),grips::RETURN|"souls:supported-feed") && said.until != Some(until) {
                         said.until = Some(until);
                         changed = true;
                     }

@@ -2485,7 +2485,7 @@ fn i9361_ordinary() {
         assert_eq!(got.kind,1);
         pass(&k.w,Duration::from_millis(1300));
         println!("LATER {} {:?}",world_tick(&k.w),node_samples(&k.w,c).last());
-        replay(&mut k,c,j);
+        replay_case(&mut k,c,j,got.names.get(&1).copied());
         return;
     }
     if let Ok(which)=std::env::var("BLOCK") {
@@ -2581,7 +2581,7 @@ pub(super) fn measure(w:&Seeded,crew:Id){
         if g.is_some(){holds=g;}
         if p.is_some(){pose=p;}
         if let (Some(h),Some((p,q)))=(&holds,pose) {
-            if h.phase=="souls:carry"||h.phase=="souls:return" {
+            if h.phase=="souls:carry"||h.phase=="souls:return"||h.phase=="souls:supported-feed" {
                 let slot=tree.node(tree.handle(h.load).unwrap()).unwrap().place().unwrap();
                 assert_eq!(tree.node(tree.handle(h.load).unwrap()).unwrap().parent(),Some(crew));
                 for g in &h.holds{
@@ -2624,7 +2624,8 @@ fn i9361_apart() {
     replay(&mut k,c,j);
 }
 
-fn replay(k:&mut Bay,c:Id,j:Id){
+fn replay(k:&mut Bay,c:Id,j:Id){replay_case(k,c,j,None)}
+fn replay_case(k:&mut Bay,c:Id,j:Id,post:Option<Id>){
     use sim::activity::carry::grips::{GRIPS,Holds};
     use replica::effects::{Body,Change};
     use replica::pose::Quat;
@@ -2658,7 +2659,7 @@ fn replay(k:&mut Bay,c:Id,j:Id){
                 }
             }
         }
-        if let (Some(h),Some((pos,q)))=(&hands,sample) && h.phase==(if std::env::var_os("STOP").is_some(){"souls:return"}else{"souls:carry"}) && h.holds.len()==1 && pos.y==1_902_000{
+        if let (Some(h),Some((pos,q)))=(&hands,sample) && (h.phase=="souls:supported-feed" || (std::env::var_os("OLDER").is_some() && h.phase=="souls:return")) && h.holds.len()==1 && pos.y==1_902_000{
             windows.insert(*t,(at,pos,q,h.clone()));
         }else{windows.remove(t);}
     }
@@ -2669,7 +2670,10 @@ fn replay(k:&mut Bay,c:Id,j:Id){
     println!("WINDOWS {} {:?}",windows.len(),windows.keys().next());
     assert!(!windows.is_empty());
     let mut failed=vec![];
-    for (idx,(t,(end,pos,q,h))) in windows.into_iter().take(2).enumerate(){
+    let cases=windows.into_iter().collect::<Vec<_>>();
+    for idx in [0,cases.len()-1]{
+        let (t,(end,pos,q,h))=cases[idx].clone();
+        println!("CUT {t} {h:?}");
         std::fs::write(&log,&bytes[..end]).unwrap();
         let first=logged_all(w).len();
         let (mut copy,_)=served_copy(w);
@@ -2680,7 +2684,7 @@ fn replay(k:&mut Bay,c:Id,j:Id){
         assert_eq!(q.rotate(up).unwrap(),up);
         if idx==0{println!("FULL {t} {pos:?} {q:?}");}
         let root=copy.tree();
-        let f=sim::activity::carry::Fixed::of(root,w.ground).unwrap();
+        let mut f=sim::activity::carry::Fixed::of(root,w.ground).unwrap();
         let x=root.node(root.handle(j).unwrap()).unwrap().place().unwrap();
         let local=x.orientation.rotate(hand.middle()).unwrap();
         let grip=Vec3::new(local.x+x.position.x,local.y+x.position.y,local.z+x.position.z);
@@ -2690,20 +2694,35 @@ fn replay(k:&mut Bay,c:Id,j:Id){
         let mut max=measure(pos);
         let mut last=pos;
         let path=w.dir.with_file_name(format!("rc{idx}"));
-        let file=w.dir.with_file_name("clock-step");
-        let epoch=std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as i64;
-        std::fs::write(&file,((t as i64+1)*TICK_US-epoch).to_string()).unwrap();
-        let mut s=serve_env(w,&path,None,&[("WORLDD_TEST_CLOCK_STEP",file.to_str().unwrap())]);
-        s.line("listening ",120);
-        let start=std::time::Instant::now();
-        let mut released=false;
-        while start.elapsed()<Duration::from_secs(9){
-            std::thread::sleep(Duration::from_millis(250));
-            if logged_all(w).iter().skip(first).flat_map(|p|&p.effects).flat_map(|e|e.events.iter().flatten()).any(|v|{
-                v.name.as_str()==GRIPS && v.fields.get(&1)==Some(&c.to_value()) && Holds::read(&Value::Map(v.fields.clone())).is_some_and(|g|g.phase=="souls:released")
-            }){released=true;break;}
+        let mut server=serve_clocked(w,&path);
+        server.line("listening ",120);
+        if std::env::var_os("STOP").is_some(){
+            pass(w,Duration::from_millis(200));
+            let mut walker=Hand::new(&path,w,w.souls[0]);walker.sequence=900;
+            walker.walk_to(w.ground,Bay::at(1020,FED_Z[1]+1970));
+            let moved=socket_end(&mut walker.s);
+            println!("CLEAR WALK {moved:?}");assert_eq!(moved.kind,1);
         }
-        s.child.kill().unwrap();s.child.wait().unwrap();
+        pass(w,Duration::from_millis(1800));
+        let live=where_is(w,j);
+        println!("PENDING {idx} tick={} live={live:?} held={} now={:?}",world_tick(w),live.0==Some(c),node_samples(w,c).last());
+        if live.0==Some(c) {
+            server.child.kill().unwrap();server.child.wait().unwrap();
+            let again=w.dir.with_file_name(format!("rc{idx}b"));
+            server=serve_clocked(w,&again);
+            server.line("listening ",120);
+            pass(w,Duration::from_millis(800));
+            println!("AGAIN {idx} tick={} held={} now={:?}",world_tick(w),where_is(w,j).0==Some(c),node_samples(w,c).last());
+            if let Some(id)=post {
+                let rm=super::member_bay::try_edit_from(w,&again,creator(0xe3),300,&[Op::Remove{node:Ref::Node(id)}],true);
+                println!("CLEARED {idx} {rm:?}");
+                assert_eq!(rm.kind,1);
+                f=sim::activity::carry::Fixed::of(served_copy(w).0.tree(),w.ground).unwrap();
+            }
+            pass(w,Duration::from_secs(6));
+        }
+        server.child.kill().unwrap();server.child.wait().unwrap();
+        let mut released=false;
         let mut count=0;
         for part in logged_all(w).iter().skip(first){
             if !part.effects.is_empty(){copy.apply(part).unwrap();}
@@ -2721,16 +2740,19 @@ fn replay(k:&mut Bay,c:Id,j:Id){
                     }
                 }
                 for ev in e.events.iter().flatten(){
+                    if ev.name.as_str()=="souls:set-down-waiting"{println!("WAIT {idx} {:?}",ev.fields);}
                     if ev.name.as_str()==GRIPS && ev.fields.get(&1)==Some(&c.to_value()){
                         let g=Holds::read(&Value::Map(ev.fields.clone())).unwrap();
                         assert_eq!(g.holds,h.holds);
-                        if g.phase=="souls:released"{count+=1;}
+                        println!("PHASE {idx} {} {} {:?}",g.phase,g.since,g.until);
+                        if g.phase=="souls:released"{count+=1;released=true;}
                     }
                 }
             }
         }
         assert_eq!(body_on(w,hand.body),(floor,feet));
         let (parent,slot,goal)=place_in(copy.tree(),w.ground,j);
+        if !released{println!("STILL {idx} {parent:?} {slot:?} {goal:?}");failed.push(t);continue;}
         let xf=sim::ground::scene::xform_to(copy.tree(),copy.tree().handle(j).unwrap(),copy.tree().handle(w.ground).unwrap()).ok();
         let short=xf.is_some_and(|p| {
             let corners=[[-914000i64,-19000],[914000,-19000],[914000,19000],[-914000,19000]].map(|[x,z]|{let r=p.point(Vec3::new(x,0,z)).unwrap();[r.x,r.z]});

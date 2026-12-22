@@ -247,6 +247,7 @@ impl Ready {
 /// track its node is on and where that ends, to stop it there if the seating is refused.
 #[derive(Clone, Debug)]
 pub struct Setting {
+    supported_feed:bool,
     pub part: Id,
     // #8414: the last jointly admitted sample, including any controller catch-up steps.
     pub(crate) checked: (Micros, (Vec3, Quat)),
@@ -2465,6 +2466,7 @@ impl Setting {
     ) -> Setting {
         Setting {
             part,
+            supported_feed:false,
             checked: (t0, start),
             blocked: None,
             halted: false,
@@ -2752,6 +2754,7 @@ pub const PLACED: i64 = 150_000;
 /// on its ground (µm), when the track ends, whether it is the way back, and its carriers, held to their reach on it.
 #[derive(Clone, Debug)]
 pub struct OnTrack<'a> {
+    pub supported_feed:bool,
     pub activity: Id,
     pub node: (Vec3, Quat),
     pub until: Micros,
@@ -2853,6 +2856,7 @@ pub type PlannedWay<'a, T> = dyn Fn(&T, (Vec3, Quat), (Vec3, Quat), &dyn Fn((Vec
 /// beside the slide and who lets go when (µs after the slide starts).
 #[derive(Clone, Debug)]
 pub struct Fed {
+    supported_feed:bool,
     pub via: (Vec3, Quat),
     pub rise: Micros,
     pub slide: Micros,
@@ -3234,6 +3238,7 @@ fn feed_track<T>(
         }
     }
     let fed = Fed {
+        supported_feed:false,
         via,
         rise,
         slide,
@@ -5798,6 +5803,7 @@ impl Assembly {
                 walks: walks.clone(),
                 via,
                 pre,
+                supported_feed:feeding.as_ref().is_some_and(|f|f.supported_feed),
                 fed: lets,
                 taken,
                 walked,
@@ -6162,6 +6168,7 @@ impl Assembly {
     pub fn tracks(&self, now: Micros) -> Vec<OnTrack<'_>> {
         let on = |from, to, times| between(from, to, times, now).unwrap_or(to);
         let going = self.setting.iter().map(|(a, s)| OnTrack {
+            supported_feed:s.supported_feed,
             activity: *a,
             node: s.on(now),
             until: s.due,
@@ -6175,6 +6182,7 @@ impl Assembly {
             .returning
             .iter()
             .map(|(a, (s, end, from, t0))| OnTrack {
+            supported_feed:s.supported_feed,
                 activity: *a,
                 // A fed part goes back the way it came, at the pace it came.
                 node: match s.via {

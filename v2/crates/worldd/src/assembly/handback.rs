@@ -181,7 +181,7 @@ pub(super) fn admit<T>(
     let reach = |feet| out_of_reach(&[Carrier { feet, ..walker }], safe).is_ok();
     if reach(*path.get(first as usize).ok_or_else(retry)?) {
         return if covered(&surface, walker, to, &old, path, &mut left) {
-            Ok(old)
+            Ok(Fed{supported_feed:true,..old})
         } else {
             Err(retry())
         };
@@ -255,7 +255,7 @@ pub(super) fn admit<T>(
         {
             return Err(retry());
         }
-        eprintln!("CHECK retimed={} left={left}",span/TICK); return Ok(next);
+        eprintln!("CHECK retimed={} left={left}",span/TICK); return Ok(Fed{supported_feed:true,..next});
     }
     Err(retry())
 }
