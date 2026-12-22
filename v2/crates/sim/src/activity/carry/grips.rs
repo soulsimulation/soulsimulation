@@ -144,6 +144,9 @@ pub const LIFT: &str = "souls:lift";
 pub const CARRY: &str = "souls:carry";
 pub const SET_IN: &str = "souls:set-in";
 pub const RETURN: &str = "souls:return";
+/// A restarted slide has released redundant contacts and depends on continuous
+/// bearing. Keep checking the remaining hands until the load really transfers.
+pub const SUPPORTED_RETURN: &str = "souls:supported-return";
 pub const RELEASED: &str = "souls:released";
 /// Seated and still held by its crew (a frame in its bay, held until it is braced).
 pub const HELD: &str = "souls:held";

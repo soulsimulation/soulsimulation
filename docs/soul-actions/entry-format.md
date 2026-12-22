@@ -262,7 +262,11 @@ preserves the old point bytes and fallback contacts. These authored offsets gove
 standing and raise contacts keep their own geometry. Both hands of an authored pair must be within each carrier's reach
 wherever the world admits the crew; default contacts are judged at their middle, as the load's own places are made.
 The phases are `souls:lift` (a take's track, the part on its way into its carriers' hands), `souls:carry`
-(lifted, or a take once `souls:lifted`), `souls:return` (a refused seating's way back, until it ends), `souls:raise` and
+(lifted, or a take once `souls:lifted`), `souls:return` (a refused seating's way back, until it ends),
+`souls:supported-return` (a restarted level slide on continuous support, after the crew lets go with the hands
+that cannot reach the end). This phase names only the remaining hands. Membership stays unchanged. It has no fixed
+end time. It persists through a wait for the landing or another restart, and ends on actual transfer. The remaining
+phases are `souls:raise` and
 `souls:lower` (a raise's track), `souls:held` (seated or raised, its crew still holding it: a frame in its bay) and
 `souls:released` (set down, seated or broken off; the last holds kept). A put keeps `souls:carry` on its set-in's track,
 said as a track of its own: `souls:carry-track` `souls:fit` with its start and end, then `souls:fitted` with the same

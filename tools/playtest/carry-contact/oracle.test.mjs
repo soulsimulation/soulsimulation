@@ -57,6 +57,16 @@ test('native local micrometre contacts use the actual translated, rotated and sc
  assert.equal(gradeContact(s,{now:110}).ok,true);s.load.matrix=new Matrix4().toArray();assert.equal(gradeContact(s,{now:110}).status,'failed-native-pair');
  s.load.matrix=matrix([0,0,0],[0,0,0],0).toArray();assert.equal(gradeContact(s,{now:110}).status,'failed-measurement');
 });
+test('a supported return remains active but one remaining grip cannot prove a whole crew',()=>{
+ const s=nativeSample();
+ s.nativeContacts.phase='souls:supported-return';
+ assert.equal(gradeContact(s,{now:110}).ok,true);
+ s.crew.members.push('other-body');
+ s.bodies.push({...structuredClone(s.bodies[0]),native:'other-body',entity:'other-entity',soul:'other-soul'});
+ const result=gradeContact(s,{now:110});
+ assert.equal(result.status,'failed-measurement');
+ assert.match(result.reason,/pairs do not cover the whole crew/);
+});
 test('whole crew and exact body/load identities are mandatory, including a missing or duplicate target',()=>{
  const two=()=>{const s=nativeSample();s.crew.members.push('other-body');s.bodies.push({...structuredClone(s.bodies[0]),native:'other-body',entity:'other-entity',soul:'other-soul'});s.nativeContacts.holds.push({...structuredClone(s.nativeContacts.holds[0]),body:'other-body'});return s;};
  assert.equal(gradeContact(two(),{now:110}).ok,true);
