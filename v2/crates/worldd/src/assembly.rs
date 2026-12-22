@@ -1355,6 +1355,9 @@ type Rested = (Option<Id>, Option<u64>, Vec3, Quat);
 /// A place passed over (#8717 part 1b): what the build says of it, the thing its fact names with where that was at the
 /// refusing pass, and the joins of the build's members then. Kept in memory only.
 struct Skipped {
+    /// Only a witnessed foot on loose stock. Kept for the build that tried to
+    /// lift it, never a reservation, never a reason to defer its next try.
+    floor: Option<(Id, Id, Rested)>,
     said: Stated,
     thing: Option<(Id, Option<Rested>)>,
     joins: std::collections::BTreeSet<Id>,
@@ -6762,6 +6765,7 @@ impl Assembly {
         self.skipped.insert(
             (plan, slot),
             Skipped {
+                floor: None,
                 said,
                 thing,
                 joins,
@@ -6816,6 +6820,7 @@ impl Assembly {
             tested: reason.tested,
         };
         let skipped = Skipped {
+            floor: None,
             said,
             thing,
             joins,
@@ -6831,6 +6836,34 @@ impl Assembly {
     /// What the build says of place `slot` of `plan` while it is passed over.
     pub(crate) fn skipped(&self, plan: Id, slot: u64) -> Option<&Stated> {
         self.skipped.get(&(plan, slot)).map(|s| &s.said)
+    }
+
+    /// Pair the current pass with the stock the worker actually stood on.
+    pub(crate) fn keep_floor(&mut self, tree: &Tree, place: (Id, u64), parent: Id, stock: Id) {
+        if let Some(skip) = self.skipped.get_mut(&place) {
+            skip.floor = rested(tree, stock).map(|pose| (parent, stock, pose));
+        }
+    }
+
+    /// A changed load, build or set of joins does not transfer this observation.
+    pub(crate) fn occupied_floors<'a>(
+        &'a self,
+        tree: &'a Tree,
+        parent: Id,
+        plan: Id,
+        members: &'a [replica::activity::Member],
+    ) -> impl Iterator<Item = (u64, Id, Id)> + 'a {
+        self.skipped
+            .range((plan, 0)..=(plan, u64::MAX))
+            .filter_map(move |(&(_, slot), skip)| {
+                let (build, stock, pose) = skip.floor?;
+                let (body, _) = skip.stood?;
+                (build == parent
+                    && skip.joins.len() == members.len()
+                    && members.iter().all(|m| skip.joins.contains(&m.intent))
+                    && rested(tree, stock) == Some(pose))
+                .then_some((slot, stock, body))
+            })
     }
 
     /// What a passed-over place's reason was tested against, read with exactly the refusal the build says of it.
