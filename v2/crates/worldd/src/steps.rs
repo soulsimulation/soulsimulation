@@ -222,6 +222,7 @@ fn around_stations(
     off: &[StationOff],
     now: Micros,
     choose: impl Fn(&BTreeSet<(u64, Id)>) -> R<Work>,
+    crossing: impl Fn(&Work) -> Option<Refusal>,
 ) -> R<Work> {
     let without = |late: bool| {
         let (mut avoid, mut said) = (BTreeSet::new(), None);
@@ -230,6 +231,13 @@ fn around_stations(
                 Ok(work) => work,
                 Err(r) => return Err(said.unwrap_or(r)),
             };
+            if let Some((part, slot)) = work.0
+                && let Some(r) = crossing(&work)
+                && avoid.insert((slot, part))
+            {
+                said.get_or_insert(r);
+                continue;
+            }
             let kept = off.iter().find(|s| {
                 !(late && s.kept.due(now))
                     && work.1.iter().any(|(n, p, _)| (*n, *p) == (s.node, s.at))
@@ -977,7 +985,27 @@ fn i9331_only_the_same_unanswered_put_is_announced() {
     fresh(id(8), next);
 }
 
+/// A rejected waypoint belongs to just one reciprocal passage.
+#[derive(PartialEq)]
+struct Crossing {
+    plan: Id,
+    other: Id,
+    child: Id,
+    pose: (Vec3, Quat),
+    members: Vec<Id>,
+    walk: crate::assembly::Walk,
+    until: Micros,
+    slot: u64,
+    ground: Id,
+    stock: Id,
+    join: Id,
+    load: Id,
+    goal: (Id, u64),
+    joins: Vec<Id>,
+}
+
 pub(super) struct JoinedClearance {
+    crossing: Option<Box<Crossing>>,
     child: Id,
     walk: Option<ClearanceWalk>,
     rejected: BTreeMap<(Id, Id, Vec3), ClearanceRejection>,
@@ -1310,7 +1338,7 @@ impl Engine {
             }
         });
         for (activity, kind, members) in candidates {
-            if now / 50_000 % 100 == 0 && show_id(activity) == "28:1" {
+            if now / 50_000 % 100 == 0 {
                 for m in &members {
                     let held = self.activities.holder(m.body).is_some();
                     let walks = walking.contains(&(activity, m.body)) || b.moving(m.body).is_some();
@@ -1415,6 +1443,40 @@ impl Engine {
                     joins == s.joins && !s.kept.changed(leads, at)
                 });
             }
+            // A grant or rejection is evidence about one particular pair of
+            // jobs. Discard it before choosing work or continuing a walk
+            // whenever either scope or its visibility has changed.
+            if let Some(need) = self
+                .joined_clearances
+                .get(&activity)
+                .and_then(|r| r.crossing.as_deref())
+                && (child.is_some()
+                    || self
+                        .crossing_current(&tree, c, (activity, plan), &free, need, now)
+                        .is_none())
+            {
+                eprintln!("CHECK obsolete {} {}", now / 50000, show(activity));
+                self.joined_clearances.remove(&activity);
+            }
+            if show(activity) == "28:0" && now / 50000 % 200 == 0 {
+                if let Some(m) = members.iter().find(|m| show(m.body) == "80:6") {
+                    eprintln!(
+                        "CHECK worker {} {} free {} hands {} child {:?} carrying {:?} feet {:?}",
+                        now / 50000,
+                        show(activity),
+                        free.iter().any(|v| v.body == m.body),
+                        c.claims(m.body).is_some_and(|held| clearance_hands_free(
+                            &tree,
+                            &self.rules,
+                            m.body,
+                            held
+                        )),
+                        child.map(show),
+                        self.activities.holder(m.body).map(show),
+                        stands(c, m.body).ok().map(|s| s.1)
+                    );
+                }
+            }
             let work = match child {
                 Some(a) => self
                     .member_landing_clearance(&tree, b, a, &mut free, now)
@@ -1495,17 +1557,40 @@ impl Engine {
                         Ok((None, p))
                     }),
                 None => {
-                    self.joined_clearances.remove(&activity);
                     let off = self.stations_off.get(&activity);
-                    around_stations(off.map_or(&[][..], Vec::as_slice), now, |avoid| {
-                        self.build_stations(&tree, (c, now), plan, &kind, (&members, &free), avoid)
-                    })
+                    around_stations(
+                        off.map_or(&[][..], Vec::as_slice),
+                        now,
+                        |avoid| {
+                            self.build_stations(
+                                &tree,
+                                (c, now),
+                                plan,
+                                &kind,
+                                (&members, &free),
+                                avoid,
+                            )
+                        },
+                        |work| self.crossing_station(c, activity, &free, work),
+                    )
                 }
             };
             let c = &b.runner.controller;
+            if child.is_none() && work.is_ok() {
+                self.joined_clearances.remove(&activity);
+            }
             let (job, places) = match work {
                 Ok(v) => v,
                 Err(r) => {
+                    if child.is_none()
+                        && let Some((index, (node, point, face))) =
+                            self.clear_crossing(&tree, b, (activity, plan), &free, walking, now)
+                    {
+                        let m = free[index];
+                        assigned.insert(m.body);
+                        todo.push((activity, m.body, m.soul, node, point, face));
+                        joins.insert((activity, m.body), m.intent);
+                    }
                     let wait = self.refused_wait(&tree, activity, r);
                     self.build_wait(&mut tree, activity, Some(wait), now);
                     continue;
@@ -1894,25 +1979,8 @@ impl Engine {
         if let Some(place) = clear.filter(|_| !up) {
             return Ok(vec![place]);
         }
-        if up || now / 50_000 % 100 == 0 {
-            let show = replica::world_model::show;
-            let pos = c.body(on).map(|m| m.pose.position);
-            let sheet = tree
-                .handle(stock)
-                .and_then(|h| tree.node(h))
-                .and_then(|n| n.place())
-                .map(|p| p.position);
-            let stood = on_floor_of(tree, stock, foot(on).into_iter()).is_some();
-            eprintln!(
-                "CHECK under {} {} crew {} part {} point {sheet:?} body {} pos {pos:?} stood {stood} up {up}",
-                now / 50_000,
-                show(parent),
-                show(crew),
-                show(stock),
-                show(on)
-            );
-        }
-        let refusal = match on_floor_of(tree, stock, foot(on).into_iter()) {
+        let on_stock = on_floor_of(tree, stock, foot(on).into_iter());
+        let refusal = match on_stock {
             Some(_) => sim::structure::on_part(tree, stock, on, false),
             None => part_blocked(tree, &self.closed, on, stock),
         };
@@ -1940,7 +2008,11 @@ impl Engine {
         self.collect(None);
         let asm = self.asm.as_mut().ok_or_else(invalid_station)?;
         asm.unstalled(crew);
-        Err(asm.skip(tree, (plan, slot), reason, joins, stood, now))
+        let refusal = asm.skip(tree, (plan, slot), reason, joins, stood, now);
+        if on_stock.is_some() && seen && stood.is_some() {
+            asm.keep_floor(tree, (plan, slot), parent, stock);
+        }
+        Err(refusal)
     }
 
     /// #9197: crew `crew`'s set-down was refused `why`. Where that is for a body the part would come down on, and the body
@@ -1988,6 +2060,290 @@ impl Engine {
         }
     }
 
+    /// Recheck the authority behind the request, even when only retaining
+    /// a walk already underway. No step or station wait may disclose a hidden job.
+    fn crossing_current(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        (parent, plan): (Id, Id),
+        free: &[&Member],
+        need: &Crossing,
+        now: Micros,
+    ) -> Option<()> {
+        let child = need.child;
+        let (other_plan, others) = self.scope(tree, need.other)?;
+        let members = self.activities.everyone(parent)?;
+        let hands = self.activities.members(child)?;
+        let m = free.iter().find(|m| m.intent == need.join)?;
+        let stock = tree.node(tree.handle(need.stock)?)?;
+        let at = stock.place()?;
+        let public = |id| {
+            tree.handle(id).and_then(|h| tree.node(h)).is_some_and(|n| {
+                n.audience() == replica::world_model::Audience::Everyone
+                    && shown_as(tree, Some(&self.closed), id) == id
+                    && !matches!(replica::who_may::ownership(tree, id), Some((_, true, _)))
+            })
+        };
+        let visible = [
+            parent, need.other, child, plan, other_plan, need.stock, need.load,
+        ]
+        .into_iter()
+        .chain(members.iter().chain(others).map(|m| m.body))
+        .all(public);
+        let asm = self.asm.as_ref()?;
+        (visible
+            && now < need.until
+            && plan == need.plan
+            && other_plan == need.goal.0
+            && member_parent(tree, child) == Some(need.other)
+            && !self.scope_leaving(tree, need.other)
+            && goal_of(tree, child) == Some(need.goal)
+            && crate::assembly::in_slot(tree, child, sim::activity::carry::SLOT) == Some(need.load)
+            && self.activities.holder(need.walk.body) == Some(child)
+            && members
+                .iter()
+                .map(|m| m.intent)
+                .eq(need.members.iter().copied())
+            && hands
+                .iter()
+                .map(|m| m.intent)
+                .eq(need.joins.iter().copied())
+            && hands.iter().all(|h| others.iter().any(|m| same_join(h, m)))
+            && stock.parent() == Some(need.ground)
+            && stock.slot().is_none()
+            && (at.position, at.orientation) == need.pose
+            && self.may_send(tree, c, (plan, need.stock), m)
+            && c.body(m.body)
+                .is_some_and(|p| p.pose.frame.node == need.ground)
+            && asm
+                .goal_admits(tree, &self.rules, plan, need.slot, Some(need.stock))
+                .is_ok()
+            && asm
+                .goal_admits(tree, &self.rules, other_plan, need.goal.1, Some(need.load))
+                .is_ok()
+            && !self
+                .activities
+                .ids()
+                .into_iter()
+                .any(|a| named_load(tree, a) == Some(need.stock)))
+        .then_some(())
+    }
+
+    /// A worker cannot lift a floor while a carrier stands on it, and that
+    /// carrier needs to walk past this worker. Only the worker's own build
+    /// considers moving them, after exhausting its ordinary assignments.
+    fn crossed_passage(
+        &self,
+        tree: &Tree,
+        c: &Controller,
+        (parent, plan): (Id, Id),
+        free: &[&Member],
+        now: Micros,
+    ) -> Option<(usize, Id, Crossing)> {
+        use sim::{activity::Tested, ground::scene::on_floor_of};
+        if free.is_empty() {
+            return None;
+        }
+        let asm = self.asm.as_ref()?;
+        let members = self.activities.everyone(parent)?;
+        asm.occupied_floors(tree, parent, plan, members)
+            .find_map(|(slot, stock, foot, until)| {
+                let child = self.activities.holder(foot)?;
+                let other = member_parent(tree, child)?;
+                if other == parent {
+                    return None;
+                }
+                let (carry, _, goal) = self.working_part(tree, c, child, now)?;
+                let hint = asm.approaches.get(&child)?;
+                let crate::assembly::Approach::Passage(walk) = hint.approach else {
+                    return None;
+                };
+                let BuildWait::Refused(r, Some(Tested::Body(id))) = self.build_waits.get(&other)?
+                else {
+                    return None;
+                };
+                let index = free.iter().position(|m| m.body == *id)?;
+                let m = free[index];
+                let ground = carry.ground;
+                let current = stands(c, foot).ok()?;
+                if walk.body != foot
+                    || current != (ground, walk.from)
+                    || hint.part != carry.board
+                    || hint.goal != goal
+                    || asm.tested(child, r) != Some(Tested::Body(m.body))
+                    || on_floor_of(tree, stock, [(foot, ground, walk.from)].into_iter())
+                        != Some(foot)
+                {
+                    return None;
+                }
+                let at = tree.node(tree.handle(stock)?)?.place()?;
+                let need = Crossing {
+                    plan,
+                    other,
+                    child,
+                    pose: (at.position, at.orientation),
+                    members: members.iter().map(|m| m.intent).collect(),
+                    walk,
+                    until,
+                    slot,
+                    ground,
+                    stock,
+                    join: m.intent,
+                    load: carry.board,
+                    goal,
+                    joins: hint.joins.clone(),
+                };
+                self.crossing_current(tree, c, (parent, plan), free, &need, now)?;
+                Some((index, child, need))
+            })
+    }
+
+    /// The first 100 mm of an admitted carrier walk can already trigger
+    /// the ordinary stock retry. Try it, but do not send the worker back
+    /// onto the rest of that passage. Other stations remain candidates.
+    fn crossing_station(
+        &self,
+        c: &Controller,
+        parent: Id,
+        free: &[&Member],
+        work: &Work,
+    ) -> Option<Refusal> {
+        let record = self.joined_clearances.get(&parent)?;
+        let need = record.crossing.as_ref()?;
+        record.walk.as_ref()?;
+        let carrier = need.walk.body;
+        if now / 50000 % 10 == 0
+            || !self
+                .asm
+                .as_ref()?
+                .passing(record.child, need.load, need.ground, need.walk)
+        {
+            let actual = self
+                .asm
+                .as_ref()?
+                .fitting()
+                .find(|(x, _)| *x == record.child)
+                .map(|(_, s)| s.walks.iter().map(|w| (w.from, w.to)).collect::<Vec<_>>());
+            eprintln!(
+                "CHECK gate {} {} {} {:?} {:?} {:?} {:?}",
+                now / 50000,
+                show(carrier),
+                self.asm
+                    .as_ref()?
+                    .passing(record.child, need.load, need.ground, need.walk),
+                need.walk.from,
+                need.walk.to,
+                actual,
+                stands(c, carrier).ok().map(|s| s.1)
+            );
+        }
+        if work.0 != Some((need.stock, need.slot))
+            || !self
+                .asm
+                .as_ref()?
+                .passing(record.child, need.load, need.ground, need.walk)
+        {
+            return None;
+        }
+        let (m, (ground, point, _)) = free
+            .iter()
+            .zip(&work.1)
+            .find(|(m, _)| m.intent == need.join)?;
+        let (on, at) = stands(c, carrier).ok()?;
+        let room = crate::assembly::passing_room(class_radius(c, carrier), class_radius(c, m.body));
+        if *ground != need.ground
+            || on != *ground
+            || at == need.walk.to
+            || crate::assembly::pass_clear(at, need.walk.to, *point, room)
+        {
+            return None;
+        }
+        Some(refusal(
+            "part.way-blocked",
+            format!("{} is passing the pickup place", show(carrier)),
+        ))
+    }
+
+    fn clear_crossing(
+        &mut self,
+        tree: &Tree,
+        b: &crate::bodies::Bodies,
+        scope: (Id, Id),
+        free: &[&Member],
+        walks: &BTreeSet<(Id, Id)>,
+        now: Micros,
+    ) -> Option<(usize, Spot)> {
+        let parent = scope.0;
+        let c = &b.runner.controller;
+        let old = self.joined_clearances.remove(&parent);
+        // Reaching the edge of the passage can already let the carrier
+        // through. Keep only a walk still in progress under this same join.
+        // A displaced grant or a second attempt needs new evidence below.
+        if let Some(record) = old.as_ref()
+            && let (Some(need), Some(walk)) = (&record.crossing, &record.walk)
+            && walks.contains(&(parent, walk.body))
+            && b.moving(walk.body) == Some(walk.join)
+            && let Some(index) = free
+                .iter()
+                .position(|m| (m.body, m.intent) == (walk.body, walk.join))
+            && c.body(walk.body)
+                .is_some_and(|p| p.pose.frame.node == walk.ground)
+            && self.may_send(tree, c, (scope.1, need.stock), free[index])
+        {
+            let spot = (walk.ground, walk.point, walk.face);
+            self.joined_clearances.insert(parent, old?);
+            return Some((index, spot));
+        }
+        if let Some(r) = old.as_ref()
+            && let Some(need) = &r.crossing
+            && now < need.until
+            && free.iter().any(|m| m.intent == need.join)
+            && self
+                .asm
+                .as_ref()?
+                .passing(r.child, need.load, need.ground, need.walk)
+        {
+            self.joined_clearances.insert(parent, old?);
+            return None;
+        }
+        if let Some(n) = old.as_ref().and_then(|r| r.crossing.as_ref()) {
+            eprintln!("CHECK cleared {} {}", now / 50000, show(n.walk.body));
+        }
+        let (index, child, need) =
+            self.crossed_passage(tree, &b.runner.controller, scope, free, now)?;
+        eprintln!(
+            "CHECK step {} {} {} {:?} {:?}",
+            now / 50000,
+            show(free[index].body),
+            show(need.walk.body),
+            need.walk.from,
+            need.walk.to
+        );
+        let path = ClearancePath::Passage(need.walk);
+        let mut record = old
+            .filter(|p| p.child == child && p.crossing.as_deref() == Some(&need))
+            .unwrap_or_else(|| JoinedClearance {
+                child,
+                crossing: Some(Box::new(need)),
+                walk: None,
+                boxed: None,
+                rejected: BTreeMap::new(),
+            });
+        let place = self.joined_clearance_place(
+            tree,
+            b,
+            parent,
+            path,
+            &mut [free[index]],
+            walks,
+            now,
+            &mut record,
+        );
+        self.joined_clearances.insert(parent, record);
+        place.ok().flatten().map(|p| (index, p))
+    }
+
     /// Let a joined idle member clear a suspended part's translation before it walks.
     /// The actual walk and the resumed carry still go through ordinary admission.
     #[allow(clippy::too_many_arguments)]
@@ -2004,8 +2360,9 @@ impl Engine {
         let mut clearance = self
             .joined_clearances
             .remove(&parent)
-            .filter(|p| p.child == child)
+            .filter(|p| p.child == child && p.crossing.is_none())
             .unwrap_or_else(|| JoinedClearance {
+                crossing: None,
                 child,
                 walk: None,
                 boxed: None,
@@ -3469,6 +3826,7 @@ mod station_tests {
         let id = |n| Id::new(Scope([7; 16]), n).unwrap();
         let (join, ground, next) = (id(1), id(2), id(3));
         let mut c = JoinedClearance {
+            crossing: None,
             child: id(4),
             walk: None,
             boxed: None,
@@ -3500,6 +3858,7 @@ mod station_tests {
         let original = Vec3::new(66_020_000, 0, -26_950_000);
         let key = (join, ground, original);
         let mut clearance = JoinedClearance {
+            crossing: None,
             child: id(4),
             walk: None,
             boxed: None,
@@ -3651,7 +4010,8 @@ mod station_tests {
                 })
                 .ok_or_else(|| refusal("member.part-missing", ""))
         };
-        let job = |off: &[StationOff], now| around_stations(off, now, choose).map(|w| w.0);
+        let job =
+            |off: &[StationOff], now| around_stations(off, now, choose, |_| None).map(|w| w.0);
         assert_eq!(job(&[], 0).unwrap(), Some((id(11), 1)));
         assert_eq!(job(&[off(11, 60)], 0).unwrap(), Some((id(12), 1)));
         assert_eq!(job(&[off(11, 60)], 60).unwrap(), Some((id(12), 1)));
@@ -3662,6 +4022,19 @@ mod station_tests {
             ("member.place-unreachable", "11")
         );
         assert_eq!(job(&both, 60).unwrap(), Some((id(11), 1)));
+        // #9363: do not reclaim a crossing station even when its ordinary
+        // timer has expired. Another piece or another place can be used now.
+        let across =
+            |w: &Work| (w.0 == Some((id(11), 1))).then(|| refusal("part.way-blocked", "crossing"));
+        assert_eq!(
+            around_stations(&[], 0, choose, across).unwrap().0,
+            Some((id(12), 1))
+        );
+        assert_eq!(
+            around_stations(&both, 60, choose, across).unwrap().0,
+            Some((id(11), 2))
+        );
+        assert_eq!(job(&[], 0).unwrap(), Some((id(11), 1)));
     }
 
     /// #9070 (R88): for each shipped part with `crew.carry_mm`, laid as it is carried, the world's build stands its

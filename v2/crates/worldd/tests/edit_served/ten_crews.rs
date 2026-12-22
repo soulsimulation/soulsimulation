@@ -292,6 +292,28 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
     let mut waiting_bar = vec![];
     let limit = 900;
     while world_since(&w, from) < Duration::from_secs(limit) {
+        if supplied == "vacate" && !departed && world_tick(&w) - from >= 6000 {
+            departed = true;
+            let start = body_at(&w, bodies[3]);
+            let got = hands[3].act("activity:leave", going, BTreeMap::new());
+            eprintln!(
+                "CHECK leave {} {} kind {} old {start:?}",
+                world_tick(&w) - from,
+                show(bodies[3]),
+                got.kind
+            );
+            assert_eq!(got.kind, 1);
+            hands[3].walk_to(w.ground, at(1500, -7500));
+            let got = socket_end(&mut hands[3].s);
+            let end = body_at(&w, bodies[3]);
+            eprintln!(
+                "CHECK walked {} {} kind {} end {end:?} moved {}",
+                world_tick(&w) - from,
+                show(bodies[3]),
+                got.kind,
+                flat(start, end)
+            );
+        }
         if matches!(supplied.as_str(), "leave" | "clear")
             && !departed
             && world_tick(&w) - from >= 3000
