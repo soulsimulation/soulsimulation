@@ -580,3 +580,132 @@ fn i9351_bearing_removed_at_commit() {
         ChangeAt::AtCommit,
     )
 }
+
+#[test]
+fn i9361_observe_edit() {
+    let tag="loaded-post";
+    let kind="mars:deck_beam";
+    let station=1885;
+    let case=std::env::var("PROBE").unwrap();
+    let real=case.starts_with("wall");
+    let leave=case.starts_with("wait") || real;
+    let lower=case=="lower";
+    let prep=case=="prep";
+    let d = scratch(tag);
+    // Load both families of parts. The ground itself has no plan or slots.
+    let _ = super::super::shade::shade_world(&d, false);
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let w = seed_entries(
+        &d,
+        &testworld::generate(1, 0).unwrap().text,
+        3,
+        ((x - 4000) / 1000, (z - 5000) / 1000),
+        Some(&d.join("entries")),
+    );
+    let author = creator(0xe3);
+    static_creator(&w, author.0);
+    let socket = d.join("s");
+    let server = if real {serve_env(&w,&socket,None,&[])}else{serve_clocked(&w, &socket)};
+    server.line("listening ", 120);
+    let (_, rules) = served_copy(&w);
+    let stock = on_ground(&w, &rules, kind, ((x - 4000) * 1000, z * 1000));
+    let mut parts = vec![stock];
+    let ids = super::super::member_bay::place(&w, &socket, author, &parts);
+    let stock = ids[&1];
+    let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    let mut y = Yard {
+        w,
+        _s: server,
+        hands,
+        slots: BTreeMap::new(),
+        nodes: BTreeMap::new(),
+        x,
+        z,
+    };
+    y.walk(
+        &[(0, (-4000, station)), (1, (-4000, -station))],
+        "at the ends",
+    );
+    let crew = y.crew(0, &[1]);
+    y.ok(0, "part:take", crew, Yard::part(stock), "the loose part");
+    pass(&y.w, Duration::from_secs(2));
+    assert_eq!(where_is(&y.w, stock).0, Some(crew));
+
+
+    let boxes=|t:&replica::tree::Tree,id:Id| {
+        let n=t.node(t.handle(id).unwrap()).unwrap();
+        let p=n.place().unwrap();
+        let frame=sim::ground::scene::xform_to(t,t.handle(n.parent().unwrap()).unwrap(),t.handle(y.w.ground).unwrap()).unwrap();
+        replica::kinds::solid::now(n.fields(),frame.point(p.position).unwrap(),frame.rot.then(p.orientation).unwrap()).unwrap()
+    };
+    let cursor=logged_all(&y.w).len();
+    let (mut view,_)=served_copy(&y.w);
+    let before=boxes(view.tree(),stock)[0].clone();
+    println!("BEFORE {case} {:?} {} {}",before.ring,before.y0,before.y1);
+    if leave {
+        let goal=y.at(-4000,-700);
+        y.hands[2].walk_to(y.w.ground,goal);
+        let r=socket_end(&mut y.hands[2].s);
+        println!("ENTER {case} {r:?}");
+        assert_eq!(r.kind,1);
+        y.hands[0].send("activity:leave",crew,BTreeMap::new());
+        pass(&y.w,Duration::from_millis(500));
+        let words=logged_all(&y.w).iter().skip(cursor).flat_map(|p|&p.effects).flat_map(|e|e.events.iter().flatten()).map(|e|e.name.as_str().to_owned()).collect::<Vec<_>>();
+        println!("WORDS {case} {words:?}");
+        assert!(words.iter().any(|e|e=="souls:set-down-waiting"));
+    }
+    if lower||prep{
+        y.hands[0].send("carry:set-down",crew,BTreeMap::new());
+        track_said(&y.w,crew,"souls:set-down");
+        println!("TRACK {case} {}",world_tick(&y.w));
+        pass(&y.w,Duration::from_millis(if prep{950}else{500}));
+    }
+    let diff=if case.ends_with("gap"){-1}else if case.ends_with("touch"){0}else{1};
+    assert_eq!(before.y0%1000,0);
+    let top=before.y0/1000+diff;
+    let p=y.at(-4000,650);
+    let mut post=wall(&y.w,p.x,p.z);
+    let Op::Place{fields,..}=&mut post else{unreachable!()};
+    fields.insert(import_eden::F_SOLIDS,Value::Array(vec![Value::Array([0,0,50,50,0,0,top,5,0].map(int).to_vec())]));
+    let t=world_tick(&y.w);
+    let got=super::super::member_bay::try_edit_from(&y.w,&socket,author,200,&[post],true);
+    println!("ANSWER {case} {} {} {got:?}",t,world_tick(&y.w));
+    let post=got.names.get(&1).copied();
+    if !lower && !prep && let Some(id)=post{
+        let rm=super::super::member_bay::try_edit_from(&y.w,&socket,author,300,&[Op::Remove{node:Ref::Node(id)}],true);
+        println!("CLEAR {case} {rm:?}");
+    }
+    if leave{
+        let goal=y.at(-2500,-700);
+        y.hands[2].walk_to(y.w.ground,goal);
+        let r=socket_end(&mut y.hands[2].s);
+        println!("EXIT {case} {r:?}");
+    }else if !lower && !prep{
+        y.hands[0].send("carry:set-down",crew,BTreeMap::new());
+    }
+    pass(&y.w,Duration::from_secs(3));
+    let mut first=None;
+    let mut seen=false;
+    let mut transferred=false;
+    for row in &logged_all(&y.w)[cursor..]{
+        if row.effects.is_empty(){continue;}
+        view.apply(row).unwrap();
+        let t=view.tree();
+        let tick=row.rest.get(&answers::TICK);
+        let b=boxes(t,stock)[0].clone();
+        let held=t.node(t.handle(stock).unwrap()).unwrap().parent()==Some(crew);
+        if let Some(id)=post && t.handle(id).is_some(){
+            let q=boxes(t,id)[0].clone();
+            let overlap=sim::activity::carry::overlap(&q.ring,&b.ring);
+            if !seen{println!("WRITE {case} {tick:?} held={held} stock={:?} [{} {}] base={:?} [{} {}] overlap={overlap}",b.ring,b.y0,b.y1,q.ring,q.y0,q.y1);seen=true;}
+            if overlap&&q.y1>b.y0 && q.y0<b.y1{first.get_or_insert((tick.cloned(),q.y1-b.y0));}
+        }
+        if !held&&!transferred{transferred=true;println!("TRANSFER {case} {tick:?} {:?}",b.ring);}
+    }
+    let after=where_is(&y.w,stock);
+    println!("OUTCOME {case} first={first:?} seen={seen} landed={transferred} {after:?}");
+    assert_eq!(after.0,Some(y.w.ground));
+    let reply=socket_end(&mut y.hands[0].s);
+    assert_eq!(reply.kind,1,"{reply:?}");
+    assert!(first.is_none());
+}

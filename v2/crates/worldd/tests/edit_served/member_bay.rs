@@ -181,6 +181,7 @@ pub(super) fn try_edit_from(
         maker.write_all(&bytes).unwrap();
         clock_sent(&maker, clock_of(&w.dir).as_ref(), author.0, seq);
         let got = socket_end(&mut maker);
+        println!("EDIT {got:?}");
         // The test stages its obstruction with a crew already moving. A stale check
         // changed no part of the yard. Submit the same edit against the current world.
         if got.reason == "edit.stale" || (while_moving && got.reason == "edit.body-stale") {
