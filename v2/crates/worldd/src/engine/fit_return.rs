@@ -1,0 +1,707 @@
+//! A refused step on the return of an explicit put keeps the original order,
+//! clocks and hands. A long stop can end only straight below the held pose.
+use super::*;
+use crate::assembly::{Assembly, STALLED_CLEARABLE, Setting, Stated as Wait};
+use sim::walk::town::Town;
+
+const HELD: &str = "souls:way-back-held";
+fn egress() -> Refusal {
+    wait("the landing would block a way out. Clear the landing or the way back")
+}
+fn wait(detail: &str) -> Refusal {
+    refusal("part.way-back-held", detail)
+}
+
+fn check_reach(carriers: &[crate::assembly::Carrier], at: (Vec3, replica::pose::Quat)) -> R<()> {
+    crate::assembly::out_of_reach(carriers, at).map_err(|_| missing_grip())
+}
+fn missing_grip() -> Refusal {
+    wait("the carriers must stay at their grips. Clear the way back")
+}
+
+/// Only the installations for this particular return may be stopped. A
+/// replacement by the same activity gets another generation.
+pub(super) fn walk(
+    asm: Option<&mut Assembly>,
+    c: &mut Controller,
+    a: Id,
+    body: Id,
+    track: sim::controller::Track,
+) -> R<()> {
+    let Some(s) = asm.and_then(|asm| asm.explicit_return(a)) else {
+        return c.carry_on(body, track);
+    };
+    c.carry_for_activity(body, a, track)?;
+    if let Some(n) = c.activity_track_generation(body, a) {
+        s.returning_walks.insert(body, n);
+    }
+    Ok(())
+}
+
+impl Engine {
+    /// A fit can stop with a carrier standing beside the grip but
+    /// underneath the part. Even a beam too low to cut the walking
+    /// map must miss every body down to the feet. Use the actual
+    /// transfer transform and the same class checks as other rests.
+    pub(super) fn fit_descent_clear(
+        &self,
+        live: &Tree,
+        carry: &Carry,
+        controller: Option<&Controller>,
+        now: Micros,
+        shift: i64,
+    ) -> R<()> {
+        let Some(h) = carry
+            .hoist
+            .filter(|h| h.phase == sim::activity::carry::Phase::Release(HELD))
+        else {
+            return Ok(());
+        };
+        let missing = || {
+            wait(
+                "the landing needs current body positions. Restore the footing or clear the way back",
+            )
+        };
+        let c = controller.ok_or_else(missing)?;
+        if h.rest.0 != carry.ground || self.retirement_checks(live, c, carry, None).1 {
+            return Err(missing());
+        }
+        let occupied = || wait("someone is below the part. Clear the landing or the way back");
+        let rise = h.at.0.y - h.to.0.y;
+        let clear = |q: &sim::activity::carry::Quad, band: [i64; 2]| {
+            let blockers = crate::setdown::descent_blockers(
+                live,
+                (&self.entries, now),
+                c,
+                carry.ground,
+                q,
+                [band[0] + shift, band[1] + rise.max(shift)],
+                [band[0] + shift, band[1] + shift],
+            )
+            .map_err(|_| missing())?;
+            if blockers.is_empty() {
+                Ok(())
+            } else {
+                Err(occupied())
+            }
+        };
+        let (q, band) = carry.lowering_outline(h.to, 0)?;
+        clear(&q, band)?;
+        let node = live
+            .handle(carry.board)
+            .and_then(|id| live.node(id))
+            .ok_or_else(missing)?;
+        let solids =
+            replica::kinds::solid::now(node.fields(), h.rest.1, h.rest.2).map_err(|_| missing())?;
+        for s in solids {
+            if s.ring != q || [s.y0, s.y1] != band {
+                clear(&s.ring, [s.y0, s.y1])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A body can enter while a checked landing is in flight. Drop
+    /// that proposal alone and let the original lowering say why.
+    pub(crate) fn fit_landing_occupied(
+        &mut self,
+        live: &Tree,
+        r: &crate::assembly::Ready,
+        controller: Option<&Controller>,
+        now: Micros,
+    ) -> bool {
+        if self
+            .carry_landings
+            .get(&r.activity)
+            .is_some_and(|(carry, _)| {
+                self.fit_descent_clear(live, carry, controller, now, 0)
+                    .is_err()
+            })
+        {
+            self.resume_landing(r);
+            return true;
+        }
+        false
+    }
+
+    /// The only prior proof a forced retirement may use is the successful
+    /// probe for this exact lowering. A mere proposal is never sufficient.
+    pub(super) fn promote_return(&mut self, carry: &Carry, fit: (Id, Micros)) {
+        if let Some(probes) = self.probes.get_mut(&carry.activity) {
+            let mut promoted = false;
+            for p in probes.iter_mut().rev() {
+                if !promoted
+                    && p.fit == Some(fit)
+                    && p.board == carry.board
+                    && carry.hoist.is_some_and(|h| h.rest == p.rest)
+                    && matches!(p.answer, Some((_, Ok(()))))
+                {
+                    p.fit = None;
+                    promoted = true;
+                } else {
+                    p.proof = None;
+                }
+            }
+        }
+    }
+
+    /// A pending request still owns its checker slot through its callback.
+    /// Discard finished verdicts on progress or termination, including if no
+    /// notice was published. A successful lowering can retain its prior proof.
+    pub(super) fn expire_return_probes(&mut self) {
+        let asm = &self.asm;
+        self.probes.retain(|a, probes| {
+            probes.retain(|p| {
+                p.fit.is_none()
+                    || p.answer.is_none()
+                    || p.fit == asm.as_ref().and_then(|s| s.paused_fit(*a))
+            });
+            !probes.is_empty()
+        })
+    }
+
+    pub(super) fn blocked_returns(
+        &mut self,
+        tree: &mut Tree,
+        c: &mut Controller,
+        slots: &Slots,
+        town: &Town,
+        now: Micros,
+    ) {
+        let Some(asm) = self.asm.as_ref() else { return };
+        let mut stale = self.return_said.keys().copied().collect::<BTreeSet<_>>();
+        let due: Vec<_> = asm
+            .fitting()
+            .filter_map(|(a, s)| {
+                let (since, why) = s.refused_return.as_ref()?;
+                let elapsed = now - *since;
+                if elapsed < 10_000_000 {
+                    return None;
+                }
+                stale.remove(&a);
+                let check = elapsed >= STALLED_CLEARABLE;
+                if check && now < s.retry_rest {
+                    return None;
+                }
+                Some((a, self.return_blocker(tree, why), check.then(|| s.clone())))
+            })
+            .collect();
+        for a in stale {
+            self.return_notice(tree, a, now, None);
+        }
+        for (a, mut why, s) in due {
+            if let Some(s) = s {
+                match self.rest_return(tree, c, slots, town, now, a, &s) {
+                    Ok(true) => {
+                        self.return_notice(tree, a, now, None);
+                        continue;
+                    }
+                    Ok(false) => {
+                        // A late verdict changes neither the order nor the grips.
+                        // Keep reporting any change of the actual blocking body.
+                        if self
+                            .return_said
+                            .get(&a)
+                            .is_some_and(|r| r.refusal == egress())
+                        {
+                            continue;
+                        }
+                        if now - s.refused_return.as_ref().unwrap().0
+                            < STALLED_CLEARABLE + PROBE_KEPT
+                        {
+                            self.return_notice(tree, a, now, Some(why));
+                            continue;
+                        }
+                        why = wait(
+                            "the landing is still awaiting a safety check. Clear the way back",
+                        )
+                        .into();
+                    }
+                    Err(r) => {
+                        if let Some(setting) =
+                            self.asm.as_mut().and_then(|asm| asm.explicit_return(a))
+                        {
+                            setting.retry_rest = now + 250_000;
+                        }
+                        why = r.into();
+                    }
+                }
+            }
+            self.return_notice(tree, a, now, Some(why));
+        }
+    }
+
+    /// Never replay free text from a check. It can refer to an unread body,
+    /// another carrier or the load. Name only the current public obstruction.
+    fn return_blocker(&self, tree: &Tree, why: &Wait) -> Wait {
+        use sim::activity::Tested;
+        let hidden = || {
+            wait("the way back is blocked. Clear the path and check the carriers' footing").into()
+        };
+        let Some(
+            Tested::Body(id)
+            | Tested::AtRest {
+                thing: Some(id), ..
+            },
+        ) = why.tested
+        else {
+            return hidden();
+        };
+        if shown_as(tree, Some(&self.closed), id) != id
+            || replica::who_may::ownership(tree, id).is_some_and(|(_, private, _)| private)
+        {
+            return hidden();
+        }
+        let mut at = Some(id);
+        while let Some(n) = at {
+            let Some(node) = tree.handle(n).and_then(|h| tree.node(h)) else {
+                return hidden();
+            };
+            if node.audience() != replica::world_model::Audience::Everyone {
+                return hidden();
+            }
+            at = node.parent();
+        }
+        Wait {
+            refusal: refusal(
+                why.refusal.name,
+                format!("{} is in the way. Clear the path back", show(id)),
+            ),
+            tested: why.tested,
+        }
+    }
+
+    fn return_notice(&mut self, tree: &mut Tree, a: Id, now: Micros, why: Option<Wait>) {
+        if self.return_said.get(&a) == why.as_ref() {
+            return;
+        }
+        // A concurrent ordinary leave is parked without asking any step while
+        // this return is busy. Don't overwrite an earlier holder leave notice.
+        if self
+            .leave_waits
+            .iter()
+            .any(|(id, x)| *x == a && self.leave_said.contains_key(id))
+        {
+            self.return_said.remove(&a);
+            return;
+        }
+        let note = why.clone().unwrap_or_else(|| refusal("", "").into());
+        self.activities.next = tree.next();
+        match self
+            .activities
+            .member_wait(tree, a, now, &note.refusal, note.tested, false)
+        {
+            Ok(()) => {
+                if let Some(r) = why {
+                    self.return_said.insert(a, r);
+                } else {
+                    self.return_said.remove(&a);
+                }
+            }
+            Err(r) => eprintln!("worldd: a return wait could not be said: {r}"),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn rest_return(
+        &mut self,
+        tree: &mut Tree,
+        c: &mut Controller,
+        slots: &Slots,
+        town: &Town,
+        now: Micros,
+        a: Id,
+        s: &Setting,
+    ) -> R<bool> {
+        let changed =
+            || wait("the held part or its ground changed. Restore it or clear the way back");
+        let hands = missing_grip;
+        let footing = || {
+            wait(
+                "a carrier cannot stop on the current ground. Restore the footing or clear the way back",
+            )
+        };
+        let unsafe_rest =
+            || wait("the part cannot rest safely here. Restore its support or clear the way back");
+        let node = tree
+            .handle(a)
+            .and_then(|h| tree.node(h))
+            .ok_or_else(changed)?;
+        let p = node.place().ok_or_else(changed)?;
+        let at = s.checked.1;
+        // The tree can say the node in the parent frame. Never apply that
+        // transform twice or round-trip via an approximate inverse.
+        let frame = sim::activity::carry::node_frame(tree, a, s.ground);
+        let expected = if let Some((parent, x)) = frame {
+            (
+                parent,
+                x.point(at.0).map_err(|_| changed())?,
+                x.rot.then(at.1).map_err(|_| changed())?,
+            )
+        } else {
+            (s.ground, at.0, at.1)
+        };
+        if node.parent() != Some(expected.0)
+            || (p.position, p.orientation) != (expected.1, expected.2)
+        {
+            return Err(changed());
+        }
+        let [_, x, _, z] = at.1.parts();
+        if x != 0 || z != 0 {
+            return Err(unsafe_rest());
+        }
+        let mut carry = Carry::new(
+            a,
+            s.part,
+            s.ground,
+            node.audience(),
+            self.header.clone(),
+            self.rules.clone(),
+        );
+        let (load, held, across) = self.set_held.get(&a).copied().ok_or_else(changed)?;
+        let floor = s.start.0.y - load.carried;
+        carry.load = load.at_height(at.0.y, floor);
+        carry.held = held;
+        carry.across = across;
+        carry.span = s.span;
+        carry.sides = self.set_sides.get(&a).cloned().unwrap_or_default();
+        carry.check_released_box(tree, &self.entries, at.1);
+        let h = holds_on(tree, a)
+            .filter(|h| h.phase == grips::RETURN && h.load == s.part)
+            .ok_or_else(hands)?;
+        let members = self.activities.members(a).ok_or_else(hands)?;
+        let ids = h.holds.iter().map(|h| h.body).collect::<BTreeSet<_>>();
+        if ids.len() != h.holds.len()
+            || (ids.len() as u64) < load.crew
+            || ids.len() != members.len()
+            || s.paths()
+                .any(|w| c.carried(w.body) && !ids.contains(&w.body))
+            || members.iter().any(|m| !ids.contains(&m.body))
+        {
+            return Err(hands());
+        }
+        let mut carriers = self.holds_reach(tree, slots, a, &h);
+        if carriers.len() != ids.len() {
+            return Err(hands());
+        }
+        let mut stops = Vec::new();
+        for (_, hand) in &mut carriers {
+            let body = hand.body;
+            hand.feet = stands_on(tree, c, s.ground, body).map_err(|_| footing())?;
+            if !stands_to_hold(c, body) || hand.feet.y != floor {
+                return Err(footing());
+            }
+            let build = c.build(body).ok_or_else(footing)?;
+            let surfaces = town.surfaces_for(build.size).ok_or_else(footing)?;
+            let pose = c.body(body).ok_or_else(footing)?.pose;
+            let on = surfaces.get(&pose.frame.node).ok_or_else(footing)?;
+            if !on
+                .place_built(body, pose.frame, pose.position, pose.orientation, build)
+                .is_ok_and(|m| m.pose == pose)
+            {
+                return Err(footing());
+            }
+            if c.carried(body) {
+                if c.activity_track_generation(body, a)
+                    .is_none_or(|n| s.returning_walks.get(&body) != Some(&n))
+                {
+                    return Err(footing());
+                }
+                stops.push(
+                    c.prepare_activity_track_cancel(body, a, surfaces)
+                        .map_err(|_| footing())?
+                        .ok_or_else(footing)?,
+                );
+            }
+        }
+        let carriers = carriers.into_iter().map(|(_, h)| h).collect::<Vec<_>>();
+        check_reach(&carriers, at)?;
+        let here = Some((at, Some(floor)));
+        // There can only be one outstanding probe for this activity.
+        // Avoid rebuilding the fixed scene while that check is out.
+        if self.probe_out(a) {
+            return Ok(false);
+        }
+        let (fixed, _) = fixed_seated(tree, &self.loads, s.ground).map_err(|_| unsafe_rest())?;
+        if !carry.release_borne(&fixed, here) {
+            return Err(unsafe_rest());
+        }
+        if !self.release_onto(c, tree, &carry, Some(at), now).is_empty() {
+            return Err(wait(
+                "someone is below the part. Clear the landing or the way back",
+            ));
+        }
+        // Pure translation, unchanged stances. The two endpoints bound every
+        // intermediate contact. Check the lowest possible point too, in case
+        // a support is removed after the descent starts.
+        check_reach(&carriers, (Vec3::new(at.0.x, floor, at.0.z), at.1))?;
+        let fit = (s.by.0, s.refused_return.as_ref().ok_or_else(changed)?.0);
+        match self
+            .judge_rest(tree, &carry, now, Some(fit), |engine, p, t| {
+                p.release(t, now, s.ground, here, HELD)?;
+                if p.lowering()
+                    && p.hoist.is_some_and(|h| {
+                        h.t1 > h.t0
+                            && h.from == at
+                            && h.to.0.y <= at.0.y
+                            && h.to.0.x == at.0.x
+                            && h.to.0.z == at.0.z
+                            && h.to.1 == at.1
+                    })
+                {
+                    engine.fit_descent_clear(t, p, Some(c), now, 0)
+                } else {
+                    Err(unsafe_rest())
+                }
+            })
+            .map_err(|r| {
+                if r.name == "part.way-back-held" {
+                    r
+                } else {
+                    unsafe_rest()
+                }
+            })? {
+            Judged::Pending => return Ok(false),
+            Judged::Refused(_) => {
+                return Err(egress());
+            }
+            Judged::Clear => {}
+        }
+        // Stage the handoff and release together. A failed effect must not
+        // consume the return or let old walking tracks resume without it.
+        let mut staged = tree.frozen();
+        let effects = self
+            .asm
+            .as_mut()
+            .ok_or_else(changed)?
+            .stage_return(&mut staged, a, now)
+            .map_err(|_| changed())?;
+        let start = self.activities.stream.len();
+        if self
+            .broke_off(&mut carry, &mut staged, now, here, HELD, Some(s.by))
+            .is_err()
+        {
+            self.activities.stream.truncate(start);
+            self.activities.next = tree.next();
+            return Err(changed());
+        }
+        *tree = staged;
+        self.send(vec![(s.by, effects)]);
+        for stop in stops {
+            c.cancel_activity_track(stop)
+        }
+        self.walk_back.retain(|(id, ..)| *id != a);
+        self.set_held.remove(&a);
+        self.set_sides.remove(&a);
+
+        self.promote_return(&carry, fit);
+        self.carries.insert(a, carry);
+        if let Some(asm) = self.asm.as_mut() {
+            asm.ended(a)
+        }
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::turning::support_tests::fixture;
+    use super::*;
+
+    #[test]
+    fn i9398_the_former_return_pose_still_refuses_a_direct_rest() {
+        use crate::assembly::Carrier;
+        use replica::pose::Quat;
+        // Measured at 29.70 s in the interrupted straight fit before
+        // the walking correction. Grips here are in the crew frame.
+        let (e, tree, _, act) = fixture(None, 400_000);
+        let a = act.target.unwrap();
+        let hands = holds_on(&tree, a).unwrap().holds;
+        let node = (
+            Vec3::new(63_785_040, 863_393, -23_993_141),
+            Quat::new(551_915_879, 0, -921_037_658, 0).unwrap(),
+        );
+        let mut pair = [
+            Carrier {
+                body: hands[0].body,
+                feet: Vec3::new(63_174_151, 0, -23_152_029),
+                grip: Vec3::new(1_057_182, 51_000, -561_404),
+                hands: None,
+                reach: 2_060_000,
+            },
+            Carrier {
+                body: hands[1].body,
+                feet: Vec3::new(63_909_824, 0, -24_839_888),
+                grip: Vec3::new(-1_057_182, 51_000, 561_404),
+                hands: None,
+                reach: 2_060_000,
+            },
+        ];
+        let contact = node.0.plus(node.1.rotate(pair[0].grip).unwrap()).unwrap();
+        assert_eq!(contact, Vec3::new(63_781_548, 914_393, -22_796_146));
+        let refused = check_reach(&pair, node).unwrap_err();
+        assert_eq!(refused.name, "part.way-back-held");
+        assert!(refused.detail.contains("grip"));
+        for d in [699_999, 700_000, 700_001] {
+            pair[0].feet = Vec3::new(contact.x - d, 0, contact.z);
+            assert_eq!(check_reach(&pair, node).is_ok(), d <= 700_000);
+        }
+        assert_eq!(holds_on(&tree, a).unwrap().holds, hands);
+        assert!(!e.carries[&a].lowering());
+    }
+
+    #[test]
+    fn i9397_a_low_footprint_is_checked_again_on_reuse_and_at_commit() {
+        use super::super::turning::support_tests::{board_fixture, humanoid};
+        let (mut e, tree, mut c, act) = board_fixture(None, 400_000, 0, 0, true, false);
+        e = e.with_judges(true);
+        let a = act.target.unwrap();
+        let mut carry = e.carries.remove(&a).unwrap();
+        let ground = carry.ground;
+        let first = holds_on(&tree, a).unwrap();
+        let now = 6_000_000;
+        let fit = Some((act.id, 1_000_000));
+        let ask = |e: &mut Engine, c: &Controller, now| {
+            e.judge_rest(&tree, &carry, now, fit, |engine, p, t| {
+                p.release(t, now, ground, None, HELD)?;
+                engine.fit_descent_clear(t, p, Some(c), now, 0)
+            })
+        };
+        let place = |c: &mut Controller, x| {
+            let mut body = *c.body(act.body).unwrap();
+            let build = c.build(act.body).unwrap();
+            body.pose.position.x = x;
+            assert!(c.remove(act.body));
+            c.add_built(humanoid(), body, build).unwrap();
+        };
+        assert!(matches!(ask(&mut e, &c, now), Ok(Judged::Pending)));
+        let sent = e.assembled().0.pop().unwrap();
+        e.probe_answered(&sent, Some(Ok(())), None, now + 50_000);
+        // The declared half length is 1m. The actual 40mm high
+        // solid extends another 200mm. Only that solid meets the foot.
+        place(&mut c, 1_450_000);
+        assert!(ask(&mut e, &c, now + 100_000).is_err());
+        assert!(e.assembled().0.is_empty());
+        place(&mut c, 1_500_000);
+        assert!(matches!(ask(&mut e, &c, now + 150_000), Ok(Judged::Clear)));
+        carry
+            .release(&tree, now + 150_000, ground, None, HELD)
+            .unwrap();
+        // At 300 mm clear of the solid, this body is outside physical
+        // contact but inside the walking cut. Only a higher rest makes
+        // that cut. Losing the support restores the low clear case.
+        e.fit_descent_clear(&tree, &carry, Some(&c), now + 150_000, 0)
+            .unwrap();
+        assert!(
+            e.fit_descent_clear(&tree, &carry, Some(&c), now + 150_000, 250_000)
+                .is_err()
+        );
+        let end = carry.hoist.unwrap().t1;
+        e.prepare_landing(&tree, a, carry, end).unwrap();
+        let ready = e.assembled().0.pop().unwrap();
+        assert!(!e.fit_landing_occupied(&tree, &ready, Some(&c), end));
+        place(&mut c, 1_450_000);
+        assert!(e.fit_landing_occupied(&tree, &ready, Some(&c), end));
+        assert!(!e.same_landing(&ready));
+        assert_eq!(holds_on(&tree, a).unwrap().holds, first.holds);
+        let held = &e.carries[&a];
+        place(&mut c, 1_500_000);
+        e.fit_descent_clear(&tree, held, Some(&c), end, 0).unwrap();
+        assert!(c.remove(act.body));
+        assert!(e.fit_descent_clear(&tree, held, Some(&c), end, 0).is_err());
+    }
+
+    #[test]
+    fn i9397_the_return_notice_rechecks_the_current_obstruction() {
+        use sim::activity::Tested;
+        let (mut e, tree, _, act) = fixture(None, 400_000);
+        let body = act.body;
+        let original = |tested| Wait {
+            refusal: refusal("site.occupied", "unread detail"),
+            tested,
+        };
+        let named = original(Some(Tested::Body(body)));
+        let public = e.return_blocker(&tree, &named);
+        assert_eq!(public.tested, named.tested);
+        assert!(public.refusal.detail.contains(&show(body)));
+        assert!(!public.refusal.detail.contains("unread"));
+        let hidden = e.return_blocker(&tree, &original(None));
+        assert!(hidden.tested.is_none());
+        assert!(!hidden.refusal.detail.contains("unread"));
+        assert_eq!(
+            e.return_blocker(&tree, &original(Some(Tested::Body(act.id)))),
+            hidden
+        );
+        let parent = tree
+            .node(tree.handle(body).unwrap())
+            .unwrap()
+            .parent()
+            .unwrap();
+        let container = tree.node(tree.handle(parent).unwrap()).unwrap();
+        e.closed.insert(plain(container.kind().as_str()).to_owned());
+        assert_eq!(e.return_blocker(&tree, &named), hidden);
+    }
+
+    #[test]
+    fn i9397_a_refused_egress_verdict_keeps_the_hands_and_retries_once() {
+        let (mut e, mut tree, mut c, act) = fixture(Some(Vec3::new(0, 0, 4_000_000)), 400_000);
+        e = e.with_judges(true);
+        let a = act.target.unwrap();
+        e.activities.next = tree.next();
+        e.activities
+            .start(
+                &mut tree,
+                &mut c,
+                sim::activity::Ask {
+                    soul: act.soul,
+                    intent: act.id,
+                    at: 5_000_000,
+                },
+                a,
+            )
+            .unwrap();
+        let carry = e.carries.remove(&a).unwrap();
+        let holds = holds_on(&tree, a).unwrap();
+        let fit = Some((act.id, 5_000_000));
+        let check = |e: &mut Engine, t: &Tree, now| {
+            e.judge_rest(t, &carry, now, fit, |_, p, live| {
+                p.release(live, now, carry.ground, None, HELD).map(|_| ())
+            })
+            .unwrap()
+        };
+        assert!(matches!(check(&mut e, &tree, 65_000_000), Judged::Pending));
+        let first = e.assembled().0.pop().unwrap();
+        // Supply the checker verdict at its real callback, independently
+        // of the test town's route layout.
+        let unsafe_exit = replica::edit::Unsafe {
+            name: replica::edit::CUTS_OFF,
+            soul: act.soul,
+            node: carry.ground,
+            at: Vec3::new(0, 0, 4_000_000),
+            thing: None,
+            slot: None,
+            place_unknown: false,
+        };
+        e.probe_answered(&first, Some(Err(vec![unsafe_exit])), None, 65_050_000);
+        let start = e.activities.stream.len();
+        for i in 0..4 {
+            let now = 65_050_000 + i * 250_000;
+            let Judged::Refused(v) = check(&mut e, &tree, now) else {
+                panic!("unsafe rest accepted")
+            };
+            assert_eq!(v[0].name, replica::edit::CUTS_OFF);
+            e.return_notice(&mut tree, a, now, Some(egress().into()));
+            assert_eq!(e.activities.stream.len(), start + 1);
+            assert_eq!(holds_on(&tree, a).unwrap().holds, holds.holds);
+            assert!(e.assembled().0.is_empty());
+        }
+        assert!(matches!(check(&mut e, &tree, 66_050_000), Judged::Pending));
+        let next = e.assembled().0.pop().unwrap();
+        assert_eq!(e.probes[&a].len(), 1);
+        e.probe_answered(&next, Some(Ok(())), None, 66_100_000);
+        assert!(matches!(check(&mut e, &tree, 66_100_000), Judged::Clear));
+        e.return_notice(&mut tree, a, 66_100_000, None);
+        assert_eq!(e.activities.stream.len(), start + 2);
+        assert!(e.assembled().0.is_empty());
+    }
+}

@@ -49,7 +49,7 @@ impl Engine {
     /// A body left out of the controller at restart can still
     /// appear on the tree. It has no build for checking a new path.
     /// A current successful judgment at the same place covers it.
-    fn retirement_checks(
+    pub(super) fn retirement_checks(
         &self,
         tree: &Tree,
         c: &Controller,
@@ -86,7 +86,8 @@ impl Engine {
             .any(|w| affected(w.pose.frame.node) && c.body(w.body).is_none());
         let prior = self.probes.get(&carry.activity).is_some_and(|p| {
             p.iter().any(|x| {
-                x.board == carry.board
+                x.fit.is_none()
+                    && x.board == carry.board
                     && carry.hoist.is_some_and(|h| x.rest == h.rest)
                     && x.proof.as_ref().is_some_and(|proof| {
                         proof.current(&r.bodies.form_map, r.unmapped, &people, &r.bodies.classes())
@@ -335,6 +336,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn i9397_a_return_probe_cannot_release_a_later_ordinary_order() {
+        let (mut e, tree, _, act) = fixture(None, 400_000);
+        e = e.with_judges(true);
+        let key = act.target.unwrap();
+        let carry = e.carries.remove(&key).unwrap();
+        let fit = Some((act.id, 4_000_000));
+        let ask = |e: &mut Engine, when, owner| {
+            e.judge_rest(&tree, &carry, when, owner, |_, p, t| {
+                p.release(t, when, carry.ground, None, "souls:partner-left")
+                    .map(|_| ())
+            })
+            .unwrap()
+        };
+        e.unjudged.insert(key, PROBE_TRIES);
+        // Even a checker repeatedly late on this crew cannot grant the trial.
+        assert!(matches!(ask(&mut e, 6_000_000, fit), Judged::Pending));
+        let old = e.assembled().0.pop().unwrap();
+        e.probe_answered(&old, None, None, 6_050_000);
+        assert_eq!(e.unjudged.remove(&key), Some(PROBE_TRIES));
+        assert!(matches!(ask(&mut e, 6_100_000, fit), Judged::Pending));
+        let late = e.assembled().0.pop().unwrap();
+        assert!(matches!(ask(&mut e, 6_150_000, None), Judged::Pending));
+        assert!(e.assembled().0.is_empty(), "one pending check per crew");
+        e.probe_answered(&late, Some(Ok(())), None, 6_200_000);
+        assert!(matches!(ask(&mut e, 6_250_000, None), Judged::Pending));
+        let ordinary = e.assembled().0.pop().unwrap();
+        // No active return and no prior notice. Discard the trial alone.
+        e.expire_return_probes();
+        assert_eq!(e.probes[&key].len(), 1);
+        e.held.insert(key, vec![act]);
+        e.probe_answered(&late, Some(Err(vec![])), None, 6_300_000);
+        assert!(e.held.contains_key(&key));
+        assert!(e.probe_out(key));
+        assert!(!e.landing_refused(key));
+        e.probe_answered(&ordinary, Some(Err(vec![])), None, 6_350_000);
+        assert!(e.landing_refused(key));
+        assert!(!e.held.contains_key(&key));
+    }
+
+    #[test]
     fn i9357_only_the_current_probe_can_answer_or_release_its_order() {
         let (mut e, tree, _, act) = fixture(None, 400_000);
         e = e.with_judges(true);
@@ -464,6 +505,8 @@ mod tests {
         e.probes.insert(
             key,
             vec![Probe {
+                fit: None,
+                ordinary_waiting: false,
                 pending: None,
                 board: carry.board,
                 rest: h.rest,
@@ -475,6 +518,24 @@ mod tests {
             e.retirement_checks(live.tree(), c, &carry, leaving()),
             (true, true, true)
         );
+        // A late fit verdict, even at the same rest, is never a
+        // retirement proof until the exact matching proposal is used.
+        let fit = (act.id, 5_000_000);
+        let probes = e.probes.get_mut(&key).unwrap();
+        probes[0].fit = Some(fit);
+        let mut old = probes[0].clone();
+        old.fit = Some((act.id, 4_000_000));
+        probes.push(old);
+        assert_eq!(
+            e.retirement_checks(live.tree(), c, &carry, leaving()),
+            (true, true, false)
+        );
+        e.promote_return(&carry, fit);
+        assert_eq!(
+            e.retirement_checks(live.tree(), c, &carry, leaving()),
+            (true, true, true)
+        );
+        assert!(e.probes[&key][1].proof.is_none());
         e.probes.get_mut(&key).unwrap()[0].board = who;
         assert_eq!(
             e.retirement_checks(live.tree(), c, &carry, leaving()),

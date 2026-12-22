@@ -797,7 +797,7 @@ pub(crate) mod support_tests {
         board_fixture(stranger, reach, hover_mm, z, false, receiver)
     }
 
-    fn board_fixture(
+    pub(in crate::engine) fn board_fixture(
         stranger: Option<Vec3>,
         reach: i64,
         hover_mm: i64,
@@ -2348,7 +2348,7 @@ pub(crate) mod support_tests {
             if early {
                 e.riding.push((key, board));
             } else {
-                e.resume_rider(&mut tree, &c, key, board, now);
+                e.resume_rider(&mut tree, &c, key, board, now, None);
                 assert!(e.kept.contains_key(&key));
             }
             for (step, m) in all.iter().enumerate() {

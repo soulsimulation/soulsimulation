@@ -65,6 +65,7 @@ use sim::timers::DueList;
 
 mod carrier_way;
 mod carry_room;
+mod fit_return;
 mod fit_room;
 mod holding_stance;
 mod lift_room;
@@ -775,6 +776,14 @@ impl sim::controller::Joint for CarryJoint<'_> {
             };
         }
         let apart = carry.stretched(f, k) || carry.side_apart(f, k, &sides).is_some();
+        // A departure is still carried. Check the proposed feet and
+        // grip points before admitting either body or their load.
+        if let Some(walk) = e.leave_walks.get(&key)
+            && e.kept_leaves.contains(&walk.intent)
+            && (apart || !walk.reached(carry, f, k, &stands))
+        {
+            return false;
+        }
         // A temporary body obstruction holds the entire step, without staging a sample or
         // breaking the grip. The load stands through a break-off, but the bodies still need room.
         let sample = (!apart).then(|| {
@@ -817,6 +826,23 @@ impl sim::controller::Joint for CarryJoint<'_> {
             }
         }
     }
+}
+
+/// #7793: a take-apart crew's places for laying its part down.
+#[derive(Default)]
+pub(crate) struct LayTries {
+    /// Both carrier positions at the original pile, before trying any offset.
+    pub(crate) pile: Option<[Vec3; 2]>,
+    /// The leader's last distinct position and when it got there, across changes of route and pile offset.
+    pub(crate) stood: Option<(Vec3, Micros)>,
+    /// How many it has given up.
+    pub(crate) tried: usize,
+    /// Whether the way to the one tried now has been searched again already.
+    pub(crate) again: bool,
+    /// Why the last was given up.
+    pub(crate) why: Option<Refusal>,
+    /// All given up: when, and what stood or lay round them then, each where it was.
+    pub(crate) blocked: Option<(Micros, Vec<(Id, Vec3)>)>,
 }
 
 /// The engine's systems, with their own due list, moves and minter.
@@ -910,6 +936,18 @@ pub struct Engine {
     /// #9169: the crews whose part is being fed out of its place: it waits where it is borne for one whose hold is
     /// due again and who is not within reach of it.
     fed_outs: std::collections::BTreeSet<Id>,
+    /// #7793: by crew, what its feed-out was last refused with ([`kept_feed`]).
+    feeds_kept: BTreeMap<Id, FeedKept>,
+    /// Lateral pickup places only. No route permission survives a walk.
+    take_sides: BTreeMap<Id, steps::TakeSide>,
+    /// #7793: by take-apart crew, the place one of it was last told to stand at, where it stood then, and since when.
+    pub(crate) told_walks: BTreeMap<Id, (Vec3, Vec3, Micros)>,
+    /// #7793: by take-apart crew, the places for laying its part down it has given up.
+    pub(crate) lay_tries: BTreeMap<Id, LayTries>,
+    /// #7793: by take-apart crew, its way to where its part is laid.
+    pub(crate) lay_ways: BTreeMap<Id, LayWay>,
+    // A joined pair's single approach to a rest while leave is pending.
+    leave_walks: BTreeMap<Id, steps::LeaveWalk>,
     /// The crews whose take is on its track into their hands (#5067): their holds are said in the phase `souls:lift`
     /// until the track ends (`souls:lifted`), then `souls:carry`, the part in their hands.
     take_lifting: BTreeSet<Id>,
@@ -976,6 +1014,8 @@ pub struct Engine {
     /// Leaves taken that wait while bodies outside the crew stand where the carry they break off would set its load
     /// down (#7250), by intent: the crew.
     leave_waits: BTreeMap<Id, Id>,
+    /// The leaves kept for the first time, not yet said to be in progress ([`Engine::leaves_first_kept`]).
+    leaves_new: Vec<Id>,
     /// #6034: each crew's way with room for its part, those asked since the last call to [`Engine::routes_asked`], how
     /// many were ever asked, and whether nobody searches them (the way thread is gone).
     routes: route::Routes,
@@ -1008,6 +1048,8 @@ pub struct Engine {
     kept_leaves: BTreeSet<Id>,
     /// Why each kept holder's leave last waited, as the world said it ([`Engine::holder_leave_step`]), by intent.
     leave_said: BTreeMap<Id, &'static str>,
+    /// Live notices for blocked explicit returns, separate from a parked leave.
+    return_said: BTreeMap<Id, crate::assembly::Stated>,
     /// The crews keeping their load held as breaking off would set it down on bodies outside them (#7250, #7259), and
     /// the bodies the world last said were in the way ([`Engine::say_waiting`]); forgotten when it breaks off or its
     /// carry goes on.
@@ -1155,6 +1197,24 @@ pub fn on_plan(place: [i64; 2], h: [i64; 2]) -> [i64; 2] {
 /// up to this; one beyond is no heading.
 pub const HEADING_MOST: i64 = 1 << 40;
 
+/// How much narrower than a body the room is that a take-apart crew's way keeps for one standing beside it, µm (#7793):
+/// what the search's own square of a carrier is wider than a body.
+const BODY_CLOSE: i64 = turn::BODY_HALF - sim::ground::HUMAN_RADIUS * 1000;
+
+fn lay_body_half(size: replica::kinds::sizes::Size) -> i64 {
+    size.radius_mm() * 1000 - BODY_CLOSE
+}
+
+#[test]
+fn i7793_a_lay_route_accounts_for_each_bystanders_width() {
+    for size in replica::kinds::sizes::Size::ALL {
+        assert_eq!(
+            turn::BODY_HALF + lay_body_half(size),
+            (sim::ground::HUMAN_RADIUS + size.radius_mm()) * 1000,
+        );
+    }
+}
+
 /// How near a pose of a carry's way (0.135 R2) its front's walk must go to turn the crew to that pose, µm: half the
 /// way's lattice step.
 pub const WAY_POSE_NEAR: i64 = turn::STEP / 2;
@@ -1205,19 +1265,44 @@ pub struct WayAsk {
     pub front: [i64; 2],
     pub back: [i64; 2],
     pub to: [i64; 2],
+    /// Where the back goes, when the whole pose is asked for (#7793, a take-apart crew's way to where its part is
+    /// laid): `intent` is then the crew.
+    pub back_to: Option<[i64; 2]>,
+}
+
+/// How many poses a take-apart crew's way may try (#7793): it goes round the assembly it takes down, a longer way than
+/// through a door, and nobody waits for its answer.
+const LAY_BUDGET: usize = 20_000;
+
+/// #7793: a take-apart crew's way to where its part is laid.
+pub(crate) struct LayWay {
+    /// Each ask owns a fresh scene. A replacement at identical coordinates
+    /// cannot use the result of a cancelled ask. Do not retain the scene.
+    asked: std::sync::Weak<Fixed>,
+    /// Where its front and its back go.
+    pub(crate) to: ([i64; 2], [i64; 2]),
+    /// None while it is searched, off the clock.
+    pub(crate) way: Option<Way>,
+    /// Which of its poses the crew walks to next.
+    pub(crate) next: usize,
 }
 
 impl WayAsk {
     /// The sweep and the search, off the clock.
     pub fn search(&self) -> Way {
+        if let Some(back) = self.back_to {
+            let (from, to) = ((self.front, self.back), (self.to, back));
+            return turn::way_between(&self.load, &self.fixed, from, to, LAY_BUDGET);
+        }
         self.load
             .way_to(&self.fixed, self.front, self.back, self.to)
     }
 
     /// Whether `other` asks the same search.
     fn same(&self, other: &WayAsk) -> bool {
-        (self.intent, self.load, self.front, self.back, self.to)
-            == (other.intent, other.load, other.front, other.back, other.to)
+        (self.intent, self.load, self.front, self.back)
+            == (other.intent, other.load, other.front, other.back)
+            && (self.to, self.back_to) == (other.to, other.back_to)
             && *self.fixed == *other.fixed
     }
 }
@@ -1496,6 +1581,10 @@ const PROBE_PLACES: usize = 4;
 /// when: none while it is out.
 #[derive(Clone, Debug)]
 struct Probe {
+    // A trial landing for a particular explicit fit and uninterrupted pause.
+    // It has no authority over a later ordinary set-down of this same load.
+    fit: Option<(Id, Micros)>,
+    ordinary_waiting: bool,
     // Only while this check is out. An old answer must not unblock a
     // later order or attach its proof to a replacement landing.
     pending: Option<Box<crate::assembly::Ready>>,
@@ -1874,10 +1963,10 @@ pub(crate) fn start_wide_return(
     }
     if (!c.carried(w.body) && !level_pass(c, town, ground, &w))
         || walk_track(c, ground, &w)
-            .and_then(|t| c.carry_on(w.body, t))
+            .and_then(|t| fit_return::walk(Some(asm), c, activity, w.body, t))
             .is_err()
     {
-        asm.pause_return(activity, now, vec![w]);
+        asm.pause_return(activity, now, vec![w], None);
     }
     true
 }
@@ -1932,17 +2021,23 @@ pub(crate) fn guard_wide_passes(
             }
             // A replacement order owns its track. Wait until there is room
             // for the pair. Never resume one worker without the other.
-            if pending
-                .iter()
-                .all(|w| !c.carried(w.body) && walk_track(c, ground, w).is_ok())
+            let explicit = asm.explicit_return(activity).is_some();
+            if (!explicit || c.check_activity_track_capacity(pending.len()).is_ok())
+                && pending
+                    .iter()
+                    .all(|w| !c.carried(w.body) && walk_track(c, ground, w).is_ok())
             {
                 for w in pending {
                     if let Ok(track) = walk_track(c, ground, &w) {
-                        let _ = c.carry(w.body, track);
+                        let _ = if explicit {
+                            fit_return::walk(Some(asm), c, activity, w.body, track)
+                        } else {
+                            c.carry(w.body, track)
+                        };
                     }
                 }
             } else {
-                asm.pause_return(activity, now, pending);
+                asm.pause_return(activity, now, pending, None);
             }
             continue;
         }
@@ -1964,24 +2059,25 @@ pub(crate) fn guard_wide_passes(
                 }
             }
         }
+        // #8717: what stops the pass is stated as the put states it: what is at rest, else the body in the way. #7793:
+        // on the way back too, so whoever waits for it is told who or what it is.
+        let room = body_class(c, walk.body).radius_mm() + sim::ground::CUT_ROOM;
+        let met = from.filter(|_| !level).and_then(|from| {
+            let meets = |fx: &sim::activity::carry::Fixed| {
+                !crate::assembly::walk_clear(fx, from, walk.to, room)
+            };
+            crate::assembly::met_at_rest(tree, ground, &meets)
+        });
+        let body = in_way.map(|id| {
+            let shown = shown_as(tree, Some(&asm.closed), id);
+            (id, (shown != id).then_some(shown))
+        });
+        // Of a walker who is no longer on that ground nothing is stated.
+        let fixed = !level && from.is_some();
+        let why = crate::assembly::pass_stated(walk.body, fixed, met, from.is_some(), body);
         if back {
-            asm.pause_return(activity, now, stopped);
+            asm.pause_return(activity, now, stopped, Some(why.refusal));
         } else {
-            // #8717: what stops the pass is stated as the put states it: what is at rest, else the body in the way.
-            let room = body_class(c, walk.body).radius_mm() + sim::ground::CUT_ROOM;
-            let met = from.filter(|_| !level).and_then(|from| {
-                let meets = |fx: &sim::activity::carry::Fixed| {
-                    !crate::assembly::walk_clear(fx, from, walk.to, room)
-                };
-                crate::assembly::met_at_rest(tree, ground, &meets)
-            });
-            let body = in_way.map(|id| {
-                let shown = shown_as(tree, Some(&asm.closed), id);
-                (id, (shown != id).then_some(shown))
-            });
-            // Of a walker who is no longer on that ground nothing is stated.
-            let fixed = !level && from.is_some();
-            let why = crate::assembly::pass_stated(walk.body, fixed, met, from.is_some(), body);
             asm.refuse_set_in(activity, why);
         }
     }
@@ -2194,6 +2290,60 @@ struct FedOut {
     start: (Vec3, replica::pose::Quat),
 }
 
+/// Why a crew does not feed its part out from where it stands ([`feed_out`]): the one told to stand elsewhere, else why
+/// it is fed out from neither side, and how many of the crew stand in place.
+type NotFed = (Option<NoLift>, String, usize);
+
+/// How long a refused feed-out's answer is kept while its crew stands where it stood (#7793, as #9186 keeps a put's), µs.
+const FEED_KEPT: Micros = 1_000_000;
+
+/// #7793: what a feed-out was refused with, and what it was asked for: the part, and the crew's ends where they stood.
+/// It costs a sweep along the part's whole length for two orders and two sides, and one unseat asks it up to three
+/// times, each member in turn.
+struct FeedKept {
+    part: Id,
+    ends: [(Id, Vec3); 2],
+    at: Micros,
+    why: NotFed,
+}
+
+/// `ask`, or what it was refused with less than [`FEED_KEPT`] ago for the same part and the same ends. A feed-out that
+/// is admitted is never kept: it is used at once.
+fn kept_feed(
+    kept: &mut BTreeMap<Id, FeedKept>,
+    crew: Id,
+    (part, ends, now): (Id, [(Id, Vec3); 2], Micros),
+    ask: impl FnOnce() -> Result<Option<FedOut>, NotFed>,
+) -> Result<Option<FedOut>, NotFed> {
+    if let Some(k) = kept.get(&crew)
+        && k.part == part
+        && k.ends == ends
+        && now - k.at < FEED_KEPT
+    {
+        return Err(k.why.clone());
+    }
+    let r = ask();
+    match &r {
+        Ok(_) => {
+            kept.remove(&crew);
+        }
+        Err(why) => {
+            let why = why.clone();
+            let at = now;
+            kept.insert(
+                crew,
+                FeedKept {
+                    part,
+                    ends,
+                    at,
+                    why,
+                },
+            );
+        }
+    }
+    r
+}
+
 /// What an unseat's take would be from two ends' places ([`crate::assembly::Assembly::take_check`]).
 type TakeFrom<'a> =
     dyn Fn((Vec3, Vec3)) -> R<(crate::assembly::Taken, (Vec3, replica::pose::Quat))> + 'a;
@@ -2216,7 +2366,7 @@ fn feed_out(
     load: &Load,
     [(front, f), (_, k)]: [(Id, Vec3); 2],
     check: &TakeFrom,
-) -> Result<Option<FedOut>, (Option<NoLift>, String, usize)> {
+) -> Result<Option<FedOut>, NotFed> {
     use crate::assembly::{Carrier, PLACED};
     // Why the first way tried is not one, for the refusal of a part with no way out at all.
     let mut why: Option<String> = None;
@@ -2417,6 +2567,9 @@ fn installed(
     Some((fixed.with(&quads, &heights), parts))
 }
 
+#[cfg(test)]
+use sim::activity::carry::borne_at_top;
+
 /// The thing on `ground` a box of its fixed geometry belongs to (#8511, to name it): of the things under the ground
 /// that are not carried and whose kind states its bounds, the smallest whose bounds hold the box's middle (`at`, on
 /// the plan, and `y`, its height in the ground's frame). None where no such thing holds it (a wall, the scene).
@@ -2529,6 +2682,90 @@ fn met_words(fixed: &Fixed, m: &Material, k: usize) -> String {
     }
 }
 
+/// Shortest distance available in one actual controller step of the
+/// proposed walks. A missing clock cannot certify the diagonal bound.
+fn unseat_stride(dt: Option<Micros>, walks: &[crate::assembly::Walk]) -> Option<i128> {
+    let speed = walks.iter().map(|w| w.speed).min()?;
+    Some(i128::from(dt.filter(|t| *t > 0)?) * i128::from(speed) / 1_000_000)
+}
+
+/// #9353: an optional step can finish before the unseat commits. Check
+/// both assigned hands for every combination of foot and load progress.
+fn ends_reach(t: &crate::assembly::Taken, old: [(Id, Vec3); 2], stride: Option<i128>) -> bool {
+    reach_leg(&t.carriers, old, stride, t.from, t.to)
+}
+
+fn reach_leg(
+    carriers: &[crate::assembly::Carrier],
+    old: [(Id, Vec3); 2],
+    stride: Option<i128>,
+    from: (Vec3, replica::pose::Quat),
+    to: (Vec3, replica::pose::Quat),
+) -> bool {
+    if from.1 != to.1 {
+        return false;
+    }
+    let limit = i128::from(sim::activity::carry::GRIP_REACH).pow(2);
+    carriers.iter().all(|c| {
+        let start = old
+            .iter()
+            .find(|(body, _)| *body == c.body)
+            .map_or(c.feet, |e| e.1);
+        let feet = [start, c.feet];
+        if feet.iter().any(|&feet| {
+            [from, to].into_iter().any(|at| {
+                crate::assembly::out_of_reach(&[crate::assembly::Carrier { feet, ..*c }], at)
+                    .is_err()
+            })
+        }) {
+            return false;
+        }
+        // Track::step_line truncates towards the starting point on each
+        // tick. Both it and between stay within each coordinate's range.
+        // The exact rectangle also admits stationary grips at the limit.
+        c.hands.unwrap_or([c.grip; 2]).into_iter().all(|grip| {
+            let Ok(g) = from.1.rotate(grip) else {
+                return false;
+            };
+            let offsets = [
+                (from.0, start),
+                (from.0, c.feet),
+                (to.0, start),
+                (to.0, c.feet),
+            ]
+            .map(|(a, b)| {
+                let x = (i128::from(a.x) + i128::from(g.x) - i128::from(b.x)).abs();
+                let z = (i128::from(a.z) + i128::from(g.z) - i128::from(b.z)).abs();
+                (x, z)
+            });
+            let (x, z) = offsets
+                .iter()
+                .fold((0i128, 0i128), |(u, v), &(x, z)| (u.max(x), v.max(z)));
+            if x * x + z * z <= limit {
+                return true;
+            }
+            // A diagonal's rectangle can include corners never visited.
+            // Both exact lines give convex combinations of the four
+            // offsets. between loses <1 µm per component. Each partial
+            // end step adds <1 more, scaling previous error down.
+            // Rounding costs <2 µm of distance per partial step.
+            // Both endpoints reach the same point, so the walk spans
+            // at most two reach radii. Axis-aligned walks need no bound.
+            let steps = if start.x == c.feet.x || start.z == c.feet.z {
+                0
+            } else if let Some(step) = stride.filter(|v| *v > 2) {
+                2 * i128::from(sim::activity::carry::GRIP_REACH) / (step - 2)
+            } else {
+                return false;
+            };
+            let margin = steps + i128::from(from.0.x != to.0.x && from.0.z != to.0.z);
+            offsets
+                .into_iter()
+                .all(|(x, z)| (x + margin).pow(2) + (z + margin).pow(2) <= limit)
+        })
+    })
+}
+
 /// The way of a seated part out of its place into its crew's hands, judged before anything is written (#8511,
 /// `sim::assembly`): `taken` as the unseat would take it, the part held at `slot` in its crew's node. Its track is
 /// swept against the ground's boxes and every other part seated in its assembly; the one reach test is
@@ -2585,6 +2822,58 @@ fn off_seat(taken: &crate::assembly::Taken, front: Id, back: Id) -> Option<(Id, 
     None
 }
 
+/// A joined pair stays on the ground throughout a planned withdrawal.
+/// Judge the same fixed assignments over every leg, and every body,
+/// including the two workers, against its swept material.
+#[allow(clippy::too_many_arguments)]
+fn clear_take_legs(
+    tree: &Tree,
+    c: &Controller,
+    entries: &Json,
+    ground: Id,
+    held: &Load,
+    t: &crate::assembly::Taken,
+    way: &sim::assembly::Way,
+    ends: [(Id, Vec3); 2],
+    now: Micros,
+) -> bool {
+    let near = lift_room::near_rise(tree, c, ground, held, t.from.0);
+    let places = carry_room::places_of(
+        tree,
+        c,
+        near.iter().copied(),
+        Some(&|tr, id, slot| crate::edit_places::point_of(tr, entries, id, slot)),
+        now,
+    );
+    let crew = holders_stand(c, ends.iter());
+    let mut track = vec![t.from];
+    track.extend_from_slice(&way.legs);
+    if !matches!(
+        sim::activity::carry::clear::meets(held, &track, &crew),
+        Ok(None)
+    ) {
+        return false;
+    }
+    let mut from = t.from;
+    let Ok(slot) = held.held() else { return false };
+    for &to in &way.legs {
+        if !reach_leg(&t.carriers, ends, None, from, to) {
+            return false;
+        }
+        let Some(sweep) = carry_room::Sweep::new(held, slot, [from, to]) else {
+            return false;
+        };
+        if !near.iter().all(|&id| {
+            ends.iter().any(|w| w.0 == id)
+                || lift_room::clear_at(tree, c, ground, &sweep, &places, id, None)
+        }) {
+            return false;
+        }
+        from = to;
+    }
+    true
+}
+
 fn way_out(
     tree: &Tree,
     loads: &BTreeMap<String, Load>,
@@ -2593,6 +2882,8 @@ fn way_out(
     load: &Load,
     taken: &crate::assembly::Taken,
     slot: (Vec3, replica::pose::Quat),
+    joined_take: bool,
+    at_side_places: bool,
 ) -> R<sim::assembly::Way> {
     let held = load.held_at(slot.0, slot.1)?;
     let floor = taken.to.0.y - held.carried;
@@ -2612,10 +2903,13 @@ fn way_out(
         reach: &reach,
     };
     let blocked = match sim::assembly::out(&ask) {
-        // A planned way out (more than one leg, or held off its carriers' middle) has not yet run on a served world:
-        // until it has (#9169) it is taken only where the world refuses; elsewhere the part goes straight, as before,
-        // and the world says so.
-        Ok(way) if (way.legs.len() > 1 || way.held) && !crate::assembly::way_refuses() => {
+        // Only a joined pair at its selected side places uses a multi-leg
+        // withdrawal here. Holding off the middle remains diagnostic.
+        Ok(way)
+            if (way.legs.len() > 1 || way.held)
+                && (!at_side_places || way.held)
+                && !crate::assembly::way_refuses() =>
+        {
             let words = match way.held {
                 true => {
                     "goes straight: its way out held off its carriers' middle is not taken here"
@@ -2624,6 +2918,17 @@ fn way_out(
                     "goes straight: its planned way out over what is in the way is not taken here"
                 }
             };
+            if joined_take {
+                return Err(crate::assembly::way_blocked(
+                    None,
+                    format!(
+                        "{} needs a different way out; next: carry leave {}",
+                        show(part),
+                        show(crew)
+                    ),
+                )
+                .refusal);
+            }
             crate::assembly::way_unclear("out", part, words);
             return Ok(sim::assembly::Way {
                 legs: vec![taken.to],
@@ -2664,7 +2969,7 @@ fn way_out(
     };
     // Until a part can be fed out with its crew walking beside it ([`crate::assembly::way_refuses`]): as before,
     // straight, and the world says so.
-    if !crate::assembly::way_refuses() {
+    if !joined_take && !crate::assembly::way_refuses() {
         crate::assembly::way_unclear("out", part, &words);
         return Ok(sim::assembly::Way {
             legs: vec![taken.to],
@@ -3728,6 +4033,12 @@ impl Engine {
             take_lifting: BTreeSet::new(),
             ways_out: BTreeMap::new(),
             fed_outs: std::collections::BTreeSet::new(),
+            feeds_kept: BTreeMap::new(),
+            take_sides: BTreeMap::new(),
+            told_walks: BTreeMap::new(),
+            lay_tries: BTreeMap::new(),
+            lay_ways: BTreeMap::new(),
+            leave_walks: BTreeMap::new(),
             joining: None,
             library: crate::moves::library().unwrap_or_else(|r| {
                 eprintln!("worldd: no moves for activities: {r}");
@@ -3778,6 +4089,7 @@ impl Engine {
             stance_face: BTreeMap::new(),
             held: BTreeMap::new(),
             leave_waits: BTreeMap::new(),
+            leaves_new: Vec::new(),
             routes: BTreeMap::new(),
             routes_asked: Vec::new(),
             ways_judged: BTreeMap::new(),
@@ -3795,6 +4107,7 @@ impl Engine {
             joined_clearances: BTreeMap::new(),
             kept_leaves: BTreeSet::new(),
             leave_said: BTreeMap::new(),
+            return_said: BTreeMap::new(),
             waiting_said: BTreeMap::new(),
             kept: BTreeMap::new(),
             joint_held: BTreeMap::new(),
@@ -3941,6 +4254,104 @@ impl Engine {
     /// The way searches asked since the last call, in order, to be searched off the clock.
     pub fn ways_asked(&mut self) -> Vec<WayAsk> {
         std::mem::take(&mut self.asked)
+    }
+
+    /// A take-apart crew's way come back (#7793), or given up (`way` an error): kept for its next pass, dropped when it
+    /// goes elsewhere by now. Whether `ask` was a crew's.
+    pub fn lay_way_back(&mut self, ask: &WayAsk, way: Way) -> bool {
+        let Some(back) = ask.back_to else {
+            return false;
+        };
+        if let Some(l) = self.lay_ways.get_mut(&ask.intent)
+            && l.to == (ask.to, back)
+            && (l.way.is_none() || !self.leave_walks.contains_key(&ask.intent))
+            && l.asked.ptr_eq(&Arc::downgrade(&ask.fixed))
+        {
+            l.way = Some(way);
+        }
+        true
+    }
+
+    /// The ordinary trip to the pile keeps its fallback. A departure
+    /// needs a checked route. Losing its checker cannot admit a walk.
+    pub fn lay_ways_gone(&mut self) {
+        for (crew, l) in &mut self.lay_ways {
+            l.way.get_or_insert_with(|| {
+                if self.leave_walks.contains_key(crew) {
+                    Err(refusal(
+                        "carry-way-off",
+                        "the world cannot check a route to a supported rest. Clear the ground under the part or cancel the leave",
+                    ))
+                } else {
+                    Ok(None)
+                }
+            });
+        }
+    }
+
+    /// #7793: asks, off the clock, for take-apart crew `crew`'s way with its part from its carriers' feet at `from` to
+    /// `to` (each its front and its back), past the ground's fixed things, the parts seated on it and every body on it
+    /// that is not of the crew, each where it stands now.
+    pub(crate) fn ask_lay_way(
+        &mut self,
+        tree: &Tree,
+        c: &Controller,
+        crew: Id,
+        from: (Vec3, Vec3),
+        to: (Vec3, Vec3),
+    ) -> R<()> {
+        let carry = self
+            .carries
+            .get(&crew)
+            .ok_or_else(|| refusal("part.not-held", show(crew)))?;
+        let (load, ground) = (carry.load, carry.ground);
+        let (fixed, _) =
+            fixed_seated(tree, &self.loads, ground).map_err(|e| refusal("carry-geometry", e))?;
+        let hands = self.activities.members(crew).unwrap_or(&[]);
+        let floor = (from.0.y + from.1.y) / 2;
+        let (mut quads, mut heights) = (Vec::new(), Vec::new());
+        for m in c.bodies() {
+            if hands.iter().any(|h| h.body == m.id) {
+                continue;
+            }
+            let Ok(p) = stands_on(tree, c, ground, m.id) else {
+                continue;
+            };
+            // As wide as a body is less what the search keeps a carrier's own clear by, so one a body stands close to
+            // is not walled in.
+            let r = lay_body_half(body_class(c, m.id));
+            quads.push([
+                [p.x - r, p.z - r],
+                [p.x + r, p.z - r],
+                [p.x + r, p.z + r],
+                [p.x - r, p.z + r],
+            ]);
+            heights.push([p.y - floor, p.y - floor + sim::ground::BODY_HIGH * 1000]);
+        }
+        let xz = |v: Vec3| [v.x, v.z];
+        let to = (xz(to.0), xz(to.1));
+        let fixed = Arc::new(fixed.seen_from(floor).with(&quads, &heights));
+        let asked = Arc::downgrade(&fixed);
+        self.asked.push(WayAsk {
+            intent: crew,
+            load,
+            fixed,
+            front: xz(from.0),
+            back: xz(from.1),
+            to: to.0,
+            back_to: Some(to.1),
+        });
+        let next = 0;
+        self.lay_ways.insert(
+            crew,
+            LayWay {
+                asked,
+                to,
+                way: None,
+                next,
+            },
+        );
+        Ok(())
     }
 
     /// A way come back for `ask`: the lift waiting for it, to be run again, which reads the way; none when the lift
@@ -4838,6 +5249,11 @@ impl Engine {
                     self.keep_parked_leave(&mut tree, request, a, now)?;
                     return Ok(());
                 }
+                // #9340: the joined order still owns each required hand
+                // until the part rests. Only the interrupted crew may move.
+                if self.joined_leave(&tree, activity, a) {
+                    return self.holder_leave_step(live, c, slots, town, activity, a, None, now);
+                }
                 // 0.135 C3: a carrier's leave breaks the carry off; its load is set down where it is (a lift's track
                 // ended by name and gone back down, #5067). A side carrier's with the load's crew left does not (C5).
                 // A leave B18 would refuse (`support.none`, `support.holders`: a part its crew holds up) changes nothing
@@ -4883,7 +5299,10 @@ impl Engine {
                 let said = self.activities.stream.len();
                 // #9201: what the leaver of a joined build's crew carried, and where it goes, as the leave finds them.
                 let carried = (activity != request)
-                    .then(|| self.carried_way(&tree, activity))
+                    .then(|| {
+                        self.carried_way(&tree, activity)
+                            .or_else(|| self.released_way(&tree, activity, a))
+                    })
                     .flatten();
                 self.carrier_leaves(
                     c,
@@ -5113,6 +5532,11 @@ impl Engine {
                     (Verb::Put, Some(t)) => self.reaches(&tree, c, slots, t),
                     _ => Vec::new(),
                 };
+                let joined_take = a.verb == Verb::Unseat
+                    && a.target
+                        .and_then(|crew| steps::member_parent(&tree, crew))
+                        .and_then(|parent| tree.node(tree.handle(parent)?))
+                        .is_some_and(|n| self.member_takes_apart(n.kind()));
                 let asm = self
                     .asm
                     .as_mut()
@@ -5621,6 +6045,15 @@ impl Engine {
                     // put's step of its own carrier is, and the take is judged from where they go, else taken from
                     // where they stand with no walk ([`crate::assembly::unseat_ends`]).
                     let mut out = Vec::new();
+                    let original = [(front, f), (back, k)];
+                    // Re-read both joins and the seated pose at use. A hint
+                    // survives between ticks but never authorizes an unseat.
+                    let at_side_places = joined_take
+                        && self.take_sides.get(&activity).is_some_and(|p| {
+                            p.current(&tree, c, town, part, ground, members)
+                                && p.arrived(a, original)
+                        });
+                    let mut stride = None;
                     let (f, k) = match (a.verb, crew_at(f, k)) {
                         (Verb::Unseat, Some(crew)) => {
                             let check = |(f, k): (Vec3, Vec3), crew: &crate::assembly::Crew| {
@@ -5640,7 +6073,7 @@ impl Engine {
                                 // #9169: where the world refuses a part with no clear way, its carriers are
                                 // judged where they stand, hands on the part before it moves: nobody is stepped
                                 // anywhere first.
-                                Ok(_) if crate::assembly::way_refuses() => (f, k),
+                                Ok(_) if crate::assembly::way_refuses() || at_side_places => (f, k),
                                 Ok((t, _)) => {
                                     let (len, (dx, dz)) =
                                         (apart(f, k).max(1), (f.x - k.x, f.z - k.z));
@@ -5732,13 +6165,19 @@ impl Engine {
                                         }
                                     };
                                     let busy = c.carried(front) || c.carried(back);
+                                    if joined_take {
+                                        stride = unseat_stride(self.controller_tick, &walks);
+                                    }
                                     let ([f, k], walks) = crate::assembly::unseat_ends(
                                         [(front, f), (back, k)],
                                         walks,
                                         busy,
                                         &mut |[f, k]| {
-                                            crew_at(f, k)
-                                                .is_some_and(|crew| check((f, k), &crew).is_ok())
+                                            crew_at(f, k).is_some_and(|crew| {
+                                                check((f, k), &crew).is_ok_and(|(t, _)| {
+                                                    !joined_take || ends_reach(&t, original, stride)
+                                                })
+                                            })
                                         },
                                     );
                                     out = walks;
@@ -5774,16 +6213,24 @@ impl Engine {
                         && let Some(l) = admitted.as_ref()
                         && take_from((f, k)).is_err()
                     {
-                        match feed_out(
-                            &tree,
-                            &self.loads,
-                            c,
-                            town,
-                            ground,
-                            part,
-                            l,
-                            [(front, f), (back, k)],
-                            &take_from,
+                        match kept_feed(
+                            &mut self.feeds_kept,
+                            activity,
+                            (part, [(front, f), (back, k)], now),
+                            || {
+                                let ends = [(front, f), (back, k)];
+                                feed_out(
+                                    &tree,
+                                    &self.loads,
+                                    c,
+                                    town,
+                                    ground,
+                                    part,
+                                    l,
+                                    ends,
+                                    &take_from,
+                                )
+                            },
                         ) {
                             Ok(plan) => fed_out = plan,
                             // One of its two stands in place for the feed out: the other is told where it stands.
@@ -5830,23 +6277,31 @@ impl Engine {
                     // #9169: each carrier reaches its grip where the part is seated before it moves; one who does
                     // not is told where to stand, as a take tells it.
                     if a.verb == Verb::Unseat
-                        && crate::assembly::way_refuses()
+                        && (joined_take || crate::assembly::way_refuses())
                         && fed_out.is_none()
                         && let Some((body, o)) = off_seat(&check, front, back)
                     {
                         // One of its two already stands in place for a feed out: the other is told its place there.
                         if feeds_out
                             && let Some(l) = admitted.as_ref()
-                            && let Err((Some(n), _, placed)) = feed_out(
-                                &tree,
-                                &self.loads,
-                                c,
-                                town,
-                                ground,
-                                part,
-                                l,
-                                [(front, stand.0), (back, stand.1)],
-                                &take_from,
+                            && let Err((Some(n), _, placed)) = kept_feed(
+                                &mut self.feeds_kept,
+                                activity,
+                                (part, [(front, stand.0), (back, stand.1)], now),
+                                || {
+                                    let ends = [(front, stand.0), (back, stand.1)];
+                                    feed_out(
+                                        &tree,
+                                        &self.loads,
+                                        c,
+                                        town,
+                                        ground,
+                                        part,
+                                        l,
+                                        ends,
+                                        &take_from,
+                                    )
+                                },
                             )
                             && placed > 0
                         {
@@ -5884,6 +6339,9 @@ impl Engine {
                         self.told = t.place;
                         return Err(t.refusal);
                     }
+                    if joined_take && fed_out.is_none() {
+                        crate::assembly::out_of_reach(&check.carriers, check.from)?;
+                    }
                     // #8511: a seated part leaves its place on a way clear of installed material, or stays seated.
                     self.ways_out.remove(&activity);
                     let (mut off_middle, mut planned_out) = (false, None);
@@ -5906,21 +6364,31 @@ impl Engine {
                             l,
                             &check,
                             slot,
+                            joined_take,
+                            at_side_places,
                         ) {
                             Ok(way) => way,
                             // #9169: no clear way from where its crew stands, and it is fed out from elsewhere:
                             // the one out of place is told where it stands for that.
                             Err(r) if feeds_out => {
-                                let fed = feed_out(
-                                    &tree,
-                                    &self.loads,
-                                    c,
-                                    town,
-                                    ground,
-                                    part,
-                                    l,
-                                    [(front, stand.0), (back, stand.1)],
-                                    &take_from,
+                                let fed = kept_feed(
+                                    &mut self.feeds_kept,
+                                    activity,
+                                    (part, [(front, stand.0), (back, stand.1)], now),
+                                    || {
+                                        let ends = [(front, stand.0), (back, stand.1)];
+                                        feed_out(
+                                            &tree,
+                                            &self.loads,
+                                            c,
+                                            town,
+                                            ground,
+                                            part,
+                                            l,
+                                            ends,
+                                            &take_from,
+                                        )
+                                    },
                                 );
                                 let mut o = match fed {
                                     Err((Some(NoLift::OffGrip(o)), ..)) => o,
@@ -5950,6 +6418,35 @@ impl Engine {
                             }
                             Err(r) => return Err(r),
                         };
+                        if joined_take {
+                            let mut at = check.from;
+                            for &to in &way.legs {
+                                if !reach_leg(&check.carriers, original, stride, at, to) {
+                                    return Err(crate::assembly::way_blocked(None, format!("{} needs a stance that keeps every grip in reach; next: carry leave {}",show(part),show(activity))).refusal);
+                                }
+                                at = to;
+                            }
+                        }
+                        if joined_take
+                            && (at_side_places || way.legs.len() > 1)
+                            && !clear_take_legs(
+                                &tree,
+                                c,
+                                &self.entries,
+                                ground,
+                                &l.held_at(slot.0, slot.1)?,
+                                &check,
+                                &way,
+                                original,
+                                now,
+                            )
+                        {
+                            return Err(crate::assembly::way_blocked(
+                                None,
+                                "the crew needs clear room beside the part before lifting it out",
+                            )
+                            .refusal);
+                        }
                         off_middle = way.held;
                         if let (true, Some((node, slot))) = (way.legs.len() > 1, seated_in) {
                             let frame = replica::pose::Frame { node, slot };
@@ -6254,6 +6751,7 @@ impl Engine {
                                 front: xz(f),
                                 back: xz(k),
                                 to: xz(to),
+                                back_to: None,
                             };
                             match found {
                                 Some((asked, way)) if asked.same(&ask) => way?,
@@ -7627,13 +8125,21 @@ impl Engine {
     fn rider_before_departure(&mut self, tr: &mut Tree, c: &Controller, activity: Id, now: Micros) {
         if let Some(i) = self.riding.iter().position(|(a, _)| *a == activity) {
             let (_, load) = self.riding.remove(i);
-            self.resume_rider(tr, c, activity, load, now);
+            self.resume_rider(tr, c, activity, load, now, None);
         }
     }
 
     /// Recover from the actual slot and start the ordinary restart
     /// release. This takes no motion sample.
-    fn resume_rider(&mut self, tr: &mut Tree, c: &Controller, activity: Id, load: Id, now: Micros) {
+    fn resume_rider(
+        &mut self,
+        tr: &mut Tree,
+        c: &Controller,
+        activity: Id,
+        load: Id,
+        now: Micros,
+        voluntary: Option<&Slots>,
+    ) {
         let found = tr.handle(activity).and_then(|h| tr.node(h)).and_then(|n| {
             Some((
                 n.parent()?,
@@ -7725,6 +8231,15 @@ impl Engine {
             carry.load = carry.load.at_height(here.0.y, floor);
             carry.check_released_box(tr, &self.entries, here.1);
         }
+        // A pending joined leave still has its required
+        // carriers. Keep their actual offset and restart only the walk
+        // to a safe rest. An incomplete crew uses normal #7270 recovery.
+        if let (Some(floor), Some(slots)) = (floor, voluntary)
+            && self.resume_joined_leave(tr, c, slots, &mut carry, (here, floor), now)
+        {
+            self.carries.insert(activity, carry);
+            return;
+        }
         let why = "souls:world-restarted";
         // #7259: never onto a body outside the crew: kept held while one stands there.
         let world = (now, Actor::World, Cause::World);
@@ -7758,6 +8273,7 @@ impl Engine {
     ) {
         let versions = &town.versions;
         self.landed.clear();
+        self.feeds_kept.retain(|_, k| now - k.at < FEED_KEPT);
         if !self.steered.is_empty() {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
             self.out.extend(home);
@@ -7879,7 +8395,7 @@ impl Engine {
         // 0.135 C3: loads found riding at a restart are set down where their carry last had them.
         for (activity, load) in std::mem::take(&mut self.riding) {
             let tr = tree.get_or_insert_with(|| live.frozen());
-            self.resume_rider(tr, c, activity, load, now);
+            self.resume_rider(tr, c, activity, load, now, Some(slots));
         }
         if !self.carries.is_empty() {
             let tr = tree.get_or_insert_with(|| live.frozen());
@@ -7903,7 +8419,7 @@ impl Engine {
             // the order sent).
             self.probes.retain(|a, p| {
                 if !carries.contains_key(a) && !self.carry_landings.contains_key(a) {
-                    p.retain(|x| x.answer.is_none());
+                    p.retain(|x| x.fit.is_some() || x.answer.is_none());
                 }
                 !p.is_empty()
             });
@@ -8232,6 +8748,17 @@ impl Engine {
                 }
             }
             for (a, said, way) in blocked {
+                // A new solid can invalidate a pending departure's route.
+                // Stop its walk with its grips intact. A different approach
+                // must be checked from the last accepted pose.
+                if let Some(walk) = self.leave_walks.get_mut(&a)
+                    && self.kept_leaves.contains(&walk.intent)
+                {
+                    walk.goal = None;
+                    walk.since = now;
+                    self.lay_ways.remove(&a);
+                    continue;
+                }
                 let Some(carry) = self.carries.remove(&a) else {
                     continue;
                 };
@@ -8339,6 +8866,7 @@ impl Engine {
                 // same independent map and body checks at the transfer.
                 let change = change.and_then(|shift| {
                     self.return_room(tr, Some(c), carry, now)?;
+                    self.fit_descent_clear(tr, carry, Some(c), now, shift)?;
                     if shift < 0 {
                         let h = carry.hoist.unwrap();
                         let (outline, band) =
@@ -8627,9 +9155,13 @@ impl Engine {
                     }
                     continue;
                 }
-                if let Err(r) =
-                    walk_track(c, ground, &w).and_then(|track| c.carry_on(w.body, track))
-                {
+                if let Err(r) = walk_track(c, ground, &w).and_then(|track| {
+                    if back {
+                        fit_return::walk(self.asm.as_mut(), c, activity, w.body, track)
+                    } else {
+                        c.carry_on(w.body, track)
+                    }
+                }) {
                     eprintln!(
                         "worldd: {} did not step off its part's line: {r}",
                         show(w.body)
@@ -8817,7 +9349,9 @@ impl Engine {
         if let Some(tr) = tree.as_mut() {
             self.stop_refused(tr, now);
             self.came_back(tr, c, now);
+            self.blocked_returns(tr, c, slots, town, now);
         }
+        self.expire_return_probes();
         if !self.fed_holds.is_empty() {
             let asm = self.asm.as_ref();
             self.fed_holds
@@ -8840,11 +9374,14 @@ impl Engine {
                 .body(w.body)
                 .filter(|m| m.pose.frame.slot.is_none() && sim::index::place_of(m).0 == ground)
                 .and_then(feet);
-            // One still walking on (a set-in stopped mid-track) turns back from where it is. Beside a fed part it goes
-            // back at the part's pace, from where it is, over what is left of the slide (review of #5386).
+            // Measure the walk back from the feet now. A feed keeps its remaining slide
+            // time (#5386). A straight fit stopped partway keeps its return time (#9398).
             let mut w = w;
             if let (Some(span), Some(at)) = (
-                self.asm.as_ref().and_then(|s| s.slide_back(activity, now)),
+                self.asm.as_ref().and_then(|s| {
+                    s.slide_back(activity, now)
+                        .or_else(|| s.straight_back(activity, now))
+                }),
                 here,
             ) {
                 w.speed = crate::assembly::pace(at, w.to, span);
@@ -8863,7 +9400,9 @@ impl Engine {
                 );
                 continue;
             }
-            if let Err(r) = walk_track(c, ground, &w).and_then(|track| c.carry_on(w.body, track)) {
+            if let Err(r) = walk_track(c, ground, &w)
+                .and_then(|track| fit_return::walk(self.asm.as_mut(), c, activity, w.body, track))
+            {
                 eprintln!(
                     "worldd: {} did not walk back beside its part: {r}",
                     show(w.body)
@@ -11540,13 +12079,27 @@ impl Engine {
         now: Micros,
         plan: impl FnOnce(&mut Carry, &mut Tree) -> R<()>,
     ) -> R<Judged> {
+        self.judge_rest(live, carry, now, None, |_, p, t| plan(p, t))
+    }
+
+    fn judge_rest(
+        &mut self,
+        live: &Tree,
+        carry: &Carry,
+        now: Micros,
+        fit: Option<(Id, Micros)>,
+        plan: impl FnOnce(&Self, &mut Carry, &mut Tree) -> R<()>,
+    ) -> R<Judged> {
+        if fit.is_some() && !self.judges {
+            return Ok(Judged::Pending);
+        }
         if !self.judges {
             return Ok(Judged::Clear);
         }
         let activity = carry.activity;
         let mut copy = carry.planning_copy();
         let mut tree = live.frozen();
-        plan(&mut copy, &mut tree)?;
+        plan(self, &mut copy, &mut tree)?;
         // Where it would rest: its track's end, or (set down at once, as a carry found after a restart with no sample
         // is) where its last sample has it.
         let rest = match copy.hoist {
@@ -11568,7 +12121,7 @@ impl Engine {
         });
         if let Some(p) = probes
             .iter()
-            .find(|p| p.board == carry.board && p.rest == rest)
+            .find(|p| p.fit == fit && p.board == carry.board && p.rest == rest)
         {
             return Ok(match &p.answer {
                 None => Judged::Pending,
@@ -11576,14 +12129,18 @@ impl Engine {
                 Some((_, Err(v))) => Judged::Refused(v.clone()),
             });
         }
-        if probes.iter().any(|p| p.answer.is_none()) {
+        if let Some(p) = probes.iter_mut().find(|p| p.answer.is_none()) {
+            // One request out per activity, across both kinds. An ordinary
+            // order waiting for that slot will rerun, never inherit a result.
+            p.ordinary_waiting |= fit.is_none();
             return Ok(Judged::Pending);
         }
         // Asked too often without a verdict (its maps late each time): judged by its own guard as it lands instead.
-        if self
-            .unjudged
-            .get(&activity)
-            .is_some_and(|n| *n >= PROBE_TRIES)
+        if fit.is_none()
+            && self
+                .unjudged
+                .get(&activity)
+                .is_some_and(|n| *n >= PROBE_TRIES)
         {
             self.unjudged.remove(&activity);
             return Ok(Judged::Clear);
@@ -11617,6 +12174,8 @@ impl Engine {
             holders: self.holders(activity),
         };
         self.probes.entry(activity).or_default().push(Probe {
+            fit,
+            ordinary_waiting: false,
             pending: Some(Box::new(request.clone())),
             proof: None,
             board: carry.board,
@@ -11693,6 +12252,23 @@ impl Engine {
         }) else {
             return;
         };
+        if probes[i].fit.is_some() {
+            let wake = probes[i].ordinary_waiting;
+            match answer {
+                Some(a) => {
+                    probes[i].pending = None;
+                    probes[i].answer = Some((now, a));
+                    probes[i].proof = proof;
+                }
+                None => {
+                    probes.remove(i);
+                }
+            }
+            if wake {
+                self.unhold(r.activity);
+            }
+            return;
+        }
         match answer {
             Some(a) => {
                 self.unjudged.remove(&r.activity);
@@ -14960,6 +15536,24 @@ mod feet_tests {
 mod fed_tests {
     use super::*;
 
+    /// A tabletop over two trestles, one slanting away from the table. Its far end
+    /// crosses the middle line, but only where there is no tabletop to bear.
+    #[test]
+    fn i7793_a_tabletop_needs_support_under_each_half_at_the_same_height() {
+        let top = 700_000;
+        let mm = |[x, z]: [i64; 2]| [x * 1000, z * 1000];
+        let table = [[-1000, -100], [1000, -100], [1000, 100], [-1000, 100]].map(mm);
+        let slant = [[-800, -100], [-700, -200], [300, 800], [200, 900]].map(mm);
+        let leg = [[600, -200], [650, -200], [650, 200], [600, 200]].map(mm);
+        let rests = |h| Fixed::with_heights(vec![slant, leg], vec![[0, top], [0, h]]);
+        let mut q = table;
+        for _ in 0..4 {
+            assert!(borne_at_top(&rests(top), top, q));
+            assert!(!borne_at_top(&rests(top - 10_000), top, q));
+            q.rotate_left(1);
+        }
+    }
+
     /// #7584: a carrier walks beside a fed part as a body of its own size class. A post 76 mm square, its face 240 mm
     /// off the walk's line: a small body (200 mm) passes it, a standard one (280 mm) does not; 300 mm off, both do.
     #[test]
@@ -16324,6 +16918,111 @@ mod body_in_the_way {
 mod apart_tests {
     use super::*;
     use crate::assembly::{Carrier, HOLD_BELOW, out_of_reach, reach_standing};
+
+    /// The end steps in #9353 clear the exit but outrun the seated load.
+    /// A second shape has two authored contacts. Only the far one misses.
+    #[test]
+    fn i9353_grip_reach_includes_the_seat_and_both_ends_of_each_step() {
+        use replica::pose::Quat;
+        let mut mint = Minter::new(Scope([0x74; 16]));
+        let a = mint.mint().unwrap();
+        let b = mint.mint().unwrap();
+        let old = [
+            (a, Vec3::new(-400_000, 0, 514_000)),
+            (b, Vec3::new(-400_000, 0, -515_000)),
+        ];
+        let from = (Vec3::new(0, 551_000, 0), Quat::IDENTITY);
+        let mut taken = crate::assembly::Taken {
+            from,
+            to: (Vec3::new(-400_000, 1_101_000, -500), Quat::IDENTITY),
+            lay: from,
+            carriers: old
+                .iter()
+                .map(|(body, feet)| Carrier {
+                    body: *body,
+                    feet: *feet,
+                    grip: Vec3::ZERO,
+                    hands: None,
+                    reach: 2_000_000,
+                })
+                .collect(),
+            held: false,
+            rested: false,
+        };
+        assert!(ends_reach(&taken, old, None));
+        taken.carriers[0].feet.z += 120_000;
+        taken.carriers[1].feet.z -= 120_000;
+        assert!(out_of_reach(&taken.carriers, taken.to).is_ok());
+        assert!(!ends_reach(&taken, old, None));
+        for (c, (_, feet)) in taken.carriers.iter_mut().zip(old) {
+            c.feet = feet;
+        }
+        let hands = |z| Some([Vec3::new(0, 0, z), Vec3::new(0, 0, -z)]);
+        taken.carriers[0].hands = hands(59_000);
+        assert!(ends_reach(&taken, old, None));
+        taken.carriers[0].hands = hands(61_000);
+        assert!(!ends_reach(&taken, old, None));
+        taken.carriers[0].hands = None;
+        let moved = [(a, Vec3::new(-400_000, 0, 634_000)), old[1]];
+        assert!(!ends_reach(&taken, moved, None));
+
+        let mut edge = taken.carriers[0];
+        edge.feet = Vec3::ZERO;
+        let pose = |x, z| (Vec3::new(x, 551_000, z), Quat::IDENTITY);
+        let feet = [(a, Vec3::ZERO), (b, Vec3::ZERO)];
+        let exact = pose(700_000, 0);
+        assert!(reach_leg(&[edge], feet, None, exact, exact));
+        // sqrt truncates to 700,000, but the point is outside.
+        assert!(!reach_leg(&[edge], feet, None, exact, pose(700_000, 1)));
+        // Both endpoints fit. At halfway truncation leaves x unchanged
+        // while z has already moved out of the disc.
+        let near = pose(699_999, 1_000);
+        assert!(reach_leg(&[edge], feet, None, near, near));
+        let half = sim::activity::carry::between(exact, near, (0, 100_000), 50_000).unwrap();
+        assert_eq!(half, pose(700_000, 500));
+        assert!(!reach_leg(&[edge], feet, None, exact, near));
+        assert!(!reach_leg(
+            &[edge],
+            feet,
+            None,
+            exact,
+            (exact.0, Quat::from_yaw_mdeg(1_000).unwrap())
+        ));
+        // Unrelated x/z extrema make the enclosing rectangle too large.
+        assert!(reach_leg(
+            &[edge],
+            feet,
+            None,
+            pose(650_000, 100_000),
+            pose(100_000, 650_000)
+        ));
+        edge.feet = Vec3::new(550_000, 0, -550_000);
+        let held = pose(650_000, 100_000);
+        let walk = |speed| crate::assembly::Walk {
+            body: a,
+            from: Vec3::ZERO,
+            to: edge.feet,
+            speed,
+        };
+        let walks = [walk(500_000), walk(400_000)];
+        assert_eq!(unseat_stride(Some(50_000), &walks), Some(20_000));
+        for dt in [None, Some(0), Some(5)] {
+            assert!(!reach_leg(
+                &[edge],
+                feet,
+                unseat_stride(dt, &walks),
+                held,
+                held
+            ));
+        }
+        assert!(reach_leg(
+            &[edge],
+            feet,
+            unseat_stride(Some(125_000), &walks),
+            held,
+            held
+        ));
+    }
 
     /// #5434: a holder the world walks beside its part (a track that is no link's) still stands and holds; one
     /// crossing a link (a ladder, a stair) does not. Read as any carried body before, a put whose holder the world

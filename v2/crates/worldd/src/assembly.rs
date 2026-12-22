@@ -254,6 +254,12 @@ pub struct Setting {
     /// Whether its last step on the way back was refused: it stands until what is in its way leaves.
     pub(crate) halted: bool,
     explicit: bool,
+    /// An explicit fit returning to its carriers. Only uninterrupted refusals count.
+    pub(crate) refused_return: Option<(Micros, Stated)>,
+    /// Only the optional landing retry is paced, never the return itself.
+    pub(crate) retry_rest: Micros,
+    /// Only these installations can be stopped if a direct rest becomes necessary.
+    pub(crate) returning_walks: BTreeMap<Id, u64>,
     target: Target,
     due: Micros,
     pub by: (Id, Id),
@@ -284,6 +290,8 @@ pub struct Setting {
     asides: Vec<Aside>,
     /// A blocked return preserves the slide time and both interrupted walks.
     paused: Option<(Micros, Vec<Walk>)>,
+    /// #7793: why it is paused, naming who or what is in the way.
+    paused_by: Option<Refusal>,
     /// Its carriers where its track started, every one within reach of its hold there (#5067): they stay within reach.
     /// Not those walked to their places (#5528): the world carries each there, into reach, along its walk.
     pub holding: Vec<Id>,
@@ -454,6 +462,9 @@ pub struct Assembly {
     /// Crews' nodes going back to where their set-in started: the setting, when each gets there, and where and when
     /// its way back began.
     returning: BTreeMap<Id, (Setting, Micros, (Vec3, Quat), Micros)>,
+    /// #7793: the crews whose way back is held where it is (a body in its way, a walker that cannot walk beside it, a
+    /// hold out of reach): since when, without a tick's break, and why.
+    held_back: BTreeMap<Id, (Micros, Refusal)>,
     /// Whether the start's pass over the bays' waits ran ([`Assembly::start_waits`]).
     waits_started: bool,
 }
@@ -1465,7 +1476,7 @@ fn filled(tree: &Tree, plan: Id) -> usize {
 }
 
 /// #8717 part 2: how far the body in the way of a passed-over place walks before the place is tried again, µm.
-const MOVED_OFF: i64 = 100_000;
+pub(crate) const MOVED_OFF: i64 = 100_000;
 
 /// Whether a body that stood in the way at `was` is out of it now, at `now` or gone: the one rule for trying again what
 /// it kept a build from (#8717 part 2, #9185).
@@ -2498,6 +2509,9 @@ impl Setting {
             blocked: None,
             halted: false,
             explicit: false,
+            refused_return: None,
+            retry_rest: 0,
+            returning_walks: BTreeMap::new(),
             target,
             due,
             by,
@@ -2514,6 +2528,7 @@ impl Setting {
             walked: true,
             asides: Vec::new(),
             paused: None,
+            paused_by: None,
             holding,
             walks: Vec::new(),
         }
@@ -3956,6 +3971,7 @@ impl Assembly {
             stopped: Vec::new(),
             moved: Vec::new(),
             returning: BTreeMap::new(),
+            held_back: BTreeMap::new(),
         }
     }
 
@@ -5882,16 +5898,64 @@ impl Assembly {
         }
     }
 
-    pub(crate) fn pause_return(&mut self, activity: Id, now: Micros, stopped: Vec<Walk>) {
+    /// #7793: why crew `activity`'s way back is held where it is now, if it is.
+    pub(crate) fn return_held(&self, activity: Id) -> Option<&Refusal> {
+        self.held_back.get(&activity).map(|(_, why)| why)
+    }
+
+    /// #7793: the crews whose way back has been held where it is for `bound` without a break.
+    #[cfg(test)]
+    pub(crate) fn overdue_returns(&self, now: Micros, bound: Micros) -> Vec<Id> {
+        let due = |(a, (since, _)): (&Id, &(Micros, Refusal))| (now - since >= bound).then_some(*a);
+        self.held_back.iter().filter_map(due).collect()
+    }
+
+    pub(crate) fn paused_fit(&self, key: Id) -> Option<(Id, Micros)> {
+        let (s, ..) = self.returning.get(&key)?;
+        Some((s.by.0, s.refused_return.as_ref()?.0))
+    }
+
+    pub(crate) fn explicit_return(&mut self, key: Id) -> Option<&mut Setting> {
+        let (s, ..) = self.returning.get_mut(&key)?;
+        s.explicit.then_some(s)
+    }
+
+    /// Transfer the stationary pose only after the landing and every track to stop
+    /// have been checked. A failed write leaves the return and its deadline intact.
+    pub(crate) fn stage_return(&mut self, tree: &mut Tree, key: Id, now: Micros) -> R<Vec<Effect>> {
+        let s = self.explicit_return(key).expect("current explicit return");
+        let (ground, here) = (s.ground, s.checked.1);
+        self.hand_off(
+            tree,
+            now,
+            key,
+            ground,
+            (Owner::Mover, Owner::Mover),
+            here,
+            Vec3::ZERO,
+        )
+    }
+
+    pub(crate) fn pause_return(
+        &mut self,
+        activity: Id,
+        now: Micros,
+        stopped: Vec<Walk>,
+        why: Option<Refusal>,
+    ) {
         if let Some((s, ..)) = self.returning.get_mut(&activity) {
             s.paused.get_or_insert((now, Vec::new())).1.extend(stopped);
+            s.paused_by = why.or_else(|| s.paused_by.take());
         }
     }
 
     pub(crate) fn resume_return(&mut self, activity: Id) -> Vec<Walk> {
         self.returning
             .get_mut(&activity)
-            .and_then(|(s, ..)| s.paused.take())
+            .and_then(|(s, ..)| {
+                s.paused_by = None;
+                s.paused.take()
+            })
             .map(|(_, v)| v)
             .unwrap_or_default()
     }
@@ -5899,16 +5963,48 @@ impl Assembly {
     /// Keep the load, hold transitions and scheduled return of the second
     /// carrier on one sample until the controller can move both again.
     fn keep_returns(&mut self, now: Micros) {
-        for (s, end, _, start) in self.returning.values_mut() {
+        let Self {
+            returning,
+            held_back,
+            ..
+        } = self;
+        held_back.retain(|a, _| returning.contains_key(a));
+        for (activity, (s, end, _, start)) in returning.iter_mut() {
             // A blocked step delays both clocks. Shifting only the end of a straight
             // return changes its interpolation fraction and the load creeps ahead.
-            let delay = if let Some((last, _)) = &mut s.paused {
-                std::mem::replace(last, now)
-            } else if s.blocked.take().is_some() {
-                s.checked.0
+            if s.explicit {
+                let blocked = if s.paused.is_some() {
+                    Some(refusal("part.way-back-held", "a carrier cannot walk back beside the part. Clear the path or restore the footing").into())
+                } else {
+                    s.blocked.clone()
+                };
+                let since = s.refused_return.as_ref().map_or(now, |r| r.0);
+                if s.refused_return.is_none() {
+                    s.retry_rest = 0;
+                }
+                s.refused_return = blocked.map(|why| (since, why));
+            }
+            let (delay, why) = if let Some((last, _)) = &mut s.paused {
+                let said = s.paused_by.as_ref().map(|r| r.detail.as_str());
+                let why = refusal(
+                    "part.way-back-held",
+                    format!(
+                        "{} rests where it is: {}",
+                        show(s.part),
+                        said.unwrap_or("one who walks beside it cannot go on")
+                    ),
+                );
+                (std::mem::replace(last, now), why)
+            } else if let Some(why) = s.blocked.take() {
+                (s.checked.0, why.refusal)
             } else {
+                held_back.remove(activity);
                 continue;
             };
+            let since = held_back.get(activity).map_or(now, |(at, _)| *at);
+            if !s.explicit {
+                held_back.insert(*activity, (since, why));
+            }
             let dt = now.saturating_sub(delay).max(0);
             *end = end.saturating_add(dt);
             *start = start.saturating_add(dt);
@@ -6021,6 +6117,13 @@ impl Assembly {
         let (_, tm) = s.via?;
         // The way back replays the way in: at `now` it is where the way in was at `s.t0 + (end - now)`.
         Some((s.t0 + (end - now) - tm).max(0))
+    }
+
+    /// A straight put interrupted short of its seat has less walk left
+    /// than planned. Use the time left on that same return (#9398).
+    pub(crate) fn straight_back(&self, activity: Id, now: Micros) -> Option<Micros> {
+        let (s, end, from, _) = self.returning.get(&activity)?;
+        (s.explicit && s.via.is_none() && *from != s.end && now < *end).then_some(*end - now)
     }
 
     /// #9131: the members apart from crew `activity` who take hold on its part's way in, each with the grip it takes
@@ -8751,6 +8854,84 @@ mod tests {
     }
 
     #[test]
+    fn i9397_only_consecutive_refusals_hold_an_explicit_return() {
+        for explicit in [false, true] {
+            let mut w = PutWorld::new();
+            w.put(1_960_000, [980_000, 980_000]).unwrap();
+            let key = w.crew;
+            let asm = &mut w.asm;
+            let mut s = asm.setting.remove(&key).unwrap();
+            s.explicit = explicit;
+            let at = s.due;
+            s.checked = (at, s.end);
+            asm.stop(&mut w.tree, at, key, s).unwrap();
+            let deadline = asm.returning[&key].1;
+            let pause = at + 50_000;
+            let resumed = pause + STALLED_CLEARABLE;
+            let stop = |asm: &mut Assembly, at, why| {
+                asm.hold_return(key, refusal(OCCUPIED, why));
+                asm.keep_returns(at);
+                asm.returning[&key].0.refused_return.as_ref().map(|r| r.0)
+            };
+            assert_eq!(stop(asm, pause, "first"), explicit.then_some(pause));
+            assert_eq!(
+                stop(asm, resumed - 50_000, "second"),
+                explicit.then_some(pause)
+            );
+            let due = deadline + STALLED_CLEARABLE;
+            assert_eq!(asm.returning[&key].1, due);
+            // Clear at the exact boundary. No timeout or extra shift on a clear step.
+            asm.keep_returns(resumed);
+            assert!(asm.returning[&key].0.refused_return.is_none());
+            assert_eq!(asm.returning[&key].1, due);
+            let (s, p, back) = asm.fit_step(key, resumed).unwrap();
+            assert!(back);
+            assert_ne!(s.checked.1, p);
+            s.checked = (resumed, p);
+            let next = resumed + 50_000;
+            assert_eq!(stop(asm, next, "again"), explicit.then_some(next));
+            assert_eq!(asm.returning[&key].1, due + 50_000);
+            assert_eq!(asm.tracks(next)[0].node, p);
+        }
+    }
+
+    #[test]
+    fn i9398_only_a_partial_straight_fit_paces_each_walk_from_its_actual_start() {
+        for (explicit, partial) in [(true, true), (true, false), (false, true)] {
+            let mut world = PutWorld::new();
+            world.put(1_960_000, [980_000, 980_000]).unwrap();
+            let key = world.crew;
+            let asm = &mut world.asm;
+            let mut s = asm.setting.remove(&key).unwrap();
+            s.explicit = explicit;
+            s.start = (Vec3::new(0, 500_000, 0), Quat::IDENTITY);
+            s.end = (Vec3::new(2_000_000, 500_000, 0), Quat::IDENTITY);
+            s.via = None;
+            let at = if partial { (s.t0 + s.due) / 2 } else { s.due };
+            s.checked = (at, s.on(at));
+            asm.stop(&mut world.tree, at, key, s).unwrap();
+            let end = asm.returning[&key].1;
+            assert!(asm.straight_back(key, end).is_none());
+            if !explicit || !partial {
+                assert!(asm.straight_back(key, at).is_none());
+                continue;
+            }
+            let now = at + 50_000;
+            let span = asm.straight_back(key, now).unwrap();
+            assert_eq!(span, end - now);
+            let left = Vec3::new(0, 0, -1_000_000);
+            let right = Vec3::new(0, 0, 1_000_000);
+            let speed = pace(Vec3::new(700_000, 0, right.z), right, span);
+            let elapsed = i128::from(span - WALK_EARLY);
+            assert!(elapsed > 0);
+            assert!(i128::from(speed - 1) * elapsed < 700_000_000_000);
+            assert!(i128::from(speed) * elapsed >= 700_000_000_000);
+            assert_eq!(pace(left, left, span), 1);
+            assert_eq!(asm.returning[&key].1, end);
+        }
+    }
+
+    #[test]
     fn fit_room_interrupted_return_stays_put_and_resumes_at_its_original_pace() {
         for fed in [false, true] {
             let mut world = PutWorld::new();
@@ -8947,6 +9128,22 @@ mod tests {
             guard_wide_passes(&mut world.asm, &mut c, &world.tree, &town, true, t);
             assert!(!c.carried(front) && !c.carried(back));
         }
+        // #7793: held where it is since the first tick it did not move, by name; overdue a minute on, not before.
+        let held = world.asm.return_held(world.crew).expect("held");
+        assert_eq!(held.name, "part.way-back-held");
+        let since = t0 + 50_000;
+        assert!(
+            world
+                .asm
+                .overdue_returns(since + STALLED_CLEARABLE - 1, STALLED_CLEARABLE)
+                .is_empty()
+        );
+        assert_eq!(
+            world
+                .asm
+                .overdue_returns(since + STALLED_CLEARABLE, STALLED_CLEARABLE),
+            [world.crew]
+        );
         // A retired carrier cannot keep extending a paused return. Retain
         // the other path and let normal return/leave recovery finish it.
         let paused = world.asm.returning[&world.crew].clone();
@@ -8978,6 +9175,16 @@ mod tests {
         assert!(!c.carried(back));
         world.asm.keep_returns(t0 + 150_000);
         assert_eq!(world.asm.asides(t0 + 150_000).len(), 1);
+        // #7793: moving again, it is held no more, however long ago it was.
+        world.asm.keep_returns(t0 + 200_000);
+        assert!(world.asm.return_held(world.crew).is_none());
+        let later = t0 + 2 * STALLED_CLEARABLE;
+        assert!(
+            world
+                .asm
+                .overdue_returns(later, STALLED_CLEARABLE)
+                .is_empty()
+        );
     }
 
     #[test]
