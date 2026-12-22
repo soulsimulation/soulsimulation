@@ -95,6 +95,33 @@ fn i9366_the_other_build_and_its_member_see_the_refusal() {
     }
 }
 
+#[test]
+fn i9366_the_other_member_at_a_cloth_is_still_its_own_actor() {
+    let clear = waits("shade-wait-clear-contact", None);
+    waits(
+        "shade-wait-fixed-refused-second",
+        Some((Blocker::Fixed, clear)),
+    );
+}
+
+#[test]
+fn i9366_a_private_plan_and_leave() {
+    let clear = waits("member-wait-clear-private", None);
+    waits(
+        "member-wait-fixed-refused-second-private",
+        Some((Blocker::Fixed, clear)),
+    );
+}
+
+#[test]
+fn i9366_through_restart() {
+    let clear = waits("member-wait-clear-again", None);
+    waits(
+        "member-wait-fixed-refused-second-again",
+        Some((Blocker::Fixed, clear)),
+    );
+}
+
 /// #8717 part 1b, a carrier asks to leave while that set-down is refused: its crew says the same reason, the leave is
 /// answered once the body has gone and the part rests, and the place is not passed over.
 #[test]
@@ -1657,7 +1684,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                             })
                         };
                         eprintln!(
-                            "CHECK other proposer={proposer} busy={busy} since {tick} now {} worker {} own {:?} other {:?} slot {:?} moved {}",
+                            "CHECK other {tag} proposer={proposer} busy={busy} since {tick} now {} worker {} own {:?} other {:?} slot {:?} moved {}",
                             world_tick(&w),
                             replica::world_model::show(stranger),
                             wait(other),
@@ -1675,6 +1702,70 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                         if busy {
                             assert_eq!(where_is(&w, ids[&401]).0, Some(stranger));
                         }
+                    }
+                    if tag.ends_with("-private") {
+                        let other = other.unwrap();
+                        edit_more(
+                            &w,
+                            &socket,
+                            author,
+                            &[Op::Set {
+                                node: Ref::Node(ids[&400]),
+                                field: replica::who_may::F_ACCESS,
+                                to: Value::Uint(2),
+                            }],
+                        );
+                        pass(&w, Duration::from_secs(2));
+                        eprintln!(
+                            "CHECK private own {:?} waiting {:?} moved {}",
+                            said_on(&w, other),
+                            said_on(&w, parent),
+                            flat(body_at(&w, stranger), stood)
+                        );
+                        assert!(
+                            replica::who_may::private_to(
+                                served_copy(&w).0.tree(),
+                                ids[&400],
+                                stranger_hand.soul
+                            )
+                            .is_some()
+                        );
+                        assert_eq!(body_at(&w, stranger), stood);
+                        let got = stranger_hand.act("activity:leave", other, BTreeMap::new());
+                        assert_eq!(got.kind, 1, "{got:?}");
+                        pass(&w, Duration::from_secs(2));
+                        assert_eq!(body_at(&w, stranger), stood);
+                        assert_eq!(said_on(&w, parent), Some(now.clone()));
+                    }
+                    if tag.ends_with("-again") {
+                        let tick = world_tick(&w);
+                        let sequence = stranger_hand.sequence;
+                        drop((opener, crew, stranger_hand, server));
+                        CLOCKS.lock().unwrap().remove(&w.dir);
+                        CLOCKED.lock().unwrap().remove(&socket);
+                        let resumed = super::deck_kinds::member_part::restart_on_time(&w, tick);
+                        resumed.line("listening ", 120);
+                        pass(&w, Duration::from_secs(12));
+                        eprintln!(
+                            "CHECK restart member {:?} other {:?} moved {} held {:?}",
+                            said_on(&w, other.unwrap()),
+                            said_on(&w, parent),
+                            flat(body_at(&w, stranger), stood),
+                            where_is(&w, stock).0.map(replica::world_model::show)
+                        );
+                        assert_eq!(body_at(&w, stranger), stood);
+                        assert_ne!(where_is(&w, stock).0, Some(w.ground));
+                        let mut actor = Hand::new(&w.dir.with_file_name("r"), &w, w.souls[5]);
+                        actor.sequence = sequence;
+                        actor.walk_to(w.ground, stranger_at);
+                        pass(&w, Duration::from_secs(15));
+                        eprintln!(
+                            "CHECK restart after walk moved {} held {:?}",
+                            flat(body_at(&w, stranger), stood),
+                            where_is(&w, stock).0.map(replica::world_model::show)
+                        );
+                        assert_eq!(where_is(&w, stock).0, Some(w.ground));
+                        return blocked_by.expect("blocked").1;
                     }
                     let leaver = tag.ends_with("-leave");
                     if leaver {
@@ -1720,7 +1811,7 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                     }
                     if second {
                         eprintln!(
-                            "CHECK clear proposer={proposer} busy={busy} by voluntary walk after {} ticks moved {} reason {:?}",
+                            "CHECK clear {tag} proposer={proposer} busy={busy} by voluntary walk after {} ticks moved {} reason {:?}",
                             world_tick(&w) - from,
                             flat(body_at(&w, stranger), stood),
                             decided
