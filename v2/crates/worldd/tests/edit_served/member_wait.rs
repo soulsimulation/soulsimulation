@@ -3026,3 +3026,143 @@ fn crossed_decks(tag: &str, reverse: bool, case: CrossingCase) {
     }
     replayed_state(&w, &live);
 }
+
+/// #9341. One joist, a pallet at its positive end and no other work.
+/// The negative end is free from pickup or opens after the crew reaches the pallet.
+fn opposite_end(tag: &str, late: bool) {
+    let d = scratch(tag);
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let plan = pinned(
+        &kinds.join("construction/deck_single.json"),
+        "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+    );
+    let slots = plan.get("slots").unwrap().obj().unwrap();
+    let target = number(slots, "joist_1_1");
+    let open = slot_kind(&slots[target as usize - 1].1);
+    let entries = d.join("entries");
+    std::fs::create_dir(&entries).unwrap();
+    for f in std::fs::read_dir(kinds.join("construction")).unwrap() {
+        let path = f.unwrap().path();
+        if path.extension().is_some_and(|e| e == "json") {
+            std::fs::copy(&path, entries.join(path.file_name().unwrap())).unwrap();
+        }
+    }
+    std::fs::copy(
+        kinds.join("body/humanoid.json"),
+        entries.join("humanoid.json"),
+    )
+    .unwrap();
+    let (x, z) = (testworld::SITE_X - 28000, testworld::YARD_Z - 14000);
+    let w = seed_entries(
+        &d,
+        &testworld::generate(1, 0).unwrap().text,
+        3,
+        (x / 1000 - 4, z / 1000 - 5),
+        Some(&entries),
+    );
+    let author = creator(0xe9);
+    static_creator(&w, author.0);
+    let socket = d.join("s");
+    let server = serve_clocked(&w, &socket);
+    server.line("listening ", 120);
+    let (_, rules) = served_copy(&w);
+    let ground = |k: &str, dx, dz| on_ground(&w, &rules, k, ((x + dx) * 1000, (z + dz) * 1000));
+    let mut ops = vec![ground(field(&plan, "kind"), 0, 0)];
+    for (i, (label, slot)) in slots.iter().enumerate() {
+        if label == "joist_1_1" || (i >= 6 && slot_kind(slot) != open) {
+            continue;
+        }
+        let mut op = ground(slot_kind(slot), 0, 0);
+        let Op::Place {
+            name, parent, at, ..
+        } = &mut op
+        else {
+            unreachable!()
+        };
+        *name = ops.len() as u64 + 1;
+        *parent = Ref::New(1);
+        at.slot = Some(i as u64 + 1);
+        at.position = Vec3::ZERO;
+        at.support = Support::Slot;
+        ops.push(op);
+    }
+    let stock = ops.len() as u64 + 1;
+    let sign = if late { -1 } else { 1 };
+    for (kind, dx, dz) in [
+        (open, sign * 4700, 1178),
+        ("mars:pallet_crates", 2267, -1924),
+        ("mars:pallet_crates", -2267, -1924),
+    ]
+    .into_iter()
+    .take(if late { 3 } else { 2 })
+    {
+        let mut op = ground(kind, dx, dz);
+        let Op::Place { name, .. } = &mut op else {
+            unreachable!()
+        };
+        *name = ops.len() as u64 + 1;
+        ops.push(op);
+    }
+    let ids = place(&w, &socket, author, &ops);
+    let (site, part, pallet) = (ids[&1], ids[&stock], ids[&(stock + 1)]);
+    let here = place_in(served_copy(&w).0.tree(), w.ground, pallet);
+    assert_eq!((here.2.x, here.2.z), ((x + 2267) * 1000, (z - 1924) * 1000));
+    let mut hands: Vec<_> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
+    for (h, (dx, dz)) in
+        hands
+            .iter_mut()
+            .zip([(-10000, -4000), (sign * 6200, 1178), (sign * 3200, 1178)])
+    {
+        h.walk_to(w.ground, Vec3::new((x + dx) * 1000, 0, (z + dz) * 1000));
+    }
+    for h in &mut hands {
+        assert_eq!(socket_end(&mut h.s).kind, 1);
+    }
+    let got = hands[0].act(
+        "activity:propose",
+        site,
+        BTreeMap::from([(1, pinned_activity(&w, "mars:carry_activity"))]),
+    );
+    assert_eq!(got.kind, 1);
+    let build = created_by(&w, &got.entries, "mars:carry_activity@");
+    for h in &mut hands[1..] {
+        assert_eq!(h.act("activity:join", build, BTreeMap::new()).kind, 1);
+    }
+    if late {
+        let from = world_tick(&w);
+        loop {
+            pass(&w, Duration::from_millis(250));
+            if let Some(wait) = said_on(&w, build)
+                && wait.name == "part.out-of-reach"
+            {
+                assert!(wait.loose && wait.thing == Some(pallet), "{wait:?}");
+                break;
+            }
+            assert!(world_since(&w, from) < Duration::from_secs(60));
+        }
+        let id = ids[&(stock + 2)];
+        super::member_bay::edit_from(
+            &w,
+            &socket,
+            author,
+            100,
+            &[Op::Remove {
+                node: Ref::Node(id),
+            }],
+            false,
+        );
+        assert!(served_copy(&w).0.tree().handle(id).is_none());
+    }
+    seated_in(&w, build, part, (site, target), tag);
+    assert_eq!(place_in(served_copy(&w).0.tree(), w.ground, pallet), here);
+}
+
+#[test]
+fn i9341_joist_open_at_pickup() {
+    opposite_end("joist-open", false);
+}
+
+#[test]
+fn i9341_joist_open_after_arrival() {
+    opposite_end("joist-open-late", true);
+}
