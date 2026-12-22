@@ -682,3 +682,22 @@ fn i9351_bystander_moves_after_the_probe() {
         }),
     );
 }
+
+#[test]
+fn i9351_unchanged_bystander_during_an_explicit_landing_either_order() {
+    for reverse in [false, true] {
+        during_lowering(
+            if reverse {
+                "during-other"
+            } else {
+                "during-usual"
+            },
+            "mars:deck_beam",
+            1885,
+            ChangeAt::Pending(FinalRest::Observed {
+                walk: false,
+                reverse,
+            }),
+        );
+    }
+}
