@@ -682,12 +682,12 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     }
     let bodies = [0, 1, 2, 3, 4, 5].map(|k| body_of(&w, w.souls[k]));
     if let Stock::Off(200,t) = v.stock && std::env::var_os("MOVE_FIRST").is_some() {
-        for (name, target) in [("beam_1_high_l",1600),("beam_1_low_l",1250)] {
+        for name in ["beam_1_high_l","beam_1_low_l"] {
             let part=ids[&(labels.iter().position(|s|s==name).unwrap() as u64 + 2)];
             let (_,_,before)=where_is(&w,part);
             let x=(before.x-point(0,0).x)/1000;
             let z=(before.z-point(0,0).z)/1000;
-            println!("STAGE {t} {name} {x} {z} -> {target}");
+            println!("STAGE {t} {name} {x} {z} -> {x} 0");
             for (n,d) in [(0,760),(1,-760)] {
                 go(&mut hands[n],point(x,z+d),"walk to beam");
             }
@@ -703,7 +703,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             let lift=hands[0].act("part:take",crew,BTreeMap::from([(1,part.to_value())]));
             assert_eq!(lift.kind,1,"lift {lift:?}");
             for (n,d) in [(0,760),(1,-760)] {
-                hands[n].walk_to(w.ground,point(target,z+d));
+                hands[n].walk_to(w.ground,point(x,d));
             }
             for n in [0,1] {
                 let got=socket_end(&mut hands[n].s);

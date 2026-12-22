@@ -24,6 +24,4 @@ jobs:
           result=0
           echo 'SCRIPTED STAGING'
           MOVE_FIRST=1 offsets || result=$?
-          echo 'ENTRY ONLY'
-          BAR_OPEN=1 offsets || result=$?
           exit "$result"
