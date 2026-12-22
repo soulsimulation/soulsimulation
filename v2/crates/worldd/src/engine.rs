@@ -1277,6 +1277,8 @@ const LAY_BUDGET: usize = 20_000;
 
 /// #9356: a joined crew's way to where its part is laid.
 pub(crate) struct LayWay {
+    /// None for an ordinary trip to the pile. A leave cannot share its result.
+    pub(crate) departure: Option<Id>,
     /// Each ask owns a fresh scene. A replacement at identical coordinates
     /// cannot use the result of a cancelled ask. Do not retain the scene.
     asked: std::sync::Weak<Fixed>,
@@ -4276,9 +4278,9 @@ impl Engine {
     /// The ordinary trip to the pile keeps its fallback. A departure
     /// needs a checked route. Losing its checker cannot admit a walk.
     pub fn lay_ways_gone(&mut self) {
-        for (crew, l) in &mut self.lay_ways {
+        for l in self.lay_ways.values_mut() {
             l.way.get_or_insert_with(|| {
-                if self.leave_walks.contains_key(crew) {
+                if l.departure.is_some() {
                     Err(refusal(
                         "carry-way-off",
                         "the world cannot check a route to a supported rest. Clear the ground under the part or cancel the leave",
@@ -4300,6 +4302,7 @@ impl Engine {
         crew: Id,
         from: (Vec3, Vec3),
         to: (Vec3, Vec3),
+        departure: Option<Id>,
     ) -> R<()> {
         let carry = self
             .carries
@@ -4350,6 +4353,7 @@ impl Engine {
         self.lay_ways.insert(
             crew,
             LayWay {
+                departure,
                 asked,
                 to,
                 way: None,

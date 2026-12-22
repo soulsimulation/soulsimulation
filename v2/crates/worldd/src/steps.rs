@@ -866,7 +866,8 @@ fn i9340_a_lost_or_cancelled_leave_route_cannot_authorize_an_unchecked_walk() {
                 grips: Vec::new(),
             },
         );
-        e.ask_lay_way(&tree, &c, crew, from, to).unwrap();
+        e.ask_lay_way(&tree, &c, crew, from, to, Some(act.id))
+            .unwrap();
         e.ways_asked().pop().unwrap()
     };
     let lost = ask(&mut e);
@@ -943,7 +944,18 @@ fn i9340_a_lost_or_cancelled_leave_route_cannot_authorize_an_unchecked_walk() {
     assert!(!e.lay_ways.contains_key(&crew));
     assert!(!e.leave_walks.contains_key(&crew));
     assert!(e.departures_due(22, 10, |_| true).is_empty());
+    // Same carrier, same destination and same crew. The cancelled
+    // departure must never satisfy an ordinary pile search or vice versa.
+    e.ask_lay_way(&tree, &c, crew, from, to, None).unwrap();
+    let ordinary = e.ways_asked().pop().unwrap();
+    assert_eq!(ordinary.to, cancelled.to);
+    assert_eq!(ordinary.back_to, cancelled.back_to);
+    assert!(e.lay_way_back(&cancelled, Ok(None)));
+    assert!(e.lay_ways[&crew].way.is_none());
+    assert_eq!(e.lay_ways[&crew].departure, None);
     let fresh = ask(&mut e);
+    assert!(e.lay_way_back(&ordinary, Ok(None)));
+    assert!(e.lay_ways[&crew].way.is_none());
     assert!(e.lay_way_back(&cancelled, Ok(None)));
     assert!(e.lay_ways[&crew].way.is_none());
     let stops = vec![(fresh.to, fresh.back_to.unwrap())];
@@ -1876,12 +1888,16 @@ impl Engine {
         self.take_sides
             .retain(|a, _| self.activities.started(*a) && !self.carries.contains_key(a));
         self.lay_tries.retain(|a, _| self.activities.started(*a));
-        self.lay_ways.retain(|a, _| self.activities.started(*a));
+
         self.room_checks.retain(|a, _| active(a));
         self.leave_walks
             .retain(|a, w| self.kept_leaves.contains(&w.intent) && self.carries.contains_key(a));
-        self.lay_ways
-            .retain(|a, _| self.leave_walks.contains_key(a));
+        self.lay_ways.retain(|a, route| {
+            self.activities.started(*a)
+                && route
+                    .departure
+                    .is_none_or(|id| self.leave_walks.get(a).is_some_and(|w| w.intent == id))
+        });
         self.joined_clearances.retain(|a, _| active(a));
         self.stations_off.retain(|a, _| active(a));
         self.routes_kept();
@@ -6269,10 +6285,9 @@ impl Engine {
         state.waypoint = None;
         let in_flight = walking.contains(&(crew, m.body));
         if let Some((to, behind)) = state.goal {
-            let way = self
-                .lay_ways
-                .get_mut(&crew)
-                .filter(|l| l.to == ([to.x, to.z], [behind.x, behind.z]));
+            let way = self.lay_ways.get_mut(&crew).filter(|l| {
+                l.departure == Some(leave) && l.to == ([to.x, to.z], [behind.x, behind.z])
+            });
             if apart(front, to) <= skills::route::AT_SPOT {
                 state.goal = None;
                 state.since = 0;
@@ -6401,7 +6416,7 @@ impl Engine {
         let offset = Vec3::new(dx, 0, dz);
         let to = front.plus(offset).map_err(|_| wait())?;
         let behind = back.plus(offset).map_err(|_| wait())?;
-        self.ask_lay_way(tree, c, crew, (front, back), (to, behind))?;
+        self.ask_lay_way(tree, c, crew, (front, back), (to, behind), Some(leave))?;
         let state = self.leave_walks.get_mut(&crew).unwrap();
         state.goal = Some((to, behind));
         state.next = next + 1;
@@ -8040,10 +8055,14 @@ impl Engine {
         // The way there with the part in hand: straight, or pose by pose round what stands between, searched off the
         // clock. Searched anew for another place, and after a walk that came no nearer.
         let there = ([at.x, at.z], [behind.x, behind.z]);
-        if self.lay_ways.get(&crew).is_none_or(|l| l.to != there) {
+        if self
+            .lay_ways
+            .get(&crew)
+            .is_none_or(|l| l.departure.is_some() || l.to != there)
+        {
             let c = &b.runner.controller;
             let back = stands(c, hands.get(1).ok_or_else(stale)?.body)?.1;
-            self.ask_lay_way(tree, c, crew, (front, back), (at, behind))?;
+            self.ask_lay_way(tree, c, crew, (front, back), (at, behind), None)?;
             return Ok(None);
         }
         let Some(l) = self.lay_ways.get_mut(&crew) else {
