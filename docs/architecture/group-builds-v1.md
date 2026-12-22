@@ -70,6 +70,8 @@ If the world sets a lifted part down on its way before a fit, the build counts t
 empty place. The second failure passes the place over and records the reason even when a different crew took
 the part. Moving the named obstruction, a new join or a minute of world time lets the build try again. Filling
 the place clears the count. Deliberate set-downs, departures and restart recovery do not count (#9202).
+The event can name a public obstacle. The node keeps an anonymous explanation for later readers. Both
+give the planned place in field 8. Restart clears these waits and starts a fresh count.
 
 A member kept off its working place by a body standing there or in the way is such a wait too, and nobody joins again
 for it (#9185). The build names that body, does what needs another working place, and tries this one again once the body

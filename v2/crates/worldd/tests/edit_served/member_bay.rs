@@ -1346,6 +1346,7 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
                                 let named = format!("{} is in the way", show(on));
                                 assert!(words.contains(&named), "{words}");
                                 assert_eq!(f.get(&5), Some(&on.to_value()));
+                                assert_eq!(f.get(&8), Some(&Value::Uint(target)));
                                 build_said = true;
                             }
                             refused = true;

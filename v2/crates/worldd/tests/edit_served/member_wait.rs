@@ -3661,6 +3661,30 @@ fn twice_on_way(tag: &str, shade: bool, access: PostAccess) {
                                     r.words.starts_with(&format!("place {n} is passed over"))
                                 })
                                 .expect("a place the crew tried");
+                            assert_eq!(f.get(&8), Some(&Value::Uint(slot)));
+                            let Body::Changes(changes) = &e.body else {
+                                panic!("a wait's effect")
+                            };
+                            if let Some(kept) = event.changes.iter().find_map(|k| {
+                                match &changes[*k as usize].change {
+                                    Change::Set {
+                                        node,
+                                        field: F_MEMBER_WAIT,
+                                        to: Value::Map(to),
+                                        ..
+                                    } if *node == build => Some(to),
+                                    _ => None,
+                                }
+                            }) {
+                                assert_eq!(kept.keys().copied().collect::<Vec<_>>(), [2, 3, 8]);
+                                assert_eq!(kept[&8], Value::Uint(slot));
+                                assert_eq!(kept[&2], f[&2]);
+                                assert!(
+                                    !wait_of(kept)
+                                        .words
+                                        .contains(&replica::world_model::show(post.unwrap()))
+                                );
+                            }
                             let failures = &downs[&slot];
                             assert_eq!(failures.len(), 2);
                             let second = failures[1].1;

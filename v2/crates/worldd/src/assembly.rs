@@ -7220,31 +7220,6 @@ impl Assembly {
         self.skipped.get(&(plan, slot)).map(|s| &s.said)
     }
 
-    /// An interrupted delivery can outlive permission to see its obstacle. The
-    /// node keeps the place and retry rule, never names from the original scene.
-    pub(crate) fn delivery_summary(&self, reason: &Refusal) -> Option<Refusal> {
-        let cause = match reason.name {
-            "souls:carry-blocked" => "the load was blocked on the way",
-            "souls:carriers-apart" => "the carriers moved too far apart",
-            "member.place-unreachable" => "a carrier could not reach its working place",
-            _ => return None,
-        };
-        if let Some((&(_, slot), _)) = self.skipped.iter().find(|(_, s)| &s.said.refusal == reason)
-        {
-            return Some(refusal(
-                reason.name,
-                format!(
-                    "place {slot} is passed over: {cause}. The wait lasts at most a minute and can end earlier when the way changes or a member joins."
-                ),
-            ));
-        }
-        // A carrier can still be waiting for the landing verdict.
-        self.stated
-            .values()
-            .any(|s| &s.refusal == reason)
-            .then(|| refusal(reason.name, cause))
-    }
-
     /// Pair the current pass with the stock the worker actually stood on.
     pub(crate) fn keep_floor(&mut self, tree: &Tree, place: (Id, u64), parent: Id, stock: Id) {
         if let Some(skip) = self.skipped.get_mut(&place) {
@@ -7274,11 +7249,15 @@ impl Assembly {
     }
 
     /// What a passed-over place's reason was tested against, read with exactly the refusal the build says of it.
-    pub(crate) fn skipped_fact(&self, refusal: &Refusal) -> Option<Tested> {
+    pub(crate) fn skipped_for(&self, plan: Id, refusal: &Refusal) -> Option<(u64, &Stated)> {
         self.skipped
-            .values()
-            .find(|s| &s.said.refusal == refusal)
-            .and_then(|s| s.said.tested)
+            .range((plan, 0)..=(plan, u64::MAX))
+            .find(|(_, s)| &s.said.refusal == refusal)
+            .map(|(&(_, slot), s)| (slot, &s.said))
+    }
+
+    pub(crate) fn skipped_fact(&self, plan: Id, refusal: &Refusal) -> Option<Tested> {
+        self.skipped_for(plan, refusal)?.1.tested
     }
 
     /// The count belongs to one uninterrupted vacancy. Check at commit, including
@@ -7496,7 +7475,7 @@ mod tests {
                 .asm
                 .skip(&w.tree, (plan, slot), reason(thing), [a].into(), None, 0);
             assert_eq!(w.asm.skipped(plan, slot).map(|s| &s.refusal), Some(&said));
-            assert_eq!(w.asm.skipped_fact(&said), reason(thing).tested);
+            assert_eq!(w.asm.skipped_fact(plan, &said), reason(thing).tested);
         };
         for named in [Some(thing), None] {
             pass(&mut w, named);
@@ -7684,6 +7663,32 @@ mod tests {
                 .detail
                 .ends_with("lifted for it 4 times and set down on the way")
         );
+    }
+
+    #[test]
+    fn i9202_equal_reports_are_scoped_to_their_own_plan() {
+        let at = Vec3::new(8_000_000, 0, 3_000_000);
+        let mut w = PutWorld::resting(sim::ground::scene::GROUND, at, [1_000_000, 0], Rests::Floor);
+        let [a, b] = w.bodies;
+        let [first, second] = [w.ground, w.holders[0]];
+        let one = |w: &mut PutWorld, plan, who| {
+            w.asm.fell_short(
+                &w.tree,
+                (plan, 7),
+                ("souls:carriers-apart", None),
+                [who].into(),
+                1,
+            )
+        };
+        assert!(one(&mut w, first, a).is_none());
+        assert!(one(&mut w, second, b).is_none());
+        let why = one(&mut w, first, b).unwrap().refusal;
+        assert!(w.asm.skipped_for(second, &why).is_none());
+        assert_eq!(one(&mut w, second, a).unwrap().refusal, why);
+        w.asm
+            .retry_skipped(&w.tree, first, &[a, b].into(), &|_| None, 2);
+        assert!(w.asm.skipped_for(first, &why).is_none());
+        assert_eq!(w.asm.skipped_for(second, &why).unwrap().0, 7);
     }
 
     #[test]
@@ -7975,7 +7980,7 @@ mod tests {
             "{said:?}"
         );
         assert!(said.detail.ends_with(&reason.refusal.detail), "{said:?}");
-        assert_eq!(w.asm.skipped_fact(&said), Some(Tested::Body(b)));
+        assert_eq!(w.asm.skipped_fact(plan, &said), Some(Tested::Body(b)));
         assert!(
             w.asm.skipped.values().any(|s| s.stood == Some((b, stood))),
             "where the body stood is kept"
@@ -8159,7 +8164,7 @@ mod tests {
             )),
             "{said:?}"
         );
-        assert_eq!(w.asm.skipped_fact(&said), Some(Tested::Body(own)));
+        assert_eq!(w.asm.skipped_fact(plan, &said), Some(Tested::Body(own)));
         for (now, over) in [
             (from + TRIED_AGAIN_AFTER - 1, true),
             (from + TRIED_AGAIN_AFTER, false),
