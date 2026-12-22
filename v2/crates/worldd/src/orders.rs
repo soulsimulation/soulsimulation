@@ -393,7 +393,8 @@ pub fn step(
     b: &mut Bodies,
     now: Micros,
     world: Option<&replica::tree::Tree>,
-) -> Vec<(Moved, Vec3)> {
+    joint: &dyn sim::controller::Joint,
+) -> (Vec<(Moved, Vec3)>, sim::host::Followers) {
     let (approaches, asked) = approaches(b, now);
     let changed = b.slots.changes();
     // A climb out of a seat (E11d) is seen as the body's own motion; its record is not kept here.
@@ -461,6 +462,9 @@ pub fn step(
         }
         b.orders.stage(&mut b.runner.controller, &w, now)
     });
+    let fixed = sim::host::Followers::take(&b.runner, &b.orders, joint, now, &mut staged, |id| {
+        b.moving(id)
+    });
     let followers = staged
         .controls
         .iter()
@@ -504,7 +508,7 @@ pub fn step(
             },
         )]);
     }
-    asked
+    (asked, fixed)
 }
 
 /// Restore the accepted order records in log order, after the bodies and seats have been restored.

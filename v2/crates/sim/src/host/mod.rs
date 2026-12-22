@@ -52,6 +52,8 @@
 
 mod beside;
 mod held_route;
+mod pace;
+pub use pace::Followers;
 pub mod restart;
 
 pub use beside::{BESIDE_ORDERED, CHUNK, UNIT_PANICKED};
@@ -2232,11 +2234,23 @@ impl Runner {
         planned: &Planned,
         joint: &mut dyn crate::controller::Joint,
     ) -> (Wants, Result<(), Refusal>) {
-        self.run_jointly(town, Some(planned), joint)
+        self.run_jointly(town, Some(planned), joint, None)
+    }
+
+    /// As `tick_planned_jointly`, with this tick's fixed-place carriers.
+    pub fn tick_with_followers(
+        &mut self,
+        town: &mut Town,
+        planned: &Planned,
+        joint: &mut dyn crate::controller::Joint,
+        orders: &mut crate::orders::Orders,
+        followers: Followers,
+    ) -> (Wants, Result<(), Refusal>) {
+        self.run_jointly(town, Some(planned), joint, Some((orders, followers)))
     }
 
     fn run(&mut self, town: &mut Town, planned: Option<&Planned>) -> (Wants, Result<(), Refusal>) {
-        self.run_jointly(town, planned, &mut crate::controller::Alone)
+        self.run_jointly(town, planned, &mut crate::controller::Alone, None)
     }
 
     fn run_jointly(
@@ -2244,12 +2258,13 @@ impl Runner {
         town: &mut Town,
         planned: Option<&Planned>,
         joint: &mut dyn crate::controller::Joint,
+        fixed: Option<(&mut crate::orders::Orders, Followers)>,
     ) -> (Wants, Result<(), Refusal>) {
         let mut wants = Wants::default();
         // The carries that landed by HOLD_MAX in the last tick were the ladder's to step out after it (#6263): a
         // runner with no ladder keeps none.
         self.controller.landed_by_bound();
-        let r = self.run_in(town, planned, &mut wants, joint);
+        let r = self.run_in(town, planned, &mut wants, joint, fixed);
         (wants, r)
     }
 
@@ -2259,6 +2274,7 @@ impl Runner {
         planned: Option<&Planned>,
         wants: &mut Wants,
         joint: &mut dyn crate::controller::Joint,
+        fixed: Option<(&mut crate::orders::Orders, Followers)>,
     ) -> Result<(), Refusal> {
         town.body_classes = self.classes();
         town.water.grounds = self.controller.grounds();
@@ -2424,6 +2440,12 @@ impl Runner {
             self.asks.get(&id).map(|a| a.1)
         });
         refused.extend(hand_on_threads(&staged, &mut self.controller, self.threads));
+        if let Some((orders, followers)) = fixed
+            && !followers.is_empty()
+        {
+            let denied = followers.apply(self, town, orders, joint, &staged, &refused);
+            refused.extend(denied);
+        }
         // Those waiting at a narrow place stand in its queue; its owner's turns keep its far end clear (N8). A body
         // staying by its own order is passed (N10).
         let queued = self.queued();

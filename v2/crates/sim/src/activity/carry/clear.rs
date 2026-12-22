@@ -122,7 +122,10 @@ fn outside(q: &[Xz], p: Xz) -> i64 {
 /// How deep `load` is in `holder`'s body with its carry's node at `node` (on the holder's ground, µm): 0 when it is
 /// wholly above or below the body or beside it. A leaning load is read at every [`LEVEL`] of the body it reaches.
 pub fn depth(load: &Load, node: (Vec3, Quat), holder: &Stands) -> R<i64> {
-    let c = corners(load, node)?;
+    box_depth(corners(load, node)?, holder)
+}
+
+fn box_depth(c: [Vec3; 8], holder: &Stands) -> R<i64> {
     let (low, high) = c
         .iter()
         .fold((i64::MAX, i64::MIN), |(l, h), p| (l.min(p.y), h.max(p.y)));
@@ -189,15 +192,62 @@ pub fn meets(load: &Load, track: &[(Vec3, Quat)], holders: &[Stands]) -> R<Optio
 
 /// How many times the way from `from` to `to` is read.
 fn reads(load: &Load, from: (Vec3, Quat), to: (Vec3, Quat)) -> R<i64> {
+    Ok(corner_reads(
+        corners(load, from)?,
+        corners(load, to)?,
+        from.1 != to.1,
+    ))
+}
+fn corner_reads(a: [Vec3; 8], b: [Vec3; 8], turn: bool) -> i64 {
     let mut far = 0;
-    for (a, b) in corners(load, from)?.into_iter().zip(corners(load, to)?) {
+    for (a, b) in a.into_iter().zip(b) {
         let d = |u: i64, v: i64| (i128::from(u) - i128::from(v)).pow(2);
         let d = (d(a.x, b.x) + d(a.y, b.y) + d(a.z, b.z)).isqrt();
         far = far.max(i64::try_from(d).unwrap_or(i64::MAX));
     }
     // A turn's corners go round an arc longer than its chord: twice as many reads when it turns.
-    let turns = if from.1 == to.1 { 1 } else { 2 };
-    Ok((far / SWEEP_STEP + 1).saturating_mul(turns))
+    let turns = if turn { 2 } else { 1 };
+    (far / SWEEP_STEP + 1).saturating_mul(turns)
+}
+
+/// A step of an already held box, read relative to each carrier's
+/// own displacement. Use the same levels and read spacing as a lift.
+/// Once clear, even a sub-millimetre overlap is a new contact. At the
+/// endpoint no rounding allowance can accumulate over successive steps.
+pub fn keeps_clear(
+    track: [(Vec3, Quat); 2],
+    holder: Stands,
+    feet: Vec3,
+    shape: impl Fn(Vec3, Quat) -> Option<[Vec3; 8]>,
+) -> Option<bool> {
+    let [from, (p, q)] = track;
+    let to = (p.minus(feet.minus(holder.feet).ok()?).ok()?, q);
+    let a = shape(from.0, from.1)?;
+    let b = shape(to.0, to.1)?;
+    let began = box_depth(a, &holder).ok()?;
+    let end = box_depth(b, &holder).ok()?;
+    if end > began {
+        return Some(false);
+    }
+    if from == to {
+        return Some(true);
+    }
+    let n = corner_reads(a, b, from.1 != to.1);
+    // A single walking step cannot take an end more than 64 read
+    // intervals (3.2 m). Refuse an unbounded turn of an outlying solid.
+    if n > 128 {
+        return None;
+    }
+    let mut least = began;
+    for k in 1..n {
+        let (p, q) = between(from, to, (0, n), k).ok()?;
+        let at = box_depth(shape(p, q)?, &holder).ok()?;
+        if at > least + if least == 0 { 0 } else { READ } {
+            return Some(false);
+        }
+        least = least.min(at);
+    }
+    Some(end <= least + if least == 0 { 0 } else { READ })
 }
 
 #[cfg(test)]

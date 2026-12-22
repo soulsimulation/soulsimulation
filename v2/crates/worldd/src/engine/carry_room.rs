@@ -114,7 +114,12 @@ pub(super) fn place_unknown(c: &Controller, places_at: &PlacesAt, id: Id) -> boo
 /// A body's root already includes its support offset. Use the actual slot and frame, including
 /// for a seated worker or one on an adjoining floor whose local coordinates are unrelated. A body in a place is where
 /// `places_at` has that place (#9097), else at the point its thing lists.
-fn point(tree: &Tree, ground: Id, m: Body, places_at: Option<&PlacesAt>) -> Option<Vec3> {
+pub(super) fn point(
+    tree: &Tree,
+    ground: Id,
+    m: Body,
+    places_at: Option<&PlacesAt>,
+) -> Option<Vec3> {
     let frame = m.pose.frame;
     let mut p = m.pose.position;
     if let Some(slot) = frame.slot {
@@ -511,10 +516,19 @@ fn contact_clear(
     hands: [Vec3; 2],
     samples: [Sample; 2],
 ) -> Option<bool> {
-    use sim::activity::carry::GRIP_REACH;
     if !sweep.clear(path) {
         return Some(false);
     }
+    reaches(support, height, hands, samples)
+}
+
+pub(super) fn reaches(
+    support: [Vec3; 2],
+    height: i64,
+    hands: [Vec3; 2],
+    samples: [Sample; 2],
+) -> Option<bool> {
+    use sim::activity::carry::GRIP_REACH;
     for hand in hands {
         if [hand.x, hand.y, hand.z]
             .into_iter()

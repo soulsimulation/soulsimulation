@@ -1759,7 +1759,7 @@ fn test_step() -> Micros {
 /// A carrier's follow order in its crew (`souls:follow`, by intent), the front's walk it was made for, whether it
 /// turns, its place from the front (`Keeps::place`), and that place on the plan where the follow ends (#8776: with a
 /// turn, at the turn's end).
-type CarryFollow = (Id, engine::Led, bool, [i64; 2], [i64; 2]);
+pub(crate) type CarryFollow = (Id, engine::Led, bool, [i64; 2], [i64; 2]);
 
 /// #8776: a carrier whose follow ended short of its place (`souls:no-way`, or `souls:follow-lost-place` in a turn), its
 /// crew's front (`front`) standing: it stands and holds.
@@ -8450,6 +8450,7 @@ impl Clock {
         let mut ended = match self.engine.as_mut() {
             Some(e) => {
                 let mut joint = e.joint(self.replica.tree(), &b.town.versions);
+                joint.follows = Some(&self.carry_follows);
                 // #8513: beside the world, so a walk to a thing ends where the thing is now.
                 b.step_jointly_in(self.replica.tree(), now, &mut joint)
             }
