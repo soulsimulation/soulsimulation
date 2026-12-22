@@ -562,6 +562,39 @@ const STEP_CLEAR_WORK: i64 = sim::activity::carry::GRIP_REACH + 500_000;
 const STEP_CLEAR_PITCH: i64 = 250_000;
 const STEP_CLEAR_MOST: i64 = 8_000_000;
 
+/// The public settling observation and the obstruction at the first
+/// set-down are distinct. A body need not be named for its move to matter.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Beside {
+    named: Option<(Id, Vec3)>,
+    obstruction: Option<(Id, Vec3)>,
+    gave_up: bool,
+}
+
+impl Beside {
+    fn give_up(&mut self, observe: impl FnOnce() -> Option<(Id, Vec3)>) {
+        if !self.gave_up {
+            self.obstruction = observe();
+            self.gave_up = true;
+        }
+    }
+}
+
+#[test]
+fn i9306_a_late_unnamed_bystander_is_watched_from_the_first_set_down() {
+    let body = Id::new(replica::ids::Scope([7; 16]), 1).unwrap();
+    let mut seen = Beside::default();
+    seen.give_up(|| Some((body, Vec3::ZERO)));
+    seen.give_up(|| panic!("one sample while stationary"));
+    assert!(seen.named.is_none());
+    let (id, at) = seen.obstruction.unwrap();
+    assert_eq!(id, body);
+    assert!(!retry_after_clearance(at, Some(at), || panic!(
+        "still there"
+    )));
+    assert!(retry_after_clearance(at, None, || true));
+}
+
 /// Moving a little within the blocked route does not open it.
 fn retry_after_clearance(was: Vec3, now: Option<Vec3>, clear: impl FnOnce() -> bool) -> bool {
     now.is_none_or(|at| apart(was, at) >= HELD_CLEAR) && clear()
@@ -1389,13 +1422,18 @@ impl Engine {
                     let near = self
                         .beside_way(&tree, c, a, activity)
                         .filter(|&(id, at)| stationary(id, at));
-                    self.led_near.insert(a, near);
+                    self.led_near.insert(
+                        a,
+                        Beside {
+                            named: near,
+                            ..Beside::default()
+                        },
+                    );
                 }
                 let near = self
                     .led_near
                     .get(&a)
-                    .copied()
-                    .flatten()
+                    .and_then(|s| s.named)
                     .filter(|&(id, at)| stationary(id, at));
                 let why = if stalled >= LED_SAID {
                     led_held_up(front, goal, LED_SAID / 1_000_000)
@@ -5357,11 +5395,10 @@ impl Engine {
                 return Ok(None);
             }
         }
-        if given_up.is_some() && !self.led_near.contains_key(&crew) {
-            let near = self
-                .beside_way(tree, c, crew, parent)
-                .filter(|&(id, _)| self.visible_beside(tree, parent, id));
-            self.led_near.insert(crew, near);
+        if given_up.is_some() {
+            let mut seen = self.led_near.get(&crew).copied().unwrap_or_default();
+            seen.give_up(|| self.beside_way(tree, c, crew, parent));
+            self.led_near.insert(crew, seen);
         }
         let back = stands(&b.runner.controller, hands.get(1).ok_or_else(stale)?.body)?.1;
         let c = &mut b.runner.controller;
@@ -5393,12 +5430,12 @@ impl Engine {
                     && !unsettles
                     && self.raise_specs.contains_key(kind)
                     && self.led_stalls.contains_key(&crew)
-                    && let Some((id, was)) = self.led_near.get(&crew).copied().flatten()
+                    && let Some((id, was)) = self.led_near.get(&crew).and_then(|s| s.obstruction)
                     && retry_after_clearance(was, c.body(id).map(|p| p.pose.position), || {
                         // If the way is still occupied, watch that position.
                         // Only another move triggers another route scan.
                         let next = self.beside_way(tree, c, crew, parent);
-                        self.led_near.insert(crew, next);
+                        self.led_near.entry(crew).or_default().obstruction = next;
                         next.is_none()
                     })
                 {
@@ -5418,7 +5455,7 @@ impl Engine {
             }
             self.led_stalls.remove(&crew);
             self.led.remove(&crew);
-            let old = self.led_near.remove(&crew).flatten();
+            let old = self.led_near.remove(&crew).and_then(|s| s.named);
             // The settling sample may no longer be the person beside the crew.
             // Read the way once at the actual set-down. Keep a recorded
             // position for immediate retry when that person has already gone.

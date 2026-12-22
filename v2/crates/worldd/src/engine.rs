@@ -914,7 +914,7 @@ pub struct Engine {
     led_stalls: BTreeMap<Id, (Vec3, i64, Micros)>,
     /// #9201: for a crew whose leader's walk was given up, the body of no member that stood nearest its part's way
     /// then, and where: its place is tried again once that body has moved.
-    led_near: BTreeMap<Id, Option<(Id, Vec3)>>,
+    led_near: BTreeMap<Id, steps::Beside>,
     /// #9201: each carry whose begun lift a body holds: since when, and the last tick it was held at.
     lift_holds: LiftHolds,
     /// The last reported reason a joined build waits, cleared when it changes.
