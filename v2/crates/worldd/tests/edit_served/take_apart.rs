@@ -113,7 +113,7 @@ impl Yard {
             entries.join("humanoid.json"),
         )
         .unwrap();
-        if blocked {
+        if blocked || matches!(before, BeforeJoining::CoveredPile) {
             std::fs::copy(kinds.join("seating/stool.json"), entries.join("stool.json")).unwrap();
         }
         let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
@@ -471,6 +471,17 @@ impl Yard {
 
     /// The Souls `ks` leave the take-down; both are out, and answered so, within a minute.
     fn leave(&mut self, ks: &[usize], crew: Id, beam: Id, restart: bool) {
+        self.leave_during(ks, crew, beam, restart, |_| None);
+    }
+
+    fn leave_during(
+        &mut self,
+        ks: &[usize],
+        crew: Id,
+        beam: Id,
+        restart: bool,
+        during: impl FnOnce(&mut Self) -> Option<Id>,
+    ) {
         use worldd::engine::steps::pending_member_leave_answers;
         let (mut view, _) = served_copy(&self.w);
         let cursor = logged_all(&self.w).len();
@@ -501,6 +512,8 @@ impl Yard {
             );
             assert_eq!(socket_read(&mut self.hands[k].s).kind, 3);
         }
+        let added = during(self);
+        let mut passed_above = false;
         if restart {
             let tick = world_tick(&self.w);
             self._s.child.kill().unwrap();
@@ -576,6 +589,44 @@ impl Yard {
             }
             let tree = view.tree();
             let part = tree.node(tree.handle(beam).unwrap()).unwrap();
+            if let Some(other) = added.and_then(|id| tree.node(tree.handle(id)?)) {
+                assert_eq!(other.parent(), Some(self.w.ground));
+                let at = other.place().unwrap();
+                let obstruction =
+                    replica::kinds::solid::now(other.fields(), at.position, at.orientation)
+                        .unwrap()
+                        .pop()
+                        .unwrap();
+                let pose = part.place().unwrap();
+                let (p, q) = if part.parent() == Some(crew) {
+                    let frame = tree
+                        .node(tree.handle(crew).unwrap())
+                        .unwrap()
+                        .place()
+                        .unwrap();
+                    (
+                        frame
+                            .position
+                            .plus(frame.orientation.rotate(pose.position).unwrap())
+                            .unwrap(),
+                        frame.orientation.then(pose.orientation).unwrap(),
+                    )
+                } else {
+                    (pose.position, pose.orientation)
+                };
+                let current = replica::kinds::solid::now(part.fields(), p, q)
+                    .unwrap()
+                    .pop()
+                    .unwrap();
+                if sim::activity::carry::overlap(&current.ring, &obstruction.ring) {
+                    assert!(
+                        current.y0 >= obstruction.y1,
+                        "overlap {p:?} at {:?}",
+                        row.rest.get(&answers::TICK)
+                    );
+                    passed_above = true;
+                }
+            }
             if part.parent() == Some(self.w.ground) && part.slot().is_none() {
                 landed = true;
                 break;
@@ -606,9 +657,10 @@ impl Yard {
                     .plus(frame.orientation.rotate(local).unwrap())
                     .unwrap();
                 let d = target.minus(at).unwrap();
-                let reach = (i128::from(d.x).pow(2) + i128::from(d.z).pow(2)).isqrt();
+                let squared = i128::from(d.x).pow(2) + i128::from(d.z).pow(2);
+                let reach = squared.isqrt();
                 assert!(
-                    reach <= i128::from(sim::activity::carry::GRIP_REACH),
+                    squared <= i128::from(sim::activity::carry::GRIP_REACH).pow(2),
                     "{} {reach} µm to grip at {tick:?} feet {at:?} grip {target:?}, phase {}",
                     show(id),
                     held.phase
@@ -616,6 +668,13 @@ impl Yard {
                 most = most.max(reach);
             }
             samples += 1;
+        }
+        assert!(
+            added.is_none() || passed_above,
+            "the new obstacle covered the route"
+        );
+        if let Some(id) = added {
+            assert_eq!(where_is(&self.w, id).0, Some(self.w.ground));
         }
         assert!(landed && samples > 0, "crew held to actual rest");
         println!("departure {samples} records, farthest grip {most} µm");
@@ -835,6 +894,48 @@ fn i7793_a_beam_whose_ground_is_taken_comes_down_once_it_is_clear_and_its_crew_c
     let (beam, crew, ks) = y.in_hands(0);
     let block = y.covered(beam, crew);
     y.leave(&ks, crew, beam, false);
+    rests_clear_of_pile(&y, beam, block);
+}
+
+/// After both ask to leave, a second beam occupies the proposed rest.
+/// They can still get out by walking farther. Neither block is removed.
+#[test]
+fn i9340_an_occupied_alternative_is_checked_again_before_landing() {
+    let mut y = Yard::prepare("take-apart-leave-alternative", BeforeJoining::CoveredPile);
+    let (beam, crew, ks) = y.in_hands(0);
+    let block = y.covered(beam, crew);
+    y.leave_during(&ks, crew, beam, false, |y| {
+        let (_, rules) = served_copy(&y.w);
+        // The next corner is reserved, even though the carrier is
+        // still approaching it. No stool is installed in the way.
+        let lead = who(&y.w, crew)[0];
+        let start = body_at(&y.w, lead);
+        let stool = on_ground(&y.w, &rules, "eden:stool", (start.x + 825_000, start.z));
+        y.edits += 100;
+        let got =
+            super::member_bay::try_edit_from(&y.w, &y.socket, y.author, y.edits, &[stool], true);
+        assert_eq!(got.reason, replica::edit::BURIES);
+        assert!(got.names.is_empty());
+        assert!(body_at(&y.w, lead).x + 280_000 < start.x + 825_000 - 180_000);
+
+        // A low beam between the joists can be put down while the
+        // carried one is above it. That no longer leaves a balanced rest.
+        let centre = at(5200, 880);
+        let mut op = on_ground(&y.w, &rules, "mars:deck_beam", (centre.x, centre.z));
+        let Op::Place { at, .. } = &mut op else {
+            unreachable!()
+        };
+        at.orientation = Quat::from_yaw_mdeg(90_000).unwrap();
+        let id = y.edit(op)[&1];
+        assert_eq!(where_is(&y.w, beam).0, Some(crew));
+        Some(id)
+    });
+    rests_clear_of_pile(&y, beam, block);
+    let (_, _, landed) = where_is(&y.w, beam);
+    println!("after changed rest {landed:?}");
+}
+
+fn rests_clear_of_pile(y: &Yard, beam: Id, block: Id) {
     pass(&y.w, Duration::from_secs(3));
     let on = where_is(&y.w, beam).0;
     assert_eq!(on, Some(y.w.ground), "the beam is down:{}", y.seen());

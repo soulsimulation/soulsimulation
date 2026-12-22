@@ -826,6 +826,34 @@ fn i9340_a_lost_or_cancelled_leave_route_cannot_authorize_an_unchecked_walk() {
         e.lay_ways[&crew].way.as_ref().unwrap().as_ref().unwrap(),
         &Some(stops)
     );
+
+    // The answer found the path above, but a post now stands 30 mm
+    // beyond the load's side. The first 50 mm step may not be taken.
+    use sim::controller::Joint;
+    let town = super::turning::support_tests::town(&e, &tree, &act);
+    let grips = e.reaches(&tree, &c, &sim::slots::Slots::new(), crew);
+    assert_eq!(grips.len(), 2);
+    e.leave_walks.get_mut(&crew).unwrap().grips = grips;
+    let post = [
+        [-100_000, 180_000],
+        [100_000, 180_000],
+        [100_000, 240_000],
+        [-100_000, 240_000],
+    ];
+    let step = |id| {
+        let here = *c.body(id)?;
+        let mut next = here;
+        next.pose.position.z += 50_000;
+        Some([here, next])
+    };
+    for (time, posts, clear) in [(10_050_000, vec![post], false), (10_100_000, vec![], true)] {
+        let mut joint = e.joint(&tree, &town.versions);
+        joint.e.fixed.get_mut(&ground).unwrap().2 = Fixed::new(posts);
+        assert!(joint.crews(time).iter().any(|(id, _)| *id == crew));
+        assert_eq!(joint.admit(crew, time, &c, &step), clear);
+        assert_eq!(e.carries[&crew].staged.is_some(), clear);
+        assert_eq!(e.joint_held.contains_key(&crew), !clear);
+    }
 }
 
 /// How far beyond the room a carried part's way takes a Soul that left its crew steps clear of it (#9201), µm.
