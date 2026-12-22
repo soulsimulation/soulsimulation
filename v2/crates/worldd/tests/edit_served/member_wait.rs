@@ -342,6 +342,18 @@ const NOWHERE: Way = Way {
     other: Vec3::ZERO,
 };
 
+/// A low crossing beam bears one end only. Both hands stay with the
+/// original crew until the ground is clear and the load has been released.
+#[test]
+fn i9356_a_pending_leave_rechecks_the_ground_without_walking() {
+    waits("member-leave-crossing", None);
+}
+
+#[test]
+fn i9356_a_second_leave_does_not_release_the_first_grip() {
+    waits("member-leave-twice", None);
+}
+
 /// #9219: a body that is no member comes to stand over the part as its lift begins, and stays. The build names it all the
 /// while; a minute on the part is down again and another place is worked with another part; the first is filled once the
 /// body has left.
@@ -825,6 +837,128 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     };
     assert_eq!(looked(served_copy(&w).0.tree()), None);
 
+    if matches!(tag, "member-leave-crossing" | "member-leave-twice") {
+        use super::member_bay::edit_from;
+        use sim::activity::carry::grips;
+        use worldd::engine::steps::pending_member_leave_answers;
+        let start = world_tick(&w);
+        let (child, held) = loop {
+            pass(&w, Duration::from_millis(50));
+            assert!(world_since(&w, start) < Duration::from_secs(40));
+            if let (Some(child), Some(_), _) = where_is(&w, stock)
+                && let Some(h) = worldd::engine::holds_on(served_copy(&w).0.tree(), child)
+                && h.phase == grips::CARRY
+            {
+                break (child, h);
+            }
+        };
+        let feet = || {
+            held.holds
+                .iter()
+                .map(|h| body_at(&w, h.body))
+                .collect::<Vec<_>>()
+        };
+        let mut beam = ground(open, *dx + 350, joist_z);
+        let Op::Place { at, name, .. } = &mut beam else {
+            unreachable!()
+        };
+        *name = 1;
+        at.orientation = Quat::from_yaw_mdeg(90_000).unwrap();
+        let crossing = edit_from(&w, &socket, author, 20_000, &[beam], true)[&1];
+        let k = bodies.iter().position(|b| held.of(*b).is_some()).unwrap();
+        let before = logged_all(&w).len();
+        crew[k].send("activity:leave", parent, BTreeMap::new());
+        pass(&w, Duration::from_secs(1));
+        let pending = || pending_member_leave_answers(served_copy(&w).0.tree());
+        let [first]: [_; 1] = pending().try_into().unwrap();
+        assert_eq!(first.body, bodies[k]);
+        let original = feet();
+        let count = if tag == "member-leave-twice" {
+            crew[k].send("activity:leave", parent, BTreeMap::new());
+            2
+        } else {
+            1
+        };
+        for _ in 0..11 {
+            pass(&w, Duration::from_secs(1));
+            let copy = served_copy(&w).0;
+            let t = copy.tree();
+            let waiting = pending_member_leave_answers(t);
+            assert_eq!(waiting.len(), count);
+            assert!(waiting.contains(&first));
+            assert_eq!(feet(), original);
+            assert_eq!(worldd::engine::holds_on(t, child).unwrap(), held);
+            for h in &held.holds {
+                assert!(joined(t).iter().any(|m| m.body == h.body));
+                let hands = sim::slots::hands::on_load(t, h.body).unwrap();
+                assert_eq!(
+                    (hands.activity, hands.load, hands.hands),
+                    (child, stock, h.needs())
+                );
+            }
+        }
+        let reason = looked(served_copy(&w).0.tree()).unwrap();
+        eprintln!("CHECK {tag} wait {reason:?}");
+        assert_eq!(reason.name, sim::activity::carry::UNBALANCED);
+        let ids = pending();
+        edit_from(
+            &w,
+            &socket,
+            author,
+            20_150,
+            &[Op::Remove {
+                node: Ref::Node(crossing),
+            }],
+            true,
+        );
+        let changed = world_tick(&w);
+        while !pending().is_empty() {
+            assert!(world_since(&w, changed) < Duration::from_secs(10));
+            pass(&w, Duration::from_millis(100));
+        }
+        assert_eq!(where_is(&w, stock).0, Some(w.ground));
+        for _ in 0..count {
+            let got = socket_end(&mut crew[k].s);
+            assert_eq!(got.kind, 1, "{got:?}");
+        }
+        pass(&w, Duration::from_millis(250));
+        let rows = logged_all(&w);
+        for ask in ids {
+            let answered = rows.iter()
+                .filter_map(|p| p.rest.get(&answers::ANSWERED))
+                .filter_map(|v| match v {
+                    Value::Array(a) => Some(a),
+                    _ => None,
+                })
+                .flatten()
+                .filter(|r| {
+                    matches!(r,Value::Map(m)
+                        if m.get(&3)==Some(&ask.intent.to_value())
+                        && matches!(m.get(&4),Some(Value::Bytes(bytes)) if !answers::is_progress(bytes)))
+                })
+                .count();
+            assert_eq!(answered, 1);
+        }
+        let events = || {
+            rows[before..]
+                .iter()
+                .flat_map(|p| &p.effects)
+                .filter(|e| e.envelope.node == child)
+                .flat_map(|e| e.events.iter().flatten())
+        };
+        assert!(!events().any(|e| e.name.as_str() == "souls:member-step"
+            && e.fields.get(&3) == Some(&Value::Text(Name::new("souls:walk").unwrap()))));
+        assert_eq!(
+            events()
+                .filter(|e| e.name.as_str() == "souls:activity-left")
+                .count(),
+            1
+        );
+        let copy = served_copy(&w).0;
+        assert!(!joined(copy.tree()).iter().any(|m| m.body == bodies[k]));
+        replayed_state(&w, &copy);
+        return NOWHERE;
+    }
     if blocker == Some(Blocker::Pickup) && (own || shade) && !holds {
         if shade {
             stranger_hand.send("activity:join", parent, BTreeMap::new());
