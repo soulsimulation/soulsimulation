@@ -718,7 +718,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
         // bodies at the feet used for the checked original lift.
         let trial = if carry.lifting()
             && carry.sides.is_empty()
-            && !carry.back
+            && carry.back
             && std::env::var_os("PAUSE").is_some()
         {
             let h = carry.hoist.unwrap();
@@ -772,6 +772,7 @@ impl sim::controller::Joint for CarryJoint<'_> {
                     crate::assembly::out_of_reach(&[carrier], sample).unwrap();
                 }
             }
+            if at==h.t1 {eprintln!("LATCH {} {}",carry.board.counter(),at/50_000);}
             Some(ids)
         } else {
             None
