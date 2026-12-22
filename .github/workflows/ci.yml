@@ -24,6 +24,7 @@ jobs:
           set -eu
           export TRACE_FRAME=1
           run_crew() {
+            sed -i '/for l in BufReader::new(pipe).lines().map_while(Result::ok) {/a\                if ["WALK now=", "ACTUAL c=", "GIVEUP ", "PROBE ", "SLOT ring="].iter().any(|t| l.starts_with(t)) { println!("{l}"); }' crates/worldd/tests/edit_served.rs
             local_result=0
             for off in second fourth; do
               echo "SAMPLE $1 $off"
@@ -34,6 +35,7 @@ jobs:
           result=0
           run_crew after || result=$?
           cd ..
+          git restore v2/crates/worldd/tests/edit_served.rs
           git switch --detach de723531dfe1a4479efaa7bc1680142a2e478965
           git show "$GITHUB_SHA:trace-old.patch" | git apply
           cd v2
