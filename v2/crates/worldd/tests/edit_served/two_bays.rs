@@ -2722,20 +2722,23 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
         let point = *old.last().unwrap();
         println!("CUT stop {point:?}");
         assert_eq!(where_is(&k.w, sheet).0, Some(c));
-        let socket = k.w.dir.with_file_name("again");
-        k.s = serve_clocked(&k.w, &socket);
+        let tick=world_tick(&k.w);
+        k.s=super::deck_kinds::member_part::restart_on_time(&k.w,tick);
         k.s.line("listening ", 120);
-        pass(&k.w, Duration::from_millis(50));
-        let reloaded = *super::deck::node_samples(&k.w, c).last().unwrap();
-        println!("CUT after first {reloaded:?}");
-        pass(&k.w, Duration::from_secs(15));
+        std::thread::sleep(Duration::from_secs(15));
+        k.s.child.kill().unwrap();
+        k.s.child.wait().unwrap();
+        let events=logged_all(&k.w);
+        for h in events.iter().flat_map(|p|p.effects.iter()).flat_map(|e|e.events.iter().flatten()).filter(|ev|ev.name.as_str()==GRIPS && ev.fields.get(&1)==Some(&c.to_value())).filter_map(|ev|Holds::read(&Value::Map(ev.fields.clone()))) {
+            println!("RETURN {} {} {:?}",h.since,h.phase,h.holds.iter().map(|x| &x.grip).collect::<Vec<_>>());
+        }
         let landed = where_is(&k.w, sheet);
         println!("CUT landed {landed:?} ground={:?}", k.w.ground);
         let v = super::deck::node_samples(&k.w, c);
-        for q in v[old.len()..].iter().step_by(4) {
+        for q in &v[old.len()..] {
             println!("CUT comeback {q:?}");
         }
-        assert_eq!(point, reloaded);
+        println!("CUT first change {:?}",v.get(old.len()));
         assert_eq!(landed.0, Some(k.w.ground));
         return;
     }

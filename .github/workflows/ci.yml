@@ -23,11 +23,6 @@ jobs:
         run: |
           set -eu
           check() { cargo test -p worldd --locked --test edit_served -- --nocapture i9131_a_sheet; }
-          if ! check; then
-            echo "Checking a narrower fixture landing"
-            export STAGED=1
-            check
-          fi
           status=0
           CUT=rise check || status=$?
           CUT=slide check || status=$?
