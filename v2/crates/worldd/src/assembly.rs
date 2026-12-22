@@ -3133,7 +3133,8 @@ fn fed_stating<T>(
         .collect();
     // One who lets go on the first leg stands where it is: nobody is walked in beside a part that has not slid yet.
     let sliding: Vec<(Id, Micros)> = lets.iter().copied().filter(|l| l.1 >= 0).collect();
-    let asides = step_asides(t, carriers, (dx, dz), slide, &walks, &sliding, feed)?;
+    let asides = if lead==0{step_asides(t,carriers,(dx,dz),slide,&walks,&sliding,feed)?}
+    else {step_asides_preview(t,carriers,(dx,dz),slide,&walks,&sliding,feed,Some(&walked[0].1))?};
     Ok(Fed {
         via,
         rise,
@@ -3170,7 +3171,7 @@ fn fed_stating<T>(
     }
     let safe=between(via,to,(0,slide),high)?;
     let reach=|feet|out_of_reach(&[Carrier{feet,..*walker}],safe).is_ok();
-    if reach(walked_to(w,slide,*let_at)){return Ok(old)}
+    if reach(trial_feet(w,slide,*let_at)){return Ok(old)}
     eprintln!("WINDOW admission at {via:?} lost={lost:?} safe={safe:?} feet={:?} other={:?} slide={slide} let={let_at}",walker.feet,other.feet);
     for step in 0..=40 {
         let n=(slide/tick)*(16+step)/16;
@@ -3179,7 +3180,7 @@ fn fed_stating<T>(
         let Some(lead)=(0..n/2).find(|q|{
             let speed=pace(w.from,w.to,span-q*tick);
             let next=Walk{speed,..*w};
-            reach(walked_to(&next,span,let_tick*tick))
+            reach(trial_feet(&next,span,let_tick*tick))
         }) else{continue};
         let lead=lead+1;
         if pace(w.from,w.to,span-lead*tick)>w.speed{continue;}
@@ -3187,7 +3188,7 @@ fn fed_stating<T>(
         let ([a],[(b,start)])=(next.walks.as_slice(),next.asides.as_slice()) else{continue};
         let room=i128::from(passing_room((feed.radius)(a.body),(feed.radius)(b.body))*1000);
         if !passing_pair_clear(a,b,*start,span,room)? {continue;}
-        let feet=walked_to(a,span,*start);
+        let feet=trial_feet(a,span,*start);
         if !reach(feet){continue;}
         eprintln!("ADJUST span={span} lead={lead} let={start} speed={} aside={} feet={feet:?}",a.speed,b.speed);
         return Ok(next);
@@ -3199,7 +3200,7 @@ fn fed_stating<T>(
 
 /// Where walk `w`, set off as a slide of `slide` µs starts, has its body `at` µs into the slide (its pace brings it
 /// there [`WALK_EARLY`] before the slide ends: [`pace`]).
-fn walked_to(w: &Walk, slide: Micros, at: Micros) -> Vec3 {
+fn trial_feet(w: &Walk, slide: Micros, at: Micros) -> Vec3 {
     if w.speed!=pace(w.from,w.to,slide) {
         let mut line=sim::controller::Track{link:None,line:vec![w.to],speed:w.speed,to:w.body,arrive:None,hold:false};
         let mut feet=w.from;
@@ -3208,6 +3209,10 @@ fn walked_to(w: &Walk, slide: Micros, at: Micros) -> Vec3 {
         }
         return feet;
     }
+    walked_to(w,slide,at)
+}
+
+fn walked_to(w: &Walk, slide: Micros, at: Micros) -> Vec3 {
     let whole = i128::from((slide - WALK_EARLY).max(WALK_EARLY));
     let done = i128::from(at.clamp(0, slide)).min(whole);
     let k = |a: i64, b: i64| a + i64::try_from(i128::from(b - a) * done / whole).unwrap_or(0);
@@ -3261,6 +3266,17 @@ fn step_asides<T>(
     walks: &[Walk],
     lets: &[(Id, Micros)],
     feed: &Feed<T>,
+) -> R<Vec<(Walk, Micros)>> {
+    step_asides_preview(t,carriers,(dx,dz),slide,walks,lets,feed,None)
+}
+fn step_asides_preview<T>(
+    t: &T,
+    carriers: &[Carrier],
+    (dx, dz): (i64, i64),
+    slide: Micros,
+    walks: &[Walk],
+    lets: &[(Id, Micros)],
+    feed: &Feed<T>,preview:Option<&[Vec3]>,
 ) -> R<Vec<(Walk, Micros)>> {
     let far = (i128::from(dx).pow(2) + i128::from(dz).pow(2))
         .isqrt()
@@ -3336,7 +3352,7 @@ fn step_asides<T>(
         })?;
         // The first tick a walker comes within the chosen distance of where it lets go from.
         let near = |w: &Walk, k: i64| {
-            let p = walked_to(w, slide, k * tick);
+            let p = preview.map_or_else(||walked_to(w,slide,k*tick),|v|v[k as usize]);
             let (x, z) = (i128::from(p.x - c.feet.x), i128::from(p.z - c.feet.z));
             (x * x + z * z).isqrt() < i128::from(distance)
         };
