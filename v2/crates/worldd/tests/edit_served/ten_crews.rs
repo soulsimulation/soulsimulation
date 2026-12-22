@@ -111,6 +111,9 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
     );
     let parts = deck.get("slots").unwrap().obj().unwrap();
     let open = &parts[number(parts, "joist_1_1") as usize - 1].1;
+    let side = std::env::var("SIDE").unwrap();
+    let direction = if side == "mirror" { -1 } else { 1 };
+    let target = usize::from(side == "original");
     let mut blocks = Vec::new();
     let mut others: Vec<(Id, Id)> = Vec::new();
     let sites: Vec<(i64, i64)> = (0..crews as i64)
@@ -138,7 +141,7 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
         }
         let joist = ops.len() as u64 + 1;
         for (kind, x, z) in [
-            (slot_kind(open), dx + 4_700, dz + 1_178),
+            (slot_kind(open), dx + direction * 4_700, dz + 1_178),
             (block, dx - 2_267, dz - 1_924),
             (block, dx + 2_267, dz - 1_924),
         ] {
@@ -164,7 +167,10 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
         at(-10_000, -4_000),
     ];
     for &(dx, dz) in &sites {
-        starts.extend([at(dx + 6_200, dz + 1_178), at(dx + 3_200, dz + 1_178)]);
+        starts.extend([
+            at(dx + direction * 6_200, dz + 1_178),
+            at(dx + direction * 3_200, dz + 1_178),
+        ]);
     }
     let mut hands: Vec<Hand> = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
     for (hand, to) in hands.iter_mut().zip(&starts) {
@@ -231,7 +237,7 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
         {
             assert!(waits[0].is_none(), "already answered");
             let action = Op::Remove {
-                node: Ref::Node(blocks[0][1]),
+                node: Ref::Node(blocks[0][target]),
             };
             let before = world_tick(&w);
             place_from(&w, &socket, author, 10_000, &[action]);
@@ -240,7 +246,7 @@ fn world(tag: &str, crews: usize, obstruction: Obstruction) -> Figures {
                 "CHECK remove {tag} {before} {cleared:?} lift {:?}",
                 lifted[0]
             );
-            assert!(served_copy(&w).0.tree().handle(blocks[0][1]).is_none());
+            assert!(served_copy(&w).0.tree().handle(blocks[0][target]).is_none());
         }
         pass(&w, Duration::from_millis(500));
         let mut tail = Vec::new();
