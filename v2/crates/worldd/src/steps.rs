@@ -215,6 +215,34 @@ pub(crate) fn station_points(
     (!points.is_empty()).then_some(points)
 }
 
+/// [`off_place`] for a crew whose walk with its part is given up (#9201): what kept its leader off, and the body that
+/// names, with where it stood, as the fact stated beside it: both say the same one. A member of the build is
+/// left anonymous, for nobody is asked to move it. When the place is tried again is said by what passes it over
+/// ([`crate::assembly::Assembly::skip`]).
+fn off_given_up(kept: &KeptOff, public: impl Fn(Id) -> bool) -> (Refusal, Option<(Id, Vec3)>) {
+    if kept.by.is_some_and(|w| !public(w.body)) {
+        return (
+            refusal(
+                "member.place-unreachable",
+                "a carrier could not reach its working place",
+            ),
+            None,
+        );
+    }
+    let place = "a carrier could not reach its working place";
+    let detail = match (kept.by, kept.until) {
+        (Some(w), _) if w.member => format!("{place}: a member is in the way"),
+        (Some(w), _) => format!("{place}: {} is in the way", show(w.body)),
+        (None, Until::Ground) => format!("{place}: no ground leads there for it"),
+        (None, Until::Near(..)) => {
+            format!("{place}, though there is standing room nearby on the map")
+        }
+        (None, Until::At(_)) => format!("{place}, though the ground leads there"),
+    };
+    let named = kept.by.filter(|w| !w.member).map(|w| (w.body, w.stood));
+    (refusal("member.place-unreachable", detail), named)
+}
+
 fn off_place(body: Id, node: Id, at: Vec3, kept: &KeptOff) -> Refusal {
     let place = format!(
         "{} could not reach the working place at ({}, {}) mm on {}",
@@ -952,13 +980,30 @@ pub(super) enum BuildWait {
 
 const CHECKING_ROOM: &str = "member.checking-room";
 
-/// A first search and its clock live in memory only. On recovery, remember the
-/// old notice just long enough for the first build pass to take it back.
-pub(super) fn checking_room(value: Option<&Value>) -> bool {
+/// A first search and interrupted delivery counts live in memory only.
+/// On recovery, remember the old wait just long enough to take it back.
+pub(super) fn clear_after_restart(value: Option<&Value>) -> bool {
     let Some(Value::Map(fields)) = value else {
         return false;
     };
-    matches!(fields.get(&2), Some(Value::Bytes(name)) if name == CHECKING_ROOM.as_bytes())
+    let Some(Value::Bytes(name)) = fields.get(&2) else {
+        return false;
+    };
+    name == CHECKING_ROOM.as_bytes()
+        || (matches!(fields.get(&8), Some(Value::Uint(_)))
+            && matches!(
+                name.as_slice(),
+                b"souls:carry-blocked" | b"souls:carriers-apart" | b"member.place-unreachable"
+            ))
+}
+
+#[test]
+fn i9202_only_a_delivery_with_a_place_is_retracted_on_restart() {
+    let why = refusal("member.place-unreachable", "the walk stopped");
+    let mut fields = sim::activity::wait_record(&why, None);
+    assert!(!clear_after_restart(Some(&Value::Map(fields.clone()))));
+    fields.insert(8, Value::Uint(3));
+    assert!(clear_after_restart(Some(&Value::Map(fields))));
 }
 
 impl BuildWait {
@@ -1471,7 +1516,7 @@ impl Engine {
             // #8500: a part that waits on its way for a body in its arc is still its crew's work, and the build's wait
             // while it lasts, naming the body.
             let arc = child.and_then(|a| self.raise_waits_for(&tree, a));
-            if arc.is_some() || self.waits_for_arc(activity) {
+            if arc.is_some() || self.waits_for_arc(activity, plan) {
                 let wait = arc.map(|s| BuildWait::Refused(s.refusal, s.tested));
                 self.build_wait(&mut tree, activity, wait, now);
             }
@@ -2891,7 +2936,7 @@ impl Engine {
                 .into_iter()
                 .filter(|&a| a == activity || member_parent(tree, a) == Some(activity))
                 .find_map(|a| asm.tested(a, &r))
-                .or_else(|| asm.skipped_fact(&r))
+                .or_else(|| asm.skipped_fact(self.build_parent(tree, activity)?, &r))
         });
         let tested = tested.or_else(|| {
             let off = self.stations_off.get(&activity)?;
@@ -2902,10 +2947,90 @@ impl Engine {
 
     /// Whether what build `activity` says it waits for is a body in the arc of its part on its way (#8500). A place
     /// passed over for such a body has the same reason, and that one stands: only its own pass takes it back.
-    fn waits_for_arc(&self, activity: Id) -> bool {
+    fn waits_for_arc(&self, activity: Id, plan: Id) -> bool {
         matches!(self.build_waits.get(&activity),
             Some(BuildWait::Refused(r, _)) if r.name == super::raise::ARC_BLOCKED_REFUSAL
-                && self.asm.as_ref().is_none_or(|asm| asm.skipped_fact(r).is_none()))
+                && self.asm.as_ref().is_none_or(|asm| asm.skipped_fact(plan,r).is_none()))
+    }
+
+    /// Find a delivery on this plan, including a child awaiting its landing verdict.
+    /// A refusal of the same name on another build or an ordinary station has no say.
+    fn delivery_summary(
+        &self,
+        tree: &Tree,
+        activity: Id,
+        reason: &Refusal,
+    ) -> Option<(u64, Refusal)> {
+        let cause = match reason.name {
+            "souls:carry-blocked" => "the load was blocked on the way",
+            "souls:carriers-apart" => "the carriers moved too far apart",
+            "member.place-unreachable" => "a carrier could not reach its working place",
+            _ => return None,
+        };
+        let plan = self.build_parent(tree, activity)?;
+        let asm = self.asm.as_ref()?;
+        if let Some((slot, _)) = asm.skipped_for(plan, reason) {
+            return Some((
+                slot,
+                refusal(
+                    reason.name,
+                    format!(
+                        "place {slot} is passed over: {cause}. The wait lasts at most a minute and can end earlier when the way changes or a member joins."
+                    ),
+                ),
+            ));
+        }
+        self.activities.everyone(activity)?.iter().find_map(|m| {
+            let crew = self.activities.holder(m.body)?;
+            let (site, slot) = goal_of(tree, crew)?;
+            (plan == site
+                && member_parent(tree, crew) == Some(activity)
+                && asm.stated_by(crew, reason))
+            .then(|| (slot, refusal(reason.name, cause)))
+        })
+    }
+
+    /// #9202. A passed-over place may be reported again after other work.
+    /// Recheck access even when the obstacle has not moved. The durable
+    /// account must still be safe after a later edit or a cold restart.
+    fn write_build_wait(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        now: Micros,
+        reason: &Refusal,
+        tested: Option<sim::activity::Tested>,
+        keep: bool,
+    ) -> R<()> {
+        use sim::activity::Tested;
+        self.activities.next = tree.next();
+        let Some((slot, summary)) = self.delivery_summary(tree, activity, reason) else {
+            return self
+                .activities
+                .member_wait(tree, activity, now, reason, tested, keep);
+        };
+        let visible = match tested {
+            Some(Tested::AtRest {
+                thing: Some(id), ..
+            }) => self.open_obstacle(tree, id),
+            Some(Tested::Body(id)) => {
+                self.open_obstacle(tree, id) && self.visible_beside(tree, activity, id)
+            }
+            _ => false,
+        };
+        let event = if visible {
+            (reason, tested)
+        } else {
+            (&summary, None)
+        };
+        self.activities.member_wait_as(
+            tree,
+            activity,
+            now,
+            event,
+            keep,
+            Some((slot, &summary.detail)),
+        )
     }
 
     fn build_wait(&mut self, tree: &mut Tree, activity: Id, next: Option<BuildWait>, now: Micros) {
@@ -2925,10 +3050,8 @@ impl Engine {
             return;
         }
         let (reason, tested) = said.unwrap_or_else(|| (refusal("", ""), None));
-        self.activities.next = tree.next();
         if self
-            .activities
-            .member_wait(tree, activity, now, &reason, tested, true)
+            .write_build_wait(tree, activity, now, &reason, tested, true)
             .is_ok()
         {
             if let Some(wait) = next {
@@ -2937,6 +3060,44 @@ impl Engine {
                 self.build_waits.remove(&activity);
             }
             self.collect(None);
+        }
+    }
+
+    /// A self-ended carry has no pending order to answer. Record its second failure on
+    /// the original build before it takes other work. Do not replace a different wait.
+    pub(super) fn count_set_down(
+        &mut self,
+        tree: &mut Tree,
+        parent: Id,
+        place: (Id, u64),
+        why: (&'static str, Option<Id>),
+        now: Micros,
+    ) {
+        if self
+            .scope(tree, parent)
+            .is_none_or(|(plan, _)| plan != place.0)
+            || self.scope_leaving(tree, parent)
+            || crate::assembly::in_slot(tree, place.0, place.1).is_some()
+        {
+            return;
+        }
+        let joins = self.build_joins(parent);
+        let Some(said) = self
+            .asm
+            .as_mut()
+            .and_then(|a| a.fell_short(tree, place, why, joins, now))
+        else {
+            return;
+        };
+        // The enclosing break-off collects these events alongside the set-down.
+        let keep = !self.build_waits.contains_key(&parent);
+        if self
+            .write_build_wait(tree, parent, now, &said.refusal, said.tested, keep)
+            .is_ok()
+            && keep
+        {
+            self.build_waits
+                .insert(parent, BuildWait::Refused(said.refusal, said.tested));
         }
     }
 
@@ -3760,6 +3921,55 @@ fn stations(
 mod station_tests {
     use super::*;
     use replica::rules::json::parse;
+
+    /// #9202: a crew's walk given up for a body names it in its words and as its fact, one and the same; a member, whom
+    /// nobody is asked to move, and the ground are in the words alone. When it is tried again is not said here.
+    #[test]
+    fn a_walk_given_up_names_one_body_in_its_words_and_its_fact() {
+        let id = |n| Id::new(Scope([7; 16]), n).unwrap();
+        let stood = Vec3::new(67_100_000, 0, -26_081_000);
+        let there = |member| {
+            Some(InTheWay {
+                body: id(9),
+                stood,
+                member,
+            })
+        };
+        let place = "a carrier could not reach its working place";
+        for (by, until, said, named) in [
+            (
+                there(false),
+                Until::Ground,
+                ": 07:9 is in the way",
+                Some((id(9), stood)),
+            ),
+            (
+                there(false),
+                Until::At(0),
+                ": 07:9 is in the way",
+                Some((id(9), stood)),
+            ),
+            (there(true), Until::At(0), ": a member is in the way", None),
+            (None, Until::Ground, ": no ground leads there for it", None),
+            (None, Until::At(0), ", though the ground leads there", None),
+        ] {
+            let kept = KeptOff { by, until };
+            if by.is_some() {
+                let (hidden, fact) = off_given_up(&kept, |_| false);
+                assert_eq!(fact, None);
+                assert!(!hidden.detail.contains("07:9"));
+                assert!(
+                    kept.changed(|| false, |_| None),
+                    "internal movement still observed"
+                );
+            }
+            let (r, fact) = off_given_up(&kept, |_| true);
+            assert_eq!(
+                (r.name, r.detail, fact),
+                ("member.place-unreachable", format!("{place}{said}"), named)
+            );
+        }
+    }
 
     #[test]
     fn joined_clearance_does_not_take_a_claimed_empty_hand() {
@@ -5855,6 +6065,9 @@ impl Engine {
             .filter(|l| l.walk == m.intent && l.front == m.body)
             .and_then(|l| l.goal);
         let mut given_up = None;
+        // A failed station walk records the person on that walk. None inside Some means that
+        // no outside body may be named. Neither case can fall back to a nearer bystander.
+        let mut off_walk = None;
         let mut fixed_stop = false;
         // #9242: given up while a carrier still tries to come to its place, not on the leader's walk.
         let mut unsettles = false;
@@ -5919,14 +6132,12 @@ impl Engine {
                         _ => {}
                     }
                 }
-                Some(BuildWait::Off {
-                    join,
-                    body,
-                    node,
-                    at,
-                    kept,
-                }) if *join == m.intent => {
-                    given_up = Some((*at, off_place(*body, *node, *at, kept)));
+                Some(BuildWait::Off { join, at, kept, .. }) if *join == m.intent => {
+                    let (why, named) = off_given_up(kept, |id| {
+                        self.open_obstacle(tree, id) && self.visible_beside(tree, parent, id)
+                    });
+                    off_walk = Some(named);
+                    given_up = Some((*at, why));
                 }
                 _ => {}
             }
@@ -6107,6 +6318,17 @@ impl Engine {
                 if unsettles {
                     self.led.remove(&crew);
                 }
+                if let Some(named) = off_walk {
+                    let tested = named.map(|(body, _)| sim::activity::Tested::Body(body));
+                    let asm = self.asm.as_mut().ok_or_else(stale)?;
+                    return Err(asm.keep_stated(
+                        crew,
+                        crate::assembly::Stated {
+                            refusal: why,
+                            tested,
+                        },
+                    ));
+                }
                 return Err(why);
             }
             self.led_stalls.remove(&crew);
@@ -6115,33 +6337,38 @@ impl Engine {
             // The settling sample may no longer be the person beside the crew.
             // Read the way once at the actual set-down. Keep a recorded
             // position for immediate retry when that person has already gone.
-            let current = self.beside_way(tree, c, crew, parent);
             let mut why = why;
-            let near = match current {
-                Some((id, at))
-                    if self.visible_beside(tree, parent, id)
-                        && c.body(id).is_some_and(|p| p.linear == Vec3::ZERO) =>
-                {
-                    why = beside_its_way(why, Some(id));
+            let near = if let Some(named) = off_walk {
+                named
+            } else {
+                let current = self.beside_way(tree, c, crew, parent);
+                match current {
                     Some((id, at))
+                        if self.visible_beside(tree, parent, id)
+                            && c.body(id).is_some_and(|p| p.linear == Vec3::ZERO) =>
+                    {
+                        why = beside_its_way(why, Some(id));
+                        Some((id, at))
+                    }
+                    // The same body can start walking away between the request
+                    // and the landing verdict. Keep where it stood for the retry,
+                    // never the moving position or a different person's name.
+                    _ => old
+                        .filter(|&(id, at)| {
+                            current.is_none_or(|(now, _)| now == id)
+                                && self.visible_beside(tree, parent, id)
+                                && c.body(id).is_some_and(|p| {
+                                    p.linear != Vec3::ZERO
+                                        || apart(at, p.pose.position) >= LED_NEARER
+                                })
+                        })
+                        .inspect(|(id, _)| {
+                            why.detail.push_str(&format!(
+                                "; {} stood beside its way while the crew waited",
+                                show(*id)
+                            ));
+                        }),
                 }
-                // The same body can start walking away between the request
-                // and the landing verdict. Keep where it stood for the retry,
-                // never the moving position or a different person's name.
-                _ => old
-                    .filter(|&(id, at)| {
-                        current.is_none_or(|(now, _)| now == id)
-                            && self.visible_beside(tree, parent, id)
-                            && c.body(id).is_some_and(|p| {
-                                p.linear != Vec3::ZERO || apart(at, p.pose.position) >= LED_NEARER
-                            })
-                    })
-                    .inspect(|(id, _)| {
-                        why.detail.push_str(&format!(
-                            "; {} stood beside its way while the crew waited",
-                            show(*id)
-                        ));
-                    }),
             };
             let joins = self.build_joins(parent);
             let asm = self.asm.as_mut().ok_or_else(stale)?;

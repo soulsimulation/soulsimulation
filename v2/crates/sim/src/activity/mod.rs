@@ -441,10 +441,10 @@ pub const ACTIVITY_KIND_UNKNOWN: &str = "souls:activity-kind-unknown";
 /// A started parent whose live memberships authorize child work. It owns no body drivers; each working child
 /// takes its own claims. This persistent boolean (1 true, absent false) is restored with F_STATE, never used as a progress cursor.
 pub const F_MEMBER_SCOPE: u64 = 159;
-/// Why a started membership scope's work waits now (#8717): the record [`wait_record`] makes, as its
-/// `souls:member-waiting` says it, written in the same effect; an empty map once the work goes on (no change takes a
-/// field away). Written by the world alone. The world reads it back only to empty it (a wait from before a restart,
-/// a scope its last member left): it is what a member's `look` reads, not a progress cursor.
+/// Why a started membership scope's work waits now (#8717). The world writes the record [`wait_record`]
+/// makes in the same effect as `souls:member-waiting`, omitting identities on the node for interrupted
+/// deliveries. A member reads this field with `look`. The world reads it back only to empty it when a
+/// wait ends, including after a restart or the departure of the last member.
 pub const F_MEMBER_WAIT: u64 = 162;
 
 /// What a refusal was tested against, stated where the refusal is made (#8717), never read from its name or words.
@@ -2084,6 +2084,21 @@ impl Activities {
         tested: Option<Tested>,
         kept: bool,
     ) -> R<()> {
+        self.member_wait_as(tree, activity, now, (reason, tested), kept, None)
+    }
+
+    /// A point-in-time observation can name a public obstacle. Keep only its
+    /// cause and planned place on the node for later readers. Field 8 on
+    /// the event and the node identifies the place of an interrupted delivery.
+    pub fn member_wait_as(
+        &mut self,
+        tree: &mut Tree,
+        activity: Id,
+        now: Micros,
+        (reason, tested): (&Refusal, Option<Tested>),
+        kept: bool,
+        summary: Option<(u64, &str)>,
+    ) -> R<()> {
         let live = self.live.get(&activity).ok_or_else(|| Refusal {
             name: "activity-missing",
             detail: show(activity),
@@ -2099,13 +2114,32 @@ impl Activities {
             (3, Value::Bytes(reason.detail.as_bytes().to_vec())),
         ]);
         fields.extend(record.iter().map(|(k, v)| (*k, v.clone())));
+        if let Some((slot, _)) = summary {
+            fields.insert(8, Value::Uint(slot));
+        }
         let changes = match kept {
-            true => vec![Change::Set {
-                node: activity,
-                field: F_MEMBER_WAIT,
-                to: Value::Map(record),
-                by: None,
-            }],
+            true => {
+                let kept = match summary {
+                    Some((slot, detail)) => {
+                        let mut kept = wait_record(
+                            &Refusal {
+                                name: reason.name,
+                                detail: detail.to_owned(),
+                            },
+                            None,
+                        );
+                        kept.insert(8, Value::Uint(slot));
+                        kept
+                    }
+                    None => record,
+                };
+                vec![Change::Set {
+                    node: activity,
+                    field: F_MEMBER_WAIT,
+                    to: Value::Map(kept),
+                    by: None,
+                }]
+            }
             false => Vec::new(),
         };
         self.emit(

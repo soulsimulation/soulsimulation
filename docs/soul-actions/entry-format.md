@@ -649,8 +649,8 @@ members' commands. A place's optional `approach_mdeg` selects the lay before a r
 `turn_mdeg`. Omit it or use 0 for the usual lay. Use 180000 for the opposite lay of a front-back symmetric part.
 
 **What a member reads while a build waits** ([#8717](https://github.com/soulsimulation/soulsimulation/issues/8717)). The
-build's activity node carries the reason in field 162, and the event `souls:member-waiting` says the same as it
-changes. An empty record means it is not waiting.
+build's activity node carries the reason in field 162. The event `souls:member-waiting` reports the reason
+when it changes. An empty record means it is not waiting.
 
 After seven seconds on the same unanswered search, `member.checking-room` says the crew is checking where
 it can stand to fit the part. This progress notice carries only fields 2 and 3. It names no obstacle and starts
@@ -665,6 +665,7 @@ A crew already reporting a refusal keeps that reason while it checks again.
 | 5 | the body in the way, with 4 = 1 |
 | 6 | the thing in the way, with 4 = 0, where it is one thing |
 | 7 | 1 when that thing can be carried away, with 4 = 0. Absent otherwise |
+| 8 | the planned place number for an interrupted delivery, on the event and on the node when kept |
 
 A body inside a closed container is never named: the outermost such container is, as the thing in the way.
 
@@ -674,6 +675,16 @@ let begin and then turned back counts the same, and once the time is up it is as
 the part down and the words begin "place N is passed over until": the thing is moved, or the body has moved, or a minute
 has passed when the reason names no thing. A member who joins also has the place
 tried again.
+
+A second failed delivery to the same empty place produces `souls:member-waiting` on the build. Its reason is
+`souls:carry-blocked` or `souls:carriers-apart`. Only set-downs by the world before a fit count. A different wait
+already on the build stays on its node. The build can try the place again when the obstacle moves, a member
+joins or a minute passes.
+
+For interrupted deliveries the node keeps the cause and the place without identities. The event can give more
+detail while the obstacle is public. A known solid has field 4 set to 0 and its id in field 6. When the crew
+gives up a walk to its working place, the event can identify a bystander in field 5 with field 4 set to 1.
+The build checks access again before announcing a passed-over place after other work.
 
 `member.place-unreachable` with 4 = 1 says a body (5) stands or sits on a builder's working place, or stands in the way
 to it. The builders have nothing to do for it: the place is tried again once that body has moved, or a minute on. Where

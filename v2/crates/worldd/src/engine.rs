@@ -3024,6 +3024,12 @@ impl WorkSite {
 /// Where a carry with no sample is found, for [`Carry::release`]: the node's pose, and its carriers' floor when known.
 type Here = ((Vec3, replica::pose::Quat), Option<i64>);
 
+/// Count only an automatic stop on the way. A recovered carry has an explicit
+/// landing pose. A Soul's request (including a departure) has its own cause.
+fn interrupted_delivery(why: &str, by: Option<(Id, Id)>, here: Option<Here>) -> bool {
+    by.is_none() && here.is_none() && matches!(why, "souls:carry-blocked" | "souls:carriers-apart")
+}
+
 /// The bodies outside `holders` that stand inside `outline` (a load's on the plan, in `ground`'s frame), each by its
 /// own class's radius (#7129: where a load would land on a body that does not hold it): those on `ground`, and (#9122)
 /// those on another node that stand there beside the carriers' floor at `level` ([`beside_in`]: just inside a doorway),
@@ -3342,6 +3348,16 @@ impl Engine {
         self.broke_off_with(carry, tree, now, here, why, by, BTreeMap::new())
     }
 
+    // An obstruction in a crew's account can become a wait shared with the whole build,
+    // including later joiners. Only a public, still visible node can be identified.
+    fn open_obstacle(&self, tree: &Tree, id: Id) -> bool {
+        tree.handle(id).and_then(|h| tree.node(h)).is_some_and(|n| {
+            n.audience() == replica::world_model::Audience::Everyone
+                && shown_as(tree, Some(&self.closed), id) == id
+                && !matches!(replica::who_may::ownership(tree, id), Some((_, true, _)))
+        })
+    }
+
     /// [`Engine::broke_off`], its `souls:carry-set-down` with the fields `more` too (#5441: who was off its place).
     #[allow(clippy::too_many_arguments)]
     fn broke_off_with(
@@ -3354,7 +3370,34 @@ impl Engine {
         by: Option<(Id, Id)>,
         more: BTreeMap<u64, Value>,
     ) -> R<()> {
+        // #9202: read before the break-off, which may end the crew's goal. Only a way that ended by itself: nobody asked
+        // for this set-down, nobody left, and the world was not started again meanwhile.
+        let short = (interrupted_delivery(why, by, here) && !carry.lowering() && !carry.lifting())
+            .then(|| {
+                let place = goal_of(tree, carry.activity)?;
+                let parent = steps::member_parent(tree, carry.activity)?;
+                // A separation may also name a person. Never publish that as a fixed obstacle.
+                let met = more.get(&6).and_then(|v| read_id(v).ok()).filter(|&t| {
+                    self.open_obstacle(tree, t)
+                        && tree
+                            .handle(t)
+                            .and_then(|h| tree.node(h))
+                            .and_then(|n| self.rules.kinds.get(n.kind().as_str()))
+                            .is_some_and(|k| k.owner == "thing")
+                        && tree
+                            .handle(t)
+                            .and_then(|h| {
+                                sim::ground::scene::solids_under(tree, h, tree.root()).ok()
+                            })
+                            .is_some_and(|v| !v.is_empty())
+                });
+                Some((place, parent, met))
+            })
+            .flatten();
         break_off(carry, &mut self.activities, tree, now, here, why, by, more)?;
+        if let Some((place, parent, met)) = short {
+            self.count_set_down(tree, parent, place, (why, met), now);
+        }
         self.set_down_why.insert(carry.activity, (why, now));
         self.waiting_said.remove(&carry.activity);
         self.kept.remove(&carry.activity);
@@ -4160,7 +4203,7 @@ impl Engine {
         // 0.135 C3: a carry is not stored, so a load still riding its carry is set down at the first tick.
         for a in self.activities.ids() {
             let Some(h) = live.handle(a) else { continue };
-            if steps::checking_room(
+            if steps::clear_after_restart(
                 live.node(h)
                     .and_then(|n| n.fields().get(&sim::activity::F_MEMBER_WAIT)),
             ) {
@@ -11996,6 +12039,12 @@ impl Engine {
         now: Micros,
         live: &Tree,
     ) {
+        if written
+            && r.step.seating()
+            && let Some(asm) = self.asm.as_mut()
+        {
+            asm.reset_filled(live);
+        }
         if r.step == crate::assembly::Step::GenericLanding {
             self.landing_written(r, written, now);
             return;
@@ -13655,8 +13704,11 @@ impl Engine {
 
     /// A creator's edit was committed (E209): at the next tick, every assembly whose facts it changed has them written
     /// ([`crate::assembly::Assembly::facts`]).
-    pub fn edited(&mut self) {
+    pub fn edited(&mut self, live: &Tree) {
         self.edited = true;
+        if let Some(asm) = self.asm.as_mut() {
+            asm.reset_filled(live);
+        }
     }
 }
 
@@ -15732,6 +15784,19 @@ mod body_in_the_way {
 
     fn id(n: u64) -> Id {
         Id::new(Scope([7; 16]), n).unwrap()
+    }
+
+    #[test]
+    fn i9202_leaves_deliberate_set_downs_and_recovery_out_of_the_count() {
+        let at = ((Vec3::ZERO, replica::pose::Quat::IDENTITY), Some(0));
+        for reason in ["souls:carry-blocked", "souls:carriers-apart"] {
+            assert!(interrupted_delivery(reason, None, None));
+            assert!(!interrupted_delivery(reason, Some((id(1), id(2))), None));
+            assert!(!interrupted_delivery(reason, None, Some(at)));
+        }
+        for reason in ["souls:partner-left", "souls:lift-held", "souls:set-down"] {
+            assert!(!interrupted_delivery(reason, None, None));
+        }
     }
 
     /// #8998: a carrier held off its place by a body, no thing there, is told that body: the nearest in the square

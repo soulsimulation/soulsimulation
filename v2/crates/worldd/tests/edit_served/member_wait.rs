@@ -3440,3 +3440,377 @@ fn i9341_joist_open_at_pickup() {
 fn i9341_joist_open_after_arrival() {
     opposite_end("joist-open-late", true);
 }
+
+/// #9202. The frames need real holders. After each lift the creator places a post in the route.
+/// The first post is removed after set-down. A second crew then takes the same part to the same
+/// place and meets a different post. Neither attempt reaches a fit.
+#[test]
+fn i9202_a_beam_set_down_on_the_way_twice_says_why() {
+    twice_on_way("beam-twice", false, PostAccess::Public);
+}
+#[test]
+fn i9202_a_rail_set_down_on_the_way_twice_says_why() {
+    twice_on_way("rail-twice", true, PostAccess::Public);
+}
+
+#[test]
+fn i9202_a_private_post_is_not_identified_on_the_build() {
+    twice_on_way("rail-private", true, PostAccess::Private);
+}
+
+#[test]
+fn i9202_a_newly_private_post_disappears_from_current_and_later_waits() {
+    twice_on_way("beam-now-private", false, PostAccess::Changed);
+}
+
+#[test]
+fn i9202_the_count_and_its_wait_do_not_survive_a_restart() {
+    twice_on_way("rail-cold", true, PostAccess::Restart);
+}
+
+enum PostAccess {
+    Restart,
+    Public,
+    Private,
+    Changed,
+}
+
+fn twice_on_way(tag: &str, shade: bool, access: PostAccess) {
+    let mut private = matches!(access, PostAccess::Private);
+    let mut again = false;
+    use super::member_bay::edit_from;
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let (file, hash, goal) = if shade {
+        (
+            "carpentry/shade_site.json",
+            "43b55aaebfc99e8dc79407c4f5484a9936ee996a748279f82377b4871fdb877f",
+            "rail_l",
+        )
+    } else {
+        (
+            "construction/deck_single.json",
+            "25b40358da65b4dfdf6399146e89ae2353ba07c4364900533e7a4f65f3443d1f",
+            "beam_1_high_l",
+        )
+    };
+    let plan = pinned(&kinds.join(file), hash);
+    let slots = plan.get("slots").unwrap().obj().unwrap();
+    let target = number(slots, goal);
+    let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+    let mut loose = None;
+    let b = building(
+        tag,
+        (file, slots),
+        |entries| std::fs::write(entries.join("yard_post.json"), POST).unwrap(),
+        None,
+        |w, stock, _, edit| {
+            let part = stock[goal];
+            loose = Some(part);
+            let mut ops: Vec<_> = stock
+                .iter()
+                .filter(|(s, id)| **id != part && number(slots, s) > 2)
+                .map(|(_, id)| Op::Remove {
+                    node: Ref::Node(*id),
+                })
+                .collect();
+            ops.push(Op::Move {
+                node: Ref::Node(part),
+                at: Spot {
+                    slot: None,
+                    position: Vec3::new((x - 8000) * 1000, 0, z * 1000),
+                    orientation: Quat::IDENTITY,
+                    support: Support::Surface {
+                        surface: w.ground,
+                        height: 0,
+                    },
+                },
+            });
+            edit(&ops);
+        },
+    );
+    let (w, site, build, socket, author, part) =
+        (&b.w, b.site, b.parent, &b.socket, b.author, loose.unwrap());
+    let (_, rules) = served_copy(w);
+    let ground = |kind: &str, dx: i64| on_ground(w, &rules, kind, ((x + dx) * 1000, z * 1000));
+    let mut log = std::fs::File::open(w.dir.join("log")).unwrap();
+    let mut base = Vec::new();
+    log.read_to_end(&mut base).unwrap();
+    let initial = sim::log::recover(&base).unwrap();
+    assert!(initial.torn.is_none());
+    let mut cursor = sim::log::At {
+        record: initial.first + initial.records.len() as u64,
+        offset: initial.end as u64,
+        crc: initial.last_crc,
+    };
+    let mut goals = BTreeMap::new();
+    let mut reasons = BTreeMap::new();
+    let mut post = None;
+    let mut downs: BTreeMap<u64, Vec<(Id, i64)>> = BTreeMap::new();
+    let mut work = Vec::new();
+    let mut at_second = None;
+    let start = world_tick(w);
+    while world_tick(w) - start < 1800 {
+        let stop_at_second = matches!(access, PostAccess::Changed | PostAccess::Restart)
+            && work.len() == 2
+            && at_second.is_none();
+        pass(
+            w,
+            Duration::from_millis(if stop_at_second { 50 } else { 250 }),
+        );
+        let mut tail = Vec::new();
+        log.read_to_end(&mut tail).unwrap();
+        let chunk = sim::log::recover_from(&base, &tail, cursor)
+            .unwrap()
+            .unwrap();
+        assert!(chunk.torn.is_none());
+        cursor = sim::log::At {
+            record: chunk.first + chunk.records.len() as u64,
+            offset: chunk.end as u64,
+            crc: chunk.last_crc,
+        };
+        let rows: Vec<_> = chunk
+            .records
+            .iter()
+            .filter(|r| !sim::recorder::is_input(r))
+            .map(|r| replica::effects::Part::read(r).unwrap())
+            .collect();
+        for e in rows.iter().flat_map(|p| p.effects.iter()) {
+            for event in e.events.iter().flatten() {
+                let f = &event.fields;
+                match event.name.as_str() {
+                    "souls:carry-track" | "souls:carry-set-down"
+                        if read_id(&f[&2]).unwrap() == part =>
+                    {
+                        let Value::Text(phase) = &f[&3] else {
+                            unreachable!()
+                        };
+                        if phase.as_str() == "souls:lifted" {
+                            let places = worked_on(w, site);
+                            let [slot] = places.as_slice() else {
+                                panic!("unexpected places {places:?}")
+                            };
+                            work.push(*slot);
+                            goals.insert(read_id(&f[&1]).unwrap(), *slot);
+                            if work.len() > 2 {
+                                assert_ne!(*slot, target, "a passed-over place was tried again");
+                                continue;
+                            }
+                            assert_eq!(*slot, target);
+                            let lifts = work.len() as u64;
+                            let dx = if lifts == 1 { -5900 } else { -3900 };
+                            // The new post is ahead of the beam and outside the carriers' paths.
+                            let mut ops = vec![ground("yard:post", dx)];
+                            let hidden = private && lifts == 2;
+                            if hidden {
+                                ops.push(Op::Set {
+                                    node: Ref::New(1),
+                                    field: replica::who_may::F_ACCESS,
+                                    to: Value::Uint(2),
+                                });
+                            }
+                            let p =
+                                edit_from(w, socket, author, 20_000 + 100 * lifts, &ops, true)[&1];
+                            assert_eq!(
+                                replica::who_may::private_to(
+                                    served_copy(w).0.tree(),
+                                    p,
+                                    w.souls[0]
+                                )
+                                .is_some(),
+                                hidden
+                            );
+                            let at = where_is(w, p).2;
+                            assert_eq!((at.x, at.z), ((x + dx) * 1000, z * 1000));
+                            post = Some(p);
+                        }
+                        if event.name.as_str() == "souls:carry-set-down" {
+                            let crew = read_id(&f[&1]).unwrap();
+                            let slot = goals[&crew];
+                            assert_eq!(phase.as_str(), "souls:carry-blocked");
+                            assert_eq!(post, Some(read_id(&f[&6]).unwrap()));
+                            let failures = downs.entry(slot).or_default();
+                            failures.push((crew, e.envelope.at));
+                            assert!(failures.len() <= 2);
+                            if slot == target && failures.len() == 2 {
+                                assert_ne!(failures[0].0, failures[1].0);
+                                at_second = Some(e.envelope.at);
+                            }
+                            if slot == target && failures.len() == 1 {
+                                edit_from(
+                                    w,
+                                    socket,
+                                    author,
+                                    20_150,
+                                    &[Op::Remove {
+                                        node: Ref::Node(post.take().unwrap()),
+                                    }],
+                                    true,
+                                );
+                            }
+                        }
+                        if at_second.is_none() {
+                            assert_ne!(phase.as_str(), "souls:fit");
+                        }
+                    }
+                    "souls:member-waiting" if e.envelope.node == build => {
+                        let r = wait_of(f);
+                        if r.name == "souls:carry-blocked" {
+                            let slot = *downs
+                                .keys()
+                                .find(|&&n| {
+                                    r.words.starts_with(&format!("place {n} is passed over"))
+                                })
+                                .expect("a place the crew tried");
+                            assert_eq!(f.get(&8), Some(&Value::Uint(slot)));
+                            let Body::Changes(changes) = &e.body else {
+                                panic!("a wait's effect")
+                            };
+                            if let Some(kept) = event.changes.iter().find_map(|k| {
+                                match &changes[*k as usize].change {
+                                    Change::Set {
+                                        node,
+                                        field: F_MEMBER_WAIT,
+                                        to: Value::Map(to),
+                                        ..
+                                    } if *node == build => Some(to),
+                                    _ => None,
+                                }
+                            }) {
+                                assert_eq!(kept.keys().copied().collect::<Vec<_>>(), [2, 3, 8]);
+                                assert_eq!(kept[&8], Value::Uint(slot));
+                                assert_eq!(kept[&2], f[&2]);
+                                assert!(
+                                    !wait_of(kept)
+                                        .words
+                                        .contains(&replica::world_model::show(post.unwrap()))
+                                );
+                            }
+                            let failures = &downs[&slot];
+                            assert_eq!(failures.len(), 2);
+                            let second = failures[1].1;
+                            assert!((second..=second + 10_000_000).contains(&e.envelope.at));
+                            assert_eq!(r.body, None);
+                            assert_eq!(r.thing, post.filter(|_| !private));
+                            assert_eq!(r.tested, (!private).then_some(0));
+                            assert_eq!(
+                                r.words.contains(&replica::world_model::show(post.unwrap())),
+                                !private
+                            );
+                            let changed = matches!(access, PostAccess::Changed);
+                            if let Some(before) = reasons.insert(slot, work.len()) {
+                                let other = work[before..].iter().any(|&n| n != slot);
+                                assert!(other, "a repeat without other work");
+                                again |= other && slot == target;
+                            }
+                            if matches!(access, PostAccess::Restart) {
+                                let id = post.unwrap();
+                                let tick = world_tick(w);
+                                drop((b._server, b.opener, b._crew));
+                                let wait =
+                                    said_on(w, build).expect("replay keeps the public cause");
+                                assert_eq!(wait.name, r.name);
+                                assert_eq!((wait.thing, wait.tested), (None, None));
+                                assert!(!wait.words.contains(&replica::world_model::show(id)));
+                                CLOCKS.lock().unwrap().remove(&w.dir);
+                                CLOCKED.lock().unwrap().remove(socket);
+                                let server =
+                                    super::deck_kinds::member_part::restart_on_time(w, tick);
+                                server.line("listening ", 120);
+                                pass(w, Duration::from_millis(100));
+                                assert_eq!(tree_members(w, build), Some(4));
+                                assert!(said_on(w, build).is_none_or(|s| s.name != r.name));
+                                return;
+                            }
+                            if changed && !private {
+                                assert_eq!(slot, target);
+                                let id = post.unwrap();
+                                let pose = where_is(w, id);
+                                let before = said_on(w, build).expect("late reader sees the cause");
+                                assert_eq!(before.name, r.name);
+                                assert!(
+                                    before
+                                        .words
+                                        .starts_with(&format!("place {target} is passed over"))
+                                );
+                                assert!(before.words.contains("blocked"));
+                                assert!(before.words.contains("minute"));
+                                assert_eq!((before.thing, before.tested), (None, None));
+                                assert!(!before.words.contains(&replica::world_model::show(id)));
+                                edit_from(
+                                    w,
+                                    socket,
+                                    author,
+                                    20_225,
+                                    &[Op::Set {
+                                        node: Ref::Node(id),
+                                        field: replica::who_may::F_ACCESS,
+                                        to: Value::Uint(2),
+                                    }],
+                                    true,
+                                );
+                                assert_eq!(where_is(w, id), pose);
+                                assert!(
+                                    replica::who_may::private_to(
+                                        served_copy(w).0.tree(),
+                                        id,
+                                        w.souls[0]
+                                    )
+                                    .is_some()
+                                );
+                                if let Some(wait) = said_on(w, build) {
+                                    assert_eq!(
+                                        wait.thing, None,
+                                        "newly private post left on current wait"
+                                    );
+                                    assert!(!wait.words.contains(&replica::world_model::show(id)));
+                                }
+                                private = true;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        if at_second.is_some_and(|at| world_tick(w) * TICK_US > at + 10_000_000) {
+            break;
+        }
+    }
+    eprintln!("{tag} second set-down {at_second:?}, work {work:?}, waits {reasons:?}");
+    assert!(at_second.is_some());
+    if matches!(access, PostAccess::Changed) {
+        assert!(
+            again,
+            "the original place was reconsidered after another delivery"
+        );
+    }
+    assert!(reasons.contains_key(&target));
+    assert!(work.iter().any(|&n| n != target));
+    for (slot, failures) in downs {
+        assert_eq!(reasons.contains_key(&slot), failures.len() == 2);
+    }
+    if !private {
+        let before = logged_all(w).len();
+        edit_from(
+            w,
+            socket,
+            author,
+            20_250,
+            &[Op::Remove {
+                node: Ref::Node(post.unwrap()),
+            }],
+            false,
+        );
+        pass(w, Duration::from_secs(10));
+        assert!(
+            logged_all(w)[before..]
+                .iter()
+                .flat_map(|p| p.effects.iter())
+                .flat_map(|e| e.events.iter().flatten())
+                .any(|v| v.name.as_str() == "souls:carry-track"
+                    && read_id(&v.fields[&2]).unwrap() == part
+                    && matches!(&v.fields[&3], Value::Text(s) if s.as_str() == "souls:lift")),
+            "the build retries once the post is gone"
+        );
+    }
+}
