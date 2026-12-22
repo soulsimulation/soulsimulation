@@ -6559,6 +6559,13 @@ impl Assembly {
         going && !self.turns.take(activity, now)
     }
 
+    /// A search actually spent tries this tick (#9234). The scheduler grants
+    /// at most one crew per tick. A request still waiting has spent none.
+    pub(crate) fn tried_this_tick(&self, now: Micros) -> Option<Id> {
+        let t = &self.turns;
+        t.whose.filter(|_| t.now == Some(now) && t.left < TRIES)
+    }
+
     /// Whether crew `activity`'s search has no answer yet.
     pub(crate) fn searching(&self, activity: Id) -> bool {
         [&self.searches, &self.feeds]
@@ -6653,6 +6660,7 @@ impl Assembly {
                 let trial = Tried::default();
                 let fallback = s.tried.blocked_walk.get() == Some(at);
                 if !fallback && s.next == 1 && turns.left - leave < tries.first_cost {
+                    eprintln!("CHECK short reread {now} {}",turns.left-leave);
                     return None;
                 }
                 let n = s.spots.len();
@@ -6729,6 +6737,7 @@ impl Assembly {
             }
             turns.left = turns.left.min(most);
             if turns.left <= leave || s.next == 0 && turns.left - leave < tries.first_cost {
+                if turns.left>leave {eprintln!("CHECK short first {now} {}",turns.left-leave);}
                 return None;
             }
             s.tried.more.set(0);
