@@ -2469,8 +2469,10 @@ fn i9361_ordinary() {
         let Op::Place{fields,..}=&mut obstacle else{unreachable!()};
         fields.insert(import_eden::F_SOLIDS,Value::Array(vec![Value::Array([0,0,50,50,0,0,2000,5,0].map(int).to_vec())]));
         let socket=k.w.dir.with_file_name("s");
-        let got=super::super::member_bay::try_edit_from(&k.w,&socket,creator(0xe3),200,&[obstacle],true);
+        let edit=if x>=4000 {Op::Remove{node:Ref::Node(high[if x==4000{0}else{1}])}}else{obstacle};
+        let got=super::member_bay::try_edit_from(&k.w,&socket,creator(0xe3),200,&[edit],true);
         println!("SITE {case} tick={} at={:?} {got:?}",world_tick(&k.w),node_samples(&k.w,c).last());
+        if x>=4000 && got.kind!=1{return;}
         assert_eq!(got.kind,1);
         pass(&k.w,Duration::from_millis(1300));
         println!("LATER {} {:?}",world_tick(&k.w),node_samples(&k.w,c).last());

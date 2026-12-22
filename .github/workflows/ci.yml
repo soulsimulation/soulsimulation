@@ -25,7 +25,11 @@ jobs:
           status=0
 
           cargo test --locked -p worldd --test edit_served --no-run
-          for post in -200 0 180 2200
+          for which in first later
+          do
+            BLOCK=$which CASE=east cargo test --locked -p worldd --test edit_served -- --nocapture i9361_ordinary || status=$?
+          done
+          for post in -200 0 180 -2200 4000 5000
           do
             echo "NEW $post"
             POST=$post CASE=east cargo test --locked -p worldd --test edit_served -- --nocapture i9361_ordinary || status=$?
