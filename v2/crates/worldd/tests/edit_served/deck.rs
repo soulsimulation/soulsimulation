@@ -667,8 +667,10 @@ fn bay_world_with(d: &Path, fed: bool, helped: bool) -> (String, BTreeMap<String
     }
     if std::env::var_os("BUILT").is_none(){let (w, h) = test_extents();
     for (j, (_, r, pose)) in things.iter_mut().enumerate() {
-        if *r == 4 {
-            *pose = [x, 1991, z + if pose[2] < z { -h } else { h }, 0];
+        if *r==0 { *pose=[x,0,z,0]; }
+        else if *r == 4 {
+            let detached=std::env::var_os("DETACHED").is_some();
+            *pose = [if detached{x}else{0}, 1991, (if detached{z}else{0}) + if pose[2] < z { -h } else { h }, 0];
         } else if *r == 5 {
             *pose = [x - w - 1250, 0, z - h, 0];
         } else {
@@ -704,7 +706,7 @@ fn bay_world_with(d: &Path, fed: bool, helped: bool) -> (String, BTreeMap<String
                         ("id".into(), json::Value::s(id)),
                         ("def".into(), json::Value::s(refs[*r].0)),
                         ("ref".into(), json::Value::s(refs[*r].0)),
-                        ("parent".into(), json::Value::Null),
+                        ("parent".into(), if *r==4 && std::env::var_os("DETACHED").is_none() {json::Value::s("bay")}else{json::Value::Null}),
                         ("pose".into(), ints(pose)),
                         ("scale_ppm".into(), num(1_000_000)),
                         ("name".into(), json::Value::s(id)),
@@ -2339,7 +2341,7 @@ fn bodies_of_height(w: &Seeded, short: &[usize], height: u64) {
 
 fn test_extents() -> (i64, i64) {
     if std::env::var_os("SMALL").is_some() {
-        (914, 610)
+        (1230, 1300)
     } else {
         (1500, 1600)
     }
@@ -2424,13 +2426,13 @@ fn i9334_level() {
         floors.map(|id| id.counter())
     );
     let start = if h > 1000 { -850 } else { -240 };
-    let obstruction = if h > 1000 { 1150 } else { 440 };
+    let obstruction=h-450;
     let gap = match mode.as_str() {
         "wide" => {
             if medium {
                 820
             } else {
-                610
+                650
             }
         }
         "single" => 0,
@@ -2450,7 +2452,7 @@ fn i9334_level() {
             obstruction
         ));
     }
-    let xp=if h>1000{0}else{360}; assert!(walk(&mut k, 0, 0, xp, start));
+    let xp=0; assert!(walk(&mut k, 0, 0, xp, start));
     let from = logged_all(&k.w).len();
     let mut pos = ids.map(|id| body_in_ground(&k.w, id));
     let (copy, _) = served_copy(&k.w);
