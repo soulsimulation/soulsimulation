@@ -779,7 +779,8 @@ impl Bay {
             Some(&d.join("entries")),
         );
         let socket = d.join("s");
-        let s = super::serve_env(&w, &socket, None, envs);
+        static_creator(&w, creator(0xe3).0);
+        let s = super::serve_clocked_env(&w,&socket,envs);
         s.line("listening ", 120);
         // The import with the entries, as the world's: the kinds' floors and stairs are nodes too.
         let texts: Vec<(String, String)> = std::fs::read_dir(d.join("entries"))
@@ -2418,4 +2419,136 @@ fn deck_bay_a_soul_on_the_deck_walks_to_a_point_on_the_ground_2_m_from_a_frames_
     let got = socket_end(&mut k.hands[4].s);
     k.ok(got, "Soul 5 walks to the point named");
     assert_eq!(body_on(&k.w, walker).0, g, "on the open ground there");
+}
+fn ask9408(k:&Bay, op:Asked, n:u64)->Got{
+    let mut s=connect_socket(&k.w.dir.with_file_name("s"));
+    let author=creator(0xe3);
+    let mut basis=0;
+    for seq in n..n+20{
+        let bytes=asked_intent(&k.w,author.1,seq,basis,&op);
+        s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes()).unwrap();
+        s.write_all(&bytes).unwrap();
+        clock_sent(&s,clock_of(&k.w.dir).as_ref(),author.0,seq);
+        let got=socket_end(&mut s);
+        if matches!(got.reason.as_str(),"edit.stale"|"edit.body-stale"){basis=got.version;continue}
+        return got
+    }
+    panic!("history could not be tried at a current version")
+}
+
+fn prepare_history(k:&Bay) {
+    let node=k.high[1];
+    let record=|to:Value,n:u64| {
+        let got=super::member_bay::try_edit_from(&k.w,&k.w.dir.with_file_name("s"),creator(0xe3),n,&[Op::Set{node:Ref::Node(node),field:import_eden::F_SOLIDS,to}],true);
+        assert_eq!(got.kind,1,"setup {got:?}");
+    };
+    let (copy,_)=served_copy(&k.w);
+    let tree=copy.tree();
+    let old=tree.node(tree.handle(node).unwrap()).unwrap().fields()[&import_eden::F_SOLIDS].clone();
+    record(Value::Array(vec![]),30);
+    if std::env::var_os("REDO").is_some(){
+        let got=ask9408(k,Asked::Undo,60);
+        assert_eq!(got.kind,1,"history {got:?}");
+    }else{
+        record(old,60);
+    }
+}
+#[test]
+fn i9408_history_on_bearing() {
+    let (mut k,c,j)=one_apart("deck-in-restart");
+    prepare_history(&k);
+    let redo=std::env::var_os("REDO").is_some();
+    let cmd=|reverse:bool|if redo!=reverse{Asked::Redo}else{Asked::Undo};
+    let put=BTreeMap::from([(1,k.bay.to_value()),(2,Value::Uint(k.slots["j2"])),(4,Value::Array(k.high.iter().map(|h|h.to_value()).collect()))]);
+    let other=body_of(&k.w,k.w.souls[0]);
+    k.hands[2].send("part:put",c,put);
+    let wait=|n|{
+        let start=world_tick(&k.w);
+        loop {
+            let held=holders_said(&k.w,c);
+            if let Some(last)=held.last()&&last.len()==n&&(n!=2||last.contains(&other)){
+                println!("HOLD {n} {}",world_tick(&k.w));
+                break
+            }
+            assert!(world_tick(&k.w)<start+224,"{held:?}");
+            pass(&k.w,Duration::from_millis(100));
+        }
+    };
+    wait(1);
+    for first in [110,140]{
+        let got=ask9408(&k,cmd(false),first);
+        println!("REFUSE {first} {} {got:?}",world_tick(&k.w));
+        assert_eq!(got.reason,"part.unheld");
+        assert_eq!(holders_said(&k.w,c).last().unwrap().len(),1);
+    }
+    wait(2);
+    let got=ask9408(&k,cmd(false),170);
+    println!("RETRY {} {got:?}",world_tick(&k.w));
+    assert_eq!(got.kind,1);
+    if std::env::var_os("LEAVE").is_some(){
+        let got=k.hands[0].act("activity:leave",c,BTreeMap::new());
+        println!("LEAVE {} {got:?}",world_tick(&k.w));
+        pass(&k.w,Duration::from_secs(1));
+        println!("HOLDS {} {:?}",world_tick(&k.w),holders_said(&k.w,c).iter().map(|v|v.len()).collect::<Vec<_>>());
+        audit9400(&k.w,c,j,&k.high,false);
+    }
+    let restored=ask9408(&k,cmd(true),200);
+    println!("RESTORE {} {restored:?}",world_tick(&k.w));
+    assert_eq!(restored.kind,1);
+    let answer=socket_end(&mut k.hands[2].s);
+    println!("FINAL {answer:?}");
+    if std::env::var_os("LEAVE").is_some(){return}
+    k.ok(answer,"fed with two new hands");
+    assert_eq!(joints_at(&k.w,j),2);
+}
+pub(super) fn audit9400(w:&Seeded,c:Id,j:Id,high:&[Id],sheet:bool){
+        let (snapshot,_) = served_copy(w);
+        let mut copy = replica::apply::Replica::start(snapshot.header().stored()).unwrap();
+        let mut feet=BTreeMap::new();
+        for part in logged_all(w){
+            if !part.effects.is_empty(){copy.apply(&part).unwrap();}
+            if let Some(Value::Array(rows))=part.rest.get(&answers::BODIES){
+                for (id,pose,_) in rows.iter().filter_map(worldd::bodies::read_row){feet.insert(id,(pose.frame.node,pose.position));}
+            }
+            let Some(Value::Uint(tick))=part.rest.get(&answers::TICK) else{continue};
+            let tree=copy.tree();
+            if tree.handle(c).is_none()||tree.handle(j).is_none(){continue;}
+            let Some(h)=worldd::engine::holds_on(tree,c) else{continue};
+            let world=tree.handle(w.ground).unwrap();
+            let item=tree.handle(j).unwrap();
+            let xf=sim::ground::scene::xform_to(tree,item,world).or_else(|_|held_unstuck::carried_pose(tree,j,w.ground)).unwrap();
+            let bottom=xf.pos.y;
+            let material=replica::kinds::solid::now(tree.node(item).unwrap().fields(),xf.pos,xf.rot).unwrap();
+            let solids:Vec<_>=material.iter().map(|a|(a.ring,a.y0,a.y1)).collect();
+            let contact=|v:i64|{
+                let z=if sheet{if v==914000{609000}else{609500}}else{19000};let q=[[-v,-z],[v,-z],[v,z],[-v,z]].map(|[x,z]|{let a=xf.point(Vec3::new(x,0,z)).unwrap();[a.x,a.z]});
+                high.iter().map(|&node|{
+                    let s=sim::ground::scene::solids_under(tree,tree.handle(node).unwrap(),world).unwrap();
+                    let touching=s.iter().filter(|b|b.y1==bottom&&sim::activity::carry::overlap(&q,&b.ring)).count();
+                    (s.len(),touching)
+                }).collect::<Vec<_>>()
+            };
+            let mut obstacles=vec![];
+            let mut contact_rows=vec![];
+            for &node in high {
+                for b in sim::ground::scene::solids_under(tree,tree.handle(node).unwrap(),world).unwrap(){
+                    for a in &material{
+                        if sim::activity::carry::overlap(&a.ring,&b.ring){
+                            if a.y0<b.y1&&a.y1>b.y0{obstacles.push(node.counter());}
+                            if a.y0==b.y1{contact_rows.push(node.counter());}
+                        }
+                    }
+                }
+            }
+            if !obstacles.is_empty()||h.holds.len()<2{println!("ACTUAL {tick} {obstacles:?} {contact_rows:?} {solids:?}");}
+            let grips=h.holds.iter().map(|a|{
+                let at=xf.point(a.middle()).unwrap();
+                let (frame,local)=feet.get(&a.body).copied().unwrap_or((w.ground,Vec3::ZERO));
+                let f=if frame==w.ground{local}else{sim::ground::scene::xform_to(tree,tree.handle(frame).unwrap(),world).unwrap().point(local).unwrap()};
+                if (980..=990).contains(tick){ println!("LIFT {tick} {} {f:?} {at:?}",a.body.counter()); }
+                (a.body.counter(),(i128::from(f.x-at.x).pow(2)+i128::from(f.z-at.z).pow(2)).isqrt(),at.y-f.y)
+            }).collect::<Vec<_>>();
+            println!("BEAR {tick} {} {} {} {} {} {:?} {:?} {:?} {}",xf.pos.x-testworld::SITE_X*1000,bottom,xf.pos.z-testworld::YARD_Z*1000,h.phase,grips.len(),contact(914000),contact(914500),grips,material.len());
+        }
+
 }
