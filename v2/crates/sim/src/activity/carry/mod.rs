@@ -4177,6 +4177,25 @@ impl Carry {
             _ => Vec::new(),
         };
         let fixed = fixed.seen_from(c.y);
+        if matches!(phase, Some(Phase::SetDown)) {
+            static TIMES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            if TIMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 2 {
+                let ring = resting_outline(load, (c, q))?;
+                eprintln!(
+                    "land9306 lay {c:?} {q:?} {:?} ring {ring:?} band {:?}",
+                    self.track.last(),
+                    load.as_held()?.1
+                );
+                for k in fixed.near(bounds(&ring)) {
+                    if overlap(&ring, &fixed.quads[k]) {
+                        eprintln!(
+                            "land9306 overlaps {:?} {:?}",
+                            fixed.quads[k], fixed.heights[k]
+                        );
+                    }
+                }
+            }
+        }
         let top = top_below(&fixed, load, (c, q), &own, phase.is_some())?;
         // A requested set-down is at this spot. The world chooses a place
         // beside it only on a break-off, never on the crew's behalf here.

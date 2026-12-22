@@ -5409,6 +5409,10 @@ impl Engine {
         let mut act = |e: &mut Self, c: &mut Controller, verb, params| {
             let a = at_member(&m, crew, verb, params);
             e.act(tree, c, &mut b.slots, &b.town, &a, now).map_err(|r| {
+                if now % 500_000==0 || verb==Verb::SetDown && now%100_000==0 {
+                    static TIMES:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
+                    if TIMES.fetch_add(1,std::sync::atomic::Ordering::Relaxed)<25 {eprintln!("land9306 {now} {} crew {} begin {front:?} {back:?}: {r:?}",show(stock),show(crew));}
+                }
                 // A joiner issues no carry commands. This build retries the same spot
                 // while holding, just as when a body is in the way (#9306).
                 if r.name == sim::activity::carry::UNBALANCED {

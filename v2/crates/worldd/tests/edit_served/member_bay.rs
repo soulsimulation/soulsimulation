@@ -1315,6 +1315,11 @@ fn joist_idle_clearance(trial: ClearanceTrial) {
                             assert!(!boxed || opened, "lead before exit opened");
                             if taken {
                                 let to = step_to(&f[&5]);
+                                eprintln!(
+                                    "joist at {} act={} target={to:?} original={lead_place:?} attempts={approaches} parked={parking:?}, stood={stood:?}, gone={gone:?}, refused={refused} feet={feet:?}, phase={phase}",
+                                    e.envelope.at,
+                                    replica::world_model::show(e.envelope.node)
+                                );
                                 assert!(
                                     flat(to, lead_place) <= worldd::bodies::ON_PLACE,
                                     "the place the other Soul stands on is the lead's: {to:?}"
