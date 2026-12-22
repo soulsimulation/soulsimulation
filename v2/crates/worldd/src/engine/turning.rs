@@ -1808,6 +1808,7 @@ pub(crate) mod support_tests {
 
     #[test]
     fn i9355_the_physical_end_is_checked_again_at_the_offset_write() {
+        use crate::engine::holds_on;
         let (mut e, mut tree, mut c, act) = board_fixture(None, 400_000, 0, 0, true, false);
         let key = act.target.unwrap();
         let mut carry = e.carries.remove(&key).unwrap();
