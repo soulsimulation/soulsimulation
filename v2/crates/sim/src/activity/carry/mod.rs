@@ -3256,15 +3256,23 @@ impl Carry {
                 return refuse("carry-load-blocked", "the way to the rest is blocked");
             }
         }
+        let shift = floor + top - self.low(h.to)?;
         if h.at.1 != q {
             let sample = self.descent_sample(h, now)?;
-            let (ring, band) = outline_at(&load, sample, floor)?;
-            if fixed.hit_but(&ring, band, &[]).is_some() {
-                return refuse("carry-load-blocked", "the turn back to the rest is blocked");
+            if sample.1 != h.at.1 {
+                // The slide, if any, has its own sweep above. The
+                // turning leg starts over the rest and descends.
+                let over = (Vec3::new(to.x, h.at.0.y, to.z), h.at.1);
+                node_way(&fixed, &load, floor, over, sample)?;
+            }
+            // If the support disappeared while turning, complete the
+            // turn as planned, without transferring there. At the old
+            // end start a vertical extension in that final heading.
+            if shift < 0 && now < h.t1 {
+                return Ok(0);
             }
         }
-        let shift = floor + top - self.low(h.to)?;
-        if shift != 0 && (h.at.1 != q || to.y + shift > h.at.0.y) {
+        if shift != 0 && ((shift > 0 && h.at.1 != q) || to.y + shift > h.at.0.y) {
             return refuse(
                 "carry-load-blocked",
                 "the original path to the rest is blocked",
@@ -3297,16 +3305,18 @@ impl Carry {
         h.clock.waiting = false;
         h.clock.announced = false;
         if shift != 0 {
-            h.from = h.at;
+            // A turn can extend only at its old end. Its last checked
+            // sample is due now and is the new leg's first sample.
+            h.from = if h.at.1 == h.to.1 { h.at } else { h.to };
             h.to.0.y += shift;
             h.rest.1.y += shift;
             h.floor += shift;
             h.clock.paused = now - h.t0;
             h.clock.last = Some(now);
-            let dx = i128::from(h.to.0.x - h.at.0.x);
-            let dz = i128::from(h.to.0.z - h.at.0.z);
+            let dx = i128::from(h.to.0.x - h.from.0.x);
+            let dz = i128::from(h.to.0.z - h.from.0.z);
             let across = (dx * dx + dz * dz).isqrt() as i64;
-            h.t1 = now + hoist_time(across + h.at.0.y - h.to.0.y);
+            h.t1 = now + hoist_time(across + h.from.0.y - h.to.0.y);
         }
         true
     }

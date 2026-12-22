@@ -842,13 +842,17 @@ fn retake_carry() -> Carry {
 /// A board at rest on the test world's open ground, 60 m off its things, and a carry on that world open to lift it:
 /// the world, the carry, where the board lies and an id for the lift's transfer.
 fn to_lift() -> (Tree, Carry, (Vec3, Quat), Id) {
+    to_lift_at(0)
+}
+
+fn to_lift_at(height: i64) -> (Tree, Carry, (Vec3, Quat), Id) {
     let w = testworld::generate(1, 40).expect("a world");
     let mut mint = Minter::new(Scope([0x84; 16]));
     let soul = mint.mint().expect("an id");
     let (mut tree, rules, ground, root) = with_carry(&w.text, &[soul]);
     let header = header(root);
     let board = mint.mint().expect("an id");
-    let lay = (Vec3::new(-60_000_000, 0, 60_000_000), Quat::IDENTITY);
+    let lay = (Vec3::new(-60_000_000, height, 60_000_000), Quat::IDENTITY);
     let e = Effect {
         envelope: Envelope {
             sequence: tree.next(),
@@ -871,7 +875,7 @@ fn to_lift() -> (Tree, Carry, (Vec3, Quat), Id) {
                     orientation: lay.1,
                     support: Support::Surface {
                         surface: ground,
-                        height: 0,
+                        height,
                     },
                 },
                 audience: Audience::Everyone,
@@ -4390,39 +4394,104 @@ mod on_its_own_floor {
         assert!(board.descent_change(&fixed).is_err());
     }
 
-    /// The midway turn sweeps through material that is clear of both
-    /// ends. The crew must wait there until it can safely turn back.
+    /// Actual lift and reversal writes. A new obstruction cuts across
+    /// the turn but clears both endpoints. A removed support requires
+    /// the crew to finish turning, then continue vertically to the floor.
     #[test]
     fn i9351_a_turn_back_checks_the_actual_intermediate_heading() {
-        let im = import_eden::load(TWO_FLOORS).unwrap();
-        let ground = im.nodes[HIGH];
-        let mut board = held(&im, HIGH, true, [3 * M, UP, 3 * M]);
-        let (_, p, q) = board.track.pop().unwrap();
-        let rest = Vec3::new(p.x, UP, p.z);
-        let t = Quat::from_yaw_mdeg(90_000).unwrap();
-        board
-            .take_up(0, (rest, q), (p, t), 2 * M, (ground, rest, q), true)
-            .unwrap();
-        board.hoist.as_mut().unwrap().at = (p, t);
-        board
-            .release(&im.tree, M, ground, None, "souls:partner-left")
-            .unwrap();
-        let h = board.hoist.unwrap();
-        let now = (h.t0 + h.t1) / 2;
-        let (_, turn) = board.descent_sample(h, now).unwrap();
-        let point = p
-            .plus(turn.rotate(Vec3::new(750_000, 0, 0)).unwrap())
-            .unwrap();
-        let quad = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
-            .map(|[a, b]| [point.x + a * 25_000, point.z + b * 25_000]);
-        let fixed = Fixed::with_heights(vec![quad], vec![[0, 2 * M]]);
-        assert_eq!(board.descent_change(&fixed).unwrap(), 0);
-        assert_eq!(
-            board.descent_at(&fixed, now).unwrap_err().name,
-            "carry-load-blocked"
-        );
-        assert_eq!(board.descent_at(&Fixed::new(vec![]), now).unwrap(), 0);
+        use super::super::{HOIST_TICK as TICK, node_way};
+        for (blocked, removed) in [(false, false), (true, false), (false, true), (true, true)] {
+            let height = if removed { 300_000 } else { 0 };
+            let (mut tree, mut board, lay, transfer) = super::to_lift_at(height);
+            let ground = board.ground;
+            let point = |x, z| Vec3::new(lay.0.x + x, 0, lay.0.z + z);
+            let (front, back) = (point(800_000, 600_000), point(-800_000, -600_000));
+            let clear = Fixed::new(vec![]);
+            let support = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+                .map(|[a, b]| [lay.0.x + a * M, lay.0.z + b * M]);
+            let shelf = Fixed::with_heights(vec![support], vec![[0, height]]);
+            let initial = if removed { &shelf } else { &clear };
+            let (start, end) = board
+                .lift_as(&mut tree, 0, front, back, lay, transfer, false)
+                .unwrap();
+            let stop = end - 3 * TICK;
+            for step in 1..=(stop - start) / TICK {
+                board
+                    .step(&mut tree, start + step * TICK, front, back, initial)
+                    .unwrap();
+            }
+            assert!(board.lifting());
+            board
+                .release(&tree, stop, ground, None, "souls:partner-left")
+                .unwrap();
+            let h = board.hoist.unwrap();
+            assert_eq!(board.descent_change(initial).unwrap(), 0);
+            assert_ne!(h.at.1, h.to.1);
+            let (_, turn) = board.descent_sample(h, (h.t0 + h.t1) / 2).unwrap();
+            let centre = lay
+                .0
+                .plus(turn.rotate(Vec3::new(920_000, 0, 0)).unwrap())
+                .unwrap();
+            let quad = [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+                .map(|[a, b]| [centre.x + a * 10_000, centre.z + b * 10_000]);
+            let wall = Fixed::with_heights(vec![quad], vec![[0, 2 * M]]);
+            for pose in [h.at, h.to] {
+                node_way(&wall, &board.load, 0, pose, pose).unwrap();
+            }
+            let mut waits = 0;
+            let mut samples = 0;
+            let mut extensions = 0;
+            let mut wrote = 0;
+            for k in 1..=80 {
+                let now = stop + k * TICK;
+                let fixed = if blocked && waits < 5 { &wall } else { &clear };
+                let before = board.hoist.unwrap();
+                let change = board.descent_at(fixed, now);
+                if change.as_ref().is_ok_and(|d| *d != 0) {
+                    assert_eq!(before.t1, now);
+                    assert_eq!(change.as_ref().unwrap(), &-height);
+                    extensions += 1;
+                }
+                if !board.adjust_descent(now, change) {
+                    assert_eq!(before.at, board.hoist.unwrap().at);
+                    assert_eq!(
+                        tree.node(tree.handle(board.board).unwrap())
+                            .unwrap()
+                            .parent(),
+                        Some(board.activity)
+                    );
+                    waits += 1;
+                    continue;
+                }
+                let done = board
+                    .lower(&mut tree, now, || {
+                        wrote += 1;
+                        Ok(Id::new(ground.scope(), 999_901).unwrap())
+                    })
+                    .unwrap();
+                let part = tree.node(tree.handle(board.board).unwrap()).unwrap();
+                if done {
+                    assert_eq!(part.parent(), Some(ground));
+                    let place = part.place().unwrap();
+                    assert_eq!((place.position, place.orientation), (point(0, 0), lay.1));
+                    break;
+                }
+                let after = board.hoist.unwrap().at;
+                node_way(fixed, &board.load, 0, before.at, after).unwrap();
+                assert!((0..=50_000).contains(&(before.at.0.y - after.0.y)));
+                if after.0.y < height {
+                    assert_eq!(after.1, lay.1);
+                }
+                assert_eq!(part.parent(), Some(board.activity));
+                samples += 1;
+            }
+            assert_eq!(waits, if blocked { 5 } else { 0 });
+            assert_eq!(extensions, i32::from(removed));
+            assert_eq!(wrote, 1);
+            assert!(samples > 5 && board.hoist.is_none());
+        }
     }
+
     /// A low barrier can cut across the way beside when a lift is broken
     /// off. Later on the very same lift the board passes above it.
     #[test]
