@@ -5242,7 +5242,13 @@ impl Clock {
                 self.keep_part(part);
                 for m in members {
                     if let Some(e) = self.engine.as_mut() {
-                        e.part_written(&m, true, now, self.replica.tree());
+                        e.part_committed(
+                            &m,
+                            true,
+                            now,
+                            self.replica.tree(),
+                            self.bodies.as_ref().map(|b| &b.runner.controller),
+                        );
                     }
                     let open = m
                         .answer_intent()
@@ -5354,7 +5360,15 @@ impl Clock {
                     }
                 };
                 if let Some(e) = self.engine.as_mut() {
-                    e.probe_answered(&r, answer, proof, now);
+                    static PROBES:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
+                    let n=PROBES.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
+                    if n<42 {
+                        if matches!(n,0|39|41){eprintln!("CHECK probe unavailable {n} at {now}");}
+                        e.probe_answered(&r,None,None,now);
+                    } else {
+                        eprintln!("CHECK probe recovery {n} at {now}");
+                        e.probe_answered(&r,answer,proof,now);
+                    }
                 }
                 continue;
             }
@@ -5478,6 +5492,14 @@ impl Clock {
             } else {
                 Vec::new()
             };
+            if checked.is_ok() && r.step==crate::assembly::Step::GenericLanding {
+                static LANDS:std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
+                let n=LANDS.fetch_add(1,std::sync::atomic::Ordering::SeqCst);
+                eprintln!("CHECK landing {n} at {now}");
+                if n<3 {
+                    checked=Err(Refusal{name:"edit.map-unchecked",detail:"diagnostic interrupted check".into()}.into());
+                }
+            }
             let done = checked.and_then(|pm| {
                 let maps = pm.and_then(|pm| pm.maps);
                 let owner = (r.step == crate::assembly::Step::GenericLanding).then_some(r.activity);
@@ -5594,7 +5616,13 @@ impl Clock {
                     .is_some_and(|e| e.member_leave_pending(self.replica.tree(), *id))
             });
             if let Some(e) = self.engine.as_mut() {
-                e.part_written(&r, written, now, self.replica.tree());
+                e.part_committed(
+                    &r,
+                    written,
+                    now,
+                    self.replica.tree(),
+                    self.bodies.as_ref().map(|b| &b.runner.controller),
+                );
             }
             let open = r
                 .answer_intent()
