@@ -2739,6 +2739,12 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
         let mut least = [i128::MAX;3];
         for (i, part) in logged_all(w).into_iter().enumerate() {
             if i<observe_from {continue;}
+            for e in part.effects.iter().filter_map(|eff|eff.events.as_ref()).flatten() {
+                if let Some(Value::Bytes(word))=e.fields.get(&2){
+                    println!("T9262 public {i} {:?} {} away={:?} point={:?} place={:?} by={:?} kind={:?}",e.name,String::from_utf8_lossy(word),e.fields.get(&7),e.fields.get(&3),[4,9,11].map(|n|e.fields.get(&n).and_then(|v|replica::effects::read_id(v).ok()).map(|id|id.counter)),e.fields.get(&1).and_then(|v|replica::effects::read_id(v).ok()).map(|id|id.counter),e.fields.get(&10));
+                }
+            }
+
             if let Some(Value::Array(rows))=part.rest.get(&answers::BODIES) {
                 for (body,pose,_) in rows.iter().filter_map(worldd::bodies::read_row) {
                     if let Some(j)=[bodies[2],bodies[3],bodies[6]].iter().position(|b| *b==body) {
@@ -2760,10 +2766,32 @@ fn i9131_a_sheet_is_handed_up_to_two_who_stand_on_the_deck() {
         }
         println!("T9262 pair-count {n} least {least:?}");
     };
-    let aim=if std::env::var_os("EDGE").is_some(){-268_000}else{100_000};
+    let (ax,aim)={
+        use sim::walk::town::Town;
+        let (copy,rules) = served_copy(&k.w);
+        let tree=copy.tree().frozen();
+        let header=import_eden::header(k.w.root, &rules).unwrap();
+        let next=tree.to_state().next;
+        let mut town=Town::new_on(tree,k.w.ground,sim::links::Doors::new(header,rules,next),4).unwrap();
+        let view=town.view();
+        let mut choices=vec![];
+        for x in 0..=573 {
+            for z in -610..=268 {
+                let p=Vec3::new(x*1000,19_000,z*1000);
+                if view.on_map(exit,p) && !view.in_passage(exit,p) {
+                   choices.push((x,z));
+                }
+            }
+            if !choices.is_empty(){break;}
+        }
+        println!("T9262 straight {:?} {:?} count {}",choices.first(),choices.last(),choices.len());
+        let (x,z)=choices.into_iter().min_by_key(|(_,z)|z.abs()).unwrap_or((50,-297));
+        if std::env::var_os("OLD").is_some(){(0,100_000)}else{(x*1000,z*1000)}
+    };
+    println!("T9262 target {ax},{aim}");
     let corner = BTreeMap::from([(
         1,
-        Value::Array(vec![int(0), int(19_000), int(aim)]),
+        Value::Array(vec![int(ax), int(19_000), int(aim)]),
     )]);
     k.hands[6].send("eden:walk", exit, corner);
     let got = socket_end(&mut k.hands[6].s);
