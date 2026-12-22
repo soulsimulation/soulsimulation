@@ -1552,6 +1552,135 @@ fn a_part_with_no_clear_way_out_is_refused_naming_what_it_would_pass_through_the
     assert!(got.is_empty(), "nothing moved with no clear way: {got:?}");
 }
 
+/// #9306: the world stopped while two feed a 2x4 into the bay, its middle not yet over the near beam, and served again.
+#[test]
+fn a_part_cut_off_half_over_a_beam_by_a_restart_does_not_rest_on_that_beam_alone() {
+    let mut k = Bay::serve_fed("deck-in-restart", 4);
+    k.frame();
+    const PLACE: i64 = 1_082;
+    let (high, j, dz) = (k.high, k.fed[1], FED_Z[1]);
+    k.walk(
+        &[(0, Bay::at(-4_000, -1_000)), (1, Bay::at(-4_000, 1_000))],
+        "Souls 1 and 2 off west",
+    );
+    k.walk(
+        &[
+            (2, Bay::at(FED_PILE + PLACE, dz)),
+            (3, Bay::at(FED_PILE - PLACE, dz)),
+        ],
+        "Souls 3 and 4 to a 2x4's ends",
+    );
+    let c = k.crew(2, &[3]);
+    let got = k.act(2, "part:take", c, j);
+    k.ok(got, "a 2x4 taken");
+    const FROM: i64 = 2_300;
+    k.walk(
+        &[
+            (3, Bay::at(FROM - PLACE, dz)),
+            (2, Bay::at(FROM + PLACE, dz)),
+        ],
+        "the 2x4 carried to where it is fed from",
+    );
+    let put = BTreeMap::from([
+        (1, k.bay.to_value()),
+        (2, Value::Uint(k.slots["j2"])),
+        (4, Value::Array(high.iter().map(|h| h.to_value()).collect())),
+    ]);
+    k.hands[2].send("part:put", c, put);
+    let site = testworld::SITE_X * 1000;
+    restart_over_one_support(k, c, j, site);
+}
+
+#[test]
+fn i9306_a_holder_apart_does_not_leave_a_part_hanging_after_a_restart() {
+    let (mut k, c, j) = one_apart("deck-apart-restart");
+    held_by_one_apart(&mut k, c);
+    restart_over_one_support(k, c, j, testworld::SITE_X * 1000);
+}
+
+fn restart_over_one_support(mut k: Bay, c: Id, j: Id, site: i64) {
+    let until = std::time::Instant::now() + Duration::from_secs(40);
+    let before = loop {
+        let at = *node_samples(&k.w, c).last().unwrap();
+        if at.x - site <= 1_000_000 {
+            break at;
+        }
+        assert!(std::time::Instant::now() < until, "never half-way: {at:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let socket = k.w.dir.with_file_name("r");
+    k.hands.clear();
+    let _ = k._s.child.kill();
+    let _ = k._s.child.wait();
+    let old = node_samples(&k.w, c);
+    let stop = *old.last().unwrap();
+    // The recorded carrier is on the ground. Recover the actual floor
+    // rather than inferring one from the usual carrying height.
+    let lead = body_of(&k.w, k.w.souls[2]);
+    let parts = logged_all(&k.w);
+    let (_, pose, _) = parts
+        .iter()
+        .rev()
+        .filter_map(|p| match p.rest.get(&answers::BODIES) {
+            Some(Value::Array(rows)) => rows
+                .iter()
+                .filter_map(worldd::bodies::read_row)
+                .find(|r| r.0 == lead),
+            _ => None,
+        })
+        .next()
+        .expect("carrier before restart");
+    assert_eq!(
+        (pose.frame.node, pose.frame.slot, pose.position.y),
+        (k.w.ground, None, 0)
+    );
+    assert!(matches!(
+        pose.support,
+        replica::pose::Support::Surface { .. }
+    ));
+    assert!(
+        stop.x - site > 650_000 && stop.y >= 1_900_000,
+        "interrupted over one support: {stop:?}"
+    );
+    k._s = super::serve_env(&k.w, &socket, None, &[]);
+    k._s.line("listening ", 120);
+    std::thread::sleep(Duration::from_secs(8));
+    let (parent, slot, at) = where_is(&k.w, j);
+    println!(
+        "the crew's node was at x {} y {} mm; served again the 2x4 is under {parent:?} (ground {:?}, crew {c:?}) slot {slot:?} at x {} y {} mm from the bay's middle",
+        (before.x - site) / 1000,
+        before.y / 1000,
+        k.w.ground,
+        (at.x - site) / 1000,
+        at.y / 1000
+    );
+    assert_eq!((parent, slot), (Some(k.w.ground), None));
+    // The two 50 mm wide beams run along z at x = ±572 mm. The 1828 mm
+    // joist may bridge both, centre on one, or clear both on its way down.
+    let x = (at.x - site).abs();
+    let across_both = x < 914_000 - 547_000;
+    let over_one = (x - 572_000).abs() < 25_000;
+    assert!(
+        at.y == 0 || (at.y == 1_902_000 && (across_both || over_one)),
+        "unborne after restart: x {x} y {}",
+        at.y
+    );
+    let samples = node_samples(&k.w, c);
+    let mut prev = stop;
+    for &p in &samples[old.len()..] {
+        let d = (p.x - prev.x).abs() + (p.z - prev.z).abs() + (p.y - prev.y).abs();
+        assert!(d < 180_000, "jumped from {prev:?} to {p:?}");
+        if p.y < 1_902_000 {
+            assert!(
+                (p.x - site).abs() >= 914_000 + 597_000,
+                "lowered through a beam at {p:?}"
+            );
+        }
+        prev = p;
+    }
+    assert_eq!(prev, at, "the release track reaches the actual landing");
+}
+
 /// Every word of who holds crew `crew`'s part, in order: how many hold it.
 fn holds_words(w: &Seeded, crew: Id) -> Vec<usize> {
     use sim::activity::carry::grips::{GRIPS, Holds};

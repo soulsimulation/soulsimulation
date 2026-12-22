@@ -1,0 +1,5 @@
+{
+  "schema": "catalog-conformance-supplement/1",
+  "note": "2026-12-21 #9221 (after one answered question the stand was blocked for everyone else): a new revision of the Engine v2 entry eden:conference_question (content/kinds/conference/conference_question.json). Its reference is the hash of its bytes, so the old revision keeps its bytes. mark_answered also takes the asker's link down: the words stay up, marked, and the next post_question takes their place. The asker link says within_mm 30000: the world takes it down once the asker is over 30 m from the stand or its client is away, and leaves the words. take_down_question, open to anyone, clears a question nobody asks any more; while its asker is there it is refused (question_pending). No geometry, field or point changes.",
+  "findings": []
+}

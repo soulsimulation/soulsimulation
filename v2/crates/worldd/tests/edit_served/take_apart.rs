@@ -624,3 +624,41 @@ fn i7793_private_frames_are_neither_named_nor_assigned_to_holders() {
         );
     }
 }
+
+#[test]
+fn i7793_record_one_beam() {
+    let y = Yard::built("beam-film");
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let mut recorder = std::process::Command::new("node")
+        .arg("tools/playtest/beam.browser.mjs")
+        .current_dir(repo)
+        .env("SCENES", &y.w.dir)
+        .spawn()
+        .unwrap();
+    for _ in 0..120 {
+        if y.w.dir.join("ready").exists() || recorder.try_wait().unwrap().is_some() {
+            break;
+        }
+        pass(&y.w, Duration::from_millis(100));
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    assert!(y.w.dir.join("ready").exists(), "the camera started");
+    let (beam, crew, _) = y.in_hands(0);
+    let start = world_tick(&y.w) - 35;
+    while y.down().is_empty() {
+        assert!(world_tick(&y.w) - start < 900, "first beam still up");
+        pass(&y.w, Duration::from_millis(250));
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let end = world_tick(&y.w) + 20;
+    pass(&y.w, Duration::from_secs(4));
+    let (_, _, lay) = y.beams.iter().find(|r| r.1 == beam).unwrap();
+    let (parent, _, pos) = where_is(&y.w, beam);
+    println!("beam from tick {start} through {end}, pile {lay:?} landed {pos:?}");
+    assert_eq!(parent, Some(y.w.ground));
+    assert_eq!(joints_at(&y.w, beam), 0);
+    assert_eq!(pos, *lay);
+    super::member_variants::held_turn(&y.w, beam, crew);
+    std::fs::write(y.w.dir.join("done"), format!("[{start},{end}]")).unwrap();
+    assert!(recorder.wait().unwrap().success());
+}

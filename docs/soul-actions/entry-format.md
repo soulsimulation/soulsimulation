@@ -525,7 +525,26 @@ the kind at one end: `from` says what may be at the other end (`soul`, `body`, `
 `from` ends one of these takes (a slot has one signer; a lecture one speaker), `most_per` how many of these one `from`
 end may be linked to (a Soul signs up to three slots). With `"per": "parent"`, `most_per` is counted among the things of
 this kind under one parent, not across the world: one signature per Soul per guestbook, one vote per poll. The
-`most_per` need reads it (below); a world-wide `most_per` is not read from one thing. A record that points at a Soul or a thing is never a list item:
+`most_per` need reads it (below); a world-wide `most_per` is not read from one thing. `within_mm` sets a distance limit on a public link
+from a `body` or a `soul`, except the reserved `owner` link. Give a whole number from 1 to 9007199254740991 mm.
+Once the body is farther away, or its client has been away for two minutes, the world takes the link down and
+keeps the words on the stand. A role with a place has its own distance rule.
+
+A public body link with `most: 1` and `within_mm` can also follow an activity.
+For example, a question stand uses
+`"while_member": {"roles":["listener","speaker"],"lead":"speaker"}`.
+When the link is made, the world looks for exactly one matching public role held by that body in a public activity.
+The activity's `roles.now.floor` must name the specified lead role with one public holder. Losing either the original role
+or that lead ends the link. A replacement speaker starts a different talk, even on the same stand after a restart.
+
+One link type per kind may follow an activity. A kind using it leaves field 165 for the world. At the instant of
+posting, the world writes `[souls:while-member, link, body, activity, role type, lead type, role link, lead link?]`
+in the same public effect. The IDs include their minting scope, even across restarts. The last ID is omitted if
+the member is the lead. Unlinking leaves only the tag. An unrelated old value in field 165 is left alone.
+A missing or ambiguous match, or an older question with no saved roles, keeps the distance and absence rules alone.
+Joining a talk later never attaches an existing question to it.
+
+A record that points at a Soul or a thing is never a list item:
 it is a child node, declared in `children` (section 11) with a bound, and the Soul is a link on it. A sign-up sheet has up to 20
 `eden:signup_slot` children; who signed a slot is its `signed` link, found from the Soul and, through its children, from
 the sheet (`content/kinds/signup/`). What a thing admits is a check at commit by plain kind name (or category), never a hashed reference: the parent's hash covers its own `children` list but does not follow into the child kind. Holding is a change of parent, not a link.
@@ -784,6 +803,19 @@ as solid up to the board's top. The page keeps the board's words under the key `
 and draws them as any slide (`apps/web/src/v2-engine/board-words.ts`); a display that follows (`"field": "board"`)
 shows the board of the thing it is linked to. The world does nothing for a board: it is drawn from fields and links
 already published. The card table and the chess table carry the first two.
+
+**What a thing holds, laid out** (#9293): `looks.shape.laid` beside `shapes` draws the records of one list field, each in
+a cell of a grid and as its value says, so a game's pieces stand where the world has them:
+`{"field": "<list field>", "cell": "<int of a record>", "look": "<int of a record>", "columns": 8, "first": [x, y, z],
+"column": [x, y, z], "row": [x, y, z], "looks": {"pawn": [<shapes>]}, "values": {"1": {"look": "pawn", "tint": "ivory"}}}`.
+Cell `n` is column `n mod columns`, row `n / columns`; `first` is the middle of cell 0 and `column` and `row` the steps
+to the next, in mm. A look is one to eight shapes as in `shapes`, from the middle of its cell, with no `role` and no
+`when`; `values` says for each number of `look` which look it has, in which colour of the palette, and an optional `yaw`
+(millidegrees). A record whose number is not listed is not drawn. The world's list is the only source: a record that
+leaves one cell and stands in another slides there, one whose cell was taken goes when the other arrives, and a page that opens in
+the middle of a game draws the list as it is. The field must be for everyone (`kind.laid-not-public`); further refusals
+by name: `kind.laid-no-list`, `kind.laid-no-number`, `kind.laid-no-look`, `kind.laid-no-tint`. A public `laid` list uses its entry’s own shape, even when a library model has the same name.
+The world’s bound revision decides which field the page reads and how to draw it. The chess table is the first.
 
 **The code hatch** (SA-F9, [#2850](https://github.com/soulsimulation/soulsimulation/issues/2850); Engine v2 F8
 [#2823](https://github.com/soulsimulation/soulsimulation/issues/2823), T9 [#2663](https://github.com/soulsimulation/soulsimulation/issues/2663)).

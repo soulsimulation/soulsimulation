@@ -31,7 +31,11 @@ fn humanoid() -> Family {
     let r = |n: &str, class| Resource {
         name: name(n),
         class,
-        slot: None,
+        slot: match n {
+            "souls:hand-left" => Some(1),
+            "souls:hand-right" => Some(2),
+            _ => None,
+        },
     };
     Family {
         name: name("souls:humanoid"),
@@ -395,4 +399,97 @@ fn a_ladder_up_a_face_is_climbed_on_the_rungs_of_the_face() {
 fn a_ladder_is_climbed_on_the_rungs_its_entry_gives() {
     climb(Ladder::Given, true);
     climb(Ladder::Given, false);
+}
+
+/// #9282: a hand that fills part-way up holds no rung from there on: the climb is written again from that tick, with the
+/// other hand's holds, and lands when it would have.
+#[test]
+fn a_hand_that_fills_on_a_ladder_lets_go_of_its_rung() {
+    use replica::world_model::{Audience, Node, parse_kinds, parse_world};
+    let (town, _, _) = town(Ladder::Face);
+    let l = town
+        .buildings
+        .iter()
+        .flat_map(|b| &b.links)
+        .find(|l| l.kind == Kind::Ladder)
+        .expect("the ladder");
+    let [from, to] = l.ends.map(|e| e.expect("an end"));
+    let who = id(1);
+    let frame = Frame {
+        node: from.floor,
+        slot: None,
+    };
+    let start = town.surfaces[&from.floor]
+        .place(who, frame, from.middle(), Quat::IDENTITY)
+        .expect("it stands at the ladder");
+    let mut b = Bodies::new(town, TICK).expect("the bodies");
+    b.add_body_at(humanoid(), start, &BTreeMap::new())
+        .expect("the climber");
+    b.begin(0);
+    let ask = Ask::Walk {
+        node: to.floor,
+        point: Some(to.middle()),
+        gait: None,
+    };
+    let walk = Asked {
+        body: who,
+        actor: Actor::Soul(who),
+        ask,
+        fallbacks: Vec::new(),
+    };
+    b.start(vec![(id(100), walk)]);
+    // The world with a mug in the climber's right hand.
+    let kinds = parse_kinds(
+        r#"{1: "test:ground", 2: "place", 11: ["body"]}
+{1: "test:walker", 2: "family", 6: {1: ["thing"], 2: ["thing"]}}
+{1: "test:mug", 2: "thing", 18: {1: "one_hand"}}"#,
+    )
+    .expect("the kinds");
+    let mut draft = parse_world(
+        &kinds,
+        r#"{1: [], 2: {}, 3: [{1: 1, 2: "test:ground"}], 4: []}"#,
+    )
+    .expect("a world");
+    let full = |plain: &str| {
+        let is = |k: &&String| replica::world_model::plain(k) == plain;
+        kinds.keys().find(is).expect("a kind").clone()
+    };
+    let ground = draft.nodes[0].id;
+    for (node, kind, parent, slot) in [
+        (who, "test:walker", ground, None),
+        (id(7), "test:mug", who, Some(2)),
+    ] {
+        draft.nodes.push(Node {
+            id: node,
+            kind: full(kind),
+            parent: Some(parent),
+            slot,
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        });
+    }
+    let (held, rules) = replica::tree::Tree::load(&draft).expect("loads");
+    let (mut now, mut written) = (0, Vec::new());
+    while b.runner.controller.crossing(who).is_none() {
+        now += TICK;
+        b.step(now);
+    }
+    written.extend(climbs(&mut b, who, from.floor));
+    for _ in 0..30 {
+        now += TICK;
+        b.step(now);
+    }
+    assert!(climbs(&mut b, who, from.floor).is_empty(), "as written");
+    b.hands_in(&held, &rules);
+    while b.runner.controller.crossing(who).is_some() {
+        now += TICK;
+        b.step(now);
+        written.extend(climbs(&mut b, who, from.floor));
+    }
+    assert_eq!(written.len(), 2, "written again once: {written:?}");
+    let took = |c: &Climb, limb: &str| c.contacts.iter().any(|x| x.1 == limb && x.2.is_some());
+    assert!(took(&written[0], "souls:hand-right"));
+    assert!(!took(&written[1], "souls:hand-right"), "the full hand");
+    assert!(took(&written[1], "souls:hand-left"), "the free one");
+    assert!((written[1].end - written[0].end).abs() <= 2 * TICK);
 }
