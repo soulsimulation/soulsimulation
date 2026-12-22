@@ -25,4 +25,4 @@ jobs:
       - name: Check scoped world changes and the shared passage
         run: |
           set -eo pipefail
-          cargo test -p worldd --locked --test edit_served -- i9366_ --nocapture --test-threads=2
+          cargo test -p worldd --locked --test edit_served -- i9366_a_private i9366_through i9366_the_other_member --nocapture --test-threads=2

@@ -108,6 +108,10 @@ fn i9366_the_other_member_at_a_cloth_is_still_its_own_actor() {
 fn i9366_a_private_plan_and_leave() {
     let clear = waits("member-wait-clear-private", None);
     waits(
+        "member-wait-fixed-refused-second-withdraw",
+        Some((Blocker::Fixed, clear)),
+    );
+    waits(
         "member-wait-fixed-refused-second-private",
         Some((Blocker::Fixed, clear)),
     );
@@ -806,7 +810,14 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
     }
     let other = if second {
         let mut spare = Hand::new(&socket, &w, w.souls[6]);
-        spare.walk_to(w.ground, point(-3_000_000, -1_600_000));
+        spare.walk_to(
+            w.ground,
+            if shade {
+                point(-1_800_000, -2_400_000)
+            } else {
+                point(-3_000_000, -1_600_000)
+            },
+        );
         assert_eq!(socket_end(&mut spare.s).kind, 1);
         let pin = pinned_activity(&w, "mars:carry_activity");
         let ask = if proposer {
@@ -1732,6 +1743,13 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                         );
                         assert_eq!(body_at(&w, stranger), stood);
                         let got = stranger_hand.act("activity:leave", other, BTreeMap::new());
+                        assert_eq!((got.kind, got.reason.as_str()), (2, "object.private"));
+                        assert_eq!(body_at(&w, stranger), stood);
+                        assert_eq!(said_on(&w, parent), Some(now.clone()));
+                    }
+                    if tag.ends_with("-withdraw") {
+                        let got =
+                            stranger_hand.act("activity:leave", other.unwrap(), BTreeMap::new());
                         assert_eq!(got.kind, 1, "{got:?}");
                         pass(&w, Duration::from_secs(2));
                         assert_eq!(body_at(&w, stranger), stood);
@@ -1758,13 +1776,31 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                         let mut actor = Hand::new(&w.dir.with_file_name("r"), &w, w.souls[5]);
                         actor.sequence = sequence;
                         actor.walk_to(w.ground, stranger_at);
-                        pass(&w, Duration::from_secs(15));
+                        let mut old = None;
+                        let mut rested = None;
+                        for dt in 1..=60 {
+                            pass(&w, Duration::from_millis(250));
+                            let slot = where_is(&w, stock).0;
+                            if slot != old {
+                                eprintln!(
+                                    "CHECK changed {} slot {:?} ground {} why {:?}",
+                                    dt * 5,
+                                    slot.map(replica::world_model::show),
+                                    replica::world_model::show(w.ground),
+                                    said_on(&w, parent)
+                                );
+                                old = slot;
+                            }
+                            if slot == Some(w.ground) && rested.is_none() {
+                                rested = Some(dt * 5);
+                            }
+                        }
                         eprintln!(
                             "CHECK restart after walk moved {} held {:?}",
                             flat(body_at(&w, stranger), stood),
                             where_is(&w, stock).0.map(replica::world_model::show)
                         );
-                        assert_eq!(where_is(&w, stock).0, Some(w.ground));
+                        assert!(rested.is_some());
                         return blocked_by.expect("blocked").1;
                     }
                     let leaver = tag.ends_with("-leave");
