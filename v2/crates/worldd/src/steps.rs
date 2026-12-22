@@ -3732,6 +3732,11 @@ impl Engine {
                         .map(at)
                         .find(|p| !clear(at(0)) && clear(*p) && reaches(p))
                         .unwrap_or(at(0));
+                    let point = std::env::var("TRIAL_SIDE")
+                        .ok()
+                        .and_then(|v| v.parse::<i64>().ok())
+                        .map(at)
+                        .unwrap_or(point);
                     check_delta(feet, point)?;
                     let face =
                         sim::activity::carry::yaw_toward([center.x - point.x, center.z - point.z])?;

@@ -2793,7 +2793,11 @@ fn way_out(
         // A planned way out (more than one leg, or held off its carriers' middle) has not yet run on a served world:
         // until it has (#9169) it is taken only where the world refuses; elsewhere the part goes straight, as before,
         // and the world says so.
-        Ok(way) if (way.legs.len() > 1 || way.held) && !crate::assembly::way_refuses() => {
+        Ok(way)
+            if (way.legs.len() > 1 || way.held)
+                && !joined_take
+                && !crate::assembly::way_refuses() =>
+        {
             let words = match way.held {
                 true => {
                     "goes straight: its way out held off its carriers' middle is not taken here"
@@ -5859,7 +5863,7 @@ impl Engine {
                                 // #9169: where the world refuses a part with no clear way, its carriers are
                                 // judged where they stand, hands on the part before it moves: nobody is stepped
                                 // anywhere first.
-                                Ok(_) if crate::assembly::way_refuses() => (f, k),
+                                Ok(_) if joined_take || crate::assembly::way_refuses() => (f, k),
                                 Ok((t, _)) => {
                                     let (len, (dx, dz)) =
                                         (apart(f, k).max(1), (f.x - k.x, f.z - k.z));
@@ -6205,6 +6209,7 @@ impl Engine {
                         };
                         if joined_take {
                             let mut at = check.from;
+                            eprintln!("LATERAL from {:?} through {:?}", at, way.legs);
                             for &to in &way.legs {
                                 if !reach_leg(&check.carriers, original, stride, at, to) {
                                     return Err(crate::assembly::way_blocked(None, format!("{} needs a stance that keeps every grip in reach; next: carry leave {}",show(part),show(activity))).refusal);
