@@ -1132,6 +1132,18 @@ fn run(name: &'static str, tag: &str, v: Variant) {
             .push(format!("{} of {joints} joints", row.joints.0));
     }
 
+    if tag == "i9172" {
+        let (&id, _) = staged
+            .iter()
+            .find(|(_, label)| label.contains("cloth"))
+            .expect("cloth");
+        let (&crew, _) = crews
+            .iter()
+            .find(|(_, label)| label.contains("cloth"))
+            .expect("crew");
+        measure_grips(&w, id, crew);
+    }
+
     // Everybody still in leaves; the one who left on the way was answered by now.
     let last_in: Vec<usize> = (0..6)
         .filter(|k| *k != 4 && Some(*k) != leaver && (*k < 4 || leaver.is_some()))
@@ -1224,4 +1236,153 @@ fn run(name: &'static str, tag: &str, v: Variant) {
         ));
     }
     assert!(row.faults.is_empty(), "{name}: {}", row.faults.join("; "));
+}
+
+fn measure_grips(w: &Seeded, beam: Id, crew: Id) {
+    use replica::world_model::show;
+    let mut axes = Vec::new();
+    use replica::effects::{Body, Change, TransferRec};
+    use sim::activity::carry::grips::{GRIPS, Holds};
+    let mut rest = BTreeMap::new();
+    let mut moves = BTreeMap::new();
+    let mut slots = BTreeMap::new();
+    let mut grips = BTreeMap::new();
+    for p in logged_all(w) {
+        if let (Some(Value::Uint(tick)), Some(Value::Array(rows))) =
+            (p.rest.get(&answers::TICK), p.rest.get(&answers::BODIES))
+        {
+            for (id, pose, _) in rows.iter().filter_map(worldd::bodies::read_row) {
+                rest.insert((*tick as i64, id), pose);
+            }
+        }
+        for e in &p.effects {
+            let tick = e.envelope.at / 50_000;
+            for ev in e
+                .events
+                .iter()
+                .flatten()
+                .filter(|ev| ev.name.as_str() == GRIPS)
+            {
+                if let Some(h) = Holds::read(&Value::Map(ev.fields.clone()))
+                    && h.load == beam
+                    && h.since >= 0
+                {
+                    grips.insert(tick, h);
+                }
+            }
+            match &e.body {
+                Body::Changes(cs) => {
+                    for c in cs {
+                        match &c.change {
+                            Change::Motion(m) if m.node == crew => {
+                                moves.insert(tick, m.pose);
+                            }
+                            Change::Reparent { node, pose, .. } if *node == beam => {
+                                slots.insert(tick, *pose);
+                            }
+                            _ => (),
+                        }
+                    }
+                }
+                Body::Transfer(TransferRec::Leave { node, pose, .. }) if *node == beam => {
+                    slots.insert(tick, *pose);
+                }
+                _ => (),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    let mut count = 0;
+    let mut prev = BTreeMap::new();
+    for (tick, slot) in &slots {
+        println!(
+            "slot {tick} {} {:?} {:?} {:?}",
+            show(slot.frame.node),
+            slot.frame.slot,
+            slot.position,
+            slot.orientation
+        );
+    }
+    for (tick, h) in &grips {
+        println!(
+            "holds {tick} {} {:?}",
+            h.phase,
+            h.holds
+                .iter()
+                .map(|k| (show(k.body), k.grip.clone(), k.at))
+                .collect::<Vec<_>>()
+        );
+    }
+    for (tick, node) in moves {
+        let Some((_, slot)) = slots.range(..=tick).next_back() else {
+            continue;
+        };
+        if slot.frame.node != crew || slot.frame.slot.is_none() {
+            continue;
+        }
+        let Some((_, h)) = grips.range(..=tick).next_back() else {
+            continue;
+        };
+        let axis = node
+            .orientation
+            .rotate(slot.orientation.rotate(Vec3::new(1_000_000, 0, 0)).unwrap())
+            .unwrap();
+        axes.push((tick, axis));
+        for hold in &h.holds {
+            let id = hold.body;
+            let Some(feet) = rest.get(&(tick, id)) else {
+                continue;
+            };
+            let point = slot
+                .position
+                .plus(slot.orientation.rotate(hold.at).unwrap())
+                .unwrap();
+            let target = node
+                .position
+                .plus(node.orientation.rotate(point).unwrap())
+                .unwrap();
+            let rel = target.minus(feet.position).unwrap();
+            let face = feet.orientation.rotate(Vec3::new(1_000_000, 0, 0)).unwrap();
+            let dot = face.x * rel.x + face.z * rel.z;
+            if let Some((t, p, q, r)) = prev.insert(id, (tick, feet.position, face, target))
+                && t == tick - 1
+                && p == feet.position
+                && r == target
+                && q.x * face.x + q.z * face.z < 0
+                && dot < 0
+            {
+                out.push((tick, show(id)));
+            }
+            if dot < 0 {
+                println!(
+                    "tick9319 {tick} {} {} {} feet {},{} face {},{} target {},{},{} dot {dot}",
+                    show(id),
+                    h.phase,
+                    hold.grip,
+                    feet.position.x,
+                    feet.position.z,
+                    face.x,
+                    face.z,
+                    target.x,
+                    target.y,
+                    target.z
+                );
+            }
+            count += 1;
+        }
+    }
+    let first = axes.first().unwrap().1;
+    let last = axes.last().unwrap().1;
+    println!(
+        "cloth {} held poses {:?} to {:?}, {count} body updates",
+        axes.len(),
+        first,
+        last
+    );
+    assert!(first.x * last.x + first.z * last.z < 0, "real turn");
+    assert!(count > 30, "{count} measurements");
+    assert!(
+        out.is_empty(),
+        "faces away from unchanged grip at fixed feet {out:?}"
+    );
 }
