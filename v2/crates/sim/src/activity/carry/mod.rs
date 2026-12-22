@@ -3436,6 +3436,37 @@ impl Carry {
         Ok(0)
     }
 
+    /// A box bearing both ends of a level slide bears the whole way. For
+    /// fixed heading the translations where two convex footprints overlap
+    /// form a convex set. Two different supports could leave a gap. A tilted
+    /// load's bounding box cannot prove contact with the material itself.
+    pub fn bears_while_sliding(&self, fixed: &Fixed) -> R<bool> {
+        let Some(h) = self.hoist else {
+            return Ok(false);
+        };
+        let Some(floor) = h.clock.ground else {
+            return Ok(false);
+        };
+        if h.at.1 != h.to.1 || h.at.0.y != h.to.0.y {
+            return Ok(false);
+        }
+        let (Some(start), Some(end)) = (
+            level_outline(&self.load, h.at)?,
+            level_outline(&self.load, h.to)?,
+        ) else {
+            return Ok(false);
+        };
+        let fixed = fixed.seen_from(floor);
+        let low = h.at.0.y + self.load.above - floor - self.load.half.y;
+        Ok(fixed.near(bounds(&start)).into_iter().any(|k| {
+            let [lo, hi] = fixed.heights[k];
+            lo < hi
+                && hi.abs_diff(low) <= RESTS_ON as u64
+                && overlap(&start, &fixed.quads[k])
+                && overlap(&end, &fixed.quads[k])
+        }))
+    }
+
     /// The correction in height required by the solids now under a
     /// lowering. Never choose a new place. Zero authorizes the existing
     /// track, including its final transfer. Tilted recovery retains its
