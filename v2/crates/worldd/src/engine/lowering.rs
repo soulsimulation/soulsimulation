@@ -10,7 +10,7 @@ use sim::edit::safety::Who;
 pub(super) struct OffsetHolder {
     hand: crate::assembly::Carrier,
     start: (Vec3, Quat),
-    relative: [Vec3; 2],
+    pub(super) relative: [Vec3; 2],
 }
 
 impl Engine {

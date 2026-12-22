@@ -6840,6 +6840,9 @@ impl Engine {
         } else {
             replica::edit::BURIES
         };
+        static N: std::sync::atomic::AtomicUsize=std::sync::atomic::AtomicUsize::new(0);
+        let dbg=N.fetch_add(1,std::sync::atomic::Ordering::Relaxed)<4;
+        if dbg { eprintln!("DEBUG9355 {:?} why={why} from={from:?} in={:?} borne={borne} half={:?} feet={:?}",by.0,in_way.iter().map(|b|b.counter()).collect::<Vec<_>>(),carry.load.half,c.ids().map(|id|(id.counter(),c.body(id).unwrap().pose.position)).collect::<Vec<_>>());}
         let named_places = places;
         let mut places: Vec<Option<[i64; 2]>> = Vec::new();
         if in_way.is_empty() && borne {
@@ -6875,8 +6878,10 @@ impl Engine {
                         .clear_asides(here, &f, bodies, rests, PROBE_PLACES)
                         .ok();
                 };
+                if dbg {eprintln!("DEBUG9355 hand {:?} start={start:?}",h.holds[0].body.counter());}
                 checked_offset = true;
                 let holder = self.offset_holder(tree, c, &carry, &h, start)?;
+                if dbg {eprintln!("DEBUG9355 rel={:?}",holder.relative);}
                 let check = |d: [i64; 2], q: &sim::activity::carry::Quad, band: [i64; 2]| {
                     holder.leg([0, 0], d)
                         && holder.can_lower(d, band[0] + carry.load.rest - carry.load.above)
@@ -6911,6 +6916,7 @@ impl Engine {
                     .ok()
             })
             .unwrap_or_default();
+        if dbg {eprintln!("DEBUG9355 choices={asides:?} bends={bends:?}");}
         places.extend(asides.into_iter().map(Some));
         let now = by.0;
         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();
@@ -6920,7 +6926,9 @@ impl Engine {
             carry.bend = place.and_then(|d| bends.get(&d).copied());
             if checked_offset && place.is_some() {
                 let mut plan = carry.planning_copy();
-                if !matches!(plan.release(tree, now, ground, here, why), Ok(Some(_)))
+                let released=matches!(plan.release(tree, now, ground, here, why), Ok(Some(_)));
+                if dbg {eprintln!("DEBUG9355 place={place:?} released={released} descent={} offset={}",self.physical_descent_clear(tree,&plan,c,now,0).is_ok(),carry_room::offset_free(tree,c,&plan,&carry_room::places_at(tree,c,Some(&*points),now)));}
+                if !released
                     // At this point one grip can still be leaving. Check
                     // the planned landing for the remaining assignment.
                     || self.physical_descent_clear(tree, &plan, c, now, 0).is_err()

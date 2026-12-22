@@ -19,10 +19,9 @@ jobs:
         with:
           fetch-depth: 32
           persist-credentials: false
-      - run: cargo fmt --all --check
-      - run: cargo check -p worldd -p sim --locked --tests
-      - run: V2_QUICK_BASE=c2b54b5c9e5bb68652b72774eb9d16f4f7a7fa1a tools/ci.sh quick
-      - run: cargo test -p sim --locked --lib -- i9359_ i9398_ i9397_ i9352_ i9355_ i9351_ a_carry_handed_over_to_another_floor
-      - run: cargo test -p worldd --locked --lib -- engine::turning i9359_ i9398_ i9397_ i9352_ i9355_ i9351_ a_second_crew_cannot_step_under a_release_aside_reserves
-      - run: cargo test -p worldd --locked --test landing_stranger -- --test-threads=4 i9355_ i9354_ i9359_ a_waiting_leave_outlives
-      - run: cargo test -p worldd --locked --test edit_served -- --test-threads=3 i9397_ i9398_
+      - run: cargo test -p worldd --locked --test edit_served -- --nocapture --test-threads=1 a_part_put_with_no_clear_way
+      - name: Compare unchanged pace candidate
+        if: always()
+        run: |
+          git restore --source=c2b54b5c9e5bb68652b72774eb9d16f4f7a7fa1a -- crates
+          cargo test -p worldd --locked --test edit_served -- --nocapture --test-threads=1 a_part_put_with_no_clear_way

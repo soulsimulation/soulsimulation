@@ -211,7 +211,7 @@ impl TestClock {
         let from = self.tick;
         while !self.answered.contains(&key) {
             assert!(
-                self.tick - from < ANSWER_MOST_TICKS,
+                self.tick - from < ANSWER_MOST_TICKS.min(400),
                 "intent {seq} of {soul:?} unanswered after {} ticks",
                 self.tick - from
             );
@@ -507,7 +507,7 @@ fn serve_store(w: &Seeded, socket: &Path, store: Option<&str>, envs: &[(&str, &s
                 if l.starts_with("worldd: no clear way") {
                     println!("served: {l}");
                 }
-                if l.starts_with("worldd: k18d-edit-stage ")
+                if l.starts_with("DEBUG9355") || l.starts_with("worldd: k18d-edit-stage ")
                     || l.starts_with("worldd: the public stream ")
                     || std::env::var_os("SERVED_ECHO").is_some()
                 {
