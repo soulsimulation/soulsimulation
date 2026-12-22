@@ -28,7 +28,7 @@ use super::trail::trailing;
 use super::turn::{Ends, GREED, Lattice, MARGIN, STEP, State, off_segment, turn_from};
 use super::{
     Fixed, Load, Quad, R, SWEEP_STEP, bounds, depth_in, len, outline, outline_at, refuse, scale,
-    way, yaw_toward,
+    way_for, yaw_toward,
 };
 use crate::ground::scene::Xz;
 use crate::ground::{BODY_HIGH, BODY_LOW, CUT_ROOM};
@@ -507,12 +507,28 @@ impl<'a> Room<'a> {
         Ok(still.copied().collect())
     }
 
+    fn level(&self, a: Ends, b: Ends) -> bool {
+        let line = |e: Ends| [e.0[0] - e.1[0], e.0[1] - e.1[1]];
+        line(a) == line(b)
+            && self
+                .ask
+                .held
+                .is_none_or(|(d, t)| d.y == 0 && matches!(t.parts(), [_, 0, _, 0]))
+    }
+
     /// Whether the load may go from `a` to `b`: clear of every box but those it is still in from where it began, and no
     /// deeper in those.
     fn load_goes(&self, a: Ends, b: Ends) -> R<()> {
         let began = self.still_in(a)?;
         let but: Vec<Quad> = began.iter().map(|(f, _)| *f).collect();
-        way(self.fixed, &self.ask.load, self.node(a), self.node(b), &but)?;
+        way_for(
+            self.fixed,
+            &self.ask.load,
+            self.node(a),
+            self.node(b),
+            &but,
+            self.level(a, b),
+        )?;
         let at = self.pose(b)?;
         for (f, was) in &began {
             if depth_in(self.fixed, &self.ask.load, at, f)? > *was {
@@ -527,12 +543,13 @@ impl<'a> Room<'a> {
 
     /// Whether the crew may go from `a` to `b`, a piece at most [`PIECE`] long.
     fn goes(&self, a: Ends, b: Ends) -> bool {
-        way(
+        way_for(
             self.fixed,
             &self.fat,
             self.node(a),
             self.node(b),
             &self.near,
+            self.level(a, b),
         )
         .is_ok()
             && self.load_goes(a, b).is_ok()

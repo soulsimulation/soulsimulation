@@ -5378,3 +5378,102 @@ fn i9342_material_crossing_a_cell_edge_keeps_its_order_and_floor() {
         here
     );
 }
+
+#[test]
+fn askew_straight_step() {
+    use super::{
+        Fixed, Hoist, Load, Phase,
+        room::{Ask, walk_clear},
+    };
+    let pin = |x, z| {
+        [
+            [x - 100, z - 100],
+            [x + 100, z - 100],
+            [x + 100, z + 100],
+            [x - 100, z + 100],
+        ]
+    };
+    let m = 1_000_000;
+    let load = Load {
+        half: Vec3::new(m, 20_000, 1000),
+        turn: Quat::from_yaw_mdeg(45_000).unwrap(),
+        ..Load::board()
+    };
+    let front = Vec3::new(m, 0, 96_000);
+    let back = Vec3::new(-m, 0, 96_000);
+    let new = |held| {
+        let mut c = retake_carry();
+        c.load = load;
+        c.span = 2 * m;
+        c.held = held;
+        let (p, q) = c.node_at(Vec3::new(m, 0, 0), Vec3::new(-m, 0, 0)).unwrap();
+        c.track.push((0, p, q));
+        c.began_in = Some(vec![]);
+        c
+    };
+    let ask = Ask {
+        load,
+        span: 2 * m,
+        held: None,
+        sides: vec![],
+        radius: 280000,
+        from: ([m, 0], [-m, 0]),
+        to: ([m, 96000], [-m, 96000]),
+        began: Some(vec![]),
+        standing: vec![],
+        seated: vec![],
+        ahead: 140000,
+        pace: 1400000,
+    };
+    let empty = pin(600000, 770000);
+    let fixed = Fixed::new(vec![empty]);
+    assert!(super::way(&fixed, &load, ask.from, ask.to, &[]).is_err());
+    assert!(walk_clear(&ask, &fixed));
+    new(None).stage(1, front, back, &fixed).unwrap();
+    for z in [700000, 748000, 796000] {
+        let blocked = Fixed::new(vec![empty, pin(-700000, z)]);
+        assert_eq!(
+            new(None).stage(1, front, back, &blocked).unwrap_err().name,
+            "carry-load-blocked"
+        );
+    }
+    let off = Some((Vec3::new(0, 0, 30000), Quat::from_yaw_mdeg(90000).unwrap()));
+    new(off).stage(1, front, back, &fixed).unwrap();
+    let struck = Fixed::new(vec![pin(650000, 770000)]);
+    assert_eq!(
+        new(off).stage(1, front, back, &struck).unwrap_err().name,
+        "carry-load-blocked"
+    );
+    let mut lift = new(None);
+    let node = lift.node_at(front, back).unwrap();
+    let start = (Vec3::new(0, 300000, 0), Quat::IDENTITY);
+    lift.hoist = Some(Hoist {
+        clock: Default::default(),
+        phase: Phase::Lift,
+        t0: 0,
+        t1: 20,
+        from: start,
+        to: node,
+        at: start,
+        rest: (lift.ground, start.0, start.1),
+        by: None,
+        transfer: None,
+        floor: 0,
+    });
+    assert_eq!(
+        lift.stage(1, front, back, &fixed).unwrap_err().name,
+        "carry-load-blocked"
+    );
+    let mut rising = new(None);
+    rising.track[0].1.y -= 100;
+    assert_eq!(
+        rising.stage(1, front, back, &fixed).unwrap_err().name,
+        "carry-load-blocked"
+    );
+    let mut turning = new(None);
+    turning.track[0].2 = Quat::from_yaw_mdeg(100).unwrap();
+    assert_eq!(
+        turning.stage(1, front, back, &fixed).unwrap_err().name,
+        "carry-load-blocked"
+    );
+}

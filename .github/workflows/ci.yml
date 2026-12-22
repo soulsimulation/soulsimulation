@@ -26,11 +26,14 @@ jobs:
         run: |
           set -eo pipefail
           rc=0
-          echo "TRIAL padded"
-          cargo test --release --locked -p sim --test held_askew -- every_new_clearance uncertain_sweeps across_the_yaw_wrap an_earlier_interval nearly_coincident --nocapture --test-threads=1 || rc=1
+          echo "TRIAL level"
+          cargo test --release --locked -p sim --lib -- askew_straight_step retake:: --nocapture --test-threads=1 || rc=1
+          cargo test --release --locked -p sim --test room_way -- --nocapture --test-threads=1 || rc=1
+          export SERVED_ECHO=1
+          echo "TRIAL trellis"
           cargo test --release --locked -p worldd --test edit_served -- carry_round trellis_after_four --include-ignored --nocapture --test-threads=1 || rc=1
-          for turn in 1 3; do
-            echo "TRIAL padded stock $turn"
+          for turn in 0 1 3; do
+            echo "TRIAL level stock $turn"
             TURN=$turn cargo test --release --locked -p worldd --test edit_served -- variant_4_the_stock --ignored --nocapture --test-threads=1 || rc=1
           done
           exit "$rc"
