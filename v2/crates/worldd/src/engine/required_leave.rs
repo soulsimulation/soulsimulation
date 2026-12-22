@@ -132,6 +132,26 @@ impl Engine {
         self.departures.waiting.keys().copied()
     }
 
+    /// What a required carrier is told when its request to leave runs
+    /// out while it waits: only what the tree shows at that moment. It is
+    /// a refusal, never a departure. None leaves the plain expiry.
+    pub(crate) fn departure_expired(&self, t: &Tree, id: Id) -> Option<Refusal> {
+        let w = self.departures.waiting.get(&id)?;
+        if self.follower_join(t, w.body, w.soul) != Some((w.crew, w.join)) {
+            return None;
+        }
+        let holds = sim::slots::hands::on_load(t, w.body)
+            .is_some_and(|on| (on.activity, on.load) == (w.crew, w.load));
+        let detail = match (holds, self.leave_said.get(&id)) {
+            (true, Some(why)) => format!(
+                "you are still in the crew and still hold its part: it could not be put down in time ({why}). Nothing was let go. Ask to leave again to keep waiting"
+            ),
+            (true, None) => "you are still in the crew and still hold its part: it was not put down in time. Nothing was let go. Ask to leave again to keep waiting".to_owned(),
+            (false, _) => "you are still in the crew: your request to leave ran out before it was done. Ask to leave again".to_owned(),
+        };
+        Some(refusal("intent.expired", detail))
+    }
+
     pub(crate) fn departure_notices(&mut self, now: Micros, interval: Micros) -> Vec<Id> {
         let mut due = Vec::new();
         for (&id, w) in &mut self.departures.waiting {

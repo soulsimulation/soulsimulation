@@ -152,6 +152,16 @@ pub(super) fn leave_wire(hand: &mut Hand, parent: Id, expiry: i64, cancel: bool)
     clock_sent(&hand.s, hand.clock.as_ref(), hand.soul, hand.sequence);
 }
 
+/// The same on a timber shade: no rule of it is the deck's.
+#[test]
+fn i9356_a_blocked_departure_on_a_shade_expires_or_cancels_without_surrendering_a_hand() {
+    let clear = waits("shade-wait-clear-departure", None);
+    waits(
+        "shade-wait-fixed-refused-stopped-leave",
+        Some((Blocker::Fixed, clear)),
+    );
+}
+
 #[test]
 fn i9373_a_private_build_keeps_its_leave_until_the_load_can_rest() {
     let clear = waits("member-wait-clear-private", None);
@@ -2192,6 +2202,11 @@ pub(super) fn waits(tag: &str, blocked_by: Option<(Blocker, Way)>) -> Way {
                                 } else {
                                     "intent.expired"
                                 }
+                            );
+                            // The refusal at expiry says what is still true of the one who asked.
+                            assert!(
+                                cancel || end.detail.contains("still hold its part"),
+                                "{end:?}"
                             );
                             assert_eq!(world_tick(&w), start + 240);
                             assert!(pending().is_empty());

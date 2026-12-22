@@ -11028,11 +11028,17 @@ impl Clock {
                 .pending_departures()
                 .filter_map(|id| {
                     let o = self.open.get(&id)?;
-                    expired(o.expiry, now).then_some((id, o.actor, o.sequence))
+                    expired(o.expiry, now).then(|| {
+                        let why = e.departure_expired(self.replica.tree(), id);
+                        (id, o.actor, o.sequence, why)
+                    })
                 })
                 .collect();
-            for (id, actor, sequence) in expired_leaves {
-                self.end(id, |c| c.refusal(actor, sequence, "intent.expired"));
+            for (id, actor, sequence, why) in expired_leaves {
+                self.end(id, |c| match &why {
+                    Some(r) => c.refused(actor, sequence, r),
+                    None => c.refusal(actor, sequence, "intent.expired"),
+                });
             }
         }
         // 1. Due timers: acts whose deadline passed. A walk going for one stops in this tick and its end is written
