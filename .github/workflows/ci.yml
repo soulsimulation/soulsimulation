@@ -24,5 +24,5 @@ jobs:
           cargo test -p sim --locked --lib -- --nocapture i9355_ i9351_ a_carry_handed_over_to_another_floor || status=$?
           cargo test -p worldd --locked --lib -- --nocapture i9355_ i9351_ a_second_crew_cannot_step_under a_release_aside_reserves || status=$?
           CUT=1 timeout 250s cargo test -p worldd --locked --test landing_stranger -- --exact --nocapture i9355_crate_gone || status=$?
-          timeout 300s cargo test -p worldd --locked --test landing_stranger -- --test-threads=4 --nocapture i9355_ i9354_ a_waiting_leave_outlives_its_deadline_and_a_restart_and_is_answered_once || status=$?
+          timeout 300s cargo test -p worldd --locked --test landing_stranger -- --test-threads=5 --nocapture i9355_ i9354_ a_waiting_leave_outlives_its_deadline_and_a_restart_and_is_answered_once || status=$?
           exit "$status"

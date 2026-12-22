@@ -2420,6 +2420,8 @@ fn rail_under(body: Vec3, at: Vec3) -> bool {
 fn audit_rows(w: &Seeded, crew: Id, before: usize, tag: &str, feet: &BTreeMap<Id, Vec3>) {
     let (live, _) = served_copy(w);
     let mut copy = replica::apply::Replica::start(live.header().stored()).unwrap();
+    let catalogue=std::fs::read_to_string(w.dir.join("bodies.json")).ok().map(|text|skills::wear::Catalogue::read(&text).unwrap());
+    let mut first=true;
     let mut current = feet.clone();
     let stranger = body_of(w, w.souls[2]);
     for (idx, part) in logged(w).into_iter().enumerate() {
@@ -2472,6 +2474,21 @@ fn audit_rows(w: &Seeded, crew: Id, before: usize, tag: &str, feet: &BTreeMap<Id
         };
         let h = worldd::engine::holds_on(t, crew);
         let Some(g) = h else { continue };
+        let part=t.handle(g.load).unwrap();
+        let x=sim::ground::scene::xform_to(t,part,t.handle(w.ground).unwrap()).or_else(|_|carried_pose(t,g.load,w.ground)).unwrap();
+        let solids=replica::kinds::solid::now(t.node(part).unwrap().fields(),x.pos,x.rot).unwrap();
+        assert!(!solids.is_empty());
+        for (id,f) in &current{
+            let Some(person)=t.handle(*id).and_then(|x|t.node(x)) else{continue};
+            let b=catalogue.as_ref().map(|c|c.build_of(person.fields().get(&skills::wear::BODY)).unwrap()).unwrap_or(skills::wear::DEFAULT);
+            for row in &solids{
+                let contact=sim::ground::scene::within(&row.ring,[f.x,f.z],b.size.radius_mm()*1000);
+                let clear=row.y0-f.y-b.height_mm*1000;
+                if first || g.phase=="souls:released" || (contact && clear<0){println!("BODYCHECK {tag} {idx} {} {} {} {} {} {} {} {} {contact}",id.counter(),b.size.radius_mm(),b.height_mm,f.x,f.z,row.y0,row.y1,clear);}
+                assert!(!(contact && clear<0 && row.y1>f.y));
+            }
+        }
+        first=false;
         let members = replica::activity::Node::from_fields(n.fields())
             .unwrap()
             .members;
@@ -3775,4 +3792,65 @@ fn interrupted_offset(c: &mut Case, crew: Id, first: usize, feet: &BTreeMap<Id, 
         assert_eq!(slot.position, goal);
     }
     assert!(failed.is_empty(), "not released {failed:?}");
+}
+
+fn carried_pose(
+    tree: &replica::tree::Tree,
+    load: Id,
+    ground: Id,
+) -> Result<sim::ground::scene::Xform, String> {
+    let node = tree
+        .handle(load)
+        .and_then(|h| tree.node(h))
+        .ok_or("missing load")?;
+    let parent = node
+        .parent()
+        .and_then(|p| tree.handle(p))
+        .ok_or("missing rider parent")?;
+    let slot = node.slot().ok_or("missing rider slot")?;
+    let local = node.place().ok_or("missing rider pose")?;
+    let Value::Array(rows) = tree
+        .node(parent)
+        .ok_or("missing rider parent")?
+        .fields()
+        .get(&replica::activity::F_RIDES)
+        .ok_or("missing rider points")?
+    else {
+        return Err("malformed rider points".into());
+    };
+    let mm = |v: &Value| -> Result<i64, String> {
+        let n = match v {
+            Value::Uint(n) => i64::try_from(*n).ok(),
+            Value::Nint(n) => i64::try_from(*n)
+                .ok()
+                .and_then(|n| n.checked_neg()?.checked_sub(1)),
+            _ => None,
+        };
+        n.and_then(|n| n.checked_mul(1000))
+            .ok_or_else(|| "invalid rider coordinate".into())
+    };
+    let mut offset = None;
+    for row in rows {
+        let Value::Array(row) = row else {
+            return Err("malformed rider row".into());
+        };
+        let [Value::Uint(n), x, y, z] = row.as_slice() else {
+            return Err("malformed rider row".into());
+        };
+        let point = Vec3::new(mm(x)?, mm(y)?, mm(z)?);
+        if *n == slot && offset.replace(point).is_some() {
+            return Err("duplicate rider slot".into());
+        }
+    }
+    let offset = offset.ok_or("missing rider slot point")?;
+    let frame =
+        sim::ground::scene::xform_to(tree, parent, tree.handle(ground).ok_or("missing ground")?)?;
+    let local_pos = offset.plus(local.position).map_err(|e| format!("{e:?}"))?;
+    Ok(sim::ground::scene::Xform {
+        pos: frame.point(local_pos)?,
+        rot: frame
+            .rot
+            .then(local.orientation)
+            .map_err(|e| format!("{e:?}"))?,
+    })
 }
