@@ -1,8 +1,9 @@
 //! The climb a body on a ladder link is published with (#5563): a move record (`souls:climb`) with its line of holds
 //! and each limb's contacts ([`sim::links::climb`]), as a climb into a place has. Written the tick the body steps onto
 //! the ladder, for the whole way, since the world carries it at one speed. Written again only when that turns out
-//! otherwise: it is held up (its hands and feet stay on the rungs they are on), it goes on, or it leaves the ladder
-//! before it lands (a record with the same start, cut short, every limb let go).
+//! otherwise: it is held up (its hands and feet stay on the rungs they are on), it goes on, a hand of its fills or
+//! empties (a hand with a thing in it holds no rung, #9282), or it leaves the ladder before it lands (a record with the
+//! same start, cut short, every limb let go).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,6 +34,8 @@ struct Written {
     speed: Option<i64>,
     /// Where it was last.
     at: Vec3,
+    /// The hands it climbs with.
+    hands: Vec<Name>,
 }
 
 /// Each body on a ladder link, with its climb as last written.
@@ -72,27 +75,29 @@ impl Climbs {
             };
             let at = m.pose.position;
             let here = climb.along(at);
+            let hands = c.climbing_hands(body);
             let speed = match self.0.get_mut(&body) {
                 None => Some(speed),
                 Some(w) => {
                     let moved = std::mem::replace(&mut w.at, at) != at;
                     let way = |us: Micros| i128::from(speed) * i128::from(us) / 1_000_000;
                     let off = || i128::from(here - w.from) - way(now - w.record.start);
+                    let same = w.hands == hands;
                     match w.speed {
                         // Held up short of its landing.
                         Some(_) if !moved && now < w.record.contact_at() => None,
                         // Where the record has it.
-                        Some(_) if !moved || off().abs() <= way(OFF * runner.tick) => continue,
-                        None if !moved => continue,
+                        Some(_) if same && (!moved || off().abs() <= way(OFF * runner.tick)) => {
+                            continue;
+                        }
+                        None if !moved && same => continue,
+                        None if !moved => None,
                         _ => Some(speed),
                     }
                 }
             };
             let reach = HandReach::of(c.build(body).unwrap_or(STANDARD_BUILD));
-            let (legs, hands) = (
-                c.limbs(body, Class::Locomotion),
-                c.limbs(body, Class::Manipulator),
-            );
+            let legs = c.limbs(body, Class::Locomotion);
             let holds = climb.contacts(m.pose.frame.node, at, speed, reach, &legs, &hands, now);
             let (Some(holds), Some(name), Some(contact)) =
                 (holds, Name::new(Kind::Ladder.move_name()), Name::new(RUNGS))
@@ -104,7 +109,7 @@ impl Climbs {
                 body,
                 name,
                 revision: 1,
-                limbs: legs.into_iter().chain(hands).collect(),
+                limbs: legs.into_iter().chain(hands.iter().cloned()).collect(),
                 target: link,
                 contact,
                 start: now,
@@ -120,6 +125,7 @@ impl Climbs {
                 from: here,
                 speed,
                 at,
+                hands,
             };
             self.0.insert(body, w);
         }

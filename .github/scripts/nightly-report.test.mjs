@@ -1,6 +1,7 @@
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
-import { failedTests, body, builds, lastRed, night, nightsBody, redJobs, rowsIn } from './nightly-report.mjs';
+import { failedTests, body, builds, lastRed, night, nightsBody, redJobs, rowsIn, keepNights, scheduled } from './nightly-report.mjs';
 
 test('failed tests are read from cargo, node TAP and node spec lines, once each', () => {
   const log = [
@@ -68,29 +69,171 @@ test('#6503: a red run\'s comment carries the rows its job printed, the failed o
   assert.doesNotMatch(text, /web-0:\n/);
 });
 
+// Offline logs, including all builds named by member_variants.rs. The angle row is from run 50900017767.
+const bay = ['join order', 'fourth a minute late', 'join from 15 m', 'stock from the plan', 'stock 0.3 m off',
+  'one leaves, a fifth joins', 'bystander', 'a stranger by the way', 'stock 0.2 m off',
+  'stock 0.2 m off, a quarter round', 'stock 0.2 m off, half round', 'stock 0.2 m off, three quarters round',
+  'stock 0.3 m off, half round', 'bay turned by 37 degrees', 'somebody walks into the way', 'somebody just beyond the place'];
+const shade = ['the shade', 'the shade, its cloth behind it', 'the shade, stock from the plan',
+  'shade turned by 37 degrees', 'the shade, one leaves, a fifth joins', 'the shade, somebody in the way'];
+const engine = { id: 1, name: 'v2-worldd-nightly', conclusion: 'success', rows: [
+  '| build | plan | places | joints | leaves | longest unexplained stop | ticks with a body over loose stock | world time | result |',
+  '|---|---|---|---|---|---|---|---|---|',
+  ...bay.map(name => `| ${name} | mars:deck_single | 13/13 | 24/24 | 4/4 | 2.9 s | 45 | 211 s | pass |`),
+  ...shade.map(name => `| ${name} | mars:shade_site | 5/5 | 6/6 | 4/4 | 2.6 s | 361 | 36 s | pass |`),
+  '| gap 5453 one beam is taken down | - | - | - | - | - | - | not run | **NOT PROVED**, fails for #5453 |',
+] };
+const clients = { id: 2, name: 'client-builds', conclusion: 'success', rows: [
+  ...[1, 2, 3, 4, 5].map(i => `| mars:deck_single | ${i} | 13 | 24 | 4 | 214 s | 0 | together.too-far 3 | pass |`),
+  '| mars:shade_site | 1 | 5 | 6 | 4 | 42 s | 0 | 0 | pass |',
+] };
+const say = (old, day, run = day, jobs = [engine, clients], attempt = 1) => {
+  const rows = builds(jobs);
+  return nightsBody({ old, rows, now: night({ rows, run, attempt, url: `u${run}`, sha: '0123456789ab', date: `2026-12-${day}` }) });
+};
+
 test('#6503: the bay nights: every build of both jobs in one table, and the clean nights in a row', () => {
-  const engine = result => ['| build | plan | places | joints | leaves | longest unexplained stop | ticks with a body over loose stock | world time | result |', '|---|---|---|---|---|---|---|---|---|',
-    `| join order | mars:deck_single | 13/13 | 24/24 | 4/4 | 2.8 s | 42 | 212 s | ${result} |`, '| gap 5453 one beam is taken down | - | - | - | - | - | - | not run | **NOT PROVED**, fails for #5453 |'];
-  const clients = ['| plan | run | places | joints | leaves | time | client errors | refusals | result |', '|---|---|---|---|---|---|---|---|---|', '| mars:deck_single | 1 | 13 | 24 | 4 | 214 s | 0 | together.too-far 3 | pass |'];
-  const of = (result, ...more) => builds([{ name: 'client-builds', rows: clients }, { name: 'v2-worldd-nightly', rows: [...engine(result), ...more] }]);
-  assert.deepEqual(of('pass'), [['join order', 'the engine alone', '13/13', '24/24', '4/4', '212 s', 'pass'],
-    ['gap 5453 one beam is taken down', 'the engine alone', '-', '-', '-', 'not run', '**NOT PROVED**, fails for #5453'],
-    ['deck_single, run 1', 'four real clients', '13', '24', '4', '214 s', 'pass']]);
-  const say = (old, run, rows) => nightsBody({ old, rows, now: night({ rows, run, url: `u${run}`, sha: '0123456789ab', date: `2026-12-${run}` }) });
-  let text = say(null, 22, of('pass'));
+  const source = readFileSync(new URL('../../v2/crates/worldd/tests/edit_served/member_variants.rs', import.meta.url), 'utf8');
+  assert.equal(source.match(/^fn variant_/gm).length, bay.length + shade.length);
+  for (const name of [...bay, ...shade]) assert.ok(source.includes(`"${name}"`), name);
+  let text;
+  for (const day of [19, 20, 21, 22, 23]) text = say(text, day);
+  assert.match(text, /in a row: \*\*5\*\*/);
+  assert.ok(text.includes('| bay turned by 37 degrees | the engine alone | 13/13 | 24/24 | 4/4 | 2.9 s | 45 | 211 s | pass |'));
+  assert.ok(text.includes('| deck_single, run 1 | four real clients | 13 | 24 | 4 | - | - | 214 s | pass |'));
+  assert.match(text, /gap 5453.*NOT PROVED/);
+  assert.match(text, /\| 28 \| 0 \| 0 \| yes \|/);
+  const gap = { ...engine, rows: engine.rows.map(row => row.startsWith('| stock from the plan |')
+    ? '| variant 4 the stock is laid out from the plan | - | - | - | - | - | - | not run | **NOT PROVED**, fails for #9202 |' : row) };
+  const broken = say(text, 24, 24, [gap, clients]);
+  assert.match(broken, /in a row: \*\*0\*\*/);
+  assert.match(broken, /\| 27 \| 0 \| 1 \| no \|/);
+  assert.match(say(broken, 25), /in a row: \*\*1\*\*/);
+});
+
+test('#9325: the latest scheduled run per UTC date supplies the verdict, even with a late rerun', () => {
+  let text = say(null, 21, 100);
+  text = say(text, 21, 101);
   assert.match(text, /in a row: \*\*1\*\*/);
-  assert.match(text, /\| \[2026-12-22\]\(u22\) \| 012345678 \| 2 \| 0 \| 0 \| yes \|/);
-  assert.match(text = say(text, 23, of('pass')), /in a row: \*\*2\*\*/);
-  assert.equal(say(text, 23, of('pass')), text, 'a run told again is one night');
-  const gap = say(text, 24, of('pass', '| variant shade | - | - | - | - | - | - | not run | **NOT PROVED**, fails for #9172 |'));
-  assert.match(gap, /in a row: \*\*0\*\*/, 'a build set aside is no clean night');
-  assert.match(gap, /\| 2 \| 0 \| 1 \| no \|/);
-  assert.match(say(gap, 25, of('pass')), /in a row: \*\*1\*\*/);
-  assert.match(say(text, 24, of('FAIL: stopped at a -> b')), /in a row: \*\*0\*\*/);
-  assert.equal(of('FAIL: at a | b')[0][6], 'FAIL: at a \\| b', 'a bar in the words loses no row');
-  // A job that said nothing, or only its gaps, is a failed row: nobody saw those builds.
-  for (const jobs of [[{ name: 'v2-worldd-nightly', rows: engine('pass') }], [{ name: 'v2-worldd-nightly', rows: engine('pass') }, { name: 'client-builds', rows: [] }]]) {
-    assert.match(say(text, 24, builds(jobs)), /in a row: \*\*0\*\*/);
-    assert.match(builds(jobs).at(-1).at(-1), /^FAIL: the job said no row/);
+  assert.match(text, /2026-12-21 \| \[101\].*012345678.*yes.*\[100\]/);
+  assert.equal(say(text, 21, 101), text);
+  text = say(text, 21, 101, [clients], 2);
+  assert.match(text, /in a row: \*\*0\*\*/);
+  assert.equal(say(text, 21, 101), text);
+  text = say(text, 22, 102);
+  text = say(text, 21, 100, [], 3);
+  assert.match(text, /The builds of 2026-12-22 .*102/);
+  assert.match(text, /bay turned by 37 degrees/);
+  assert.match(text, /in a row: \*\*1\*\*/);
+  assert.match(say(text, 24, 104), /in a row: \*\*1\*\*/);
+  assert.ok(scheduled('schedule', 'main', []));
+  assert.ok(!scheduled('workflow_dispatch', 'main', []));
+  assert.ok(!scheduled('schedule', 'branch', []));
+  assert.ok(!scheduled('schedule', 'main', [{ name: 'scope', conclusion: 'cancelled' }]));
+});
+
+test('#9325: no missing, partial, repeated or failed job can earn a night, even with plausible rows', () => {
+  for (const jobs of [[], [engine], [clients], [engine, engine, clients], [engine, { ...clients, rows: [] }],
+    [engine, { ...clients, rows: clients.rows.slice(0, 5) }],
+    [engine, { ...clients, rows: [...clients.rows.slice(1), clients.rows[1]] }],
+    [{ ...engine, rows: engine.rows.slice(3) }, clients],
+    [{ ...engine, conclusion: 'failure', rows: engine.rows.slice(2, 3) }, { ...clients, conclusion: 'cancelled', rows: clients.rows.slice(0, 1) }],
+    ...['cancelled', 'timed_out', 'failure', undefined].flatMap(conclusion => [[engine, { ...clients, conclusion }], [{ ...engine, conclusion }, clients]])]) {
+    assert.match(say(null, 21, 21, jobs), /in a row: \*\*0\*\*/);
   }
+  const extra = { ...engine, rows: [...engine.rows, '| extra | mars:deck_single | 0 | 0 | 0 | - | - | - | FAIL: at a | b |'] };
+  assert.ok(say(null, 21, 21, [extra, clients]).includes('FAIL: at a \\| b'));
+  assert.match(say(null, 21, 21, [extra, clients]), /in a row: \*\*0\*\*/);
+});
+
+test('#9325: prior history stays visible but a partial old result cannot certify a streak', () => {
+  const old = [
+    { run: '50900017767', url: 'newer', sha: '86cf1c756', date: '2026-12-21', passed: 24, gaps: 4, failed: 0 },
+    { run: '50838144634', url: 'older', sha: 'ecf463b50', date: '2026-12-21', passed: 21, gaps: 2, failed: 0 },
+    { run: '10', url: 'unknown', sha: '012345678', date: '2026-12-20', passed: 2, gaps: 0, failed: 0 },
+  ];
+  let text = say(`<!-- bay nights: ${JSON.stringify(old)} -->`, 22, 50910000000);
+  assert.match(text, /2026-12-21 .*newer.*24 \| 0 \| 4 \| no.*older/);
+  assert.match(text, /2026-12-20 .*unverified/);
+  assert.match(text, /in a row: \*\*1\*\*/);
+  for (let i = 1; i <= 20; i++) text = say(text, 22, 50910000000 + i);
+  assert.doesNotMatch(text, /50910000000/);
+  assert.match(text, /2026-12-21 .*newer/);
+});
+
+test('#9325: read a scheduled run’s own UTC date and job conclusions with an offline API fixture', async () => {
+  let posted;
+  const call = async (path, init) => {
+    if (init) {
+      assert.equal(path, '/repos/test/example/issues/5540/comments');
+      posted = JSON.parse(init.body).body;
+      return Response.json({ html_url: 'fixture' });
+    }
+    if (path.endsWith('/runs/99')) return Response.json({ event: 'schedule', head_branch: 'main', head_sha: '0123456789ab', created_at: '2026-12-22T23:58:00Z', run_attempt: 2 });
+    if (path.startsWith('/search/')) return Response.json({ items: [{ title: 'Nightly battery', number: 5540 }] });
+    if (path.includes('/comments?')) return Response.json([]);
+    if (path.endsWith('/jobs/2/logs')) throw new Error('no log');
+    assert.ok(path.endsWith('/jobs/1/logs'));
+    return new Response(engine.rows.map(row => 'nightly row: ' + row).join('\n'));
+  };
+  await keepNights({ call, repo: 'test/example', run: '99', jobs: [{ ...engine, conclusion: 'cancelled' }, clients] });
+  assert.match(posted, /The builds of 2026-12-22 .*99, attempt 2/);
+  assert.match(posted, /FAIL: cancelled/);
+  assert.match(posted, /FAIL: missing mars:deck_single 1/);
+  assert.match(posted, /in a row: \*\*0\*\*/);
+});
+
+test('#9325: keep two weeks of dates and limit the visible table without losing a late failure', () => {
+  let text;
+  for (let day = 10; day <= 24; day++) text = say(text, day);
+  assert.match(text, /in a row: \*\*14 or more\*\*/);
+  assert.doesNotMatch(text, /2026-12-10/);
+  const extra = Array.from({ length: 500 }, (_, i) => `| extra ${i} | mars:deck_single | 13/13 | 24/24 | 4/4 | 2.9 s | 45 | 211 s | pass |`);
+  extra.push('| last | mars:deck_single | 0 | 0 | 0 | - | - | - | FAIL: stopped |');
+  text = say(text, 25, 25, [{ ...engine, rows: [...engine.rows, ...extra] }, clients]);
+  assert.ok(text.length < 65536);
+  assert.match(text, /See the run for the remaining rows/);
+  assert.match(text, /in a row: \*\*0\*\*/);
+});
+
+test('#9325: empty, malformed, failed and missing rows remain visible failures', () => {
+  for (const line of ['| join order | pass |', '| join order | mars:deck_single | 13/13 | 24/24 | 4/4 | | 45 | 212 s | pass |',
+    '| join order | mars:deck_single | 13/13 | 24/24 | 4/4 | - | - | 212 s | pass |',
+    '| join order | mars:deck_single | 13/13 | 24/24 | 4/4 | 2.8 s | 42 | 212 s | FAIL: stopped at a -> b |']) {
+    const source = { ...engine, rows: engine.rows.map(row => row.startsWith('| join order |') ? line : row) };
+    const text = say(null, 21, 21, [source, clients]);
+    assert.match(text, /in a row: \*\*0\*\*/);
+    assert.match(text, /FAIL:/);
+  }
+  for (const source of [undefined, [], [engine.rows.at(-1)]]) {
+    const rows = builds([{ ...engine, rows: source }, clients]);
+    assert.ok(rows.some(r => r.at(-1).startsWith('FAIL: missing join order')));
+  }
+  assert.match(say(null, 21, 21, [engine]), /client-builds .*FAIL: no completed job/);
+});
+
+test('#9325: a kept report after the first hundred comments is updated in place', async () => {
+  const pages = [];
+  let updated = false;
+  const call = async (path, init) => {
+    if (init) {
+      assert.equal(path, '/repos/test/example/issues/comments/9');
+      assert.equal(init.method, 'PATCH');
+      assert.match(JSON.parse(init.body).body, /in a row: \*\*2\*\*/);
+      updated = true;
+      return Response.json({ html_url: 'fixture' });
+    }
+    if (path.endsWith('/runs/22')) return Response.json({ event: 'schedule', head_branch: 'main', head_sha: 'abcdef0123456', created_at: '2026-12-22T06:23:00Z', run_attempt: 1 });
+    if (path.startsWith('/search/')) return Response.json({ items: [{ title: 'Nightly battery', number: 5540 }] });
+    if (path.includes('/comments?')) {
+      const page = Number(path.match(/&page=(\d+)$/)[1]);
+      pages.push(page);
+      return Response.json(page === 1 ? Array(100).fill({}) : [{ user: { login: 'github-actions[bot]' }, body: say(null, 21), id: 9 }]);
+    }
+    const source = [clients, engine].find(j => path.endsWith(`/jobs/${j.id}/logs`));
+    return new Response(source.rows.map(row => 'nightly row: ' + row).join('\n'));
+  };
+  await keepNights({ call, repo: 'test/example', run: '22', jobs: [engine, clients] });
+  assert.deepEqual(pages, [1, 2]);
+  assert.ok(updated);
 });

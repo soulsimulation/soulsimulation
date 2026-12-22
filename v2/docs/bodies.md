@@ -338,7 +338,9 @@ from one matching ladder (#9283). An empty list keeps the default spacing of 250
 The foot comes first and the landing last,
 and the contacts for the whole way, since the world carries the body at one speed. It is written again only when that
 turns out otherwise: held up (every limb stays on its rung), going on, or off the ladder before it lands (the same
-start, cut short, every limb let go). Its reach is its lowest hold's. While a body climbs down, its thing is in use (a take is
+start, cut short, every limb let go), or a hand filled or emptied. In either climb a hand that holds something, or that
+a carry's grip takes, is given no hold (#9282, `Controller::climbing_hands`, from the world's tree before each step):
+the other hand climbs alone, or the feet do. Its reach is its lowest hold's. While a body climbs down, its thing is in use (a take is
 refused `thing-occupied`, a god edit refused). A restart that finds a body on a line of holds, part-way up or down
 it (`Slots::line_at`), carries it down each hold below it to the foot (`Slots::resume_on_holds`, from `Bodies::begin`),
 never straight down through the thing; its `souls:restarted` entry, `resume-holds`, carries the line and the contacts
