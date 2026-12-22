@@ -1809,3 +1809,62 @@ fn i7664_two_reaching_a_links_two_ends_in_one_tick_land_two_radii_apart() {
         "two reaching the stair's two ends at once came within two radii: {nearest:?}"
     );
 }
+
+/// #9193: one comes off a stair and finds those who wait for it round the stair's end, too close together to pass, and
+/// nobody is let in: a body stands by its own order where the stair lands them. They back away from the end, and the one
+/// come off goes through them to its place. They were where a crossing of a hundred stood still (seed 74).
+#[test]
+fn i9193_those_who_wait_let_one_through_who_comes_off_the_stair() {
+    let (mut t, nodes) = town();
+    let (f0, f1) = (nodes["building/floor-0"], nodes["building/floor-1"]);
+    let at = |x: i64, z: i64| Vec3::new(x * 1000, 0, z * 1000);
+    let mut c = Runner::new(TICK);
+    c.add_body(humanoid(), stand(&t, id(999), f0, at(-7_200, 0)))
+        .expect("a body");
+    c.stay(id(999));
+    let ring = [
+        (-2_917, -334),
+        (-3_259, -406),
+        (-3_045, -622),
+        (-3_300, -930),
+    ];
+    let down = spots(&t, f0);
+    for (k, (x, z)) in ring.into_iter().enumerate() {
+        let who = stand(&t, id(101 + k as u64), f1, at(x, z));
+        walk(&mut c, &mut t, who, SPEED, f0, down[k]).expect("a plan");
+    }
+    for (k, x) in [-2_500, -3_100, -3_800, -4_500].into_iter().enumerate() {
+        let who = stand(&t, id(111 + k as u64), f1, at(x, -1_300));
+        walk(&mut c, &mut t, who, SPEED, f0, down[10 + k]).expect("a plan");
+    }
+    // Stood by as they wait, then one more where the stair lands it.
+    for _ in 0..40 {
+        c.tick(&mut t).expect("a tick");
+    }
+    let off = stand(&t, id(1), f1, at(-3_205, -129));
+    walk(&mut c, &mut t, off, SPEED, f1, at(-3_200, -4_600)).expect("a plan");
+    let mut ticks = 0;
+    // Without their backing away it takes 28 s.
+    while arrived(&c, id(1)).is_none() && ticks < 300 {
+        c.tick(&mut t).expect("a tick");
+        ticks += 1;
+    }
+    let p = c.controller.body(id(1)).expect("a body").pose.position;
+    println!(
+        "#9193: {} ms after it came off it stands at {p:?}",
+        ticks * 50
+    );
+    for k in (101..105).chain(111..115) {
+        let q = c.controller.body(id(k)).expect("a body").pose.position;
+        println!("  {k} at ({}, {})", q.x / 1000, q.z / 1000);
+        assert!(!c.ended.contains_key(&id(k)), "{k} waits on");
+    }
+    assert!(
+        arrived(&c, id(1)).is_some(),
+        "15 s after it came off it is shut in at {p:?}"
+    );
+    assert!(
+        dist(p, Vec3::new(p.x, p.y, -4_600_000)) <= 400_000,
+        "at its place: {p:?}"
+    );
+}
