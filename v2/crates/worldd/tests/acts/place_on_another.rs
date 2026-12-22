@@ -2440,17 +2440,34 @@ fn i8920_a_load_shut_away_before_its_prepared_lift_is_written_is_not_lifted() {
 /// the body the offer asks declines it. An activity in the open still answers a stranger by the engine's own rules.
 #[test]
 fn i8969_letting_go_by_one_with_no_part_answers_a_hidden_thing_as_one_that_never_was() {
+    leaving_a_closed_activity(false);
+}
+
+#[test]
+fn i9373_a_private_closed_activity_still_hides_from_nonmembers() {
+    leaving_a_closed_activity(true);
+}
+
+fn leaving_a_closed_activity(private: bool) {
     let (locker, third) = (id(150), id(180));
     let far = Vec3::new(at2().x, 0, at2().z - 4_000_000);
     let mut changes = built();
+    let mut box_at = create(
+        locker,
+        LOCKER,
+        ground(),
+        Vec3::new(at2().x, 0, at2().z + 1_500_000),
+    );
+    if private {
+        let Change::Create { fields, .. } = &mut box_at.1 else {
+            panic!()
+        };
+        fields.insert(replica::who_may::F_OWNER, w2().to_value());
+        fields.insert(replica::who_may::F_ACCESS, Value::Uint(2));
+    }
     changes.extend([
         create(third, WALKER, ground(), far),
-        create(
-            locker,
-            LOCKER,
-            ground(),
-            Vec3::new(at2().x, 0, at2().z + 1_500_000),
-        ),
+        box_at,
         (
             locker,
             Change::Link {
@@ -2492,7 +2509,11 @@ fn i8969_letting_go_by_one_with_no_part_answers_a_hidden_thing_as_one_that_never
         ],
     ));
     let (run, mut a, mut b) = serve_world(
-        "i8969-no-part",
+        if private {
+            "i9373-closed"
+        } else {
+            "i8969-no-part"
+        },
         made.frozen(),
         with_these(),
         cfg,

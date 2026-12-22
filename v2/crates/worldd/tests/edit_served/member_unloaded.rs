@@ -7,6 +7,16 @@ use replica::effects::Cause;
 /// first one's activity is returned for them to join. Its ring's places are `apart` mm apart round it. A third Soul,
 /// when `stand` gives a point, walks there first.
 fn wave(d: &Path, souls: u64, apart: i64, stand: Option<Vec3>) -> (Seeded, Served, Vec<Hand>, Id) {
+    wave_world(d, souls, apart, stand, None)
+}
+
+fn wave_world(
+    d: &Path,
+    souls: u64,
+    apart: i64,
+    stand: Option<Vec3>,
+    owner: Option<Id>,
+) -> (Seeded, Served, Vec<Hand>, Id) {
     let entries = d.join("entries");
     std::fs::create_dir_all(&entries).unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
@@ -56,6 +66,9 @@ fn wave(d: &Path, souls: u64, apart: i64, stand: Option<Vec3>) -> (Seeded, Serve
         (-40, 25),
         Some(&entries),
     );
+    if let Some(id) = owner {
+        static_creator(&w, id);
+    }
     let socket = d.join("s");
     let server = serve_with(&w, &socket, None);
     server.line("listening ", 120);
@@ -394,4 +407,44 @@ fn a_member_leaving_while_it_walks_to_its_place_is_let_go() {
         steps,
         "no step for the leaver after its leave"
     );
+}
+
+#[test]
+fn i9373_only_current_members_can_leave_a_private_wave() {
+    let d = scratch("wave-private");
+    let author = creator(0xe5);
+    let (w, _server, mut hands, activity) = wave_world(&d, 4, 9000, None, Some(author.0));
+    // The proposer has no place of its own. The other two join in their own names.
+    join_all(&w, &mut hands[1..3], activity);
+    super::member_wait::edit_more(
+        &w,
+        &d.join("s"),
+        author,
+        &[Op::Set {
+            node: Ref::Node(activity),
+            field: replica::who_may::F_ACCESS,
+            to: Value::Uint(2),
+        }],
+    );
+    let count = || tree_members(&w, activity);
+    assert_eq!(count(), Some(2));
+    for (n, verb) in [
+        (0, "activity:leave"),
+        (3, "activity:leave"),
+        (3, "activity:join"),
+        (1, "activity:start"),
+    ] {
+        let got = hands[n].act(verb, activity, BTreeMap::new());
+        assert_eq!(
+            (got.kind, got.reason.as_str(), got.detail.as_str()),
+            (2, "object.private", "")
+        );
+        assert_eq!(count(), Some(2));
+    }
+    let got = hands[1].act("activity:leave", activity, BTreeMap::new());
+    assert_eq!(got.kind, 1, "{got:?}");
+    assert_eq!(count(), Some(1));
+    let stale = hands[1].act("activity:leave", activity, BTreeMap::new());
+    assert_eq!((stale.kind, stale.reason.as_str()), (2, "object.private"));
+    assert_eq!(count(), Some(1));
 }
