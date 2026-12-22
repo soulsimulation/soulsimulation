@@ -1039,6 +1039,378 @@ pub(crate) mod support_tests {
         };
         (engine, tree, c, act)
     }
+    fn double_fixture(
+        stranger: Option<Vec3>,
+        reach: i64,
+        hover_mm: i64,
+        z: i64,
+        solid: bool,
+        receiver: bool,
+    ) -> (Engine, Tree, Controller, Act) {
+        let im = import_eden::load(&testworld::generate(1, 0).unwrap().text).unwrap();
+        let (mut tree, mut rules, ground, root) =
+            (im.tree, im.rules, im.nodes["ground"], im.nodes["world"]);
+        let mut mint = Minter::new(Scope([0x71; 16]));
+        let bodies: Vec<_> = (0..5).map(|_| mint.mint().unwrap()).collect();
+        let souls: Vec<_> = (0..5).map(|_| mint.mint().unwrap()).collect();
+        let board = mint.mint().unwrap();
+        let board2 = mint.mint().unwrap();
+        let gk = tree
+            .node(tree.handle(ground).unwrap())
+            .unwrap()
+            .kind()
+            .as_str()
+            .to_owned();
+        rules
+            .kinds
+            .get_mut(&gk)
+            .unwrap()
+            .children
+            .extend([ACTIVITY, BOARD, WALKER].map(|k| k.split('@').next().unwrap().to_owned()));
+        let kind = |owner: &str| Kind {
+            owner: owner.into(),
+            children: Default::default(),
+            slots: BTreeMap::new(),
+            hands: None,
+            fields: Default::default(),
+        };
+        let mut activity = kind("activity");
+        activity
+            .slots
+            .insert(sim::activity::carry::SLOT, ["thing".to_owned()].into());
+        rules.kinds.insert(ACTIVITY.into(), activity);
+        rules.kinds.insert(BOARD.into(), kind("thing"));
+        rules.kinds.insert(WALKER.into(), kind("family"));
+        rules.souls.extend(souls.iter().copied());
+        let header = header(root);
+        let feet = [
+            Vec3::new(1_500_000, 0, z),
+            Vec3::new(-1_500_000, 0, z),
+            stranger.unwrap_or(Vec3::new(8_000_000, 0, 0)),
+            Vec3::new(1_500_000, 0, z + 6_000_000),
+            Vec3::new(-1_500_000, 0, z + 6_000_000),
+        ];
+        let pose = |at| Pose {
+            frame: Frame {
+                node: ground,
+                slot: None,
+            },
+            position: at,
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: ground,
+                height: 0,
+            },
+        };
+        let creates = bodies
+            .iter()
+            .zip(feet)
+            .map(|(b, at)| (*b, WALKER, at))
+            .chain([
+                (board, BOARD, Vec3::new(0, 0, z)),
+                (board2, BOARD, Vec3::new(0, 0, z + 6_000_000)),
+            ])
+            .map(|(node, kind, at)| ChangeRec {
+                change: Change::Create {
+                    node,
+                    kind: n(kind),
+                    pose: pose(at),
+                    audience: Audience::Everyone,
+                    fields: if solid && node == board {
+                        let row =
+                            Value::Array([0, 0, 1200, 100, 0, 0, 40].map(Value::Uint).to_vec());
+                        BTreeMap::from([(sim::ground::scene::F_SOLIDS, Value::Array(vec![row]))])
+                    } else {
+                        BTreeMap::new()
+                    },
+                },
+                rest: Rest::new(),
+            })
+            .collect();
+        let e = Effect {
+            envelope: Envelope {
+                sequence: tree.next(),
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: ground,
+            },
+            body: Body::Changes(creates),
+            events: None,
+            rest: Rest::new(),
+        };
+        tree.commit(&header, &part(&header, &[e]), &rules).unwrap();
+        let corners = vec![
+            [-20_000, 0, -20_000],
+            [20_000, 0, -20_000],
+            [20_000, 0, 20_000 + i32::try_from(z / 1000).unwrap()],
+            [-20_000, 0, 20_000 + i32::try_from(z / 1000).unwrap()],
+        ];
+        let floor = Surface::new(
+            ground,
+            vec![Piece {
+                outline: vec![corners.clone()],
+                vertices: corners,
+                triangles: vec![[0, 2, 1], [0, 3, 2]],
+                ground: sim::gaits::Ground::Dry,
+            }],
+        );
+        let mut c = Controller::new();
+        for (b, at) in bodies.iter().zip(feet) {
+            use replica::kinds::sizes::Build;
+            let build = Build {
+                hover_mm: if *b == bodies[0] { hover_mm } else { 0 },
+                ..Build::STANDARD
+            };
+            c.add_built(
+                humanoid(),
+                floor
+                    .place_built(*b, pose(at).frame, at, Quat::IDENTITY, build)
+                    .unwrap(),
+                build,
+            )
+            .unwrap();
+        }
+        let mut engine = Engine::new(
+            header.clone(),
+            rules.clone(),
+            vec![carry_kind(receiver)],
+            Scope([0x72; 16]),
+        );
+        let mut first = None;
+        for (off, board, z) in [(0usize, board, z), (3usize, board2, z + 6_000_000)] {
+            let bodies = &bodies[off..];
+            let souls = &souls[off..];
+            let feet = &feet[off..];
+            let ask = |who: usize, intent| Ask {
+                soul: souls[who],
+                intent,
+                at: 0,
+            };
+            engine.activities.next = tree.next();
+            let a = engine
+                .activities
+                .propose(
+                    &mut tree,
+                    &mut mint,
+                    ask(0, mint_id((off as u64) * 10 + 100)),
+                    &n(ACTIVITY),
+                    ground,
+                )
+                .unwrap();
+            let mut roles = vec!["souls:carry-front", "souls:carry-back"];
+            if receiver {
+                engine
+                    .activities
+                    .set_apart([n("souls:receiver")].into_iter().collect());
+                roles.push("souls:receiver");
+            }
+            for (who, role) in roles.iter().enumerate() {
+                engine
+                    .activities
+                    .join(
+                        &mut tree,
+                        &mut mint,
+                        &mut c,
+                        ask(who, mint_id((off as u64) * 10 + 101 + who as u64)),
+                        bodies[who],
+                        a,
+                        &n(role),
+                        1,
+                    )
+                    .unwrap();
+            }
+            let mut carry = Carry::new(
+                a,
+                board,
+                ground,
+                Audience::Everyone,
+                header.clone(),
+                rules.clone(),
+            );
+            carry
+                .lift(
+                    &mut tree,
+                    0,
+                    feet[0],
+                    feet[1],
+                    (Vec3::new(0, 0, z), Quat::IDENTITY),
+                    mint.mint().unwrap(),
+                )
+                .unwrap();
+            carry
+                .step(&mut tree, 5_000_000, feet[0], feet[1], &Fixed::new(vec![]))
+                .unwrap();
+            let held = carry.load.held().unwrap();
+            let mut holds = Holds {
+                load: board,
+                phase: sim::activity::carry::grips::CARRY.into(),
+                since: 0,
+                until: None,
+                holds: bodies[..2]
+                    .iter()
+                    .zip([1, -1])
+                    .map(|(b, side)| {
+                        let p = Vec3::new(side * (1_500_000 - reach), 0, 0);
+                        assert_eq!(held.1, Quat::IDENTITY);
+                        let p = p.minus(held.0).unwrap();
+                        Hold {
+                            body: *b,
+                            grip: "end".into(),
+                            at: p,
+                            hands: [p, p],
+                        }
+                    })
+                    .collect(),
+            };
+            if receiver {
+                // As during a hand-up: both regular members remain, but the
+                // receiver now holds one of the two grips.
+                holds.holds[1] = Hold {
+                    body: bodies[2],
+                    grip: "side".into(),
+                    at: Vec3::ZERO,
+                    hands: [Vec3::ZERO; 2],
+                };
+            }
+            engine.activities.next = tree.next();
+            engine
+                .activities
+                .carry_grips(
+                    &mut tree,
+                    a,
+                    &holds,
+                    (5_000_000, Actor::World, Cause::World),
+                )
+                .unwrap();
+            engine.carries.insert(a, carry);
+            engine.out.clear();
+            let act = Act {
+                id: mint.mint().unwrap(),
+                soul: souls[0],
+                body: bodies[0],
+                verb: super::super::Verb::Turn,
+                target: Some(a),
+                params: BTreeMap::from([(
+                    3,
+                    Value::Array(vec![Value::Uint(0), Value::Uint(0), Value::Uint(1_000_000)]),
+                )]),
+            };
+            if off == 0 {
+                first = Some(act);
+            }
+        }
+        engine.activities.stream.clear();
+        engine.out.clear();
+        (engine, tree, c, first.unwrap())
+    }
+    #[test]
+    fn i9372_two_real_riders_one_forced_and_one_ordinary() {
+        use replica::effects::TransferRec;
+        for reverse in [false, true] {
+            let (mut e, mut tree, mut c, act) = double_fixture(None, 400_000, 0, 0, false, false);
+            let town = town(&e, &tree, &act);
+            let mut slots = sim::slots::Slots::new();
+            let mut keys: Vec<_> = e.carries.keys().copied().collect();
+            assert_eq!(keys.len(), 2);
+            if reverse {
+                keys.reverse();
+            }
+            let (first, second) = (keys[0], keys[1]);
+            let boards = [first, second].map(|id| e.carries[&id].board);
+            let ground = e.carries[&first].ground;
+            let souls = e.activities.everyone(first).unwrap().to_vec();
+            let original = e
+                .activities
+                .everyone(second)
+                .unwrap()
+                .iter()
+                .map(|m| (m.intent, m.soul, m.body))
+                .collect::<Vec<_>>();
+            let grips = super::super::holds_on(&tree, second).unwrap();
+            let previous = tree
+                .node(tree.handle(boards[1]).unwrap())
+                .unwrap()
+                .place()
+                .unwrap()
+                .clone();
+            e.riding = e.carries.iter().map(|(&id, k)| (id, k.board)).collect();
+            e.carries.clear();
+            let now = 6_000_000;
+            for m in souls {
+                e.activities.next = tree.next();
+                assert!(e.gone_one(&mut tree, &mut c, m.soul, 5_000_000, now));
+                assert_eq!(e.riding, [(second, boards[1])]);
+                let n = tree.node(tree.handle(boards[1]).unwrap()).unwrap();
+                assert_eq!(n.parent(), Some(second));
+                assert_eq!(n.place().unwrap().clone(), previous);
+                assert_eq!(super::super::holds_on(&tree, second).unwrap(), grips);
+                assert_eq!(
+                    e.activities
+                        .everyone(second)
+                        .unwrap()
+                        .iter()
+                        .map(|m| (m.intent, m.soul, m.body))
+                        .collect::<Vec<_>>(),
+                    original
+                );
+            }
+            assert!(tree.handle(first).is_none());
+            assert_eq!(
+                tree.node(tree.handle(boards[0]).unwrap()).unwrap().parent(),
+                Some(ground)
+            );
+            let count = |effects: &[Effect], id| {
+                effects.iter().filter(|r|matches!(&r.body,Body::Transfer(TransferRec::Leave{node,pose,..}) if *node==id && pose.frame.node==ground && pose.frame.slot.is_none())).count()
+            };
+            e.collect(None);
+            let mut totals = boards.map(|b| count(&e.out, b));
+            assert_eq!(totals, [1, 0]);
+            e.out.clear();
+            e.activities.next = tree.next();
+            e.tick(&tree, &mut c, &mut slots, &town, now);
+            assert!(e.riding.is_empty());
+            let mut written = std::mem::take(&mut e.out);
+            for (i, r) in written.iter_mut().enumerate() {
+                r.envelope.sequence = tree.next() + i as u64;
+            }
+            assert_eq!(boards.map(|b| count(&written, b)), [0, 0]);
+            if !written.is_empty() {
+                tree.apply(&e.header, &part(&e.header, &written)).unwrap();
+            }
+            let mut ordinary = e.carries.remove(&second).unwrap();
+            assert!(ordinary.lowering());
+            assert_eq!(ordinary.board, boards[1]);
+            let until = ordinary.hoist.unwrap().t1;
+            assert!(until > now);
+            for at in ((now + 50_000)..until).step_by(50_000) {
+                assert!(!ordinary.lower(&mut tree, at, || unreachable!()).unwrap());
+            }
+            assert!(
+                ordinary
+                    .lower(&mut tree, until, || Ok(mint_id(501)))
+                    .unwrap()
+            );
+            for effects in &ordinary.log.parts {
+                for (i, b) in boards.iter().enumerate() {
+                    totals[i] += count(effects, *b);
+                }
+            }
+            assert_eq!(totals, [1, 1]);
+            for b in boards {
+                let n = tree.node(tree.handle(b).unwrap()).unwrap();
+                assert_eq!(
+                    (n.parent(), n.slot(), n.place().unwrap().position.y),
+                    (Some(ground), None, 0)
+                );
+            }
+            eprintln!(
+                "Two riders reverse {reverse} transfer counts {totals:?} forced at {now} ordinary at {until}"
+            );
+        }
+    }
+
     fn mint_id(n: u64) -> Id {
         Id::new(Scope([0x73; 16]), n).unwrap()
     }
