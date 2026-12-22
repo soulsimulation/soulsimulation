@@ -1767,7 +1767,7 @@ pub(crate) struct CarryFollow {
     turned: bool,
     place: [i64; 2],
     /// Offset on the plan at the end of the follow, including any turn.
-    end: [i64; 2],
+    pub(crate) end: [i64; 2],
 }
 
 /// #8776: a carrier whose follow ended short of its place (`souls:no-way`, or `souls:follow-lost-place` in a turn), its
