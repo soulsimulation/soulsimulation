@@ -20,4 +20,4 @@ jobs:
           fetch-depth: 32
           persist-credentials: false
       - run: |
-          cargo test --release -p worldd --locked --test landing_stranger -- --test-threads=1 --nocapture a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on a_carrier_gone_from_the_world_sets_its_load_down_beside_a_stranger i9355_the_opposite_end a_waiting_leave_outlives_its_deadline_and_a_restart_and_is_answered_once
+          cargo test --release -p worldd --locked --test landing_stranger -- --test-threads=1 --nocapture a_load_its_carriers_walk_apart_from a_carry_blocked_at_a_pen_mouth carriers_apart_at_a_pen_mouth a_load_the_clock_sets_down
