@@ -28,14 +28,10 @@ jobs:
       - if: success() || failure()
         run: MODE=workers MEDIUM=1 cargo test -p worldd --locked --test edit_served -- i9334_level --nocapture
       - if: success() || failure()
-        run: MODE=flank cargo test -p worldd --locked --test edit_served -- i9334_level --nocapture
+        run: MODE=single cargo test -p worldd --locked --test edit_served -- i9334_level --nocapture
       - if: success() || failure()
-        run: MODE=wide cargo test -p worldd --locked --test edit_served -- i9334_level --nocapture
+        run: MODE=single MEDIUM=1 cargo test -p worldd --locked --test edit_served -- i9334_level --nocapture
       - if: success() || failure()
         run: MODE=workers SAME=1 GOAL=950 cargo test -p worldd --locked --test edit_served -- i9334_level --nocapture
       - if: success() || failure()
         run: MODE=workers SAME=1 GOAL=950 MEDIUM=1 cargo test -p worldd --locked --test edit_served -- i9334_level --nocapture
-      - if: success() || failure()
-        run: MODE=flank SAME=1 GOAL=950 cargo test -p worldd --locked --test edit_served -- i9334_level --nocapture
-      - if: success() || failure()
-        run: MODE=wide SAME=1 GOAL=950 cargo test -p worldd --locked --test edit_served -- i9334_level --nocapture

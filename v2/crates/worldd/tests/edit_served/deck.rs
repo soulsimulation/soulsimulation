@@ -2464,7 +2464,13 @@ fn i9334_level() {
     walk(&mut k, 0, if same{0}else{1}, xp, target);
     let back = logged_all(&k.w).len();
     walk(&mut k, 0, 0, xp, start);
-    let mut closest = [i128::MAX; 2];
+    let mut closest = [i128::MAX;2];
+    let mut pause=[i128::MAX;2];
+    let mut last=pos[0];
+    let mut still=[0u64;2];
+    let mut moved=[0u64;2];
+    let mut prev=None;
+    let mut quiet=[0u64;2];
     let mut unsafe_ticks = [0usize; 2];
     let mut surfaces = [
         std::collections::BTreeSet::new(),
@@ -2510,6 +2516,10 @@ fn i9334_level() {
             continue;
         };
         let mut overlap=false;
+        let was=last;
+        last=pos[0];
+        let before=prev.unwrap_or(tick-1);
+        prev=Some(*tick);
         for n in 1..=count {
             if !matches!(mode.as_str(),"single"|"flank"){assert_eq!(pos[n],original[n]);}
             else if pos[n]!=original[n] {println!("T9334 aside {tick} {:?}",pos[n]);}
@@ -2526,6 +2536,9 @@ fn i9334_level() {
             if d < if medium { 670_000 } else { 560_000 } {
                 if !overlap{
                 if unsafe_ticks[leg]==0 {println!("T9334 first {leg} t={tick} d={d} feet={:?} other={:?}",pos[0],pos[n]);}
+                if was==last {still[leg]+=1;pause[leg]=pause[leg].min(d);}else{moved[leg]+=1;}
+                if before+1<*tick {quiet[leg]+=tick-before-1;}
+                println!("T9334 inside leg={leg} tick={tick} prev={before} d={d} stopped={} pos={last:?}",was==last);
                 unsafe_ticks[leg] += 1;
                 overlap=true;
                 }
@@ -2533,7 +2546,7 @@ fn i9334_level() {
         }
     }
     println!(
-        "T9334 report {mode} half={w}/{h} medium={medium} closest={closest:?} overlaps={unsafe_ticks:?} floors={surfaces:?}"
+        "T9334 idle={still:?} moving={moved:?} idle_min={pause:?} quiet={quiet:?} report {mode} half={w}/{h} medium={medium} closest={closest:?} overlaps={unsafe_ticks:?} floors={surfaces:?}"
     );
     if std::env::var_os("CONTINUE").is_some() {
         for i in 1..=count {
