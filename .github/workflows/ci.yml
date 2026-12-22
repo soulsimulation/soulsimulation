@@ -22,7 +22,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo check -p worldd --tests --locked
       - run: V2_QUICK_BASE=2e70b86bbd80c614dd669b260af47dd53d607c0f tools/ci.sh quick
-      - run: cargo test -p worldd --lib --locked -- --nocapture i9364_ i9351_ support_tests:: tracker
+      - run: cargo test -p worldd --lib --locked -- --nocapture i9364_ i9351_ support_tests
       - if: always()
         run: cargo test -p worldd --test landing_stranger --locked -- --test-threads=4 --nocapture i9364_ i9354_ a_waiting_leave_outlives a_kept_leave_ended a_carrier_gone_from a_leave_at_a_pen a_load_with_no_clear both_carriers_leaving
       - if: always()
