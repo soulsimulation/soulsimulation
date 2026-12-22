@@ -134,7 +134,6 @@
 // worldd's real clock (`Real`): the one place the process reads time.
 #![allow(clippy::disallowed_methods)]
 
-mod owed_map;
 mod support_facts;
 
 use crate::acts::{self, Acts};
@@ -432,8 +431,6 @@ pub enum Event {
     Held(Box<(Id, R<Option<buildsafe::PreparedMaps>>)>),
     /// A crew's take or seating with the walkers' maps prepared from its part (0.135 A2), or its refusal.
     Part(Box<PartChecked>),
-    /// #9369: the walkers' map of a load let go without one, or why there is none yet.
-    Owed(Box<owed_map::Back>),
     /// A lift's way that turns its load, searched off the clock by the way thread (0.135 R2), or its refusal.
     Way(Box<(engine::WayAsk, engine::Way)>),
     /// A crew's way with its part, searched there too (#6034), or its refusal.
@@ -2117,9 +2114,6 @@ struct Clock {
     held: BTreeMap<Id, Held>,
     /// Those maps back since the last tick, committed (or refused) at the next ([`Clock::helds`]).
     held_back: Vec<(Id, R<Option<buildsafe::PreparedMaps>>)>,
-    /// #9369: the loads let go without the walkers' map, and their maps back since the last tick.
-    owed: owed_map::Owing,
-    owed_back: Vec<owed_map::Back>,
     /// Crews' takes and seatings with their maps, committed (or refused) at the next tick (0.135 A2).
     seated: Vec<PartChecked>,
     ground_writes: GroundWrites,
@@ -2381,7 +2375,6 @@ impl EditQueue {
                 | CheckJob::Make(_)
                 | CheckJob::Held(_)
                 | CheckJob::Part(_)
-                | CheckJob::Owed(_)
         ) {
             self.walkers.want();
         }
@@ -2455,8 +2448,6 @@ enum CheckJob {
     Held(Box<(Id, Vec<Effect>, u64)>),
     /// A crew's take or seating (0.135 A2), with the replica's version when it was written.
     Part(Box<(crate::assembly::Ready, u64)>),
-    /// #9369: the walkers' map of a load already let go where it lies.
-    Owed(Box<owed_map::Ask>),
     Wear(Box<WearRequest>),
     /// B12b: the same checked edit back, an affected body having walked out of its prepared triangle; placed again
     /// on its kept surfaces as the bodies stand now, nothing else prepared again.
@@ -5627,11 +5618,10 @@ impl Clock {
                     if let Some(check) = ground_check {
                         self.ground_writes.written(check, self.replica.version());
                     }
-                    // A lift written without prepared maps (its holder's place left in its footprint) goes to the
-                    // checker's town whole. A landing so written is owed its map, and told with it ([`owed_map`]).
+                    // A lift or landing written without prepared maps (its holder's place left in its footprint)
+                    // goes to the walkers whole, as an ordinary part does.
                     let town = town.or_else(|| {
-                        let generic = !crew_holders(&r).is_empty()
-                            && r.step != crate::assembly::Step::GenericLanding;
+                        let generic = !crew_holders(&r).is_empty();
                         generic.then(|| Arc::clone(&part))
                     });
                     if let (Some(w), Some(town)) = (&self.walkers, town) {
@@ -11164,7 +11154,6 @@ impl Clock {
         self.left_put(now);
         self.helds(now);
         self.crews_parts(now);
-        self.owed_maps(now);
         // #8385: the places of things this tick's commits moved, before a form or a move of this tick reads them.
         self.places_follow();
         self.start_forms(now);
@@ -11318,7 +11307,6 @@ impl Clock {
         // #8385: and of things the tick's later commits moved (a form's, a landing set down on the clock).
         self.places_follow();
         self.places_followed = 0;
-        self.owe_maps(now);
         // 6. The frozen copy, for the checkers and readers.
         let parts = std::mem::take(&mut self.parts);
         if !parts.is_empty() {
@@ -13149,8 +13137,6 @@ pub fn start<S: Storage + 'static>(
         made: Vec::new(),
         held: BTreeMap::new(),
         held_back: Vec::new(),
-        owed: owed_map::Owing::default(),
-        owed_back: Vec::new(),
         seated: Vec::new(),
         ground_writes: GroundWrites::default(),
         together: BTreeMap::new(),
@@ -13441,10 +13427,6 @@ pub fn start<S: Storage + 'static>(
                     Event::Made(k) => {
                         c.edit_job_back();
                         c.made.push(*k);
-                    }
-                    Event::Owed(k) => {
-                        c.edit_job_back();
-                        c.owed_back.push(*k);
                     }
                     Event::Part(k) => {
                         c.edit_job_back();
@@ -14397,37 +14379,6 @@ fn edit_checker(
                             hook(&r, part_maps_prepared(&checked));
                         }
                         if events.send(Event::Part(Box::new((r, checked)))).is_err() {
-                            break;
-                        }
-                        continue;
-                    }
-                    CheckJob::Owed(ask) => {
-                        let (snapshot, late) = match walkers.fresh(need, fresh_wait) {
-                            Ok(s) => (s, false),
-                            Err(s) => (s, true),
-                        };
-                        // Every commit the snapshot's map holds: this town's tree is the ask's tree before.
-                        town.add(walkers.take());
-                        let needed = walkers.edited().max(ask.planned);
-                        let copy = publisher.wait_for(needed, Duration::from_secs(1));
-                        let ground = buildsafe::open_ground(&copy);
-                        let checked = match (&snapshot.map, town.on(&copy, ground, false)) {
-                            (Some(source), Some(t)) if !late && copy.version() >= needed => {
-                                let souls = buildsafe::souls(&copy, &kinds);
-                                owed_map::prepare(t, &ask, souls, source, &snapshot)
-                            }
-                            (Some(_), Some(_)) => Err(Refusal {
-                                name: "edit.stale",
-                                detail: "the world at the ask's tick was not built in time".into(),
-                            }
-                            .into()),
-                            _ => Err(Refusal {
-                                name: "edit.map-unchecked",
-                                detail: "no walkers' map to add the load to".into(),
-                            }
-                            .into()),
-                        };
-                        if events.send(Event::Owed(Box::new((ask.load, checked)))).is_err() {
                             break;
                         }
                         continue;
