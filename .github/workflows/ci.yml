@@ -19,17 +19,11 @@ jobs:
         with:
           fetch-depth: 32
           persist-credentials: false
-      - name: Record ordinary feed samples and committed feet
+      - name: Keep blocked approaches and the original interruption checks
         run: |
           set -eu
           status=0
-          for which in west east apart
-          do
-            case $which in
-              apart) t=i9361_apart ;;
-              *) t=i9361_ordinary ;;
-            esac
-            echo "CASE $which"
-            CASE=$which cargo test --locked -p worldd --test edit_served -- --nocapture "$t" || status=$?
-          done
+          cargo test --locked -p worldd --lib -- --nocapture assembly::tests:: i9352_ || status=$?
+          cargo test --locked -p worldd --test ordinary_geometry_commands || status=$?
+          cargo test --locked -p worldd --test edit_served -- --test-threads=2 --nocapture a_part_cut_off_half_over_a_beam i9306_a_holder_apart i9352_a_restarted_slide a_part_that_comes_back_is_held_by_its_carriers_alone a_spare_holder_apart_leaves_mid_way deck_bay_each_joist_is_fed_over_the_near_beam a_part_fed_out_with_a_restart_half_way i9361_sheet || status=$?
           exit "$status"
