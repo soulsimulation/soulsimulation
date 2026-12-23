@@ -5884,6 +5884,15 @@ impl Acts {
         }
     }
 
+    /// Reads the ties of the world as it stands, once ([`Acts::tie_from_state`]). The world asks it before anything
+    /// moves a body in its first tick (#9535): one that leaves its seat in that tick is in none when the tick ends, so
+    /// a tie read then is missed, and the links of a Soul that has gone stay.
+    pub fn read_ties(&mut self, tree: &Tree, b: &Bodies) {
+        if !std::mem::replace(&mut self.tied, true) {
+            self.tie_from_state(tree, b);
+        }
+    }
+
     /// The ties of the world as it stands, read once at the first tick (a restart's seated bodies, K18c): each body
     /// seated in a seat of another thing that a link from it to a node holds, where that node's entry has a form that
     /// sits the actor on a slot argument and makes that link from it. A tie a form made since is kept.
@@ -6101,10 +6110,7 @@ impl Acts {
             self.about.clear();
             return Untied::default();
         };
-        if !self.tied {
-            self.tied = true;
-            self.tie_from_state(tree, b);
-        }
+        self.read_ties(tree, b);
         let mut out = Untied::default();
         self.end_about(tree, &mut out);
         let mut left: Vec<(Id, Id, Id)> = Vec::new();

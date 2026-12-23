@@ -11351,6 +11351,10 @@ impl Clock {
         self.put_point(now);
         // 1. Loose things' ends due in this tick, each at its due time (F10b, #3476).
         self.fire_loose(now);
+        // 1. Who holds a seat with links of its own, read back at a start's first tick, before a body leaves one (#9535).
+        if let Some(b) = &self.bodies {
+            self.forms.read_ties(self.replica.tree(), b);
+        }
         at[3] = mark();
         // 1-3. The bodies' own timers, skills through the host, the controller; then their motion on their nodes.
         self.step_bodies(now);
