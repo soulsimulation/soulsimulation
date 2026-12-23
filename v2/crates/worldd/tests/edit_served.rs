@@ -286,15 +286,7 @@ struct Served {
 impl Served {
     /// The first line starting with `prefix`, within `secs`.
     fn line(&self, prefix: &str, secs: u64) -> String {
-        let end = Instant::now() + Duration::from_secs(secs);
-        while let Some(left) = end.checked_duration_since(Instant::now()) {
-            match self.lines.recv_timeout(left) {
-                Ok(l) if l.starts_with(prefix) => return l,
-                Ok(_) => {}
-                Err(_) => break,
-            }
-        }
-        panic!("no line {prefix:?}");
+        world_child::line(&self.lines, self.child.id(), prefix, secs)
     }
 }
 
@@ -4294,6 +4286,8 @@ mod edge_walk;
 mod edit_order;
 #[path = "edit_served/entries_back.rs"]
 mod entries_back;
+#[path = "edit_served/field_audience.rs"]
+mod field_audience;
 #[path = "edit_served/live_cut_off.rs"]
 mod live_cut_off;
 #[path = "edit_served/live_ground.rs"]

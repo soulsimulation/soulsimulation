@@ -32,6 +32,8 @@ thread_local! {
     pub(super) static START_ANEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// What [`unnames_new`] answers in these tests: on, as #9226 and #9247 were written, unless a test turns it off.
     pub(super) static UNNAMES_NEW: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// What [`keeps_new`] answers in these tests: on, unless a test turns it off.
+    pub(super) static KEEPS_NEW: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// The OS makes no thread for the writer's side-by-side writes ([`super::beside`]).
     pub(super) static NO_THREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
@@ -4494,7 +4496,13 @@ fn i3948_a_hide_beside_a_public_change_still_leaves_the_public_state() {
         assert_eq!(i3948_holds(&out.player, thing), held);
         assert_eq!(
             out.player.state(),
-            &shown(&h, Some((&i3948_closed(&h), true)), actual.tree()).unwrap()
+            &shown(
+                &h,
+                Some((&i3948_closed(&h), true)),
+                Some(&out.inside),
+                actual.tree()
+            )
+            .unwrap()
         );
     }
 }
@@ -5814,6 +5822,321 @@ fn a_store_move_backs_the_whole_chain_up_to_the_new_store() {
     .unwrap();
     assert_eq!(fresh.public_player().state(), &state);
     assert_eq!(fresh.source_cursor(), 1);
+}
+
+/// #9486: a public stream the build cannot continue is set aside whole and begun anew, and the new stream never names
+/// an address the world's folder ever held. Until its first generation nothing is published: no head, no pointer, no
+/// file under `g/`, across a restart too. The first generation begins past the log's end: at the world's next record,
+/// or, for a world that stays still, at the end itself. A second and a third time are the same, each with its own
+/// kept set; a stream refused straight after it was begun is not set aside again within a day.
+#[test]
+fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
+    use directoryd::directory::store::{Memory, Store as _};
+    let h = header();
+    let d = scratch("i9486");
+    let (views, spool) = (d.join("views"), d.join("stream-backup"));
+    let store: &'static Memory = Box::leak(Box::default());
+    let open_from = |initial: Replica, record: u64| {
+        PublicWriter::open_spooled(
+            PublicStart {
+                root: &views,
+                header: &h,
+                key: key(&h),
+                initial,
+                record,
+                checkpoint: None,
+                text: None,
+                names: None,
+                clock_seed: None,
+                history: None,
+            },
+            store,
+            Closed::default(),
+            Some((spool.clone(), "the-store".to_owned())),
+        )
+    };
+    let open = || open_from(Replica::start(h.stored()).unwrap(), 0);
+    let records: Vec<Vec<u8>> = (0..6u64)
+        .map(|n| {
+            let body = Id::new(Scope([73; 16]), n + 1).unwrap();
+            w3e_packet(
+                &h,
+                vec![w3e_create(&h, n, body, h.zone, Audience::Everyone)],
+            )
+        })
+        .collect();
+    let backed = |out: &mut PublicWriter<&'static Memory>| {
+        out.back_up(store, store, Box::new(|_| {})).unwrap();
+        assert!(out.drainer().unwrap().drain(Duration::from_secs(20)));
+    };
+    let dir = views.join(stream::dir(&h, &key(&h)));
+    let pointer = dir.join(POINTER);
+    // Every file under the stream's folder but the pointer, with its bytes: an address names one content for ever.
+    let published = || -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut all = BTreeMap::new();
+        let mut todo = vec![dir.join("g")];
+        while let Some(p) = todo.pop() {
+            for e in fs::read_dir(&p).unwrap().flatten() {
+                if e.path().is_dir() {
+                    todo.push(e.path());
+                } else {
+                    all.insert(e.path(), fs::read(e.path()).unwrap());
+                }
+            }
+        }
+        all
+    };
+    let generations = || -> std::collections::BTreeSet<String> {
+        fs::read_dir(dir.join("g"))
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect()
+    };
+    let head = |s: &Path| s.join(format!("stream-recovery/{}/head", id_of(&h)));
+    let why = "stream-recovery: baseline differs from canonical prefix";
+
+    // The world's first stream: two records, each in a part.
+    let mut out = open().unwrap();
+    for n in 0..2 {
+        out.push(n, &records[n as usize]).unwrap();
+        out.flush().unwrap();
+    }
+    backed(&mut out);
+    drop(out);
+    let (first, first_pointer) = (published(), fs::read(&pointer).unwrap());
+    assert!(first.len() >= 3, "a baseline and two parts: {first:?}");
+
+    // Set aside: the spool whole beside itself with the reason and the pointer, the store's head copied, nothing gone.
+    let stored = store.list("").unwrap();
+    let a = set_aside(&spool, &pointer, &h, &store, why, 1_000).unwrap();
+    assert_eq!(
+        (a.n, a.state.as_str(), a.why.as_str()),
+        (1, ANEW_PENDING, why)
+    );
+    assert_eq!(Anew::read(&spool), Some(a.clone()));
+    let aside = a.aside(&spool);
+    assert!(
+        !spool.exists() && head(&aside).is_file(),
+        "the chain is kept whole"
+    );
+    assert_eq!(
+        fs::read_to_string(aside.join("set-aside.txt"))
+            .unwrap()
+            .trim(),
+        why
+    );
+    assert_eq!(fs::read(aside.join("pointer")).unwrap(), first_pointer);
+    let now = store.list("").unwrap();
+    assert!(
+        stored.iter().all(|k| now.contains(k)),
+        "the store keeps every object"
+    );
+    assert!(
+        now.iter()
+            .any(|k| k.starts_with("stream-set-aside/") && k.ends_with("/1/head"))
+    );
+    // Again, as a start killed after any step would: the same record, nothing more moved.
+    assert_eq!(
+        set_aside(&spool, &pointer, &h, &store, why, 5_000).unwrap(),
+        a
+    );
+    // A build without this rule ran between and left a chain of its own in the spool, refused now: a second set.
+    fs::create_dir_all(head(&spool).parent().unwrap()).unwrap();
+    fs::write(head(&spool), b"another build's").unwrap();
+    let other = set_aside(&spool, &pointer, &h, &store, why, 6_000).unwrap();
+    assert_eq!((other.n, other.state.as_str()), (2, ANEW_PENDING));
+    assert!(head(&other.aside(&spool)).is_file() && head(&aside).is_file() && !spool.exists());
+    // (Put back as it was for what follows.)
+    fs::remove_dir_all(other.aside(&spool)).unwrap();
+    a.write(&spool).unwrap();
+
+    // Begun anew, the log read again from its first record: nothing is published, also by a second start.
+    for _ in 0..2 {
+        let mut out = open().unwrap();
+        assert_eq!(out.source_cursor(), 0);
+        for n in 0..2 {
+            out.push(n, &records[n as usize]).unwrap();
+        }
+        out.flush().unwrap();
+        out.idle(0).unwrap();
+        assert_eq!(
+            out.durable_cursor(),
+            0,
+            "the log is still needed from its start"
+        );
+        assert!(
+            out.sleep(0, None).is_err(),
+            "no sleeping pointer before the log is read"
+        );
+        assert_eq!(published(), first);
+        assert_eq!(fs::read(&pointer).unwrap(), first_pointer);
+        assert!(
+            !head(&spool).exists(),
+            "no head before the first generation"
+        );
+    }
+    // The log's end is reached and the world writes its next record: the first generation begins past it.
+    let mut out = open().unwrap();
+    for n in 0..2 {
+        out.push(n, &records[n as usize]).unwrap();
+    }
+    out.flush().unwrap();
+    out.caught_up();
+    out.idle(0).unwrap();
+    assert_eq!(
+        published(),
+        first,
+        "a world still for less than the wait: nothing yet"
+    );
+    let before = generations();
+    out.push(2, &records[2]).unwrap();
+    out.flush().unwrap();
+    let second = generations();
+    let begun: Vec<&String> = second.difference(&before).collect();
+    assert_eq!(begun.len(), 1, "one new generation: {second:?}");
+    assert!(head(&spool).is_file());
+    assert_eq!(Anew::read(&spool).unwrap().state, ANEW_BEGUN);
+    assert_ne!(
+        fs::read(&pointer).unwrap(),
+        first_pointer,
+        "the pointer names it"
+    );
+    let now = published();
+    assert!(
+        first.iter().all(|(p, b)| now.get(p) == Some(b)),
+        "no file of the old stream changed"
+    );
+    assert!(
+        !fs::read_dir(dir.join("g").join(begun[0]))
+            .unwrap()
+            .flatten()
+            .any(|e| {
+                e.file_name()
+                    .to_string_lossy()
+                    .bytes()
+                    .all(|b| b.is_ascii_digit())
+            }),
+        "its records so far are in its baseline, not in a part"
+    );
+    // It goes on as any stream, a later start recovers it, and its record says so.
+    out.push(3, &records[3]).unwrap();
+    out.flush().unwrap();
+    let state = out.public_player().state().clone();
+    backed(&mut out);
+    drop(out);
+    // Refused straight after it was begun, with no start that recovered it between: not set aside again.
+    let e = set_aside(&spool, &pointer, &h, &store, why, 9_000).expect_err("not again");
+    assert_eq!(e.name, "stream-anew-again");
+    assert!(spool.exists() && !PathBuf::from(format!("{}.aside-2", spool.display())).exists());
+    let again = open().unwrap();
+    assert_eq!(again.public_player().state(), &state);
+    assert_eq!(again.source_cursor(), 4);
+    assert_eq!(Anew::read(&spool).unwrap().state, ANEW_RECOVERED);
+    drop(again);
+
+    // A second time, with no record since: the world stays still, and the generation begins at the log's end, an
+    // address no generation before it has (the one before began at an earlier record).
+    let stood = (published(), generations());
+    let b = set_aside(
+        &spool,
+        &pointer,
+        &h,
+        &store,
+        "public-stream-format: 9",
+        10_000,
+    )
+    .unwrap();
+    assert_eq!((b.n, b.state.as_str()), (2, ANEW_PENDING));
+    assert!(
+        a.aside(&spool).is_dir() && b.aside(&spool).is_dir(),
+        "each set is kept"
+    );
+    let mut out = open().unwrap();
+    for n in 0..4 {
+        out.push(n, &records[n as usize]).unwrap();
+    }
+    out.flush().unwrap();
+    out.caught_up();
+    out.idle(0).unwrap();
+    out.idle(ANEW_STILL_US - 1).unwrap();
+    assert_eq!(published(), stood.0);
+    out.idle(ANEW_STILL_US).unwrap();
+    let third = generations();
+    assert_eq!(third.difference(&stood.1).count(), 1, "{third:?}");
+    let now = published();
+    assert!(stood.0.iter().all(|(p, b)| now.get(p) == Some(b)));
+    assert_eq!(out.public_player().state(), &state, "the same public copy");
+    out.push(4, &records[4]).unwrap();
+    out.flush().unwrap();
+    backed(&mut out);
+    drop(out);
+    // A day on, a stream begun anew and never recovered may be set aside: a third time, a third set, a third address.
+    let stood = (published(), generations());
+    let c = set_aside(&spool, &pointer, &h, &store, why, 10_000 + ANEW_AGAIN_MS).unwrap();
+    assert_eq!(c.n, 3);
+    // This time from the engine's checkpoint, as a served world whose log is kept only from there: the tree at record
+    // 2 and nothing else of it. A world asking to sleep does not wait: the generation begins at the log's end.
+    let mut at = Replica::start(h.stored()).unwrap();
+    for bytes in &records[..2] {
+        at.apply_bytes(bytes).unwrap();
+    }
+    let mut whole = at.frozen();
+    for bytes in &records[2..5] {
+        whole.apply_bytes(bytes).unwrap();
+    }
+    let mut out = open_from(at, 2).unwrap();
+    assert_eq!(out.source_cursor(), 2);
+    for n in 2..5 {
+        out.push(n, &records[n as usize]).unwrap();
+    }
+    out.flush().unwrap();
+    out.caught_up();
+    let _ = out.sleep(0, None);
+    assert_eq!(generations().difference(&stood.1).count(), 1);
+    assert_eq!(
+        *out.public_player().state(),
+        out.shown(whole.tree()).unwrap(),
+        "the public copy of the whole log"
+    );
+    assert!(
+        out.handoff.is_none(),
+        "no generation before it to cross from"
+    );
+    assert!(
+        out.hides && out.keeps,
+        "its first generation begins by the rules of what the public's copy holds"
+    );
+    drop(out);
+
+    // A world that flips: each start recovers the stream the one before began, and the next refuses it. Each is a set
+    // of its own, and never more than the first and the newest two are on the disk; the record says which.
+    for n in 4..=7u64 {
+        drop(open().unwrap());
+        assert_eq!(Anew::read(&spool).unwrap().state, ANEW_RECOVERED);
+        let next = set_aside(&spool, &pointer, &h, &store, why, 20_000 + n as i64).unwrap();
+        assert_eq!((next.n, next.state.as_str()), (n, ANEW_PENDING));
+        assert_eq!(
+            Anew::kept(&spool),
+            vec![1, n - 1, n],
+            "the first and the newest two"
+        );
+        assert!(
+            next.json(&spool)
+                .ends_with(&format!(",\"kept\":[1,{},{n}]}}", n - 1))
+        );
+        let mut out = open().unwrap();
+        for r in 0..5 {
+            out.push(r, &records[r as usize]).unwrap();
+        }
+        out.flush().unwrap();
+        out.caught_up();
+        let _ = out.sleep(0, None);
+        assert_eq!(Anew::read(&spool).unwrap().state, ANEW_BEGUN);
+    }
+    let now = published();
+    assert!(stood.0.iter().all(|(p, b)| now.get(p) == Some(b)));
+    assert_eq!(Anew::read(&spool).unwrap().state, ANEW_BEGUN);
 }
 
 /// 0.136 review: a subtree in flight across parts (its leave in one record, its arrive in the next) is landed and then
@@ -8023,4 +8346,85 @@ fn a_new_generation_begins_by_the_rule_the_release_before_recovers() {
     assert!(out.handoff.is_none(), "another rule: no hand-off");
     let next = fs::read(out.generation_dir().join("baseline")).unwrap();
     begun(&out, &header_bytes, &next);
+}
+
+#[test]
+/// A generation of the public stream goes by the rule it began with ([`KEEPS_NEW`]): with it, a field its kind keeps
+/// to some is out of its state and entries, and its seed says so in field 18; field 17 is written as before, so a
+/// build from before reads its own rules as it did. By the other rule its state is the one that build works out, and
+/// its seed has no field 18.
+fn a_generation_leaves_out_kept_fields_only_when_it_begins_by_that_rule() {
+    // On, and as the constant has it.
+    for keeps in [true, super::KEEPS_NEW] {
+        KEEPS_NEW.set(keeps);
+        let h = header();
+        let d = scratch(if keeps { "keeps-on" } else { "keeps-off" });
+        let views = d.join("views");
+        let store = directoryd::directory::store::Memory::default();
+        let id = |n| Id::new(Scope([0x93; 16]), n).unwrap();
+        let (thing, built_kept, built_open, set_kept, set_open) =
+            (id(1), id(11), id(12), id(13), id(14));
+        let mut actual = Replica::start(h.stored()).unwrap();
+        let write = |seq, field, to: Id| {
+            let change = ChangeRec {
+                change: set(thing, field, to.to_value()),
+                rest: Rest::new(),
+            };
+            w3e_effect(seq, thing, Audience::Everyone, Body::Changes(vec![change]))
+        };
+        let built = w3e_packet(
+            &h,
+            vec![
+                i3948_create(&h, 0, thing, h.zone, 3),
+                write(1, 41, built_kept),
+                write(2, 42, built_open),
+            ],
+        );
+        actual.apply_bytes(&built).unwrap();
+        let entry = replica::rules::json::parse(
+            r#"{"state": {"kept": {"n": 41, "audience": {"rule": "owner"}},
+                "open": {"n": 42, "audience": {"rule": "everyone"}}}}"#,
+        )
+        .unwrap();
+        let closed = Closed::of(&[(
+            replica::world_model::plain(h.kinds[3].as_str()).to_owned(),
+            entry,
+        )]);
+        let start = PublicStart {
+            root: &views,
+            header: &h,
+            key: key(&h),
+            initial: actual.frozen(),
+            record: 0,
+            checkpoint: None,
+            text: None,
+            names: None,
+            clock_seed: None,
+            history: None,
+        };
+        let mut out = PublicWriter::open_hiding(start, &store, closed.clone()).unwrap();
+        let seed = object_map(&out.get(&out.seed).unwrap()).unwrap();
+        assert_eq!(seed.get(&18).cloned(), keeps.then_some(Value::Uint(1)));
+        assert_eq!(seed.get(&17), Some(&Value::Uint(2)), "as before");
+        assert_eq!(out.keeps, keeps);
+        assert_eq!(i3948_holds(&out.player, built_kept), !keeps, "as built");
+        assert!(i3948_holds(&out.player, built_open));
+        let p = w3e_packet(&h, vec![write(3, 41, set_kept), write(4, 42, set_open)]);
+        actual.apply_bytes(&p).unwrap();
+        out.push(0, &p).unwrap();
+        out.flush().unwrap();
+        assert_eq!(i3948_holds(&out.player, set_kept), !keeps, "an entry");
+        assert!(i3948_holds(&out.player, set_open));
+        assert_eq!(
+            out.player.state(),
+            &shown(
+                &h,
+                Some((&closed, true)),
+                keeps.then_some(&out.inside),
+                actual.tree()
+            )
+            .unwrap()
+        );
+    }
+    KEEPS_NEW.set(true);
 }
