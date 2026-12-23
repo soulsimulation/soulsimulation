@@ -470,27 +470,7 @@ fn run(name: &'static str, tag: &str, v: Variant) {
     }
     let bodies = [0, 1, 2, 3, 4, 5].map(|k| body_of(&w, w.souls[k]));
     if v.bystander {
-        // The first place's part, as the world lies it: where its entry stands the carrier at its far end.
-        let (copy, _) = served_copy(&w);
-        let t = copy.tree();
-        let first = slot_kind(&slots[0].1);
-        let node = stock
-            .iter()
-            .map(|id| t.node(t.handle(*id).unwrap()).unwrap())
-            .find(|p| plain(p.kind().as_str()) == first)
-            .expect("the first place's stock");
-        let crew = replica::kinds::crew::Crew::read(content.get(first).unwrap())
-            .unwrap()
-            .expect("a crew section");
-        assert_eq!(crew.put_off_mm, None, "its carriers stand on its line");
-        let [_, [cx, cy, cz]] = crew.carry_mm.expect("its carriers' places");
-        let p = node.place().unwrap();
-        let at = p
-            .orientation
-            .rotate(v3(cx * 1000, cy * 1000, cz * 1000))
-            .and_then(|c| p.position.plus(c))
-            .unwrap();
-        go(&mut hands[5], v3(at.x, 0, at.z), "the bystander");
+        panic!("variant 7 is not in this trial");
     }
 
     // The build, read from the log as the world writes it.
