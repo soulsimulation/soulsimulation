@@ -2797,22 +2797,17 @@ fn i8746_survey() {
     for (dx, dz) in [
         (0, 0),
         (100, 0),
-        (200, 0),
-        (300, 0),
-        (400, 0),
-        (500, 0),
-        (0, 200),
-        (0, 300),
-        (0, 400),
-        (0, 500),
-        (0, 600),
-        (300, 300),
+        (150, 0),
+        (-100, 0),
+        (-200, 0),
         (-300, 0),
-        (-300, 300),
-        (-500, 0),
-        (-600, 200),
+        (-400, 0),
+        (0, -200),
+        (0, 100),
+        (-190, 250),
+        (-250, -100),
     ] {
-        for late in [false, true] {
+        for late in [0, 60, 90, 110] {
             let (world, _store, _initial, _) = hall_world(
                 "piano-near",
                 true,
@@ -2827,7 +2822,7 @@ fn i8746_survey() {
             let play = intent_bytes(w2(), 1, "eden:play_primo", Some(piano()), BTreeMap::new());
             let mut t = 1;
             let mut stood = None;
-            if !late {
+            if late == 0 {
                 let (done, to, _) = run_to(&world, 400, Some((t, walk.clone())));
                 stood = done;
                 t = to + 1;
@@ -2841,12 +2836,12 @@ fn i8746_survey() {
                     reply,
                 })
                 .unwrap();
-            if late {
-                let (done, to, _) = run_to(&world, t + 400, Some((t + 60, walk)));
+            if late > 0 {
+                let (done, to, _) = run_to(&world, t + 400, Some((t + late, walk)));
                 stood = done;
                 t = to;
             }
-            let (_, end, seated) = run_to(&world, t + 1_200, None);
+            let (_, end, seated) = run_to(&world, t + 6_000, None);
             let said: Vec<_> = rx
                 .try_iter()
                 .filter(|f| answers::progress_of(f).is_none())
@@ -2865,8 +2860,9 @@ fn i8746_survey() {
                 })
                 .collect();
             println!(
-                "#8746 ({dx}, {dz}) late {late}: stood {:?}; {said:?}; seated {seated:?} by {end}",
-                stood.map(|d| d.map(|_| ()))
+                "#8746 ({dx}, {dz}) late {late}: stood {:?}; {said:?}; seated {} by {end}",
+                stood.map(|d| d.map(|_| ())),
+                seated.len()
             );
             world.stop();
         }
