@@ -12,7 +12,7 @@ env:
   CARGO_INCREMENTAL: '0'
   FARM_DATA: /tmp/data
   BEFORE: 5c37d64b4a87abf802e50f3111087ea3829b5c74
-  AFTER: 7121c4f7c6288386f4e86a7f21d2aad3c1a15438
+  AFTER: e9c63b6083a9f06d825476906ac1f2d7102203b6
 jobs:
   side-by-side:
     runs-on: ubuntu-latest
@@ -29,5 +29,7 @@ jobs:
           git fetch -q --depth 1 origin "$BEFORE"; git fetch -q --depth 1 origin "$AFTER"
           rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)" --profile minimal --no-self-update
           bash v2/tools/bench/late-parts/trial-farm.sh build "$BEFORE" "$AFTER"
-      - name: Side by side, twice
-        run: bash v2/tools/bench/late-parts/trial-farm.sh run hosted
+      - name: Side by side, quiet and with busy processors
+        run: |
+          bash v2/tools/bench/late-parts/trial-farm.sh run hosted none 225
+          bash v2/tools/bench/late-parts/trial-farm.sh run hosted spin 100

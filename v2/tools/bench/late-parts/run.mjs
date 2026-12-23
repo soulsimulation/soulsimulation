@@ -80,11 +80,18 @@ try {
   execFileSync(join(bin, 'worldd'), ['seed', '--facts', resolve(opt('facts')), '--dir', world, '--souls', String(souls), '--at', '0,0', '--entries', entries], { stdio: ['ignore', 'ignore', 'inherit'] });
   const commits = opt('commits', null), skip = opt('skip', null);
   if (opt('store', 'memory') === 'memory') { mkdirSync(join(mem, 'store')); symlinkSync(join(mem, 'store'), join(world, '.stream-recovery-store')); }
-  const w = start('world', join(bin, 'worldd'), ['serve', '--dir', world, '--socket', sock], { env: { STREAM_TRACE: '1', LD_PRELOAD: shim, LATE_LOG: join(mem, 'disk.log'), ...(commits ? { LATE_COMMITS: resolve(commits) } : {}), ...(skip ? { LATE_SKIP: skip } : {}) } });
+  if (opt('first', null)) {
+    const a = start('first', join(bin, 'worldd'), ['serve', '--dir', world, '--socket', sock]);
+    await until('first', /listening /); await sleep(Number(opt('first')) * 1000);
+    const gone = new Promise((ok) => a.on('exit', ok)); a.kill('SIGTERM'); await gone;
+  }
+  const w = start('world', join(bin, 'worldd'), ['serve', '--dir', world, '--socket', sock], { env: { ...(opt('first', null) ? { SOULS_STREAM_UNNAMES: '1' } : {}), STREAM_TRACE: '1', LD_PRELOAD: shim, LATE_LOG: join(mem, 'disk.log'), ...(commits ? { LATE_COMMITS: resolve(commits) } : {}), ...(skip ? { LATE_SKIP: skip } : {}) } });
   await until('world', /listening /);
+  // trial: the most memory the world held in each second, by the system's own mark, set back after each reading
+  const watch = setInterval(() => { try { const t = readFileSync(`/proc/${w.pid}/status`, 'utf8'), kb = (k) => Number(new RegExp(`${k}:\\s+(\\d+)`).exec(t)[1]); appendFileSync(join(out, 'memory.txt'), `${Date.now()} ${kb('VmHWM')} ${kb('VmRSS')}\n`); writeFileSync(`/proc/${w.pid}/clear_refs`, '5'); } catch { clearInterval(watch); } }, 1000);
   start('gateway', join(bin, 'gatewayd'), ['--listen', '127.0.0.1:0', '--world', sock, '--tokens', join(world, 'tokens'), '--build', `1220${'0'.repeat(64)}`, '--entries', join(world, 'entries')]);
   const [, address] = await until('gateway', /listening (\S+)/);
-  if (load === 'busy') start('load', process.execPath, [join(HERE, 'load.mjs'), '--dir', join(out, 'load')], { stdin: 'pipe' });
+  if (load !== 'none') start('load', process.execPath, [join(HERE, 'load.mjs'), '--dir', join(out, 'load'), ...(load === 'spin' ? ['--spin', '6', '--writers', '0'] : [])], { stdin: 'pipe' });
   const acts = [];
   for (let k = 0; k * every < seconds; k++) for (let a = 0; a < souls; a++) acts.push([Math.round((k + a / souls) * every * 1000), a]);
   writeFileSync(join(out, 'schedule.txt'), `# ${souls} Souls, a walk every ${every} s each, ${seconds} s\n${acts.map(([t, a]) => `${t} ${a} walk eden:walk`).join('\n')}\n`);
