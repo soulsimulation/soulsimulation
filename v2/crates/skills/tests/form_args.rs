@@ -223,7 +223,8 @@ fn a1_a_thing_argument_is_resolved_at_the_step_start() {
 /// and its effect comes with the steps' end.
 #[test]
 fn i9728_a_leave_leaves_out_the_steps_at_a_thing_that_is_gone() {
-    let steps = bind_with(&entry(), "visit", &args(&[("other", Arg::Node(other()))])).expect("binds");
+    let steps =
+        bind_with(&entry(), "visit", &args(&[("other", Arg::Node(other()))])).expect("binds");
     let mut h = Fake {
         places: BTreeMap::from([(node(), mm(1, 0, 1))]),
         next: 0,

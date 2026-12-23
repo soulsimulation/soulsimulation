@@ -3867,7 +3867,9 @@ fn walks_out() -> Vec<WalksOut> {
     for (kind, entry) in shipped() {
         let forms = entry.get("forms").and_then(Json::obj).unwrap_or(&[]);
         for (leave, f) in forms {
-            let walks = parts_of(f, "steps").iter().any(|s| says(s, "step", "walk_to"));
+            let walks = parts_of(f, "steps")
+                .iter()
+                .any(|s| says(s, "step", "walk_to"));
             if !walks || lets_out(f) != Some(true) {
                 continue;
             }
@@ -3950,10 +3952,28 @@ fn in_its_place(it: &WalksOut, creator: Id) -> Laid {
     };
     kinds.extend(entries);
     let store = Mem::with(Vec::new());
-    let mut w = Laid::with_bodies(made, store, Box::new(bodies), Json::Obj(kinds), Some(creator));
-    w.one(1, 600, w1(), &format!("eden:{}", it.enter), way_out(), none())
-        .unwrap_or_else(|e| panic!("{} {}: {e:?}", it.kind, it.enter));
-    assert_eq!(parent(&w.now(), w1()).0, Some(way_out()), "{}: in its place", it.kind);
+    let mut w = Laid::with_bodies(
+        made,
+        store,
+        Box::new(bodies),
+        Json::Obj(kinds),
+        Some(creator),
+    );
+    w.one(
+        1,
+        600,
+        w1(),
+        &format!("eden:{}", it.enter),
+        way_out(),
+        none(),
+    )
+    .unwrap_or_else(|e| panic!("{} {}: {e:?}", it.kind, it.enter));
+    assert_eq!(
+        parent(&w.now(), w1()).0,
+        Some(way_out()),
+        "{}: in its place",
+        it.kind
+    );
     w
 }
 
@@ -4014,7 +4034,13 @@ fn i9728_every_shipped_leave_that_walks_is_done_whenever_its_thing_is_removed() 
         told.push((form, length, gone));
     }
     println!("#9728 (leave, its ticks, removals that got in): {told:?}");
-    assert!(all.len() >= 7, "the seven known when this was written are found");
-    assert!(told.iter().all(|t| t.2 > 1), "a removal gets in during each");
+    assert!(
+        all.len() >= 7,
+        "the seven known when this was written are found"
+    );
+    assert!(
+        told.iter().all(|t| t.2 > 1),
+        "a removal gets in during each"
+    );
     assert!(bad.is_empty(), "{bad:#?}");
 }

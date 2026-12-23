@@ -132,6 +132,8 @@ fn kinds() -> Vec<(&'static str, String)> {
         "eden:mosaic_board",
         // #9150: a Soul's body by the name the view tier follows bodies by.
         BODY,
+        // #9728: a thing that borrows a shipped entry.
+        "test:borrower",
     ]
     .iter()
     .enumerate()
