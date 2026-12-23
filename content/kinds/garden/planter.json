@@ -69,7 +69,8 @@
       ],
       "effects": [
         { "change": "set", "field": "weeds", "to": false, "event": "weeded" },
-        { "change": "create", "kind": "eden:weed_bundle", "into": "out", "event": "weeds_bundled" }
+        { "change": "create", "kind": "eden:weed_bundle", "into": "out", "event": "weeds_bundled" },
+        { "change": "timer", "form": "weeds_grow", "after_us": 259200000000, "event": "weeds_due" }
       ]
     },
     "feed": {
@@ -81,7 +82,7 @@
         { "need": "state", "field": "stage", "not": "fruiting" },
         { "need": "state", "field": "water", "at_least": 1360000 },
         { "need": "enough" },
-        { "need": "room" },
+        { "need": "room", "says": "soil_full" },
         { "need": "hand", "free": true },
         { "need": "within_reach", "point": "soil" }
       ],
@@ -120,7 +121,7 @@
       "takes": { "basket": { "type": "thing", "select": { "of": "things", "kind": "eden:basket", "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } } },
       "needs": [
         { "need": "state", "field": "stage", "is": "fruiting" },
-        { "need": "room" }
+        { "need": "room", "says": "basket_full" }
       ],
       "steps": [
         { "step": "move", "move": "tug", "at": "soil" }
@@ -205,7 +206,9 @@
         { "change": "set", "field": "stage", "to": "bare", "event": "cleared" },
         { "change": "set", "field": "fruit", "to": 0, "event": "fruit_cleared" },
         { "change": "set", "field": "ripening", "to": 0, "rate": 1, "event": "ripening_restarted" },
-        { "change": "set", "field": "tray", "to": 1, "event": "tray_refilled" }
+        { "change": "set", "field": "tray", "to": 1, "event": "tray_refilled" },
+        { "change": "set", "field": "compost", "to": 0, "event": "compost_used" },
+        { "change": "timer", "form": "weeds_grow", "after_us": 259200000000, "keep_pending": true, "event": "weeds_due" }
       ]
     },
     "wilt": {
@@ -220,8 +223,17 @@
         { "change": "set", "field": "stage", "to": "bare", "event": "wilted" },
         { "change": "set", "field": "fruit", "to": 0, "event": "fruit_spoiled" },
         { "change": "set", "field": "ripening", "to": 0, "rate": 1, "event": "ripening_restarted" },
-        { "change": "set", "field": "tray", "to": 1, "event": "tray_refilled" }
+        { "change": "set", "field": "tray", "to": 1, "event": "tray_refilled" },
+        { "change": "set", "field": "compost", "to": 0, "event": "compost_used" },
+        { "change": "timer", "form": "weeds_grow", "after_us": 259200000000, "keep_pending": true, "event": "weeds_due" }
       ]
+    },
+    "weeds_grow": {
+      "who": "world",
+      "starts": "timer",
+      "needs": [{ "need": "state", "field": "weeds", "is": false }],
+      "steps": [],
+      "effects": [{ "change": "set", "field": "weeds", "to": true, "event": "weeds_grown" }]
     }
   },
   "motion": { "how": "fixed" },
@@ -241,6 +253,8 @@
   },
   "text": {
     "card": "A planter: sow or plant it, water, weed and feed it; pick its tomatoes.",
+    "soil_full": "The soil holds four portions of compost, all it takes, until this plant is cleared or wilts.",
+    "basket_full": "The basket has no room for three more: take some out of it, or bring another.",
     "garden": "garden",
     "plant": "plant",
     "grow": "grow",

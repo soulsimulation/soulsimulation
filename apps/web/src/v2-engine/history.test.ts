@@ -353,6 +353,33 @@ test('validated timeline preserves within-bundle birth, reparent/full rotation a
  assert.equal(window.parts.recorded.pose('load',T0+16e6),null);h.stop();
 });
 
+test('#9849: looking back, a thing taken and laid down elsewhere is where it was then, and nowhere else while it is in the hand', async () => {
+  const { CarriedParts } = await import('./take-parts.ts');
+  (globalThis as { location?: unknown }).location ??= { href: 'http://fixture.invalid/w/history/' };
+  // between two ticks, so the tick the picture changes on is not the moment of the record
+  const taken = T0 + 4e6 + 20_000, down = T0 + 8e6 + 30_000, turned = [0, 0, Q, 0] as [number, number, number, number];
+  const lies = { ...place, id: 'thing', kind: 'fixture:thing', parent: 'w.0', pos: [2e6, 5e5, 0] as [number, number, number] }, still = { ...lies, id: 'other', pos: [9e6, 0, 0] as [number, number, number] };
+  const inHand = { ...lies, at: taken, parent: 'b.7', slot: 1, pos: [0, 0, 0] as [number, number, number] }, laid = { ...lies, at: down, pos: [3e6, 0, 1e6] as [number, number, number], rot: turned };
+  const change = (at: number, n: Pick<typeof lies, 'id' | 'parent' | 'pos' | 'rot'> & { slot: number | null }) => ({ at, node: n.id, pose: { parent: n.parent, slot: n.slot, pos: n.pos, rot: n.rot } });
+  const w = { onmessage: null as null | ((e: MessageEvent) => void), postMessage(m: { seq: number; at: number }) {
+    const s = { seq: m.seq, at: m.at, start: T0, length: BUNDLE, next: null, nodes: [place, { ...body(0), slots: [[1, 0, 0, 0]] }, lies, still], samples: [], carryChanges: [change(taken, inHand), change(down, laid)],
+      timeline: { from: T0, transitions: [{ at: taken, nodes: [inHand], removed: [], samples: [] }, { at: down, nodes: [laid], removed: [], samples: [] }] } } as unknown as Seeked;
+    queueMicrotask(() => w.onmessage?.({ data: { t: 'seeked', s } } as MessageEvent));
+  }, terminate() {} };
+  const h = new V2History('/history/', () => w as unknown as Worker, { rulesVersion: 'fixture' }, undefined, new CarriedParts({ apply: () => {} })), from = T0 / TICK_US;
+  const chunks = await h.chunks(from, from + 12 * TICKS, 12);
+  const seen = { before: 0, hand: 0, after: 0 };
+  for (let us = 0; us < 12e6; us += 7_000) {
+    const at = T0 + us, tick = at / TICK_US, c = chunks.find((x) => x.fromTick <= tick && tick < x.toTick)!, now = sampleTake(c.take as unknown as Take, (at - c.fromTick * TICK_US) / 1e6).entities;
+    const things = h.carry(at)!.things(now as never, at), hand = Object.values(now).some((e) => (e.state?.heldEntries as { entries: { id: string }[] } | undefined)?.entries.some((x) => x.id === 'thing'));
+    const said = Object.entries(things); assert.equal(said.length, 1, 'only what is in a hand at some time in the window is told');
+    const { entry, pose } = said[0][1]; assert.equal(entry.id, 'thing');
+    if (hand) { seen.hand++; assert.equal(pose, null, 'in the hand, so nowhere else'); continue; }
+    if (at < down) { seen.before++; assert.deepEqual(pose!.p, [2, .5, 0]); } else { seen.after++; assert.deepEqual(pose!.p, [3, 0, 1]); assert.equal(Math.abs(pose!.q[2]), 1, 'turned as it was laid'); }
+  }
+  assert(seen.before > 500 && seen.hand > 500 && seen.after > 500, JSON.stringify(seen)); h.stop();
+});
+
 test('#6357: a worker that fails (its script would not load) rejects the waiting seek, and the next seek makes a new worker', async () => {
   const realFetch = globalThis.fetch, realLocation = (globalThis as { location?: unknown }).location;
   (globalThis as { location?: unknown }).location = { href: 'http://example.invalid/w/a/' };
