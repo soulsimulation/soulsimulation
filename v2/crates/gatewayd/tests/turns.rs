@@ -436,3 +436,46 @@ async fn s2_a_flooding_agent_leaves_the_others_receipt_times_within_ten_percent(
         );
     }
 }
+
+/// Trial: how long after a client's first answer its second comes, when the world gives both in one tick.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[allow(clippy::disallowed_methods)]
+async fn trial_two_answers() {
+    let dir = std::env::temp_dir().join(format!("gw-two-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let world_path = dir.join("w.sock");
+    let world = Arc::new(World::default());
+    let _link = tokio::spawn(world.clone().read(UnixListener::bind(&world_path).unwrap()));
+    let grant = format!("soul-{}-1", to_hex(&[1; 16]));
+    let token = format!("{grant}.{}", to_hex(&sha256(&[9; 32])));
+    let tokens = dir.join("tokens.txt");
+    std::fs::write(&tokens, format!("{grant} {}\n", to_hex(&sha256(token.as_bytes())))).unwrap();
+    let gw = gatewayd(&world_path, &tokens);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let mut ws = connect(&gw.1, &token).await;
+    if let MaybeTlsStream::Plain(s) = ws.get_ref() {
+        s.set_nodelay(true).unwrap();
+    }
+    let (mut gaps, mut firsts) = (Vec::new(), Vec::new());
+    for k in 0..40u64 {
+        for s in [2 * k + 1, 2 * k + 2] {
+            ws.send(Message::Binary(intent(1, s).into())).await.unwrap();
+        }
+        world.until_came(1, 2 * k + 2).await;
+        // The client is quiet a while, as one that only listens is.
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let told = Instant::now();
+        world.tick().await;
+        while sequence_of(&next(&mut ws).await.unwrap()) != Some(2 * k + 1) {}
+        let first = Instant::now();
+        while sequence_of(&next(&mut ws).await.unwrap()) != Some(2 * k + 2) {}
+        gaps.push(first.elapsed().as_secs_f64() * 1000.0);
+        firsts.push((first - told).as_secs_f64() * 1000.0);
+    }
+    gaps.sort_by(f64::total_cmp);
+    firsts.sort_by(f64::total_cmp);
+    println!(
+        "GAP first answer after {:.1} ms (median); the second after it: median {:.1}, least {:.1}, most {:.1} ms, of 40",
+        at(&firsts, 0.5), at(&gaps, 0.5), gaps[0], gaps[39]
+    );
+}
