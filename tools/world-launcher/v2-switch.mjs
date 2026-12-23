@@ -39,7 +39,7 @@ import { BINDINGS, SITE_FIELDS, bindingsOf, cutoverFence } from './cutover.mjs';
 import { tryLock, unlock } from './world-machines.mjs';
 import { isMain } from '../lib/is-main.mjs';
 
-const writeJson = (file, value) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2) + '\n'); renameSync(`${file}.tmp`, file); };
+const writeJson = (file, value) => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 2) + '\n', { flush: true }); renameSync(`${file}.tmp`, file); };
 const readJson = (file) => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : null);
 
 const UNIT = new URL('./deploy/sim-worlds@.service', import.meta.url);

@@ -10432,6 +10432,7 @@ mod tests {
             let none = BTreeMap::new;
             let takes = BTreeMap::from([(sim::activity::carry::SLOT, ["thing".to_owned()].into())]);
             let rules = Rules {
+                sizes: Default::default(),
                 kinds: BTreeMap::from([
                     (
                         ground_k.clone(),
