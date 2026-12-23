@@ -13,9 +13,12 @@ fn both_retire(c: &mut Case, order: [usize; 2]) {
 }
 
 /// The load is on the walkers' map, which is the one a start builds of the world as it is.
-fn mapped(_c: &Case) {
-    // Control on main: it says nothing about the map. Give it time.
-    std::thread::sleep(Duration::from_secs(3));
+fn mapped(c: &Case) {
+    let process = c.process.as_ref().unwrap();
+    let same = process.line("worldd: test-map ", 30);
+    assert!(same.contains(" differ=0 "), "live and restarted: {same}");
+    assert!(!same.contains(" shut=0 "), "the load shuts ground: {same}");
+    process.line("worldd: carry.map-installed", 5);
 }
 
 /// Soul 2 alone goes on after a restart: the carriers have left the world.
@@ -115,8 +118,8 @@ fn i9369_a_trunk_two_retiring_carriers_let_go_is_walked_round() {
         facts
     });
     c.crew("trunk", at, &entry);
-    c.carry(Vec3::new(4 * M, 0, 0));
-    c.walk(2, p(-3 * M, 8 * M));
+    c.carry(Vec3::new(2 * M, 0, 0));
+    c.walk(2, p(-4 * M, 8 * M));
     both_retire(&mut c, [0, 1]);
     mapped(&c);
     walks_round(&mut c, "trunk", [200_000, 800_000]);
@@ -128,9 +131,12 @@ fn i9369_a_trunk_two_retiring_carriers_let_go_is_walked_round() {
 fn i9369_a_map_that_would_shut_a_soul_in_waits_until_it_is_out() {
     for order in [[0, 1], [1, 0]] {
         let (mut c, _, at, inside) = pen("map-owed-pen");
+        let stood = c.at(2);
         both_retire(&mut c, order);
+        let said = c.process.as_ref().unwrap().line("worldd: carry.map-owed", 20);
+        assert!(said.contains("edit.would-cut-off"), "why: {said}");
         std::thread::sleep(Duration::from_secs(1));
-        assert_eq!(c.at(2), inside, "nobody was moved");
+        assert_eq!(c.at(2), stood, "nobody was moved");
         c.walk(2, Vec3::new(at.x, 0, at.z));
         mapped(&c);
         let lies = axes_of(&c.w, c.nodes["crate"]);
@@ -138,5 +144,113 @@ fn i9369_a_map_that_would_shut_a_soul_in_waits_until_it_is_out() {
         let got = c.aim(2, inside);
         let came = nearest(&c, first, [300_000, M], lies);
         assert!(came >= sim::ground::HUMAN_RADIUS * 1000 - 5_000, "{got:?}: {came}");
+    }
+}
+
+/// The world served again, before a lift, where a client gone 1.5 s has left its activities.
+fn restart_gone_soon(c: &mut Case) {
+    let sequences: Vec<u64> = c.hands.iter().map(|h| h.sequence).collect();
+    c.process.take();
+    let gone = [("WORLDD_GONE_AFTER_MS", "1500")];
+    let process = serve_env(&c.w, &c.socket, None, &gone);
+    process.line("listening ", 120);
+    c.process = Some(process);
+    for (i, sequence) in sequences.into_iter().enumerate() {
+        c.hands[i] = Hand {
+            sequence,
+            ..Hand::new(&c.socket, &c.w, c.w.souls[i])
+        };
+    }
+}
+
+/// Tells the world whose clients are here: Soul 2's, and the carriers' when `carriers`.
+fn here(c: &Case, socket: &mut UnixStream, carriers: bool) {
+    let rows: Vec<(String, bool)> = (c.w.souls.iter().enumerate())
+        .map(|(i, s)| {
+            let scope = replica::encode::to_hex(&s.scope().0);
+            let grant = format!("soul-{scope}-{}", s.counter());
+            (grant, carriers || i == 2)
+        })
+        .collect();
+    let frame = worldd::away::frame(&rows, true);
+    let long = u32::try_from(frame.len()).unwrap();
+    socket.write_all(&long.to_be_bytes()).unwrap();
+    socket.write_all(&frame).unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+}
+
+/// Both carriers' clients are gone in mid carry: the clock lets the load go at once, and their bodies
+/// stay standing at its ends.
+#[test]
+fn i9369_a_crate_two_lost_clients_let_go_is_walked_round() {
+    let mut c = Case::new("map-owed-gone");
+    restart_gone_soon(&mut c);
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    c.walk(2, p(M, 8 * M));
+    let stood = [c.at(0), c.at(1)];
+    let mut socket = connect_socket(&c.socket);
+    here(&c, &mut socket, true);
+    here(&c, &mut socket, false);
+    mapped(&c);
+    assert!(members_of(&c.w, crew).is_empty());
+    assert_eq!([c.at(0), c.at(1)], stood, "nobody was moved");
+    walks_round(&mut c, "crate", [300_000, M]);
+    assert_eq!([c.at(0), c.at(1)], stood, "nor by the restart");
+}
+
+/// The load is taken up again while its map waits: what was owed for where it lay is dropped, never installed over the
+/// opening it has left.
+#[test]
+fn i9369_a_load_taken_up_again_is_owed_no_map_where_it_lay() {
+    let (mut c, at, inside) = pen_walls("map-owed-again", &[]);
+    restart_gone_soon(&mut c);
+    let first = c.crew("crate", at, &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let mut socket = connect_socket(&c.socket);
+    here(&c, &mut socket, true);
+    here(&c, &mut socket, false);
+    c.process.as_ref().unwrap().line("worldd: carry.map-owed", 20);
+    assert!(members_of(&c.w, first).is_empty());
+    here(&c, &mut socket, true);
+    let invited = vec![body_of(&c.w, c.w.souls[1]).to_value()];
+    let again = c.lift_between("crate", invited, false);
+    c.settle();
+    c.carry(Vec3::new(-3 * M, 0, 0));
+    assert_eq!(c.set_down(again).kind, 1);
+    std::thread::sleep(Duration::from_secs(3));
+    let process = c.process.as_ref().unwrap();
+    let late = process.lines.try_iter().find(|l| l.contains("carry.map-installed"));
+    assert_eq!(late, None, "a map of where it lay");
+    c.walk(2, Vec3::new(at.x + 2 * M, 0, at.z));
+    c.walk(2, inside);
+}
+
+/// Reproduction for #9360: what a stranger shut in by the released load sees, before and after a restart.
+#[test]
+fn i9360_repro() {
+    for order in [[0, 1], [1, 0]] {
+        for walk_first in [true, false] {
+            let (mut c, _, at, inside) = pen("i9360");
+            both_retire(&mut c, order);
+            std::thread::sleep(Duration::from_secs(4));
+            let lies = axes_of(&c.w, c.nodes["crate"]);
+            let stood = c.at(2);
+            if walk_first {
+                let first = logged(&c.w).len();
+                let got = c.aim(2, Vec3::new(at.x, 0, at.z));
+                let came = nearest(&c, first, [300_000, M], lies);
+                eprintln!("R9360 order={order:?} walk out kind={} nearest={came} um", got.kind);
+                std::thread::sleep(Duration::from_secs(4));
+                let first = logged(&c.w).len();
+                let got = c.aim(2, inside);
+                let came = nearest(&c, first, [300_000, M], lies);
+                eprintln!("R9360 order={order:?} walk back kind={} nearest={came} um {}", got.kind, got.why);
+            } else {
+                restart_stranger(&mut c);
+                let now = c.at(2);
+                eprintln!("R9360 order={order:?} restart moved the stranger {} um, load {}", distance(stood, now), axes_of(&c.w, c.nodes["crate"]) == lies);
+            }
+        }
     }
 }
