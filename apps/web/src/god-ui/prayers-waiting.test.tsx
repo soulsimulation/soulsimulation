@@ -129,6 +129,22 @@ test('#9895: a press that failed says so, and no longer than the list needs to b
   assert.deepEqual(page.listed(), ['p_1']);
 });
 
+test('#9895: a world that never answers is said to be unread, though a question is given up only as the next falls due', async (t) => {
+  const open: ((e: Error) => void)[] = [];
+  let hangs = false;
+  const page = await mounted(t, () => (hangs ? new Promise((_, no) => { open.push(no); }) : Promise.resolve({ prayers: [prayer(1)], waiting: 1, more: null })));
+  hangs = true;
+  await page.later(); // asked, and no answer comes
+  await page.later(); // the next falls due just before the first is given up
+  assert.equal(open.length, 1, 'one question at a time');
+  await act(async () => { open[0](new Error('The world did not answer in time. Try again.')); });
+  assert.equal(page.find('data-prayers-unread').length, 1);
+  assert.deepEqual(page.listed(), ['p_1']);
+  hangs = false;
+  await page.later();
+  assert.equal(page.find('data-prayers-unread').length, 0);
+});
+
 test('#9895: with none waiting nothing shows', async (t) => {
   const page = await mounted(t, async () => ({ prayers: [], waiting: 0, more: null }));
   assert.equal(page.text(), '');

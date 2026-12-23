@@ -47,8 +47,9 @@ export function PrayersWaiting({ source }: { source?: PrayerSource } = {}) {
   const top = useRef<HTMLElement>(null);
   const fresh = useRef(false); // a press failed since the last good read: its words stay for that read, and go at the next
   const read = useRef(0); // only the latest read counts: one asked before an answer or another page may come late
+  const asked = useRef(0); // the read not answered yet, 0 for none: the clock asks no second one, which would drop the first's failure
   const load = useCallback(async () => {
-    const mine = ++read.current;
+    const mine = asked.current = ++read.current;
     try {
       const p = source ? await source.waiting(place) : null;
       const next: Page = p ? { prayers: p.prayers.map((x) => shownPrayer(x, source!.nameOf)), total: p.waiting, more: p.more }
@@ -57,8 +58,9 @@ export function PrayersWaiting({ source }: { source?: PrayerSource } = {}) {
       setPage(next); setUnread('');
       if (fresh.current) fresh.current = false; else setError(null);
     } catch (e) { if (mine === read.current) setUnread((e as Error).message || 'The world did not answer.'); }
+    finally { if (asked.current === mine) asked.current = 0; }
   }, [source, place]);
-  useEffect(() => { void load(); const t = setInterval(() => void load(), 10_000); return () => { read.current++; clearInterval(t); }; }, [load]);
+  useEffect(() => { void load(); const t = setInterval(() => { if (!asked.current) void load(); }, 10_000); return () => { read.current++; clearInterval(t); }; }, [load]);
   useEffect(() => { if (!aside) return; const t = setTimeout(() => setAside(null), UNDO_MS); return () => clearTimeout(t); }, [aside]);
   const waiting = page?.prayers ?? [];
   if (!waiting.length && !unread && !place && !aside && !error) return null;
