@@ -97,8 +97,8 @@ impl Where for World<'_> {
         body: Id,
         thing: Id,
     ) -> (bool, Option<(Id, Vec3)>) {
-        // #8995: the same rule as a waiting sit's make-way (#8941): neither the thing nor the place is named where the
-        // thing, or the place's floor, is a closed container or in one.
+        // #8995: the same rule as a waiting sit's make-way (#8941): neither the thing nor the place is named where not
+        // everyone may see the thing, or the place's floor.
         let to = self
             .slots
             .free(c, body, thing)
