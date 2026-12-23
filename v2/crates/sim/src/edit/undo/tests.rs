@@ -856,6 +856,74 @@ fn i9771_undo_twice_across_weathers_that_ended() {
     }
 }
 
+/// #9771: a creator's weather that comes back comes back whole, also the facts it shares with the weather it replaced,
+/// which the timer has written since: a fog redone after the weather has turned to rain has no rain; an hour's storm is
+/// back after a short one over it has ended, and is undone in turn; and a weather held by its end alone (Lightning).
+#[test]
+fn i9771_a_creators_weather_that_comes_back_comes_back_whole() {
+    use replica::sky::{F_CLOUD, F_RAIN, F_WEATHER, F_WEATHER_NEXT, F_WEATHER_UNTIL, F_WIND};
+    let facts = |[kind, cloud, rain, wind, next]: [u64; 5]| -> Vec<(u64, Value)> {
+        [F_WEATHER, F_CLOUD, F_RAIN, F_WIND, F_WEATHER_NEXT]
+            .into_iter()
+            .zip([kind, cloud, rain, wind, next].map(Value::Uint))
+            .collect()
+    };
+    let clear = facts([1, 10, 0, 10, 900_000]);
+    let rain = facts([3, 90, 60, 30, 9_000_000]);
+    let set = |w: &mut W, [kind, cloud, rain, wind]: [u64; 4], until: u64| {
+        let node = Ref::Node(w.root);
+        let end = (F_WEATHER_UNTIL, Value::Uint(until));
+        let all = facts([kind, cloud, rain, wind, until]);
+        let ops = all.into_iter().chain([end]).map(|(field, to)| Op::Set {
+            node: node.clone(),
+            field,
+            to,
+        });
+        w.edit(ops.collect(), None);
+    };
+    let start = || {
+        let mut w = W::new(KEPT_MOST);
+        w.furnish(None);
+        w.fires(clear.clone());
+        w
+    };
+    // a fog over a clear sky, neither with rain
+    let mut w = start();
+    set(&mut w, [2, 60, 0, 5], 300_000);
+    w.undo(&mut ok()).expect("the fog is undone");
+    w.at = 50_000;
+    w.fires(rain.clone());
+    assert!(!w.redo().expect("and redone").weather_stays);
+    assert!(w.holds(facts([2, 60, 0, 5, 300_000])), "a fog with no rain");
+    w.undo(&mut ok()).expect("and undone again");
+    assert!(w.holds(rain.clone()), "the weather before it was redone");
+    // the same storm twice, the shorter one last
+    let mut w = start();
+    set(&mut w, [4, 95, 80, 70], 3_600_000);
+    set(&mut w, [4, 95, 80, 70], 300_000);
+    w.at = 400_000;
+    w.fires(rain.clone());
+    assert!(!w.undo(&mut ok()).expect("the short storm").weather_stays);
+    assert!(w.holds(facts([4, 95, 80, 70, 3_600_000])), "the long one");
+    assert_eq!(w.on_root(F_WEATHER_UNTIL), Some(Value::Uint(3_600_000)));
+    w.undo(&mut ok()).expect("the long storm is undone");
+    assert!(w.holds(clear.clone()));
+    // the end alone, over a clear sky
+    let mut w = start();
+    let root = w.root;
+    w.edit(lightning(root), None);
+    w.undo(&mut ok()).expect("the lightning is undone");
+    w.at = 50_000;
+    w.fires(rain.clone());
+    w.redo().expect("and redone");
+    assert!(w.holds(clear.clone()), "the weather it held");
+    w.fires(rain.clone());
+    let r = w
+        .undo(&mut ok())
+        .expect_err("the weather, while it is held");
+    assert_eq!(r.name, "undo.conflict");
+}
+
 /// #9771: a weather somebody else set since is no timer's: the undo is refused as before and changes nothing, whether
 /// that weather holds or has ended, and whether or not the creator's own has.
 #[test]
