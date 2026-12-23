@@ -39,7 +39,8 @@ const SUPPORT = ['world.json', 'facts.json', 'facts.courses', 'header', 'header.
 
 const sh = (program, args, opt = {}) => spawnSync(program, args, { encoding: 'utf8', timeout: 600_000, maxBuffer: 1 << 28, ...opt });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const files = (root) => (existsSync(root) ? readdirSync(root, { recursive: true }).map(String).filter((f) => statSync(join(root, f)).isFile()).sort() : []);
+/** Every file under `root`; one a running world has renamed since the listing is passed over. */
+const files = (root) => (existsSync(root) ? readdirSync(root, { recursive: true }).map(String).filter((f) => statSync(join(root, f), { throwIfNoEntry: false })?.isFile()).sort() : []);
 
 /** `facts` seeded in `to` by `bin`'s worldd, with `kinds` as its entries and the entry point of the template in `src`. */
 function seeded(bin, src, facts, to, kinds) {
