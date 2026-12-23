@@ -451,6 +451,13 @@ impl Measures {
         }
         clock_json(&mut o);
         DISK.json(&mut o);
+        if let Some((kinds, act)) = ENTRIES_MISSING.get() {
+            let _ = write!(
+                o,
+                ",\"entries\":{{\"state\":\"missing\",\"kinds\":{kinds},\"do\":\"{}\"}}",
+                quoted(act)
+            );
+        }
         o.push_str(",\"sync\":");
         SYNCS.json(&mut o);
         o.push_str(",\"audit\":");
@@ -524,6 +531,10 @@ pub static MEMORY: std::sync::OnceLock<MemoryReader> = std::sync::OnceLock::new(
 
 /// What installs into `MEMORY`: bytes in use and bytes held, or none.
 pub type MemoryReader = fn() -> Option<(u64, u64)>;
+
+/// #9483: this start found no library entries though the world's header names this many kinds from them, and what an
+/// operator does (`entries` in `health.json`, set by `worldd serve`); a world with its entries has no such field.
+pub static ENTRIES_MISSING: std::sync::OnceLock<(usize, String)> = std::sync::OnceLock::new();
 
 /// How far the world's clock runs ahead of the machine's, ms (O10, #2806): set by a restart that found the machine's
 /// clock behind its last logged tick, and by the watchdog, which compares the two every half second. Under a second either

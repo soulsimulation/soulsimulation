@@ -639,22 +639,23 @@ fn sync_all(at: &Path) -> R<()> {
 /// each other whatever account or temporary folder each has. The file stays.
 const TAKE_LOCK: &str = "entries.take.lock";
 
-/// Two folders of one file system change places in one step (Linux and macOS): at every moment each name holds one of
-/// them, whole. A file system that cannot is refused by name.
+/// `supervisor::deploy::exchange`, a file system that has none refused by name.
 fn exchange(a: &Path, b: &Path) -> R<()> {
-    use rustix::fs::{CWD, RenameFlags, renameat_with};
-    use rustix::io::Errno;
-    renameat_with(CWD, a, CWD, b, RenameFlags::EXCHANGE).map_err(|e| match e {
-        Errno::INVAL | Errno::NOSYS | Errno::NOTSUP => format!(
-            "entries.no-exchange: this disk cannot swap two folders in one step ({e}); nothing was moved"
-        ),
-        e => format!("{}: {e}", a.display()),
+    use supervisor::deploy::no_exchange;
+    supervisor::deploy::exchange(a, b).map_err(|e| {
+        if no_exchange(&e) {
+            format!(
+                "entries.no-exchange: this disk cannot swap two folders in one step ({e}); nothing was moved"
+            )
+        } else {
+            format!("{}: {e}", a.display())
+        }
     })
 }
 
-/// Puts the staged entries in place of the world's, which are kept as [`ENTRIES_BEFORE`]. The deploy's
-/// `supervisor::deploy::swap_entries` renames twice, and a kill between its two leaves a world with no `entries/`; here
-/// the old ones are copied to [`ENTRIES_BEFORE`] first, and then the two folders change places in one step
+/// Puts the staged entries in place of the world's, which are kept as [`ENTRIES_BEFORE`]. Unlike the
+/// deploy's `supervisor::deploy::swap_entries`, the old ones are copied to [`ENTRIES_BEFORE`] first, so a run again after
+/// a kill, which stages anew, never drops the only copy of them; then the two folders change places in one step
 /// ([`exchange`]), so `entries/` is the old set or the new, whole, at every moment. One that fails leaves both as they
 /// were: an earlier [`ENTRIES_BEFORE`] is itself exchanged for the copy, and back. `at` is told each step done (the
 /// tests look at what a kill there would leave).
