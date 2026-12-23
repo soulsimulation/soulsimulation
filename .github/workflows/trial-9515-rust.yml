@@ -31,7 +31,7 @@ jobs:
           cargo test --locked -p gatewayd --lib -- inbox views:: 2>&1 | tail -60; a=${PIPESTATUS[0]}
           [ "${{ matrix.arm }}" = without ] && exit $a
           cargo test --locked -p gatewayd --test views 2>&1 | tail -30; b=${PIPESTATUS[0]}
-          cargo test --locked -p worldd --lib -- views:: 2>&1 | tail -40; c=${PIPESTATUS[0]}
+          cargo test --locked -p worldd --lib -- --nocapture views:: 2>&1 | tail -40; c=${PIPESTATUS[0]}
           cargo test --locked -p worldd --test subscription --test hearing --test offers_view 2>&1 | tail -30; d=${PIPESTATUS[0]}
           cargo clippy --locked -p gatewayd -p worldd --all-targets -- -D warnings 2>&1 | tail -40; e=${PIPESTATUS[0]}
           echo "$a $b $c $d $e"; [ "$a$b$c$d$e" = 00000 ]
