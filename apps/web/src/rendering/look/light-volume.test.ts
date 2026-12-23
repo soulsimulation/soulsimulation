@@ -66,7 +66,7 @@ void test('lamps: one per thing whatever its parts, one per placed instance, and
   assert.deepEqual(found, [[10, 1.2, 0, 'published'], [4, 2, 0, 'subject'], [-10, 3, 0, 'subject'], [-20, 3, 0, 'subject']]);
 });
 
-void test('the feature: nothing by day and on phones; at night one lookup lit by strength; a moved lamp fills it again; off lets go', () => {
+void test('the feature: nothing by day, no lookup on phones; at night one lookup lit by strength; a moved lamp fills it again; off lets go', () => {
   installNightLighting();
   for (const tier of ['full', 'phone'] as const) {
     const { scene, thing, material } = place(), renderer = { renderLists: { get: () => ({ opaque: [], transmissive: [], transparent: [] }) } } as unknown as THREE.WebGLRenderer;
@@ -75,7 +75,7 @@ void test('the feature: nothing by day and on phones; at night one lookup lit by
     look.scan(scene); frame(0); assert.equal(volumeLamps.all.length, 0);
     const shader = { vertexShader: '', fragmentShader: '#include <common>\n#include <lights_fragment_end>', uniforms: {} } as unknown as Parameters<THREE.Material['onBeforeCompile']>[0];
     material.onBeforeCompile(shader, null as unknown as THREE.WebGLRenderer);
-    if (tier === 'phone') { frame(1); assert.ok(!shader.fragmentShader.includes('uVolume')); assert.equal(volumeLamps.all.length, 0); look.dispose(); continue; }
+    if (tier === 'phone') { frame(1); assert.ok(!shader.fragmentShader.includes('uVolume')); assert.equal(volumeLamps.all.length, 4); look.dispose(); assert.equal(volumeLamps.all.length, 0); continue; }
     assert.equal(shader.fragmentShader.match(/sampler/g)?.length, 1);
     const { uVolume, uVolumeLight } = shader.uniforms as { uVolume: THREE.IUniform<THREE.Data3DTexture | null>; uVolumeLight: THREE.IUniform<THREE.Color> };
     assert.equal(uVolume.value, null);
