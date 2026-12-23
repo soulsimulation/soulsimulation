@@ -8511,7 +8511,10 @@ fn a_generation_begun_by_the_rule_of_names_is_recovered_by_it() {
             out.flush().unwrap();
             let bytes = fs::read(folder.join(n.to_string())).unwrap();
             viewer.play(&bytes).unwrap();
-            assert!(!i3948_names(&bytes, hidden) && i3948_names(&bytes, crate_));
+            // The entries travel packed: they are searched as they are read.
+            let entries = StreamPart::read(&bytes).unwrap().part;
+            assert!(!i3948_names(&bytes, hidden) && !i3948_names(&entries, hidden));
+            assert!(i3948_names(&entries, crate_), "part {n}");
             assert!(!i3948_holds(&viewer, hidden), "part {n}");
             if out.generation_dir() == folder {
                 assert_eq!(viewer.hash().unwrap(), out.player.hash().unwrap());
