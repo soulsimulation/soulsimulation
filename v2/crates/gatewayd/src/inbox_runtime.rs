@@ -11,7 +11,7 @@ use replica::encode::{Value, decode, encode, from_hex};
 use replica::ids::{Hash, Purpose};
 use replica::rules::json::{self, Value as Json};
 use replica::sync::wire;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::unix::fs::OpenOptionsExt;
@@ -780,9 +780,9 @@ impl Runtime {
             }
         }
     }
-    /// Whose body, asked of the world under this grant ([`wire::BODIES`]): one question, however large the world. The
-    /// world finds the records by its links and withholds as it does any; that one of them alone is this Soul's public
-    /// body is judged here. No public speech stream is read. Ownership must be proven at least as recently as the
+    /// Whose body, asked of the world under this grant ([`wire::BODIES`], #9509): one question, however large the world.
+    /// The world finds the records by its links and withholds as it does any; that one of them alone is this Soul's
+    /// public body is judged here. No public speech stream is read. Ownership must be proven at least as recently as the
     /// candidate event before it can be retained; a stale seal fails closed.
     async fn resolve(&self, gw: &Gateway, grant: Grant, name: &str, minimum: u64) -> Owner {
         let unanswered = AtomicBool::new(false);
@@ -805,62 +805,201 @@ impl Runtime {
         name: &str,
         minimum: u64,
         unanswered: &AtomicBool,
-    ) -> Option<(Recipient, Hash, u64)> {
+    ) -> Option<Proof> {
+        let Ok(_permit) = self.reads.acquire().await else {
+            unanswered.store(true, Ordering::Relaxed);
+            return None;
+        };
+        let (connection, asks) = gw.link.asks_bodies();
+        if asks {
+            let asked = self.ask_bodies(gw, grant, name, minimum, unanswered).await;
+            if let Ok(proof) = asked {
+                return proof;
+            }
+            gw.link.no_bodies(connection);
+        }
+        self.read_whole(gw, grant, name, minimum, unanswered).await
+    }
+    /// The proof by [`wire::BODIES`] (#9509), or [`NoSuchAsk`] from an older world, which refuses the question as none it
+    /// knows. A refusal under any other name proves nothing.
+    async fn ask_bodies(
+        &self,
+        gw: &Gateway,
+        grant: Grant,
+        name: &str,
+        minimum: u64,
+        unanswered: &AtomicBool,
+    ) -> Result<Option<Proof>, NoSuchAsk> {
+        let (cursor, records) = loop {
+            let ask = BTreeMap::from([(wire::BODIES, Value::Uint(1))]);
+            let Some(raw) = gw.link.passive(grant, ask).await else {
+                unanswered.store(true, Ordering::Relaxed);
+                return Ok(None);
+            };
+            let answer = decode(&raw).ok().map(|d| d.value);
+            let Some(answer) = answer.as_ref().and_then(map) else {
+                return Ok(None);
+            };
+            if matches!(answer.get(&wire::REFUSED), Some(Value::Text(why)) if why.as_str() == "sync-ask")
+            {
+                return Err(NoSuchAsk);
+            }
+            let at = answer.get(&1).and_then(crate::resume::Cursor::from_value);
+            let (Some(at), Some(records)) = (at, answer.get(&wire::BODIES).and_then(array)) else {
+                return Ok(None);
+            };
+            if at.sequence < minimum {
+                // As in [`Runtime::read_whole`]: the world's next seal is waited for, within the enclosing deadline.
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                continue;
+            }
+            break (at, records.to_vec());
+        };
+        let one = one_body(grant, name, &records);
+        Ok(one.and_then(|r| Some((r, stream_of(&cursor)?, cursor.sequence))))
+    }
+    /// The proof an older world can give, one that knows no [`wire::BODIES`]: every record it has, read down from its
+    /// root. A new gateway stands beside such a world while worlds are moved to a build, or back, one by one. To be
+    /// deleted once no such world can be switched to.
+    async fn read_whole(
+        &self,
+        gw: &Gateway,
+        grant: Grant,
+        name: &str,
+        minimum: u64,
+        unanswered: &AtomicBool,
+    ) -> Option<Proof> {
         let asked = |raw: Option<Vec<u8>>| {
             if raw.is_none() {
                 unanswered.store(true, Ordering::Relaxed);
             }
             raw
         };
-        let Ok(_permit) = self.reads.acquire().await else {
-            unanswered.store(true, Ordering::Relaxed);
-            return None;
-        };
-        // #9509: the world is asked for this Soul's bodies alone, not for every record it has.
-        let (cursor, records) = loop {
+        let (cursor, hashes) = loop {
             let raw = asked(
                 gw.link
-                    .passive(grant, BTreeMap::from([(wire::BODIES, Value::Uint(1))]))
+                    .passive(grant, BTreeMap::from([(wire::IDS, Value::Array(vec![]))]))
                     .await,
             )?;
-            let answer = decode(&raw).ok()?.value;
-            // A refusal by name (an older world's, which knows no such question) has no version: not proven.
-            let answer = map(&answer)?;
-            let cursor = crate::resume::Cursor::from_value(answer.get(&1)?)?;
+            let root = decode(&raw).ok()?.value;
+            let root = map(&root)?;
+            let cursor = crate::resume::Cursor::from_value(root.get(&1)?)?;
             if cursor.sequence < minimum {
                 // The view tier may publish before the sync tier's next 250 ms seal. Retain the bounded candidate
                 // while waiting for ownership at its version; the enclosing deadline still fails closed.
                 tokio::time::sleep(Duration::from_millis(250)).await;
                 continue;
             }
-            break (cursor, array(answer.get(&wire::BODIES)?)?.to_vec());
+            let (_, hashes) = replica::sync::read_hashes(root).ok()?;
+            break (cursor, hashes);
         };
-        let stream = Hash::of(
-            Purpose::Header,
-            &encode(&Value::Array(vec![
-                cursor.place.0,
-                cursor.place.1,
-                Value::Uint(cursor.epoch),
-            ]))
-            .ok()?,
-        );
+        let stream = stream_of(&cursor)?;
+        let mut queue: VecDeque<_> = hashes.into_iter().flatten().collect();
+        let mut seen = BTreeSet::new();
+        let mut bytes = 0usize;
         let mut found = None;
-        for record in records {
-            let Value::Bytes(record) = record else {
+        while !queue.is_empty() {
+            if seen.len() > 16_384 || bytes > 16 * 1024 * 1024 {
                 return None;
-            };
-            let v = decode(&record).ok()?.value;
-            // Only public body ownership can establish an inbox recipient.
-            let public = matches!(map(&v)?.get(&5), Some(Value::Map(a)) if a.get(&1) == Some(&Value::Uint(1)));
-            if public && let Some(r) = Recipient::from_record(grant, name, &record) {
-                if found.is_some() {
+            }
+            let mut batch = Vec::new();
+            while batch.len() < 64
+                && let Some(h) = queue.pop_front()
+            {
+                if seen.insert(h.clone()) {
+                    batch.push(h);
+                }
+            }
+            if batch.is_empty() {
+                continue;
+            }
+            let raw = asked(
+                gw.link
+                    .passive(
+                        grant,
+                        BTreeMap::from([(
+                            wire::RECORDS,
+                            Value::Array(batch.iter().cloned().map(Value::Bytes).collect()),
+                        )]),
+                    )
+                    .await,
+            )?;
+            let v = decode(&raw).ok()?.value;
+            let records = replica::sync::read_records(map(&v)?).ok()?;
+            if records.len() != batch.len() {
+                return None;
+            }
+            for (hash, record) in batch.iter().zip(records) {
+                bytes += record.len();
+                if record.is_empty() {
+                    continue;
+                }
+                let v = decode(&record).ok()?.value;
+                let m = map(&v)?;
+                // Only public body ownership can establish an inbox recipient.
+                let public =
+                    matches!(m.get(&5),Some(Value::Map(a)) if a.get(&1)==Some(&Value::Uint(1)));
+                let purpose = if public {
+                    Purpose::StatePublic
+                } else {
+                    Purpose::StatePrivate
+                };
+                if Hash::of(purpose, &record).to_bytes() != *hash {
                     return None;
                 }
-                found = Some(r);
+                if public && let Some(r) = Recipient::from_record(grant, name, &record) {
+                    if found.is_some() {
+                        return None;
+                    }
+                    found = Some(r);
+                }
+                if let Some(children) = m.get(&10).and_then(array) {
+                    for child in children {
+                        if let Value::Bytes(h) = child {
+                            queue.push_back(h.clone());
+                        } else {
+                            return None;
+                        }
+                    }
+                }
             }
         }
         found.map(|r| (r, stream, cursor.sequence))
     }
+}
+/// What a proof of ownership gives: the recipient, the stream it was proven on, and the sequence the world had sealed.
+type Proof = (Recipient, Hash, u64);
+/// The world knows no such question ([`wire::BODIES`]): an older build.
+struct NoSuchAsk;
+/// The one body of `records` that is public and tied to the grant's Soul alone; none when there are two, or a record
+/// does not read.
+fn one_body(grant: Grant, name: &str, records: &[Value]) -> Option<Recipient> {
+    let mut found = None;
+    for record in records {
+        let Value::Bytes(record) = record else {
+            return None;
+        };
+        let v = decode(record).ok()?.value;
+        // Only public body ownership can establish an inbox recipient.
+        let public =
+            matches!(map(&v)?.get(&5), Some(Value::Map(a)) if a.get(&1) == Some(&Value::Uint(1)));
+        if public && let Some(r) = Recipient::from_record(grant, name, record) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(r);
+        }
+    }
+    found
+}
+/// The stream a cursor is of.
+fn stream_of(cursor: &crate::resume::Cursor) -> Option<Hash> {
+    let of = Value::Array(vec![
+        cursor.place.0.clone(),
+        cursor.place.1.clone(),
+        Value::Uint(cursor.epoch),
+    ]);
+    Some(Hash::of(Purpose::Header, &encode(&of).ok()?))
 }
 fn now() -> i64 {
     i64::try_from(crate::unix_ms()).unwrap_or(i64::MAX)
@@ -988,7 +1127,9 @@ mod retention_tests {
     }
     /// #9509: a proof is one question, for the bodies of the Soul the token names, and proves only one clear answer:
     /// one public body tied to that Soul alone. None, another's, two, one that is not public, one tied to two Souls, an
-    /// older world's refusal and an answer of another shape prove nothing; one sealed before the word is asked again.
+    /// refusal and an answer of another shape prove nothing; one sealed before the word is asked again. An older world,
+    /// which refuses the question as none it knows, is read whole as before, up to its 16,384 records, and is asked anew
+    /// at the next connection.
     #[tokio::test]
     async fn a_body_is_proven_by_one_clear_answer_to_one_question() {
         use replica::ids::Version;
@@ -1027,7 +1168,7 @@ mod retention_tests {
         let everyone = || Value::Uint(1);
         let mine = |n| body(n, &[me], everyone());
         let given = |records| BTreeMap::from([(wire::BODIES, Value::Array(records))]);
-        let refusal = Value::Text(replica::encode::Name::new("sync-ask").unwrap());
+        let refusal = |why| Value::Text(replica::encode::Name::new(why).unwrap());
         let cases = [
             ("its body", given(vec![mine(1)]), true),
             (
@@ -1060,37 +1201,72 @@ mod retention_tests {
             ("no records", given(vec![Value::Uint(3)]), false),
             ("no list", BTreeMap::from([(wire::BODIES, mine(1))]), false),
             (
-                "an older world's refusal",
-                BTreeMap::from([(wire::REFUSED, refusal)]),
+                "a refusal",
+                BTreeMap::from([(wire::REFUSED, refusal("sync-other"))]),
                 false,
             ),
         ];
         let answer = Arc::new(Mutex::new(BTreeMap::new()));
         let (asks, sealed) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(100)));
+        // An older world: its records by hash, the root's hash, and how many records were read.
+        type Older = (BTreeMap<Vec<u8>, Vec<u8>>, Vec<u8>);
+        let older: Arc<Mutex<Option<Older>>> = Arc::new(Mutex::new(None));
+        let (read, gone) = (
+            Arc::new(AtomicU64::new(0)),
+            Arc::new(tokio::sync::Notify::new()),
+        );
         // #7515: the socket in the system's temporary folder, never under the checkout, whose path can be too long.
         let socket = std::env::temp_dir().join(format!("souls-i9509-{}", std::process::id()));
         let _ = std::fs::remove_file(&socket);
         let listener = tokio::net::UnixListener::bind(&socket).unwrap();
         let (says, counted, version) = (answer.clone(), asks.clone(), sealed.clone());
+        let (old, records_read, leaves) = (older.clone(), read.clone(), gone.clone());
         let world = tokio::spawn(async move {
             use tokio::io::{AsyncReadExt, AsyncWriteExt};
             while let Ok((mut socket, _)) = listener.accept().await {
-                while let Ok(len) = socket.read_u32().await {
+                loop {
+                    let len = tokio::select! {
+                        len = socket.read_u32() => len,
+                        () = leaves.notified() => break,
+                    };
+                    let Ok(len) = len else { break };
                     let mut raw = vec![0; len as usize];
                     socket.read_exact(&mut raw).await.unwrap();
                     let Value::Map(m) = decode(&raw).unwrap().value else {
                         continue;
                     };
                     let Some(n) = m.get(&wire::ASK) else { continue };
-                    let asked = BTreeMap::from([
-                        (wire::ASK, n.clone()),
-                        (wire::ACTOR, Value::Bytes(grant.key())),
-                        (wire::BODIES, Value::Uint(1)),
-                    ]);
-                    assert_eq!(m, asked, "for the token's Soul, and nothing else");
-                    counted.fetch_add(1, Ordering::SeqCst);
-                    let mut reply: BTreeMap<u64, Value> = says.lock().unwrap().clone();
-                    reply.insert(wire::ASK, n.clone());
+                    assert_eq!(
+                        m.get(&wire::ACTOR),
+                        Some(&Value::Bytes(grant.key())),
+                        "for the token's Soul"
+                    );
+                    let mut reply = BTreeMap::from([(wire::ASK, n.clone())]);
+                    let older = old.lock().unwrap().clone();
+                    if m.contains_key(&wire::BODIES) {
+                        assert_eq!(m.len(), 3, "and nothing else is asked");
+                        counted.fetch_add(1, Ordering::SeqCst);
+                        let refused = BTreeMap::from([(wire::REFUSED, refusal("sync-ask"))]);
+                        reply.extend(match older {
+                            Some(_) => refused,
+                            None => says.lock().unwrap().clone(),
+                        });
+                    } else if let Some((records, root)) = older {
+                        if let Some(Value::Array(hashes)) = m.get(&wire::RECORDS) {
+                            records_read.fetch_add(hashes.len() as u64, Ordering::SeqCst);
+                            let given = |h: &Value| match h {
+                                Value::Bytes(h) => Value::Bytes(records[h].clone()),
+                                _ => panic!("a hash"),
+                            };
+                            let given = hashes.iter().map(given).collect();
+                            reply.insert(wire::RECORDS, Value::Array(given));
+                        } else {
+                            reply.insert(wire::SCOPE, Value::Array(vec![other.to_value()]));
+                            reply.insert(wire::IDS, Value::Array(vec![Value::Bytes(root)]));
+                        }
+                    } else {
+                        panic!("a world that answers whose body is not read whole")
+                    }
                     if !reply.contains_key(&wire::REFUSED) {
                         let at = Version {
                             lineage: Scope([7; 16]),
@@ -1141,6 +1317,61 @@ mod retention_tests {
         let (owner, ()) = tokio::join!(runtime.resolve(&gw, grant, "words", 101), later);
         assert!(matches!(owner, Owner::Proven(_, _, 101)));
         assert!(asks.load(Ordering::SeqCst) > before + 1);
+        // Older worlds: the Soul's body under a root beside `beside` other things; one of them past what is read.
+        let whole = |beside: u64| {
+            let mut records = BTreeMap::new();
+            let mut under = |record: Value| {
+                let Value::Bytes(record) = record else {
+                    unreachable!()
+                };
+                let hash = Hash::of(Purpose::StatePublic, &record).to_bytes();
+                records.insert(hash.clone(), record);
+                Value::Bytes(hash)
+            };
+            let mut children = vec![under(mine(1))];
+            children.extend((0..beside).map(|n| under(body(10 + n, &[], everyone()))));
+            let Value::Bytes(root) = body(2, &[], everyone()) else {
+                unreachable!()
+            };
+            let Value::Map(mut root) = decode(&root).unwrap().value else {
+                unreachable!()
+            };
+            root.insert(10, Value::Array(children));
+            let Value::Bytes(root) = under(Value::Bytes(encode(&Value::Map(root)).unwrap())) else {
+                unreachable!()
+            };
+            (records, root)
+        };
+        let proof = async || runtime.resolve(&gw, grant, "words", 100).await;
+        let asked = || asks.load(Ordering::SeqCst);
+        // The world is another build after the next connection: when its first proof is made, and what it was.
+        let moved = async |to: Option<Older>, records: u64| {
+            let (connection, _) = gw.link.asks_bodies();
+            *older.lock().unwrap() = to;
+            gone.notify_one();
+            while gw.link.asks_bodies().0 == connection {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let (asks_before, read_before) = (asked(), read.load(Ordering::SeqCst));
+            let first = proof().await;
+            assert_eq!(asked(), asks_before + 1, "asked once at a connection");
+            assert_eq!(read.load(Ordering::SeqCst) - read_before, records);
+            first
+        };
+        assert!(
+            matches!(moved(Some(whole(3)), 5).await, Owner::Proven(r, ..) if r.principal == me)
+        );
+        let before = asked();
+        assert!(matches!(proof().await, Owner::Proven(..)));
+        assert_eq!(asked(), before, "an older world is not asked again");
+        assert!(matches!(
+            moved(Some(whole(16_500)), 16_385).await,
+            Owner::Refused
+        ));
+        assert!(
+            matches!(moved(None, 0).await, Owner::Proven(..)),
+            "a new world is asked anew"
+        );
         gw.closing.send_replace(true);
         link.abort();
         world.abort();
