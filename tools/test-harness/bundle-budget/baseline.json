@@ -51,7 +51,7 @@
   "assets/cloud-street.js": {"files":1,"bytes":19480,"gzip":7302},
   "assets/coin-laundry.js": {"files":1,"bytes":13299,"gzip":5274},
   "assets/compile.js": {"files":1,"bytes":72803,"gzip":25629},
-  "assets/compose.js": {"files":1,"bytes":74123,"gzip":27463},
+  "assets/compose.js": {"files":1,"bytes":83182,"gzip":31034},
   "assets/contextView.js": {"files":1,"bytes":1929,"gzip":1048},
   "assets/core-kit.js": {"files":1,"bytes":1596096,"gzip":252078},
   "assets/creator-build.js": {"files":1,"bytes":37391,"gzip":13092},

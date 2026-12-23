@@ -969,6 +969,11 @@ impl Hub {
         }
         // Initial grants and scopes use the same urgent budget without waiting for another world commit.
         s.send(Vec::new());
+        // An ended one's number is used again: the list is as long as the most held at once (#8107).
+        if let Some(i) = self.subs.iter().position(Option::is_none) {
+            self.subs[i] = Some(s);
+            return Ok(i);
+        }
         self.subs.push(Some(s));
         Ok(self.subs.len() - 1)
     }
@@ -2039,5 +2044,34 @@ mod seed_speech_tests {
         };
         assert_eq!(lines(&mut hub, sb), 1, "the back row hears after a restart");
         assert_eq!(lines(&mut hub, so), 0, "the outsider does not");
+    }
+
+    #[test]
+    fn i8107_an_ended_subscriptions_number_is_used_again() {
+        let mut hub = Hub::new();
+        let follow = |hub: &mut Hub, body: u64| {
+            hub.subscribe_as(
+                Request {
+                    scopes: vec![Scope::Follow(id(body))],
+                    level: Level::Full,
+                    budget: 1_000_000,
+                },
+                BTreeSet::from([id(body)]),
+            )
+            .unwrap()
+        };
+        let kept = follow(&mut hub, 2);
+        for _ in 0..100 {
+            let sub = follow(&mut hub, 3);
+            assert_ne!(sub, kept);
+            assert!(!hub.drain(sub).is_empty(), "a new one's grant is its own");
+            hub.unsubscribe(sub);
+            assert!(hub.drain(sub).is_empty());
+        }
+        assert_eq!(hub.subs.len(), 2, "as long as the most held at once");
+        assert_eq!(
+            hub.subs[kept].as_ref().unwrap().scopes,
+            [Scope::Follow(id(2))]
+        );
     }
 }
