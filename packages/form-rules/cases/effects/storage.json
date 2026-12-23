@@ -1465,6 +1465,13 @@
                 "field": "open",
                 "n": 28,
                 "to": 1
+              },
+              {
+                "change": "link",
+                "node": "x1",
+                "link": "looker",
+                "n": 1,
+                "end": "b1"
               }
             ],
             "events": [
@@ -1473,6 +1480,13 @@
                 "node": "x1",
                 "changes": [
                   0
+                ]
+              },
+              {
+                "event": "eden:looked_inside",
+                "node": "x1",
+                "changes": [
+                  1
                 ]
               }
             ]
@@ -1493,6 +1507,13 @@
                 "field": "open",
                 "n": 28,
                 "to": 0
+              },
+              {
+                "change": "unlink",
+                "node": "x1",
+                "link": "looker",
+                "n": 1,
+                "end": "b1"
               }
             ],
             "events": [
@@ -1501,6 +1522,13 @@
                 "node": "x1",
                 "changes": [
                   0
+                ]
+              },
+              {
+                "event": "eden:out_of_sight",
+                "node": "x1",
+                "changes": [
+                  1
                 ]
               }
             ]
@@ -1521,6 +1549,13 @@
                 "field": "locked",
                 "n": 29,
                 "to": 1
+              },
+              {
+                "change": "link",
+                "node": "x1",
+                "link": "keeper",
+                "n": 2,
+                "end": "b1"
               }
             ],
             "events": [
@@ -1529,6 +1564,18 @@
                 "node": "x1",
                 "changes": [
                   0
+                ]
+              },
+              {
+                "event": "eden:kept",
+                "node": "x1",
+                "changes": []
+              },
+              {
+                "event": "eden:kept",
+                "node": "x1",
+                "changes": [
+                  1
                 ]
               }
             ]
@@ -1561,6 +1608,13 @@
                 "field": "locked",
                 "n": 29,
                 "to": 0
+              },
+              {
+                "change": "unlink",
+                "node": "x1",
+                "link": "keeper",
+                "n": 2,
+                "end": "b1"
               }
             ],
             "events": [
@@ -1569,6 +1623,13 @@
                 "node": "x1",
                 "changes": [
                   0
+                ]
+              },
+              {
+                "event": "eden:lock_given_up",
+                "node": "x1",
+                "changes": [
+                  1
                 ]
               }
             ]
@@ -1581,6 +1642,414 @@
           "fields": {
             "open": 0,
             "locked": 0
+          },
+          "links": {
+            "looker": [],
+            "keeper": []
+          }
+        }
+      }
+    },
+    {
+      "name": "lockers_lock_with_an_old_keeper_left",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "x1"
+            ]
+          },
+          "x1": {
+            "kind": "eden:lockers",
+            "fields": {
+              "locked": 0
+            },
+            "links": {
+              "keeper": [
+                "b2"
+              ]
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "x1",
+            "form": "lock"
+          },
+          "receipt": "rlk1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "locked",
+                "n": 29,
+                "to": 1
+              },
+              {
+                "change": "unlink",
+                "node": "x1",
+                "link": "keeper",
+                "n": 2,
+                "end": "b2"
+              },
+              {
+                "change": "link",
+                "node": "x1",
+                "link": "keeper",
+                "n": 2,
+                "end": "b1"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:locked",
+                "node": "x1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:kept",
+                "node": "x1",
+                "changes": [
+                  1
+                ]
+              },
+              {
+                "event": "eden:kept",
+                "node": "x1",
+                "changes": [
+                  2
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "unlock"
+          },
+          "actor": "b2",
+          "receipt": "rlk2",
+          "expect": {
+            "verdict": "no",
+            "reason": "not_linked",
+            "need": 1
+          }
+        }
+      ],
+      "after": {
+        "x1": {
+          "kind": "eden:lockers",
+          "fields": {
+            "locked": 1
+          },
+          "links": {
+            "keeper": [
+              "b1"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "lockers_put_in_look_in_take_out",
+      "state": {
+        "actor": "b1",
+        "nodes": {
+          "room": {
+            "loose": [
+              "b1",
+              "b2",
+              "x1"
+            ]
+          },
+          "x1": {
+            "kind": "eden:lockers",
+            "fields": {
+              "locked": 1
+            },
+            "slots": {
+              "inside": []
+            }
+          },
+          "b1": {
+            "hands": {
+              "left": "t1",
+              "right": null
+            }
+          },
+          "b2": {
+            "hands": {
+              "left": null,
+              "right": null
+            }
+          },
+          "t1": {
+            "kind": "eden:cut_flower"
+          }
+        }
+      },
+      "do": [
+        {
+          "act": {
+            "this": "x1",
+            "form": "unlock_unkept"
+          },
+          "receipt": "rlp1",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "locked",
+                "n": 29,
+                "to": 0
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:unlocked",
+                "node": "x1",
+                "changes": [
+                  0
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "open"
+          },
+          "receipt": "rlp2",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "open",
+                "n": 28,
+                "to": 1
+              },
+              {
+                "change": "link",
+                "node": "x1",
+                "link": "looker",
+                "n": 1,
+                "end": "b1"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:opened",
+                "node": "x1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:looked_inside",
+                "node": "x1",
+                "changes": [
+                  1
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "put_in",
+            "args": {
+              "thing": "t1"
+            }
+          },
+          "receipt": "rlp3",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "reparent",
+                "node": "t1",
+                "to": {
+                  "node": "x1",
+                  "slot": "inside"
+                }
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:put_inside",
+                "node": "x1",
+                "changes": [
+                  0
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "look_in"
+          },
+          "actor": "b2",
+          "receipt": "rlp4",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "link",
+                "node": "x1",
+                "link": "looker",
+                "n": 1,
+                "end": "b2"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:looked_inside",
+                "node": "x1",
+                "changes": [
+                  0
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "take_out",
+            "args": {
+              "thing": "t1"
+            }
+          },
+          "actor": "b2",
+          "receipt": "rlp5",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "reparent",
+                "node": "t1",
+                "to": {
+                  "node": "b2",
+                  "hand": "left"
+                }
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:taken_out",
+                "node": "x1",
+                "changes": [
+                  0
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "act": {
+            "this": "x1",
+            "form": "close"
+          },
+          "receipt": "rlp6",
+          "expect": {
+            "verdict": "yes",
+            "changes": [
+              {
+                "change": "set",
+                "node": "x1",
+                "field": "open",
+                "n": 28,
+                "to": 0
+              },
+              {
+                "change": "unlink",
+                "node": "x1",
+                "link": "looker",
+                "n": 1,
+                "end": "b1"
+              },
+              {
+                "change": "unlink",
+                "node": "x1",
+                "link": "looker",
+                "n": 1,
+                "end": "b2"
+              }
+            ],
+            "events": [
+              {
+                "event": "eden:shut",
+                "node": "x1",
+                "changes": [
+                  0
+                ]
+              },
+              {
+                "event": "eden:out_of_sight",
+                "node": "x1",
+                "changes": [
+                  1,
+                  2
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "after": {
+        "x1": {
+          "kind": "eden:lockers",
+          "fields": {
+            "locked": 0,
+            "open": 0
+          },
+          "slots": {
+            "inside": []
+          },
+          "links": {
+            "looker": []
+          }
+        },
+        "b1": {
+          "hands": {
+            "left": null,
+            "right": null
+          }
+        },
+        "b2": {
+          "hands": {
+            "left": "t1",
+            "right": null
           }
         }
       }

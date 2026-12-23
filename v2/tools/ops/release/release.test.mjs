@@ -1398,23 +1398,24 @@ exit $m`);
   put(join(etc, 'host.key'), 'ab'.repeat(32));
   put(join(etc, 'secrets.env'), 'DIRECTORY_STORE_URL=s3:https://store.test/worlds\nexport SOULS_BACKUP_URL="s3:https://store.test/backup"\nSOULS_BACKUP_KEY_FILE=/a/key\n');
   for (const w of KINDS_OF_WORLD) for (const f of ['world.json', 'facts.json', 'boot']) if (w !== 'broken-folder-1' || f !== 'boot') put(join(worlds, w, f), `${w}'s ${f}\n`);
-  const down = join(m, 'directory-down'), hostDown = join(m, 'host-down'), within = join(m, 'within.log'), slow = join(m, 'agent-slow');
+  const down = join(m, 'directory-down'), hostDown = join(m, 'host-down'), within = join(m, 'within.log'), slow = join(m, 'agent-slow'), mended = join(m, 'agent-mended');
   put(join(etc, 'directory.args'), '--listen 127.0.0.1:1\n');
   // A unit is up or down by a file. MADE_IN_THE_PAUSE: a world whose placement the host agent finishes as it stops.
-  // KILL_AT: the release is killed once that call is done.
+  // KILL_AT: the release is killed once that call is done. AGENT_ENDS: the host agent ends at each start, but answers the
+  // first ask; the release's start of it is on the new ops/ and stays up.
   exe(join(shim, 'systemctl'), `case "$*" in is-*) ;; *) echo "$*" >> ${log} ;; esac
 case "$*" in
   "is-active --quiet souls-place.service"|"is-failed "*) exit 1 ;;
   "is-active --quiet souls-directory.service") [ ! -e ${down} ]; exit ;;
-  "is-active --quiet souls-host.service") [ ! -e ${hostDown} ]; exit ;;
+  "is-active --quiet souls-host.service") [ ! -e ${hostDown} ] && { [ -z "$AGENT_ENDS" ] || [ -e ${mended} ]; }; exit ;;
   "is-active souls-directory.service") [ -e ${down} ] || echo active; exit ;;
-  "is-active souls-host.service") [ -e ${hostDown} ] || echo active; exit ;;
+  "is-active souls-host.service") if [ -n "$AGENT_ENDS" ] && [ ! -e ${mended} ]; then echo activating; elif [ ! -e ${hostDown} ]; then echo active; fi; exit ;;
   "stop souls-directory.service") touch ${down} ;;
   "start souls-directory.service"|"restart souls-directory.service") [ -n "$DIRECTORY_DEAD" ] || rm -f ${down} ;;
   "stop souls-host.service") touch ${hostDown}
     [ -z "$MADE_IN_THE_PAUSE" ] || { mkdir -p "${worlds}/$MADE_IN_THE_PAUSE"; for f in world.json facts.json boot; do echo "$MADE_IN_THE_PAUSE's $f" > "${worlds}/$MADE_IN_THE_PAUSE/$f"; done; } ;;
   "restart souls-host.service") if [ -n "$AGENT_DEAD" ]; then touch ${hostDown}; else rm -f ${hostDown}; fi; [ -z "$AGENT_SLOW" ] || echo x > ${slow} ;;
-  "start souls-host.service"|"enable --now souls-host.service") rm -f ${hostDown} ;;
+  "start souls-host.service"|"enable --now souls-host.service") rm -f ${hostDown}; touch ${mended} ;;
 esac
 [ "$*" != "$KILL_AT" ] || kill -9 $PPID`);
   // what \`timeout -k 5 <seconds> <command>\` allows, and the command
@@ -1426,6 +1427,7 @@ esac
   if [ -s ${slow} ]; then echo 'no answer yet' >> ${log}; if grep -q xx ${slow}; then rm ${slow}; else echo xx > ${slow}; fi; exit 7; fi
   [ -n "$PAUSES" ] && [ ! -e ${hostDown} ] && grep -q "Bearer ${'ab'.repeat(32)}" || exit 7
   if [ -n "$AGENT_WAS_OLD" ] && [ "$(grep -c '^restart souls-host.service' ${log})" -gt 1 ]; then echo '{"refused":"host-verb-unknown"}'; exit; fi
+  if [ -n "$AGENT_ENDS" ] && [ ! -e ${mended} ]; then [ ! -e ${told} ] || exit 7; touch ${told}; fi
   if [ ! -e ${lib}/.placement.renaming ]; then echo '{"placing":0,"paused":false}'; exit; fi
   if [ ! -e ${told} ] && [ -n "$MADE_IN_THE_PAUSE" ]; then touch ${told}; echo '{"placing":1,"paused":true}'
     mkdir -p "${worlds}/$MADE_IN_THE_PAUSE"; for f in world.json facts.json boot; do echo "$MADE_IN_THE_PAUSE's $f" > "${worlds}/$MADE_IN_THE_PAUSE/$f"; done; exit; fi
@@ -1669,6 +1671,12 @@ test('placement: a host agent that knows the pause runs through it and restarts 
     assert.deepEqual([q.live(), existsSync(list(q)), calls(q)], [BEFORE, false, []]);
     q.running('not paused any more');
   }
+  // One that ends at each start, but answers in the moment it is asked: it is stopped for the renames, not waited for.
+  const ends = machine('agent-ends'), mends = ends.place('run', { PAUSES: '1', AGENT_ENDS: '1', RELEASE_PLACE_WAIT_S: '1' });
+  assert.equal(mends.status, 0, mends.stdout + mends.stderr);
+  ends.whole('an agent that ends at each start');
+  assert.deepEqual(calls(ends), ['stop souls-host.service', 'stop souls-directory.service', 'start souls-directory.service', 'start souls-host.service']);
+
   // The new catalogue does not answer: all of it goes back, and the agent restarts on the ops/ from before.
   const dead = machine('agent-dead'), back = dead.place('run', { PAUSES: '1', DIRECTORY_DEAD: '1' });
   assert.equal(back.status, 3, back.stdout + back.stderr);
