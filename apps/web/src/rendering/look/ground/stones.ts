@@ -7,7 +7,7 @@ import type { GroundMap } from './map.ts';
 export type StoneClass = { /** With a tail of sand in its lee. */ tail: boolean; /** Metres: smallest and largest half length. */ least: number; most: number; /** Drawn within this many metres. */ reach: number; /** A square metre holds this many where they lie thickest. */ dense: number; cell: number; shapes: number; detail: number; shade: boolean };
 export const CLASSES: readonly StoneClass[] = [
   { least: 0.005, most: 0.016, reach: 11, dense: 42, cell: 0.5, shapes: 1, detail: 1, shade: false, tail: false },
-  { least: 0.015, most: 0.040, reach: 26, dense: 9, cell: 1, shapes: 3, detail: 2, shade: true, tail: false },
+  { least: 0.015, most: 0.040, reach: 26, dense: 14, cell: 1, shapes: 3, detail: 2, shade: true, tail: false },
   { least: 0.035, most: 0.075, reach: 60, dense: 1.3, cell: 3, shapes: 4, detail: 4, shade: true, tail: true },
 ];
 /** The most a class ever draws. */
@@ -71,9 +71,9 @@ float stoneSkin( vec3 p ) { float pits = vStoneKind.x < 0.38 ? smoothstep( 0.60,
   vec2 dh = vec2( dFdx( skin ), dFdy( skin ) ) * 0.075 * size * near; vec3 grad = sign( det ) * ( dh.x * r1 + dh.y * r2 );
   normal = normalize( abs( det ) * normal - grad );
   // dark stone with a tone of its own; fine dust lies on what faces up, and rises from the ground
-  float up = inverseTransformDirection( normal, viewMatrix ).y, dusty = smoothstep( 0.42, 0.95, up + ( stoneNoise( p * 5.0 ) - 0.5 ) * 0.7 ) * ( 0.35 + 0.6 * vStoneKind.y );
+  float up = inverseTransformDirection( normal, viewMatrix ).y, dusty = smoothstep( 0.42, 0.95, up + ( stoneNoise( p * 5.0 ) - 0.5 ) * 0.7 ) * ( 0.5 + 0.5 * vStoneKind.y );
   dusty = max( dusty, 0.55 * smoothstep( 0.10, -0.30, vStoneOwn.y ) );
-  diffuseColor.rgb *= mix( 1.0, 0.72 + 0.55 * clamp( skin + 0.1, 0.0, 1.0 ), near ); diffuseColor.rgb = mix( diffuseColor.rgb, uStoneDust, dusty * 0.8 );
+  diffuseColor.rgb *= mix( 1.0, 0.78 + 0.55 * clamp( skin + 0.1, 0.0, 1.0 ), near ); diffuseColor.rgb = mix( diffuseColor.rgb, uStoneDust, dusty * 0.8 );
 }`);
   };
   m.customProgramCacheKey = () => `look-ground-stone:${reach}`; return m;
@@ -131,7 +131,7 @@ export class GroundStones {
       if (amount > 0 && flat > 0) for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) for (let e = 0; e < each; e++) {
         const seed = k * 1000 + e * 11, x = (i + hash(i, j, seed)) * spec.cell, z = (j + hash(i, j, seed + 1)) * spec.cell; if (Math.hypot(x - eye.x, z - eye.z) > flat) continue;
         const contact = map.mark(x, z, 0); if (contact > 0.45) continue;
-        if (hash(i, j, seed + 2) > thickness(x, z, map.mark(x, z, 1)) * (1 - 0.5 * map.mark(x, z, 2)) * (1 - 0.88 * map.mark(x, z, 3))) continue;
+        if (hash(i, j, seed + 2) > thickness(x, z, map.mark(x, z, 1)) * (1 - 0.5 * map.mark(x, z, 2)) * (1 - 0.8 * map.mark(x, z, 3))) continue;
         const y = map.height(x, z); if (y === null) continue;
         const dx = (map.height(x + 0.4, z) ?? y) - (map.height(x - 0.4, z) ?? y), dz = (map.height(x, z + 0.4) ?? y) - (map.height(x, z - 0.4) ?? y); n.set(-dx, 0.8, -dz).normalize(); if (n.y < 0.75) continue;
         const shape = Math.floor(hash(i, j, seed + 3) * meshes.length), mesh = meshes[shape]; if (counts[shape] >= most) continue;
@@ -144,7 +144,7 @@ export class GroundStones {
         p.addScaledVector(n, size * (0.42 - sunk)); s.setScalar(size); m.compose(p, q, s); mesh.setMatrixAt(counts[shape], m);
         const pick = hash(i, j, seed + 10), v = hash(i, j, seed + 12); // stones broken off the rock around, each a little its own
         if (palette.length) c.copy(palette[Math.min(palette.length - 1, Math.floor(pick ** 1.6 * palette.length))]); else map.tint(x, z, c).multiplyScalar(0.5);
-        c.multiplyScalar(0.72 + 0.6 * v);
+        c.multiplyScalar(0.8 + 0.7 * v);
         mesh.setColorAt(counts[shape]++, c);
       }
       meshes.forEach((mesh, a) => { mesh.count = counts[a]; mesh.visible = counts[a] > 0; mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; });

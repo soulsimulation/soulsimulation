@@ -1,11 +1,12 @@
 // #9942: what sand, soil and crust look like close up, drawn once by the graphics card into the layers of one texture that
 // repeats without a seam. A layer holds the slope of its relief (x, y: mip levels then level it out evenly, so nothing
-// shimmers far away), its height (z) and one more value (w).
+// shimmers far away), its height (z) and one more value (w). The last layer holds four slow changes that have nothing to do
+// with one another, for patches of this and of that.
 import * as THREE from 'three';
 
 /** Side of a layer's tile in metres. The shader reads each at more than one size, so no tile shows. */
-export const TILE = { grains: 0.7, lumps: 3.1, crust: 2.9, ripples: 5, bedrock: 7.3 } as const;
-export const LAYER = { grains: 0, lumps: 1, crust: 2, ripples: 3, bedrock: 4 } as const;
+export const TILE = { grains: 0.7, lumps: 3.1, crust: 2.9, ripples: 5, bedrock: 7.3, soft: 60 } as const;
+export const LAYER = { grains: 0, lumps: 1, crust: 2, ripples: 3, bedrock: 4, soft: 5 } as const;
 /** Slope that the ends of the 8-bit range stand for. */
 export const SLOPE = 1.6;
 
@@ -57,9 +58,9 @@ vec2 relief( vec2 uv ) {
     return vec2( bed + max( a, b ) , a > b ? 0.5 + 0.5 * coarse.y : 0.5 * fine.y );
   }
   if ( uLayer == ${LAYER.lumps} ) { // trodden and settled sand: soft lumps, hollows and grit of half a centimetre to two
-    vec2 bent = uv + 0.03 * vec2( fbm( uv, 6, 3, 3 ), fbm( uv, 6, 9, 3 ) ), grit = bodies( uv, 74, 61, 0.1, 0.42, 0.34 );
+    vec2 bent = uv + 0.03 * vec2( fbm( uv, 6, 3, 3 ), fbm( uv, 6, 9, 3 ) ), grit = bodies( uv + 0.0035 * vec2( noise( uv, 160, 65 ), noise( uv, 160, 66 ) ), 74, 61, 0.08, 0.40, 0.20 );
     float soft = fbm( bent, 7, 21, 5 ), knob = 1.0 - abs( 2.0 * fbm( bent, 13, 27, 4 ) - 1.0 );
-    return vec2( soft * 0.075 + knob * knob * 0.02 + grit.x * ${(TILE.lumps).toFixed(3)} / 74.0, grit.x > 0.0 ? 0.5 + 0.5 * grit.y : 0.25 );
+    return vec2( soft * 0.075 + knob * knob * 0.02 + grit.x * ( 0.40 + 0.45 * grit.y ) * ${(TILE.lumps).toFixed(3)} / 74.0, grit.x > 0.0 ? 0.5 + 0.5 * grit.y : 0.25 );
   }
   if ( uLayer == ${LAYER.crust} ) { // a thin crust, broken: low plates that lie apart, their corners crumbled, and clods between
     vec2 bent = uv + 0.05 * vec2( fbm( uv, 11, 3, 5 ) - 0.5, fbm( uv, 11, 13, 5 ) - 0.5 ); vec2 big = plates( bent, 9, 81 ), clod = bodies( bent, 40, 61, 0.12, 0.6, 0.45 );
@@ -68,10 +69,10 @@ vec2 relief( vec2 uv ) {
     return vec2( max( high, lump ) + 0.006 * fbm( uv, 18, 31, 4 ), clamp( max( plate, 0.6 * smoothstep( 0.05, 0.25, clod.x ) ), 0.0, 1.0 ) );
   }
   if ( uLayer == ${LAYER.bedrock} ) { // flat slabs of layered stone, split along straight joints, worn and pitted
-    vec2 bent = uv + 0.018 * vec2( fbm( uv, 7, 3, 5 ) - 0.5, fbm( uv, 7, 13, 5 ) - 0.5 ); vec2 slab = plates( bent, 7, 181 ), part = plates( bent, 19, 191 );
-    float joint = smoothstep( 0.0, 0.10, slab.x ), split = smoothstep( 0.0, 0.05, part.x ), pits = smoothstep( 0.62, 0.80, noise( uv, 120, 195 ) ) * noise( uv, 21, 196 );
-    float tilt = 0.5 + 0.5 * dot( fract( bent * 7.0 ) - 0.5, vec2( cos( slab.y * 6.28 ), sin( slab.y * 6.28 ) ) ), bed = floor( tilt * 5.0 + 1.2 * fbm( uv, 15, 197, 4 ) ) / 6.0;
-    return vec2( joint * ( 0.026 + 0.050 * slab.y + 0.016 * bed ) * mix( 0.72, 1.0, split ) - 0.006 * pits + 0.010 * fbm( uv, 33, 199, 5 ), clamp( 0.35 * bed + 0.45 * fract( part.y * 7.0 ) + 0.2 * noise( uv, 60, 201 ), 0.0, 1.0 ) );
+    vec2 bent = uv + 0.16 * vec2( fbm( uv, 4, 3, 6 ) - 0.5, fbm( uv, 4, 13, 6 ) - 0.5 ) + 0.02 * vec2( fbm( uv, 27, 23, 4 ) - 0.5, fbm( uv, 27, 33, 4 ) - 0.5 ); vec2 slab = plates( bent, 4, 181 ), part = plates( bent, 11, 191 );
+    float worn = 0.05 + 0.30 * noise( uv, 9, 205 ), joint = smoothstep( 0.0, worn, slab.x ), split = mix( 1.0, smoothstep( 0.0, 0.05, part.x ), step( 0.55, fract( part.y * 5.0 ) ) * smoothstep( 0.45, 0.6, noise( uv, 13, 207 ) ) ), pits = smoothstep( 0.62, 0.80, noise( uv, 120, 195 ) ) * noise( uv, 21, 196 );
+    float tilt = 0.5 + 0.5 * dot( fract( bent * 4.0 ) - 0.5, vec2( cos( slab.y * 6.28 ), sin( slab.y * 6.28 ) ) ), step_ = tilt * 4.0 + 2.6 * fbm( uv, 6, 197, 6 ), bed = ( floor( step_ ) + smoothstep( 0.0, 0.16, fract( step_ ) ) ) / 7.0;
+    return vec2( joint * ( 0.026 + 0.030 * slab.y + 0.042 * bed ) * mix( 0.80, 1.0, split ) - 0.006 * pits + 0.010 * fbm( uv, 33, 199, 5 ), clamp( 0.35 * bed + 0.45 * fract( part.y * 7.0 ) + 0.2 * noise( uv, 60, 201 ), 0.0, 1.0 ) );
   }
   // wind ripples, 13 cm from crest to crest, steep on the lee side, bending, joining and ending
   float bend = 5.5 * ( fbm( uv, 3, 41, 4 ) - 0.5 ) * 2.0, phase = uv.x * 38.0 * 6.2832 + bend * 1.6 + forks( uv );
@@ -80,6 +81,7 @@ vec2 relief( vec2 uv ) {
   return vec2( 0.0125 * strength * crest, fbm( uv, 5, 143, 5 ) );
 }
 void main() {
+  if ( uLayer == ${LAYER.soft} ) { result = vec4( fbm( at, 20, 301, 3 ), fbm( at, 20, 311, 3 ), fbm( at, 20, 321, 3 ), fbm( at, 20, 331, 3 ) ); return; }
   float tile = uLayer == 0 ? ${TILE.grains.toFixed(3)} : uLayer == 1 ? ${TILE.lumps.toFixed(3)} : uLayer == 2 ? ${TILE.crust.toFixed(3)} : uLayer == 3 ? ${TILE.ripples.toFixed(3)} : ${TILE.bedrock.toFixed(3)}, e = uTexel;
   vec2 here = relief( at ); float x = relief( at + vec2( e, 0.0 ) ).x - relief( at - vec2( e, 0.0 ) ).x, y = relief( at + vec2( 0.0, e ) ).x - relief( at - vec2( 0.0, e ) ).x;
   vec2 slope = vec2( x, y ) / ( 2.0 * e * tile );
@@ -91,13 +93,13 @@ export class GroundDetail {
   readonly target: THREE.WebGLArrayRenderTarget;
   private drawn = false;
   constructor(size = 1024, anisotropy = 8) {
-    this.target = new THREE.WebGLArrayRenderTarget(size, size, 5, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy });
+    this.target = new THREE.WebGLArrayRenderTarget(size, size, 6, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, wrapS: THREE.RepeatWrapping, wrapT: THREE.RepeatWrapping, anisotropy });
   }
   get texture() { return this.target.texture; }
   draw(renderer: THREE.WebGLRenderer) {
     if (this.drawn) return; this.drawn = true;
     const material = new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, vertexShader: VERTEX, fragmentShader: FRAGMENT, uniforms: { uLayer: { value: 0 }, uTexel: { value: 1 / this.target.width } }, depthTest: false, depthWrite: false, toneMapped: false });
-    drawFull(renderer, material, (draw) => { for (let i = 0; i < 5; i++) { material.uniforms.uLayer.value = i; draw(this.target, i); } });
+    drawFull(renderer, material, (draw) => { for (let i = 0; i < 6; i++) { material.uniforms.uLayer.value = i; draw(this.target, i); } });
     material.dispose();
   }
   dispose() { this.target.dispose(); }

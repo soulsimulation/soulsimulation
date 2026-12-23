@@ -22,13 +22,13 @@ float rockHash( vec2 p ) { vec3 q = fract( vec3( p.xyx ) * 0.1031 ); q += dot( q
 float rockNoise( vec2 p ) { vec2 i = floor( p ), t = p - i; t = t * t * ( 3.0 - 2.0 * t ); return mix( mix( rockHash( i ), rockHash( i + vec2( 1.0, 0.0 ) ), t.x ), mix( rockHash( i + vec2( 0.0, 1.0 ) ), rockHash( i + vec2( 1.0 ) ), t.x ), t.y ); }
 float rockFbm( vec2 p ) { return 0.5 * rockNoise( p ) + 0.27 * rockNoise( p * 2.13 + 7.0 ) + 0.15 * rockNoise( p * 4.41 + 3.0 ) + 0.08 * rockNoise( p * 9.1 + 1.0 ); }
 /** Up the beds: how far this height stands back (ledges), and which bed it is. All in shares of the range's height. */
-vec2 rockBeds( float y, float x ) { float v = y * 15.0 + 1.5 * rockNoise( vec2( x * 0.7, 3.0 ) ) + 0.35 * rockNoise( vec2( x * 7.0, y * 9.0 ) ), n = floor( v ), t = v - n, hard = 0.35 + 0.5 * rockHash( vec2( n, 5.0 ) ); return vec2( ( n + smoothstep( hard, 1.0, t ) ) / 15.0, n ); }
+vec2 rockBeds( float y, float x ) { float v = y * 9.0 + 3.0 * rockNoise( vec2( y * 4.3, x * 0.35 ) ) + 1.2 * rockNoise( vec2( x * 0.7, 3.0 ) ) + 0.6 * rockFbm( vec2( x * 9.0, y * 9.0 ) ), n = floor( v ), t = v - n, hard = 0.35 + 0.5 * rockHash( vec2( n, 5.0 ) ); return vec2( ( n + smoothstep( hard, 1.0, t ) ) / 11.0, n ); }
 /** The mountain side's distance towards the eye, in shares of its height, and how much of it is rubble. crest: how high it is just here. */
 vec2 rockSide( vec2 p, float crest ) {
   float x = p.x + 0.10 * ( rockNoise( p * vec2( 3.0, 2.0 ) ) - 0.5 ), big = abs( 2.0 * rockNoise( vec2( x * 1.25, 1.0 + p.y * 0.25 ) ) - 1.0 ), mid = abs( 2.0 * rockNoise( vec2( x * 3.9 + 5.0, 2.0 + p.y * 0.6 ) ) - 1.0 ), thin = abs( 2.0 * rockNoise( vec2( x * 13.0 + 9.0, p.y * 1.7 ) ) - 1.0 );
-  float gully = 0.42 * sqrt( big ) + 0.17 * sqrt( mid ) + 0.045 * thin, wall = gully - 0.55 * rockBeds( p.y, x ).x - 0.12 * p.y + 0.05 * rockFbm( p * 21.0 );
+  float gully = 0.34 * sqrt( big ) + 0.15 * sqrt( mid ) + 0.06 * thin, wall = gully - 0.50 * rockBeds( p.y, x ).x - 0.10 * p.y + 0.10 * rockFbm( p * 9.0 ) + 0.05 * rockFbm( p * 27.0 );
   // rubble comes out of the gullies in cones and lies at the foot
-  float cone = 0.30 + 0.20 * ( 1.0 - big ) + 0.10 * ( rockNoise( vec2( x * 2.3, 11.0 ) ) - 0.5 ), fan = 0.40 + 0.30 * big - 1.45 * ( p.y - cone * crest * 0.62 );
+  float cone = 0.20 + 0.22 * ( 1.0 - big ) + 0.26 * ( 1.0 - abs( 2.0 * rockNoise( vec2( x * 2.7, 11.0 ) ) - 1.0 ) ), fan = 0.05 + 0.20 * sqrt( big ) - 1.05 * ( p.y - cone * crest ) + 0.03 * rockFbm( p * vec2( 24.0, 7.0 ) );
   return vec2( max( wall, fan ), smoothstep( -0.03, 0.03, fan - wall ) );
 }
 vec3 rockColour( vec3 was, float light ) {
@@ -40,7 +40,7 @@ vec3 rockColour( vec3 was, float light ) {
   vec3 stone = mix( uRockStone, uRockSand * 1.25, 0.25 + 0.55 * tone ); stone = mix( stone, uRockDust, 0.30 + 0.45 * dusty );
   vec3 rubble = mix( uRockDust, uRockSand, 0.30 + 0.35 * rockFbm( p * vec2( 30.0, 12.0 ) ) );
   vec3 made = mix( stone, rubble, here.y ) * ( 0.88 + 0.24 * rockFbm( p * 40.0 ) );
-  float lit = mix( 1.0, 0.42 + 1.05 * max( 0.0, dot( n, uRockSun ) ), uRockShare ) * ( 0.80 + 0.20 * smoothstep( -0.5, 0.9, n.y ) );
+  float lit = mix( 1.0, 0.45 + 1.10 * max( 0.0, dot( n, uRockSun ) ), uRockShare ) * ( 0.80 + 0.20 * smoothstep( -0.5, 0.9, n.y ) );
   return mix( was, made * lit * light, uRockAmount );
 }
 `;
@@ -56,7 +56,8 @@ export function skylineMaterial(was: THREE.ShaderMaterial): THREE.ShaderMaterial
   if ( vRise.z >= 0.0 ) c = rockColour( c, uLight );
   else if ( vW < 0.5 ) { // the plain: dust and dark sand in long patches, as far as they can still be told apart
     float patches = 0.6 * rockFbm( vRockAt / vec2( 1400.0, 900.0 ) ) + 0.4 * rockFbm( vRockAt / vec2( 5200.0, 3700.0 ) + 9.0 );
-    c = mix( c, mix( uRockDust, uRockSand, 0.12 + 0.75 * smoothstep( 0.36, 0.66, patches ) ) * uGroundLit, uRockAmount );
+    vec3 land = mix( uRockDust, uRockSand, 0.10 + 0.50 * smoothstep( 0.34, 0.70, patches ) );
+    c = mix( c, land * 1.5 * uGroundLit, uRockAmount );
   }`) });
   now.toneMapped = was.toneMapped; return now;
 }

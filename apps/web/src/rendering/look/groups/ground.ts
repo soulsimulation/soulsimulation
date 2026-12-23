@@ -134,7 +134,7 @@ registerLookFrame({
     const region = regionFor(camera.position, camera.getWorldDirection(forward), map.region ? map.height(target.x, target.z) ?? map.region.base : target.y, v.square, map.region), key = `${v.plants}|${v.tended}|${v.wind}|${seen}`;
     if (worn.length && (region !== map.region || (key !== mapped && (mapped === '' || now - mappedAt >= MAP_AGAIN_MS)))) {
       mapped = key; mappedAt = now; const all = worn.map((w) => ({ mesh: w.mesh, tended: lookMatches(v.tended, w.mesh.material as THREE.Material, w.mesh) }));
-      map.draw(renderer, region, all, standing, { contact: 0.3, gather: 1.25, damp: 0.6, wind });
+      map.draw(renderer, region, all, standing, { contact: 0.3, gather: 1.25, damp: 0.95, wind });
       u.uGroundColour.value = map.colour.texture; u.uGroundField.value = map.field.texture; u.uGroundRegion.value.set(region.x, region.z, 1 / region.size, 1);
     }
     if (map.ready && driftOf !== `${map.version}|${v.drift}`) {
