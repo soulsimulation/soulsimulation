@@ -814,6 +814,32 @@ fn part(a: Vec3, b: Vec3, f: i64) -> Vec3 {
     Vec3::new(p(a.x, b.x), p(a.y, b.y), p(a.z, b.z))
 }
 
+/// Of the ends `near` (each with its two points in the frame `far` is in) and `far`, the pair that faces across the
+/// widest shared span, each end cut to its part of it (the first in `near`'s order, then `far`'s, on a tie); none when
+/// no two face. What stands off an opening's middle leaves its wide half crossed, never its narrow one, and a crossing
+/// goes straight through that half, never from one half to the other.
+fn widest(near: &[(End, [Vec3; 2])], far: &[End]) -> Option<(End, End)> {
+    let mut best: Option<(i128, End, End)> = None;
+    for &(f, [a, b]) in near {
+        for &g in far {
+            let Some([pf, pg]) = facing([a, b], [g.a, g.b]) else {
+                continue;
+            };
+            let (p, q) = (part(a, b, pf[0]), part(a, b, pf[1]));
+            let span = sq(q.x - p.x) + sq(q.z - p.z);
+            if best.is_none_or(|b| span > b.0) {
+                let cut = |e: End, [u, v]: [i64; 2]| End {
+                    a: part(e.a, e.b, u),
+                    b: part(e.a, e.b, v),
+                    ..e
+                };
+                best = Some((span, cut(f, pf), cut(g, pg)));
+            }
+        }
+    }
+    best.map(|(_, f, g)| (f, g))
+}
+
 /// The unit (µm per metre) from `a` to `b` on the ground plane.
 fn unit(a: Vec3, b: Vec3) -> [i64; 2] {
     let (dx, dz) = (b.x - a.x, b.z - a.z);
@@ -979,18 +1005,35 @@ impl Building {
                 };
                 // N3 gives a side's segment to every piece its passage overlaps; the end is one whose middle lies on
                 // the patch (within the grid's rounding), else the first.
-                let side = |s: i8| {
+                let met = |s: i8| -> Vec<End> {
+                    let of = ms.iter().filter(|m| m.side == s);
                     let end = |m: &&Meet| End {
                         floor,
                         a: um(m.a),
                         b: um(m.b),
                     };
-                    let of = || ms.iter().filter(|m| m.side == s);
-                    of().find(|m| on_patch(patch, end(m).middle(), MEET_ON))
-                        .or_else(|| of().next())
-                        .map(end)
+                    of.map(end).collect()
+                };
+                let on = |e: &End| on_patch(patch, e.middle(), MEET_ON);
+                let side = |s: i8| {
+                    let all = met(s);
+                    all.iter().find(|e| on(e)).or(all.first()).copied()
                 };
                 let mut ends = [side(-1), side(1)];
+                // A thing on an inner step leaves a side in two parts, and each side's first may be the part across
+                // from the other's: the line would run aslant, through the thing (#9127). Its ends are then the pair
+                // that faces across the widest shared span, as a step's to the open ground are below. Where none
+                // face, the ends stay as they are.
+                if inner {
+                    let own = |e: End| (e, [e.a, e.b]);
+                    let near: Vec<_> = met(-1).into_iter().filter(on).map(own).collect();
+                    let far: Vec<End> = met(1).into_iter().filter(on).collect();
+                    if near.len().max(far.len()) > 1
+                        && let Some((f, g)) = widest(&near, &far)
+                    {
+                        ends = [Some(f), Some(g)];
+                    }
+                }
                 // An inner step's ends lie on its pieces' edges, within the grid's rounding (a deck along a slant): each
                 // is carried onto its piece, away from the other end, as a stair's is (its apron), so a body that
                 // crosses it stands on the far piece.
@@ -1040,70 +1083,29 @@ impl Building {
                         // half of a split opening).
                         if let Some(first) = ends[1 - k] {
                             let fs: i8 = if k == 0 { 1 } else { -1 };
-                            let end = |m: &&Meet| End {
-                                floor,
-                                a: um(m.a),
-                                b: um(m.b),
-                            };
-                            let on = ms.iter().filter(|m| m.side == fs);
-                            let on_floor: Vec<End> = std::iter::once(first)
-                                .chain(on.clone().map(end))
-                                .filter(|f| on_patch(patch, f.middle(), MEET_ON))
-                                .collect();
+                            let all: Vec<End> = std::iter::once(first).chain(met(fs)).collect();
+                            let on_floor: Vec<End> = all.iter().copied().filter(on).collect();
                             // A floor end off the patch is tried only when no end on it faces, and only against a
                             // ground of one stretch: with a split opening it could pair a half whose floor end is not
                             // on the floor at all.
-                            let off_floor: Vec<End> = if stretches.len() == 1 {
-                                std::iter::once(first).chain(on.map(end)).collect()
+                            let off_floor = if stretches.len() == 1 {
+                                all
                             } else {
                                 Vec::new()
                             };
                             // The ground keeps every stretch of its side (#7543): an opening split by a post may
                             // have its floor end on one half and the ground's longest stretch on the other, and the
-                            // half both reach is still crossed straight. Of every floor end on the patch and every
-                            // stretch, the pair that faces across the widest shared span (the first in the floor's
-                            // order, then the stretches', on a tie); a post off the opening's middle leaves its wide
-                            // half crossed, never its narrow one.
-                            let widest = |floor_ends: &[End]| {
-                                let mut best: Option<(i128, End, End, [[i64; 2]; 2])> = None;
-                                for &f in floor_ends {
-                                    let (Ok(fa), Ok(fb)) = (o.place.point(f.a), o.place.point(f.b))
-                                    else {
-                                        continue;
-                                    };
-                                    for &g in &stretches {
-                                        let Some(cut) = facing([fa, fb], [g.a, g.b]) else {
-                                            continue;
-                                        };
-                                        let (p, q) =
-                                            (part(fa, fb, cut[0][0]), part(fa, fb, cut[0][1]));
-                                        let span = sq(q.x - p.x) + sq(q.z - p.z);
-                                        if best.is_none_or(|b| span > b.0) {
-                                            best = Some((span, f, g, cut));
-                                        }
-                                    }
-                                }
-                                best
+                            // half both reach is still crossed straight: of every floor end on the patch and every
+                            // stretch, the pair that faces across the widest shared span.
+                            let placed = |ends: Vec<End>| -> Vec<(End, [Vec3; 2])> {
+                                let at = |p: Vec3| o.place.point(p).ok();
+                                let put = |f: End| Some((f, [at(f.a)?, at(f.b)?]));
+                                ends.into_iter().filter_map(put).collect()
                             };
-                            let faced = widest(&on_floor).or_else(|| widest(&off_floor)).map(
-                                |(_, f, g, cut)| {
-                                    e = g;
-                                    (f, cut)
-                                },
-                            );
-                            match faced {
-                                Some((f, [pf, pg])) => {
-                                    ends[1 - k] = Some(End {
-                                        a: part(f.a, f.b, pf[0]),
-                                        b: part(f.a, f.b, pf[1]),
-                                        ..f
-                                    });
-                                    e = End {
-                                        a: part(e.a, e.b, pg[0]),
-                                        b: part(e.a, e.b, pg[1]),
-                                        ..e
-                                    };
-                                }
+                            match widest(&placed(on_floor), &stretches)
+                                .or_else(|| widest(&placed(off_floor), &stretches))
+                            {
+                                Some((f, g)) => (ends[1 - k], e) = (Some(f), g),
                                 None => apart = true,
                             }
                         }
