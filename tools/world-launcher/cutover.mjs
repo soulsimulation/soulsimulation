@@ -269,6 +269,7 @@ export function cutoverFence({ binding, file = process.env.SOULS_CUTOVER_BINDING
   return {
     bound: () => !!load(),
     routeOnly: () => load()?.routeOnly() ?? [],
+    archived: () => load()?.archived() ?? [],
     agent: (slug, path) => load()?.agent(slug, path) ?? null,
     inspect: (registry) => load()?.inspect(registry),
     v2Stream: (w) => load()?.v2Stream(w) ?? null,
@@ -309,6 +310,9 @@ function withRouteOnly(fence, bindings, edge, site) {
   const routedAny = (slug, r) => /^[a-z0-9][a-z0-9-]{0,62}$/.test(slug) && r && typeof r === 'object'
     && r.canonical === true && r.archived !== true && publicStream(r.stream);
   const routed = (slug, r) => !bound.has(slug) && routedAny(slug, r);
+  // #9693: the worlds of the new engine the table says are archived (their addresses answer 410 `world-archived`), bound
+  // or not: none is served or listed, and the home's My Souls says of their Souls why they are offline
+  const archived = () => Object.entries(table()).filter(([slug, r]) => r?.archived === true && routedAny(slug, { ...r, archived: false })).map(([slug]) => slug);
   const routeOnly = () => Object.entries(table()).filter(([slug, r]) => routed(slug, r)).map(([slug]) => slug);
   // 26 Nov: a world with no old twin answers its agents here, as the front door's own routes answer a moved world's
   // (v2/tools/ops/proxy/soul-game-moved.caddy `moved-world`): the bootstrap (and world.json) the client pairs from,
@@ -339,6 +343,7 @@ function withRouteOnly(fence, bindings, edge, site) {
   };
   return {
     routeOnly,
+    archived,
     agent,
     inspect: (registry) => ({ ...fence.inspect(registry), routeOnly: routeOnly() }),
     v2Stream: (w) => (of(w) ?? fence).v2Stream(w),
