@@ -7,7 +7,7 @@
 import { lstatSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, hostname, userInfo } from 'node:os';
 import { join, relative, resolve } from 'node:path';
-import { publicationFindings } from '../../proof/publication.mjs';
+import { publicationFindings, textOf } from '../../proof/publication.mjs';
 
 const root = resolve(process.argv[2] ?? '');
 if (!process.argv[2] || !statSync(root).isDirectory()) throw new Error('usage: publish-scrub.mjs <dir>');
@@ -28,7 +28,6 @@ const REPLACE = [
 ];
 const scrub = (t) => REPLACE.reduce((s, [a, b]) => s.replace(a, b), t);
 const walk = (d) => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : e.isFile() ? [join(d, e.name)] : [e.isSymbolicLink() ? join(d, e.name) : []].flat()));
-const isText = (b) => !b.subarray(0, 8192).includes(0);
 const asValue = (file, t) => {
   try { if (/\.json$/.test(file)) return JSON.parse(t); if (/\.jsonl$/.test(file)) return t.split('\n').filter(Boolean).map((l) => JSON.parse(l)); } catch { /* read as text */ }
   return t;
@@ -40,9 +39,8 @@ for (const f of walk(root)) {
   const rel = relative(root, f);
   if (DROP.test(rel)) { drop(f, 'seat folder or world data'); continue; }
   if (lstatSync(f).isSymbolicLink()) { drop(f, 'symbolic link'); continue; }
-  const bytes = readFileSync(f);
-  if (!isText(bytes)) { drop(f, 'binary'); continue; }
-  const text = scrub(bytes.toString('utf8'));
+  let text;
+  try { text = scrub(textOf(readFileSync(f))); } catch { drop(f, 'binary, or not UTF-8 text'); continue; }
   writeFileSync(f, text);
   const findings = publicationFindings([rel, asValue(f, text)]);
   if (findings.length) drop(f, findings.join(', ')); else kept.push(rel);

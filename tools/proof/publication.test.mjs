@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { assertPublishable, loadDenylist, publicationFindings, readPublication } from './publication.mjs';
+import { configuredShapes, keyShapes } from './key-shapes.mjs';
+import { assertPublishable, loadDenylist, publicationFindings, publicationReport, readPublication, textOf, UNSEEN_RULE } from './publication.mjs';
 
 const home = ['', 'Users', 'private-person', 'workspace'].join('/');
 
@@ -97,4 +98,127 @@ test('an optional private denylist catches names no pattern knows, without echoi
   const out = spawnSync(process.execPath, ['tools/proof/publication.mjs', list], { encoding: 'utf8', env: { ...process.env, PUBLICATION_DENYLIST: list } });
   assert.equal(out.status, 1);
   assert.ok(!out.stderr.includes('fictional-box'));
+});
+
+/** The command on one payload of these bytes. */
+const cli = (bytes, name = 'body.md') => {
+  const dir = mkdtempSync(join(tmpdir(), 'publication-cli-'));
+  try {
+    writeFileSync(join(dir, name), bytes);
+    const r = spawnSync(process.execPath, ['tools/proof/publication.mjs', join(dir, name)], { encoding: 'utf8', env: { ...process.env, PUBLICATION_DENYLIST: join(dir, 'none') } });
+    return { status: r.status, out: r.stdout + r.stderr };
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+};
+// Made-up keys, put together here so that no key stands in this file.
+const run = 'aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dF3gH5';
+const hex32 = '0123456789abcdef'.repeat(2);
+const KEYS = {
+  'sim-soul-token': ['sim', 's', '0123456789', run.slice(0, 32)].join('_'), 'sim-god-token': ['god', 'a-world-1', run.slice(0, 32)].join('_'),
+  'soul-token': ['soul', hex32, '0.' + run].join('-'), 'github-token': ['gh' + 'p', run].join('_'), 'model-provider-key': ['sk', 'ant', run].join('-'),
+  'slack-token': ['xo' + 'xb', '123456789012', run].join('-'), 'aws-access-token': 'AK' + 'IA' + 'QWERTYUIOP234567', 'gcp-api-key': 'AI' + 'za' + run.slice(0, 35),
+  'stripe-access-token': ['sk', 'live', run].join('_'), 'npm-access-token': ['np' + 'm', run].join('_'), 'huggingface-access-token': ['h' + 'f', run].join('_'),
+  'webhook-url': ['https://discord.com/api', 'webhooks', '123456789', run].join('/'), 'private-key': ['-----BEGIN', 'RSA PRIVATE', 'KEY-----'].join(' '),
+  jwt: ['ey' + 'J' + run, 'ey' + 'J' + run, run].join('.'), 'authorization-header': ['Authorization: Bearer', run].join(' '),
+};
+
+test('a key or token is found by its shape and named by its rule, never by its value', () => {
+  assert.deepEqual(keyShapes().map(([rule]) => /\((.+)\)/.exec(rule)[1]).sort(), Object.keys(KEYS).sort(), 'each shape has a sample here');
+  for (const [rule, key] of Object.entries(KEYS)) {
+    assert.ok(publicationFindings(`before ${key} after`, { denylist: [] }).includes(`key or token (${rule})`), rule);
+    const r = cli(`first line\nit said "${key}"\n`);
+    assert.equal(r.status, 1, rule);
+    assert.ok(r.out.includes(`key or token (${rule}) (line 2)`), `${rule}: named with its line`);
+    assert.ok(!r.out.includes(key) && !r.out.includes(run.slice(0, 12)), `${rule}: its value is not said`);
+  }
+});
+
+test('the token shapes of .gitleaks.toml are read from it, and a rule that cannot be read stops the check', () => {
+  const ids = configuredShapes(readFileSync('.gitleaks.toml', 'utf8')).map(([id]) => id);
+  assert.deepEqual(ids, ['sim-soul-token', 'sim-god-token']);
+  const rule = (body) => `title = "x"\n[[rules]]\n${body}\n[[allowlists]]\nregexes = ['''a''']\n`;
+  assert.deepEqual(configuredShapes(rule("id = \"new\"\nregex = '''(?i)\\bnew_[a-z]{4}'''")), [['new', /\bnew_[a-z]{4}/i]]);
+  assert.throws(() => configuredShapes(rule('id = "new"\nregex = "a_[a-z]"')), /new was not read/);
+  assert.throws(() => configuredShapes(rule("id = \"file\"\npath = '''x'''")), /no rule was read/);
+});
+
+test('what the replay publisher\'s own guard calls a token, this check does too', { skip: process.platform === 'win32' && 'a bash script' }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'publication-guard-'));
+  try {
+    const guard = (text) => { writeFileSync(join(dir, 'x.txt'), text); return spawnSync('bash', ['tools/playtest/cloud/secret-guard.sh', dir]).status; };
+    const pattern = /-rIlE '([^']+)'/.exec(readFileSync('tools/playtest/cloud/secret-guard.sh', 'utf8'))[1].split('|');
+    const samples = [...Object.values(KEYS), ['sk', 'or', run].join('-'), ['sacct', run].join('_'), ['github', 'pat', run].join('_'), ['gh' + 'o', run].join('_')].filter((s) => guard(s) === 3);
+    for (const p of pattern) assert.ok(samples.some((s) => new RegExp(p).test(s)), `a sample for ${p.slice(0, 12)}`);
+    for (const s of samples) assert.ok(publicationFindings(s, { denylist: [] }).some((r) => r.startsWith('key or token')));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('hashes, commits, ids and names near a key\'s shape pass', () => {
+  for (const value of [hex32 + hex32, 'head ' + '0123456789abcdef0123456789abcdef01234567', ['soul', hex32, '12'].join('-'), 's_' + hex32 + '-3', 'sim_world_http_request_duration_seconds_bucket',
+    'gh' + 'p_…', 'a Bearer token', 'Bearer authentication-of-the-owner', 'the sk-learn package', 'npm_config_registry', 'integrity sha512-' + 'Ab1/'.repeat(21) + 'Ag==',
+  ]) assert.deepEqual(publicationFindings(value, { denylist: [] }), [], value);
+});
+
+test('what is not UTF-8 text is not checked, says why, and fails; it is never called passed', () => {
+  const private_ = `mail ${['someone', 'mail.example-site.org'].join('@')} at ${home} with ${KEYS['github-token']}\n`;
+  const le = Buffer.from(private_, 'utf16le'), be = Buffer.from(le).swap16();
+  const picture = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
+  for (const [what, bytes, why] of [
+    ['UTF-16 with its mark', Buffer.concat([Buffer.from([0xff, 0xfe]), le]), /UTF-16 text; save it as UTF-8/], ['big-endian', Buffer.concat([Buffer.from([0xfe, 0xff]), be]), /UTF-16 text/],
+    ['UTF-16 without its mark', le, /NUL bytes/], ['a picture', picture, /not UTF-8 text/], ['one bad byte', Buffer.from([...Buffer.from('caf'), 0xe9]), /not UTF-8 text/],
+    ['a cut character', Buffer.from('é').subarray(0, 1), /not UTF-8 text/], ['UTF-8 with a NUL', Buffer.from('a\0b'), /NUL bytes/],
+  ]) {
+    for (const name of ['body.md', 'proof.json']) {
+      const r = cli(bytes, name);
+      assert.equal(r.status, 1, what);
+      assert.match(r.out, /^Payload 1: not checked: /, what);
+      assert.match(r.out, why, what);
+      assert.doesNotMatch(r.out, /passed/, what);
+    }
+    assert.throws(() => textOf(bytes), { code: 'publication.not-checked' });
+  }
+  assert.match(cli('{"a": ', 'proof.json').out, /not checked: invalid JSON/);
+  assert.match(cli('\ufeffplain words, with a byte-order mark\n').out, /1 payload\(s\) passed/);
+});
+
+test('an invisible or direction-changing character is reported, and hides nothing', () => {
+  const [a, b] = [home.slice(0, 4), home.slice(4)], key = KEYS['github-token'];
+  for (const c of ['\u200b', '\u200d', '\u2060', '\ufeff', '\u00ad', '\u202e', '\u2066', '\u034f', '\u3164', '\ufe0f', '\u{e0001}', '\u{e0100}']) {
+    const name = `U+${c.codePointAt(0).toString(16)}`;
+    assert.deepEqual(publicationFindings(a + c + b, { denylist: [] }).sort(), ['home path', UNSEEN_RULE], name);
+    assert.ok(publicationFindings(key.slice(0, 9) + c + key.slice(9), { denylist: [] }).includes('key or token (github-token)'), name);
+    assert.ok(publicationFindings(a + encodeURIComponent(c) + b, { denylist: [] }).includes('home path'), `${name}, percent-encoded`);
+    assert.deepEqual(publicationFindings(`on the Fict${c}ional-Box`, { denylist: ['fictional-box'] }).sort(), [UNSEEN_RULE, 'private denylist term'].sort(), name);
+  }
+  // Words written in tag characters, which nothing draws.
+  const hidden = [...'some hidden words'].map((c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join('');
+  const r = cli(`one\ntwo${hidden}\n`);
+  assert.equal(r.status, 1);
+  assert.ok(r.out.includes(`${UNSEEN_RULE} (line 2)`));
+  assert.ok(publicationFindings(`\u{1f3f4}${hidden}`, { denylist: [] }).includes(UNSEEN_RULE), 'after a flag too');
+  assert.ok(publicationFindings(a + '\x1b[0m\x08' + b, { denylist: [] }).includes('home path'), 'a control character hides nothing either');
+});
+
+test('the few invisible characters an ordinary text needs pass', () => {
+  for (const value of ['⚠\ufe0f careful', '1\ufe0f\u20e3', '👩\u200d💻 and 👩🏽\u200d🚀 and ❤\ufe0f\u200d🔥', '\u{1f3f4}\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}', 'می\u200cخواهم', 'क्\u200dष', '\x1b[32mok\x1b[0m\ttab\r\n'])
+    assert.deepEqual(publicationFindings(value, { denylist: [] }), [], JSON.stringify(value));
+});
+
+test('a finding names its rule and its lines, in text and in JSON', () => {
+  const said = (value, name) => publicationReport(value, name, { denylist: [] });
+  assert.deepEqual(said(`one\r\n${home}\r\nthree\n${home}`), [{ rule: 'home path', lines: [2, 4] }]);
+  const escaped = JSON.stringify({ a: { quote: '\\"', cmd: home }, [home]: 1 }, null, 1).replaceAll('/', '\\u002f');
+  assert.deepEqual(said(escaped, 'proof.json'), [{ rule: 'home path', lines: [4, 6] }]);
+  assert.deepEqual(said(`{"a":1}\n\n{"b":"${home}"}\n`, 'rows.jsonl'), [{ rule: 'home path', lines: [3] }]);
+  assert.deepEqual(said('PID:\n12345'), [{ rule: 'local process identifier', lines: [] }]);
+  assert.match(cli('PID:\n12345').out, /local process identifier \(across lines\)/);
+  assert.match(cli(Array(12).fill(home).join('\n')).out, /\(lines 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 and 2 more\)/);
+});
+
+test('a pass says what was not looked for, and a long line is read whole and at once', () => {
+  assert.match(cli(`by ${['soul', hex32, '3'].join('-')}\n`).out, /1 payload\(s\) passed\. Not looked for: Soul and world ids\. Not read: pictures, clips, sound and file metadata/);
+  for (const part of ['a', 'a-', '/home/', 'soul-', 'eyJ', '\u200d', 'a@', '%41']) {
+    const line = part.repeat(300_000 / part.length), began = process.cpuUsage().user;
+    assert.ok(publicationFindings(`${line} ${home}`, { denylist: [] }).includes('home path'));
+    assert.ok(process.cpuUsage().user - began < 2_000_000, `${JSON.stringify(part)}: ${process.cpuUsage().user - began} us of work`);
+  }
 });
