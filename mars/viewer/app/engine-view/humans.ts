@@ -1,6 +1,6 @@
 import {HELD_ARM_EASE,heldArmBinding,type HeldArmOrigin} from './held-arm-origin.ts';
 import { firstRigs } from './rig-order.ts';
-import { heldProjections, soleHeldHand, heldBackExtent, heldGripBounds, placeHeld, type HeldPicture, type HeldPictureFactory, type NativeHands } from './held-projection.ts';
+import { heldProjections, soleHeldHand, asHeld, heldBackExtent, heldGripBounds, placeHeld, type HeldPicture, type HeldPictureFactory, type NativeHands } from './held-projection.ts';
 import {wavePose,WAVE_BLEND_SECONDS,type WaveSample} from './wave-blend.ts';
 import {actuatorHand,handActuatorFrame,posterLocal,strokeWork,twoHanded,HAND_REACH_SECONDS,HAND_RELEASE_SECONDS,type HandActuatorMotion} from '../../engine/social/hand-actuator.ts';
 import {insidePoint,itemPoseOf,ITEM_RECOVERY_SECONDS,type ItemPoseView} from '../../engine/items/presentation.ts';
@@ -318,7 +318,7 @@ type View = {
   /** #8653: by hand, where the thing it last took had rested, world metres, and how long ago (s). */
   takenAt?: { left?: { at: [number, number, number]; age: number }; right?: { at: [number, number, number]; age: number } };
   /** #9685: by hand, where to and for how long (s) it has reached, where one reach begins before another is over; absent: one reach (`handAt`). */
-  reaches?: SampledHuman['takenAt'];
+  reaches?: SampledHuman['reaches'];
   /** #8127: the activity this body does on the world's beat as a member of one (v2 takes.ts `onBeat`); absent: its own phase. */
   onBeat?: string;
   prevAct?: string;
@@ -502,8 +502,9 @@ export type SampledHuman = {
   otherAt?: [number, number, number];
   /** #8653: by hand, where the thing it last took had rested, world metres, and how long ago (s). */
   takenAt?: { left?: { at: [number, number, number]; age: number }; right?: { at: [number, number, number]; age: number } };
-  /** #9685: by hand, where to and for how long (s) it has reached, where one reach begins before another is over; absent: one reach (`handAt`). */
-  reaches?: SampledHuman['takenAt'];
+  /** #9685: by hand, where to and for how long (s) it has reached, where one reach begins before another is over; absent: one reach (`handAt`).
+   *  `begun`: how long ago the first of that hand's reaches in a row began, where it is on a later one. */
+  reaches?: { [hand in 'left' | 'right']?: { at: [number, number, number]; age: number; begun?: number } };
   /** #8127: the activity this body does on the world's beat as a member of one (v2 takes.ts `onBeat`); absent: its own phase. */
   onBeat?: string;
   /** #5624: the newest one-off gesture as the take records it (v2 takes.ts `gestureSpan`, world µs), from its start until
@@ -1376,11 +1377,14 @@ export class HumanViews {
       : pianoRelease ? activityFrame('play-piano',v.prevBase??'sit',tSec-v.since!,pairPhase,{actorId:h.name,released:v.since,priorAge:v.prevDuration})
       : handed(activityFrame(waveReturn?'wave':drawnAct, v.base, waveActive?waveTime:tSec, phaseOf(waveReturn?'wave':drawnAct), { overClip: styled, groundSeat: v.groundSeat, since: v.since, gap: v.partnerP ? Math.hypot(v.partnerP.x - h.position.x, v.partnerP.z - h.position.z) : undefined,...this.meetOf(v),instrument:v.instrument,game:v.game,gameTick:v.gameTick,gameDt:v.gameDt,actorId:h.name, ...(v.activity === 'sing' ? { accompanist: accompanistOf(v.cur.p, this.players) } : {}) }),waveReturn?'wave':v.activity)) : null;
     // #9685: hands that reach at once go each to its own place by its own clock. The arm that begins later comes in from what it
-    // did, and an empty one that is back first goes over to it, as an activity's frame does; one that holds a thing holds on.
+    // did, and an empty one that is back first goes over to it, as an activity's frame does (no sooner than the other sets out:
+    // almost back by then, it was there in one frame); one that holds a thing holds on.
     const act0 = act1?.reach === undefined || !v.reaches ? act1 : reachFrame(tSec, h.name, v.reaches, (hand, age, k) => {
-      const other = v.reaches![hand === 'left' ? 'right' : 'left'];
+      const other = v.reaches![hand === 'left' ? 'right' : 'left'], begun = v.reaches![hand]!.begun ?? age;
       if (heldProjections(v.heldEntries, v.nativeHands).some((p) => p.hand === hand)) return 1;
-      return (age < (v.since ?? 0) - .01 ? smooth(age / ACT_BLEND) : 1) * (other && other.age < age - .01 && age > REACH_TURN ? smooth(k / .3) : 1);
+      // A hand that goes on from one reach to its next is still that hand: neither eases again.
+      const from = age > REACH_TURN ? age : begun, out = other && (other.begun !== undefined && other.begun < from ? other.begun : other.age); // (one that sets out again rests until then as it did)
+      return (begun < (v.since ?? 0) - .01 ? smooth(begun / ACT_BLEND) : 1) * (other && other.age < from - .01 && from > REACH_TURN ? Math.max(smooth(k / .3), 1 - smooth(out! / ACT_BLEND)) : 1);
     });
     // posture-transition.ts: over a change of posture a face-down plank tilts up from (down to) the feet; after getting up
     // the standing activity's own frame eases in; between two standing activities their frames crossfade (ACT_BLEND)
@@ -1756,7 +1760,7 @@ export class HumanViews {
       target.y += Math.max(0,Math.min(top,shoulder.y)-target.y)*seated;
       return target;
     };
-    const heldIn = (side: 'left' | 'right') => { for (const [id,current] of this.heldPictures.get(h.name) ?? []) if (current.hand === side) { const entry = v.heldEntries?.entries.find(e => e.id === id); if (entry) return {current,entry}; } };
+    const heldIn = (side: 'left' | 'right') => { for (const [id,current] of this.heldPictures.get(h.name) ?? []) if (current.hand === side) { const entry = heldAs(v,id,current); if (entry) return {current,entry}; } };
     v.ownerArmBase = sourcePose ? hasHands || v.formPress?.length ? armBases(v) : v.heldArmKnown!==false&&heldOwnerHands?.size ? armBases(v,heldOwnerHands) : undefined : undefined;
     if (act && v.spine && !hasHands && !gripping) {
       if (act.lying) {
@@ -2047,7 +2051,7 @@ export class HumanViews {
     if (canonicalHeld && canonicalArmFree) {
       const pictures = this.heldPictures.get(h.name);
       for (const [id,current] of pictures ?? []) {
-        const entry = v.heldEntries?.entries.find(e => e.id === id), i = v.arms.findIndex((_,i)=>armSide(v,i)===current.hand);
+        const entry = heldAs(v,id,current), i = v.arms.findIndex((_,i)=>armSide(v,i)===current.hand);
         if (!entry || i < 0) continue;
         const arm = v.arms[i], out = current.hand === 'left' ? -1 : 1;
         const target = holdPoint(i,current,entry);
@@ -2260,7 +2264,7 @@ export class HumanViews {
     v.rig.holder.updateMatrixWorld(true);
     const rotation = v.rig.holder.getWorldQuaternion(new THREE.Quaternion());
     for (const [id, current] of pictures) {
-      const entry = v.heldEntries?.entries.find(e => e.id === id), i = v.arms.findIndex((_, i) => armSide(v,i) === current.hand);
+      const entry = heldAs(v,id,current), i = v.arms.findIndex((_, i) => armSide(v,i) === current.hand);
       if (entry && i >= 0) placeHeld(current.picture,entry,palm(v.arms[i],V()),rotation,this.group);
     }
   }
@@ -3483,6 +3487,12 @@ function flatHand(v: View, arm: Arm, t: THREE.Vector3, floor: number, w: number,
 type Reaching = { at?: readonly [number, number, number]; age: number; k: number };
 const SIDES = ['left', 'right'] as const;
 const bendOf = (leans: readonly { hand: 'left' | 'right'; bend: number }[], hand: 'left' | 'right') => leans.reduce((sum, l) => l.hand === hand ? sum + l.bend : sum, 0);
+/** #9658: the thing a hand holds, turned as it is held: not yet where it was taken, over the hand's way back from there (0.3 s after it
+ *  the hand leaves, as in activity-poses.ts `reach`), and no more by the time it is laid down (0.4 s into that reach). */
+function heldAs(v: View, id: string, { picture, hand }: { picture: HeldPicture; hand: 'left' | 'right' }) {
+  const entry = v.heldEntries?.entries.find((e) => e.id === id), age = v.activity !== 'reach' ? undefined : v.reaches ? v.reaches[hand]?.age : hand === (v.gestureHand ?? 'right') ? v.since : undefined;
+  return entry && asHeld(picture, entry, hand, smooth(((v.takenAt?.[hand]?.age ?? 1) - .3) / .5) * (age !== undefined && age < .4 ? 1 - smooth(age / .4) : 1));
+}
 const reachOut = (seconds: number, id: string, age: number) => activityFrame('reach', 'idle', seconds, id, { since: age })!.reach!;
 /** #9685: the frame of a body whose hands reach each by a clock of its own (`ages`, s): the lean and the look are those of the one
  *  farther out. `share`: how much of the arm the reach has. */
