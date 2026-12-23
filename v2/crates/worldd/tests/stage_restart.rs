@@ -11,11 +11,12 @@
 //! A second test (#8827) sets a thing down from such a spot.
 //! Needs no Eden facts: `cargo test -p worldd --test stage_restart`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use replica::effects::{Actor, Body, Change, Part, TransferRec};
@@ -89,8 +90,96 @@ fn name(s: &str) -> Name {
     Name::new(s).unwrap()
 }
 
-/// The world's end of the gateway's socket, as one Soul.
-struct Client(UnixStream, Id, u64, Scope, i64);
+/// The world's tick, µs (`answers::Config`'s default).
+const TICK_US: i64 = 50_000;
+
+/// #6999: the clock of a world served by [`serve_clocked`]: its ticks run only when the test asks, each after every
+/// intent sent has reached it, so an act lands on the tick the test means however slow the machine is.
+struct Clock {
+    s: UnixStream,
+    /// The tick the world stands at.
+    tick: i64,
+    /// The intents sent to the world, on any connection.
+    sent: u64,
+    /// The intents answered, receipt or refusal: (the Soul's id, encoded; its sequence).
+    answered: BTreeSet<(Vec<u8>, u64)>,
+}
+
+impl Clock {
+    /// The clock of the world in `dir`, and where it stands.
+    fn connect(dir: &Path) -> Clock {
+        let s = UnixStream::connect(dir.join("gateway.clock")).expect("the test clock's socket");
+        // Only so that a run that never comes back fails by name.
+        s.set_read_timeout(Some(Duration::from_secs(300))).unwrap();
+        let mut c = Clock {
+            s,
+            tick: 0,
+            sent: 0,
+            answered: BTreeSet::new(),
+        };
+        c.ask(i64::MIN);
+        c
+    }
+
+    /// The world's time at the tick it stands at, µs.
+    fn at(&self) -> i64 {
+        self.tick * TICK_US
+    }
+
+    /// One tick on.
+    fn run(&mut self) {
+        self.ask(self.tick + 1);
+    }
+
+    /// Runs the world to tick `to` (none when it stands there or past it) and notes the intents answered
+    /// (`serve::test_clock_listen` gives the bytes).
+    fn ask(&mut self, to: i64) {
+        fn take<const N: usize>(s: &mut UnixStream) -> [u8; N] {
+            let mut b = [0u8; N];
+            s.read_exact(&mut b).expect("the test clock's answer");
+            b
+        }
+        let mut ask = to.to_be_bytes().to_vec();
+        ask.extend(self.sent.to_be_bytes());
+        self.s.write_all(&ask).expect("the test clock asked");
+        self.tick = i64::from_be_bytes(take(&mut self.s));
+        let _state: [u8; 32] = take(&mut self.s);
+        let reached = u64::from_be_bytes(take(&mut self.s));
+        assert_eq!(reached, self.sent, "every intent sent reached the world");
+        for _ in 0..u32::from_be_bytes(take(&mut self.s)) {
+            let mut f = vec![0u8; u32::from_be_bytes(take(&mut self.s)) as usize];
+            self.s.read_exact(&mut f).expect("an answer");
+            let Value::Map(f) = decode(&f).unwrap().value else {
+                continue;
+            };
+            let Some(Value::Map(a)) = f.get(&2) else {
+                continue;
+            };
+            if let (Some(Value::Map(who)), Some(Value::Uint(seq)), Some(Value::Uint(1 | 2))) =
+                (a.get(&1), a.get(&2), a.get(&3))
+                && let Some(id) = who.get(&2)
+            {
+                self.answered.insert((encode(id).unwrap(), *seq));
+            }
+        }
+    }
+
+    /// Runs the world tick by tick until `soul`'s intent `seq`, just sent, is answered.
+    fn answer(&mut self, soul: Id, seq: u64) {
+        self.sent += 1;
+        let (key, from) = ((encode(&soul.to_value()).unwrap(), seq), self.tick);
+        while !self.answered.contains(&key) {
+            assert!(
+                self.at() - from * TICK_US < 90_000_000,
+                "intent {seq} answered within 90 s of world time"
+            );
+            self.run();
+        }
+    }
+}
+
+/// The world's end of the gateway's socket, as one Soul; the last, the clock of a world served by [`serve_clocked`].
+struct Client(UnixStream, Id, u64, Scope, i64, Option<Arc<Mutex<Clock>>>);
 
 impl Client {
     fn act(
@@ -123,7 +212,10 @@ impl Client {
                 sequence: 0,
             }
             .to_value(),
-            expiry: answers::now() + self.4 + 120_000_000,
+            expiry: match &self.5 {
+                Some(c) => c.lock().unwrap().at(),
+                None => answers::now() + self.4,
+            } + 120_000_000,
             resources: Vec::new(),
             fallbacks: Vec::new(),
             replaces: None,
@@ -135,6 +227,9 @@ impl Client {
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
             .unwrap();
         self.0.write_all(&bytes).unwrap();
+        if let Some(c) = &self.5 {
+            c.lock().unwrap().answer(self.1, self.2);
+        }
         // A progress answer (C20) comes before the act's own answer: read past.
         let a = loop {
             let mut len = [0u8; 4];
@@ -200,7 +295,7 @@ fn connect(dir: &Path, n: u64, seq: u64, lineage: Scope) -> Client {
     let s = UnixStream::connect(dir.join("gateway.sock")).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(90))).unwrap();
     let soul = Id::new(Scope([0xc1; 16]), n).unwrap();
-    Client(s, soul, seq, lineage, step(dir))
+    Client(s, soul, seq, lineage, step(dir), None)
 }
 
 /// N2's test world with the stage at [`AT`], as facts, without the things named in `skip`; the stage's and the body's
@@ -257,7 +352,19 @@ fn facts_without(entries: &Path, skip: &[&str]) -> String {
 
 /// `worldd serve` on `dir`, once it listens.
 fn serve(dir: &Path) -> Served {
+    serve_env(dir, &[])
+}
+
+/// [`serve`] on a clock the test moves ([`Clock`]). A world with a log goes on from its last logged tick.
+fn serve_clocked(dir: &Path) -> (Served, Arc<Mutex<Clock>>) {
+    let served = serve_env(dir, &[("WORLDD_TEST_CLOCK", "1")]);
+    (served, Arc::new(Mutex::new(Clock::connect(dir))))
+}
+
+/// [`serve`] with `envs` too.
+fn serve_env(dir: &Path, envs: &[(&str, &str)]) -> Served {
     let mut child = Command::new(env!("CARGO_BIN_EXE_worldd"))
+        .envs(envs.iter().copied())
         .args(["serve", "--dir"])
         .arg(dir)
         .env("WORLDD_TEST_CLOCK_STEP", dir.with_file_name("step"))
@@ -384,8 +491,19 @@ fn here() -> BTreeMap<u64, Value> {
 
 /// Soul `n` born in the world in `dir`, with its body.
 fn born(dir: &Path, n: u64, lineage: Scope) -> (Client, Id) {
+    born_on(dir, n, lineage, None)
+}
+
+/// [`born`], in a world on `clock` when there is one.
+fn born_on(
+    dir: &Path,
+    n: u64,
+    lineage: Scope,
+    clock: Option<&Arc<Mutex<Clock>>>,
+) -> (Client, Id) {
     let had: Vec<Id> = last_rows(dir).into_keys().collect();
     let mut s = connect(dir, n, 0, lineage);
+    s.5 = clock.cloned();
     s.act(JOIN, None, BTreeMap::new()).expect("born");
     let rows = last_rows(dir);
     let body = rows.keys().find(|b| !had.contains(b)).expect("its body");
@@ -656,39 +774,43 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
     use sim::courses::Table;
     const S: i64 = 1_000_000;
     const RIDES: [&str; 2] = ["carousel", "cable_car"];
+    // The rides' seats' runs, once the world served in `dir` has written them.
+    let runs_in = |dir: &Path, things: &BTreeMap<String, Id>| -> BTreeMap<&str, BTreeMap<u64, Table>> {
+        let from = answers::now();
+        loop {
+            let got: BTreeMap<&str, BTreeMap<u64, Table>> = RIDES
+                .iter()
+                .filter_map(|r| match last_set(dir, things[*r], F_SEAT_COURSES) {
+                    Some(Value::Map(m)) => Some((
+                        *r,
+                        m.iter()
+                            .map(|(k, v)| {
+                                (
+                                    *k,
+                                    Course::read(v).expect("a run").load().expect("it loads"),
+                                )
+                            })
+                            .collect(),
+                    )),
+                    _ => None,
+                })
+                .collect();
+            if got.len() == RIDES.len() {
+                return got;
+            }
+            let have: Vec<_> = got.keys().collect();
+            assert!(
+                answers::now() - from < 30 * S,
+                "every ride's runs written: {have:?}"
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    };
     let d = scratch("i8849");
     let (dir, _, things) = seeded(&d);
-    // The rides' seats' runs as a world writes them; then a new world of the same facts, its clock stepped.
+    // The runs as a world writes them; then a new world of the same facts, its clock stepped.
     let served = serve(&dir);
-    let from = answers::now();
-    let runs: BTreeMap<&str, BTreeMap<u64, Table>> = loop {
-        let got: BTreeMap<&str, BTreeMap<u64, Table>> = RIDES
-            .iter()
-            .filter_map(|r| match last_set(&dir, things[*r], F_SEAT_COURSES) {
-                Some(Value::Map(m)) => Some((
-                    *r,
-                    m.iter()
-                        .map(|(k, v)| {
-                            (
-                                *k,
-                                Course::read(v).expect("a run").load().expect("it loads"),
-                            )
-                        })
-                        .collect(),
-                )),
-                _ => None,
-            })
-            .collect();
-        if got.len() == RIDES.len() {
-            break got;
-        }
-        let have: Vec<_> = got.keys().collect();
-        assert!(
-            answers::now() - from < 30 * S,
-            "every ride's runs written: {have:?}"
-        );
-        std::thread::sleep(Duration::from_millis(100));
-    };
+    let runs = runs_in(&dir, &things);
     drop(served);
     let _ = std::fs::remove_dir_all(&d);
     let first = |r: &str| &runs[r][&1];
@@ -699,6 +821,8 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
             .map(|s| (s.station, s.left / S))
     };
     let speed = |t: &Table, at: i64| t.at(at).expect("on its run").1;
+    let d = scratch("i8849-stepped");
+    let (dir, lineage, things) = seeded(&d);
     // A moment when every ride stands for a minute and more (the cable car at its valley station, and longer than the
     // carousel), so that all board.
     let step = (0..400_000)
@@ -713,34 +837,32 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
                     .is_some_and(|(k, w)| k == 0 && (c + 20..c + 60).contains(&w))
         })
         .expect("a moment when all three stand");
-    let d = scratch("i8849-stepped");
-    let (dir, lineage, things) = seeded(&d);
     std::fs::write(dir.with_file_name("step"), step.to_string()).unwrap();
-    let step_now = || {
-        std::fs::read_to_string(dir.with_file_name("step"))
-            .unwrap()
-            .parse::<i64>()
-            .unwrap()
-    };
-    let now = || answers::now() + step_now();
+    // Its first start, on the machine's clock, puts it at that moment. From then on the test moves its clock (#6999):
+    // the carousel turns for 2.4 s, and a world on a busy machine's clock can judge an act as of a tick from before the
+    // turn, or answer it after.
     let served = serve(&dir);
-    let riders = [(1, "carousel", "bowl"), (2, "cable_car", "bowl_2")]
-        .map(|(n, ride, bowl)| (born(&dir, n, lineage), ride, things[ride], things[bowl]));
-    let aboard = riders.map(|((mut soul, body), name, ride, bowl)| {
-        std::thread::spawn(move || {
+    runs_in(&dir, &things);
+    drop(served);
+    let (served, clock) = serve_clocked(&dir);
+    let now = || clock.lock().unwrap().at();
+    let [mut carousel, mut cable] = [(1, "carousel", "bowl"), (2, "cable_car", "bowl_2")].map(
+        |(n, name, held)| {
+            let (mut soul, body) = born_on(&dir, n, lineage, Some(&clock));
+            let (ride, bowl) = (things[name], things[held]);
             soul.act("eden:pick_up", Some(body), item(bowl))
                 .expect("a bowl in hand");
             soul.act("eden:board", Some(ride), BTreeMap::new())
                 .unwrap_or_else(|r| panic!("aboard the {name}: {r}"));
             (soul, body, name, ride, bowl)
-        })
-    });
-    let [mut carousel, mut cable] = aboard.map(|t| t.join().expect("aboard"));
+        },
+    );
+    // Runs the world tick by tick until `when` holds of its time.
     let until = |what: &str, when: &dyn Fn(i64) -> bool| {
-        let from = answers::now();
+        let from = now();
         while !when(now()) {
-            assert!(answers::now() - from < 200 * S, "{what} comes");
-            std::thread::sleep(Duration::from_millis(20));
+            assert!(now() - from < 200 * S, "{what} comes");
+            clock.lock().unwrap().run();
         }
     };
     // Its seat, the run of it, and where its rider gets off next in the world, mm, from the shipped entry.
@@ -801,19 +923,19 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
     // a rider stood there is not on it.
     let landed = |name: &str, ride: Id, bowl: Id, run: &Table, station: usize, stand: [i64; 2]| {
         let mut faults = Vec::new();
-        let rode = last_put(&dir, bowl);
-        let from = answers::now();
+        let from = now();
         let (put, at) = loop {
             let put = last_put(&dir, bowl);
-            if put != rode {
+            // Off the ride, not "elsewhere than at the first look": it may be down already.
+            if put.is_some_and(|(on, _)| on != ride) {
                 break (put, now());
             }
-            if answers::now() - from > 150 * S {
+            if now() - from > 150 * S {
                 return vec![format!(
                     "{name}: the bowl left on its seat was never put down"
                 )];
             }
-            std::thread::sleep(Duration::from_millis(20));
+            clock.lock().unwrap().run();
         };
         let stood = run.stopped(at).ok().flatten().map(|s| s.station);
         println!("#8926 {name}: its bowl put down at {put:?}, its seat stopped at {stood:?}");
@@ -823,7 +945,7 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
             ));
         }
         match put {
-            Some((on, p)) if on != ride => {
+            Some((_, p)) => {
                 let (dx, dz) = (p.x / 1000 - stand[0], p.z / 1000 - stand[1]);
                 let far = ((dx * dx + dz * dz) as f64).sqrt() as i64;
                 if !(250..=2_000).contains(&far) {
@@ -832,7 +954,7 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
                     ));
                 }
             }
-            other => faults.push(format!("{name}: bowl at {other:?}, not on the floor")),
+            None => unreachable!("put down"),
         }
         faults
     };
@@ -841,7 +963,7 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
     // The carousel, as it turns: its rider gets off next at its seat's own gate.
     let slot = seat(&carousel);
     let turns = &runs["carousel"][&slot];
-    // Asked within 20 ms of the start of its 2.4 s turn; that it was still turning when both were answered is checked.
+    // Asked at the first tick of its 2.4 s turn; that it was still turning when both were answered is checked.
     until("the carousel's turn", &|at| speed(turns, at) != Vec3::ZERO);
     let gate = stand_of("carousel", slot);
     faults.extend(check(&mut carousel, gate, CAROUSEL));
@@ -886,7 +1008,7 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
 
     // A third Soul boards the carousel while it stands, past what was left at its gate; a fourth picks that bowl up
     // there (a Soul in a seat is held by it and takes nothing).
-    let (mut third, _) = born(&dir, 3, lineage);
+    let (mut third, _) = born_on(&dir, 3, lineage, Some(&clock));
     until("the carousel's stop", &|at| {
         speed(turns, at) == Vec3::ZERO && left(turns, at).is_some_and(|(_, l)| l >= 60)
     });
@@ -895,7 +1017,7 @@ fn i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there(
     if let Err(r) = aboard {
         faults.push(format!("a third Soul cannot board the carousel: {r}"));
     }
-    let (mut fourth, body) = born(&dir, 4, lineage);
+    let (mut fourth, body) = born_on(&dir, 4, lineage, Some(&clock));
     let took = fourth.act("eden:pick_up", Some(body), item(things["bowl"]));
     println!("#8849 and picks it up: {took:?}");
     match (took, last_put(&dir, things["bowl"])) {
