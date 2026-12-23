@@ -355,8 +355,8 @@ mod tests {
         };
         let nodes = BTreeMap::from([
             (id(1), node("test:box@00", None)),
-            (id(2), node("test:cup@00", Some((1, 1)))),
-            (id(3), node("test:cup@00", Some((1, 2)))),
+            (id(2), node("test:dot@00", Some((1, 1)))),
+            (id(3), node("test:dot@00", Some((1, 2)))),
             (id(4), node("test:body@00", None)),
         ]);
         let link = |a: u64, b: u64| LinkState {
@@ -368,11 +368,11 @@ mod tests {
         let mut t = Things::default();
         t.add_all(&nodes, [link(4, 1), link(2, 3)].iter());
         assert_eq!(t.linked("test:box", "test:user"), 1);
-        assert_eq!(t.linked("test:cup", "test:user"), 1, "both ends: once");
+        assert_eq!(t.linked("test:dot", "test:user"), 1, "both ends: once");
         assert_eq!(t.linked("test:box", "test:other"), 0);
         let inside = [1, 2, 3].map(|slot| t.filling("test:box", slot));
         assert_eq!(inside, [1, 1, 0]);
-        assert_eq!(t.filling("test:cup", 1), 0);
+        assert_eq!(t.filling("test:dot", 1), 0);
     }
 
     #[test]
