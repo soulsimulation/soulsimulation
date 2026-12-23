@@ -110,9 +110,9 @@ pub struct Limit {
 
 /// Where a transfer lands: the field's number, its unit, its value now and its capacity, and, for a timed field, the
 /// rate it keeps.
-struct Lands<'a> {
+struct Lands {
     n: u64,
-    unit: Option<Cow<'a, str>>,
+    unit: Option<String>,
     has: i64,
     max: Option<i64>,
     per_s: Option<i64>,
@@ -142,26 +142,24 @@ pub fn limits(kinds: &Kinds) -> Limits {
         .admits()
         .keys()
         .filter_map(|k| kinds.get(k))
-        .map(|def| {
-            let fields = def
-                .state
-                .iter()
-                .filter_map(|(n, f)| {
-                    let default = int(&f.default)?;
-                    Some((
-                        *n,
-                        Limit {
-                            name: f.name.clone(),
-                            default,
-                            min: f.min,
-                            max: f.max,
-                            unit: f.unit.clone(),
-                            int: matches!(f.ty, Type::Int),
-                        },
-                    ))
-                })
-                .collect();
-            (def.name.as_str().to_owned(), fields)
+        .map(|def| (def.name.as_str().to_owned(), limits_in(&def.state)))
+        .collect()
+}
+
+/// The amount fields among a kind's state fields ([`limits`]).
+fn limits_in(state: &BTreeMap<u64, Field>) -> BTreeMap<u64, Limit> {
+    state
+        .iter()
+        .filter_map(|(n, f)| {
+            let limit = Limit {
+                name: f.name.clone(),
+                default: int(&f.default)?,
+                min: f.min,
+                max: f.max,
+                unit: f.unit.clone(),
+                int: matches!(f.ty, Type::Int),
+            };
+            Some((*n, limit))
         })
         .collect()
 }
@@ -616,13 +614,23 @@ fn mint(m: &mut Minter) -> R<Id> {
 }
 
 /// [`Cx::fields`], on a view alone.
-fn fields_of<'l>(view: &View, limits: &'l Limits, node: Id) -> Option<&'l BTreeMap<u64, Limit>> {
+fn fields_of<'l>(
+    view: &View,
+    limits: &'l Limits,
+    node: Id,
+) -> Option<Cow<'l, BTreeMap<u64, Limit>>> {
     if let Some(Value::Text(entry)) = view.field(node, F_ENTRY)
         && let Some(fields) = of_kind(limits, entry.as_str())
     {
-        return Some(fields);
+        return Some(Cow::Borrowed(fields));
     }
-    of_kind(limits, view.kind(node)?.as_str())
+    let kind = view.kind(node)?;
+    if let Some(fields) = of_kind(limits, kind.as_str()) {
+        return Some(Cow::Borrowed(fields));
+    }
+    // A kind the world defines is read from its record as the tree holds it (#9836), as its timed fields are (#7636).
+    replica::kinds::defined::defined_named(view.tree, kind.as_str())
+        .map(|d| Cow::Owned(limits_in(&d.state)))
 }
 
 /// #8854: whether `thing` still holds some of a field in `moved`, above that field's least: a form that moves those out
@@ -657,7 +665,7 @@ pub(super) fn out_of_hands(
         fields_of(view, limits, t)?
             .iter()
             .find(|(_, l)| l.name == *field && l.int)
-            .map(|(n, l)| (t, *n, l, view.amount(t, *n).unwrap_or(l.default)))
+            .map(|(n, l)| (t, *n, l.clone(), view.amount(t, *n).unwrap_or(l.default)))
     };
     let Some((_, to, into, has)) = on(node) else {
         return match leave {
@@ -744,8 +752,9 @@ impl Cx<'_> {
     /// The amount fields of `node`: those of the entry its map row borrows ([`F_ENTRY`]; W14, #4090), as its needs and
     /// its forms are read, else its own kind's: by its full name, or, for a kind written without its hash, the one
     /// revision loaded of that `namespace:name`. Before, a transfer from a thing that borrows its entry (a Mars sink
-    /// that borrows the sink's) was refused `field-unknown`: its own kind has no fields.
-    fn fields(&self, node: Id) -> Option<&BTreeMap<u64, Limit>> {
+    /// that borrows the sink's) was refused `field-unknown`: its own kind has no fields. A kind the world defines after its
+    /// start (a creator's) is read from its record in the tree (#9836).
+    fn fields(&self, node: Id) -> Option<Cow<'_, BTreeMap<u64, Limit>>> {
         fields_of(&self.view, self.limits, node)
     }
 
@@ -801,9 +810,9 @@ impl Cx<'_> {
 
     /// Field `field`'s limit on `node`'s kind, refused `field-unknown` when the kind has no such amount field: the
     /// words name the entry or kind it was looked for in (#8267), as a field number alone tells an agent nothing.
-    fn limit(&self, node: Id, field: u64) -> R<&Limit> {
+    fn limit(&self, node: Id, field: u64) -> R<Limit> {
         self.fields(node)
-            .and_then(|fs| fs.get(&field))
+            .and_then(|fs| fs.get(&field).cloned())
             .ok_or_else(|| {
                 let of = match self.view.field(node, F_ENTRY) {
                     Some(Value::Text(e)) => Some(e.as_str().to_owned()),
@@ -823,10 +832,12 @@ impl Cx<'_> {
 
     /// The amount field named `name` on `node` ([`Cx::fields`]), with its number (E5: a transfer's two ends may be
     /// of kinds that number it differently), refused `field-unknown` when the kind has no `int` field of that name.
-    fn named(&self, node: Id, name: &Name) -> R<(u64, &Limit)> {
+    fn named(&self, node: Id, name: &Name) -> R<(u64, Limit)> {
         self.fields(node)
-            .and_then(|fs| fs.iter().find(|(_, l)| l.name == *name && l.int))
-            .map(|(n, l)| (*n, l))
+            .and_then(|fs| {
+                let (n, l) = fs.iter().find(|(_, l)| l.name == *name && l.int)?;
+                Some((*n, l.clone()))
+            })
             .ok_or_else(|| Refusal {
                 name: "field-unknown",
                 detail: format!("field {} of {}", name.as_str(), show(node)),
@@ -835,11 +846,11 @@ impl Cx<'_> {
 
     /// The field named `name` on `node` a transfer lands in: an amount field ([`Cx::named`]), else a timed field of its
     /// entry, settled to now (#7264); refused `field-unknown` when it has neither.
-    fn lands(&self, node: Id, name: &Name) -> R<Lands<'_>> {
+    fn lands(&self, node: Id, name: &Name) -> R<Lands> {
         if let Ok((n, l)) = self.named(node, name) {
             return Ok(Lands {
                 n,
-                unit: l.unit.as_ref().map(|u| Cow::Borrowed(u.as_str())),
+                unit: l.unit.map(|u| u.as_str().to_owned()),
                 has: self.view.amount(node, n).unwrap_or(l.default),
                 max: l.max,
                 per_s: None,
@@ -872,7 +883,7 @@ impl Cx<'_> {
         }
         Ok(Lands {
             n,
-            unit: d.unit.map(Cow::Owned),
+            unit: d.unit,
             has,
             max: d.bounds.max,
             per_s: Some(held.per_s),
