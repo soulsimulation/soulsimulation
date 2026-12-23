@@ -33,7 +33,9 @@
 //!   body in a ring's gap), in two legs, first out along the walker's line, then across it ([`way_aside`], #6196).
 //!   None found (a body in a doorway, whose every way aside is through a wall): it is not moved. Each tick of that
 //!   step is guarded as a walk's step is (#4215, #6178): one that would close on a body near it on its level ends the
-//!   step where the body stands (`Ladder::guard_steps`), and the step's record is written again where it stops. A
+//!   step where the body stands (`Ladder::guard_steps`), and the step's record is written again where it stops; so does
+//!   one that has not moved its body for a second, whatever refused it (#9409: material in somebody's hands, say), which
+//!   would else stay in force and keep the body from every later order. A
 //!   form's stalled walk (a sit's, a use's, a take's: a walk the ladder does not keep) makes way by the same rule,
 //!   once, through [`Ladder::make_way_for`]: one make-way (#6188). A body staying by its own order (E3;
 //!   `Runner::staying`) is sent nothing and never moved, nor is a body holding a running claim (a hand on its crew's
@@ -940,8 +942,9 @@ struct Walker {
     carried: bool,
 }
 
-/// A still body being stepped aside ([`Ladder::make_way`]): each tick's step is guarded (#6178), and cut only on legal
-/// ground (#6187), or where it stands on its way back (#6196).
+/// A body the ladder steps on its own ground: a still one stepped aside ([`Ladder::make_way`]), each tick's step guarded
+/// (#6178) and cut only on legal ground (#6187), or where it stands on its way back (#6196); or one stepped back out of
+/// others' room ([`Ladder::carry_out`]). Either step ends once it has not moved the body for [`SECOND`] (#9409).
 #[derive(Clone, Copy)]
 struct Stepping {
     /// Its speed, µm/s.
@@ -955,6 +958,10 @@ struct Stepping {
     walker: Id,
     order: Id,
     from: Vec3,
+    /// Where the ladder's track ends: a track that ends elsewhere is not the ladder's to end.
+    to: Vec3,
+    /// Where it stood when it last moved, and since when.
+    seen: (Vec3, Micros),
 }
 
 /// The walker a make-way is for ([`Ladder::make_way`]): it (id, order, speed), where it stands (node, point), the line
@@ -1142,7 +1149,7 @@ impl Ladder {
 
     /// Whether still body `body` is being stepped aside, its next step guarded (#6178).
     pub fn stepping_aside(&self, body: Id) -> bool {
-        self.stepping.contains_key(&body)
+        self.stepping.get(&body).is_some_and(|e| e.walker != body)
     }
 
     fn record(&mut self, at: Micros, who: Id, order: Id, rung: Rung) {
@@ -1426,6 +1433,19 @@ impl Ladder {
         };
         runner.controller.carry(who, track).ok()?;
         self.aside.push((node, to, size));
+        self.stepping.insert(
+            who,
+            Stepping {
+                speed,
+                last: at,
+                back: false,
+                walker: who,
+                order,
+                from: at,
+                to,
+                seen: (at, runner.now),
+            },
+        );
         self.record(
             runner.now,
             who,
@@ -2095,6 +2115,8 @@ impl Ladder {
                             walker: who,
                             order,
                             from: sp,
+                            to,
+                            seen: (sp, runner.now),
                         },
                     );
                     step = Some((sn, sp, to));
@@ -2111,7 +2133,9 @@ impl Ladder {
     /// where the body stands when that is legal ground, else back at the last legal point it stood on this step
     /// (#6187): its track cut short along its own way, no other move. That way back is guarded too: held, it ends
     /// where the body stands (#6196). A step cut short is recorded again on its walker, where the body stops (#6188).
-    /// A step aside that has ended is let go.
+    /// A step that has not moved the body for [`SECOND`], whatever refused it (#9409), ends the same way, so the body is
+    /// free for its next order; a step back out of others' room too, which is guarded in nothing else. A step that
+    /// has ended is let go.
     fn guard_steps(&mut self, runner: &mut Runner, town: &Town) {
         let stepping: Vec<Id> = self.stepping.keys().copied().collect();
         for s in stepping {
@@ -2119,7 +2143,7 @@ impl Ladder {
         }
     }
 
-    /// [`Ladder::guard_steps`] for one body `s` being stepped aside.
+    /// [`Ladder::guard_steps`] for one body `s` being stepped.
     fn guard_step(&mut self, runner: &mut Runner, town: &Town, s: Id) {
         let Some(mut e) = self.stepping.get(&s).copied() else {
             return;
@@ -2137,25 +2161,35 @@ impl Ladder {
         if legal {
             e.last = p;
         }
+        if p != e.seen.0 {
+            e.seen = (p, runner.now);
+        }
         self.stepping.insert(s, e);
         let next = along(p, line, e.speed * runner.tick / 1_000_000);
         if next == p {
             return;
         }
+        // An activity may have put its own track in this one's place: that one is not the ladder's to end.
+        let stalled = runner.now - e.seen.1 >= SECOND && line.last() == Some(&e.to);
+        if e.walker == s && !stalled {
+            return;
+        }
         let (n, here) = crate::index::place_of(&b);
-        let held = runner
-            .controller
-            .near()
-            .bodies_within(n, here, NEAR)
-            .into_iter()
-            .filter(|&(id, _)| id != s)
-            .filter_map(|(id, _)| runner.controller.body(id).map(|o| o.pose.position))
-            .filter(|o| (o.y - p.y).abs() < skills::route::LEVEL)
-            .any(|o| {
-                let (was, will) = (len(o, p), len(o, next));
-                will < was && was - will > ((was - APART) / 2).max(0)
-            });
-        if held {
+        let close = || {
+            runner
+                .controller
+                .near()
+                .bodies_within(n, here, NEAR)
+                .into_iter()
+                .filter(|&(id, _)| id != s)
+                .filter_map(|(id, _)| runner.controller.body(id).map(|o| o.pose.position))
+                .filter(|o| (o.y - p.y).abs() < skills::route::LEVEL)
+                .any(|o| {
+                    let (was, will) = (len(o, p), len(o, next));
+                    will < was && was - will > ((was - APART) / 2).max(0)
+                })
+        };
+        if stalled || close() {
             // On its way back, or on legal ground (where `last` is), it stops where it stands.
             let stop = if e.back { p } else { e.last };
             let track = Track {
@@ -2168,6 +2202,7 @@ impl Ladder {
             };
             if runner.controller.carry_on(s, track).is_ok() {
                 e.back = !legal;
+                (e.to, e.seen.1) = (stop, runner.now);
                 self.stepping.insert(s, e);
                 // The step aside's record names where the body really stops (#6188).
                 self.record(

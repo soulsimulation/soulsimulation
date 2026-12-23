@@ -120,6 +120,20 @@ pub trait Reach {
         Vec::new()
     }
 
+    /// Whether what act `form` of `body` at `node`, with `args`, needs of the thing's own fields and links holds as the
+    /// world and the entries `out` written since leave them (#9214): asked as its effects land, when what they read has
+    /// changed since they were decided. The world's rules answer it; it holds where no rules are asked.
+    fn still_needed(
+        &self,
+        _out: &[replica::effects::Effect],
+        _body: Id,
+        _node: Id,
+        _form: &str,
+        _args: &skills::form_runner::Args,
+    ) -> Result<(), Refusal> {
+        Ok(())
+    }
+
     /// Whether `body` sees thing `thing` (#5063): nothing between them hides it. An aimed move at a thing it sees
     /// beyond the move's reach, within [`SIGHT`], is made from afar. The N lane answers it; none is seen otherwise.
     fn seen(&self, _body: Id, _thing: Id) -> bool {
@@ -153,6 +167,13 @@ pub trait Reach {
     /// reach of the point, or the nearest such place is not joined on foot to where the body stands. None: not
     /// known, and the words say nothing more. The N lane answers it.
     fn no_stand(&self, _body: Id, _target: Id, _point: &Name, _reach: i64) -> Option<NoStand> {
+        None
+    }
+
+    /// The point `at` of floor `floor`'s frame, µm, on the open ground's plan (x and z, µm), when a walk of `body` to
+    /// that point of the plan ends on that floor (#8746: a seat's own stand point, named by a sit out of reach). None:
+    /// not known, and it is not named. The N lane answers it.
+    fn on_plan(&self, _body: Id, _floor: Id, _at: replica::pose::Vec3) -> Option<[i64; 2]> {
         None
     }
 }

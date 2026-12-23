@@ -2590,6 +2590,11 @@ impl Runner {
         std::mem::take(&mut self.effect)
     }
 
+    /// Whether the effect lands at the contact of the step in progress, still to come (#9214).
+    pub fn lands_at_contact(&self) -> bool {
+        !self.ended && !self.leaving && !self.effected && self.hand == Some(self.at)
+    }
+
     fn effect_now(&mut self) {
         if !self.effected {
             self.effected = true;

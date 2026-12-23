@@ -84,6 +84,14 @@ and prints its address. It needs Rust, for the first build of the engine, and [C
 Which checks a change needs: [testing](testing.md#what-to-run-when). Whatever the change, the best evidence is a test that
 fails before it and passes after.
 
+## Take a piece of work
+
+- Issues labelled [`help wanted`](https://github.com/soulsimulation/soulsimulation/issues?q=is%3Aissue%20is%3Aopen%20label%3A%22help%20wanted%22)
+  are open to anyone, for both repositories. `good first issue` marks the small ones.
+- **One comment on the issue claims it:** say that you take it and what you will change. You need not be assigned.
+- **A claim with no word for a week is free again.** To take one over, say so in a comment first. If you stop, say that
+  too.
+
 ## What a first pull request meets
 
 - **The checks wait for a maintainer.** GitHub holds the checks of a pull request from outside the project until a
