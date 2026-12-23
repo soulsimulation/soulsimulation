@@ -57,7 +57,7 @@ fn keep(dir: &Path, kept: &[String], through: &[String]) -> Option<String> {
     (!all.is_empty()).then(|| {
         format!(
             "worldd: {} crossings are open with no room for a whole body: {} {KEPT}, each a floor's last way; {} \
-             {UNHELD}, each of a thing with no floor, held against nothing of its own ({list}): {}",
+             {UNHELD}, each where nothing holds it against its own thing ({list}): {}",
             all.len(),
             kept.len(),
             through.len(),

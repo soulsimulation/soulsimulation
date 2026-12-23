@@ -890,8 +890,9 @@ impl Building {
     /// whose top lands on another thing's floor ([`Building::loose`]) is checked against its own thing's as far as its
     /// own top, and against the others' on its whole line, where it is joined to that floor ([`floor_joins`]). One with
     /// no room that is a floor's last way stays offered on its whole line, and says so ([`Link::kept`], [`last_way`],
-    /// #9126). Not seen here: the short step between two things' floors ([`floor_joins`]), and the boxes of a thing
-    /// with no floor to stand on, against which none of its own crossings is held: [`last_way::own_ways`] lists them.
+    /// #9126). Not seen here: the short step between two things' floors ([`floor_joins`]), and a thing's own boxes on
+    /// the piece from its flight's top onto another's floor, or anywhere if it has no floor to stand on: the crossings
+    /// that lead through those are listed ([`last_way::own_ways`]).
     pub fn read_checked(
         tree: &Tree,
         thing: Id,
