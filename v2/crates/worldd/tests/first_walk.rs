@@ -6,6 +6,9 @@
 //! `v2/`. Eden, the Mars camp and the Mars campus need their generated facts files (`EDEN_FACTS`,
 //! `MARS_CAMP_FACTS`, `MARS_FACTS`; see `tests/eden.rs`, `sim`'s `tests/loading_yard.rs` and `tests/mars.rs`) and run
 //! with `-- --ignored`.
+//!
+//! The `drill_` cases are the restore drill's (#9580, `tools/ops/restore-after-release.test.mjs`), which runs them by name
+//! on worlds it serves and tells them which by the environment.
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -14,18 +17,26 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use replica::effects::{Actor, Part};
-use replica::encode::{Name, Value, decode, encode};
+use directoryd::accounts::principal_text;
+use directoryd::directory::store::{Store, When};
+use directoryd::worlds::create::NameRecord;
+use replica::edit::wire::{VERB, parameters};
+use replica::edit::{Op, Ref, Spot};
+use replica::effects::{Actor, Body, Change, Part};
+use replica::encode::{Name, Value, decode, encode, to_hex};
 use replica::ids::{Id, Scope, Version};
 use replica::intents::{Intent, Target};
-use replica::pose::Vec3;
+use replica::kinds::defined;
+use replica::pose::{Pose, Quat, Support, Vec3};
+use replica::world_model::Audience;
 use worldd::answers::{self, JOIN};
 
 mod world_child;
 use world_child::SpawnWorld;
 
-/// The world's end of the gateway's socket, as one Soul.
-struct Client(UnixStream, Id, u64, Scope);
+/// The world's end of the gateway's socket, as one Soul or as the world's creator: who acts, the last sequence it used,
+/// the world's lineage, and the version a creator's edits are planned against (the newest an answer named).
+struct Client(UnixStream, Actor, u64, Scope, u64);
 
 impl Client {
     fn act(
@@ -36,7 +47,7 @@ impl Client {
     ) -> Result<Vec<u64>, String> {
         self.2 += 1;
         let i = Intent {
-            actor: Actor::Soul(self.1),
+            actor: self.1,
             verb: Name::new(verb).unwrap(),
             target: target.map(Target::Node),
             parameters,
@@ -45,7 +56,7 @@ impl Client {
                 lineage: self.3,
                 zone: Id::new(self.3, 0).unwrap(),
                 epoch: 1,
-                sequence: 0,
+                sequence: self.4,
             }
             .to_value(),
             expiry: answers::now() + 120_000_000,
@@ -69,6 +80,11 @@ impl Client {
             let Value::Map(mut m) = decode(&frame).unwrap().value else {
                 panic!("a frame")
             };
+            if let (Actor::Creator(_), Some(Value::Array(version))) = (self.1, m.get(&1))
+                && let Some(Value::Uint(n)) = version.get(3)
+            {
+                self.4 = self.4.max(*n);
+            }
             let Some(Value::Map(a)) = m.remove(&2) else {
                 panic!("an answer")
             };
@@ -152,11 +168,15 @@ fn serve(facts: &str, at: &str, tag: &str) -> Served {
     served
 }
 
+fn soul_id(n: u64) -> Id {
+    Id::new(Scope([0xc1; 16]), n).unwrap()
+}
+
 /// Soul `n` joined on the world's socket in `dir`: born by the entry.
 fn join(dir: &Path, n: u64, lineage: Scope) -> Client {
     let s = UnixStream::connect(dir.join("gateway.sock")).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(120))).unwrap();
-    let mut soul = Client(s, Id::new(Scope([0xc1; 16]), n).unwrap(), 0, lineage);
+    let mut soul = Client(s, Actor::Soul(soul_id(n)), 0, lineage, 0);
     soul.act(JOIN, None, BTreeMap::new())
         .expect("born by the entry");
     soul
@@ -303,4 +323,273 @@ fn a_soul_born_on_the_grounds_far_edge_line_walks() {
     println!("at rest at {rest:?}: {off} µm from its goal, {moved} µm from its birth");
     assert!(walked.is_ok(), "the walk: {walked:?}");
     assert!(off <= 1_000_000 && moved >= 900_000, "at rest at {rest:?}");
+}
+
+/// The world the restore drill serves: its folder (`DRILL_WORLD`), its open ground, its zone, and a client on its socket
+/// (`DRILL_SOCKET`) for `actor`. Its sequences start at the time, so a later client's are later than an earlier one's.
+fn drilled(actor: Actor) -> (PathBuf, Id, Id, Client) {
+    let dir = PathBuf::from(told("DRILL_WORLD"));
+    let facts = std::fs::read_to_string(dir.join("facts.json")).expect("the world's facts");
+    let ground = import_eden::load(&facts).expect("the facts load").nodes["ground"];
+    // The world's own lineage, which a fork's nodes from its template do not have.
+    let header = replica::effects::Header::read(&std::fs::read(dir.join("header")).unwrap())
+        .expect("the world's header");
+    let s = UnixStream::connect(told("DRILL_SOCKET")).expect("the world's socket");
+    s.set_read_timeout(Some(Duration::from_secs(300))).unwrap();
+    let first = u64::try_from(answers::now()).unwrap();
+    (
+        dir,
+        ground,
+        header.zone,
+        Client(s, actor, first, header.lineage, 0),
+    )
+}
+
+fn told(name: &str) -> String {
+    std::env::var(name).unwrap_or_else(|_| panic!("{name}: set by the restore drill"))
+}
+
+/// Where `soul`'s body last came to rest by the world's log in `dir`: the log is read until two reads a second apart
+/// agree.
+fn soul_at_rest(dir: &Path, soul: Id) -> Pose {
+    let read = || {
+        let records = sim::log::look(&dir.join("log")).unwrap().records;
+        let parts: Vec<Part> = records
+            .iter()
+            .filter(|r| !sim::recorder::is_input(r))
+            .map(|r| Part::read(r).unwrap())
+            .collect();
+        let body = parts
+            .iter()
+            .flat_map(|p| &p.effects)
+            .filter_map(|e| match &e.body {
+                Body::Changes(c) => Some(c),
+                _ => None,
+            })
+            .flatten()
+            .find_map(|c| match &c.change {
+                Change::Link {
+                    ty, ends: [b, s], ..
+                } if ty.as_str() == "souls:body-of" && *s == soul => Some(*b),
+                _ => None,
+            })
+            .or_else(|| born_before(dir, soul))
+            .expect("a body born for the Soul");
+        parts
+            .iter()
+            .rev()
+            .filter_map(|p| match p.rest.get(&answers::BODIES) {
+                Some(Value::Array(rows)) => Some(rows),
+                _ => None,
+            })
+            .flat_map(|rows| rows.iter().filter_map(worldd::bodies::read_row))
+            .find(|(b, _, _)| *b == body)
+            .expect("where the body is")
+            .1
+    };
+    for _ in 0..30 {
+        let a = read();
+        std::thread::sleep(Duration::from_secs(1));
+        if read() == a {
+            return a;
+        }
+    }
+    panic!("never at rest");
+}
+
+/// `soul`'s body in the newest checkpoint of the world in `dir`: a restored log begins there, and a served world cuts its
+/// own, so the record of a birth before it is gone.
+fn born_before(dir: &Path, soul: Id) -> Option<Id> {
+    let r = sim::checkpoint::restore(&dir.join("checkpoints")).unwrap()?;
+    let state = r.tree.to_state();
+    let of = |ty: &str| ty.split('@').next() == Some("souls:body-of");
+    let link = state
+        .links
+        .values()
+        .find(|l| of(l.ty.as_str()) && l.ends[1] == soul);
+    link.map(|l| l.ends[0])
+}
+
+/// The restore drill's Soul joins and walks to each point of `DRILL_TO` (`x,z` m, a space between two). It prints where
+/// its body is at rest after each, `at rest <x> <y> <z>` in µm, and every walk ends done within a metre of its point.
+#[test]
+#[ignore = "run by tools/ops/restore-after-release.test.mjs in a world it serves"]
+fn drill_a_soul_walks() {
+    let soul = soul_id(1);
+    let (dir, ground, _, mut client) = drilled(Actor::Soul(soul));
+    match client.act(JOIN, None, BTreeMap::new()) {
+        // Its body lives here since an earlier walk: a join would only change its words, and this one has none.
+        Err(e) if e.starts_with("intent.no-words") => {}
+        joined => drop(joined.expect("joined")),
+    }
+    for to in told("DRILL_TO").split_whitespace() {
+        let (x, z) = to.split_once(',').expect("x,z");
+        let (x, z): (f64, f64) = (x.parse().unwrap(), z.parse().unwrap());
+        let walked = client.walk(ground, (x, z));
+        let at = soul_at_rest(&dir, soul);
+        assert_eq!(at.frame.node, ground, "at {to} it stands on the ground");
+        let p = at.position;
+        println!("to {to}: {walked:?}");
+        println!("at rest {} {} {}", p.x, p.y, p.z);
+        assert!(walked.is_ok(), "to {to}: {walked:?}");
+        let off = |a: i64, m: f64| (a as f64 / 1e6 - m).abs();
+        assert!(off(p.x, x) < 1.0 && off(p.z, z) < 1.0, "to {to}: {p:?}");
+    }
+    println!("records {}", log_end(&dir));
+}
+
+/// One past the number of the last record in the log of the world's folder `dir`.
+fn log_end(dir: &Path) -> u64 {
+    let log = sim::log::look(&dir.join("log")).unwrap();
+    log.first + log.records.len() as u64
+}
+
+/// The hash of the state the world in `dir` holds after every record before `end`: its newest checkpoint and the log
+/// after that, applied under its own header, as a start reads them.
+fn state_before(dir: &Path, end: u64) -> String {
+    let header =
+        replica::effects::Header::read(&std::fs::read(dir.join("header")).unwrap()).unwrap();
+    let r = sim::checkpoint::restore(&dir.join("checkpoints"))
+        .unwrap()
+        .expect("a checkpoint");
+    let at = r.root.record;
+    assert!(at <= end, "a checkpoint at {at}, past {end}");
+    let mut copy = replica::apply::Replica::restored(header, r.tree, r.root.version.sequence);
+    let log = sim::log::look(&dir.join("log")).unwrap();
+    assert!(
+        log.first <= at,
+        "the log begins at {}, after its checkpoint at {at}",
+        log.first
+    );
+    for bytes in &log.after(at)[..usize::try_from(end - at).unwrap()] {
+        if !sim::recorder::is_input(bytes) {
+            copy.apply(&Part::read(bytes).unwrap())
+                .expect("the log applies");
+        }
+    }
+    to_hex(&replica::hash::state_hash(copy.tree()).unwrap().to_bytes())
+}
+
+/// The restore drill's comparison of a world's folder as it was lost (`DRILL_LOST`) with the one restored from its store
+/// (`DRILL_WORLD`): every record of the restored log is the lost log's record of that number, they reach at least to
+/// record `DRILL_RECORDS` (the end of the last walk), the last tick's own state hash (it covers the bodies) is among them,
+/// and each folder, read as a start reads it, holds the same state after the last of them.
+#[test]
+#[ignore = "run by tools/ops/restore-after-release.test.mjs on two folders of one world"]
+fn drill_the_restored_state_is_the_lost_one() {
+    let (lost, back) = (
+        PathBuf::from(told("DRILL_LOST")),
+        PathBuf::from(told("DRILL_WORLD")),
+    );
+    // From its cut, as a start reads it: the records before that are given back to the disk.
+    let read = |d: &Path| sim::log::look(&d.join("log")).unwrap();
+    let (a, b) = (read(&lost), read(&back));
+    let end = b.first + b.records.len() as u64;
+    let least: u64 = told("DRILL_RECORDS").parse().unwrap();
+    assert!(
+        end >= least,
+        "restored to record {end}, the last walk ended at {least}"
+    );
+    let from = a.first.max(b.first);
+    let (was, is) = (a.after(from), b.after(from));
+    assert!(was.len() >= is.len(), "more records than the lost log had");
+    let differs = (0..is.len()).find(|&k| was[k] != is[k]);
+    assert_eq!(differs, None, "a record differs, counted from {from}");
+    let tick = is
+        .iter()
+        .rev()
+        .find_map(|r| match Part::read(r).ok()?.rest.get(&answers::STATE) {
+            Some(Value::Bytes(h)) => Some(to_hex(h)),
+            _ => None,
+        })
+        .expect("a tick with a state hash");
+    let (was, is) = (state_before(&lost, end), state_before(&back, end));
+    println!(
+        "records {from} to {end} the same; the last tick's state {tick}; the state after them {is}"
+    );
+    assert_eq!(was, is, "the state after record {end}");
+}
+
+/// The restore drill's creator (`DRILL_CREATOR`, `<32 hex>:<n>`, the one the world was made for) defines a kind of its own
+/// and places two things of it, 1 m apart at `DRILL_AT` (`x,z` m). The record of the world's name (`DRILL_NAME`) is put in
+/// its store (`DRILL_STORE`, a folder that has the world's row) as New world puts it: a served world looks for its creator
+/// each half minute.
+#[test]
+#[ignore = "run by tools/ops/restore-after-release.test.mjs in a world it serves"]
+fn drill_the_creator_places_its_own_kind() {
+    let text = told("DRILL_CREATOR");
+    let (scope, n) = text.split_once(':').expect("<32 hex>:<n>");
+    let scope = replica::encode::from_hex(scope)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let creator = Id::new(Scope(scope), n.parse().unwrap()).unwrap();
+    assert_eq!(principal_text(creator), text);
+    let (_, ground, zone, mut client) = drilled(Actor::Creator(creator));
+    let lineage = client.3;
+
+    let store = directoryd::directory::folder::Folder::new(PathBuf::from(told("DRILL_STORE")));
+    let name = told("DRILL_NAME");
+    let record = NameRecord {
+        name: name.clone(),
+        lineage: lineage.0,
+        zone,
+        creator,
+        source: [0; 16],
+    };
+    store
+        .put(
+            &NameRecord::key(&name),
+            &record.to_bytes().unwrap(),
+            When::Absent,
+        )
+        .expect("the name record");
+
+    let entry = r#"{"format":"souls-entry/1","kind":"garden:stool","owner":"thing","geometry":{"bounds_mm":[400,450,400]},"text":{"name":"stool"}}"#;
+    let full = defined::read(entry.as_bytes(), &|_| false).unwrap().full;
+    let place = |kind: &str, parent: Id, at: Vec3, support: Support, fields| Op::Place {
+        name: 1,
+        kind: Name::new(kind).unwrap(),
+        parent: Ref::Node(parent),
+        at: Spot {
+            slot: None,
+            position: at,
+            orientation: Quat::IDENTITY,
+            support,
+        },
+        audience: Audience::Everyone,
+        fields,
+    };
+    let entry = BTreeMap::from([(defined::ENTRY, Value::Bytes(entry.as_bytes().to_vec()))]);
+    let (defines, _) = defined::kind();
+    let mut ops = vec![place(defines, zone, Vec3::ZERO, Support::None, entry)];
+    let at = told("DRILL_AT");
+    let (x, z) = at.split_once(',').expect("x,z");
+    let (x, z): (i64, i64) = (x.parse().unwrap(), z.parse().unwrap());
+    for k in 0..2 {
+        let surface = Support::Surface {
+            surface: ground,
+            height: 0,
+        };
+        let p = Vec3::new((x + k) * 1_000_000, 0, z * 1_000_000);
+        ops.push(place(&full, ground, p, surface, BTreeMap::new()));
+    }
+    let mut tries = 120;
+    for op in ops {
+        let done = loop {
+            match client.act(VERB, None, parameters(std::slice::from_ref(&op))) {
+                // The world has not read its creator's record yet, or it has moved on since the edit's basis.
+                Err(e)
+                    if (e.starts_with("edit.not-the-creator") || e.starts_with("edit.stale"))
+                        && tries > 0 =>
+                {
+                    tries -= 1;
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+                other => break other,
+            }
+        };
+        println!("the creator's edit: {done:?}");
+        done.expect("the creator's edit is done");
+    }
 }

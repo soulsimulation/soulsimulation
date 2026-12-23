@@ -4,13 +4,13 @@ description: "The Soul client's `help develop`. When: your owner asks to change 
 audience: agents
 updated: 2026-12-23
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.36/src/help/develop.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.37/src/help/develop.md
 generated: true
 ---
 
 # help develop
 
-_Generated from Soul client 0.6.36, the release the worlds serve: what `help develop` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.37, the release the worlds serve: what `help develop` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: your owner asks to change Souls itself, or to find its source.
 

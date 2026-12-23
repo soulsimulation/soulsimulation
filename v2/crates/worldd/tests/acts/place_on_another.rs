@@ -88,6 +88,9 @@ fn made_up() -> [(&'static str, Json); 6] {
           "effects": [{also}, {{ "change": "unlink", "link": "helper", "from": "actor", "event": "stopped_helping" }}] }}"#
         )
     };
+    // #9728: 1 s at the tray that changes nothing on it.
+    let look_over = r#"{ "who": "anyone", "starts": "act", "needs": [],
+      "steps": [{ "step": "wait", "us": 1000000 }], "effects": [] }"#;
     let help = r#"{ "who": "anyone", "starts": "act", "needs": [], "steps": [],
       "effects": [{ "change": "link", "link": "helper", "from": "actor", "event": "helping" }] }"#;
     let stop_helping =
@@ -110,7 +113,7 @@ fn made_up() -> [(&'static str, Json); 6] {
         "tags": {{ "admits": "thing", "kinds": ["test:tag"], "most": 1, "at_mm": [-300, 800, 0],
           "stand": "front" }} }}, "forms": {{ "stow": {stow}, "tuck": {tuck}, "shut_away": {shut_away}, "discard": {discard},
         "wear_out": {wear_out}, "mark": {mark}, "help": {help}, "stop_helping": {stop_helping},
-        "bow_out": {bow_out} }} }}"#
+        "bow_out": {bow_out}, "look_over": {look_over} }} }}"#
     );
     [
         (
@@ -3800,14 +3803,26 @@ fn tray_removed(w: &Laid, creator: Id, at: i64) -> std::sync::mpsc::Receiver<Vec
 
 /// The creator's edit, planned on `w` as it is now, that takes `node` out of the world: at tick `at`.
 fn removed_at(w: &Laid, creator: Id, node: Id, at: i64) -> std::sync::mpsc::Receiver<Vec<u8>> {
-    let remove = Intent {
+    let remove = replica::edit::Op::Remove {
+        node: replica::edit::Ref::Node(node),
+    };
+    let asked = replica::edit::wire::parameters(&[remove]);
+    creator_asks(w, (creator, 1), asked, at)
+}
+
+/// The creator's edit intent of `parameters`, its `sequence`th, planned on `w` as it is now: at tick `at`.
+fn creator_asks(
+    w: &Laid,
+    (creator, sequence): (Id, u64),
+    parameters: BTreeMap<u64, Value>,
+    at: i64,
+) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let asked = Intent {
         actor: Actor::Creator(creator),
         verb: name(replica::edit::wire::VERB),
         target: None,
-        parameters: replica::edit::wire::parameters(&[replica::edit::Op::Remove {
-            node: replica::edit::Ref::Node(node),
-        }]),
-        sequence: 1,
+        parameters,
+        sequence,
         basis: Version {
             lineage: LINEAGE,
             zone: Id::new(LINEAGE, 0).unwrap(),
@@ -3822,7 +3837,7 @@ fn removed_at(w: &Laid, creator: Id, node: Id, at: i64) -> std::sync::mpsc::Rece
         body: None,
         reflex: false,
     };
-    sent_at(w, at, encode(&remove.to_value()).unwrap())
+    sent_at(w, at, encode(&asked.to_value()).unwrap())
 }
 
 /// `bytes` sent to `w` for tick `tick`: where its answers come.
@@ -4262,4 +4277,90 @@ fn i9728_every_shipped_leave_that_walks_is_done_whenever_its_thing_is_removed() 
         "a removal gets in during each"
     );
     assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// #9728: a creator takes back the tray it placed while a Soul looks it over, in each tick around the end of that act.
+/// The act's end is in the log once, at a node that is there, whenever the undo comes: in the tick the act ends in, the
+/// undo is refused `edit.stale`, and done when it is asked again. Before, that undo was done and the act's end was lost.
+#[test]
+fn i9728_an_undo_that_takes_a_thing_back_loses_no_act_that_ends_at_it() {
+    use replica::edit::{Op, Ref, Spot, wire};
+    let creator = id(99);
+    let (g, on) = (ground(), spot(-100_000, 1_400_000));
+    let place = Op::Place {
+        name: 1,
+        kind: name(&fullname(TRAY)),
+        parent: Ref::Node(g),
+        at: Spot {
+            slot: None,
+            position: on,
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: g,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let undo = || wire::parameters_of(&wire::Asked::Undo);
+    // The tray placed, and the Soul's act at it sent for tick 101.
+    let begun = || {
+        let made = laid_out(false, &[], Vec::new());
+        let store = Mem::with(Vec::new());
+        let mut w = Laid::edited(made, store, town, with_these(), Some(creator));
+        let before = w.now().children(g, None).unwrap_or_default();
+        let ask = wire::parameters(std::slice::from_ref(&place));
+        let placed = creator_asks(&w, (creator, 1), ask, 1);
+        ran_to(&w, 100);
+        assert_eq!(last_word(&placed), Ok(()), "the tray is placed");
+        let now = w.now().children(g, None).unwrap_or_default();
+        let tray = now.into_iter().find(|c| !before.contains(c));
+        let tray = tray.expect("the tray");
+        w.sent += 1;
+        let look = intent_bytes(w1(), w.sent, "test:look_over", Some(tray), none());
+        let look = sent_at(&w, 101, look);
+        (w, tray, look)
+    };
+    let (w, _, look) = begun();
+    let took = (1..200).find(|n| {
+        ran_to(&w, 101 + n);
+        !runs(&w.run).1.is_empty()
+    });
+    w.run.stop();
+    assert_eq!(last_word(&look), Ok(()), "its thing left alone");
+    let took = took.expect("the act ends");
+    let mut told = Vec::new();
+    for after in took - 6..=took + 2 {
+        let (w, tray, look) = begun();
+        ran_to(&w, 101 + after);
+        let undone = creator_asks(&w, (creator, 2), undo(), 102 + after);
+        ran_to(&w, 300);
+        let mut undone = vec![last_word(&undone)];
+        if undone[0].is_err() {
+            let again = creator_asks(&w, (creator, 3), undo(), 301);
+            ran_to(&w, 400);
+            undone.push(last_word(&again));
+        }
+        let there = w.now().tree().handle(tray).is_some();
+        let (started, ends, open) = runs(&w.run);
+        w.run.stop();
+        let look = last_word(&look);
+        println!("#9728 undone {after} of {took} ticks in: {look:?}; {undone:?}; {ends:?}");
+        told.push((after, look, undone, there, (started, ends.len(), open)));
+    }
+    let mut held = 0;
+    for (after, look, undone, there, log) in told {
+        assert_eq!(log, (1, 1, 0), "{after}: its end is in the log");
+        assert!(
+            !matches!(&look, Err((name, _)) if name == "node-missing"),
+            "{after}: {look:?}"
+        );
+        assert_eq!((undone.last(), there), (Some(&Ok(())), false), "{after}");
+        if let Err((name, _)) = &undone[0] {
+            assert_eq!(name, "edit.stale", "{after}: {undone:?}");
+            held += 1;
+        }
+    }
+    assert!(held > 0, "an undo came in the tick the act ends in");
 }

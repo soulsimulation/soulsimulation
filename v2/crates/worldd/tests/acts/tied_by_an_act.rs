@@ -1,6 +1,6 @@
 //! #9211: a thing tied to another by an act, on a served world (lockstep, 50 ms a tick). Two kinds of these tests' own, so
 //! nothing here is one family's: a sign that has a level of its own or follows another thing, never both, and a gate that
-//! opens only while the thing it listens to is over (the card table's phase). What they follow is the card table, a
+//! opens only while the thing it listens to has one card down (the card table's pile). What they follow is the card table, a
 //! loose hand of its cards, a cup in another's hand, another sign or gate, or a thing in a closed container. The tie is
 //! the thing's own, made and taken down by its forms; it clears what the kind says in the same entry, holds over a
 //! restart, and never leads to a body, to the thing itself, to one that is gone or to one the asker may not see.
@@ -50,12 +50,12 @@ const GATE: One = One {
       "geometry": { "bounds_mm": [1200, 1100, 80] },
       "forms": {
         "open": { "who": "anyone", "starts": "act", "steps": [],
-          "needs": [{ "need": "state", "link": "listens", "field": "phase", "is": "over" }],
+          "needs": [{ "need": "state", "link": "listens", "field": "pile", "is": 1 }],
           "effects": [{ "change": "set", "field": "open", "to": true, "event": "opened" }] },
         "listen_to": { "who": "anyone", "starts": "act", "steps": [], "takes": { "source": { "type": "thing" } },
           "needs": [{ "need": "unlinked", "link": "listens", "side": "own" }],
           "effects": [{ "change": "link", "link": "listens", "from": { "arg": "source" }, "event": "listened" }] } },
-      "text": { "card": "A gate that opens when what it listens to is over." }, "card": { "text": "card" } }"#,
+      "text": { "card": "A gate that opens when what it listens to has one card down." }, "card": { "text": "card" } }"#,
     kind: "eden:a_gate",
     swaps: &[],
     places: &[],
@@ -312,7 +312,7 @@ fn i9211_a_sign_follows_neither_a_body_nor_itself() {
     assert_eq!(ties(&g.now(), band()), vec![]);
 }
 
-/// A gate tied to the table reads the table's phase through its tie: shut while the table is not over, open once it is.
+/// A gate tied to the table reads the table's pile through its tie: shut while no card is down, open once one is.
 #[test]
 fn i9211_a_gate_opens_by_the_state_of_the_thing_it_is_tied_to() {
     let mut g = Game::with_one(GATE, at_the_table());
@@ -323,9 +323,9 @@ fn i9211_a_gate_opens_by_the_state_of_the_thing_it_is_tied_to() {
         ties(&g.now(), band()),
         vec![(wheel(), "test:listens".to_owned())]
     );
-    refused(act(&mut g, 1, "test:open", None), "field_differs", "phase");
-    let over = g.sent(2, "test:tidy_up", 330);
-    assert_eq!(over(), vec![Ok(())], "the table is over");
+    refused(act(&mut g, 1, "test:open", None), "field_differs", "pile");
+    let tidied = g.sent(2, "test:tidy_up", 330);
+    assert_eq!(tidied(), vec![Ok(())], "one card is down");
     act(&mut g, 1, "test:open", None).expect("it opens");
     assert_eq!(own(&g.now()), Some(Value::Uint(1)));
 }
@@ -339,9 +339,9 @@ fn i9211_a_gate_another_listens_to_reads_only_the_thing_it_listens_to_itself() {
     let none = act(&mut g, 0, "test:open", None);
     refused(none, "not_linked", "it has no listens in sight");
     act(&mut g, 0, "test:listen_to", Some(wheel())).expect("tied");
-    refused(act(&mut g, 1, "test:open", None), "field_differs", "phase");
-    let over = g.sent(2, "test:tidy_up", 330);
-    assert_eq!(over(), vec![Ok(())], "the table is over");
+    refused(act(&mut g, 1, "test:open", None), "field_differs", "pile");
+    let tidied = g.sent(2, "test:tidy_up", 330);
+    assert_eq!(tidied(), vec![Ok(())], "one card is down");
     act(&mut g, 1, "test:open", None).expect("it opens");
     assert_eq!(own(&g.now()), Some(Value::Uint(1)));
 }
