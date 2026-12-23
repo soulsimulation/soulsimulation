@@ -1724,7 +1724,8 @@ placed() {
 # quiet <unit>: stopped when it runs, and started again by resume. resume: every unit quiet stopped, last first.
 STOPPED=()
 quiet() {
-  systemctl is-active --quiet "$1" 2> /dev/null || return 1
+  # one waiting for its next start (`activating`) would come up in the middle of the renames: it is stopped too
+  systemctl is-active --quiet "$1" 2> /dev/null || [ "$(systemctl is-active "$1" 2> /dev/null)" = activating ] || return 1
   # on the list first, so a run killed from here on is known to have stopped it
   printf 'stopped\t%s\n' "$1" >> "$RENAMING" && { sync "$RENAMING" 2> /dev/null || true; }
   systemctl stop "$1" && STOPPED+=("$1")

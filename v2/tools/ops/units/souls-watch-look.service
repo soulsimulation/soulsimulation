@@ -5,6 +5,9 @@
 [Unit]
 Description=Souls watcher look, GET /ops/watch from files only (O15, M10 #5490)
 After=network-online.target
+# Never given up (as worldd@.service): a cause that passes by itself, a full disk or a file being replaced, must not leave
+# it down for good. The wait grows from RestartSec to 29 s, so a lasting fault is not started once a second for ever.
+StartLimitIntervalSec=0
 
 [Service]
 User=souls
@@ -12,6 +15,8 @@ EnvironmentFile=/etc/souls/watch.env
 ExecStart=/usr/bin/node /usr/local/lib/souls/watch/watch/look.mjs --root /var/lib/souls/worlds --port 8091 --host 127.0.0.1
 Restart=always
 RestartSec=2
+RestartSteps=10
+RestartMaxDelaySec=29s
 MemoryMax=256M
 
 [Install]

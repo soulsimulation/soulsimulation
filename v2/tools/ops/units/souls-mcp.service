@@ -10,6 +10,9 @@
 Description=Souls chat-app connector (MCP and its OAuth sign-in)
 After=network-online.target souls-directory.service
 Wants=network-online.target
+# Never given up (as worldd@.service): a cause that passes by itself, a full disk or a file being replaced, must not leave
+# it down for good. The wait grows from RestartSec to 29 s, so a lasting fault is not started once a second for ever.
+StartLimitIntervalSec=0
 
 [Service]
 User=souls
@@ -28,6 +31,8 @@ KillMode=mixed
 OOMPolicy=continue
 Restart=always
 RestartSec=1s
+RestartSteps=10
+RestartMaxDelaySec=29s
 MemoryMax=2G
 MemorySwapMax=0
 NoNewPrivileges=yes

@@ -1027,7 +1027,9 @@ echo "$$" > "$o/$n/lineage"; echo "$(cat "$s/boot") lineage $$" > "$o/$n/templat
   // logs every other call. curl answers the directory 401, or 500 while BAD_DIRECTORY is set.
   exe(join(shim, 'systemctl'), `case "$*" in
   "is-active --quiet souls-place.service") [ -n "$BUSY" ] ;;
-  "is-active --quiet souls-host.service") [ -z "$PATH_FAILED" ] && [ -z "$HOST_DOWN" ] ;;
+  "is-active --quiet souls-host.service") [ -z "$PATH_FAILED" ] && [ -z "$HOST_DOWN" ] && { [ -z "$HOST_WAITS" ] || rm "$HOST_WAITS" 2> /dev/null; } ;;
+  "is-active souls-host.service") if [ -n "$HOST_WAITS" ]; then echo activating; exit 3; fi ;;
+  "enable --now souls-host.service") echo "$*" >> ${log}; if [ -n "$HOST_WAITS" ]; then : > "$HOST_WAITS"; fi ;;
   "is-failed --quiet souls-host.service") [ -n "$PATH_FAILED" ] ;;
   "is-active --quiet souls-usage.timer") [ -z "$USAGE_DOWN" ] ;;
   "is-active --quiet "*) exit 0 ;;
@@ -1108,6 +1110,14 @@ esac`);
   assert.match(down.stdout, /refused: release\.host-agent-missing: souls-host\.service does not start .*; nothing renamed/);
   unchanged('a host agent that does not start');
   assert.deepEqual(restarts(), ['enable --now souls-host.service']);
+  rmSync(log);
+
+  // One that ends at each start runs for a moment, then waits for its next: it is stopped for the renames all the same,
+  // or it could come up in the middle of them. (HOST_WAITS: the file that marks the moment it runs.)
+  const waits = run(['placement', sha, 'run'], { ...env, BUSY: '1', RELEASE_PLACE_WAIT_S: '1', HOST_WAITS: join(shim, 'host-runs') });
+  assert.equal(waits.status, 3, waits.stdout + waits.stderr);
+  unchanged('a host agent waiting for its next start');
+  assert.deepEqual(restarts(), ['enable --now souls-host.service', 'stop souls-host.service', 'start souls-host.service']);
   rmSync(log);
 
   // A directory that does not answer on the new catalogue: all of it goes back, and it is restarted on the previous one.
