@@ -95,7 +95,7 @@ const json = async (url, { body, headers = {}, method = body === undefined ? 'GE
 let exit = 1;
 try {
   const { startOldPage } = await import('../../playtest/arena/new-engine/old-page.mjs');
-  const { pairSeat } = await import('../../playtest/arena/new-engine/seat.mjs');
+  const { pairSeat, seatClient, seatEnv, seatOf } = await import('../../playtest/arena/new-engine/seat.mjs');
   const { freePorts } = await import('../../playtest/arena/new-engine/world.mjs');
   stage = await startOldPage({ template, dir: join(out, 'stage'), pkg, bin, timeoutMs: 600_000, log: say });
   const { world, slug, base } = stage;
@@ -128,7 +128,11 @@ try {
   // as the relay's agents reach the world, not the gateway's own port
   const near = { ...world, gateway: gatewayWs, page: `${base}/w/${slug}/` };
   for (let i = 1; i <= clients; i++) {
-    const seat = await pairSeat({ world: near, dir: join(out, 'clients'), label: `client-${i}`, pkg });
+    const paired = await pairSeat({ world: near, dir: join(out, 'clients'), label: `client-${i}`, pkg });
+    await paired.stop();   // started again with its V8 figures written, as the run's other Node processes write theirs
+    const env = { ...seatEnv(paired.home, pkg), NODE_OPTIONS: nodeOptions, MEMFLAT_NODE: join(out, 'node') };
+    const seat = seatOf({ label: paired.label, folder: paired.folder, home: paired.home, soul: paired.soul, env, log: join(paired.folder, 'commands.jsonl') });
+    seat.env = env;
     const { answer } = await seat.join();
     say(`client-${i} joined: ${JSON.stringify(answer).slice(0, 160)}`);
     seats.push(seat);
@@ -164,14 +168,31 @@ try {
   }
 
   // Real clients: what an agent does, a command every 10 to 20 s, and its owner writes every few minutes.
+  /** The held `stream` an agent keeps open, started again whenever it ends; each owner message is answered and closed. */
+  const listen = async (seat) => {
+    const { cli } = await seatClient();
+    while (!ending) {
+      const p = spawn(process.execPath, [cli, 'stream', '--soul', seat.soul], { cwd: seat.folder, env: { ...seat.env, NODE_OPTIONS: '' }, stdio: ['ignore', 'pipe', 'ignore'] });
+      children.push(p); count('streams held');
+      let text = '';
+      p.stdout.on('data', (d) => {
+        const lines = (text + d).split('\n'); text = lines.pop();
+        for (const l of lines) { let m; try { m = JSON.parse(l); } catch { continue; } count(`heard ${m.kind}`); if (m.kind === 'mail' && m.id) seat.cli('ack', m.id, 'All well.', '--close', 'done').catch(() => {}); }
+      });
+      await new Promise((ok) => { p.on('exit', ok); p.on('error', ok); });
+      children.splice(children.indexOf(p), 1);
+      await sleep(3000);
+    }
+  };
   const WORDS = ['bench', 'tree', 'table', 'chair', 'lamp', 'path', 'door', 'book'], pick = (xs) => xs[Math.floor(Math.random() * xs.length)];
   for (const seat of seats) {
-    let k = 0;
+    let k = 0, near1 = null;
+    listen(seat);
     loop(`${seat.label} commands`, 10_000, async () => {
-      const turn = [['look'], ['find', pick(WORDS)], ['act', `walk:${pick(WORDS)}`], ['look'], ['say', `the ${pick(WORDS)} is number ${k}`], ['act', 'wave'], ['events'], ['next', '--now']][k++ % 8];
+      const turn = [['look'], ['find', pick(WORDS)], ['act', near1 ? `walk:${near1}` : 'wave'], ['look'], ['say', `the ${pick(WORDS)} is number ${k}`], ['act', 'wave'], ['events'], ['next', '--now']][k++ % 8];
       const a = await seat.cli(...turn);
+      if (a.found) near1 = pick(a.found.map((x) => x.id).filter(Boolean)) ?? near1;
       if (a.ok === false) count(`${seat.label} refused ${a.code ?? 'no code'}`);
-      for (const m of a.mail ?? a.messages ?? []) if (m?.id) await seat.cli('ack', m.id, 'done', '--close', 'done');
     });
     loop('owner messages', 180_000, () => directory('/v1/mailbox/put', { soul: String(seat.soul).replace(/^s_/, 'soul-'), text: `How is it at the ${pick(WORDS)}?`, test_person: seat.label }));
   }
@@ -182,10 +203,10 @@ try {
   });
   if (hosted && soulRepo) {
     tokens.slice(souls, souls + hosted).map(bare).forEach((token, i) => {
-      let id = 0;
+      let id = 0, near1 = null;
       const tool = (name, args) => json(`http://127.0.0.1:${port + 3}/w/${slug}/mcp`, { body: { jsonrpc: '2.0', id: ++id, method: 'tools/call', params: { name, arguments: args } }, headers: { authorization: `Bearer ${token}`, accept: 'application/json, text/event-stream' }, ms: 90_000 })
-        .then((a) => { if (a.error || a.result?.isError) { count('hosted refused'); lastError[`hosted ${i + 1}`] = JSON.stringify(a).slice(0, 300); } });
-      loop(`hosted ${i + 1} calls`, 12_000, async () => [() => tool('eden_look', {}), () => tool('eden_find', { words: pick(WORDS) }), () => tool('eden_act', { verbs: [`walk:${pick(WORDS)}`] }), () => tool('eden_messages', {})][id % 4]());
+        .then((a) => { if (a.error || a.result?.isError) { count('hosted refused'); lastError[`hosted ${i + 1}`] = JSON.stringify(a).slice(0, 300); } else { try { near1 = pick(JSON.parse(a.result.content[0].text).found.map((x) => x.id)) ?? near1; } catch { /* no list in this answer */ } } });
+      loop(`hosted ${i + 1} calls`, 12_000, async () => [() => tool('eden_look', {}), () => tool('eden_find', { words: pick(WORDS) }), () => tool('eden_act', { verbs: [near1 ? `walk:${near1}` : 'wave'] }), () => tool('eden_messages', {})][id % 4]());
     });
   }
 
