@@ -412,9 +412,9 @@ fn subtree(tree: &Tree, id: Id) -> Vec<Id> {
 
 /// A node's content hash for the conflict check: [`node_hash_without`] the fields holding the value that reads as
 /// unset ([`unset`], and a part's origin laid back), so such a field and its absence are the same state, and what the
-/// world alone writes
-/// after a change: an assembly's facts (E209), what it says of a load left held (#9464) or in the air (#9493), and on
-/// its root the sky's facts, which its timers write (#9771; those an edit set itself are compared apart, [`Batch::sky`]).
+/// world alone writes after a change: an assembly's facts (E209), what it says of a load left held (#9464) or in the
+/// air (#9493), and on its root the sky's facts, which its timers write (#9771; those an edit set itself are compared
+/// apart, [`Batch::sky`]).
 fn settled(unset: &Unset<'_>, id: Id) -> Option<Hash> {
     use crate::activity::carry;
     let n = unset.tree.handle(id).and_then(|h| unset.tree.node(h))?;

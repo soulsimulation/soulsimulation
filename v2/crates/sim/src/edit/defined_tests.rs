@@ -650,7 +650,7 @@ fn an_undo_or_redo_that_removes_a_kind_a_thing_still_has_is_refused() {
 /// with, not of the one the world defined since, though both have one plain name.
 #[test]
 fn i9876_a_state_is_undone_to_the_default_of_its_things_own_revision() {
-    let lamp = |hue: u64| {
+    let record = |hue: u64| {
         let state = format!(
             r#""state":{{"hue":{{"n":28,"type":"int","default":{hue},"min":0,"max":9,"audience":{{"rule":"everyone"}}}}}},"text""#
         );
@@ -658,14 +658,14 @@ fn i9876_a_state_is_undone_to_the_default_of_its_things_own_revision() {
     };
     let mut w = W::new();
     w.history = undo::History::of(&replica::rules::json::Value::Obj(Vec::new()));
-    let (_, three) = w.define(1, &lamp(3)).expect("defined");
+    let (_, three) = w.define(1, &record(3)).expect("defined");
     let at = Ref::Node(w.room);
     let put = |w: &mut W, kind: &str| {
         let ops = vec![place(1, &full(kind), at, BTreeMap::new())];
         w.edit(ops).expect("placed")[&1]
     };
     let old = put(&mut w, &three);
-    let (_, seven) = w.define(2, &lamp(7)).expect("a second revision");
+    let (_, seven) = w.define(2, &record(7)).expect("a second revision");
     assert_eq!(three.split('@').next(), seven.split('@').next());
     let new = put(&mut w, &seven);
     let creator = Actor::Creator(w.world.creator);

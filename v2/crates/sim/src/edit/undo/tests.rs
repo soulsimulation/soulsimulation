@@ -785,7 +785,7 @@ fn a4_an_unset_value_an_undo_left_does_not_block_the_next_undo_or_the_redos() {
     let mut w = W::new(KEPT_MOST);
     w.furnish(None);
     let root = w.root;
-    let root_now = |w: &W| settled(w.live.tree(), root);
+    let root_now = |w: &W| settled(&Unset::on(w.live.tree(), &w.history.states), root);
     let blank = root_now(&w);
     w.edit(vec![root_claim(root)], None);
     let claimed = root_now(&w);
