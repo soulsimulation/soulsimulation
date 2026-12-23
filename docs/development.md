@@ -92,8 +92,8 @@ worldd entries plan --dir <run>/world --kinds .local/one    # changes nothing
 worldd entries take --dir <run>/world --kinds .local/one
 ```
 
-`worldd` is the program that serves the world: for `run.sh`, the one in the `V2_BIN` folder that `node
-v2/tools/dev/engine-build.mjs --env` prints. The world may be running. `take` does what a release does for a hosted
+`worldd` is the program that serves the world: for `run.sh`, the one in the `V2_BIN` folder that
+`node v2/tools/dev/engine-build.mjs --env` prints. The world may be running. `take` does what a release does for a hosted
 world: it starts a copy of the world with the new entries, repeats the world's last acts there and checks that it
 answers, then puts them in place in one step. The ones it had are kept in `entries.before/`; no command puts them
 back.
