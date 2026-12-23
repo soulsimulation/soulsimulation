@@ -2709,6 +2709,60 @@ pub(crate) fn solids_on(
     Ok(())
 }
 
+/// What stands on the open ground about a building's crossings (#8498), read in the ground's frame. How far each of the
+/// ground's children may reach ([`may_fill`]) is read once, so that a crossing reads only what may lie by it and many
+/// buildings ask of one list.
+pub struct About<'a> {
+    tree: &'a Tree,
+    ground: Handle,
+    reach: Vec<(Handle, [i64; 4])>,
+}
+
+impl<'a> About<'a> {
+    pub fn of(tree: &'a Tree, ground: Handle) -> About<'a> {
+        let kids = tree.children(ground).unwrap_or(&[]).iter();
+        About {
+            tree,
+            ground,
+            reach: kids.map(|&c| (c, may_fill(tree, ground, c))).collect(),
+        }
+    }
+
+    /// Appends the boxes that meet `bb` (x and z, µm: least, then most) of everything on the ground but `thing` and
+    /// what it holds, each where it is and as it is turned: parts seated in the same assembly, what stands on another
+    /// thing's floor, walls. As a floor's scene reads its own thing's: what is carried is passed over with what it
+    /// holds, and a door is its doorway's.
+    pub fn boxes(&self, thing: Handle, bb: [i64; 4], out: &mut Vec<Solid>) -> Result<(), String> {
+        let tree = self.tree;
+        let near = self.reach.iter().filter(|(_, r)| meets(*r, bb));
+        for &(top, _) in near {
+            let mut stack = vec![top];
+            while let Some(h) = stack.pop() {
+                if h == thing || carried(tree, h) {
+                    continue;
+                }
+                let n = tree.node(h).ok_or("a node that is gone")?;
+                let (k, f) = (plain(n.kind().as_str()), n.fields());
+                let holds = f.contains_key(&F_SOLIDS) && !f.contains_key(&F_OPEN_DOOR_LINK);
+                if holds && k != FLOOR && k != ROOM && k != WINDOW && k != PLACE {
+                    // A path or area thing at the root of the open ground carries world-frame geometry (N1's export).
+                    let shaped = f.contains_key(&F_OUTLINE) || f.contains_key(&F_LINE);
+                    let x = match shaped && h == top {
+                        true => Xform::IDENTITY,
+                        false => xform_to(tree, h, self.ground)?,
+                    };
+                    let from = out.len();
+                    solids_of(tree, h, &x, out)?;
+                    let far = out.split_off(from).into_iter();
+                    out.extend(far.filter(|b| meets(bounds_of(&b.ring), bb)));
+                }
+                stack.extend(tree.children(h).unwrap_or(&[]).iter().copied());
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Whether node `h` rides a slot its parent gives no point for (N19, #3341): a body's hands, a crew's carry. It is
 /// carried, so neither it nor what it holds is fixed geometry; a part seated in a bay's slot (a point) is. Nor is a
 /// floor it holds a floor to walk (racks T9): a sheet with a floor of its own is one only where it lies or is seated.

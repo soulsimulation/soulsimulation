@@ -55,7 +55,7 @@ use super::water::Water;
 use super::{Leg, Mark, World, node_of};
 use crate::controller::{Controller, LANDING_ROOM, Track};
 use crate::ground::open::{Beside, Index};
-use crate::ground::scene::{FLOOR, xform_to};
+use crate::ground::scene::{About, FLOOR, xform_to};
 use crate::ground::{
     HUMAN_RADIUS, Meet, OpenGround, Piece, Terrain, Versions, changed, exits, grounds,
 };
@@ -314,6 +314,9 @@ pub struct Basis {
     ends: Arc<BTreeMap<Id, [i64; 4]>>,
     /// Where each building's loose steps may land on another's floor ([`loose_steps`]); none for one without any.
     steps: Arc<BTreeMap<Id, Vec<[i64; 4]>>>,
+    /// Where each building's crossings run that the room check held against what stands about them
+    /// ([`crate::links::about::Room::near`], #8498): a change there reads it again. Empty with the check off.
+    crossed: Arc<BTreeMap<Id, Vec<[i64; 4]>>>,
     /// The buildings that share a step with another's floor (#3227): never read again alone.
     joined: Arc<BTreeSet<Id>>,
     /// Whether the buildings were read with the room check (#8412, [`Building::read_checked`]): a building read
@@ -354,6 +357,7 @@ impl Basis {
             && Arc::ptr_eq(&self.reach, &other.reach)
             && Arc::ptr_eq(&self.ends, &other.ends)
             && Arc::ptr_eq(&self.steps, &other.steps)
+            && Arc::ptr_eq(&self.crossed, &other.crossed)
             && Arc::ptr_eq(&self.joined, &other.joined)
             && self.classes.len() == other.classes.len()
             && self
@@ -539,6 +543,21 @@ fn step_holder(after: &Tree, index: &Index, link: Id) -> Option<Id> {
         stack.extend(after.children(h).unwrap_or(&[]).iter().copied());
     }
     None
+}
+
+/// Building `b`'s entry of [`Basis::crossed`]; none for one without a crossing held against what stands about it.
+fn crossings(b: &Building) -> Option<(Id, Vec<[i64; 4]>)> {
+    let near = &b.room.as_ref()?.near;
+    (!near.is_empty()).then(|| (b.thing, near.clone()))
+}
+
+/// The buildings with a crossing where a change `filled` something or leaves it empty, that the room check must ask
+/// about again (#8498); none with the check off.
+fn crossed_at(after: &Tree, basis: &Basis, filled: &[[i64; 4]]) -> Vec<Id> {
+    let by = |bs: &[[i64; 4]]| bs.iter().any(|b| filled.iter().any(|f| overlap(*b, *f)));
+    let there = basis.crossed.iter().filter(|(_, bs)| by(bs));
+    let still = there.filter(|(t, _)| is_building(after, **t));
+    still.map(|(t, _)| *t).collect()
 }
 
 /// Whether `thing` is a building in `tree`, as a whole build lists them (`Map::build_cut`): there, with a floor among
@@ -1789,6 +1808,11 @@ impl Town {
         ways = ways || part_ways(base);
         // A change on one thing's floor may cut back the treads of the floor beside it, which are the open ground's.
         let is = reaches(base);
+        // What the change itself fills, before it and after: the crossings the room check asks about again (#8498).
+        let filled = match basis.room {
+            true => [was.1.clone(), is.1.clone()].concat(),
+            false => Vec::new(),
+        };
         if ways || touched.contains(&ground) {
             beside.fills = [was.0, is.0].concat();
         } else {
@@ -1830,6 +1854,7 @@ impl Town {
                         terrain,
                         basis,
                         &things,
+                        &filled,
                         &edge_scene,
                     ),
                     None => Err("a floor of no building"),
@@ -1844,7 +1869,7 @@ impl Town {
                     }
                 }
             } else {
-                match Town::reread(&parents, base, ground, &touched, basis) {
+                match Town::reread(&parents, base, ground, &touched, &filled, basis) {
                     Some((bs, j)) => {
                         joined = Some(j);
                         Fresh::Buildings(bs)
@@ -1921,6 +1946,13 @@ impl Town {
                 after.reach = Arc::new(reaches);
                 after.ends = Arc::new(ends);
                 after.steps = Arc::new(steps);
+                if basis.room {
+                    let crossed = Arc::make_mut(&mut after.crossed);
+                    for (building, _) in buildings {
+                        crossed.remove(&building.thing);
+                        crossed.extend(crossings(building));
+                    }
+                }
             }
             Ok((fresh, after, why))
         };
@@ -1985,6 +2017,7 @@ impl Town {
         terrain: bool,
         basis: &Basis,
         things: &BTreeSet<Id>,
+        filled: &[[i64; 4]],
         edge_scene: &EdgeScene,
     ) -> Result<Fresh, &'static str> {
         let open = &basis.open;
@@ -2131,6 +2164,7 @@ impl Town {
         };
         let ground = basis.index.ground();
         let mut things = things.clone();
+        things.extend(crossed_at(after, &basis, filled));
         // A building near the change whose treads read otherwise for it: its floors are read again (#8213).
         things.extend(r.near.iter().filter(|&&k| is_building(after, k)));
         let mut unowned = BTreeSet::new();
@@ -2220,6 +2254,7 @@ impl Town {
         after: &Tree,
         ground: Id,
         touched: &BTreeSet<Id>,
+        filled: &[[i64; 4]],
         basis: &Basis,
     ) -> Option<Group> {
         if touched.contains(&ground) {
@@ -2230,6 +2265,7 @@ impl Town {
         for &f in touched {
             things.insert(parent(after, f).or_else(|| before.get(&f).copied())?);
         }
+        things.extend(crossed_at(after, basis, filled));
         let (mut bs, joined) = Town::read_again(after, ground, &things, basis, None)?;
         let none = BTreeSet::new();
         if bs
@@ -2266,6 +2302,7 @@ impl Town {
             near: &near,
             doors: &open.doors,
             terrain: open.tops.as_deref(),
+            about: None,
         };
         let all: BTreeSet<Id> = known
             .iter()
@@ -2293,12 +2330,17 @@ impl Town {
         basis: &Basis,
         cut: Option<&BTreeSet<(i32, i32)>>,
     ) -> Option<Group> {
+        // The room check may ask about the crossings of very many (#8498): then, too, all of them are read at once.
+        if basis.room && things.len() > GROUP {
+            return None;
+        }
         let gh = after.handle(ground)?;
         let open = &basis.open;
         let on =
             |sq: (i32, i32), p: [i64; 2]| open.squares.get(&sq).is_some_and(|ps| on_pieces(ps, p));
         let square = |sq: (i32, i32)| open.squares.get(&sq).map(|ps| &ps[..]);
         let near = |p: [i64; 2]| nearest_dry(&square, p, END_ON_EDGE);
+        let about = basis.room.then(|| About::of(after, gh));
         let read = |thing: Id| {
             let o = Open {
                 ground,
@@ -2308,6 +2350,7 @@ impl Town {
                 near: &near,
                 doors: &open.doors,
                 terrain: open.tops.as_deref(),
+                about: about.as_ref(),
             };
             Building::read_checked(after, thing, Some(o), basis.size.radius_mm(), basis.room).ok()
         };
@@ -2500,6 +2543,9 @@ impl Town {
                 joins.push((m, l));
             }
         }
+        // The flights with no room among them (#8498): decided with everything of the group, as a whole build does.
+        let all: Vec<&Building> = group.values().flatten().collect();
+        crate::links::last_way::landings(&all, &mut joins);
         let mut out = Vec::new();
         for (thing, b) in group {
             let Some(mut b) = b else {
@@ -2510,6 +2556,7 @@ impl Town {
                     place: crate::ground::scene::Xform::IDENTITY,
                     loose: Vec::new(),
                     feet: Vec::new(),
+                    room: None,
                 };
                 out.push((gone, BTreeMap::new()));
                 continue;
@@ -3105,6 +3152,7 @@ impl Town {
             .map(|b| (b.thing, loose_steps(b)))
             .filter(|(_, s)| !s.is_empty())
             .collect();
+        let crossed = (buildings.iter().filter_map(crossings)).collect();
         let basis = Basis {
             layout: Arc::new(SurfaceLayout {
                 count: surfaces[&ground].pieces().len() as u32,
@@ -3134,6 +3182,7 @@ impl Town {
             reach: Arc::new(reach),
             ends: Arc::new(ends),
             steps: Arc::new(steps),
+            crossed: Arc::new(crossed),
             joined: Arc::new(joined),
         };
         Ok((map, surfaces, buildings, basis, square_pieces))
@@ -6577,6 +6626,7 @@ mod prepared_transport_tests {
             place: Xform::IDENTITY,
             loose: Vec::new(),
             feet: Vec::new(),
+            room: None,
         };
         let facts = testworld::generate(1, 0).unwrap();
         let imported = import_eden::load(&facts.text).unwrap();
@@ -6697,6 +6747,7 @@ mod passage_tests {
             place: Xform::IDENTITY,
             loose: Vec::new(),
             feet: Vec::new(),
+            room: None,
         }
     }
 

@@ -76,7 +76,7 @@ pub mod way;
 
 use crate::gaits::Ground;
 use crate::ground::scene::Xform;
-use crate::ground::scene::{FLOOR, xform_to};
+use crate::ground::scene::{About, FLOOR, xform_to};
 use crate::ground::sizes::too_narrow;
 use crate::ground::{MARGIN, OpenGround, Piece, SQUARE, Wet};
 use crate::links::{
@@ -934,6 +934,8 @@ impl Map {
             stack.extend(kids.iter().rev().copied());
         }
         let gdoors = ground_doors(tree, ground)?;
+        // What stands about a building's crossings: asked by the room check alone (#8498).
+        let about = room.then(|| About::of(tree, gh));
         // The squares' pieces as cut, where a link's end on the open ground is stood ([`nearest_dry`]).
         let by_square: HashMap<(i32, i32), &[Piece]> =
             cuts.iter().map(|(sq, p)| (*sq, &p.pieces[..])).collect();
@@ -961,6 +963,7 @@ impl Map {
                     near: &near,
                     doors: &gdoors,
                     terrain: tops,
+                    about: about.as_ref(),
                 };
                 Building::read_checked(tree, id, Some(open), radius, room)
             };
@@ -1010,6 +1013,7 @@ impl Map {
             near: &near,
             doors: &gdoors,
             terrain: tops,
+            about: None,
         };
         let gates = Building::of_ground(tree, open, &known)?;
         buildings.push((gates, HashMap::new()));

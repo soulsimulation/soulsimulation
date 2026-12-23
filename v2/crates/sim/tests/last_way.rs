@@ -6,7 +6,7 @@
 //!   a neighbour's, by hand-made things on open ground.
 //! - **Nothing is ever cut off.** On the test world, and on Eden and the Mars campus as exported, every piece of every
 //!   floor and of the open ground is in the same part of the route map read with room as read by its crossings' ends,
-//!   for a small, a standard and a medium body. What is kept is printed and held to a list.
+//!   for a small, a standard and a medium body, one that swims and one that only walks. What is kept is printed and held to a list.
 //! - **The refusal itself is unchanged.** Read strictly (`Building::read_strictly`) every one of these crossings is
 //!   `link-no-room`, as it was before.
 //!
@@ -14,205 +14,25 @@
 
 mod common;
 
-use common::id;
-use import_eden::{F_DEF, F_LEVEL, F_SOLIDS, FLOOR, Import};
-use replica::effects::{
-    Actor, Body as EffectBody, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest,
+use common::yard::{
+    POST_A, POST_B, Thing, Way, anew, crossings, edit, house_and_roof, loft, reached, read, right,
+    set_solids, stairs, told, ways, yard,
 };
-use replica::encode::{Value, encode};
+use import_eden::{F_DEF, F_LEVEL, FLOOR, Import};
+use replica::encode::Value;
 use replica::ids::Id;
 use replica::kinds::sizes::Size;
-use replica::pose::Vec3;
 use replica::tree::Tree;
-use replica::world_model::{Audience, plain};
-use sim::ground::scene::Scene;
-use sim::ground::{HUMAN_RADIUS, OpenGround};
+use replica::world_model::plain;
+use sim::ground::HUMAN_RADIUS;
 use sim::links::last_way::{KEPT, KeptWay, kept_ways};
-use sim::links::{Building, Doors, Kind, Link, Open};
+use sim::links::{Building, Kind, Link, Open};
 use sim::routes::{ALL, Map};
-use sim::walk::town::Town;
+use sim::walk::water::WALKER;
 use std::collections::BTreeMap;
 
 const SIZES: [Size; 3] = [Size::Small, Size::Standard, Size::Medium];
 
-/// A flight of a [`Thing`]: its name here, its kind, the levels it joins, its path and width, and its two heights, mm.
-#[derive(Clone)]
-struct Way {
-    name: &'static str,
-    kind: &'static str,
-    levels: [i64; 2],
-    path: Vec<[i64; 2]>,
-    width: i64,
-    y: [i64; 2],
-}
-
-fn stairs(name: &'static str, levels: [i64; 2], path: [[i64; 2]; 2], y: [i64; 2]) -> Way {
-    Way {
-        name,
-        kind: "stairs",
-        levels,
-        path: path.to_vec(),
-        width: 1100,
-        y,
-    }
-}
-
-/// A thing on the yard: where it stands (x, z), its floors (level, height, x and z spans), its ways and its solids
-/// (`[x, z, half x, half z, yaw, y0, y1]`), mm.
-#[derive(Clone, Default)]
-struct Thing {
-    name: &'static str,
-    at: [i64; 2],
-    floors: Vec<(i64, i64, [i64; 2], [i64; 2])>,
-    ways: Vec<Way>,
-    solids: Vec<&'static str>,
-}
-
-/// `things`, in this order, on 80 m of flat open ground.
-fn yard(things: &[Thing]) -> Import {
-    let square = "[[-40000, -40000], [40000, -40000], [40000, 40000], [-40000, 40000]]";
-    let hash = "ab".repeat(32);
-    let mut rows = vec![format!(
-        r#"{{"id": "yard", "def": "yard@1", "ref": "yard@1", "parent": null, "pose": [0, 0, 0, 0],
-            "scale_ppm": 1000000, "name": "yard", "shape": {{"area": {square}}}}}"#
-    )];
-    for t in things {
-        let floors: Vec<String> = (t.floors.iter())
-            .map(|(l, y, [x0, x1], [z0, z1])| {
-                format!(
-                    r#"{{"level": {l}, "y": {y}, "polygon": [[{x0}, {z0}], [{x1}, {z0}], [{x1}, {z1}], [{x0}, {z1}]]}}"#
-                )
-            })
-            .collect();
-        let ways: Vec<String> = (t.ways.iter())
-            .map(|w| {
-                format!(
-                    r#"{{"id": "{}", "kind": "{}", "from": {}, "to": {}, "path": {:?}, "width": {}, "y0": {}, "y1": {}}}"#,
-                    w.name, w.kind, w.levels[0], w.levels[1], w.path, w.width, w.y[0], w.y[1]
-                )
-            })
-            .collect();
-        rows.push(format!(
-            r#"{{"id": "{n}", "def": "house@1", "ref": "house@1", "parent": null, "pose": [{}, 0, {}, 0],
-                "scale_ppm": 1000000, "name": "{n}", "floors": [{}], "stairs": [{}], "solids": [{}]}}"#,
-            t.at[0],
-            t.at[1],
-            floors.join(", "),
-            ways.join(", "),
-            t.solids.join(", "),
-            n = t.name,
-        ));
-    }
-    let text = format!(
-        r#"{{"format": "souls/import-eden/1", "world": "last-way",
-            "kinds": [{{"ref": "yard@1", "hash": "{hash}", "name": "test:yard", "form": "area"}},
-                      {{"ref": "house@1", "hash": "{hash}", "name": "test:house", "form": "point"}}],
-            "things": [{}], "doors": [],
-            "places": [{{"id": "yard.area", "of": "area", "kind": "square", "name": "the yard", "polygon": {square}}}],
-            "bake": {{}}, "byRef": {{}}}}"#,
-        rows.join(", ")
-    );
-    import_eden::load(&text).expect("the yard loads")
-}
-
-/// A world's route map and buildings for a body of `size`, read with the room check (`room`) or by the crossings' ends,
-/// the flights that land on a neighbour's floor joined to it.
-fn read(im: &Import, size: Size, room: bool) -> (Map, Vec<Building>) {
-    let ground = im.nodes["ground"];
-    let scene = Scene::of(&im.tree, ground).expect("the open ground");
-    let tops = (scene.terrain.as_ref())
-        .map(|t| t.with_tops(&[&scene.covers[..], &scene.tops[..]].concat()));
-    let mut open = OpenGround::prepare(&scene, size.radius_mm()).expect("prepared");
-    if let Some(t) = scene.terrain {
-        open = open.on(t);
-    }
-    let cuts = open.cut_all(4);
-    let (map, mut bs, joins) = Map::build_cut(
-        &im.tree,
-        ground,
-        size,
-        &|_| 0,
-        &open,
-        tops.as_ref(),
-        &cuts,
-        4,
-        room,
-    )
-    .expect("the map");
-    for (i, l) in joins {
-        bs[i].join(l);
-    }
-    (map, bs)
-}
-
-/// How a crossing is read: `open`, `kept`, or why it is refused.
-fn told(l: &Link) -> &'static str {
-    match (l.blocked, l.kept) {
-        (Some(why), None) => why,
-        (None, None) => "open",
-        (None, Some(_)) => "kept",
-        (Some(_), Some(_)) => panic!("refused and kept: {l:?}"),
-    }
-}
-
-/// Each way of `things` by name as a body of `size` reads it with room, every one of them offered by its ends. Holds
-/// that nothing is cut off: the map's parts are the same, piece for piece, in both readings.
-fn ways(things: &[Thing], size: Size) -> BTreeMap<&'static str, &'static str> {
-    let im = yard(things);
-    let (ends, by_ends) = read(&im, size, false);
-    let (room, with_room) = read(&im, size, true);
-    assert_eq!(ends.parts(ALL), room.parts(ALL), "nothing is cut off");
-    let mut out = BTreeMap::new();
-    for t in things {
-        let thing = im.nodes[t.name];
-        let of = |bs: &[Building]| -> Building {
-            bs.iter().find(|b| b.thing == thing).expect("read").clone()
-        };
-        let (a, b) = (of(&by_ends), of(&with_room));
-        for w in &t.ways {
-            // By its foot, which the line starts at or was carried out from along the flight.
-            let foot = Vec3::new(w.path[0][0] * 1000, w.y[0] * 1000, w.path[0][1] * 1000);
-            let far = |l: &&Link| l.line.first().map_or(i64::MAX, |p| common::dist(*p, foot));
-            let walked = a
-                .links
-                .iter()
-                .filter(|l| matches!(l.kind, Kind::Stairs | Kind::Ladder) && l.blocked.is_none());
-            let l = walked.min_by_key(far).expect("offered by its ends");
-            assert!(far(&l) < 1_200_000, "{}: {:?}", w.name, l.line);
-            let now = b.link(l.id).expect("the same crossings");
-            match told(now) {
-                "link-no-room" => assert!(now.line.is_empty(), "nothing walks a refused way"),
-                _ => assert_eq!(
-                    (&now.line, now.ends),
-                    (&l.line, l.ends),
-                    "on its whole line"
-                ),
-            }
-            assert!(out.insert(w.name, told(now)).is_none(), "one way a name");
-        }
-    }
-    out
-}
-
-/// A loft 3 m up and 4 m long, with a flight up from the ground on its left, `a`.
-fn loft() -> Thing {
-    Thing {
-        name: "loft",
-        floors: vec![(1, 3000, [0, 4000], [-1500, 1500])],
-        ways: vec![stairs("a", [0, 1], [[-4000, 0], [0, 0]], [0, 3000])],
-        ..Thing::default()
-    }
-}
-
-/// A flight up the loft's right side, `b`.
-fn right() -> Way {
-    stairs("b", [0, 1], [[8000, 0], [4000, 0]], [0, 3000])
-}
-
-/// A post beside `a`'s middle, its near face 338 mm from the line: 2 mm inside a standard body's 340.
-const POST_A: &str = "[-2000, 388, 50, 50, 0, 0, 3500]";
-/// The same beside `b`'s.
-const POST_B: &str = "[6000, 388, 50, 50, 0, 0, 3500]";
 /// A wall across `b`'s middle.
 const WALL_B: &str = "[6000, 0, 100, 600, 0, 0, 3500]";
 
@@ -360,28 +180,6 @@ fn a_loft_whose_only_ladder_has_no_room_keeps_it() {
     assert_eq!(ways(&[t], Size::Standard)["ladder"], "link-no-room");
 }
 
-/// A house whose flight `up` leads from its floor, 3 m up, to no floor of its own: it lands on the roof of the one
-/// beside it, 6 m up. A post stands beside the house's own flight from the ground and one beside `up`.
-fn house_and_roof() -> [Thing; 2] {
-    let mut house = Thing {
-        name: "house",
-        ..loft()
-    };
-    let up = stairs("up", [1, 2], [[1000, 0], [4000, 0]], [3000, 6000]);
-    house.ways.push(up);
-    house.solids = vec![POST_A, POST_UP];
-    let roof = Thing {
-        name: "roof",
-        at: [4000, 0],
-        floors: vec![(1, 6000, [0, 4000], [-1500, 1500])],
-        ..Thing::default()
-    };
-    [house, roof]
-}
-
-/// A post beside the middle of [`house_and_roof`]'s `up`.
-const POST_UP: &str = "[2500, 388, 50, 50, 0, 3000, 6500]";
-
 #[test]
 fn a_floor_reached_only_over_a_neighbours_is_never_cut_off() {
     let [house, roof] = house_and_roof();
@@ -391,75 +189,35 @@ fn a_floor_reached_only_over_a_neighbours_is_never_cut_off() {
             BTreeMap::from([("a", "kept"), ("up", "kept")])
         );
     }
-    // The rule's stated price: the house does not see that the roof has a flight of its own, and keeps `up`.
+    // The roof has a flight of its own: seen where `up` is joined to it (#8498), so `up` is refused.
     let mut own = roof;
     let b = stairs("b", [0, 1], [[12000, 0], [4000, 0]], [0, 6000]);
     own.ways.push(b);
-    let both = [house, own];
+    for things in [[house.clone(), own.clone()], [own, house]] {
+        assert_eq!(
+            ways(&things, Size::Standard),
+            BTreeMap::from([("a", "kept"), ("b", "open"), ("up", "link-no-room")])
+        );
+    }
+}
+
+/// The rule's stated price: a house does not see that its floor has a way over its neighbour's, and keeps its own
+/// flight with no room. It is one too many: the control of the count the exported worlds are held to below.
+#[test]
+fn a_floor_whose_other_way_leads_over_a_neighbours_keeps_its_own() {
+    let [mut house, mut roof] = house_and_roof();
+    house.solids = vec![POST_A];
+    let b = stairs("b", [0, 1], [[12000, 0], [4000, 0]], [0, 6000]);
+    roof.ways.push(b);
+    let both = [house, roof];
     assert_eq!(
         ways(&both, Size::Standard),
-        BTreeMap::from([("a", "kept"), ("b", "open"), ("up", "kept")])
+        BTreeMap::from([("a", "kept"), ("b", "open"), ("up", "open")])
     );
-    // One of the two is one too many: the control of the count the exported worlds are held to below.
     let (room, bs) = read(&yard(&both), Size::Standard, true);
     let kept = kept_ways(&bs);
     let afar = seen_from_afar(room, &bs, &kept);
-    assert_eq!((kept.len(), afar.len()), (2, 1));
-}
-
-/// A god's edit as it commits: `node`'s solids set to `rows` (`[x, z, half x, half z, yaw, y0, y1]`, none negative).
-fn set_solids(t: &Town, node: Id, rows: &[[u64; 7]]) -> Part {
-    let row = |r: &[u64; 7]| {
-        let own = r.iter().chain(&[5, 0]);
-        Value::Array(own.map(|&v| Value::Uint(v)).collect())
-    };
-    let e = Effect {
-        envelope: Envelope {
-            sequence: t.doors.next,
-            at: 0,
-            cause: Cause::Intent(id(9_000)),
-            actor: Actor::Creator(id(9_001)),
-            audience: Audience::Everyone,
-            node,
-        },
-        body: EffectBody::Changes(vec![ChangeRec {
-            change: Change::Set {
-                node,
-                field: F_SOLIDS,
-                to: Value::Array(rows.iter().map(row).collect()),
-                by: None,
-            },
-            rest: Rest::new(),
-        }]),
-        events: None,
-        rest: Rest::new(),
-    };
-    let bytes = encode(&Value::Map(BTreeMap::from([
-        (1, Value::Bytes(t.doors.header.hash().to_bytes())),
-        (2, Value::Array(vec![e.to_value()])),
-    ])))
-    .unwrap();
-    Part::read(&bytes).unwrap()
-}
-
-/// Commits `part` as an edit of a running world does: rebuilt off the clock, then installed.
-fn edit(t: &mut Town, part: &Part) {
-    let (base, header) = (t.tree.frozen(), t.doors.header.clone());
-    let (versions, basis, ground) = (t.versions.clone(), t.basis(), t.ground);
-    let rebuilt =
-        Town::rebuild(base, &header, ground, &versions, &basis, part).expect("the rebuild");
-    t.install(rebuilt, part)
-        .unwrap_or_else(|e| panic!("install refused: {}: {}", e.name, e.detail));
-}
-
-/// Every crossing of a town as it stands: whose, how it is read, its ends and its line.
-fn crossings(t: &Town) -> BTreeMap<(Id, Id), String> {
-    let of = |b: &Building| {
-        let told = |l: &Link| format!("{} {:?} {:?} {:?}", told(l), l.kept, l.ends, l.line);
-        let each = b.links.iter().map(|l| ((b.thing, l.id), told(l)));
-        each.collect::<Vec<_>>()
-    };
-    t.buildings.iter().flat_map(of).collect()
+    assert_eq!((kept.len(), afar.len()), (1, 1));
 }
 
 /// An edited town reads every crossing as one started from the same tree does (a restart), whichever of two joined
@@ -490,21 +248,10 @@ fn an_edited_town_keeps_what_one_started_anew_keeps() {
             let part = set_solids(&t, node, rows);
             edit(&mut t, &part);
             assert_eq!(kept_ways(&t.buildings).len(), *kept, "after edit {n}");
-            let d = &t.doors;
-            let doors = Doors::new(d.header.clone(), d.rules.clone(), d.next);
-            let anew = Town::new_reading(t.tree.frozen(), t.ground, doors, true).expect("anew");
+            let anew = anew(&t);
             assert_eq!(crossings(&t), crossings(&anew), "after edit {n}");
             for t in [&t, &anew] {
-                let top = (t.buildings.iter().find(|b| b.thing == roof))
-                    .and_then(|b| b.floors.keys().next().copied())
-                    .expect("the roof's floor");
-                let at = |node: Id, x: i64, y: i64| {
-                    let p = Vec3::new(x * 1000, y * 1000, 0);
-                    t.map.spot(node, p).expect("a place to stand").piece
-                };
-                let parts = t.map.parts(ALL);
-                let (up, down) = (at(top, 3000, 6000), at(t.ground, -20_000, 0));
-                assert_eq!(parts[up as usize], parts[down as usize], "after edit {n}");
+                assert!(reached(t, roof, [3000, 6000, 0]), "after edit {n}");
             }
         }
     }
@@ -597,9 +344,11 @@ fn kept_in(world: &str, im: &Import) -> Vec<[usize; 2]> {
         let (ends, _) = read(im, size, false);
         let (room, bs) = read(im, size, true);
         let kept = kept_ways(&bs);
-        let (a, b) = (ends.parts(ALL), room.parts(ALL));
-        let apart = (a.iter().zip(&b)).filter(|(a, b)| a != b).count();
-        assert_eq!((a.len(), apart), (b.len(), 0), "{world}, {size:?}: cut off");
+        for has in [ALL, WALKER] {
+            let (a, b) = (ends.parts(has), room.parts(has));
+            let apart = (a.iter().zip(&b)).filter(|(a, b)| a != b).count();
+            assert_eq!((a.len(), apart), (b.len(), 0), "{world}, {size:?}: cut off");
+        }
         let afar = seen_from_afar(room, &bs, &kept);
         println!(
             "{world}, {size:?}: {} kept, {} of them with another way over a neighbour",

@@ -62,6 +62,7 @@
 //! Not here: routes (N5), the mover and walking (N6, N7), turns at a link (N8), who may pass (F6), boarding a moving frame (N12, [`boarding`]), a
 //! locked door (the door's `locked` field is not read yet), the durable log (K4).
 
+pub mod about;
 pub mod boarding;
 pub mod climb;
 pub mod last_way;
@@ -77,7 +78,7 @@ pub mod turns;
 /// asks for it by name: [`Building::read_with_room`], and a town built with `Town::new_reading(.., true)`.
 pub const WHOLE_BODY: bool = false;
 
-use crate::ground::scene::{DOORWAY, F_OPEN_DOOR_LINK, FLOOR, Solid, Terrain, Xform};
+use crate::ground::scene::{About, DOORWAY, F_OPEN_DOOR_LINK, FLOOR, Solid, Terrain, Xform};
 use crate::ground::sizes::too_narrow;
 use crate::ground::{HUMAN_RADIUS, MARGIN, Meet, Patch, Piece, SQUARE, Scene, Turn, cut_floor};
 use replica::effects::{
@@ -255,6 +256,8 @@ pub struct Building {
     /// Where the flights stand on the open ground (their ends there, in its frame) that would be `loose` had they room,
     /// kept there or not ([`Loose::kept`]): the ground says where a foot is, and so whether there is room (#9451).
     pub feet: Vec<End>,
+    /// What it was read with for the room check ([`about::Room`]); none with the check off.
+    pub room: Option<Box<about::Room>>,
 }
 
 /// An outline step of a building's floor whose far side meets no open ground: its link, its end on the floor (the
@@ -269,7 +272,7 @@ pub struct Loose {
     pub radius: i64,
     pub stair: Option<LooseStair>,
     /// A flight with no room for a whole body, as [`Link::kept`]: the floor it lands on is another thing's, which may
-    /// have no other way, so it is joined to it all the same ([`last_way`]).
+    /// have no other way, so it is joined to it all the same, and there it is decided ([`last_way::landings`]).
     pub kept: Option<i64>,
 }
 
@@ -291,7 +294,8 @@ pub struct LooseStair {
 /// house's floor, 82 mm below), the step joins the two floors: a [`Kind::Step`] link owned by the first building,
 /// its far end the near end carried across the edge, by twice the clearance it was cut with, onto the other floor's
 /// patch. Each is returned with the index in `bs` of the building that owns it. A step over open ground, or over
-/// nothing a body can stand on, joins nothing.
+/// nothing a body can stand on, joins nothing. With the room check asked for, a flight onto another thing's floor on
+/// which a body has no room is offered only where nothing else leads to that floor ([`last_way::landings`]).
 pub fn floor_joins(bs: &[&Building]) -> Vec<(usize, Link)> {
     floor_joins_on(bs, 1)
 }
@@ -302,9 +306,11 @@ pub fn floor_joins(bs: &[&Building]) -> Vec<(usize, Link)> {
 pub fn floor_joins_on(bs: &[&Building], threads: usize) -> Vec<(usize, Link)> {
     let threads = crate::ground::fan_out(threads, bs.len());
     if threads <= 1 {
-        return (0..bs.len())
+        let mut out = (0..bs.len())
             .flat_map(|i| steps_from(bs, i).into_iter().map(move |l| (i, l)))
-            .collect();
+            .collect::<Vec<_>>();
+        last_way::landings(bs, &mut out);
+        return out;
     }
     let mut found: Vec<(usize, Vec<Link>)> = std::thread::scope(|s| {
         let parts: Vec<_> = (0..threads)
@@ -323,14 +329,17 @@ pub fn floor_joins_on(bs: &[&Building], threads: usize) -> Vec<(usize, Link)> {
             .collect()
     });
     found.sort_by_key(|(i, _)| *i);
-    found
+    let mut out = found
         .into_iter()
         .flat_map(|(i, ls)| ls.into_iter().map(move |l| (i, l)))
-        .collect()
+        .collect::<Vec<_>>();
+    last_way::landings(bs, &mut out);
+    out
 }
 
 /// The steps of [`floor_joins`] that `bs[i]` owns, found among `bs` (#7076: an edit finds those of the buildings it
-/// reads again among the buildings within their reach).
+/// reads again among the buildings within their reach). A flight with no room is among them, marked ([`Link::kept`]):
+/// [`last_way::landings`] says of all of them together which stay.
 pub fn steps_from(bs: &[&Building], i: usize) -> Vec<Link> {
     let mut out = Vec::new();
     let b = bs[i];
@@ -466,6 +475,7 @@ fn stair_join(bs: &[&Building], i: usize, s: &Loose, st: &LooseStair) -> Option<
     if line.last() != Some(&there) {
         line.push(there);
     }
+    let kept = s.kept.max(about::landing(b, s, &line));
     Some(Link {
         id: s.link,
         kind: st.kind,
@@ -477,7 +487,7 @@ fn stair_join(bs: &[&Building], i: usize, s: &Loose, st: &LooseStair) -> Option<
         line,
         door: None,
         blocked: None,
-        kept: s.kept,
+        kept,
     })
 }
 
@@ -506,6 +516,8 @@ pub struct Open<'a> {
     /// open ground stands at its height (#3227, #6817), as a body there does (N11a's mover), though N3's pieces of it
     /// are a plan at 0.
     pub terrain: Option<&'a Terrain>,
+    /// What stands on the ground about a building's crossings (#8498), asked only by the room check; none with it off.
+    pub about: Option<&'a About<'a>>,
 }
 
 /// How far a link's end on the open ground may lie off its dry ground, mm (the map's rounding: N3's segment of a
@@ -873,11 +885,12 @@ impl Building {
     /// its line emptied as any link's that cannot be crossed. The line is the one the mover follows, and the solids
     /// are the ones the building's floors are cut with (everything the building holds but its doors and what is
     /// carried, in the building's frame: [`Scene::solids`]), so the route that leaves the link out and the move
-    /// that is refused at it ([`Link::blocked`]) read one geometry, read again whenever the building is. A flight
-    /// whose top lands on another thing's floor ([`Building::loose`]) is checked as far as its own top. One with no
-    /// room that is a floor's last way stays offered on its whole line, and says so ([`Link::kept`], [`last_way`],
-    /// #9126). Not seen here: what stands beside the building on the open ground or on a neighbour (#8498), and the short step
-    /// between two things' floors ([`floor_joins`]).
+    /// that is refused at it ([`Link::blocked`]) read one geometry, read again whenever the building is. Read with the
+    /// open ground, so are the solids of every other thing about the line ([`Open::about`], [`about`], #8498). A flight
+    /// whose top lands on another thing's floor ([`Building::loose`]) is checked against its own thing's as far as its
+    /// own top, and against the others' on its whole line, where it is joined to that floor ([`floor_joins`]). One with
+    /// no room that is a floor's last way stays offered on its whole line, and says so ([`Link::kept`], [`last_way`],
+    /// #9126). Not seen here: the short step between two things' floors ([`floor_joins`]).
     pub fn read_checked(
         tree: &Tree,
         thing: Id,
@@ -1391,15 +1404,15 @@ impl Building {
                 });
             }
         }
-        if let Some(solids) = solids.filter(|s| !s.is_empty()) {
+        let place = open.map_or(Xform::IDENTITY, |o| o.place);
+        let mut room = None;
+        if reading != Reading::Ends {
+            let solids = solids.unwrap_or_default();
             let reach = (radius + MARGIN) * 1000;
-            // How far a body reaches into what is in its way on a line; none where it has room.
-            let short = |line: &[Vec3]| {
-                let way = swept::in_the_way(line, &solids, reach);
-                let worst = way
-                    .iter()
-                    .map(|m| swept::depth(line, &solids[m.solid], reach));
-                worst.max()
+            let mut near = Vec::new();
+            let others = match open.and_then(|o| o.about) {
+                Some(a) => about::around(a, th, &place, &links, &loose, reach, &mut near)?,
+                None => BTreeMap::new(),
             };
             let wide = |kind: Kind, width: i64| kind == Kind::Ladder || !too_narrow(width, radius);
             // A flight that lands on another thing's floor, as far as its own top: with no room it is joined to that
@@ -1409,27 +1422,28 @@ impl Building {
                 let Some(st) = &l.stair else {
                     return true;
                 };
-                l.kept = short(&st.line);
+                l.kept = swept::worst(&st.line, &solids, reach);
                 if l.kept.is_some() && open.as_ref().is_some_and(|o| o.ground == l.end.floor) {
                     feet.push(l.end);
                 }
                 l.kept.is_none() || (reading == Reading::Room && wide(st.kind, l.width))
             });
+            // How far a body reaches into what is in its way on each crossing where it has no room.
             let mut refused: BTreeMap<Id, i64> = BTreeMap::new();
-            for l in &links {
-                let walked = matches!(
-                    l.kind,
-                    Kind::Stairs | Kind::Ramp | Kind::Ladder | Kind::Step
-                );
-                if walked
-                    && l.blocked.is_none()
-                    && let Some(depth) = short(&l.line)
-                {
+            let judged = |l: &&Link| about::walked(l.kind) && l.blocked.is_none();
+            for l in links.iter().filter(judged) {
+                let by = others.get(&l.id);
+                let by = by.and_then(|(line, about)| swept::worst(line, about, reach));
+                if let Some(depth) = swept::worst(&l.line, &solids, reach).max(by) {
                     refused.insert(l.id, depth);
                 }
             }
             let mut kept = BTreeSet::new();
-            if reading == Reading::Room && !refused.is_empty() {
+            if reading == Reading::Room {
+                let floor = |f: Id| floors.get(&f).map(|(_, p)| p);
+                let place = |id: Id, kind: Kind, k: usize, e: &End| {
+                    last_way::place_of((id, kind), k, e, &floor, open.as_ref())
+                };
                 let (mut clear, mut without) = (Vec::new(), Vec::new());
                 for l in links
                     .iter()
@@ -1438,15 +1452,27 @@ impl Building {
                     let [Some(a), Some(b)] = &l.ends else {
                         continue;
                     };
-                    let place =
-                        |k, e| last_way::place_of((l.id, l.kind), k, e, &floors, open.as_ref());
-                    let places = [place(0, a), place(1, b)];
+                    let places = [place(l.id, l.kind, 0, a), place(l.id, l.kind, 1, b)];
                     match refused.get(&l.id) {
                         None => clear.push(places),
                         Some(&depth) => without.push((depth, l.id, places)),
                     }
                 }
-                kept = last_way::kept(&clear, without);
+                kept = last_way::kept(&clear, without.clone());
+                let stay = without.into_iter().filter(|(_, id, _)| kept.contains(id));
+                clear.extend(stay.map(|(.., places)| places));
+                let mut others = others;
+                let flights = loose.iter().filter_map(|l| {
+                    let foot = place(l.link, l.stair.as_ref()?.kind, 0, &l.end);
+                    let about = others.remove(&l.link).map(|(_, about)| about);
+                    Some((l.link, (foot, about.unwrap_or_default())))
+                });
+                room = Some(Box::new(about::Room {
+                    radius,
+                    near,
+                    flights: flights.collect(),
+                    joins: clear,
+                }));
             }
             for l in &mut links {
                 let Some(&depth) = refused.get(&l.id) else {
@@ -1464,9 +1490,10 @@ impl Building {
             thing,
             links,
             floors,
-            place: open.map_or(Xform::IDENTITY, |o| o.place),
+            place,
             loose,
             feet,
+            room,
         })
     }
 
@@ -1563,6 +1590,7 @@ impl Building {
             place: Xform::IDENTITY,
             loose: Vec::new(),
             feet: Vec::new(),
+            room: None,
         })
     }
 }
