@@ -365,7 +365,9 @@ fn i9091_a_bent_is_held_seated_where_its_entry_says() {
 
 #[test]
 fn shade_bent_started_and_walked_to_under_the_joins() {
-    reach(joined("ms-bent", true, false), 900_000, None);
+    // #6499: with the rails there, two would not put up a bent they cannot brace.
+    let b = setup_stock("ms-bent", true, false, 1, (64, -31), true);
+    reach(b, 900_000, None);
 }
 
 #[test]
