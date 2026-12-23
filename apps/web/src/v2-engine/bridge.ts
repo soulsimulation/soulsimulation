@@ -6,7 +6,8 @@ import type { PlayDelay } from '../play-delay.ts';
 import { ownLiveChunk } from '../owned-live-chunks.ts';
 import { inTime, quickTransfers } from './hand-line.ts';
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, arrivals, TICK_US, type BeatGesture, heldToBeat, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
-import { bodySlotsOf, defaultHandsOf, defaultLookOf, entityWithLook, legacyBodyOf, lookBodyOf, propOf, seatOf, seededLookOf, seededLooksReady, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
+import { bodySlotsOf, propOf, seatOf, seededLooksReady, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
+import { keptLook, sameFamily, type KeptLook } from './kept-look.ts';
 import type { DefaultFamily } from './source/family-record.ts';
 import { earshotOf, hearersOf, isPublic, saidKey, speechOf, talkOf, type Said, type Talk } from './take-speech.ts';
 import { addGesture, REACH, reachAt, cut as cutGestures, endGesture, endReading, gestureFrom, readingFrom, isConsume, recordConsume, endConsumes, seatMoveFrom, recordSeatMove, cutSeatMoves, glideOf, riseLand, type Gesture, type SeatMove } from './take-gestures.ts';
@@ -163,7 +164,7 @@ export class V2Bridge {
   private readonly kindContacts = new Map<string, Map<string, { role: string; at: [number, number, number] }>>();
   /** Each body's samples, its last record and, while the public copy cannot draw it (a frame that is not public, or it
    *  left), since when: it is not drawn from then until it is back. */
-  private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: BeatGesture[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[] }>();
+  private readonly tracks = new Map<string, { samples: WorldSample[]; node: NodeRec | null; gone: number | null; held: Held[]; heldEntries?: HeldSet[]; consumes?: ConsumeMove[]; said: Talk[]; gestures: BeatGesture[]; seatMoves?: SeatMove[]; holdClimbs?: HoldClimb[]; turns?: Turn[]; standing?: StandingFacing[]; /** Its look, until what it is read from changes (#9681). */ drawn?: KeptLook }>();
   /** Each held thing's holder (a body node id). */
   private readonly heldBy = new Map<string, string>();
   /** Saids kept (saidKey, with when each was said: the last SAID_KEEP_US only, so a part played again is said once), and
@@ -804,31 +805,26 @@ export class V2Bridge {
   }
 
   nativeBodies:ReadonlyMap<string,string>=new Map();
+  private family: DefaultFamily | undefined;
   private bodies(): (Body & { node: string; description: string })[] {
     const out: (Body & { node: string; description: string })[] = [];
     let family: DefaultFamily | undefined; // #5068: the world node's own word on which slot of a default body is which hand
     for (const n of this.nodes.values()) if (n.parent === null && n.family) family = n.family;
+    family = this.family = sameFamily(this.family, family);
     for (const [id, t] of this.tracks) {
       const n = this.nodes.get(id) ?? t.node;
       if (!n || !isBody(n)) continue;
       const w = this.nodes.has(id) ? this.world(id) : null;
       // The node's turn about +y as the old take's heading (the old model faces +x: heading = -rotation.y).
       const heading = w ? -2 * Math.atan2(w.q[2], w.q[0]) : 0;
-      // The look the v2 page gives it: its body kind's, else its own look (field 33, V3) drawn by the old page's look code,
-      // else, for a Soul, the seeded look of its Soul id (#7620: the home's My Souls draws the same face), else the
-      // default person its id picks (on both pages alike).
-      const own = n.body ? null : lookBodyOf(n.look), seeded = n.body || own || !n.soul ? null : seededLookOf(soulIdOf(n.soul));
-      // A body that wears no catalogue body has the hands the world's default family names (else none are guessed).
-      const hands = defaultHandsOf(n, family), worn = legacyBodyOf(n.body, this.catalogue) ?? own ?? seeded;
-      const size = n.body ? this.catalogue?.get(n.body)?.size : undefined;
-      const look = hands ? { ...(worn ?? { family: 'humanoid' }), ...hands } : worn, entity = n.body || own ? entityOf(id) : entityWithLook(entityOf(id), defaultLookOf(id));
+      const { entity, soul, look, size } = keptLook(t, id, n, family, this.catalogue, () => ({ entity: entityOf(id), soul: soulIdOf(n.soul ?? id) }));
       // #8364: a reach is on the hand whose slot the world handed the thing into or out of, as the body's hands name it
       for (const g of t.gestures) if (g.slot !== undefined && !g.hand) {
-        const r = (look as { nativeResources?: readonly (readonly [string, number, number?])[] } | null)?.nativeResources?.find((x) => x[1] === 2 && x[2] === g.slot)?.[0];
+        const r = (look as { nativeResources?: readonly (readonly [string, number, number?])[] } | undefined)?.nativeResources?.find((x) => x[1] === 2 && x[2] === g.slot)?.[0];
         if (r === 'souls:hand-left' || r === 'souls:hand-right') g.hand = r === 'souls:hand-left' ? 'left' : 'right';
       }
-      out.push({ node: id, entity, soul: soulIdOf(n.soul ?? id), name: nameOf(id, n), description: n.description ?? '', samples: t.samples, heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}), ...(t.holdClimbs ? { holdClimbs: t.holdClimbs } : {}),
-        ...(t.standing ? { standing: t.standing } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look: { ...look, ...(look.nativeResources ? { nativeBody: id } : {}) } } : {}), ...(t.gone !== null ? { until: t.gone } : {}), ...(typeof size === 'string' && size !== 'standard' ? { size } : {}) });
+      out.push({ node: id, entity, soul, name: nameOf(id, n), description: n.description ?? '', samples: t.samples, heading, ...(t.turns ? { turns: t.turns } : {}), held: t.held, said: t.said, gestures: t.gestures, ...(t.seatMoves ? { seatMoves: t.seatMoves } : {}), ...(t.holdClimbs ? { holdClimbs: t.holdClimbs } : {}),
+        ...(t.standing ? { standing: t.standing } : {}), ...(t.heldEntries ? { heldEntries: t.heldEntries } : {}), ...(t.consumes ? { consumes: t.consumes } : {}), ...(look ? { look } : {}), ...(t.gone !== null ? { until: t.gone } : {}), ...(size !== undefined ? { size } : {}) });
     }
     this.nativeBodies=new Map(out.map(b=>[b.node,b.entity]));
     return out;

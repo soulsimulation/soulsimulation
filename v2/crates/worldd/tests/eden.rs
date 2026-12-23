@@ -10682,3 +10682,39 @@ fn i9074_a_large_soul_wears_a_named_preset_and_walks_upstairs() {
     let (node, _) = end.expect("the body's end");
     assert_eq!(node, up, "on the villa's upper floor");
 }
+
+/// #8061: a Soul 1.9 m tall is told to climb the ladder in the barn, 155 m off. It gets there and is on the ladder's
+/// holds, in its `top` place. From where it is born, north of the campus clock tower, the walk's look straight ahead
+/// passes under a planted tree's branch 1.88 m up, 17 m on; the way there does not. Before, the look's refusal (#8397:
+/// a body over 1.8 m is held to the room over its head) ended the walk where it stood, `souls:no-way`.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i8061_a_tall_soul_climbs_the_barns_ladder_past_low_branches() {
+    let facts = facts_path();
+    let text = std::fs::read_to_string(&facts).unwrap();
+    let im = import_eden::load(&text).expect("Eden loads");
+    let ladder = im.nodes[facts_id(&text, "barn-ladder").as_str()];
+    let (served, mut soul, dir) = serve(&facts, "2.5,-80", "i8061", im.nodes["world"].scope());
+    soul.0
+        .set_read_timeout(Some(Duration::from_secs(400)))
+        .unwrap();
+    let look = BTreeMap::from([(1, Value::Bytes(br#"{"height":1.9}"#.to_vec()))]);
+    let tall = soul.act("life:look", None, look);
+    println!("the look: {tall:?}");
+    let climbed = soul.act_said("eden:climb", Some(ladder), BTreeMap::new(), 400_000_000);
+    println!("the climb: {climbed:?}");
+    std::thread::sleep(Duration::from_secs(1));
+    let way = track(&dir);
+    println!("born {:?}, at the end {:?}", way.first(), way.last());
+    let frames = last_frames(&dir);
+    drop(served);
+    let _ = std::fs::remove_dir_all(&dir);
+    tall.expect("the look is put on");
+    climbed.expect("the climb is done");
+    assert!(
+        frames
+            .values()
+            .any(|&(node, slot)| node == ladder && slot.is_some()),
+        "in the ladder's top place, on its holds: {frames:?}"
+    );
+}

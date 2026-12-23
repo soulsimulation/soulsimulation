@@ -551,7 +551,7 @@ test('a move gives each world the page\'s body catalogue before its deploy, and 
   assert.equal(binding.worlds[0].bodiesDir, join(lib, 'web/assets/bodies'));
   assert.equal(binding.worlds[1].bodiesDir, undefined, 'a world that names its catalogue keeps it');
   assert.equal(read(lib, 'web/assets/bodies/bodies.json'), released);
-  assert.match(moved.stdout, /bodies: the binding serves .* for eden; 1 already named a catalogue/);
+  assert.match(moved.stdout, /bodies: the binding serves .* for 1 world; 1 already named a catalogue/);
   // #6530: the move puts every world's stream on the CDN, site-wide, with no hand step
   assert.equal(binding.streamOriginDefault, 'https://stream.soul.game');
   assert.match(moved.stdout, /stream: every world now reads its stream from https:\/\/stream\.soul\.game/);
@@ -1890,10 +1890,81 @@ test('front-door: plan names what the live file lacks and prints no line of eith
   const ssh = join(t, 'ssh');
   exe(ssh, 'echo "$2"');
   const sent = run(['remote', 'front-door', 'plan', sha], { RELEASE_TARGET: 'machine', RELEASE_SSH: ssh, RELEASE_FRONT_DOOR: 'install' });
-  assert.equal(sent.stdout, `RELEASE_FRONT_DOOR=install bash -s -- front-door plan ${sha} \n`);
+  assert.equal(sent.stdout, `RELEASE_LOG=public RELEASE_FRONT_DOOR=install bash -s -- front-door plan ${sha} \n`);
   // #7023: anything else warns and compares; it never stops the move before anything moves
   const maybe = run(['remote', 'move', sha], { RELEASE_TARGET: 'machine', RELEASE_SSH: ssh, RELEASE_FRONT_DOOR: 'maybe' });
   assert.equal(maybe.status, 0, maybe.stdout + maybe.stderr);
-  assert.equal(maybe.stdout, `RELEASE_FRONT_DOOR=compare bash -s -- move ${sha} \n`);
+  assert.equal(maybe.stdout, `RELEASE_LOG=public RELEASE_FRONT_DOOR=compare bash -s -- move ${sha} \n`);
   assert.match(maybe.stderr, /warn: release\.front-door: RELEASE_FRONT_DOOR is 'maybe', not install or compare: compare/);
+});
+
+test('the release log: every command `remote` runs prints no world, folder, host, address or port of the machine; the names are in a file there', () => {
+  const m = join(dir, 'log'), data = join(m, 'data'), root = join(data, 'worlds'), etc = join(m, 'etc'), rel = join(data, 'releases', sha);
+  const world = (c, n) => `${c.repeat(32)}-${'0123456789abcdef'.repeat(2)}-${n}`;
+  const worlds = [world('a', 1), world('b', 1), world('c', 2), world('d', 1), world('e', 1)], own = 'a-world-by-name';
+  const hash = (c) => `1220${c.repeat(64)}`;
+  for (const w of [...worlds, own]) mkdirSync(join(root, 'worlds', w), { recursive: true });
+  mkdirSync(join(rel, 'moved'), { recursive: true });
+  mkdirSync(etc, { recursive: true });
+  writeFileSync(join(rel, 'manifest.json'), `{"commit":"${sha}","version":"0.143.1","files":[]}\n`
+    + ['worldd', 'gatewayd', 'page.tar', 'client.tar'].map((n, i) => `{"name":"${n}","hash":"${hash(String(i + 1))}","bytes":1}\n`).join(''));
+  // The programs it calls name the machine too: a world, its folder, an address, a host and a port, on both streams.
+  exe(join(rel, 'bin/deploy'), [
+    '[ "$1" != archived ] || { echo active; exit 0; }',
+    'echo "$1: pinned in $WORLDS_ROOT/worlds/$1, asked at 10.1.2.3:7411, [fe80::12]:7411 and node-7.example.net:7412 or box.lan"',
+    'echo "$1 answered on localhost:7413, port 7414, /srv/other/$1.sock" >&2',
+    `case $1 in b*|c*) echo 'NotDeployed { why: "rehearsal.no-start: x" }'; exit 1 ;; esac`,
+    'echo Kept',
+  ].join('\n'));
+  // ssh: its own words (an address) on stderr, then the command as the machine's shell runs it
+  const ssh = join(m, 'ssh');
+  exe(ssh, 'echo "ssh: a slow answer from 10.9.8.7 port 7499" >&2; shift; exec bash -c "$*"');
+  const env = { RELEASE_DATA: data, WORLDS_ROOT: root, RELEASE_ETC: etc, RELEASE_LIB: join(m, 'lib'), RELEASE_TARGET: 'machine', RELEASE_SSH: ssh };
+  const facts = [/[0-9a-f]{32}-[0-9a-f]{32}/, /(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])/, new RegExp(own), new RegExp(m.replaceAll('.', '\\.')),
+    /\/(var|etc|srv|tmp|private|home|usr)\//, /\d+\.\d+\.\d+\.\d+/, /fe80/, /example\.net/, /box\.lan/, /74\d\d/];
+  const clean = (r, what) => { for (const f of facts) assert.doesNotMatch(r.stdout + r.stderr, f, what); };
+
+  // A move of six worlds, two of which keep their build: counts and fixed reasons, and the command's own exit status.
+  const moved = run(['remote', 'move', sha, worlds[0]], env);
+  assert.equal(moved.status, 3, moved.stdout + moved.stderr);
+  clean(moved, 'move');
+  assert.match(moved.stdout, /^move: aaaaaaaaaaaa: worldd 1220111111111111…, canary \[world\], then 6 worlds in all$/m);
+  assert.match(moved.stdout, /^move: \[world\] keeps its build: its rehearsal failed; the other worlds move/m);
+  assert.match(moved.stdout, /^refused: release\.deploy-failed: \[2 worlds\] kept their build \(rehearsal failed\); every other world moved$/m);
+  assert.match(moved.stdout, /release-log\.txt on the machine$/m);
+  // The names, for whoever is on the machine.
+  const kept = join(etc, 'release-log.txt');
+  assert.equal(statSync(kept).mode & 0o777, 0o600);
+  assert.match(readFileSync(kept, 'utf8'), new RegExp(`^move: ${worlds[1]} keeps its build: its rehearsal failed`, 'm'));
+  assert.match(readFileSync(kept, 'utf8'), new RegExp(`${own} answered on localhost:7413`));
+
+  // Any other command, whatever it ends as: the next adds to the file, and an unknown world's refusal names none.
+  for (const args of [['verify', sha], ['entries', 'plan', sha], ['mailbox', 'plan'], ['inbox', 'plan'], ['eden-alias', 'plan'], ['bodies', 'worlds', join(m, 'none.tar')],
+    ['stream', 'binding'], ['front-door', 'plan', sha], ['placement', sha, 'check'], ['news', sha, '0.1', 'https://example.net/x', '2026-01-01'],
+    ['rollback', hash('1'), hash('2'), worlds[0]], ['move', sha, world('f', 9)], ['reseed', sha, 'check'], ['reseed-undo', '20260101T000000Z', 'check']]) clean(run(['remote', ...args], env), args.join(' '));
+  assert.match(readFileSync(kept, 'utf8'), /keeps its build[\s\S]*release\.no-such-world: ffff/);
+  // The bundle's stage: its own way to the machine.
+  const bundle = join(m, 'bundle');
+  mkdirSync(bundle);
+  writeFileSync(join(bundle, 'manifest.json'), '{}\n');
+  writeFileSync(join(bundle, 'release.sh'), readFileSync(release));
+  clean(run(['remote', 'stage', bundle], env), 'stage');
+
+  // Lines about worlds that then read the same are one, with its count; what a person needs is left: hashes, times,
+  // versions, a page's paths, the workflow's own markers and the front door's install command.
+  const said = join(m, 'said');
+  const lines = [...worlds.map((w) => `move: ${w} is asleep`), `verify: ${hash('9')} at 12:34:56 for 0.143.1`, `now: ${worlds[0]} ${worlds[1]}, ${worlds[2]}`,
+    `gateways: ${etc}/gateways/${worlds[0]}.env`, 'the live file lacks /v1/config, /api/x', 'reseed: label 20260101T000000Z', 'supervisor::deploy ended',
+    'front-door: to install it, as root, once this release\'s move is done: sudo bash /usr/local/lib/souls/proxy/frontdoor-install.sh'];
+  writeFileSync(said, `${lines.join('\n')}\n`);
+  exe(join(m, 'say'), `cat ${said}`);
+  assert.equal(run(['remote', 'move', sha], { ...env, RELEASE_SSH: join(m, 'say') }).stdout, ['move: [world] is asleep (5 worlds)', lines[5], 'now: [3 worlds]',
+    'gateways: [world].env', ...lines.slice(8), ''].join('\n'));
+
+  // The workflows reach the machine's release only through `remote`.
+  for (const f of ['release-v2.yml', 'rollback-v2.yml']) {
+    const steps = readFileSync(join(here, '../../../../.github/workflows', f), 'utf8').split('\n').filter((l) => !/^\s*#/.test(l));
+    for (const l of steps) assert.doesNotMatch(l, /^\s*(run:\s*)?(ssh|scp|rsync)\s/, `${f}: ${l.trim()}`);
+    for (const l of steps.filter((s) => /bash \S*release\.sh /.test(s))) assert.match(l, /release\.sh (remote|checks|bundle|publish)\b/, `${f}: ${l.trim()}`);
+  }
 });
