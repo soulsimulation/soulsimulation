@@ -406,12 +406,12 @@ pub fn handoff(req: &Request, app: &App) -> Answer {
     }
 }
 
-/// How many Souls of other people than `account` live in `world`, by every name it has.
+/// How many Souls of other people than `account` live in `world`, by every name it has; of none, all of them.
 fn others(
     app: &App,
     pairing: &crate::pairing::Pairing,
     world: &str,
-    account: &str,
+    account: Option<&str>,
 ) -> Result<u64, &'static str> {
     let keys = pairing.world_keys(world)?;
     let imported = app.store.imported_in(&keys).map_err(|_| "store")?;
@@ -455,12 +455,11 @@ pub fn operator_souls(
             Err(e) => return refuse(503, e.name),
         };
         let account = match creator.map(|c| app.store.account_of(c)).transpose() {
-            Ok(a) => a.flatten().unwrap_or_default(),
+            Ok(a) => a.flatten(),
             Err(_) => return refuse(503, "store"),
         };
-        // Of nobody's account, every Soul is another's: all of them.
-        let all = others(app, pairing, world, "");
-        match all.and_then(|all| Ok((all, others(app, pairing, world, &account)?))) {
+        let all = others(app, pairing, world, None);
+        match all.and_then(|all| Ok((all, others(app, pairing, world, account.as_deref())?))) {
             Ok((souls, others)) => (
                 200,
                 json!({"souls": souls, "others": others}),
@@ -505,7 +504,7 @@ pub fn archive(req: &Request, app: &App) -> Answer {
         super::archive::would_begin(&inner.dir.store, world)
     };
     if count && let Some(pairing) = &app.pairing {
-        match others(app, pairing, world, &account.account) {
+        match others(app, pairing, world, Some(&account.account)) {
             Ok(0) => {}
             Ok(souls) => {
                 return (
