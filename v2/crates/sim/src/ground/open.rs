@@ -22,14 +22,15 @@
 
 use super::Turn;
 use super::scene::{
-    Doorway, FLOOR, Scene, TREAD_DEPTH, Terrain, Xz, kind_of, looks_about, may_fill,
+    Doorway, FLOOR, Scene, TREAD_DEPTH, Terrain, Xz, kind_of, looks_about, may_fill, surfaces_of,
+    xform_to,
 };
 use super::{Meet, OpenGround, Piece, SQUARE, Wet, prepare_on};
 use replica::ids::Id;
 use replica::tree::{Handle, Tree};
 use replica::world_model::show;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// How far past a changed child's bounds its squares are cut again, µm, at least: more than a standard body's radius
 /// with its margin, which a box is grown by. A larger body's cut reaches further ([`affect`]).
@@ -57,8 +58,8 @@ const DOOR_REACH: i64 = 3_000_000;
 struct Part {
     scene: Arc<Scene>,
     bb: Option<[i64; 4]>,
-    /// How far it may reach ([`may_fill`]) where a floor of it may depend on what stands about it ([`looks_about`]), as
-    /// it was read: a change of its floors reads it again.
+    /// What its floors that may depend on what stands about them ([`looks_about`]) cover, as they were read: a change
+    /// of its floors reads it again.
     about: Option<[i64; 4]>,
 }
 
@@ -69,7 +70,7 @@ impl Part {
         Ok(Part {
             bb: bounds(&scene),
             scene: Arc::new(scene),
-            about: has_floor_about(tree, gh, h).then(|| may_fill(tree, gh, h)),
+            about: floors_about(tree, gh, h).unwrap_or_else(|_| Some(may_fill(tree, gh, h))),
         })
     }
 
@@ -78,7 +79,8 @@ impl Part {
         format!("{:?}", self.scene) == format!("{:?}", other.scene)
     }
 
-    /// Whether what reaches one of `fills` may change its floors: the rule a carried load's ground is kept by (#9440).
+    /// Whether what reaches one of `fills` may change its floors, by the rule a carried load's ground is kept by
+    /// (#9440): a tread keeps clear of what lies within two treads' depth of its floor, and no floor asks further.
     fn may_see(&self, fills: &[[i64; 4]]) -> bool {
         self.about.is_some_and(|b| {
             let b = grow(b, 2 * TREAD_DEPTH);
@@ -96,29 +98,39 @@ pub struct Beside {
     /// itself is all on a floor.
     pub only: bool,
     /// The children read after the change, each once for every body size: a child's scene is the same in each.
-    read: Mutex<BTreeMap<Id, Option<Part>>>,
+    read: Mutex<BTreeMap<Id, Arc<OnceLock<Option<Part>>>>>,
 }
 
 impl Beside {
     /// The ground `gh`'s child `k` as the change left it, on the terrain it left. `None`: it cannot be read.
     fn part(&self, after: &Tree, gh: Handle, k: Id, terrain: Option<&Terrain>) -> Option<Part> {
-        let kept = || self.read.lock().unwrap_or_else(|p| p.into_inner());
-        if let Some(p) = kept().get(&k) {
-            return p.clone();
-        }
-        let p = (after.handle(k)).and_then(|h| Part::of(after, gh, h, terrain).ok());
-        kept().insert(k, p.clone());
-        p
+        // The sizes are cut on threads of their own: the first to ask reads it, and the others wait for that one.
+        let of = {
+            let mut read = self.read.lock().unwrap_or_else(|p| p.into_inner());
+            read.entry(k).or_default().clone()
+        };
+        of.get_or_init(|| (after.handle(k)).and_then(|h| Part::of(after, gh, h, terrain).ok()))
+            .clone()
     }
 }
 
-/// Whether a floor of the thing at `h`, or of one in it, may depend on what stands about it on the ground `gh`.
-fn has_floor_about(tree: &Tree, gh: Handle, h: Handle) -> bool {
-    if kind_of(tree, h) == FLOOR {
-        return looks_about(tree, h, gh);
+/// The bounds, on the ground `gh`, of the floors of the thing at `h`, and of those in it, that may depend on what
+/// stands about them. `None`: it has none.
+fn floors_about(tree: &Tree, gh: Handle, h: Handle) -> Result<Option<[i64; 4]>, String> {
+    let mut bb = None;
+    if kind_of(tree, h) != FLOOR {
+        for &c in tree.children(h).unwrap_or(&[]) {
+            if let Some(b) = floors_about(tree, gh, c)? {
+                bb = Some(join(bb, b));
+            }
+        }
+    } else if looks_about(tree, h, gh) {
+        let of = (tree.node(h).and_then(|n| n.parent())).and_then(|p| tree.handle(p));
+        for s in surfaces_of(tree, h, &xform_to(tree, of.ok_or("a floor")?, gh)?)? {
+            ring_bb(&mut bb, &s.ring);
+        }
     }
-    let kids = tree.children(h).unwrap_or(&[]);
-    kids.iter().any(|&c| has_floor_about(tree, gh, c))
+    Ok(bb)
 }
 
 /// The open ground's scene by child (see the module's notes). Cheap to clone.
