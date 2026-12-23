@@ -18,9 +18,13 @@ use replica::rules::json::parse;
 use replica::tree::{Handle, Rules, Tree};
 use replica::world_model::{Audience, Kind, plain};
 use sim::activity::carry::{Carry, Fixed, Load, Quad};
+<<<<<<< 91cfad151a1fae83ef80d7d81311e1ca04180777
 use sim::ground::scene::{
     F_SLOTS, F_SOLIDS, F_SURFACES, F_WHILE_JOINED, Scene, solids_under, xform_to,
 };
+=======
+use sim::ground::scene::{F_SOLIDS, F_SURFACES, Scene, solids_under, xform_to};
+>>>>>>> HEAD
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
@@ -53,11 +57,14 @@ const MORE: &str = r#"[
 
 /// The test world with [`MORE`] and `extra` plain boxes in a far field.
 fn town(extra: usize) -> Import {
+<<<<<<< 91cfad151a1fae83ef80d7d81311e1ca04180777
     town_with(extra, "")
 }
 
 /// [`town`] with the things of `site` too, each with a comma after it.
 fn town_with(extra: usize, site: &str) -> Import {
+=======
+>>>>>>> HEAD
     let text = testworld::generate(1, 200).expect("the test world").text;
     let more = MORE.trim().trim_start_matches('[').trim_end_matches(']');
     let field: String = (0..extra)
@@ -76,7 +83,11 @@ fn town_with(extra: usize, site: &str) -> Import {
         let at = text.find(key).expect("the list") + key.len();
         format!("{}{what}{}", &text[..at], &text[at..])
     };
+<<<<<<< 91cfad151a1fae83ef80d7d81311e1ca04180777
     let text = put(text, "\"things\":[", &format!("{site}{more}{field},"));
+=======
+    let text = put(text, "\"things\":[", &format!("{more}{field},"));
+>>>>>>> HEAD
     let text = put(text, "\"kinds\":[", kinds);
     import_eden::load(&text).expect("the test world loads")
 }
@@ -694,6 +705,7 @@ fn a_reading_with_nothing_changed_reads_no_geometry() {
     println!("nodes read: {few}, with 2,000 more things {many}");
     assert!(many - few <= 2_000 * 2, "{few} to {many}");
 }
+<<<<<<< 91cfad151a1fae83ef80d7d81311e1ca04180777
 
 /// A site of `n` platforms, 5 m apart in a row, all in one child of the ground: each has treads, and all but the first
 /// stand further from the first than its treads reach.
@@ -884,3 +896,5 @@ fn i9440_a_crate_over_a_sheet_changes_the_porch_beside_the_sheet() {
     }
     assert!(under > 0);
 }
+=======
+>>>>>>> HEAD

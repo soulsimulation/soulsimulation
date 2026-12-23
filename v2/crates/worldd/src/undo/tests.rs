@@ -233,7 +233,11 @@ impl W {
         self.walkers.install(maps.live, &part).expect("installed");
         self.checker.add(Taken {
             seed: None,
-            parts: vec![Committed { part, map }],
+            parts: vec![Committed {
+                part,
+                map,
+                late: false,
+            }],
         });
     }
 

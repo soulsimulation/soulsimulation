@@ -637,7 +637,15 @@
       "starts": "act",
       "takes": {
         "bowl": {
-          "type": "part"
+          "type": "part",
+          "of": [
+            "bowl_west_1",
+            "bowl_west_2",
+            "bowl_west_3",
+            "bowl_east_1",
+            "bowl_east_2",
+            "bowl_east_3"
+          ]
         }
       },
       "needs": [

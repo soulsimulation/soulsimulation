@@ -1342,12 +1342,13 @@ function form(f, path, ctx, err) {
     const roles = Object.keys(ctx.roles).filter((r) => r !== 'now' && r in ctx.links);
     if (!roles.length) err(`${path}.ends`, 'only a kind whose roles are its links has members to tell its activity is over');
   }
+  const placed = v => typeof v === 'string' && (v in ctx.points || v in ctx.slots || isObj(ctx.areas[v]) && 'at_mm' in ctx.areas[v]);
   const takes = isObj(f.takes) ? f.takes : {};
   if (f.takes !== undefined && !isObj(f.takes)) err(`${path}.takes`, 'a table of argument name to type');
   for (const [name, a] of Object.entries(takes)) {
     const p = `${path}.takes.${name}`;
     if (!IDENT.test(name) || !isObj(a)) { err(p, 'an argument is a lower_snake_case name and an object'); continue; }
-    only(a, CHOICE_TYPES.includes(a.type) ? ['type', 'of'] : a.type === 'slot' ? ['type', 'select', 'of'] : ['type', 'select'], p, err);
+    only(a, CHOICE_TYPES.includes(a.type) ? ['type', 'of'] : ['slot', 'part'].includes(a.type) ? ['type', 'select', 'of'] : ['type', 'select'], p, err);
     if (!ARG_TYPES.includes(a.type)) err(`${p}.type`, `must be one of ${ARG_TYPES.join(', ')}`);
     if (a.select !== undefined) select(a.select, `${p}.select`, err);
     // #7036: a slot argument may list its choices, slots of this thing (a role's own places): any other is refused
@@ -1356,6 +1357,8 @@ function form(f, path, ctx, err) {
       if (!(Array.isArray(a.of) && a.of.length >= 1 && a.of.every(x => typeof x === 'string' && x in ctx.slots) && new Set(a.of).size === a.of.length)) err(`${p}.of`, 'the choices, one or more different slots of this kind');
       if (isObj(a.select) && a.select.in !== undefined && a.select.in !== 'this') err(`${p}.of`, 'choices are slots of this thing; a seat of another thing is the world\'s to choose');
     }
+    // A part argument may list its choices too: places of this thing where its steps go (a meal's bowls).
+    if (a.type === 'part' && a.of !== undefined && !(Array.isArray(a.of) && a.of.length >= 1 && a.of.every(placed) && new Set(a.of).size === a.of.length)) err(`${p}.of`, 'the choices, one or more different points, slots or placed areas of this kind');
     if (CHOICE_TYPES.includes(a.type)) {
       // A choice is from a closed list the form declares: two or more different names, each a field of this kind (or a value).
       if (!(Array.isArray(a.of) && a.of.length >= 2 && a.of.every(x => typeof x === 'string' && IDENT.test(x)) && new Set(a.of).size === a.of.length)) err(`${p}.of`, `the choices, two or more different lower_snake_case ${a.type === 'field' ? 'state field names of this kind' : 'values'}`);
@@ -1373,7 +1376,6 @@ function form(f, path, ctx, err) {
     if (!(v.arg in takes)) err(p, `argument "${v.arg}" is not in takes`);
     else if (types && !types.includes(takes[v.arg].type)) err(p, `argument "${v.arg}" must be of type ${types.join(' or ')}`);
   };
-  const placed = v => typeof v === 'string' && (v in ctx.points || v in ctx.slots || isObj(ctx.areas[v]) && 'at_mm' in ctx.areas[v]);
   const place = (v, p) => {
     // A field argument used as a place: each choice also names a point, slot or placed area (a shoot and its tip).
     if (isArg(v) && takes[v.arg]?.type === 'field') { fieldsOf(v).forEach(x => { if (!placed(x)) err(p, `choice "${x}" of argument "${v.arg}" names no point, slot or placed area of this kind`); }); }

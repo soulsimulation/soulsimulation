@@ -15,9 +15,15 @@ filenames and attachment metadata. Run:
 node tools/proof/publication.mjs .local/outgoing/body.md .local/outgoing/proof.json
 ```
 
-The checker decodes JSON strings and URI escapes and reports categories without repeating matched values. It does
-not accept the source guard's fixture bypass marker. Besides the source guard's rules it blocks:
+The checker decodes JSON strings and URI escapes, and names each finding by its rule and line, never by its value. It
+does not accept the source guard's fixture bypass marker. It exits 1 when it finds something, and also when it cannot
+read a payload as UTF-8 text (a picture, another binary file, UTF-16): that payload is "not checked", never passed.
+Characters nobody sees, or that change the reading direction, are taken out before the rules run and are a finding
+themselves; an emoji's own joiners and those of scripts written with them pass. Besides the source guard's rules it
+blocks:
 
+- the shapes of keys and tokens: the secret scanner's own rules, read from `.gitleaks.toml`, and a short list of common
+  ones (`tools/proof/key-shapes.mjs`);
 - `user@host` with a single-label host, any user in an `ssh`/`scp`/`sftp`/`mosh` command, and any user at a private
   IPv4 address;
 - local services with or without a scheme: `localhost:<port>`, `0.0.0.0`, loopback and private addresses, the Docker
@@ -32,8 +38,10 @@ written as the exact text a person approves. Machine names, nicknames and userna
 in an optional private denylist, one term per line (`#` comments): `$PUBLICATION_DENYLIST` or the ignored
 `.local/publication-denylist.txt`. Never commit it.
 
-Known gaps: a schemeless `name:port` is not flagged, because prose such as `pass:1821` has the same shape. The tool
-reads text and JSON only: video and image container metadata (EXIF, title or comment tags) is never examined. Source tests may use documented synthetic values; outgoing
+Known gaps: a schemeless `name:port` is not flagged, because prose such as `pass:1821` has the same shape. HTML
+entities (`&#47;`) are not decoded. Soul and world ids are not looked for: they are public. A key of an unlisted shape
+passes. The tool reads text and JSON only: pictures, clips, sound and their metadata (EXIF, title or comment tags) are
+never examined. Source tests may use documented synthetic values; outgoing
 reports use documentation addresses, neutral placeholders and relative paths. Do not weaken the checker to publish
 an actual device value. A successful scan is a backstop, not a privacy certificate: arbitrary usernames, machine
 nicknames, unusual encodings and identifiers cannot all be recognized. Manually inspect the final content.
