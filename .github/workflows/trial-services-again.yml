@@ -1,0 +1,56 @@
+name: trial services again
+on:
+  push:
+    branches: [trial/services-start-again]
+permissions:
+  contents: read
+jobs:
+  services:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: v0.197, path: earlier }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: main, path: base, sparse-checkout: v2/tools/ops/units }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: The watcher's and the release's own tests
+        id: node
+        continue-on-error: true
+        run: node --test v2/tools/ops/watch/watch.test.mjs v2/tools/ops/release/release.test.mjs
+      - name: The last release's own release script with the new units
+        id: earlier
+        continue-on-error: true
+        run: |
+          for u in agents directory gateway@ host mcp origin watch-look; do cp "v2/tools/ops/units/souls-$u.service" earlier/v2/tools/ops/units/; done
+          cd earlier && node --test v2/tools/ops/release/release.test.mjs
+      - name: Toolchain
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --component rustfmt --component clippy --no-self-update
+      - name: The units' test, and red with the units as they were
+        id: units
+        continue-on-error: true
+        working-directory: v2
+        run: |
+          cargo fmt -p supervisor --check || { cargo fmt -p supervisor; git diff; exit 1; }
+          cargo clippy --locked -p supervisor --test unit -- -D warnings
+          cargo test --locked -p supervisor --test unit
+          mv tools/ops/units units-new && cp -r ../base/v2/tools/ops/units tools/ops/units
+          if cargo test --locked -p supervisor --test unit > ../red.txt 2>&1; then echo "not red with the old units"; exit 1; fi
+          grep "gives these up" ../red.txt
+          rm -r tools/ops/units && mv units-new tools/ops/units
+      - name: The two programs
+        working-directory: v2
+        run: cargo build --locked -p gatewayd --bin gatewayd && cargo build --locked -p directoryd --bin directoryd
+      - name: On real systemd
+        id: systemd
+        continue-on-error: true
+        run: sudo env PATH="$PATH" OPS="$PWD/v2/tools/ops" bash v2/tools/ops/tests/services-again.sh "$PWD/base/v2/tools/ops/units" "$PWD/v2/tools/ops/units" "$PWD/v2/target/debug"
+      - name: Verdict
+        run: |
+          echo "node ${{ steps.node.outcome }}, earlier ${{ steps.earlier.outcome }}, units ${{ steps.units.outcome }}, systemd ${{ steps.systemd.outcome }}"
+          [ "${{ steps.node.outcome }}${{ steps.earlier.outcome }}${{ steps.units.outcome }}${{ steps.systemd.outcome }}" = successsuccesssuccesssuccess ]
