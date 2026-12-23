@@ -824,7 +824,7 @@ impl Engine {
                 }
             }
         };
-        eprintln!("DBG look found {} judging {judging} refused {refused}", found.is_some());
+        eprintln!("DBG look found {} judging {judging}", found.is_some());
         let begun = found.and_then(|mut plan| {
             let aside = plan.aside;
             match plan.release(tree, now, ground, Some(here), why) {
