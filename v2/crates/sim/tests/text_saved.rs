@@ -27,11 +27,13 @@ impl World {
         World::of(&copy(Vec::new(), Vec::new()))
     }
 
-    /// Opened on a copy's files, under the strict rule of every build: any damage is refused.
+    /// Opened on a copy's files, in which nothing is to be cut or mended, so every build opens them.
     fn of(files: &Files) -> World {
         let (text, list) = (Mem::with(files[0].1.clone()), Mem::with(files[1].1.clone()));
         let store = Store::open_mem(text.clone(), list.clone(), Minter::new(SCOPE)).expect("opens");
-        World { store, text, list }
+        let world = World { store, text, list };
+        assert!(world.copied() == *files, "whole records only");
+        world
     }
 
     fn say(&self, words: &str) -> Id {

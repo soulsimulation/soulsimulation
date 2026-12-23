@@ -547,6 +547,7 @@ impl Measures {
         );
         HISTORY_EXPORT.json(&mut o);
         HISTORY_COPIES.json(&mut o);
+        KEPT_WORDS.json("kept_words", &mut o);
         CREATOR.json("creator", &mut o);
         EDIT_CHECKS.json(&mut o);
         ACTIVITIES.json("activities", &mut o);
@@ -1396,6 +1397,9 @@ fn last_pass(at: &Mutex<Option<Instant>>) -> Option<String> {
 
 /// #9580: how the backup of the world's own stores stands (`backup` in `health.json`; `worldd::backup_claim::health`).
 pub static WORLD_BACKUP: Stream = Stream(Mutex::new(String::new()));
+/// #9986: what damage costs the world's words (`kept_words` in `health.json`: how many are lost, and how many are held
+/// back until the removal list is mended; `worldd::words::tell`). No field where nothing was ever damaged.
+pub static KEPT_WORDS: Stream = Stream(Mutex::new(String::new()));
 /// R17: the history archive's open (its header, bundle index and public history), as [`SHIPPING`].
 pub static ARCHIVE: Stream = Stream(Mutex::new(String::new()));
 /// R17: the creator's record in the directory, as [`SHIPPING`]. While it is degraded, edits fail closed.

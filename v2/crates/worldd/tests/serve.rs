@@ -3968,6 +3968,33 @@ fn o20b_a2_a3_served_world_ships_its_words_and_they_restore() {
         plain.windows(after.len()).any(|w| w == after.as_bytes())
     });
     w.kill();
+    // #9986: a word of the first sentence damaged, and that record's number lost with it: the world starts, says it,
+    // and has the sentence back from the bucket. The file is what it was.
+    let path = dir.join("log.text/text");
+    let whole = std::fs::read(&path).unwrap();
+    let mut bad = whole.clone();
+    let words = bad.windows(line.len()).position(|w| w == line.as_bytes());
+    let words = words.expect("the running world's file was mended");
+    bad[words..words + 3].fill(0xee);
+    std::fs::write(&path, &bad).unwrap();
+    let w = serve_env(
+        &dir,
+        &socket,
+        &[],
+        &[
+            ("SOULS_BACKUP_URL", &url),
+            ("SOULS_BACKUP_KEY_FILE", pass.to_str().unwrap()),
+            ("SOULS_BACKUP_SHIP_S", "1"),
+        ],
+    );
+    println!("{}", w.line("worldd: kept words: 1 lost"));
+    println!("{}", w.line("worldd: kept words: 0 lost"));
+    let health = || std::fs::read_to_string(dir.join("health.json")).unwrap_or_default();
+    let told = "\"kept_words\":{\"lost\":0,\"held_back\":0}";
+    wait("its health", &|| health().contains(told));
+    let now = std::fs::read(&path).unwrap();
+    assert!(now[..whole.len()] == whole, "the sentence is in its place");
+    w.kill();
 
     // Machine-b: a fresh folder, the bucket and the passphrase alone.
     let refs = references_in(&dir.join("log"));
