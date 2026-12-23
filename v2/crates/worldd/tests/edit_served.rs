@@ -461,6 +461,17 @@ fn serve_env(w: &Seeded, socket: &Path, bucket: Option<&Path>, envs: &[(&str, &s
 
 /// [`serve_env`], with the store as `worldd serve` is told it.
 fn serve_store(w: &Seeded, socket: &Path, store: Option<&str>, envs: &[(&str, &str)]) -> Served {
+    serve_args(w, socket, store, &[], envs)
+}
+
+/// [`serve_store`], with `args` more.
+fn serve_args(
+    w: &Seeded,
+    socket: &Path,
+    store: Option<&str>,
+    args: &[&str],
+    envs: &[(&str, &str)],
+) -> Served {
     let mut command = Command::new(env!("CARGO_BIN_EXE_worldd"));
     command.envs(envs.iter().copied());
     command
@@ -473,6 +484,7 @@ fn serve_store(w: &Seeded, socket: &Path, store: Option<&str>, envs: &[(&str, &s
     }
     let mut child = command
         .args(["--machine", "test-machine"])
+        .args(args)
         .env_remove("WORLDD_STORE")
         .env_remove("DIRECTORY_STORE_URL")
         .env_remove("SOULS_BACKUP_URL")
@@ -481,35 +493,54 @@ fn serve_store(w: &Seeded, socket: &Path, store: Option<&str>, envs: &[(&str, &s
         .stderr(Stdio::piped())
         .spawn_world()
         .expect("worldd serve starts");
-    let (tx, lines) = channel();
     let out = child.stdout.take().expect("stdout");
     let err = child.stderr.take().expect("stderr");
-    for pipe in [Box::new(out) as Box<dyn Read + Send>, Box::new(err)] {
-        let tx = tx.clone();
-        std::thread::spawn(move || {
-            for l in BufReader::new(pipe).lines().map_while(Result::ok) {
-                // #6502: each turn's farthest hand from its feet as it begins, measured.
-                if l.contains("farthest hand from its feet") {
-                    println!("served: {l}");
-                }
-                // `SERVED_ECHO=1` shows everything the served world prints (with `--nocapture`), to read a failure.
-                // A stream that stops, or is held back, while the world goes on is always shown (#9104): a wait on it
-                // says nothing of why.
-                // #8511: each part moved with no clear way, as the world says it.
-                if l.starts_with("worldd: no clear way") {
-                    println!("served: {l}");
-                }
-                if l.starts_with("worldd: k18d-edit-stage ")
-                    || l.starts_with("worldd: the public stream ")
-                    || std::env::var_os("SERVED_ECHO").is_some()
-                {
-                    eprintln!("{l}");
-                }
-                let _ = tx.send(l);
-            }
-        });
-    }
+    let lines = world_child::lines(out, err, |l| {
+        // #6502: each turn's farthest hand from its feet as it begins, measured.
+        if l.contains("farthest hand from its feet") {
+            println!("served: {l}");
+        }
+        // `SERVED_ECHO=1` shows everything the served world prints (with `--nocapture`), to read a failure.
+        // A stream that stops, or is held back, while the world goes on is always shown (#9104): a wait on it
+        // says nothing of why.
+        // #8511: each part moved with no clear way, as the world says it.
+        if l.starts_with("worldd: no clear way") {
+            println!("served: {l}");
+        }
+        if l.starts_with("worldd: k18d-edit-stage ")
+            || l.starts_with("worldd: the public stream ")
+            || std::env::var_os("SERVED_ECHO").is_some()
+        {
+            eprintln!("{l}");
+        }
+    });
     Served { child, lines }
+}
+
+/// #9548: what a program says on stderr before a line of stdout is read before it, each time.
+#[test]
+fn a_served_worlds_lines_are_read_in_the_order_it_wrote_them() {
+    let each = "i=0; while [ $i -lt 500 ]; do echo \"err $i\" >&2; echo \"out $i\"; i=$((i+1)); done; printf end";
+    let mut child = Command::new("sh")
+        .args(["-c", each])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn_world()
+        .expect("a shell");
+    let (out, err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let said: Vec<String> = world_child::lines(out, err, |_| {}).iter().collect();
+    child.wait().unwrap();
+    assert_eq!(said.len(), 1001);
+    assert_eq!(said[1000], "end");
+    let at = |l: String| said.iter().position(|s| *s == l).expect("the line is read");
+    let late: Vec<i32> = (0..500)
+        .filter(|i| at(format!("err {i}")) > at(format!("out {i}")))
+        .collect();
+    assert_eq!(
+        late,
+        Vec::<i32>::new(),
+        "told after the line that followed them"
+    );
 }
 
 fn int(v: i64) -> Value {
@@ -14456,6 +14487,199 @@ fn a_fork_gets_the_releases_new_kinds_at_its_move_and_defines_them_at_its_start(
             "before the move: {got:?}"
         );
     }
+    drop(s);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// The newest checkpoint of `dir` holds every one of `nodes`, within 60 s.
+fn checkpoint_holds(dir: &Path, nodes: &[Id]) {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let r = sim::checkpoint::restore(&dir.join("checkpoints")).unwrap();
+        if r.is_some_and(|r| nodes.iter().all(|n| r.tree.handle(*n).is_some())) {
+            return;
+        }
+        assert!(Instant::now() < end, "no checkpoint holds {nodes:?}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// The world of `dir` keeps its history in its store, within 60 s.
+fn archives(dir: &Path) {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let health = std::fs::read_to_string(dir.join("health.json")).unwrap_or_default();
+        if health.contains(r#""archive":{"state":"current""#) {
+            return;
+        }
+        assert!(Instant::now() < end, "no history kept: {health}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// #9805: a fork of a world whose creator defined kinds of its own (two revisions of one with a thing of each, another
+/// with nothing placed) starts, and so does a fork of that fork. Its header pins what its parent's pins, so `boot`, copied
+/// as it is, still names it, and the kinds stay the creator's: there as they were, to be placed again, and with their
+/// names free for the next revision. An entry changed in it is still refused.
+#[test]
+fn a_fork_of_a_world_with_its_creators_own_kinds_starts_and_holds_them() {
+    use replica::kinds::defined;
+    let d = scratch("fk9805");
+    let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let entries = d.join("entries");
+    std::fs::create_dir_all(&entries).unwrap();
+    for (from, to) in [
+        ("body/humanoid.json", "humanoid.json"),
+        ("street/railing.json", "railing.json"),
+    ] {
+        std::fs::copy(content.join(from), entries.join(to)).unwrap();
+    }
+    // With no Soul, as a world others are made from is: only such a one has a `boot`.
+    let mut w = seed_entries(
+        &d,
+        &testworld::generate(1, 0).expect("the test world").text,
+        0,
+        (-40, 30),
+        Some(&entries),
+    );
+    let (c, by) = creator(0xab);
+    static_creator(&w, c);
+    // A kind of the creator's, `height` mm high: its record and its full name.
+    let own = |kind: &str, height: u64| {
+        let record = format!(
+            r#"{{"format":"souls-entry/1","kind":"garden:{kind}","owner":"thing","geometry":{{"bounds_mm":[400,{height},400]}},"text":{{"name":"{kind}"}}}}"#
+        );
+        let full = defined::read(record.as_bytes(), &|_| false).unwrap().full;
+        (record, full)
+    };
+    let mut sequence = 0;
+    let mut edit = |w: &Seeded, world: &mut UnixStream, op: &dyn Fn() -> Op| {
+        let mut planned = 0;
+        loop {
+            sequence += 1;
+            let bytes = edit_intent(w, by, sequence, planned, op());
+            world
+                .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
+                .unwrap();
+            world.write_all(&bytes).unwrap();
+            let got = socket_answer(world);
+            planned = planned.max(got.version);
+            if got.reason != "edit.stale" {
+                assert_eq!(got.kind, 1, "{got:?}");
+                return got;
+            }
+        }
+    };
+    let define = |w: &Seeded, record: &str| Op::Place {
+        name: 1,
+        kind: Name::new(&defined::kind().0).unwrap(),
+        parent: Ref::Node(w.zone),
+        at: Spot {
+            slot: None,
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::None,
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(defined::ENTRY, Value::Bytes(record.as_bytes().to_vec()))]),
+    };
+    let place = |w: &Seeded, full: &str, x: i64, z: i64| Op::Place {
+        name: 1,
+        kind: Name::new(full).unwrap(),
+        parent: Ref::Node(w.ground),
+        at: Spot {
+            slot: None,
+            position: Vec3::new(x * M, 0, z * M),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: w.ground,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let header = |dir: &Path| {
+        replica::effects::Header::read(&std::fs::read(dir.join("header")).unwrap()).unwrap()
+    };
+
+    let mut kinds = vec![own("stool", 450), own("stool", 460), own("lamp", 900)];
+    let mut placed = Vec::new();
+    {
+        let s = serve_args(&w, &d.join("s"), None, &["--checkpoint-every", "1"], &[]);
+        s.line("listening ", 300);
+        let mut world = connect_socket(&d.join("s"));
+        for (record, _) in &kinds {
+            edit(&w, &mut world, &|| define(&w, record));
+        }
+        for (k, (_, full)) in (0i64..).zip(&kinds[..2]) {
+            let got = edit(&w, &mut world, &|| place(&w, full, -30 + k, 30));
+            placed.push(got.names[&1]);
+        }
+        checkpoint_holds(&w.dir, &placed);
+    }
+    let pins = header(&w.dir).kinds;
+    for (round, scope) in (0i64..).zip([0xcd, 0xce]) {
+        let was: Vec<_> = placed.iter().map(|n| fork_node(&w.dir, *n)).collect();
+        // The world, stopped, given as a template is: its checkpoints under a template's name for them.
+        let (parent, dir) = (d.join(format!("p{round}")), d.join(format!("f{round}")));
+        std::fs::rename(&w.dir, &parent).unwrap();
+        std::fs::rename(parent.join("checkpoints"), parent.join("ckpt")).unwrap();
+        let o = Command::new(env!("CARGO_BIN_EXE_worldd"))
+            .args(["fork", "--from"])
+            .arg(parent.join("ckpt"))
+            .arg("--template")
+            .arg(&parent)
+            .arg("--to")
+            .arg(&dir)
+            .args(["--through", &format!("{}:1", "ab".repeat(16))])
+            .args(["--scope", &replica::encode::to_hex(&[scope; 16])])
+            .output()
+            .expect("worldd runs");
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        w = Seeded {
+            dir,
+            root: Id::new(Scope([scope; 16]), 0).unwrap(),
+            ..w
+        };
+        println!("fork {round} pins {:?}", header(&w.dir).kinds);
+        // With a store, where its first start publishes the checkpoint it was made with (`archive::Base::initial_fork`).
+        let bucket = d.join(format!("store{round}"));
+        record(&bucket, &w, c);
+        let store = format!("folder:{}", bucket.display());
+        for start in 0..2 {
+            let args = ["--checkpoint-every", "1"];
+            let s = serve_args(&w, &d.join("s"), Some(&store), &args, &[]);
+            s.line("listening ", 300);
+            let is: Vec<_> = placed.iter().map(|n| fork_node(&w.dir, *n)).collect();
+            assert_eq!(is[..was.len()], was, "the things placed before the fork");
+            let mut world = connect_socket(&d.join("s"));
+            // The next revision, under a name that is still the creator's.
+            kinds.push(own("stool", 470 + kinds.len() as u64));
+            let next = kinds.last().unwrap();
+            edit(&w, &mut world, &|| define(&w, &next.0));
+            let z = 32 + 4 * round + 2 * start;
+            for (k, (_, full)) in (0i64..).zip(&kinds) {
+                let got = edit(&w, &mut world, &|| place(&w, full, -30 + k, z));
+                placed.push(got.names[&1]);
+            }
+            checkpoint_holds(&w.dir, &placed);
+            archives(&w.dir);
+        }
+        assert_eq!(
+            header(&w.dir).kinds,
+            pins,
+            "the fork pins what its parent pins"
+        );
+    }
+    // An entry of the fork that its `boot` does not name as it is.
+    let railing = w.dir.join("entries/eden.railing.json");
+    let text = std::fs::read_to_string(&railing).unwrap();
+    let changed = text.replacen("never leaned on.", "never leaned on, changed.", 1);
+    assert_ne!(changed, text);
+    std::fs::write(&railing, changed).unwrap();
+    let s = serve_args(&w, &d.join("s"), None, &[], &[]);
+    s.line("worldd serve: served-fork-support-mismatch: ", 300);
     drop(s);
     let _ = std::fs::remove_dir_all(&d);
 }

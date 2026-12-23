@@ -1,6 +1,6 @@
 {
  "format": "souls-form-cases/1",
- "about": "eden:ash_bucket (from #1761): a portable bucket for up to four measures of ash, taken with a hand free; what it holds goes with it.",
+ "about": "eden:ash_bucket (from #1761): a portable bucket for up to four measures of ash, taken with a hand free; what it holds goes with it. Held, it is emptied (empty).",
  "cases": [
   {
    "name": "take_every_need_met",
@@ -69,6 +69,118 @@
     "detail": {},
     "fix": {
      "step": "put"
+    }
+   }
+  },
+  {
+   "name": "empty_every_need_met",
+   "act": {
+    "this": "a1",
+    "form": "empty"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "a1": {
+      "kind": "eden:ash_bucket",
+      "fields": {
+       "ash": 4
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "a1",
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "yes"
+   }
+  },
+  {
+   "name": "empty_not_held",
+   "act": {
+    "this": "a1",
+    "form": "empty"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "a1": {
+      "kind": "eden:ash_bucket",
+      "fields": {
+       "ash": 4
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": null,
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "not_held",
+    "need": 0,
+    "fix": {
+     "step": "take",
+     "thing": "a1"
+    }
+   }
+  },
+  {
+   "name": "empty_already_empty",
+   "act": {
+    "this": "a1",
+    "form": "empty"
+   },
+   "state": {
+    "actor": "b1",
+    "nodes": {
+     "a1": {
+      "kind": "eden:ash_bucket",
+      "fields": {
+       "ash": 0
+      }
+     },
+     "b1": {
+      "hands": {
+       "left": "a1",
+       "right": null
+      }
+     }
+    }
+   },
+   "asker": {
+    "sees": [
+     "public"
+    ]
+   },
+   "expect": {
+    "verdict": "no",
+    "reason": "field_differs",
+    "need": 1,
+    "detail": {
+     "field": "ash",
+     "found": 0,
+     "wanted": {
+      "at_least": 1
+     },
+     "already": true
     }
    }
   }
