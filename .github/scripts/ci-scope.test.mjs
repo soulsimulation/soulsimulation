@@ -590,7 +590,7 @@ test('ci.yml: a label starts no run; a push replaces the PR\'s older run (F1)', 
   assert.doesNotMatch(ok, /^    name: /m, 'the job is always named ci-ok');
   assert.equal(ok.match(/^    if: (.*)$/m)[1], 'always()');
   assert.match(workflow.match(/^  group: (.*)$/m)[1], /format\('ci-\{0\}', github\.event\.pull_request\.number \|\| inputs\.pr \|\| github\.ref\)/);
-  assert.match(workflow, /cancel-in-progress: \$\{\{ github\.event_name == 'push' \|\| github\.event_name == 'pull_request' \}\}/);
+  assert.match(workflow, /cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/);
   assert.match(job('scope'), /green --repo "\$GITHUB_REPOSITORY" --sha "\$HEAD_SHA" --self/);
 });
 

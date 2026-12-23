@@ -17,18 +17,18 @@ test('readers of main still take an older run\'s marker job as full scope: merge
   assert.ok(gate.includes(`j.name === '${COVERED_JOB}' && j.conclusion === 'success'`), 'release-gate ciEvidence names the marker job');
 });
 
-test('ci.yml: nothing stands in for main\'s full run; pushes run newest only, the daily run in its own uncancelled group', () => {
+test('ci.yml: nothing stands in for main\'s full run; a push run under way finishes and the newest waits, the daily run in its own group', () => {
   const workflow = readFileSync(new URL('../workflows/ci.yml', import.meta.url), 'utf8');
   assert.doesNotMatch(workflow, /\n  merge-group-covered:\n/, 'no marker job: nothing stands in for a full run');
   assert.doesNotMatch(workflow, /ci-main\.mjs --repo/, 'the push asks no one whether it may skip');
   assert.doesNotMatch(workflow, /steps\.queued|outputs\.covered/);
   const ok = workflow.slice(workflow.indexOf('\n  ci-ok:'));
   assert.match(ok, /needs: \[scope, repo, client-moved, qualify, smoke, client-builds, release-bundle, group-check\]/);
-  // push runs share one group and the newest cancels the older: only the newest main commit is tested. The daily full
-  // run has its own group, which nothing cancels (cancel-in-progress is false for schedule).
+  // push runs share one group: the one under way finishes, so that it saves its caches (#9490), and GitHub keeps only the
+  // newest of those waiting. The daily full run has its own group. Only a pull request's push cancels a run.
   assert.match(workflow, /\n  schedule:\n    - cron: '23 6 \* \* \*'\n/);
   assert.equal(workflow.match(/^  group: (.*)$/m)[1], "${{ github.event_name == 'push' && 'ci-main' || github.event_name == 'schedule' && 'ci-daily' || format('ci-{0}', github.event.pull_request.number || inputs.pr || github.ref) }}");
-  assert.equal(workflow.match(/^  cancel-in-progress: (.*)$/m)[1], "${{ github.event_name == 'push' || github.event_name == 'pull_request' }}");
+  assert.equal(workflow.match(/^  cancel-in-progress: (.*)$/m)[1], "${{ github.event_name == 'pull_request' }}");
   assert.ok(workflow.includes('.github/scripts/ci-main.test.mjs'), 'the repo job runs this test');
 });
 

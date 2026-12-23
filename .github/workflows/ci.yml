@@ -14,8 +14,9 @@
 # Pull request and push runs never run the qualify legs ci-scope.mjs marks `heavy: true` (lightOnly): the
 # full battery runs once a day on main (schedule, 06:23 UTC), on a manual run, and before a release in the remote gate,
 # not per change (Gene, 18 Nov: startup mode). A push to main runs the light set its paths pick. Push
-# runs share one concurrency group, `ci-main`, where a newer push cancels an older one still running; the daily run has
-# its own group, `ci-daily`, and is never cancelled (docs/testing.md#ci-window). GitHub creates scheduled runs hours
+# runs share one concurrency group, `ci-main`: the one under way finishes, and of those waiting GitHub keeps the newest
+# (#9490: when each merge cancelled it, 47 of 60 runs were cancelled on 22 Dec and the cargo cache went unsaved); the daily
+# run has its own group, `ci-daily`, and is never cancelled (docs/testing.md#ci-window). GitHub creates scheduled runs hours
 # late under load, and may drop one (#6736: none on 9 Dec, 8 Dec's at 18:47 UTC), so the schedule has two later times
 # as backups; a scheduled run stands down (cancels itself, which tells the merge train nothing) when a full-scope run
 # on main started in the 20 hours before it, so the battery still runs about once a day. After a red one, one more goes
@@ -41,7 +42,7 @@ permissions:
   contents: read
 concurrency:
   group: ${{ github.event_name == 'push' && 'ci-main' || github.event_name == 'schedule' && 'ci-daily' || format('ci-{0}', github.event.pull_request.number || inputs.pr || github.ref) }}
-  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 # tools/assets pull keeps its content-addressed download cache in its default ~/.cache/sim-assets: on a self-hosted
 # runner that persists on the host's disk across jobs; on a GitHub-hosted one, the media cache steps below carry it.
 # #8947: every cargo build here (the v2 legs, decoder, ops-tools, smoke, group-check) keeps line numbers only, not full
