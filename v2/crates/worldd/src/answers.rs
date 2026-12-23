@@ -1294,6 +1294,8 @@ pub struct Config {
     /// Which body classes cannot take each place (#7671, [`crate::place_classes`]), as served: judged again where a
     /// god's edit touches it, and its file written again (#7688).
     pub place_classes: Option<crate::place_classes::Served>,
+    /// The crossings kept open with no room for a whole body (#9127, [`crate::kept_ways`]): made again after an edit.
+    pub kept_ways: Option<crate::kept_ways::List>,
     pub library_words: Arc<BTreeMap<Id, Vec<u8>>>,
     /// Called once at start with the log's durable mark; what it gives is handed each part record as it is appended
     /// (its number and bytes): a view tier's `offer`, so a stream writer follows the world (V1b).
@@ -1645,6 +1647,7 @@ impl Config {
             stocks: Arc::default(),
             no_reach: Arc::default(),
             place_classes: None,
+            kept_ways: None,
             library_words: Arc::default(),
             follow: None,
             rate: None,
@@ -13619,6 +13622,7 @@ pub fn start<S: Storage + 'static>(
                 // A world with births judges a creator's arrival place, from the town's entry (#5006).
                 life.as_ref().map(|_| cfg.main_entry),
                 place_classes,
+                cfg.kept_ways.take(),
                 #[cfg(any(test, debug_assertions))]
                 cfg.part_checked.take(),
                 #[cfg(any(test, debug_assertions))]
@@ -14540,6 +14544,9 @@ fn way_searcher(events: Sender<Event>) -> std::io::Result<Sender<engine::Search>
 /// `fresh_wait` bounds its wait for the bodies at a job's tick: [`FRESH_WAIT`] on a free-running clock, none in
 /// lockstep (S10c).
 ///
+/// With `kept_ways` (#9127), the list of the crossings kept open with no room for a whole body is made again on that town
+/// while no edit waits, after each that changed it.
+///
 /// With `arrive` (a world with births; in it, the town's entry when one is known), a set of the world's arrival naming a
 /// place Souls born at could not walk away from is refused by name (#5006, [`arrival_stands`]).
 #[allow(clippy::too_many_arguments)]
@@ -14554,6 +14561,7 @@ fn edit_checker(
     fresh_wait: Option<Duration>,
     arrive: Option<Option<(Id, Vec3)>>,
     mut place_classes: Option<crate::place_classes::Served>,
+    mut kept_ways: Option<crate::kept_ways::List>,
     #[cfg(any(test, debug_assertions))] part_checked: Option<PartCheckHook>,
     #[cfg(any(test, debug_assertions))] places_judged: Option<PlacesJudgedHook>,
 ) -> R<Sender<(u64, CheckJob)>> {
@@ -14694,6 +14702,26 @@ fn edit_checker(
                         }
                         #[cfg(not(debug_assertions))]
                         let _ = own;
+                        // #9127: once no edit waits, never in an edit's own time. It only tells: a panic ends the
+                        // telling, not the thread.
+                        if let Some(list) = kept_ways.as_mut()
+                            && let Some(own) = town.if_changed()
+                        {
+                            let said = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                list.renew(own)
+                            }));
+                            match said {
+                                Ok(line) => line.iter().for_each(|l| eprintln!("{l}")),
+                                Err(_) => {
+                                    town.reset();
+                                    kept_ways = None;
+                                    eprintln!(
+                                        "worldd: the list of crossings with no room for a whole body panicked: not \
+                                         made again until the next start"
+                                    );
+                                }
+                            }
+                        }
                         continue;
                     }
                 };
