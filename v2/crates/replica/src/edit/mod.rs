@@ -1433,6 +1433,9 @@ pub struct Unsafe {
     /// #8844: where the body sits in `thing` is not known (its slot has no point anywhere): the refusal says so, and
     /// `node` and `at` are only its pose.
     pub place_unknown: bool,
+    /// #9127: what the edit puts in the only way out that was left it, a stair or a step it leaves no room to pass. None
+    /// for one it shuts in otherwise.
+    pub in_way: Option<Id>,
 }
 
 /// Micrometres as metres to the centimetre.
@@ -1445,6 +1448,11 @@ fn metres(v: i64) -> String {
 impl Unsafe {
     /// The refusal's text: the Soul, the place and a fix.
     pub fn text(&self) -> String {
+        self.text_as(show)
+    }
+
+    /// [`Unsafe::text`], what stands in its way named by `name`.
+    pub fn text_as(&self, name: impl Fn(Id) -> String) -> String {
         let soul = show(self.soul);
         let place = format!(
             "node {} at ({}, {}) m",
@@ -1452,6 +1460,13 @@ impl Unsafe {
             metres(self.at.x),
             metres(self.at.z)
         );
+        if let (CUTS_OFF, Some(t)) = (self.name, self.in_way) {
+            let t = name(t);
+            return format!(
+                "{t} would stand in the only way out for Soul {soul}, on {place}: a stair or step it leaves no room \
+                 to pass; fix: put {t} clear of that stair or step, or make the edit once the Soul has left"
+            );
+        }
         match (self.name, self.thing) {
             (IN_USE, Some((t, how))) => {
                 let t = show(t);
