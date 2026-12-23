@@ -1706,7 +1706,10 @@ fn i9480_a_finished_roll_is_taken_off_the_board_and_the_next_is_made() {
     w.run.stop();
     assert_eq!(parent(&now, roll).0, Some(w2()), "the first is in its hand");
     let left = rolls(&now);
-    assert!(left.len() == 1 && left[0] != roll, "its own is on the board: {left:?}");
+    assert!(
+        left.len() == 1 && left[0] != roll,
+        "its own is on the board: {left:?}"
+    );
 }
 
 /// A world with a locker beside the first walker (owned by its Soul when `owned`) holding a tray on its shelf, and
