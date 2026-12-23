@@ -16,9 +16,9 @@ jobs:
         run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update 2>&1 | tail -1
       - name: What the loads cost the clock in a release build
         run: |
-          export CARGO_TARGET_DIR="$RUNNER_TEMP/target"; mkdir -p "$RUNNER_TEMP/cost"; cd v2
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/target" CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true; mkdir -p "$RUNNER_TEMP/cost"; cd v2
           cargo test --release --locked -p worldd --test landing_stranger --no-run 2>&1 | tail -30 | tee "$RUNNER_TEMP/b.txt"
-          bin="$(sed -n 's/.*(\([^)]*landing_stranger[^)]*\)).*/\1/p' "$RUNNER_TEMP/b.txt" | tail -1)"; bin="$CARGO_TARGET_DIR/release/deps/$(basename "$bin")"; test -x "$bin"; cd crates/worldd
+          bin="$(sed -n 's/.*(\([^)]*landing_stranger[^)]*\)).*/\1/p' "$RUNNER_TEMP/b.txt" | tail -1)"; bin="$PWD/$bin"; test -x "$bin"; cd crates/worldd
           BRAIN_MODE=fake SERVED_ECHO=1 SOULS_TEST_SCRATCH="$RUNNER_TEMP/cost" timeout 1500 "$bin" --exact trial_what_fifty_loads_cost --ignored --nocapture --test-threads 1 >"$RUNNER_TEMP/cost.txt" 2>&1 || true
           grep -a "TRIAL arm\|test result\|panicked" "$RUNNER_TEMP/cost.txt" | cut -c1-420
           for w in true false; do echo "searched $w: $(grep -a "TRIAL look" "$RUNNER_TEMP/cost.txt" | grep "searched $w" | awk '{print $3}' | sort -n | awk '{a[NR]=$1} END {print NR, "median", a[int((NR+1)/2)], "max", a[NR], "min", a[1]}')"; done
