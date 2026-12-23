@@ -1174,6 +1174,10 @@ pub struct Engine {
     probes: BTreeMap<Id, Vec<Probe>>,
     /// The carries kept as no ground below or beside their load is clear (#7270, #7353), said once.
     no_ground: BTreeSet<Id>,
+    /// #9586: the places a kept load's present pass over them has found refused, by crew ([`Engine::down_beside`]):
+    /// straight down (None) and those beside. Each stays refused until the pass is over, however slowly the answers
+    /// come, so a pass always ends: with a place that takes the load, or with every place refused.
+    pass_refused: BTreeMap<Id, BTreeMap<Option<[i64; 2]>, Vec<replica::edit::Unsafe>>>,
     /// Whether the open ground's fixed geometry was read once since the start (#9440).
     ground_read: bool,
     /// Whether a checker judges landings off the clock (#7353): with none (an engine driven without one), a load goes
@@ -4044,6 +4048,7 @@ impl Engine {
             landing_waits: BTreeMap::new(),
             probes: BTreeMap::new(),
             no_ground: BTreeSet::new(),
+            pass_refused: BTreeMap::new(),
             ground_read: false,
             judges: false,
             unjudged: BTreeMap::new(),
@@ -5253,8 +5258,20 @@ impl Engine {
                 // judged and none takes the load, the leave goes through as before, with its reason written.
                 let owed = self.landing_owed(c, &tree, activity, a.body, None, now);
                 if owed == lowering::Owed::Soon {
+                    let (said, before) = (
+                        self.activities.stream.len(),
+                        self.waiting_said.get(&activity).cloned(),
+                    );
                     self.say_owed(&mut tree, activity, now);
-                    self.keep_parked_leave(&mut tree, request, a, now)?;
+                    // Not kept, nothing of it is said.
+                    if let Err(r) = self.keep_parked_leave(&mut tree, request, a, now) {
+                        self.activities.stream.truncate(said);
+                        match before {
+                            Some(b) => self.waiting_said.insert(activity, b),
+                            None => self.waiting_said.remove(&activity),
+                        };
+                        return Err(r);
+                    }
                     self.leave_waits.insert(a.id, request);
                     self.collect(Some((a.id, a.soul)));
                     return Ok(());
@@ -7356,6 +7373,12 @@ impl Engine {
         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();
         let mut occupied = None;
         for place in places {
+            // #9586: refused earlier in this pass. An answer is kept one second only ([`PROBE_KEPT`]), so with slow
+            // answers a pass that asked it again would never come to its end.
+            if let Some(v) = self.pass_refused.get(&activity).and_then(|p| p.get(&place)) {
+                refused.extend(v.iter().cloned());
+                continue;
+            }
             carry.aside = place;
             carry.bend = place.and_then(|d| bends.get(&d).copied());
             if checked_offset && place.is_some() {
@@ -7382,6 +7405,7 @@ impl Engine {
             match judged {
                 Err(_) if carry.bend.is_some() => continue,
                 Ok(Judged::Clear) | Err(_) => {
+                    self.pass_refused.remove(&activity);
                     if let Some(d) = place {
                         self.say_waiting(
                             tree,
@@ -7402,9 +7426,15 @@ impl Engine {
                     self.kept.insert(activity, (why, here));
                     return None;
                 }
-                Ok(Judged::Refused(v)) => refused.extend(v),
+                Ok(Judged::Refused(v)) => {
+                    let pass = self.pass_refused.entry(activity).or_default();
+                    pass.insert(place, v.clone());
+                    refused.extend(v);
+                }
             }
         }
+        // Every place was refused: the pass is over, and the next one asks each anew.
+        self.pass_refused.remove(&activity);
         carry.aside = None;
         carry.bend = None;
         if self.no_ground.insert(activity) {
@@ -9036,6 +9066,7 @@ impl Engine {
             self.kept.retain(|a, _| carries.contains_key(a));
             self.waiting_said.retain(|a, _| carries.contains_key(a));
             self.no_ground.retain(|a| carries.contains_key(a));
+            self.pass_refused.retain(|a, _| carries.contains_key(a));
             self.slow.retain(|a, _| carries.contains_key(a));
             self.unjudged.retain(|a, _| carries.contains_key(a));
             self.refused.retain(|a| carries.contains_key(a));
