@@ -37,6 +37,8 @@ fn count(spawners: usize) -> (u32, u32) {
 fn zz_spawn() {
     for n in [0, 1, 4] {
         let (opened, refused) = count(n);
-        println!("TALLY {n} threads starting children: {opened} opened, {refused} refused log-locked");
+        println!(
+            "TALLY {n} threads starting children: {opened} opened, {refused} refused log-locked"
+        );
     }
 }
