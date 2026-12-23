@@ -188,8 +188,8 @@ fn main() {
         match d.rehearse(&build, &mut probe) {
             Ok(r) => {
                 println!(
-                    "{:>7} ms  rehearsed on {}: {} records copied, {} recorded intents fed, {} named ends \
-                     ({} receipts, refused {:?}); served log kept: {}",
+                    "{:>7} ms  rehearsed on {} (removed since): {} records copied, {} recorded intents fed, {} named \
+                     ends ({} receipts, refused {:?}); served log kept: {}",
                     t0.elapsed().as_millis(),
                     r.scratch.display(),
                     r.copied,
