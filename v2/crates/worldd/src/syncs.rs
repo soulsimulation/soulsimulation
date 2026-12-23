@@ -22,7 +22,8 @@
 //!   `FOLLOW_AGAIN_MS`, soul's `src/daemon/daemon.mjs`), and that follow sees the change.
 //! - **What it works out for a Soul goes when the Soul has gone** (#10015): each Soul's redaction (its own hashes and
 //!   records of what is kept from it) is held while the gateway says its client is here, and [`KEPT_FOR`] after it was
-//!   last here or last asked. Every answer is read through [`Withheld`], which is only made with the asker's redaction:
+//!   last here or last asked. The gateway's own question about a Soul ([`wire::BODIES`], asked for a day after it was
+//!   here) is not the Soul's: one gone has its redaction made for that answer and let go with it. Every answer is read through [`Withheld`], which is only made with the asker's redaction:
 //!   one let go is made again first, whatever is asked, and an ask it cannot be made for is refused.
 //!
 //! Requests reach it from the [`crate::answers::Door`] directly, so they never wait in the clock thread's queue.
@@ -72,8 +73,8 @@ pub(crate) enum ToSync {
     Held(Sender<usize>),
 }
 
-/// Whose redactions may go: whose clients are here, by the gateway's word, and when each Soul with one was last here
-/// or last asked.
+/// Whose redactions are held: whose clients are here, by the gateway's word, and which Souls left or asked within
+/// [`KEPT_FOR`].
 #[derive(Default)]
 struct Clients {
     /// Whether a gateway has named every Soul here since the start: until then nobody is known to have gone.
@@ -96,32 +97,26 @@ impl Clients {
                 .collect()
         };
         self.here.extend(here);
-        for soul in left {
-            if let Some(at) = self.last.get_mut(&soul) {
-                *at = now;
-            }
-        }
+        self.last.extend(left.into_iter().map(|soul| (soul, now)));
     }
 
-    fn asked(&mut self, asker: Option<Actor>, now: Instant) {
-        if let Some(Actor::Soul(soul)) = asker {
+    /// An ask, which counts unless it is the gateway's own question ([`wire::BODIES`]): no client can ask that. (An older
+    /// gateway reads the whole world for the same answer, by asks that look like the Soul's and hold its redaction.)
+    fn asked(&mut self, ask: &BTreeMap<u64, Value>, now: Instant) {
+        if let Some(Actor::Soul(soul)) = ask.get(&wire::ACTOR).and_then(actor_of_key)
+            && !ask.contains_key(&wire::BODIES)
+        {
             self.last.insert(soul, now);
         }
     }
 
-    /// The Souls gone [`KEPT_FOR`], each given once.
-    fn gone(&mut self, now: Instant) -> Vec<Id> {
-        if !self.known {
-            return Vec::new();
+    /// Lets go of every redaction but those of the Souls here or lately here or asking.
+    fn let_go(&mut self, withhold: &mut Withhold, now: Instant) {
+        (self.last).retain(|_, at| now.duration_since(*at) < KEPT_FOR);
+        if self.known {
+            withhold.keep(|soul| self.last.contains_key(soul) || self.here.contains(soul));
         }
-        let gone: Vec<Id> = (self.last.iter())
-            .filter(|(s, at)| !self.here.contains(*s) && now.duration_since(**at) >= KEPT_FOR)
-            .map(|(s, _)| *s)
-            .collect();
-        for soul in &gone {
-            self.last.remove(soul);
-        }
-        gone
+        measures::SYNCS.redactions(withhold.held(), withhold.left_out().len());
     }
 }
 
@@ -198,15 +193,10 @@ pub(crate) fn start(
             match &r {
                 ToSync::Presence(word) => clients.told(word, now),
                 // Before any is let go: never one whose Soul is asking.
-                ToSync::Ask(ask, _) => {
-                    clients.asked(ask.get(&wire::ACTOR).and_then(actor_of_key), now);
-                }
+                ToSync::Ask(ask, _) => clients.asked(ask, now),
                 _ => {}
             }
-            for soul in clients.gone(now) {
-                withhold.let_go(soul);
-            }
-            measures::SYNCS.redactions(withhold.held(), withhold.left_out().len());
+            clients.let_go(&mut withhold, now);
             match r {
                 ToSync::Parts(_) | ToSync::Presence(_) => {}
                 #[cfg(test)]
@@ -246,7 +236,7 @@ pub(crate) fn start(
                             Err(e) => eprintln!("worldd: the sync copy was not sealed: {e}"),
                         }
                     }
-                    let now = Version {
+                    let at = Version {
                         lineage,
                         zone,
                         epoch,
@@ -264,11 +254,12 @@ pub(crate) fn start(
                     // after it.
                     let src = Withheld::of(&mut withhold, served, version, asker, fresh);
                     let mut a = match src {
-                        Ok(mut src) if ask.contains_key(&wire::BODIES) => bodies(&mut src, now),
-                        Ok(mut src) => sync::answer(&mut src, &[place], &ask, now),
+                        Ok(mut src) if ask.contains_key(&wire::BODIES) => bodies(&mut src, at),
+                        Ok(mut src) => sync::answer(&mut src, &[place], &ask, at),
                         Err(e) => refused(&e),
                     };
-                    measures::SYNCS.redactions(withhold.held(), withhold.left_out().len());
+                    // One made only for the gateway's question goes with its answer.
+                    clients.let_go(&mut withhold, now);
                     if matches!(a.get(&wire::REFUSED), Some(Value::Text(t)) if t.as_str() == "sync-unknown-hash")
                     {
                         measures::SYNCS.unknown_hash();
@@ -747,7 +738,9 @@ mod tests {
             assert!(!before.contains_key(&wire::REFUSED), "{what}: {before:?}");
             soul.go();
             assert_eq!(soul.ask(ask.clone()), before, "{what}, once let go");
-            assert_eq!(soul.held(), 1, "{what}: made again");
+            // For the gateway's own question it was made for that answer alone.
+            let kept = usize::from(what != "the bodies");
+            assert_eq!(soul.held(), kept, "{what}: made again");
             // At the moment it would go: the ask itself is the first the thread hears then.
             soul.present(false);
             soul.pass(KEPT_FOR);
@@ -796,6 +789,42 @@ mod tests {
         assert_eq!(soul.held(), 1, "it asked a moment ago");
         soul.pass(Duration::from_secs(1));
         assert_eq!(soul.held(), 0, "gone");
+    }
+
+    /// #10015: for a day after a Soul was here the gateway goes on asking whose body is its ([`wire::BODIES`]). That is
+    /// not the Soul asking: it neither holds the redaction nor leaves one behind, however many Souls have gone.
+    #[test]
+    fn the_gateways_question_holds_no_redaction_of_a_soul_that_has_gone() {
+        let (tree, sealed, closed, ..) = keeping();
+        let mut kept = Records::default();
+        kept.keep(&sealed);
+        let mut soul = Asks::of(tree, kept, closed);
+        let question = || (wire::BODIES, Value::Uint(1));
+        soul.ask(question());
+        assert_eq!(soul.held(), 1, "no gateway has said who is here");
+        soul.present(false);
+        assert_eq!(soul.held(), 0, "never here, and never asked itself");
+        // Asked about all the time it is here, and all the time after it left.
+        soul.present(true);
+        let told = soul.ask(question());
+        for here in [true, false] {
+            soul.present(here);
+            for minute in 1..=10 {
+                soul.pass(KEPT_FOR / 5);
+                assert_eq!(soul.ask(question()), told, "here {here}, minute {minute}");
+                let held = usize::from(here || minute < 5);
+                assert_eq!(soul.held(), held, "here {here}, minute {minute}");
+            }
+        }
+        // Its own ask holds it, whatever the gateway asks after.
+        soul.hashes();
+        soul.ask(question());
+        assert_eq!(soul.held(), 1, "it asked a moment ago");
+        for n in 2..10 {
+            soul.soul = Id::new(Scope([9; 16]), n).unwrap();
+            assert!(!soul.ask(question()).contains_key(&wire::REFUSED));
+            assert_eq!(soul.held(), 1, "the first's alone, none of Soul {n}");
+        }
     }
 
     /// #10015: a Soul whose redaction cannot be made is told nothing, whatever it asks, and is answered once it can be.
