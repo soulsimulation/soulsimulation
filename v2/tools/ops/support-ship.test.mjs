@@ -357,8 +357,10 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     const checked = m.ship(['--check']), all = `supports kept: 1, ${sealed.length} bytes`;
     assert.match(checked.of(asleep), new RegExp(`^fits \\S+: \\(made from pond-village; asleep; its folder is gone; the bucket's copy is whole; its log to record \\d+; the folder has none to compare; its supports kept: 1, ${sealed.length} bytes\\)$`));
     assert.ok(checked.stdout.includes(`: 1; ${all}; `), 'and how many there are in all, and how large');
-    // Only counted: a bucket that does not let them be read makes no world `unread`, and a release does not ask.
+    // Only counted: a bucket that does not let them be read makes no world `unread`, and a release does not ask. Here the
+    // read of one's size fails; a list that fails is caught in the same place.
     chmodSync(dirname(join(m.backup, placed)), 0o400);
+    assert.throws(() => statSync(join(m.backup, placed)), /EACCES/, 'planted (not as root)');
     const release = m.ship(['--in-release', '--check', '--world', asleep]), blind = m.ship(['--check', '--world', asleep]);
     chmodSync(dirname(join(m.backup, placed)), 0o755);
     console.log(`its supports cannot be read: ${release.stdout}${blind.stdout}`);
