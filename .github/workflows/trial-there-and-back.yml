@@ -20,12 +20,19 @@ jobs:
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
           rustup toolchain install "$channel" --profile minimal --no-self-update
       - name: The older build, when an earlier run kept it
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/old/v2/target/release/worldd
           key: trial-there-and-back-worldd-v0.197
       - name: There and back
         run: bash v2/tools/ops/tests/there-and-back.sh "$RUNNER_TEMP/old" /tmp/tb
+      - name: Keep the older build for a next run
+        if: always()
+        continue-on-error: true
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/old/v2/target/release/worldd
+          key: trial-there-and-back-worldd-v0.197
       - name: What the worlds left
         if: always()
         run: |

@@ -196,6 +196,8 @@ struct Place {
     stand_in: StandIn,
     old: String,
     new: String,
+    /// Each moment the archive is asked for: its stage, its world time and what stood in public.
+    moments: Vec<(String, i64, BTreeMap<String, String>)>,
     no: Vec<String>,
 }
 
@@ -282,6 +284,7 @@ impl Place {
             stand_in: StandIn::start(100).expect("the store"),
             old,
             new,
+            moments: Vec::new(),
             no: Vec::new(),
         };
         let old = p.old.clone();
@@ -407,6 +410,10 @@ impl Place {
 
     /// The world as its log leaves it, each part applied after the one before.
     fn state(&self) -> State {
+        self.copy(&logged(&self.w)).tree().to_state()
+    }
+
+    fn copy(&self, parts: &[replica::effects::Part]) -> replica::apply::Replica {
         fn find(dir: &Path, name: &str) -> Option<PathBuf> {
             std::fs::read_dir(dir).ok()?.find_map(|e| {
                 let p = e.ok()?.path();
@@ -416,14 +423,6 @@ impl Place {
                 }
             })
         }
-        self.copy_with(find).tree().to_state()
-    }
-
-    fn copy_with(
-        &self,
-        find: fn(&Path, &str) -> Option<PathBuf>,
-    ) -> replica::apply::Replica {
-        let parts = logged(&self.w);
         let header = to_hex(&parts[0].header);
         let file = find(&self.w.dir.join("views"), &header).expect("the served header");
         let header = replica::effects::Header::read(&std::fs::read(file).unwrap()).unwrap();
@@ -432,6 +431,23 @@ impl Place {
             copy.apply(part).expect("the log goes on");
         }
         copy
+    }
+
+    /// What of `state` the archive is compared by: the things that stand in public, where each is and its state.
+    fn public(&self, state: &State) -> BTreeMap<String, String> {
+        let names = self.nodes.iter().filter(|(k, _)| {
+            ["crate_", "chest_", "piste", "quiz"].iter().any(|p| k.starts_with(p))
+        });
+        names
+            .map(|(k, id)| {
+                let n = state.nodes.get(id);
+                let of = n.map(|n| {
+                    let set: Vec<_> = n.fields.range(28..40).collect();
+                    (n.parent, n.slot, n.place.clone(), format!("{set:?}"))
+                });
+                (k.clone(), format!("{of:?}"))
+            })
+            .collect()
     }
 
     fn body(&self, soul: usize) -> Option<Id> {
@@ -594,10 +610,15 @@ impl Place {
     }
 
     /// Whether everything of `before` stands where it stood; every difference is printed.
-    fn compare(&mut self, stage: &str, before: &Seen) {
+    /// `hands`: loads a crew holds and their crews, which a restart sets down; asked about by themselves.
+    fn compare(&mut self, stage: &str, before: &Seen, hands: &[Id]) {
         let after = self.seen();
         let (mut moved, mut changed) = (Vec::new(), Vec::new());
         for (id, b) in &before.state.nodes {
+            if hands.contains(id) {
+                println!("  in hands: {} -> {:?}", self.name_of(*id), after.state.nodes.get(id).map(|n| (n.parent, n.slot, &n.place)));
+                continue;
+            }
             let name = format!("{} ({})", self.name_of(*id), b.kind.as_str());
             let Some(a) = after.state.nodes.get(id) else {
                 moved.push(format!("{name} is gone"));
@@ -626,7 +647,7 @@ impl Place {
             }
         }
         for (id, l) in before.state.links.iter() {
-            if after.state.links.get(id) != Some(l) {
+            if after.state.links.get(id) != Some(l) && !l.ends.iter().any(|e| hands.contains(e)) {
                 let ends = l.ends.map(|e| self.name_of(e));
                 moved.push(format!("link {} {ends:?} is gone", l.ty.as_str()));
             }
@@ -669,30 +690,87 @@ impl Place {
         );
     }
 
-    /// What the store holds of the world's history, and what the world says of its health.
-    fn history(&mut self, stage: &str, before: usize) -> usize {
-        let held = |p: &Place| {
-            let paths = p.stand_in.paths();
-            (paths.iter().filter(|k| k.contains("/h/")).count(), paths.len())
-        };
-        let until = Instant::now() + Duration::from_secs(60);
-        while held(self).0 <= before && Instant::now() < until {
-            std::thread::sleep(Duration::from_secs(1));
+    /// Whether the store's archive holds the world as it is now, and as it was at every moment asked before; and what
+    /// the world says of its health.
+    fn history(&mut self, stage: &str) {
+        let parts = logged(&self.w);
+        let copy = self.copy(&parts);
+        let at = parts
+            .iter()
+            .flat_map(|p| p.effects.iter().map(|e| e.envelope.at))
+            .max()
+            .unwrap();
+        self.moments
+            .push((stage.into(), at, self.public(&copy.tree().to_state())));
+        let store = directoryd::directory::s3::S3::from_url(&self.stand_in.url("souls"), |k| {
+            if k == "AWS_ACCESS_KEY_ID" { KEY_ID.into() } else { String::new() }
+        })
+        .unwrap();
+        let prefix = format!("h/{}/{}/", self.name, to_hex(&self.w.root.scope().0));
+        for (when, at, stood) in self.moments.clone() {
+            let until = Instant::now() + Duration::from_secs(90);
+            let differs = loop {
+                let differs = match archive::seek(&store, &prefix, copy.header(), at) {
+                    Ok(got) => {
+                        let got = self.public(&got.state);
+                        let off = stood.iter().filter(|(k, v)| got.get(*k) != Some(v));
+                        off.map(|(k, v)| format!("{k}: {v} archived as {:?}", got.get(k)))
+                            .collect::<Vec<_>>()
+                    }
+                    Err(e) => vec![format!("{}: {}", e.name, e.detail)],
+                };
+                if differs.is_empty() || Instant::now() > until {
+                    break differs;
+                }
+                std::thread::sleep(Duration::from_secs(2));
+            };
+            self.ask(
+                &format!("{stage}: the archive holds the world of \"{when}\""),
+                differs.is_empty(),
+                differs,
+            );
         }
-        let now = held(self);
-        self.ask(
-            &format!("{stage}: the archive goes on"),
-            now.0 > before,
-            (before, now),
-        );
         let health = std::fs::read_to_string(self.w.dir.join("health.json")).unwrap_or_default();
         println!("  health: {}", health.replace('\n', " "));
-        let files: Vec<_> = std::fs::read_dir(&self.w.dir)
-            .unwrap()
-            .filter_map(|e| Some(e.ok()?.file_name().to_string_lossy().into_owned()))
-            .collect();
-        println!("  folder: {files:?}");
-        now.0
+    }
+
+    /// Whether the thing `name` lies on the ground within `secs`, and how long it took.
+    fn down(&self, name: &str, secs: u64) -> Option<Duration> {
+        let began = Instant::now();
+        loop {
+            let (on, _, high) = self.put(name);
+            if on == Some(self.w.ground) && high.unwrap_or(0) < 100_000 {
+                return Some(began.elapsed());
+            }
+            if began.elapsed() > Duration::from_secs(secs) {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    /// What a restart leaves of a load that a crew holds: the world sets it down, the crew stays a crew, lifts it again
+    /// and carries it on.
+    fn holds_on(&mut self, stage: &str, front: usize, crew: Id, name: &str) {
+        let down = self.down(name, 30);
+        self.ask(
+            &format!("{stage}: the load its crew held is set down by the world"),
+            down.is_some(),
+            (down, self.put(name)),
+        );
+        let state = self.state();
+        let members = state.links.values();
+        let members = members.filter(|l| l.ty.as_str() == "souls:member" && l.ends.contains(&crew));
+        let members = members.count();
+        self.ask(&format!("{stage}: the crew is still two"), members == 2, members);
+        let got = self.lift_again(front, crew, name);
+        self.ask(&format!("{stage}: it lifts its load again"), got.kind == 1, &got);
+        let got = self.carry(front, 1000);
+        self.ask(
+            &format!("{stage}: and carries it on"),
+            got.kind == 1 && self.put(name).0 == Some(crew),
+            &got,
+        );
     }
 
     fn done(self) {
@@ -904,7 +982,7 @@ fn a_world_goes_to_the_new_build_back_and_forward_again() {
     let before = p.seen();
     let ok = p.forward();
     p.ask("1 new: it starts", ok, "deploy");
-    p.compare("1 new", &before);
+    p.compare("1 new", &before, &[]);
 
     // A load held by a crew, a load left in the air, a leave that waits; two games under way; two chests.
     p.fill("1 new", 8, 1, 1, true);
@@ -949,7 +1027,7 @@ fn a_world_goes_to_the_new_build_back_and_forward_again() {
     p.walk(7, [C[0] + 2000, C[1]]);
     let got = p.walk(7, [C[0] + 4000, C[1]]);
     p.ask("1 new: a Soul stands under the next load", got.kind == 1, &got);
-    let archived = p.history("1 new", 0);
+    p.history("1 new");
     for soul in [5, 6] {
         p.hands[soul].send("activity:leave", crew_c, BTreeMap::new());
     }
@@ -965,33 +1043,25 @@ fn a_world_goes_to_the_new_build_back_and_forward_again() {
     let before = p.seen();
     let ok = p.back();
     p.ask("2 old: it starts", ok, "deploy rollback");
-    p.compare("2 old", &before);
+    let hands = [p.nodes["crate_a"], crew_a, p.nodes["crate_c"], crew_c];
+    p.compare("2 old", &before, &hands);
     p.walk_and_talk("2 old", 11, TALK);
-    let got = p.carry(0, 1000);
+    p.holds_on("2 old", 0, crew_a, "crate_a");
+    let down = p.down("crate_c", 30);
+    let gone = !p.state().nodes.contains_key(&crew_c);
     p.ask(
-        "2 old: the crew carries on",
-        got.kind == 1 && p.put("crate_a").0 == Some(crew_a),
-        &got,
+        "2 old: the two leaves that waited are done and their load is down",
+        down.is_some() && gone,
+        (down, gone, p.put("crate_c")),
     );
-    let got = p.act(1, "carry:set-down", Some(crew_a), BTreeMap::new());
-    p.ask("2 old: and sets its load down", got.kind == 1, &got);
-    std::thread::sleep(Duration::from_secs(3));
-    let got = p.lift_again(0, crew_a, "crate_a");
-    p.ask("2 old: and lifts it again", got.kind == 1, &got);
     for (soul, bytes) in [5, 6].into_iter().zip(asked) {
         p.hands[soul].send_bytes(bytes);
     }
-    let first: Vec<_> = [5, 6].map(|soul| p.end(soul, 15)).into();
-    println!("  2 old: the two leaves sent again, 15 s each: {first:?}");
-    println!("  2 old: their load: {:?}", p.put("crate_c"));
-    p.walk(7, [C[0] + 4000, C[1] + 4000]);
-    let then: Vec<_> = [5, 6].map(|soul| p.end(soul, 15)).into();
-    println!("  2 old: once the Soul under it has gone: {then:?}");
-    let put = p.put("crate_c");
+    let ends: Vec<_> = [5, 6].map(|soul| p.end(soul, 20)).into();
     p.ask(
-        "2 old: the two leaves end and their load is down",
-        put.0 == Some(p.w.ground) && put.2.unwrap_or(0) < 100_000,
-        put,
+        "2 old: each leave sent again is answered as done",
+        ends.iter().flatten().filter(|g| g.kind == 1).count() == 2,
+        &ends,
     );
     let hung = p.put("crate_b");
     p.ask("2 old: the load left in the air is where it was", hung == hangs, hung);
@@ -1012,17 +1082,15 @@ fn a_world_goes_to_the_new_build_back_and_forward_again() {
         got.kind == 1 && score == [1, 1],
         (&got, score),
     );
-    let archived = p.history("2 old", archived);
+    p.history("2 old");
 
     let before = p.seen();
     let ok = p.forward();
     p.ask("3 new: it starts", ok, "deploy");
-    p.compare("3 new", &before);
+    let hands = [p.nodes["crate_a"], crew_a];
+    p.compare("3 new", &before, &hands);
     p.walk_and_talk("3 new", 11, TALK);
-    let got = p.carry(0, 1000);
-    p.ask("3 new: the crew carries on", got.kind == 1, &got);
-    let got = p.act(1, "carry:set-down", Some(crew_a), BTreeMap::new());
-    p.ask("3 new: and sets its load down", got.kind == 1, &got);
+    p.holds_on("3 new", 0, crew_a, "crate_a");
     let hung = p.put("crate_b");
     p.ask("3 new: the load left in the air is where it was", hung == hangs, hung);
     let got = p.on(9, "eden:score_side_a", "piste");
@@ -1039,7 +1107,23 @@ fn a_world_goes_to_the_new_build_back_and_forward_again() {
         &got,
     );
     p.play_chests("3 new", 8, 11, 1, 2);
-    p.history("3 new", archived);
+    p.history("3 new");
+
+    // Beside the switches, the new build only started again: with a Soul under the load left in the air, and without.
+    let new = p.new.clone();
+    for stage in ["4 new again", "5 new again, nobody under the load in the air"] {
+        if stage.starts_with('5') {
+            let got = p.walk(4, [B[0] - 3000, B[1]]);
+            p.ask("the Soul under the load in the air walks out", got.kind == 1, &got);
+        }
+        let before = p.seen();
+        p.switched(|p| {
+            p.pin(&new);
+            true
+        });
+        p.compare(stage, &before, &hands);
+        p.holds_on(stage, 0, crew_a, "crate_a");
+    }
     p.done();
 }
 
@@ -1061,7 +1145,7 @@ fn a_chest_keeps_its_entry_on_the_old_build() {
         p.pin(&old);
         true
     });
-    p.compare("2 old, entry kept", &before);
+    p.compare("2 old, entry kept", &before, &[]);
     p.play_chests("2 old, entry kept", 0, 1, 2, 1);
     let before = p.seen();
     let new = p.new.clone();
@@ -1069,7 +1153,7 @@ fn a_chest_keeps_its_entry_on_the_old_build() {
         p.pin(&new);
         true
     });
-    p.compare("3 new", &before);
+    p.compare("3 new", &before, &[]);
     p.play_chests("3 new", 0, 1, 1, 2);
     p.done();
 }
