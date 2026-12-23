@@ -11,7 +11,7 @@
 // that differ from what git holds. The engine's own source is left out, for the page has none of it.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMain } from '../../../tools/lib/is-main.mjs';
@@ -60,12 +60,14 @@ function build() {
 
 /** What the launcher reads for a world made on the new engine: a binding (tools/world-launcher/v2-switch.mjs writes it, as
  *  on soul.game) whose routes file holds the world. A binding is of an old world's page, which a copy has none of, so it
- *  is of a second name for the same routes, `unlisted`, under which nothing is served. */
+ *  is of a second name for the same routes, `unlisted`, under which nothing is served. The page is the copy's own from
+ *  here on: a later copy of the same checkout builds its own, and this one goes on as it was started. */
 export function bind(dir, client) {
   const file = join(dir, 'routes.json'), routes = JSON.parse(readFileSync(file, 'utf8')), own = Object.values(routes.worlds)[0];
   routes.worlds.unlisted = { ...own, canonical: false };
   writeFileSync(file, JSON.stringify(routes));
   mkdirSync(join(dir, 'page/templates'), { recursive: true });
+  cpSync(join(REPO, 'apps/web/dist'), join(dir, 'page/web'), { recursive: true });
   const r = spawnSync(process.execPath, [join(REPO, 'tools/world-launcher/v2-switch.mjs'), '--binding', join(dir, 'page/binding.json'), '--slug', 'unlisted', '--stream', own.stream,
     '--routes', file, '--client', client, '--static', join(dir, 'page/static'), '--no-unit'], { cwd: REPO, env: { PATH: process.env.PATH, HOME: dir }, encoding: 'utf8' });
   if (r.status !== 0) throw Error(`the page's binding was refused: ${`${r.stdout}${r.stderr}`.trim().slice(-600)}`);

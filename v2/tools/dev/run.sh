@@ -38,7 +38,7 @@
 #           viewer of that world could not read stays out, and so do its Souls, its owners' names and its own name: the
 #           copy is `world-copy-<build>` (export-file.mjs).
 #   --page  with --copy: its address draws the world as soul.game does. The page (`apps/web`) is built from this checkout,
-#           in seconds and 15 MB, again only when something in the checkout changed; it needs `pnpm install` (600 MB)
+#           in seconds and 30 MB, again only when something in the checkout changed; it needs `pnpm install` (600 MB)
 #           and `pnpm assets:pull` (270 MB, no account) first. So a kind whose own shape you changed is drawn changed;
 #           one the page has an older drawing of is not (docs/development.md, "Try an engine change"). One more program,
 #           the page's launcher, on port + 4, ends with the copy (copy-page.mjs, #9856).
@@ -330,9 +330,9 @@ FRONT=$ORIGIN
 if [ -n "$PAGE" ]; then
   FRONT=127.0.0.1:$((PORT + 4))
   node "$V2/tools/dev/copy-page.mjs" bind "$DIR" "$CLIENT" || die "the drawn page has no way to the copy (above)"
-  start page env BRAIN_MODE=fake SOULS_CUTOVER_BINDING="$DIR/page/binding.json" SOULS_V2_DIRECTORY="http://$DIRECTORY" \
+  start page env BRAIN_MODE=fake SIM_PLACE_SHOTS_DRAW=0 SOULS_CUTOVER_BINDING="$DIR/page/binding.json" SOULS_V2_DIRECTORY="http://$DIRECTORY" \
     node "$V2/../tools/world-launcher/launcher.mjs" --port "${FRONT#*:}" --public-origin "$BASE" --data "$DIR/page/launcher" --dev-auth \
-    --no-create-on-new-engine --new-engine-templates "$DIR/page/templates" --range "$((PORT + 5))-$((PORT + 6))" --mars-web "$V2/../mars/viewer/public"
+    --no-create-on-new-engine --new-engine-templates "$DIR/page/templates" --range "$((PORT + 5))-$((PORT + 6))" --web "$DIR/page/web" --mars-web "$V2/../mars/viewer/public"
   until_ready page grep -q '^\[launcher\] http' logs/page.log
 fi
 

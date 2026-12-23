@@ -162,7 +162,7 @@ v2/tools/dev/run.sh --copy pond-village --page
 ```
 
 The copy's address, on the line `page`, then shows the world as soul.game draws it, live, with the test Soul in it.
-The page is built from this checkout, in some seconds and 15 MB, and again only when something in the checkout has
+The page is built from this checkout, in some seconds and 30 MB, and again only when something in the checkout has
 changed (the engine's source aside). It asks nothing of any address but the copy's, and ends with it.
 For a picture before and one after, put `?shot&eye=<x>,<y>,<z>&at=<x>,<y>,<z>` (metres) behind the address: the camera stays there.
 
@@ -224,7 +224,7 @@ or the field, never a value, an id or a path. A copy takes a file of 256 MB and 
   over, the last lines of that program's log are printed first. A build under way when `run.sh` alone is killed goes on
   to its end. Only when `run.sh` and its watcher are killed together, or the power goes, does a `souls-copy.*` folder
   stay in the temporary folder, and possibly its programs.
-- The drawn world page is not served (see above): the address answers a Soul, not a browser.
+- Without `--page` the address answers a Soul, not a browser.
 
 ## Layout
 
