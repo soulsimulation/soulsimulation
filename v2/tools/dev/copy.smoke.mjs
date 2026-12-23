@@ -105,6 +105,15 @@ for (const words of [['god', 'pair'], ['soul', 'pair'], ['soul', 'god', 'pair']]
 }
 console.log('its creator set a bench in it, which its Soul finds');
 const files = mkdtempSync(join(tmpdir(), 'export-')), letter = 'only for the keeper';
+// Two kinds of its creator's own: a thing of one stands in it, the other is only defined.
+const open = (w) => god(w, 'describe').nodes.find((n) => n.kind === 'eden:ground').id;
+for (const name of ['birdbath', 'flowerpot']) {
+  writeFileSync(join(files, 'kit.json'), JSON.stringify({ name, box: [1, 1.2, 1], shapes: [{ kind: 'cyl', at: [0, 0.4, 0], r: 0.18, h: 0.8, material: 'stone' }] }));
+  const defined = god(c, 'define-kit', join(files, 'kit.json'), '--ns', 'garden');
+  assert.ok(defined.ok, JSON.stringify(defined));
+}
+const bath = god(c, 'place', 'garden:birdbath', '--in', open(c), '--at', '-6,0,-8', '--title', 'The old birdbath');
+assert.ok(bath.ok, JSON.stringify(bath));
 // Exported in the middle of things: two Souls talk, one waits for an answer to its offer, two carry a board, and a
 // letter lies in a chest.
 {
@@ -141,6 +150,9 @@ assert.equal(soul(c, 'act', 'life:join', '--wait').phase, 'done');
 const again = soul(c, 'act', 'bank-bench', '--wait');
 assert.equal(again.phase, 'done', JSON.stringify(again).slice(0, 500));
 const second = exported(c, join(files, 'again.souls.json'));
+assert.deepEqual(soul(c, 'find', 'birdbath').found?.map((f) => [f.name, f.kind]), [['The old birdbath', 'garden:birdbath']]);
+const pot = god(c, 'place', 'garden:flowerpot', '--in', open(c), '--at', '-6,0,-11');
+assert.ok(pot.ok, `a kind only defined there is a kind here: ${JSON.stringify(pot)}`);
 assert.deepEqual(kept(second).at, [2000, -1500], 'Souls arrive where the file has it');
 assert.deepEqual(things(second), things(first), 'the copy holds what the file holds, each where it stood');
 assert.deepEqual(kept(second).names, kept(first).names);
