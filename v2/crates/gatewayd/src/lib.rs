@@ -440,6 +440,13 @@ impl Gateway {
         Some(hub.grants.get(&grant.key()).is_some_and(Held::agent))
     }
 
+    /// Whether any live socket is signed in for the grant, its agent's or a page's own.
+    pub(crate) fn signed_in(&self, grant: Grant) -> bool {
+        let hub = self.hub.lock().unwrap_or_else(|e| e.into_inner());
+        let held = hub.grants.get(&grant.key());
+        held.is_some_and(|h| h.sessions.values().any(|l| !l.frames.is_closed()))
+    }
+
     pub fn new(tokens: Tokens, build: Vec<u8>, log: Log) -> Arc<Gateway> {
         Gateway::with_receipts(tokens, build, log, Receipts::off())
     }
