@@ -633,7 +633,7 @@ test('#9658: a thing with its grip on its far side is held beside the forearm, n
       const f = play(tpl, { mode: 'take', hand, ahead: 420, aside: hand === 1 ? -160 : 160, thing: { kind: 'fixture:held@1', grip, box }, lays: { after: 1_800_000, ahead: 420, aside: hand === 1 ? -160 : 160 } }, 5, (x) => {
         const held = [...(x.body as unknown as { heldPictures: Map<string, Map<string, { picture: { object: THREE.Object3D } }>> }).heldPictures.values()].flatMap((m) => [...m.values()])[0]?.picture.object;
         if (!held) return;
-        const arm = (x.body as unknown as { views: Map<string, { arms: Arm[] }> }).views.values().next().value!.arms.find((a) => Math.sign(a.side) === (hand === 1 ? -1 : 1))!, turned = x.root.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(held.getWorldQuaternion(new THREE.Quaternion()));
+        const arm = (x.body as unknown as { views: Map<string, { arms: Arm[] }> }).views.values().next().value!.arms.find((a) => Math.sign(a.side) === (hand === 1 ? 1 : -1))!, turned = x.root.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(held.getWorldQuaternion(new THREE.Quaternion()));
         const wrist = arm.hand.getWorldPosition(new THREE.Vector3()), elbow = arm.lower.getWorldPosition(new THREE.Vector3());
         const inside = Math.max(...Array.from({ length: 21 }, (_, k) => held.worldToLocal(wrist.clone().lerp(elbow, k / 20))).map((p) => -body.distanceToPoint(p) || Math.min(...[p.x - body.min.x, body.max.x - p.x, p.y - body.min.y, body.max.y - p.y, p.z - body.min.z, body.max.z - p.z])));
         seen.push({ ms: x.ms, turn: 2 * Math.atan2(turned.y, turned.w) / DEG, off: held.localToWorld(at.clone()).distanceTo(palm(arm, new THREE.Vector3())), inside });
