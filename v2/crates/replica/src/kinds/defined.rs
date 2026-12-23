@@ -12,7 +12,8 @@
 //! A definition is checked when it is committed ([`read`]), each failure refused by name:
 //!
 //! - `kind.invalid`: not a `souls-entry/1` record the kind loader reads (its numbered kind must load), a section it
-//!   cannot hold, or a number that is not whole;
+//!   cannot hold, a number that is not whole, or a word in a form's effect that the world does not know
+//!   ([`EFFECT_WORDS`], #9535), which it would pass over;
 //! - `kind.too-large`: over [`ENTRY_MOST`] bytes as stored, or `geometry.bounds_mm` or a `geometry.solids_mm` value over
 //!   [`BOUNDS_MOST_MM`];
 //! - `kind.floor-outside`: a record that declares floors, stairs or ladders with no `geometry.bounds_mm`, or a floor
@@ -38,8 +39,7 @@
 //! - `kind.collision`: the same full name is already defined (by a node with other bytes, or already the same);
 //! - `kind.in-use`: removing a kind that placed things still use, or that another definition's form creates (in
 //!   `edit::check`, and again on the live copy in `edit::confirm`);
-//! - `kind.effects`: a form's effect with a word the world does not know ([`EFFECT_WORDS`]), which it would pass over;
-//!   or one the world would refuse every time it ran ([`effects_checked`]): a `create` of a
+//! - `kind.effects`: a form's effect the world would refuse every time it ran ([`effects_checked`]): a `create` of a
 //!   kind the world neither pins nor defines, or into a slot that does not admit it, or of a kind with solids into a
 //!   slot (a made thing is not judged for what it would bury, so only one made into a hand has solids), or forms that
 //!   start each other by timer sooner than [`TIMER_LEAST_US`] in a ring.
@@ -1189,7 +1189,8 @@ pub fn creates(entry: &Json) -> Vec<&str> {
 /// The words the world reads in a form's effect, by its `change` (#9535): **one line for each change, and the one place
 /// a new word is added**, in the pull request that teaches the world to read it. `x.y` is the word `y` of an object `x`
 /// holds, `x[].y` of each object in the list `x`. `change` and `event` belong to every effect ([`ANY_EFFECT_WORDS`]).
-/// The entry check's own lists (`tools/entry/format.mjs`) say which of them go together.
+/// The entry check (`tools/entry/format.mjs`) takes the same words and says which of them go together: both are tested
+/// against `packages/form-rules/cases/words/effects.json`, so a word added on one side alone fails.
 pub const EFFECT_WORDS: [(&str, &[&str]); 8] = [
     ("set", &["field", "field.arg", "to", "to.arg", "by", "rate"]),
     ("reparent", &["what", "what.arg", "into", "into.arg"]),
@@ -1228,7 +1229,7 @@ pub const EFFECT_WORDS: [(&str, &[&str]); 8] = [
 pub const ANY_EFFECT_WORDS: [&str; 2] = ["change", "event"];
 
 /// Every word in the effects of a record's forms (a long form's stages' too) is one the world reads
-/// ([`EFFECT_WORDS`]); any other is `kind.effects`, naming it, where it stands and the words the world knows there
+/// ([`EFFECT_WORDS`]); any other is `kind.invalid`, naming it, where it stands and the words the world knows there
 /// (#9535). The world passes over a word it does not know and runs the effect without it, so a new definition that has
 /// one is refused: it may be a slip, or a word of a newer release than this world's. Only a new definition is asked
 /// ([`effects_checked`]); a record a world already holds is read without this ([`read`]), so that world still starts.
@@ -1253,7 +1254,7 @@ pub fn effect_words_checked(entry: &Json) -> Result<(), Why> {
                     None => "an effect names its change".to_owned(),
                 };
                 return Err((
-                    "kind.effects",
+                    "kind.invalid",
                     format!("{at}.change: {what}; it knows {}", changes.join(", ")),
                 ));
             };
@@ -1303,7 +1304,7 @@ fn words_known(v: &Json, words: &[&str], under: &str, at: &str) -> Result<(), Wh
                 format!("here it knows {}", knows.join(", "))
             };
             return Err((
-                "kind.effects",
+                "kind.invalid",
                 format!("{here}: this world does not know the word \"{word}\"; {knows}"),
             ));
         }
@@ -1323,9 +1324,9 @@ fn words_known(v: &Json, words: &[&str], under: &str, at: &str) -> Result<(), Wh
     Ok(())
 }
 
-/// A new record's forms' effects, refused `kind.effects`: with a word the world does not know
-/// ([`effect_words_checked`]), or that the world would refuse each time they ran (#3697
-/// review): a `create` of a kind `kinds` (the world's, by full name) does not hold, or into a slot of this kind that
+/// A new record's forms' effects: one with a word the world does not know is refused `kind.invalid`
+/// ([`effect_words_checked`]), one that the world would refuse each time it ran `kind.effects` (#3697 review): a
+/// `create` of a kind `kinds` (the world's, by full name) does not hold, or into a slot of this kind that
 /// does not admit it, or of a kind with solids (`solid`, the creator kinds that have them, by full name) into any slot;
 /// and forms that start each other by `timer` in a ring that goes round sooner than
 /// [`TIMER_LEAST_US`]. `kind` is this record's own rules. What depends on a form's arguments is left to the run, which
@@ -1927,7 +1928,7 @@ mod tests {
             let Err((name, why)) = asked(bad) else {
                 panic!("not refused: {bad}")
             };
-            assert_eq!(name, "kind.effects");
+            assert_eq!(name, "kind.invalid");
             assert!(why.starts_with(says), "{why}");
         }
         // A long form's stages are asked too.
@@ -1952,6 +1953,29 @@ mod tests {
         assert!(effect_words_checked(&d.entry).is_err(), "refused when new");
         let kept = stored(&d.full, &d.bytes).expect("found by its full name");
         assert_eq!((&kept.bytes, &kept.entry), (&d.bytes, &d.entry));
+    }
+
+    /// #9535: the words are those the entry check takes: `effects.json` is the one list each side is tested against (the
+    /// check's side: `tools/entry/effect-words.test.mjs`).
+    #[test]
+    fn i9535_the_words_are_the_entry_checks() {
+        let text = include_str!("../../../../../packages/form-rules/cases/words/effects.json");
+        let doc = json::parse(text).unwrap();
+        let listed: BTreeMap<&str, std::collections::BTreeSet<&str>> = doc
+            .get("words")
+            .and_then(Json::obj)
+            .expect("words")
+            .iter()
+            .map(|(change, w)| {
+                let w = w.arr().expect("a list").iter();
+                (change.as_str(), w.filter_map(Json::str).collect())
+            })
+            .collect();
+        let ours: BTreeMap<&str, std::collections::BTreeSet<&str>> = EFFECT_WORDS
+            .iter()
+            .map(|(change, w)| (*change, w.iter().copied().collect()))
+            .collect();
+        assert_eq!(ours, listed);
     }
 
     /// #9535: every entry this repository ships uses only words the world knows in its effects.
