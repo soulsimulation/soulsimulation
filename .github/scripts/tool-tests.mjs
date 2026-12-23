@@ -16,7 +16,7 @@ import { BY_HAND } from './tests-not-run.mjs';
 
 /** The folders whose test files, at any depth, the soul-tools job runs. A change to one picks the job (ci-scope.mjs). */
 export const TOOL_DIRS = ['scripts', 'tools/bench', 'tools/camera-reel', 'tools/cdn', 'tools/coordinator', 'tools/docs', 'tools/launch-video', 'tools/lib',
-  'tools/mars-fidelity', 'tools/mesh-floors', 'tools/proof', 'tools/recording-meta', 'tools/score', 'tools/speed', 'tools/test-harness', 'v2/tools/bench/stage2a',
+  'tools/mars-fidelity', 'tools/mesh-floors', 'tools/proof', 'tools/recording-meta', 'tools/score', 'tools/speed', 'tools/test-harness', 'v2/tools/bench/late-parts', 'v2/tools/bench/stage2a',
   'v2/tools/creator-eval', 'worlds/patches'];
 /** Single files that run beside them. */
 const TOOL_FILES = ['.github/scripts/capacity-qualify.test.mjs', '.github/scripts/test-legs.test.mjs', '.github/scripts/timed-run.test.mjs'];

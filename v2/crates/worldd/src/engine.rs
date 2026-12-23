@@ -63,6 +63,7 @@ use sim::moves::{Moves, Reach};
 use sim::slots::Slots;
 use sim::timers::DueList;
 
+mod asked_way;
 mod carrier_way;
 mod carry_room;
 mod contact;
@@ -1051,6 +1052,7 @@ pub struct Engine {
     rerun: Vec<Act>,
     /// Leaves taken that wait while bodies outside the crew stand where the carry they break off would set its load
     /// down (#7250), by intent: the crew.
+    departures: steps::Departures,
     leave_waits: BTreeMap<Id, Id>,
     /// #6034: each crew's way with room for its part, those asked since the last call to [`Engine::routes_asked`], how
     /// many were ever asked, and whether nobody searches them (the way thread is gone).
@@ -3935,6 +3937,7 @@ impl Engine {
             finishing_holds: BTreeMap::new(),
             stance_face: BTreeMap::new(),
             held: BTreeMap::new(),
+            departures: steps::Departures::default(),
             leave_waits: BTreeMap::new(),
             routes: BTreeMap::new(),
             routes_asked: Vec::new(),
@@ -5121,6 +5124,15 @@ impl Engine {
                         self.activities.stream.len(),
                         self.waiting_said.get(&activity).cloned(),
                     );
+                    // The crew announces an unchanged blocker only once.
+                    // A fresh request still needs a current explanation,
+                    // without repeating identities or changing a stored wait.
+                    if before.as_ref() == Some(&in_way)
+                        && !self.kept_leaves.contains(&a.id)
+                        && self.required_leave(&tree, activity, a)
+                    {
+                        self.say_obstructed_leave(&mut tree, activity, now)?;
+                    }
                     self.say_waiting(
                         &mut tree,
                         (activity, load),
@@ -5129,6 +5141,7 @@ impl Engine {
                         in_way,
                         w,
                     );
+                    let explained = self.activities.stream.len() > said;
                     // Not kept, nothing of it is said.
                     if let Err(r) = self.keep_parked_leave(&mut tree, request, a, now) {
                         self.activities.stream.truncate(said);
@@ -5138,16 +5151,25 @@ impl Engine {
                         };
                         return Err(r);
                     }
+                    if explained {
+                        self.departures.obstruction_said(a.id);
+                    }
                     self.leave_waits.insert(a.id, request);
                     self.collect(Some((a.id, a.soul)));
                     return Ok(());
+                }
+                if self.required_leave(&tree, activity, a) {
+                    return self.holder_leave_step(live, c, slots, town, activity, a, None, now);
                 }
                 self.leave_waits.remove(&a.id);
                 self.waiting_said.remove(&activity);
                 let said = self.activities.stream.len();
                 // #9201: what the leaver of a joined build's crew carried, and where it goes, as the leave finds them.
                 let carried = (activity != request)
-                    .then(|| self.carried_way(&tree, activity))
+                    .then(|| {
+                        self.carried_way(&tree, activity)
+                            .or_else(|| self.released_way(&tree, activity, a))
+                    })
                     .flatten();
                 self.carrier_leaves(
                     c,
@@ -7383,6 +7405,13 @@ impl Engine {
     ) -> R<Micros> {
         let remaining = self.departure_assignment(tree, activity, body, ask);
         let at = self.leave_member(tree, c, ask, body, activity)?;
+        if !self
+            .activities
+            .everyone(activity)
+            .is_some_and(|ms| ms.iter().any(|m| m.body == body))
+        {
+            self.departures.lost(activity, body);
+        }
         if let Some(g) = remaining
             && g.phase == grips::CARRY
             && self
@@ -8075,13 +8104,21 @@ impl Engine {
     fn rider_before_departure(&mut self, tr: &mut Tree, c: &Controller, activity: Id, now: Micros) {
         if let Some(i) = self.riding.iter().position(|(a, _)| *a == activity) {
             let (_, load) = self.riding.remove(i);
-            self.resume_rider(tr, c, activity, load, now);
+            self.resume_rider(tr, c, activity, load, now, None);
         }
     }
 
     /// Recover from the actual slot and start the ordinary restart
     /// release. This takes no motion sample.
-    fn resume_rider(&mut self, tr: &mut Tree, c: &Controller, activity: Id, load: Id, now: Micros) {
+    fn resume_rider(
+        &mut self,
+        tr: &mut Tree,
+        c: &Controller,
+        activity: Id,
+        load: Id,
+        now: Micros,
+        live_slots: Option<&Slots>,
+    ) {
         let found = tr.handle(activity).and_then(|h| tr.node(h)).and_then(|n| {
             Some((
                 n.parent()?,
@@ -8172,6 +8209,14 @@ impl Engine {
         } else if let Some(floor) = floor {
             carry.load = carry.load.at_height(here.0.y, floor);
             carry.check_released_box(tr, &self.entries, here.1);
+            if let Some(slots) = live_slots
+                && self
+                    .restore_departure(tr, c, slots, &mut carry, here, now)
+                    .is_some()
+            {
+                self.carries.insert(activity, carry);
+                return;
+            }
         }
         let why = "souls:world-restarted";
         // #7259: never onto a body outside the crew: kept held while one stands there.
@@ -8213,6 +8258,8 @@ impl Engine {
             eprintln!("worldd: the ground's fixed geometry was not read: {e}");
         }
         self.landed.clear();
+        self.retain_departures();
+        self.settle_departures(live, c);
         if !self.steered.is_empty() {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
             self.out.extend(home);
@@ -8334,7 +8381,7 @@ impl Engine {
         // 0.135 C3: loads found riding at a restart are set down where their carry last had them.
         for (activity, load) in std::mem::take(&mut self.riding) {
             let tr = tree.get_or_insert_with(|| live.frozen());
-            self.resume_rider(tr, c, activity, load, now);
+            self.resume_rider(tr, c, activity, load, now, Some(slots));
         }
         self.retain_contacts(tree.as_ref().unwrap_or(live), c);
         let mut pending_loss = BTreeSet::new();
@@ -11893,6 +11940,7 @@ impl Engine {
         shift: i64,
         crew: Option<(&Controller, &Slots)>,
     ) -> R<Option<Holds>> {
+        self.check_departure(live, carry, shift, crew)?;
         // The restart creates this release, and break_off keeps its phase
         // through subsequent departures while the lowering is in flight.
         let Some(h) = carry
@@ -17165,15 +17213,10 @@ mod resting_tests {
         let kind = tree.node(tree.handle(thing).unwrap()).unwrap();
         let kind = kind.kind().clone();
         let ground = im.nodes["ground"];
-        let mut last = None;
-        // Lifted into a slot of a thing, seated in another of its slots, set down on the ground.
-        for (n, (on, slot)) in [(thing, Some(1)), (thing, Some(2)), (ground, None)]
-            .into_iter()
-            .enumerate()
-        {
-            let node = Id::new(Scope([0x95; 16]), n as u64 + 1).unwrap();
+        let put = |tree: &mut Tree, node, kind: &Name, (on, slot): (Id, Option<u64>), fields| {
             let support = match slot {
                 Some(_) => Support::Slot,
+                None if on == header.zone => Support::None,
                 None => Support::Surface {
                     surface: ground,
                     height: 0,
@@ -17189,7 +17232,7 @@ mod resting_tests {
                     support,
                 },
                 audience: Audience::Everyone,
-                fields: BTreeMap::new(),
+                fields,
             };
             let effect = Effect {
                 envelope: Envelope {
@@ -17207,10 +17250,47 @@ mod resting_tests {
                 events: None,
                 rest: Rest::new(),
             };
-            apply(&mut tree, &header, vec![effect]);
+            apply(tree, &header, vec![effect]);
+        };
+        let mut last = None;
+        // Lifted into a slot of a thing, seated in another of its slots, set down on the ground.
+        for (n, (on, slot)) in [(thing, Some(1)), (thing, Some(2)), (ground, None)]
+            .into_iter()
+            .enumerate()
+        {
+            let node = Id::new(Scope([0x95; 16]), n as u64 + 1).unwrap();
+            put(&mut tree, node, &kind, (on, slot), BTreeMap::new());
             assert_eq!(alike(&e, &tree, "one more without"), n + 1);
             last = Some(node);
         }
+        // A kind a creator defined in this world, which no entry of the start names: its things are given their
+        // geometry from their own record.
+        let creators = replica::kinds::defined::read(
+            br#"{"format": "souls-entry/1", "kind": "trial:stand", "owner": "thing",
+                "geometry": {"bounds_mm": [1000, 1200, 1000], "solids_mm": [[0, 0, 400, 300, 0, 0, 900]]},
+                "text": {"name": "stand"}}"#,
+            &|_| false,
+        )
+        .unwrap();
+        let own_id = |n| Id::new(Scope([0x96; 16]), n).unwrap();
+        let full = Name::new(&creators.full).unwrap();
+        let definition = BTreeMap::from([
+            (replica::kinds::defined::NAME, Value::Text(full.clone())),
+            (replica::kinds::defined::ENTRY, Value::Bytes(creators.bytes)),
+        ]);
+        let source = Name::new(&replica::kinds::defined::kind().0).unwrap();
+        put(
+            &mut tree,
+            own_id(1),
+            &source,
+            (header.zone, None),
+            definition,
+        );
+        assert_eq!(alike(&e, &tree, "a creator's kind"), 3);
+        put(&mut tree, own_id(2), &full, (ground, None), BTreeMap::new());
+        assert_eq!(alike(&e, &tree, "a thing of a creator's kind"), 4);
+        let rests = e.resting(&tree, 7, false).unwrap();
+        assert!(rests.iter().any(|x| x.envelope.node == own_id(2)));
         let boxes = |e: &Engine| {
             let all = e.resting(&tree, 7, false).unwrap();
             let one = all.into_iter().find(|x| Some(x.envelope.node) == last);

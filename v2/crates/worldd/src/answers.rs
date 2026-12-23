@@ -1708,6 +1708,8 @@ pub struct World {
     pub restart: Restart,
     /// The log's durable mark: a tier of the caller's own waits on it (C1).
     pub durable: Durable,
+    /// Whether the clock thread has ended by a panic: a watchdog reads it.
+    pub clock_end: crate::clock_end::ClockEnd,
     /// Still and next due, for sleep (O2).
     pub quiet: Arc<Quiet>,
     /// The world's real clock (K7's: the machine's wall clock read once, carried on by the steady clock), carried
@@ -8653,6 +8655,17 @@ impl Clock {
             e.controller_tick = Some(b.runner.tick);
             // #8305: how far the clock has got, for the waits this tick starts on work done off the clock thread.
             e.newest_due = self.newest_due;
+            e.keep_open_departures(|id, body, soul| {
+                self.open.get(&id).is_some_and(|o| {
+                    o.body == body
+                        && !expired(o.expiry, now)
+                        && match o.actor {
+                            Actor::Soul(id) => id == soul,
+                            Actor::Creator(_) => body == soul,
+                            Actor::World => false,
+                        }
+                })
+            });
             e.tick(
                 self.replica.tree(),
                 &mut b.runner.controller,
@@ -9302,6 +9315,29 @@ impl Clock {
                 }
                 // #8833: with the place to stand its refusal names, when it names one.
                 Err(t) => self.end(a.id, |c| c.told(actor, sequence, a.body, &t)),
+            }
+        }
+        // A parked departure can outlast the action deadline. Report the
+        // wait without moving that deadline or renewing the original intent.
+        if let Some(e) = self.engine.as_mut() {
+            let interval = self.deadline.min(10_000_000);
+            for id in e.departure_notices(now, interval) {
+                let Some(o) = self.open.get(&id) else {
+                    continue;
+                };
+                if !o.waiters.is_empty()
+                    && !expired(o.expiry, now)
+                    && !self.progress.iter().any(|p| p.0 == id)
+                {
+                    self.progress.push((
+                        id,
+                        o.waiters.clone(),
+                        o.actor,
+                        o.sequence,
+                        interval.min(o.expiry.saturating_sub(now)),
+                        None,
+                    ));
+                }
             }
         }
         // The ways the lifts asked for go to the way thread, each outstanding until it comes back, so lockstep waits
@@ -10662,6 +10698,14 @@ impl Clock {
         let Some(mut b) = self.bodies.take() else {
             return;
         };
+        // A served test's panic on the clock, the bodies out: once, while the file `$WORLDD_TEST_PANIC_CLOCK` names is
+        // there; a debug build's only (`tests/serve.rs`).
+        #[cfg(debug_assertions)]
+        if std::env::var_os("WORLDD_TEST_PANIC_CLOCK")
+            .is_some_and(|f| std::fs::remove_file(f).is_ok())
+        {
+            panic!("WORLDD_TEST_PANIC_CLOCK");
+        }
         let mut asks = Vec::new();
         for (id, m) in std::mem::take(&mut self.moving) {
             let Some(o) = self.open.get(&id) else {
@@ -10761,6 +10805,32 @@ impl Clock {
             }
             self.engine_done.extend(done);
         }
+        // #8784: a crew's walk to a point of another floor than the one it carries on is refused before it starts.
+        // Nothing is planned here (a walk's way is searched off the clock and read later): only the floor the goal is
+        // on is read, and only for a walk that would lead a loaded crew.
+        let mut off_floor = Vec::new();
+        if let Some(e) = self.engine.as_mut() {
+            for (id, a) in &asks {
+                let (Some((_, on)), Some(&(node, p))) = (e.would_lead(*id, a.body), goals.get(id))
+                else {
+                    continue;
+                };
+                // A point said on the crew's own floor is on it.
+                if node == on {
+                    continue;
+                }
+                let Some((floor, ..)) = b.town.view().on_floor(node, p) else {
+                    continue;
+                };
+                if let Some(r) = e.goal_off_floor(*id, a.body, floor) {
+                    off_floor.push((*id, Err(r)));
+                }
+            }
+        }
+        asks.retain(|(id, _)| !off_floor.iter().any(|(i, _)| i == id));
+        for (id, _) in &off_floor {
+            self.headings.remove(id);
+        }
         let mut headings = BTreeMap::new();
         for (id, _) in &asks {
             if let Some(h) = self.headings.remove(id) {
@@ -10780,7 +10850,8 @@ impl Clock {
             b.runner.places_of(of);
         }
         // #8513: beside the world, so a walk to a thing is sent to where the thing is now.
-        let started = b.start_committed_in(self.replica.tree(), asks);
+        let mut started = b.start_committed_in(self.replica.tree(), asks);
+        started.extend(off_floor);
         let mut walked = Vec::new();
         for (&body, &(_, id)) in &b.runner.asks {
             if started.iter().any(|(i, r)| *i == id && r.is_ok()) {
@@ -11113,6 +11184,24 @@ impl Clock {
         // #8311: an act a restart found open and that was not sent again before its expiry is never taken again.
         if !self.reopened.is_empty() {
             self.reopened.retain(|_, r| !expired(r.expiry, now));
+        }
+        if let Some(e) = &self.engine {
+            let expired_leaves: Vec<_> = e
+                .pending_departures()
+                .filter_map(|id| {
+                    let o = self.open.get(&id)?;
+                    expired(o.expiry, now).then(|| {
+                        let why = e.departure_expired(self.replica.tree(), id);
+                        (id, o.actor, o.sequence, why)
+                    })
+                })
+                .collect();
+            for (id, actor, sequence, why) in expired_leaves {
+                self.end(id, |c| match &why {
+                    Some(r) => c.refused(actor, sequence, r),
+                    None => c.refusal(actor, sequence, "intent.expired"),
+                });
+            }
         }
         // 1. Due timers: acts whose deadline passed. A walk going for one stops in this tick and its end is written
         // by the deadline's name; a sit, a lie or a rise runs to its end, and the act ends with it, as it ended: a body
@@ -13418,18 +13507,23 @@ pub fn start<S: Storage + 'static>(
     let thread_quiet = Arc::clone(&quiet);
     let thread_ticked = Arc::clone(&ticked);
     let clock_syncs = syncs.clone();
+    let clock_end = crate::clock_end::ClockEnd::default();
+    let thread_end = clock_end.clone();
     let clock = thread::Builder::new()
         .name("clock".into())
         .spawn(move || {
             mark_clock_thread();
+            let _building = thread_end.guard();
             // A tick's parts fit its one log record: a write over the room left is refused `part.too-large` before
             // it reaches the live world (`sim::commit`), so the log never meets a record it refuses.
             sim::commit::open_room(sim::commit::TICK_PARTS_MOST);
             let beat = thread_beat;
             let mut c = build();
+            // After `c`, so a panic drops it, and tells the end, before the world.
+            let _ticking = thread_end.guard();
             // The exact unchanged pre-state was checked before spawn, so this cannot be refused. If it were, no body
             // is admitted against a projected map whose facts were not recorded: the clock ends by name, and in a
-            // served world its watchdog ends the process (`tick-stalled`) for its supervisor to restart (#7101).
+            // served world its watchdog ends the process (`clock-panicked`) for its supervisor to restart (#7101).
             if !startup_solids.is_empty()
                 && let Err(reason) = c.try_own(startup_solids)
             {
@@ -13803,6 +13897,7 @@ pub fn start<S: Storage + 'static>(
         measures,
         restart,
         durable: world_durable,
+        clock_end,
         quiet,
         real,
         handover: Arc::default(),
