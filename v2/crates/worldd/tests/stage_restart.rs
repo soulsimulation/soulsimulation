@@ -633,74 +633,63 @@ fn last_set(dir: &Path, node: Id, f: u64) -> Option<Value> {
 /// #8827: a Soul is never taken to be where what it rides was placed. Aloft in a balloon, and while a carousel turns,
 /// a set-down is refused and the thing stays in the hand. While the balloon waits at its stop, where it was placed, and
 /// when the carousel stands at its next stop, 4 m from where the rider got on, a thing is put down by the rider.
+///
+/// It does not cover a world that runs behind its clock: the test moves the clock, so the tick an act is judged at is
+/// never late (#9548).
 #[test]
 fn i8827_a_rider_under_way_sets_nothing_down_where_the_ride_was_placed() {
+    use replica::schedule::F_COURSE;
     use replica::schedule::course::Course;
-    use replica::schedule::{F_COURSE, F_SEAT_COURSES};
+    use sim::courses::Table;
     const S: i64 = 1_000_000;
     let d = scratch("i8827-rides");
-    let (dir, _, things) = seeded(&d);
+    let (dir, lineage, things) = seeded(&d);
     let (balloon, carousel) = (things["balloon"], things["carousel"]);
-    // The rides' courses as a world writes them. Then a new world of the same facts, its clock stepped from its first
-    // tick to just after the balloon has come to its stop and a minute before the carousel next turns (a restarted one
-    // would first catch up every tick it missed).
-    let served = serve(&dir);
-    let from = answers::now();
-    let seats = loop {
-        if let Some(Value::Map(seats)) = last_set(&dir, carousel, F_SEAT_COURSES) {
-            break seats;
-        }
-        assert!(answers::now() - from < 30 * S, "written");
-        std::thread::sleep(Duration::from_millis(100));
-    };
-    drop(served);
-    let table = |v: &Value| Course::read(v).expect("a course").load().expect("it loads");
-    let flight = table(&last_set(&dir, balloon, F_COURSE).expect("the balloon's course"));
-    let turn = table(&seats[&1]);
-    let left = |t: &sim::courses::Table, at: i64| {
+    // The test moves the world's clock (#6999): asked as soon as the carousel stands by its course, a world on the
+    // machine's clock could judge the set-down as of a tick from before the stop, and refuse it (#9548).
+    let (served, clock) = serve_clocked(&dir);
+    let now = || clock.lock().unwrap().at();
+    let seats = seat_runs(&dir, &clock, carousel);
+    let flight = last_set(&dir, balloon, F_COURSE).expect("the balloon's course");
+    let flight = Course::read(&flight).expect("a course");
+    let flight = flight.load().expect("it loads");
+    let left = |t: &Table, at: i64| {
         let stop = t.stopped(at).ok().flatten();
         stop.map_or(0, |s| s.left / S)
     };
-    let step = (0..200_000)
-        .map(|s| s * S)
-        .find(|s| {
-            let at = answers::now() + s;
-            (53..59).contains(&left(&flight, at)) && (62..80).contains(&left(&turn, at))
+    // Just after the balloon has come to its stop, and longer before the carousel next turns, so that all board; and a
+    // minute on from here, for each to take its bowl first.
+    let from = now() + 60 * S;
+    let at = (0..400_000)
+        .map(|s| from + s * S)
+        .find(|at| {
+            (53..59).contains(&left(&flight, *at)) && (75..115).contains(&left(&seats[&1], *at))
         })
         .expect("a moment when both wait");
-    let _ = std::fs::remove_dir_all(&d);
-    let d = scratch("i8827-rides-stepped");
-    let (dir, lineage, things) = seeded(&d);
-    std::fs::write(dir.with_file_name("step"), step.to_string()).unwrap();
-    let now = || answers::now() + step;
     let tell = |what: &str| {
-        let (b, c) = (left(&flight, now()), left(&turn, now()));
+        let (b, c) = (left(&flight, now()), left(&seats[&1], now()));
         println!("#8827 {what}: the balloon stays {b} s, the carousel {c} s");
     };
-    tell("stepped");
-
-    let served = serve(&dir);
-    // Born in turn, then aboard side by side: the balloon waits a minute at its stop.
-    let riders = [
-        (1, "balloon", "bowl"),
-        (2, "carousel", "bowl_2"),
-        (3, "balloon", "bowl_3"),
+    clock.lock().unwrap().run_to(at - 60 * S);
+    let [mut aloft, mut moored, mut turning] = [
+        (1, balloon, "bowl"),
+        (2, balloon, "bowl_3"),
+        (3, carousel, "bowl_2"),
     ]
-    .map(|(n, ride, bowl)| (born(&dir, n, lineage), ride, things[ride], things[bowl]));
-    tell("born");
-    let aboard = riders.map(|((mut soul, body), name, ride, bowl)| {
-        std::thread::spawn(move || {
-            soul.act("eden:pick_up", Some(body), item(bowl))
-                .expect("a bowl in hand");
-            println!("#8827 {name}: bowl in hand at {}", answers::now() + step);
-            soul.act("eden:board", Some(ride), BTreeMap::new())
-                .unwrap_or_else(|r| panic!("aboard the {name}: {r}"));
-            (soul, body, ride, bowl)
-        })
+    .map(|(n, ride, bowl)| {
+        let (mut soul, body) = born_on(&dir, n, lineage, Some(&clock));
+        soul.act("eden:pick_up", Some(body), item(things[bowl]))
+            .expect("a bowl in hand");
+        (soul, body, ride, things[bowl])
     });
-    let aboard = aboard.map(|t| t.join());
+    assert!(now() <= at, "each has its bowl before the balloon comes");
+    clock.lock().unwrap().run_to(at);
+    tell("bowls in hand");
+    for (soul, _, ride, _) in [&mut aloft, &mut moored, &mut turning] {
+        soul.act("eden:board", Some(*ride), BTreeMap::new())
+            .unwrap_or_else(|r| panic!("aboard {ride:?}: {r}"));
+    }
     tell("boarding done");
-    let [mut aloft, mut turning, mut moored] = aboard.map(|t| t.expect("aboard"));
     let put = |(soul, body, ride, bowl): &mut (Client, Id, Id, Id)| {
         assert_eq!(last_rows(&dir)[body].0, *ride, "aboard");
         let held = last_put(&dir, *bowl);
@@ -717,22 +706,23 @@ fn i8827_a_rider_under_way_sets_nothing_down_where_the_ride_was_placed() {
     println!("#8827 at the stop: {} mm from the balloon", off(p, BALLOON));
     assert!(off(p, BALLOON) < 2_200, "by the rider: {p:?}");
 
-    // Waits until `when` is so of the world's clock.
+    // Runs the world tick by tick until `when` holds of its time.
     let until = |when: &dyn Fn(i64) -> bool| {
-        let from = answers::now();
+        let from = now();
         while !when(now()) {
-            assert!(answers::now() - from < 120 * S, "it comes");
-            std::thread::sleep(Duration::from_millis(20));
+            assert!(now() - from < 120 * S, "it comes");
+            clock.lock().unwrap().run();
         }
     };
     let seat = last_rows(&dir)[&turning.1].1.expect("in a seat");
-    let turn = table(&seats[&seat]);
-    let speed = |t: &sim::courses::Table, at: i64| t.at(at).expect("on its course").1;
-    until(&|at| speed(&turn, at) != Vec3::ZERO);
+    let turn = &seats[&seat];
+    let speed = |t: &Table, at: i64| t.at(at).expect("on its course").1;
+    until(&|at| speed(turn, at) != Vec3::ZERO);
     let down = put(&mut turning);
     println!("#8827 as the carousel turns: {down:?}");
     assert_eq!(down, Err("setdown.frame".to_owned()));
-    until(&|at| speed(&turn, at) == Vec3::ZERO);
+    assert_ne!(speed(turn, now()), Vec3::ZERO, "answered while it turned");
+    until(&|at| speed(turn, at) == Vec3::ZERO);
     let down = put(&mut turning).expect("put down when it stands");
     let at = turn.at(now()).expect("at its stop").0;
     let by = [0, 1].map(|k| things_at("carousel")[k] + [at.x, at.z][k] / 1000);

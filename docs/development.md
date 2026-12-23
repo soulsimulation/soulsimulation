@@ -180,6 +180,26 @@ A file that is no world's export, or one this engine cannot read, ends the comma
 or the field, never a value, an id or a path. A copy takes a file of 256 MB and 200,000 things at most.
 `v2/tools/dev/export-file.mjs` holds the whole rule.
 
+To see your change in a world of your own, made at whatever release, give `--copy` the file its creator's client wrote
+(`node ~/.souls/soul.mjs god export mine.souls.json`):
+
+```sh
+v2/tools/dev/run.sh --copy mine.souls.json --at 12,-4   # Souls arrive at x 12, z -4 metres; without --at, at 0,0
+```
+
+Its things stand where the file has them, each by this checkout's entry for its kind; one with no entry here is the
+shape the file gives. The file is read once and never written, and no served world is asked anything.
+
+What a public viewer of the world could not read is not in the copy, in its folder or in its log: Souls and what they
+held, accounts and past days, what lies in a closed container (a chest, a wardrobe), and the fields an entry keeps to
+some (a hand of cards). Nor is whose a thing is, so nothing in the copy is private to anybody. A world may be exported
+while Souls talk or carry: what they were doing stays out, and their load is laid back where it lay, or left out by
+name. One more line, `from`, counts what came and what was left out.
+
+A file that is no world's export, or one this engine cannot read, ends the command with a sentence that names the kind
+or the field, never a value, an id or a path. A copy takes a file of 256 MB and 200,000 things at most.
+`v2/tools/dev/export-file.mjs` holds the whole rule.
+
 - **What it costs.** Measured on a Linux x64 machine with 6 build jobs, an empty compiler cache and the toolchain
   already installed: 4 minutes to the first copy, 2.5 minutes after a one-line change in `sim`, 6 seconds with nothing
   changed, each in the same checkout. A hosted machine with 4 processors needed 7 to 12 minutes for a first copy, and

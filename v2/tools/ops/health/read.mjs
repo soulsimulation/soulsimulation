@@ -100,6 +100,8 @@ export function worldRow(root, world, now) {
     tick_lag: Number.isFinite(h?.tick_lag?.count) ? { overruns: h.tick_lag.overruns ?? null, p99_ms: ms(h.tick_lag.p99_us), max_ms: ms(h.tick_lag.max_us) } : null,
     // `disk.low` (#2806 follow-up): free space under the world, `ok` or `low`, from the world's own reading.
     disk: h?.disk ? { state: h.disk.state, free_bytes: h.disk.free_bytes, free_pct: h.disk.free_pct } : null,
+    // #9493: loads that hang in the air with nobody at them, and how long the first of them has. Null: not counted.
+    loads_in_air: h?.loads_in_air ? { count: h.loads_in_air.count, oldest_s: h.loads_in_air.oldest_s } : null,
     watcher: json(join(root, 'watcher.json'))?.at_unix_ms ?? null,
     cost: null,
   };

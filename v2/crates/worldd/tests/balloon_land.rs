@@ -255,7 +255,7 @@ fn i9041_a_balloon_is_boarded_left_and_ends_its_trip_where_the_clock_has_it() {
     let (thing, _) = ids();
     let away = |slots: &Slots, t: Micros| {
         for (what, r) in [
-            ("a board", slots.boardable(thing, t)),
+            ("a board", slots.boardable(thing, t).map_err(|r| r.refusal)),
             ("a rise", slots.leavable(thing, t)),
         ] {
             let r = r.expect_err(what);

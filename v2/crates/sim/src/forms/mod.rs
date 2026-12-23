@@ -423,7 +423,8 @@ struct FormRun {
     rounding: bool,
     /// The thing its round holds (the move's target: its step's `on`, or the run's thing), never what blocks it.
     round_held: Option<Id>,
-    /// The kinds of its thing and of the things its effects name, as it started ([`amounts::kinds_named`], #8632).
+    /// The kinds of its thing and of the things its effects name, as it started ([`amounts::kinds_named`], #8632). One
+    /// the world did not hold then is left out: a thing in here and not in the tree is gone since (#9680).
     kinds: BTreeMap<Id, Name>,
 }
 
@@ -1332,8 +1333,14 @@ impl Forms {
     /// The keys of a log, read back after a restart at `now`: every entry, in order, as [`Forms::logged`] reads it. No
     /// run is remade; a resent intent whose effects are here gets its first receipt. Every run the log shows started
     /// and not ended is ended `restart` now, in the order it started: its ending entry, which frees its thing, is in
-    /// [`Forms::out`], and its end in [`Forms::ended`].
-    pub fn recover<'a>(log: impl IntoIterator<Item = &'a Effect>, now: Micros) -> Forms {
+    /// [`Forms::out`], and its end in [`Forms::ended`]. `gone` says whether the world, as the log leaves it, has a thing
+    /// no more: a run on such a thing is ended at its body, with no link to take down (#9680), as [`Forms::finish`]
+    /// ends it. Else the world refuses the ending, and each restart writes it again.
+    pub fn recover<'a>(
+        log: impl IntoIterator<Item = &'a Effect>,
+        now: Micros,
+        gone: &dyn Fn(Id) -> bool,
+    ) -> Forms {
         let mut f = Forms::new();
         let mut open: BTreeMap<RunId, Open> = BTreeMap::new();
         for e in log {
@@ -1383,7 +1390,10 @@ impl Forms {
                 }
             }
         }
-        for o in open.into_values() {
+        for mut o in open.into_values() {
+            if gone(o.node) {
+                (o.node, o.link) = (o.body, None);
+            }
             f.write_end(&o, now, name("restart"));
             f.ended.push(Ended {
                 run: o.run,
@@ -4455,12 +4465,15 @@ impl Forms {
         }
         self.unreserve(run, fr.held, &fr.slots_held);
         // A removal this tick (a run's own effect, F4) took the thing and its link: the ending has no unlink, and the
-        // body writes it.
-        let removed = amounts::View {
-            tree: w.tree,
-            out: &self.out,
-        }
-        .removed(fr.node);
+        // body writes it. So does one the log holds already (#9680), of a thing that was there as the run started: the
+        // run's own, written in a part of its own with the walkers' maps (#7820), or a creator's meanwhile. Which it
+        // was is `how`'s to say, not asked here.
+        let removed = (fr.kinds.contains_key(&fr.node) && w.tree.handle(fr.node).is_none())
+            || amounts::View {
+                tree: w.tree,
+                out: &self.out,
+            }
+            .removed(fr.node);
         let o = Open {
             run,
             body: fr.body,

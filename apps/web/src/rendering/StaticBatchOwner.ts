@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {StaticBatchSnapshot} from './StaticBatchSnapshot.ts';
 // A look patch (rendering/look) reads nothing per object, so hooks, keys and versions are compared as they are beneath it.
-import {compileUnderLook,keyUnderLook,keyValueUnderLook,versionUnderLook} from './look/material-hooks.ts';
+import {compileUnderLook,keyUnderLook,keyValueUnderLook,versionUnderLook} from './look/first-load.ts';
 
 /** Derived draw geometry only. Callers provide explicitly static roots, never
  * the whole animated scene. Original objects remain the picking/export authority. */

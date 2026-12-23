@@ -30,7 +30,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     environment: { on: tiered(true, false), strength: 0.72, skyHue: 0.4, ground: '#b79a6f', bounce: 0.4, nightSky: 2.1, anisotropy: tiered(8, 0) },
 
     // tone curve, #9593
-    tone: {},
+    tone: { curve: 'neutral', exposure: 1.15, nightExposure: 1.96 },
 
     // panes, #9594
     glass: { centre: 0.10, rim: 0.75, power: 3, bothSidesFrom: tiered(20, 0) },
@@ -42,7 +42,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     reflections: {},
 
     // glow after dusk, #9598
-    night: {},
+    night: { glow: 0.3, middle: 1, tight: 9 },
 
     // light volume, #9599 and #9600
     volume: { strength: 10, shell: ['eden-ceramic', 'eden-glass'] },
@@ -57,6 +57,6 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     detail: {},
 
     // scanned surfaces, #9609 and #9610
-    surface: {},
+    surface: { maps: tiered(['body:verdelis', 'body:kalama'].map((of) => ({ of, px: { map: 2048, normalMap: 2048 } })), []) },
   },
 };

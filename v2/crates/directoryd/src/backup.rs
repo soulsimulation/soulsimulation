@@ -218,17 +218,20 @@ fn there(path: &Path) -> R<Option<std::fs::Metadata>> {
     }
 }
 
-/// A file as a listing found it: its length and when it was last written.
-type Stamp = (u64, Option<std::time::SystemTime>);
+/// A file as a listing found it: its length, when it was last written, and which file it is (its inode). The clock of a
+/// file system moves in steps of some milliseconds, so a file replaced by one of its length within a step has its length
+/// and time too. The stores listed here write a file whole beside its place and rename it, or append to it.
+type Stamp = (u64, Option<std::time::SystemTime>, u64);
 
 /// Every file at or under `root/name`, in order, by its path under `root`. Nothing there lists nothing; a folder that
 /// cannot be read refuses, for it would otherwise pass for an empty one.
 fn listing(root: &Path, name: &str) -> R<Vec<(String, Stamp)>> {
+    use std::os::unix::fs::MetadataExt;
     fn walk(root: &Path, at: &Path, out: &mut Vec<(String, Stamp)>) -> R<()> {
         let Some(m) = there(at)? else { return Ok(()) };
         if !m.is_dir() {
             if let Ok(rel) = at.strip_prefix(root) {
-                let stamp = (m.len(), m.modified().ok());
+                let stamp = (m.len(), m.modified().ok(), m.ino());
                 out.push((rel.to_string_lossy().into_owned(), stamp));
             }
             return Ok(());
@@ -373,7 +376,8 @@ pub type Files = Vec<(String, Vec<u8>)>;
 /// The owning program's copy of a store held exclusively: writes a consistent copy to the path given.
 pub type Hook = Box<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
 
-fn pack(files: &Files) -> Vec<u8> {
+/// A copy as one run of bytes, before it is sealed: what a shipper compares and [`unpack`] reads.
+pub fn pack(files: &Files) -> Vec<u8> {
     let mut out = Vec::new();
     for (p, b) in files {
         out.extend_from_slice(&(p.len() as u32).to_be_bytes());
@@ -437,13 +441,87 @@ fn sqlite_backup(from: &Path, to: &Path) -> R<()> {
         .or_else(fail)
 }
 
-/// A consistent copy of `e` (its path under `root`), or `None` when the store is not there yet.
+/// The mark in a world's folder that a restore has begun and not finished (`ops world-restore`): written first, taken
+/// away last, once every file is on the disk. A folder with it may lack any of its files. The restore holds its lock.
+pub const UNFINISHED: &str = "restore-unfinished";
+
+/// Refuses, by the mark's name, a folder whose restore has not ended: it is not restored from, not served and not shipped.
+/// The refusal says which case it is and what to do then, and never to empty or delete the folder: a program from before
+/// the mark may have started a world in it.
+pub fn finished(dir: &Path) -> R<()> {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    match std::fs::symlink_metadata(dir.join(UNFINISHED)) {
+        Err(e) if matches!(e.kind(), NotFound | NotADirectory) => Ok(()),
+        Err(e) => refuse("io", format!("{}: {e}", dir.display())),
+        Ok(_) => refuse(
+            UNFINISHED,
+            format!("{}: {}", dir.display(), unfinished(dir)),
+        ),
+    }
+}
+
+/// How a folder with the mark stands, by what can be seen in it, and what to do: the restore holds the mark's lock while
+/// it runs, a served world its log's, and a world that ran left files that no restore writes.
+fn unfinished(dir: &Path) -> String {
+    let held = |f: &str| {
+        std::fs::File::open(dir.join(f))
+            .is_ok_and(|f| matches!(f.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock)))
+    };
+    if held(UNFINISHED) {
+        return "a restore is writing into this folder now. Wait for it to end".into();
+    }
+    let cut = "a restore into this folder was cut off, so it may lack files";
+    let keep = "Keep this folder: it may hold hours that are nowhere else. Move what is in it aside only when somebody \
+                has compared the two";
+    if held("log") {
+        return format!(
+            "{cut}, and a world is running in it. Stop that world, so that it ships its last hours, and then restore \
+             into a new, empty folder. {keep}"
+        );
+    }
+    let others = not_restored(dir);
+    if others.is_empty() {
+        return format!(
+            "{cut}. Restore again into a new, empty folder, and leave this one as it is until the world runs from the \
+             new one"
+        );
+    }
+    format!(
+        "{cut}, and a world seems to have run in it since (no restore writes {}). Restore again into a new, empty \
+         folder. {keep}",
+        others.join(", ")
+    )
+}
+
+/// The names in a world's folder that `ops world-restore` never writes.
+fn not_restored(dir: &Path) -> Vec<String> {
+    let mut known: Vec<String> = [UNFINISHED, "header", "log.cut"].map(str::to_owned).into();
+    known.extend(SUPPORT.map(str::to_owned));
+    for e in checked_in().unwrap_or_default() {
+        if let Some(p) = e.path.strip_prefix("worlds/<world>/") {
+            known.extend(p.split('/').next().map(str::to_owned));
+        }
+    }
+    let mut out: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| !known.contains(n) && !n.ends_with(".restoring"))
+        .collect();
+    out.sort();
+    out
+}
+
+/// A consistent copy of `e` (its path under `root`), or `None` when the store is not there yet. Refused in a folder
+/// whose restore was cut off ([`finished`]).
 pub fn copy(
     root: &Path,
     e: &Entry,
     hooks: &BTreeMap<String, Hook>,
     staging: &Path,
 ) -> R<Option<Files>> {
+    finished(root)?;
     let at = root.join(&e.path);
     let one = |b: Option<Vec<u8>>| b.map(|b| vec![(String::new(), b)]);
     match e.copy {
@@ -529,6 +607,8 @@ pub struct Pass {
     pub at_us: u64,
     pub shipped: Vec<Shipped>,
     pub failed: Vec<(String, Refusal)>,
+    /// The stores that had failed and are not there any more, so nothing of them is behind.
+    pub gone: Vec<String>,
 }
 
 impl Pass {
@@ -566,6 +646,13 @@ pub fn object_key(e: &Entry) -> String {
     }
 }
 
+/// Asked before a store is written: whether this program is still the one that may. A refusal holds the write back and is
+/// that store's failure, tried again like any other.
+pub type May = Box<dyn Fn() -> R<()> + Send>;
+
+/// Told after each pass how the stores stand.
+pub type Told = Box<dyn Fn(&Standing) + Send>;
+
 /// Ships a machine's stores: each when it has changed, at most every `ship_s` seconds. The clock is the caller's.
 pub struct Shipper<S: Store> {
     pub bucket: S,
@@ -573,6 +660,8 @@ pub struct Shipper<S: Store> {
     pub root: PathBuf,
     pub stores: Vec<Entry>,
     pub hooks: BTreeMap<String, Hook>,
+    /// None: nobody else writes these keys.
+    pub may: Option<May>,
     /// Taken off the front of each store's path before it is read under `root` (a world's own folder: `worlds/<world>/`,
     /// when `root` is that folder); its key keeps the whole path.
     pub strip: String,
@@ -595,6 +684,7 @@ impl<S: Store> Shipper<S> {
             root,
             stores,
             hooks: BTreeMap::new(),
+            may: None,
             strip: String::new(),
             staging,
             looks: BTreeMap::new(),
@@ -624,7 +714,12 @@ impl<S: Store> Shipper<S> {
             }
             match self.ship(e, &k, look.shipped) {
                 // Not there (yet): looked for again in the next pass.
-                Ok(None) => look.failed = 0,
+                Ok(None) => {
+                    if look.failed > 0 {
+                        pass.gone.push(e.name.clone());
+                    }
+                    look.failed = 0;
+                }
                 Ok(Some((hash, shipped))) => {
                     look = Look {
                         next: start.saturating_add(e.ship_s.saturating_mul(1_000_000)),
@@ -672,8 +767,15 @@ impl<S: Store> Shipper<S> {
             return Ok(Some((hash, None)));
         }
         let sealed = self.key.seal(k, &plain)?;
-        // One shipper writes a key: replace what it last read, or create it.
+        // Nothing is asked of the bucket for a program that may not write.
+        let may = || self.may.as_ref().map_or(Ok(()), |may| may());
+        may()?;
+        // The order is what keeps another writer's copy safe, however long the write takes: the old copy's tag, then
+        // whether this program may still write, then the write, which holds only on that tag (or where nothing lay).
+        // Who may write after us writes after our last asking, so after our reading of the tag: a copy it puts before
+        // our write ends has another tag, and ours is refused; one it puts later replaces ours.
         let etag = self.bucket.get(k)?.map(|o| o.etag);
+        may()?;
         let when = etag.as_deref().map_or(When::Absent, When::Is);
         self.bucket.put(k, &sealed, when)?;
         Ok(Some((
@@ -692,6 +794,7 @@ pub const SAID_AGAIN_S: u64 = 600;
 
 /// A failing store as last said: why, since when it has been behind and when that was said (µs).
 struct Behind {
+    name: &'static str,
     why: String,
     since: u64,
     said: u64,
@@ -717,6 +820,9 @@ impl Said {
                 ));
             }
         }
+        for name in &pass.gone {
+            self.0.remove(name);
+        }
         for (name, e) in &pass.failed {
             let why = format!("{}: {}", e.name, e.detail);
             let b = self.0.get(name);
@@ -730,11 +836,28 @@ impl Said {
                 behind(since)
             ));
             let said = now;
-            self.0.insert(name.clone(), Behind { why, since, said });
+            let behind = Behind {
+                name: e.name,
+                why,
+                since,
+                said,
+            };
+            self.0.insert(name.clone(), behind);
         }
         out
     }
+
+    /// How the stores stand after a pass that ended at `at_us`.
+    pub fn standing(&self, at_us: u64) -> Standing {
+        let behind = |b: &Behind| (b.name, at_us.saturating_sub(b.since) / 1_000_000);
+        Standing(self.0.values().map(behind).collect())
+    }
 }
+
+/// The stores that are behind: for each its last refusal's name and for how long, in seconds. No store's name, key or
+/// path, for a program's health figures are read by more than its operator.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Standing(pub Vec<(&'static str, u64)>);
 
 // --- Running in the owning program (O20b, #3523) ------------------------------------------------------------------
 
@@ -853,6 +976,15 @@ fn unix_us() -> u64 {
         .map_or(0, |d| d.as_micros() as u64)
 }
 
+/// What a program adds to its shipper ([`run`]).
+#[derive(Default)]
+pub struct With {
+    pub hooks: BTreeMap<String, Hook>,
+    pub may: Option<May>,
+    /// Told after each pass how the stores stand.
+    pub standing: Option<Told>,
+}
+
 /// Starts `program`'s shipper on a thread of its own: once a second it ships each of `shipper.stores` whose time has
 /// come and that changed ([`Shipper::due`]), saying a failure once until it ships again ([`Said`]). The bucket is
 /// `SOULS_BACKUP_URL`'s ([`Bucket::from_env`]) and the key `SOULS_BACKUP_KEY_FILE`'s. With no bucket set nothing ships;
@@ -862,7 +994,7 @@ pub fn run(
     program: &'static str,
     root: PathBuf,
     stores: Vec<Entry>,
-    hooks: BTreeMap<String, Hook>,
+    with: With,
     strip: &str,
 ) -> R<String> {
     let bucket = match Bucket::from_env() {
@@ -899,15 +1031,20 @@ pub fn run(
     );
     let staging = root.join(".backup-staging");
     let mut shipper = Shipper::new(bucket, key?, root, stores, staging);
-    shipper.hooks = hooks;
+    shipper.hooks = with.hooks;
+    shipper.may = with.may;
     shipper.strip = strip.to_owned();
     std::thread::Builder::new()
         .name("backup".into())
         .spawn(move || {
             let mut said = Said::default();
             loop {
-                for line in said.lines(&shipper.due(&unix_us)) {
+                let pass = shipper.due(&unix_us);
+                for line in said.lines(&pass) {
                     eprintln!("{program}: {line}");
+                }
+                if let Some(tell) = &with.standing {
+                    tell(&said.standing(pass.at_us));
                 }
                 std::thread::sleep(std::time::Duration::from_secs(1));
             }
@@ -950,14 +1087,37 @@ mod tests {
     }
 
     #[test]
+    fn a_file_replaced_by_one_of_the_same_length_and_time_is_seen() {
+        let d = scratch("replaced");
+        let (a, new) = (d.join("a"), d.with_extension("new"));
+        let lists = Cell::new(0);
+        let files = steady(&d, || {
+            let l = listing(&d, "")?;
+            lists.set(lists.get() + 1);
+            if lists.get() == 1 {
+                let time = std::fs::metadata(&a).unwrap().modified().unwrap();
+                std::fs::write(&new, "b").unwrap();
+                let f = std::fs::File::options().write(true).open(&new).unwrap();
+                f.set_modified(time).unwrap();
+                std::fs::rename(&new, &a).unwrap();
+            }
+            Ok(l)
+        })
+        .unwrap();
+        assert_eq!(lists.get(), 4, "the first copy is not taken");
+        assert_eq!(files[0], ("a".to_owned(), b"b".to_vec()));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn files_that_change_during_every_copy_are_no_copy() {
         let d = scratch("changing");
-        // Cut short, and longer again, after each listing.
+        // Cut short, and longer again, after each listing: never the length it had, for its time may be the same.
         let lists = Cell::new(0usize);
         let copy = steady(&d, || {
             let l = listing(&d, "")?;
             lists.set(lists.get() + 1);
-            std::fs::write(d.join("a"), "x".repeat(lists.get() % 2)).unwrap();
+            std::fs::write(d.join("a"), "x".repeat((lists.get() + 1) % 2)).unwrap();
             Ok(l)
         });
         assert_eq!(copy.unwrap_err().name, "store-changing");
