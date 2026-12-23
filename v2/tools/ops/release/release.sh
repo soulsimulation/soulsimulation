@@ -25,14 +25,17 @@
 #                                                      the placement scripts (install.sh ops), for `placement`;
 #                                                      templates/ the repository's own templates (worlds/templates/
 #                                                      <name>/facts.json and entry.json: `empty`, E105), and the
-#                                                      facts of each of EXPORTED, made here from its genesis (#9562)
+#                                                      facts of each of EXPORTED, made here from its genesis (#9562);
+#                                                      launcher/ the launcher and the unit files no release lays, with
+#                                                      their own list files.json (#9982); without one it only warns
 #   bash release.sh publish <version> <sha> <date>     in a checkout of main: the tag, the GitHub Release and the
 #                                                      changelog pull request, each only if it is not there yet
 #   RELEASE_TARGET=<ssh target> bash release.sh remote stage <bundle>
 #   RELEASE_TARGET=<ssh target> bash release.sh remote <command> [args]   runs this file's <command> on the machine
 # On the machine (as root):
 #   stage <bundle>                 each artifact to $WORLDS_ROOT/builds/<hash>/<name> if its bytes hash to the
-#                                  manifest's; the release's record to $DATA/releases/<sha>/; then verify
+#                                  manifest's; the release's record to $DATA/releases/<sha>/; then verify; last the
+#                                  launcher's files to <that folder>/launcher (#9982), which can only warn
 #   verify <sha>                   the staged files' hashes against the manifest's, as a table
 #   move <sha> [<canary world>|@eden]   the canary's pin by `deploy` (O7), then every other world's, then the gateway by
 #                                  `gateway-upgrade` (O16), then the page, then the served client
@@ -187,6 +190,11 @@ SERVICES=${RELEASE_SERVICES-directory origin watch mcp}
 # publish-template, which `placement` republishes the catalogue's templates with; ops ships and checks each world's
 # support (`ops support-ship`) before the templates they were made from are replaced.
 TOOLS=(deploy gateway-upgrade world-aside assets-check store-copy templates ops)
+# The launcher and the unit files that no release lays (#9982). A release builds them, stages them under
+# $DATA/releases/<sha>/launcher/ and lays none: files.json there names each by its hash, so that a later install can lay
+# the released bytes. manifest.json does not name them, and nothing else here or in an older release reads them. A
+# release never fails for them: `warn: release.launcher`, and it goes on without them.
+LAUNCHER=(supervisor worldd@.service souls-gateway@.service souls-agents.service)
 # A reseed of Eden, carried under reseed/ with the kinds it seeds from (content/kinds at the release's commit) and its
 # stock (reseed/stock: content/worlds/eden/stock.json and content/library/, #4837).
 RESEED=(reseed-eden.sh reseed-eden-undo.sh)
@@ -240,6 +248,45 @@ checks() {
   echo "checks: every listed check passed at ${sha:0:12}: $(tr '\n' ' ' <<< "$names")"
 }
 
+# launcher_bundle <bundle> <sha> <version> <cargo release dir>: launcher/ with its files.json, in manifest.json's form
+# (`entries`, `artifact` read it). Called as a condition, so `set -e` does not hold in it: every step says `|| return 1`.
+launcher_bundle() {
+  local to=$1/launcher units n h lines=()
+  units=$(dirname "$0")/../units
+  rm -rf "$to" && mkdir -p "$to" || return 1
+  install -m 755 "$4/supervisor" "$to/supervisor" || return 1
+  for n in "${LAUNCHER[@]:1}"; do install -m 644 "$units/$n" "$to/$n" || return 1; done
+  for n in "${LAUNCHER[@]}"; do
+    h=$(hash "$to/$n") && [[ $h =~ ^1220[0-9a-f]{64}$ ]] || return 1
+    lines+=("$(printf '{"name":"%s","hash":"%s","bytes":%s}' "$n" "$h" "$(wc -c < "$to/$n" | tr -d ' ')")")
+  done
+  {
+    printf '{"commit":"%s","version":"%s","artifacts":[\n' "$2" "$3"
+    printf '%s\n' "${lines[@]}" | sed '$!s/$/,/'
+    printf ']}\n'
+  } > "$to/files.json" || return 1
+  echo "bundle: the launcher and its unit files, which this release does not lay (#9982)"
+  entries "$to/files.json" | awk '{printf "  %-22s %s  %s bytes\n", $1, $2, $3}'
+}
+
+# launcher_stage <bundle> <release folder>: what the bundle carries, if its bytes are its list's and the program starts
+# on this machine; what an earlier stage of this commit left goes first. A condition too (launcher_bundle).
+launcher_stage() {
+  local from=$1/launcher to=$2/launcher n h by=()
+  rm -rf "$to" "$2/.launcher.new" || return 1
+  [ -f "$from/files.json" ] || { echo "stage: the bundle has no launcher"; return 1; }
+  for n in "${LAUNCHER[@]}"; do
+    h=$(artifact "$from/files.json" "$n")
+    [ -n "$h" ] && [ "$(hash "$from/$n")" = "$h" ] || { echo "stage: the launcher's $n is not what its list names"; return 1; }
+  done
+  if command -v timeout > /dev/null; then by=(timeout 20); fi
+  h=$(artifact "$from/files.json" supervisor)
+  [ "$(${by[@]+"${by[@]}"} "$from/supervisor" hash "$from/supervisor" 2> /dev/null)" = "$h" ] || { echo "stage: the launcher does not start on this machine"; return 1; }
+  cp -R "$from" "$2/.launcher.new" && mv "$2/.launcher.new" "$to" || { rm -rf "$2/.launcher.new"; return 1; }
+  echo "stage: the launcher ${h:0:16}… and its unit files to ${to#"$DATA"/}; this release does not lay them"
+}
+LAUNCHER_LEFT="the release goes on without the launcher's files (#9982): no install can lay them from this release"
+
 bundle() {
   local out=$1 sha=$2 version=$3 bins=$4 page=$5 client=$6 pkg=${7:-$6/../target/wasm-load/pkg} a t lines=() served=()
   [[ $sha =~ ^[0-9a-f]{40}$ ]] || die "bundle: the sha is the full 40 hex"
@@ -284,6 +331,7 @@ bundle() {
   done
   rm -rf "$out/served"
   for t in "${TOOLS[@]}"; do install -m 755 "$bins/$t" "$out/bin/$t"; done
+  launcher_bundle "$out" "$sha" "$version" "$bins" || { rm -rf "$out/launcher"; echo "warn: release.launcher: $LAUNCHER_LEFT"; }
   install -m 755 "$0" "$out/release.sh"
   bash "$(dirname "$0")/../install.sh" ops "$out/ops"
   # `appearance binding`'s tool (#6798) beside the placement scripts, so stage and placement carry it with them.
@@ -372,6 +420,7 @@ stage() {
   cp -R "$from/ops" "$rel/ops"
   if [ -d "$from/templates" ]; then cp -R "$from/templates" "$rel/templates"; fi
   verify "$sha"
+  launcher_stage "$from" "$rel" || echo "warn: release.launcher: $LAUNCHER_LEFT"
 }
 
 every_world() { [ ! -d "$WORLDS_ROOT/worlds" ] || find "$WORLDS_ROOT/worlds" -mindepth 1 -maxdepth 1 -type d 2> /dev/null | sed 's|.*/||' | sort; }
