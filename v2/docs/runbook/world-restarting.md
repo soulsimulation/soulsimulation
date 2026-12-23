@@ -207,11 +207,14 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   "queued_bytes":<bytes>,"in_log":<records>}` (`current` once answered; the counts are in every state, `in_log` the
   records left in the log for it). A write whose answer was lost is read back: these bytes there are this write's.
 - **An archiver that ends begins anew by itself, or says why not** (#9833). After a panic (`archiver-panicked`), a log it
-  could not read (`log-read`, `log-io`), a write whose condition failed (`precondition-failed`) or an open the store
-  refused, it lets go of what it held and opens again after 1, 5 and 15 s, 1 and 5 minutes, then every 15 minutes, until it has passed
-  the place where it ended. It goes on from its closed objects and the log, as after a restart, and asks first whether the
-  world still holds its claim. Like a restart it makes the public history of a world that is no fork again from its first
-  part, so the open day's index is short of its later minutes until it has caught up. The journal says `worldd: the
+  could not read (`log-read`, `log-io`) or a write whose condition failed (`precondition-failed`), it lets go of what it
+  held and opens again after 1, 5 and 15 s, 1 and 5 minutes, then every 15 minutes, until it has passed the place where
+  it ended. An open the store refuses is tried again after 1, 2, 4 … s, then every 60 s. It goes on from its closed
+  objects and the log, as after a restart. Before each of these, and before a refused call is tried again, it asks whether
+  the world still holds its claim. It makes the public history again from its first part, and publishes nothing of the day
+  it is in until it has caught up, so the days' lists of minutes never get shorter for viewers. Two things do for that
+  time, as after a restart: a fork's list of events since its last closed object, and the year's count of events. The
+  journal says `worldd: the
   archiver ended, the world goes on: <fault>; …, it begins anew in <ms> ms`, then `the archive caught up`; `health.json`
   says `behind` meanwhile. Every other refusal says that the history does not fit together (`archive-gap`,
   `archive-missing`, `archive-hash`, `archive-crc`, a record this build does not read, …) or that another process holds

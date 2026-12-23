@@ -2771,6 +2771,8 @@ struct Again {
     pending: Arc<Pending>,
     /// The thread that places the copies, once [`Again::copying`]; else each is placed in its write.
     copier: Option<Arc<Copier>>,
+    /// Asks whether this world still holds its claim ([`Again::still_ours`]); none in tests that have no claim.
+    ours: Option<Arc<std::sync::Mutex<directoryd::backup::May>>>,
 }
 impl Again {
     fn new(store: Under<Bucket>, public: PathBuf, header: Vec<u8>) -> Again {
@@ -2783,7 +2785,13 @@ impl Again {
             header,
             pending,
             copier: None,
+            ours: None,
         }
+    }
+    /// One that asks `ours` ([`Again::still_ours`]).
+    fn claimed(mut self, ours: directoryd::backup::May) -> Again {
+        self.ours = Some(Arc::new(std::sync::Mutex::new(ours)));
+        self
     }
     /// #8031: the public copies placed on a thread of their own ([`Copier`]), so the archiver's next store write never
     /// waits for the last one's copy (one concern, one thread: `docs/architecture/scaling.md`). Under a busy disk a
@@ -3297,14 +3305,30 @@ fn begins_anew(e: &Refusal) -> bool {
             // The log on the disk: not opened, not read, or cut further while it was read.
             "log-read" | "log-io"
             // The head, a day's manifest or an index is not the one this archiver last wrote. It asks for the world's
-            // claim before it begins anew, so no other process writes them.
+            // claim before it begins anew ([`Again::still_ours`]), so no other process writes them.
             | "precondition-failed"
-            | worldd::backup_claim::UNREAD
             | ARCHIVER_PANICKED
         )
 }
 
 impl Again {
+    /// #9833: whether this world still holds its claim, asked of the store before an archiver begins anew and before a
+    /// refused call is tried again: once another process holds it (`claim-taken`) the archive is that one's to write, and
+    /// this archiver ends for good. A store that does not say is `store-unreachable`, so nothing is written then either.
+    fn still_ours(&self) -> Result<(), Refusal> {
+        let Some(ours) = &self.ours else {
+            return Ok(());
+        };
+        let ours = ours.lock().unwrap_or_else(|e| e.into_inner());
+        ours().map_err(|e| match e.name {
+            worldd::backup_claim::TAKEN => e,
+            _ => Refusal {
+                name: "store-unreachable",
+                detail: e.detail,
+            },
+        })
+    }
+
     /// `call`, tried again while the store refuses it ([`store_refused`]) when this thread runs [`persistently`] (else
     /// once): `archive` in `health.json` says `behind` with the fault and the next try meanwhile, and what it said
     /// before (`current`) once the store took it.
@@ -3317,7 +3341,9 @@ impl Again {
         let mut tries = 0u64;
         let mut before = String::new();
         loop {
-            match call() {
+            // The store may have refused for hours: another process may hold the claim by now.
+            let ours = if tries == 0 { Ok(()) } else { self.still_ours() };
+            match ours.and_then(|()| call()) {
                 Err(e) if store_refused(&e) && !waits.is_empty() => {
                     tries += 1;
                     // A rate-limited store's `Retry-After`, when longer, bounded (R18).
@@ -3367,6 +3393,13 @@ impl Store for Again {
         } else {
             0
         };
+        #[cfg(test)]
+        if key.starts_with("bundles/") && key.ends_with("/index") {
+            let index = replica::history::DayIndex::read(bytes)?;
+            let last = index.bundles.iter().map(|b| b.0).max().unwrap_or(-1);
+            let wrote = (self.public.clone(), key.to_owned(), last);
+            INDEXES.lock().unwrap().push(wrote);
+        }
         // A try the store did not answer may have been done: a later try refused on its condition is then read back,
         // and these bytes there are this write's.
         let mut unanswered = false;
@@ -3460,6 +3493,11 @@ fn staged_panic(public: &Path) {
         None => {}
     }
 }
+
+/// Each write of a day's bundle index in the tests, in order: the archiver's export directory, the key and the start of
+/// its last window (#9833).
+#[cfg(test)]
+static INDEXES: std::sync::Mutex<Vec<(PathBuf, String, i64)>> = std::sync::Mutex::new(Vec::new());
 
 /// Where each record on the disk goes off the machine: the shipper, and the archiver (parts only, numbered among
 /// the parts).
@@ -3933,8 +3971,8 @@ fn report<T: Send + 'static>(what: &'static str, h: std::thread::JoinHandle<Resu
 /// `health.json`); once open, each call the store refuses is tried again after each of `waits` ms until it is taken
 /// ([`persistently`]), so a store out of reach never stops the archiver (`archive` says `behind` meanwhile).
 ///
-/// #9833: an archiver that ends otherwise, by a panic too, begins anew after each of `pauses` ms when [`begins_anew`]
-/// says so: what it held in memory is let go, `open` runs again as at a start, and the parts its closed objects do not
+/// #9833: an archiver that ends otherwise, by a panic too, begins anew after each of `pauses` ms (of `waits`, when the
+/// store refused its open) when [`begins_anew`] says so: what it held in memory is let go, `open` runs again as at a start, and the parts its closed objects do not
 /// hold are read from the log ([`Feed::from_the_log`]). So what it writes then is what a restart of the world would have
 /// it write, and the world never waits for it. The pauses grow until it has passed the place where it ended.
 fn archiving(
@@ -4003,10 +4041,12 @@ fn archiving(
             let Err(e) = ended else { return Ok(()) };
             let fault = refusal(e.clone());
             measures::ARCHIVE_FAULTS.count(&fault);
+            // An open the store refused is tried again as soon as a call is: it costs little, and the store may answer.
+            let ladder = if store_refused(&e) { waits } else { pauses };
             // A refused open is named in health.json too: the archiver is stopped, not still starting.
-            let Some(&pause) = pauses
+            let Some(&pause) = ladder
                 .get(feed.place.ended as usize)
-                .or(pauses.last())
+                .or(ladder.last())
                 .filter(|_| begins_anew(&e))
             else {
                 measures::ARCHIVE.stopped(&fault);
@@ -4124,7 +4164,9 @@ fn archive_parts(
     // the archive's closed objects, each store call tried until answered, as the parts after it are.
     if !a.is_based() && feed.cut > 0 {
         a.resume_public(feed.cut)?;
-        a.shelf.flush()?;
+        if feed.place.ended == 0 {
+            a.shelf.flush()?;
+        }
         // Written so that a closed stdout cannot panic the archiver's thread (R18).
         let _ = writeln!(
             std::io::stdout(),
@@ -4136,7 +4178,9 @@ fn archive_parts(
     let publish = |a: &Archiver<Again>| closed(a.durable_cursor());
     publish(&a);
     let mut indexed = a.shelf.writes.bundles;
-    // One that began anew publishes once even when no part comes, and has then caught up ([`Place::published`]).
+    // One that began anew publishes nothing of the day it is in until it has taken every part it had taken before, so what
+    // viewers have stays as long as it was; then at once, also when no part comes, and has caught up
+    // ([`Place::published`]).
     let (mut fresh, mut viewed) = (feed.place.ended > 0, std::time::Instant::now());
     // Whether the last batch read from the log moved on: the next is read at once.
     let mut reading = false;
@@ -4198,12 +4242,16 @@ fn archive_parts(
                 return Ok(());
             }
         }
-        if a.shelf.writes.bundles != indexed {
+        if feed.place.ended == 0 && a.shelf.writes.bundles != indexed {
             a.shelf.flush()?;
             indexed = a.shelf.writes.bundles;
         }
         publish(&a);
-        if fresh && viewed.elapsed() >= VIEWS_EVERY {
+        let due = match feed.place.ended {
+            0 => viewed.elapsed() >= VIEWS_EVERY,
+            _ => feed.place.at >= feed.place.furthest,
+        };
+        if fresh && due {
             a.publish_open()?;
             feed.place.published();
             (fresh, viewed) = (false, std::time::Instant::now());
@@ -4526,7 +4574,6 @@ fn off_machine(
         zone,
         Arc::clone(&own),
     );
-    // #9833: asked by an archiver that begins anew, which writes nothing more once another process holds the claim.
     let still_ours = worldd::backup_claim::may(
         store.clone(),
         machine.clone(),
@@ -4641,6 +4688,7 @@ fn off_machine(
         dir.join("history"),
         built.header.stored().to_vec(),
     )
+    .claimed(still_ours)
     .copying();
     let mut archive_floor = None;
     let handover = Handover::new(ARCHIVE_WINDOW);
@@ -4662,11 +4710,12 @@ fn off_machine(
         archive_base = base.record;
         let (store, header, words) = (store.clone(), built.header.clone(), Arc::clone(&text));
         let claimed = Arc::clone(&claimed);
-        let mut opened = false;
+        let mut tried = false;
         let open = move || {
             held(&claimed);
-            if opened {
-                still_ours()?;
+            // The first try comes right after the claim.
+            if std::mem::replace(&mut tried, true) {
+                again.still_ours()?;
             }
             let mut a = Archiver::open_based_keeping(
                 again.clone(),
@@ -4685,7 +4734,6 @@ fn off_machine(
             }
             again.put("header", header.stored(), When::Absent)?;
             again.restore_public()?;
-            opened = true;
             Ok(a)
         };
         let (tx, rx) = channel();
@@ -4717,12 +4765,14 @@ fn off_machine(
         // ends the process by name, as before R17; what may pass is tried again ([`begins_anew`]), and once the archive
         // has been open no refusal of it ends the world (#9833).
         let (header, claimed) = (built.header.clone(), Arc::clone(&claimed));
-        let mut opened = false;
+        let (mut tried, mut opened) = (false, false);
         let open = move || {
             held(&claimed);
+            let first = !std::mem::replace(&mut tried, true);
             let a = (|| -> Result<Archiver<Again>, Refusal> {
-                if opened {
-                    still_ours()?;
+                // The first try comes right after the claim.
+                if !first {
+                    again.still_ours()?;
                 }
                 again.put("header", header.stored(), When::Absent)?;
                 let a = Archiver::open(again.clone(), "", &header, zone, kind.clone())?
@@ -7844,11 +7894,23 @@ mod tests {
 
         /// The archiver at work under `name` in the store `s`, opened as a served world opens it.
         fn at_work(&self, s: &directoryd::directory::stand_in::StandIn, name: &str) -> AtWork {
+            self.at_work_with(s, name, Box::new(|| Ok(())), |_| {})
+        }
+
+        /// [`Staged::at_work`], asking `ours` for the world's claim and telling `closed` how far its closed objects reach.
+        fn at_work_with(
+            &self,
+            s: &directoryd::directory::stand_in::StandIn,
+            name: &str,
+            ours: directoryd::backup::May,
+            closed: impl Fn(u64) + Send + 'static,
+        ) -> AtWork {
             let again = Again::new(
                 Self::store(s, name),
                 self.dir.join(name).join("history"),
                 self.header.stored().to_vec(),
-            );
+            )
+            .claimed(ours);
             std::fs::create_dir_all(self.dir.join(name)).unwrap();
             let opens = Arc::new(std::sync::atomic::AtomicU64::new(0));
             let open = {
@@ -7857,6 +7919,7 @@ mod tests {
                 let (root, kind) = (self.root, self.kind.clone());
                 move || {
                     opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    again.still_ours()?;
                     let a = Self::opened(&base, &header, root, &kind, again.clone())?;
                     again.put("header", header.stored(), When::Absent)?;
                     again.restore_public()?;
@@ -7894,7 +7957,7 @@ mod tests {
                 off,
                 again,
                 opens,
-                thread: archiving(open, feed, text, |_| {}, &[5, 10], &[5, 10]),
+                thread: archiving(open, feed, text, closed, &[5, 10], &[5, 10]),
             }
         }
 
@@ -7957,18 +8020,22 @@ mod tests {
     }
 
     /// #9833: an archiver that panics begins anew, wherever it was: right before or right after any of its store calls,
-    /// with parts in its channel and others left in the log. The store holds what one without a panic holds, byte for
-    /// byte: no part is left out and none is there twice.
+    /// with parts in its channel and others left in the log, and as it closes its history. The store holds what one
+    /// without a panic holds, byte for byte: no part is left out and none is there twice. What viewers read of a day never
+    /// ends sooner than it did, also while the archiver catches up.
     #[test]
     fn i9833_a_panic_at_any_store_call_leaves_nothing_out_and_nothing_twice() {
         let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
         for fork in [false, true] {
             let world = Staged::new("archiver-panics", fork);
             let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
-            // The world's parts handed on, half of them while the archiver is at the first ones; whether it panicked.
-            let run = |name: &str, at: u64| -> (u64, Option<u64>) {
+            // The world's parts handed on, half of them while the archiver is at the first ones, with a panic staged at
+            // the `early`th place from its start and at the `late`th once it has taken every part. How often it was
+            // opened, and what was left of each count: none once it panicked there.
+            let run = |name: &str, early: u64, late: u64| {
                 let public = world.dir.join(name).join("history");
-                STAGED_PANICS.lock().unwrap().insert(public.clone(), at);
+                let stage = |at| STAGED_PANICS.lock().unwrap().insert(public.clone(), at);
+                stage(early);
                 let mut work = world.at_work(&s, name);
                 let half = world.parts.len() / 2;
                 for (n, p) in world.parts.iter().enumerate() {
@@ -7977,23 +8044,129 @@ mod tests {
                     }
                     work.off.take(n as u64, p, false);
                 }
+                until("it has taken every part", || {
+                    let waits = work.off.handover.lock();
+                    let none = waits.queued == 0 && waits.left.is_none();
+                    none && measures::ARCHIVE.said() == "{\"state\":\"current\"}"
+                });
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                let early = stage(late);
                 let opens = Arc::clone(&work.opens);
                 let (again, ended) = work.ends();
                 ended.expect("no panic ends it");
                 world.is_whole(&again, &format!("fork {fork}, {name}"));
+                let mut reached = BTreeMap::new();
+                for (_, day, last) in INDEXES.lock().unwrap().iter().filter(|w| w.0 == public) {
+                    let before = reached.insert(day.clone(), *last).unwrap_or(-1);
+                    assert!(*last >= before, "{name}: {day} ends at {last}, after {before}");
+                }
                 assert_eq!(measures::ARCHIVE.said(), "{\"state\":\"current\"}");
-                let left = STAGED_PANICS.lock().unwrap().remove(&public);
-                (opens.load(std::sync::atomic::Ordering::SeqCst), left)
+                let late = STAGED_PANICS.lock().unwrap().remove(&public);
+                (opens.load(std::sync::atomic::Ordering::SeqCst), early, late)
             };
-            let (opens, left) = run("none", u64::MAX);
+            let (opens, early, late) = run("none", u64::MAX, u64::MAX);
             assert_eq!(opens, 1);
-            let places = u64::MAX - left.expect("no panic");
-            assert!(places > 40, "store calls to panic at: {places}");
-            for k in 0..16 {
-                let at = k * (places - 1) / 15;
-                let (opens, left) = run(&format!("at-{at}"), at);
-                assert_eq!((opens, left), (2, None), "a panic at {at} of {places}");
+            let early = u64::MAX - early.expect("no panic");
+            let late = u64::MAX - late.expect("no panic");
+            println!("fork {fork}: {early} places before it has every part, {late} after");
+            assert!(early > 20 && late > 8, "places: {early}, {late}");
+            // How many parts come in one batch from the log varies, and with it a few of the first count's places: its
+            // last quarter is left out.
+            for k in 0..8 {
+                let at = k * (early * 3 / 4) / 7;
+                let (opens, left, _) = run(&format!("early-{at}"), at, u64::MAX);
+                assert_eq!((opens, left), (2, None), "a panic at {at} of {early}");
             }
+            for k in 0..6 {
+                let at = k * (late * 3 / 4) / 5;
+                let (opens, _, left) = run(&format!("late-{at}"), u64::MAX, at);
+                assert_eq!((opens, left), (2, None), "a panic at {at} of {late}");
+            }
+            let _ = std::fs::remove_dir_all(&world.dir);
+        }
+    }
+
+    /// #9833: a world that starts with its store away and lives on meanwhile loses nothing. The real compactor looks at
+    /// its log every 2 s and may cut all that every reader has passed: as long as the archiver has closed no object it
+    /// cuts nothing. Once the store is back the archive holds every part, and only then is the log cut.
+    #[test]
+    fn i9833_a_start_with_the_store_away_keeps_the_whole_log_until_it_is_archived() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        let world = Staged::new("archiver-away", false);
+        let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+        // It takes no write: first it does not answer them (503), then it refuses them.
+        s.refuse_writes(usize::MAX, 503, "");
+        let parts = Arc::new(crate::compactor::Parts::new(0));
+        let reach = Arc::clone(&parts);
+        let closed = move |n| reach.durable.store(n, std::sync::atomic::Ordering::Relaxed);
+        let mut work = world.at_work_with(&s, "w", Box::new(|| Ok(())), closed);
+        work.off.floor = Some(crate::compactor::Archive::Parts(Arc::clone(&parts)));
+        for (n, p) in world.parts.iter().enumerate() {
+            work.off.take(n as u64, p, false);
+        }
+        let checkpoints = world.dir.join("checkpoints");
+        std::fs::create_dir_all(&checkpoints).unwrap();
+        let newest = checkpoints.join(format!("ckpt-{:020}", world.parts.len()));
+        std::fs::write(newest, b"").unwrap();
+        let floors = crate::compactor::Floors {
+            checkpoints,
+            stream: Arc::new(std::sync::atomic::AtomicU64::new(u64::MAX)),
+            shipped: None,
+            archive: Some(crate::compactor::Archive::Parts(parts)),
+        };
+        let log = world.dir.join("log");
+        crate::compactor::spawn(log.clone(), world.log.durable_mark(), floors, 1);
+        let cut = || sim::log::compact::read_cut(&log).unwrap();
+        // Three looks of the compactor while no write is taken.
+        std::thread::sleep(crate::compactor::EVERY * 2);
+        s.refuse_writes(usize::MAX, 403, "");
+        std::thread::sleep(crate::compactor::EVERY + std::time::Duration::from_millis(500));
+        assert!(cut().is_none(), "the log is cut, and nothing is archived");
+        work.behind("store-error");
+        s.refuse_writes(0, 403, "");
+        let (again, ended) = work.ends();
+        ended.expect("the store is back");
+        world.is_whole(&again, "after the store was away");
+        until("the log is cut once it is archived", || cut().is_some());
+        let _ = std::fs::remove_dir_all(&world.dir);
+    }
+
+    /// #9833: once another process holds the world's claim, this archiver never writes again: not the call the store
+    /// refused, and not after a pause as it begins anew. It stays stopped and says so.
+    #[test]
+    fn i9833_an_archiver_whose_claim_was_taken_meanwhile_never_writes_again() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        // Refused as it writes an object, once open; refused as it opens.
+        for refused in ["/archive/obj", "/header"] {
+            let world = Staged::new("archiver-claim", false);
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            s.refuse_writes(usize::MAX, 403, refused);
+            let taken = Arc::new(AtomicBool::new(false));
+            let asked = Arc::clone(&taken);
+            let ours = move || match asked.load(std::sync::atomic::Ordering::SeqCst) {
+                false => Ok(()),
+                true => Err(Refusal {
+                    name: worldd::backup_claim::TAKEN,
+                    detail: "staged".into(),
+                }),
+            };
+            let mut work = world.at_work_with(&s, "w", Box::new(ours), |_| {});
+            for (n, p) in world.parts.iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            work.behind(refused);
+            taken.store(true, std::sync::atomic::Ordering::SeqCst);
+            // It ends as it asks for the claim, before the store takes a write of it again.
+            until(refused, || work.thread.is_finished());
+            let left = s.paths();
+            s.refuse_writes(0, 403, "");
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            assert_eq!(s.paths(), left, "{refused}: nothing is written after the claim went");
+            let (_, ended) = work.ends();
+            assert_eq!(ended.expect_err("it ends").name, "claim-taken", "{refused}");
+            let said = measures::ARCHIVE.said();
+            let want = "{\"state\":\"stopped\",\"fault\":\"claim-taken: ";
+            assert!(said.starts_with(want), "{refused}: {said}");
             let _ = std::fs::remove_dir_all(&world.dir);
         }
     }
@@ -8089,7 +8262,6 @@ mod tests {
             "log-read",
             "log-io",
             "precondition-failed",
-            "claim-unread",
             "archiver-panicked",
         ] {
             assert!(anew(name), "{name}");

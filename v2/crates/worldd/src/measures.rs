@@ -1408,8 +1408,8 @@ impl Copies {
 pub struct Backlog(Mutex<(u64, u64, u64)>);
 
 /// What has held the history archiver up since the world's start (#9833; `archive.faults` and `archive.last_fault` in
-/// `health.json`): how many times, a run of refusals counted once, and the last one's fault. They stay once the archive
-/// is `current` again; no field before the first.
+/// `health.json`): how many times it ended or the store refused a call of it, a call that is tried again counted once,
+/// and the last one's fault. They stay once the archive is `current` again; no field before the first.
 pub struct Faults(Mutex<(u64, String)>);
 
 /// This process's archiver's faults.

@@ -2020,8 +2020,8 @@ fn a_panic_on_the_clock_ends_the_process_at_once_and_the_next_start_ticks_on() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
-/// #9833: a running world whose store answers its history's writes with 403 for a while goes on, and so does its archive
-/// once the store takes them, with no restart: `health.json` says `behind` with the fault meanwhile, then `current`, and
+/// #9833: a world whose store answers its history's writes with 403, at its start and later as it runs, goes on, and so
+/// does its archive once the store takes them, with no restart: `health.json` says `behind` with the fault meanwhile, then `current`, and
 /// keeps the count of its faults and the last one.
 // A real process on the real clock: the archiver's publishes, its waits and the health file's writes are real time.
 #[allow(clippy::disallowed_methods)]
@@ -2058,17 +2058,25 @@ fn i9833_a_running_worlds_archive_outlives_a_store_that_refuses() {
             std::thread::sleep(Duration::from_millis(50));
         }
     };
+    // Its history's first write is refused at the start: it serves meanwhile, and says so.
+    s.refuse_writes(usize::MAX, 403, "/header");
     let mut w = serve_env(&dir, &socket, &args, &env);
     w.line("listening");
-    let whole = archive_until("current");
-    assert!(!whole.contains("faults"), "{whole}");
-    s.refuse_writes(usize::MAX, 403, "/bundles/");
+    let away = archive_until("behind");
+    assert!(away.contains("/header"), "{away}");
     let mut c = connect(&socket);
     walk(&mut c, body, root.scope(), ground, 1, -34, 30);
     assert_eq!(answer(&mut c).0, 1, "the walk ends in a receipt");
+    s.refuse_writes(0, 403, "");
+    archive_until("current");
+    // Refused as it runs.
+    s.refuse_writes(usize::MAX, 403, "/bundles/");
+    walk(&mut c, body, root.scope(), ground, 2, -36, 30);
+    assert_eq!(answer(&mut c).0, 1, "the walk ends in a receipt");
     let behind = archive_until("behind");
     assert!(behind.contains("\"fault\":\"store-error: "), "{behind}");
-    walk(&mut c, body, root.scope(), ground, 2, -36, 30);
+    assert!(behind.contains("/bundles/"), "{behind}");
+    walk(&mut c, body, root.scope(), ground, 3, -34, 30);
     assert_eq!(answer(&mut c).0, 1, "the world goes on meanwhile");
     s.refuse_writes(0, 403, "");
     let again = archive_until("current");
