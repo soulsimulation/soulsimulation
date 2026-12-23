@@ -638,6 +638,42 @@ fn a4_a_part_laid_back_at_its_origin_does_not_block_an_undo() {
     }
 }
 
+/// What the world alone writes of a load left up, held (#9464) or in the air (#9493), is no change to what a creator did:
+/// a thing moved while it said so goes back where it was, though the world emptied the field after the move.
+#[test]
+fn a4_what_the_world_says_of_a_load_left_up_does_not_block_an_undo() {
+    use crate::activity::carry::{F_LEFT_HELD, F_LEFT_IN_AIR};
+    let left = Value::Array(vec![Value::Uint(1), Value::Uint(2)]);
+    for field in [F_LEFT_HELD, F_LEFT_IN_AIR] {
+        let mut w = W::new(KEPT_MOST);
+        let (_, cr, _, _) = w.furnish(None);
+        let says = |to: Value| Change::Set {
+            node: cr,
+            field,
+            to,
+            by: None,
+        };
+        let at = |w: &W| {
+            let tree = w.live.tree();
+            tree.node(tree.handle(cr)?)?.place().map(|p| p.position)
+        };
+        w.foreign(cr, says(left.clone()));
+        let was = at(&w);
+        w.edit(
+            vec![Op::Move {
+                node: Ref::Node(cr),
+                at: spot(5, None),
+            }],
+            None,
+        );
+        assert_ne!(at(&w), was);
+        w.foreign(cr, says(Value::Array(Vec::new())));
+        let r = w.undo(&mut ok());
+        assert_eq!(r.err().map(|e| e.name), None, "field {field}");
+        assert_eq!(at(&w), was, "field {field}");
+    }
+}
+
 fn root_claim(root: Id) -> Op {
     Op::Set {
         node: Ref::Node(root),

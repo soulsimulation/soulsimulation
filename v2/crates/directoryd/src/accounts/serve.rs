@@ -1193,8 +1193,10 @@ fn text(body: &Value) -> String {
     }
 }
 
+/// Writes the whole answer at once. A connection closed with its request unread ([`not_listed`], [`busy`]) throws away
+/// what the system has not sent yet, and written piece by piece the answer could be cut short there.
 fn respond_as(
-    stream: &mut TcpStream,
+    stream: &mut impl Write,
     status: u16,
     kind: &str,
     body: &str,
@@ -1221,12 +1223,12 @@ fn respond_as(
         404 => "Not Found",
         _ => "Error",
     };
-    write!(
-        stream,
+    let answer = format!(
         "HTTP/1.1 {status} {reason}\r\ncontent-type: {kind}\r\ncontent-length: {}\r\n\
          cache-control: {cache}\r\n{cors}connection: close\r\n\r\n{body}",
         body.len()
-    )
+    );
+    stream.write_all(answer.as_bytes())
 }
 
 #[cfg(test)]
@@ -2435,6 +2437,30 @@ mod serving_tests {
         let mut out = String::new();
         let _ = c.read_to_string(&mut out);
         out
+    }
+
+    /// An answer is one write: a refusal's connection is closed with its request unread, and what was not sent by then
+    /// is lost, so an answer written in pieces reached some callers as a dropped line.
+    #[test]
+    fn an_answer_is_written_at_once() {
+        struct Pieces(Vec<String>);
+        impl Write for Pieces {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+                self.0.push(String::from_utf8(b.to_vec()).unwrap());
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        for origin in [None, Some("https://example.com")] {
+            let mut out = Pieces(Vec::new());
+            let body = r#"{"refused":"not-a-listed-machine"}"#;
+            respond_as(&mut out, 403, "application/json", body, "no-store", origin).unwrap();
+            assert_eq!(out.0.len(), 1, "{:?}", out.0);
+            assert!(out.0[0].starts_with("HTTP/1.1 403 Forbidden\r\n"));
+            assert!(out.0[0].ends_with(&format!("\r\n\r\n{body}")));
+        }
     }
 
     fn ask(c: &mut TcpStream) {
