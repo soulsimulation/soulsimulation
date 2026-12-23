@@ -1,0 +1,33 @@
+name: trial-l5
+on:
+  push:
+    branches: ['trial/l5-generation-*']
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+jobs:
+  own-folders:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: The tests that make generations, twenty times over, before and after
+        working-directory: v2
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
+          cargo fmt --all --check
+          nproc
+          times() { local bad=0; for i in $(seq 20); do cargo test -q -p worldd --locked --lib -- view_out::tests::a_generation > /tmp/t.txt 2>&1 || { bad=$((bad + 1)); grep -E '^thread|panicked at|^called|parts a generation|FAILED' /tmp/t.txt | head -4; }; done; echo "$1: $bad of 20 runs failed"; }
+          times after
+          git fetch -q --depth 1 origin main; git show FETCH_HEAD:v2/crates/worldd/src/view_out/tests.rs | grep -c 'goes-on-{parts}' && git show 3eea865a03:v2/crates/worldd/src/view_out/tests.rs > /dev/null 2>&1 || true
+          sed -i 's/let d = scratch(&format!("goes-on-{run}"));/let _ = run; let d = scratch(\&format!("goes-on-{parts}-{restart:?}-{}-{kept}", START_ANEW.get()));/' crates/worldd/src/view_out/tests.rs
+          git --no-pager diff --stat
+          times before
