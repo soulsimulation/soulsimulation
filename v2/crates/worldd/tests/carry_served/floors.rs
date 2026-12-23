@@ -874,9 +874,23 @@ async fn i8784_a_long_table_is_carried_on_the_hall_floor_as_a_beam_is() {
     );
 }
 
+/// The turn is short, and on a slow machine the lift can be over before the world is stopped (#9548): then nothing was
+/// interrupted, and the case is tried again in a new world.
 #[tokio::test(flavor = "multi_thread")]
 async fn i9359_a_turn_upstairs_returns_to_the_same_face_on_the_rotated_floor() {
-    let d = scratch("i9359-rotated");
+    for n in 1..=6 {
+        let reached = stopped_in_a_turn_upstairs(n).await;
+        println!("#9548: try {n}, stopped during the lift: {reached}");
+        if reached {
+            return;
+        }
+    }
+    panic!("the world was never stopped during the lift");
+}
+
+/// Try `n` of the case above: false, with nothing checked, when the lift was over before the world was stopped.
+async fn stopped_in_a_turn_upstairs(n: u32) -> bool {
+    let d = scratch(&format!("i9359-rot-{n}"));
     let facts = floors_with_load(&d, true);
     let socket = d.join("s");
     let (dir, souls, served) = seed_and_serve(&d, &facts, (-48, -14), &socket, 2);
@@ -917,6 +931,18 @@ async fn i9359_a_turn_upstairs_returns_to_the_same_face_on_the_rotated_floor() {
     drop(served);
     drop(a);
     drop(b);
+    let over = |ev: &replica::effects::Event| {
+        ev.name.as_str() == "souls:carry-track"
+            && ev.fields.get(&1) == Some(&crew.to_value())
+            && matches!(ev.fields.get(&3), Some(Value::Text(t)) if t.as_str() == "souls:lifted")
+    };
+    if effects(&dir)
+        .iter()
+        .flat_map(|e| e.events.iter().flatten())
+        .any(over)
+    {
+        return false;
+    }
     let samples = samples_of(&dir, crew);
     let [_, x, _, z] = samples.last().unwrap().orientation.parts();
     assert!(x != 0 || z != 0, "interrupted in the turn");
@@ -935,4 +961,5 @@ async fn i9359_a_turn_upstairs_returns_to_the_same_face_on_the_rotated_floor() {
         (end.position, end.orientation),
         (original.position, original.orientation)
     );
+    true
 }

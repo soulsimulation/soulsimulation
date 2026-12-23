@@ -362,21 +362,31 @@ fn i9464_a_start_that_owes_more_than_the_watchdog_allows_comes_up() {
     h.start(&[("WORLDD_TEST_SET_DOWN_MS", "6000")]);
     h.up();
     assert!(h.held() >= 2, "up before the loads are down");
-    h.walk(6, Vec3::new(-42 * M, 0, 36 * M));
+    // All asked at once, before any is answered: the free Soul's walk goes on through the set-downs, and a crew asked
+    // only at its end can find every load down.
+    let mut free = h.hand(6);
+    free.walk_to(h.w.ground, Vec3::new(-42 * M, 0, 36 * M));
+    h.sequences[6] = free.sequence;
     // The gateway sends each crew's unfinished walk again after a restart: none takes a load that waits for its turn out
     // of the restart's hands, and each is answered why (#5665).
-    let mut waiting = 0;
+    let mut asked = Vec::new();
     for n in 0..CRATES {
         let [x, _] = at(n);
         let mut hand = h.hand(2 * n);
         hand.crew = Some(h.crews[n]);
         hand.walk_to(h.w.ground, Vec3::new((x - 1) * M, 0, 42 * M));
         h.sequences[2 * n] = hand.sequence;
+        asked.push(hand);
+    }
+    let mut waiting = 0;
+    for (n, mut hand) in asked.into_iter().enumerate() {
         let got = socket_end(&mut hand.s);
         println!("#9464: crew {n}'s walk: {got:?}");
         assert_eq!(got.kind, 2, "no crew walks on: {got:?}");
         waiting += usize::from(got.why.contains("is to be set down by the world"));
     }
+    let got = socket_end(&mut free.s);
+    assert_eq!(got.kind, 1, "the free Soul's walk: {got:?}");
     assert!(waiting > 0, "a walk came while its load was held");
     h.all_down_and_free();
     assert!(!h.note().exists());
