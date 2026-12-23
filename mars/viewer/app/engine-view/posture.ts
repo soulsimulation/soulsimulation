@@ -184,6 +184,40 @@ export function solvePosture(d: Dims, ts: Target[], style: Style, reach = PLAN_R
   return best;
 }
 
+/** How a body goes down to a load it holds with both hands, as one movement from standing (0) to the lowest it gets (1):
+ *  the back leans from the first, the knees follow, and at the bottom it squats with the back well forward. It never
+ *  kneels: who lifts with others stays on both feet. */
+const LOAD_BEND = 92 * DEG, LOAD_KNEES = 1.15, LOAD_STEPS = 64;
+/** #6499: the posture of a body holding a load: as little of that movement as brings both hands within `reach` of their
+ *  points, or, where none does, the one that comes nearest. One movement, so that a load going up or down takes the body
+ *  with it. The free search above chose between a squat, a bend and one knee at each height: at a pick-up the body lay
+ *  on one knee with its head at the ground, was in a squat a tenth of a second later, and stood with bent knees under a
+ *  load at its waist. */
+export function loadPosture(d: Dims, ts: Target[], reach: number): Posture {
+  if (!ts.length) return NEUTRAL;
+  const knees = Math.max(0, d.hipH - SQUAT_HIP), low = Math.min(...ts.map((t) => t.up));
+  // hands at shoulder height or above ask nothing of the knees: the body only leans in
+  const share = Math.max(0, Math.min(1, (d.pivotH + d.sh.up - low) / d.armLen));
+  const at = (k: number): Posture => ({ drop: knees * share * k ** LOAD_KNEES, bend: LOAD_BEND * k, rise: 0, kneel: 0 });
+  const short = (k: number) => {
+    const s = shoulderAt(d, at(k));
+    return Math.max(...ts.map((t) => Math.hypot(t.f - s.f, t.up - s.up, t.lat - (t.lat >= 0 ? 1 : -1) * d.shHalf))) - reach * d.armLen;
+  };
+  let before = short(0), best = 0, least = before;
+  if (before <= 0) return NEUTRAL;
+  for (let i = 1; i <= LOAD_STEPS; i++) {
+    const k = i / LOAD_STEPS, now = short(k);
+    if (now <= 0) return at(k - now / (now - before) / LOAD_STEPS);
+    if (now < least) [best, least] = [k, now];
+    before = now;
+  }
+  return at(best);
+}
+
+/** The shortest time a body's hips take to go down (or come up) by `depth` m, s: eased at both ends, they are never
+ *  pulled down faster than they would fall. */
+export const downTime = (depth: number) => Math.max(0.3, Math.sqrt(6 * Math.max(0, depth) / 9.81));
+
 /** Move `cur` toward `goal` at most `rate` × full range per call (drop in m, bend in rad, kneel 0–1). */
 export function approach(cur: Posture, goal: Posture, k: number): Posture {
   const step = (a: number, b: number, max: number) => a + Math.max(-max, Math.min(max, b - a));
