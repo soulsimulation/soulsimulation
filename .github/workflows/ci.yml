@@ -10,7 +10,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: eden, engine: mine, eden: 'yes', cmd: 'true' }
+          - { name: tests-mine, engine: mine, cmd: 'rustup target add wasm32-unknown-unknown && cargo test -p sim --locked --no-fail-fast --test mars_kitchen --test mover --test ordinary_consumers --test ordinary_geometry --test ordinary_tops --test piece_lines --test planner --test planner_ground --test punt_boarding --test raised_floors --test reach --test rebuild --test rest_room --test restart --test room_way --test rooms --test round --test routes --test same_answers --test schedules --test select --test sheet_grips --test shores --test short_floor --test sizes --test speech --test spiral_landing --test spot_drops --test spots --test square_boundary --test stair_foot --test stair_meeting --test stated_loads --test step_aside_way --test table_top --test text --test timers --test turns --test under_seats --test unit --test unstick --test walk --test walk_face_slide --test walk_host --test walkable_tops --test water --test way' }
+          - { name: tests-base, engine: base, cmd: 'rustup target add wasm32-unknown-unknown && cargo test -p sim --locked --no-fail-fast --test mars_kitchen --test mover --test ordinary_consumers --test ordinary_geometry --test ordinary_tops --test piece_lines --test planner --test planner_ground --test punt_boarding --test raised_floors --test reach --test rebuild --test rest_room --test restart --test room_way --test rooms --test round --test routes --test same_answers --test schedules --test select --test sheet_grips --test shores --test short_floor --test sizes --test speech --test spiral_landing --test spot_drops --test spots --test square_boundary --test stair_foot --test stair_meeting --test stated_loads --test step_aside_way --test table_top --test text --test timers --test turns --test under_seats --test unit --test unstick --test walk --test walk_face_slide --test walk_host --test walkable_tops --test water --test way' }
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
@@ -33,7 +34,7 @@ jobs:
             see) sed -i 's/(p.may_see(fills)$/(false/' $O ;;
             foot) sed -i 's/in b.loose.iter().filter(|s| s.end.floor == ground)/in b.loose.iter().filter(|_| false)/' $T ;;
           esac
-          [ "$ENGINE" != main ] || git checkout -q a6566d607c -- crates
+          [ "$ENGINE" != base ] || git checkout -q 403b36d514b5d94ba9b458025440580d0f3aced0 -- crates
           git diff | grep '^[-+]' || true
           [ "$ENGINE" = mine ] || ! git diff --quiet HEAD
           code=0; date
@@ -57,6 +58,6 @@ jobs:
             done; done
           else
             bash -c '${{ matrix.cmd }}' > ../out.txt 2>&1 || code=$?
-            grep -aE -A1 'panicked at|^test .*FAILED|FAILED|^error|Running' ../out.txt | cut -c1-500 | head -150 || true
+            grep -aE '^test .*FAILED|^error|could not' ../out.txt | cut -c1-300; grep -aE -A6 'panicked at' ../out.txt | cut -c1-1500 | head -200 || true
           fi
           date; exit $code
