@@ -82,7 +82,7 @@ use replica::encode::Name;
 use replica::ids::{Id, Minter};
 use replica::kinds::sizes::{Build, Size};
 use replica::moves::{Move, Place};
-use replica::pose::{Frame, HandOff, Quat, Support, Vec3};
+use replica::pose::{Frame, HandOff, Pose, Quat, Support, Vec3};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::show;
@@ -3091,6 +3091,25 @@ impl Slots {
             } => from,
             _ => None,
         }
+    }
+
+    /// The pose `body` will have in the place it is on its way into, while it is not in it yet (#9747): that place is
+    /// taken, so nothing may be stood against it meanwhile.
+    pub fn going_into(&self, body: Id) -> Option<Pose> {
+        let key = *self.by_body.get(&body)?;
+        let State::Lowering { in_slot: false, .. } = self.held.get(&key)?.state else {
+            return None;
+        };
+        let at = self.places.get(&seat_of(key))?;
+        Some(Pose {
+            frame: Frame {
+                node: key.0,
+                slot: Some(key.1),
+            },
+            position: at.spot(key.2),
+            orientation: at.turn(key.2).ok()?,
+            support: Support::Slot,
+        })
     }
 
     /// The stance `body` holds its seat in, whether it is lowering, seated or rising: what a checkpoint keeps of a body

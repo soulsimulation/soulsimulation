@@ -1606,7 +1606,8 @@ fn held_at(
 }
 
 /// Clock thread: each body the controller holds, as G2 judges it: where it stands, sits or lies, the link it is being
-/// carried across, and, while it walks, again standing at the next corner of its line.
+/// carried across, and, while it walks, again standing at the next corner of its line. One on its way into a place
+/// counts there too, as held in it already (#9747).
 pub fn moving(bodies: &Bodies) -> Vec<Who> {
     let (runner, town) = (&bodies.runner, &bodies.town);
     let mut out = Vec::new();
@@ -1634,6 +1635,19 @@ pub fn moving(bodies: &Bodies) -> Vec<Who> {
             held_at: held_at(town, runner.slot_points.as_deref(), runner.now, b.pose),
         };
         out.push(who.clone());
+        if let Some(pose) = bodies.slots.going_into(b.id) {
+            out.push(Who {
+                pose,
+                crossing: None,
+                rise: (runner.controller.build(b.id))
+                    .and_then(|build| {
+                        (bodies.slots).rise_of(b.id, build, pose.position, &mut around)
+                    })
+                    .map(Arc::new),
+                held_at: held_at(town, runner.slot_points.as_deref(), runner.now, pose),
+                ..who.clone()
+            });
+        }
         let Some((node, [x, z])) = runner
             .running(b.id)
             .then(|| town.next_corner(b.id))
