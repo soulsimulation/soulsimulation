@@ -1222,7 +1222,8 @@ esac`);
 // #9562: what replaces a template must leave every world a way back. A machine with one world of each kind made from the
 // template that is about to be replaced, a bucket that is a folder, and stand-ins for worldd, publish-template and
 // `ops support-ship` (its contract: it ships where nothing lies yet; --check exits 0, or 1 with `missing <instance>:
-// <why>` lines, or 3 when it could not ask). `mv` can kill the release at its nth rename.
+// <why>` lines, or 3 when it could not ask; its lines are the command's own, as support_ship.rs writes them). `mv` can kill the release at its nth rename.
+const ABSENT = 'not in the bucket: support, facts.json (made from eden-2026; asleep)', NOTHING = 'nothing left to ship: its folder: boot: not there; the bucket: no support (made from eden-2026; archived)';
 const KINDS_OF_WORLD = ['awake-1', 'asleep-1', 'held-1', 'stopped-1', 'fails-to-start-1', 'broken-folder-1'];
 const placementMachine = (name) => {
   const m = join(dir, name), data = join(m, 'data'), etc = join(m, 'etc'), lib = join(m, 'lib'), tpl = join(lib, 'templates');
@@ -1269,9 +1270,11 @@ for w in *; do case "$*" in
     elif [ "$w" = "$GARBLED" ]; then echo "missing: $w"; [ $m = 3 ] || m=1
     elif [ "$w" = "$ODD" ]; then echo "missing $w: $SOULS_BACKUP_URL"; [ $m = 3 ] || m=1
     elif [ ! -e "${bucket}/$w" ]; then
-      if [ -f "$w/boot" ]; then echo "missing $w: not in the bucket"; else echo "missing $w: nothing left to ship"; fi; [ $m = 3 ] || m=1; fi ;;
+      if [ -f "$w/boot" ]; then echo "missing $w: ${ABSENT}"; else echo "missing $w: ${NOTHING}"; fi; [ $m = 3 ] || m=1
+    else echo "fits $w: (made from eden-2026; asleep)"; fi ;;
   *) [ -n "$SHIP_FAILS" ] || [ "$w" = "$SHIP_FAILS_FOR" ] || [ -e "${bucket}/$w" ] || [ ! -f "$w/boot" ] || cp "$w/boot" "${bucket}/$w" ;;
 esac; done
+echo "support-ship: 6 worlds: 5 fit, 1 missing, 0 unread; 1 bytes read from the bucket in 1 ms"
 exit $m`);
   // The machine: the previous worldd, pinned, and the templates its release made.
   put(join(lib, 'worldd'), before);
@@ -1361,11 +1364,11 @@ test('placement: a template is replaced only when every world has its support in
   assert.deepEqual(p.lines(p.asked), ['', ' --check'].map((c) => `support-ship --in-release${c} backup=s3:https://store.test/backup key=/a/key`));
   assert.deepEqual(noted(), []);
   waits(p.place('run', { SHIP_FAILS: '1' }), /no support in the bucket for 6 worlds \(5 not in the bucket, 1 nothing left to ship\), named in support-check\.txt \(/);
-  assert.deepEqual(noted().sort(), [...KINDS_OF_WORLD].sort().map((w) => `missing ${w}: ${w === 'broken-folder-1' ? 'nothing left to ship' : 'not in the bucket'}`));
+  assert.deepEqual(noted().sort(), [...KINDS_OF_WORLD].sort().map((w) => `missing ${w}: ${w === 'broken-folder-1' ? NOTHING : ABSENT}`));
   assert.equal(statSync(join(p.etc, 'support-check.txt')).mode & 0o777, 0o600);
   // Every world but the one whose folder is broken: it holds the release until the operator names it.
   waits(p.place(), /no support in the bucket for 1 world \(1 nothing left to ship\), named in support-check\.txt \(one with nothing to ship: name it in support-missing\)/);
-  assert.deepEqual(noted(), ['missing broken-folder-1: nothing left to ship']);
+  assert.deepEqual(noted(), [`missing broken-folder-1: ${NOTHING}`]);
   assert.deepEqual(readdirSync(p.bucket).sort(), ['asleep-1', 'awake-1', 'fails-to-start-1', 'held-1', 'stopped-1']);
   waits(p.place('run', { UNREAD: 'held-1' }), /\(ops support-ship --check exited 3; 1 not read, named in support-check\.txt\)/);
   // By name only: `all`, a pattern or a part of a name lets nothing through.
@@ -1386,7 +1389,7 @@ test('placement: a template is replaced only when every world has its support in
   assert.equal(ran.status, 0, ran.stdout + ran.stderr);
   assert.match(ran.stdout, /^warn: release\.support-missing: going on without 1 world \(1 nothing left to ship\), each named in support-missing$/m);
   assert.match(ran.stdout, /^warn: release\.support-missing: 1 named in support-missing not missing any more: take them out \(support-check\.txt names them\)$/m);
-  assert.deepEqual(noted(), ['missing broken-folder-1: nothing left to ship', 'not missing any more, take it out of support-missing: asleep-1']);
+  assert.deepEqual(noted(), [`missing broken-folder-1: ${NOTHING}`, 'not missing any more, take it out of support-missing: asleep-1']);
   assert.doesNotMatch(ran.stdout, /placement-waits/);
   quiet(ran);
   p.whole('the rerun does the placement');

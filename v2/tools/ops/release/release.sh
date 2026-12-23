@@ -557,10 +557,11 @@ supported() {
   else echo "support: every world has a support in the bucket that fits it"; fi
 }
 # reasons <`<instance> <why>` lines>: how many worlds and why, never which: `3 worlds (2 not in the bucket, 1 there but
-# does not fit)`. A why that is not one of the command's fixed ones is `other`.
+# does not fit)`. The command's why begins with one of its fixed ones and goes on about the world, which is left out
+# here; one that begins otherwise is `other`.
 reasons() {
   awk '{ n++; w = $0; sub(/^[^ ]* /, "", w)
-      if (w != "not in the bucket" && w != "there but does not fit" && w != "nothing left to ship") w = "other"
+      if (match(w, /^(not in the bucket|there but does not fit|nothing left to ship)(:|$)/)) { w = substr(w, 1, RLENGTH); sub(/:$/, "", w) } else w = "other"
       if (!(w in c)) order[++k] = w; c[w]++ }
     END { for (i = 1; i <= k; i++) { if (i > 1) t = t ", "; t = t c[order[i]] " " order[i] }
       s = "s"; if (n == 1) s = ""; printf "%d world%s (%s)", n, s, t }' <<< "$1"
