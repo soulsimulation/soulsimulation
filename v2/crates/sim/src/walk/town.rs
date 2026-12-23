@@ -5563,18 +5563,6 @@ impl<'a> View<'a> {
             .find_map(|id| self.map.too_narrow_words(id))
     }
 
-    /// #8784: the first link on `legs` whose two ends are on different floors: the link and those floors, end 0's
-    /// first. A link with both ends on one floor, or with an end on none, is passed over.
-    pub fn first_between_floors(&self, legs: &[Leg]) -> Option<(Id, [Id; 2])> {
-        legs.iter().filter_map(|l| l.link).find_map(|id| {
-            let l = find_link(self.link_at, self.buildings, id)?;
-            let [Some(a), Some(b)] = &l.ends else {
-                return None;
-            };
-            (a.floor != b.floor).then_some((id, [a.floor, b.floor]))
-        })
-    }
-
     /// The legs a form's walk takes from where `body` stands to `goal` (µm, `node`'s frame), across the links on the
     /// way (C17, #3453): [`Town::plan`]'s route, the ground it crosses not recorded (a form's walk is not planned again
     /// by the ladder).
