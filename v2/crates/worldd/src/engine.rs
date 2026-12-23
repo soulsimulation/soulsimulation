@@ -8523,7 +8523,8 @@ impl Engine {
                 show(under)
             ),
             None => {
-                "held since a restart; next: wait, the world sets it down once it can rest there".into()
+                "held since a restart; next: wait, the world sets it down once it can rest there"
+                    .into()
             }
         })
     }
