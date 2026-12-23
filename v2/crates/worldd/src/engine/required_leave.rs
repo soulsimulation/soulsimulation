@@ -761,6 +761,11 @@ impl Engine {
         let Some(d) = self.bound_crew(t, k) else {
             return Back::Hold;
         };
+        // A crew of two only, for now: with side holders nothing run shows that each ends on the place worked out
+        // for it, and where the crew stands there is read from its front and back alone. A larger crew holds.
+        if d.crew.len() != 2 {
+            return Back::Hold;
+        }
         // Standing still, each of them: a crew on a walk is left to it, and its walk back is the same one, sent again.
         if d.crew.iter().any(|m| {
             busy(crew, m.body)
