@@ -10,9 +10,10 @@ jobs:
     if: github.ref == 'refs/heads/trial/9799-half-turn'
     name: half turn
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       BRAIN_MODE: fake
+      T: apps/web/src/v2-engine
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: trial, fetch-depth: 0, persist-credentials: false }
@@ -20,29 +21,48 @@ jobs:
         with: { package_json_file: trial/package.json }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
-      - name: The four codes
+      - name: Restore media cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('trial/tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - name: Packages and media
+        working-directory: trial
+        run: |
+          pnpm install --frozen-lockfile >/dev/null
+          timeout 840 pnpm assets:pull --quiet
+          cp tools/probe-9799.py "$RUNNER_TEMP/probe.py"; cp tools/frames-9799.py "$RUNNER_TEMP/frames.py"; cp "$T/goes-on.test.ts" "$RUNNER_TEMP/goes-on.test.ts"
+      - name: The codes
         working-directory: trial
         env:
-          MAIN: 3dd4a6e6bfdf6943dd493ddfff6dde737f46937d
-          MINE: 369d0d1f18ed1e4d41866cfbb10bb480923bf790
-          STILL: 39f4567c41823131e31f0829eb70e54d0cbed610
+          MAIN: 0128fdb3fd22667f0cc3aad8e3d2989b82b730d8
         run: |
-          pnpm install --frozen-lockfile --ignore-scripts >/dev/null
-          cp tools/probe-9799.py "$RUNNER_TEMP/probe.py"; cp apps/web/src/v2-engine/goes-on.test.ts "$RUNNER_TEMP/goes-on.test.ts"
           bad=0
-          sum() { awk '$1=="MOST"{k=$2" "$3" "$4; n[k]++; if($5>s[k])s[k]=$5; if($6>m[k])m[k]=$6; if($5>22.7||$6>1)j[k]++} END{for(k in n)print "MOST "k": in a tick "s[k]", at a seam "m[k]", over the rate or a snap in "j[k]+0" of "n[k]}' | sort; }
-          most() { python3 "$RUNNER_TEMP/probe.py"; node --test --test-reporter=tap apps/web/src/v2-engine/zz-most.test.ts 2>&1 | grep -o 'MOST .*' | sum; rm -f apps/web/src/v2-engine/zz-most.test.ts; }
-          frames() { node --test --test-reporter=tap --test-name-pattern='#9799 PROBE' apps/web/src/v2-engine/goes-on.test.ts 2>&1 | grep -oE 'FRAMES .*|not ok .*|error: .*' | cut -c1-300; }
-          tests() { node --test --test-reporter=tap apps/web/src/v2-engine/*.test.ts > "$RUNNER_TEMP/tests" 2>&1 || bad=1; grep -E '^ *not ok|^# (tests|pass|fail|skipped)|^ +error:' "$RUNNER_TEMP/tests" | cut -c1-260 | head -40; }
-          types() { pnpm --filter @souls/web exec tsc --noEmit -p . > "$RUNNER_TEMP/types" 2>&1 && echo "types: clean" || { bad=1; echo "types: faults"; head -20 "$RUNNER_TEMP/types"; }; }
+          sum() { awk '$1=="MOST"{k=$2" "$3" "$4; n[k]++; if($5>s[k])s[k]=$5; if($6+0>m[k])m[k]=$6+0; if($5>22.7||$6>1)j[k]++} END{for(k in n)print "MOST "k": in a tick "s[k]", at a seam "m[k]+0", over the rate or a snap in "j[k]+0" of "n[k]}' | sort; }
+          most() { python3 "$RUNNER_TEMP/probe.py"; node --test --test-reporter=tap $T/zz-most.test.ts > "$RUNNER_TEMP/m" 2>&1 || true; grep -o 'MOST .*' "$RUNNER_TEMP/m" | sum; rm -f $T/zz-most.test.ts; }
+          frames() { python3 "$RUNNER_TEMP/frames.py" "$RUNNER_TEMP/goes-on.test.ts"; node --test --test-reporter=tap --test-name-pattern='#9799 PROBE' $T/zz-frames.test.ts > "$RUNNER_TEMP/f" 2>&1 || true; grep -oE 'FRAMES .*|^not ok .*|error: .*' "$RUNNER_TEMP/f" | cut -c1-300 || true; rm -f $T/zz-frames.test.ts; }
+          says() { grep -E '^ *not ok|^# (tests|pass|fail|skipped)|^ +error:' "$1" > "$1.s" || true; cut -c1-300 "$1.s" | sed -n 1,"$2"p; }
+          two() { node --test --test-reporter=tap $T/takes-carry-facing.test.ts $T/goes-on.test.ts > "$RUNNER_TEMP/out" 2>&1; }
           HERE=$(git rev-parse HEAD)
-          echo "THE CODE: main"; git checkout -q "$MAIN"; most
-          echo "THE CODE: mine on main"; git checkout -q "$MINE"; most; tests; types
-          echo "THE CODE: mine on main, the page's note taken out"
-          sed -i 's/, drawnTo: (t) => this.told.find([^}]*-Infinity }/ }/' apps/web/src/v2-engine/bridge.ts; git diff --stat
-          if node --test --test-reporter=tap apps/web/src/v2-engine/takes-carry-facing.test.ts > "$RUNNER_TEMP/out" 2>&1; then echo "it passes without the note"; bad=1; fi
-          grep -E '^ *not ok|^# (pass|fail)' "$RUNNER_TEMP/out" | cut -c1-200 | head -20
-          git checkout -q -- .
-          echo "THE CODE: 9784 alone"; git checkout -q "$STILL"; cp "$RUNNER_TEMP/goes-on.test.ts" apps/web/src/v2-engine/; frames; git checkout -q -- .
-          echo "THE CODE: 9784 with mine"; git checkout -q "$HERE"; frames; most; tests; types
-          exit $bad
+          echo "THE CODE: main"; git checkout -q "$MAIN"; frames
+          cp "$RUNNER_TEMP/goes-on.test.ts" $T/; if two; then echo "the new test passes on main"; bad=1; fi; says "$RUNNER_TEMP/out" 12; git checkout -q -- .
+          echo "THE CODE: mine"; git checkout -q "$HERE"; frames; most
+          node --test --test-reporter=tap $T/*.test.ts > "$RUNNER_TEMP/tests" 2>&1 || bad=1; says "$RUNNER_TEMP/tests" 40
+          echo "THE CODE: mine, the page's note taken out"
+          sed -i 's/, drawnTo: (t) => this.told.find([^}]*-Infinity }/ }/' $T/bridge.ts; git diff --stat
+          if two; then echo "it passes without the note"; bad=1; fi; says "$RUNNER_TEMP/out" 12; git checkout -q -- .
+          echo "THE CODE: mine, the note without the playhead"
+          sed -i 's/Math.max(this.whole, Math.ceil(this.head(performance.now())))/this.whole/' $T/bridge.ts; git diff --stat; frames
+          if two; then echo "NOTE: it passes without the playhead"; fi; says "$RUNNER_TEMP/out" 12; git checkout -q -- .
+          echo "$bad" > "$RUNNER_TEMP/bad"
+      - name: Types, and the size of what the page loads
+        if: always()
+        working-directory: trial
+        run: |
+          pnpm --filter @souls/web exec tsc --noEmit -p . && echo "types: clean"
+          pnpm --filter @souls/web build > "$RUNNER_TEMP/build" 2>&1 || { tail -30 "$RUNNER_TEMP/build"; exit 1; }
+          node tools/test-harness/bundle-budget/budget.mjs --check
+      - name: The end
+        if: always()
+        run: exit "$(cat "$RUNNER_TEMP/bad")"

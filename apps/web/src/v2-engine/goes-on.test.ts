@@ -198,20 +198,17 @@ test('#9657 a ride goes on along its course while the world stands, past the wor
   assert.ok(F.some((f) => f.tick * TICK_US > T0 + 12.5 * S));
 });
 
-test('#9799 PROBE a still world in which a standing body is turned by its hold, frame by frame', () => {
+test('#9799 a standing body that a still world turns to its hold is seen turning, and faces it by the hold', () => {
   const apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))), deg = (r: number) => r * 180 / Math.PI;
-  for (const back of [true, false]) for (const old of [100, 500, 900]) for (const wide of [90, 135, 179]) {
-    const most: number[] = [], late: number[] = [];
-    for (let phase = 1; phase <= 10; phase++) {
-      const wakes = +(16 + phase * .05).toFixed(2), hold = T0 + Math.round(wakes * S), to = wide * Math.PI / 180;
-      try {
-        // (it stood from 11.9 s on, and faces 0; it stands while it holds, too: only its hold wakes the world)
-        const r = page({ stops: 11.9, wakes, seconds: 20, old, back, calls: [{ at: 0, run: (b) => setCarryHeading((_, t) => ((b.view.newestTo ?? 0) >= hold && t >= hold ? to : null)) }] });
-        const F = r.frames.filter((f) => f.now > 14_000 && f.yaw !== null);
-        most.push(Math.max(...F.slice(1).map((f, i) => deg(apart(f.yaw!, F[i]!.yaw!)))));
-        late.push(Math.max(0, ...F.filter((f) => r.sec(f) >= wakes).map((f) => deg(apart(f.yaw!, to)))));
-      } finally { setCarryHeading(null); }
-    }
-    console.log(`FRAMES back ${back} words ${old} ms old, ${wide} degrees: most in a frame (20 ms) by phase ${most.map((x) => x.toFixed(0)).join(' ')}; off its hold after it, at most ${Math.max(...late).toFixed(0)}`);
+  for (const old of [100, 500, 900]) for (const wide of [90, 179, -179]) for (let phase = 1; phase <= 10; phase++) {
+    const wakes = +(16 + phase * 0.05).toFixed(2), hold = T0 + Math.round(wakes * S), to = wide * Math.PI / 180, what = `words ${old} ms old, held at ${wakes} s, ${wide} degrees`;
+    try {
+      const r = page({ stops: 11.9, wakes, seconds: 19, old, calls: [{ at: 0, run: (b) => setCarryHeading((_, t) => ((b.view.newestTo ?? 0) >= hold && t >= hold ? to : null)) }] });
+      const F = r.frames.filter((f) => f.now > 14_000 && f.yaw !== null);
+      assert.ok(F.length > 200, 'it is drawn');
+      // 22.5 degrees a tick at the most, as the page turns every body; half round 30, where the page has 350 ms left for it
+      F.forEach((f, i) => i && assert.ok(deg(apart(f.yaw!, F[i - 1]!.yaw!)) <= (Math.abs(wide) > 135 ? 30 : 22.6) * (f.tick - F[i - 1]!.tick) + 0.1, `${what}: ${deg(apart(f.yaw!, F[i - 1]!.yaw!)).toFixed(0)} degrees in one frame, ${((r.sec(f) - wakes) * 1000).toFixed(0)} ms from the hold`));
+      for (const f of F) if (r.sec(f) >= wakes) assert.ok(apart(f.yaw!, to) < 0.002, `${what}: ${((r.sec(f) - wakes) * 1000).toFixed(0)} ms after it`);
+    } finally { setCarryHeading(null); }
   }
 });
