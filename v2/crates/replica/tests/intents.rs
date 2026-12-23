@@ -689,6 +689,34 @@ fn i9480_a_refusals_next_step_is_field_10() {
     assert_eq!(field(Some(NextStep::Wait { s: 5 })), Some(wait));
 }
 
+/// #10067: what to look for first is field 10 too, by two keys no other step has: the kinds that would do, in the order
+/// the code that refused gave them, and where the act takes one from. It names no id, so nothing of it is kept from anybody.
+#[test]
+fn i10067_a_thing_to_look_for_is_told_by_its_kinds_and_its_set() {
+    use replica::encode::Name;
+    use replica::intents::{FindIn, NextStep};
+    let name = |t: &str| Name::new(t).unwrap();
+    for (set, said) in [
+        (FindIn::Held, "held"),
+        (FindIn::Here, "here"),
+        (FindIn::This, "this"),
+    ] {
+        let step = NextStep::find(["eden:tap", "eden:sink"], set).expect("two kinds");
+        assert_eq!(step.ids().count(), 0);
+        let kinds = ["eden:tap", "eden:sink"].map(|k| Value::Text(name(k)));
+        let wire = Value::Map(
+            [
+                (5, Value::Array(kinds.into())),
+                (6, Value::Text(name(said))),
+            ]
+            .into(),
+        );
+        assert_eq!(step.to_value(), wire);
+        assert_eq!(decode(&encode(&wire).unwrap()).unwrap().value, wire);
+        assert_eq!(NextStep::find([], set), None);
+    }
+}
+
 /// #8833: a refusal's place to stand is the answer's field 9, read back as it was written, with its height and with
 /// a point on the far side of an axis; left out, the refusal has the bytes it had before the field was known (the
 /// hex below is main's, from before it), so a client that never heard of the field sees nothing new. Words cut at 240

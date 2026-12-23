@@ -58,3 +58,21 @@ test('#8116: a past pose read for one window is not read again for the next',()=
     assert.equal(past.get(windows[0])!.size,first,'its moments are the same ones');
   }finally{p.dispose();}
 });
+test('#8116: in the midst of a fade only the poses it starts from are worked out in each frame, however many changes came before',()=>{
+  // a thing taken and laid down again and again, 0.5 s apart: the last fade starts from one pose
+  const often=(n:number)=>Array.from({length:n},(_,i)=>held(i*500000,i%2?2:undefined)),frames=(records:ReturnType<typeof held>[],last:number)=>{
+    const windows=[take(records),take(records,40)],r=reader(windows[1],windows);
+    const inner=r.people as unknown as {heldSample(...a:unknown[]):unknown},was=inner.heldSample.bind(r.people);let samples=0;inner.heldSample=(...a)=>{samples++;return was(...a);};
+    try{r.at(last+.01);samples=0;const out=[];for(let k=2;k<22;k++){const p=r.at(last+k*.01);out.push([p.heldArmKnown,p.heldArmOrigin!.at,p.heldArmOrigin!.hands]);}return {samples,out};}finally{r.dispose();}
+  };
+  const many=frames(often(8),1.5),fresh=reader(take(often(8),40),[take(often(8)),take(often(8),40)]);
+  try{assert.equal(many.samples,20,'one pose a frame');const p=fresh.at(1.71);assert.deepEqual(many.out.at(-1),[p.heldArmKnown,p.heldArmOrigin!.at,p.heldArmOrigin!.hands]);}finally{fresh.dispose();}
+});
+test('#8116: what a change said in one window is not taken for the change at the same place of the next',()=>{
+  // in the first window the thing is taken 0.5 s in, in the second it is laid down there
+  const records=[held(0),held(500000,2),held(2500000),held(4500000,3)],windows=[0,40,80].map(from=>take(records,from)),r=reader(windows[0],windows.slice(0,1));
+  try{for(const [k,window] of windows.entries()){
+    if(k){r.people.setTake(window);r.people.setWaterHistory(windows.slice(0,k+1));}
+    const fresh=reader(window,windows.slice(0,k+1));try{for(const at of [.45,.6,.8,1.2]){const a=r.at(at),b=fresh.at(at);assert.deepEqual(JSON.parse(JSON.stringify(a)),JSON.parse(JSON.stringify(b)),`${k} ${at}`);}}finally{fresh.dispose();}
+  }}finally{r.dispose();}
+});

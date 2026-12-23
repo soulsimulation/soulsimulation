@@ -308,6 +308,7 @@ impl Activities {
                     moves: BTreeMap::new(),
                     bound,
                     under: place,
+                    under_kind: super::kind_of(tree, place),
                 },
             );
         }
@@ -542,6 +543,7 @@ impl Activities {
             bound,
         )?;
         let bound = self.binds(tree, &o.kind, o.place);
+        let under_kind = super::kind_of(tree, o.place);
         self.live
             .entry(pair)
             .and_modify(|l| l.node = node.clone())
@@ -553,6 +555,7 @@ impl Activities {
                 moves: BTreeMap::new(),
                 bound,
                 under: o.place,
+                under_kind,
             });
         if let Some(open) = self.offers.open.get_mut(&offer) {
             open.answered.insert(body);
