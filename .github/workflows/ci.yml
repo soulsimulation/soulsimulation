@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: trial, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { path: engine, ref: e6a7db88c2c4534ff4a6cdeb00075613898a3a0d, fetch-depth: 200, persist-credentials: false }
+        with: { path: engine, ref: 25fc4456708ffb8f65a9b1c8eede3b0df3fa7674, fetch-depth: 200, persist-credentials: false }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { package_json_file: engine/package.json }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -45,8 +45,13 @@ jobs:
         run: |
           cargo clippy --release --locked -p sim --tests -- -D warnings || echo 'clippy: SAYS SOMETHING'
           cargo test --release --locked -p sim --test walkable_tops -- --nocapture || echo 'walkable_tops: FAILED'
-          cargo test --release --locked -p sim --lib || echo 'lib: FAILED'
-          cargo test --release --locked -p sim || echo 'sim: FAILED'
+          cargo test --release --locked -p sim --no-fail-fast 2>&1 | grep -v ' ok$' || echo 'sim: FAILED'
+          cargo test --release --locked -p worldd --test orders || echo 'orders: FAILED'
+          git checkout -q 691fc5184ff6932805f36c4b66829e7859991009 -- crates/sim/src && rm crates/sim/src/walk/low.rs
+          git diff HEAD --stat
+          echo 'WITHOUT #9691, WITH #9692:'
+          cargo test --release --locked -p sim --test walkable_tops headroom -- --nocapture || echo 'failed without'
+          cargo test --release --locked -p worldd --test orders 9691 || echo 'failed without'
       - name: The served walks
         if: matrix.leg == 'served'
         working-directory: engine/v2
