@@ -7738,16 +7738,9 @@ fn i9104_a_held_back_public_pointer_says_why_once() {
 /// 1, which that build reads as `hides`. A stream that goes by the later rule (field 17 = 2) keeps it until its next
 /// generation, which begins by the earlier one, with no hand-off.
 fn a_new_generation_begins_by_the_rule_the_release_before_recovers() {
-    // What is shipped: the constant itself, and it is off.
-    UNNAMES_NEW.set(super::UNNAMES_NEW);
-    assert!(!unnames_new(), "what is shipped");
     let h = header();
-    let d = scratch("unnames-off");
-    let views = d.join("views");
-    let store = directoryd::directory::store::Memory::default();
     let id = |n| Id::new(Scope([0x92; 16]), n).unwrap();
     let (crate_, hidden, beside) = (id(1), id(2), id(3));
-    let mut actual = Replica::start(h.stored()).unwrap();
     let name = |seq, field, to| {
         let change = ChangeRec {
             change: set(beside, field, to),
@@ -7755,36 +7748,43 @@ fn a_new_generation_begins_by_the_rule_the_release_before_recovers() {
         };
         w3e_effect(seq, beside, Audience::Everyone, Body::Changes(vec![change]))
     };
-    let built = w3e_packet(
-        &h,
-        vec![
-            i3948_create(&h, 0, crate_, h.zone, 5),
-            i3948_create(&h, 1, hidden, crate_, 3),
-            i3948_create(&h, 2, beside, h.zone, 3),
-            name(3, 41, hidden.to_value()),
-        ],
-    );
-    actual.apply_bytes(&built).unwrap();
-    let start = PublicStart {
-        root: &views,
-        header: &h,
-        key: key(&h),
-        initial: actual.frozen(),
-        record: 0,
-        checkpoint: None,
-        text: None,
-        names: None,
-        clock_seed: None,
-        history: None,
+    // A world with a thing in a closed crate and a node in the open that names it, and its public stream opened.
+    let opened = |tag: &str, store| {
+        let views = scratch(tag).join("views");
+        let mut actual = Replica::start(h.stored()).unwrap();
+        let built = w3e_packet(
+            &h,
+            vec![
+                i3948_create(&h, 0, crate_, h.zone, 5),
+                i3948_create(&h, 1, hidden, crate_, 3),
+                i3948_create(&h, 2, beside, h.zone, 3),
+                name(3, 41, hidden.to_value()),
+            ],
+        );
+        actual.apply_bytes(&built).unwrap();
+        let start = PublicStart {
+            root: &views,
+            header: &h,
+            key: key(&h),
+            initial: actual.frozen(),
+            record: 0,
+            checkpoint: None,
+            text: None,
+            names: None,
+            clock_seed: None,
+            history: None,
+        };
+        let out = PublicWriter::open_hiding(start, store, i3948_closed(&h)).unwrap();
+        let header_bytes = fs::read(views.join(stream::header_path(&h))).unwrap();
+        (out, actual, header_bytes)
     };
-    let mut out = PublicWriter::open_hiding(start, &store, i3948_closed(&h)).unwrap();
     let seventeen = |out: &PublicWriter<_>| {
         let seed = object_map(&out.get(&out.seed).unwrap()).unwrap();
         seed.get(&17).cloned()
     };
-    let header_bytes = fs::read(views.join(stream::header_path(&h))).unwrap();
-    let begun = |out: &PublicWriter<_>, baseline: &[u8]| {
-        let p = PublicPlayer::start(&header_bytes, baseline).unwrap();
+    // Begun by the earlier rule: the thing is not held, the field in the open names it, the seed says 1.
+    let begun = |out: &PublicWriter<_>, header_bytes: &[u8], baseline: &[u8]| {
+        let p = PublicPlayer::start(header_bytes, baseline).unwrap();
         assert!(!p.holds(hidden).unwrap() && p.holds(beside).unwrap());
         assert!(
             i3948_names(baseline, hidden),
@@ -7793,16 +7793,30 @@ fn a_new_generation_begins_by_the_rule_the_release_before_recovers() {
         assert!(out.hides && !out.unnames);
         assert_eq!(seventeen(out), Some(Value::Uint(1)));
     };
-    begun(&out, &out.baseline.clone());
-    // A stream that goes by the later rule, as a seed with field 17 = 2 is read: until its next generation.
+    // What is shipped: the constant itself, and it is off.
+    UNNAMES_NEW.set(super::UNNAMES_NEW);
+    assert!(!unnames_new(), "what is shipped");
+    let store = directoryd::directory::store::Memory::default();
+    let (out, _, header_bytes) = opened("unnames-off", &store);
+    begun(&out, &header_bytes, &out.baseline.clone());
+    drop(out);
+    // A stream begun by the later rule (field 17 = 2) keeps it until its next generation, which begins by the earlier.
+    UNNAMES_NEW.set(true);
+    let store = directoryd::directory::store::Memory::default();
+    let (mut out, mut actual, header_bytes) = opened("unnames-on", &store);
+    assert!(out.hides && out.unnames);
+    assert_eq!(seventeen(&out), Some(Value::Uint(2)));
+    assert!(!i3948_names(&out.baseline.clone(), hidden));
+    UNNAMES_NEW.set(super::UNNAMES_NEW);
     let old = out.generation_dir();
-    (out.unnames, out.generation_parts) = (true, 2);
-    let p = w3e_packet(&h, vec![name(4, 42, hidden.to_value())]);
+    out.generation_parts = 1;
+    let both = Value::Array(vec![crate_.to_value(), hidden.to_value()]);
+    let p = w3e_packet(&h, vec![name(4, 42, both)]);
     actual.apply_bytes(&p).unwrap();
-    out.push(1, &p).unwrap();
+    out.push(0, &p).unwrap();
     out.flush().unwrap();
     assert_ne!(out.generation_dir(), old, "rolled over");
     assert!(out.handoff.is_none(), "another rule: no hand-off");
     let next = fs::read(out.generation_dir().join("baseline")).unwrap();
-    begun(&out, &next);
+    begun(&out, &header_bytes, &next);
 }
