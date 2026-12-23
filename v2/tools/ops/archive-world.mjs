@@ -248,7 +248,7 @@ export async function archiveRequest(config,request,{getState=state,run=system,p
     if(saved.try&&!saved.try.closed)saved=await closeTry(config,phase,saved,closing,IN_ONESHOT);
     await checkSaved(config,phase,saved,store);
     const accepted=saved.accepted?.request===phase.request;
-    let held=false;
+    let held=!!saved.try?.held; // a closed mark's, when the measure below runs out of time
     if(saved.data)try{const part=different(saved.data,await measured(config,id,ask,IN_ONESHOT));if(part&&accepted)refuse('archive-data-changed',{detail:part});held=!part||!!saved.try?.held;}
     catch(error){if(accepted)throw error;} // a plain restore needs no proof, and leaves the old measure
     // No world output is overwritten on restore; all data/address validation precedes the first start.
