@@ -52,7 +52,11 @@ enough) and claims nothing:
    from `$SOULS_BACKUP_URL`'s bucket (else the world's store), with the key `$SOULS_BACKUP_KEY_FILE` names.
 5. **The support files** the release's bundle gives (`world.json`, `facts.json`, `entries/`, `boot`, `moves.json`,
    `bodies.json`, the stock, `hatches/`, ...) from `--from`: for a created world the wrapper makes it by `worldd fork`
-   of its template under its lineage and creator, with the build the directory pins (it refuses another); for an
+   of its template under its lineage and creator, with the build the directory pins (it refuses another). A release can
+   have changed that template since (#9562), so the wrapper tries it and the previous ones kept in `templates/.aside`,
+   and takes the one whose `boot` names the world's own facts and kinds, which is what the world's start checks. With
+   none of them it refuses `missing: the <template> that <slug> was made from`, names what it tried and leaves
+   nothing; with no `facts.json` of the world's in the bucket it cannot tell, and refuses too. For an
    imported world it is a seed of the same facts on its build, given as `--instance` and `--support`. The world's own
    `facts.json` and `world.json` are among its stores (#7797), shipped by its shipper when it is placed or reseeded:
    step 4 brings them back from the bucket and the support folder's copies are used only when the bucket holds none.

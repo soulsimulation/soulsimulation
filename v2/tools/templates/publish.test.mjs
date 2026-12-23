@@ -175,7 +175,7 @@ function placed(d, before, after, kinds, timeout) {
   const data = join(d, 'data'), etc = join(d, 'etc'), lib = join(d, 'lib'), shim = join(d, 'shim'), sha = 'c'.repeat(40);
   const rel = join(data, 'releases', sha), worlds = join(data, 'worlds/worlds'), tpl = join(lib, 'templates');
   const { forked } = seedPublishFork(join(d, 'first'), before, kinds, 'eden-2026', ['--at', '1.5,-0.5'], timeout);
-  for (const p of [worlds, tpl, etc, shim, join(d, 'units'), join(lib, 'ops'), join(rel, 'bin'), join(rel, 'ops'), join(rel, 'reseed'), join(rel, 'templates/eden-2026')]) mkdirSync(p, { recursive: true });
+  for (const p of [worlds, tpl, etc, shim, join(d, 'units'), join(lib, 'ops'), join(rel, 'bin'), join(rel, 'ops'), join(rel, 'reseed'), join(rel, 'moved'), join(rel, 'templates/eden-2026')]) mkdirSync(p, { recursive: true });
   cpSync(join(d, 'first/out/eden-2026'), join(tpl, 'eden-2026'), { recursive: true });
   cpSync(forked, join(worlds, 'made-before'), { recursive: true });
   cpSync(kinds, join(rel, 'reseed/kinds'), { recursive: true });
@@ -214,7 +214,48 @@ function placed(d, before, after, kinds, timeout) {
   cpSync(join(worlds, 'made-before'), copy, { recursive: true });
   const open = run('worldd', ['entries', 'plan', '--dir', copy, '--kinds', kinds], timeout);
   assert.equal(open.status, 0, `open: ${open.stdout}${open.stderr}`);
-  return { said: r.stdout, took, next, old: join(worlds, 'made-before') };
+  return { said: r.stdout, took, next, old: join(worlds, 'made-before'), tpl };
+}
+
+/** `world-restore.sh` of the world in `world`, with the templates in `tpl`: the built worldd forks; `ops`, a stand-in
+ *  for the bucket's part, brings back what the real one does of the world's own (its header, facts.json and world.json;
+ *  no facts.json when `lost`) and copies the support beside it. Returns the run and the folder it restored to. */
+function restored(d, name, world, tpl, { lost = false, timeout = 120_000 } = {}) {
+  const root = join(d, name), ops = join(root, 'ops'), instance = JSON.parse(readFileSync(join(world, 'world.json'), 'utf8')).name;
+  const [lineage, zone, counter] = instance.split('-');
+  mkdirSync(join(root, 'directory'), { recursive: true });
+  mkdirSync(join(root, 'worlds'));
+  writeFileSync(join(root, 'directory/world-list'), JSON.stringify({ worlds: [{ name: 'made-before', lineage, zone: `${zone}:${counter}`, creator: `${'ab'.repeat(16)}:1`, template: 'eden-2026' }] }));
+  const build = `1220${createHash('sha256').update(readFileSync(join(BIN, 'worldd'))).digest('hex')}`;
+  writeFileSync(ops, `#!/usr/bin/env bash
+set -e
+to=$4 from=$6
+mkdir -p "$to"
+for f in header world.json${lost ? '' : ' facts.json'}; do cp "${world}/$f" "$to/$f"; done
+${lost ? '' : 'echo "store facts: 1 files, 1 bytes"'}
+for f in "$from"/*; do case \${f##*/} in checkpoints) ;; *) [ -e "$to/\${f##*/}" ] || cp -R "$f" "$to/" ;; esac; done
+echo "world-restore: $2 records 0 to 1, checkpoint 1, 2 stores, header x, build ${build}"
+`);
+  chmodSync(ops, 0o755);
+  const r = spawnSync('bash', [join(V2, 'tools/ops/world-restore.sh'), 'made-before', '--to', root, '--store', 'none', '--worldd', join(BIN, 'worldd'), '--templates', tpl, '--ops', ops],
+    { encoding: 'utf8', timeout, maxBuffer: 1 << 28 });
+  return { r, to: join(root, 'worlds', instance), left: readdirSync(join(root, 'worlds')) };
+}
+/** A world's files by hash, but its checkpoints (the bucket's part, which the stand-in leaves out). */
+const support = (dir) => Object.fromEntries(Object.entries(hashed(dir)).filter(([f]) => !f.startsWith('checkpoints')).map(([f, h]) => [f, h.split(' ')[0]]));
+/** The world made before the template changed comes back with its own support, byte for byte; without its template it
+ *  is refused by name and nothing is left. */
+function restoresTheOld(d, old, tpl, timeout) {
+  const back = restored(d, 'restore-old', old, tpl, { timeout });
+  assert.equal(back.r.status, 0, back.r.stdout + back.r.stderr);
+  assert.match(back.r.stdout, /its support is a fork of .*\/\.aside\/eden-2026/);
+  assert.deepEqual(support(back.to), support(old), 'the same bytes as before');
+  const only = join(d, 'only-new');
+  cpSync(join(tpl, 'eden-2026'), join(only, 'eden-2026'), { recursive: true });
+  const gone = restored(d, 'restore-gone', old, only, { timeout });
+  assert.equal(gone.r.status, 2, gone.r.stdout + gone.r.stderr);
+  assert.match(gone.r.stderr, /world-restore: missing: the eden-2026 that made-before was made from .*; tried; .*only-new\/eden-2026: made from other facts$/m);
+  assert.deepEqual(gone.left, []);
 }
 
 test('a release that carries a template\'s facts changes what new worlds start with, and no world that exists', () => {
@@ -227,8 +268,23 @@ test('a release that carries a template\'s facts changes what new worlds start w
     mkdirSync(kinds);
     for (const f of readdirSync(join(KINDS, 'construction')).filter((f) => f.endsWith('.json'))) copyFileSync(join(KINDS, 'construction', f), join(kinds, f));
     copyFileSync(join(KINDS, 'body/humanoid.json'), join(kinds, 'humanoid.json'));
-    const { said } = placed(d, before, after, kinds, 120_000);
+    const { said, old, next, tpl } = placed(d, before, after, kinds, 120_000);
     assert.match(said, /^placement: eden-2026: facts before: 2 things, 0 with settings, 0 naming an entry; after: 3 things, 2 with settings, 0 naming an entry; 1 added, 0 removed$/m);
+    restoresTheOld(d, old, tpl, 120_000);
+    // a world made after it is a fork of the new one
+    assert.match(restored(d, 'restore-new', next, tpl).r.stdout, /its support is a fork of .*\/templates\/eden-2026$/m);
+    // no facts of the world's own in the bucket: never a guess
+    const lost = restored(d, 'restore-lost', old, tpl, { lost: true });
+    assert.equal(lost.r.status, 2);
+    assert.match(lost.r.stderr, /the bucket holds no facts\.json of made-before's own/);
+    assert.deepEqual(lost.left, []);
+    // The same facts with one kind more in the library, as each release makes the repository's own templates again: the
+    // restore said `restored` and the world's start refused it (served-fork-support-mismatch).
+    copyFileSync(join(KINDS, 'rides/balloon.json'), join(kinds, 'balloon.json'));
+    seedPublishFork(join(d, 'more'), before, kinds, 'eden-2026', ['--at', '1.5,-0.5']);
+    const more2 = restored(d, 'restore-more', old, join(d, 'more/out'));
+    assert.equal(more2.r.status, 2, more2.r.stdout + more2.r.stderr);
+    assert.match(more2.r.stderr, /missing: the eden-2026 that made-before was made from .*: the same facts, but \d+ of its kinds are at another revision, or not among the world's$/m);
   } finally {
     rmSync(d, { recursive: true, force: true });
   }
@@ -246,7 +302,8 @@ test('the same with Eden itself: its template from before the settings, then the
     }
     assert.equal(settings(before), 0);
     assert.ok(settings(EDEN) > 4000, 'today\'s Eden carries its settings');
-    const { said, took } = placed(d, before, EDEN, KINDS, 1_800_000);
+    const { said, took, old, tpl } = placed(d, before, EDEN, KINDS, 1_800_000);
+    restoresTheOld(d, old, tpl, 1_800_000);
     console.log(`${said.split('\n').filter((l) => l.includes('eden-2026')).join('\n')}\nplacement of Eden's template alone: ${took} ms`);
   } finally {
     rmSync(d, { recursive: true, force: true });

@@ -1162,8 +1162,10 @@ esac`);
   assert.deepEqual(kinds(join(tpl, 'eden-2026/entries')), kinds(join(repo, 'content/kinds')));
   const own = join(tpl, '.aside/eden-2026.own');
   assert.equal(readFileSync(join(own, 'facts.json'), 'utf8'), '{"name": "eden-2026"}');
-  assert.equal(readFileSync(join(own, 'template'), 'utf8'), 'pins old lineage old\n');
-  assert.match(ran.stdout, /^placement: eden-2026: the one it replaced is kept for good in .*\/\.aside\/eden-2026\.own$/m);
+  assert.match(readFileSync(join(own, 'template'), 'utf8'), /^pins new lineage \d+$/m, 'made again on this build, so a restore can fork it');
+  assert.equal(readFileSync(join(own, 'entries/mars.rack_bay.json'), 'utf8'), '{"kind": "mars:rack_bay"}', 'with its own kinds');
+  assert.deepEqual(readdirSync(join(own, 'entries')), ['mars.rack_bay.json']);
+  assert.match(ran.stdout, /^placement: eden-2026: the one it first replaced is kept for good in .*\/\.aside\/eden-2026\.own$/m);
   // No world that exists was touched: not a byte, not a time.
   assert.deepEqual(worldsNow(), worldsBefore);
 

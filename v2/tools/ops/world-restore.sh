@@ -14,7 +14,11 @@
 #                 /usr/local/lib/souls/templates) under its own lineage and creator, by --worldd (default
 #                 /usr/local/lib/souls/worldd), which must be the build the directory pins for it: the restore says
 #                 that build, and this refuses when they differ, naming <data root>/builds/<pinned>/worldd (a fork's
-#                 `boot` and `header` are its pinned build's).
+#                 `boot` and `header` are its pinned build's). The template must be the one the world was made from
+#                 (#9562): a release can have changed it since. Those tried are <templates>/<template>, then the
+#                 previous ones a release keeps (<templates>/.aside/<template>*), and the one taken is the one whose
+#                 `boot` names the world's own facts and kinds (restore-support.mjs). With none, or when the bucket
+#                 holds no facts of the world's to tell by, it refuses and leaves nothing: it never guesses.
 #   an imported world (Eden, not in the list): --instance and --support, a seed on its build of the facts.json the
 #                 bucket holds (#7797; restore.md step 5), with its `generation` file when the world has one.
 #   --store       the world's store, else $WORLDD_STORE or $DIRECTORY_STORE_URL; a read-only key is enough.
@@ -31,13 +35,14 @@ die() {
   echo "world-restore: $*" >&2
   exit 2
 }
-usage() { sed -n '2,27s/^# \{0,1\}//p' "$0"; }
+usage() { sed -n '2,32s/^# \{0,1\}//p' "$0"; }
 
 [ "${1:-}" != --help ] && [ "${1:-}" != -h ] || { usage; exit 0; }
 SLUG=${1:-}
 [ -n "$SLUG" ] && [ "${SLUG#-}" = "$SLUG" ] || { usage >&2; exit 2; }
 shift
 LIB=/usr/local/lib/souls
+OUT=''
 ROOT='' INSTANCE='' SUPPORT='' STORE='' WORLDD=$LIB/worldd TEMPLATES=$LIB/templates OPS=$(cd "$(dirname "$0")/../.." && pwd)/target/release/ops
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -76,33 +81,60 @@ trap '[ -z "$SCRATCH" ] || rm -rf "$SCRATCH"' EXIT
 if [ -n "$ROW" ]; then
   read -r LINEAGE ZONE CREATOR TEMPLATE <<< "$ROW"
   INSTANCE=$LINEAGE-${ZONE/:/-}
-  [ -d "$TEMPLATES/$TEMPLATE" ] || die "no template $TEMPLATE in $TEMPLATES"
+  [[ "$TEMPLATE" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "not a template's name: $TEMPLATE"
   [ -x "$WORLDD" ] || die "no worldd at $WORLDD (--worldd)"
   SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/world-restore.XXXXXX")
-  SUPPORT=$SCRATCH/fork
-  "$WORLDD" fork --from "$TEMPLATES/$TEMPLATE/ckpt" --template "$TEMPLATES/$TEMPLATE" --to "$SUPPORT" \
-    --through "$CREATOR" --scope "$LINEAGE" > /dev/null || die "the template's fork failed"
 fi
 [[ "$INSTANCE" =~ ^[0-9a-f]{32}-[0-9a-f]{32}-[0-9]+$ ]] || die "no valid world instance: --instance"
-[ -d "$SUPPORT" ] || die "no support folder: $SUPPORT"
+[ -n "$ROW" ] || [ -d "$SUPPORT" ] || die "no support folder: $SUPPORT"
 TO=$ROOT/worlds/$INSTANCE
 [ ! -e "$TO" ] || [ -z "$(ls -A "$TO")" ] || die "$TO is not empty: a restore never writes over a world"
 
 # Written beside its place and moved in only once checked, so a refused restore leaves nothing to clear.
 STAGE=$ROOT/worlds/.restoring-$INSTANCE
 [ ! -e "$STAGE" ] || die "$STAGE is there: a restore is running, or one stopped; remove it to run again"
-OUT=$("$OPS" world-restore "$INSTANCE" --to "$STAGE" --from "$SUPPORT" --store "$STORE") || {
-  printf '%s\n' "$OUT" >&2
-  die "ops world-restore refused"
+restore() {
+  OUT=$("$OPS" world-restore "$INSTANCE" --to "$STAGE" --from "$1" --store "$STORE") || {
+    printf '%s\n' "$OUT" >&2
+    die "ops world-restore refused"
+  }
 }
-printf '%s\n' "$OUT"
-if [ -n "$ROW" ]; then
-  PINNED=$(printf '%s\n' "$OUT" | sed -n 's/^world-restore: .*, build \([0-9a-f]*\)$/\1/p')
-  USED=1220$( (command -v sha256sum > /dev/null && sha256sum "$WORLDD" || shasum -a 256 "$WORLDD") | cut -c1-64)
-  if [ "$PINNED" != "$USED" ]; then
-    rm -rf "$STAGE"
-    die "the directory pins build $PINNED and the fork used $USED: run again with --worldd $ROOT/builds/$PINNED/worldd"
+if [ -z "$ROW" ]; then
+  restore "$SUPPORT"
+  printf '%s\n' "$OUT"
+else
+  # The template the world was made from (#9562): each tried in turn, a restore kept only when its support is the world's.
+  TRIED='' FOUND='' N=0
+  for T in "$TEMPLATES/$TEMPLATE" "$TEMPLATES/.aside/$TEMPLATE" "$TEMPLATES/.aside/$TEMPLATE".*; do
+    [ -f "$T/template" ] || continue
+    N=$((N + 1)) SUPPORT=$SCRATCH/fork.$N
+    if ! WHY=$("$WORLDD" fork --from "$T/ckpt" --template "$T" --to "$SUPPORT" --through "$CREATOR" --scope "$LINEAGE" 2>&1 > /dev/null); then
+      TRIED+="; $T: this worldd does not fork it ($(tail -1 <<< "$WHY"))"
+      continue
+    fi
+    restore "$SUPPORT"
+    if ! grep -q '^store facts: ' <<< "$OUT"; then
+      rm -rf "$STAGE"
+      die "the bucket holds no facts.json of $SLUG's own, so nothing says which $TEMPLATE it was made from: give its support by hand (--instance $INSTANCE --support <folder>)"
+    fi
+    PINNED=$(printf '%s\n' "$OUT" | sed -n 's/^world-restore: .*, build \([0-9a-f]*\)$/\1/p')
+    USED=1220$( (command -v sha256sum > /dev/null && sha256sum "$WORLDD" || shasum -a 256 "$WORLDD") | cut -c1-64)
+    if [ "$PINNED" != "$USED" ]; then
+      rm -rf "$STAGE"
+      die "the directory pins build $PINNED and the fork used $USED: run again with --worldd $ROOT/builds/$PINNED/worldd"
+    fi
+    if WHY=$(node "$(dirname "$0")/restore-support.mjs" "$STAGE" "$SUPPORT"); then
+      FOUND=$T
+      break
+    fi
+    TRIED+="; $T: ${WHY:-not checked}"
+    rm -rf "$STAGE" "$SUPPORT"
+  done
+  if [ -z "$FOUND" ]; then
+    die "missing: the $TEMPLATE that $SLUG was made from (its facts and its kinds) is not in $TEMPLATES or its .aside as one that $WORLDD can fork (it must be the build the directory pins for the world: --worldd); tried${TRIED:- none}"
   fi
+  printf '%s\n' "$OUT"
+  echo "world-restore: its support is a fork of $FOUND"
 fi
 [ ! -e "$TO" ] || rmdir "$TO" || die "$TO is not empty: a restore never writes over a world"
 mv "$STAGE" "$TO"

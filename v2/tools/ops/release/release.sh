@@ -138,7 +138,7 @@
 #                                  changes nothing: the previous templates stay. An exported template (EXPORTED,
 #                                  #9562) takes its facts and kinds from the release and its entry point, moves and
 #                                  body catalogue from the catalogue's; what it first replaced stays for good under
-#                                  templates/.aside/<name>.own. No world's folder is read or written
+#                                  templates/.aside/<name>.own, made again on each release's build (world-restore.sh). No world's folder is read or written
 #   news <sha> <version> <link> <date>   one release entry in $DATA/news.jsonl, keyed by its link; refuses
 #                                  `release.not-live` unless this release moved every world
 # A refusal prints `refused: <name>: <why>` and exits 3; it changes nothing it has not already done.
@@ -1633,11 +1633,24 @@ placement() {
   fi
   if [ "$pin" != "$h" ]; then node -e "$PIN" "$cfg" "$h" "$ETC/.placement.json.new"; fi
   for t in $names; do chmod -R u=rwX,go=rX "$next/$t/out/$t"; done
-  # The template an exported one first replaces is kept for good, whole: .aside/<name> holds only the last release's.
+  # What an exported template first replaced is kept for good: .aside/<name> holds only the last release's.
   for t in "${EXPORTED[@]}"; do
     t=${t%% *}
-    if [ ! -f "$rel/templates/$t/facts.json" ] || [ ! -f "$tpl/$t/facts.json" ] || [ -e "$tpl/.aside/$t.own" ]; then continue; fi
-    cp -Rp "$tpl/$t" "$next/$t/own" || refuse "release.template-own: $tpl/$t could not be copied to keep; nothing renamed"
+    s=$tpl/.aside/$t.own
+    if [ ! -f "$s/facts.json" ]; then
+      if [ ! -f "$rel/templates/$t/facts.json" ] || [ ! -f "$tpl/$t/facts.json" ]; then continue; fi
+      s=$tpl/$t
+    fi
+    # Made again on this release's build, as it was in the catalogue: a restore forks it for the worlds made from it
+    # (world-restore.sh), and worldd forks only its own build's. One this build no longer makes is kept as it is.
+    if (republish "$t" "$s" "$next/$t.kept" "$w" "$rel/bin/templates" | sed 's/^placement: [^ ]*/& (the one kept)/'); then
+      mv "$next/$t.kept/out/$t" "$next/$t.own"
+    else
+      echo "warn: release.template-own: $t: the one kept is not made on this build: a world made from it does not restore until it is"
+      if [ "$s" = "$tpl/.aside/$t.own" ]; then continue; fi
+      cp -Rp "$s" "$next/$t.own" || refuse "release.template-own: $s could not be copied to keep; nothing renamed"
+    fi
+    chmod -R u=rwX,go=rX "$next/$t.own"
     keep+=("$t")
   done
   now=$(for t in $names; do echo "$t $(hash "$next/$t/out/$t/template")"; done)
@@ -1703,12 +1716,11 @@ placement() {
   if [ -f "$lib/.worldd.new" ]; then put "$lib/.worldd.new" "$lib/worldd" "$lib/.worldd.prev"; fi
   if [ -d "$lib/.ops.new" ]; then put "$lib/.ops.new" "$lib/ops" "$lib/.ops.prev"; fi
   if [ -f "$ETC/.placement.json.new" ]; then put "$ETC/.placement.json.new" "$cfg" "$ETC/.placement.json.prev"; fi
-  # with no previous, so an unswap takes it away again
-  for t in ${keep[@]+"${keep[@]}"}; do put "$next/$t/own" "$tpl/.aside/$t.own" "$next/$t/none"; done
+  for t in ${keep[@]+"${keep[@]}"}; do put "$next/$t.own" "$tpl/.aside/$t.own" "$tpl/.aside/.$t.own.prev"; done
   for t in $names; do put "$next/$t/out/$t" "$tpl/$t" "$tpl/.aside/$t"; done
   resume
   echo "placement: renamed into place: ${plan[*]:-nothing}"
-  for t in ${keep[@]+"${keep[@]}"}; do echo "placement: $t: the one it replaced is kept for good in $tpl/.aside/$t.own"; done
+  for t in ${keep[@]+"${keep[@]}"}; do echo "placement: $t: the one it first replaced is kept for good in $tpl/.aside/$t.own"; done
   if [ "$now" = "$was" ]; then
     echo "placement: the catalogue the directory reads is unchanged: not restarted"
   elif [ -z "$dir" ]; then
