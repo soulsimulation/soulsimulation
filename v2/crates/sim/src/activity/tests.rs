@@ -21,7 +21,7 @@ use replica::time::Micros;
 use replica::tree::{Rules, Tree};
 use replica::world_model::{Audience, Kind};
 
-use super::{Activities, Ask};
+use super::{Activities, Ask, CLAIMS_NOT_RESTORED};
 use crate::controller::Controller;
 use crate::ground::Piece;
 use crate::mover::Surface;

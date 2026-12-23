@@ -42,13 +42,15 @@ fn i7773_a_crew_a_body_is_left_out_of_lowers_its_load_before_that_one_is_let_go(
             let (mut e, mut tree, mut c, act) = fixture(stranger, 400_000);
             let crew = act.target.unwrap();
             let load = e.carries[&crew].board;
-            let bodies: Vec<Id> = e
-                .activities
-                .members(crew)
-                .unwrap()
-                .iter()
-                .map(|m| m.body)
-                .collect();
+            let members = e.activities.members(crew).unwrap().to_vec();
+            let bodies: Vec<Id> = members.iter().map(|m| m.body).collect();
+            let ask = Ask {
+                soul: members[0].soul,
+                intent: act.id,
+                at: 5_000_000,
+            };
+            e.activities.next = tree.next();
+            e.activities.start(&mut tree, &mut c, ask, crew).unwrap();
             let (gone, stays) = (bodies[out], bodies[1 - out]);
 
             // The restart: no carry is stored, no claim runs, and one body is not back.
