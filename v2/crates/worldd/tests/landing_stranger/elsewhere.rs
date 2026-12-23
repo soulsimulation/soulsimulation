@@ -62,10 +62,10 @@ fn sits_down_beside(tag: &str, chair: i64, posts: bool) -> (Case, Id, Vec3) {
         let text = with_chair_at(d, &text, on(chair, 0), 90_000);
         let post = |name, x, z| (name, on(x, z), [40, 40], 300);
         let four = [
-            post("post-a", 0, 700_000),
-            post("post-b", 0, -700_000),
-            post("post-c", -500_000, 700_000),
-            post("post-d", -500_000, -700_000),
+            post("posta", 0, 700_000),
+            post("postb", 0, -700_000),
+            post("postc", -500_000, 700_000),
+            post("postd", -500_000, -700_000),
         ];
         with_boxes(d, text, if posts { &four } else { &[] })
     });
@@ -157,7 +157,8 @@ fn i9665_the_first_place_is_used_once_it_is_clear_when_there_is_no_other() {
 fn i9665_a_load_stopped_beside_its_place_comes_down_after_a_restart() {
     let (mut c, crew, _) = sits_down_beside("sits-beside-restart", 1_600_000, false);
     let asked = c.hands[0].last.clone();
-    c.restart();
+    // Soul 1 has left the world: no waiting until it stands ([`Case::restart`]).
+    restart_with(&mut c, &[]);
     c.hands[0].send_bytes(asked);
     comes_down(&c, "crate", 20);
     let left = socket_end(&mut c.hands[0].s);
@@ -180,11 +181,11 @@ fn goes_or_comes(c: &mut Case, verb: &str) {
 fn i9665_one_who_arrives_under_a_load_set_straight_down_walks_out() {
     let mut c = unjudged("arrives-under", |_, text| text);
     let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
-    let body = body_of(&c.w, c.w.souls[2]);
-    // Where one arrives while nobody stands there.
+    // Where one arrives while nobody stands there; its body is a new one each time.
+    let stands = |c: &Case| where_is(&c.w, body_of(&c.w, c.w.souls[2])).2;
     goes_or_comes(&mut c, "life:leave");
     goes_or_comes(&mut c, "life:join");
-    let arrives = where_is(&c.w, body).2;
+    let arrives = stands(&c);
     goes_or_comes(&mut c, "life:leave");
     let from = middle_of(c.at(0), c.at(1));
     println!("one arrives at {arrives:?}, the crate is held at {from:?}");
@@ -194,13 +195,14 @@ fn i9665_one_who_arrives_under_a_load_set_straight_down_walks_out() {
     c.hands[1].send("carry:set-down", crew, BTreeMap::new());
     going_down(&c, crew);
     goes_or_comes(&mut c, "life:join");
-    let stands = where_is(&c.w, body).2;
-    assert!(distance(stands, arrives) < 50_000, "it arrives at {stands:?}");
+    let under = stands(&c);
+    println!("it arrives at {under:?}");
+    assert!(distance(under, arrives) < 50_000, "not under it");
     judged_again(&c);
     std::thread::sleep(Duration::from_secs(3));
     let parent = where_is(&c.w, c.nodes["crate"]).0;
     assert_eq!(parent, Some(crew), "the load waits for it");
-    let out = Vec3::new(stands.x + 3 * M, 0, stands.z);
+    let out = Vec3::new(under.x + 3 * M, 0, under.z);
     c.walk(2, out);
     assert!(distance(c.at(2), out) < 100_000, "it is at {:?}", c.at(2));
     comes_down(&c, "crate", 20);

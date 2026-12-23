@@ -531,6 +531,48 @@ pub(super) fn body_path(
     })
 }
 
+/// One leg of a load's way aside: all it takes up on it, the load still where the leg begins, and how far it goes.
+struct Leg {
+    sweep: Sweep,
+    begins: Sweep,
+    by: Vec3,
+}
+
+impl Leg {
+    fn new(load: &Load, held: Sample, [from, to]: [Sample; 2]) -> Option<Leg> {
+        Some(Leg {
+            sweep: Sweep::new(load, held, [from, to])?,
+            begins: Sweep::new(load, held, [from; 2])?,
+            by: to.0.minus(from.0).ok()?,
+        })
+    }
+}
+
+/// #9665: whether a load that already hangs within the room of one who sits or lies there (its whole length every way)
+/// goes away from them: it never meets the body's own cylinder, on each leg across it comes no nearer than where that
+/// leg begins ([`Sweep::leaves`]), and the way down at the end is clear of all of that room. Without it a load that
+/// somebody sat down beside could go nowhere.
+fn goes_away(legs: &[Leg], sits: Path) -> bool {
+    let Some((down, across)) = legs.split_last() else {
+        return false;
+    };
+    let body = Path { length: 0, ..sits };
+    sits.length > 0
+        && down.sweep.clear(sits)
+        && across.iter().all(|leg| {
+            // The body stands and the load moves: seen from the load, the body goes the other way.
+            let seen = |p: Vec3| p.minus(leg.by).ok();
+            leg.sweep.clear(sits)
+                || leg.sweep.clear(body)
+                    && seen(sits.feet[0]).is_some_and(|to| {
+                        leg.begins.leaves(Path {
+                            feet: [sits.feet[0], to],
+                            ..sits
+                        })
+                    })
+        })
+}
+
 /// A world-directed offset has no moving crew to admit it. Check every
 /// occupied body against each remaining leg, including the vertical one.
 pub(super) fn offset_free(
@@ -550,6 +592,7 @@ pub(super) fn offset_free(
     else {
         return false;
     };
+    let held = (slot.position, slot.orientation);
     let mut leg = Vec::with_capacity(3);
     let mut from = h.at;
     let over = (Vec3::new(h.to.0.x, h.at.0.y, h.to.0.z), h.at.1);
@@ -557,7 +600,7 @@ pub(super) fn offset_free(
         if from == to && to != h.to {
             continue;
         }
-        let Some(s) = Sweep::new(&carry.load, (slot.position, slot.orientation), [from, to]) else {
+        let Some(s) = Leg::new(&carry.load, held, [from, to]) else {
             return false;
         };
         leg.push(s);
@@ -573,9 +616,10 @@ pub(super) fn offset_free(
             Some(places),
         )
         .is_some_and(|path| {
-            leg.iter().all(|s| s.clear(path))
+            leg.iter().all(|s| s.sweep.clear(path))
+                || goes_away(&leg, path)
                 || (leg.len() == 2
-                    && leg[1].clear(path)
+                    && leg[1].sweep.clear(path)
                     && original.is_some_and(|pair| pair.opens(tree, c, carry, id)))
         })
     })
@@ -1114,6 +1158,63 @@ mod tests {
         let leaning = (Vec3::new(0, 1_000_000, 0), lean);
         let sweep = Sweep::new(&load, origin, [leaning; 2]).unwrap();
         assert!(!sweep.leaves(path(Vec3::ZERO, Vec3::new(0, 0, 70_000))));
+    }
+
+    /// #9665: a load that hangs within the wide room of one who sits there may go away from them, not nearer, not past
+    /// them, not through them, and not to a place still within that room.
+    #[test]
+    fn i9665_a_load_goes_away_from_one_who_sits_beside_it() {
+        let load = Load {
+            half: Vec3::new(300_000, 300_000, 200_000),
+            middle: Vec3::ZERO,
+            ..Load::board()
+        };
+        let origin = (Vec3::ZERO, Quat::IDENTITY);
+        let at = |x, y, z| (Vec3::new(x, y, z), Quat::IDENTITY);
+        let hangs = at(0, 320_000, 0);
+        let goes = |stops: &[[i64; 2]], sits: Path| {
+            let mut from = hangs;
+            let mut legs = Vec::new();
+            for [x, z] in stops {
+                let to = at(*x, 320_000, *z);
+                legs.push(Leg::new(&load, origin, [from, to]).unwrap());
+                from = to;
+            }
+            let down = (Vec3::new(from.0.x, 300_000, from.0.z), from.1);
+            legs.push(Leg::new(&load, origin, [from, down]).unwrap());
+            assert!(!legs[0].begins.clear(sits) || sits.length == 0);
+            goes_away(&legs, sits)
+        };
+        let seat = |x, z| Path {
+            height: 700_000,
+            length: 700_000,
+            ..path(Vec3::new(x, 0, z), Vec3::new(x, 0, z))
+        };
+        let r = Size::Standard.radius_mm() * 1000;
+        let sits = seat(1_000_000, 0);
+        let room = 300_000 + r + 700_000;
+        let out = -(room - 1_000_000) - 20_000;
+        assert!(goes(&[[out, 0]], sits), "away");
+        assert!(goes(&[[out / 2, 0], [out, 100_000]], sits), "in two legs");
+        assert!(
+            !goes(&[[out + 40_000, 0]], sits),
+            "still within its room there"
+        );
+        assert!(!goes(&[], sits), "straight down within its room");
+        assert!(!goes(&[[100_000, 0], [out, 0]], sits), "nearer first");
+        assert!(!goes(&[[2_000_000 - out, 0]], sits), "through it");
+        assert!(
+            !goes(&[[0, 600_000], [400_000, 600_000], [out, 0]], sits),
+            "nearer on its second leg"
+        );
+        assert!(
+            !goes(&[[out - 700_000, 0]], seat(300_000 + r / 2, 0)),
+            "it meets the body itself"
+        );
+        assert!(
+            !goes(&[[out, 0]], Path { length: 0, ..sits }),
+            "one who stands is judged as before"
+        );
     }
 
     /// #9652: a step from outside into the room a load needs where it comes to rest is held, though it stays clear of the
