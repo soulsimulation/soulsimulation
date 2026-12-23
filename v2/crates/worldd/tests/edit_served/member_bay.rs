@@ -488,6 +488,8 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
     let mut children = BTreeMap::new();
     let mut pending = String::new();
     let mut release = super::member_steps::SupportRelease::default();
+    // #6499: they take turns, so the second support is raised by the two who have had none, the third and the fourth.
+    let turns = [0, 2, 3, 1].map(|i| ms[i].clone());
     let mut saw_release_wait = false;
     let mut placed = BTreeMap::new();
     let mut assigned = BTreeMap::new();
@@ -527,7 +529,7 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
             for e in &part.effects {
                 let env = e.envelope;
                 let temporary = release
-                    .observe(e, parent, &ms)
+                    .observe(e, parent, &turns)
                     .unwrap_or_else(|why| panic!("{} us before {remaining} {last} {why}", env.at));
                 saw_release_wait |= temporary;
                 assert!(!matches!(env.actor, Actor::Creator(_)));
