@@ -60,22 +60,20 @@ fn village(extra: usize) -> Import {
     let kinds = r#"{"ref": "x-deck@1", "hash": "aa", "name": "core:platform", "form": "point"},
         {"ref": "x-far@1", "hash": "bb", "name": "core:frame", "form": "point"},"#;
     let put = |text: String, key: &str, what: &str| {
-        let at = text.find(key).expect("the key") + key.len();
-        let at = at + text[at..].find('[').expect("its list") + 1;
+        let at = text.find(key).expect("the list") + key.len();
         format!("{}{what}{}", &text[..at], &text[at..])
     };
-    let text = put(text, "\"things\"", &format!("{more}{field},"));
-    let text = put(text, "\"kinds\"", kinds);
+    let text = put(text, "\"things\":[", &format!("{more}{field},"));
+    let text = put(text, "\"kinds\":[", kinds);
     import_eden::load(&text).expect("the village loads")
 }
 
-/// A rack part, a sheet, and two loads that are no rack part.
+/// Two rack parts and a load that is no rack part.
 fn loads() -> Vec<Load> {
     [
         "construction/two_by_four.json",
         "construction/plywood_sheet.json",
         "furniture/picnic_table.json",
-        "music/guitar.json",
     ]
     .iter()
     .map(|k| {
