@@ -5438,7 +5438,12 @@ fn serve(args: &[String]) -> R<()> {
     worldd::directory::watch(told, world.events.clone(), answers);
     // A served test's clock stops between its runs by design: no watchdog reads it as stalled (#6999).
     if !test_clock {
-        crate::watchdog::watch(world.beat.clone(), world.real, crate::watchdog::LIMIT_MS);
+        crate::watchdog::watch(
+            world.beat.clone(),
+            world.clock_end.clone(),
+            world.real,
+            crate::watchdog::LIMIT_MS,
+        );
     }
     let views_dir = views.clone();
     // "Listening" means the world takes connections: its engine has started and its clock runs. A connection needs

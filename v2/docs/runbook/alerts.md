@@ -118,6 +118,7 @@ lines) is the only source. **A start is judged by how the run before it ended:**
 | nothing: the record's first line | not counted |
 | `exit exit-code (exited 101)`, `exit signal (dumped SEGV)`, ...: a crash | unplanned |
 | `exit tick-stalled (exited 86)`: a wedged clock | unplanned |
+| `exit clock-panicked (exited 88)`: the clock thread ended by a panic | unplanned |
 | `exit disk-failed (exited 87)`: the disk refused a write | unplanned |
 | `exit oom-kill (killed KILL)`: a memory kill | unplanned |
 | any other `exit`: frozen (`watchdog`), a start that ran out of time (`timeout`), no build, ... | unplanned |
