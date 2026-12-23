@@ -1517,9 +1517,11 @@ fn i1960_a_world_starts_through_slow_store_reads_and_listens_on_an_unreachable_s
     w.kill();
 
     // The bucket gone: nothing listens at its address. R17: the world still listens, and says what waits for it.
-    let gone = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    // The port stays taken by a socket that never listens, so no store of a test beside this one gets it (#9548).
+    let gone = tokio::net::TcpSocket::new_v4().expect("a socket");
+    gone.bind("127.0.0.1:0".parse().expect("an address"))
+        .expect("a port");
     let port = gone.local_addr().expect("its address").port();
-    drop(gone);
     let args = more(&format!("s3:http://127.0.0.1:{port}/souls/i1960"));
     let args: Vec<&OsStr> = args.iter().map(|a| a.as_os_str()).collect();
     let mut w = serve_env(&dir, &socket, &args, &env);
