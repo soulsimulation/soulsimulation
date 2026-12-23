@@ -726,7 +726,8 @@ impl Runtime {
         }
     }
     /// #10063: whether the Soul has gone: no client of its own nor a page is signed in for it, for [`GONE_AFTER`]. Every
-    /// sign-in and every leaving renews its entry ([`Store::register`]).
+    /// sign-in and every leaving renews its entry ([`Store::register`]), but not a gateway that stops: after its restart
+    /// a Soul that was here until then may count as gone at once, and its answer rests only until its client is back.
     fn gone(&self, gw: &Gateway, grant: Grant) -> bool {
         let until = self
             .store()
