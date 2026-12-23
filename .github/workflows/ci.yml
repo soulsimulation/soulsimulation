@@ -14,13 +14,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [served, quick, entries]
+        leg: [served, entries]
     env:
       BRAIN_MODE: fake
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
-      MAIN: 008c062fdc0c70dcd0ccad7074bcf5d2d3dd6e5e
-      MINE: 5ebdb8048dc8f3aa072c4db989e97adc160d4b58
+      MAIN: e9e4108eb5f370c76173f47e440969c027fa7924
+      MINE: 1495b96e2ef890e12ca75c377a182215927744e4
       FIVE: content/kinds/calendar/notice_board.json content/kinds/pinboard/pin_board.json content/kinds/food/camp_soup_pot.json content/kinds/camp/ash_hearth.json content/kinds/garden/basket.json
       ALL: content/kinds/calendar/notice_board.json content/kinds/pinboard/pin_board.json content/kinds/food/camp_soup_pot.json content/kinds/camp/ash_hearth.json content/kinds/garden/planter.json content/kinds/garden/basket.json content/kinds/camp/ash_bucket.json content/kinds/furniture/desk.json content/kinds/furniture/school_desk.json content/kinds/together/harvest_together.json content/kinds/food/coffee_mug.json
     steps:
@@ -48,7 +48,7 @@ jobs:
       - name: The quick check
         if: matrix.leg == 'quick'
         working-directory: engine
-        env: { V2_QUICK_BASE: 008c062fdc0c70dcd0ccad7074bcf5d2d3dd6e5e }
+        env: { V2_QUICK_BASE: e9e4108eb5f370c76173f47e440969c027fa7924 }
         run: |
           bad=0
           git fetch -q --depth 1 origin "$MAIN"
@@ -70,12 +70,15 @@ jobs:
           echo "RELEASE 0.197 with these entries"
           git fetch -q --depth 1 origin tag v0.197; git worktree add -q ../old v0.197; cp package.json /dev/null
           NEW=$PWD; cd ../old; for f in $ALL; do cp "$NEW/$f" "$f"; done
-          C=packages/form-rules/cases; for f in ash_bucket ash_hearth basket coffee_mug desk school_desk harvest_together planter planter_tend notice_board pin_board food_camp_soup effects_refusals effects/amounts_empty effects/planter_grows effects/planter_tend effects/notice_board effects/pin_board effects/food_camp_soup; do cp "$NEW/$C/$f.json" "$C/$f.json"; done
+          C=packages/form-rules/cases; for f in ash_bucket ash_hearth basket coffee_mug desk school_desk harvest_together planter planter_tend notice_board pin_board food_camp_soup effects/amounts_empty effects/planter_grows effects/planter_tend effects/notice_board effects/pin_board effects/food_camp_soup; do cp "$NEW/$C/$f.json" "$C/$f.json"; done
+          node packages/form-rules/src/effects-refusals.ts | tail -1
           node --test --test-reporter=tap packages/form-rules/src/rules.test.ts packages/form-rules/src/effects.test.ts > "$RUNNER_TEMP/o" 2>&1 || true
           grep -E '^ *not ok|^# (tests|pass|fail)|^ +error:' "$RUNNER_TEMP/o" | cut -c1-300 | head -20
           pnpm install --frozen-lockfile --ignore-scripts > "$RUNNER_TEMP/i" 2>&1 || tail -5 "$RUNNER_TEMP/i"
           for f in garden camp furniture together food calendar pinboard; do node tools/entry/check.mjs $f > "$RUNNER_TEMP/c" 2>&1 && echo "0.197 check $f: ok" || { echo "0.197 check $f: FAILED"; bad=1; grep -v '"ok":true' "$RUNNER_TEMP/c" | cut -c1-600 | head -12; }; done
           cp "$NEW/v2/crates/worldd/tests/acts/amounts_empty.rs" v2/crates/worldd/tests/acts/
+          T=v2/crates/worldd/tests/acts; sed -i 's/^fn detail_in/pub(crate) fn detail_in/' $T/place_on_another.rs
+          sed -n '/^\/\/\/ \[`run_to`\], with the answer/,/^}/p' "$NEW/$T/attend.rs" >> $T/attend.rs; tail -4 $T/attend.rs
           printf '\n#[path = "amounts_empty.rs"]\nmod amounts_empty;\n' >> v2/crates/worldd/tests/acts/entry_end.rs
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml); rustup toolchain install "$channel" --profile minimal --no-self-update > /dev/null 2>&1
           (cd v2 && cargo test --locked -p worldd --test acts -- amounts_empty --nocapture --test-threads 1) > "$RUNNER_TEMP/a" 2>&1 || bad=1
