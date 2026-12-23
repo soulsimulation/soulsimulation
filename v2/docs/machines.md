@@ -168,11 +168,13 @@ The stream of a world on another machine: [viewer cache](viewer-cache.md#a-world
 **The host agent** (`souls-host.service`, `v2/tools/ops/host-agent/host.mjs`, #6538) is the one service on a world
 machine the directory talks to: `POST /v1/<verb>` with the machine's host key (`/etc/souls/host.key`, made once by the
 install), from loopback or the listed address of the machine `SOULS_HOST_DIRECTORY` names, on port 7340 of loopback and
-of the machine's own listed address. Six verbs and no others: `request` (a placement or archive request, run in turn),
+of the machine's own listed address. Its verbs, and no others: `request` (a placement or archive request, run in turn),
 `status` (whether a world's name and lineage were placed here, by the directory's own rule), `tokens` (a world's
 `tokens` and `tokens.souls`, answered after the folder's sync), `presence` (one grant, asked of the world's gateway
-control socket), `souls` (what the world's `health.json` counts, and its age) and `facts` (the facts line and the
-slice's four numbers). Anything else is refused by name (`host-key-refused`, `host-verb-unknown`, `host-world-invalid`,
+control socket), `souls` (what the world's `health.json` counts, and its age), `facts` (the facts line and the
+slice's four numbers), `route` (the front's route of a world on another machine) and `placing` (how many requests it
+holds, and whether a release has paused new worlds here: then a new `request` is refused `host-worlds-paused` and every
+other verb is answered, #9694). Anything else is refused by name (`host-key-refused`, `host-verb-unknown`, `host-world-invalid`,
 `host-world-unknown`, `host-body-too-large`, `host-source-unlisted`, ...), logged without the key or the body. The
 install enables and starts it.
 

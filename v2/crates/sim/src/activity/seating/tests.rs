@@ -387,6 +387,7 @@ fn world() -> W {
         ),
     );
     let rules = Rules {
+        sizes: Default::default(),
         kinds: admits,
         souls: souls.iter().copied().collect(),
         audiences: BTreeMap::new(),

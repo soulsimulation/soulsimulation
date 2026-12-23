@@ -213,12 +213,13 @@ export function kills(instName, prev, body) {
 }
 
 /** `service restarting`: the lines for units whose restart counter rose by RESTARTS or more since `prev` (one
- *  instance's state at the last run), or none. A unit not counted before, or a counter that fell, is only learned. */
-export function serviceRestarts(instName, prev, body) {
+ *  instance's state at the last run), or none. A unit not counted before, or a counter that fell, is only learned; so
+ *  is one told as `service down` before this run or on it (`checks`, each run's), whose counter rises until it is up. */
+export function serviceRestarts(instName, prev, body, ...checks) {
   if (!prev?.services || !Array.isArray(body?.services)) return [];
   return body.services.flatMap((s) => {
-    const was = prev.services[s.unit];
-    return was != null && s.restarts - was >= RESTARTS ? [`- service restarting: ${s.unit} on ${instName} restarted ${s.restarts - was} times since the last run (${was} -> ${s.restarts})`] : [];
+    const was = prev.services[s.unit], down = checks.some((c) => c[`service ${s.unit} on ${instName}`]);
+    return was != null && !down && s.restarts - was >= RESTARTS ? [`- service restarting: ${s.unit} on ${instName} restarted ${s.restarts - was} times since the last run (${was} -> ${s.restarts})`] : [];
   });
 }
 
@@ -593,7 +594,7 @@ export async function run(instances, state, send, { now = Date.now, dailyHour = 
     const prev = state.kills?.[name], r = unplannedRestarts(name, prev, body, checks);
     killed.push(...kills(name, prev, body));
     unplanned.push(...r.lines);
-    restarting.push(...serviceRestarts(name, prev, body));
+    restarting.push(...serviceRestarts(name, prev, body, state.checks ?? {}, checks));
     const units = Array.isArray(body.services) ? Object.fromEntries(body.services.map((s) => [s.unit, s.restarts])) : prev?.services;
     const downNow = Object.keys(checks).flatMap((c) => { const m = /^service (.+) on (.+)$/.exec(c); return m && m[2] === name ? [m[1]] : []; });
     counted[name] = { ...counters(body), told: r.told, at: t, ...(units ? { services: units } : {}),

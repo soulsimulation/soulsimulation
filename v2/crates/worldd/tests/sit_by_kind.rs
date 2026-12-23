@@ -159,6 +159,7 @@ fn tree_rules() -> TreeRules {
         fields: Default::default(),
     };
     TreeRules {
+        sizes: Default::default(),
         kinds: BTreeMap::from([
             (pinned(PLACE), k("place", &["body", "thing"], &[])),
             (pinned(OPEN_GROUND), k("place", &["body", "thing"], &[])),

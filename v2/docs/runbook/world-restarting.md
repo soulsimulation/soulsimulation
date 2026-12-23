@@ -66,6 +66,13 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   next stage. A deploy or a rollback that put the world's entries back (#9512) removes it, a fork's count with it, and
   says `entries: entries.held removed`: the world is then on its earlier entries, whole or for the kinds that rollback
   named.
+- **A changed entry file in a world made from a template** (#10024). Such a world's `boot` names each entry file it was made
+  with by its hash. A start that finds one changed or gone looks for the same bytes in the world's `entries.before`, the
+  machine's templates and the ones set aside beside them, puts the file back and says so: `worldd: entries.mended: <file>:
+  …`. The changed file is kept in the world's `entries.damaged/`, under the time of that start. Nothing is to be done; the
+  folder may be removed once somebody has looked at it. Without such a copy the start is refused,
+  `served-fork-support-mismatch`, with the file's name: bring the world's entries back from a backup
+  ([restore the stores](restore-stores.md)), then start it.
 - **A full disk** (O10, #2806). The running world exits 87 at the first write the disk refuses; nothing unwritten
   was acknowledged. Its restart waits for room before it writes anything: `worldd: disk.full: <free> bytes free under
   the world, <need> to start (<short> short); the start waits for room` (`need` is 4 MiB and the largest checkpoint's
