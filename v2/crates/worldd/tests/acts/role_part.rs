@@ -1637,6 +1637,8 @@ mod act_named;
 mod act_while_walked;
 #[path = "band_places.rs"]
 mod band_places;
+#[path = "gone_soul.rs"]
+mod gone_soul;
 #[path = "line_role.rs"]
 mod line_role;
 #[path = "place_asked_again.rs"]
