@@ -1235,11 +1235,13 @@ not prove visible contact.
 
   `floor` is the link type whose ends have the floor. `stage` is an enum field. `ends` is a timed field (SA-F5a)
   counting down in microseconds; the activity ends at the first microsecond it reaches 0. A part the asker may not
-  see is left out and named as unseen. A `stage` that joining sets, or an act of one who has joined, is taken back by the leave of the one
-  who holds that role (the lecture's `step_down`). Where several may hold it, leave `stage` out: no form can say "the last one", and
-  the links already tell who is there and who has the floor (`tools/entry/stage.test.mjs`, #9535). A field that a kind
-  with roles no longer uses stays declared under its number, told to the world's `creator` alone and set by no form:
-  taken out, it would hold the whole entry back in every world that has the kind (`entries.state-removed`).
+  see is left out and named as unseen. A `stage` that joining sets, or an act of one who has joined, is taken back by
+  the leave of the one who holds that role (the lecture's `step_down`). Where several may hold it, leave `stage` out:
+  no form can say "the last one", and the links already tell who is there and who has the floor
+  (`tools/entry/stage.test.mjs`, #9535). A field that a kind with roles no longer uses stays declared under its number,
+  told to the world's `creator` alone and named by no form. Taken out, it would hold the whole entry back in every
+  world that has the kind (`entries.state-removed`); a form that still set it or asked for it would leave every act of
+  the kind unnamed to those who look on.
   The check gate takes a role or a link of the kind for `floor` (or a held thing's, below), an enum field
   for `stage` and a timed field for `ends`. A link that is no role is a floor held by one member at a time: the
   panel (`content/kinds/hall/panel.json`, #6092) has a `floor` link of `most` 1 that a speaker's `take_the_floor`
