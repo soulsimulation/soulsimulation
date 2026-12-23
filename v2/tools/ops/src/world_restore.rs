@@ -181,7 +181,8 @@ fn begin(to: &Path) -> R<std::fs::File> {
     io(to, std::fs::create_dir_all(to))?;
     let mark = to.join(backup::UNFINISHED);
     let text = "A restore into this folder has begun and not ended. If none is running, it was cut off: restore again \
-                into a new, empty folder, and leave this one as it is until the world runs from the new one.\n";
+                into a new, empty folder. Keep this one: if a world has run in it since, it may hold hours that are \
+                nowhere else.\n";
     let written = std::fs::File::create_new(&mark).and_then(|mut f| {
         f.write_all(text.as_bytes())?;
         f.sync_all()?;

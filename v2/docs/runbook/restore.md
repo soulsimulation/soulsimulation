@@ -102,12 +102,18 @@ the machine is gone.
    are seen.
 
 A step 1 that was cut off leaves the file `restore-unfinished` in its folder, and that folder may lack files. Step 2,
-`worldd serve` and the backup refuse it by that name, and say how it stands: the restore still writes into it, a world
-runs in it, or one seems to have run in it (a `worldd` up to and including 0.197 does not know the mark and starts the
-folder). In every case run step 1 again into a new, empty folder, and leave this one as it is until the world runs from
-the new one; if a world has run in it, keep it, for its last hours may be nowhere else. (A restore up to and including
-0.197 leaves no mark: there a folder is good only if the run that wrote it ended with the line `world-restore:
-<instance> records ...`.)
+`worldd serve` and the backup refuse it by that name, and say how it stands and what to do:
+
+- A restore still writes into it: wait for it to end.
+- It was cut off: run step 1 again into a new, empty folder, and leave this one as it is until the world runs from the
+  new one.
+- A world runs in it, or seems to have run in it (a `worldd` up to and including 0.197 does not know the mark and starts
+  the folder). Stop a world that runs, so that it ships its last hours, then run step 1 again into a new, empty folder.
+  **Keep this folder:** it may hold hours that are nowhere else. Move what is in it aside only when somebody has compared
+  the two.
+
+A restore up to and including 0.197 leaves no mark: there a folder is good only if the run that wrote it ended with the
+line `world-restore: <instance> records ...`.
 
 **A seed only when there is nothing better:** the bucket holds no support of the world (step 1 prints `support: none
 copied`), or a drill copy (below) of a second restore with it does not start. Seed the facts the bucket

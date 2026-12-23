@@ -443,8 +443,8 @@ fn sqlite_backup(from: &Path, to: &Path) -> R<()> {
 pub const UNFINISHED: &str = "restore-unfinished";
 
 /// Refuses, by the mark's name, a folder whose restore has not ended: it is not restored from, not served and not shipped.
-/// The refusal says which case it is, and never to empty or delete the folder: a program from before the mark may have
-/// started a world in it.
+/// The refusal says which case it is and what to do then, and never to empty or delete the folder: a program from before
+/// the mark may have started a world in it.
 pub fn finished(dir: &Path) -> R<()> {
     use std::io::ErrorKind::{NotADirectory, NotFound};
     match std::fs::symlink_metadata(dir.join(UNFINISHED)) {
@@ -452,36 +452,40 @@ pub fn finished(dir: &Path) -> R<()> {
         Err(e) => refuse("io", format!("{}: {e}", dir.display())),
         Ok(_) => refuse(
             UNFINISHED,
-            format!(
-                "{}: {}. Restore again into a new, empty folder, and leave this one as it is until the world runs from \
-                 the new one",
-                dir.display(),
-                unfinished(dir)
-            ),
+            format!("{}: {}", dir.display(), unfinished(dir)),
         ),
     }
 }
 
-/// How a folder with the mark stands, by what can be seen in it: the restore holds the mark's lock while it runs, a
-/// served world its log's, and a world that ran left files that no restore writes.
+/// How a folder with the mark stands, by what can be seen in it, and what to do: the restore holds the mark's lock while
+/// it runs, a served world its log's, and a world that ran left files that no restore writes.
 fn unfinished(dir: &Path) -> String {
     let held = |f: &str| {
         std::fs::File::open(dir.join(f))
             .is_ok_and(|f| matches!(f.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock)))
     };
     if held(UNFINISHED) {
-        return "a restore is writing into this folder now".into();
+        return "a restore is writing into this folder now. Wait for it to end".into();
     }
     let cut = "a restore into this folder was cut off, so it may lack files";
+    let keep = "Keep this folder: it may hold hours that are nowhere else. Move what is in it aside only when somebody \
+                has compared the two";
     if held("log") {
-        return format!("{cut}, and a world is running in it");
+        return format!(
+            "{cut}, and a world is running in it. Stop that world, so that it ships its last hours, and then restore \
+             into a new, empty folder. {keep}"
+        );
     }
     let others = not_restored(dir);
     if others.is_empty() {
-        return cut.into();
+        return format!(
+            "{cut}. Restore again into a new, empty folder, and leave this one as it is until the world runs from the \
+             new one"
+        );
     }
     format!(
-        "{cut}, and a world seems to have run in it since (no restore writes {}), so it may hold what is nowhere else",
+        "{cut}, and a world seems to have run in it since (no restore writes {}). Restore again into a new, empty \
+         folder. {keep}",
         others.join(", ")
     )
 }

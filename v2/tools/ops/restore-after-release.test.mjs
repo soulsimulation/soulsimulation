@@ -403,13 +403,14 @@ test('a restore that was cut off is not taken for a restored world', async () =>
       const s = join(d, `${at}-store`), b = join(d, `${at}-backup`), to = join(d, `cut-${at}`);
       cpSync(store, s, { recursive: true });
       cpSync(backup, b, { recursive: true });
-      const refusal = (how) => new RegExp(`restore-unfinished: ${to}: ${how}\\. Restore again into a new, empty folder, and leave this one as it is until the world runs from the new one`);
-      const cut = 'a restore into this folder was cut off, so it may lack files';
+      const refusal = (how) => new RegExp(`restore-unfinished: ${to}: ${how}`);
+      const off = 'a restore into this folder was cut off, so it may lack files';
+      const cut = `${off}\\. Restore again into a new, empty folder, and leave this one as it is until the world runs from the new one`;
       const start = () => sh(join(BIN, 'worldd'), ['serve', '--dir', to, '--socket', join(d, 's'), '--store', `folder:${store}`, '--machine', 'machine-b'], { env: { ...env, SOULS_BACKUP_SHIP_S: '1' }, timeout: 20_000 });
       await cutOff(instance, to, s, { ...env, SOULS_BACKUP_URL: `folder:${b}` }, join(root === store ? s : b, object), () => {
         const early = start();
         assert.equal(early.status, 1);
-        assert.match(early.stderr, refusal('a restore is writing into this folder now'));
+        assert.match(early.stderr, refusal('a restore is writing into this folder now\\. Wait for it to end'));
       });
       const has = files(to);
       seen.push(has.length);
@@ -454,10 +455,12 @@ test('a restore that was cut off is not taken for a restored world', async () =>
       while (!gone) await sleep(20);
       assert.match(said, /listening/, 'the world runs in it');
       const lived = files(to);
-      assert.match(during.stderr, refusal(`${cut}, and a world is running in it`));
+      // A folder a world has run in is never said to be of use only until the next one runs.
+      const keep = 'Keep this folder: it may hold hours that are nowhere else\\. Move what is in it aside only when somebody has compared the two';
+      assert.match(during.stderr, refusal(`${off}, and a world is running in it\\. Stop that world, so that it ships its last hours, and then restore into a new, empty folder\\. ${keep}`));
       const after = into();
       console.log(`after a world ran in it:\n${after.stderr}`);
-      assert.match(after.stderr, refusal(`${cut}, and a world seems to have run in it since \\(no restore writes .*health\\.json.*\\), so it may hold what is nowhere else`));
+      assert.match(after.stderr, refusal(`${off}, and a world seems to have run in it since \\(no restore writes .*health\\.json.*\\)\\. Restore again into a new, empty folder\\. ${keep}`));
       assert.deepEqual(files(to), lived, 'and it is as it was');
     }
     assert.ok(seen[0] < seen[1] && seen[1] < seen[2], `three points, each later: ${seen}`);
