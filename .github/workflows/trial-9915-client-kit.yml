@@ -16,7 +16,7 @@ jobs:
     env:
       BRAIN_MODE: fake
       ENGINE: cb3975a840de8fbb7da8537837c35f3e8ad3d4aa
-      CLIENT: 949825607eda67aa548247267eec50692f42f23c
+      CLIENT: 9c98db4820218e0d177696c7f738351f1893a41d
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { ref: "${{ env.ENGINE }}", persist-credentials: false }
