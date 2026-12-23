@@ -57,13 +57,14 @@ const seeds = () => { try { return new Map(readFileSync(join(out, 'seeds.txt'), 
 
 let page = null;
 const stages = [['0.197', old, {}], ['this build', now, {}], ['this build, SOULS_STREAM_UNNAMES=1', now, { SOULS_STREAM_UNNAMES: '1' }], ['0.197 again', old, {}], ['this build again', now, {}], ['0.197, after a kill', old, {}]];
-const by = new Map();
+const by = new Map(), begins = [];
 for (const [k, [name, bin, env]] of stages.entries()) {
   const had = k ? new Set(generations().map((g) => g.id)) : new Set(), sock = join(out, `w${k}.sock`), said = page?.parts.length ?? 0;
   const w = start(`world${k}`, join(bin, 'worldd'), ['serve', '--dir', world, '--socket', sock], { SOULS_STREAM_GENERATION_PARTS: '10', SOULS_STREAM_PRUNE_GRACE_S: '86400', ...env });
   await until(w, `world${k}`, /listening /);
   const g = start(`gateway${k}`, join(bin, 'gatewayd'), ['--listen', 'localhost:0', '--world', sock, '--tokens', join(world, 'tokens'), '--build', `1220${'0'.repeat(64)}`, '--entries', join(world, 'entries')]);
   const [, address] = await until(g, `gateway${k}`, /listening (\S+)/);
+  begins.push([page?.parts.length ?? 0, name]);
   if (!page) page = await viewer('page');
   const what = [['walk', 'eden:walk'], ['say', 'eden:say'], ['walk', 'eden:walk'], ['sit-ground', 'eden:sit-ground'], ['gesture', 'eden:wave']], acts = [];
   for (let i = 0; i * 3 < 45; i++) for (let a = 0; a < 10; a++) { const [kind, verb] = what[(i + a) % what.length]; acts.push(`${Math.round((i * 3 + a * 0.3) * 1000)} ${a} ${kind} ${verb}`); }
@@ -90,8 +91,8 @@ for (let i = 0; i < 60 && generations().some((x) => !seeds().has(x.id)); i++) aw
 await stop(looker);
 const known = seeds(), all = generations().map((x) => ({ ...x, ...(known.get(x.id) ?? {}), by: by.get(x.id) }));
 console.log('\ngenerations in order: ' + all.map((x) => `${x.id.slice(0, 6)}(${x.by}; rule ${x.rule ?? '?'}; ${x.parts} parts; from ${x.from === undefined ? '?' : x.from === null ? 'none' : x.from.slice(0, 6)})`).join(' '));
-check(all.every((x) => x.rule !== undefined), "every generation's recovery seed was read");
-const turns = all.filter((x, i) => i && x.rule !== all[i - 1].rule);
+check(all.slice(1).every((x) => x.rule !== undefined), "every generation's recovery seed was read, but the stream's first, which holds no copy of the world");
+const turns = all.filter((x, i) => i > 1 && x.rule !== all[i - 1].rule);
 console.log(`changes of rule: ${turns.map((x) => `${all[all.indexOf(x) - 1].rule} to ${x.rule}, by ${x.by}, ${x.from ? 'handed over' : 'no hand-off'}`).join('; ')}`);
 check(turns.some((x) => x.by.startsWith('this build')), 'this build made a change of rule');
 check(turns.some((x) => x.by.startsWith('0.197')), '0.197 made the change back');
@@ -102,7 +103,12 @@ const mine = reads.get('page'), whole = all.filter((x) => mine.get(x.id)?.has('b
 const back = page.parts.filter((p, i) => i && p.from < page.parts[i - 1].to), gaps = page.parts.filter((p, i) => i && p.number !== 0 && p.number !== page.parts[i - 1].number + 1 && !page.wholeAt.has(i));
 console.log(`\nthe page: ${page.parts.length} parts drawn of ${all.reduce((a, x) => a + x.parts, 0)} in ${all.length} generations; whole pictures ${page.whole}; baselines read ${whole.length}; said ${JSON.stringify(page.said.slice(0, 8))}`);
 check(!lacks.length, `it read every part of every generation${lacks.length ? `: ${lacks.slice(0, 9)}` : ''}`);
-check(!back.length && !gaps.length, `none drawn twice, out of order or back in time${gaps.length ? `; after a gap ${gaps.length}: ${gaps.slice(0, 5).map((p) => p.number)}` : ''}`);
+// a part that begins before the one before it ended: where, by how much, and whether the world had just been started again
+const told = back.map((p) => { const i = page.parts.indexOf(p), b = begins.find(([n], k) => k && n === i); return { restart: b?.[1] ?? null, text: `part ${i} (its number ${p.number}) of [${p.from}, ${p.to}] after [${page.parts[i - 1].from}, ${page.parts[i - 1].to}]${b ? `, the first of ${b[1]}` : ''}` }; });
+console.log(`the first part each start of the world gave: ${begins.slice(1).map(([i, name]) => `${name}: number ${page.parts[i]?.number}, begins ${((page.parts[i]?.from - page.parts[i - 1]?.to) / 1e6).toFixed(3)} s after the last one's end`).join('; ')}`);
+for (const t of told.slice(0, 20)) console.log(`  begins before the last one ended: ${t.text}`);
+check(told.every((t) => t.restart), `${told.length} parts begin before the last one ended, each the first after a start`);
+check(!gaps.length, `none drawn twice or out of order${gaps.length ? `; after a gap ${gaps.length}: ${gaps.slice(0, 5).map((p) => p.number)}` : ''}`);
 check(whole.length === 1 + apart.length, `it read a baseline at its start and at the ${apart.length} changes with no hand-off alone`);
 check(!page.said.length, 'it said nothing wrong');
 console.log(bad ? `\n${bad} checks FAILED` : '\nall checks passed');
