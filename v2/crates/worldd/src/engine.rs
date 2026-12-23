@@ -8752,9 +8752,9 @@ impl Engine {
             return None;
         }
         let when = match self.held_below(a) {
-            Some(_) => "after another crew's load held under it".into(),
-            None if self.owed.contains(&a) => "in its turn".into(),
-            None => "once it can rest there".into(),
+            Some(_) => "after another crew's load held under it",
+            None if self.owed.contains(&a) => "in its turn",
+            None => "once it can rest there",
         };
         Some(format!(
             "it is to be set down by the world ({RESTARTED}) {when}, so this walk is not taken"
