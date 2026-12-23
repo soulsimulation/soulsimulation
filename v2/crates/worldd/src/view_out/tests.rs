@@ -7605,7 +7605,10 @@ fn a_new_generation_begins_by_the_rule_the_release_before_recovers() {
     let begun = |out: &PublicWriter<_>, baseline: &[u8]| {
         let p = PublicPlayer::start(&header_bytes, baseline).unwrap();
         assert!(!i3948_holds(&p, hidden) && i3948_holds(&p, beside));
-        assert!(i3948_names(baseline, hidden), "the field in the open names it");
+        assert!(
+            i3948_names(baseline, hidden),
+            "the field in the open names it"
+        );
         assert!(out.hides && !out.unnames);
         assert_eq!(seventeen(out), Some(Value::Uint(1)));
     };
