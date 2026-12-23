@@ -17,7 +17,10 @@ fn a_walk_while_a_restart_holds_the_load_never_loses_it() {
     println!("SEEN after the restart: {held:?}");
     assert_eq!(held.0, Some(crew), "held over the stranger");
     let front = c.at(0);
-    let got = c.aim(0, Vec3::new(front.x + 2 * M, 0, front.z));
+    let to = Value::Array(vec![int(front.x + 2 * M), int(0), int(front.z)]);
+    let named = BTreeMap::from([(1, to), (worldd::engine::CREW_WALK, crew.to_value())]);
+    let ground = c.w.ground;
+    let got = c.hands[0].act("eden:walk", ground, named);
     println!("SEEN the walk's answer: {got:?}");
     std::thread::sleep(Duration::from_secs(3));
     println!(
