@@ -128,6 +128,14 @@ test('a pin that would refuse the client live today, or the one it names, stops 
   assert.equal(pinTo('0.6.37', { file: f, read: readAny, min: '0.6.35', live: '0.6.35' }).minVersion, '0.6.35');
 });
 
+test('a lower end under today\'s is refused with today\'s in the words, and nothing is written', () => {
+  const f = windowPin('window-lower.json'), before = readFileSync(f, 'utf8');
+  assert.throws(() => pinTo('0.6.37', { file: f, read: readAny, min: '0.6.3', live: '0.6.35' }), // as typed for 0.6.30
+    { code: 'pin.lower', message: /^a pin never lowers minVersion: it is 0\.6\.10, and 0\.6\.3 would let in clients that no test here runs\. Nothing was written$/ });
+  assert.equal(readFileSync(f, 'utf8'), before);
+  assert.equal(pinTo('0.6.37', { file: f, read: readAny, min: '0.6.10' }).minVersion, '0.6.10');
+});
+
 test('the command moves the lower end only when told which site\'s client to hold it against, and stops when none can be read', () => {
   const pin = (...args) => { const r = spawnSync(process.execPath, [join(import.meta.dirname, 'pin.mjs'), 'pin', '0.0.1', ...args], { encoding: 'utf8' }); return [r.status, JSON.parse(r.stdout)]; };
   const before = readFileSync(PIN, 'utf8');

@@ -18,8 +18,9 @@
 //   node v2/client/pin.mjs pin <x.y.z> [--min-version <x.y.z> --site <url>]
 //                                                 writes release.json for that release, from its release.json (its
 //                                                 hash, length and kit); the release pinned before becomes supported[0]
-//                                                 and minVersion stays. --min-version moves it, and stops when the
-//                                                 client <url>'s /w/eden/v1/config serves today would be refused
+//                                                 and minVersion stays. --min-version raises it, never lowers it, and
+//                                                 stops when the client <url>'s /w/eden/v1/config serves
+//                                                 today would be refused
 //   node v2/client/pin.mjs stale [--site <url>] [--pin <file>] [--release]
 //                                                 three comparisons as JSON (#6559): the pin against soul's newest
 //                                                 release; what <url>'s /w/eden/v1/config serves against the pin; soul's
@@ -173,13 +174,14 @@ export async function check({ pin = readPin(), scratch = join(CACHE, 'check'), .
  * release.json for release `version` from its own release.json (hash, length, kit). The window grows with it: the
  * release pinned before becomes supported[0], and minVersion stays unless `min` names another; then the supported
  * releases under it go. Pinning the pinned version again keeps the window; a first pin's window is that release alone.
- * A hold is not carried over. `live`: the client a site serves today; a pin that would refuse it is refused, and so is
+ * A hold is not carried over. A `min` under today's minVersion is refused. `live`: the client a site serves today; a pin that would refuse it is refused, and so is
  * one that would refuse the release it names. Nothing is written then.
  */
 export function pinTo(version, { file = PIN, read = readReleaseJson, min, live } = {}) {
   const was = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}, r = read(version);
   const moved = X_Y_Z.test(was.version ?? '') && was.version !== version, minVersion = min ?? was.minVersion ?? version;
   if (cmp(version, minVersion) < 0) refuse('pin.bad', `this pin would refuse client ${version}, which it names: its minVersion would be ${minVersion}`);
+  if (cmp(minVersion, was.minVersion ?? minVersion) < 0) refuse('pin.lower', `a pin never lowers minVersion: it is ${was.minVersion}, and ${minVersion} would let in clients that no test here runs. Nothing was written`);
   if (live !== undefined && cmp(live, minVersion) < 0) refuse('pin.refuses-live', `this pin would refuse client ${live}, which is live today: its minVersion would be ${minVersion}. Nothing was written`);
   const before = [...(moved ? [release(was, 'the pin before')] : []), ...(was.supported ?? [])];
   const window = { minVersion, supported: before.filter((s) => s.version !== version && cmp(s.version, minVersion) >= 0) };
