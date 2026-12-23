@@ -9,7 +9,8 @@
 //!
 //! A damaged line costs only itself (#9931): the daemon that reads it starts with every other world's alarm. A line that
 //! still names its world says that world is asleep, only not until when, so it is due now: the world is started, sees
-//! its own next change and sleeps again. One that names no world is left out. Both are told ([`Record::unread`]).
+//! its own next change and sleeps again. One that names no world is left out. Both are told ([`Record::unread`]). A record
+//! that holds something and gives no world at all is refused: the daemon ends, and its service is told as down.
 //!
 //! A line is the daemon's knowledge that the world is asleep (#6377): it is set by the world's acknowledged alarm and
 //! removed ([`Record::forget`]) when the world says `awake` or an operator says `stopped`. A removal is written with
@@ -95,6 +96,9 @@ impl<S: Store> Record<S> {
             Some(o) => (Some(o.etag), read(&o.bytes)),
             None => (None, (Alarms::new(), Vec::new())),
         };
+        if alarms.is_empty() && !unread.is_empty() {
+            return Err(format!("alarms: no line can be read: {}", unread.join("; ")));
+        }
         Ok(Record {
             store,
             key,
@@ -219,6 +223,17 @@ mod tests {
         r.set("c", None).expect("set");
         let again = Record::load(&store, "m").expect("loaded");
         assert_eq!((again.alarms.len(), again.unread.len()), (2, 0));
+        // Nothing of it can be read: not a machine with no world asleep.
+        let store = Memory::default();
+        store
+            .put(&key("m"), b"rubbish\n\xff\n", When::Absent)
+            .expect("put");
+        let refused = Record::load(&store, "m").err().expect("refused");
+        assert!(refused.contains("no line can be read"), "{refused}");
+        // An empty record is one: every world is up.
+        let store = Memory::default();
+        store.put(&key("m"), b"", When::Absent).expect("put");
+        assert!(Record::load(&store, "m").expect("loaded").alarms.is_empty());
     }
 
     #[test]

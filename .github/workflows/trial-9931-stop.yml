@@ -12,7 +12,7 @@ jobs:
     env: { CARGO_PROFILE_DEV_DEBUG: line-tables-only, CARGO_INCREMENTAL: '0' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { persist-credentials: false, fetch-depth: 4 }
+        with: { persist-credentials: false, fetch-depth: 8 }
       - name: Format, tests, lints, the stop on systemd, and main's stop on the same run
         working-directory: v2
         run: |
@@ -32,7 +32,7 @@ jobs:
           cargo build --release --locked -q -p supervisor --bin supervisor --example sleeper
           w=0; sudo O1_BIN="$PWD/target" bash crates/supervisor/runs/sleep-and-wake.sh stopped || w=$?
           echo "RESULT stopped: $w (wanted 0)"; [ $w = 0 ] || bad=1
-          git show "$(git rev-parse HEAD~3):v2/tools/ops/world-stop.sh" > tools/ops/world-stop.sh
+          git show "fc1b9caee8:v2/tools/ops/world-stop.sh" > tools/ops/world-stop.sh
           w=0; sudo O1_BIN="$PWD/target" O1_REPEATS=1 bash crates/supervisor/runs/sleep-and-wake.sh stopped || w=$?
           echo "RESULT stopped, with main's script: $w (wanted not 0)"; [ $w != 0 ] || bad=1
           exit $bad

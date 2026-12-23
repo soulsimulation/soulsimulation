@@ -353,7 +353,8 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = C
       cost_usd_day: cost.usd?.[world] ?? null };
     // #7783: a world the launcher refused for good is not restarted; it is listed with the reason until an operator acts.
     if (state === 'held') return { ...row, trouble: 'held', detail: sup?.last_exit ?? 'no reason recorded' };
-    if (state === 'asleep' && t - notUp[world] > NOT_UP_MS) {
+    // Not one that serves: with the daemon away at its start, its word of being up was not heard and its line stays.
+    if (state === 'asleep' && sup?.state !== 'running' && t - notUp[world] > NOT_UP_MS) {
       return { ...row, trouble: 'not-waking', detail: `asked for ${Math.round((t - notUp[world]) / 60_000)} min ago and still not up` };
     }
     if (!awake) return row;  // asleep, stopped, or never started here: healthy, and never probed

@@ -90,7 +90,8 @@ socket is group-writable and a world or a gateway running as souls can reach it.
   the watcher tells `not-waking` after a minute (#9931).
 - **A damaged line in the record costs only itself (#9931):** the daemon starts with every other line and says in its
   journal which it could not read. A line that still names its world means due now: the world is started, and sleeps
-  again by itself. One that names no world is left out; a world lost that way stays asleep until
+  again by itself. A record of which no line can be read still ends the daemon, and the watcher tells its service as
+  down. A line that names no world is left out; a world lost that way stays asleep until
   `world-start.sh <world>`.
 - **`awake` is answered** `alarm <due>` when the daemon's alarm made this start (the due time it was woken for), else
   `asked` (an intent's start, a unit's, or one a restarted daemon does not know): only `alarm <due>` shortens the

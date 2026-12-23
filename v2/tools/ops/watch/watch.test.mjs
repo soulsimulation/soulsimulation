@@ -138,6 +138,11 @@ test('a world asked for that does not come up is told after a minute, until it d
   // Asked for 5 minutes ago; 40 s ago; never; and one that is up, whatever an old file says.
   writeFileSync(join(m.root, 'not-up.json'), JSON.stringify({ [W(1)]: t - 300_000, [W(2)]: t - 40_000, [W(4)]: t - 300_000 }));
   assert.deepEqual(await troubles(), { ...none, [W(1)]: 'not-waking' });
+  // Up, though the daemon did not hear it say so: its line and its entry stay, its health record says it serves.
+  m.set(W(1), { state: 'running', frozen: false, ageMs: 0 }); m.sleep(W(1));
+  assert.deepEqual(await troubles(), none, 'a world that serves is never told as not waking');
+  m.set(W(1), { state: 'asleep', frozen: true, ageMs: 600_000 }); m.sleep(W(1));
+  assert.deepEqual(await troubles(), { ...none, [W(1)]: 'not-waking' });
   writeFileSync(join(m.root, 'not-up.json'), '{}\n');
   assert.deepEqual(await troubles(), none, 'told as well again');
   writeFileSync(join(m.root, 'not-up.json'), '{"cut');
