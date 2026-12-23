@@ -151,6 +151,14 @@ test('#9792 a place she comes to while she is late is told only then: she is in 
   assert.ok(late >= 10 && told >= 10, `${late} of 45 were late, ${told} told in time`);
 });
 
+test('#9792 a walker whose parts only come late is where the world has her in every frame: the picture waited', () => {
+  for (const by of [700, 1400, 2200]) {
+    const r = page({ stops: 40, seconds: 26, late: (end) => (end > 15 && end < 17 ? Math.max(0, by - (end - 15.5) * 1000) : 0) }), F = r.frames.filter((f) => f.now > 5000);
+    assert.ok(by < 1400 || F.some(r.held), `${by} ms late: the picture stood`);
+    for (const f of F) assert.ok(Math.abs(f.x! - r.pos(r.sec(f))) < 0.02, `${by} ms late: at ${r.sec(f).toFixed(2)} s she is drawn at ${f.x!.toFixed(2)} m, and was at ${r.pos(r.sec(f)).toFixed(2)}`);
+  }
+});
+
 test('#9657 a world truly gone: the picture stops 2.5 s past its last word, and the notice comes when it did', () => {
   const r = page({ stops: 11.9, until: 16, seconds: 40 }), F = r.frames.filter((f) => f.now > 5000), word = r.words.at(-1)!;
   const to = r.bridge.view.newestTo!;
