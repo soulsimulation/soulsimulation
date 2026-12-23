@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [after]
+        what: [both]
     # The pinned `soul` client's download, as smoke's (#7312).
     env:
       GH_TOKEN: ${{ secrets.SOUL_READ_TOKEN || github.token }}
@@ -102,53 +102,3 @@ jobs:
             ${{ runner.temp }}/times.jsonl
           if-no-files-found: warn
           retention-days: 14
-  checks:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { fetch-depth: 0 }
-      - name: Install the pinned Rust toolchain
-        working-directory: v2
-        run: |
-          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
-          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy --no-self-update
-      - name: Layout
-        working-directory: v2
-        run: |
-          cargo fmt --all
-          git diff | cat
-      - name: The sync thread's tests
-        if: always()
-        working-directory: v2
-        run: |
-          cargo test --locked -p worldd --lib -- syncs:: closed:: measures:: away:: a_souls_redaction_goes
-      - name: The new tests thirty times, for a race
-        if: always()
-        working-directory: v2
-        run: |
-          for i in $(seq 30); do cargo test -q --locked -p worldd --lib -- a_soul_that_comes_back a_souls_redaction_goes a_soul_whose_redaction a_fields_record the_gateways_question > "$RUNNER_TEMP/r.log" 2>&1 || { cat "$RUNNER_TEMP/r.log"; exit 1; }; done; tail -3 "$RUNNER_TEMP/r.log"
-      - name: Lints
-        if: always()
-        working-directory: v2
-        run: cargo clippy --locked -p worldd --all-targets -- -D warnings
-      - name: The served sync
-        if: always()
-        working-directory: v2
-        run: cargo test --locked -p worldd --test sync
-      - name: The new tests with the change taken out, each expected red
-        if: always()
-        working-directory: v2
-        run: |
-          f=crates/worldd/src/closed.rs; cp $f "$RUNNER_TEMP/closed.rs"; bad=0
-          red() { echo "== $1"; if cargo test --locked -p worldd --lib -- a_soul_that_comes_back a_souls_redaction_goes a_soul_whose_redaction the_gateways_question; then echo "GREEN: $1"; bad=1; fi; cp "$RUNNER_TEMP/closed.rs" $f; }
-          # Made only for an ask of hashes, as before, and refused otherwise.
-          sed -i 's/if held.is_none_or(|v| fresh \&\& v != version) {/if fresh \&\& held != Some(version) {/' $f; ! cmp -s $f "$RUNNER_TEMP/closed.rs"; red "not made first"
-          # The same, and one not held is taken for none.
-          sed -i 's/if held.is_none_or(|v| fresh \&\& v != version) {/if fresh \&\& held != Some(version) {/; s/None => Err(unread()),/None => Ok(None),/' $f; red "not made first, and read as none"
-          # Never let go.
-          sed -i 's/(self.redactions).retain(|soul, _| soul.as_ref().is_none_or(&keeps));/let _ = keeps;/' $f; ! cmp -s $f "$RUNNER_TEMP/closed.rs"; red "never let go"
-          # The gateway's own question counted as the Soul's.
-          g=crates/worldd/src/syncs.rs; cp $g "$RUNNER_TEMP/syncs.rs"
-          sed -i 's/&& !ask.contains_key(&wire::BODIES)$/\&\& ask.contains_key(\&wire::ACTOR)/' $g; ! cmp -s $g "$RUNNER_TEMP/syncs.rs"; red "the gateway's question counted"; cp "$RUNNER_TEMP/syncs.rs" $g
-          exit $bad
