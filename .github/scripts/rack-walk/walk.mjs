@@ -2,7 +2,8 @@
 // front door: New world, the creator's agent, the set as one scene file, four Souls in one folder, and the commands an
 // agent sends, nothing else. Fake minds. Prints each command, its seconds and its answer.
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync, copyFileSync } from 'node:fs';
+import { mkdirSync, rmSync, readFileSync, copyFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -13,22 +14,21 @@ const { chromium, launchOptions } = await here('tools/world-launcher/deploy/ship
 const arm = process.argv[2], dir = resolve('.local/rack-walk'), chat = join(dir, 'chat'), person = join(dir, 'home'), files = join(dir, 'files'), out = join(dir, 'out');
 rmSync(dir, { recursive: true, force: true }); for (const d of [chat, person, files]) mkdirSync(d, { recursive: true }); mkdirSync(out, { recursive: true });
 const FILE = join(files, 'RACK-BY-HAND.scene.json'); copyFileSync(new URL('./set.scene.json', import.meta.url), FILE);
-const TALL = join(files, 'tall.json'); writeFileSync(TALL, JSON.stringify({ height: 2.0, hair: 'bob' }));
 let hide = []; const clean = x => hide.reduce((s, h) => s.replaceAll(h, '<world>/'), String(x));
 const t0 = Date.now(), at = () => ((Date.now() - t0) / 1000).toFixed(1);
 const say = (...x) => console.log(clean(`[${arm} ${at()}] ${x.join(' ')}`));
 const env = { PATH: process.env.PATH, HOME: person, BRAIN_MODE: 'fake' };
 let owner, stack, browser, page, world; const jobs = [];
 /** One command as the agent types it; a pairing code it prints is approved as the card's Approve does. */
-function eden(words, { show = 1500, ms = 180_000, quiet = false } = {}) {
-  const t = Date.now(), p = spawn(process.execPath, [join(person, '.souls/soul.mjs'), ...words], { cwd: chat, env, stdio: ['ignore', 'pipe', 'pipe'] });
+function eden(words, { show = 1500, ms = 180_000, quiet = false, line = null } = {}) {
+  const t = Date.now(), p = spawn(line ? 'bash' : process.execPath, line ? ['-c', line] : [join(person, '.souls/soul.mjs'), ...words], { cwd: chat, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let o = '', e = '', approved = null; const kill = setTimeout(() => p.kill('SIGKILL'), ms);
   const read = () => { const m = !approved && /(?:shows the code |"code":")([A-Z0-9]{3,}(?:-[A-Z0-9]+)*)/.exec(o + e); if (m) approved = owner.post('/v1/pair/approve', { code: m[1], confirm: true }).then(r => r.status); };
   p.stdout.on('data', d => { o += d; read(); }); p.stderr.on('data', d => { e += d; read(); });
   return new Promise(done => p.on('close', async code => {
     clearTimeout(kill); const s = (Date.now() - t) / 1000, a = await approved;
     let j = null; try { j = JSON.parse(o); } catch { for (const l of o.split('\n')) try { j = JSON.parse(l); } catch { /* not a line of JSON */ } }
-    if (!quiet) say(`$ ${words.join(' ')}\n   ${s.toFixed(1)} s, exit ${code}${a ? `, the owner's Approve ${a}` : ''}: ${(o || e).trim().slice(0, show)}`);
+    if (!quiet) say(`$ ${line ?? words.join(' ')}\n   ${s.toFixed(1)} s, exit ${code}${a ? `, the owner's Approve ${a}` : ''}: ${(o || e).trim().slice(0, show)}`);
     done({ j: j ?? {}, code, s, text: o, err: e });
   }));
 }
@@ -37,62 +37,77 @@ const dash = id => String(id).replace(/\.(\d+)$/, '-$1');
 const nodes = async () => (await eden(['god', 'describe'], { quiet: true })).j;
 const inPlan = (d, plan) => (d.nodes ?? []).filter(n => dash(n.parent) === dash(plan) && n.slot != null).length;
 const builds = (d, plan) => (d.nodes ?? []).filter(n => /_activity(@|$)/.test(n.kind) && dash(n.parent) === dash(plan)).map(n => dash(n.id));
+const PAGE = readFileSync(new URL('./page.md', import.meta.url), 'utf8'), blocks = PAGE.split('```\n').filter((_, k) => k % 2);
+/** A command of block `n` as the page has it, its placeholders filled; refused when the page does not hold it. The names are the ones the Souls got. */
+const names = { Ada: 'Ada', Bo: 'Bo', Cy: 'Cy', Di: 'Di' };
+function typed(n, text, fill = {}, who = null, o = {}) {
+  if (!blocks[n - 2].includes(text)) throw Error(`block ${n} does not hold: ${text}`);
+  let l = text; for (const [k, v] of Object.entries(fill)) l = l.replaceAll(k, v);
+  if (who) l = l.replace(/--soul \w+|--name "\w+"/, m => m.startsWith('--soul') ? `--soul ${names[who]}` : `--name "${names[who]}"`);
+  return eden([], { line: l, ...o });
+}
+const S = 'node ~/.souls/soul.mjs';
 let ok = false;
 try {
+  say(`the page as run (its one path written SCENE_FILE): sha256 ${createHash('sha256').update(PAGE).digest('hex')}, ${blocks.length} blocks`);
   stack = await startOldPage({ template: 'worlds/templates/empty/genesis.json', dir: join(dir, 'stack'), create: true, history: false, pinnedArtifacts: true, timeoutMs: 400_000 });
   owner = testOwner(stack.base); hide = [stack.base, new URL(stack.base).host, process.cwd()];
-  say('STEP 1: New world, Empty plain; the God Mode line; Approve');
-  let t = Date.now(); const slug = await newWorld(owner, { name: 'By hand', template: 'genesis' });
-  world = new URL(`/w/${slug}/`, stack.base).href; hide = [world, stack.base, new URL(stack.base).host, slug, process.cwd()]; say(`the world stands after ${((Date.now() - t) / 1000).toFixed(1)} s`);
-  const page0 = await (await fetch(new URL('instructions.md', world))).text(); say(`the start page of this world, its lines with a command or a version:\n${page0.split('\n').filter(l => /soul\.mjs|version|bytes/.test(l)).join('\n')}`);
-  execFileSync('bash', ['-c', `curl -fsS --create-dirs -o ~/.souls/soul.mjs ${world}soul.mjs`], { env }); say('fetched the client by the start page\'s own line');
-  await eden(['god', 'pair', world, '--creator', creatorGrantOf(await owner.owned()), '--wait']);
-  await eden(['version'], { show: 900 });
+  const grants = async () => (await owner.owned() ?? []).map(o => o.grant).filter(g => /^creator-[0-9a-f]{32}-\d+$/.test(g ?? ''));
+  say('BEFORE: this computer already builds another world, and has two Souls there, one of them Ada');
+  const oldSlug = await newWorld(owner, { name: 'Old world', template: 'genesis' }), old = new URL(`/w/${oldSlug}/`, stack.base).href; hide = [stack.base, new URL(stack.base).host, process.cwd()];
+  const [oldGrant] = await grants(), oldSeat = oldGrant.replace('creator-', 'c_');
+  execFileSync('bash', ['-c', `curl -fsS --create-dirs -o ~/.souls/soul.mjs ${old}soul.mjs`], { env });
+  await eden(['god', 'pair', old, '--creator', oldGrant, '--wait'], { show: 300 });
+  await eden(['pair', old, '--name', 'Ada', '--wait'], { show: 300 }); await eden(['pair', old, '--name', 'Zoe', '--another', '--wait'], { show: 300 });
+  await eden(['god', 'scene', 'place', FILE, '--at', '4,8.5', '--creator', oldSeat], { show: 120 }); // the same set stands there too: a command that goes astray would find it
+  await sleep(8000);
+  const seenOld = async () => { const d = (await eden(['god', 'describe', '--creator', oldSeat], { quiet: true })).j, st = {};
+    for (const n of ['Ada', 'Zoe']) { const j = (await eden(['status', '--soul', n], { quiet: true })).j; st[n] = { sent: j.sent, sequence: j.sequence, world: j.worldName ?? null }; }
+    return { nodes: Object.fromEntries((d.nodes ?? []).map(n => [n.id, JSON.stringify(n)])), souls: st, count: (d.nodes ?? []).length }; };
+  const before = await seenOld(); say(`the old world before: ${before.count} nodes; its Souls ${JSON.stringify(before.souls)}`);
+  say('STEP 1: the new world, the God Mode line, Approve');
+  const slug = await newWorld(owner, { name: 'By hand', template: 'genesis' }); world = new URL(`/w/${slug}/`, stack.base).href;
+  hide = [stack.base, new URL(stack.base).host, process.cwd()];
+  const grant = (await grants()).find(g => g !== oldGrant), id = grant.slice('creator-'.length), seat = `c_${id}`;
+  await eden(['god', 'pair', world, '--creator', grant, '--wait'], { show: 700 }); await eden(['version'], { show: 300 });
+  const nodesNew = async () => (await eden(['god', 'describe', '--creator', seat], { quiet: true })).j;
   browser = await chromium().launch(launchOptions(['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'], process.env));
   page = await (await browser.newContext({ viewport: { width: 1280, height: 720 }, locale: 'en-US' })).newPage(); await page.goto(`${world}?hour=12:00`, { timeout: 120_000 }).catch(e => say(`page: ${e.message.split('\n')[0]}`));
-  say('STEP 2: the set');
-  const placed = await eden(['god', 'scene', 'place', FILE, '--at', '4,8.5'], { show: 2500 });
+  say('WITHOUT --creator, only to know what it says'); await eden(['god', 'scene', 'place', FILE, '--at', '4,8.5'], { show: 500 });
+  say('BLOCK 2');
+  const placed = await typed(2, `${S} god scene place SCENE_FILE --at 4,8.5 --creator c_<id>`, { SCENE_FILE: FILE, '<id>': id }, null, { show: 500 });
   if (!placed.j.ok) throw Error('the set was not placed');
-  await sleep(15_000); await shot('1-set');
-  say('STEP 3: four Souls');
-  const names = ['Ada', 'Bo', 'Cy', 'Di'];
-  for (const [i, n] of names.entries()) { const r = await eden(['pair', world, '--name', n, '--another', ...['--look', TALL], '--wait'], { show: i ? 500 : 1800 }); if (r.code) throw Error(`${n} did not come`); }
-  say('THE BLOCK PASTED TWICE'); await eden(['pair', world, '--name', 'Ada', '--another', '--wait'], { show: 700 }); await eden(['pair', world, '--name', 'Di', '--another', '--wait'], { show: 700 }); await eden(['status', '--soul', 'Bo'], { show: 300 });
-  const bodies = async w => { for (const b of ((await nodes()).nodes ?? []).filter(x => /body/.test(x.kind))) say(`${w}: the creator's list says of a body: ${JSON.stringify(b).slice(0, 420)}`); };
-  await sleep(4000); await bodies('before the look line');
-  say('STEP 3b: the look and the height, one line each');
-  for (const [i, n] of names.entries()) await eden(['look', 'set', ['casual', 'woman', 'punk', 'casual'][i], '--soul', n], { show: 700 });
-  await sleep(3000); await bodies('after the look line');
-  const d = await nodes(), plan = d.nodes.find(n => n.kind.startsWith('mars:deck_single')), kind = Object.keys(Array.isArray(d.kinds) ? Object.fromEntries(d.kinds.map(k => [k.name ?? k.kind ?? k, 1])) : d.kinds ?? {}).find(k => k.startsWith('mars:carry_activity@'));
-  say(`god describe: the plan's id as printed ${plan?.id}, title ${plan?.title ?? plan?.config?.title ?? JSON.stringify(plan).slice(0, 200)}; the kind's full name ${kind}`);
-  say('BEFORE IT IS OPENED: what an agent told "build the rack bay with the others" reads');
-  const first = await eden(['look', '--soul', 'Ada'], { show: 6000 });
-  const seen = /rack bay \(([0-9a-f]{32}-\d+),/.exec(JSON.stringify(first.j.to_join))?.[1]; say(`the plan's id as look gives it: ${seen}, the creator's: ${plan.id}`);
-  await eden(['join', dash(plan.id), '--soul', 'Ada'], { show: 1200 });
-  await eden(['help', 'build'], { show: 900 });
-  say('STEP 4: open');
-  const line = target => ['act', '--request-json', JSON.stringify({ op: 'act', verb: 'activity:propose', target, params: { 1: kind } })];
-  let opened = await eden([...line(plan.id), '--soul', 'Ada', '--wait'], { show: 2000 });
-  if (!opened.j.ok && dash(plan.id) !== plan.id) { say('the id as printed was not taken; the same with a dash'); opened = await eden([...line(dash(plan.id)), '--soul', 'Ada', '--wait'], { show: 2000 }); }
-  say('IT FAILS ONCE: only Ada joins, nobody else within the minute');
-  const lone = /join ([0-9a-f]{32}-\d+)/.exec(JSON.stringify((await eden(['look', '--soul', 'Ada'], { show: 700 })).j.to_join))?.[1];
-  await eden(['join', lone, '--soul', 'Ada'], { show: 700 });
-  for (let k = 0; k < 40 && builds(await nodes(), plan.id).length; k++) await sleep(3000);
-  await eden(['look', '--soul', 'Ada'], { show: 900 }); await eden(['join', lone, '--soul', 'Bo'], { show: 900 });
-  say('OPENED AGAIN by the same line'); await eden([...line(seen), '--soul', 'Ada', '--wait'], { show: 900 });
-  const t1 = Date.now(), look = await eden(['look', '--soul', 'Ada'], { show: 5000 });
-  const id = /join`? ?`?([a-z0-9_:-]+-\d+)/.exec(JSON.stringify(look.j.to_join ?? look.text))?.[1] ?? builds(await nodes(), plan.id)[0];
-  say(`the id an agent reads in to_join: ${id}; in the creator's list: ${builds(await nodes(), plan.id)}`);
-  say('STEP 5: join, one after the other, as one chat does');
-  for (const n of names) { await eden(['join', id, '--soul', n], { show: n === 'Ada' ? 1500 : 500 }); await sleep(4000); }
-  const t2 = Date.now(); let last = -1, n = 0, half = false;
-  for (const end = Date.now() + 600_000; Date.now() < end;) { const now = await nodes(); n = inPlan(now, plan.id); if (n !== last) { say(`${n} of 13 in their places, ${((Date.now() - t2) / 1000).toFixed(0)} s after the last join; builds ${builds(now, plan.id).length}`); last = n; } if (n >= 13) break; if (n >= 7 && !half) { half = true; await eden(['look', '--soul', 'Bo'], { show: 1200 }); await shot('2-half'); } await sleep(3000); }
-  say(`BUILT ${n} of 13, ${((Date.now() - t1) / 1000).toFixed(0)} s after the opening`); await sleep(8000); await shot('3-end');
-  await eden(['look', '--soul', 'Ada'], { show: 1800 });
-  say('STEP 6: leave');
-  for (const x of names) await eden(['leave', id, '--soul', x], { show: 500 });
-  await sleep(5000); const after = await nodes(); say(`after the leaves: ${inPlan(after, plan.id)} of 13, builds ${builds(after, plan.id).length}, ${at()} s since the start`);
-  ok = n === 13;
+  await sleep(10_000); await shot('1-set');
+  const pairs = async () => { for (const n of ['Ada', 'Bo', 'Cy', 'Di']) {
+    const go = () => typed(3, `${S} pair <the new world's address> --name "Ada" --another --wait`, { "<the new world's address>": world }, n, { show: 420 });
+    names[n] = n; let r = await go(); if (/name-here/.test(r.text + r.err)) { names[n] = `${n}2`; r = await go(); } if (r.code) throw Error(`${n} did not come`); } };
+  say('BLOCK 3'); await pairs(); say(`the four names: ${JSON.stringify(names)}`);
+  const looks = async () => { for (const [n, l] of [['Ada', 'casual'], ['Bo', 'woman'], ['Cy', 'punk'], ['Di', 'casual']]) await typed(3, `${S} look set ${l} --soul ${n}`, {}, n, { show: 160 }); };
+  await looks(); say('BLOCK 3 PASTED AGAIN'); await pairs(); await looks();
+  const d = await nodesNew(), plan = d.nodes.find(n => n.kind.startsWith('mars:deck_single')); say(`people in the new world: ${d.nodes.filter(n => n.kind.startsWith('souls:body')).map(n => n.name).sort().join(', ')}`);
+  let joined = null, t1 = 0;
+  const block4 = async who => {
+    const look = () => typed(4, `${S} look --soul Ada`, {}, 'Ada', { show: 700 });
+    const open = l => /rack bay's carry \(([0-9a-f]{32}-\d+)/.exec(l.text)?.[1];
+    joined = open(await look());
+    if (!joined) { const l = await look(), target = /rack bay \(([0-9a-f]{32}-\d+)/.exec(JSON.stringify(l.j.to_join ?? []))?.[1];
+      await typed(4, `${S} act --request-json '{"op":"act","verb":"activity:propose","target":"<that id>","params":{"1":"mars:carry_activity@12206405d65f4fb25e7b496af30a636ef8bd7366eb95c5076e18d36f889a091d6ef5"}}' --soul Ada --wait`, { '<that id>': target }, 'Ada', { show: 300 });
+      t1 = Date.now(); joined = open(await look()); }
+    for (const n of who) { await typed(4, `${S} join <id> --soul Ada`, { '<id>': joined }, n, { show: 330 }); await sleep(3000); }
+  };
+  say('BLOCK 4, AND IT FAILS: only the first joins'); await block4(['Ada']);
+  for (let k = 0; k < 40 && builds(await nodesNew(), plan.id).length; k++) await sleep(3000);
+  say('BLOCK 4 AGAIN'); await block4(['Ada', 'Bo', 'Cy', 'Di']); say('BLOCK 4 ONCE MORE while they build'); await block4(['Ada', 'Bo', 'Cy', 'Di']);
+  let last = -1, n = 0, half = false;
+  for (const end = Date.now() + 600_000; Date.now() < end;) { const now = await nodesNew(); n = inPlan(now, plan.id); if (n !== last) { say(`${n} of 13 in their places, ${((Date.now() - t1) / 1000).toFixed(0)} s after the opening`); last = n; } if (n >= 13) break; if (n >= 7 && !half) { half = true; await shot('2-half'); } await sleep(3000); }
+  say(`BUILT ${n} of 13`); await sleep(8000); await shot('3-end');
+  say('BLOCK 5'); for (const x of ['Ada', 'Bo', 'Cy', 'Di']) await typed(5, `${S} leave <the id they joined> --soul Ada`, { '<the id they joined>': joined }, x, { show: 200 });
+  await sleep(5000); const end = await nodesNew(); n = inPlan(end, plan.id); say(`after the leaves: ${n} of 13, builds ${builds(end, plan.id).length}`);
+  const after = await seenOld(), changed = [...new Set([...Object.keys(before.nodes), ...Object.keys(after.nodes)])].filter(k => before.nodes[k] !== after.nodes[k]);
+  say(`the old world after: ${after.count} nodes; its Souls ${JSON.stringify(after.souls)}; nodes that differ: ${changed.length}`);
+  for (const k of changed.slice(0, 6)) say(`   ${before.nodes[k] ?? 'was not there'}\n   -> ${after.nodes[k] ?? 'is gone'}`);
+  const same = changed.length === 0 && JSON.stringify(before.souls) === JSON.stringify(after.souls); say(same ? 'THE OLD WORLD: nothing changed' : 'THE OLD WORLD CHANGED');
+  ok = n === 13 && same;
 } catch (e) { say(`FAILED ${e.stack?.split('\n').slice(0, 4).join(' | ')}`); await shot('failed'); }
-finally { for (const n of ['Ada', 'Bo', 'Cy', 'Di']) await eden(['quit', '--soul', n], { quiet: true, ms: 15_000 }).catch(() => {}); await eden(['god', 'quit'], { quiet: true, ms: 15_000 }).catch(() => {}); await browser?.close().catch(() => {}); await stack?.stop().catch(() => {}); }
+finally { for (const n of [...Object.values(names), 'Ada', 'Zoe']) await eden(['quit', '--soul', n], { quiet: true, ms: 15_000 }).catch(() => {}); await browser?.close().catch(() => {}); await stack?.stop().catch(() => {}); }
 say(ok ? 'RESULT the walk works' : 'RESULT the walk does not work'); process.exit(ok ? 0 : 1);
