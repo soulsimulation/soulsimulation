@@ -18,7 +18,7 @@ jobs:
         run: corepack enable && pnpm install --frozen-lockfile --filter @souls/ground
       - name: The tests, each with its exit
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           bad=0
           say() { [ "$2" = "$3" ] && echo "ARM $1: as expected ($2)" || { echo "ARM $1: NOT as expected ($2, not $3)"; bad=1; }; }
           node --test v2/tools/ops/watch/watch.test.mjs v2/tools/ops/release/release.test.mjs; say "script tests" $((  $? != 0 )) 0
