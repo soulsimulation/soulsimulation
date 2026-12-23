@@ -498,7 +498,7 @@ async function scratchDir() {
   return mkdtemp(join(local, 'rack-site-'));
 }
 
-async function simulatedHarness(dir, signal) {
+export async function simulatedHarness(dir, signal) {
   const { startOldPage } = await import('../arena/new-engine/old-page.mjs');
   const { creatorGrantOf, newWorld, pairFolder, testOwner } = await import('./staged.mjs');
   const cleanups = [];
@@ -571,7 +571,7 @@ async function simulatedHarness(dir, signal) {
             const state = checked(await cli('status'), `birth ${label}`);
             return state.body ?? undefined;
           });
-          return { run, cli, body };
+          return { run, cli, body, file, folder: join(dir, label) };
         },
       };
     },
