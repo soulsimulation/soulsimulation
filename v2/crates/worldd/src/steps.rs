@@ -1517,11 +1517,8 @@ impl Engine {
             if queued.iter().any(explicit) {
                 continue;
             }
-            // #9356: a carrier's leave waits for a rest. Where the part cannot come straight down, the build goes on
-            // with the steps it already has; any other pending leave stops new work as before.
-            if self.scope_leaving(&tree, activity)
-                && !self.rest_before_leave(&mut tree, b, activity, now, &busy)
-            {
+            if self.scope_leaving(&tree, activity) {
+                self.rest_before_leave(&mut tree, b, activity, now, &busy);
                 continue;
             }
             if members.len() > 1 && self.release_workers(&mut tree, b, activity, now, queued) {
