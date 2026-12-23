@@ -17,10 +17,14 @@ const LOCKER: &str = "test:locker";
 /// A rail whose one place takes cups alone, and a tray whose first place takes cups and whose second takes tags.
 const RAIL: &str = "test:cup_rail";
 const TRAY: &str = "test:tray";
+/// A cart whose one place takes any thing, and a sign a Soul walks up to and then to its side: that act does nothing to the
+/// sign and keeps it for nobody, so what holds the sign may go meanwhile.
+const CART: &str = "test:cart";
+const SIGN: &str = "test:sign";
 
 /// The made-up rail of two hooks with a body's place beside them, the table near it that sorts a held tag onto a hook
 /// or onto a locker's shelf, the tag and the locker.
-fn made_up() -> [(&'static str, Json); 6] {
+fn made_up() -> [(&'static str, Json); 8] {
     let select = r#""select": { "of": "free_slots", "kind": "test:pegs", "in": "parent", "anchor": "me",
         "order": "nearest", "rank": 1 }"#;
     let sort = |take: &str| {
@@ -112,6 +116,11 @@ fn made_up() -> [(&'static str, Json); 6] {
         "wear_out": {wear_out}, "mark": {mark}, "help": {help}, "stop_helping": {stop_helping},
         "bow_out": {bow_out} }} }}"#
     );
+    let cart = format!(
+        r#"{{ "format": "souls-entry/1", "kind": "test:cart", "owner": "thing", {front},
+      "slots": {{ "bed": {{ "admits": "thing", "most": 1, "at_mm": [0, 0, 0], "stand": "front" }} }},
+      "forms": {{ "shut_away": {shut_away}, "discard": {discard} }} }}"#
+    );
     [
         (
             PEGS,
@@ -150,6 +159,20 @@ fn made_up() -> [(&'static str, Json); 6] {
         (SORTER, parse(&sorter).unwrap()),
         (RAIL, parse(&rail).unwrap()),
         (TRAY, parse(&tray).unwrap()),
+        (CART, parse(&cart).unwrap()),
+        (
+            SIGN,
+            parse(
+                r#"{ "format": "souls-entry/1", "kind": "test:sign", "owner": "thing",
+      "points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 },
+        "by": { "role": "stand", "at_mm": [-1500, 0, 700] } },
+      "geometry": { "bounds_mm": [300, 300, 50] },
+      "forms": { "look_round": { "who": "anyone", "starts": "act", "needs": [],
+        "steps": [{ "step": "walk_to", "point": "front" }, { "step": "walk_to", "point": "by" }],
+        "effects": [] } } }"#,
+            )
+            .unwrap(),
+        ),
         (
             TAG,
             parse(
@@ -2042,6 +2065,121 @@ fn i8901_a_thing_shut_away_mid_walk_ends_the_walk_with_a_true_reason() {
         replica::world_model::show(tags()[1]),
         "no distance, no place"
     );
+}
+
+/// What the first walker is told, and at which tick, when it asks `verb` on `on` from 10 m off and the second walker, two
+/// ticks later, does `goes` to `holder` (none: it does nothing), one of `there`. The second walker owns the closed locker
+/// `holder` may be shut away in.
+fn asked_while_its_holder_goes(
+    (verb, on, args): (&str, Id, BTreeMap<u64, Value>),
+    (holder, there): (Id, Vec<(Id, Change)>),
+    goes: Option<&str>,
+) -> (i64, Result<(), (String, String)>) {
+    let locker = id(150);
+    let mut more = vec![
+        create(locker, LOCKER, ground(), spot(2_900_000, 1_400_000)),
+        (
+            locker,
+            Change::Link {
+                link: id(151),
+                ty: Name::new(replica::audience::OWNS).unwrap(),
+                ends: [w2(), locker],
+                owner: replica::world_model::End::Second,
+                audience: Audience::Everyone,
+            },
+        ),
+    ];
+    more.extend(there);
+    let mut w = Laid::from(laid_out(false, &[], more), Mem::with(Vec::new()));
+    let west = point(spot(-10_000_000, 2_200_000));
+    w.one_at((1, 400), w1(), "test:walk", Some(ground()), west)
+        .expect("walked 10 m west");
+    let send = |w: &Laid, tick: i64, soul: Id, verb: &str, on: Id, args| {
+        let (reply, rx) = std::sync::mpsc::channel();
+        let sequence = 10 + u64::try_from(tick).unwrap();
+        let bytes = intent_bytes(soul, sequence, verb, Some(on), args);
+        let event = answers::Event::ArrivalAt { tick, bytes, reply };
+        w.run.world.events.send(event).unwrap();
+        rx
+    };
+    let asked = send(&w, 401, w1(), verb, on, args);
+    let went = goes.map(|goes| send(&w, 403, w2(), goes, holder, none()));
+    let mut told = None;
+    for tick in 404..2_000 {
+        let (done, ran) = std::sync::mpsc::channel();
+        let to = answers::Event::RunTo { tick, done };
+        w.run.world.events.send(to).unwrap();
+        ran.recv().unwrap();
+        let end = asked.try_iter().find(|f| answers::progress_of(f).is_none());
+        if let Some(f) = end {
+            let a = answer_in(&f).1.map(|_| ()).map_err(|e| (e, detail_in(&f)));
+            told = Some((tick, a));
+            break;
+        }
+    }
+    if let Some(went) = went {
+        let f = went.try_iter().find(|f| answers::progress_of(f).is_none());
+        let f = f.expect("the holder's own act ends");
+        answer_in(&f)
+            .1
+            .unwrap_or_else(|e| panic!("{goes:?}: {e}: {}", detail_in(&f)));
+    }
+    w.run.stop();
+    told.expect("the act ends")
+}
+
+/// #3915: a thing a Soul named that goes out of its sight while it walks up, in what holds it, is answered as one that is
+/// gone since: the same words at the same tick, for the act's own thing and for a place on another. With what holds it
+/// left where it is, the act is done.
+#[test]
+fn i3915_what_goes_out_of_sight_meanwhile_is_answered_as_what_is_gone() {
+    let (tray, cart, sign) = (id(160), id(161), id(162));
+    let on_ground = |holder, kind| create(holder, kind, ground(), spot(-100_000, 1_400_000));
+    let with_sign = vec![on_ground(cart, CART), inside(sign, SIGN, cart, 1)];
+    let on_tray = place("hook", tray, 2);
+    for (what, (verb, on, args), holds, lost) in [
+        (
+            "its own thing",
+            ("test:look_round", sign, none()),
+            (cart, with_sign),
+            sign,
+        ),
+        (
+            "a place's thing",
+            ("test:slide", tags()[0], on_tray),
+            (tray, vec![on_ground(tray, TRAY)]),
+            tray,
+        ),
+    ] {
+        let ask = |goes| asked_while_its_holder_goes((verb, on, args.clone()), holds.clone(), goes);
+        let shut = ask(Some("test:shut_away"));
+        let discarded = ask(Some("test:discard"));
+        println!("#3915 {what}: shut away {shut:?}; discarded {discarded:?}");
+        assert_eq!(shut.1, Err(gone(lost)), "{what}");
+        assert_eq!(shut, discarded, "{what}: one answer at one moment");
+        assert_eq!(ask(None).1, Ok(()), "{what}, left there");
+    }
+}
+
+/// #3915: a thing shown to one Soul alone is taken by that Soul; to another it is not in the world, near as it is.
+#[test]
+fn i3915_a_thing_shown_to_one_soul_alone_is_not_there_for_another() {
+    let tag = id(153);
+    for (who, then) in [(w1(), Err(gone(tag))), (w2(), Ok(()))] {
+        let (at, mut its) = create(tag, TAG, ground(), spot(400_000, 1_900_000));
+        if let Change::Create { audience, .. } = &mut its {
+            *audience = Audience::Of(w2());
+        }
+        let made = laid_out(false, &[], vec![(at, its)]);
+        let mut w = Laid::from(made, Mem::with(Vec::new()));
+        let got = w.one(1, 400, who, "test:take", tag, none());
+        w.run.stop();
+        println!(
+            "#3915 {} takes it: {got:?}",
+            replica::world_model::show(who)
+        );
+        assert_eq!(got, then);
+    }
 }
 
 /// #8921: a set-down next to a tray, and the tray shut away in a closed locker by the locker's owner, another Soul, after

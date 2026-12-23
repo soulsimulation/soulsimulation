@@ -2737,6 +2737,11 @@ impl Runner {
         !self.ended && !self.leaving && !self.effected && self.hand == Some(self.at)
     }
 
+    /// Whether the effect's instant has come: from then on what the act was asked with may be where the act put it.
+    pub fn landed(&self) -> bool {
+        self.effected
+    }
+
     fn effect_now(&mut self) {
         if !self.effected {
             self.effected = true;
