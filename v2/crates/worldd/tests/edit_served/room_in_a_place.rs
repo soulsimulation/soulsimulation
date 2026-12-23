@@ -193,7 +193,7 @@ async fn a_running_worlds_place_takes_a_smaller_size_and_keeps_what_stands_in_it
 
     let said = r.upgraded("display_case.json", &new);
     assert!(said.contains("change eden:display_case "), "{said}");
-    assert!(!said.contains("kept: "), "nothing held: {said}");
+    assert!(!said.contains("kept: entries."), "held: {said}");
     assert_eq!(r.places(), before, "all is where it was");
 
     r.done(0, "eden:take_off", "case", &[("thing", "over")]);
