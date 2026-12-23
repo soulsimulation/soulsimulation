@@ -1252,7 +1252,8 @@ impl Skill for Route {
         // through an opening (#7456) walks on to its second point once the first is reached.
         // #9252: on the way from point to point round a body, another that has come into sight closes it: the next one
         // from here.
-        let shut = self.round.is_some_and(|r| r.points > 0)
+        let shut = !self.out
+            && self.round.is_some_and(|r| r.points > 0)
             && self
                 .detour
                 .is_some_and(|(s, ..)| !clear_by(p, s, &near, space));
