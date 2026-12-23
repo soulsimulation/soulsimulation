@@ -168,10 +168,12 @@ pub fn open(
     eprintln!(
         "worldd: the log {ends}, and the newest checkpoint holds the records before {record}: the world starts from \
          that checkpoint, and anything done after it is lost. {} A new log begins at record {record}",
-        missing.aside.as_ref().map_or(
-            "The old log held nothing.".to_owned(),
-            |a| format!("The old log is kept as {a}.")
-        )
+        missing
+            .aside
+            .as_ref()
+            .map_or("The old log held nothing.".to_owned(), |a| format!(
+                "The old log is kept as {a}."
+            ))
     );
     open()
 }

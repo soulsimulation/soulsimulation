@@ -134,9 +134,8 @@ fn write_cut(log: &Path, cut: Cut) -> R<()> {
 pub fn begin_at(log: &Path, record: u64, place: Option<At>, epoch: u64) -> R<Option<PathBuf>> {
     let header = Header::new(epoch);
     let old = fs::metadata(log).map_err(io(log))?;
-    let same = |p: &Path| {
-        fs::metadata(p).is_ok_and(|m| (m.dev(), m.ino()) == (old.dev(), old.ino()))
-    };
+    let same =
+        |p: &Path| fs::metadata(p).is_ok_and(|m| (m.dev(), m.ino()) == (old.dev(), old.ino()));
     let mut aside = None;
     if old.len() > HEADER_LEN as u64 {
         let kept = (1u64..)

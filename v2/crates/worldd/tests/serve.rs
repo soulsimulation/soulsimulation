@@ -1278,7 +1278,15 @@ fn log_lost(
             break;
         }
         assert!(seq < 120, "two checkpoints");
-        walk(&mut s, soul, root.scope(), ground, seq, -40 + (seq % 2) as i64 * 6, 30);
+        walk(
+            &mut s,
+            soul,
+            root.scope(),
+            ground,
+            seq,
+            -40 + (seq % 2) as i64 * 6,
+            30,
+        );
         assert_eq!(answer(&mut s).0, 1, "walk {seq} ends in a receipt");
     }
     std::thread::sleep(Duration::from_millis(500));
@@ -1290,10 +1298,12 @@ fn log_lost(
         .iter()
         .rev()
         .filter(|r| !sim::recorder::is_input(r))
-        .find_map(|r| match Part::read(r).unwrap().rest.get(&answers::BODIES) {
-            Some(Value::Array(rows)) => rows.iter().find_map(worldd::bodies::read_row),
-            _ => None,
-        })
+        .find_map(
+            |r| match Part::read(r).unwrap().rest.get(&answers::BODIES) {
+                Some(Value::Array(rows)) => rows.iter().find_map(worldd::bodies::read_row),
+                _ => None,
+            },
+        )
         .expect("a body")
         .0;
     let (record, offset) = newest_checkpoint(&dir);
@@ -1386,13 +1396,23 @@ fn i9916_what_is_done_after_a_lost_log_is_there_at_every_later_start() {
                 std::thread::sleep(Duration::from_millis(100));
             };
             let to = format!(",\"to\":{record},\"at_ms\":");
-            for want in ["\"log_missing\":{\"from\":", &to, "\"stream_anew\":{\"n\":1,", "\"state\":\"serving\""] {
+            for want in [
+                "\"log_missing\":{\"from\":",
+                &to,
+                "\"stream_anew\":{\"n\":1,",
+                "\"state\":\"serving\"",
+            ] {
                 if !said.contains(want) {
-                    failed.push(format!("{case}, start {start}: no {want} in health.json: {said}"));
+                    failed.push(format!(
+                        "{case}, start {start}: no {want} in health.json: {said}"
+                    ));
                 }
             }
             w.kill();
-            println!("{case}, start {start}: its checkpoint: {:?}", newest_checkpoint(&dir));
+            println!(
+                "{case}, start {start}: its checkpoint: {:?}",
+                newest_checkpoint(&dir)
+            );
         }
         let aside = std::fs::read(dir.join("log.lost-1")).unwrap_or_default();
         if aside != kept || dir.join("log.lost-2").exists() {
@@ -1444,8 +1464,17 @@ fn i9916_a_world_with_a_store_and_a_lost_log_is_left_for_a_restore() {
             let said = first_line(&w.lines, &w.early, "worldd serve: ", wait).unwrap_or_default();
             println!("store, {case}, start {start}: {said}");
             let to = format!("before {record}. The store may hold");
-            assert!(said.contains("log-behind-checkpoint") && said.contains(&to), "{case}: {said}");
-            assert!(!w.all.lock().unwrap().iter().any(|l| l.contains("listening")));
+            assert!(
+                said.contains("log-behind-checkpoint") && said.contains(&to),
+                "{case}: {said}"
+            );
+            assert!(
+                !w.all
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|l| l.contains("listening"))
+            );
             drop(w);
             assert!(held() == was, "{case}, start {start}: nothing is changed");
         }
