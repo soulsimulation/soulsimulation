@@ -257,12 +257,14 @@ pub fn field_audiences(entry: &Json) -> Vec<(u64, Option<&Json>)> {
     out
 }
 
-/// The numbers of the state fields of a kind's `entry` that are not everyone's ([`field_audiences`]): one with no
-/// audience written, or a rule that is not known, is kept.
+/// The numbers of the state fields of a kind's `entry` that are not everyone's ([`field_audiences`]): only a written
+/// rule keeps, one that is not known among them; a field with no audience written is everyone's.
 pub fn kept_fields(entry: &Json) -> std::collections::BTreeSet<u64> {
-    let everyone = |a: &Json| a.get("rule").and_then(Json::str) == Some("everyone");
+    // A rule written as its name alone is read as the rule of that name.
+    let everyone =
+        |a: &Json| a.str().or_else(|| a.get("rule").and_then(Json::str)) == Some("everyone");
     let all = field_audiences(entry).into_iter();
-    all.filter(|(_, a)| !a.is_some_and(everyone))
+    all.filter(|(_, a)| a.is_some_and(|a| !everyone(a)))
         .map(|(n, _)| n)
         .collect()
 }
@@ -285,7 +287,8 @@ pub fn entry_writes(e: &Effect, f: &mut impl FnMut(Id, u64)) {
 }
 
 /// `e` as one is told it who is not told the fields `kept` says (a node and a field's number): a create goes without
-/// them, a set or a row change of one goes whole, with the amount it moved, and so does an event that explains only
+/// them, a set or a row change of one goes whole, with the amount it moved (what an arrival carries is cut as an
+/// entry's own changes are), and so does an event that explains only
 /// changes that went. None when something went and nothing is left of the entry.
 pub fn entry_unkept(e: &Effect, kept: &impl Fn(Id, u64) -> bool) -> Option<Effect> {
     let mut out = e.clone();
@@ -311,12 +314,18 @@ pub fn entry_unkept(e: &Effect, kept: &impl Fn(Id, u64) -> bool) -> Option<Effec
                 stays
             });
         }
+        // What an arrival carries: no event of the entry numbers these, so none is counted over.
         Body::Transfer(TransferRec::Arrive { carried, .. }) => {
-            for c in carried {
-                if let Change::Create { node, fields, .. } = &mut c.change {
+            carried.retain_mut(|c| match &mut c.change {
+                Change::Create { node, fields, .. } => {
                     fields.retain(|n, _| !kept(*node, *n));
+                    true
                 }
-            }
+                Change::Set { node, field, .. } | Change::Rows { node, field, .. } => {
+                    !kept(*node, *field)
+                }
+                _ => true,
+            });
         }
         _ => {}
     }
@@ -519,5 +528,43 @@ mod tests {
             Some(nothing),
             "one that says nothing"
         );
+    }
+
+    #[test]
+    /// What an arrival carries is cut as an entry's own changes are: a create goes without a kept field, and a set
+    /// or a row change of one goes whole; the rest stays.
+    fn an_arrival_carries_no_kept_field() {
+        let rec = |change| ChangeRec {
+            change,
+            rest: Rest::new(),
+        };
+        let set = |field| Change::Set {
+            node: id(1),
+            field,
+            to: Value::Uint(7),
+            by: None,
+        };
+        let rows = |field| Change::Rows {
+            node: id(1),
+            field,
+            rows: Vec::new(),
+        };
+        let arrive = |carried: Vec<Change>| {
+            let mut e = told(vec![], vec![]);
+            e.body = Body::Transfer(TransferRec::Arrive {
+                transfer: id(9),
+                carried: carried.into_iter().map(rec).collect(),
+            });
+            e
+        };
+        let kept = |node: Id, field: u64| node == id(1) && field == 30;
+        let e = arrive(vec![set(30), set(31), rows(30), rows(31)]);
+        assert_eq!(
+            entry_unkept(&e, &kept),
+            Some(arrive(vec![set(31), rows(31)]))
+        );
+        let mut seen = Vec::new();
+        entry_writes(&e, &mut |n, f| seen.push((n, f)));
+        assert_eq!(seen.len(), 4, "each is asked about");
     }
 }

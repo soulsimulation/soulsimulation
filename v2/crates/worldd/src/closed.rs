@@ -135,11 +135,11 @@ pub struct Closed {
 /// Who a field's `audience` keeps it to; none when it is everyone's. Closed, never open, on a doubt: a rule this
 /// build does not know, one with no link, or none at all keeps the field to the world's creator.
 fn kept_to(kind: &str, audience: Option<&Json>) -> Option<Rule> {
-    let Some(a) = audience else {
-        // A field with no audience written is nobody's by the form rules too (`rules::sees_audience`).
-        return Some(Rule::Creator);
-    };
-    Some(match a.get("rule").and_then(Json::str) {
+    // Only a written rule keeps: a field with no audience written is told to everyone, as it always was.
+    let a = audience?;
+    // A rule written as its name alone is read as the rule of that name.
+    let rule = a.str().or_else(|| a.get("rule").and_then(Json::str));
+    Some(match rule {
         Some("everyone") => return None,
         Some("owner") => Rule::Owner,
         Some("linked") => match a.get("link").and_then(Json::str) {
@@ -157,7 +157,15 @@ type Kept = BTreeMap<String, BTreeMap<u64, Rule>>;
 /// fields of its definition's node, of kind `kind`: nothing for any other node, or a record that does not read (no
 /// thing can be of it). Its revisions share a plain name: a field that two of them keep to different readers is kept
 /// to the creator, and one that any of them keeps stays kept.
-fn learn(kept: &mut Kept, kind: &str, fields: &BTreeMap<u64, Value>) {
+///
+/// `names`, when given, gets the plain name of every kind so defined, whether or not it keeps a field: a later
+/// revision may.
+fn learn(
+    kept: &mut Kept,
+    names: Option<&mut BTreeSet<String>>,
+    kind: &str,
+    fields: &BTreeMap<u64, Value>,
+) {
     use replica::kinds::defined;
     if !defined::is_definition(kind) {
         return;
@@ -176,6 +184,9 @@ fn learn(kept: &mut Kept, kind: &str, fields: &BTreeMap<u64, Value>) {
     };
     let Some(d) = d else { return };
     let name = plain(&d.full);
+    if let Some(names) = names {
+        names.insert(name.to_owned());
+    }
     let new = kept_fields(name, &d.entry);
     if new.is_empty() {
         return;
@@ -193,24 +204,28 @@ fn learn(kept: &mut Kept, kind: &str, fields: &BTreeMap<u64, Value>) {
 /// [`learn`] for each definition `part` makes.
 fn learn_part(kept: &mut Kept, part: &Part) {
     for e in &part.effects {
-        learn_entry(kept, e);
+        learn_entry(kept, None, e);
     }
 }
 
-fn learn_entry(kept: &mut Kept, e: &replica::effects::Effect) {
+fn learn_entry(
+    kept: &mut Kept,
+    mut names: Option<&mut BTreeSet<String>>,
+    e: &replica::effects::Effect,
+) {
     let Body::Changes(cs) = &e.body else { return };
     for c in cs {
         if let Change::Create { kind, fields, .. } = &c.change {
-            learn(kept, kind.as_str(), fields);
+            learn(kept, names.as_deref_mut(), kind.as_str(), fields);
         }
     }
 }
 
 /// [`learn`] for each definition `tree` holds.
-fn learn_tree(kept: &mut Kept, tree: &Tree) {
+fn learn_tree(kept: &mut Kept, mut names: Option<&mut BTreeSet<String>>, tree: &Tree) {
     for &h in tree.children(tree.root()).unwrap_or_default() {
         if let Some(n) = tree.node(h) {
-            learn(kept, n.kind().as_str(), n.fields());
+            learn(kept, names.as_deref_mut(), n.kind().as_str(), n.fields());
         }
     }
 }
@@ -557,7 +572,7 @@ pub(crate) struct Withhold {
     /// The nodes whose fields name another, read from the tree when first asked for and followed from then (#9226).
     named: Option<named::Named>,
     /// Each Soul's redaction at a version.
-    redactions: BTreeMap<Id, (u64, Redaction)>,
+    redactions: BTreeMap<Option<Id>, (u64, Redaction)>,
     /// Rewritten records by their hash, as made for any asker (a record with less in it shows no one more), and the
     /// order they were made in.
     made: BTreeMap<Vec<u8>, Vec<u8>>,
@@ -574,7 +589,7 @@ impl Withhold {
 
     /// The kinds a creator defined in `tree`, the world as the sync copy starts with it: their kept fields.
     pub(crate) fn seed(&mut self, tree: &Tree) {
-        learn_tree(&mut self.closed.kept, tree);
+        learn_tree(&mut self.closed.kept, None, tree);
     }
 
     /// After `part` applied to `tree`: each node a Soul's entry moved into a closed container is that Soul's.
@@ -722,16 +737,16 @@ impl Withhold {
         if self.closed.is_empty() && self.closed.keeps_none() {
             return;
         }
-        let Some(Actor::Soul(soul)) = asker else {
+        let Some(reader) = self.reader(asker) else {
             return;
         };
         if self
             .redactions
-            .get(&soul)
+            .get(&reader)
             .is_none_or(|(v, _)| *v != version)
         {
             let r = self.redact(tree, version, asker, records);
-            if let Some((_, old)) = self.redactions.insert(soul, (version, r)) {
+            if let Some((_, old)) = self.redactions.insert(reader, (version, r)) {
                 self.keep_past(old.records);
             }
         }
@@ -739,10 +754,18 @@ impl Withhold {
 
     /// `asker`'s redaction as last made ([`Withhold::prepare`]).
     pub(crate) fn redaction(&self, asker: Option<Actor>) -> Option<&Redaction> {
-        let Some(Actor::Soul(soul)) = asker else {
-            return None;
-        };
-        self.redactions.get(&soul).map(|(_, r)| r)
+        self.redactions.get(&self.reader(asker)?).map(|(_, r)| r)
+    }
+
+    /// Whose redaction `asker` reads: a Soul's own, and nobody's (an asker with no name) the one made for nobody, in
+    /// a world that keeps a field to some: its record of a thing is the thing's without the field, never no record.
+    /// None for the creator and the world, who are told all, and for nobody in a world that keeps no field.
+    fn reader(&self, asker: Option<Actor>) -> Option<Option<Id>> {
+        match asker {
+            Some(Actor::Soul(soul)) => Some(Some(soul)),
+            None if !self.closed.keeps_none() => Some(None),
+            _ => None,
+        }
     }
 
     fn redact(
@@ -1183,6 +1206,8 @@ pub struct Inside {
     /// the links at one are kept above, as a closed container's are, to tell who is told a field it writes.
     kept: Kept,
     keepers: BTreeMap<Id, String>,
+    /// The plain names of the kinds a creator defined in the world ([`learn`]).
+    defined: BTreeSet<String>,
 }
 
 /// The rule's facts as the log's reader has followed them. A body with two Souls by its links is nobody's: closed,
@@ -1366,8 +1391,8 @@ impl Inside {
 
     /// The closed containers of a world as built, and every node's parent.
     pub fn seed(&mut self, tree: &Tree) {
-        learn_tree(&mut self.kept, tree);
-        if self.kinds.is_empty() && self.kept.is_empty() {
+        learn_tree(&mut self.kept, Some(&mut self.defined), tree);
+        if self.kinds.is_empty() && self.kept.is_empty() && self.defined.is_empty() {
             return;
         }
         let mut todo = vec![tree.root()];
@@ -1411,8 +1436,8 @@ impl Inside {
     /// (#7375): the world's hand-off of a Soul's body into a closed thing's place is the world's entry, not the Soul's,
     /// and a thing it holds there is kept to the same readers as the body (#7471).
     pub fn apply_about(&mut self, e: &replica::effects::Effect) -> Option<Vec<Id>> {
-        learn_entry(&mut self.kept, e);
-        if self.kinds.is_empty() && self.kept.is_empty() {
+        learn_entry(&mut self.kept, Some(&mut self.defined), e);
+        if self.kinds.is_empty() && self.kept.is_empty() && self.defined.is_empty() {
             return None;
         }
         let mut about = Vec::new();
@@ -1502,10 +1527,11 @@ impl Inside {
         replica::unnamed::entry(e, &|id| named.contains(&id) && !shown(id))
     }
 
-    /// Notes `node` when its kind keeps a field to some.
+    /// Notes `node` when its kind keeps a field to some, or is one a creator defined in the world: a later revision
+    /// of it may keep one, and the things made before it are then cut as those made after.
     fn keeper(&mut self, node: Id, kind: &str) {
         let kind = plain(kind);
-        if self.kept.contains_key(kind) {
+        if self.kept.contains_key(kind) || self.defined.contains(kind) {
             self.keepers.insert(node, kind.to_owned());
         }
     }
@@ -2455,13 +2481,18 @@ mod tests {
                 "kept": {"n": 30, "audience": {"rule": "owner"}},
                 "open": {"n": 31, "audience": {"rule": "everyone"}},
                 "odd": {"n": 32, "audience": {"rule": "friends"}},
-                "inside": {"n": 33, "audience": {"rule": "everyone"}}},
+                "inside": {"n": 33, "audience": {"rule": "everyone"}},
+                "named": {"n": 34, "audience": "everyone"},
+                "unwritten": {"n": 35}},
               "closed": {"audience": {"rule": "everyone"}, "fields": ["inside"]}}"#,
         )
         .unwrap();
         let closed = Closed::of(&[("souls:key".to_owned(), entry_json)]);
         assert!(closed.is_empty(), "no closed container in this world");
         assert!(!closed.keeps_none());
+        // Only a written rule keeps, and `everyone` by its name alone is everyone's.
+        let table = closed.kept_of("souls:key").unwrap();
+        assert_eq!(table.keys().copied().collect::<Vec<_>>(), vec![30, 32]);
         let zone = h.zone;
         let create = |node, kind: &str, fields: &[(u64, u64)]| Change::Create {
             node,
@@ -2570,5 +2601,77 @@ mod tests {
         assert!(plain_world.parent.is_empty(), "nothing followed");
         assert!(open.kept_from(&tree, None, thing).is_empty());
         assert!(!Withhold::new(open).withholds_record(&tree, None, &record(&[30])));
+    }
+
+    #[test]
+    /// A kind a creator defines in the world: a field that is everyone's is told to everyone; once a revision of the
+    /// kind keeps it, the field is kept, for a thing made before that revision too.
+    fn a_creators_kind_keeps_what_a_written_rule_says_for_things_made_before_it_too() {
+        use replica::kinds::defined;
+        let h = header();
+        let zone = h.zone;
+        let id = |n: u64| Id::new(zone.scope(), 9_600_000 + n).unwrap();
+        let (first, second, thing) = (id(1), id(2), id(3));
+        let record = |audience: &str| {
+            let coins = format!(
+                r#""coins":{{"n":28,"type":"int","unit":"count","default":0,"min":0,"max":99{audience}}}"#
+            );
+            let head =
+                r#"{"format":"souls-entry/1","kind":"garden:purse","owner":"thing","state":{"#;
+            let tail = r#"},"geometry":{"bounds_mm":[200,200,200]},"text":{"name":"purse"}}"#;
+            format!("{head}{coins}{tail}")
+        };
+        let unwritten = record(r#","audience":{"rule":"everyone"}"#);
+        let owners = record(r#","audience":{"rule":"owner"}"#);
+        let define = |node, record: &str| Change::Create {
+            node,
+            kind: Name::new(&defined::kind().0).unwrap(),
+            pose: pose(zone, None),
+            audience: Audience::Everyone,
+            fields: [(defined::ENTRY, Value::Bytes(record.as_bytes().to_vec()))].into(),
+        };
+        let full = defined::read(unwritten.as_bytes(), &|_| false)
+            .unwrap()
+            .full;
+        let make = Change::Create {
+            node: thing,
+            kind: Name::new(&full).unwrap(),
+            pose: pose(zone, None),
+            audience: Audience::Everyone,
+            fields: [(28, Value::Uint(1))].into(),
+        };
+        let set = changes(
+            thing,
+            vec![Change::Set {
+                node: thing,
+                field: 28,
+                to: Value::Uint(2),
+                by: None,
+            }],
+        );
+        let (defined_first, made) = (
+            changes(zone, vec![define(first, &unwritten)]),
+            changes(zone, vec![make]),
+        );
+        let revised = changes(zone, vec![define(second, &owners)]);
+        // The entries sent, and the public's.
+        let mut inside = Inside::new(&Closed::default());
+        inside.apply_about(&defined_first);
+        inside.apply_about(&made);
+        assert!(!inside.writes_kept(&set), "everyone's");
+        assert_eq!(inside.told_kept(&made, None), Some(made.clone()));
+        inside.apply_about(&revised);
+        assert!(inside.writes_kept(&set), "a rule written since");
+        assert_eq!(inside.told_kept(&set, None), None, "a thing made before it");
+        // The sync copies' table.
+        let mut closed = Closed::default();
+        learn_entry(&mut closed.kept, None, &defined_first);
+        assert!(closed.keeps_none(), "everyone's");
+        learn_entry(&mut closed.kept, None, &revised);
+        assert!(
+            closed
+                .kept_of("garden:purse")
+                .is_some_and(|f| f.contains_key(&28))
+        );
     }
 }
