@@ -2076,40 +2076,6 @@ fn same_but_version(published: &Value, current: &Value) -> bool {
         _ => published == current,
     }
 }
-/// The words of `refs` the public audience can read from `text`, then the place names `named` creates; and the
-/// references whose words it holds.
-fn read_words(
-    text: Option<&Store>,
-    names: Option<&crate::views::names::PublicNames>,
-    refs: std::collections::BTreeSet<Id>,
-    named: &Value,
-) -> R<(Vec<u8>, std::collections::BTreeSet<Id>)> {
-    let mut written = std::collections::BTreeSet::new();
-    let mut words = Vec::new();
-    if let Some(store) = text {
-        for r in refs {
-            let Ok(w) = store.read(r, &[]) else { continue };
-            written.insert(r);
-            words.push(Value::Array(vec![r.to_value(), Value::Bytes(w)]));
-        }
-    }
-    if let Some(names) = names {
-        words.extend(
-            public_names(named, names).into_iter().map(|(key, text)| {
-                Value::Array(vec![Value::Bytes(key.to_vec()), Value::Bytes(text)])
-            }),
-        );
-    }
-    Ok((wire(Value::Array(words))?, written))
-}
-/// A whole state's words (a baseline's text), and the references among them a reader then holds (#7986).
-fn words_of(
-    text: Option<&Store>,
-    names: Option<&crate::views::names::PublicNames>,
-    state: &Value,
-) -> R<(Vec<u8>, std::collections::BTreeSet<Id>)> {
-    read_words(text, names, refs_of(state), state)
-}
 /// What a new generation is made of ([`PublicWriter::make`]).
 struct Made {
     baseline: Vec<u8>,
@@ -2214,7 +2180,7 @@ fn beside<'scope, T: Send + 'scope>(
         return Beside::Here(write());
     }
     #[cfg(test)]
-    let panics = tests::panics_now();
+    let panics = tests::PANICS.take();
     let kind = self::io::kind();
     match std::thread::Builder::new().spawn_scoped(s, move || {
         #[cfg(test)]
@@ -3911,7 +3877,7 @@ impl<S: ObjectStore> PublicWriter<S> {
     }
     /// A whole state's words (a baseline's text), and the references among them a reader then holds (#7986).
     fn words_held(&self, value: &Value) -> R<(Vec<u8>, std::collections::BTreeSet<Id>)> {
-        words_of(self.text.as_deref(), self.names.as_deref(), value)
+        self.words_read(refs_of(value), value)
     }
     /// The words of `refs` the public audience can read, then the place names `named` creates; and the references
     /// whose words it holds.
@@ -3920,7 +3886,25 @@ impl<S: ObjectStore> PublicWriter<S> {
         refs: std::collections::BTreeSet<Id>,
         named: &Value,
     ) -> R<(Vec<u8>, std::collections::BTreeSet<Id>)> {
-        read_words(self.text.as_deref(), self.names.as_deref(), refs, named)
+        let mut written = std::collections::BTreeSet::new();
+        let words = if let Some(store) = &self.text {
+            refs.into_iter()
+                .filter_map(|r| {
+                    let w = store.read(r, &[]).ok()?;
+                    written.insert(r);
+                    Some(Value::Array(vec![r.to_value(), Value::Bytes(w)]))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let mut words = words;
+        if let Some(names) = &self.names {
+            words.extend(public_names(named, names).into_iter().map(|(key, text)| {
+                Value::Array(vec![Value::Bytes(key.to_vec()), Value::Bytes(text)])
+            }));
+        }
+        Ok((wire(Value::Array(words))?, written))
     }
     fn generation_dir(&self) -> PathBuf {
         self.dir
@@ -4050,36 +4034,33 @@ impl<S: ObjectStore> PublicWriter<S> {
             self.cursor,
         )
     }
-    /// What the next generation is made of, `state` being the public state it begins with. Each step reads the state,
-    /// the writer's copy or the words' store and writes to none, so they run beside each other: this thread, which cuts
-    /// no part meanwhile, waits for the longest of them, not for their sum (#8092: 0.4 s on Eden). A step the OS makes no
-    /// thread for is done here in turn.
+    /// What the next generation is made of, `state` being the public state it begins with (#8092: 0.35 s on Eden, and
+    /// this thread cuts no part meanwhile). Every step reads the state, the writer's copy or the words' store in place
+    /// and changes none, so half of them run beside the other half, on one thread and never more: the clock and the
+    /// answers of a machine with few processors to spare wait for no crowd of helpers. A refusal, or a panic there, is
+    /// told once both halves are done, before anything of the new generation is written.
     fn make(&self, state: &Value) -> R<Made> {
-        use replica::stream::public::{baseline_bytes, digest_in, validate_projection};
-        let (header, cursor) = (&self.header, self.cursor);
         let (published, format) = (self.player.state(), self.baseline_id().1);
         let tree = self.canonical.tree();
-        let (text, names) = (self.text.as_deref(), self.names.as_deref());
         #[cfg(test)]
         tests::PANICS.set(tests::MAKE_PANICS.take());
         std::thread::scope(|s| {
-            let words = beside(s, move || words_of(text, names, state));
-            let checked = beside(s, move || validate_projection(header, state));
-            let digest = beside(s, move || digest_in(format, published));
-            let tree = beside(s, move || sealed(tree));
-            let baseline = baseline_bytes(header, state, cursor);
-            // Each is waited for before any refusal is told: the scope panics for a panic nobody took.
-            let words = words.join("a generation's words panicked");
-            let checked = checked.join("a generation's check panicked");
-            let digest = digest.join("a generation's digest panicked");
-            let tree = tree.join("a generation's seed panicked");
-            let words = words?;
-            checked?;
+            let other = beside(s, move || {
+                let digest = replica::stream::public::digest_in(format, published)?;
+                Ok((digest, sealed(tree)?))
+            });
+            let words = self.words_held(state);
+            let baseline = replica::stream::public::baseline_from_projection(
+                &self.header,
+                state,
+                self.cursor,
+            );
+            let (digest, tree) = other.join("a new generation's seed panicked")?;
             Ok(Made {
                 baseline: baseline?,
-                words,
-                digest: digest?,
-                tree: tree?,
+                words: words?,
+                digest,
+                tree,
             })
         })
     }
@@ -4418,7 +4399,12 @@ impl<S: ObjectStore> PublicWriter<S> {
         if let Some(to) = self.last_to {
             m.insert(15, int(to));
         }
-        wire(Value::Map(m))
+        // Its size first: 21 MB on Eden, else copied each time the buffer grows.
+        let seed = Value::Map(m);
+        let mut out = Vec::with_capacity(replica::encode::encoded_len(&seed));
+        replica::encode::encode_into(&mut out, &seed, 0)
+            .map_err(|e| fault("encoding", e.to_string()))?;
+        Ok(out)
     }
     /// Takes back what a generation's seed carries (#3833; [`PublicWriter::generation_seed`]).
     /// The tree's records are moved out of `seed`, not copied (#6010).

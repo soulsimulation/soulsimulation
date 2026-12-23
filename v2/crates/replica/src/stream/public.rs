@@ -768,15 +768,11 @@ fn validate_times(v: &Value) -> R<()> {
 pub fn baseline(header: &Header, state: &State, record: u64) -> R<Vec<u8>> {
     baseline_from_projection(header, &project(header, state)?, record)
 }
-/// The baseline of `state`, which is read in place, never copied; refused unless a reader takes it.
+/// The baseline `{1: format, 2: header hash, 3: state, 4: record}` of `state`, which is read in place, never copied;
+/// refused unless a reader takes it.
 pub fn baseline_from_projection(header: &Header, state: &Value, record: u64) -> R<Vec<u8>> {
-    validate(header, state)?;
-    baseline_bytes(header, state, record)
-}
-/// [`baseline_from_projection`]'s bytes, `{1: format, 2: header hash, 3: state, 4: record}`, for a caller that checks
-/// the state itself ([`validate_projection`]).
-pub fn baseline_bytes(header: &Header, state: &Value, record: u64) -> R<Vec<u8>> {
     use crate::encode::{encode_into, head};
+    validate(header, state)?;
     let mut out = head(5, 4);
     for (k, v) in [
         (1, &Value::Uint(FORMAT)),

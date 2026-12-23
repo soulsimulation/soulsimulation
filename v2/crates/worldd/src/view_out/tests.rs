@@ -34,17 +34,10 @@ thread_local! {
     pub(super) static KEEPS_NEW: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     /// The OS makes no thread for the writer's side-by-side writes ([`super::beside`]).
     pub(super) static NO_THREADS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Which of the next steps begun beside the writer panics on its thread, from 0 ([`super::beside`]).
-    pub(super) static PANICS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
-    /// What the next new generation sets [`PANICS`] to as its steps begin ([`PublicWriter::make`]).
-    pub(super) static MAKE_PANICS: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
-}
-
-/// Whether the step begun now is the one [`PANICS`] says.
-pub(super) fn panics_now() -> bool {
-    let left = PANICS.get();
-    PANICS.set(left.and_then(|n| n.checked_sub(1)));
-    left == Some(0)
+    /// What the writer runs beside its own next panics on its thread ([`super::beside`]).
+    pub(super) static PANICS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// So does what it runs beside the making of its next generation ([`PublicWriter::make`]).
+    pub(super) static MAKE_PANICS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// #8092: a player that went on at a rollover is the one a start from the new baseline makes: asked at every rollover of
@@ -4997,7 +4990,7 @@ fn a_generation_the_writer_goes_on_into_is_byte_for_byte_the_one_it_would_start(
         assert!(started == went_on, "{parts} parts a generation");
         // One record is of a thing out of sight, so it makes no part.
         assert_eq!(starts, (count - 1) / parts, "changes of generation");
-        // Its steps in turn, where the OS makes no thread for them.
+        // Made in turn, where the OS makes no thread for half of it.
         NO_THREADS.set(true);
         let (in_turn, ..) = goes_on_run(&h, parts, None, false);
         NO_THREADS.set(false);
@@ -5017,20 +5010,18 @@ fn a_generation_the_writer_goes_on_into_is_byte_for_byte_the_one_it_would_start(
     }
 }
 
-/// #8092: a step of a new generation that panics on its thread (its words, its check, its digest, its seed) is a refusal
-/// by name, told before a file of that generation is written: the generation before it stays whole, and the writer opened
-/// next makes the new one as if nothing had been, no part lost and none doubled.
+/// #8092: a panic on the thread that makes half of a new generation is a refusal by name, told before a file of that
+/// generation is written: the generation before it stays whole, and the writer opened next makes the new one as if
+/// nothing had been, no part lost and none doubled.
 #[test]
-fn a_generation_with_a_step_that_panics_is_refused_whole_and_made_by_the_next_writer() {
+fn a_generation_whose_making_panics_is_refused_whole_and_made_by_the_next_writer() {
     let h = header();
     for parts in 1..=3 {
         let (whole, ..) = goes_on_run(&h, parts, None, false);
-        for step in 0..4 {
-            MAKE_PANICS.set(Some(step));
-            let (again, ..) = goes_on_run(&h, parts, None, false);
-            assert_eq!(MAKE_PANICS.get(), None, "a generation was begun");
-            assert!(whole == again, "{parts} parts, step {step}");
-        }
+        MAKE_PANICS.set(true);
+        let (again, ..) = goes_on_run(&h, parts, None, false);
+        assert!(!MAKE_PANICS.get(), "a generation was begun");
+        assert!(whole == again, "{parts} parts a generation");
     }
 }
 
@@ -5225,9 +5216,9 @@ fn goes_on_run(
     for (r, effects) in log.iter().enumerate() {
         let r = r as u64;
         out.push(r, &w3e_packet(h, effects.clone())).unwrap();
-        let (fails, before) = (MAKE_PANICS.get().is_some(), beside_generations(&out).len());
+        let (fails, before) = (MAKE_PANICS.get(), beside_generations(&out).len());
         let flushed = out.flush();
-        let failed = fails && MAKE_PANICS.get().is_none();
+        let failed = fails && !MAKE_PANICS.get();
         if failed {
             assert_eq!(flushed.unwrap_err().name, "stream-write");
             assert_eq!(beside_generations(&out).len(), before, "nothing of it");
