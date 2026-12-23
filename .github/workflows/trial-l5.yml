@@ -23,14 +23,17 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - name: The programs the run before built (0.197 and e9c63b6083)
+      - name: The programs earlier runs built (0.197, and 0930bd7524 with the constant on)
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           gh run download 51337058240 --repo "$GITHUB_REPOSITORY" -n programs -D /tmp/programs
-          mv /tmp/programs/* /tmp/; chmod +x /tmp/old/* /tmp/new/*
+          mv /tmp/programs/* /tmp/
+          gh run download 51358649565 --repo "$GITHUB_REPOSITORY" -n shipped -D /tmp/shipped
+          cp /tmp/shipped/{worldd,gatewayd} /tmp/new/; chmod +x /tmp/old/* /tmp/new/*
           sha256sum /tmp/old/worldd /tmp/new/worldd | cut -c1-16
           pnpm install --frozen-lockfile > /tmp/install.log 2>&1
       - name: A stream that goes by the rule of names, carried on by this build and by 0.197's program
+        env: { NAMES_SHIPPED: '1' }
         run: node v2/tools/bench/late-parts/trial-names.mjs /tmp/facts.json /tmp/names /tmp/old /tmp/new /tmp/pkg content/kinds
       - if: failure()
         run: tail -n 30 /tmp/names/*.log | cut -c1-400
