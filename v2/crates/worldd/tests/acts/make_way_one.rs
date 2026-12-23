@@ -666,3 +666,201 @@ fn a_holder_with_no_running_claim_is_not_stepped_aside_for_a_form_walk() {
         }
     }
 }
+
+/// Material held in somebody's hands, as the controller asks after it: `who` takes no step past the plane `past` µm from
+/// `from` toward `to`, until `open`. Any other step is free.
+struct Material {
+    who: Id,
+    from: Vec3,
+    to: Vec3,
+    past: i64,
+    open: replica::time::Micros,
+    now: replica::time::Micros,
+}
+
+impl Material {
+    /// How far `p` is toward the material, µm.
+    fn toward(&self, p: Vec3) -> i64 {
+        let (dx, dz) = (self.to.x - self.from.x, self.to.z - self.from.z);
+        let dot = i128::from(p.x - self.from.x) * i128::from(dx)
+            + i128::from(p.z - self.from.z) * i128::from(dz);
+        (dot / i128::from(gap_of(self.from, self.to).max(1))) as i64
+    }
+}
+
+impl sim::controller::Joint for Material {
+    fn crews(&mut self, _: replica::time::Micros) -> Vec<(Id, Vec<Id>)> {
+        Vec::new()
+    }
+    fn has_obstacles(&self) -> bool {
+        true
+    }
+    fn passes(&self, _: &sim::controller::Controller, step: [sim::mover::Body; 2]) -> bool {
+        let [was, will] = step.map(|b| self.toward(b.pose.position));
+        step[0].id != self.who || self.now >= self.open || will <= self.past || will <= was
+    }
+    fn admit(
+        &mut self,
+        _: Id,
+        _: replica::time::Micros,
+        _: &sim::controller::Controller,
+        _: &dyn Fn(Id) -> Option<[sim::mover::Body; 2]>,
+    ) -> bool {
+        true
+    }
+}
+
+/// [`tick`] beside `held`.
+fn tick_beside(
+    b: &mut Bodies,
+    held: &mut Material,
+    ended: &mut Vec<Ended>,
+    entries: &mut Vec<Effect>,
+) {
+    let now = b.runner.now + b.runner.tick;
+    held.now = now;
+    ended.extend(b.step_jointly(now, held));
+    entries.extend(std::mem::take(&mut b.wind_log));
+    let started = b.start(Vec::new());
+    assert!(started.iter().all(|(_, r)| r.is_ok()), "{started:?}");
+}
+
+/// A place 3 m from where `held`'s body began, along the material and away from the ring, 0.3 m back from it.
+fn along_it(held: &Material) -> Vec3 {
+    let (dx, dz) = (held.to.x - held.from.x, held.to.z - held.from.z);
+    let d = gap_of(held.from, held.to).max(1);
+    let out = i128::from(dz) * i128::from(held.from.x - at1().x)
+        - i128::from(dx) * i128::from(held.from.z - at1().z);
+    let side = if out < 0 { -3_000_000 } else { 3_000_000 };
+    Vec3::new(
+        held.from.x + (dz * (side / 1000) - dx * 300) / d * 1000,
+        0,
+        held.from.z + (-dx * (side / 1000) - dz * 300) / d * 1000,
+    )
+}
+
+fn steps_named(entries: &[Effect], who: Id) -> usize {
+    entries
+        .iter()
+        .flat_map(|e| e.events.iter().flatten())
+        .filter(|v| {
+            v.name.as_str() == "souls:step-aside" && v.fields.get(&3) == Some(&who.to_value())
+        })
+        .count()
+}
+
+/// #9409: the world steps `who` (aside for a walker, or back out of another's room), and material in somebody's hands
+/// refuses the step part way. The walk `who` is asked for meanwhile is kept, and goes once the step has ended, a second
+/// after it last moved: it arrives. The body never passes the material, and the step's entry names where it stopped.
+/// Before, the step stayed in force for good, and that walk and every later one stood where it began.
+#[test]
+fn i9409_a_step_held_off_by_material_ends_and_the_next_walk_goes() {
+    let far = Vec3::new(at1().x - 10_000_000, 0, at1().z - 3_000_000);
+    // Inside the room of the ring's west body, from outside.
+    let beside = Vec3::new(at1().x - 1_000_000, 0, at1().z);
+    for own in [false, true] {
+        let who = if own { w2() } else { still() };
+        let (mut b, mut ended, mut entries) = stalled(if own { beside } else { far }, None);
+        if own {
+            assert!(matches!(
+                b.stand_apart(who, None),
+                sim::unstick::Rest::Stepping
+            ));
+        } else {
+            assert_eq!(b.make_way(w1()).len(), 1, "stepped aside");
+        }
+        let from = place(&b, who);
+        let to = *b
+            .runner
+            .controller
+            .track_line(who)
+            .and_then(<[Vec3]>::last)
+            .expect("the world steps it");
+        let mut held = Material {
+            who,
+            from,
+            to,
+            past: gap_of(from, to) / 4,
+            open: i64::MAX,
+            now: 0,
+        };
+        let goal = along_it(&held);
+        for _ in 0..10 {
+            tick_beside(&mut b, &mut held, &mut ended, &mut entries);
+        }
+        let stood = place(&b, who);
+        assert!(b.runner.controller.carried(who), "still in force");
+        assert!(gap_of(stood, to) > 0, "refused part way");
+        send(&mut b, who, id(9409), goal);
+        for _ in 0..200 {
+            tick_beside(&mut b, &mut held, &mut ended, &mut entries);
+            assert!(
+                held.toward(place(&b, who)) <= held.past,
+                "never past the material"
+            );
+        }
+        let end = place(&b, who);
+        println!(
+            "#9409 (its own step {own}): from {from:?} toward {to:?}, refused at {stood:?}; sent to {goal:?}, stands \
+             at {end:?}; ended {ended:?}"
+        );
+        assert!(
+            ended.contains(&(id(9409), Ok(()))),
+            "the walk arrives: {ended:?}"
+        );
+        assert!(gap_of(end, goal) < 100_000, "{end:?}, sent to {goal:?}");
+        // Its own step is named by the ladder as it begins, too; a make-way's by its caller.
+        assert_eq!(
+            steps_named(&entries, who),
+            1 + usize::from(own),
+            "the stop is named once"
+        );
+    }
+}
+
+/// #9409's controls. Material out of the way again within the second: the step goes on to its end, and nothing more is
+/// written. A track an activity put in the step's place, refused as long: the ladder leaves it in force.
+#[test]
+fn i9409_a_step_held_off_for_a_moment_or_not_the_ladders_goes_on() {
+    let far = Vec3::new(at1().x - 10_000_000, 0, at1().z - 3_000_000);
+    for other in [false, true] {
+        let (mut b, mut ended, mut entries) = stalled(far, None);
+        let [(who, from, to)] = b.make_way(w1())[..] else {
+            panic!("one body stepped aside")
+        };
+        let mut held = Material {
+            who,
+            from,
+            to,
+            past: gap_of(from, to) / 4,
+            open: b.runner.now + 700_000,
+            now: 0,
+        };
+        if other {
+            let on = Vec3::new(2 * to.x - from.x, to.y, 2 * to.z - from.z);
+            held.open = i64::MAX;
+            b.runner
+                .controller
+                .carry_on(
+                    who,
+                    sim::controller::Track {
+                        link: None,
+                        line: vec![on],
+                        speed: 1_400_000,
+                        to: ground(),
+                        arrive: None,
+                        hold: false,
+                    },
+                )
+                .expect("an activity's own track");
+        }
+        for _ in 0..60 {
+            tick_beside(&mut b, &mut held, &mut ended, &mut entries);
+        }
+        assert_eq!(b.runner.controller.carried(who), other);
+        if !other {
+            assert_eq!(gap_of(place(&b, who), to), 0, "the step's end");
+            assert_eq!(steps_named(&entries, who), 0, "nothing more is written");
+        }
+    }
+}
