@@ -79,14 +79,29 @@ pub fn scope(lineage: Scope) -> Scope {
 
 /// What the world's backup saves of its words and of its removal list when a file of them is damaged, or was when the
 /// world started ([`Store::mended`]: the file is mended with its copy); said when the number of damaged places changes.
+/// The first time after a start, records that only the copy saved last has are put back ([`Store::regain`]); nothing is
+/// written then, and the next look copies the files anew.
 pub fn mend(text: &Arc<Store>) -> directoryd::backup::Mend {
     let text = Arc::downgrade(text);
     let said = std::cell::RefCell::new(BTreeMap::<String, (usize, usize)>::new());
+    let compared = std::cell::RefCell::new(BTreeSet::<String>::new());
     Box::new(move |store, files, last| {
         if !["text", "removals"].contains(&store.name.as_str()) {
             return Ok(None);
         }
         let text = text.upgrade();
+        if let Some(text) = &text
+            && !compared.borrow().contains(&store.name)
+        {
+            let back = last()?.map_or(Ok(0), |last| text.regain(&last))?;
+            compared.borrow_mut().insert(store.name.clone());
+            if back > 0 {
+                return Err(Refusal {
+                    name: "text-short",
+                    detail: format!("{back} record(s) were missing at the end of its file and are back from the copy saved last"),
+                });
+            }
+        }
         let mended = match &text {
             Some(text) => text.mended(files, last)?,
             None => sim::text::mended(files, last)?,
@@ -461,6 +476,57 @@ mod damage_tests {
         drop((mended, text));
         let text = open();
         says(&save(&mend(&text), None), 2, 0);
+        drop(text);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #9986: a file that ends too early is not saved over the copy that has more. The first save after a start puts the
+    /// missing words back and refuses, and the next one saves them all.
+    #[test]
+    fn a_shorter_file_is_never_saved_over_a_longer_copy() {
+        let dir = std::env::temp_dir().join(format!("souls-9986-short-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let open = || {
+            let minter = Minter::new(scope(Scope([9; 16])));
+            Arc::new(Store::open_dir(&dir, minter).expect("opens"))
+        };
+        let copied = || -> Files {
+            let read = |name: &str| std::fs::read(dir.join(name)).expect("a file");
+            ["text", "removed"]
+                .map(|name| (name.to_owned(), read(name)))
+                .into()
+        };
+        let author = Id::new(Scope([7; 16]), 1).expect("an id");
+        let text = open();
+        let say = |text: &Store, words: &str| {
+            let said = text.write(words.as_bytes(), Audience::Everyone, author);
+            said.expect("written")
+        };
+        let one = say(&text, "one");
+        let short = copied();
+        let two = say(&text, "two");
+        drop(text);
+        let last = copied();
+        std::fs::write(dir.join("text"), &short[0].1).expect("written");
+        let text = open();
+        let three = say(&text, "three");
+        let entry = directoryd::backup::Entry {
+            name: "text".into(),
+            owner: String::new(),
+            path: "log.text/".into(),
+            kind: String::new(),
+            copy: directoryd::backup::Copy::TextStore,
+            ship_s: 1,
+        };
+        let save = mend(&text);
+        let refused = save(&entry, &copied(), &|| Ok(Some(last.clone())));
+        assert_eq!(refused.expect_err("refused").name, "text-short");
+        for (reference, words) in [(one, "one"), (two, "two"), (three, "three")] {
+            assert_eq!(text.read(reference, &[]).expect(words), words.as_bytes());
+        }
+        // Whole now, so it is saved as it is.
+        let saved = save(&entry, &copied(), &|| Ok(Some(last.clone())));
+        assert!(saved.expect("saved").is_none());
         drop(text);
         let _ = std::fs::remove_dir_all(&dir);
     }

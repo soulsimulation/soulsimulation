@@ -173,9 +173,15 @@ says `worldd: kept words: <n> lost …, <n> held back …`, and `health.json` ha
 what is missing, the next save puts it back and shows again what was held back: both numbers fall to 0 and nothing is to
 be done. A sentence that no copy has stays `lost`, and nobody can do anything about it. When words stay held back, the
 copy does not have the entry: put a whole `log.text/removed` from an older copy in place while the world is stopped, or
-leave the words hidden. Whatever was hidden after that older copy was taken is shown again then: hide it again with
-`worldd remove-words` before the world starts. `damaged` counts the places found damaged under the running world that
-its saved copy does not mend: start the world again, and it goes on as above.
+leave the words hidden. Whatever was hidden after that older copy was taken is shown again from the start until the
+first save puts it back: to be sure, hide it again with `worldd remove-words` before the world starts. `damaged` counts
+the places found damaged under the running world that its saved copy does not mend: start the world again, and it goes
+on as above.
+
+A file of them that ends too early, but where a record does, reads as a whole one. So the first time after a start the
+world compares it with the copy saved last before it saves anything: what only the copy has is put back at the end of
+the file, `backup: not shipped, …: text-short: <n> record(s) were missing` says so, and a second later everything is
+saved. Until then such a sentence is read as an unknown one.
 
 Before going back to 0.197 or older after such a start, wait until a save has gone through (`lost` and `held_back` are
 0, or stay as they are after `backup: text: … damaged place(s)`): the older build does not mend, and saves the file as

@@ -377,20 +377,27 @@ impl Store {
     /// more nothing is held back.
     fn put_entries(&self, list: &mut Disk, b: &Back) -> R<bool> {
         self.place.overwrite(REMOVED, b.at as u64, &b.new)?;
+        self.relist(list, &b.new)?;
+        Ok(true)
+    }
+
+    /// Takes the removal list in as its file is now; `new` are the entries that are new there, and what they erase is
+    /// wiped.
+    pub(super) fn relist(&self, list: &mut Disk, new: &[u8]) -> R<()> {
         let now = list.read()?;
         let mut wipe = Vec::new();
         {
             let mut ix = lock(&self.index);
             (ix.removed, ix.history) = replay(&now, false);
             ix.mended += 1;
-            for r in erased(&read(&b.new, REMOVED, &BTreeSet::new())) {
+            for r in erased(&read(new, REMOVED, &BTreeSet::new())) {
                 wipe.extend(ix.entries.get(&r).map(|e| (r, *e)));
             }
         }
         for (r, e) in wipe {
             self.wipe(r, e)?;
         }
-        Ok(true)
+        Ok(())
     }
 
     /// Words in their place again (rule 4). Nothing where the place was given up since.

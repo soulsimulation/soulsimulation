@@ -29,8 +29,9 @@
 //! 7. **Opening reads both files forward, and damage costs a record, never the world.** An end that a write left half
 //!    done is a torn tail: cut back and synced (bytes after the last sync, never a returned reference). Any other
 //!    record that does not check is damage: it is mended or its place is filled, every other record keeps its own, and
-//!    no file gets shorter (`damage`). Words that would put the head of another record into their own are not taken
-//!    (`text-holds-a-record`), so one that follows is the store's own.
+//!    no file gets shorter (`damage`). An end that is missing whole is put back from the copy saved last (`regain`).
+//!    Words that would put the head of another record into their own are not taken (`text-holds-a-record`), so one that
+//!    follows is the store's own.
 //!
 //! 8. **A person's words are found by their author** ([`Store::written_by`], W7 #2826): each record keeps its author,
 //!    so the references one person's Souls wrote are listed from the store alone, with how each is removed now.
@@ -40,6 +41,7 @@
 //! (O20).
 
 mod damage;
+mod regain;
 mod saved;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -443,7 +445,7 @@ pub struct Store {
 
 impl Store {
     /// Opens or creates the store in folder `dir` (`text`, `removed`, `uploads/`). `minter` mints its references; a
-    /// reopened store goes on after the highest counter of that scope it holds.
+    /// reopened store goes on after the highest counter of that scope that its files name.
     pub fn open_dir(dir: &Path, minter: Minter) -> R<Store> {
         fs::create_dir_all(dir.join("uploads")).map_err(io)?;
         let text = FileStore::open(&dir.join("text"))?;
@@ -511,6 +513,11 @@ impl Store {
         if lost {
             minter.past(top + damage::UNKNOWN);
         }
+        // The removal list may know words that the other file has lost.
+        let own = minter.scope();
+        for id in removed.keys().filter(|r| r.scope() == own) {
+            minter.past(id.counter());
+        }
         let end = bytes.len();
         let n = records.len() as u64;
         let shared = Arc::new(Shared {
@@ -546,6 +553,14 @@ impl Store {
             store.wipe(id, e)?;
         }
         Ok(store)
+    }
+
+    /// References minted from now on are numbered `n` or higher, and higher than any here. The caller says at each start
+    /// from where no number was used before, also after a restore.
+    pub fn number_from(&self, n: u64) {
+        if let Some(given) = n.checked_sub(1) {
+            lock(&self.index).minter.past(given);
+        }
     }
 
     fn mint(&self) -> R<Id> {
@@ -594,14 +609,26 @@ impl Store {
         if kind == KIND_TEXT && (1..record.len()).any(head) {
             return refuse("text-holds-a-record", "words with a record's head in them");
         }
+        self.push(&record)
+    }
+
+    /// Queues `record`, framed, and returns its number.
+    fn push(&self, record: &[u8]) -> R<u64> {
+        let body = &record[FRAME..];
+        let Some((kind, reference, audience, author)) = read_meta(body) else {
+            return refuse("text-corrupt", "no record of the words");
+        };
         let n = {
             let mut ix = lock(&self.index);
+            if reference.scope() == ix.minter.scope() {
+                ix.minter.past(reference.counter());
+            }
             let mut q = lock(&self.shared.q);
             if let Some(f) = &q.failed {
                 return refuse("text-failed", f.to_string());
             }
             let at = q.end;
-            q.buf.extend_from_slice(&record);
+            q.buf.extend_from_slice(record);
             q.end += record.len() as u64;
             q.queued += 1;
             let n = q.queued;
@@ -659,16 +686,21 @@ impl Store {
     /// Keeps an upload as a file of its own, named by a fresh reference, synced and renamed into place before its
     /// record is queued; returns the reference once the record is on the disk too.
     pub fn upload(&self, bytes: &[u8], audience: Audience, author: Id) -> R<Id> {
-        let dir = self.place.uploads()?;
         let r = self.mint()?;
+        self.write_upload(r, bytes)?;
+        let len = (bytes.len() as u64).to_le_bytes();
+        self.put(r, KIND_UPLOAD, audience, author, &len)
+    }
+
+    /// The file of the upload `r`, synced and renamed into place.
+    fn write_upload(&self, r: Id, bytes: &[u8]) -> R<()> {
+        let dir = self.place.uploads()?;
         let name = upload_name(r);
         let tmp = dir.join(format!("{name}.incoming"));
         let mut f = File::create(&tmp).map_err(io)?;
         f.write_all(bytes).and_then(|_| f.sync_data()).map_err(io)?;
         fs::rename(&tmp, dir.join(name)).map_err(io)?;
-        sync_dir(&dir)?;
-        let len = (bytes.len() as u64).to_le_bytes();
-        self.put(r, KIND_UPLOAD, audience, author, &len)
+        sync_dir(&dir)
     }
 
     /// The one read (rule 4): the words under `reference` for a reader in the ids `reader` (its own principal and the

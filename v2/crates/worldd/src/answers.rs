@@ -13307,6 +13307,14 @@ pub fn start<S: Storage + 'static>(
             );
         }
     }
+    // #9986: after a restore, new words never take a number that was used before. They are numbered from this start's
+    // real time in µs, which is past every number given so far (it is never behind the last logged tick, above, and
+    // nobody is told a million things a second), or from past the highest in the words' own files if that is higher.
+    // Read here once, before the first tick: a reference is then logged with its intent, so a replay of the log gives
+    // the same one and reads no clock.
+    if let Some(text) = &cfg.text {
+        text.number_from(u64::try_from(real0).unwrap_or(0));
+    }
     // World time starts as real time, µs from the Unix epoch (rate one); tick n starts at n ticks from it. The logged
     // mappings follow, and the configured rate's (E7b).
     let (line, mapping, publish) = timeline(&world, cfg.rate, real0, tick_us)?;
@@ -16490,6 +16498,68 @@ mod tests {
             !log.windows(words.len()).any(|b| b == words.as_bytes()),
             "none of the words' bytes are in the log"
         );
+    }
+
+    /// #9986: after a restore, new words never take a number that was used before, whichever of the words' file and the
+    /// log goes further, and also on a machine whose clock is slow.
+    #[test]
+    fn a9986_words_never_take_a_number_that_was_used_before() {
+        /// The machine's clock, 20 s slow.
+        struct Slow(Real);
+        const SLOW: Micros = 20_000_000;
+        impl Pace for Slow {
+            fn now(&mut self) -> Micros {
+                self.0.now_us() - SLOW
+            }
+            fn sleep_until(&mut self, t: Micros) {
+                self.0.sleep_until(t + SLOW);
+            }
+        }
+        let scope = words::scope(LINEAGE);
+        // Starts a world on `log` and the words' file `text`, says something, and gives the highest number in the log.
+        let say = |log: &Held, text: &Mem, sequence: u64, slow: bool| {
+            let kept = Store::open_mem(text.clone(), Mem::default(), Minter::new(scope)).unwrap();
+            let w = toggles::World::build(1, 4, 0);
+            let (body, thing) = w.pairs[2];
+            let mut cfg = Config::new(LINEAGE, 1);
+            cfg.tick = Duration::from_millis(10);
+            cfg.deadline = 10_000_000;
+            cfg.text = Some(Arc::new(kept));
+            if slow {
+                cfg.clock = Some(Box::new(Slow(Real::start())));
+            }
+            let w = start(w.replica, toggles::rules(), log.clone(), cfg).expect("the world starts");
+            let mut i = toggle(body, thing, sequence, now() + 60_000_000);
+            let said = Value::Map([(23, Value::Bytes(b"by the well".to_vec()))].into());
+            i.parameters.insert(1, said);
+            assert_eq!(read(&answer(&send(&w, &i))).0, 1);
+            w.stop();
+            let records = recover(&log.bytes()).unwrap().records;
+            let refs = records
+                .iter()
+                .flat_map(|r| replica::audience::references(&decode(r).unwrap().value));
+            refs.filter(|r| r.scope() == scope)
+                .map(|r| r.counter())
+                .max()
+                .expect("the words' reference")
+        };
+        let before = u64::try_from(now()).unwrap();
+        let log = Held::new(Vec::new());
+        let first = say(&log, &Mem::default(), 1, false);
+        assert!(first >= before);
+        // The log goes further than the file.
+        let log = Held::new(log.bytes());
+        let second = say(&log, &Mem::default(), 2, true);
+        assert!(second > first, "{second} after {first}");
+        // The file goes further than the log, and than the clock.
+        let text = Mem::default();
+        let far = Minter::at(scope, before + 3_600_000_000);
+        let kept = Store::open_mem(text.clone(), Mem::default(), far).unwrap();
+        let author = Id::new(LINEAGE, 1).unwrap();
+        let last = kept.write(b"later", Audience::Everyone, author);
+        drop(kept);
+        let third = say(&Held::new(Vec::new()), &text, 1, false);
+        assert!(third > last.unwrap().counter());
     }
 
     /// #4134: an intent's words are queued and the clock ticks on while their sync is held; its answer and its tick's
