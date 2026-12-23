@@ -24,12 +24,12 @@ const Hold = ({ n }: { n: number }) => <div className="lh-cards hs-cards">{Array
 /** The account's Souls (my-souls/1), or null without a token: signed in but its token not given yet (Clerk still
  *  settling) asks nothing, where it used to ask unsigned and log a 401 on the home page (first day, 27 Nov); the effect
  *  asks again when the session changes. `whole` (#9875): false when some Souls could not be read, so that a list with
- *  none is not taken for having none; a refused sign-in (401) is whole, and lists none. */
+ *  none is not taken for having none. A 401 is one that could not be read, too: the page asks with a sign-in it holds, and
+ *  the launcher answers so when its own check of that sign-in fails or takes too long (creator-auth.mjs). */
 export async function readMySouls(headers: Record<string, string>, get: typeof fetch = fetch): Promise<{ souls: HomeSoul[]; whole: boolean } | null> {
   if (!headers.authorization) return null;
   try {
     const r = await get(`${BASE}/__sim/my-souls.json`, { headers });
-    if (r.status === 401) return { souls: [], whole: true };
     const d = r.ok ? await r.json() : null;
     if (Array.isArray(d?.souls)) return { souls: d.souls as HomeSoul[], whole: d.whole !== false };
   } catch { /* the site did not answer */ }

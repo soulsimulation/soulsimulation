@@ -1,5 +1,5 @@
 // #9875: My Souls through the real component when the list cannot be read: the places of the last visit stay, the page
-// says so and offers Try again; a refused sign-in, and nobody signed in, show no section, as before.
+// says so and offers Try again; somebody with no Souls, and nobody signed in, see no section, as before.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { act } from 'react';
@@ -46,12 +46,12 @@ async function home(held: number, answer: () => Promise<Response>, session: Sess
   const cls = (name: string) => box.with((n) => (n.attributes.class ?? '').split(' ').includes(name));
   const again = () => box.with((n) => 'data-my-souls-again' in n.attributes)[0];
   return { box, again, sees: () => ({ cards: cls('hs-card').length - cls('hs-hold').length, places: cls('hs-hold').length, again: !!again(), held: kept.get(HELD) ?? null }),
-    press: async (then: () => Promise<Response>) => { next = then; const b = again() as unknown as Record<string, { onClick: () => void }>; await act(async () => { b[Object.keys(b).find((k) => k.startsWith('__reactProps'))!]!.onClick(); }); await settle(); },
+    press: async (then: () => Promise<Response>, by = () => { const b = again() as unknown as Record<string, { onClick: () => void }>; b[Object.keys(b).find((k) => k.startsWith('__reactProps'))!]!.onClick(); }) => { next = then; await act(async () => by()); await settle(); },
     close: async () => { await act(async () => { root.unmount(); }); globalThis.fetch = saved; } };
 }
 
 test('#9875 a list that could not be read keeps the places of the last visit and says so; Try again reads it', async () => {
-  for (const answer of [answers.list([], false), answers.status(503), async () => { throw new TypeError('offline'); }]) {
+  for (const answer of [answers.list([], false), answers.status(503), answers.status(401), async () => { throw new TypeError('offline'); }]) {
     const page = await home(3, answer);
     try {
       assert.deepEqual(page.sees(), { cards: 0, places: 3, again: true, held: '3' });
@@ -60,19 +60,25 @@ test('#9875 a list that could not be read keeps the places of the last visit and
       assert.deepEqual(page.sees(), { cards: 0, places: 3, again: true, held: '3' }, 'and again, when it fails again');
       await page.press(answers.list([soul('a'), soul('b')]));
       assert.deepEqual(page.sees(), { cards: 2, places: 0, again: false, held: '2' });
-      assert.doesNotMatch(page.box.textContent, /could not be read/);
+      assert.doesNotMatch(page.box.textContent, /could not be read/); assert.match(page.box.textContent, /My Souls 2/);
+      await page.press(answers.status(503), () => publishSession({ ...signedIn, label: 'another label' }));
+      assert.deepEqual(page.sees(), { cards: 0, places: 2, again: true, held: '2' }, 'the places are those of the last whole list');
     } finally { await page.close(); }
   }
+});
+test('#9875 the sign-in itself fails to answer: the same', async () => {
+  const page = await home(3, answers.list([]), { ...signedIn, getToken: () => { throw new Error('the sign-in broke'); } });
+  try { assert.deepEqual(page.sees(), { cards: 0, places: 3, again: true, held: '3' }); } finally { await page.close(); }
 });
 test('#9875 a list with a part missing shows what came, and the places of the rest', async () => {
   const page = await home(3, answers.list([soul('a')], false));
   try {
     assert.deepEqual(page.sees(), { cards: 1, places: 2, again: true, held: '3' });
-    assert.match(page.box.textContent, /Some of your Souls could not be read just now/);
+    assert.match(page.box.textContent, /Some of your Souls could not be read just now/); assert.doesNotMatch(page.box.textContent, /My Souls 1/, 'no count of a part');
   } finally { await page.close(); }
 });
-test('no Souls, a refused sign-in and nobody signed in: no section, and no places next time, as before', async () => {
-  for (const [answer, session] of [[answers.list([]), signedIn], [answers.status(401), signedIn], [answers.status(503), { ...signedIn, authed: false, label: null }]] as const) {
+test('no Souls, and nobody signed in: no section, and no places next time, as before', async () => {
+  for (const [answer, session] of [[answers.list([]), signedIn], [answers.status(503), { ...signedIn, authed: false, label: null }]] as const) {
     const page = await home(3, answer, session);
     try { assert.deepEqual([page.box.childNodes.length, page.sees().held], [0, null]); } finally { await page.close(); }
   }
