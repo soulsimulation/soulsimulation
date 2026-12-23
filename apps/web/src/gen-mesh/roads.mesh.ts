@@ -38,6 +38,8 @@ function nearestOn(L: Line, x: number, z: number): { d: number; q: number } {
   return { d: best, q: bq };
 }
 const inBB = (o: Other, x: number, z: number) => x >= o.bb[0] && x <= o.bb[2] && z >= o.bb[1] && z <= o.bb[3];
+/** Whether `o`'s own surface lies here: beside its line, not round its end, where it draws nothing (#9953). */
+const paves = (o: Other, x: number, z: number) => { const n = nearestOn(o.L, x, z); return n.d < o.w / 2 + 0.05 && n.q > 0 && n.q < o.L.total; };
 const onOther = (others: Other[], x: number, z: number, pad = 0) => others.some((o) => inBB(o, x, z) && nearestOn(o.L, x, z).d < o.w / 2 + pad);
 
 /**
@@ -131,7 +133,7 @@ export function buildRoad(ctx: MeshCtx, kind: 'road' | 'path'): THREE.Object3D |
   const inSpan = (q: number) => spans.some((sp) => q >= sp.from - 0.01 && q <= sp.to + 0.01);
   const others = otherRoads(ctx.model, e), juncs = junctions(e.id, L, w, others);
   const inJunc = (x: number, z: number, pad = 0) => juncs.some((j) => kerbCut(j, x, z, pad));
-  const giveWay = (x: number, z: number) => juncs.some((j) => (j.kind === 'x' && inPatch(j, x, z, -0.3)) || (j.kind === 't-mine' && !j.whole && inBB(j.other, x, z) && nearestOn(j.other.L, x, z).d < j.other.w / 2 + 0.05));
+  const giveWay = (x: number, z: number) => juncs.some((j) => (j.kind === 'x' && inPatch(j, x, z, -0.3)) || (j.kind === 't-mine' && !j.whole && inBB(j.other, x, z) && paves(j.other, x, z)));
   const base = rgb(typeof p.color === 'string' && /^#/.test(p.color) ? p.color : BASE[mat] ?? BASE.cobble);
   const soup = new Soup();
   const G = (x: number, z: number, lift: number): V3 => [x, ground(x, z) + lift, z];
