@@ -442,6 +442,11 @@ impl Engine {
         self.departures
             .returning
             .retain(|a, r| carries.get(a).is_some_and(|k| k.board == r.part));
+        eprintln!(
+            "wb: rest_before_leave, {} waiting, kept leaves {}",
+            self.departures.waiting.len(),
+            self.kept_leaves.len()
+        );
         let (id, crew, body) = self.departures.waiting.iter().find_map(|(&id, w)| {
             let a = w.crew;
             if member_parent(t, a) != Some(parent)
@@ -466,8 +471,10 @@ impl Engine {
         })?;
         let c = &b.runner.controller;
         if self.kept.contains_key(&crew) {
+            eprintln!("wb: kept");
             return None;
         }
+        eprintln!("wb: found");
         let since = *self
             .departures
             .waiting
@@ -493,8 +500,14 @@ impl Engine {
             }
         }
         if blocked_now {
+            eprintln!("wb: blocked now");
             return None;
         }
+        eprintln!(
+            "wb: pending {pending} working {} retry {}",
+            self.working(c, crew, now),
+            self.departures.waiting[&id].retry > now
+        );
         let lift = self.lift_held_for(crew, now).is_some();
         let resting = !(lift
             || pending

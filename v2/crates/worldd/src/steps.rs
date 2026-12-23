@@ -1514,6 +1514,12 @@ impl Engine {
                 (act.target == Some(activity) || owner == Some(activity))
                     && self.member(activity, act.body)
             };
+            eprintln!(
+                "wb: pass explicit {} leaving {} waiting {}",
+                queued.iter().any(explicit),
+                self.scope_leaving(&tree, activity),
+                self.pending_departures().count()
+            );
             if queued.iter().any(explicit) {
                 continue;
             }
