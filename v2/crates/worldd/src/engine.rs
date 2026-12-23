@@ -15081,7 +15081,7 @@ fn blocked_words(
         || "the load met fixed geometry".to_owned(),
         |t| format!("the load met {}", show(t)),
     );
-    let again = format!("part take {} {}", show(carry.activity), show(carry.board));
+    let again = take_again(carry.activity, carry.board, joins);
     let then = match aside {
         [] => " (no point a metre or two aside is clear of it: take it, then carry it another way)"
             .to_owned(),
@@ -15094,10 +15094,10 @@ fn blocked_words(
     // #8885: what was compared (the load's heights and the box's, now said too) comes last. An answer's detail holds
     // 240 bytes, and the set-down and the next, which a carrier acts on, are never the part cut. #8961: what was
     // compared is said whole or not at all, never cut inside a number (a height cut short reads as another height).
-    let next = match (joins, aside) {
-        (true, _) => format!("; next: {again}{then}"),
-        (false, []) => String::new(),
-        (false, _) => format!("; clear aside: {}", points(aside)),
+    let next = match (again, aside) {
+        (Some(again), _) => format!("; next: {again}{then}"),
+        (None, []) => String::new(),
+        (None, _) => format!("; clear aside: {}", points(aside)),
     };
     let head = format!(
         "{what}; set down at {},{} m{next}",
@@ -15114,10 +15114,17 @@ fn blocked_words(
 /// take is named only where the world would take it (`joins`, as [`blocked_words`]).
 fn apart_next(rest: Vec3, clear: &str, crew: Id, part: Id, joins: bool) -> String {
     let down = format!("set down at {},{} m{clear}", metres(rest.x), metres(rest.z));
-    match joins {
-        true => format!("{down}; next: part take {} {}", show(crew), show(part)),
-        false => down,
+    match take_again(crew, part, joins) {
+        Some(again) => format!("{down}; next: {again}"),
+        None => down,
     }
+}
+
+/// The step that takes a part set down again, for its crew, or none where the world would refuse it (#9505): a world
+/// whose kinds join no parts (`joins` false: it has no assembly) refuses every `part take` (`seating-off`). The one
+/// place that decides it: the words are made from this value.
+fn take_again(crew: Id, part: Id, joins: bool) -> Option<String> {
+    joins.then(|| format!("part take {} {}", show(crew), show(part)))
 }
 
 /// µm as metres, to the mm: `-6.951`.
