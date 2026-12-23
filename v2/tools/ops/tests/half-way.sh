@@ -8,6 +8,9 @@
 #   b's unit disabled, move 4: it ends without b; the gateways are the new ones. Souls act on b, on the earlier build,
 #   through the NEW gateway.
 #   b mended and enabled, move 5: b moves, and Souls act on all three.
+#   All three taken back by `release.sh rollback`, the gateways left. Then c is archived (its fence, its unit stopped)
+#   and a world d stands there as a placement on the earlier build leaves one; not by the real placing and archiving
+#   programs, which need a directory. Move 6: a, b and d move, c stays as it is.
 #
 #   half-way.sh <the new build's checkout> <the earlier release's checkout> <a short empty folder>
 #
@@ -125,7 +128,8 @@ install -m 755 "$o/worldd" "$D/data/worlds/builds/$was/worldd"
 facts=$(find "$D/seed" -name '*.facts.json' | head -1)
 declare -A W PORT
 n=0
-for i in a b c; do
+place() { # <1>: a world of the earlier release, seeded, pinned and started
+  local i=$1 w
   # a world's id is made of this name
   sed "s#\"world\":\"testworld/seed-1\"#\"world\":\"half-way-$i\"#" "$facts" > "$D/seed/$i.json"
   "$o/worldd" seed --facts "$D/seed/$i.json" --dir "$D/seed/$i" --entries "$old/content/kinds" --souls 2 > "$D/seed/$i.txt" 2>&1 \
@@ -139,7 +143,8 @@ for i in a b c; do
   echo "GATEWAYD_ARGS=--listen localhost:${PORT[$i]} --world $D/data/run/$w.sock --tokens $D/data/t/$i/tokens --build 1220 --entries $D/data/worlds/worlds/$w/entries" > "$D/etc/gateway-$w.env"
   systemctl start "worldd@$w.service"
   systemctl start "souls-gateway@$w.service"
-done
+}
+for i in a b c; do place "$i"; done
 
 [ "$(printf '%s\n' "${W[@]}" | sort -u | wc -l)" -eq 3 ] || { echo "three worlds need three ids"; exit 1; }
 
@@ -183,7 +188,7 @@ bash "$rs" stage "$D/bundle" > "$D/stage.txt" 2>&1 || { tail -15 "$D/stage.txt";
 
 now=$("$D/lib/supervisor" hash "$D/bins/worldd")
 # worlds by letter, kinds left out
-letters() { sed "s/${W[a]}/a/g;s/${W[b]}/b/g;s/${W[c]}/c/g;s/eden:[a-z0-9_]*/<kind>/g"; }
+letters() { sed "s/${W[a]}/a/g;s/${W[b]}/b/g;s/${W[c]}/c/g;s/${W[d]:-no-such-world}/d/g;s/eden:[a-z0-9_]*/<kind>/g"; }
 program() { sha256sum < "/proc/$(cat "$D/units/$1.pid")/exe" 2> /dev/null || echo none; }
 build() { # which build world <1> really runs: the program of its unit's process
   case $(program "worldd@${W[$1]}") in
@@ -207,10 +212,10 @@ pinned() { # which build world <1>'s pin names: what its next start runs
   esac
 }
 stands() { echo "worlds $(build a) $(build b) $(build c); gateways $(gateway a) $(gateway b) $(gateway c); pins $(pinned a) $(pinned b) $(pinned c)"; }
-where() { # <when> <the worlds' builds, which their pins name too> <the gateways' builds>
+where() { # <when> <the worlds' builds> <the gateways' builds> [the builds their pins name, when others]
   local s
   s=$(stands)
-  ask "$1: the worlds run $2 and are pinned so, their gateways $3" "$s" test "$s" = "worlds $2; gateways $3; pins $2"
+  ask "$1: the worlds run $2, their pins name ${4:-$2}, their gateways are $3" "$s" test "$s" = "worlds $2; gateways $3; pins ${4:-$2}"
 }
 move() { # <n>: its status in $status, its output in move-<n>.txt with the worlds by letter
   status=0
@@ -218,16 +223,16 @@ move() { # <n>: its status in $status, its output in move-<n>.txt with the world
   echo "--- move $1: exit $status"
   grep -E '^(move:|refused|moved:|Kept|NotDeployed|RolledBack|warn)' "$D/move-$1.txt" | cut -c1-230 || true
 }
-deployed() { grep -oE '^move: deploy [abc]' "$D/move-$1.txt" | sed 's/.* //' | tr '\n' ' ' || true; }
-acts() { # <when> <world>: two Souls of it say and one walks, through its gateway
+deployed() { grep -oE '^move: deploy [abcd]' "$D/move-$1.txt" | sed 's/.* //' | tr '\n' ' ' || true; }
+acts() { # <when> <world>: two Souls of it say something and one starts a walk, through its gateway
   acted=$((acted + 1))
   local d=$D/acts-$acted r
   mkdir -p "$d"
   printf '# half way\n1000 0 say eden:say\n2000 1 say eden:say\n3000 0 walk eden:walk\n' > "$d/schedule"
   timeout 120 "$t/driver" --schedule "$d/schedule" --dir "$d/run" --tokens "$D/data/worlds/worlds/${W[$2]}/souls.tokens" \
     --remote "localhost:${PORT[$2]}" --speech > "$D/acts-$acted.txt" 2>&1 || true
-  r=$(node -e 'const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(`done or under way ${r.receipts + r.unfinished}, refused ${JSON.stringify(r.refusedBy)}`)' "$d/run/report.json" 2>&1 | grep -E '^(done|Error)' | head -1 || true)
-  ask "$1: Souls of $2 say and walk ($(build "$2") world, $(gateway "$2") gateway)" "$r" grep -qx 'done or under way 3, refused {}' <<< "$r"
+  r=$(node -e 'const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(`done ${r.receipts}, under way ${r.unfinished}, refused ${JSON.stringify(r.refusedBy)}`)' "$d/run/report.json" 2>&1 | grep -E '^(done|Error)' | head -1 || true)
+  ask "$1: Souls of $2 say something and start a walk ($(build "$2") world, $(gateway "$2") gateway)" "$r" grep -qxE '(done 3, under way 0|done 2, under way 1), refused \{\}' <<< "$r"
 }
 up() { for _ in $(seq 300); do [ -S "$D/data/run/${W[$1]}.sock" ] && return 0; sleep 0.1; done; return 1; }
 for i in a b c; do up "$i" || echo "world $i did not start"; done
@@ -275,5 +280,32 @@ move 5
 ask "move 5 moves b alone" "$(deployed 5), exit $status" test "$(deployed 5) $status" = "b  0"
 where "after move 5" "new new new" "new new new"
 for i in a b c; do acts "after move 5" "$i"; done
+
+# The release taken back, with the earlier release staged beside it for its library, as a machine has it.
+before=$D/data/releases/earlier
+mkdir -p "$before/reseed"
+echo "{\"programs\":[{\"name\":\"worldd\",\"hash\":\"$was\"}]}" > "$before/manifest.json"
+cp -R "$old/content/kinds" "$before/reseed/kinds"
+status=0
+bash "$D/data/releases/$sha/release.sh" rollback "$was" "$now" "${W[a]}" "${W[b]}" "${W[c]}" 2>&1 | letters > "$D/back.txt" || status=$?
+echo "--- taken back: exit $status"
+grep -E '^(rollback:|refused|rolled back|warn)' "$D/back.txt" | cut -c1-230 || true
+ask "the release is taken back" "exit $status" test "$status" = 0
+where "taken back" "earlier earlier earlier" "new new new"
+for i in a b c; do acts "taken back" "$i"; done
+mv "$before" "$D/earlier-release"
+
+place d
+up d || echo "world d did not start"
+systemctl stop "worldd@${W[c]}.service"
+mkdir -p "$D/etc/placement-data/archived"
+echo archived > "$D/etc/placement-data/archived/${W[c]}"
+sleep 3
+acts "placed after the way back" d
+move 6
+ask "move 6 moves a, b and d" "$(deployed 6), exit $status" test "$(deployed 6 | tr ' ' '\n' | sort | tr -d '\n') $status" = "abd 0"
+where "after move 6" "new new none" "new new new" "new new earlier"
+ask "after move 6: d runs the new build and is pinned so" "$(build d) $(pinned d)" test "$(build d) $(pinned d)" = "new new"
+for i in a b d; do acts "after move 6" "$i"; done
 [ "$no" -eq 0 ] || { echo "half-way: $no questions answered no"; exit 1; }
 echo "half-way: well: $said; $yes yes"
