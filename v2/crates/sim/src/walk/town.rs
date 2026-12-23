@@ -802,7 +802,9 @@ impl Rebuilt {
         bases: &[crate::controller::BuildBasis],
         ground: Id,
     ) -> Result<Vec<crate::controller::PreparedRebind>, Refusal> {
-        let (surfaces, rebinds) = self.prepare_rebind_surfaces(bases, ground)?;
+        let (surfaces, rebinds) = self
+            .prepare_rebind_surfaces(bases, ground)
+            .map_err(NotPlaced::refusal)?;
         drop(surfaces);
         Ok(rebinds)
     }
@@ -813,7 +815,7 @@ impl Rebuilt {
         &self,
         bases: &[crate::controller::BuildBasis],
         ground: Id,
-    ) -> Result<(RebindSurfaces, Vec<crate::controller::PreparedRebind>), Refusal> {
+    ) -> Result<(RebindSurfaces, Vec<crate::controller::PreparedRebind>), NotPlaced> {
         crate::commit::off_clock();
         let mut surfaces = BTreeMap::new();
         let affected: Vec<_> = bases
@@ -907,6 +909,32 @@ impl Rebuilt {
     }
 }
 
+/// Why a body near a change was not placed on the changed ground. `body` is whose place it is when it has none there
+/// (#9747): for the world's own log. Who asked is told the refusal alone, since the body may be one it cannot see.
+#[derive(Clone, Debug)]
+pub struct NotPlaced {
+    pub name: &'static str,
+    pub detail: String,
+    pub body: Option<Id>,
+}
+
+impl From<Refusal> for NotPlaced {
+    fn from(r: Refusal) -> Self {
+        NotPlaced {
+            name: r.name,
+            detail: r.detail,
+            body: None,
+        }
+    }
+}
+
+impl NotPlaced {
+    /// What who asked is told.
+    pub fn refusal(self) -> Refusal {
+        refusal(self.name, self.detail)
+    }
+}
+
 /// The (class, node) surfaces an edit's affected bodies were placed on off the clock (B12b): kept, unchanged, so
 /// the same bodies can be placed again where they now stand with no rebuild, map or search beyond the placing.
 #[derive(Default)]
@@ -918,18 +946,19 @@ impl RebindSurfaces {
     pub fn place(
         &self,
         bases: &[crate::controller::BuildBasis],
-    ) -> Result<Vec<crate::controller::PreparedRebind>, Refusal> {
+    ) -> Result<Vec<crate::controller::PreparedRebind>, NotPlaced> {
         crate::commit::off_clock();
         let mut out = Vec::with_capacity(bases.len());
         for before in bases {
             let key = (before.build.size, before.moved.pose.frame.node);
             let Some((surface, offset)) = self.0.get(&key) else {
-                return Err(refusal("edit.body-stale", crate::controller::BODY_MOVED));
+                return Err(refusal("edit.body-stale", crate::controller::BODY_MOVED).into());
             };
             // #8572, #8584: a body the world moves to land on this node (a step off a seat, a step down from a place it
             // stood in, a climb out) is placed where it lands, never at its point under way, which starts inside the
             // clearance round the thing it leaves: there the edit was refused `off-surface` until it landed. It is
-            // placed there afresh when it lands.
+            // placed there afresh when it lands. #9747: one on its way onto a seat, where it began: a crew's lift
+            // anywhere in its square was refused for it; so one on its way over a link.
             let pose = match before.lands_dry() {
                 Some((node, to)) if node == key.1 => replica::pose::Pose {
                     position: to,
@@ -937,20 +966,25 @@ impl RebindSurfaces {
                 },
                 _ => before.moved.pose,
             };
-            let mut moved = surface.place_built(
-                before.moved.id,
-                pose.frame,
-                pose.position,
-                pose.orientation,
-                before.build,
-            )?;
+            let mut moved = surface
+                .place_built(
+                    before.moved.id,
+                    pose.frame,
+                    pose.position,
+                    pose.orientation,
+                    before.build,
+                )
+                .map_err(|r| NotPlaced {
+                    name: r.name,
+                    detail: r.detail,
+                    body: Some(before.moved.id),
+                })?;
             moved.linear = before.moved.linear;
             let triangle = surface.rebind_triangle(moved.piece, moved.tri, *offset)?;
             if moved.pose != pose {
-                return Err(refusal(
-                    "edit.body-support-changed",
-                    "prepared support differs",
-                ));
+                return Err(
+                    refusal("edit.body-support-changed", "prepared support differs").into(),
+                );
             }
             out.push(crate::controller::PreparedRebind {
                 before: before.clone(),
