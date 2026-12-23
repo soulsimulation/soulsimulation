@@ -231,7 +231,10 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    `move`, `placement run`, `rollback` and a reseed hold `/var/lib/souls/worlds/release.lock` from first to last (`flock`,
    let go when the run ends or dies): a command that works on a world asks `flock -n -s <the file> true` first (it exits
    1 while a release runs) and looks for `.placement.renaming` (a run that died in the pause); a second release is
-   refused (`release.running`).
+   refused (`release.running`). So is any of them, a rollback too, while a `placement check` or such a command is at
+   work (an archive: some minutes), and a check while a release is. `fuser -v /var/lib/souls/worlds/release.lock` says
+   who has it. The lock ends with the run, not with a program a killed run leaves at work: after one was killed in
+   `move`, see that no `deploy` of it still runs (`pgrep -a deploy`) before the next.
    **No template is replaced before every world can do without it** (#9562): a restore needs a world's support
    ([restore](runbook/restore.md), step 5), and one whose support is not in the bucket needs the template it was made
    from. So `ops support-ship`, carried in the bundle, puts each world's in the bucket before the first world moves and

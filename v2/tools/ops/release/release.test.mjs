@@ -1117,7 +1117,7 @@ esac`);
   assert.match(unhealthy.stdout, /refused: release\.placement-directory-unhealthy: souls-directory\.service answered 500, not 401/);
   unchanged('an unhealthy directory');
   assert.deepEqual(restarts(), ['stop souls-host.service', 'stop souls-directory.service', 'start souls-directory.service',
-    'start souls-host.service', 'restart souls-directory.service']);
+    'start souls-host.service', 'stop souls-host.service', 'stop souls-directory.service', 'start souls-directory.service', 'start souls-host.service']);
   rmSync(log);
 
   // A stray folder the directory would list as a template stops even a check, by name.
@@ -1222,7 +1222,8 @@ esac`);
 // #9562: what replaces a template must leave every world a way back. A machine with one world of each kind made from the
 // template that is about to be replaced, a bucket that is a folder, and stand-ins for worldd, publish-template and
 // `ops support-ship` (its contract: it ships where nothing lies yet; --check exits 0, or 1 with `missing <instance>:
-// <why>` lines, or 3 when it could not ask). `mv` can kill the release at its nth rename.
+// <why>` lines, or 3 when it could not ask; its lines are the command's own, as support_ship.rs writes them). `mv` can kill the release at its nth rename.
+const ABSENT = 'not in the bucket: support, facts.json (made from eden-2026; asleep)', NOTHING = 'nothing left to ship: its folder: boot: not there; the bucket: no support (made from eden-2026; archived)';
 const KINDS_OF_WORLD = ['awake-1', 'asleep-1', 'held-1', 'stopped-1', 'fails-to-start-1', 'broken-folder-1'];
 const placementMachine = (name) => {
   const m = join(dir, name), data = join(m, 'data'), etc = join(m, 'etc'), lib = join(m, 'lib'), tpl = join(lib, 'templates');
@@ -1262,16 +1263,20 @@ mkdir -p "$o/$n/ckpt"; cp -R "$s"/. "$o/$n/"; echo "$$" > "$o/$n/lineage"; echo 
 echo "store at $SOULS_BACKUP_URL"; echo "store at $SOULS_BACKUP_URL" >&2
 [ -z "$BUCKET_DOWN" ] || exit 3
 cd "$WORLDS_ROOT/worlds" || exit 3
-case "$*" in "support-ship --in-release"|"support-ship --in-release --check") ;; *) exit 2 ;; esac
+[ "$1 $2" = "support-ship --in-release" ] || exit 2
+shift 2; check=; only=
+while [ $# -gt 0 ]; do case $1 in --check) check=1 ;; --world) only="$only $2"; shift ;; *) exit 2 ;; esac; shift; done
 m=0
-for w in *; do case "$*" in
-  *--check) if [ "$w" = "$UNREAD" ]; then echo "unread $w: $SOULS_BACKUP_URL"; m=3
+for w in \${only:-*}; do
+  [ -n "$check$SHIP_FAILS" ] || [ "$w" = "$SHIP_FAILS_FOR" ] || [ -e "${bucket}/$w" ] || [ ! -f "$w/boot" ] || cp "$w/boot" "${bucket}/$w"
+  if [ "$w" = "$UNREAD" ]; then echo "unread $w: $SOULS_BACKUP_URL"; m=3
     elif [ "$w" = "$GARBLED" ]; then echo "missing: $w"; [ $m = 3 ] || m=1
     elif [ "$w" = "$ODD" ]; then echo "missing $w: $SOULS_BACKUP_URL"; [ $m = 3 ] || m=1
     elif [ ! -e "${bucket}/$w" ]; then
-      if [ -f "$w/boot" ]; then echo "missing $w: not in the bucket"; else echo "missing $w: nothing left to ship"; fi; [ $m = 3 ] || m=1; fi ;;
-  *) [ -n "$SHIP_FAILS" ] || [ "$w" = "$SHIP_FAILS_FOR" ] || [ -e "${bucket}/$w" ] || [ ! -f "$w/boot" ] || cp "$w/boot" "${bucket}/$w" ;;
-esac; done
+      if [ -f "$w/boot" ]; then echo "missing $w: ${ABSENT}"; else echo "missing $w: ${NOTHING}"; fi; [ $m = 3 ] || m=1
+  else echo "fits $w: (made from eden-2026; asleep)"; fi
+done
+echo "support-ship: 6 worlds: 5 fit, 1 missing, 0 unread; 1 bytes read from the bucket in 1 ms"
 exit $m`);
   // The machine: the previous worldd, pinned, and the templates its release made.
   put(join(lib, 'worldd'), before);
@@ -1371,11 +1376,11 @@ test('placement: a template is replaced only when every world has its support in
   assert.deepEqual(p.lines(p.asked), ['', ' --check'].map((c) => `support-ship --in-release${c} backup=s3:https://store.test/backup key=/a/key`));
   assert.deepEqual(noted(), []);
   waits(p.place('run', { SHIP_FAILS: '1' }), /no support in the bucket for 6 worlds \(5 not in the bucket, 1 nothing left to ship\), named in support-check\.txt \(/);
-  assert.deepEqual(noted().sort(), [...KINDS_OF_WORLD].sort().map((w) => `missing ${w}: ${w === 'broken-folder-1' ? 'nothing left to ship' : 'not in the bucket'}`));
+  assert.deepEqual(noted().sort(), [...KINDS_OF_WORLD].sort().map((w) => `missing ${w}: ${w === 'broken-folder-1' ? NOTHING : ABSENT}`));
   assert.equal(statSync(join(p.etc, 'support-check.txt')).mode & 0o777, 0o600);
   // Every world but the one whose folder is broken: it holds the release until the operator names it.
   waits(p.place(), /no support in the bucket for 1 world \(1 nothing left to ship\), named in support-check\.txt \(one with nothing to ship: name it in support-missing\)/);
-  assert.deepEqual(noted(), ['missing broken-folder-1: nothing left to ship']);
+  assert.deepEqual(noted(), [`missing broken-folder-1: ${NOTHING}`]);
   assert.deepEqual(readdirSync(p.bucket).sort(), ['asleep-1', 'awake-1', 'fails-to-start-1', 'held-1', 'stopped-1']);
   waits(p.place('run', { UNREAD: 'held-1' }), /\(ops support-ship --check exited 3; 1 not read, named in support-check\.txt\)/);
   // By name only: `all`, a pattern or a part of a name lets nothing through.
@@ -1394,9 +1399,11 @@ test('placement: a template is replaced only when every world has its support in
   assert.deepEqual(p.live(), BEFORE);
   const ran = p.place();
   assert.equal(ran.status, 0, ran.stdout + ran.stderr);
+  assert.match(ran.stdout, /^support: shipped for every world that had none in the bucket, but those named in support-missing$/m);
+  assert.doesNotMatch(ran.stdout, /release\.support-ship/, 'a world the operator named is no warning');
   assert.match(ran.stdout, /^warn: release\.support-missing: going on without 1 world \(1 nothing left to ship\), each named in support-missing$/m);
   assert.match(ran.stdout, /^warn: release\.support-missing: 1 named in support-missing not missing any more: take them out \(support-check\.txt names them\)$/m);
-  assert.deepEqual(noted(), ['missing broken-folder-1: nothing left to ship', 'not missing any more, take it out of support-missing: asleep-1']);
+  assert.deepEqual(noted(), [`missing broken-folder-1: ${NOTHING}`, 'not missing any more, take it out of support-missing: asleep-1']);
   assert.doesNotMatch(ran.stdout, /placement-waits/);
   quiet(ran);
   p.whole('the rerun does the placement');
@@ -1563,7 +1570,7 @@ test('move and placement run hold release.lock from first to last, a check does 
   const p = placementMachine('lock'), lock = join(p.worlds, '../release.lock'), held = join(p.m, 'held.log'), shim = join(p.m, 'shim');
   p.put(join(p.etc, 'support-missing'), 'broken-folder-1\n');
   // A machine without flock(1) (a Mac) gets its three forms from perl's.
-  if (spawnSync('sh', ['-c', 'command -v flock']).status !== 0) exe(join(shim, 'flock'), `[ "$1" = -w ] && exec perl -e 'open(F, ">&=9") or exit 2; for (1 .. 50) { exit 0 if flock(F, 6); select(undef, undef, undef, 0.1) } exit 1'
+  if (spawnSync('sh', ['-c', 'command -v flock']).status !== 0) exe(join(shim, 'flock'), `[ "$2" = -w ] && exec perl -e 'open(F, ">&=9") or exit 2; for (1 .. 50) { exit 0 if flock(F, $ARGV[0] eq "-s" ? 5 : 6); select(undef, undef, undef, 0.1) } exit 1' -- "$1"
 [ "$2" = 9 ] && exec perl -e 'open(F, ">&=9") or exit 2; exit(flock(F, 6) ? 0 : 1)'
 exec perl -e 'open(F, ">>", $ARGV[0]) or exit 2; exit(flock(F, 5) ? 0 : 1)' "$3"`);
   // Asked as an operator's command asks, with none of the release's own files open, from the first program each runs to the last.
@@ -1591,6 +1598,22 @@ exec perl -e 'open(F, ">>", $ARGV[0]) or exit 2; exit(flock(F, 5) ? 0 : 1)' "$3"
   assert.equal(second.status, 3, second.stdout + second.stderr);
   assert.match(second.stdout, /^refused: release\.running: /m);
   assert.deepEqual({ ...p.all(p.lib), ...p.all(p.etc) }, before, 'nothing changed');
+  // A check would empty the folder a run at work makes its templates in: it is refused too. It goes on beside a command
+  // that only shares the lock, and a run is refused beside either.
+  const making = join(p.lib, '.templates.next/eden-2026/half made');
+  p.put(making, '');
+  const check = outside(`(exec 9>&-; bash ${release} placement ${sha} check)`);
+  assert.deepEqual([check.status, existsSync(making)], [3, true], check.stdout + check.stderr);
+  assert.match(check.stdout, /^refused: release\.running: a release is at work here, or /m);
+  const beside = (act) => spawnSync('bash', ['-c', `exec 9>> ${lock}; flock -s -w 5 9; (exec 9>&-; bash ${release} placement ${sha} ${act})`], { encoding: 'utf8', env: { ...process.env, ...p.env } });
+  assert.equal(beside('check').status, 0);
+  freed();
+  assert.match(beside('run').stdout, /^refused: release\.running: /m);
+  freed();
+  // A lock that cannot be opened is said to be that.
+  renameSync(lock, `${lock}.kept`); mkdirSync(lock);
+  assert.match(run(['placement', sha, 'run'], p.env).stdout, /^refused: release\.lock-shut: /m);
+  rmSync(lock, { recursive: true }); renameSync(`${lock}.kept`, lock);
   // Killed while a program it started hangs on: the lock is free within a second or two, though that program still runs.
   const pid = join(p.m, 'hangs.pid');
   exe(join(p.rel, 'bin/deploy'), `[ "$1" != archived ] || { echo active; exit 0; }\n${ask}\necho $$ > ${pid}; kill -9 $(cat ${pid}.run); exec sleep 60`);
@@ -1632,6 +1655,21 @@ test('placement: a run killed while new worlds are paused: a check says so with 
     assert.equal(after.status, 0, after.stdout + after.stderr);
     older.whole('after an older release');
   }
+  // The connection is lost once both run again: the next run puts everything back only with both stopped, and so does
+  // one whose directory does not answer on the new catalogue.
+  const lost = machine('paused-lost'), under = join(lost.m, 'under.log'), mv = join(lost.m, 'shim/mv');
+  writeFileSync(mv, readFileSync(mv, 'utf8').replace('\n', `\n[ ! -e ${lost.lib}/.placement.renaming ] || { [ -e ${lost.hostDown} ] && [ -e ${lost.down} ]; } || case "$*" in *support-check*) ;; *) echo "$*" >> ${under} ;; esac\n`));
+  assert.equal(lost.place('run', { KILL_AT: 'start souls-host.service' }).signal, 'SIGKILL');
+  assert.equal(lost.place('run', { DIRECTORY_DEAD: '1' }).status, 3);
+  assert.deepEqual(lost.live(), BEFORE);
+  const back = lost.place();
+  assert.equal(back.status, 0, back.stdout + back.stderr);
+  lost.whole('after a lost connection');
+  assert.deepEqual(lost.lines(under), [], 'nothing is renamed under a running host agent or directory');
+  // No world yet: it says what it does all the same.
+  const none = machine('paused-no-worlds');
+  rmSync(none.worlds, { recursive: true });
+  assert.match(none.place().stdout, /^warn: release\.placement-waits: /m);
   // Already done, with the directory stopped since: started; one that does not answer is refused, not passed over.
   assert.equal(clean.place().status, 0);
   for (const f of [clean.down, clean.hostDown]) writeFileSync(f, '');
