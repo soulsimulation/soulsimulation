@@ -48,7 +48,7 @@ function admit(world) {
   const file = join(world.dir, 'world/tokens'), own = readFileSync(file, 'utf8').trim(), seeded = readFileSync(join(world.dir, 'world/souls.tokens'), 'utf8').trim().split('\n');
   writeFileSync(file, [own, ...seeded.map((t) => `${t.slice(0, t.lastIndexOf('.'))} ${createHash('sha256').update(t).digest('hex')}`)].filter(Boolean).join('\n') + '\n');
 }
-const PAUSES = o.pause?.split(',').map(Number); let turn = 0;
+const PAUSES = o.pause?.split(',').map(Number); let turn = 0, pair = 0;
 function walkers(world, targets) {
   const meta = JSON.parse(readFileSync(join(world.dir, 'world/world.json'), 'utf8')), scope = Buffer.from(meta.souls_scope, 'hex');
   const tokens = readFileSync(join(world.dir, 'world/souls.tokens'), 'utf8').trim().split('\n'), counts = { signedIn: 0, sent: 0, refused: 0, ended: 0, closed: 0 };
@@ -56,7 +56,7 @@ function walkers(world, targets) {
     const counter = BigInt(/^soul-[0-9a-f]+-(\d+)\./.exec(token)[1]);
     let ws = null, seq = 0n, timer = null, step = 'hello', on = true, signed = false;
     const again = (ms) => { clearTimeout(timer); timer = setTimeout(walk, ms); };
-    const walk = () => { if (!on || ws.readyState !== 1) return; ws.send(wire.wireIntent(scope, counter, 'world:walk', ++seq, new Uint8Array(), BigInt(Number.MAX_SAFE_INTEGER), PAUSES ? targets[turn++ % targets.length] : targets[Math.floor(Math.random() * targets.length)])); counts.sent++; again(90_000); };
+    const walk = () => { if (!on || ws.readyState !== 1) return; ws.send(wire.wireIntent(scope, counter, 'world:walk', ++seq, new Uint8Array(), BigInt(Number.MAX_SAFE_INTEGER), PAUSES ? targets[pair % targets.length][turn++ % 2] : targets[Math.floor(Math.random() * targets.length)])); counts.sent++; again(90_000); };
     const open = () => {
       ws = new WebSocket(world.gateway); ws.binaryType = 'arraybuffer'; step = 'hello';
       ws.onopen = () => ws.send(wire.wireHello());
@@ -66,7 +66,7 @@ function walkers(world, targets) {
         const f = wire.wireFrame(new Uint8Array(m.data)).split(' ');
         if (f[0] === 'outcome' && step === 'outcome') { step = 'on'; if (!signed) { signed = true; counts.signedIn++; } again(Math.random() * 2000); return; }
         if (f[0] !== 'answer' || f[1] !== String(seq)) return;
-        if (f[3] === '2') counts.refused++; else if (f[3] === '1') counts.ended++; else if (f[3] !== '4') return;
+        if (f[3] === '2') { counts.refused++; pair++; } else if (f[3] === '1') counts.ended++; else if (f[3] !== '4') return;
         again(PAUSES ? PAUSES[turn % PAUSES.length] : 300 + Math.random() * 1000);
       };
       ws.onclose = () => { clearTimeout(timer); if (on) { counts.closed++; timer = setTimeout(open, 1000 + Math.random() * 3000); } };
@@ -177,7 +177,7 @@ try {
   const all = (await thingsOf(page)).filter((n) => { const m = Math.hypot(n.pos[0], n.pos[2]); return m > 3000 && m <= 30_000; });
   // stop and go: two groups of things 7 to 10 m apart, so that a walk takes about 5 s
   const pairs = all.flatMap((a, i) => all.slice(i + 1).filter((b) => { const d = Math.hypot(a.pos[0] - b.pos[0], a.pos[2] - b.pos[2]); return d >= 7000 && d <= 10_000; }).map((b) => [a.id, b.id, Math.hypot(a.pos[0], a.pos[2])])).sort((x, y) => x[2] - y[2]);
-  const near = PAUSES ? pairs[0].slice(0, 2) : all.map((n) => n.id);
+  const near = PAUSES ? pairs.slice(0, 40) : all.map((n) => n.id);
   admit(page.world); await sleep(4000);
   walk = walkers(page.world, near);
   const asks = [], looks = [], files = [], gens = [];
