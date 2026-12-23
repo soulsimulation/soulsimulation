@@ -2,18 +2,22 @@
 //! bucket it ships the account store (its copy handed over by the program, which holds the file exclusively), pairing
 //! and the gateway's tokens file, and the copies read back: a person signed in before the copy signs in again as the
 //! same account from the restored file (A2). With no bucket set it starts as before and says so once (A3).
+//!
+//! A store whose shipping failed is tried again until it goes through, and holds no other store up (#9580): the program
+//! with a bucket that cannot be read for one store, and the shipper alone over a store that refuses by key.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use directoryd::accounts::start::TEST_ISSUER;
 use directoryd::accounts::store::Store as Accounts;
-use directoryd::backup::{Key, URL_ENV, unpack};
+use directoryd::backup::{Key, Pass, RETRY_MAX_S, Said, Shipper, URL_ENV, unpack, world_stores};
 use directoryd::directory::folder::Folder;
-use directoryd::directory::store::Store;
+use directoryd::directory::store::{Memory, Object, R, Store, When, refuse};
 
 fn scratch(name: &str) -> PathBuf {
     let d = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("backup-{name}"));
@@ -156,4 +160,206 @@ fn a2_directoryd_ships_its_stores_and_the_copies_read_back() {
     for k in ["store/accounts", "store/pairing"] {
         assert!(folder.keys(k).contains(&k.to_owned()), "{k} shipped");
     }
+}
+
+// A real process on the real clock: the waits for its copies are real time.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn a_store_that_could_not_ship_ships_once_the_bucket_answers() {
+    let dir = scratch("again");
+    let bucket = dir.join("bucket");
+    std::fs::create_dir_all(bucket.join("store")).unwrap();
+    // Every read of the account store's copy fails (a link to itself) until the link goes; nothing else does.
+    let copy = bucket.join("store/accounts");
+    std::os::unix::fs::symlink("accounts", &copy).unwrap();
+    let pass = dir.join("recovery.key");
+    std::fs::write(&pass, "a recovery passphrase for the test\n").unwrap();
+    let url = PathBuf::from(format!("folder:{}", bucket.display()));
+    let (child, _) = start(
+        &dir,
+        &[
+            (URL_ENV, &url),
+            ("SOULS_BACKUP_KEY_FILE", &pass),
+            ("SOULS_BACKUP_SHIP_S", Path::new("1")),
+        ],
+    );
+    let folder = Folder::new(bucket.clone());
+    let there = |key: &str, s: u64| {
+        let end = Instant::now() + Duration::from_secs(s);
+        while !matches!(folder.get(key), Ok(Some(_))) {
+            if Instant::now() > end {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        true
+    };
+    let other = there("store/pairing", 20);
+    let refused = folder.get("store/accounts").is_err();
+    std::fs::remove_file(&copy).unwrap();
+    // Nobody signs in: the account store stays as it was when it failed.
+    let shipped = there("store/accounts", 20);
+    std::thread::sleep(Duration::from_millis(1_500));
+    let log = stop(child);
+    println!("the program's log:\n{log}");
+    assert!(other, "the store after it ships");
+    assert!(refused, "the account store's copy could not be read");
+    assert!(
+        shipped,
+        "the account store ships once the bucket answers, unchanged as it is"
+    );
+    assert_eq!(log.matches("backup: not shipped").count(), 1, "{log}");
+    assert_eq!(log.matches("backup: shipping again").count(), 1, "{log}");
+}
+
+/// A store that refuses every write of `key` while `left` is not 0, counting it down.
+struct Refuses {
+    inner: Memory,
+    key: String,
+    left: Mutex<(u64, u64)>,
+}
+
+impl Refuses {
+    fn new(key: &str, times: u64) -> Refuses {
+        Refuses {
+            inner: Memory::default(),
+            key: key.to_owned(),
+            left: Mutex::new((times, 0)),
+        }
+    }
+
+    /// How many writes of the key were asked.
+    fn asked(&self) -> u64 {
+        self.left.lock().unwrap().1
+    }
+}
+
+impl Store for Refuses {
+    fn get(&self, key: &str) -> R<Option<Object>> {
+        self.inner.get(key)
+    }
+
+    fn put(&self, key: &str, bytes: &[u8], when: When) -> R<String> {
+        if key == self.key {
+            let mut left = self.left.lock().unwrap();
+            left.1 += 1;
+            if left.0 > 0 {
+                left.0 -= 1;
+                return refuse("store-unreachable", "a planted refusal");
+            }
+        }
+        self.inner.put(key, bytes, when)
+    }
+
+    fn list(&self, prefix: &str) -> R<Vec<String>> {
+        self.inner.list(prefix)
+    }
+
+    fn delete(&self, key: &str) -> R<()> {
+        self.inner.delete(key)
+    }
+}
+
+const PASSPHRASE: &[u8] = b"a recovery passphrase for the test";
+
+/// The shipper of a placed world whose files never change, over a store that refuses `name` the first `times` times.
+fn world_shipper(dir: &Path, name: &str, times: u64) -> Shipper<Refuses> {
+    let world = dir.join("w1");
+    std::fs::create_dir_all(world.join("entries")).unwrap();
+    for (f, text) in [
+        ("facts.json", r#"{"world":"placed"}"#),
+        ("world.json", r#"{"name":"w1"}"#),
+        ("tokens", "a token's hash\n"),
+        ("boot", "a boot"),
+        ("entries/bench.json", r#"{"kind":"eden:bench"}"#),
+    ] {
+        std::fs::write(world.join(f), text).unwrap();
+    }
+    let mut shipper = Shipper::new(
+        Refuses::new(&format!("store/worlds/w1/{name}"), times),
+        Key::from_passphrase(PASSPHRASE).unwrap(),
+        world,
+        world_stores("w1").unwrap(),
+        dir.join("staging"),
+    );
+    shipper.strip = "worlds/w1/".into();
+    shipper
+}
+
+/// What the bucket holds under `name`, opened.
+fn held(shipper: &Shipper<Refuses>, name: &str) -> Option<Vec<(String, Vec<u8>)>> {
+    let key = format!("store/worlds/w1/{name}");
+    let o = shipper.bucket.get(&key).unwrap()?;
+    let k = Key::from_passphrase(PASSPHRASE).unwrap();
+    Some(unpack(&k.open(&key, &o.bytes).unwrap()).unwrap())
+}
+
+fn shipped(pass: &Pass) -> Vec<&str> {
+    pass.shipped.iter().map(|s| s.name.as_str()).collect()
+}
+
+/// A second in microseconds.
+const S: u64 = 1_000_000;
+
+#[test]
+fn a_file_that_never_changes_ships_after_one_refusal() {
+    let dir = scratch("once");
+    let mut shipper = world_shipper(&dir, "facts", 1);
+    let mut said = Said::default();
+    let first = shipper.due(S);
+    assert_eq!(
+        first.failed.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(),
+        ["facts"]
+    );
+    assert_eq!(held(&shipper, "facts"), None, "the bucket does not have it");
+    let lines = said.lines(&first);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].starts_with("backup: not shipped, ") && lines[0].contains(": facts: store-"),
+        "{lines:?}"
+    );
+    // Before its next try nothing is shipped, and nothing says so.
+    let between = shipper.due(S + S / 2);
+    assert!(between.failed.is_empty() && shipped(&between).is_empty());
+    assert_eq!(said.lines(&between), Vec::<String>::new());
+    let again = shipper.due(2 * S);
+    assert_eq!(shipped(&again), ["facts"]);
+    assert_eq!(said.lines(&again), ["backup: shipping again: facts"]);
+    assert_eq!(
+        held(&shipper, "facts").unwrap()[0].1,
+        br#"{"world":"placed"}"#,
+        "the bucket has the file"
+    );
+    // Shipped, it is written once: the file has not changed.
+    for s in 3..1_000 {
+        assert!(!shipped(&shipper.due(s * S)).contains(&"facts"));
+    }
+    assert_eq!(shipper.bucket.asked(), 2, "one refused, one taken");
+}
+
+#[test]
+fn a_store_that_always_fails_holds_no_other_up_and_is_asked_less_and_less() {
+    let dir = scratch("always");
+    let mut shipper = world_shipper(&dir, "world-tokens", u64::MAX);
+    let mut said = Said::default();
+    let first = shipper.due(S);
+    let names = shipped(&first);
+    for n in ["facts", "world-json", "support"] {
+        assert!(names.contains(&n), "{n} ships in the same pass: {names:?}");
+    }
+    assert_eq!(held(&shipper, "support").unwrap().len(), 2, "boot, an entry");
+    assert_eq!(said.lines(&first).len(), 1);
+    // An hour of passes, one a second: when the failing store was tried.
+    let mut tried = vec![1];
+    for s in 2..3_600 {
+        let pass = shipper.due(s * S);
+        assert_eq!(said.lines(&pass), Vec::<String>::new(), "said once");
+        if !pass.failed.is_empty() {
+            tried.push(s);
+        }
+    }
+    assert_eq!(tried[..8], [1, 2, 4, 8, 16, 32, 64, 124]);
+    let gaps: Vec<u64> = tried.windows(2).map(|w| w[1] - w[0]).collect();
+    assert!(gaps[6..].iter().all(|g| *g == RETRY_MAX_S), "{gaps:?}");
+    assert_eq!(shipper.bucket.asked(), tried.len() as u64);
 }

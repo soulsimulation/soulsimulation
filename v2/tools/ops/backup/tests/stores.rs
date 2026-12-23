@@ -226,6 +226,7 @@ fn i6752_a_worlds_uploads_and_generation_ship_with_its_stores_and_come_back() {
     shipper.strip = "worlds/w1/".into();
     let shipped: Vec<String> = shipper
         .due(1)
+        .all()
         .expect("ships")
         .into_iter()
         .map(|s| s.name)
@@ -295,7 +296,7 @@ fn i7797_a_worlds_facts_and_world_json_ship_and_a_reseeds_come_back() {
     );
     shipper.strip = "worlds/w1/".into();
     let shipped = |s: Vec<backup::Shipped>| s.into_iter().map(|s| s.name).collect::<Vec<_>>();
-    let first = shipped(shipper.due(1).expect("ships"));
+    let first = shipped(shipper.due(1).all().expect("ships"));
     assert!(
         first.contains(&"facts".to_owned()) && first.contains(&"world-json".to_owned()),
         "{first:?}"
@@ -308,7 +309,7 @@ fn i7797_a_worlds_facts_and_world_json_ship_and_a_reseeds_come_back() {
     );
     // A2: a reseed writes new facts; the shipper's next round ships them, and a restore gets the new ones.
     std::fs::write(world.join("facts.json"), br#"{"world":"reseeded"}"#).unwrap();
-    let again = shipped(shipper.due(1 + 271_000_000).expect("ships"));
+    let again = shipped(shipper.due(1 + 271_000_000).all().expect("ships"));
     assert_eq!(again, vec!["facts".to_owned()], "only what changed ships");
     let back = root.join("back");
     backup::restore(

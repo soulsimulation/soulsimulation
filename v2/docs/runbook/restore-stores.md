@@ -85,8 +85,10 @@ restore stays in `v2/tools/ops/backup/`.
 
 Each program says once at start what it ships and where (`<program>: backup: shipping text, removals, world-tokens,
 world-soul-notices, uploads, facts, world-json, generation to the offsite bucket` for a world), or `<program>: backup: no bucket (SOULS_BACKUP_URL is not set); its stores are not shipped`, and then
-runs as before. A bucket set without a key file refuses the start. A copy that fails is said once and retried each
-second (`backup: not shipped, ...`), and `backup: shipping again` follows when it goes through.
+runs as before. A bucket set without a key file refuses the start. A copy that fails is said once (`backup: not
+shipped, ...: <store>: <why>`), holds no other store up, and is tried again after 1 s, then less and less often, up to
+a minute apart, until it goes through; `backup: shipping again: <store>` then follows. (Up to and including 0.197 a
+copy that failed once was not tried again until its file changed or the program restarted, though the log said it was.)
 
 Not yet: O20's drill still runs its own stand-in machine-a. The next step is to make machine-a start `directoryd
 --test-sign-in --pairing ... --gateway-tokens ...` and `worldd serve` on a seeded world, with `SOULS_BACKUP_URL=folder:
