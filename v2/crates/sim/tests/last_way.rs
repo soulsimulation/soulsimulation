@@ -15,8 +15,8 @@
 mod common;
 
 use common::yard::{
-    POST_A, POST_B, Thing, Way, anew, crossings, edit, house_and_roof, loft, reached, read, right,
-    set_solids, stairs, told, ways, yard,
+    POST_A, POST_B, Thing, Way, anew, crossings, edit, house_and_roof, loft, moved, reached, read,
+    right, set_solids, stairs, standing, told, ways, yard,
 };
 use import_eden::{F_DEF, F_LEVEL, FLOOR, Import};
 use replica::encode::Value;
@@ -24,6 +24,7 @@ use replica::ids::Id;
 use replica::kinds::sizes::Size;
 use replica::tree::Tree;
 use replica::world_model::plain;
+use sim::edit::safety::{Known, Who, guard_on};
 use sim::ground::HUMAN_RADIUS;
 use sim::links::last_way::{KEPT, KeptWay, kept_ways};
 use sim::links::{Building, Kind, Link, Open};
@@ -254,6 +255,84 @@ fn an_edited_town_keeps_what_one_started_anew_keeps() {
                 assert!(reached(t, roof, [3000, 6000, 0]), "after edit {n}");
             }
         }
+    }
+}
+
+/// An edit may not count on a way that stays offered only because it is the last (#9127). A sheet stood across a loft's
+/// one flight cuts off a Soul up there and buries one on the flight, though the crossing is offered after it; so does
+/// one across the second of two flights when a post stands beside the first already. With the first clear, only the
+/// Soul on the second is in the way. An edit elsewhere is judged as before, though the last way was kept already.
+#[test]
+fn an_edit_that_shuts_a_floors_last_way_is_refused_for_a_soul_up_there() {
+    let sheet = Thing {
+        name: "sheet",
+        at: [20_000, 0],
+        solids: vec!["[0, 0, 100, 600, 0, 0, 3500]"],
+        ..Thing::default()
+    };
+    let lofts = |ways: Vec<Way>, solids: Vec<&'static str>| Thing {
+        ways,
+        solids,
+        ..loft()
+    };
+    let left = || loft().ways.remove(0);
+    let (cut, bury) = (Some("edit.would-cut-off"), Some("edit.would-bury"));
+    let across = [6000, 0, 0];
+    for (what, loft, to, want) in [
+        (
+            "the one flight",
+            lofts(vec![right()], vec![]),
+            across,
+            [cut, bury],
+        ),
+        (
+            "the second, a post by the first",
+            lofts(vec![left(), right()], vec![POST_A]),
+            across,
+            [cut, bury],
+        ),
+        (
+            "the second, the first clear",
+            lofts(vec![left(), right()], vec![]),
+            across,
+            [None, bury],
+        ),
+        (
+            "elsewhere, the last way kept already",
+            lofts(vec![left()], vec![POST_A]),
+            [20_000, 0, 10_000],
+            [None, None],
+        ),
+    ] {
+        let im = yard(&[loft, sheet.clone()]);
+        let (loft, sheet) = (im.nodes["loft"], im.nodes["sheet"]);
+        let (t, _) = common::town_reading(im, b"souls/last-way/2", true);
+        let b = t.buildings.iter().find(|b| b.thing == loft).unwrap();
+        let floor = *b.floors.keys().next().unwrap();
+        // The flight furthest right: the second, or the only one.
+        let flights = b
+            .links
+            .iter()
+            .filter(|l| l.kind == Kind::Stairs && !l.line.is_empty());
+        let on = flights.max_by_key(|l| l.line[0].x).unwrap();
+        let who = |pose, crossing| Who {
+            soul: loft,
+            body: loft,
+            pose,
+            has: ALL,
+            crossing,
+            rise: None,
+            held_at: None,
+        };
+        let above = who(standing(floor, [2000, 0, -1000]), None);
+        let climbing = who(standing(t.ground, [6000, 1500, 0]), Some(on.id));
+        let below = who(standing(t.ground, [0, 0, 20_000]), None);
+        let part = moved(&t, sheet, standing(t.ground, to));
+        let (tree, known) = (t.tree.frozen(), Known::of(&t));
+        let guard = guard_on(&tree, &t.doors.header, &part, &known).expect("judged");
+        let judged = |w: Who| guard.judge(&[w]).first().map(|u| u.name);
+        assert_eq!([above, climbing].map(judged), want, "{what}");
+        assert_eq!(judged(below), None, "{what}: a Soul on the ground");
     }
 }
 
