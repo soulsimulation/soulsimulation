@@ -1829,7 +1829,7 @@ fn i9359_a_stale_interrupted_turn_never_moves_the_load() {
 }
 
 #[test]
-fn i9359_gone_during_a_restart_with_a_stale_source_keeps_the_actual_pose() {
+fn i9359_gone_during_a_restart_with_a_stale_source_leaves_the_load_with_one_who_held_it() {
     for before_first_tick in [false, true] {
         let mut w = World::new(&UPRIGHT);
         w.record_lifts = true;
@@ -1864,6 +1864,11 @@ fn i9359_gone_during_a_restart_with_a_stale_source_keeps_the_actual_pose() {
                 "i9359-gone-{}-{before_first_tick}",
                 std::process::id()
             ));
+        let holds = |w: &World| -> Vec<_> {
+            let h = worldd::engine::holds_on(&w.tree, w.crew).expect("the crew's grips");
+            h.holds.iter().map(|x| (x.body, x.hands)).collect()
+        };
+        let held_at_the_stop = holds(&w);
         w.checkpoint(&dir);
         w.restart(&dir, None);
         let place = |w: &World, key| {
@@ -1897,6 +1902,18 @@ fn i9359_gone_during_a_restart_with_a_stale_source_keeps_the_actual_pose() {
             panic!("the crew's members")
         };
         assert_eq!(members.len(), 1);
+        // The one who holds on is one who really held at the stop, by the same grip: the start made nobody a holder.
+        let Value::Array(one) = &members[0] else {
+            panic!("a member")
+        };
+        let body = replica::effects::read_id(&one[1]).unwrap();
+        let now = holds(&w);
+        assert_eq!(now.len(), 1);
+        assert_eq!(now[0].0, body);
+        assert!(
+            held_at_the_stop.contains(&now[0]),
+            "{held_at_the_stop:?} {now:?}"
+        );
     }
 }
 

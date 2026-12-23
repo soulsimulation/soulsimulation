@@ -454,10 +454,14 @@ impl Engine {
     ) -> bool {
         let last = match self.supported_return(tree, activity) {
             Some(h) => h.holds.len() == 1 && h.of(body).is_some(),
-            None => self
+            None => {
+                self
                 .activities
                 .everyone(activity)
-                .is_some_and(|m| m.len() == 1 && m[0].body == body),
+                .is_some_and(|m| m.len() == 1 && m[0].body == body)
+                // One in the crew whose hands are not on the load holds nothing, and is never made a holder.
+                && super::holds_on(tree, activity).is_none_or(|h| h.of(body).is_some())
+            }
         };
         let landing = self.carry_landings.get(&activity).map(|(k, _)| k);
         let Some(carry) = self.carries.get(&activity).or(landing).filter(|_| last) else {
