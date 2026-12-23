@@ -45,7 +45,9 @@ pub struct On(Arc<Work>, usize);
 impl Drop for On {
     fn drop(&mut self) {
         if let Some(s) = self.0.spells().get_mut(self.1) {
-            s.3 = Some(steady_us());
+            let now = steady_us();
+            s.3 = Some(now);
+            eprintln!("worldd: trial-judged {} us", now - s.2);
         }
     }
 }
