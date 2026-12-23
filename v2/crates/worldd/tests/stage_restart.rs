@@ -362,9 +362,7 @@ fn serve(dir: &Path) -> Served {
     serve_env(dir, &[])
 }
 
-/// [`serve`] on a clock the test moves ([`Clock`]), for a world never served before: it starts at tick 0. (One that ran
-/// on the machine's clock never listens on this one: the tick run for it at the start is tick 0, long past for it, and
-/// its public stream's first part waits for a tick.)
+/// [`serve`] on a clock the test moves ([`Clock`]), for a world never served before: it starts at tick 0.
 fn serve_clocked(dir: &Path) -> (Served, Arc<Mutex<Clock>>) {
     let served = serve_env(dir, &[("WORLDD_TEST_CLOCK", "1")]);
     (served, Arc::new(Mutex::new(Clock::connect(dir))))

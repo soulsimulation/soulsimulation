@@ -20,12 +20,19 @@ release's kit speaks the world's protocol (`pin.mjs` `checkProtocol`). The full 
 The world owns the floor, in the client pin:
 
 - `version` is the client the world recommends.
-- `supported` is the one before it, each `{version, sha256, bytes}`.
-- `minVersion` is the oldest client this Souls release accepts: that one's version.
+- `supported` is the ones before it, newest first, each `{version, sha256, bytes}`. After a step back to an earlier
+  release, the later ones stay in it.
+- `minVersion` is the oldest client this Souls release accepts.
 - `hold: "<reason>"`, when present, says why the pin is held (a release on a pin behind soul goes on).
 
-`pin.mjs pin <x.y.z>` moves all three at once: the release pinned before becomes `supported[0]` and `minVersion`.
-Pinning the same version again changes nothing in the window.
+`pin.mjs pin <x.y.z>` moves the first two: the release pinned before becomes `supported[0]`. `minVersion` stays, so no
+home is refused by a new pin. Pinning the same version again changes nothing in the window.
+
+To raise the floor, name it: `pin.mjs pin <x.y.z> --min-version <x.y.z> --site <url>`. The supported releases under it
+go. The tool reads which client the site serves today, and stops without writing when the new floor would refuse it.
+It never lowers the floor.
+A change of protocol refuses that client on purpose ([section 5, rule 6](../design/soul-repository.md)); its floor is
+written into `release.json` by hand.
 
 Every release in the window is tested. The `pickup` job in `ci` (`.github/workflows/ci.yml`) runs on any change to the
 pin or its tools: `pin.mjs check` fetches the pinned release and each `supported` one by hash, unpacks and checks
