@@ -14412,6 +14412,14 @@ fn edit_checker(
                         let copy = publisher.wait_for(needed, Duration::from_secs(1));
                         let ground = buildsafe::open_ground(&copy);
                         let checked = match (&snapshot.map, town.on(&copy, ground, false)) {
+                            (Some(_), Some(t)) if owed_map::unseen(t, &ask) => {
+                                walkers.seed_again();
+                                Err(Refusal {
+                                    name: "edit.stale",
+                                    detail: "the checker's town is read from the walkers' again".into(),
+                                }
+                                .into())
+                            }
                             (Some(source), Some(t)) if !late && copy.version() >= needed => {
                                 let souls = buildsafe::souls(&copy, &kinds);
                                 owed_map::prepare(t, &ask, souls, source, &snapshot)

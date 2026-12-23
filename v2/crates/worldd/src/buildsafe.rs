@@ -1201,6 +1201,13 @@ impl Moving {
         self.4.wanted.load(Ordering::Acquire)
     }
 
+    /// Edit checker: its town was built whole from the published copy, so it no longer says what the walkers' map
+    /// lacks (#9369): the clock's next build seeds it from the walkers' town again.
+    pub fn seed_again(&self) {
+        self.3.store(false, Ordering::Release);
+        self.want();
+    }
+
     /// Clock thread: the edit checker will want a snapshot (a check job is sent): the next offer builds one.
     pub fn want(&self) {
         self.4.wanted.store(true, Ordering::Release);
@@ -1209,7 +1216,10 @@ impl Moving {
     fn build(&self, bodies: &Bodies, version: u64, tick: u64) {
         if !self.3.swap(true, Ordering::AcqRel) {
             let town = bodies.town.duplicate();
-            self.1.lock().unwrap_or_else(|e| e.into_inner()).seed = Some((version, town));
+            let mut taken = self.1.lock().unwrap_or_else(|e| e.into_inner());
+            // The town handed over has every map caught up so far.
+            taken.parts.retain(|c| !c.late);
+            taken.seed = Some((version, town));
         }
         let map = Arc::new(MapBasis {
             version,
@@ -1456,6 +1466,7 @@ impl TownCopy {
                 .filter(|&s| town.surfaces_for(s).is_some())
                 .collect();
             self.built = Some((version, Some(town.ground), Some(town)));
+            self.pending.retain(|c| !c.late);
         }
         self.pending.extend(taken.parts);
     }

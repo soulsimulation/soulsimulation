@@ -113,6 +113,12 @@ fn part(header: &replica::effects::Header, ask: &Ask, next: u64) -> R<Part> {
     )
 }
 
+/// Whether the checker's town already has the load there: it was built whole from the published copy, and would show no
+/// change to guard.
+pub(super) fn unseen(town: &sim::walk::town::Town, ask: &Ask) -> bool {
+    lies(&town.tree, ask.load) == Some(ask.lies)
+}
+
 /// Off the clock: the ground with the load on it and G2's guard on that change, both from the checker's own town, whose
 /// tree has the load where the walkers' has it. The published copy already has it at rest and would show no change.
 pub(super) fn prepare(

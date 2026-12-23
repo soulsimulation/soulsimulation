@@ -118,8 +118,8 @@ fn i9369_a_trunk_two_retiring_carriers_let_go_is_walked_round() {
         facts
     });
     c.crew("trunk", at, &entry);
-    c.carry(Vec3::new(4 * M, 0, 0));
-    c.walk(2, p(-3 * M, 8 * M));
+    c.carry(Vec3::new(2 * M, 0, 0));
+    c.walk(2, p(-4 * M, 8 * M));
     both_retire(&mut c, [0, 1]);
     mapped(&c);
     walks_round(&mut c, "trunk", [200_000, 800_000]);
@@ -131,11 +131,12 @@ fn i9369_a_trunk_two_retiring_carriers_let_go_is_walked_round() {
 fn i9369_a_map_that_would_shut_a_soul_in_waits_until_it_is_out() {
     for order in [[0, 1], [1, 0]] {
         let (mut c, _, at, inside) = pen("map-owed-pen");
+        let stood = c.at(2);
         both_retire(&mut c, order);
         let said = c.process.as_ref().unwrap().line("worldd: carry.map-owed", 20);
         assert!(said.contains("edit.would-cut-off"), "why: {said}");
         std::thread::sleep(Duration::from_secs(1));
-        assert_eq!(c.at(2), inside, "nobody was moved");
+        assert_eq!(c.at(2), stood, "nobody was moved");
         c.walk(2, Vec3::new(at.x, 0, at.z));
         mapped(&c);
         let lies = axes_of(&c.w, c.nodes["crate"]);
@@ -144,4 +145,53 @@ fn i9369_a_map_that_would_shut_a_soul_in_waits_until_it_is_out() {
         let came = nearest(&c, first, [300_000, M], lies);
         assert!(came >= sim::ground::HUMAN_RADIUS * 1000 - 5_000, "{got:?}: {came}");
     }
+}
+
+/// Both carriers' clients are gone, after a restart in mid carry: the clock lets the load go at once, and their bodies
+/// stay standing at its ends.
+#[test]
+fn i9369_a_crate_two_lost_clients_let_go_is_walked_round() {
+    let mut c = Case::new("map-owed-gone");
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    c.walk(2, p(M, 8 * M));
+    c.process.take();
+    let process = serve_env(
+        &c.w,
+        &c.socket,
+        None,
+        &[("WORLDD_GONE_AFTER_MS", "1500")],
+    );
+    process.line("listening ", 120);
+    c.process = Some(process);
+    let sequence = c.hands[2].sequence;
+    c.hands[2] = Hand {
+        sequence,
+        ..Hand::new(&c.socket, &c.w, c.w.souls[2])
+    };
+    let stood = [c.at(0), c.at(1)];
+    let mut socket = connect_socket(&c.socket);
+    for carriers_here in [true, false] {
+        let rows: Vec<(String, bool)> = c
+            .w
+            .souls
+            .iter()
+            .enumerate()
+            .map(|(i, s)| {
+                let scope = replica::encode::to_hex(&s.scope().0);
+                (format!("soul-{scope}-{}", s.counter()), carriers_here || i == 2)
+            })
+            .collect();
+        let frame = worldd::away::frame(&rows, true);
+        socket
+            .write_all(&u32::try_from(frame.len()).unwrap().to_be_bytes())
+            .unwrap();
+        socket.write_all(&frame).unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    mapped(&c);
+    assert!(members_of(&c.w, crew).is_empty());
+    assert_eq!([c.at(0), c.at(1)], stood, "nobody was moved");
+    walks_round(&mut c, "crate", [300_000, M]);
+    assert_eq!([c.at(0), c.at(1)], stood, "nor by the restart");
 }
