@@ -47,6 +47,7 @@ start() {
 # The log as the stopped world left it, before the next start writes to it.
 left() {
   local n=${1#worldd@}
+  rm -rf "${dir:?}/stopped"
   mkdir -p "$dir/stopped"
   cp "$WORLDS_ROOT/worlds/${n%.service}/"log* "$dir/stopped/" 2> /dev/null || true
 }
@@ -236,8 +237,40 @@ struct Place {
     alarms: Option<Child>,
     /// The log is read here in place of the world's folder.
     log_at: std::cell::RefCell<Option<PathBuf>>,
-    /// The entries it was seeded with.
-    library: PathBuf,
+    /// By build, the entries its world had when that build seeded it or had just been given it: repaired against the
+    /// world's facts, so not always its library's own.
+    given: std::cell::RefCell<BTreeMap<String, Vec<Entries>>>,
+}
+
+/// Entries by kind: each one's text, written the same way.
+type Entries = BTreeMap<String, Vec<String>>;
+
+fn entries_in(dirs: &[PathBuf]) -> Entries {
+    let mut all = Entries::new();
+    let mut stack = dirs.to_vec();
+    while let Some(d) = stack.pop() {
+        for e in std::fs::read_dir(d).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                stack.push(p);
+                continue;
+            }
+            let text = std::fs::read_to_string(&p).unwrap_or_default();
+            if let Ok(v) = json::parse(&text)
+                && let Some(kind) = v.get("kind").and_then(json::Value::str)
+            {
+                all.entry(kind.to_owned()).or_default().push(v.to_json());
+            }
+        }
+    }
+    all
+}
+
+/// How many of the kinds `left` names are of the earlier build's library.
+fn own_among(left: &BTreeMap<String, String>) -> usize {
+    use replica::world_model::plain;
+    let own = entries_in(&[given("THERE_OLD_KINDS")]);
+    left.keys().filter(|k| own.keys().any(|o| plain(o) == k.as_str())).count()
 }
 
 impl Drop for Place {
@@ -350,8 +383,9 @@ impl Place {
             raw: String::new(),
             alarms: None,
             log_at: std::cell::RefCell::default(),
-            library: library.to_owned(),
+            given: std::cell::RefCell::default(),
         };
+        p.now_given(&seeder);
         p.pin(&seeder);
         p.hands = p.connect(vec![0; souls as usize]);
         p
@@ -496,40 +530,30 @@ impl Place {
         }
     }
 
-    /// Each entry of the world's folder is one of the two builds' own, or came with the world. How many are still the
-    /// new build's: of kinds the earlier one has too, and of kinds it has not.
-    fn entries_after_the_way_back(&mut self, stage: &str) -> [usize; 2] {
-        let of = |dirs: &[PathBuf]| {
-            let mut all: BTreeMap<String, Vec<String>> = BTreeMap::new();
-            let mut stack = dirs.to_vec();
-            while let Some(d) = stack.pop() {
-                for e in std::fs::read_dir(d).unwrap() {
-                    let p = e.unwrap().path();
-                    if p.is_dir() {
-                        stack.push(p);
-                        continue;
-                    }
-                    let text = std::fs::read_to_string(&p).unwrap_or_default();
-                    if let Ok(v) = json::parse(&text)
-                        && let Some(kind) = v.get("kind").and_then(json::Value::str)
-                    {
-                        all.entry(kind.to_owned()).or_default().push(v.to_json());
-                    }
-                }
-            }
+    /// The entries the world has now are `build`'s for it.
+    fn now_given(&self, build: &str) {
+        let has = entries_in(&[self.w.dir.join("entries")]);
+        self.given.borrow_mut().entry(build.to_owned()).or_default().push(has);
+    }
+
+    /// After a way back: each entry of the world's folder is one of the two builds' own, from its library or as the
+    /// world was given it. How many are still the new build's is only said: an entry the earlier build reads stays.
+    fn entries_after_the_way_back(&mut self, stage: &str) {
+        let of = |build: &str, kinds: &str| {
+            let mut all = self.given.borrow().get(build).cloned().unwrap_or_default();
+            all.push(entries_in(&[given(kinds)]));
             all
         };
-        let old = of(&[given("THERE_OLD_KINDS"), self.library.clone()]);
-        let new = of(&[given("THERE_NEW_KINDS")]);
-        let has = of(&[self.w.dir.join("entries")]);
-        let holds = |m: &BTreeMap<String, Vec<String>>, k: &String, v: &String| {
-            m.get(k).is_some_and(|all| all.contains(v))
+        let (old, new) = (of(&self.old, "THERE_OLD_KINDS"), of(&self.new, "THERE_NEW_KINDS"));
+        let has = entries_in(&[self.w.dir.join("entries")]);
+        let holds = |sets: &[Entries], k: &String, v: &String| {
+            sets.iter().any(|m| m.get(k).is_some_and(|all| all.contains(v)))
         };
         let [mut changed, mut added, mut neither] = [0usize; 3];
         for (k, v) in has.iter().flat_map(|(k, all)| all.iter().map(move |v| (k, v))) {
             match (holds(&old, k, v), holds(&new, k, v)) {
                 (true, _) => {}
-                (false, true) if old.contains_key(k) => changed += 1,
+                (false, true) if old.iter().any(|m| m.contains_key(k)) => changed += 1,
                 (false, true) => added += 1,
                 (false, false) => neither += 1,
             }
@@ -543,7 +567,34 @@ impl Place {
             neither == 0 && has.len() > 20,
             (neither, has.len()),
         );
-        [changed, added]
+    }
+
+    /// How many kinds of its own library the earlier build leaves out, started on a copy of the world as it is now.
+    fn left_out_of_a_copy(&self) -> Result<usize, String> {
+        let old = supervisor::build_path(&self.base.join("m"), &from_hex(&self.old).unwrap());
+        let scratch = self.base.join("m/rehearsals/ask");
+        let left = supervisor::deploy::left_out(&old, &self.w.dir, &scratch, None, Duration::from_secs(120));
+        let _ = std::fs::remove_dir_all(&scratch);
+        left.map(|l| own_among(&l))
+    }
+
+    /// The same on the new build's entries, only said: with none here, [`Place::leaves_none_out`] proves nothing.
+    fn would_leave_out(&self, stage: &str) {
+        let n = self.left_out_of_a_copy();
+        println!("SEEN {stage}: of its own library the earlier build would leave out {n:?} kinds");
+    }
+
+    /// The earlier build leaves out no kind of its own library: by its last start's words, and asked on a copy.
+    fn leaves_none_out(&mut self, stage: &str) {
+        let log = std::fs::read_to_string(self.base.join("unit/log")).unwrap_or_default();
+        let last = log.rsplit("unit: start\n").next().unwrap_or_default();
+        let said = own_among(&supervisor::deploy::left_out_said(last));
+        let copy = self.left_out_of_a_copy();
+        self.ask(
+            &format!("{stage}: the build leaves out no kind of its own library"),
+            said == 0 && last.contains("build: ") && copy == Ok(0),
+            (said, copy),
+        );
     }
 
     /// Forward to the new build, as a release moves a world: its entries staged, then `deploy`.
@@ -560,6 +611,9 @@ impl Place {
         let mut args = vec![self.name.as_str(), hash, "--window-s", "10"];
         args.extend(more);
         let (ok, said) = self.run(&given("THERE_BIN").join("deploy"), &args);
+        if ok && said.lines().any(|l| l == "Kept" || l == "MovedAsleep") {
+            self.now_given(hash);
+        }
         (staged && ok, said)
     }
 
@@ -1812,6 +1866,7 @@ fn sleeper(tag: &str, how: Sleeper) {
         "deploy --leave-asleep",
     );
     p.pinned_to(&stage("1 new, asleep"), &new);
+    p.would_leave_out(&stage("1 new, asleep"));
     let given_new = p.digest() != own;
     p.ask(&stage("1 new: it has the new build's entries"), given_new, "entries");
     if how != Sleeper::NeverWoken {
@@ -1832,16 +1887,13 @@ fn sleeper(tag: &str, how: Sleeper) {
         let ok = p.rolled_back(&["--leave-asleep"]);
         p.ask(&stage("2 old: taken back asleep"), ok && p.asleep(), "deploy rollback");
         p.pinned_to(&stage("2 old, asleep"), &old);
-        let whole = p.digest() == own;
-        if how == Sleeper::NeverWoken {
-            p.ask(&stage("2 old: its own entries are back whole"), whole, "entries");
-        } else {
-            println!("SEEN {tag} its own entries are back whole: {whole}");
-        }
+        // Whole only where the earlier build kept a record of the set it served; else by kind.
+        println!("SEEN {tag} its own entries are back whole: {}", p.digest() == own);
         p.wakes(&stage("2 old"), &old);
     }
     p.compare(&stage("2 old"), &before, &[]);
     p.entries_after_the_way_back(&stage("2 old"));
+    p.leaves_none_out(&stage("2 old"));
     p.walk_and_talk(&stage("2 old"), 1, TALK);
     p.out_and_in(&stage("2 old"), 0, 1);
     p.once_more(&stage("2 old"), &old, &[], None);
@@ -2047,17 +2099,17 @@ fn acts_under_way_at_the_switch() {
             (was, &got, &held),
         );
         p.arrived(stage, if back { &old } else { &new }, ok, &before, &hands);
+        p.one_end(stage, 4, "the walk under way");
         // Its first row after the switch: where its walk had brought it, neither thrown back nor thrown ahead.
         let rows: Vec<i64> = p.rows_after(before.records, bodies[0]).iter().map(|at| at.z / 1000).collect();
         let left = |z: i64| (z - to[1]).abs();
         let then = before.rows[4].map(|at| at.z / 1000);
-        let next = rows.first().copied().or(then);
+        let next = rows.first().copied();
         p.ask(
             &format!("{stage}: the walker goes on from where it was"),
             then.zip(next).is_some_and(|(a, b)| left(b) <= left(a) + 300 && left(b) >= left(a) - 3000),
             (then, next, rows.len()),
         );
-        p.one_end(stage, 4, "the walk under way");
         let there = p.at(4).map(|at| (at.x / 1000 - to[0]).abs().max((at.z / 1000 - to[1]).abs()));
         p.ask(&format!("{stage}: the walker is where it was going"), there.is_some_and(|mm| mm < 500), there);
         p.one_end(stage, 5, "the practice under way");
@@ -2118,6 +2170,7 @@ fn from_the_release_before(tag: &str, straight: bool) {
         p.holds_on(stage, 0, crew, "crate_a");
         if *to == 'b' {
             p.entries_after_the_way_back(stage);
+            p.leaves_none_out(stage);
             p.once_more(stage, &old, &hands, Some((0, crew, "crate_a")));
         }
         p.history(stage);
@@ -2170,14 +2223,15 @@ fn asleep_from_the_release_before(tag: &str, through: bool) {
         (before, starts(&p))
     };
     moves(&mut p, &stage("2 new, asleep"), "THERE_NEW", &new);
+    p.would_leave_out(&stage("2 new, asleep"));
     let ok = p.rolled_back(&["--leave-asleep"]);
     p.ask(&stage("3 old: taken back asleep"), ok && p.asleep(), "deploy rollback");
     p.pinned_to(&stage("3 old, asleep"), &old);
-    let [changed, _] = p.entries_after_the_way_back(&stage("3 old"));
-    p.ask(&stage("3 old: no entry of a kind it has is still the new build's"), changed == 0, changed);
+    p.entries_after_the_way_back(&stage("3 old"));
     let now = starts(&p);
     p.ask(&stage("3 old: nothing has started it since it slept"), now == began, (began, now));
     p.wakes(&stage("3 old"), &old);
+    p.leaves_none_out(&stage("3 old"));
     p.compare(&stage("3 old"), &before, &[]);
     p.walk_and_talk(&stage("3 old"), 1, TALK);
     p.out_and_in(&stage("3 old"), 0, 1);
