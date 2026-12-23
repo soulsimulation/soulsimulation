@@ -2364,8 +2364,8 @@ impl Town {
                 !group.contains_key(o) && landing.iter().any(|s| overlap(*s, basis.reach[o]))
             }));
             for o in needed {
-                if !others.contains_key(&o) {
-                    others.insert(o, read(o)?);
+                if let std::collections::btree_map::Entry::Vacant(e) = others.entry(o) {
+                    e.insert(read(o)?);
                 }
             }
             // Before the change: one that shared a step with a building within its reach that shared one too.
