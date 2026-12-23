@@ -751,7 +751,7 @@ impl Engine {
             return false;
         };
         let Some(h) = carry.hoist.filter(|h| {
-            matches!(h.phase, Phase::Release(why) if why != LIFT_RETURN && why != HELD)
+            matches!(h.phase, Phase::Release(why) if why != LIFT_RETURN && why != fit_return::HELD)
                 && h.from.1 == h.to.1
                 && matches!(h.at.1.parts(), [_, 0, _, 0])
         }) else {
@@ -760,7 +760,7 @@ impl Engine {
         let one = super::holds_on(tree, a).is_some_and(|x| {
             x.load == carry.board && x.phase == grips::CARRY && x.holds.len() == 1
         });
-        if !one || carry.back || self.departures.lowering.contains_key(&a) {
+        if !one || carry.back || self.departures.rests_for(a) {
             return false;
         }
         let out = self.probe_out(a);

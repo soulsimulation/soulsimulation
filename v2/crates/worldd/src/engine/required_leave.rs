@@ -202,6 +202,11 @@ fn blocked() -> Refusal {
 }
 
 impl Departures {
+    /// Whether crew `a`'s load goes down to the rest its leave asked for.
+    pub(in crate::engine) fn rests_for(&self, a: Id) -> bool {
+        self.lowering.contains_key(&a)
+    }
+
     pub(in crate::engine) fn obstruction_said(&mut self, id: Id) {
         if let Some(w) = self.waiting.get_mut(&id) {
             w.obstruction_said = true;
