@@ -3440,21 +3440,29 @@ fn p4e_a_sit_out_of_reach_is_refused_out_of_reach_not_for_its_way() {
 #[test]
 fn i8746_a_sit_out_of_reach_names_the_body_in_its_way_or_the_seats_stand_point() {
     let sit = mv("souls:sit");
-    let mut w = world(chair());
     let frame = Frame {
         node: fixture(1),
         slot: None,
     };
-    let add = |w: &mut World, z: i64| {
+    // Without the two the world begins with, which stand by the chair.
+    let cleared = || {
+        let mut w = world(chair());
+        for b in std::mem::take(&mut w.bodies) {
+            assert!(w.c.remove(b));
+        }
+        w
+    };
+    let mut w = cleared();
+    let add = |w: &mut World, x: i64, z: i64| {
         let id = w.mint.mint().expect("id");
         let placed = w.floors[&fixture(1)]
-            .place(id, frame, Vec3::new(0, 0, z), Quat::IDENTITY)
+            .place(id, frame, Vec3::new(x, 0, z), Quat::IDENTITY)
             .expect("placed");
         w.c.add(family(), placed).expect("added");
         w.bodies.push(id);
         w.bodies.len() - 1
     };
-    let far = add(&mut w, 3_000_000);
+    let far = add(&mut w, 0, 3_000_000);
     let end = w.slots.place(w.chair).unwrap().walk_end().unwrap();
     let r = w.sit(&[far], &sit)[0].1.clone().expect_err("refused");
     assert_eq!(r.name, "out-of-reach", "{r}");
@@ -3465,7 +3473,7 @@ fn i8746_a_sit_out_of_reach_names_the_body_in_its_way_or_the_seats_stand_point()
     );
     assert!(r.detail.ends_with(&stand), "{r}");
 
-    let still = add(&mut w, 1_500_000);
+    let still = add(&mut w, 0, 1_500_000);
     let r = w.sit(&[far], &sit)[0].1.clone().expect_err("refused");
     assert_eq!(r.name, "out-of-reach", "{r}");
     let who = replica::world_model::show(w.bodies[still]);
@@ -3474,7 +3482,9 @@ fn i8746_a_sit_out_of_reach_names_the_body_in_its_way_or_the_seats_stand_point()
     assert!(r.detail.ends_with(&next), "{r}");
     assert_eq!(w.slots.holder(w.chair), None);
 
-    let there = add(&mut w, end.z);
+    // At the point it names, in a world of its own, a body sits.
+    let mut w = cleared();
+    let there = add(&mut w, end.x, end.z);
     w.sit(&[there], &sit)[0]
         .1
         .clone()
