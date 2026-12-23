@@ -21,8 +21,8 @@ use replica::world_model::{parse_kinds, parse_world, show};
 use sim::host::{Geometry, Run, Runner, step};
 use sim::links::DOOR_OPENED;
 use sim::mover::Body;
-use sim::walk::node_of;
 use sim::walk::town::Town;
+use sim::walk::{World, node_of};
 use skills::route::Leg;
 
 const SPEED: i64 = 1_400_000;
@@ -718,4 +718,203 @@ fn a_crowded_wide_doorway_is_taken_in_turns() {
         "never into a body's space: nearest {} µm",
         w.nearest
     );
+}
+
+/// A walker among bodies that stand still, by the walk an order takes or by the one that takes a place in a shape
+/// (`Route::spot_within`), which keeps both bodies' room at rest from everybody on its way.
+fn walk_as(w: &mut Walk, place: bool, node: Id, from: Vec3, to: Vec3) {
+    if !place {
+        w.add(id(1), node, from, node, to);
+        return;
+    }
+    let body: Body = w.town.surfaces[&node]
+        .place(id(1), Frame { node, slot: None }, from, Quat::IDENTITY)
+        .unwrap();
+    let legs = w.town.plan(&body, node, to).unwrap();
+    let mut route = skills::route::Route::sent(SPEED, TICK);
+    route.spot_within = skills::route::ON_SPOT;
+    route.legs = (legs.iter())
+        .map(|l| Leg {
+            to: l.to,
+            link: l.link,
+        })
+        .collect();
+    w.runner
+        .add(common::humanoid(), body, Box::new(route))
+        .unwrap();
+}
+
+/// The points of the test world's house in its own axes, on the ground: its corner is 8 m along and 6 m out.
+fn by_the_house(t: &Town, nodes: &BTreeMap<String, Id>) -> impl Fn(i64, i64) -> Vec3 + use<> {
+    let h = t.tree.handle(nodes["building"]).unwrap();
+    let place = t.tree.node(h).unwrap().place().unwrap();
+    move |x, z| {
+        let p = place.orientation.rotate(Vec3::new(x, 0, z)).unwrap();
+        Vec3::new(place.position.x + p.x, 0, place.position.z + p.z)
+    }
+}
+
+/// #9252: a body stands still off the corner of a house, so near it that a walker keeping to the wall cannot pass
+/// between them, and nobody moves it. Every shortest way round the corner leads through that gap, from wherever it is
+/// asked for, while the ground beyond the body is open. The walker goes round the body, in both directions, by either
+/// walk, and is past it within 4 s of meeting it.
+#[test]
+fn i9252_a_walker_goes_round_a_body_that_closes_the_way_at_a_corner() {
+    const M: i64 = 1_000_000;
+    let mut late = Vec::new();
+    for (place, off) in [(false, 100), (false, 250), (true, 250), (true, 450)] {
+        let (t, nodes) = town();
+        let ground = nodes["ground"];
+        let at = by_the_house(&t, &nodes);
+        let (one, other, corner) = (at(11 * M, 0), at(2 * M, 9 * M), at(8 * M, 6 * M));
+        // Alone, it passes the corner as near as the ground lets it.
+        let mut alone = Walk::new(t);
+        walk_as(&mut alone, place, ground, one, other);
+        let mut near = one;
+        while !alone.runner.runs.is_empty() {
+            alone.tick();
+            let p = alone.runner.controller.body(id(1)).unwrap().pose.position;
+            if common::dist(p, corner) < common::dist(near, corner) {
+                near = p;
+            }
+        }
+        let l = common::dist(near, corner).max(1);
+        let holder = Vec3::new(
+            near.x + (near.x - corner.x) * off * 1000 / l,
+            0,
+            near.z + (near.z - corner.z) * off * 1000 / l,
+        );
+        let room = if place { 560_000 } else { 300_000 };
+        for (from, to) in [(one, other), (other, one)] {
+            let mut w = Walk::new(town().0);
+            w.stand(id(2), ground, holder);
+            walk_as(&mut w, place, ground, from, to);
+            // Met: within a step or two of the body's room. Past it: nearer the goal than the body is, and clear of it.
+            let (mut met, mut past, mut n) = (None, None, 0u64);
+            while !w.runner.runs.is_empty() && n < 700 {
+                w.tick();
+                n += 1;
+                let p = w.runner.controller.body(id(1)).unwrap().pose.position;
+                if common::dist(p, holder) <= room + 160_000 {
+                    met = met.or(Some(n));
+                }
+                if met.is_some()
+                    && common::dist(p, to) + room < common::dist(holder, to)
+                    && common::dist(p, holder) > room
+                {
+                    past = past.or(Some(n));
+                }
+            }
+            let took = met.zip(past).map(|(a, b)| b.saturating_sub(a));
+            let how = w.ended().get(&id(1)).map(|(_, h)| h.clone());
+            println!(
+                "I9252 place {place} off {off} mm: met {met:?}, past {past:?}, took {took:?} ticks, ended {how:?} at {n}, nearest {} mm",
+                w.nearest / 1000
+            );
+            if w.nearest < room || how.as_deref() != Some("Done") || took.is_none_or(|t| t > 80) {
+                late.push((place, off, from == one, took, how, w.nearest));
+            }
+        }
+    }
+    assert!(late.is_empty(), "{late:#?}");
+}
+
+/// TRIAL ONLY, never merged: many walks among bodies that stand still, the same with either form: how each ends.
+/// L2SEED: the seed (0: the reader's 750 of 21 Dec). L2PLACE: 1 for the walk that takes a place in a shape. L2ONE:
+/// `case:n` prints that walk's path.
+#[test]
+fn trial_walks_among_still_bodies() {
+    const M: i64 = 1_000_000;
+    let env = |k: &str| std::env::var(k).ok();
+    let extra: u64 = env("L2SEED").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let place = env("L2PLACE").as_deref() == Some("1");
+    let one = env("L2ONE");
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64 ^ extra.wrapping_mul(0x2545_f491_4f6c_dd1d);
+    let mut any = |lo: i64, hi: i64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        lo + (seed % ((hi - lo) as u64)) as i64
+    };
+    for case in ["corner", "goal", "strip"] {
+        for n in 0..250 {
+            let (t, nodes) = town();
+            let ground = nodes["ground"];
+            let at = by_the_house(&t, &nodes);
+            let open = |x: i64, z: i64| Vec3::new(-35 * M + x, 0, 30 * M + z);
+            let (from, to, count) = match case {
+                "corner" => {
+                    let (a, b) = (at(11 * M, 0), at(2 * M, 9 * M));
+                    let k = any(1, 7);
+                    if n % 2 == 0 { (a, b, k) } else { (b, a, k) }
+                }
+                "goal" => (open(-5 * M, 0), open(0, 0), any(3, 13)),
+                _ => (open(-5 * M, 0), open(5 * M, 0), any(4, 15)),
+            };
+            let mut still: Vec<Vec3> = Vec::new();
+            let mut tries = 0;
+            while (still.len() as i64) < count && tries < 400 {
+                tries += 1;
+                let p = match case {
+                    "corner" => {
+                        let (x, z) = (any(7 * M, 10 * M), any(5 * M, 8 * M));
+                        if x < 8_300_000 && z < 6_300_000 {
+                            continue;
+                        }
+                        at(x, z)
+                    }
+                    "goal" => open(any(-1_600_000, 1_600_000), any(-1_600_000, 1_600_000)),
+                    _ => open(any(-1_500_000, 1_500_000), any(-1_800_000, 1_800_000)),
+                };
+                if still.iter().all(|q| common::dist(*q, p) >= 560_000)
+                    && t.surfaces[&ground]
+                        .place(
+                            id(90),
+                            Frame {
+                                node: ground,
+                                slot: None,
+                            },
+                            p,
+                            Quat::IDENTITY,
+                        )
+                        .is_ok()
+                {
+                    still.push(p);
+                }
+            }
+            if one.as_ref().is_some_and(|o| *o != format!("{case}:{n}")) {
+                continue;
+            }
+            let mut w = Walk::new(t);
+            for (k, p) in still.iter().enumerate() {
+                w.stand(id(2 + k as u64), ground, *p);
+                if one.is_some() {
+                    println!("BODY {} {} {}", k + 2, p.x / 1000, p.z / 1000);
+                }
+            }
+            walk_as(&mut w, place, ground, from, to);
+            let mut ticks = 0;
+            while !w.runner.runs.is_empty() && ticks < 700 {
+                w.tick();
+                ticks += 1;
+                if one.is_some() {
+                    let p = w.runner.controller.body(id(1)).unwrap().pose.position;
+                    println!("AT {ticks} {} {}", p.x / 1000, p.z / 1000);
+                }
+            }
+            let p = w.runner.controller.body(id(1)).unwrap().pose.position;
+            let how = w
+                .ended()
+                .get(&id(1))
+                .map_or("going".to_owned(), |e| e.1.replace(' ', ""));
+            let short = (w.runner.fields.get(&id(1)))
+                .is_some_and(|f| f.contains_key(&replica::host::F_SHORT));
+            println!(
+                "W {} {case} {n} {how} {short} {ticks} {} {}",
+                still.len(),
+                common::dist(p, to) / 1000,
+                w.nearest / 1000
+            );
+        }
+    }
 }
