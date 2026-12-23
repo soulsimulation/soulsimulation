@@ -1143,8 +1143,8 @@ impl Ladder {
     /// aims at on its way to its leg's end. That is the line it has, or, while it steps round somebody or its legs are
     /// asked for again, the last one the ladder watched. `None` unless the walk has made no progress for [`REROUTE`] (one
     /// that walks freely is in nobody's hands), while it waits for a link taken in turns or is held at one's end (what
-    /// it waits for is over there), with no line, and where the ground no longer lets it walk that line straight (a wall
-    /// put up since). No route is searched.
+    /// it waits for is over there), and with no line. One the ground keeps it from walking up to (a wall put up since,
+    /// between the two) is left out. No route is searched.
     pub fn closers(&self, runner: &Runner, town: &Town, who: Id) -> Option<Vec<(Id, i64, bool)>> {
         let c = self.clocks.get(&who).filter(|c| c.idle >= REROUTE)?;
         let on = &runner.controller;
@@ -1160,8 +1160,15 @@ impl Ladder {
             .filter(|&(n, _, to)| n == node && to == Some(end))
             .map(|(_, aim, _)| aim)
             .or(c.aim)?;
-        town.walks_straight(body, Vec3::new(aim[0], p.y, aim[1]))
-            .then(|| crate::walk::stall::closers(on, who, node, [p.x, p.z], aim))
+        let mut by = crate::walk::stall::closers(on, who, node, [p.x, p.z], aim);
+        // Up to it is nearer than both bodies' radii: with a wall between them they stand farther apart than that.
+        let radius = |b: Id| size_of(runner, b).radius_mm() * 1000;
+        by.retain(|&(id, _, _)| {
+            on.body(id).is_some_and(|b| {
+                town.walks_within(body, b.pose.position, radius(who) + radius(id) - 1)
+            })
+        });
+        Some(by)
     }
 
     /// The leg `who` walks as the ladder keeps it: its index in the route and the leg.

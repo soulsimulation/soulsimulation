@@ -1211,48 +1211,48 @@ fn i9251_with_no_clear_ground_beyond_the_stair_the_order_ends_by_name() {
     assert!(last <= 25_000_000, "it ends at {last} us");
 }
 
-/// #9344: who closes a walk's way is said only of a walk that has stood still for 3 s on a line it could still walk. A
+/// #9344: who closes a walk's way is said only of a walk that has stood still for 3 s, and of nobody behind a wall. A
 /// body stays in the 0.9 m corridor upstairs before a walker's goal: it is named once the walker has made no progress
-/// that long, never before; with a wall put up between the two it is not. One who walks ahead on the same line, all the
-/// way within a metre, is never named.
+/// that long, never before; one with a wall put up before it is not. One who walks ahead on the same line, within a
+/// metre, is never named.
 #[test]
 fn i9344_a_body_closes_the_way_only_of_a_walk_that_stands_still_before_it() {
     let (mut s, n) = Scene::new("a body stays in the corridor");
     let f1 = n["building/floor-1"];
-    s.still(200, f1, v(1_500_000, 0));
+    let stays = v(600_000, 0);
+    s.still(200, f1, stays);
     s.c.stay(id(200));
     s.walker(1, f1, v(-1_000_000, 0), f1, v(3_400_000, 0));
     let (mut near, mut named) = (None, None);
     while s.c.now < LIMIT && named.is_none() {
         s.l.step(&mut s.c, &mut s.t).expect("a tick");
-        let p = body_of(&s, id(1)).pose.position;
-        if dist(p, v(1_500_000, 0)) < 1_000_000 {
+        if dist(body_of(&s, id(1)).pose.position, stays) < 1_000_000 {
             near.get_or_insert(s.c.now);
         }
         named = s.l.closers(&s.c, &s.t, id(1)).map(|by| (s.c.now, by));
     }
+    println!("#9344 in the corridor: near at {near:?} us, named {named:?}");
     let (at, by) = named.expect("named before its walk ends");
     let near = near.expect("it comes near the body");
-    println!(
-        "#9344 in the corridor: near at {} ms, named at {} ms: {by:?}",
-        near / 1000,
-        at / 1000
-    );
     assert_eq!(by.iter().map(|b| b.0).collect::<Vec<_>>(), [id(200)]);
     assert!(at - near >= 2_000_000, "never of a walk that still gains");
-    // A wall across the corridor between the two, the walk's line as it was.
+    // Another stands there in its place, 0.7 m from the walker, with no wall between the two and then with one.
     let p = body_of(&s, id(1)).pose.position;
-    let mid = (p.x + 1_500_000) / 2;
+    assert!(s.c.controller.remove(id(200)));
+    s.still(202, f1, v(p.x + 700_000, 0));
+    let by = s.l.closers(&s.c, &s.t, id(1)).expect("it stands still");
+    assert_eq!(by.iter().map(|b| b.0).collect::<Vec<_>>(), [id(202)]);
+    let mid = p.x + 350_000;
     let patch = rebuilt(
         &s.t,
         f1,
-        &[solid(mid - 20_000, -450_000, mid + 20_000, 450_000)],
+        &[solid(mid - 10_000, -450_000, mid + 10_000, 450_000)],
     );
     s.t.surfaces.insert(f1, Surface::new(f1, patch.pieces));
     assert_eq!(
         s.l.closers(&s.c, &s.t, id(1)),
-        None,
-        "nobody behind or before a wall is blamed for it"
+        Some(Vec::new()),
+        "nobody behind a wall is blamed"
     );
 
     let (mut s, n) = Scene::new("one walks ahead");

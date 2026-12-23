@@ -754,7 +754,7 @@ fn i9344_a_walk_cut_short_while_it_walks_blames_nobody() {
     let inside = Vec3::new(sofa_at().x + 1_900_000, 0, sofa_at().z);
     for (says, stand, limit, ahead) in [
         ("one stands ahead", &[700][..], 900_000, false),
-        ("one walks ahead", &[1_150][..], 1_500_000, true),
+        ("one walks ahead", &[1_700][..], 1_500_000, true),
     ] {
         for hidden in [0, 1] {
             let l = Layout {
@@ -768,7 +768,7 @@ fn i9344_a_walk_cut_short_while_it_walks_blames_nobody() {
             let run = lockstep_on(world_as(&l), pen_as_set);
             let first = standers(&l)[0].0;
             let on = ahead.then(|| {
-                let to = Vec3::new(sofa_at().x + 1_000_000, 0, sofa_at().z + 1_000_000);
+                let to = Vec3::new(sofa_at().x + 1_300_000, 0, sofa_at().z);
                 arrive(
                     &run,
                     1,
@@ -783,10 +783,10 @@ fn i9344_a_walk_cut_short_while_it_walks_blames_nobody() {
             let at = stood(&run.store);
             run.stop();
             drop(on);
-            let far = apart(
-                at[&w1()],
-                at.get(&first).copied().unwrap_or(standers(&l)[0].1),
-            );
+            let was = standers(&l)[0].1;
+            let one = at.get(&first).copied().unwrap_or(was);
+            assert_eq!(apart(one, was) > 1_000_000, ahead, "{says}");
+            let far = apart(at[&w1()], one);
             println!("#9344: {says}, hidden {hidden}: {how:?}, {far} um from it: {words}");
             assert_eq!(how, Err(answers::TIMED_OUT.to_owned()), "{says}: {words}");
             assert!(far < 1_000_000, "{says}: within a metre: {far}");
