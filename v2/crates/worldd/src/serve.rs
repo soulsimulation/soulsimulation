@@ -5233,6 +5233,11 @@ fn serve(args: &[String]) -> R<()> {
     println!("{backup}");
     cfg.synced = Some(tx);
     cfg.synced_to = Some(Arc::clone(&synced_to));
+    // #9464: the load the run before ended itself on, if it did: this start leaves it held.
+    cfg.build = build_id();
+    cfg.note = worldd::stalled::read(&dir);
+    let work = cfg.work.clone();
+    let mut noted = Some(dir.clone());
     // A failed log or text store ends the process by name; the unit restarts the world from its log (#4134).
     cfg.halted = Some(answers::exit_on_halt());
     // E6's day, night and weather on the world's calendar in its own zone, written at the first tick of a world whose
@@ -5488,6 +5493,7 @@ fn serve(args: &[String]) -> R<()> {
             world.clock_end.clone(),
             world.real,
             crate::watchdog::LIMIT_MS,
+            (dir.clone(), build_id(), work),
         );
     }
     let views_dir = views.clone();
@@ -5536,6 +5542,10 @@ fn serve(args: &[String]) -> R<()> {
                     hand(s);
                 }
                 if to != i64::MIN {
+                    // The first tick is on the disk, and with it what the note said (#9464).
+                    if let Some(dir) = noted.take() {
+                        worldd::stalled::remove(&dir);
+                    }
                     stream_handed.handed_to(to);
                 }
             }

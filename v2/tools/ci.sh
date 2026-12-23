@@ -94,7 +94,7 @@ step no-dead-paths node tools/ci/no-dead-paths.mjs
 # runs: the library, the binary, every file in tests/ (found by name, so a new one runs in the worldd leg with no edit
 # here) and the doc tests. A file moves to a list by its time in the worldd job's log (`finished in`).
 WORLDD_LONG=(carry_served serve acts moves restart_crew_walk)
-WORLDD_SLOW=(setdown stage_restart moved_places landing_stranger walk_to_moved_thing walk_map)
+WORLDD_SLOW=(setdown stage_restart moved_places landing_stranger walk_to_moved_thing walk_map restart_owed)
 # The rest's doc tests run first, in their own cargo run (#6795): a test that builds a binary into this target folder
 # (`cargo build -p worldd`, with another package set) rebuilds replica's rlib, which is a cdylib too and so has no hash
 # in its file name; the doc tests of the same cargo run, after it, would then be handed that rlib and fail
