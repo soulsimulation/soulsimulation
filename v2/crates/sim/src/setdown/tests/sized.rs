@@ -83,12 +83,6 @@ fn apart(a: Vec3, b: Vec3) -> [i64; 2] {
     [(a.x - b.x).abs(), (a.z - b.z).abs()]
 }
 
-/// Whether two cups, turned alike by quarters, stand clear of each other.
-fn clear(a: Vec3, b: Vec3) -> bool {
-    let [x, z] = apart(a, b);
-    x >= 130_000 || z >= 130_000 || (x >= 90_000 && z >= 90_000)
-}
-
 /// Cups set on one table one after the other stand beside one another, each wholly on the top; before, every one stood
 /// on the first one's spot. The first stands in the middle as it did.
 #[test]
