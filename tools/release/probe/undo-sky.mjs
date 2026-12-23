@@ -26,25 +26,25 @@ try {
   for (let i = 0; i < 240 && !nodes.length; i++) { nodes = (await god('describe')).nodes ?? []; if (!nodes.length) await wait(500); }
   const ground = nodes.find((n) => /:ground$/.test(n.kind)), place = nodes.find((n) => /:place$/.test(n.kind)), root = nodes.find((n) => !n.in?.length && n.id !== ground?.id) ?? nodes[0];
   say('nodes', nodes.length, 'ground', ground?.id ?? null, 'a place', place?.name ?? place?.id ?? null, 'root', root?.id ?? null, root?.kind ?? null);
-  const sky = async () => { const r = await god('describe', String(root.id)); return JSON.stringify(r).slice(0, 1500); };
+  const sky = async () => { const r = await god('describe', String(root.id)); return JSON.stringify(r).slice(0, 2600); };
   say('the world node, as described:', await sky());
   // a control: an undo on the world's node before any timer has fired
   await run('sky', '--palette', 'dawn');
   await run('undo');
   // the edits, oldest first
   await run('time', '18:00');
-  const storm = await run('weather', '--kind', 'storm', '--minutes', '5');
+  const first = await run('arrival', '--clear'); const storm = await run('weather', '--kind', 'storm', '--minutes', '5');
   await run('sky', '--palette', 'dusk');
-  await run('arrival', String(place?.id));
-  await run('history');
+  const no = await run('arrival', 'none-such'), named = /ground\): (.*)$/.exec(no.detail ?? '')?.[1]?.split(', ').at(-1);
+  await run('arrival', String(named));
   const until = Date.now() + 330_000;
   say('waiting for the storm to end');
   while (Date.now() < until) await wait(5000);
   say('the world node now:', await sky());
   let refused = 0;
-  for (let i = 0; i < 8 && refused < 2; i++) { const a = await run('undo'); if (!a.ok) refused++; else refused = 0; if (a.code === 'undo.nothing') break; }
-  await run('history');
-  say('ROWS', { storm: storm.ok });
+  for (let i = 0; i < 9 && refused < 2; i++) { const a = await run('undo'); if (!a.ok) refused++; else refused = 0; if (a.code === 'undo.nothing') break; }
+  say('the world node at the end:', await sky());
+  say('ROWS', { storm: storm.ok, first: first.ok });
 } catch (e) { say('PROBE FAILED', String(e?.stack ?? e).slice(0, 1500)); process.exitCode = 1; }
 finally { await god.quit(); await stopWorld(world); }
 try { say('worldd says:\n', readFileSync(join(dir, 'world/logs/worldd.log'), 'utf8').split('\n').slice(-15).join('\n')); } catch {}

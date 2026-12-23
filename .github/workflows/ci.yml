@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: trial, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { path: engine, ref: fe87c6a1e00f42ade07c8cb2b28a9d7d4ed4d48c, fetch-depth: 50, persist-credentials: false }
+        with: { path: engine, ref: 1f5ab89d8e0b45b0123cb1aa75111b8ff4f6f47e, fetch-depth: 50, persist-credentials: false }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { package_json_file: engine/package.json }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -34,7 +34,7 @@ jobs:
           mkdir -p kit && gh release download "kit-$KIT" --repo "$GITHUB_REPOSITORY" --pattern 'souls-kit-*' --dir kit
           (cd kit && echo "$(cut -d' ' -f1 "souls-kit-$KIT.sha256")  souls-kit-$KIT.tar.gz" | sha256sum -c - && tar -xzf "souls-kit-$KIT.tar.gz")
           ls kit/bin/linux-x64
-      - name: worldd of main, in the released one's place
+      - name: worldd of the branch, in the released one's place
         working-directory: engine/v2
         run: |
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
@@ -47,3 +47,43 @@ jobs:
         run: |
           export V2_BIN="$PWD/kit/bin/linux-x64" V2_REPLICA_PKG="$PWD/kit/lib"
           node trial/tools/release/probe/undo-sky.mjs --checkout engine --dir engine/.local/undo
+  tests:
+    if: github.ref == 'refs/heads/trial/undo-sky'
+    name: undo tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: engine, ref: 1f5ab89d8e0b45b0123cb1aa75111b8ff4f6f47e, fetch-depth: 50, persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { package_json_file: engine/package.json }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: The page's side
+        working-directory: engine
+        run: |
+          pnpm install --frozen-lockfile
+          (cd apps/web && node --test src/v2-engine/creator-socket.test.ts && pnpm exec tsc --noEmit -p .)
+      - name: The undo's tests, with the change and with each half of it taken out
+        working-directory: engine/v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --component clippy --no-self-update
+          f=crates/sim/src/edit/undo/mod.rs
+          out() { grep -E '^test .*(FAILED|i9771|a4_)|^test result|^error|panicked|undo.conflict' | cut -c1-260 || true; }
+          for name in now no-timers-left-out weather-always-refused; do
+            git checkout -q HEAD -- $f
+            case $name in
+              no-timers-left-out) sed -i '/root && SKY.iter()/d' $f ;;
+              weather-always-refused) sed -i 's/if \*which != WEATHER || holds {/if *which != WEATHER || holds || !b.sky.is_empty() {/' $f ;;
+            esac
+            test $name = now || ! git diff --quiet -- $f || { echo "$name: nothing changed"; exit 1; }
+            echo "THE CODE: $name"; git diff --stat -- $f
+            cargo test --locked -p sim --lib edit::undo 2>&1 | out
+            cargo test --locked -p worldd --lib -- i9771 a_creators_weather undo_twice_and_redo 2>&1 | out
+          done
+          git checkout -q HEAD -- $f
+          echo "THE CODE: now, all of replica and sim's edit tests, clippy"
+          cargo test --locked -p replica 2>&1 | out
+          cargo test --locked -p sim --lib edit:: 2>&1 | out
+          cargo clippy --locked -p replica -p sim -p worldd --all-targets -- -D warnings 2>&1 | tail -3
