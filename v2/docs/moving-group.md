@@ -204,7 +204,7 @@ done on a copy beside the clock, once a minute. As soon as that is quick the loa
 judged as ever, and the leave is done. One that never is keeps its last holder until another build starts, or until that
 Soul leaves the world. One load ends the world at most three times under one build (`stalled::MOST_ENDS`). A body that
 leaves the world is let go at once, its load left where it is (#7270). `health.json` counts such loads (`left_held`:
-`loads`, and `for_good` of them).
+`loads`, `for_good` of them, and `trials_late`: trials that have not come back in a minute).
 
 **Held up, not dropped (#5441).** A carrier's place is kept straight from its leader, with no route of its own, so one
 whose straight way meets a fixed box (the stand a frame was taken from, a post) is held against it while the leader walks

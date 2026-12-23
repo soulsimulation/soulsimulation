@@ -416,9 +416,20 @@ fn i9356_only_a_still_open_leave_can_begin_the_checked_rest() {
 /// not the restart's to set down) until its checked rest, and then the leave that waited is done.
 #[test]
 fn i9464_a_required_leave_waits_on_across_a_restart_and_is_done() {
+    required_leave_across_a_restart("member-beam-owed", false);
+}
+
+/// #9464: the same, the world having ended itself as it set that load down: the start leaves the load held, both hold it
+/// still, and the leave that waits has it worked out beside the clock, set down, and is done.
+#[test]
+fn i9464_a_required_leave_of_a_load_left_held_is_done() {
+    required_leave_across_a_restart("member-beam-left", true);
+}
+
+fn required_leave_across_a_restart(tag: &str, left: bool) {
     use super::super::member_wait::leave_wire;
     use worldd::engine::steps::pending_member_leave_answers;
-    let (mut y, parent, child, _, stock, _) = one_part("member-beam-owed", false);
+    let (mut y, parent, child, _, stock, _) = one_part(tag, false);
     y.ok(0, "part:take", child, Yard::part(stock), "stock taken");
     let limit = (world_tick(&y.w) + 4_000) * TICK_US;
     leave_wire(&mut y.hands[5], parent, limit, false);
@@ -433,7 +444,19 @@ fn i9464_a_required_leave_waits_on_across_a_restart_and_is_done() {
     drop(y._s);
     y.hands.clear();
     CLOCKS.lock().unwrap().remove(&y.w.dir);
-    y._s = super::member_part::restart_on_time(&y.w, tick);
+    if left {
+        let id = |id: Id| {
+            let scope = replica::encode::to_hex(&id.scope().0);
+            format!("{scope}-{}", id.counter())
+        };
+        let note = format!(
+            r#"{{"format":"souls/tick-stalled/1","build":"one","crew":"{}","load":"{}","at_unix_ms":7}}"#,
+            id(child),
+            id(stock)
+        );
+        std::fs::write(y.w.dir.join(worldd::stalled::FILE), note).unwrap();
+    }
+    y._s = super::member_part::restart_on_time_as(&y.w, tick, &[("WORLDD_BUILD", "one")]);
     y._s.line("listening ", 120);
     let w = &y.w;
     let end = Instant::now() + Duration::from_secs(60);
@@ -447,13 +470,39 @@ fn i9464_a_required_leave_waits_on_across_a_restart_and_is_done() {
         pass(w, Duration::from_millis(50));
     }
     assert_eq!(where_is(w, stock).0, Some(w.ground));
-    let copy = served_copy(w).0;
-    let by_restart = copy
-        .tree()
-        .handle(child)
-        .and_then(|h| copy.tree().node(h))
-        .is_some_and(|n| n.fields().contains_key(&sim::activity::carry::F_SET_DOWN));
-    assert!(!by_restart, "by its own rest, not as the restart's");
+    // What the crew's node was ever told in field `of`, but for its clearing.
+    let told = |of: u64| -> Vec<Value> {
+        logged(w)
+            .iter()
+            .flat_map(|p| &p.effects)
+            .filter_map(|e| match &e.body {
+                replica::effects::Body::Changes(cs) => Some(cs),
+                _ => None,
+            })
+            .flatten()
+            .filter_map(|c| match &c.change {
+                replica::effects::Change::Set {
+                    node, field, to, ..
+                } if (*node, *field) == (child, of) => Some(to.clone()),
+                _ => None,
+            })
+            .filter(|to| *to != Value::Array(vec![]))
+            .collect()
+    };
+    let tried: Vec<_> = told(sim::activity::carry::F_LEFT_HELD)
+        .iter()
+        .filter_map(worldd::stalled::Left::read)
+        .filter(|l| l.load.is_some())
+        .map(|l| l.tried)
+        .collect();
+    use worldd::stalled::Tried;
+    let (steps, down) = match left {
+        true => (vec![Tried::No, Tried::Fits], 1),
+        false => (vec![], 0),
+    };
+    assert_eq!(tried, steps, "left held, then seen to be quick");
+    let by_restart = told(sim::activity::carry::F_SET_DOWN).len();
+    assert_eq!(by_restart, down, "as the restart's, or by its own rest");
     while kept(w) > 0 || tree_members(w, parent) != Some(1) {
         assert!(Instant::now() < end, "the leave is done");
         pass(w, Duration::from_millis(50));
