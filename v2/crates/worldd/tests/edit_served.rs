@@ -14481,6 +14481,19 @@ fn checkpoint_holds(dir: &Path, nodes: &[Id]) {
     }
 }
 
+/// The world of `dir` keeps its history in its store, within 60 s.
+fn archives(dir: &Path) {
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let health = std::fs::read_to_string(dir.join("health.json")).unwrap_or_default();
+        if health.contains(r#""archive":{"state":"current""#) {
+            return;
+        }
+        assert!(Instant::now() < end, "no history kept: {health}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 /// #9805: a fork of a world whose creator defined kinds of its own (two revisions of one with a thing of each, another
 /// with nothing placed) starts, and so does a fork of that fork. Its header pins what its parent's pins, so `boot`, copied
 /// as it is, still names it, and the kinds stay the creator's: there as they were, to be placed again, and with their
@@ -14607,8 +14620,13 @@ fn a_fork_of_a_world_with_its_creators_own_kinds_starts_and_holds_them() {
             ..w
         };
         println!("fork {round} pins {:?}", header(&w.dir).kinds);
+        // With a store, where its first start publishes the checkpoint it was made with (`archive::Base::initial_fork`).
+        let bucket = d.join(format!("store{round}"));
+        record(&bucket, &w, c);
+        let store = format!("folder:{}", bucket.display());
         for start in 0..2 {
-            let s = serve_args(&w, &d.join("s"), None, &["--checkpoint-every", "1"], &[]);
+            let args = ["--checkpoint-every", "1"];
+            let s = serve_args(&w, &d.join("s"), Some(&store), &args, &[]);
             s.line("listening ", 300);
             let is: Vec<_> = placed.iter().map(|n| fork_node(&w.dir, *n)).collect();
             assert_eq!(is[..was.len()], was, "the things placed before the fork");
@@ -14623,6 +14641,7 @@ fn a_fork_of_a_world_with_its_creators_own_kinds_starts_and_holds_them() {
                 placed.push(got.names[&1]);
             }
             checkpoint_holds(&w.dir, &placed);
+            archives(&w.dir);
         }
         assert_eq!(
             header(&w.dir).kinds,
