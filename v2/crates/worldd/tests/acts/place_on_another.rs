@@ -2063,7 +2063,9 @@ fn asked_while_the_tray_goes(
     if let Some(went) = went {
         let f = went.try_iter().find(|f| answers::progress_of(f).is_none());
         let f = f.expect("the tray's own act ends");
-        answer_in(&f).1.unwrap_or_else(|e| panic!("{goes:?}: {e}: {}", detail_in(&f)));
+        answer_in(&f)
+            .1
+            .unwrap_or_else(|e| panic!("{goes:?}: {e}: {}", detail_in(&f)));
     }
     w.run.stop();
     told.expect("the act ends")
@@ -2105,7 +2107,10 @@ fn i3915_a_thing_shown_to_one_soul_alone_is_not_there_for_another() {
         let mut w = Laid::from(made, Mem::with(Vec::new()));
         let got = w.one(1, 400, who, "test:take", tag, none());
         w.run.stop();
-        println!("#3915 {} takes it: {got:?}", replica::world_model::show(who));
+        println!(
+            "#3915 {} takes it: {got:?}",
+            replica::world_model::show(who)
+        );
         assert_eq!(got, then);
     }
 }

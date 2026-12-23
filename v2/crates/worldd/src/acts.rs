@@ -3247,9 +3247,7 @@ impl Reach for Sight<'_> {
         let mut up = self.tree.node(self.tree.handle(thing)?)?.parent();
         while let Some(p) = up {
             let n = self.tree.node(self.tree.handle(p)?)?;
-            if entry_in(self.kinds, self.tree, &n)
-                .is_some_and(|e| Closed::closes(&e))
-            {
+            if entry_in(self.kinds, self.tree, &n).is_some_and(|e| Closed::closes(&e)) {
                 return None;
             }
             up = n.parent();
@@ -7294,7 +7292,15 @@ impl Acts {
                     if let Some(skills::form_runner::Arg::Slot(on, s)) = all.get(key) {
                         // Refused by the names the form runner's commit gives (`Forms::other_slots`, E14), here
                         // before the needs read the slot: a body, a thing private to another, an undeclared slot.
-                        if let Some(e) = other_refused(tree, Entries::of(&self.kinds, &self.closed), b, body, key, *on, *s) {
+                        if let Some(e) = other_refused(
+                            tree,
+                            Entries::of(&self.kinds, &self.closed),
+                            b,
+                            body,
+                            key,
+                            *on,
+                            *s,
+                        ) {
                             other = Some(e);
                         } else if let Some(e) = put_there(f, key, *node, &all).and_then(|t| {
                             named_refused(tree, &self.kinds, self.forms.rules(), key, t, *on, *s)
@@ -7806,8 +7812,16 @@ impl Acts {
                         && matches!(all.get(into), Some(skills::form_runner::Arg::Name(_)))
                         && walks_to(f, into)
                         && !needs_in_hand(f, key)
-                        && put_needs(tree, &self.closed, f, into, (*node, Some(*node)), body, &all)
-                            .contains(t)
+                        && put_needs(
+                            tree,
+                            &self.closed,
+                            f,
+                            into,
+                            (*node, Some(*node)),
+                            body,
+                            &all,
+                        )
+                        .contains(t)
                     {
                         selected.push((key.clone(), *t));
                     }

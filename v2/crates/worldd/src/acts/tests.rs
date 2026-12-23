@@ -5320,7 +5320,11 @@ fn a_thing_shown_to_one_soul_is_named_by_it_alone() {
     let select = takes.and_then(|t| t.get("select")).unwrap();
     let ask = |who: Id| {
         let args = BTreeMap::from([("x".to_owned(), skills::form_runner::Arg::Node(thing))]);
-        let world = (&tree, Entries::of(&Json::Null, closed_of(&Json::Null)), &[][..]);
+        let world = (
+            &tree,
+            Entries::of(&Json::Null, closed_of(&Json::Null)),
+            &[][..],
+        );
         named_right(
             world,
             &entry,

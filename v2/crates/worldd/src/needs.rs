@@ -3824,9 +3824,7 @@ mod tests {
         let read = Entries::of(entries, &closed);
         let r = match asking {
             Asking::Taken => check(tree, None, read, out, by, on, entry, form, &args, 0),
-            Asking::Arrived => still(
-                tree, None, read, out, by, on, entry, form, &args, &empty, 0,
-            ),
+            Asking::Arrived => still(tree, None, read, out, by, on, entry, form, &args, &empty, 0),
             Asking::Lands => {
                 let world = (tree, None, read, out, Some(&others));
                 landing(world, by, on, (entry, form, &args), 0)
@@ -4049,25 +4047,19 @@ mod tests {
             )
             .expect("the world");
             draft.audiences.insert(its, BTreeSet::from([its]));
-            draft.nodes.iter_mut().find(|n| n.id == id(7)).unwrap().audience = Audience::Of(its);
+            draft
+                .nodes
+                .iter_mut()
+                .find(|n| n.id == id(7))
+                .unwrap()
+                .audience = Audience::Of(its);
             Tree::load(&draft).expect("loads").0
         };
         let tree = world(false);
         let asked = |node: Id, form: &str| {
             let none = Args::new();
-            let r = check(
-                &tree,
-                None,
-                read,
-                &[],
-                other,
-                node,
-                &sign,
-                form,
-                &none,
-                0,
-            )
-            .map_err(|t| (t.refusal.name, t.refusal.detail));
+            let r = check(&tree, None, read, &[], other, node, &sign, form, &none, 0)
+                .map_err(|t| (t.refusal.name, t.refusal.detail));
             println!("#9211 {node:?} {form}: {r:?}");
             r
         };
@@ -4107,9 +4099,24 @@ mod tests {
         // One shown to one Soul alone: as it asks and as it lands, to another it is not there, as one that never was, and
         // that Soul is told why a tie everyone sees does not lead to it.
         for (of, by, name, words) in [
-            (id(7), other, "thing-missing", crate::acts::gone_words(id(7))),
-            (id(99), other, "thing-missing", crate::acts::gone_words(id(99))),
-            (id(7), owner, "bad_input", "ask again with a thing everyone sees".to_owned()),
+            (
+                id(7),
+                other,
+                "thing-missing",
+                crate::acts::gone_words(id(7)),
+            ),
+            (
+                id(99),
+                other,
+                "thing-missing",
+                crate::acts::gone_words(id(99)),
+            ),
+            (
+                id(7),
+                owner,
+                "bad_input",
+                "ask again with a thing everyone sees".to_owned(),
+            ),
         ] {
             let args = Args::from([("source".to_owned(), Arg::Node(of))]);
             let on = id(2);

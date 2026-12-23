@@ -377,9 +377,9 @@ pub(crate) fn field_kept(
         return false;
     };
     let none = Closed::default();
-    kept_fields(kind, entry)
-        .get(&n)
-        .is_some_and(|rule| !soul.is_some_and(|s| in_audience(&Seen(&none, tree, &[]), id, rule, s)))
+    kept_fields(kind, entry).get(&n).is_some_and(|rule| {
+        !soul.is_some_and(|s| in_audience(&Seen(&none, tree, &[]), id, rule, s))
+    })
 }
 
 impl Closed {
@@ -534,8 +534,8 @@ impl Closed {
             return InView::Gone;
         }
         let up = || std::iter::successors(Some(id), |n| f.above(*n)).take(MOST_ABOVE);
-        let kept = !self.kinds.is_empty() && hides_from(&f, id, soul)
-            || !up().all(|n| f.given(n, soul));
+        let kept =
+            !self.kinds.is_empty() && hides_from(&f, id, soul) || !up().all(|n| f.given(n, soul));
         match kept && !up().any(|n| f.soul_of(n) == soul) {
             true => InView::Kept,
             false => InView::Shown,
@@ -1089,8 +1089,14 @@ impl Withhold {
         let (mut holding, keepers) = self.containers(tree, version);
         // And each thing in one that the asker put there: another can have put something on it since.
         if let Some(Actor::Soul(soul)) = asker {
-            let put = self.put_by.iter().filter(|(_, by)| by.values().any(|s| *s == soul));
-            holding.extend(put.map(|(n, _)| *n).filter(|n| !self.withheld(tree, asker, *n)));
+            let put = self
+                .put_by
+                .iter()
+                .filter(|(_, by)| by.values().any(|s| *s == soul));
+            holding.extend(
+                put.map(|(n, _)| *n)
+                    .filter(|n| !self.withheld(tree, asker, *n)),
+            );
         }
         for p in holding {
             let Some(ph) = tree.handle(p) else { continue };
@@ -2710,8 +2716,8 @@ mod tests {
         let (ones, twos_body, groups, held) = (id(21), id(22), id(23), id(24));
         let (later, in_later) = (id(31), id(32));
         let things = [
-            crate_, key, thing, inner, group, one, two, three, nobody, ones, twos_body, groups, held,
-            later, in_later,
+            crate_, key, thing, inner, group, one, two, three, nobody, ones, twos_body, groups,
+            held, later, in_later,
         ];
         let souls = [soul(1), soul(2), soul(3), nobody];
         // What is shown to one audience is written by an entry of that audience.
@@ -2749,34 +2755,62 @@ mod tests {
             shown_to(twos_body, two),
             shown_to(groups, group),
         ];
-        let made_and_filled = vec![
-            changes(
-                zone,
-                vec![
-                    make(later, BOX, pose(zone, None)),
-                    make(in_later, &plain_kind, pose(later, Some(1))),
-                    opener(52, [later, two]),
-                ],
-            ),
-        ];
+        let made_and_filled = vec![changes(
+            zone,
+            vec![
+                make(later, BOX, pose(zone, None)),
+                make(in_later, &plain_kind, pose(later, Some(1))),
+                opener(52, [later, two]),
+            ],
+        )];
         let h = &b.h.clone();
         let ticks = [
             ("all made", vec![everything]),
             ("things shown to one audience alone", private),
-            ("a thing put in", hand(h, id(60), thing, pose(crate_, Some(2)))),
+            (
+                "a thing put in",
+                hand(h, id(60), thing, pose(crate_, Some(2))),
+            ),
             ("the first looks in", at(crate_, opener(51, [crate_, one]))),
-            ("a closed one put in", hand(h, id(61), key, pose(crate_, Some(3)))),
-            ("the thing put in that", hand(h, id(62), thing, pose(key, Some(1)))),
-            ("the first owns that", at(key, link(id(53), OWNS, [key, soul(1)]))),
-            ("the second hides in it", hand(h, id(63), two, pose(key, Some(2)))),
-            ("and takes the thing", hand(h, id(64), thing, pose(two, Some(2)))),
+            (
+                "a closed one put in",
+                hand(h, id(61), key, pose(crate_, Some(3))),
+            ),
+            (
+                "the thing put in that",
+                hand(h, id(62), thing, pose(key, Some(1))),
+            ),
+            (
+                "the first owns that",
+                at(key, link(id(53), OWNS, [key, soul(1)])),
+            ),
+            (
+                "the second hides in it",
+                hand(h, id(63), two, pose(key, Some(2))),
+            ),
+            (
+                "and takes the thing",
+                hand(h, id(64), thing, pose(two, Some(2))),
+            ),
             ("one made, filled and looked into", made_and_filled),
-            ("the third joins the group", at(group, link(id(54), MEMBER, [group, soul(3)]))),
-            ("the first looks in no more", at(crate_, Change::Unlink { link: id(51) })),
-            ("the second steps out", hand(h, id(65), two, pose(zone, None))),
+            (
+                "the third joins the group",
+                at(group, link(id(54), MEMBER, [group, soul(3)])),
+            ),
+            (
+                "the first looks in no more",
+                at(crate_, Change::Unlink { link: id(51) }),
+            ),
+            (
+                "the second steps out",
+                hand(h, id(65), two, pose(zone, None)),
+            ),
             ("a thing is gone", at(inner, Change::Remove { node: inner })),
             ("a body is gone", at(two, Change::Remove { node: two })),
-            ("a container is gone with all in it", at(crate_, Change::Remove { node: crate_ })),
+            (
+                "a container is gone with all in it",
+                at(crate_, Change::Remove { node: crate_ }),
+            ),
         ];
         let mut said: BTreeMap<InView, usize> = BTreeMap::new();
         let mut changed = 0;
@@ -2821,16 +2855,30 @@ mod tests {
             let sees = |t: Id, n: u64| b.closed.sight((tree, &[]), t, soul(n));
             match tick {
                 "things shown to one audience alone" => {
-                    assert_eq!([1, 2, 3].map(|n| sees(ones, n) == InView::Shown), [true, false, false]);
-                    assert_eq!([1, 2, 3].map(|n| sees(twos_body, n) == InView::Shown), [false, true, false]);
+                    assert_eq!(
+                        [1, 2, 3].map(|n| sees(ones, n) == InView::Shown),
+                        [true, false, false]
+                    );
+                    assert_eq!(
+                        [1, 2, 3].map(|n| sees(twos_body, n) == InView::Shown),
+                        [false, true, false]
+                    );
                     assert_eq!([1, 2, 3].map(|n| sees(groups, n)), [InView::Kept; 3]);
                 }
                 "the first looks in" => {
-                    assert_eq!([1, 2, 3].map(|n| sees(thing, n) == InView::Shown), [true, false, false]);
+                    assert_eq!(
+                        [1, 2, 3].map(|n| sees(thing, n) == InView::Shown),
+                        [true, false, false]
+                    );
                 }
-                "the thing put in that" => assert_eq!(sees(thing, 1), InView::Kept, "both are asked"),
+                "the thing put in that" => {
+                    assert_eq!(sees(thing, 1), InView::Kept, "both are asked")
+                }
                 "and takes the thing" => {
-                    assert_eq!([1, 2, 3].map(|n| sees(thing, n) == InView::Shown), [true, true, false]);
+                    assert_eq!(
+                        [1, 2, 3].map(|n| sees(thing, n) == InView::Shown),
+                        [true, true, false]
+                    );
                 }
                 "the third joins the group" => assert_eq!(sees(groups, 3), InView::Shown),
                 _ => {}
@@ -2838,7 +2886,11 @@ mod tests {
         }
         println!("#3915: {said:?} pairs, {changed} changed by a tick's entries");
         assert!(said.len() == 3 && changed > 20);
-        assert_eq!(b.closed.sight((&b.tree, &[]), id(999), soul(1)), InView::Gone, "one that never was");
+        assert_eq!(
+            b.closed.sight((&b.tree, &[]), id(999), soul(1)),
+            InView::Gone,
+            "one that never was"
+        );
     }
 
     #[test]

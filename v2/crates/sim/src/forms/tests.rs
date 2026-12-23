@@ -6299,19 +6299,30 @@ fn i3915_a_sit_ends_when_what_was_named_goes_out_of_sight_before_the_body_is_in_
             b.tick();
         }
         let held = b.slots.as_ref().and_then(|s| s.held_by(body));
-        assert_eq!(held.is_some(), when != "before", "{when}: its place is kept for it");
+        assert_eq!(
+            held.is_some(),
+            when != "before",
+            "{when}: its place is kept for it"
+        );
         b.snap.lost = Some(chair);
         b.run(30_000_000);
         let [e] = b.forms.ended.as_slice() else {
             panic!("{when}: {:?}", b.forms.ended)
         };
         let held = b.slots.as_ref().and_then(|s| s.held_by(body));
-        println!("#3915 {when}, named {named}: {:?} {:?}, on {held:?}", e.how, e.why);
+        println!(
+            "#3915 {when}, named {named}: {:?} {:?}, on {held:?}",
+            e.how, e.why
+        );
         assert_eq!(e.how.as_str(), how, "{when}, named {named}");
         assert_eq!(held, seated.then_some(chair), "{when}, named {named}");
         if !seated {
             let now = b.c.body(body).expect("a body").pose;
-            assert_eq!((now.frame, now.support), (from.frame, from.support), "{when}: it stands");
+            assert_eq!(
+                (now.frame, now.support),
+                (from.frame, from.support),
+                "{when}: it stands"
+            );
         }
         b.clean();
     }
