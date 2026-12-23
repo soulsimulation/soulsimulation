@@ -54,7 +54,7 @@
 use super::water::Water;
 use super::{Leg, Mark, World, node_of};
 use crate::controller::{Controller, LANDING_ROOM, Track};
-use crate::ground::open::Index;
+use crate::ground::open::{Beside, Index};
 use crate::ground::scene::{FLOOR, xform_to};
 use crate::ground::{
     HUMAN_RADIUS, Meet, OpenGround, Piece, Terrain, Versions, changed, exits, grounds,
@@ -1789,7 +1789,10 @@ impl Town {
         grounds(base, &ids, &mut touched);
         let kids = basis.index.children(base, &ids);
         // How far what holds the change may reach, as it was and as it is (#9451).
-        let mut fills = basis.index.fills(base, &ids);
+        let mut beside = Beside {
+            fills: basis.index.fills(base, &ids),
+            only: false,
+        };
         let parent = |t: &Tree, n: Id| t.handle(n).and_then(|h| t.node(h)).and_then(|n| n.parent());
         let parents: BTreeMap<Id, Id> = touched
             .iter()
@@ -1800,15 +1803,14 @@ impl Town {
         grounds(base, &ids, &mut touched);
         ways = ways || part_ways(base);
         // A change on one thing's floor may cut back the treads of the floor beside it, which are the open ground's.
+        beside.fills.extend(basis.index.fills(base, &ids));
         if !ways && !touched.contains(&ground) {
-            fills.extend(basis.index.fills(base, &ids));
             let mut of = basis.index.children(base, &ids);
             of.extend(kids.iter().copied());
-            if basis.index.seen_beside(base, &of, &fills) {
+            beside.only = basis.index.seen_beside(base, &of, &beside.fills);
+            if beside.only {
                 touched.insert(ground);
             }
-        } else {
-            fills.extend(basis.index.fills(base, &ids));
         }
         let mut versions = versions.clone();
         versions.bump(&touched);
@@ -1836,7 +1838,7 @@ impl Town {
                 let r = match things {
                     Some(things) => Town::recut(
                         &kids,
-                        &fills,
+                        &beside,
                         base,
                         &cut_ids,
                         terrain,
@@ -1991,7 +1993,7 @@ impl Town {
     #[allow(clippy::too_many_arguments)]
     fn recut(
         before: &BTreeSet<Id>,
-        fills: &[[i64; 4]],
+        beside: &Beside,
         after: &Tree,
         ids: &[Id],
         terrain: bool,
@@ -2014,7 +2016,7 @@ impl Town {
         };
         let r = basis.index.recut(
             before,
-            fills,
+            beside,
             after,
             ids,
             basis.size.radius_mm(),
