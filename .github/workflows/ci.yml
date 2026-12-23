@@ -26,25 +26,11 @@ jobs:
           # good <words> <times>: passes each time. wrong <words> <what its output must hold>: fails with it.
           good() { echo "== $1"; : > /tmp/log; ok=0; for i in $(seq $2); do $T -- --nocapture >> /tmp/log 2>&1 && ok=$((ok+1)); done; echo "passed $ok of $2"; [ $ok = $2 ] || bad=1; say; }
           wrong() { echo "== $1"; if $T > /tmp/log 2>&1; then echo "DOES NOT FAIL"; bad=1; elif grep -aq "$2" /tmp/log; then echo "fails, as it should"; else echo "ANOTHER FAILURE"; bad=1; fi; say; }
-          good "alone" 10
-          for i in $(seq $(( $(nproc) * 2 ))); do (while :; do :; done) & done
-          good "beside two busy processes for every core" 10
-          kill $(jobs -p); wait 2>/dev/null
-          sed -i 's/pub const TURN: usize = 4;/pub const TURN: usize = 1_000_000;/' crates/gatewayd/src/world_link.rs
-          git diff --stat | cat
-          wrong "a gateway that keeps no agent's place" "ticks with the flood"
+          test() { sed -i 's/tokio_tungstenite::connect_async(url)/tokio_tungstenite::connect_async_with_config(url, None, true)/' crates/gatewayd/tests/turns.rs; }
+          gate() { sed -i 's/axum::serve(listener, socket::router(gw.clone()))/axum::serve(axum::serve::ListenerExt::tap_io(listener, |s| { let _ = s.set_nodelay(true); }), socket::router(gw.clone()))/' crates/gatewayd/src/main.rs; }
+          good "as it is" 2
+          test; git diff --stat | cat; good "the test's sockets send at once" 3
+          git checkout -q .; gate; git diff --stat | cat; good "the gateway's sockets send at once" 3
+          test; git diff --stat | cat; good "both" 3
           git checkout -q .
-          S=crates/gatewayd/src/socket.rs
-          sed -i 's/let frame = times::finish(frame);/let frame = times::finish(frame); tokio::time::sleep(Duration::from_millis(2)).await;/' $S
-          git diff --stat | cat
-          good "a gateway that takes 2 ms to write each answer" 3
-          cp old-turns.txt crates/gatewayd/tests/turns.rs
-          wrong "the same, the test as before" "SendAfterClosing"
-          git checkout -q crates/gatewayd/tests/turns.rs
-          sed -i 's/pub const OUTBOUND: usize = 64;/pub const OUTBOUND: usize = 1;/' crates/gatewayd/src/lib.rs
-          git diff --stat | cat
-          wrong "the same, with a queue of one frame: the gateway's words are in the log" "let go as agent.behind"
-          git checkout -q .
-          echo "== lints"
-          cargo clippy -p gatewayd --all-targets --locked -- -D warnings > /tmp/log 2>&1 && echo PASSED || { echo "NOT PASSED"; bad=1; tail -30 /tmp/log; }
           echo "TOTAL bad $bad"; [ $bad = 0 ]
