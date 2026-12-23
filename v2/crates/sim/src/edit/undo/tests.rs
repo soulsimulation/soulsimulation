@@ -874,11 +874,10 @@ fn i9771_a_creators_weather_that_comes_back_comes_back_whole() {
         let node = Ref::Node(w.root);
         let end = (F_WEATHER_UNTIL, Value::Uint(until));
         let all = facts([kind, cloud, rain, wind, until]);
-        let ops = all.into_iter().chain([end]).map(|(field, to)| Op::Set {
-            node: node.clone(),
-            field,
-            to,
-        });
+        let ops = all
+            .into_iter()
+            .chain([end])
+            .map(|(field, to)| Op::Set { node, field, to });
         w.edit(ops.collect(), None);
     };
     let start = || {
