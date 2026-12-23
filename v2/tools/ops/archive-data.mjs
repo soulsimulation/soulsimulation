@@ -78,12 +78,12 @@ async function stands(path, was, until) {
 }
 
 /** The measure `was` after starts that lay between it and `now`: only what a start writes is taken over, and only when
- *  the log goes on from the bytes it had. Whatever else changed stays a difference. A log compacted meanwhile no longer
- *  has its old bytes, so there its length alone is asked. */
+ *  the log goes on from the bytes it had: null when it does not. Whatever else changed stays a difference. A log compacted
+ *  meanwhile no longer has its old bytes, so there its length alone is asked. */
 export async function grown(world, was, now, ms) {
   const { log } = now;
-  if (log.end < was.log.end || (was.log.whole && !log.whole)) return was;
-  if (log.from === was.log.from && log.sha256 !== was.log.sha256 && !await stands(join(world, 'log'), was.log, Date.now() + ms)) return was;
+  if (log.end < was.log.end || (was.log.whole && !log.whole)) return null;
+  if (log.from === was.log.from && log.sha256 !== was.log.sha256 && !await stands(join(world, 'log'), was.log, Date.now() + ms)) return null;
   const parts = { ...was.parts };
   for (const name of [...STARTED, ...MADE.filter((n) => !was.parts[n])]) if (now.parts[name]) parts[name] = now.parts[name]; else delete parts[name];
   return { log, parts };

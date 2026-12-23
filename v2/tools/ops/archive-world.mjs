@@ -185,7 +185,8 @@ const keep=async(config,id,saved)=>{await protectedAtomic(join(config.placement,
 /** Ends a try that did not succeed, whoever began it and however it ended: the world is fenced and seen stopped, then the
  *  receipt says what lies there now and which builds may have written it, and the mark goes. What a start writes is
  *  measured again (`grown`), and only where the data was the archive's when the try began (`held`): the world may have
- *  lain stopped under its mark since. A deadline leaves the mark standing for the next command. */
+ *  lain stopped under its mark since. A log that does not go on from its old bytes keeps the mark (`closed`): put back, it
+ *  still has the try's records, and the next command measures it. So does a deadline. */
 async function closeTry(config,phase,saved,{run,unitWait,ask,mirror},ms) {
   const id=instance(phase),{try:tried,accepted:_ended,...kept}=saved;
   await fence(config,phase);await inactive(run,id,unitWait);
@@ -194,8 +195,8 @@ async function closeTry(config,phase,saved,{run,unitWait,ask,mirror},ms) {
   else {
     const now=await measured(config,id,ask,ms);
     // After a kill its unit may have gone on, on the build pinned by then.
-    if(['end','sha256'].some(k=>now.log[k]!==kept.data.log[k])){wrote.add(tried.build);wrote.add(phase.build);}
-    if(tried.held)kept.data=await grown(folder(config,id),kept.data,now,ms);
+    if(['end','sha256'].some(k=>now.log[k]!==kept.data.log[k])){wrote.add(tried.build);if(!tried.closed)wrote.add(phase.build);}
+    if(tried.held){const data=await grown(folder(config,id),kept.data,now,ms);if(data)kept.data=data;else kept.try={...tried,closed:true};}
   }
   if(wrote.size)kept.wrote=[...wrote];
   await keep(config,id,kept);
@@ -247,7 +248,7 @@ export async function archiveRequest(config,request,{getState=state,run=system,p
     await checkSaved(config,phase,saved,store);
     const accepted=saved.accepted?.request===phase.request;
     let held=false;
-    if(saved.data)try{const part=different(saved.data,await measured(config,id,ask,IN_ONESHOT));if(part&&accepted)refuse('archive-data-changed',{detail:part});held=!part;}
+    if(saved.data)try{const part=different(saved.data,await measured(config,id,ask,IN_ONESHOT));if(part&&accepted)refuse('archive-data-changed',{detail:part});held=!part||!!saved.try?.held;}
     catch(error){if(accepted)throw error;} // a plain restore needs no proof, and leaves the old measure
     // No world output is overwritten on restore; all data/address validation precedes the first start.
     await routes(config,saved.routes,true);

@@ -434,8 +434,13 @@ test('#9704 what is changed while a killed try left its mark never becomes the m
     assert.match((await f.restore('--build',now)).detail,/: header$/);await put('header','made');
     await mark();await f.log('one\nTWO\nthree\nfour\n');
     assert.match((await f.restore('--build',now)).detail,/: log$/);assert.equal((await f.kept()).data.log.end,14);
-    await mark();await f.log('one\ntwo\n');assert.match((await f.restore('--build',now)).detail,/: log$/,'records are gone');
-    await f.log('one\ntwo\nthree\n');assert.equal((await f.restore('--build',now)).restored,true);
+    // Put back, it has the try's record too: the mark was kept for that, over other pins and a plain try between.
+    assert.deepEqual([(await f.kept()).try.closed,(await f.kept()).wrote],[true,[now]]);
+    const third=await f.pin('a third build');await f.log('one\ntwo\n');assert.match((await f.restore('--build',third)).detail,/: log$/,'records are gone');
+    assert.deepEqual((await f.kept()).wrote,[now],'a build that was never started wrote nothing');
+    await f.pin('bounded hash-pinned fixture; never executed');f.failProbe=true;assert.equal((await f.restore()).refused,'fixture-probe-offline');f.failProbe=false;
+    await f.pin('another build');await f.log('one\ntwo\nthree\nfour\n');assert.equal((await f.restore('--build',now)).restored,true);
+    assert.ok(!('try'in await f.kept()));
   }finally{await f.done();}
 });
 
