@@ -15,7 +15,9 @@ use std::time::{Duration, Instant};
 
 use directoryd::accounts::start::TEST_ISSUER;
 use directoryd::accounts::store::Store as Accounts;
-use directoryd::backup::{Key, Pass, RETRY_MAX_S, Said, Shipper, URL_ENV, unpack, world_stores};
+use directoryd::backup::{
+    Key, Pass, RETRY_MAX_S, SAID_AGAIN_S, Said, Shipper, URL_ENV, unpack, world_stores,
+};
 use directoryd::directory::folder::Folder;
 use directoryd::directory::store::{Memory, Object, R, Store, When, refuse};
 
@@ -308,14 +310,19 @@ fn a_file_that_never_changes_ships_after_one_refusal() {
     let mut said = Said::default();
     let first = shipper.due(S);
     assert_eq!(
-        first.failed.iter().map(|f| f.0.as_str()).collect::<Vec<_>>(),
+        first
+            .failed
+            .iter()
+            .map(|f| f.0.as_str())
+            .collect::<Vec<_>>(),
         ["facts"]
     );
     assert_eq!(held(&shipper, "facts"), None, "the bucket does not have it");
     let lines = said.lines(&first);
     assert_eq!(lines.len(), 1, "{lines:?}");
     assert!(
-        lines[0].starts_with("backup: not shipped, ") && lines[0].contains(": facts: store-"),
+        lines[0].starts_with("backup: not shipped, ")
+            && lines[0].contains(": facts (0 s behind): store-"),
         "{lines:?}"
     );
     // Before its next try nothing is shipped, and nothing says so.
@@ -324,7 +331,7 @@ fn a_file_that_never_changes_ships_after_one_refusal() {
     assert_eq!(said.lines(&between), Vec::<String>::new());
     let again = shipper.due(2 * S);
     assert_eq!(shipped(&again), ["facts"]);
-    assert_eq!(said.lines(&again), ["backup: shipping again: facts"]);
+    assert_eq!(said.lines(&again), ["backup: shipping again: facts (1 s behind)"]);
     assert_eq!(
         held(&shipper, "facts").unwrap()[0].1,
         br#"{"world":"placed"}"#,
@@ -347,13 +354,21 @@ fn a_store_that_always_fails_holds_no_other_up_and_is_asked_less_and_less() {
     for n in ["facts", "world-json", "support"] {
         assert!(names.contains(&n), "{n} ships in the same pass: {names:?}");
     }
-    assert_eq!(held(&shipper, "support").unwrap().len(), 2, "boot, an entry");
+    assert_eq!(
+        held(&shipper, "support").unwrap().len(),
+        2,
+        "boot, an entry"
+    );
     assert_eq!(said.lines(&first).len(), 1);
-    // An hour of passes, one a second: when the failing store was tried.
-    let mut tried = vec![1];
+    // An hour of passes, one a second: when the failing store was tried, and when that was said.
+    let (mut tried, mut told) = (vec![1], Vec::new());
     for s in 2..3_600 {
         let pass = shipper.due(s * S);
-        assert_eq!(said.lines(&pass), Vec::<String>::new(), "said once");
+        for line in said.lines(&pass) {
+            let behind = format!(": world-tokens ({} s behind): ", s - 1);
+            assert!(line.contains(&behind), "{line}");
+            told.push(s);
+        }
         if !pass.failed.is_empty() {
             tried.push(s);
         }
@@ -362,4 +377,25 @@ fn a_store_that_always_fails_holds_no_other_up_and_is_asked_less_and_less() {
     let gaps: Vec<u64> = tried.windows(2).map(|w| w[1] - w[0]).collect();
     assert!(gaps[6..].iter().all(|g| *g == RETRY_MAX_S), "{gaps:?}");
     assert_eq!(shipper.bucket.asked(), tried.len() as u64);
+    assert_eq!(
+        told.len(),
+        5,
+        "said again about every {SAID_AGAIN_S} s: {told:?}"
+    );
+    // The bucket answers again: the store arrives within the longest wait, and that is said.
+    shipper.bucket.left.lock().unwrap().0 = 0;
+    let back = (3_600..3_600 + RETRY_MAX_S).find_map(|s| {
+        let pass = shipper.due(s * S);
+        (shipped(&pass) == ["world-tokens"]).then(|| said.lines(&pass))
+    });
+    let back = back.expect("it ships within the longest wait");
+    assert_eq!(back.len(), 1, "{back:?}");
+    assert!(
+        back[0].starts_with("backup: shipping again: world-tokens (3"),
+        "{back:?}"
+    );
+    assert_eq!(
+        held(&shipper, "world-tokens").unwrap()[0].1,
+        b"a token's hash\n"
+    );
 }

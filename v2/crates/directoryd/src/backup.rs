@@ -483,9 +483,10 @@ pub struct Shipped {
     pub bytes: u64,
 }
 
-/// One pass of [`Shipper::due`]: what shipped, and each store that did not and why.
+/// One pass of [`Shipper::due`], at `at_us`: what shipped, and each store that did not and why.
 #[derive(Default)]
 pub struct Pass {
+    pub at_us: u64,
     pub shipped: Vec<Shipped>,
     pub failed: Vec<(String, Refusal)>,
 }
@@ -563,7 +564,10 @@ impl<S: Store> Shipper<S> {
     /// copy, or a call to the bucket) holds no other up and stays unshipped: it is tried again after 1 s, then 2, 4
     /// and so on to [`RETRY_MAX_S`], until it goes through.
     pub fn due(&mut self, now_us: u64) -> Pass {
-        let mut pass = Pass::default();
+        let mut pass = Pass {
+            at_us: now_us,
+            ..Pass::default()
+        };
         for e in &self.stores {
             let k = object_key(e);
             let mut look = self.looks.get(&k).copied().unwrap_or_default();
@@ -633,28 +637,50 @@ impl<S: Store> Shipper<S> {
     }
 }
 
-/// What a program says of its passes ([`Shipper::due`]): a store's failure once, until it changes or the store ships.
+/// How often a store that keeps failing is said again, in seconds.
+pub const SAID_AGAIN_S: u64 = 600;
+
+/// A failing store as last said: why, since when it has been behind and when that was said (µs).
+struct Behind {
+    why: String,
+    since: u64,
+    said: u64,
+}
+
+/// What a program says of its passes ([`Shipper::due`]): a store's failure, once and then every [`SAID_AGAIN_S`] with how
+/// long it has been behind, and that it ships again.
 #[derive(Default)]
-pub struct Said(BTreeMap<String, String>);
+pub struct Said(BTreeMap<String, Behind>);
 
 impl Said {
     /// The lines to say after `pass`: `shipping again` only for a store that has shipped.
     pub fn lines(&mut self, pass: &Pass) -> Vec<String> {
         let mut out = Vec::new();
+        let now = pass.at_us;
+        let behind = |since: u64| now.saturating_sub(since) / 1_000_000;
         for s in &pass.shipped {
-            if self.0.remove(&s.name).is_some() {
-                out.push(format!("backup: shipping again: {}", s.name));
+            if let Some(b) = self.0.remove(&s.name) {
+                out.push(format!(
+                    "backup: shipping again: {} ({} s behind)",
+                    s.name,
+                    behind(b.since)
+                ));
             }
         }
         for (name, e) in &pass.failed {
             let why = format!("{}: {}", e.name, e.detail);
-            if self.0.get(name) != Some(&why) {
-                out.push(format!(
-                    "backup: not shipped, tried again until it is (after 1 s, then up to {RETRY_MAX_S} s apart): \
-                     {name}: {why}"
-                ));
-                self.0.insert(name.clone(), why);
+            let b = self.0.get(name);
+            if b.is_some_and(|b| b.why == why && behind(b.said) < SAID_AGAIN_S) {
+                continue;
             }
+            let since = b.map_or(now, |b| b.since);
+            out.push(format!(
+                "backup: not shipped, tried again until it is (after 1 s, then up to {RETRY_MAX_S} s apart): {name} \
+                 ({} s behind): {why}",
+                behind(since)
+            ));
+            let said = now;
+            self.0.insert(name.clone(), Behind { why, since, said });
         }
         out
     }
