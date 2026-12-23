@@ -1,0 +1,31 @@
+name: trial-l5
+on:
+  push:
+    branches: ['trial/l5-generation-*']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+    working-directory: v2
+env:
+  BRAIN_MODE: fake
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_INCREMENTAL: '0'
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Format, the writer's tests, clippy
+        run: |
+          set +e; set -uo pipefail
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
+          cargo fmt --all
+          echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
+          skip='^\s*(Compiling|Downloaded|Downloading|Checking) '
+          cargo test -p worldd --locked --lib -- view_out 2>&1 | grep -vE "$skip" | tail -n 200; echo "EXIT view_out ${PIPESTATUS[0]}"
+          cargo test -p replica --locked 2>&1 | grep -E "^test result|FAILED|panicked|error" | tail -n 60; echo "EXIT replica ${PIPESTATUS[0]}"
+          cargo clippy -p replica -p worldd --all-targets --locked -- -D warnings 2>&1 | grep -vE "$skip" | tail -n 150; echo "EXIT clippy ${PIPESTATUS[0]}"
