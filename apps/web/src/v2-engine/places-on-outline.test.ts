@@ -14,15 +14,18 @@ import { DT, TICK_US } from './takes.ts';
 await seededLooksReady();
 
 const Q = 2 ** 30, T0 = 1_000_000_000_000, E = entityWithLook('v2_b_7', defaultLookOf('b.7'));
-const read = (path: string) => JSON.parse(readFileSync(new URL(`../../../../content/kinds/${path}.json`, import.meta.url), 'utf8')) as { kind: string; geometry: { bounds_mm: number[] }; slots: Record<string, object> };
-const court = read('play/tennis_court'), floor = read('together/dance_floor');
+type Entry = { kind: string; geometry: { bounds_mm: number[] }; slots: Record<string, object> };
+const read = (path: string): Entry => JSON.parse(readFileSync(new URL(`../../../../content/kinds/${path}.json`, import.meta.url), 'utf8'));
+const floor = read('together/dance_floor');
+/** A tennis court with its four places where this test puts them, two at each end (the entry may move its own). */
+const court: Entry = { ...read('play/tennis_court'), slots: Object.fromEntries([[-12500, -2500], [-12500, 2500], [12500, -2500], [12500, 2500]].map(([x, z], i) => [`place_${i + 1}`, { admits: 'body', most: 1, at_mm: [x, 0, z] }])) };
 const node = (id: string, parent: string | null, extra: object = {}) => ({ id, kind: 'souls:place@1', parent, slot: null, pos: [0, 0, 0] as [number, number, number], rot: [Q, 0, 0, 0] as [number, number, number, number], at: null, ...extra });
 /** A box's corners, mm, from its least corner. */
 const box = (x: number, z: number, w: number, d: number) => [[x, z], [x + w, z], [x + w, z + d], [x, z + d]];
 
 /** Where the page draws a Soul in place `slot` of a thing of `entry`, metres, and its heading; the kind's entry comes
  *  with the world (`stream`) or with the page's build. */
-function drawn(entry: typeof court, slot: number, extra: object, stream = true): { p: number[]; yaw: number } {
+function drawn(entry: Entry, slot: number, extra: object, stream = true): { p: number[]; yaw: number } {
   const kind = `${entry.kind}@fixture`;
   if (!stream) { KIND_SLOTS[entry.kind] = bodySlotsOf(entry); KIND_BOUNDS[entry.kind] = entry.geometry.bounds_mm; }
   const bridge = new V2Bridge({ rulesVersion: 'test/1' });
@@ -39,7 +42,7 @@ const near = (got: number[], want: number[], what: string) => got.forEach((v, i)
 /** The way a drawn body faces, `[x, z]`. */
 const faces = (yaw: number) => [Math.cos(yaw), Math.sin(yaw)];
 
-test('two players on a tennis court are drawn on it, each on its own half', () => {
+test('players on a tennis court are drawn on it, two on each half', () => {
   // Eden's sports-tennis-1: 12 m across x, 18 m along z; its node is at the world's origin
   const outline = box(93500, 94500, 12000, 18000);
   for (const stream of [true, false]) for (const [slot, x, z] of [[1, 97.833, 109.75], [2, 101.167, 109.75], [3, 97.833, 97.25], [4, 101.167, 97.25]]) {
@@ -57,7 +60,11 @@ test('the one who plays the music on a dance floor placed on an outline is drawn
   // the entry's floor is 10.8 by 13.8 m with the deck's place 6.4 m behind its middle
   near(drawn(floor, 1, { outline: box(20000, -8000, 5400, 6900) }).p, [22.7, 0, -7.75], 'half as large, not turned');
   near(drawn(floor, 1, { outline: box(-4000, 30000, 16000, 4000) }).p, [4 - 6.4 * 16 / 13.8, 0, 32], 'turned');
-  near(drawn(floor, 1, { outline: box(-2000, -2000, 4000, 4000) }).p, [0, 0, -6.4 * 4 / 13.8], 'a square is never turned');
+});
+
+test('a square outline has no long side, so nothing on it is turned', () => {
+  near(drawn(court, 1, { outline: box(-2000, -2000, 4000, 4000) }).p, [-12.5 * 4 / 36, 0, -2.5 * 4 / 18], 'a court, longer along x');
+  near(drawn(floor, 1, { outline: box(-2000, -2000, 4000, 4000) }).p, [0, 0, -6.4 * 4 / 13.8], 'a dance floor, longer along z');
 });
 
 test('the thing\'s own places, and a thing with no outline, are as before', () => {
