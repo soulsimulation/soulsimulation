@@ -73,34 +73,18 @@
     0
    ]
   },
-  "grip_side_1": {
+  "grip_side_l": {
    "role": "grip",
    "at_mm": [
-    -500,
+    -300,
     9,
     -610
    ]
   },
-  "grip_side_2": {
+  "grip_side_r": {
    "role": "grip",
    "at_mm": [
-    500,
-    9,
-    -610
-   ]
-  },
-  "grip_side_3": {
-   "role": "grip",
-   "at_mm": [
-    -500,
-    9,
-    609
-   ]
-  },
-  "grip_side_4": {
-   "role": "grip",
-   "at_mm": [
-    500,
+    300,
     9,
     609
    ]
@@ -167,7 +151,7 @@
   "ever": true
  },
  "text": {
-  "card": "A 4x6 ft plywood sheet, 3/4 in: two to six carry it flat."
+  "card": "A 4x6 ft plywood sheet, 3/4 in: two to four carry it flat."
  },
  "card": {
   "text": "card"
