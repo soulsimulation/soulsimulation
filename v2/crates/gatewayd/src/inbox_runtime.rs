@@ -42,6 +42,9 @@ enum Owner {
 /// gateway's gauge ([`Runtime::let_go`]).
 const WAITING: usize = 64;
 
+/// #9515: how long the world has to send again what was said while a capture was let go, and to say that was all.
+const AGAIN: Duration = Duration::from_secs(60);
+
 /// #7147: the name a second opener of a kept-inbox folder is refused with while another runtime holds it. Two
 /// runtimes on one folder each had a writer of their own and shared one `.pending` copy, and corrupted each other's
 /// files; a runtime holds the folder for its whole life and never shares it.
@@ -607,6 +610,10 @@ impl Runtime {
         let mut subscribed_stream = None;
         // #7104: addressed words whose proof of ownership the world has not answered yet.
         let mut waiting: Vec<Vec<u8>> = Vec::new();
+        // #9515: the world second up to which every word reached the capture, and, after a gap, by when the world must
+        // have said that it sent all of them again: one that does not say so (an older world) leaves a gap.
+        let mut heard_to: Option<u64> = None;
+        let mut owed: Option<tokio::time::Instant> = None;
         let mut metadata_available = false;
         let mut closing = gw.closing.subscribe();
         let mut retry = tokio::time::interval(Duration::from_secs(2));
@@ -642,11 +649,17 @@ impl Runtime {
                 }
                 recipient = None;
                 waiting.clear();
+                heard_to = None;
+                owed = None;
                 self.gap(grant);
             }
             tokio::select! {
                 _ = closing.changed() => break,
                 _ = retry.tick() => {
+                    if owed.is_some_and(|by| tokio::time::Instant::now() >= by) {
+                        owed = None;
+                        self.gap(grant);
+                    }
                     let owner = match self.profile(grant) { Profile::Available(name) => self.resolve(gw,grant,&name,0).await, _ => Owner::Refused };
                     match owner {
                         Owner::Proven(r,stream,sealed) => {
@@ -658,8 +671,13 @@ impl Runtime {
                             }
                             if !same || subscription.is_none() {
                                 if let Some((n,_)) = subscription.take() { gw.views.end(n); self.gap(grant); }
-                                if !same && !waiting.is_empty() { waiting.clear(); self.gap(grant); }
-                                subscription = Some(gw.views.subscribe_inbox(r.request(), &crate::views::audiences(grant)));
+                                if !same {
+                                    if !waiting.is_empty() { waiting.clear(); self.gap(grant); }
+                                    // Another body, or another world's seconds: what was owed is not asked of it.
+                                    if owed.take().is_some() || heard_to.take().is_some() { self.gap(grant); }
+                                }
+                                subscription = Some(gw.views.subscribe_inbox(r.request(), &crate::views::audiences(grant), heard_to));
+                                if heard_to.is_some() { owed = Some(tokio::time::Instant::now() + AGAIN); }
                                 recipient = Some(r);
                                 subscribed_stream = Some(stream);
                             }
@@ -669,7 +687,7 @@ impl Runtime {
                         Owner::Unanswered => {}
                         Owner::Refused => {
                             if let Some((n,_)) = subscription.take() { gw.views.end(n); }
-                            recipient = None; waiting.clear(); self.gap(grant);
+                            recipient = None; waiting.clear(); heard_to = None; owed = None; self.gap(grant);
                         }
                     }
                 }
@@ -694,6 +712,11 @@ impl Runtime {
                         let before = waiting.len();
                         for frame in &frames {
                             let Some(item) = source_item(frame) else { self.gap(grant); continue };
+                            if let Some(second) = crate::views::counted(&item) { heard_to = Some(second); }
+                            if let Some(whole) = sent_again(&item) {
+                                owed = None;
+                                if !whole { self.gap(grant); }
+                            }
                             if r.extract(&dummy,&item).is_some() {
                                 if source_sequence(&item).is_some() { waiting.push(item); } else { self.gap(grant); }
                             }
@@ -702,7 +725,11 @@ impl Runtime {
                             self.prove(gw,grant,r,subscribed_stream,&mut waiting).await;
                         }
                     }
-                    if ended { subscription = None; recipient = None; waiting.clear(); self.gap(grant); }
+                    // Let go for a full queue: the next beat subscribes again, and is sent what was said meanwhile.
+                    if ended {
+                        subscription = None;
+                        if heard_to.is_none() { self.gap(grant); }
+                    }
                 }
             }
         }
@@ -923,6 +950,13 @@ fn source_item(frame: &[u8]) -> Option<Vec<u8>> {
         Value::Bytes(b) => Some(b.clone()),
         _ => None,
     }
+}
+/// Whether an item says that what was addressed to the capture since a gap has been sent again (`{1: 12, 3: 1}` when that
+/// is all of it, #9515).
+fn sent_again(item: &[u8]) -> Option<bool> {
+    let v = decode(item).ok()?.value;
+    let m = map(&v)?;
+    (m.get(&1)? == &Value::Uint(12)).then(|| m.get(&3) == Some(&Value::Uint(1)))
 }
 /// The kept-words writer (#7045): takes every job waiting, keeps the words with one write and sync for each changed
 /// file, after the store's lock is let go, then rings each recipient's bell (on the runtime its word came from) or

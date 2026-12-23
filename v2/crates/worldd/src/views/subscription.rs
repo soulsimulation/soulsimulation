@@ -276,7 +276,14 @@ pub enum Kind {
     /// 11: things a creator moved, added or removed near the followed body (#8824, [`edited`]), `{1: 11, 2: the
     /// edit's first sequence, 3: creator, 4: [moved], 5: [added], 6: [removed], 7: how many more near it}`.
     Edited = 11,
+    /// 12: what was addressed to this subscriber since the second it asked for has been sent (#9515), `{1: 12, 2: that
+    /// second, 3: 1 when that is all of it, 0 when some of it is no longer kept here}`.
+    Again = 12,
 }
+
+/// How many utterances the hub keeps to send again to one who missed them (#9515): some twenty minutes of 20 Souls
+/// talking, about 2 MB.
+const SAID_KEPT: usize = 2_048;
 
 /// One item sent, and its bytes (shared with every subscriber sent the same).
 #[derive(Clone, Debug)]
@@ -588,6 +595,49 @@ impl Members {
     }
 }
 
+/// Queues an utterance for one subscriber, if it hears it and may read it.
+fn tell(s: &mut Sub, store: Option<&Store>, u: &Utterance) -> R<()> {
+    let (bytes, hearers, readers, words, speaker, to) = u;
+    // The speaker's own copy counts the others who heard it (#5880), and says whether the Soul its line was
+    // said to heard it (#8719). Of one hidden in a closed container that only its name added, it says "not
+    // heard" and counts as if it had not been named: the same answer as for one far off, kept out or not
+    // there. One hidden that the line reaches without its name (a member of the speaker's circle) is in the
+    // count already, so it reads "heard", as a visible one does. Either way the copy reads as it would were
+    // the Soul in the open, so naming a Soul never tells whether it hides (#8962). A node that is no body is
+    // always "not heard", wherever it is.
+    let unseen = to.is_some_and(|t| t.hidden && t.added);
+    let others = speaker
+        .map(|sp| hearers.len() as u64 - u64::from(hearers.contains(&sp)) - u64::from(unseen));
+    let heard_to = to.map(|t| hearers.contains(&t.node) && !(t.hidden && t.added));
+    let hears = s.sees(readers)
+        && s.scopes
+            .iter()
+            .any(|sc| matches!(sc, Scope::Follow(b) if hearers.contains(b)));
+    let own = speaker.is_some_and(|sp| {
+        s.scopes
+            .iter()
+            .any(|sc| matches!(sc, Scope::Follow(b) if *b == sp))
+    });
+    if hears && let Some(bytes) = bytes.of(s) {
+        // Its words as this subscriber may read them (T8 rule 6): none when it may not, or none are kept. A
+        // member reads an activity's words as its audience (E26a).
+        let reader: Vec<Id> = s
+            .audiences
+            .iter()
+            .chain(readers.iter().flat_map(|r| r.iter()))
+            .copied()
+            .collect();
+        let text = store.and_then(|t| t.read((*words)?, &reader).ok());
+        s.address_said(
+            bytes,
+            text,
+            others.filter(|_| own),
+            heard_to.filter(|_| own),
+        )?;
+    }
+    Ok(())
+}
+
 /// The subscriptions of one zone, run by the view tier on the log's parts.
 #[derive(Default)]
 pub struct Hub {
@@ -597,6 +647,10 @@ pub struct Hub {
     places: Places,
     subs: Vec<Option<Sub>>,
     second: Option<i64>,
+    /// The newest utterances with the world second of each, in log order, at most [`SAID_KEPT`] (#9515).
+    said: VecDeque<(i64, Utterance)>,
+    /// The first world second of which every utterance is in `said`; none before the first tick.
+    said_from: Option<i64>,
     nodes: BTreeMap<Id, NodeSecond>,
     /// Every node's counts by cell at the last world second, and the grid's size.
     tables: BTreeMap<Id, (i64, Table)>,
@@ -977,6 +1031,31 @@ impl Hub {
         Ok(self.subs.len() - 1)
     }
 
+    /// Queues for `sub` again what was addressed to it from world second `since` on, what it hears and may read of it as
+    /// when it was said, then whether that is all of it (#9515). For the gateway alone, which asks for a subscription it
+    /// let go of: what a client sends never reaches here.
+    pub fn again(&mut self, sub: usize, since: i64) -> R<()> {
+        let whole = self.said_from.is_some_and(|from| from <= since);
+        let Some(s) = self.subs.get_mut(sub).and_then(Option::as_mut) else {
+            return Ok(());
+        };
+        for (second, u) in &self.said {
+            if *second >= since {
+                tell(s, self.words.as_deref(), u)?;
+            }
+        }
+        s.push_urgent(
+            Kind::Again,
+            map(vec![
+                (1, Value::Uint(12)),
+                (2, int(since)),
+                (3, Value::Uint(u64::from(whole))),
+            ]),
+        )?;
+        s.send(Vec::new());
+        Ok(())
+    }
+
     /// Ends a subscription.
     pub fn unsubscribe(&mut self, sub: usize) {
         if let Some(s) = self.subs.get_mut(sub) {
@@ -1270,49 +1349,19 @@ impl Hub {
             self.second = Some(second);
             self.nodes = self.node_seconds(second)?;
         }
-        for (bytes, hearers, readers, words, speaker, to) in &said {
-            // The speaker's own copy counts the others who heard it (#5880), and says whether the Soul its line was
-            // said to heard it (#8719). Of one hidden in a closed container that only its name added, it says "not
-            // heard" and counts as if it had not been named: the same answer as for one far off, kept out or not
-            // there. One hidden that the line reaches without its name (a member of the speaker's circle) is in the
-            // count already, so it reads "heard", as a visible one does. Either way the copy reads as it would were
-            // the Soul in the open, so naming a Soul never tells whether it hides (#8962). A node that is no body is
-            // always "not heard", wherever it is.
-            let unseen = to.is_some_and(|t| t.hidden && t.added);
-            let others = speaker.map(|sp| {
-                hearers.len() as u64 - u64::from(hearers.contains(&sp)) - u64::from(unseen)
-            });
-            let heard_to = to.map(|t| hearers.contains(&t.node) && !(t.hidden && t.added));
+        for u in &said {
             for s in self.subs.iter_mut().flatten() {
-                let hears = s.sees(readers)
-                    && s.scopes
-                        .iter()
-                        .any(|sc| matches!(sc, Scope::Follow(b) if hearers.contains(b)));
-                let own = speaker.is_some_and(|sp| {
-                    s.scopes
-                        .iter()
-                        .any(|sc| matches!(sc, Scope::Follow(b) if *b == sp))
-                });
-                if hears && let Some(bytes) = bytes.of(s) {
-                    // Its words as this subscriber may read them (T8 rule 6): none when it may not, or none are kept. A
-                    // member reads an activity's words as its audience (E26a).
-                    let reader: Vec<Id> = s
-                        .audiences
-                        .iter()
-                        .chain(readers.iter().flat_map(|r| r.iter()))
-                        .copied()
-                        .collect();
-                    let text = self
-                        .words
-                        .as_ref()
-                        .and_then(|t| t.read((*words)?, &reader).ok());
-                    s.address_said(
-                        bytes,
-                        text,
-                        others.filter(|_| own),
-                        heard_to.filter(|_| own),
-                    )?;
-                }
+                tell(s, self.words.as_deref(), u)?;
+            }
+        }
+        // The hub's first second may have begun before it did.
+        self.said_from.get_or_insert(second + 1);
+        for u in said {
+            self.said.push_back((second, u));
+            if self.said.len() > SAID_KEPT
+                && let Some((gone, _)) = self.said.pop_front()
+            {
+                self.said_from = self.said_from.max(Some(gone + 1));
             }
         }
         // #9271: what an order tells its own Soul is urgent, whatever the level of its view: a line forms in a crowd,
@@ -2072,5 +2121,78 @@ mod seed_speech_tests {
             hub.subs[kept].as_ref().unwrap().scopes,
             [Scope::Follow(id(2))]
         );
+    }
+
+    /// #9515: one who missed what was addressed to it is sent it again from the second it asks for, only what it hears
+    /// and may read, and told whether that is all of it.
+    #[test]
+    fn i9515_what_was_addressed_to_it_is_sent_again_from_a_second() {
+        let mut hub = Hub::new();
+        let whisper = |hub: &mut Hub, second: i64, sequence: u64, to: u64| {
+            let audience = Audience::Of(id(to));
+            let said = Said {
+                words: id(90),
+                reach_mm: 1_000,
+                audience,
+                hearers: BTreeSet::from([id(to)]),
+                length: 500_000,
+            };
+            let mut e = effect(id(4), Vec::new(), Some(vec![said.event()]));
+            e.envelope.audience = audience;
+            e.envelope.sequence = sequence;
+            e.envelope.at = second * SAMPLE_US;
+            let part = map(vec![
+                (
+                    1,
+                    Value::Bytes(Hash::of(Purpose::Fixture, b"9515").to_bytes()),
+                ),
+                (2, Value::Array(vec![e.to_value()])),
+            ]);
+            hub.tick(&Part::read(&encode(&part).unwrap()).unwrap())
+                .unwrap();
+        };
+        // What a new subscriber following `body` is sent again since `second`: the sequences, and whether it is all.
+        let again = |hub: &mut Hub, body: u64, second: i64| {
+            let r = Request {
+                scopes: vec![Scope::Follow(id(body))],
+                level: Level::Counts,
+                budget: 1_000_000,
+            };
+            let sub = hub.subscribe_as(r, BTreeSet::from([id(body)])).unwrap();
+            hub.again(sub, second).unwrap();
+            let out = hub.drain(sub);
+            hub.unsubscribe(sub);
+            let sequences: Vec<u64> = out
+                .iter()
+                .filter_map(|o| heard(&o.bytes).unwrap())
+                .map(|h| h.sequence)
+                .collect();
+            let last = decode(&out.last().unwrap().bytes).unwrap().value;
+            let whole = |all: u64| {
+                map(vec![
+                    (1, Value::Uint(12)),
+                    (2, int(second)),
+                    (3, Value::Uint(all)),
+                ])
+            };
+            assert!(last == whole(1) || last == whole(0), "{last:?}");
+            (sequences, last == whole(1))
+        };
+        assert_eq!(again(&mut hub, 2, 5), (vec![], false), "nothing is known");
+        for (second, sequence, to) in [(10, 1, 2), (11, 2, 2), (11, 3, 3), (12, 4, 2)] {
+            whisper(&mut hub, second, sequence, to);
+        }
+        assert_eq!(again(&mut hub, 2, 11), (vec![2, 4], true));
+        assert_eq!(again(&mut hub, 3, 11), (vec![3], true), "its own alone");
+        assert_eq!(again(&mut hub, 2, 13), (vec![], true));
+        // The hub may have begun within its first second.
+        assert_eq!(again(&mut hub, 2, 10), (vec![1, 2, 4], false));
+        // Past the bound the oldest are let go, and one who asks from them is told so.
+        for n in 0..SAID_KEPT as u64 {
+            whisper(&mut hub, 20, 100 + n, 3);
+        }
+        assert_eq!(hub.said.len(), SAID_KEPT);
+        assert_eq!(again(&mut hub, 2, 12), (vec![], false));
+        assert_eq!(again(&mut hub, 2, 13), (vec![], true));
     }
 }

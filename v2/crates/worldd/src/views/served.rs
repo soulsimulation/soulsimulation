@@ -41,6 +41,8 @@ enum Cmd {
         n: u64,
         request: Value,
         audiences: Value,
+        /// The world second from which it is sent again what was addressed to it (#9515).
+        since: Option<i64>,
         out: Sender<Vec<u8>>,
     },
     End {
@@ -132,6 +134,7 @@ fn run(mut hub: Hub, rx: &Receiver<Cmd>) {
                 n,
                 request,
                 audiences: a,
+                since,
                 out,
             } => {
                 if let Some((i, _)) = subs.remove(&(conn, n)) {
@@ -140,6 +143,11 @@ fn run(mut hub: Hub, rx: &Receiver<Cmd>) {
                 let made = Request::from_value(&request)
                     .and_then(|r| Ok((r, audiences(&a)?)))
                     .and_then(|(r, a)| hub.subscribe_as(r, a));
+                if let (Ok(i), Some(since)) = (&made, since)
+                    && let Err(e) = hub.again(*i, since)
+                {
+                    eprintln!("worldd: view tier: nothing was sent again: {e}");
+                }
                 match made {
                     Ok(i) => {
                         let sent = hub.drain(i).into_iter().all(|o| {
@@ -235,6 +243,10 @@ pub fn serve(feed: &Feed, conn: u64, mut stream: UnixStream) {
                 n,
                 request,
                 audiences: m.remove(&3).unwrap_or(Value::Array(Vec::new())),
+                since: match m.remove(&4) {
+                    Some(Value::Uint(s)) => i64::try_from(s).ok(),
+                    _ => None,
+                },
                 out: out.clone(),
             },
             None => Cmd::End { conn, n },

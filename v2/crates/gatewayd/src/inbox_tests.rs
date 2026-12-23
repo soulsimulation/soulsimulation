@@ -814,6 +814,30 @@ async fn c1_disconnected_capture_persists_replays_and_revocation_stops_access() 
 /// opened again from its folder holds them all.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
+    a_burst_is_kept("7045", None).await;
+}
+
+/// #9515: the capture is let go in the middle of the burst, as for a full queue: the words said while it was deaf are
+/// kept too, and the inbox is as complete as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn i9515_words_said_while_the_capture_was_let_go_are_kept() {
+    a_burst_is_kept("9515a", Some(Gap::LetGo)).await;
+}
+
+/// #9515: the link to the world's view tier is down for some of the burst.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn i9515_words_said_while_the_worlds_link_was_down_are_kept() {
+    a_burst_is_kept("9515b", Some(Gap::LinkDown)).await;
+}
+
+/// What happens to the capture in the middle of a burst.
+#[derive(Clone, Copy, PartialEq)]
+enum Gap {
+    LetGo,
+    LinkDown,
+}
+
+async fn a_burst_is_kept(test: &str, gap: Option<Gap>) {
     use crate::token::{Token, Tokens};
     use replica::encode::decode;
     use replica::ids::Version;
@@ -826,14 +850,14 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
 
     const FILLERS: u64 = 8;
     const WORDS: u64 = 20;
-    let scratch =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.local/inbox-7045");
+    let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join(format!("../../../.local/inbox-{test}"));
     let _ = std::fs::remove_dir_all(&scratch);
     std::fs::create_dir_all(&scratch).unwrap();
     let scratch = scratch.canonicalize().unwrap();
     // Socket names are kept short for the platform's Unix-socket bound.
     // #7515: sockets in the system's temporary folder, never under the checkout, whose path can run past the limit.
-    let socket_dir = std::env::temp_dir().join(format!("souls-i7045-{}", std::process::id()));
+    let socket_dir = std::env::temp_dir().join(format!("souls-i{test}-{}", std::process::id()));
     std::fs::create_dir_all(&socket_dir).unwrap();
     let socket_dir = socket_dir.canonicalize().unwrap();
     let (world_path, views_path) = (socket_dir.join("world"), socket_dir.join("views"));
@@ -938,6 +962,53 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
     let burst: Vec<_> = (0..WORDS).map(|n| say(&format!("word {n}"))).collect();
     let feed = served::start_with(Hub::with_words(words)).unwrap();
     served::listen(feed.clone(), &views_path).unwrap();
+    let commit = |e: &Effect| {
+        feed.record(
+            encode(&Value::Map(BTreeMap::from([
+                (1, Value::Bytes(lineage().to_bytes())),
+                (2, Value::Array(vec![e.to_value()])),
+            ])))
+            .unwrap(),
+        );
+    };
+    // The body stands in the place, so the capture is sent its counts each second, as in any world.
+    let mut stands = entry(
+        Said {
+            words: id(20),
+            reach_mm: 1000,
+            audience: Audience::Everyone,
+            hearers: [].into(),
+            length: 1,
+        }
+        .event(),
+        Audience::Everyone,
+    );
+    stands.envelope.at = crate::socket::unix_us();
+    stands.envelope.node = id(90);
+    stands.events = None;
+    let still = stands.clone();
+    stands.body = Body::Changes(vec![replica::effects::ChangeRec {
+        change: replica::effects::Change::Create {
+            node: id(2),
+            kind: name(&format!("souls:body@1220{}", "00".repeat(32))),
+            pose: replica::pose::Pose {
+                frame: replica::pose::Frame {
+                    node: id(90),
+                    slot: None,
+                },
+                position: replica::pose::Vec3::new(0, 0, 0),
+                orientation: replica::pose::Quat::IDENTITY,
+                support: replica::pose::Support::Surface {
+                    surface: id(90),
+                    height: 0,
+                },
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        },
+        rest: Rest::new(),
+    }]);
+    commit(&stands);
     let speak = |words, sequence: u64| {
         let mut speech = entry(
             Said {
@@ -952,13 +1023,7 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
         );
         speech.envelope.sequence = sequence;
         speech.envelope.at = crate::socket::unix_us();
-        feed.record(
-            encode(&Value::Map(BTreeMap::from([
-                (1, Value::Bytes(lineage().to_bytes())),
-                (2, Value::Array(vec![speech.to_value()])),
-            ])))
-            .unwrap(),
-        );
+        commit(&speech);
     };
 
     let token = Token::issue(grant()).unwrap();
@@ -984,7 +1049,7 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
     let runtime = Runtime::open(scratch.join("kept"), profiles).unwrap();
     gw.inbox.set(runtime.clone()).ok().unwrap();
     let world_link = tokio::spawn(crate::world_link::run(gw.clone(), world_path.clone()));
-    let views_link = tokio::spawn(crate::views::run(gw.clone(), views_path.clone()));
+    let mut views_link = tokio::spawn(crate::views::run(gw.clone(), views_path.clone()));
     runtime.register(&gw, grant(), token.hash()).unwrap();
     let kept_words = || -> Vec<String> {
         let f = json::parse(&runtime.frame(&gw, grant()).unwrap()).unwrap();
@@ -1016,7 +1081,33 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
     .await
     .expect("the capture subscribes once its body is proven, and keeps a probe");
 
+    let complete = || {
+        let f = json::parse(&runtime.frame(&gw, grant()).unwrap()).unwrap();
+        let inbox = f.get("inbox").unwrap();
+        inbox
+            .get("coverage")
+            .and_then(|c| c.get("complete"))
+            .cloned()
+    };
+    if gap.is_some() {
+        // The world goes on for a while: the capture has heard its counts of some second.
+        for _ in 0..25 {
+            let mut e = still.clone();
+            e.envelope.at = crate::socket::unix_us();
+            commit(&e);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+    let before = complete();
     for (n, words) in (0..WORDS).zip(burst) {
+        match gap {
+            Some(Gap::LetGo) if n == 5 => gw.views.let_captures_go(),
+            Some(Gap::LinkDown) if n == 5 => views_link.abort(),
+            Some(Gap::LinkDown) if n == 15 => {
+                views_link = tokio::spawn(crate::views::run(gw.clone(), views_path.clone()));
+            }
+            _ => {}
+        }
         speak(words, 500 + n);
         tokio::time::sleep(Duration::from_millis(60)).await;
     }
@@ -1046,6 +1137,7 @@ async fn a_burst_of_addressed_words_is_kept_whole_and_written() {
         Vec::<String>::new(),
         "every word addressed to it is kept"
     );
+    assert_eq!(complete(), before, "nothing was lost, so nothing says so");
     tokio::time::timeout(Duration::from_secs(10), async {
         while runtime.waiting() > 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
