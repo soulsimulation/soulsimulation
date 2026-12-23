@@ -3179,6 +3179,11 @@ fn an_away_member_leaves_only_where_its_things_own_leave_does_more_than_take_lin
 /// #7028: the shared cases' story circle on a committed tree: Soul 51 (body 2) holds the turn (`teller`, link 302) and
 /// is a member (link 300); Soul 52 (body 3) is a member (link 301). The Souls' ids, its own Acts, and the link ids.
 fn story_circle_held() -> (Tree, Acts, [Id; 2], Id, [Id; 3]) {
+    story_circle_with(false)
+}
+
+/// [`story_circle_held`], the first body `private` or open.
+fn story_circle_with(private: bool) -> (Tree, Acts, [Id; 2], Id, [Id; 3]) {
     use replica::encode::Value;
     use replica::ids::{FIXTURE_SCOPE_A, Hash, Purpose};
     use replica::world_model::{FIXTURE_SCOPE_SOULS, parse_kinds, parse_world};
@@ -3206,8 +3211,12 @@ fn story_circle_held() -> (Tree, Acts, [Id; 2], Id, [Id; 3]) {
             kind_ns = kind.split(':').next().unwrap()
         )
     };
+    let marks = match private {
+        true => format!(", 6: {{{}: 2}}", replica::who_may::F_ACCESS),
+        false => String::new(),
+    };
     let world = format!(
-        "{{1: [51, 52], 2: {{}}, 3: [{{1: 1, 2: \"t28:ground\"}}, {{1: 2, 2: \"t28:walker\", 3: 1}}, \
+        "{{1: [51, 52], 2: {{}}, 3: [{{1: 1, 2: \"t28:ground\"}}, {{1: 2, 2: \"t28:walker\", 3: 1{marks}}}, \
          {{1: 3, 2: \"t28:walker\", 3: 1}}, {{1: 100, 2: \"{kind}\", 3: 1}}], 4: [{}, {}, {}]}}",
         link(300, "member", 51),
         link(301, "member", 52),
@@ -3302,6 +3311,22 @@ fn i7028_an_away_pass_the_world_cannot_mint_takes_the_turn_down_and_names_why() 
         !changes.iter().any(|c| matches!(c, Change::Link { .. })),
         "nobody is linked: {changes:?}"
     );
+}
+
+/// #9552: who is taken out of a round for being away is named to those there by the rule of a crew's own word: by id, or
+/// as "somebody" when its body is private.
+#[test]
+fn i9552_an_away_member_of_a_round_is_somebody_when_its_body_may_not_be_seen() {
+    use replica::encode::Value;
+    for private in [false, true] {
+        let (tree, mut acts, [s51, _], body, _) = story_circle_with(private);
+        let (fields, _) = member_gone(&acts.away_leaves(&tree, s51, body, 0, 1_000));
+        let said = [body, s51].map(|id| match private {
+            true => Value::Text(Name::new("souls:somebody").unwrap()),
+            false => id.to_value(),
+        });
+        assert_eq!([&fields[&2], &fields[&3]], [&said[0], &said[1]]);
+    }
 }
 
 /// #7028: a refused write of an away member's leave is asked again shortly (`away.again`), counted; after
