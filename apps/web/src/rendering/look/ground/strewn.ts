@@ -2,7 +2,7 @@
 // keeps no list of its stones, and nobody bumps into one), so each stays where it was, as large as it was, and turned as it
 // was: only its shape and its material are others.
 import * as THREE from 'three';
-import { hash, stoneGeometry, stoneMaterial } from './stones.ts';
+import { hash, noise, smooth, stoneGeometry, stoneMaterial } from './stones.ts';
 
 /** `rock`: pieces of one outcrop share a number, and are of one stone. `lean`: tipped by so much, going down towards `over`. */
 export type Part = { box: THREE.Box3; turn: number; middle: THREE.Vector2; rock?: number; lean?: number; over?: number };
@@ -45,17 +45,38 @@ export function beds(parts: readonly Part[]): Part[] {
     return out;
   });
 }
+/** A large body's faces are not flat and its edges not straight: each triangle in four, `times` over, and every corner moved by where it
+ *  is (so that what touches stays together). `by`: how far, in shares of its size along each side. */
+function weather(g: THREE.BufferGeometry, times: number, seed: number, by: THREE.Vector3): THREE.BufferGeometry {
+  let p = Array.from(g.attributes.position.array), n = Array.from(g.attributes.normal.array); g.dispose();
+  for (let t = 0; t < times; t++) {
+    const q: number[] = [], m: number[] = [];
+    for (let i = 0; i < p.length; i += 9) { const at = (l: number[], a: number, b: number) => [0, 1, 2].map((k) => (l[i + a * 3 + k] + l[i + b * 3 + k]) / 2); for (const [l, o] of [[p, q], [n, m]]) { const a = at(l, 0, 0), b = at(l, 1, 1), c = at(l, 2, 2), ab = at(l, 0, 1), bc = at(l, 1, 2), ca = at(l, 2, 0); o.push(...a, ...ab, ...ca, ...ab, ...b, ...bc, ...ca, ...bc, ...c, ...ab, ...bc, ...ca); } }
+    p = q; n = m;
+  }
+  const lump = (x: number, y: number, z: number) => { let s = 0; for (const [f, a] of [[2.3, 0.6], [5.1, 0.28], [11.3, 0.14]]) { const j = Math.floor(y * f * 1.6), u = smooth(0, 1, y * f * 1.6 - j); s += a * (noise(x * f, z * f, seed + j * 3) * (1 - u) + noise(x * f, z * f, seed + j * 3 + 3) * u - 0.5); } return s; };
+  const out = new Float32Array(p.length), facing = new Float32Array(p.length), E = 0.01;
+  for (let i = 0; i < p.length; i += 3) {
+    const x = p[i], y = p[i + 1], z = p[i + 2], l = Math.hypot(x, y, z) || 1, h = lump(x, y, z), dx = (lump(x + E, y, z) - h) / E, dy = (lump(x, y + E, z) - h) / E, dz = (lump(x, y, z + E) - h) / E;
+    out[i] = x + x / l * h * by.x; out[i + 1] = y + y / l * h * by.y; out[i + 2] = z + z / l * h * by.z; // from the middle outward: one way for all that meet in a corner
+    const a = n[i] - dx * by.x, b = n[i + 1] - dy * by.y, c = n[i + 2] - dz * by.z, along = (n[i] * dx * by.x + n[i + 1] * dy * by.y + n[i + 2] * dz * by.z); facing[i] = a + n[i] * along; facing[i + 1] = b + n[i + 1] * along; facing[i + 2] = c + n[i + 2] * along;
+  }
+  const w = new THREE.BufferGeometry(); w.setAttribute('position', new THREE.BufferAttribute(out, 3)); w.setAttribute('normal', new THREE.BufferAttribute(facing, 3)); w.normalizeNormals(); return w;
+}
 /** The same bodies, broken from rock. `most`: triangles to spend; the larger a body, the finer. */
 export function restone(geometry: THREE.BufferGeometry, palette: readonly THREE.Color[], most: number): THREE.BufferGeometry {
   // as wide at the ground as anywhere, and deeper than it was, so that it lies in the sand and not on it
   const parts = beds(bodiesOf(geometry).map((p) => { p.box.min.y -= 0.45 * (p.box.max.y - p.box.min.y); return p; })), size = new THREE.Vector3(), long = parts.map((p) => { p.box.getSize(size); return Math.max(size.x, size.y, size.z); }), levels: number[] = long.map((l) => l > 0.8 ? 12 : l > 0.35 ? 8 : l > 0.15 ? 4 : 1);
   const plain = parts.length * facets(0, false) > most, cost = () => levels.reduce((n, l) => n + facets(l, plain), 0);
   while (cost() > most && levels.some((l) => l > 0)) { const top = Math.max(...levels); levels[levels.lastIndexOf(top)]--; }
+  let spare = most - cost(); const times = parts.map(() => 0); // what is left goes to the largest, whose flat faces show most
+  for (let round = 0; round < 2; round++) for (const k of long.map((_, i) => i).sort((a, b) => long[b] - long[a])) { const more = 3 * facets(levels[k], plain) * 4 ** times[k]; if (long[k] > 0.4 && times[k] === round && more <= spare) { times[k]++; spare -= more; } }
   const pos: number[] = [], normal: number[] = [], own: number[] = [], kind: number[] = [], colour: number[] = [], mid = new THREE.Vector3(), scale = new THREE.Vector3(), n = new THREE.Vector3(), c = new THREE.Color(), from = new THREE.Vector3(), step = new THREE.Vector3(), tip = new THREE.Quaternion(), hinge = new THREE.Vector3();
   parts.forEach((part, k) => {
-    part.box.getSize(size); part.box.getCenter(mid); const flat = size.y < 0.62 * Math.min(size.x, size.z), g = stoneGeometry(100 + k * 7 + parts.length, levels[k], flat, plain); g.computeBoundingBox();
+    part.box.getSize(size); part.box.getCenter(mid); const flat = size.y < 0.62 * Math.min(size.x, size.z); let g = stoneGeometry(100 + k * 7 + parts.length, levels[k], flat, plain); if (times[k]) g = weather(g, times[k], 40 + k * 11, scale.set(0.16, flat ? 0.10 : 0.16, 0.16)); g.computeBoundingBox();
     g.boundingBox!.getCenter(from); g.boundingBox!.getSize(scale); scale.set(size.x / scale.x, size.y / scale.y, size.z / scale.z);
-    const co = Math.cos(part.turn), si = Math.sin(part.turn), p = g.attributes.position, q = g.attributes.normal, rock = part.rock ?? k + 50, r = hash(rock, 3, 5), t = 0.8 * hash(rock, 3, 6) + 0.2 * hash(k, 3, 7), even = Math.min(0.16, Math.cbrt(size.x * size.y * size.z)); // its skin is as fine on a boulder as on a stone
+    const co = Math.cos(part.turn), si = Math.sin(part.turn), p = g.attributes.position, q = g.attributes.normal, rock = part.rock === undefined ? k + 50 : 9 + parts.length, // one outcrop, one stone
+      r = hash(rock, 3, 5), t = 0.8 * hash(rock, 3, 6) + 0.2 * hash(k, 3, 7), even = Math.min(0.16, Math.cbrt(size.x * size.y * size.z)); // its skin is as fine on a boulder as on a stone
     if (palette.length) c.copy(palette[Math.min(palette.length - 1, Math.floor(r ** 1.4 * palette.length))]).multiplyScalar(0.85 + 0.45 * t); else c.setRGB(0.2, 0.16, 0.13);
     tip.setFromAxisAngle(hinge.set(Math.sin(part.over ?? 0), 0, -Math.cos(part.over ?? 0)), part.lean ?? 0);
     for (let i = 0; i < p.count; i++) {
