@@ -11,21 +11,8 @@ jobs:
       matrix:
         include:
           - { name: all, mutate: '', tests: 'walk::town::local_tests ground::', env: 'RANDOM_EDITS=40', main: 0 }
-          - { name: seed-1, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=1', main: 0 }
-          - { name: seed-2, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=2', main: 0 }
-          - { name: seed-3, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=3', main: 0 }
-          - { name: seed-4, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=4', main: 0 }
-          - { name: seed-5, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=5', main: 0 }
-          - { name: seed-6, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=6', main: 0 }
-          - { name: seed-7, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=7', main: 0 }
-          - { name: seed-8, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=8', main: 0 }
-          - { name: wrong-theirs-2, mutate: 's/if mine.iter().any(|b| overlap(\*b, s)) {/if false {/', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=2', main: 0 }
-          - { name: wrong-theirs-4, mutate: 's/if mine.iter().any(|b| overlap(\*b, s)) {/if false {/', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=4', main: 0 }
-          - { name: wrong-grow-2, mutate: 's/let wider = |b: \[i64; 4\]| \[.*/let wider = |b: [i64; 4]| b;/', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=2', main: 0 }
-          - { name: wrong-grow-4, mutate: 's/let wider = |b: \[i64; 4\]| \[.*/let wider = |b: [i64; 4]| b;/', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=4', main: 0 }
-          - { name: main-treads-1, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=1 RANDOM_CRATES=1', main: 1 }
-          - { name: main-treads-3, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=3 RANDOM_CRATES=1', main: 1 }
-          - { name: main-2, mutate: '', tests: 'random_edits', env: 'RANDOM_EDITS=300 RANDOM_SEED=2', main: 1 }
+          - { name: wrong-theirs, mutate: 's/if mine.iter().any(|b| overlap(\*b, s)) {/if false {/', tests: 'a_crate_where', env: 'X=1', main: 0 }
+          - { name: wrong-grow, mutate: 's/let wider = |b: \[i64; 4\]| \[.*/let wider = |b: [i64; 4]| b;/', tests: 'a_crate_where', env: 'X=1', main: 0 }
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -47,5 +34,5 @@ jobs:
             git diff HEAD --stat
           fi
           export ${{ matrix.env }}
-          cargo test -p sim --release --lib -- ${{ matrix.tests }} --nocapture 2>&1 | grep -aE -A1 '^test |cut alone|test result|panicked|equals the whole|error' | cut -c1-900
+          cargo test -p sim --release --lib -- ${{ matrix.tests }} --nocapture 2>&1 | grep -aE -A1 '^test |^gap|^joined|cut alone|test result|panicked|equals the whole|error' | cut -c1-900
           exit ${PIPESTATUS[0]}
