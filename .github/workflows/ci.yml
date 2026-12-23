@@ -19,8 +19,8 @@ jobs:
       BRAIN_MODE: fake
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
-      MAIN: 473f422e6259d8c1f476c8ac113fb10d3e2166c0
-      MINE: 6de480d1bcef1a6735ba922a3b65c4fffa9684ec
+      MAIN: 2c134c297ffd075a7d61440012b1a97902438dd9
+      MINE: 490bdaff38dec41a950f9899d9d0a932a5649f77
       SEVEN: content/kinds/garden/planter.json content/kinds/garden/basket.json content/kinds/camp/ash_bucket.json content/kinds/furniture/desk.json content/kinds/furniture/school_desk.json content/kinds/together/harvest_together.json content/kinds/food/coffee_mug.json
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,7 +37,7 @@ jobs:
         working-directory: engine
         run: |
           bad=0
-          says() { grep -E '^  [a-z_]+: |^test |^(eden|a) .*,|test result|panicked|left:|right:|^error|^warning: unused|-->' "$1" | cut -c1-260 | head -"$2"; }
+          says() { grep -E '^  [a-z_]+: |^test |^(eden|a) .*,|test result|panicked|left:|right:|^error|^warning: unused|-->|^called|unwrap' "$1" | cut -c1-260 | head -"$2"; }
           echo "THE ENTRIES: mine"
           (cd v2 && cargo test --locked -p worldd --test acts -- amounts_empty --nocapture --test-threads 1) > "$RUNNER_TEMP/a" 2>&1 || bad=1; says "$RUNNER_TEMP/a" 90
           echo "THE ENTRIES: main's"
@@ -47,7 +47,7 @@ jobs:
       - name: The quick check
         if: matrix.leg == 'quick'
         working-directory: engine
-        env: { V2_QUICK_BASE: 473f422e6259d8c1f476c8ac113fb10d3e2166c0 }
+        env: { V2_QUICK_BASE: 2c134c297ffd075a7d61440012b1a97902438dd9 }
         run: |
           bad=0
           git fetch -q --depth 1 origin "$MAIN"
