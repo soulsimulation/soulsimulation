@@ -361,12 +361,13 @@ fn a_crossing_through_its_own_thing_that_nothing_holds_it_against_is_listed() {
     };
     assert_eq!(through(&[own]), (0, vec![]));
 
-    // A house with a floor, whose flight goes on from its top, 4 m along, to the roof beside it: 340 mm on, clear of
-    // that floor's edge. A post of the house's own 110 mm past there is on no line the house is held against.
+    // A house with a floor, whose flight goes on from its top, 4 m along, to the roof beside it: 341 mm on, where that
+    // floor's patch begins (the body's 280, the margin's 60 and the cut's 1). A post of the house's own 109 mm past
+    // there, 171 mm inside the body, is on no line the house is held against.
     let [mut house, roof] = house_and_roof();
     house.solids = vec!["[4500, 0, 50, 50, 0, 6000, 8000]"];
     let past = through(&[house.clone(), roof.clone()]);
-    assert_eq!(past, (2, vec![170_000]));
+    assert_eq!(past, (2, vec![171_000]));
     // One beside the flight itself is: the flight is kept as the roof's last way, and not listed here too.
     house.solids = vec![POST_UP];
     assert_eq!(through(&[house, roof]), (1, vec![]));
