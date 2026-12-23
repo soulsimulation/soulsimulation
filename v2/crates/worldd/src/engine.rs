@@ -3911,7 +3911,7 @@ impl Engine {
                 .values()
                 .any(|(_, by)| by.is_some_and(|by| by.0 == id))
             || self.held.values().flatten().any(|a| a.id == id)
-            || self.answering.values().any(|i| *i == id)
+            || self.coming_down(id)
     }
 
     /// The end of an explicit fit and its bounded allowance for the walkers' map.
@@ -3933,6 +3933,26 @@ impl Engine {
             self.retried.remove(&activity);
             self.stop_refused(&mut live.frozen(), now);
         }
+    }
+
+    /// #9477: act `id` has ended. A lift of it that waits for its commit is dropped, as when a member leaves: nothing
+    /// of it is written, its map finds no such lift when it comes back ([`Engine::ready_current`]), and what the crew
+    /// asked meanwhile runs.
+    pub(crate) fn stop_lift(&mut self, id: Id) {
+        let crew = self
+            .carry_commits
+            .iter()
+            .find(|(_, (_, by))| by.is_some_and(|by| by.0 == id))
+            .map(|(crew, _)| *crew);
+        if let Some(crew) = crew {
+            self.carry_commits.remove(&crew);
+            self.unhold(crew);
+        }
+    }
+
+    /// #9477: whether `id` is a set-down whose load is on its way down: it is answered when the load rests.
+    pub(crate) fn coming_down(&self, id: Id) -> bool {
+        self.answering.values().any(|i| *i == id)
     }
 
     /// The crews' set-downs whose load has come to rest since the last call (#5067), by intent: each answered now.
@@ -12468,7 +12488,7 @@ impl Engine {
         {
             return Err(refusal(
                 "carry.lift-cancelled",
-                "a carrier left before the lift was written",
+                "a carrier left, or its act ended, before the lift was written",
             ));
         }
         // #8305: a seating that comes back after the wait for it was given up, its part already being laid down
