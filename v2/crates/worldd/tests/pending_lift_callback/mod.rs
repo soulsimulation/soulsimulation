@@ -815,3 +815,498 @@ fn a_cancelled_puts_prepared_map_cannot_seat_or_displace_the_next_put() {
     assert_eq!(leaves, [(Cause::Intent(new_id), next)]);
     assert_eq!(fitted, [Cause::Intent(new_id)]);
 }
+
+/// #9477: a crew of two started in a lockstep world, the plank between them, 50 ms a tick.
+struct Crew {
+    live: answers::World,
+    store: Mem,
+    crew: Id,
+    tick: i64,
+    sequences: BTreeMap<Id, u64>,
+}
+
+const TICK: i64 = 50_000;
+
+impl Crew {
+    /// The crew, its plank a part when `part` (what `part:take` asks for), else a plain load.
+    fn new(part: bool) -> Crew {
+        let joint = r#""links":{"joint":{"n":1,"from":"test:post","most":1,"most_per":1,"audience":{"rule":"everyone"}}},"#;
+        let hold = r#""state":{"hold_crew":{"n":28,"type":"int","unit":"count","default":2,"audience":{"rule":"everyone"}}},"#;
+        let end = r#""end":{"role":"joint","connector":"end","mates":"seat","at_mm":[1000,25,0]},"#;
+        let (facts, end) = match part {
+            true => (format!("{hold}{joint}"), end),
+            false => (String::new(), ""),
+        };
+        let plank_kind = parse(&format!(
+            r#"{{"format":"souls-entry/1","kind":"test:plank","owner":"thing",{facts}
+              "points":{{{end}"end_a":{{"role":"grip","at_mm":[-1000,25,0]}},
+                "end_b":{{"role":"grip","at_mm":[1000,25,0]}}}},
+              "geometry":{{"bounds_mm":[2000,50,300]}},"motion":{{"how":"two_hands"}}}}"#
+        ))
+        .unwrap();
+        let mut entries = vec![(PLANK.to_owned(), plank_kind)];
+        if part {
+            for (kind, entry) in [
+                (
+                    "test:post",
+                    format!(
+                        r#"{{"format":"souls-entry/1","kind":"test:post","owner":"thing",{hold}
+                          "points":{{"seat":{{"role":"joint","connector":"seat","mates":"end","at_mm":[0,25,0]}}}},
+                          "geometry":{{"bounds_mm":[2000,600,1000]}},
+                          "children":{{"crew":{{"kind":"test:carry","most":2}}}}}}"#
+                    ),
+                ),
+                (
+                    "test:bay",
+                    r#"{"format":"souls-entry/1","kind":"test:bay","owner":"thing","slots":{
+                      "post":{"n":1,"admits":"thing","kinds":["test:post"],"most":1,"at_mm":[0,0,0]},
+                      "plank":{"n":2,"admits":"thing","kinds":["test:plank"],"most":1,"at_mm":[0,0,0]}}}"#
+                        .to_owned(),
+                ),
+            ] {
+                entries.push((kind.to_owned(), parse(&entry).unwrap()));
+            }
+        }
+        let store = Mem::with(Vec::new());
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.lockstep = true;
+        cfg.tick = Duration::from_micros(TICK as u64);
+        cfg.bodies = Some(Box::new(|_: &crate::bodies::Placed| bodies()));
+        cfg.engine = Some((
+            tree_rules(),
+            vec![activity(CARRY, ["test:front", "test:back"])],
+        ));
+        cfg.test_part_checked(|r, _| {
+            println!("  checked: {:?} by {:?}", r.step, r.by);
+        });
+        let rules = Rules {
+            kinds: Json::Obj(entries).into(),
+            moves: Json::Obj(Vec::new()),
+        };
+        let live = answers::start(world(), rules, store.clone(), cfg).unwrap();
+        let mut c = Crew {
+            live,
+            store,
+            crew: ground(),
+            tick: 0,
+            sequences: BTreeMap::new(),
+        };
+        let kind = |k: &str| p(&[(1, Value::Text(name(k)))]);
+        c.done(w1(), "activity:propose", kind(&fullname(CARRY)));
+        let now = replay(&c.store);
+        let t = now.tree();
+        c.crew = t
+            .children(t.handle(ground()).unwrap())
+            .unwrap()
+            .iter()
+            .filter_map(|h| t.node(*h))
+            .find(|n| n.kind().as_str() == fullname(CARRY))
+            .unwrap()
+            .id();
+        c.done(w1(), "activity:join", kind("test:front"));
+        c.done(w2(), "activity:join", kind("test:back"));
+        c.done(w1(), "activity:start", BTreeMap::new());
+        c
+    }
+
+    /// The bytes of an act on the crew: its deadline `due` ticks on, the world's own with none.
+    fn act(&mut self, who: Id, verb: &str, args: BTreeMap<u64, Value>, due: Option<i64>) -> Intent {
+        let n = self.sequences.entry(who).or_default();
+        *n += 1;
+        let bytes = intent_bytes(who, *n, verb, Some(self.crew), args);
+        let mut i = Intent::read(&bytes).unwrap();
+        if let Some(due) = due {
+            i.expiry = (self.tick + 1 + due) * TICK;
+        }
+        i
+    }
+
+    /// The cancel of `act` by its own Soul.
+    fn cancel(&mut self, act: &Intent) -> Intent {
+        let n = self.sequences.entry(w1()).or_default();
+        *n += 1;
+        let mut i = act.clone();
+        i.sequence = *n;
+        i.verb = name("souls:cancel");
+        i.replaces = Some(act.sequence);
+        i.target = None;
+        i.parameters.clear();
+        i
+    }
+
+    /// `i` arrives at the start of the tick `on` ticks after the next.
+    fn send(&self, i: &Intent, on: i64) -> std::sync::mpsc::Receiver<Vec<u8>> {
+        let (reply, rx) = std::sync::mpsc::channel();
+        self.live
+            .events
+            .send(answers::Event::ArrivalAt {
+                tick: self.tick + 1 + on,
+                bytes: encode(&i.to_value()).unwrap(),
+                reply,
+            })
+            .unwrap();
+        rx
+    }
+
+    fn step(&mut self, ticks: i64) {
+        self.tick += ticks;
+        let (done, ran) = std::sync::mpsc::channel();
+        self.live
+            .events
+            .send(answers::Event::RunTo {
+                tick: self.tick,
+                done,
+            })
+            .unwrap();
+        ran.recv().unwrap();
+    }
+
+    /// Runs tick by tick to the act's one answer.
+    fn answer(&mut self, rx: &std::sync::mpsc::Receiver<Vec<u8>>) -> Result<Vec<u64>, String> {
+        for _ in 0..600 {
+            self.step(1);
+            if let Some(f) = rx.try_iter().find(|f| answers::progress_of(f).is_none()) {
+                return answer_in(&f).1;
+            }
+        }
+        panic!("no answer in 30 s of world time")
+    }
+
+    fn done(&mut self, who: Id, verb: &str, args: BTreeMap<u64, Value>) {
+        let i = self.act(who, verb, args, None);
+        let rx = self.send(&i, 0);
+        let r = self.answer(&rx);
+        assert!(r.is_ok(), "{verb}: {r:?}");
+    }
+
+    /// Whether the crew has the plank, and whether it says any hand is on it.
+    fn has(&self) -> (bool, bool) {
+        let now = replay(&self.store);
+        let t = now.tree();
+        let load = t.node(t.handle(plank()).unwrap()).unwrap();
+        let holds = crate::engine::holds_on(t, self.crew);
+        (
+            load.parent() == Some(self.crew) && load.slot() == Some(1),
+            holds.is_some_and(|h| {
+                h.load == plank() && h.phase != sim::activity::carry::grips::RELEASED
+            }),
+        )
+    }
+
+    /// Each act that brought the plank into the crew or out of it, with when.
+    fn moves(&self) -> Vec<(i64, Cause)> {
+        let mut was = Some(ground());
+        let mut r = world();
+        let mut out = Vec::new();
+        for record in recover(&self.store.0.lock().unwrap().bytes)
+            .unwrap()
+            .records
+        {
+            if sim::recorder::is_input(&record) {
+                continue;
+            }
+            let part = Part::read(&record).unwrap();
+            r.apply(&part).unwrap();
+            let t = r.tree();
+            let on = t.node(t.handle(plank()).unwrap()).unwrap().parent();
+            if on != was {
+                let e = part.effects.iter().find(|e| match &e.body {
+                    Body::Changes(cs) => cs.iter().any(
+                        |c| matches!(&c.change, Change::Reparent { node, .. } if *node == plank()),
+                    ),
+                    Body::Transfer(_) => true,
+                    _ => false,
+                });
+                let e = e.unwrap_or(&part.effects[0]);
+                out.push((e.envelope.at / TICK, e.envelope.cause));
+                was = on;
+            }
+        }
+        out
+    }
+}
+
+/// How the act is ended while its preparation runs: by its own deadline, or by its Soul's cancel, so many ticks on.
+#[derive(Clone, Copy, Debug)]
+enum Ended {
+    Due(i64),
+    Cancel(i64),
+}
+
+/// #9477: `verb` is asked and ended at each tick from its asking on, the tick its check comes back in among them. It
+/// has one answer and that answer is true: done, and the crew has the plank; or ended, and the plank lies where it lay
+/// then and ever after, no hand said to be on it, and the crew's next such act is done.
+fn an_ended_act_begins_nothing(part: bool, verb: &str) {
+    let args = || p(&[(1, plank().to_value())]);
+    let (mut ended, mut done) = (0, 0);
+    for how in (1..=5).flat_map(|n| [Ended::Due(n), Ended::Cancel(n)]) {
+        let mut c = Crew::new(part);
+        c.step(5);
+        let due = match how {
+            Ended::Due(n) => Some(n),
+            Ended::Cancel(_) => None,
+        };
+        let act = c.act(w1(), verb, args(), due);
+        let asked = c.tick + 1;
+        let rx = c.send(&act, 0);
+        if let Ended::Cancel(n) = how {
+            let stop = c.cancel(&act);
+            drop(c.send(&stop, n));
+        }
+        let answer = c.answer(&rx);
+        let (at, then) = (c.tick, c.has());
+        c.step(60);
+        let after = c.has();
+        println!(
+            "#9477 {verb} {how:?}: asked at tick {asked}, answered at {at} {answer:?}; the crew has the plank then \
+             {then:?}, 3 s on {after:?}; the plank moved {:?}",
+            c.moves()
+        );
+        assert!(
+            rx.try_iter().all(|f| answers::progress_of(&f).is_some()),
+            "one answer"
+        );
+        match answer {
+            Ok(_) => {
+                done += 1;
+                assert!(after.0, "{how:?}: done, and the crew has it");
+            }
+            Err(why) => {
+                ended += 1;
+                let name = match how {
+                    Ended::Due(_) => answers::TIMED_OUT,
+                    Ended::Cancel(_) => answers::STOPPED,
+                };
+                assert_eq!(why, name, "{how:?}");
+                assert_eq!(then, (false, false), "{how:?}: nothing begun");
+                assert_eq!(after, (false, false), "{how:?}: nor afterwards");
+                assert_eq!(c.moves(), [], "{how:?}");
+                let next = c.act(w2(), verb, args(), None);
+                let rx = c.send(&next, 0);
+                let next = c.answer(&rx);
+                assert!(next.is_ok(), "{how:?}: the next one: {next:?}");
+                c.step(60);
+                assert!(c.has().0, "{how:?}: the next one has it");
+            }
+        }
+        c.live.stop();
+    }
+    assert!(ended >= 2 && done >= 2, "both ends seen: {ended}, {done}");
+}
+
+#[test]
+fn i9477_a_lift_ended_while_its_map_is_prepared_lifts_nothing() {
+    an_ended_act_begins_nothing(false, "carry:lift");
+}
+
+#[test]
+fn i9477_a_take_ended_while_its_map_is_prepared_takes_nothing() {
+    an_ended_act_begins_nothing(true, "part:take");
+}
+
+/// #9477: a crew's set-down ended before its load starts down leaves it in their hands. One ended while the load is on
+/// its way down is answered when it rests, as a sit under way is: by a deadline as timed out, by a cancel as done.
+/// Whatever it is answered, the load is then where it stays.
+#[test]
+fn i9477_a_set_down_is_not_answered_as_ended_while_its_load_still_comes_down() {
+    let mut late = 0;
+    for how in [1, 2, 4, 8, 16, 24]
+        .into_iter()
+        .flat_map(|n| [Ended::Due(n), Ended::Cancel(n)])
+    {
+        let mut c = Crew::new(false);
+        c.done(w1(), "carry:lift", p(&[(1, plank().to_value())]));
+        c.step(60);
+        assert_eq!(c.has(), (true, true));
+        let due = match how {
+            Ended::Due(n) => Some(n),
+            Ended::Cancel(_) => None,
+        };
+        let act = c.act(w1(), "carry:set-down", BTreeMap::new(), due);
+        let asked = c.tick + 1;
+        let rx = c.send(&act, 0);
+        if let Ended::Cancel(n) = how {
+            let stop = c.cancel(&act);
+            drop(c.send(&stop, n));
+        }
+        let answer = c.answer(&rx);
+        let (at, then) = (c.tick, c.has());
+        c.step(100);
+        let after = c.has();
+        println!(
+            "#9477 carry:set-down {how:?}: asked at tick {asked}, answered at {at} {answer:?}; the crew has the plank \
+             then {then:?}, 5 s on {after:?}; the plank moved {:?}",
+            c.moves()
+        );
+        assert_eq!(
+            then.0, after.0,
+            "{how:?}: the load stays where the answer found it"
+        );
+        assert!(
+            answer.is_ok() || !then.0 || then.1,
+            "{how:?}: ended in their hands, and they hold it"
+        );
+        late += u32::from(answer.is_err() && !after.0);
+        c.live.stop();
+    }
+    assert!(late > 0, "one was ended on its way down");
+}
+
+/// #9477, on the clock: a lift's check is held back past the act's deadline. The answer is `act.timed-out`; a second
+/// lift asked while that check is still out is the one that lifts; with none asked, the plank never moves and both
+/// carriers walk away.
+#[test]
+fn i9477_a_lifts_check_back_after_its_deadline_lifts_nothing() {
+    for again in [false, true] {
+        let store = Mem::with(Vec::new());
+        let (prepared, ready) = std::sync::mpsc::channel();
+        let (resume, released) = std::sync::mpsc::channel();
+        let mut cfg = Config::new(LINEAGE, 1);
+        cfg.bodies = Some(Box::new(|_: &crate::bodies::Placed| bodies()));
+        cfg.engine = Some((
+            tree_rules(),
+            vec![activity(CARRY, ["test:front", "test:back"])],
+        ));
+        let first = std::sync::atomic::AtomicBool::new(true);
+        cfg.test_part_checked(move |r, _| {
+            if r.step == crate::assembly::Step::GenericLift {
+                println!("  checked: {:?} by {:?}", r.step, r.by);
+                if first.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                    prepared.send(r.by).unwrap();
+                    released
+                        .recv_timeout(Duration::from_secs(30))
+                        .expect("released");
+                }
+            }
+        });
+        let entry = parse(
+            r#"{"format":"souls-entry/1","kind":"test:plank","owner":"thing","geometry":{"bounds_mm":[2000,50,300]},
+              "points":{"end_a":{"role":"grip","at_mm":[-1000,25,0]},"end_b":{"role":"grip","at_mm":[1000,25,0]}}}"#,
+        )
+        .unwrap();
+        let rules = Rules {
+            kinds: Json::Obj(vec![(PLANK.into(), entry)]).into(),
+            moves: Json::Obj(Vec::new()),
+        };
+        let live = answers::start(world(), rules, store.clone(), cfg).unwrap();
+        let door = live.door();
+        let ask = |who, seq, verb: &str, to, args, open: Option<i64>| {
+            let bytes = intent_bytes(who, seq, verb, Some(to), args);
+            let mut i = Intent::read(&bytes).unwrap();
+            if let Some(open) = open {
+                i.expiry = answers::now() + open;
+            }
+            let (reply, rx) = std::sync::mpsc::channel();
+            assert!(door.arrive(encode(&i.to_value()).unwrap(), reply));
+            rx
+        };
+        let word = |n: &str| p(&[(1, Value::Text(name(n)))]);
+        let g = ground();
+        terminal(&ask(
+            w1(),
+            1,
+            "activity:propose",
+            g,
+            word(&fullname(CARRY)),
+            None,
+        ))
+        .unwrap();
+        let copy = replay(&store);
+        let t = copy.tree();
+        let crew = t
+            .children(t.handle(g).unwrap())
+            .unwrap()
+            .iter()
+            .filter_map(|h| t.node(*h))
+            .find(|n| n.kind().as_str() == fullname(CARRY))
+            .unwrap()
+            .id();
+        terminal(&ask(
+            w1(),
+            2,
+            "activity:join",
+            crew,
+            word("test:front"),
+            None,
+        ))
+        .unwrap();
+        terminal(&ask(
+            w2(),
+            1,
+            "activity:join",
+            crew,
+            word("test:back"),
+            None,
+        ))
+        .unwrap();
+        terminal(&ask(w1(), 3, "activity:start", crew, BTreeMap::new(), None)).unwrap();
+        let load = || p(&[(1, plank().to_value())]);
+        // Its deadline is two seconds on; its check is let go only once it is answered.
+        let lift = ask(w1(), 4, "carry:lift", crew, load(), Some(2_000_000));
+        let by = ready
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the lift is prepared")
+            .expect("by its act");
+        assert_eq!(terminal(&lift).unwrap_err(), answers::TIMED_OUT);
+        println!("#9477 again {again}: the lift {by:?} answered as timed out, its check still out");
+        let second = again.then(|| ask(w2(), 2, "carry:lift", crew, load(), None));
+        // It is taken in before the first check is back.
+        std::thread::sleep(Duration::from_millis(500));
+        resume.send(()).unwrap();
+        if let Some(second) = &second {
+            terminal(second).expect("the second lift");
+        } else {
+            std::thread::sleep(Duration::from_millis(1_000));
+            let now = replay(&store);
+            let t = now.tree();
+            assert_eq!(
+                t.node(t.handle(plank()).unwrap()).unwrap().parent(),
+                Some(g),
+                "the ended lift lifted"
+            );
+            for (who, seq, at) in [(w1(), 5, at1()), (w2(), 2, at2())] {
+                terminal(&ask(
+                    who,
+                    seq,
+                    "activity:leave",
+                    crew,
+                    BTreeMap::new(),
+                    None,
+                ))
+                .expect("leaves");
+                let to = point(Vec3::new(at.x, 0, at.z + 2_000_000));
+                terminal(&ask(who, seq + 1, "eden:walk", g, to, None)).expect("walks away");
+            }
+        }
+        live.stop();
+        assert!(
+            lift.try_iter().all(|f| answers::progress_of(&f).is_some()),
+            "one answer"
+        );
+        // Every cause under which the plank went into the crew.
+        let mut r = world();
+        let mut up = BTreeSet::new();
+        for record in recover(&store.0.lock().unwrap().bytes).unwrap().records {
+            if sim::recorder::is_input(&record) {
+                continue;
+            }
+            let part = Part::read(&record).unwrap();
+            r.apply(&part).unwrap();
+            let t = r.tree();
+            if t.node(t.handle(plank()).unwrap()).unwrap().parent() == Some(crew) && up.is_empty() {
+                up = part
+                    .effects
+                    .iter()
+                    .map(|e| (e.envelope.at, format!("{:?}", e.envelope.cause)))
+                    .collect();
+            }
+        }
+        println!("#9477 again {again}: the plank went up {up:?}");
+        let first = format!("{:?}", Cause::Intent(by.0));
+        assert!(
+            up.iter().all(|(_, cause)| *cause != first),
+            "the ended lift lifted: {up:?}"
+        );
+        assert_eq!(!up.is_empty(), again, "{up:?}");
+    }
+}
