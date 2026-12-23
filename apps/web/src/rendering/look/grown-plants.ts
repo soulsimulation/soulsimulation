@@ -27,7 +27,7 @@ type Pool = ReturnType<EntityInstancer['placed']> extends Iterable<infer P> ? P 
 type Def = { name?: unknown; make?: { kind?: unknown; args?: unknown } };
 /** The levels: how fine, and how far each strays against the finest. The one that casts the shadows. */
 const LEVELS = [0.8, 0.52, 0.34, 0.22, 0.13] as const, SHADOW = 3, COARSEST = LEVELS.length - 1, STRAYS = LEVELS.map((f) => 1 / (f * f));
-const HYSTERESIS = 0.15;
+const HYSTERESIS = 0.1;
 type Grown = { error: number; levels: number[] };
 type Placed = { ids: number[]; variant: number; spheres: THREE.Sphere[]; level: number[]; scale: number };
 
