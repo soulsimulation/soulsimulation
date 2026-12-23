@@ -7563,14 +7563,14 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
     let d = scratch("i9486");
     let (views, spool) = (d.join("views"), d.join("stream-backup"));
     let store: &'static Memory = Box::leak(Box::default());
-    let open = || {
+    let open_from = |initial: Replica, record: u64| {
         PublicWriter::open_spooled(
             PublicStart {
                 root: &views,
                 header: &h,
                 key: key(&h),
-                initial: Replica::start(h.stored()).unwrap(),
-                record: 0,
+                initial,
+                record,
                 checkpoint: None,
                 text: None,
                 names: None,
@@ -7582,6 +7582,7 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
             Some((spool.clone(), "the-store".to_owned())),
         )
     };
+    let open = || open_from(Replica::start(h.stored()).unwrap(), 0);
     let records: Vec<Vec<u8>> = (0..6u64)
         .map(|n| {
             let body = Id::new(Scope([73; 16]), n + 1).unwrap();
@@ -7792,15 +7793,30 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
     let stood = (published(), generations());
     let c = set_aside(&spool, &pointer, &h, &store, why, 10_000 + ANEW_AGAIN_MS).unwrap();
     assert_eq!(c.n, 3);
-    // A world asking to sleep does not wait: the generation begins at the log's end, and the next ask finds it still.
-    let mut out = open().unwrap();
-    for n in 0..5 {
+    // This time from the engine's checkpoint, as a served world whose log is kept only from there: the tree at record
+    // 2 and nothing else of it. A world asking to sleep does not wait: the generation begins at the log's end.
+    let mut at = Replica::start(h.stored()).unwrap();
+    for bytes in &records[..2] {
+        at.apply_bytes(bytes).unwrap();
+    }
+    let mut whole = at.frozen();
+    for bytes in &records[2..5] {
+        whole.apply_bytes(bytes).unwrap();
+    }
+    let mut out = open_from(at, 2).unwrap();
+    assert_eq!(out.source_cursor(), 2);
+    for n in 2..5 {
         out.push(n, &records[n as usize]).unwrap();
     }
     out.flush().unwrap();
     out.caught_up();
     let _ = out.sleep(0, None);
     assert_eq!(generations().difference(&stood.1).count(), 1);
+    assert_eq!(
+        *out.public_player().state(),
+        out.shown(whole.tree()).unwrap(),
+        "the public copy of the whole log"
+    );
     let now = published();
     assert!(stood.0.iter().all(|(p, b)| now.get(p) == Some(b)));
     assert_eq!(Anew::read(&spool).unwrap().state, ANEW_BEGUN);

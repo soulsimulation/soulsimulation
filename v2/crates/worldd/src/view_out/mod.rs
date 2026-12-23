@@ -3084,7 +3084,9 @@ impl<S: ObjectStore> PublicWriter<S> {
                     _ => spool.confirm(&head_key, &[], "")?,
                 }
             }
-            if record != 0 && checkpoint.is_none() {
+            // #9486: a stream begun anew commits no seed of this source: its first generation's seed carries the
+            // writer's copy, so it may start from the engine's own checkpoint with nothing but its tree.
+            if !pending && record != 0 && checkpoint.is_none() {
                 return Err(fault(
                     "stream-recovery-checkpoint",
                     "a nonzero source needs a checkpoint",

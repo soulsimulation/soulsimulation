@@ -4811,6 +4811,9 @@ fn serve(args: &[String]) -> R<()> {
     };
     // `resumed` is the engine's starting point (a checkpoint's tree and record) when it differs from the stream's.
     let (initial, resumed, stream_mapping, checkpoint, (mut town, mut planner)) = started;
+    // #9486: where a public stream begun anew reads the log from: the engine's own checkpoint, which the log is kept
+    // from, not the world's first record, which a compacted log no longer holds.
+    let stream_anew_from = resumed.as_ref().map(|(at, record)| (at.frozen(), *record));
     // New Soul Actions (#4954): the kinds the release's entries upgrade added since the header, defined in the world's
     // history at the first tick; before the activities are served and the rules handed to the engine. The town and the
     // planner commit the edits that change the ground (BUILDSAFE) under their doors' rules, made before: each takes the
@@ -5511,14 +5514,26 @@ fn serve(args: &[String]) -> R<()> {
         .spawn(move || {
             view_out::io::count_here();
             let result = (|| -> Result<(), Refusal> {
+                let spool = view_out::backup_beside(&views_dir);
                 let recover = || -> Result<_, Refusal> {
+                    // #9486: a stream set aside and not yet begun starts from the engine's checkpoint.
+                    let pending = view_out::Anew::read(&spool)
+                        .is_some_and(|a| a.state == view_out::ANEW_PENDING);
+                    let (initial, record, checkpoint) = match &stream_anew_from {
+                        Some((at, record)) if pending => (at.frozen(), *record, None),
+                        _ => (
+                            stream_initial.frozen(),
+                            stream_record,
+                            stream_checkpoint.clone(),
+                        ),
+                    };
                     let start = view_out::PublicStart {
                         root: &views_dir,
                         header: &stream_header,
                         key,
-                        initial: stream_initial.frozen(),
-                        record: stream_record,
-                        checkpoint: stream_checkpoint.clone(),
+                        initial,
+                        record,
+                        checkpoint,
                         text: stream_text.clone(),
                         names: stream_names.clone(),
                         clock_seed: stream_clock,
@@ -5564,7 +5579,6 @@ fn serve(args: &[String]) -> R<()> {
                 // until the store answers. Records wait in `stream_rx` meanwhile, and past its window in the log.
                 measures::STREAM.recovering();
                 // #9486: a stream begun anew, now or before, is said in `health.json` while its record is kept.
-                let spool = view_out::backup_beside(&views_dir);
                 if let Some(a) = view_out::Anew::read(&spool) {
                     measures::STREAM_ANEW.set_json(a.json());
                 }
