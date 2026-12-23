@@ -29,7 +29,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      max-parallel: 20
+      max-parallel: 6
       matrix:
         n: [1, 2, 3, 4, 5]
         v: [new, before]
@@ -70,7 +70,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           echo "trial: cargo cache: ${CACHED:-none}"; nproc; df -h /; ls .local/soul-releases 2>/dev/null | wc -l
-          if [ "$V" = before ]; then git checkout 6ee5c7af1adcc7a7fcf890a5c9ef80136a766dd5 -- v2/tools/ci.sh v2/client; fi
+          if [ "$V" = before ]; then git checkout 07fd264caa39201432c4213bc402191d996a3f98 -- v2/tools/ci.sh v2/client; fi
           bash v2/tools/ci.sh "$LEG"
       - if: always()
         run: df -h /; ls .local/soul-releases | wc -l
