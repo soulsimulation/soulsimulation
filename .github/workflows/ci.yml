@@ -17,13 +17,14 @@ jobs:
           set -uo pipefail
           bad=0
           T="cargo test -p gatewayd --release --locked --test views"
-          CARGO_TARGET_DIR=/tmp/now $T --no-run > /tmp/log 2>&1 || { echo "DOES NOT BUILD"; bad=1; tail -40 /tmp/log; }
+          CARGO_BUILD_BUILD_DIR=/tmp/now CARGO_TARGET_DIR=/tmp/now $T --no-run > /tmp/log 2>&1 || { echo "DOES NOT BUILD"; bad=1; tail -40 /tmp/log; }
           mv crates/gatewayd/src /tmp/src-now
           git fetch -q --depth 1 origin 4d69abfdcbc7b600571f33846f721722106c12c7 || bad=1
           git checkout -q FETCH_HEAD -- crates/gatewayd/src || bad=1
           grep -c "nodelay\|send_ready" -r crates/gatewayd/src | grep -v ":0" && { echo "THE OLD CODE IS NOT THE OLD CODE"; bad=1; }
-          CARGO_TARGET_DIR=/tmp/was $T --no-run > /tmp/log 2>&1 || { echo "DOES NOT BUILD"; bad=1; tail -40 /tmp/log; }
-          was=$(ls -t /tmp/was/release/deps/views-* | grep -v '\.d$' | head -1); now=$(ls -t /tmp/now/release/deps/views-* | grep -v '\.d$' | head -1)
+          CARGO_BUILD_BUILD_DIR=/tmp/was CARGO_TARGET_DIR=/tmp/was $T --no-run > /tmp/log 2>&1 || { echo "DOES NOT BUILD"; bad=1; tail -40 /tmp/log; }
+          prog() { find /tmp/$1 -type f -path '*release/deps/views-*' -perm -u+x | grep -v '\.d$' | head -1; }
+          set +e; was=$(prog was); now=$(prog now); echo "programs: $was $now"; [ -x "$was" ] && [ -x "$now" ] || { echo "NO PROGRAM"; find /tmp/was /tmp/now -name 'views-*' | head; tail -5 /tmp/log; exit 1; }
           cmp $was $now && { echo "BOTH ARE THE SAME PROGRAM"; bad=1; }
           sudo ip link set lo mtu 1500 || bad=1
           sudo ethtool -K lo tso off gso off gro off || true
