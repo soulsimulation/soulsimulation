@@ -1125,7 +1125,14 @@ fn i9356_a_carrier_moved_during_a_descent_holds_it_until_all_stand_still() {
         },
     );
     let rest = |e: &Engine, c: &Controller| {
-        e.check_rest(&tree, &e.carries[&a], &e.departures.lowering[&a], c, &slots, 0)
+        e.check_rest(
+            &tree,
+            &e.carries[&a],
+            &e.departures.lowering[&a],
+            c,
+            &slots,
+            0,
+        )
     };
     rest(&e, &c).expect("the descent goes on while its carriers stand where it began");
 
