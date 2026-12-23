@@ -1,0 +1,40 @@
+name: trial-9477-cured-3
+on:
+  push:
+    branches: [trial/9477-cured-3]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Tests
+        working-directory: v2
+        run: |
+          set +e
+          cargo test -p worldd --lib pending_lift_callback -- --nocapture --test-threads=1 2>&1 | grep -v "^\s*Compiling" | tail -330; a=${PIPESTATUS[0]}
+          cargo test -p worldd --lib 2>&1 | grep -v "^test .*ok$" | tail -40; b=${PIPESTATUS[0]}
+          cargo test -p worldd --test destination_lift --test carry_served --test landing_stranger --test pending_map_restart 2>&1 | grep -v "^test .*ok$" | tail -80; c=${PIPESTATUS[0]}
+          cargo test -p worldd --test edit_served -- explicit_put lift lowering set_down 2>&1 | grep -v "^test .*ok$" | tail -80; d=${PIPESTATUS[0]}
+          cargo test -p sim --lib -- slots forms 2>&1 | grep -v "^test .*ok$" | tail -30; f=${PIPESTATUS[0]}
+          cargo clippy -p sim -p worldd --all-targets -- -D warnings 2>&1 | tail -30; e=${PIPESTATUS[0]}
+          echo "EXITS pending=$a lib=$b carry=$c edit=$d sim=$f clippy=$e"
+          test "$a$b$c$d$f$e" = 000000
