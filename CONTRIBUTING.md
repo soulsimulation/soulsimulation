@@ -34,8 +34,8 @@ Security issues go through [SECURITY.md](SECURITY.md), never a public issue.
 
 1. **Find or open an issue.** For anything bigger than a small fix, describe the problem and the change you have in
    mind, and wait for a reply before building it. That saves you work on something that won't merge.
-2. **Say you are taking it** in a comment on the issue, so nobody else starts the same thing. A maintainer assigns
-   it to you.
+2. **Say you are taking it** in a comment on the issue, and what you will change. That comment claims it; you need not
+   be assigned. A claim with no word for a week is free again.
 3. **Fork, and branch from `main`.** Any branch name works. Keep one change per pull request, small and focused, and
    put unfinished work behind a flag that defaults to off.
 

@@ -61,9 +61,11 @@ test('GET /__sim/my-souls.json: a moved world\'s Souls come from the directory, 
     bob: [{ soul: 'soul-77aa-0', device: 'bob-box', world: 'eden', name: 'Bram', description: '', picture: null, retire_asked: false }],
   };
   let up = true;
+  const listed = [{ name: 'fresh', label: 'Fresh Fields' }, { name: 'orchard', label: 'The Orchard' }];   // its public list
   const directory = createServer((req, res) => {
     let body = ''; req.on('data', (c) => { body += c; });
     req.on('end', () => {
+      if (req.url === '/v1/worlds') { res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ worlds: listed })); return; }
       asked.push({ path: req.url, authorization: req.headers.authorization ?? null, body: JSON.parse(body || '{}') });
       const list = req.url === '/v1/account/souls' && up ? souls[JSON.parse(body || '{}').test_person] : undefined;
       res.writeHead(list ? 200 : 401, { 'content-type': 'application/json' }).end(JSON.stringify(list ? { souls: list } : { refused: 'signed-out' }));
@@ -107,6 +109,19 @@ test('GET /__sim/my-souls.json: a moved world\'s Souls come from the directory, 
   assert.deepEqual(asked.at(-1), { path: '/v1/account/souls', authorization: null, body: { test_person: 'alice' } });
   for (const leak of ['alice-laptop', 'device', 'soul-5d0b', 'Bram', 'bob', 'dev:alice', 'account']) assert.ok(!text.includes(leak), `no ${leak} in the answer`);
   assert.deepEqual(ids(await read('dev:bob')), ['s_77aa-0'], 'bob sees his own and no one else\'s');
+
+  // #9693: Souls in worlds with no old twin: a running one's page follows it; an archived one says so and links nowhere,
+  // under the name the directory last listed; and nothing else changes for the others
+  souls.alice.push({ soul: 'soul-5d0b-2', world: 'fresh', name: 'Fern' }, { soul: 'soul-5d0b-3', world: 'orchard', name: 'Gale' },
+    { soul: 'soul-5d0b-4', world: 'draft', name: 'Hal' });
+  const table = (archived) => writeFileSync(routesFile, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { eden: { canonical: true, stream: '/s/eden/' },
+    fresh: { canonical: true, stream: '/s/fresh/' }, orchard: { canonical: true, stream: '/s/orchard/', archived }, draft: { canonical: false, stream: '/s/draft/', archived: true } } }));
+  const worldsOf = (a) => Object.fromEntries(a.souls.filter((s) => s.id.startsWith('s_5d0b')).map((s) => [s.name, s.worlds]));
+  const eden1 = [{ slug: eden, name: 'Eden', url: `/w/${eden}/?dev=1` }], fresh1 = [{ slug: 'fresh', name: 'Fresh Fields', url: '/w/fresh/?dev=1' }];
+  table(false);
+  assert.deepEqual(worldsOf(await read('dev:alice')), { Oriel: eden1, Fern: fresh1, Gale: [{ slug: 'orchard', name: 'The Orchard', url: '/w/orchard/?dev=1' }] });
+  table(true); listed.pop();   // archived: the directory lists it no more
+  assert.deepEqual(worldsOf(await read('dev:alice')), { Oriel: eden1, Fern: fresh1, Gale: [{ slug: 'orchard', name: 'The Orchard', url: null, archived: true }] });
 
   // the directory down: the moved world's Souls are not listed; every other world's still are
   up = false;

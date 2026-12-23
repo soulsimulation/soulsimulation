@@ -142,8 +142,9 @@ struct State<'a> {
     /// What this tick's acts already wrote, not in the tree yet (#9210): what the actor's hands hold is read after it, so
     /// a Soul that asks twice in one tick is answered the second time by what the first gave it, or took from it.
     out: &'a [Effect],
-    /// The things' own fields and links are read after `out` too: asked as an act's effects land ([`landing`]).
-    written: bool,
+    /// The things' own fields and links are read after `out` too: asked as an act's effects land ([`landing`]). Then who is
+    /// in each place of this thing, by slot, is as given, where it is.
+    others: Option<(Id, &'a BTreeMap<u64, Vec<Id>>)>,
     now: Micros,
     nodes: BTreeMap<String, Value>,
     /// The records of the kinds the world defines that the act reads (a creator's, #7636), by plain name: R2 reads
@@ -228,6 +229,17 @@ impl State<'_> {
         }
     }
 
+    /// Takes `ends` out of link `name` in the record of node `id`: for this act they are not at it.
+    fn leave_out(&mut self, id: Id, name: &str, ends: &[Id]) {
+        let gone: Vec<Value> = ends.iter().map(|e| self.end(*e)).collect();
+        if let Some(Value::Obj(record)) = self.nodes.get_mut(&key(id))
+            && let Some((_, Value::Obj(links))) = record.iter_mut().find(|(k, _)| k == "links")
+            && let Some((_, Value::Arr(at))) = links.iter_mut().find(|(k, _)| k == name)
+        {
+            at.retain(|e| !gone.contains(e));
+        }
+    }
+
     /// Node `id` as `{kind, fields, links, slots}`; `None` for a node not in the tree.
     fn record(&self, id: Id) -> Option<Vec<(String, Value)>> {
         let n = self.tree.handle(id).and_then(|h| self.tree.node(h))?;
@@ -250,7 +262,7 @@ impl State<'_> {
                     Some(Value::Int(n)) => u64::try_from(*n).ok(),
                     _ => None,
                 };
-                let v = num.and_then(|n| match self.written {
+                let v = num.and_then(|n| match self.others.is_some() {
                     true => field_now(self.tree, self.out, id, n).map(std::borrow::Cow::Owned),
                     false => stored.get(&n).map(std::borrow::Cow::Borrowed),
                 });
@@ -261,7 +273,7 @@ impl State<'_> {
             let mut links = Vec::new();
             for (name, _) in entry.get("links").and_then(Value::obj).unwrap_or(&[]) {
                 let ty = replica::audience::link_type(&kind, name);
-                let out = if self.written { self.out } else { &[] };
+                let out = if self.others.is_some() { self.out } else { &[] };
                 let ends = ends_now(self.tree, out, id, &ty);
                 // #8761: a holder the asker could not read by looking is never named. A link the tree does not hold
                 // yet (written this tick) keeps the audience its entry in `out` gives it; one whose entry is not
@@ -299,6 +311,14 @@ impl State<'_> {
                 .enumerate()
             {
                 let slot = i as u64 + 1;
+                if let Some((at, others)) = self.others
+                    && at == id
+                    && let Some(others) = others.get(&slot)
+                {
+                    let others = others.iter().map(|o| Value::Str(key(*o))).collect();
+                    slots.push((name.clone(), Value::Arr(others)));
+                    continue;
+                }
                 let mut in_it: Vec<Value> = Vec::new();
                 // Every body in it: a slot of several places holds several (E16).
                 for b in self
@@ -476,14 +496,16 @@ fn decided_needs(entry: &Value, form: &str) -> Option<(Value, Vec<usize>)> {
     Some((e, kept))
 }
 
-/// The needs that read the thing's own fields and links, asked again as a walk to it ends ([`still`], #9214). The rest
-/// are the body's own (its hands), which a walk does not change, or the place's, which the sit itself asks.
+/// The needs that read the thing's own fields and links, asked again as a walk to it ends ([`still`], #9214), as is a
+/// need that a place the act does not take itself is free. The rest are the body's own (its hands), which a walk does not
+/// change, or of the place the act takes, which the sit itself asks.
 const OF_THE_THING: [&str; 8] = [
     "state", "linked", "unlinked", "enough", "room", "sum", "any", "most_per",
 ];
 
-/// Whether what form `form` needs of the thing's own fields and links still holds as `body` gets there (#9214): as
-/// [`check`], on the thing as it is now, the refusal's words saying it changed during the walk.
+/// Whether what form `form` needs of the thing's own fields and links, and that its places `empty` (by slot) are free,
+/// still holds as `body` gets there (#9214): as [`check`], on the thing as it is now, the refusal's words saying it
+/// changed during the walk.
 #[allow(clippy::too_many_arguments)]
 pub fn still(
     tree: &Tree,
@@ -495,40 +517,39 @@ pub fn still(
     entry: &Value,
     form: &str,
     args: &Args,
+    empty: &BTreeSet<u64>,
     now: Micros,
 ) -> Result<(), Told> {
-    let e = of_the_thing(entry, form);
+    let e = of_the_thing(entry, form, node, args, |slot| empty.contains(&slot));
     check(tree, bodies, kinds, out, body, node, &e, form, args, now)
         .map_err(|r| changed(r, "while you were on your way"))
 }
 
 /// Whether what form `form` needs of the thing's own fields and links still holds as its effects land (#9214): as
-/// [`still`], on the thing as this tick's entries `out` leave it, those of an act that landed just before counted. No
-/// body's hands or seat are read: none of these needs asks for them.
+/// [`still`], on the thing as this tick's entries leave it, those of an act that landed just before counted, and on who
+/// `world` says is in each place the act needs free and does not take itself. No body's hands are read: none of these
+/// needs asks for them.
 pub fn landing(
-    tree: &Tree,
-    kinds: &Value,
-    out: &[Effect],
+    world: On<'_>,
     body: Id,
     node: Id,
     (entry, form, args): (&Value, &str, &Args),
     now: Micros,
 ) -> Result<(), Told> {
-    let e = of_the_thing(entry, form);
-    decide(
-        (tree, None, kinds, out, true),
-        body,
-        node,
-        &e,
-        form,
-        args,
-        now,
-    )
-    .map_err(|r| changed(r, "before you were done"))
+    let asked = |slot| world.4.is_some_and(|others| others.contains_key(&slot));
+    let e = of_the_thing(entry, form, node, args, asked);
+    decide(world, body, node, &e, form, args, now).map_err(|r| changed(r, "before you were done"))
 }
 
-/// `entry` with only the needs of `form` that read the thing's own fields and links ([`OF_THE_THING`]).
-fn of_the_thing(entry: &Value, form: &str) -> Value {
+/// `entry` with only the needs of `form` that read `node`'s own fields and links ([`OF_THE_THING`]), or that a place of
+/// it is free which `asked` holds, by its slot.
+fn of_the_thing(
+    entry: &Value,
+    form: &str,
+    node: Id,
+    args: &Args,
+    asked: impl Fn(u64) -> bool,
+) -> Value {
     let mut e = entry.clone();
     if let Value::Obj(o) = &mut e
         && let Some((_, Value::Obj(fs))) = o.iter_mut().find(|(k, _)| k == "forms")
@@ -538,6 +559,7 @@ fn of_the_thing(entry: &Value, form: &str) -> Value {
         needs.retain(|n| {
             let need = n.get("need").and_then(Value::str);
             need.is_some_and(|n| OF_THE_THING.contains(&n))
+                || sim::forms::touch::place_needed(n, entry, node, args).is_some_and(&asked)
         });
     }
     e
@@ -576,7 +598,7 @@ pub fn check(
     args: &Args,
     now: Micros,
 ) -> Result<(), Told> {
-    let world = (tree, bodies, kinds, out, false);
+    let world = (tree, bodies, kinds, out, None);
     decide(world, body, node, entry, form, args, now)
 }
 
@@ -611,13 +633,20 @@ pub(crate) fn place_not_listed(entry: &Value, form: &str, args: &Args) -> bool {
     })
 }
 
-/// The world an act's needs are decided on: its tree, its bodies, the kinds' entries, what this tick wrote, and whether
-/// the things' fields and links are read after that too.
-type On<'a> = (&'a Tree, Option<&'a Bodies>, &'a Value, &'a [Effect], bool);
+/// The world an act's needs are decided on: its tree, its bodies, the kinds' entries and what this tick wrote. As an act
+/// lands ([`landing`]) the things' fields and links are read after that too, and who is in each place of the thing it is
+/// asked of, by slot, is given.
+pub type On<'a> = (
+    &'a Tree,
+    Option<&'a Bodies>,
+    &'a Value,
+    &'a [Effect],
+    Option<&'a BTreeMap<u64, Vec<Id>>>,
+);
 
 /// [`check`], on `world`.
 fn decide(
-    (tree, bodies, kinds, out, written): On<'_>,
+    (tree, bodies, kinds, out, others): On<'_>,
     body: Id,
     node: Id,
     entry: &Value,
@@ -647,7 +676,7 @@ fn decide(
         body,
         soul,
         out,
-        written,
+        others: others.map(|o| (node, o)),
         now,
         nodes: BTreeMap::new(),
         defined: BTreeMap::new(),
@@ -694,6 +723,7 @@ fn decide(
         act_args.push((name.clone(), v));
     }
     let needs = f.get("needs").and_then(Value::arr).unwrap_or(&[]);
+    let by_world = f.get("who").and_then(Value::str) == Some("world");
     // The far end of each link a `state` need reads through, by the link's name.
     let mut far_ends: BTreeMap<&str, Id> = BTreeMap::new();
     // A `state` need read through a link reads the place at the link's far end; `most_per` reads the siblings.
@@ -704,14 +734,24 @@ fn decide(
             && let Some(k) = tree.handle(node).and_then(|h| tree.node(h))
         {
             let ty = replica::audience::link_type(link_kind(entry, k.kind().as_str()), link);
-            let far = tree
-                .links_at(node)
-                .iter()
-                .find(|e| tree.ty(e).as_str() == ty)
-                .map(|e| e.other);
-            if let Some(far) = far {
-                s.add(far);
-                far_ends.insert(link, far);
+            // As the record above reads it: with what this tick wrote, where the act is asked as it lands.
+            let ends = ends_now(tree, if others.is_some() { out } else { &[] }, node, &ty);
+            // A thing in a closed container that keeps it from the asker is at no tie of the thing they see: the need is
+            // answered as on a thing with no such tie, before any field of it is read, as their own copy has it (#9213).
+            // A form the world starts is asked by nobody.
+            let kept = |end: &Id| {
+                !by_world
+                    && crate::closed::Closed::of(kinds.obj().unwrap_or(&[])).hidden_from_soul(
+                        tree,
+                        *end,
+                        soul.unwrap_or(body),
+                    )
+            };
+            let (out_of_sight, seen): (Vec<Id>, Vec<Id>) = ends.into_iter().partition(kept);
+            s.leave_out(node, link, &out_of_sight);
+            if let Some(far) = seen.first() {
+                s.add(*far);
+                far_ends.insert(link, *far);
             }
         }
         if what == Some("most_per")
@@ -845,6 +885,13 @@ fn decide(
     // Decided here, once, for every word said below.
     let kept = |at: Option<Id>, field: &str| {
         let id = at.unwrap_or(node);
+        // What the refusal of a form the world starts tells is told to everyone: nothing of a thing in a closed container.
+        if by_world
+            && id != node
+            && crate::closed::Closed::of(kinds.obj().unwrap_or(&[])).hides(tree, id)
+        {
+            return true;
+        }
         let kind = match tree.handle(id).and_then(|h| tree.node(h)) {
             Some(n) => plain(import_eden::entry_name(n.kind().as_str(), n.fields())).to_owned(),
             None => match kind_now(tree, out, id) {
@@ -901,7 +948,6 @@ fn decide(
     // way out beside the fix's step. A form the world starts is asked by nobody, so its refusal
     // (`souls:timer-refused`) names no step, and keeps the change as data.
     let changes = verdict.get("detail").and_then(|d| d.get("changes"));
-    let by_world = f.get("who").and_then(Value::str) == Some("world");
     let words = match words.rsplit_once("; next: ") {
         Some((said, _)) if by_world => said.to_owned(),
         _ => words,
@@ -1954,9 +2000,10 @@ fn words(
                 format!("its {} is one of {}", text("arg"), of.join(", "))
             }
         }
-        // A state need read through a link with nothing at its far end: the thing is in no such place.
+        // A state need read through a link with nothing at its far end that the asker may see: in no such place, tied to
+        // nothing, or to a thing kept from them. The words are the same, so they tell nothing of a thing out of sight.
         "not_linked" if of_need("need") == Some("state") => format!(
-            "it has no {link} to read its {} from",
+            "it has no {link} in sight to read its {} from",
             of_need("field").unwrap_or("state").replace('_', " ")
         ),
         "not_linked" if by_actor => format!("you are not its {link}"),
@@ -2830,7 +2877,7 @@ mod tests {
               "fix": null, "says": "no_rain"}"#,
         );
         let w = say(Some(&need), "not_linked", &verdict, &barrel, &p("{}"));
-        assert_eq!(w, "it has no place to read its rain from");
+        assert_eq!(w, "it has no place in sight to read its rain from");
         assert!(!raw(&w));
         // The guitar's play_sad while it plays happy: need 2, `state` `music`.
         let need = p(r#"{"need": "state", "field": "music", "is": "silent"}"#);
@@ -3545,9 +3592,7 @@ mod tests {
             };
             let args = Args::new();
             let r = landing(
-                &tree,
-                &entries,
-                &[written],
+                (&tree, None, &entries, &[written], Some(&BTreeMap::new())),
                 id(4),
                 id(2),
                 (&entry, "join", &args),
@@ -3573,5 +3618,264 @@ mod tests {
             private.contains("its player place is taken") && !private.contains(&holder),
             "a link the asker cannot read, written this tick, names the role alone: {private}"
         );
+    }
+
+    /// Where a thing of [`gate_and_bell`]'s world is: on the floor, in the box, or in the box's one place.
+    const FLOOR: &str = "3: 1";
+    const IN_THE_BOX: &str = "3: 5";
+    const IN_ITS_PLACE: &str = "3: 5, 4: 1";
+
+    /// Node `n` of that world: 2 the gate, 3 the body of the Soul that owns the box, 4 another's, 5 the box, 6 the bell.
+    fn of_the_gate(n: u64) -> Id {
+        Id::new(replica::ids::FIXTURE_SCOPE_A, n).unwrap()
+    }
+
+    /// #9211: a world of made-up kinds, as a creator's own are, with its entries: a gate that may follow one bell and asks
+    /// for the bell's level, the bell at `level`, and a box whose inside only its owner sees, with one place. The bell and
+    /// the owner's body are where `bell` and `body` say; the gate follows the bell when `tied`.
+    fn gate_and_bell(level: u32, bell: &str, body: &str, tied: bool) -> (Tree, Value) {
+        let kinds = replica::world_model::parse_kinds(&format!(
+            "{}\n{{1: \"test:gate\", 2: \"thing\"}}\n{{1: \"test:bell\", 2: \"thing\"}}\n\
+             {{1: \"test:box\", 2: \"thing\", 6: {{1: [\"thing\", \"souls:body\"]}}, 11: [\"thing\"]}}",
+            replica::world_model::FIXTURE_KINDS
+        ))
+        .expect("the kinds");
+        let entries = replica::rules::json::parse(
+            r#"{
+              "test:gate": {"kind": "test:gate",
+                "links": {"follows": {"n": 1, "from": "thing", "most": 1, "audience": {"rule": "everyone"}}},
+                "forms": {
+                  "pass": {"who": "anyone", "starts": "act", "steps": [],
+                    "needs": [{"need": "state", "link": "follows", "field": "level", "at_least": 101}]},
+                  "tick": {"who": "world", "starts": "timer", "steps": [],
+                    "needs": [{"need": "state", "link": "follows", "field": "level", "at_least": 101}]}}},
+              "test:bell": {"kind": "test:bell",
+                "state": {"level": {"n": 28, "type": "int", "default": 0, "audience": {"rule": "everyone"}}}},
+              "test:box": {"kind": "test:box",
+                "closed": {"audience": {"rule": "owner"}, "fields": []},
+                "slots": {"shelf": {"admits": ["thing", "souls:body"], "most": 1}},
+                "forms": {"fill": {"who": "anyone", "starts": "act", "steps": [],
+                    "needs": [{"need": "slot_free", "slot": "shelf"}]}}}}"#,
+        )
+        .expect("the entries");
+        let tie = match tied {
+            true => r#", {1: 13, 2: "test:follows", 3: [6, 2], 4: 1, 5: "everyone"}"#,
+            false => "",
+        };
+        let world = format!(
+            r#"{{1: [100, 101], 2: {{}}, 3: [
+                {{1: 1, 2: "souls:place"}},
+                {{1: 2, 2: "test:gate", 3: 1}},
+                {{1: 3, 2: "souls:body", {body}}},
+                {{1: 4, 2: "souls:body", 3: 1}},
+                {{1: 5, 2: "test:box", 3: 1}},
+                {{1: 6, 2: "test:bell", {bell}, 6: {{28: {level}}}}}
+            ], 4: [
+                {{1: 10, 2: "souls:body-of", 3: [3, 100], 4: 0, 5: "everyone"}},
+                {{1: 11, 2: "souls:body-of", 3: [4, 101], 4: 0, 5: "everyone"}},
+                {{1: 12, 2: "souls:owns", 3: [100, 5], 4: 1, 5: "everyone"}}{tie}
+            ]}}"#
+        );
+        let draft = replica::world_model::parse_world(&kinds, &world).expect("the world");
+        (Tree::load(&draft).expect("loads").0, entries)
+    }
+
+    /// How an act is asked: as it is taken, as the walk to its thing ends, and as its effects land.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Asking {
+        Taken,
+        Arrived,
+        Lands,
+    }
+
+    /// The answer to `by`, who asks form `form` of node `on` of [`gate_and_bell`]'s world at `asking`, by its name and its
+    /// words. As it lands, `out` is what this tick wrote.
+    fn answer(
+        (tree, entries): &(Tree, Value),
+        asking: Asking,
+        by: Id,
+        (on, form): (Id, &str),
+        out: &[Effect],
+    ) -> Result<(), (&'static str, String)> {
+        let kind = tree
+            .handle(on)
+            .and_then(|h| tree.node(h))
+            .expect("it is there");
+        let entry = entries.get(plain(kind.kind().as_str())).expect("its entry");
+        let args = Args::new();
+        // Who is in the box's one place: asked again only where the act needs it free.
+        let inside = tree
+            .handle(on)
+            .and_then(|h| tree.children(h))
+            .unwrap_or(&[])
+            .iter();
+        let inside = inside
+            .filter_map(|c| tree.node(*c))
+            .filter(|n| n.slot() == Some(1));
+        let others = BTreeMap::from([(1, inside.map(|n| n.id()).collect())]);
+        let empty = BTreeSet::from([1]);
+        let r = match asking {
+            Asking::Taken => check(tree, None, entries, out, by, on, entry, form, &args, 0),
+            Asking::Arrived => still(
+                tree, None, entries, out, by, on, entry, form, &args, &empty, 0,
+            ),
+            Asking::Lands => {
+                let world = (tree, None, entries, out, Some(&others));
+                landing(world, by, on, (entry, form, &args), 0)
+            }
+        };
+        let r = r.map_err(|t| {
+            assert_eq!(t.place, None, "no place to stand is told");
+            (t.refusal.name, t.refusal.detail)
+        });
+        println!("#9211 {by:?} asks {form} of {on:?}, {asking:?}: {r:?}");
+        r
+    }
+
+    /// #9211: a `state` need read through a tie to a thing in a closed container is answered as if there were no tie, for
+    /// whoever the container keeps it from: the same reason and the same words whatever the thing's field is, before it
+    /// is read. Whoever sees in, and anyone once the thing is in the open, is answered by the field as ever. The kinds are
+    /// made up, as a creator's own are. A form the world starts is asked by nobody and reads its tie as ever; its refusal,
+    /// told to everyone, does not say the field.
+    #[test]
+    fn i9211_a_need_through_a_tie_to_a_thing_out_of_sight_finds_no_tie() {
+        let (owner, other) = (of_the_gate(3), of_the_gate(4));
+        // The answer to `by` at the gate: the bell it is tied to (or no bell) at `level`, in the box or on the floor.
+        let asked = |by: Id, form: &str, level: u32, in_the_box: bool, tied: bool| {
+            let bell = if in_the_box { IN_THE_BOX } else { FLOOR };
+            let world = gate_and_bell(level, bell, FLOOR, tied);
+            answer(&world, Asking::Taken, by, (of_the_gate(2), form), &[])
+        };
+        let no_tie = asked(other, "pass", 140, false, false).expect_err("nothing to read");
+        assert_eq!(no_tie.0, "not_linked");
+        for level in [40, 140] {
+            assert_eq!(
+                asked(other, "pass", level, true, true).expect_err("out of sight"),
+                no_tie,
+                "a bell out of sight at {level} is no tie"
+            );
+        }
+        for (by, in_the_box) in [(owner, true), (other, false)] {
+            assert_eq!(asked(by, "pass", 140, in_the_box, true), Ok(()));
+            let low = asked(by, "pass", 40, in_the_box, true).expect_err("too low");
+            assert!(low.1.contains("40"), "in sight, by its field: {low:?}");
+        }
+        assert_eq!(asked(of_the_gate(2), "tick", 140, true, true), Ok(()));
+        let low = asked(of_the_gate(2), "tick", 40, true, true).expect_err("too low");
+        assert!(
+            low.0 != "not_linked" && !low.1.contains("40"),
+            "the world reads its tie, and tells nobody the field: {low:?}"
+        );
+        let low = asked(of_the_gate(2), "tick", 40, false, true).expect_err("too low");
+        assert!(low.1.contains("40"), "in the open it is told: {low:?}");
+    }
+
+    /// #9211: an act is asked again as its effects land on what this tick wrote, so a tie written in the same tick, not in
+    /// the tree yet, is read with the field at its far end; it is no tie to one the far end is kept from, and one cut in
+    /// the same tick is none either.
+    #[test]
+    fn a_tie_written_this_tick_is_read_as_an_act_lands() {
+        use replica::effects::{Actor, Body, Cause, Change, ChangeRec, Envelope, Rest};
+        let gate = of_the_gate(2);
+        let lands = |by: Id, (level, bell, tied): (u32, &str, bool), written: Option<Change>| {
+            let world = gate_and_bell(level, bell, FLOOR, tied);
+            let out = written.map(|change| Effect {
+                envelope: Envelope {
+                    sequence: world.0.next(),
+                    at: 0,
+                    cause: Cause::World,
+                    actor: Actor::World,
+                    audience: Audience::Everyone,
+                    node: gate,
+                },
+                body: Body::Changes(vec![ChangeRec {
+                    change,
+                    rest: Rest::new(),
+                }]),
+                events: None,
+                rest: Rest::new(),
+            });
+            answer(&world, Asking::Lands, by, (gate, "pass"), out.as_slice())
+        };
+        let tie = || {
+            let ty = replica::audience::link_type("test:gate", "follows");
+            Some(Change::Link {
+                link: of_the_gate(13),
+                ty: replica::encode::Name::new(&ty).expect("a name"),
+                ends: [of_the_gate(6), gate],
+                owner: replica::world_model::End::Second,
+                audience: Audience::Everyone,
+            })
+        };
+        let (owner, other) = (of_the_gate(3), of_the_gate(4));
+        assert_eq!(lands(other, (140, FLOOR, false), tie()), Ok(()));
+        let low = lands(other, (40, FLOOR, false), tie()).expect_err("too low");
+        assert!(low.0 == "field_differs" && low.1.contains("40"), "{low:?}");
+        let no_tie = lands(other, (140, FLOOR, false), None).expect_err("nothing to read");
+        assert_eq!(no_tie.0, "not_linked");
+        for level in [40, 140] {
+            let hidden = lands(other, (level, IN_THE_BOX, false), tie());
+            assert_eq!(hidden.expect_err("out of sight"), no_tie);
+        }
+        assert_eq!(lands(owner, (140, IN_THE_BOX, false), tie()), Ok(()));
+        let cut = Change::Unlink {
+            link: of_the_gate(13),
+        };
+        let cut = lands(other, (140, FLOOR, true), Some(cut));
+        assert_eq!(cut.expect_err("the tie was cut"), no_tie);
+    }
+
+    /// #9211 with #9214: an act asked again, as the walk to its thing ends and as its effects land, finds no tie to a thing
+    /// kept from the one who does it, as when it was asked: the same words whatever the thing's field is. Whoever sees it is
+    /// answered by the field.
+    #[test]
+    fn a_tie_out_of_sight_is_no_tie_as_a_walk_ends_and_as_an_act_lands() {
+        let (owner, other) = (of_the_gate(3), of_the_gate(4));
+        for asking in [Asking::Arrived, Asking::Lands] {
+            let asked = |by: Id, level: u32, bell: &str, tied: bool| {
+                let world = gate_and_bell(level, bell, FLOOR, tied);
+                answer(&world, asking, by, (of_the_gate(2), "pass"), &[])
+            };
+            let no_tie = asked(other, 140, FLOOR, false).expect_err("nothing to read");
+            assert_eq!(no_tie.0, "not_linked");
+            for level in [40, 140] {
+                let hidden = asked(other, level, IN_THE_BOX, true);
+                assert_eq!(hidden.expect_err("out of sight"), no_tie, "{asking:?}");
+            }
+            for (by, bell) in [(owner, IN_THE_BOX), (other, FLOOR)] {
+                assert_eq!(asked(by, 140, bell, true), Ok(()));
+                let low = asked(by, 40, bell, true).expect_err("too low");
+                assert!(low.1.contains("40"), "in sight, by its field: {low:?}");
+            }
+        }
+    }
+
+    /// #9214 with #9211: an act that needs a place of a closed thing free is told that it is taken, and never by whom or by
+    /// what, each time it is asked: the words are the same for a thing in it and for a body.
+    #[test]
+    fn a_taken_place_of_a_closed_thing_names_nobody_in_all_three_askings() {
+        let (shut, other) = (of_the_gate(5), of_the_gate(4));
+        for asking in [Asking::Taken, Asking::Arrived, Asking::Lands] {
+            let asked = |bell: &str, body: &str| {
+                let world = gate_and_bell(40, bell, body, false);
+                answer(&world, asking, other, (shut, "fill"), &[])
+            };
+            assert_eq!(asked(FLOOR, FLOOR), Ok(()), "{asking:?}: it is free");
+            let thing = asked(IN_ITS_PLACE, FLOOR).expect_err("the bell is in it");
+            let body = asked(FLOOR, IN_ITS_PLACE).expect_err("a body is in it");
+            assert_eq!(thing, body, "{asking:?}: the same whoever is in it");
+            assert!(
+                thing.0 == "slot_taken" && thing.1.contains("its shelf is taken"),
+                "{thing:?}"
+            );
+            let soul = Id::new(replica::world_model::FIXTURE_SCOPE_SOULS, 100).unwrap();
+            for kept in [of_the_gate(3), of_the_gate(6), soul] {
+                let kept = replica::world_model::show(kept);
+                assert!(
+                    !thing.1.contains(&kept),
+                    "{asking:?} names {kept}: {thing:?}"
+                );
+            }
+        }
     }
 }
