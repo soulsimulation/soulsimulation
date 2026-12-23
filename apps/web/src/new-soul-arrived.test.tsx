@@ -52,6 +52,7 @@ test('its line copied, by the button or by hand, or the chat app\'s address take
     async (w: Awaited<ReturnType<typeof opened>>) => { await w.selects(); },
     async (w: Awaited<ReturnType<typeof opened>>) => { await w.press('I use a chat app'); await w.press('Copy address'); },
     async (w: Awaited<ReturnType<typeof opened>>) => { await w.press('I use a chat app'); await w.press('Add Souls to Claude'); },
+    async (w: Awaited<ReturnType<typeof opened>>) => { await w.press('I use a chat app'); await w.press('ChatGPT'); await w.press('Open ChatGPT Plugins'); },
   ]) {
     const w = await opened();
     await take(w); assert.equal(w.closed(), 0);
