@@ -64,7 +64,13 @@ enough) and claims nothing:
    keeps every support the world has had, each under the claim and the record of its log from which it was in force
    (`supports/<epoch>-<record>-<hash>`). The restore takes the newest that is not past the end of the log it restores,
    that opens and that fits. `support: the world's own, from its stores: ...` names the one it took, and a line `...
-   not used: ...` each one it passed over, and why. A restore with the program of 0.197 or before knows none of this: it
+   not used: ...` each one it passed over, and why. The copy under `support` is the newest kept one written again. When
+   it is not, it is tried first, and its line says `its newest copy, not the same as <the kept one it goes before>`.
+   Nothing in the bucket tells the two reasons apart. Either something that keeps none wrote it last (0.197 or before, a
+   release for a world that sleeps, an operator): then it is the right one. Or the world was lost between its two
+   writes: then `support` may be older than the kept one named, or from past the end of the log. If the world that comes
+   back has the wrong entries, restore again from a copy of the bucket without that `support` object: the kept ones are
+   then taken in their order. A restore with the program of 0.197 or before knows none of this: it
    needs `--from` or the wrapper's fork, whatever the bucket holds. A world that has not yet
    started on such a build still gets the template's fork, and `ops world-restore` then checks what the world's
    start checks first (the folder's `boot` names its facts, its header's kinds and its files, each by hash): a

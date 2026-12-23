@@ -123,7 +123,8 @@ v2/target/release/ops support-ship   # puts what is missing into the bucket, rea
 - To bring an older copy back, copy the object `aside/support-ship/<hash>/<key>` over `<key>` in the bucket, as it is:
   it is sealed for that key. The world must not run, for a running one ships its folder's again.
 - Each line and the last one say how many supports the bucket keeps beside the newest, and how large they are: `its
-  supports kept: <n>, <bytes> bytes`. This command writes none of those; a world does, at its start.
+  supports kept: <n>, <bytes> bytes`. It is a count and judges nothing: `not counted` when the bucket does not let them be
+  read, and always with `--in-release`, which does not ask. This command writes none of those; a world does, at its start.
 - `--in-release` does not look at the logs. A world whose three copies fit is `support-fits` there, never `fits`.
 - It writes only where nothing lies, deletes nothing, and stops, starts and locks no world. It can be run again after it
   was stopped halfway, and beside another run. It refuses while a release runs, and stops before it writes when more
@@ -166,6 +167,10 @@ all the same, and says `backup: WARNING: this world has no store` at its start; 
 `health.json` says how it stands: `state` is `current`, `behind` (the bucket or a file fails), `claim-taken`,
 `claim-unread`, `no-store` or `off` (no bucket), with `stores_behind` and `behind_s`, the longest in seconds. A claim
 that was taken shows at the world's next change of a store, for only then is it asked.
+
+`behind` for good with one store, and `backup: not shipped, ...: supports (...)` in the journal: the bucket does not let
+the world list its keys. The newest copy of every store still ships, `support` too, and a restore works from it. Only the
+older supports are not kept. Give the bucket's key the right to list.
 
 Not yet: O20's drill still runs its own stand-in machine-a. The next step is to make machine-a start `directoryd
 --test-sign-in --pairing ... --gateway-tokens ...` and `worldd serve` on a seeded world, with `SOULS_BACKUP_URL=folder:
