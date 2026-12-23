@@ -167,7 +167,7 @@
   "assets/worker.js": {"files":1,"bytes":60263,"gzip":19984},
   "assets/world-env.js": {"files":1,"bytes":15437,"gzip":6440},
   "assets/world-facts.js": {"files":1,"bytes":14828,"gzip":5893},
-  "assets/world-state.js": {"files":1,"bytes":22480,"gzip":9150},
+  "assets/world-state.js": {"files":1,"bytes":26583,"gzip":10569},
   "assets/WorldEntityLayer.js": {"files":1,"bytes":174891,"gzip":59550},
   "assets/WorldMarsForkLand.js": {"files":1,"bytes":6886,"gzip":3397},
   "assets/WorldPlacePreviews.js": {"files":1,"bytes":27449,"gzip":10335},

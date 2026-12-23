@@ -17,16 +17,17 @@
 //! so none outlives the restart that reads the new entries. A stock's things not yet taken are made from the entries. A
 //! template's worlds have folders of their own.
 //!
-//! What a thing is given between the plan and that restart stays on it, read by nothing. A later entry that gave its
-//! number to a new field would read it as that field's, so a number once used must not be used again.
+//! What a thing is given between the plan and that restart stays on it, read by nothing. A later entry that gives its
+//! number to a new field is held for it (`entries.state-number-held`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use replica::encode::Value;
 use replica::kinds::defined;
-use replica::rules::json::Value as Json;
+use replica::rules::json::{self, Value as Json};
 use replica::world_model::plain;
+use supervisor::deploy::write_whole;
 
 use crate::serve;
 
@@ -59,7 +60,7 @@ impl Things {
     }
 
     /// A node counts for its kind, for the thing an activity's kind is named after, and for the entry it borrows.
-    fn add(&mut self, kind: &str, fields: &BTreeMap<u64, Value>) {
+    pub fn add(&mut self, kind: &str, fields: &BTreeMap<u64, Value>) {
         let of = |k: &str| {
             let k = plain(k);
             k.strip_suffix("_activity").unwrap_or(k).to_owned()
@@ -127,11 +128,147 @@ pub(crate) fn reads(entry: &Json, field: &str) -> bool {
     })
 }
 
+/// Which entries a world keeps of its own though the release has others, and how many a fork's start pins: kept in the
+/// world's folder by each stage and take, read by its next start for `health.json` ([`tell`]).
+#[derive(Default)]
+pub(crate) struct Kept {
+    /// Each kind and why.
+    held: Vec<(String, String)>,
+    pinned: usize,
+}
+
+impl Kept {
+    const FILE: &str = "entries.held";
+
+    /// From a plan's lines, `entries.<name>: <kind>: <why>` each: a kind held for more than one reason is listed once,
+    /// with the first and how many more (one of 31 places gone has 31).
+    pub fn of(lines: &[String], pinned: usize) -> Kept {
+        let mut reasons: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        for line in lines {
+            if let Some((name, rest)) = line.split_once(": ")
+                && let Some((kind, why)) = rest.split_once(": ")
+            {
+                reasons
+                    .entry(kind)
+                    .or_default()
+                    .push(format!("{name}: {why}"));
+            }
+        }
+        let held = reasons.into_iter().map(|(kind, why)| {
+            let more = match why.len() {
+                1 => String::new(),
+                n => format!(" (and {} more)", n - 1),
+            };
+            (kind.to_owned(), format!("{}{more}", why[0]))
+        });
+        Kept {
+            held: held.collect(),
+            pinned,
+        }
+    }
+
+    /// The list of the world at `dir`; none, nothing kept.
+    pub fn read(dir: &Path) -> Kept {
+        let text = std::fs::read_to_string(dir.join(Self::FILE)).unwrap_or_default();
+        let v = json::parse(&text).unwrap_or(Json::Obj(Vec::new()));
+        let rows = v.get("held").and_then(Json::arr).unwrap_or(&[]).iter();
+        let word = |r: &Json, k: &str| r.get(k).and_then(Json::str).map(str::to_owned);
+        Kept {
+            held: rows
+                .filter_map(|r| Some((word(r, "kind")?, word(r, "why")?)))
+                .collect(),
+            pinned: match v.get("pinned") {
+                Some(Json::Int(n)) => usize::try_from(*n).unwrap_or(0),
+                _ => 0,
+            },
+        }
+    }
+
+    /// This list after a take of `offered`, which found `now`: what it did not offer is as it was.
+    pub fn with(mut self, now: Kept, offered: &BTreeSet<String>) -> Kept {
+        self.held.retain(|(kind, _)| !offered.contains(kind));
+        self.held.extend(now.held);
+        self.held.sort();
+        self.pinned = self.pinned.max(now.pinned);
+        self
+    }
+
+    fn rows(&self) -> String {
+        let row = |(kind, why): &(String, String)| {
+            let of = |k: &str, v: &str| (k.to_owned(), Json::s(v));
+            Json::Obj(vec![of("kind", kind), of("why", why)])
+        };
+        Json::Arr(self.held.iter().map(row).collect()).to_json()
+    }
+
+    /// Kept in the world's folder, whole or not at all; no file when nothing is kept. A list that cannot be written is
+    /// said and stops nothing: the plan's lines name the same.
+    pub fn write(&self, dir: &Path) {
+        let done = if self.held.is_empty() && self.pinned == 0 {
+            match std::fs::remove_file(dir.join(Self::FILE)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            }
+        } else {
+            let text = format!("{{\"held\":{},\"pinned\":{}}}\n", self.rows(), self.pinned);
+            write_whole(dir, Self::FILE, &text)
+        };
+        if let Err(e) = done {
+            eprintln!("worldd entries: {} not kept: {e}", Self::FILE);
+        }
+    }
+}
+
+/// The start of the world at `dir`: which library entries it keeps of its own, in its log and in `health.json`.
+pub(crate) fn tell(dir: &Path) {
+    let kept = Kept::read(dir);
+    if kept.held.is_empty() && kept.pinned == 0 {
+        return;
+    }
+    let kinds: Vec<&str> = kept.held.iter().map(|(k, _)| k.as_str()).collect();
+    eprintln!(
+        "worldd: entries.held: {} kinds on the world's own entry, not the release's (health.json says why): {}; {} pinned",
+        kinds.len(),
+        kinds.join(" "),
+        kept.pinned
+    );
+    let _ = worldd::measures::ENTRIES_HELD.set((kept.rows(), kept.pinned));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use replica::encode::Name;
-    use replica::rules::json;
+
+    /// A stage's list replaces the last; a take's only what it offered.
+    #[test]
+    fn i7412_what_a_world_keeps_is_listed_until_an_entry_of_it_is_taken() {
+        let d = std::env::temp_dir().join(format!("souls-held-list-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let line =
+            |kind: &str| format!("entries.state-removed: {kind}: state field a is gone, and \"b\"");
+        let kinds =
+            |d: &Path| -> Vec<String> { Kept::read(d).held.into_iter().map(|(k, _)| k).collect() };
+        Kept::of(&[line("x:a"), line("x:b")], 0).write(&d);
+        assert_eq!(kinds(&d), ["x:a", "x:b"]);
+        assert_eq!(
+            Kept::read(&d).held[0].1,
+            "entries.state-removed: state field a is gone, and \"b\""
+        );
+        let offered = BTreeSet::from(["x:b".to_owned(), "x:c".to_owned()]);
+        Kept::read(&d)
+            .with(Kept::of(&[line("x:c")], 0), &offered)
+            .write(&d);
+        assert_eq!(kinds(&d), ["x:a", "x:c"], "x:b taken, x:a not offered");
+        let twice = Kept::of(&[line("x:a"), line("x:a"), line("x:a")], 0);
+        assert_eq!(twice.held.len(), 1);
+        assert!(twice.held[0].1.ends_with(" (and 2 more)"));
+        Kept::of(&[], 3).write(&d);
+        assert_eq!((kinds(&d).len(), Kept::read(&d).pinned), (0, 3));
+        Kept::default().write(&d);
+        assert!(!d.join("entries.held").exists());
+        std::fs::remove_dir_all(&d).unwrap();
+    }
 
     /// A thing counts for its own kind and for the entry it borrows, and a kind of no thing carries nothing.
     #[test]

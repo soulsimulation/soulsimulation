@@ -3738,30 +3738,43 @@ impl<S: ObjectStore> PublicWriter<S> {
         #[cfg(test)]
         tests::BASELINE_STARTS.set(tests::BASELINE_STARTS.get() + 1);
         let player = PublicPlayer::start(self.header.stored(), baseline.as_ref())?;
-        self.next_generation_with(baseline.as_ref(), player, text, switch)
+        let handoff = self.handoff_now()?;
+        self.next_generation_with(baseline.as_ref(), Some(player), handoff, text, switch)
     }
-    /// [`PublicWriter::next_generation`] with its player already started from `baseline` (#6012).
+    /// [`PublicWriter::next_generation`] with its player already started from `baseline` (#6012); `None`: the writer's
+    /// own goes on, `baseline` being made of its state (#8092). `handoff` is [`PublicWriter::handoff_now`]'s.
     fn next_generation_with(
         &mut self,
         baseline: &[u8],
-        player: PublicPlayer,
+        player: Option<PublicPlayer>,
+        handoff: (Vec<u8>, u64, u64, Vec<u8>),
         text: Vec<u8>,
         switch: bool,
     ) -> R<()> {
-        let handoff = self.handoff_now()?;
         // A generation that begins to keep closed contents out (#3948) holds less than the last: no hand-off, so a
         // viewer starts again from its baseline, as a new viewer does.
         // A baseline in another format has no hand-off either: a viewer re-installs, and a page that cannot read the
         // new format reloads there instead of crossing into parts it cannot read (stream-bytes-t3).
         // The new state in the old generation's digest (#8923: a generation of another format has another digest).
-        let digest_same = player.hash_in(self.baseline_id().1)? == handoff.3;
+        let digest_same = match &player {
+            Some(p) => p.hash_in(self.baseline_id().1)? == handoff.3,
+            None => true,
+        };
         if !digest_same && !switch {
             return Err(fault("stream-rollover", "baseline digest differs"));
         }
         let same = self.baseline_id().1 == replica::stream::public::baseline_format(baseline);
-        let handoff = (same && digest_same).then_some(handoff);
         self.set_baseline(baseline);
-        self.player = player;
+        match player {
+            Some(p) => self.player = p,
+            None => {
+                self.player
+                    .go_on(&self.baseline_id.0, &handoff.3, self.cursor)?;
+                #[cfg(test)]
+                tests::as_started(&self.player, self.header.stored(), baseline);
+            }
+        }
+        let handoff = (same && digest_same).then_some(handoff);
         self.baseline_text = text;
         self.handoff = handoff;
         self.legacy = None;
@@ -3823,12 +3836,25 @@ impl<S: ObjectStore> PublicWriter<S> {
             ),
         ])))?)?;
         let handoff = self.handoff_now()?;
-        // The next generation's player, started once: it says whether a viewer crosses, then plays on (#6012).
+        // The next generation's player. The writer's own goes on when the baseline is made of its very state, in its
+        // generation's format, and the state's digest, worked out here, is the one its last part claimed (#8092):
+        // decoding, checking and hashing the baseline just encoded took a third of the time no part is cut. Else one
+        // is started from the baseline, once, and says whether a viewer crosses (#6012).
+        let same = self.baseline_id().1 == replica::stream::public::baseline_format(&baseline);
+        let goes_on = !switch && same && self.player.digest() == handoff.3;
         #[cfg(test)]
-        tests::BASELINE_STARTS.set(tests::BASELINE_STARTS.get() + 1);
-        let player = PublicPlayer::start(self.header.stored(), &baseline)?;
-        let crosses = self.baseline_id().1 == replica::stream::public::baseline_format(&baseline)
-            && player.hash_in(self.baseline_id().1)? == handoff.3;
+        let goes_on = goes_on && !tests::START_ANEW.get();
+        let player = if goes_on {
+            None
+        } else {
+            #[cfg(test)]
+            tests::BASELINE_STARTS.set(tests::BASELINE_STARTS.get() + 1);
+            Some(PublicPlayer::start(self.header.stored(), &baseline)?)
+        };
+        let crosses = match &player {
+            None => true,
+            Some(p) => same && p.hash_in(self.baseline_id().1)? == handoff.3,
+        };
         (self.hides, self.unnames, self.keeps) = (true, unnames, keeps);
         let seed_hash = {
             let seed =
@@ -3853,7 +3879,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         }
         self.seed = seed_hash;
         self.closed.insert(0, (record, closed_at));
-        self.next_generation_with(&baseline, player, text, switch)?;
+        self.next_generation_with(&baseline, player, handoff, text, switch)?;
         // #7986: the new baseline's text holds every reference of its state a reader can read. A viewer that crosses
         // over at a hand-off reads no new baseline: it holds what it held of the old generation, and only what the new
         // state still names is kept as held (unknown stays unknown).
