@@ -39,10 +39,12 @@ class Ws {
   constructor() { Ws.made.push(this); }
   /** The commands put, in order: the gateway takes each and answers with its id, m_1 first. */
   puts: string[] = [];
+  /** The gateway takes a command and its answer never comes. */
+  mute = false;
   send(b: Uint8Array | string) {
     if (typeof b !== 'string') return void this.sent.push(decode(b, { useMaps: true }) as Map<number, unknown>);
     const id = `m_${this.puts.push(b.slice(b.indexOf('\n') + 1))}`;
-    queueMicrotask(() => this.tells({ sent: { id } }));
+    if (!this.mute) queueMicrotask(() => this.tells({ sent: { id } }));
   }
   tells(frame: object) { this.onmessage?.({ data: JSON.stringify(frame) }); }
   close() { this.readyState = 3; this.onclose?.(); }
@@ -247,6 +249,28 @@ test('#9886: a command the agent read and did not answer in 15 minutes, and one 
     await pass(16 * 60_000);
     assert.doesNotMatch(g.box.textContent, /Lapsed|did not read/); assert.equal(g.button('Send again').length, 0);
   } finally { await g.done(); }
+});
+
+for (const [how, broke] of [['the connection broke', true], ['no answer came', false]] as const) test(`#9886: "Send again" when ${how}: the row says that it may have arrived, never that it was not sent`, async () => {
+  const g = await commanding(`acct_again_${broke}`, false);
+  try {
+    await g.send('Build a well'); await pass(15 * 60_000 + 12_000);
+    const ws = g.ws(); ws.mute = true;
+    await g.press(g.button('Send again')[0]);
+    if (broke) await act(async () => ws.close());
+    await pass(6000);
+    assert.deepEqual(ws.puts, ['Build a well', 'Build a well'], 'it went out once more');
+    assert.match(g.box.textContent, /it may have arrived\. Check before you send it again\./);
+    assert.doesNotMatch(g.box.textContent, /Not sent|Try again/);
+  } finally { await g.done(); }
+});
+
+test('#9886: the exchange\'s first word on an agent that is connected and does not listen says so', async () => {
+  const o = await owner('acct_first', () => Response.json({ token: 't', grant: GRANT, expires_in: 300, agent: { grant: GRANT, connected: true, listening: false } }), () => new Promise<Response>(() => {})), stop = watchInbox();
+  try {
+    await settle();
+    assert.equal(godState().inbox?.connected, true); assert.notEqual(godState().inbox?.presence, 'listening');
+  } finally { stop(); o.done(); }
 });
 
 test('#9886: "Agent listening" only when the agent\'s client says that somebody reads its messages', async () => {

@@ -200,8 +200,8 @@ type Sock = { onText: ((t: string) => void) | null; onOpen?: ((open: boolean) =>
 /** #1330: how long the box's socket stays down (the gateway or its world gone, or the page's network) before the card
  *  says the world is unavailable: longer than one reconnect (1 s), so a socket that comes straight back says nothing. */
 export const OUTAGE_MS = 3000;
-/** #9885: what a send says when the connection broke before the mailbox answered it. */
-export const BROKE_SEND = 'The connection broke while this was being sent, so it may have arrived. Check before you send it again.';
+/** #9885: what a send says when no answer came to it, whether the connection broke or not. */
+export const BROKE_SEND = 'No answer came to this, so it may have arrived. Check before you send it again.';
 /** #1330: what a send says while the box's socket is down; the words stay in the box. */
 export const UNAVAILABLE_SEND = 'The world is unavailable right now. Your message is still here: send it when the world is back.';
 /** 29 Nov: how long the gateway must have said the agent's client is gone before the card says Disconnected. A client
@@ -310,7 +310,7 @@ export class V2OwnerMailbox {
     if (m.state === 'sending') {
       // failed, as the old box shows a failed send: an error and no receipt; a late answer then binds to nothing
       m.state = 'refused'; m.outcome = 'no-answer';
-      throw new Error(m.missed ? BROKE_SEND : 'The mailbox did not answer. Try again.');
+      throw new Error(BROKE_SEND);
     }
     return inboxOf(box.messages, this.sentAt, this.agent(), this.listens());
   }

@@ -180,7 +180,7 @@ function endedLine(t: Ticket, key: string): string | null {
 /** `withdraws`: whether this world can take a command back (the old engine; a v2 world's mailbox cannot, #9886);
  *  `resent`: whether a newer command says the same, so a lapsed one is not offered again. */
 function TicketRow({ t, now, unavailable, withdraws, resent }: { t: Ticket; now: number; unavailable: boolean; withdraws: boolean; resent: boolean }) {
-  const s = ticketStatus(t, now), [busy, setBusy] = useState(false), [failed, setFailed] = useState(false);
+  const s = ticketStatus(t, now), [busy, setBusy] = useState(false), [error, setError] = useState('');
   const ended = endedLine(t, s.key);
   const go = t.focus ? () => { const f = t.focus!; closeGod(); flyTo(f.x, f.y, f.z, { distance: Math.max(18, f.span * 1.6) }); } : null;
   const when = t.acknowledgedAt ?? t.deliveredAt ?? t.sentAt;
@@ -193,10 +193,11 @@ function TicketRow({ t, now, unavailable, withdraws, resent }: { t: Ticket; now:
       {t.reply && <p className="gm-reply">{t.reply}</p>}
       {s.key === 'pending' && unavailable && now - t.sentAt >= 8000 && <ListenerNotice until={t.until} />}
       {ended && <p className="gm-note" data-ended={s.key}>{ended}</p>}
+      {error && !resent && <p className="gm-note" role="alert">{error}</p>}
       <div className="gm-tmeta">
         <span className="gm-status">{s.word}</span><span className="gm-when" title={new Date(when).toLocaleString()}>{ago(when, now)}</span>
         {go && <button type="button" className="gm-go" data-ticket-go={t.id} onClick={go} title="Fly the camera to it">{GO}<span>{t.focus!.label ? `Go to ${t.focus!.label}` : 'Go there'}{t.focus!.count > 1 ? ` +${t.focus!.count - 1}` : ''}</span></button>}
-        {s.key === 'lapsed' && !resent && <button type="button" className="gm-textbtn gm-withdraw" data-send-again={t.id} disabled={busy} onClick={async () => { setBusy(true); try { await sendCommand(t.text); setFailed(false); } catch { setFailed(true); } finally { setBusy(false); } }}>{failed ? 'Not sent. Try again' : 'Send again'}</button>}
+        {s.key === 'lapsed' && !resent && <button type="button" className="gm-textbtn gm-withdraw" data-send-again={t.id} disabled={busy} onClick={async () => { setBusy(true); try { await sendCommand(t.text); setError(''); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }}>Send again</button>}
         {open && withdraws && <button type="button" className="gm-textbtn gm-withdraw" data-withdraw={t.id} disabled={busy} onClick={async () => { setBusy(true); try { await withdrawCommand(t.id); } catch { /* the next poll shows the truth */ } finally { setBusy(false); } }}>Withdraw</button>}
       </div>
     </div>
