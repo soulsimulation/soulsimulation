@@ -683,10 +683,16 @@ impl Store {
         };
         e.expire(now);
         // #9515: a world back from an older state counts on from there, so a word of it can have the id of one said
-        // before. A word that comes again was said before its id was noted; one said after is another, under an id of
-        // its own, by which it is told when it comes again.
+        // before. A word that comes again was said when it was; one said later is another, under an id of its own, by
+        // which it is told when it comes again.
         let own = format!("{}-{}", item.id, item.said_at);
-        let noted = |id: &str| e.seen.iter().rev().find(|(i, _)| i == id).map(|(_, at)| *at);
+        let noted = |id: &str| {
+            e.seen
+                .iter()
+                .rev()
+                .find(|(i, _)| i == id)
+                .map(|(_, at)| *at)
+        };
         if noted(&own).is_some() {
             return Ok(());
         }
@@ -695,8 +701,9 @@ impl Store {
             Some(_) => item.id = own,
             None => {}
         }
-        // Never before it was said, whatever the clocks.
-        e.seen.push_back((item.id.clone(), now.max(item.said_at)));
+        // When it was said, not when it is kept: it may have waited for its proof until the other was said. An older
+        // gateway noted when it was kept, which is no earlier.
+        e.seen.push_back((item.id.clone(), item.said_at));
         while e.seen.len() > SEEN {
             e.seen.pop_front();
         }
@@ -1030,7 +1037,8 @@ mod tests {
         assert!(!named("b"));
     }
     /// #9515: a world back from an older state gives a new word the id of an old one. Both are kept, each once, also when
-    /// the old one was read, and whichever clock is ahead.
+    /// the old one was read or waited so long for its proof that the new one was said meanwhile, and whichever clock is
+    /// ahead.
     #[test]
     fn i9515_another_word_under_an_id_had_before_is_kept() {
         let mut s = Store::open(burst_dir("same-id")).unwrap();
@@ -1047,10 +1055,15 @@ mod tests {
         }
         s.put("a", item(5, 1_000), 9_070).unwrap();
         assert_eq!(s.kept("a"), 1, "the first, still read");
+        // Said before the world went back, and proven only after the new one was said.
+        s.put("a", item(7, 9_010), 9_095).unwrap();
+        s.put("a", item(7, 9_080), 9_096).unwrap();
+        s.put("a", item(7, 9_080), 9_097).unwrap();
+        assert_eq!(s.kept("a"), 3, "both, each once");
         // The world's clock is ahead of the gateway's.
         for at in [9_100, 9_200] {
             s.put("a", item(6, 14_000), at).unwrap();
-            assert_eq!(s.kept("a"), 2);
+            assert_eq!(s.kept("a"), 4);
         }
     }
     /// #9515: a file that says how far words were heard and cannot be read, whole or in part, is no record: the store
