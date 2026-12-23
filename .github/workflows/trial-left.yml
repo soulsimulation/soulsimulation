@@ -1,7 +1,7 @@
-name: trial-left-3
+name: trial-left-4
 on:
   push:
-    branches: ['trial/9493-l20-3']
+    branches: ['trial/9493-l20-4']
 permissions:
   contents: read
 defaults:
@@ -58,24 +58,31 @@ jobs:
       - name: The unit tests of the loads' room, the carry and the lowering
         run: |
           cd v2 && cargo test -p worldd --locked --lib engine:: 2>&1 | tee /tmp/out/unit.txt | tail -60
+      - name: The new tests, 5 times each
+        if: ${{ !cancelled() }}
+        run: bash /tmp/new.sh mend
+      - name: Every test of the file, once
+        if: ${{ !cancelled() }}
+        working-directory: v2/crates/worldd
+        run: SERVED_ECHO=1 "$BIN" --test-threads 8 2>&1 | tee /tmp/out/whole.txt | grep -a '^test .*\.\.\.\|^test result\|panicked' | tail -80
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        run: |
+          cd v2 && rustup component add clippy && cargo clippy -p worldd --locked --lib --test landing_stranger -- -D warnings 2>&1 | tail -60
       - name: The released program, 0.197
+        if: ${{ !cancelled() }}
         run: |
           git fetch -q --depth 1 origin tag v0.197 && git worktree add -q /tmp/old v0.197 && git -C /tmp/old log -1 --format=%H
           cd /tmp/old/v2 && CARGO_TARGET_DIR=/tmp/old-target cargo build --release --locked -p worldd 2>&1 | tail -3
           echo "OLD_WORLDD=/tmp/old-target/release/worldd" >> "$GITHUB_ENV"
+          gzip -c /tmp/old-target/release/worldd >/tmp/out/worldd-0197.gz
       - name: The released program goes on from a log and a checkpoint that carry the field, 5 times
+        if: ${{ !cancelled() }}
         run: |
           cd "$GITHUB_WORKSPACE/v2/crates/worldd"
           for n in $(seq 5); do echo "old i9493_the_released_program_reads_it_and_the_new_one_finds_the_load_after_it $n"; done | xargs -P 5 -L1 bash /tmp/one.sh | tee /tmp/out/old.txt
-          grep -ah "TRIAL step" /tmp/out/old/*.log | head -12
-      - name: The new tests, 5 times each
-        run: bash /tmp/new.sh mend
-      - name: Every test of the file, once
-        working-directory: v2/crates/worldd
-        run: SERVED_ECHO=1 "$BIN" --test-threads 8 2>&1 | tee /tmp/out/whole.txt | grep -a '^test .*\.\.\.\|^test result\|panicked' | tail -80
-      - name: Clippy
-        run: |
-          cd v2 && rustup component add clippy && cargo clippy -p worldd --locked --lib --test landing_stranger -- -D warnings 2>&1 | tail -60
+          grep -ah "TRIAL step" /tmp/out/old/*.log | head -24
+          ! grep -q 'ok=0' /tmp/out/old.txt
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: out, path: /tmp/out, retention-days: 7 }

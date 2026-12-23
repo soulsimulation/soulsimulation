@@ -235,7 +235,8 @@ fn i9493_the_released_program_reads_it_and_the_new_one_finds_the_load_after_it()
     let mut seen = Vec::new();
     for (step, old) in [false, true, true, false].into_iter().enumerate() {
         restart_checkpointing(&mut c, old);
-        near = Vec3::new(near.x, 0, near.z + if step % 2 == 0 { 200_000 } else { -200_000 });
+        // Out from under it first: a restart has it on the walkers' map, and nobody walks about beneath it.
+        near = Vec3::new(near.x, 0, near.z + if step % 2 == 0 { 2 * M } else { M });
         c.walk(2, near);
         std::thread::sleep(Duration::from_secs(2));
         seen.push((old, newest_checkpoint(&c), in_the_air(&c)));
