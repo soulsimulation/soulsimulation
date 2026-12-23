@@ -80,6 +80,7 @@ jobs:
               ('an end the copy lacks', 'f.nodes.contains_key(n) || sees(places, world, public, n)', '!places.inside(*n)'),
               ('an end in flight', 'held(n) || holds_node(public, n) ||', 'held(n) || public.nodes.contains_key(n) ||'),
               ('an end gone meanwhile', 'if l.ends.iter().any(lost) {', 'if false && l.ends.iter().any(lost) {'),
+              ('a copy begun anew', 'public.links.retain(|id, _| !lost.contains(id));', 'let _ = &lost;'),
           ]
           for name, a, b in cuts:
               assert whole.count(a) == 1, name

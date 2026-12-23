@@ -3,6 +3,7 @@
 //! a made-up trunk with a place on its lid, which a Soul carries about with all it bears.
 use super::closed_links::Client;
 use super::closed_public::{has, stream, stream_past};
+use super::named_things::{At, JUG, Room, STAND, room_of, room_with};
 use super::*;
 
 /// A closed kind no Soul is shown the inside of, with a place in it and one at its full height.
