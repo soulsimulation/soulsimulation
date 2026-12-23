@@ -908,7 +908,9 @@ impl<S: Store> Shipper<S> {
             None => None,
         };
         let etag = old.map(|o| o.etag);
-        let sealed = self.key.seal(k, &mended.map_or(plain, |files| pack(&files)))?;
+        let sealed = self
+            .key
+            .seal(k, &mended.map_or(plain, |files| pack(&files)))?;
         may()?;
         let when = etag.as_deref().map_or(When::Absent, When::Is);
         self.bucket.put(k, &sealed, when)?;

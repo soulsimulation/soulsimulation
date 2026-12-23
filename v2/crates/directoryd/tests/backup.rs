@@ -721,7 +721,11 @@ fn a_damaged_file_is_written_mended_or_not_at_all() {
     let mut said = Said::default();
     assert!(said.lines(&pass)[0].ends_with(": facts (0 s behind): text-corrupt: not mended"));
     assert_eq!(said.standing(2_000 * S).0, [("text-corrupt", 0)]);
-    assert_eq!(held(&shipper, "facts"), whole, "the bucket keeps what it has");
+    assert_eq!(
+        held(&shipper, "facts"),
+        whole,
+        "the bucket keeps what it has"
+    );
     // Whole again, it is written as it is.
     std::fs::write(&facts, "other facts").unwrap();
     assert!(shipped(&shipper.due(&|| 3_000 * S)).contains(&"facts"));
