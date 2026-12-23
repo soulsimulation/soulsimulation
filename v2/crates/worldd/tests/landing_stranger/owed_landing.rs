@@ -67,8 +67,9 @@ fn one_retired(tag: &str, first: usize) -> (Case, Id) {
 
 /// Whether the Soul still has its body.
 fn has_body(c: &Case, soul: usize) -> bool {
-    let body = body_of(&c.w, c.w.souls[soul]);
-    served_copy(&c.w).0.tree().handle(body).is_some()
+    let (copy, _) = served_copy(&c.w);
+    let t = copy.tree();
+    (t.links_at(c.w.souls[soul]).iter()).any(|e| t.ty(e).as_str() == "souls:body-of")
 }
 
 /// The last carrier leaves the world too: it is told at once that its leave is accepted, sent again it is the same
@@ -130,15 +131,17 @@ fn here_are(c: &Case, socket: &mut UnixStream, on: [bool; 3]) {
 
 const SOON: &[(&str, &str)] = &[("WORLDD_GONE_AFTER_MS", "1500")];
 
-/// Both clients are lost, the second a third of a second after the first.
-fn both_lost(tag: &str) -> (Case, Id, UnixStream) {
+/// Both clients are lost, the second half a second after the first, or both told in one frame.
+fn both_lost(tag: &str, at_once: bool) -> (Case, Id, UnixStream) {
     let mut socket = None;
     let (c, crew) = half_gone(tag, SOON, |c| {
         let mut s = connect_socket(&c.socket);
         here_are(c, &mut s, [true, true, true]);
         std::thread::sleep(Duration::from_millis(300));
-        here_are(c, &mut s, [false, true, true]);
-        std::thread::sleep(Duration::from_millis(500));
+        if !at_once {
+            here_are(c, &mut s, [false, true, true]);
+            std::thread::sleep(Duration::from_millis(500));
+        }
         here_are(c, &mut s, [false, false, true]);
         socket = Some(s);
     });
@@ -147,21 +150,23 @@ fn both_lost(tag: &str) -> (Case, Id, UnixStream) {
 
 #[test]
 fn i9493_the_last_client_is_lost_while_somebody_walks_by() {
-    let (c, crew, _socket) = both_lost("owed-lost");
-    let stood = [c.at(0), c.at(1)];
-    comes_down(&c, "crate", 8);
-    let end = Instant::now() + Duration::from_secs(20);
-    while !members_of(&c.w, crew).is_empty() {
-        assert!(Instant::now() < end, "the lost clients never left the crew");
-        std::thread::sleep(Duration::from_millis(100));
+    for (tag, at_once) in [("owed-lost", false), ("owed-lost-at-once", true)] {
+        let (c, crew, _socket) = both_lost(tag, at_once);
+        let stood = [c.at(0), c.at(1)];
+        comes_down(&c, "crate", 8);
+        let end = Instant::now() + Duration::from_secs(20);
+        while !members_of(&c.w, crew).is_empty() {
+            assert!(Instant::now() < end, "the lost clients never left the crew");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert_eq!([c.at(0), c.at(1)], stood, "nobody was moved");
     }
-    assert_eq!([c.at(0), c.at(1)], stood, "nobody was moved");
 }
 
 /// The world is killed while the last lost client's body still has the load.
 #[test]
 fn i9493_a_load_still_to_land_comes_down_after_a_restart() {
-    let (mut c, _, _socket) = both_lost("owed-restart");
+    let (mut c, _, _socket) = both_lost("owed-restart", false);
     std::thread::sleep(Duration::from_millis(500));
     restart_stranger(&mut c);
     comes_down(&c, "crate", 8);
