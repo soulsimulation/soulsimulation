@@ -11,6 +11,7 @@ use replica::encode::{Value, decode, encode, from_hex};
 use replica::ids::{Hash, Purpose};
 use replica::rules::json::{self, Value as Json};
 use replica::sync::wire;
+use replica::views::SAMPLE_US;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -37,6 +38,8 @@ enum Owner {
     Unanswered,
 }
 
+/// How many times in turn a capture that gets no further asks for the same words again (#9515).
+const TRIES: u32 = 5;
 /// #7104: a guard on memory, not a plan: addressed words held while their proof goes unanswered, as many as one Soul
 /// keeps. Past it the oldest are let go, counted as overflow for that Soul (the loss its client reads) and in the
 /// gateway's gauge ([`Runtime::let_go`]).
@@ -596,7 +599,21 @@ impl Runtime {
         Profile::Available(name)
     }
     fn gap(&self, grant: Grant) {
-        let changed = self.store().gap(&grant.to_text()).unwrap_or(false);
+        let changed = self.store().gap(&grant.to_text(), now());
+        if changed {
+            self.notify();
+        }
+    }
+    /// #9515: the capture has every word said to this Soul until now.
+    fn heard(&self, gw: &Gateway, grant: Grant) {
+        let (changed, waits) = {
+            let mut store = self.store();
+            let changed = store.heard(&grant.to_text(), now()).unwrap_or(false);
+            (changed, changed && store.waits_for_writer())
+        };
+        if waits {
+            self.hand(gw, Job::Flush);
+        }
         if changed {
             self.notify();
         }
@@ -607,6 +624,14 @@ impl Runtime {
         let mut subscribed_stream = None;
         // #7104: addressed words whose proof of ownership the world has not answered yet.
         let mut waiting: Vec<Vec<u8>> = Vec::new();
+        // #9515: the world second up to which every word reached the capture, and whether the world was asked for those
+        // from it on. It says that it sent them before it sends its next counts: one that does not (an older world)
+        // leaves a gap.
+        let mut heard_to: Option<u64> = None;
+        let mut owed = false;
+        // The second those were last asked from, and how many times in turn the capture was let go before it got any
+        // further: after [`TRIES`] they are not asked for again.
+        let (mut asked, mut stuck) = (None, 0);
         let mut metadata_available = false;
         let mut closing = gw.closing.subscribe();
         let mut retry = tokio::time::interval(Duration::from_secs(2));
@@ -642,6 +667,8 @@ impl Runtime {
                 }
                 recipient = None;
                 waiting.clear();
+                heard_to = None;
+                owed = false;
                 self.gap(grant);
             }
             tokio::select! {
@@ -658,8 +685,14 @@ impl Runtime {
                             }
                             if !same || subscription.is_none() {
                                 if let Some((n,_)) = subscription.take() { gw.views.end(n); self.gap(grant); }
-                                if !same && !waiting.is_empty() { waiting.clear(); self.gap(grant); }
-                                subscription = Some(gw.views.subscribe_inbox(r.request(), &crate::views::audiences(grant)));
+                                if !same {
+                                    if !waiting.is_empty() { waiting.clear(); self.gap(grant); }
+                                    // Another body, or another world's seconds: what was owed is not asked of it.
+                                    if std::mem::take(&mut owed) || heard_to.take().is_some() { self.gap(grant); }
+                                }
+                                subscription = Some(gw.views.subscribe_inbox(r.request(), &crate::views::audiences(grant), heard_to));
+                                owed = heard_to.is_some();
+                                asked = heard_to;
                                 recipient = Some(r);
                                 subscribed_stream = Some(stream);
                             }
@@ -669,7 +702,7 @@ impl Runtime {
                         Owner::Unanswered => {}
                         Owner::Refused => {
                             if let Some((n,_)) = subscription.take() { gw.views.end(n); }
-                            recipient = None; waiting.clear(); self.gap(grant);
+                            recipient = None; waiting.clear(); heard_to = None; owed = false; self.gap(grant);
                         }
                     }
                 }
@@ -692,17 +725,45 @@ impl Runtime {
                         // One whose sequence cannot be read can never be proven at its version: it is a gap.
                         let dummy = Hash::of(Purpose::Header,b"candidate");
                         let before = waiting.len();
+                        let mut whole = false;
                         for frame in &frames {
                             let Some(item) = source_item(frame) else { self.gap(grant); continue };
+                            match sent_again(&item) {
+                                Some(Again::Asked) => {
+                                    (owed, whole) = (true, false);
+                                    self.store().behind(&grant.to_text());
+                                }
+                                Some(Again::Sent { whole }) => {
+                                    owed = false;
+                                    if !whole { self.gap(grant); }
+                                }
+                                None => {}
+                            }
+                            if let Some(second) = crate::views::counted(&item) {
+                                if std::mem::take(&mut owed) { self.gap(grant); }
+                                heard_to = Some(second);
+                                whole = true;
+                            }
                             if r.extract(&dummy,&item).is_some() {
+                                // Words come in the order they were said: this one's second is reached.
+                                heard_to = heard_to.max(heard_to.and(source_second(&item)));
                                 if source_sequence(&item).is_some() { waiting.push(item); } else { self.gap(grant); }
                             }
                         }
                         if waiting.len() > before {
                             self.prove(gw,grant,r,subscribed_stream,&mut waiting).await;
                         }
+                        // Not while a word still waits for its proof.
+                        if whole && waiting.is_empty() { self.heard(gw, grant); }
                     }
-                    if ended { subscription = None; recipient = None; waiting.clear(); self.gap(grant); }
+                    // Let go for a full queue: the next beat subscribes again, and is sent what was said meanwhile.
+                    if ended {
+                        subscription = None;
+                        self.store().behind(&grant.to_text());
+                        stuck = if owed && heard_to == asked { stuck + 1 } else { 0 };
+                        if stuck == TRIES { (heard_to, stuck) = (None, 0); }
+                        if heard_to.is_none() { self.gap(grant); }
+                    }
                 }
             }
         }
@@ -753,7 +814,7 @@ impl Runtime {
             .fetch_add(over as u64, Ordering::SeqCst);
         let waits = {
             let mut store = self.store();
-            let _ = store.let_go(&grant.to_text(), over as u64);
+            let _ = store.let_go(&grant.to_text(), over as u64, now());
             store.waits_for_writer()
         };
         if waits {
@@ -1011,6 +1072,23 @@ fn source_item(frame: &[u8]) -> Option<Vec<u8>> {
         _ => None,
     }
 }
+/// #9515: what is said of the words addressed to a capture since a gap.
+enum Again {
+    /// The gateway asked the world for them (`{1: 12}`, its own item).
+    Asked,
+    /// The world has sent them again (`{1: 12, 3: 1}`), or those it still had (`{1: 12, 3: 0}`).
+    Sent { whole: bool },
+}
+fn sent_again(item: &[u8]) -> Option<Again> {
+    let v = decode(item).ok()?.value;
+    let m = map(&v)?;
+    (m.get(&1)? == &Value::Uint(12)).then(|| match m.get(&3) {
+        None => Again::Asked,
+        Some(all) => Again::Sent {
+            whole: all == &Value::Uint(1),
+        },
+    })
+}
 /// The kept-words writer (#7045): takes every job waiting, keeps the words with one write and sync for each changed
 /// file, after the store's lock is let go, then rings each recipient's bell (on the runtime its word came from) or
 /// counts its gap, and tells the sockets.
@@ -1058,15 +1136,27 @@ fn write_kept(
 }
 
 fn source_sequence(item: &[u8]) -> Option<u64> {
+    // The effect carries the envelope sequence directly in field 1.
+    match source_entry(item)?.remove(&1)? {
+        Value::Uint(n) => Some(n),
+        _ => None,
+    }
+}
+/// The world second before the one an entry was said in, all of which came before it (#9515).
+fn source_second(item: &[u8]) -> Option<u64> {
+    // The envelope's time, in microseconds, is the effect's field 2.
+    match source_entry(item)?.remove(&2)? {
+        Value::Uint(at) => (at / SAMPLE_US.unsigned_abs()).checked_sub(1),
+        _ => None,
+    }
+}
+fn source_entry(item: &[u8]) -> Option<BTreeMap<u64, Value>> {
     let v = decode(item).ok()?.value;
     let Value::Bytes(entry) = map(&v)?.get(&2)? else {
         return None;
     };
-    let entry = decode(entry).ok()?.value;
-    // The effect carries the envelope sequence directly in field 1.
-    let m = map(&entry)?;
-    match m.get(&1)? {
-        Value::Uint(n) => Some(*n),
+    match decode(entry).ok()?.value {
+        Value::Map(m) => Some(m),
         _ => None,
     }
 }
