@@ -150,6 +150,14 @@ export function defaultTemplate(templates: Pick<LauncherTemplate, 'id'>[]): stri
 /** #6420: the new world's address with `#god`, so its page opens God Mode for its owner (GodButton). */
 export function godArrival(url: string, base: string): string { const u = new URL(url, base); u.hash = 'god'; return u.href; }
 
+/** What the dialog ends with when five minutes brought no world: `code` is the last answer's, `begun` whether any answer
+ *  said the world is being made. With the machine that makes worlds down and nothing begun, no world will come (#9694). */
+export function notYetMade(code: string | undefined, begun: boolean): { phase: 'starting' | 'error'; message: string } {
+  return code === 'worlds.machine-unreachable' && !begun
+    ? { phase: 'error', message: 'The machine that makes new worlds does not answer, so your world was not made. Try again in a few minutes.' }
+    : { phase: 'starting', message: 'Your world is still starting. It will appear on the world list when it is ready.' };
+}
+
 export function NewWorldDialog({ templates, onClose }: { templates: LauncherTemplate[]; onClose: () => void }) {
   // made when the dialog opens, so after a sign-in round trip (?new=1), never before it
   const [name, setName] = useState(() => suggestName());
@@ -190,17 +198,23 @@ export function NewWorldDialog({ templates, onClose }: { templates: LauncherTemp
       // 0.135 W1: a world on the new engine may still be starting (202, or 503 with its key): ask again for the same world,
       // with its key and address and a fresh sign-in token each time, until it is made; after five minutes the dialog
       // says it is still starting and can be closed (the world appears on the list when it is ready)
-      const deadline = Date.now() + 5 * 60_000;
+      let deadline = Date.now() + 5 * 60_000;
       let resume: { key: string; slug: string } | null = null;
+      let begun = false;   // a 202 came: the world is being made
       for (;;) {
         if (resume) { const fresh = await userAuthHeaders(); if (fresh.authorization) headers = fresh; }
         const r: Response = await fetch(`${BASE}/__sim/worlds`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ name: name.trim(), template, creator, godName: godName.trim() || undefined, timeZone: timeZone.trim(), ...(resume ?? {}) }) });
-        const d: { url?: string; key?: string; slug?: string; retry_after?: number; message?: string } = await r.json().catch(() => ({}));
+        const d: { url?: string; key?: string; slug?: string; code?: string; retry_after?: number; message?: string } = await r.json().catch(() => ({}));
         if (closed.current) return;
         if (r.ok && d.url) { await keepMakersHint(d.url, { mode: session.mode, creator, headers }); location.href = godArrival(d.url, location.href); return; }
         if ((r.status === 202 || r.status === 503) && typeof d.key === 'string' && typeof d.slug === 'string') {
+          // #9694: new worlds are paused for some minutes of a release: said here, and asked on for as long as the dialog is open
+          const paused = d.code === 'worlds.paused';
+          if (paused) deadline = Date.now() + 5 * 60_000;
+          setState((s) => ({ ...s, message: paused ? d.message : undefined }));
           const wait = Math.min(10, Math.max(1, Number(d.retry_after) || 2)) * 1000;
-          if (Date.now() + wait > deadline) { setState({ phase: 'starting', message: 'Your world is still starting. It will appear on the world list when it is ready.' }); return; }
+          begun ||= r.status === 202;
+          if (Date.now() + wait > deadline) { setState(notYetMade(d.code, begun)); return; }
           resume = { key: d.key, slug: d.slug };
           await new Promise((ok) => setTimeout(ok, wait));
           if (closed.current) return;
@@ -210,7 +224,7 @@ export function NewWorldDialog({ templates, onClose }: { templates: LauncherTemp
       }
     } catch (err) { if (!closed.current) setState({ phase: 'error', message: String((err as Error).message) }); }
   };
-  const secs = state.started ? Math.round((now - state.started) / 1000) : 0;
+  const secs = state.started ? Math.max(0, Math.round((now - state.started) / 1000)) : 0;
   return (
     <div className="lh-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) close(); }}>
       <form className="lh-dialog" role="dialog" aria-modal="true" aria-labelledby="lh-dialog-title" data-new-world-dialog="1" onSubmit={create}>
@@ -238,9 +252,9 @@ export function NewWorldDialog({ templates, onClose }: { templates: LauncherTemp
         {state.phase === 'starting' && <p className="lh-wait" data-create-starting="1">{state.message}</p>}
         <div className="lh-actions">
           <button type="button" className="lh-cancel" data-cancel="1" onClick={close}>{state.phase === 'starting' ? 'Close' : 'Cancel'}</button>
-          <button type="submit" ref={createButton} className="lh-create" data-create="1" disabled={state.phase === 'creating' || state.phase === 'starting' || !name.trim() || !zoneOk}>{state.phase === 'creating' ? `Building your world… ${secs} s` : 'Create world'}</button>
+          <button type="submit" ref={createButton} className="lh-create" data-create="1" disabled={state.phase === 'creating' || state.phase === 'starting' || !name.trim() || !zoneOk}>{state.phase === 'creating' ? `${state.message ? 'Waiting' : 'Building your world'}… ${secs} s` : 'Create world'}</button>
         </div>
-        {state.phase === 'creating' && <p className="lh-wait dim" data-create-wait="1">This takes 10–30 seconds. Then the world opens and you will get one line to give your agent.</p>}
+        {state.phase === 'creating' && <p className="lh-wait dim" data-create-wait="1">{state.message ?? 'This takes 10–30 seconds. Then the world opens and you will get one line to give your agent.'}</p>}
       </form>
     </div>
   );
