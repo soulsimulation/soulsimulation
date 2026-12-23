@@ -445,6 +445,7 @@ fn burst(tag: &str, what: Restart, every: &str, whole: bool) {
                     said.lock().unwrap().insert(line, took);
                     std::thread::sleep(PAUSE);
                 }
+                s
             })
         })
         .collect();
@@ -544,7 +545,10 @@ fn burst(tag: &str, what: Restart, every: &str, whole: bool) {
         std::thread::sleep(Duration::from_millis(5));
     }
     tell("the inbox listens again");
-    talk.into_iter().for_each(|t| t.join().expect("a speaker"));
+    let mut speakers: Vec<Speaker> = talk
+        .into_iter()
+        .map(|t| t.join().expect("a speaker"))
+        .collect();
     tell("the last line is said");
     let said = said.lock().unwrap().clone();
     assert_eq!(said.len(), LINES);
@@ -565,13 +569,23 @@ fn burst(tag: &str, what: Restart, every: &str, whole: bool) {
         .map(|l| (said[&l].0, said[&l].1, l))
         .collect();
     lost.sort();
+    // Whether the inbox says that it is complete, at any moment of the next seconds, while the world goes on: in a quiet
+    // one no inbox says so for long, which would tell nothing of a line that is missing.
+    let wanted = whole && !what.back();
+    let asks = Instant::now();
+    let mut complete = false;
+    while !complete && asks.elapsed() < Duration::from_secs(if wanted { 15 } else { 6 }) {
+        speakers[0].say(None, "a line to nobody, so that the world goes on");
+        std::thread::sleep(Duration::from_millis(100));
+        complete = gate.read(grant).unwrap().complete;
+    }
     println!(
         "[{tag}] {what:?}, a checkpoint each {every} bytes: {} lines said, {} kept, {} lost; losses told {}; complete {}",
         said.len(),
         said.len() - lost.len(),
         lost.len(),
         got.lost,
-        got.complete
+        complete
     );
     for (at, what) in &events {
         println!("  {at:>6} ms  {what}");
@@ -593,27 +607,18 @@ fn burst(tag: &str, what: Restart, every: &str, whole: bool) {
             .unwrap()
             .0;
         lost.retain(|(_, answered, _)| *answered >= back);
-        assert!(!gate.read(grant).unwrap().complete, "it cannot know that");
+        assert!(!complete, "it cannot know that");
     }
     if whole {
         assert!(lost.is_empty(), "{} of {LINES} lines lost", lost.len());
     } else if !lost.is_empty() {
-        // For as long as it would say that it is complete, and more.
-        for _ in 0..30 {
-            let says = gate.read(grant).unwrap().complete;
-            assert!(!says, "{} lines lost in silence", lost.len());
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        assert!(!complete, "{} lines lost in silence", lost.len());
     }
     // All of it is there, so it says so, once it has caught up.
-    let waits = Instant::now();
-    while whole && !what.back() && !gate.read(grant).unwrap().complete {
-        assert!(
-            waits.elapsed() < Duration::from_secs(10),
-            "every line is here, and the inbox says that it is not complete"
-        );
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    assert!(
+        !wanted || complete,
+        "every line is here, and the inbox says that it is not complete"
+    );
     gate.end(true);
     drop(world);
     let _ = std::fs::remove_dir_all(&d);
