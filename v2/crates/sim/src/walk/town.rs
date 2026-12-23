@@ -1704,6 +1704,11 @@ impl Town {
     /// the controller's dry run of that walk ends within [`STRAIGHT_WITHIN`] of `to`, so no wall, fence or edge of
     /// its ground lies on the way. Dry ground only; false with no surface.
     pub fn walks_straight(&self, body: &Body, to: Vec3) -> bool {
+        self.walks_within(body, to, STRAIGHT_WITHIN)
+    }
+
+    /// As [`Town::walks_straight`], ending within `near` µm of `to`.
+    pub fn walks_within(&self, body: &Body, to: Vec3, near: i64) -> bool {
         let Some(s) = self
             .surfaces_for(self.size_of(body.id))
             .and_then(|s| s.get(&node_of(body)))
@@ -1713,7 +1718,7 @@ impl Town {
         let p = body.pose.position;
         // In one second, at the velocity that is the whole way: the controller's dry run, moving nothing.
         Controller::probe(s, body, walk([to.x - p.x, to.z - p.z]), 1_000_000, 0).is_ok_and(|b| {
-            dist2_xz([b.pose.position.x, b.pose.position.z], [to.x, to.z]) <= sq(STRAIGHT_WITHIN)
+            dist2_xz([b.pose.position.x, b.pose.position.z], [to.x, to.z]) <= sq(near)
         })
     }
 

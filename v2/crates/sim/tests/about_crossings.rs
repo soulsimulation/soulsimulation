@@ -20,12 +20,12 @@ use replica::pose::{Pose, Quat};
 use sim::walk::town::Town;
 use std::collections::BTreeMap;
 
-/// A post's box: beside a flight's line at 388 mm its near face is 338 mm off, 2 mm inside a standard body's 340.
+/// A post's box: beside a flight's line at 328 mm its near face is 278 mm off, 2 mm inside a standard body's 280.
 const POST: &str = "[0, 0, 50, 50, 0, 0, 3500]";
 /// Out of every way.
 const FAR: [i64; 3] = [-2000, 0, 9000];
 /// Beside the middle of the loft's `a`.
-const BY_A: [i64; 3] = [-2000, 0, 388];
+const BY_A: [i64; 3] = [-2000, 0, 328];
 
 /// A plank's box, 2 m long, and where it lies along the loft's `a`, clear of it: turned a quarter it lies across.
 const PLANK: &str = "[0, 0, 1000, 50, 0, 0, 3500]";
@@ -145,7 +145,7 @@ fn house_roof_and_parts() -> [Thing; 4] {
 #[test]
 fn a_neighbours_floor_keeps_its_last_way_whichever_is_shut_first() {
     // Beside the middle of `up`, and beside `b` where its line is 1.5 m up.
-    let (by_up, by_b) = ([2500, 0, 388], [14000, 0, 388]);
+    let (by_up, by_b) = ([2500, 0, 328], [14000, 0, 328]);
     let mut ends = Vec::new();
     for things in orders(&house_roof_and_parts()) {
         for first in ["beam", "post"] {
@@ -182,7 +182,7 @@ fn a_neighbours_floor_keeps_its_last_way_whichever_is_shut_first() {
 fn a_flight_onto_a_neighbour_that_is_its_last_way_is_kept() {
     let [house, mut roof, mut beam, _] = house_roof_and_parts();
     roof.ways.clear();
-    beam.at = [2500, 388];
+    beam.at = [2500, 328];
     for things in orders(&[house, roof, beam]) {
         let told = ways(&things, Size::Standard);
         assert_eq!(told, BTreeMap::from([("a", "open"), ("up", "kept")]));
@@ -199,7 +199,7 @@ fn a_prop_set_on_a_stage_is_in_the_way_of_the_flight_it_stands_by() {
         let clear = [("a", "open"), ("b", "open")];
         let p = moved(&y.town, prop, standing(stage, [2000, 3000, 1000]));
         y.edit(&p, &clear, "set on the stage");
-        let p = moved(&y.town, prop, standing(stage, [100, 3000, 388]));
+        let p = moved(&y.town, prop, standing(stage, [100, 3000, 328]));
         let refused = [("a", "link-no-room"), ("b", "open")];
         y.edit(&p, &refused, "by the top of the flight");
         let p = moved(&y.town, prop, standing(stage, [2000, 3000, 1000]));
@@ -212,7 +212,7 @@ fn a_prop_set_on_a_stage_is_in_the_way_of_the_flight_it_stands_by() {
 #[test]
 fn a_prop_on_a_neighbours_floor_is_in_the_way_of_a_flight_past_it() {
     // The prop leans out over the stage's edge.
-    let prop = "[0, -512, 50, 50, 0, 0, 1000]";
+    let prop = "[0, -572, 50, 50, 0, 0, 1000]";
     let stage = Thing {
         name: "stage",
         at: [-2000, 0],
@@ -244,7 +244,7 @@ fn a_prop_on_a_neighbours_floor_is_in_the_way_of_a_flight_past_it() {
         let (roof, prop) = (y.floor("roof"), y.nodes["prop"]);
         let steps = [
             ([2000, 6000, 1000], "open", "set on the roof"),
-            ([100, 6000, 388], "link-no-room", "by the flight's top"),
+            ([100, 6000, 328], "link-no-room", "by the flight's top"),
             ([2000, 6000, 1000], "open", "and back"),
         ];
         for (at, up, what) in steps {
@@ -275,7 +275,7 @@ fn a_part_by_very_many_flights_is_seen_by_all_of_them() {
     // Half a metre off, each post is clear of its flight.
     let posts = (0..72).map(|k| {
         let [x, z] = at(k);
-        named(format!("[{}, {}, 50, 50, 0, 0, 3500]", x - 2000, z + 388))
+        named(format!("[{}, {}, 50, 50, 0, 0, 3500]", x - 2000, z + 328))
     });
     things.push(Thing {
         name: "posts",
