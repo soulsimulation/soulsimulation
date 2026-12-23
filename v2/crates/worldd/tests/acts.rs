@@ -526,6 +526,8 @@ fn entries() -> Json {
         "strike": { "who": "anyone", "starts": "act", "steps": [],
           "needs": [{ "need": "state", "field": "ringing", "is": false }],
           "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" }] },
+        "ring_later": { "who": "anyone", "starts": "act", "steps": [],
+          "effects": [{ "change": "timer", "form": "echo", "after_us": 1000000, "event": "will_echo" }] },
         "strike_round": { "who": "anyone", "starts": "act", "steps": [{ "step": "walk_to", "point": "yonder" }],
           "needs": [{ "need": "state", "field": "ringing", "is": false }],
           "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" }] },
@@ -4301,16 +4303,14 @@ fn a_refused_state_need_says_when_the_worlds_own_timer_changes_it() {
 }
 
 /// #9480: an act refused as its walk ends, a need of it changed on the way, says its next step as a fact too: one walks
-/// to strike the quiet rack, another strikes it first, and the refusal names the act that quiets it.
+/// to strike the quiet rack, the rack rings by its own timer meanwhile, and the refusal names the act that quiets it.
 #[test]
 fn i9480_a_need_changed_on_the_way_names_its_step_as_a_fact() {
-    let (run, mut a, mut b) = serve("i9480");
+    let (run, mut a, _) = serve("i9480");
     let none = BTreeMap::new;
-    a.send("test:strike_round", Some(rack()), none());
-    a.started();
-    b.act("test:strike", Some(rack()), none())
-        .expect("struck first");
-    let late = a.answer();
+    a.act("test:ring_later", Some(rack()), none())
+        .expect("it will ring in 1 s");
+    let late = a.act("test:strike_round", Some(rack()), none());
     let said = a.detail().unwrap_or_default();
     println!("#9480 on arrival: {late:?} {said} {:?}", a.next());
     assert_eq!(late, Err("field_differs".to_owned()));

@@ -1457,7 +1457,7 @@ impl Asked<'_> {
         let fix = fix?;
         if let Some(form) = fix.get("form").and_then(Value::str) {
             let given = self.act.get("args");
-            let this = self.act.get("this")?;
+            let this = self.act.get("this").unwrap_or(&Value::Null);
             let other: Vec<String> = fix
                 .get("args")
                 .and_then(Value::obj)
