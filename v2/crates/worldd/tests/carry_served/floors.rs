@@ -5,8 +5,9 @@
 //!
 //! - Offered at the hall's floor, the crew is made on the open ground (main: `child-not-admitted`).
 //! - Lifted by carriers who stand on that floor, the beam is carried and set down there (main: `frame-mismatch`).
-//! - Walked from the open ground toward the hall's floor, the crew is held at the doorway and told so, nothing set down
-//!   (main: broken off `souls:carriers-apart`); every member then leaves at once.
+//! - Asked to walk from the open ground onto the hall's floor, the crew's walk is refused as it is asked and told so,
+//!   nobody having moved and nothing set down; it then carries on its own floor, sets down, and every member leaves
+//!   at once. A rack beam, and a long table.
 //! - Upstairs: lifted, carried and set down on the first floor; a restart while it is held sets it down on that floor.
 //! - Not a rack: a long table (its grips along its width, not its length) is carried on the hall's floor the same way.
 
@@ -14,7 +15,7 @@ use super::*;
 
 /// The facts' things this file adds: id, parent, pose (mm and mdeg in the parent's frame). Rack beams, and
 /// [`TABLE`].
-const BEAMS: [(&str, Option<&str>, [i64; 4]); 5] = [
+const BEAMS: [(&str, Option<&str>, [i64; 4]); 6] = [
     // #5434: in the building's east room on the ground floor, under the first floor's south room.
     (
         "below-beam",
@@ -29,6 +30,8 @@ const BEAMS: [(&str, Option<&str>, [i64; 4]); 5] = [
     ),
     ("door-beam", None, [0, 0, 34_000, 0]),
     ("hall-table", Some("hall/floor-0"), [-8_000, 0, -15_000, 0]),
+    // On the open ground before the hall, east of its front door's line.
+    ("door-table", None, [10_000, 0, 30_000, 0]),
 ];
 
 /// The load that is not a rack part: the furniture entry's long table, its grips at the ends of its length along x.
@@ -337,68 +340,33 @@ async fn i8784_a_crew_offered_on_the_hall_floor_lifts_walks_and_sets_down_there(
     );
 }
 
-#[tokio::test(flavor = "multi_thread")]
-async fn i8784_a_crew_walked_into_a_building_is_held_at_the_doorway_and_its_members_leave_at_once()
-{
-    let d = scratch("i8784b");
+/// A crew lifts the load `id` (its entry `file`) on the open ground before the hall and its front asks to walk it onto
+/// the hall's floor: the walk is refused as it is asked (`carry-way-leaves-floor`), nobody having moved, nothing set
+/// down, its words bounded and saying what the load can do where it is. The crew then does what the words say: it
+/// carries the load to `on`, a point of the open ground, and (`set_down`) sets it down there, or every member leaves
+/// at once.
+async fn refused_at_the_ask(tag: &str, id: &str, file: &str, on: Vec3, set_down: bool) {
+    let d = scratch(tag);
     let facts = floors_world(&d);
     let socket = d.join("s");
     let (dir, souls, served) = seed_and_serve(&d, &facts, (3, 30), &socket, 2);
     served.line("listening ", 180);
     let im = import_eden::load(&facts).unwrap();
-    let (ground, floor, beam) = (
-        im.nodes["ground"],
-        im.nodes["hall/floor-0"],
-        im.nodes["door-beam"],
-    );
+    let (ground, floor, load) = (im.nodes["ground"], im.nodes["hall/floor-0"], im.nodes[id]);
     let lineage = im.nodes["world"].scope();
     let (url, tokens) = gateway(&socket, &souls).await;
     let mut a = Soul::connect(&url, souls[0], lineage, &tokens[0]).await;
     let mut b = Soul::connect(&url, souls[1], lineage, &tokens[1]).await;
-    let at = placed_at("door-beam");
-    let carry = gather_on(
-        &mut a,
-        &mut b,
-        &dir,
-        ground,
-        ground,
-        ends("rack_beam.json", at),
-    )
-    .await
-    .expect("offered on the open ground");
-    // A lift with its members on two floors (the back just inside the hall's door) is refused, saying what to do.
-    let places = ends("rack_beam.json", at);
-    b.act("eden:walk", floor, point(Vec3::new(0, 0, -18 * M)))
+    let carry = gather_on(&mut a, &mut b, &dir, ground, ground, ends(file, placed_at(id)))
         .await
-        .expect("the back steps into the hall");
-    let apart = a
-        .act_told_at("carry:lift", carry, BTreeMap::from([(1, beam.to_value())]))
-        .await;
-    println!("a lift on two floors: {apart:?}");
-    let Err((name, words, _)) = apart else {
-        panic!("never lifted by members on two floors");
-    };
-    assert_eq!(name, "carry-floors-apart");
-    assert!(
-        words.len() <= 240 && words.contains("next: walk"),
-        "{words}"
-    );
-    // A take lifts its part as a lift does: the same refusal.
-    let taken = a
-        .act_told_at("part:take", carry, BTreeMap::from([(1, beam.to_value())]))
-        .await;
-    println!("a take on two floors: {taken:?}");
-    let Err((name, words, _)) = taken else {
-        panic!("never taken by members on two floors");
-    };
-    assert_eq!(name, "carry-floors-apart", "{words}");
-    b.act("eden:walk", ground, point(places[0]))
-        .await
-        .expect("the back walks back to its place");
-    a.act("carry:lift", carry, BTreeMap::from([(1, beam.to_value())]))
+        .expect("offered on the open ground");
+    a.act("carry:lift", carry, BTreeMap::from([(1, load.to_value())]))
         .await
         .expect("lifted");
-    // Row 3: the front walks it through the hall's front door, 10 m inside (main: broken off `souls:carriers-apart`).
+    let bodies = [body_of(&dir, a.id), body_of(&dir, b.id)];
+    let before = stood_on(&dir);
+    let held = moves_of(&dir, load).len();
+    // The front asks to walk it through the hall's front door, 10 m inside.
     let walked = a
         .act_told_at("eden:walk", floor, point(Vec3::new(0, 0, -10 * M)))
         .await;
@@ -407,13 +375,17 @@ async fn i8784_a_crew_walked_into_a_building_is_held_at_the_doorway_and_its_memb
     let Err((name, words, _)) = walked else {
         panic!("a crew is never walked onto another floor");
     };
-    assert_eq!(name, "souls:crew-held-up");
+    assert_eq!(name, "carry-way-leaves-floor", "{words}");
     assert!(words.contains("another floor"), "it says why: {words}");
-    // Bounded, and a next step in the client's own words: carried to a clear point on its floor, or set down.
+    assert!(
+        words.contains(&replica::world_model::show(floor)),
+        "it names the floor its way goes onto: {words}"
+    );
+    // Bounded, and a next step in the client's own words: set down, or carried to a point on its own floor.
     assert!(words.len() <= 240, "{} bytes: {words}", words.len());
     assert!(
-        words.contains("; next: carry ")
-            && words.contains("carry set-down ")
+        words.contains("; next: carry set-down ")
+            && words.contains(", or carry to ")
             && !words.contains(" here"),
         "a next step: {words}"
     );
@@ -422,33 +394,80 @@ async fn i8784_a_crew_walked_into_a_building_is_held_at_the_doorway_and_its_memb
         "nothing set down: {:?}",
         broke(&dir)
     );
-    // Held: nobody steps onto the hall's floor, and nobody moves on.
-    let held = stood_on(&dir);
+    // Refused as it was asked: nobody has gone toward the door, then or a second later.
+    let at_once = stood_on(&dir);
     tokio::time::sleep(Duration::from_secs(1)).await;
     let later = stood_on(&dir);
-    for body in [body_of(&dir, a.id), body_of(&dir, b.id)] {
-        let ((n0, p0), (n1, p1)) = (held[&body], later[&body]);
-        assert_eq!((n0, n1), (ground, ground), "on the open ground still");
-        assert!(
-            (p1.x - p0.x).abs() <= 20_000 && (p1.z - p0.z).abs() <= 20_000,
-            "stood still: {p0:?} then {p1:?}"
-        );
+    for body in bodies {
+        let (n0, p0) = before[&body];
+        for (n1, p1) in [at_once[&body], later[&body]] {
+            assert_eq!((n0, n1), (ground, ground), "on the open ground still");
+            assert!(
+                (p1.x - p0.x).abs() <= 20_000 && (p1.z - p0.z).abs() <= 20_000,
+                "stood where it stood: {p0:?} then {p1:?}"
+            );
+        }
     }
-    // The last row: every member leaves at once.
+    assert_eq!(moves_of(&dir, load).len(), held, "held, as it was lifted");
+    // What the words say can be done is done: carried to a point of its own floor.
+    a.act_told_at("eden:walk", ground, point(on))
+        .await
+        .expect("carried on the open ground");
+    let carried = stood_on(&dir);
+    let ((_, p0), (n1, p1)) = (before[&bodies[0]], carried[&bodies[0]]);
+    assert_eq!(n1, ground);
+    assert!(
+        (p1.x - p0.x).abs() + (p1.z - p0.z).abs() >= M,
+        "the front walked on: {p0:?} then {p1:?}"
+    );
+    if set_down {
+        b.act("carry:set-down", carry, BTreeMap::new())
+            .await
+            .expect("set down where it is");
+    }
+    // Every member leaves at once.
     for s in [&mut a, &mut b] {
         s.act("activity:leave", carry, BTreeMap::new())
             .await
             .expect("a leave is always accepted, at once");
     }
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let rest = *moves_of(&dir, beam)
-        .last()
-        .expect("set down as the crew left");
+    let end = Instant::now() + Duration::from_secs(30);
+    while moves_of(&dir, load).len() <= held {
+        assert!(Instant::now() < end, "the load comes down");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let rest = *moves_of(&dir, load).last().unwrap();
     drop(served);
     assert_eq!(
         rest.frame.node, ground,
         "set down on the open ground, where its crew stood"
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn i8784_a_crew_asked_to_walk_into_a_building_is_refused_as_it_asks_and_its_members_leave_at_once()
+{
+    refused_at_the_ask(
+        "i8784b",
+        "door-beam",
+        "rack_beam.json",
+        Vec3::new(0, 0, 38 * M),
+        false,
+    )
+    .await;
+}
+
+/// Not a rack's part: a long table before the hall, the same way, then set down where the words say it can be.
+#[tokio::test(flavor = "multi_thread")]
+async fn i8784_a_long_table_asked_into_a_building_is_refused_as_it_is_asked_and_set_down_outside() {
+    refused_at_the_ask(
+        "i8784g",
+        "door-table",
+        TABLE.2,
+        Vec3::new(16 * M, 0, 30 * M),
+        true,
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
