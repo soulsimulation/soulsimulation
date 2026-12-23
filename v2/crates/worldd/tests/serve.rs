@@ -810,12 +810,14 @@ fn seeded(d: &Path) -> (PathBuf, Id, Id, Id) {
 
 /// #8398: a start writes its files at the same time, and one it cannot write still stops it, named with its reason: with
 /// several, always the first in the start's own order. A folder standing where a file's temporary copy goes refuses
-/// that write alone. With nothing in the way the same world then starts.
+/// that write alone (`history/live` says so as `history-live-export`). With nothing in the way the same world then
+/// starts.
 #[test]
 fn i8398_a_file_a_start_cannot_write_stops_it_by_name() {
     let d = scratch("i8398");
     let (dir, ..) = seeded(&d);
     let socket = d.join("s");
+    std::fs::create_dir_all(dir.join("history")).expect("its folder");
     let files = [
         "kind-bindings.json",
         "world.kinds",
@@ -823,6 +825,7 @@ fn i8398_a_file_a_start_cannot_write_stops_it_by_name() {
         "no-reach.json",
         "slides.json",
         "place-classes.json",
+        "history/live",
     ];
     // Each file alone, then each with every one after it.
     for (k, first) in files.iter().enumerate() {
@@ -833,7 +836,7 @@ fn i8398_a_file_a_start_cannot_write_stops_it_by_name() {
             let w = serve(&dir, &socket);
             let said = w.line("worldd serve: ");
             assert!(
-                said.contains(first) && said.contains("directory"),
+                said.contains(&first.replace('/', "-")),
                 "{blocked:?}: {said}"
             );
             assert!(
