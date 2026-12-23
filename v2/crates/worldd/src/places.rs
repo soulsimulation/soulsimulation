@@ -546,7 +546,9 @@ impl<'b> StepBoxes<'b> {
         let stands = found.is_none_or(|p| fits(p) == Some(Step::Narrow))
             && sim::spots::flat(stand, slot) <= board
             && fits(stand).is_some()
-            && view.stand_near(floor, stand, 1, None).is_some();
+            && view.stand_near(floor, stand, 1, None).is_some()
+            // #9525: nor back to where it stands when no walk reaches that and one reaches the ground found.
+            && !found.is_some_and(|p| view.sealed(floor, stand) && !view.sealed(floor, p));
         if stands { Some(stand) } else { found }
     }
 
@@ -1026,12 +1028,41 @@ enum Step {
 /// The ground within `board` of `slot`, ring by ring out from it, nearest `stand` in the first ring that has any whose
 /// step `fits` finds roomy, else in the first with any narrow ([`board_from`]). `fits` is asked before the walk map: a
 /// lookup costs far more than the few boxes near a place, and beside a wall most steps are crossed.
+///
+/// #9525: ground a walk from the world's entry does not reach ([`sim::walk::town::View::sealed`]: a pocket between a
+/// wardrobe's side, a wall and a bed) is passed over while other ground fits, as [`clear_near`] passes over it: a walk
+/// sent there ends `no-way`. With none but such ground (a room sealed off whole), that ground, as before.
 fn board_ring(
     view: &sim::walk::town::View<'_>,
     floor: Id,
+    ends: (Vec3, Vec3),
+    board: i64,
+    fits: &dyn Fn(Vec3) -> Option<Step>,
+) -> Option<Vec3> {
+    let ground = |p: Vec3| view.stand_near(floor, p, 1, None);
+    let sealed = |p: Vec3| view.sealed(floor, p);
+    board_ring_of(ends, board, fits, &ground, &sealed)
+}
+
+/// [`board_ring`] over any ground: `ground` gives where a body stands at a point (none: nobody does), `sealed` whether
+/// no walk from the world's entry reaches it. First over the ground one reaches, then over any.
+fn board_ring_of(
+    ends: (Vec3, Vec3),
+    board: i64,
+    fits: &dyn Fn(Vec3) -> Option<Step>,
+    ground: &dyn Fn(Vec3) -> Option<Vec3>,
+    sealed: &dyn Fn(Vec3) -> bool,
+) -> Option<Vec3> {
+    let open = |p: Vec3| ground(p).filter(|q| !sealed(*q));
+    board_ring_on(ends, board, fits, &open).or_else(|| board_ring_on(ends, board, fits, ground))
+}
+
+/// [`board_ring`]'s one pass, over the ground `ground` gives.
+fn board_ring_on(
     (slot, stand): (Vec3, Vec3),
     board: i64,
     fits: &dyn Fn(Vec3) -> Option<Step>,
+    ground: &dyn Fn(Vec3) -> Option<Vec3>,
 ) -> Option<Vec3> {
     let pitch = sim::spots::REACH_PITCH;
     let mut narrow = None;
@@ -1056,7 +1087,7 @@ fn board_ring(
                 continue;
             }
             // With no reach, the point itself or none ([`sim::spots::within`]).
-            if let Some(p) = view.stand_near(floor, p, 1, None) {
+            if let Some(p) = ground(p) {
                 best[usize::from(step == Step::Narrow)] = Some((gap, p));
             }
         }
@@ -1214,6 +1245,29 @@ mod tests {
     //! turned any way and wound either way, boxes sheared as a stretched thing's are, and boxes with no area (a line,
     //! a point), which [`within_solid`] holds only near their own segment or point (#9060).
     use super::*;
+
+    /// #9525: ground with a clear step onto a place is passed over when no walk reaches it and other ground fits; with
+    /// none but such ground it is picked as before. A place at the origin, its stand point 800 mm before it, every
+    /// point ground with a roomy step; a pocket no walk reaches lies round the place out to 250 mm.
+    #[test]
+    fn i9525_ground_no_walk_reaches_is_passed_over_while_other_ground_fits() {
+        let (slot, stand) = (Vec3::ZERO, Vec3::new(0, 0, 800_000));
+        let fits = |_: Vec3| Some(Step::Roomy);
+        let ground = |p: Vec3| Some(p);
+        let pocket = |p: Vec3| sim::spots::flat(p, slot) < 250_000;
+        let at = |sealed: &dyn Fn(Vec3) -> bool| {
+            board_ring_of((slot, stand), 1_000_000, &fits, &ground, sealed).expect("ground")
+        };
+        // The pocket is nearer the place; the ground beyond it is reached: the first ring out of the pocket.
+        let reached = at(&pocket);
+        assert!(!pocket(reached), "{reached:?}");
+        let gap = sim::spots::flat(reached, slot);
+        assert!((295_000..=305_000).contains(&gap), "{reached:?}");
+        // Nothing but ground no walk reaches: the nearest ring, as with no pocket at all.
+        let (shut, plain) = (at(&|_| true), at(&|_| false));
+        assert_eq!(shut, plain);
+        assert!(sim::spots::flat(shut, slot) <= 105_000, "{shut:?}");
+    }
 
     /// SplitMix64: the same cases on every run.
     struct Mix(u64);

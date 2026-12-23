@@ -166,6 +166,17 @@ test('#7242: a thing of a kind the page has no entry for is drawn as the box its
   assert.doesNotMatch(then.def, /-box@/, 'drawn from its shape once the page has it');
 });
 
+test('a part moved by a field the kind keeps to some is drawn as built', async () => {
+  const { readFileSync } = await import('node:fs');
+  const hand = JSON.parse(readFileSync(new URL('../../../../content/kinds/games/card_hand.json', import.meta.url), 'utf8'));
+  assert.equal(hand.looks.table.length, 1, 'the entry moves its cards by their count');
+  const table = (e: unknown) => (kindDef('eden:card_hand@1220abcdef012345', bytes(e))!.def.make as unknown as { args: { shapes: unknown[]; looks_table?: unknown[] } }).args;
+  assert.deepEqual(table(hand).looks_table, [], 'no row reads the count');
+  assert.equal(table(hand).shapes.length, 5, 'the fan of five cards');
+  const open = structuredClone(hand); open.state.cards.audience = { rule: 'everyone' };
+  assert.equal(table(open).looks_table?.length, 1, 'a field for everyone moves its part as before');
+});
+
 test('a content kind with its own shape (looks.shape) draws as it, in its state; one arriving later replaces its box', async () => {
   const { readFileSync } = await import('node:fs');
   const zoe = JSON.parse(readFileSync(new URL('../../../../content/kinds/optical_toys/zoetrope.json', import.meta.url), 'utf8'));

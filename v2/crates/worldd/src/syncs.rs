@@ -94,6 +94,7 @@ pub(crate) fn start(
     thread::Builder::new().name("sync".into()).spawn(move || {
         let mut unsealed = false;
         let mut withhold = Withhold::new(closed);
+        withhold.seed(copy.tree());
         // Parts not yet applied (#1960), and when the copy was last sealed (none: not since start).
         let mut held: Vec<Arc<Part>> = Vec::new();
         let mut sealed_at: Option<Instant> = None;
@@ -337,6 +338,19 @@ mod tests {
     }
 
     fn sync_as(tree: &Tree, kept: &Records, w: &mut Withhold, asker: Option<Actor>) -> sync::Copy {
+        let mut copy = sync::Copy::default();
+        sync_into(tree, kept, w, asker, &mut copy);
+        copy
+    }
+
+    /// One sync of `copy` as `asker`, from the root: what it took.
+    fn sync_into(
+        tree: &Tree,
+        kept: &Records,
+        w: &mut Withhold,
+        asker: Option<Actor>,
+        copy: &mut sync::Copy,
+    ) -> sync::Synced {
         {
             let served = Served {
                 tree,
@@ -363,9 +377,74 @@ mod tests {
             asker,
         };
         let root = tree.node(tree.root()).unwrap().id();
-        let mut copy = sync::Copy::default();
-        copy.sync(&[root], &mut src).expect("the sync finishes");
-        copy
+        copy.sync(&[root], &mut src).expect("the sync finishes")
+    }
+
+    #[test]
+    /// A field its kind keeps to some, in a world with no closed kind: the copy of a Soul the rule does not name, and
+    /// of an asker with no name, holds the thing's record without the field (never no record of the thing), whole
+    /// under the hashes it was told, and asks for nothing at its next sync; the creator's holds the field.
+    fn a_copy_holds_a_things_record_without_a_kept_field() {
+        let generated = testworld::generate(1, 0).expect("the synthetic world");
+        let mut im = import_eden::load(&generated.text).expect("the imported world");
+        // Some thing with a field, and its kind made to keep that field to its owner.
+        let mut todo = vec![im.tree.root()];
+        let mut found = None;
+        while let Some(h) = todo.pop() {
+            todo.extend(im.tree.children(h).unwrap_or_default());
+            let n = im.tree.node(h).unwrap();
+            if let Some(field) = n.fields().keys().next().filter(|_| h != im.tree.root()) {
+                found = Some((n.id(), plain(n.kind().as_str()).to_owned(), *field));
+                break;
+            }
+        }
+        let (thing, kind, field) = found.expect("a thing with a field");
+        let sealed = im.tree.seal().expect("sealed");
+        let mut kept = Records::default();
+        kept.keep(&sealed);
+        let entry = parse(&format!(
+            r#"{{"state": {{"kept": {{"n": {field}, "audience": {{"rule": "owner"}}}}}}}}"#
+        ))
+        .unwrap();
+        let mut w = Withhold::new(Closed::of(&[(kind, entry)]));
+        // Whether a copy has a record of the thing, and whether one of them holds the field.
+        let read = |copy: &sync::Copy| {
+            let (mut any, mut has) = (false, false);
+            for h in copy.reach().expect("the copy's records") {
+                let Some(Ok(Value::Map(m))) = copy
+                    .record(&h)
+                    .map(|r| replica::encode::decode(r).map(|d| d.value))
+                else {
+                    continue;
+                };
+                if m.get(&1).and_then(|v| replica::effects::read_id(v).ok()) != Some(thing) {
+                    continue;
+                }
+                any = true;
+                has |= matches!(m.get(&6), Some(Value::Map(f)) if f.contains_key(&field));
+            }
+            (any, has)
+        };
+        let soul = Some(Actor::Soul(Id::new(Scope([9; 16]), 1).unwrap()));
+        let creator = Some(Actor::Creator(Id::new(Scope([9; 16]), 2).unwrap()));
+        assert_eq!(
+            read(&sync_as(&im.tree, &kept, &mut w, creator)),
+            (true, true)
+        );
+        for asker in [soul, None] {
+            let mut copy = sync_as(&im.tree, &kept, &mut w, asker);
+            assert_eq!(read(&copy), (true, false));
+            // Every hash the copy was told it has the record of (a record is checked against the hash it was asked
+            // by as it is taken), so the next sync of a world that has not changed asks for nothing.
+            let reached = copy.reach().expect("the copy's records");
+            assert!(reached.iter().all(|h| copy.record(h).is_some()));
+            let again = sync_into(&im.tree, &kept, &mut w, asker, &mut copy);
+            assert_eq!(
+                (again.changed, again.fetched),
+                (0, 0),
+                "nothing asked again"
+            );
+        }
     }
 
     #[test]
