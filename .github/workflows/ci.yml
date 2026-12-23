@@ -3,45 +3,24 @@ on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  templates:
+  ops-build-time:
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: 60
     env:
-      BRAIN_MODE: fake
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
       CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 1
           persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: 22 }
-      - run: pnpm install --frozen-lockfile --ignore-scripts
-      - name: Eden's facts of the repository, and of 20 Nov
-        run: |
-          set -euo pipefail
-          node v2/tools/import-eden/export/export.ts --template worlds/templates/eden-2026.json --map content/worlds/eden/map.json --out "$RUNNER_TEMP/after.json" | cut -c1-200
-          git fetch -q --depth 1 origin 1c05c8d2ade3c09c12e6ce04be6045e517ff5dc7
-          git worktree add -q "$RUNNER_TEMP/old" FETCH_HEAD
-          cd "$RUNNER_TEMP/old"
-          pnpm install --frozen-lockfile --ignore-scripts > /dev/null
-          node v2/tools/import-eden/export/export.ts --template worlds/templates/eden-2026.json --out "$RUNNER_TEMP/before.json" | cut -c1-200
-      - name: publish.test.mjs with the real programs
+      - name: The same build of the tools from the same start, without ops and with it
         working-directory: v2
         run: |
           set -euo pipefail
-          cargo build -p worldd -p templates --locked --quiet
-          export EDEN_FACTS="$RUNNER_TEMP/after.json" EDEN_FACTS_BEFORE="$RUNNER_TEMP/before.json"
-          node --test --test-reporter=tap tools/templates/publish.test.mjs | tee "$RUNNER_TEMP/tap"
-          ! grep -E "# SKIP( |$)|^# skipped [1-9]" "$RUNNER_TEMP/tap"
-      - name: release.sh placement's dry run, and release.test.mjs, on Linux
-        run: |
-          set -euo pipefail
-          bash v2/tools/ops/tests/placement-dry-run.sh
-          git fetch -q --depth 1 origin tag v0.197
-          git show v0.197:v2/tools/ops/release/release.sh > "$RUNNER_TEMP/release-0.197.sh"
-          node --test --test-reporter=tap v2/tools/ops/release/release.test.mjs | tee "$RUNNER_TEMP/tap2" | grep -E "^(not )?ok|^# (\\||pass|fail|skipped)|error:" | cut -c1-300
-          grep -qx "# fail 0" "$RUNNER_TEMP/tap2"
-          OLDER_RELEASE_SH="$RUNNER_TEMP/release-0.197.sh" node --test --test-name-pattern='placement: switching' v2/tools/ops/release/release.test.mjs
+          t() { local s=$SECONDS; "$@" 2> /dev/null; echo "took $((SECONDS - s)) s: $*"; }
+          t cargo build --release --locked --quiet -p worldd -p gatewayd -p directoryd
+          t cargo build --release --locked --quiet -p assets --bin assets-check
+          cp -a target "$RUNNER_TEMP/start"
+          t cargo build --release --locked --quiet -p ops --bin deploy --bin gateway-upgrade --bin world-aside --bin store-copy
+          rm -rf target && mv "$RUNNER_TEMP/start" target
+          t cargo build --release --locked --quiet -p ops --bin deploy --bin gateway-upgrade --bin world-aside --bin store-copy --bin ops
