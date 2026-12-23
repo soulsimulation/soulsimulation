@@ -130,13 +130,14 @@ async fn what_has_no_room_is_refused_before_the_walk() {
     )
     .await;
     let far = |a: Vec3, b: Vec3| (a.x - b.x).abs() + (a.z - b.z).abs();
-    for (big, on, verb, room) in [
+    // (the rack's act names its place, the case's takes the nearest free one that has room)
+    for (big, on, verb, says) in [
         ("crate", "rack", "test:put_low", "300 high"),
-        ("over", "case", "eden:put_on", "270 high"),
+        ("over", "case", "eden:put_on", "no place of"),
     ] {
         r.done(0, "test:take", big, &[]);
         let stood = r.stands(0);
-        r.refused(verb, on, &[], "child-not-admitted", room);
+        r.refused(verb, on, &[], "child-not-admitted", says);
         r.holds(0, big);
         assert_eq!(r.stands(0), stood, "{big}: it stays where it stood");
         r.done(0, "hands:set-down", big, &[]);
