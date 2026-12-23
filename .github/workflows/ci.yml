@@ -15,7 +15,7 @@ jobs:
         working-directory: v2
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with: { persist-credentials: false, fetch-depth: 3 }
+        with: { persist-credentials: false, fetch-depth: 4 }
       - name: The row over a full hour and the twelve pairs at once, before and after
         run: |
           set -uo pipefail
@@ -23,21 +23,27 @@ jobs:
           t=crates/worldd/tests/edit_served
           build() { cargo test -p worldd --locked --test edit_served --no-run --message-format=json 2>/dev/null | grep -a '"name":"edit_served"' | grep -oE '"executable":"[^"]+"' | tail -1 | cut -d'"' -f4; }
           cp "$(build)" /tmp/new
-          git show HEAD~2:v2/$t/creator_bay.rs > $t/creator_bay.rs; git show HEAD~2:v2/$t/ground_put.rs > $t/ground_put.rs
+          git show HEAD~3:v2/$t/creator_bay.rs > $t/creator_bay.rs; git show HEAD~3:v2/$t/ground_put.rs > $t/ground_put.rs
           git diff --stat | cat
           cp "$(build)" /tmp/old
           git checkout -q .
-          ls -la /tmp/new /tmp/old; cmp /tmp/new /tmp/old | head -1
+          # Red at the end if the new one fails once, or if the old one never does.
+          bad=0; old_pairs=0; old_row=0
           cd crates/worldd
           for k in 1 2 3; do for v in old new; do
-            echo "== pairs $v $k"; timeout 900 /tmp/$v i9351_ --test-threads 24 2>&1 | grep -aE '^test result|FAILED|panicked' | cut -c1-250 | sort | uniq -c | head -30 || true
+            echo "== pairs $v $k"; rc=0; timeout 900 /tmp/$v i9351_ --test-threads 24 > /tmp/log 2>&1 || rc=$?
+            grep -aE '^test result|FAILED|panicked' /tmp/log | cut -c1-250 | sort | uniq -c | head -30 || true; echo "exit $rc"
+            if [ $v = new ]; then [ $rc = 0 ] || bad=1; else [ $rc = 0 ] || old_pairs=$((old_pairs+1)); fi
           done; done
           sudo systemctl stop chrony systemd-timesyncd 2>/dev/null || true
           row=creator_bay::the_rows_facts_are_written_after_each_creators_edit_and_agree_with_real_puts
           for s in 40 42 44 46 48 50 51 52 53 54 55 56 57 58; do for v in old new; do
             sudo date -s "2026-12-23 14:59:$s UTC" >/dev/null
-            echo "== row $v from :$s"; timeout 300 /tmp/$v --exact $row 2>&1 | grep -aE '^test result|^ +left:|^ +right:|panicked|start writes' | cut -c1-900 || true
-            date -u +'ended %T'
+            echo "== row $v from :$s"; rc=0; timeout 300 /tmp/$v --exact $row > /tmp/log 2>&1 || rc=$?
+            grep -aE '^test result|^ +left:|^ +right:|panicked|start writes' /tmp/log | cut -c1-900 || true; echo "exit $rc"; date -u +'ended %T'
+            if [ $v = new ]; then [ $rc = 0 ] || bad=1; else [ $rc = 0 ] || old_row=$((old_row+1)); fi
           done; done
           cd ../..
-          cargo clippy -p worldd --test edit_served --locked -- -D warnings 2>&1 | tail -20 || true
+          cargo clippy -p worldd --test edit_served --locked -- -D warnings > /tmp/log 2>&1 || { bad=1; tail -20 /tmp/log; }
+          echo "TOTAL new failed: $bad; old failed: pairs $old_pairs of 3, row $old_row of 14"
+          [ $bad = 0 ] && [ $old_row -gt 0 ]
