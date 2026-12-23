@@ -227,3 +227,23 @@ test('#8585: a selector may ask for a thing that has a state field, by its name'
     assert.ok(findings(e).some(f => f.endsWith('forms.pour.takes.into.select.has')), `has ${JSON.stringify(bad)} is refused`);
   }
 });
+
+test('#9535: a kind misspelt in a selector\'s list is refused where it stands, with the nearest name', () => {
+  const kinds = ['kitchen/sink', 'kitchen/tap', 'washing/washbasin', 'water/rain_collector'].map(p => `${root}content/kinds/${p}.json`);
+  const can = JSON.parse(readFileSync(`${root}content/kinds/garden/watering_can.json`, 'utf8'));
+  can.kind = 'fixture:can'; can.forms = {...can.forms}; delete can.forms.water;
+  const refs = list => {
+    can.forms.fill.takes.from.select.kind = list;
+    const file = join(dir, 'listed.json'); writeFileSync(file, JSON.stringify(can));
+    return C.checkFiles([file], [file, ...kinds]).flatMap(r => r.findings).filter(f => f.path.startsWith('forms.fill'));
+  };
+  assert.deepEqual(refs(['eden:tap', 'eden:sink']), []);
+  const at = 'forms.fill.takes.from.select.kind.1';
+  const [slip, ...rest] = refs(['eden:tap', 'eden:washbasn']);
+  assert.deepEqual([slip.rule, slip.path, rest], ['refs', at, []]);
+  assert.match(slip.reason, /eden:washbasn, which is not loaded/);
+  assert.match(slip.fix, /did you mean eden:washbasin\?/);
+  const [other] = refs(['eden:tap', 'eden:paddling_pool']);
+  assert.equal(other.path, at);
+  assert.doesNotMatch(other.fix, /did you mean/, 'nothing is near it');
+});

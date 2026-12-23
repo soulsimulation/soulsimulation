@@ -365,6 +365,37 @@ export function roleParts(entry, loaded) {
   return out;
 }
 
+/** How many letters differ between two names: one put in, left out or changed counts one. */
+function lettersApart(a, b) {
+  let row = Array.from({length: b.length + 1}, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    row = next;
+  }
+  return row[b.length];
+}
+
+/** What to do about a kind that is not loaded: the loaded kind whose name is nearest when it may be a slip of the pen
+ *  (three letters at most), and else to add it. */
+function fixKind(kind, loaded) {
+  const [near, apart] = [...loaded.keys()].map(k => [k, lettersApart(kind, k)]).sort((x, y) => x[1] - y[1] || (x[0] < y[0] ? -1 : 1))[0] ?? [];
+  return `${apart <= 3 ? `did you mean ${near}? Else ` : ''}add ${kind} under content/kinds, or name a kind that exists`;
+}
+
+/** The kinds a selector gives as a list: each is loaded, or the world would never pick one and nobody would be told.
+ *  (One kind given by itself is among the entry's `kindRefs`, which its hash covers; a list is not.) */
+export function listedKinds(entry, loaded) {
+  const out = [];
+  for (const [fn, f] of Object.entries(entry.forms ?? {})) for (const [arg, t] of Object.entries(f.takes ?? {})) {
+    if (!Array.isArray(t?.select?.kind)) continue;
+    t.select.kind.forEach((k, i) => {
+      if (k !== entry.kind && !loaded.has(k)) out.push({rule: 'refs', form: fn, field: arg, path: `forms.${fn}.takes.${arg}.select.kind.${i}`, reason: `lists ${k}, which is not loaded`, fix: fixKind(k, loaded)});
+    });
+  }
+  return out;
+}
+
 /** Check files. Kinds an entry refers to are looked for among `all`, so one family can refer to another. */
 export function checkFiles(files, all = files) {
   const rows = files.map(file => ({file, ...checkText(readFileSync(file, 'utf8'))}));
@@ -375,7 +406,8 @@ export function checkFiles(files, all = files) {
   }
   for (const r of rows) {
     if (!r.entry || r.findings.length) continue;
-    for (const k of F.kindRefs(r.entry)) if (!loaded.has(k)) r.findings.push({rule: 'refs', form: null, field: 'kind', path: 'forms', reason: `refers to ${k}, which is not loaded`, fix: `add ${k} under content/kinds, or name a kind that exists`});
+    for (const k of F.kindRefs(r.entry)) if (!loaded.has(k)) r.findings.push({rule: 'refs', form: null, field: 'kind', path: 'forms', reason: `refers to ${k}, which is not loaded`, fix: fixKind(k, loaded)});
+    r.findings.push(...listedKinds(r.entry, loaded));
     r.findings.push(...madeFields(r.entry, loaded));
     r.findings.push(...roleParts(r.entry, loaded));
   }
