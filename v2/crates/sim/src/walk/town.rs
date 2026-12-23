@@ -660,7 +660,8 @@ const ENDS_REACH: i64 = (crate::links::APRON_MAX + 100 + END_ON_EDGE + 60) * 100
 /// when no link of it has an end there.
 ///
 /// A flight from the open ground that lands on nothing has no end recorded, yet its foot stands there (#9451): one kept
-/// loose counts with its foot and its line, and for one with no room on it, whose line is not kept, the whole reach.
+/// loose counts with its foot and its line, and one with no room on it, whose line is not kept, with its foot
+/// ([`Building::feet`]).
 fn ground_ends(b: &Building, ground: Id, radius: i64) -> Option<[i64; 4]> {
     let mut out: Option<[i64; 4]> = None;
     let mut add = |p: Vec3| {
@@ -697,16 +698,9 @@ fn ground_ends(b: &Building, ground: Id, radius: i64) -> Option<[i64; 4]> {
             }
         }
     }
-    let nowhere = |l: &crate::links::Link| {
-        matches!(l.kind, Kind::Stairs | Kind::Ramp | Kind::Ladder)
-            && l.ends.iter().all(Option::is_none)
-            && !b.loose.iter().any(|s| s.link == l.id)
-    };
-    if b.links.iter().any(nowhere)
-        && let Some(r) = reach(b)
-    {
-        add(Vec3::new(r[0], 0, r[1]));
-        add(Vec3::new(r[2], 0, r[3]));
+    for e in &b.feet {
+        add(e.a);
+        add(e.b);
     }
     let grow = ENDS_REACH + radius * 1000;
     out.map(|r| [r[0] - grow, r[1] - grow, r[2] + grow, r[3] + grow])
@@ -2521,6 +2515,7 @@ impl Town {
                     floors: BTreeMap::new(),
                     place: crate::ground::scene::Xform::IDENTITY,
                     loose: Vec::new(),
+                    feet: Vec::new(),
                 };
                 out.push((gone, BTreeMap::new()));
                 continue;
@@ -6586,6 +6581,7 @@ mod prepared_transport_tests {
             )]),
             place: Xform::IDENTITY,
             loose: Vec::new(),
+            feet: Vec::new(),
         };
         let facts = testworld::generate(1, 0).unwrap();
         let imported = import_eden::load(&facts.text).unwrap();
@@ -6704,6 +6700,7 @@ mod passage_tests {
             floors: floors.iter().map(|&(f, y)| (f, (y, patch()))).collect(),
             place: Xform::IDENTITY,
             loose: Vec::new(),
+            feet: Vec::new(),
         }
     }
 
