@@ -8175,6 +8175,10 @@ impl Engine {
         // 0.135 C3: loads found riding at a restart are set down where their carry last had them.
         for (activity, load) in std::mem::take(&mut self.riding) {
             let tr = tree.get_or_insert_with(|| live.frozen());
+            // Trial only (#9464): the same slow set-down the change's tests use.
+            if let Some(ms) = std::env::var("WORLDD_TEST_SET_DOWN_MS").ok().and_then(|v| v.parse().ok()) {
+                std::thread::sleep(std::time::Duration::from_millis(ms));
+            }
             self.resume_rider(tr, c, activity, load, now);
         }
         self.retain_contacts(tree.as_ref().unwrap_or(live), c);
