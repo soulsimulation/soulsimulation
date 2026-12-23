@@ -890,8 +890,11 @@ mod tests {
 
     /// #3915: a thing in a closed container that is itself in a closed container is given, by its id or by the hash of
     /// any record of it there ever was, to those each of the two shows it to: by the container's own rule, or because
-    /// that Soul put into it what holds the thing. A body in the inner one stays its own Soul's to ask for, and the
-    /// world's creator is given all. The inner containers stand in the open first, where only their own rule counts.
+    /// that Soul put the thing into it, itself or in what held it then. A body in the inner one stays its own Soul's to
+    /// ask for, and the world's creator is given all. The inner containers stand in the open first, where only their
+    /// own rule counts. Then with things that are no containers: what a Soul puts on one that stands inside is its to
+    /// ask for, and neither that one nor what somebody else put on it; one a Soul brings in is its with what stood on
+    /// it then, not with what somebody else or the world puts on it later, also when that Soul moves it about inside.
     #[test]
     fn a_thing_in_a_closed_container_in_another_is_given_to_those_both_show_it_to() {
         use replica::effects::{
@@ -918,6 +921,9 @@ mod tests {
         // Four containers and the thing in each.
         let inner = [11, 12, 13, 14].map(id);
         let key = [21, 22, 23, 24].map(id);
+        // Two things that hold others in the open, and what comes to stand on them or in the second container.
+        let [stands, brought] = [41, 42].map(id);
+        let on = [51, 52, 53, 54, 55, 56].map(id);
         // One who may open the first two; one who puts the first's thing in; one who puts in the second's and then the
         // second itself; one who may open the third and puts in the third and the fourth; one whose body is in the
         // first; and one who does nothing.
@@ -1035,7 +1041,7 @@ mod tests {
                     let r = src.records(std::slice::from_ref(h));
                     r.map_or_else(|_| Vec::new(), |mut r| r.pop().unwrap_or_default())
                 };
-                let mut unseen = Vec::new();
+                let (mut unseen, mut away, mut told) = (Vec::new(), Vec::new(), Vec::new());
                 for (thing, to) in given {
                     let says = format!("{version}: {thing:?} to {asker:?}");
                     let seen = match (asker, to) {
@@ -1048,15 +1054,31 @@ mod tests {
                     if let Some(hash) = hash {
                         let r = record(&mut src, &hash.to_bytes());
                         assert!(has(&r, *thing), "{says}, by the hash it was told");
+                        told.push(r);
                     } else {
                         unseen.push(*thing);
                     }
                     // A whole copy goes down from the top, so it does not come to a body in what is withheld.
-                    let up = tree.node(tree.handle(*thing).unwrap()).unwrap().parent();
-                    let reached = seen && !up.is_some_and(|up| unseen.contains(&up));
+                    let node = tree.node(tree.handle(*thing).unwrap()).unwrap();
+                    let reached = seen && !node.parent().is_some_and(|up| away.contains(&up));
+                    if !reached {
+                        away.push(*thing);
+                    }
                     let held = copy.reach().unwrap();
                     let names = |h: &Vec<u8>| copy.record(h).is_some_and(|r| has(r, *thing));
                     assert_eq!(held.iter().any(names), reached, "{says}, in its copy");
+                }
+                // Nor does a record a Soul is given count one of them: what holds it lists no hash of it.
+                let copied = copy.reach().unwrap().into_iter();
+                told.extend(copied.filter_map(|h| copy.record(&h).map(|r| r.to_vec())));
+                for thing in unseen.iter().filter(|_| asker.is_some()) {
+                    let node = tree.node(tree.handle(*thing).unwrap()).unwrap();
+                    let real = node.sealed().unwrap().to_bytes();
+                    let lists = |r: &Vec<u8>| r.windows(real.len()).any(|w| w == real);
+                    assert!(
+                        !told.iter().any(lists),
+                        "{version}: {thing:?} counted for {asker:?}"
+                    );
                 }
                 for h in &hashes {
                     let r = record(&mut src, h);
@@ -1093,6 +1115,8 @@ mod tests {
         let mut made = vec![create(outer, "souls:room"), create(body, "souls:body")];
         made.extend(inner.map(|n| create(n, "souls:crate")));
         made.extend(key.map(|n| create(n, "souls:key")));
+        made.extend([stands, brought].map(|n| create(n, "souls:sofa")));
+        made.extend(on.map(|n| create(n, "souls:key")));
         made.extend([
             link(31, "souls:owns", [inner[0], opens]),
             link(32, "souls:owns", [inner[1], opens]),
@@ -1158,6 +1182,62 @@ mod tests {
         let out = inner.map(|n| put(Actor::World, n, zone));
         apply(&mut tree, &mut kept, &mut w, out.concat());
         look(&tree, &kept, &mut w, 4, &open);
+
+        // One thing on each of the two in the open; then the world stands the first in the room, and a Soul brings in
+        // the second. The second container is in there again too.
+        let into = [
+            put(Actor::World, on[0], stands),
+            put(Actor::World, on[1], brought),
+        ];
+        apply(&mut tree, &mut kept, &mut w, into.concat());
+        let into = [
+            put(Actor::World, stands, outer),
+            put(Actor::Soul(carries), brought, outer),
+            put(Actor::Soul(both), inner[1], outer),
+        ];
+        apply(&mut tree, &mut kept, &mut w, into.concat());
+        let mut inside = vec![
+            (stands, Some(vec![])),
+            (brought, Some(vec![carries])),
+            (inner[1], Some(vec![both])),
+            (on[0], Some(vec![])),
+            (on[1], Some(vec![carries])),
+            (key[1], Some(vec![both])),
+        ];
+        look(&tree, &kept, &mut w, 5, &inside);
+
+        // More put on the two and in the container while they are inside: each to the Soul that put it there alone, the
+        // world's to nobody. The last by one whom neither container's rule shows what is in it.
+        let into = [
+            put(Actor::Soul(puts), on[2], stands),
+            put(Actor::Soul(both), on[3], brought),
+            put(Actor::World, on[4], brought),
+            put(Actor::Soul(puts), on[5], inner[1]),
+        ];
+        apply(&mut tree, &mut kept, &mut w, into.concat());
+        inside.extend([
+            (on[2], Some(vec![puts])),
+            (on[3], Some(vec![both])),
+            (on[4], Some(vec![])),
+            (on[5], Some(vec![puts])),
+        ]);
+        look(&tree, &kept, &mut w, 6, &inside);
+
+        // Moved about inside, on to the first, by the Soul that brought it in: that Soul is told of no more.
+        let about = put(Actor::Soul(carries), brought, stands);
+        apply(&mut tree, &mut kept, &mut w, about.to_vec());
+        look(&tree, &kept, &mut w, 7, &inside);
+
+        // Out again, and what the container holds goes by that one's rule and who put it there.
+        let out = [brought, stands, inner[1]].map(|n| put(Actor::World, n, zone));
+        apply(&mut tree, &mut kept, &mut w, out.concat());
+        let mut open = everyone(&[stands, brought, inner[1]]);
+        open.extend(everyone(&on[..5]));
+        open.extend([
+            (key[1], Some(vec![opens, both])),
+            (on[5], Some(vec![opens, puts])),
+        ]);
+        look(&tree, &kept, &mut w, 8, &open);
     }
 
     /// #9509: a Soul's bodies, asked for by its links, are the records a whole copy of the world has that tie a body to
