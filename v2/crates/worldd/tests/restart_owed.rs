@@ -397,7 +397,10 @@ fn i9464_a_start_that_owes_more_than_the_watchdog_allows_comes_up() {
     // All asked at once, before any is answered: the free Soul's walk goes on through the set-downs, and a crew asked
     // only at its end can find every load down.
     let mut free = h.hand(6);
-    free.walk_to(h.w.ground, Vec3::new(-42 * M, 0, 36 * M));
+    let late = std::env::var_os("PLANT_LATE").is_some();
+    if !late {
+        free.walk_to(h.w.ground, Vec3::new(-42 * M, 0, 36 * M));
+    }
     h.sequences[6] = free.sequence;
     // The gateway sends each crew's unfinished walk again after a restart: none takes a load that waits for its turn out
     // of the restart's hands, and each is answered why (#5665).
@@ -416,6 +419,11 @@ fn i9464_a_start_that_owes_more_than_the_watchdog_allows_comes_up() {
         println!("#9464: crew {n}'s walk: {got:?}");
         assert_eq!(got.kind, 2, "no crew walks on: {got:?}");
         waiting += usize::from(got.why.contains("is to be set down by the world"));
+    }
+    if late {
+        h.until("PLANT_LATE", |h| h.held() == 0);
+        free.walk_to(h.w.ground, Vec3::new(-42 * M, 0, 36 * M));
+        h.sequences[6] = free.sequence;
     }
     let got = socket_end(&mut free.s);
     assert_eq!(got.kind, 1, "the free Soul's walk: {got:?}");

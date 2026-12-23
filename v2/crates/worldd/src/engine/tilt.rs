@@ -455,7 +455,7 @@ impl Engine {
         // rounded coordinates need not recover the local integer pose.
         let parent = body.parent()?;
         let written = |(p, q)| {
-            if parent == ground {
+            if parent == ground || std::env::var_os("PLANT_TURN").is_some() {
                 return Some((p, q));
             }
             let (_, x) = carry::node_frame(tree, crew, ground)?;

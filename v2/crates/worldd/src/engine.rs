@@ -8492,6 +8492,9 @@ impl Engine {
             // One left held is not taken up again by a leave that waits: that would work it out unseen.
             let live_slots = left.is_none().then_some(slots);
             let owed = self.rider_held(tr, c, activity, load, now, live_slots);
+            if owed && std::env::var_os("PLANT_ALL").is_some() {
+                self.rider_down(tr, c, activity, now);
+            }
             let Some(left) = left.filter(|_| owed) else {
                 continue;
             };
