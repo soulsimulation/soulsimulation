@@ -276,23 +276,23 @@ try {
     }
     write({ m, name: null, load, counts: { ...counts } });
   };
-  // Signalled by pid only: the processes this one started and theirs, and the real clients' own, as their status names them.
-  const snapshot = async (why) => {
+  // Signalled by pid only: the processes under this one that take the signal. A Soul client's own process does not (its
+  // environment is its own), and an unheard SIGUSR2 ends a process.
+  const snapshot = (why) => {
     const mine = new Set(tree(processes(), process.pid));
-    for (const seat of seats) { const pid = (await seat.cli('status')).pid; if (Number.isInteger(pid)) mine.add(pid); }
-    for (const p of processes()) if (mine.has(p.pid) && p.pid !== process.pid && /^\S*node /.test(p.args) && services([p]).size) { try { process.kill(p.pid, 'SIGUSR2'); } catch { /* gone */ } }
+    for (const p of processes()) if (mine.has(p.pid) && existsSync(join(out, 'node', `${p.pid}.jsonl`)) && services([p]).size) { try { process.kill(p.pid, 'SIGUSR2'); } catch { /* gone */ } }
     say(`heap snapshots: ${why}`);
   };
   let restarted = restartAt <= 0, early = !snapshots;
   while (minute() < minutes) {
     sample();
-    if (!early && minute() >= warm / 2) { early = true; await snapshot('early'); }
+    if (!early && minute() >= warm / 2) { early = true; snapshot('early'); }
     if (!restarted && minute() >= restartAt) { restarted = true; say('world restart'); process.kill(world.pid, 'SIGUSR1'); }
     await sleep(15_000);
   }
   sample();
   if (page) await tab.screenshot({ path: join(out, 'page-end.png') }).catch(() => {});
-  if (snapshots) { await snapshot('end'); await sleep(60_000); }
+  if (snapshots) { snapshot('end'); await sleep(60_000); }
   say(`counts ${JSON.stringify(counts)}`); say(`last errors ${JSON.stringify(lastError)}`);
   if (existsSync(join(world.dir, 'logs/worldd.log'))) say(`world log: ${readFileSync(join(world.dir, 'logs/worldd.log'), 'utf8').split('\n').filter((l) => /panic|stopped for a restart/.test(l)).slice(-5).join(' | ')}`);
   writeFileSync(join(out, 'expected.json'), JSON.stringify([...expected]));
