@@ -24,7 +24,8 @@ async fn i9226_a_member_that_hides_is_named_in_no_other_souls_copy_refusal_or_ev
     let (c, god) = creator(0xc9);
     record(&bucket, &w, c);
     let socket = d.join("s");
-    let s = serve(&w, &socket, &bucket);
+    // The public stream's rule of #9226 is off for new generations in this release (`UNNAMES_NEW`): on here.
+    let s = serve_env(&w, &socket, Some(&bucket), &[("SOULS_STREAM_UNNAMES", "1")]);
     s.line("listening ", 120);
     let (_, rules) = served_copy(&w);
     let pinned = |plain: &str| {
