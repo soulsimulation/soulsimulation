@@ -40,24 +40,8 @@ jobs:
         run: |
           set -euo pipefail
           bash v2/tools/ops/tests/placement-dry-run.sh
+          git fetch -q --depth 1 origin tag v0.197
+          git show v0.197:v2/tools/ops/release/release.sh > "$RUNNER_TEMP/release-0.197.sh"
           node --test --test-reporter=tap v2/tools/ops/release/release.test.mjs | tee "$RUNNER_TEMP/tap2" | grep -E "^(not )?ok|^# (\\||pass|fail|skipped)|error:" | cut -c1-300
           grep -qx "# fail 0" "$RUNNER_TEMP/tap2"
-      - name: What ops adds to the bundle, size and build time
-        if: ${{ !cancelled() }}
-        working-directory: v2
-        run: |
-          set -euo pipefail
-          t() { local s=$SECONDS; "$@"; echo "took $((SECONDS - s)) s: ${*:4}"; }
-          t cargo build --release --locked --quiet -p worldd -p gatewayd -p directoryd
-          t cargo build --release --locked --quiet -p assets --bin assets-check
-          t cargo build --release --locked --quiet -p ops --bin deploy --bin gateway-upgrade --bin world-aside --bin store-copy
-          t cargo build --release --locked --quiet -p templates --bin templates
-          cd target/release
-          before=(worldd gatewayd directoryd assets-check deploy gateway-upgrade world-aside store-copy templates)
-          tar -czf "$RUNNER_TEMP/before.tgz" "${before[@]}"
-          cd ../..
-          t cargo build --release --locked --quiet -p ops --bin deploy --bin gateway-upgrade --bin world-aside --bin store-copy --bin ops
-          cd target/release
-          tar -czf "$RUNNER_TEMP/after.tgz" "${before[@]}" ops
-          ls -l "${before[@]}" ops | awk '{print $5, $9}'
-          ls -l "$RUNNER_TEMP/before.tgz" "$RUNNER_TEMP/after.tgz" | awk '{print $5, $9}'
+          OLDER_RELEASE_SH="$RUNNER_TEMP/release-0.197.sh" node --test --test-name-pattern='placement: switching' v2/tools/ops/release/release.test.mjs
