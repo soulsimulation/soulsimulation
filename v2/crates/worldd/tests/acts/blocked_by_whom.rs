@@ -753,8 +753,8 @@ fn i9344_a_walk_cut_short_while_it_walks_blames_nobody() {
     // Through the pen's gap to a point inside.
     let inside = Vec3::new(sofa_at().x + 1_900_000, 0, sofa_at().z);
     for (says, stand, limit, ahead) in [
-        ("one stands ahead", &[700][..], 900_000, false),
         ("one walks ahead", &[1_950][..], 1_200_000, true),
+        ("one stands ahead", &[700][..], 900_000, false),
     ] {
         for hidden in [0, 1] {
             let l = Layout {
