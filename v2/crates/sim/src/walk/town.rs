@@ -594,6 +594,11 @@ type Group = (Vec<(Building, BTreeMap<Id, Surface>)>, BTreeSet<Id>);
 /// [`Town::read_again`]); a group larger than this builds the class's whole ground.
 const GROUP: usize = 64;
 
+/// Why a class's whole ground is built when its buildings are not read again by themselves ([`Rebuilt::why`]): one of
+/// them cannot be, or they share steps with more than [`GROUP`] others.
+const ALONE: &str = "a building that cannot be read alone";
+const MANY: &str = "buildings that share steps with more than 64 others";
+
 /// The buildings on the open ground `gh` of `tree` in the order a whole build reads them (`Map::build_cut`): depth
 /// first, a thing carried and what it holds left out, each thing with a floor among its children.
 fn tree_order(tree: &Tree, gh: replica::tree::Handle) -> BTreeMap<Id, usize> {
@@ -740,7 +745,7 @@ pub struct Rebuilt {
     /// The part's sets that set a thing's words, `(node, field)`, as [`Town::prerequisites`] judged them in the world's
     /// tree (#7581, #7607): one on a node the map neither holds nor is given is left out of its commit.
     words: Arc<BTreeSet<(Id, u64)>>,
-    /// Why the whole ground was built for a change on the open ground, when it was (G3b).
+    /// Why the whole ground was built, when it was (G3b, #8498).
     pub why: Option<&'static str>,
 }
 
@@ -857,8 +862,8 @@ impl Rebuilt {
         matches!(self.fresh, Fresh::Whole(..))
     }
 
-    /// The prepared classes whose ground was built whole again (S13b), each with why when the open ground was
-    /// touched: none when each was cut again as the standard class's was.
+    /// The prepared classes whose ground was built whole again (S13b), each with why: none when each was cut or read
+    /// again as the standard class's was.
     pub fn whole_classes(&self) -> Vec<(Size, Option<&'static str>)> {
         self.classes
             .iter()
@@ -1877,13 +1882,16 @@ impl Town {
                 }
             } else {
                 match Town::reread(&parents, base, ground, &touched, &filled, basis) {
-                    Some((bs, j)) => {
+                    Ok((bs, j)) => {
                         joined = Some(j);
                         Fresh::Buildings(bs)
                     }
-                    None => Fresh::Whole(Box::new(Town::assemble_for(
-                        base, ground, &versions, basis.size, 1, basis.room,
-                    )?)),
+                    Err(w) => {
+                        why = Some(w);
+                        Fresh::Whole(Box::new(Town::assemble_for(
+                            base, ground, &versions, basis.size, 1, basis.room,
+                        )?))
+                    }
                 }
             };
             let mut after = match &fresh {
@@ -2218,8 +2226,7 @@ impl Town {
         let mut buildings = if things.is_empty() {
             Vec::new()
         } else {
-            let (bs, joined) = Town::read_again(after, ground, &things, &basis, Some(&cut))
-                .ok_or("a building that cannot be read alone")?;
+            let (bs, joined) = Town::read_again(after, ground, &things, &basis, Some(&cut))?;
             basis.joined = Arc::new(joined);
             bs
         };
@@ -2263,14 +2270,15 @@ impl Town {
         touched: &BTreeSet<Id>,
         filled: &[[i64; 4]],
         basis: &Basis,
-    ) -> Option<Group> {
+    ) -> Result<Group, &'static str> {
         if touched.contains(&ground) {
-            return None;
+            return Err("the open ground");
         }
         let parent = |t: &Tree, n: Id| t.handle(n).and_then(|h| t.node(h)).and_then(|n| n.parent());
         let mut things = BTreeSet::new();
         for &f in touched {
-            things.insert(parent(after, f).or_else(|| before.get(&f).copied())?);
+            let of = parent(after, f).or_else(|| before.get(&f).copied());
+            things.insert(of.ok_or("a floor of no building")?);
         }
         things.extend(crossed_at(after, basis, filled));
         let (mut bs, joined) = Town::read_again(after, ground, &things, basis, None)?;
@@ -2283,9 +2291,9 @@ impl Town {
             for (b, _) in &bs {
                 known.insert(b.thing, own_links(b));
             }
-            bs.push(Town::gates(after, ground, basis, &known)?);
+            bs.push(Town::gates(after, ground, basis, &known).ok_or("the gates cannot be read")?);
         }
-        Some((bs, joined))
+        Ok((bs, joined))
     }
 
     /// The open ground's own links (its gates) read again from `after` on the open ground of `basis` (G3b): the
@@ -2337,8 +2345,8 @@ impl Town {
         things: &BTreeSet<Id>,
         basis: &Basis,
         cut: Option<&BTreeSet<(i32, i32)>>,
-    ) -> Option<Group> {
-        let gh = after.handle(ground)?;
+    ) -> Result<Group, &'static str> {
+        let gh = after.handle(ground).ok_or(ALONE)?;
         let open = &basis.open;
         let on =
             |sq: (i32, i32), p: [i64; 2]| open.squares.get(&sq).is_some_and(|ps| on_pieces(ps, p));
@@ -2370,12 +2378,12 @@ impl Town {
                 (None, Some(_)) => {
                     new_ones += 1;
                     if new_ones > 1 {
-                        return None;
+                        return Err(ALONE);
                     }
-                    group.insert(thing, Some(read(thing)?));
+                    group.insert(thing, Some(read(thing).ok_or(ALONE)?));
                     continue;
                 }
-                (None, None) => return None,
+                (None, None) => return Err(ALONE),
             };
             // A building removed with the squares it stood on cut again (S13): a building of nothing, whose floors
             // and links leave the map, when its links met the open ground on those squares only. So is a thing left
@@ -2387,12 +2395,12 @@ impl Town {
                         .any(|(sq, m)| m.link == *l && !cut.is_some_and(|c| c.contains(sq)))
                 };
                 if old.iter().any(elsewhere) {
-                    return None;
+                    return Err(ALONE);
                 }
                 group.insert(thing, None);
                 continue;
             }
-            group.insert(thing, Some(read(thing)?));
+            group.insert(thing, Some(read(thing).ok_or(ALONE)?));
         }
         // A building with no reach whose floors hold something for this class to stand on is built whole; one with
         // nothing for this class to stand on shares no step (#7076): a whole build gives it no reach either.
@@ -2401,7 +2409,7 @@ impl Town {
             .flatten()
             .any(|b| reach(b).is_none() && !bare(b))
         {
-            return None;
+            return Err(ALONE);
         }
         // A step carried across an edge reaches further than `JOIN_REACH` for a wide body, and lands within
         // `MEET_ON` of the far floor: the boxes are grown by the rest, so a building whose floor such a step may land
@@ -2456,7 +2464,7 @@ impl Town {
             }));
             for o in needed {
                 if let std::collections::btree_map::Entry::Vacant(e) = others.entry(o) {
-                    e.insert(read(o)?);
+                    e.insert(read(o).ok_or(ALONE)?);
                 }
             }
             // Before the change: one that shared a step with a building within its reach that shared one too.
@@ -2494,11 +2502,11 @@ impl Town {
                 }
                 let b = match others.remove(&o) {
                     Some(b) => b,
-                    None => read(o)?,
+                    None => read(o).ok_or(ALONE)?,
                 };
                 group.insert(o, Some(b));
                 if group.len() > most {
-                    return None;
+                    return Err(MANY);
                 }
                 queue.push(o);
             }
@@ -2544,7 +2552,7 @@ impl Town {
                 .iter()
                 .filter_map(|id| group.get(id).and_then(Option::as_ref).or(others.get(id)))
                 .collect();
-            let i = bs.iter().position(|b| b.thing == m)?;
+            let i = bs.iter().position(|b| b.thing == m).ok_or(ALONE)?;
             for l in steps_from(&bs, i) {
                 joined.extend(step_owners(&bs, i, &l));
                 joins.push((m, l));
@@ -2578,7 +2586,7 @@ impl Town {
                 .collect();
             out.push((b, surfaces));
         }
-        Some((out, joined))
+        Ok((out, joined))
     }
 
     /// The `souls:kind` node at the root of `tree` that defines `kind`, if one does.
