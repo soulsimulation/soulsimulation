@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [reading, many, many-mended]
+        leg: [tests, served, same]
     name: ladder ${{ matrix.leg }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { path: trial, persist-credentials: false }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { path: engine, ref: agent/8061-ladder-way, persist-credentials: false }
+        with: { path: engine, ref: "${{ matrix.leg == 'same' && 'bb37ac24c0a0c11d788d774e2e5fa1864fefce24' || 'agent/8061-ladder-way' }}", persist-credentials: false }
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with: { package_json_file: engine/package.json }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -38,19 +38,34 @@ jobs:
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
           rustup toolchain install "$channel" --profile minimal --component rustfmt --no-self-update
           git -C .. log -1 --format='engine at %H %s'
-          cargo fmt --check -p worldd && echo 'fmt: clean' || echo 'fmt: DIFFERS'
-      - name: What shuts the line
-        if: matrix.leg == 'reading'
+          cargo fmt --check -p worldd -p sim && echo 'fmt: clean' || echo 'fmt: DIFFERS'
+      - name: The headroom tests, with the mend and without
+        if: matrix.leg == 'tests'
+        working-directory: engine/v2
+        run: |
+          cargo test --release --locked -p sim --test walkable_tops headroom -- --nocapture
+          cargo test --release --locked -p sim --lib headroom
+          sed -i '/Err(e) if e.name == "no-route" => return Ok(false),/d' crates/sim/src/walk/town.rs
+          git diff --stat
+          echo 'WITHOUT THE MEND, the two new tests:'
+          cargo test --release --locked -p sim --test walkable_tops headroom_o -- --nocapture || echo 'failed, as it should'
+      - name: The served test, with the mend and without, and under a branch
+        if: matrix.leg == 'served'
+        working-directory: engine/v2
+        run: |
+          cat ../../trial/tools/release/probe/eden-more.rs >> crates/worldd/tests/eden.rs
+          run() { cargo test --release --locked -p worldd --test eden -- --ignored --exact "$1" --nocapture; }
+          run i8061_a_tall_soul_climbs_the_barns_ladder_past_low_branches
+          run trial_8061_under_a_branch
+          sed -i '/Err(e) if e.name == "no-route" => return Ok(false),/d' crates/sim/src/walk/town.rs
+          git diff --stat
+          echo 'WITHOUT THE MEND:'
+          run i8061_a_tall_soul_climbs_the_barns_ladder_past_low_branches || echo 'failed, as it should'
+      - name: Standard bodies, step for step
+        if: matrix.leg == 'same'
         working-directory: engine
         run: |
           git apply ../trial/tools/release/probe/what-shuts.patch
+          cat ../trial/tools/release/probe/same.rs >> v2/crates/sim/src/walk/town_local_tests.rs
           export EDEN_FACTS="$PWD/.local/import-eden/eden-2026.facts.json"
-          cd v2 && cargo test --release --locked -p sim --lib trial_8061 -- --ignored --nocapture
-      - name: Twelve Souls to the ladder, served
-        if: startsWith(matrix.leg, 'many')
-        working-directory: engine
-        run: |
-          git apply ../trial/tools/release/probe/what-shuts.patch
-          if [ '${{ matrix.leg }}' = many-mended ]; then sed -i '/static TRIAL/s/false/true/' v2/crates/sim/src/walk/town.rs; fi
-          grep -n 'static TRIAL' v2/crates/sim/src/walk/town.rs
-          cd v2 && cargo test --release --locked -p worldd --test eden -- --ignored --exact trial_8061_many --nocapture
+          cd v2 && cargo test --release --locked -p sim --lib trial_8061_same -- --ignored --nocapture
