@@ -2524,7 +2524,9 @@ impl Asked {
     fn for_bundles(&self) -> Vec<(&'static str, String)> {
         let calls = self.calls.take().into_iter();
         calls
-            .filter(|(call, k)| *call != "list" && k.contains("/bundles/") && !k.ends_with("/index"))
+            .filter(|(call, k)| {
+                *call != "list" && k.contains("/bundles/") && !k.ends_with("/index")
+            })
             .collect()
     }
 
@@ -2708,7 +2710,13 @@ fn i10008_a_fork_started_again_sends_only_the_minutes_that_are_not_there() {
             rest: Default::default(),
         }]);
         let at = minute as i64 * 60_000_000;
-        raws.push(w3c_fork_effect(&mut fork, at, zone, Audience::Everyone, body));
+        raws.push(w3c_fork_effect(
+            &mut fork,
+            at,
+            zone,
+            Audience::Everyone,
+            body,
+        ));
     }
     for tags in TAGS {
         i10008_a_run_over_again_sends_what_is_not_there(tags, |store| {
