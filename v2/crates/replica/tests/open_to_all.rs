@@ -69,7 +69,9 @@ fn a_name_that_would_tell_a_kept_thing_is_not_everyones() {
             "round": { "effects": [{ "change": "timer", "form": "round" }] } } }"#,
     )
     .unwrap();
-    let slip = parse(r#"{ "kind": "test:slip", "state": { "side": { "n": 28, "audience": { "rule": "creator" } } } }"#);
+    let slip = parse(
+        r#"{ "kind": "test:slip", "state": { "side": { "n": 28, "audience": { "rule": "creator" } } } }"#,
+    );
     let kinds = Value::Obj(vec![
         ("test:ballot".to_owned(), entry.clone()),
         ("test:slip".to_owned(), slip.unwrap()),

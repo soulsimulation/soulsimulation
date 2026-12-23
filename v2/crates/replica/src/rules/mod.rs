@@ -621,14 +621,17 @@ pub fn open_to_all(kinds: &Value, entry: &Value, form: &str) -> bool {
         };
         read(kinds, f, &mut out);
     }
-    let everyone = |a: Option<&Value>| {
-        a.and_then(|a| a.get("rule")).and_then(Value::str) == Some("everyone")
-    };
+    let everyone =
+        |a: Option<&Value>| a.and_then(|a| a.get("rule")).and_then(Value::str) == Some("everyone");
     out.parts.iter().all(|(section, name)| {
         let mut found = false;
         out.kinds.iter().all(|kind| {
             let def = has(kind.get(section), name);
-            let named = |s: &Value| s.get("fields").and_then(Value::arr).is_some_and(|f| f.iter().any(|v| v.str() == Some(name)));
+            let named = |s: &Value| {
+                s.get("fields")
+                    .and_then(Value::arr)
+                    .is_some_and(|f| f.iter().any(|v| v.str() == Some(name)))
+            };
             let closed = *section == "state" && kind.get("closed").is_some_and(named);
             if def.is_none() && !closed {
                 return true;

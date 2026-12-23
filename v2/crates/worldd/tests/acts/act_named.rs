@@ -20,7 +20,8 @@ fn end(f: &BTreeMap<u64, Value>) -> End {
     (
         words(f.get(&2)).expect("how it ended"),
         words(f.get(&12)),
-        f.get(&13).map(|v| replica::effects::read_id(v).expect("an id")),
+        f.get(&13)
+            .map(|v| replica::effects::read_id(v).expect("an id")),
     )
 }
 
@@ -80,7 +81,9 @@ fn i8122_an_acts_end_names_it_only_where_all_of_it_is_everyones() {
         views[at]
             .0
             .iter()
-            .filter(|(_, n, f)| n == answers::FORM_ENDED && f.get(&1) == Some(&member(0).to_value()))
+            .filter(|(_, n, f)| {
+                n == answers::FORM_ENDED && f.get(&1) == Some(&member(0).to_value())
+            })
             .map(|(_, _, f)| end(f))
             .collect()
     };
@@ -95,18 +98,30 @@ fn i8122_an_acts_end_names_it_only_where_all_of_it_is_everyones() {
 fn i8122_an_act_on_a_thing_in_a_closed_container_is_not_named() {
     let s = stand_at();
     let starts = || {
-        [(-1_500_000, 2_500_000), (0, 3_500_000), (1_500_000, 2_500_000), (2_500_000, 500_000)]
-            .map(|(dx, dz)| Vec3::new(s.x + dx, 0, s.z + dz))
-            .to_vec()
+        [
+            (-1_500_000, 2_500_000),
+            (0, 3_500_000),
+            (1_500_000, 2_500_000),
+            (2_500_000, 500_000),
+        ]
+        .map(|(dx, dz)| Vec3::new(s.x + dx, 0, s.z + dz))
+        .to_vec()
     };
     for (what, mut g, want) in [
-        ("open", Game::with_stand(starts()), done("test:post_question", question_stand())),
+        (
+            "open",
+            Game::with_stand(starts()),
+            done("test:post_question", question_stand()),
+        ),
         ("shut", Game::with_stand_shut(starts()), unnamed("done")),
     ] {
         g.all(Vec::new(), 20);
         let pair = Value::Array(vec![Value::Bytes(b"words".to_vec()), id(9).to_value()]);
         let args = BTreeMap::from([(1, Value::Array(vec![pair]))]);
-        let r = g.all_said(vec![(0, "test:post_question", Some(question_stand()), args)], 60);
+        let r = g.all_said(
+            vec![(0, "test:post_question", Some(question_stand()), args)],
+            60,
+        );
         assert!(r[0].is_ok(), "{what}: {r:?}");
         println!("#8122 {what}: {:?}", ends(&g, 0));
         assert_eq!(ends(&g, 0), [want], "{what}");

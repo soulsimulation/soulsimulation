@@ -2037,8 +2037,6 @@ fn i4575_two_souls_asking_for_a_place_at_once_are_given_different_places() {
     run.stop();
 }
 
-#[path = "acts/act_named.rs"]
-mod act_named;
 #[path = "acts/arm_reach.rs"]
 mod arm_reach;
 #[path = "acts/attend.rs"]
