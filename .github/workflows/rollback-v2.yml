@@ -42,6 +42,9 @@ jobs:
       group: rollback-v2
       cancel-in-progress: false
     steps:
+      # the log prints each step's settings, so the worlds are masked before any step has them as one
+      - name: The worlds' names stay out of the log
+        run: jq -r '.inputs.worlds // empty' "$GITHUB_EVENT_PATH" | tr -s ' ' '\n' | sed -n 's/^./::add-mask::&/p'
       - name: Inputs
         env:
           REF: ${{ github.ref }}
@@ -99,6 +102,9 @@ jobs:
       group: release
       cancel-in-progress: false
     steps:
+      # the log prints each step's settings, so the worlds are masked before any step has them as one
+      - name: The worlds' names stay out of the log
+        run: jq -r '.inputs.worlds // empty' "$GITHUB_EVENT_PATH" | tr -s ' ' '\n' | sed -n 's/^./::add-mask::&/p'
       - name: Inputs
         env:
           REF: ${{ github.ref }}
