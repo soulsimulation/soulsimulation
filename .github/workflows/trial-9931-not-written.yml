@@ -1,0 +1,53 @@
+# Trial, never merged (#9931): a stop while the record cannot be written, and an unreadable record put aside.
+name: trial-9931-not-written
+on: { push: { branches: [trial/9931-not-written] } }
+permissions: { contents: read }
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env: { CARGO_PROFILE_DEV_DEBUG: line-tables-only, CARGO_INCREMENTAL: '0' }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: The runbook's two cases on the real daemon and a scratch store
+        working-directory: v2
+        run: |
+          export RUSTUP_TOOLCHAIN=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update 2>&1 | tail -1
+          cargo build --locked -q -p supervisor --bin supervisor
+          bad=0; want() { if [ "$2" = "$3" ]; then echo "RESULT $1: $2"; else echo "RESULT $1: $2 (wanted $3)"; bad=1; fi; }
+          export WORLDS_ROOT="$RUNNER_TEMP/worlds" SUPERVISOR_WAKE="$RUNNER_TEMP/wake.sh"
+          A=$(printf '%032x-%032x-0' 1 1); B=$(printf '%032x-%032x-0' 2 1); R=$WORLDS_ROOT/directory/alarms/local
+          mkdir -p "$WORLDS_ROOT/directory/alarms" "$WORLDS_ROOT/health" "$WORLDS_ROOT/worlds/$A" "$WORLDS_ROOT/worlds/$B" "$RUNNER_TEMP/lib"
+          printf '#!/bin/sh\necho "$1" >> "%s/started"\n' "$RUNNER_TEMP" > "$SUPERVISOR_WAKE"; chmod +x "$SUPERVISOR_WAKE"
+          cp target/debug/supervisor "$RUNNER_TEMP/lib/"; SUP=$RUNNER_TEMP/lib/supervisor
+          # systemd's part: the daemon's unit is loaded; what is asked of it is written down
+          printf '#!/bin/sh\nif [ "$1" = show ]; then echo loaded; else echo "systemctl $*" >> "%s/systemctl"; fi\n' "$RUNNER_TEMP" > "$RUNNER_TEMP/lib/systemctl"; chmod +x "$RUNNER_TEMP/lib/systemctl"
+          stop() { PATH="$RUNNER_TEMP/lib:$PATH" SOULS_LIB="$RUNNER_TEMP/lib" SOULS_STOP_WAIT_S=2 bash tools/ops/world-stop.sh "$1"; }
+          echo "== a stop while the record cannot be written"
+          printf '%s none\n%s none\n' "$A" "$B" > "$R"
+          "$SUP" alarms > "$RUNNER_TEMP/log" 2>&1 & pid=$!
+          sleep 2; chmod -R a-w "$WORLDS_ROOT/directory"
+          e=0; stop "$A" 2> "$RUNNER_TEMP/said" || e=$?; cat "$RUNNER_TEMP/said"
+          want "exit while it cannot be written" "$e" 1
+          want "what it is called" "$(cut -d: -f1 "$RUNNER_TEMP/said" | head -1)" stop.not-written
+          want "the unit was touched" "$(cat "$RUNNER_TEMP/systemctl" 2>/dev/null | wc -l | tr -d ' ')" 0
+          want "the line is still in the record" "$(grep -c "$A" "$R")" 1
+          chmod -R u+w "$WORLDS_ROOT/directory"
+          e=0; stop "$A" || e=$?; want "exit once it can" "$e" 0
+          want "the line then" "$(grep -c "$A" "$R" || true)" 0
+          kill $pid; wait $pid || true; cat "$RUNNER_TEMP/log"
+          echo "== an unreadable record"
+          printf 'rubbish\n\377\376\n' > "$R"; ls -la "$WORLDS_ROOT/directory/alarms"
+          e=0; timeout 5 "$SUP" alarms || e=$?; want "the daemon on it ends with" "$e" 2
+          mv "$WORLDS_ROOT"/directory/alarms/local{,.damaged}
+          "$SUP" alarms > "$RUNNER_TEMP/log2" 2>&1 & pid=$!
+          sleep 2; up=no; kill -0 $pid && up=yes; want "put aside, the daemon is up" "$up" yes; cat "$RUNNER_TEMP/log2"
+          a=$("$SUP" wake "$B" 2>&1 || true); want "a sleeper asked for then" "${a##*: }" "no not-asleep"
+          kill $pid; wait $pid || true
+          e=0; timeout 5 "$SUP" health || e=$?; ls -la "$WORLDS_ROOT/directory/alarms"
+          exit $bad
