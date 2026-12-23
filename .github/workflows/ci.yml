@@ -7,7 +7,7 @@ permissions:
 jobs:
   last-room:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -20,45 +20,47 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          cat .github/trial/things.rs >> v2/crates/sim/src/walk/town_local_tests.rs
           cd v2
-          for e in mine main asked; do
+          for e in mine main; do
             if [ $e = main ]; then
               sed -i 's/beside.only = bared || /beside.only = /; s/let bared = /let _bared = /' crates/sim/src/walk/town.rs
               git diff --stat -- crates/sim/src/walk/town.rs; ! git diff --quiet -- crates/sim/src/walk/town.rs
-            fi
-            if [ $e = asked ]; then
-              git checkout -q -- crates/sim/src/walk/town.rs
-              # the issue's suggestion: a changed thing with no kept plan that has such a floor now is read again
-              sed -i 's/beside.only = bared || basis.index.seen_beside(base, &beside);/beside.only = basis.index.trial_asked(base, \&beside, \&kids); let _ = bared;/' crates/sim/src/walk/town.rs
-              python3 - <<'P'
-          p='crates/sim/src/ground/open.rs'; s=open(p).read(); a='    pub fn seen_beside('; assert s.count(a)==1
-          s=s.replace(a,'''    pub fn trial_asked(&self, after: &Tree, beside: &Beside, kids: &BTreeSet<Id>) -> bool {
-                  let gh = after.handle(self.ground).unwrap();
-                  self.seen_beside(after, beside) || kids.iter().any(|k| self.parts.get(k).is_some_and(|p| p.about.is_none() && beside.part(after, gh, *k, self.terrain.as_deref()).is_none_or(|now| !now.reads_as(p))))
-              }
-          '''+a); open(p,'w').write(s)
-          P
-              git diff --stat -- crates
             fi
             cargo test --release -p sim --lib --locked --no-run 2>&1 | tee /tmp/b.txt | tail -1
             cp "$(sed -n 's/.*(\(.*\)).*/\1/p' /tmp/b.txt | tail -1)" /tmp/bin-$e
           done
           sha256sum /tmp/bin-*
-      - name: With main's rule, the two new tests (expected to fail)
-        if: ${{ !cancelled() }}
-        shell: bash
-        run: |
-          cd v2/crates/sim
-          for e in main asked; do for t in last_room_taken_off kept_off_by_a_crate; do
-            echo "== $e $t"; /tmp/bin-$e $t --nocapture --test-threads=1 > /tmp/r.txt 2>&1 && echo "PASSED with $e"
-            grep -aE '^a room|panicked|left:|right:' -A3 /tmp/r.txt | cut -c1-500 | head -24
-          done; done; true
-      - name: With the change, the two new tests, then every local town test
+      - name: Every local town test
         if: ${{ !cancelled() }}
         shell: bash
         run: |
           cd v2/crates/sim; code=0
-          /tmp/bin-mine last_room_taken_off kept_off_by_a_crate --nocapture --test-threads=1 > /tmp/r.txt 2>&1 || code=1
-          grep -aE '^a room|^test |panicked' -A2 /tmp/r.txt | cut -c1-900 | head -60
           /tmp/bin-mine walk::town > /tmp/r.txt 2>&1 || code=1
-          grep -aE '^test result|FAILED|panicked' /tmp/r.txt | cut -c1-600 | head -40; exit $code
+          grep -aE '^test result|FAILED|panicked' -A2 /tmp/r.txt | cut -c1-900 | head -40; exit $code
+      - name: Random edits, 2,000 on each of six seeds
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          cd v2/crates/sim; code=0; export RANDOM_EDITS=2000
+          one() { RANDOM_SEED=$1 timeout 2400 /tmp/bin-mine $2 --nocapture --test-threads=1 > /tmp/s$1.txt 2>&1; echo "SEED $1 exit $?"; grep -aE 'panicked|^[0-9]+ edits|^test result|equals the whole' -A1 /tmp/s$1.txt | cut -c1-900 | head -8; }
+          P=random_edits_of_platforms_and_land; R=random_edits_of_raised_floors
+          for g in "33638 33639" "12 13" "14 15"; do for s in $g; do
+            if [ $((s % 2)) = 0 ]; then one $s $P > /tmp/o$s.txt & else one $s $R > /tmp/o$s.txt & fi; done; wait; for s in $g; do cat /tmp/o$s.txt; grep -q "exit 0" /tmp/o$s.txt || code=1; done; done
+          exit $code
+      - name: The same draws with main's rule (expected to fail)
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          cd v2/crates/sim; export RANDOM_EDITS=400
+          for s in 33638 33639 13; do
+            if [ $((s % 2)) = 0 ]; then t=random_edits_of_platforms_and_land; else t=random_edits_of_raised_floors; fi
+            RANDOM_SEED=$s timeout 600 /tmp/bin-main $t --nocapture --test-threads=1 > /tmp/m.txt 2>&1; echo "MAIN SEED $s exit $?"; grep -aE 'panicked' -A1 /tmp/m.txt | cut -c1-500 | head -4
+          done; true
+      - name: The last room off a floor in Eden
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          corepack enable && pnpm install --frozen-lockfile --prefer-offline >/dev/null && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json | tail -1
+          export EDEN_FACTS=$PWD/.local/import-eden/eden-2026.facts.json; cd v2/crates/sim; code=0
+          for e in main mine; do /tmp/bin-$e --ignored trial_last_room --nocapture --test-threads=1 > /tmp/r.txt 2>&1 || code=1; echo "== $e"; grep -aE '^ROOM|ROOM y|^test |panicked' -A1 /tmp/r.txt | cut -c1-500; done; exit $code
