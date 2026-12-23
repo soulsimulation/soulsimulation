@@ -65,7 +65,10 @@ function RetireAway({ name, grant, onRetired }: { name: string; grant: string; o
     if (await userAuthHeaders().then((headers) => retireThroughDirectory(BASE, headers, grant)).catch(() => false)) { onRetired(); return; }
     setNote('Not retired. Try again in a moment.'); setBusy(false);
   };
-  return <div className="hs-retire" data-retire={asking ? 'asking' : 'offered'}>
+  // on a phone the card scrolls: the question comes into view with its two buttons, not cut off above them
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (asking) box.current?.scrollIntoView?.({ block: 'nearest' }); }, [asking, note]);
+  return <div ref={box} className="hs-retire" data-retire={asking ? 'asking' : 'offered'}>
     {asking ? <><p role="alert">{retireQuestion(name)}</p>
       <button type="button" disabled={busy} data-retire-yes="1" onClick={() => void go()}>Retire for good</button><button type="button" disabled={busy} onClick={() => { setNote(''); setAsking(false); }}>Keep {name}</button></>
       : <button type="button" onClick={() => setAsking(true)}>Retire {name}</button>}
