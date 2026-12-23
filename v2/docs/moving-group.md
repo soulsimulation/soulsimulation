@@ -122,10 +122,11 @@ offered at a floor is opened there. The carry works in the frame of the floor it
 steps, the boxes it meets read from that floor's own surface, its set-down onto that floor); its node's samples are
 written in the open ground's frame. A member's step onto another node (a doorway, a stair's top step) is not taken:
 the crew stands, nothing is set down, and the front's walk is refused `souls:crew-held-up` naming the member and both
-nodes, with the next step. A walk whose way, as planned when it is asked, crosses a link onto another floor is not
-started at all (`carry-way-leaves-floor`, naming the link and that floor; `Engine::way_leaves_floor`): the crew stands
-as it stood, told that its load can be set down or carried to a point reached without leaving its floor. The hold at
-the step remains for a walk that meets one only once it runs. A lift is made with every member on one floor (`carry-floors-apart` otherwise) and never
+nodes, with the next step. A walk asked to a point of another floor is not started at all
+(`carry-goal-on-another-floor`, naming that floor; `Engine::goal_off_floor`): the crew stands as it stood, told that
+its load can be set down or carried to a point of its own floor. Only the goal's floor is read then; the hold at the
+step remains for a walk that meets one once it runs. A lift is made with every member on one floor
+(`carry-floors-apart` otherwise) and never
 on a floor that keeps a course or stands on a node that does (`carry-floor-moves`). The floor of a lift is kept on the
 crew's node, so a restart sets a load held on a floor down on that floor. Carrying a load from one floor onto another
 is not done yet, nor is a crew taking a part out of its place on a floor (`crew-on-floor`).

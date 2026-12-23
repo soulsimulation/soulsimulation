@@ -10641,28 +10641,24 @@ impl Clock {
             }
             self.engine_done.extend(done);
         }
-        // #8784: a crew's walk whose way, as planned now, leaves the floor it carries on is refused before it starts.
-        // Only a walk that would lead a loaded crew is planned here; any other starts as it always did.
+        // #8784: a crew's walk to a point of another floor than the one it carries on is refused before it starts.
+        // Nothing is planned here (a walk's way is searched off the clock and read later): only the floor the goal is
+        // on is read, and only for a walk that would lead a loaded crew.
         let mut off_floor = Vec::new();
         if let Some(e) = self.engine.as_mut() {
             for (id, a) in &asks {
-                if e.would_lead(*id, a.body).is_none() {
-                    continue;
-                }
-                let (Some(&(node, p)), Some(&body)) =
-                    (goals.get(id), b.runner.controller.body(a.body))
+                let (Some((_, on)), Some(&(node, p))) = (e.would_lead(*id, a.body), goals.get(id))
                 else {
                     continue;
                 };
-                let Ok((legs, _)) = b.town.plan_with_metrics(&body, node, p) else {
+                // A point said on the crew's own floor is on it.
+                if node == on {
+                    continue;
+                }
+                let Some((floor, ..)) = b.town.view().on_floor(node, p) else {
                     continue;
                 };
-                let crossing = b
-                    .town
-                    .view_for(a.body)
-                    .ok()
-                    .and_then(|v| v.first_between_floors(&legs));
-                if let Some(r) = crossing.and_then(|c| e.way_leaves_floor(*id, a.body, c)) {
+                if let Some(r) = e.goal_off_floor(*id, a.body, floor) {
                     off_floor.push((*id, Err(r)));
                 }
             }

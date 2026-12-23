@@ -341,7 +341,7 @@ async fn i8784_a_crew_offered_on_the_hall_floor_lifts_walks_and_sets_down_there(
 }
 
 /// A crew lifts the load `id` (its entry `file`) on the open ground before the hall and its front asks to walk it onto
-/// the hall's floor: the walk is refused as it is asked (`carry-way-leaves-floor`), nobody having moved, nothing set
+/// the hall's floor: the walk is refused as it is asked (`carry-goal-on-another-floor`), nobody having moved, nothing set
 /// down, its words bounded and saying what the load can do where it is. The crew then does what the words say: it
 /// carries the load to `on`, a point of the open ground (a walk that is not refused), and (`set_down`) sets it down there, or every member leaves
 /// at once.
@@ -382,7 +382,7 @@ async fn refused_at_the_ask(tag: &str, id: &str, file: &str, on: Vec3, set_down:
     let Err((name, words, _)) = walked else {
         panic!("a crew is never walked onto another floor");
     };
-    assert_eq!(name, "carry-way-leaves-floor", "{words}");
+    assert_eq!(name, "carry-goal-on-another-floor", "{words}");
     assert!(words.contains("another floor"), "it says why: {words}");
     assert!(
         words.contains(&replica::world_model::show(floor)),
