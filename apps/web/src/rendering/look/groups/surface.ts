@@ -1,6 +1,7 @@
 // #9609, #9610: roughness and maps of scanned surfaces.
 import type * as THREE from 'three';
-import { keepMapFiles, raiseMaps, type MapSizes } from '../../../gen-mesh/texture-budget.ts';
+import { keepMapFiles } from '../../../gen-mesh/texture-budget.ts';
+import { raiseMaps, type MapSizes } from '../larger-maps.ts';
 import { registerLookFrame, registerLookPatch } from '../registry.ts';
 import type { LookRecord } from '../record.ts';
 import type { LookTier } from '../tiered.ts';

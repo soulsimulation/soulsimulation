@@ -9,7 +9,8 @@
 //   - compile: the model's shader programs are compiled in the background before it is shown;
 //   - pace: textures are uploaded (renderer.initTexture) a few per frame within a small time budget, before the model is
 //     added, so no frame takes the whole batch.
-//   - raise: a world's look may name subjects whose maps keep more of their size (raiseMaps, #9609); nothing else calls it.
+//   - larger maps for subjects a world's look names (#9609) are rendering/look/larger-maps.ts, which uses the worker, the
+//     queue and the record of files here.
 // `?tex=full` keeps the original sizes; the pacing still applies. Old worlds never come here (gen-mesh is the entity layer).
 import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
@@ -130,19 +131,17 @@ function worker(): Worker | null {
   } catch { w = null; }
   return w;
 }
-function inWorker(job: { bmp: ImageBitmap; rw: number; rh: number } | { file: Blob; cap: number }): Promise<ImageBitmap> {
+/** A bitmap resized, or a picture's file decoded and shrunk to `cap`, off the main thread. */
+export function inWorker(job: { bmp: ImageBitmap; rw: number; rh: number } | { file: Blob; cap: number }): Promise<ImageBitmap> {
   return new Promise((resolve, reject) => {
+    const to = worker(); if (!to) return reject(new Error('no worker'));
     const id = nextId++;
     pending.set(id, (b) => (b ? resolve(b) : reject(new Error('resize failed'))));
-    worker()!.postMessage({ id, ...job }, 'bmp' in job ? [job.bmp] : []);
+    to.postMessage({ id, ...job }, 'bmp' in job ? [job.bmp] : []);
   });
 }
 const resizeInWorker = (bmp: ImageBitmap, rw: number, rh: number) => inWorker({ bmp, rw, rh });
 
-// ---- larger maps for named subjects (#9609) ----
-/** Largest side in pixels by material slot ({ map: 2048, roughnessMap: 2048 }); a slot not named keeps what it has. */
-export type MapSizes = Readonly<Partial<Record<'map' | 'emissiveMap' | 'normalMap' | 'roughnessMap' | 'metalnessMap' | 'aoMap' | 'bumpMap' | 'alphaMap', number>>>;
-type Maps = Record<string, THREE.Texture | null>;
 /** The file a shrunk texture came from, to decode it again from. Held only while a view asks for larger maps; else the
  *  page keeps no file alive for this, and a texture whose file is gone keeps its usual size. */
 const files = new WeakMap<THREE.Texture, { file: WeakRef<GLTF>; held: GLTF | null }>();
@@ -150,54 +149,9 @@ let asking = 0;
 const remember = (t: THREE.Texture, g: GLTF) => { files.set(t, { file: new WeakRef(g), held: asking ? g : null }); };
 /** This view gives subjects larger maps: until the undo, files are kept with the textures shrunk from them. */
 export function keepMapFiles(): () => void { let mine = true; asking++; return () => { if (mine) { mine = false; asking--; } }; }
-/** The picture a texture was made from, as its file holds it. */
-async function pictureOf(t: THREE.Texture, g: GLTF): Promise<Blob | null> {
-  const { json, associations } = g.parser, index = associations.get(t)?.textures, def = index === undefined ? null : json.textures?.[index];
-  const image = def && json.images?.[def.extensions?.EXT_texture_webp?.source ?? def.extensions?.EXT_texture_avif?.source ?? def.source];
-  return image?.bufferView === undefined ? null : new Blob([await g.parser.getDependency('bufferView', image.bufferView) as ArrayBuffer], { type: image.mimeType });
-}
-/** One larger copy of a texture: made once however many materials wear it, gone when the last lets go. */
-type Raised = { small: THREE.Texture; size: number; big: THREE.Texture | null; users: Set<() => void> };
-const raisedOf = new WeakMap<THREE.Texture, Raised>(), smallOf = new WeakMap<THREE.Texture, THREE.Texture>();
-async function decodeLarger(r: Raised, g: GLTF) {
-  const file = await pictureOf(r.small, g); if (!file || !r.users.size) return;
-  const image = await inWorker({ file, cap: r.size }), now = r.small.image as { width: number; height: number };
-  if (!r.users.size || Math.max(image.width, image.height) <= Math.max(now.width, now.height)) { image.close(); return; }
-  const big = r.small.clone(); big.source = new THREE.TextureSource(image); big.needsUpdate = true;
-  smallOf.set(big, r.small);
-  const drop = () => { big.dispose(); image.close(); };
-  const owner = current;
-  if (owner?.renderer) await new Promise<void>((done) => { queue.push({ owner, tex: big, done }); if (scheduled === null) scheduled = requestAnimationFrame(pump); });
-  if (!r.users.size) return drop();
-  r.big = big;
-  for (const show of r.users) show();
-  r.small.dispose();   // its place on the card; whoever still draws it, or draws it again, uploads it again
-}
-/** Gives a material its maps at up to `sizes`, never less than it has. They are decoded in the worker from the bytes the
- *  file holds and uploaded a few a frame, and only then drawn. The undo puts the usual ones back and frees these. */
-export function raiseMaps(material: THREE.Material, sizes: MapSizes): (() => void) | undefined {
-  if (FULL || typeof createImageBitmap === 'undefined' || !worker()) return undefined;
-  const maps = material as unknown as Maps, want = new Map<THREE.Texture, { size: number; slots: string[] }>(), undo: (() => void)[] = [];
-  for (const [slot, size] of Object.entries(sizes)) {
-    const worn = maps[slot], small = worn && (smallOf.get(worn) ?? worn); if (!small || !size) continue;   // a clone of a raised material wears the large copy already
-    const w = want.get(small) ?? { size: 0, slots: [] }; w.size = Math.max(w.size, size); w.slots.push(slot); want.set(small, w);
-  }
-  for (const [small, { size, slots }] of want) {
-    const entry = files.get(small), g = entry && (entry.held ?? entry.file.deref()), image = small.image as { width: number; height: number } | undefined;
-    if (!g || !image || size <= Math.max(image.width, image.height)) continue;
-    entry.held = g;
-    let r = raisedOf.get(small);
-    if (!r || r.size !== size) { raisedOf.set(small, r = { small, size, big: null, users: new Set() }); const fresh = r; queueMicrotask(() => { decodeLarger(fresh, g).catch(() => { /* the usual size stays */ }); }); }
-    const mine = r, show = () => { for (const slot of slots) if (maps[slot] && (maps[slot] === small || smallOf.get(maps[slot]) === small)) maps[slot] = mine.big; };
-    mine.users.add(show); if (mine.big) show();
-    undo.push(() => {
-      for (const slot of slots) if (maps[slot] && smallOf.get(maps[slot]) === small) maps[slot] = small;
-      mine.users.delete(show); if (mine.users.size) return;
-      if (raisedOf.get(small) === mine) raisedOf.delete(small);
-      if (mine.big) { mine.big.dispose(); (mine.big.image as ImageBitmap).close(); mine.big = null; }
-    });
-  }
-  return undo.length ? () => { for (const u of undo) u(); } : undefined;
+/** The file `t` was shrunk from, kept with it from now on; null for a texture that was not shrunk or whose file is gone. */
+export function mapFile(t: THREE.Texture): GLTF | null {
+  const entry = files.get(t); return entry ? entry.held ??= entry.file.deref() ?? null : null;
 }
 
 // ---- paced upload ----
@@ -218,6 +172,11 @@ function pump() {
   }
   // Texture.onUpdate can synchronously replace this owner and schedule the new mount's work.
   if (queue.length && scheduled === null) scheduled = requestAnimationFrame(pump);
+}
+/** One texture through the queue; resolves when it is on the GPU (at once without a renderer). */
+export function uploadTexture(tex: THREE.Texture): Promise<void> {
+  const owner = current; if (!owner?.renderer) return Promise.resolve();
+  return new Promise((done) => { queue.push({ owner, tex, done }); if (scheduled === null) scheduled = requestAnimationFrame(pump); });
 }
 /** Upload a model's textures a few per frame; resolves when all are on the GPU (immediately without a renderer). */
 export function uploadTextures(g: GLTF, owner = captureTexturePreparation()): Promise<void> {

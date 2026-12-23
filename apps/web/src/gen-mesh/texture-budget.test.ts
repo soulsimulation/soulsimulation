@@ -4,7 +4,8 @@ import { runInNewContext } from 'node:vm';
 import { getEventListeners } from 'node:events';
 import * as THREE from 'three';
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import { captureTexturePreparation, compileModel, compileObject, compileSceneAsync, fitTextures, keepMapFiles, raiseMaps, setTextureRenderer, uploadTextures, waitForPrograms, warmReadyProgramMetadata, warmSceneChange } from './texture-budget.ts';
+import { raiseMaps } from '../rendering/look/larger-maps.ts';
+import { captureTexturePreparation, compileModel, compileObject, compileSceneAsync, fitTextures, keepMapFiles, setTextureRenderer, uploadTextures, waitForPrograms, warmReadyProgramMetadata, warmSceneChange } from './texture-budget.ts';
 // production 2026-10-11: three's compileAsync threw "Cannot read properties of undefined (reading 'isReady')" in its own
 // timer when LiveWorld re-mounted mid-compile (old renderer disposed: its material properties have no currentProgram)
 test('a material without a program (disposed renderer) resolves, never throws', async () => {
