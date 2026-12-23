@@ -379,7 +379,7 @@ step ops-health bash -c 'cargo build -p supervisor --locked --quiet && node --te
 # the courses a seeded world has (a small world here; Eden where its facts are exported).
 step templates-publish bash -c 'cargo build -p worldd -p templates --locked --quiet && node --test tools/templates/publish.test.mjs'
 # A world made from a template before a release comes back from its backup after it, with its own support (#9580).
-step restore-after-release bash -c 'cargo build -p worldd -p templates -p ops --locked --quiet && node --test tools/ops/restore-after-release.test.mjs'
+step restore-after-release bash -c 'cargo build -p worldd -p templates -p ops -p supervisor --locked --quiet && node --test tools/ops/restore-after-release.test.mjs'
 }
 small_node2() {
 # Imported Souls approved again per day (X15, #3322): counts only, no Soul or account id.

@@ -9,7 +9,7 @@
 // A world whose support never shipped (it has not started on a build that ships it) is refused with the reason and
 // nothing is left; with the template its release made (`--templates`), it comes back.
 //
-// Drives the built programs:   cargo build -p worldd -p templates -p ops && node --test tools/ops/restore-after-release.test.mjs
+// Drives the built programs:   cargo build -p worldd -p templates -p ops -p supervisor && node --test tools/ops/restore-after-release.test.mjs
 //   MADE_BIN, MADE_ROOT   an earlier release's built programs (worldd, templates) and its checkout: the world is then
 //                         made by that release from its own template. Without them, "the release before" is this
 //                         build with one kind fewer in its library.
@@ -53,8 +53,7 @@ function published(d, bin, root, kinds) {
 /** The world served with its store and backup until what it ships has stopped changing, then killed as a lost machine is. */
 async function servedAndLost(world, store, backup, env) {
   const child = spawn(join(BIN, 'worldd'), ['serve', '--dir', world, '--socket', join(world, '..', 's'), '--store', `folder:${store}`, '--machine', 'machine-a'],
-    // WORLDD_BUILD: the hash its launcher checked, which the world pins at its first claim (the supervisor sets it).
-    { env: { ...env, SOULS_BACKUP_SHIP_S: '1', WORLDD_BUILD: `1220${createHash('sha256').update(readFileSync(join(BIN, 'worldd'))).digest('hex')}` }, stdio: ['ignore', 'pipe', 'pipe'] });
+    { env: { ...env, SOULS_BACKUP_SHIP_S: '1' }, stdio: ['ignore', 'pipe', 'pipe'] });
   let said = '', gone = null;
   child.stdout.on('data', (b) => (said += b));
   child.stderr.on('data', (b) => (said += b));
@@ -117,8 +116,8 @@ function support(dir) {
 }
 
 test('a world made from pond-village before a release comes back from its backup after it, with its own support', async () => {
-  for (const [b, p] of [[BIN, 'worldd'], [BIN, 'templates'], [BIN, 'ops'], [MADE_BIN, 'worldd'], [MADE_BIN, 'templates']]) {
-    assert.ok(existsSync(join(b, p)), `${join(b, p)}: cargo build -p worldd -p templates -p ops first`);
+  for (const [b, p] of [[BIN, 'worldd'], [BIN, 'templates'], [BIN, 'ops'], [BIN, 'supervisor'], [MADE_BIN, 'worldd'], [MADE_BIN, 'templates']]) {
+    assert.ok(existsSync(join(b, p)), `${join(b, p)}: cargo build -p worldd -p templates -p ops -p supervisor first`);
   }
   const d = mkdtempSync(join(tmpdir(), 'rar-'));
   try {
@@ -135,9 +134,12 @@ test('a world made from pond-village before a release comes back from its backup
     assert.equal(fork.status, 0, `fork: ${fork.stderr}`);
     const instance = JSON.parse(readFileSync(join(world, 'world.json'), 'utf8')).name;
 
-    const store = join(d, 'bucket'), backup = join(d, 'backup'), key = join(d, 'backup.key');
+    const machine = join(d, 'machine'), store = join(machine, 'directory'), backup = join(d, 'backup'), key = join(d, 'backup.key');
     writeFileSync(key, 'a test passphrase, never production\'s\n');
     const env = { PATH: process.env.PATH, HOME: d, TMPDIR: d, SOULS_BACKUP_URL: `folder:${backup}`, SOULS_BACKUP_KEY_FILE: key };
+    // The build the directory pins for the world, as its placement does: the hash of the worldd that serves it.
+    const pin = sh(join(BIN, 'supervisor'), ['pin', instance, `1220${createHash('sha256').update(readFileSync(join(BIN, 'worldd'))).digest('hex')}`], { env: { ...env, WORLDS_ROOT: machine } });
+    assert.equal(pin.status, 0, `pin: ${pin.stdout}${pin.stderr}`);
     const said = await servedAndLost(world, store, backup, env);
     const own = support(world);
     assert.ok(Object.keys(own).some((f) => f.startsWith('entries/')) && own.boot && own['facts.json'], 'the lost world had facts, a boot and entries');
