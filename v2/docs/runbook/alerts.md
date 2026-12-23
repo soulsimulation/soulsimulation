@@ -31,8 +31,10 @@ fix.**
   scheduled workflow, [`.github/workflows/watch.yml`](../../../.github/workflows/watch.yml), on a GitHub-hosted
   runner. A watcher on the machine would die with it, and this one needs no machine at all. It asks the one instance,
   `m1` (`v2/tools/ops/watch/instances.production.json`), and keeps its state between runs in the Actions cache
-  (`watch-state-<run id>`: world ids, check names and counters, nothing secret). With no state (the first run, or an
-  evicted cache) it does what a first run does: it tells what is in trouble now and only learns the counters.
+  (`watch-state-<run id>`: world ids, check names and counters, nothing secret; what it knows of saved copies is in one
+  sealed part, `sealed`, which opens only with the look's token, for the state needs no names of those). With no state
+  (the first run, or an evicted cache) it does what a first run does: it tells what is in trouble now and only learns the
+  counters. After a change of the look's token it does so for the saved copies.
 
   **How late a message can be:** GitHub keeps the schedule about twice a day, so a timer on the world machine asks for
   each run ([the beat](#the-beat)): trouble that lasts is told within about six minutes. While that timer is stopped
@@ -259,7 +261,7 @@ sequence with stand-in worlds.
 A watcher that dies is silent. Each look writes `$WORLDS_ROOT/watcher.json` (`at_unix_ms`), and the site owner's
 health page (O21, `/ops/health`) shows it in each world's Watcher row: a time more than a couple of minutes old means
 the watcher has stopped looking. The watcher's own last run is in its state file (`last.at`, what it saw, what it
-sent).
+sent; nothing there of saved copies).
 
 ## The beat
 

@@ -82,6 +82,7 @@
 // says only that they need a look (publicLines()): what is wrong with them goes to a sink that is not public, and
 // `--copies`, run on the world machine, prints it in full from the files the look reads; it opens no port and writes nothing.
 import { isMain } from '../is-main.mjs';   // the ops folder's copy: the release installs this file too, for beat.mjs's sinks
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { appendFileSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { KEPT_LINES, STARTS_WINDOW_MS, directoryBackup, look } from './look.mjs';
 import { money } from '../cost/cost.mjs';
@@ -350,6 +351,40 @@ export function publicLines({ down, up, checks }, before, t) {
     return [`- ${whose}: ${whose.startsWith('the worlds ') ? 'their' : 'its'} saved copies ${say(x)}`];
   });
   return { down: lines(down, was, () => `need a look, since ${when(t)}`), up: lines(up, still, (x) => (x.gone ? 'are no longer watched here' : 'are in order again')) };
+}
+
+// Between runs the state needs no names of the checks of saved copies: what it knows of them lies in `sealed`, readable only
+// with the token the looks are asked with, and always a multiple of SEALED_BYTES long.
+const SEALED_BYTES = 8192;
+const split = (o, copies) => Object.fromEntries(Object.entries(o ?? {}).filter(([name]) => !!copiesOf(name) === copies));
+
+/** The key for the state's sealed part: made from the token of the first instance that has one, or null (`--state` is then as it was). */
+export function stateKey(instances, env = process.env) {
+  const token = instances.map((i) => i.token_env && env[i.token_env]).find(Boolean);
+  return token ? createHash('sha256').update(`souls watch state\n${token}`).digest() : null;
+}
+
+/** The state as a run leaves it on the disk. */
+export function sealState(state, key) {
+  if (!key) return state;
+  const { behind, buckets, ...open } = state, iv = randomBytes(12), c = createCipheriv('aes-256-gcm', key, iv);
+  const text = Buffer.from(JSON.stringify({ checks: split(state.checks, true), behind, buckets }));
+  const body = Buffer.concat([c.update(Buffer.concat([text, Buffer.alloc(SEALED_BYTES - (text.length % SEALED_BYTES), ' ')])), c.final()]);
+  const sent = state.last.sent.map((m) => m.split('\n').filter((l) => !/^- (?:backup|claim|archive)/.test(l)).join('\n'));
+  return { ...open, checks: split(state.checks, false), last: { ...state.last, seen: split(state.last.seen, false), sent }, sealed: Buffer.concat([iv, c.getAuthTag(), body]).toString('base64') };
+}
+
+/** The state as the next run needs it. A sealed part that does not open (the token has changed) is left out: the run then
+ *  tells what stands, as a first run does. */
+export function openState(state, key) {
+  const { sealed, ...open } = state;
+  if (!sealed || !key) return open;
+  try {
+    const b = Buffer.from(sealed, 'base64'), d = createDecipheriv('aes-256-gcm', key, b.subarray(0, 12));
+    d.setAuthTag(b.subarray(12, 28));
+    const { checks, ...rest } = JSON.parse(Buffer.concat([d.update(b.subarray(28)), d.final()]).toString());
+    return { ...open, ...rest, checks: { ...open.checks, ...checks } };
+  } catch { return open; }
 }
 
 export const span = (ms) => { const m = Math.round(ms / 60_000); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
@@ -936,18 +971,19 @@ if (isMain(import.meta.url)) {
     console.log(r.text);
     process.exit(r.code);
   }
-  const statePath = opt('state'), send = sink(opt('sink')), every = Number(opt('every', 0)) * 1000;
+  const statePath = opt('state'), send = sink(opt('sink')), key = stateKey(instances), every = Number(opt('every', 0)) * 1000;
   for (;;) {
     const started = Date.now();
     const slugs = send.public ? await worldList(opt('world-list')) : null;
-    const state = await run(instances, read(statePath), send, { ...judge, slugs });
-    writeFileSync(`${statePath}.tmp`, JSON.stringify(state));
+    const state = await run(instances, openState(read(statePath), key), send, { ...judge, slugs });
+    writeFileSync(`${statePath}.tmp`, JSON.stringify(sealState(state, key)));
     renameSync(`${statePath}.tmp`, statePath);
     // Counts only: the log may be public (#6582).
     const looks = instances.reduce((n, i) => n + (state.last.seen[`instance ${i.name}`] ?? []).filter((v) => v === null).length, 0);
     // `daily`: 1 when the day's message was delivered on this run, the watcher's heartbeat (#6527).
     // `silent_min`: how long the watcher had not run before this run, when over SILENT_MS (#6527); 0 otherwise.
-    console.log(JSON.stringify({ at: state.last.at, looks, down: Object.keys(state.checks).length, sent: state.last.sent.length, daily: state.last.daily ? 1 : 0,
+    const down = new Set(Object.keys(state.checks).map((name) => copiesOf(name) ?? name)).size;   // one for all of a world's copies
+    console.log(JSON.stringify({ at: state.last.at, looks, down, sent: state.last.sent.length, daily: state.last.daily ? 1 : 0,
       silent_min: Math.round(state.last.silent_ms / 60_000) }));
     if (!every) break;
     await new Promise((r) => setTimeout(r, Math.max(0, every - (Date.now() - started))));
