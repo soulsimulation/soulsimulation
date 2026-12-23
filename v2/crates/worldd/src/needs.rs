@@ -1128,7 +1128,20 @@ impl Asked<'_> {
             && takes
                 .iter()
                 .all(|(k, t)| given(k) || t.get("select").is_some());
-        if !ready {
+        // A count over this thing's siblings (`most_per`) is a yes when the input states none, which only a refused act
+        // with such a need has it state.
+        let counts = f.get("needs").and_then(Value::arr).is_some_and(|ns| {
+            ns.iter()
+                .any(|n| n.get("need").and_then(Value::str) == Some("most_per"))
+        });
+        let stated = || {
+            let nodes = self.state.get("nodes").and_then(Value::obj);
+            nodes.unwrap_or(&[]).iter().any(|(_, n)| {
+                let children = n.get("children").and_then(Value::arr);
+                children.unwrap_or(&[]).contains(this)
+            })
+        };
+        if !ready || (counts && !stated()) {
             return None;
         }
         let entry = decided_needs(entry, form).map_or_else(|| entry.clone(), |(e, _)| e);
@@ -2427,6 +2440,43 @@ mod tests {
         };
         assert_eq!([true, false].map(|s| steps("everyone", s)), [true, false]);
         assert_eq!([true, false].map(|s| steps("owner", s)), [false, false]);
+    }
+
+    /// #9480: a step whose own need counts over the thing's siblings (`most_per`) is told only where the input states
+    /// them: unstated, the rules count this thing alone and find room the world does not.
+    #[test]
+    fn i9480_a_step_that_counts_siblings_is_told_only_where_they_are_stated() {
+        let p = |t: &str| replica::rules::json::parse(t).unwrap();
+        let entry = p(
+            r#"{ "format": "souls-entry/1", "kind": "test:note", "owner": "thing",
+            "links": { "author": { "n": 1, "from": "soul", "most": 1, "most_per": 1, "per": "parent",
+              "audience": { "rule": "everyone" } } },
+            "forms": { "pin": { "who": "anyone", "starts": "act",
+              "needs": [{ "need": "most_per", "link": "author" }], "steps": [], "effects": [] } } }"#,
+        );
+        let kinds = Value::object([("test:note", entry.clone())]);
+        let act = p(r#"{"this": "n1", "form": "look", "args": {}}"#);
+        let step = |board: &str, other: &str| {
+            let state = p(&format!(
+                r#"{{"actor": "b1", "now_us": 0, "moves": {{}}, "nodes": {{ "b1": {{"hands": {{"left": null}}}}{board},
+                  "n1": {{"kind": "test:note", "links": {{"author": []}}}},
+                  "n2": {{"kind": "test:note", "links": {{"author": [{other}]}}}} }} }}"#
+            ));
+            let asked = Asked {
+                entry: &entry,
+                act: &act,
+                state: &state,
+                kinds: [&kinds, &kinds, &Value::Null],
+                holder: None,
+                hidden: &Hidden::new(),
+            };
+            asked.act_now("pin", &Value::s("n1"), Vec::new()).is_some()
+        };
+        let board = r#", "parent of n1": {"children": ["n1", "n2"]}"#;
+        assert!(step(board, ""), "none has one yet");
+        assert!(!step(board, r#""b1""#), "the actor has its one");
+        assert!(!step("", r#""b1""#), "the siblings are not stated");
+        assert!(!step("", ""), "nor is it guessed when there is room");
     }
 
     /// #8935: a need of every hand empty refused while a hand is on a crew's load names the way out, leaving the

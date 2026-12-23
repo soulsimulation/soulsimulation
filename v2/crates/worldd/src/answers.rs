@@ -3678,7 +3678,9 @@ impl Clock {
             .and_then(|d| crate::closed::unsaid(tree, &self.containers, d, given, &hidden))
             .and_then(|w| said(reason.as_str(), &w));
         // #9480: a step that names one is not told at all, whoever gave the id.
-        let kept = next.as_deref().is_some_and(|n| n.ids().any(hidden));
+        let kept = next
+            .as_deref()
+            .is_some_and(|n| self.closed.step_names_hidden(tree, n, *soul));
         if words.is_none() && !kept && !changed.iter().any(|id| hidden(*id)) {
             return None;
         }

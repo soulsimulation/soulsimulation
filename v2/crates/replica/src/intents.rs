@@ -618,8 +618,9 @@ pub fn stand_words(at: [i64; 3], on: Option<Id>) -> String {
 
 /// A refusal's next step as a fact (its field 10, #9480), written by the code that refuses beside its words, from the
 /// one value its `; next:` is made of: an act the asker sends, or a wait. As `{1: act, 2: this, 3: [[argument, value],
-/// ...]}`, 3 left out when it takes none, or `{4: seconds}`. It names only the thing asked of, one the asker's own act
-/// gave, or the asker's own body, and only an act the refusing rules found nothing against as they refused. No step is
+/// ...]}`, 3 left out when it takes none, or `{4: seconds}`. It names only the thing asked of, one the act was decided
+/// with (given, or chosen by the world for an argument left out), or the asker's own body, never one a closed container
+/// keeps from the asker, and only an act the refusing rules found nothing against as they refused. No step is
 /// no answer about steps: the words may still name one (what is not one act of the asker's, or was not judged).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum NextStep {
