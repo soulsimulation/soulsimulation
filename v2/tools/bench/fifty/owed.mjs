@@ -22,7 +22,7 @@ try {
   for (let i = 0; i < 2 * P + 1; i++) seats.push(await pairSeat({ world, dir: `${dir}/h`, label: nameOf(i).toLowerCase(), name: nameOf(i) }));
   await Promise.all(seats.map((s) => s.cli('act', 'life:join', '--wait'))); await sleep(8000);
   const say = async (s, ...w) => { const r = await s.cli(...w); console.log(`${s.label} ${w.join(' ')} -> ${JSON.stringify(r).slice(0, 220)}`); return r; };
-  let last = health(); const mark = async (what) => { await sleep(2100); const h = health(), n = h.ticks.count - last.ticks.count; console.log(`MARK ${what}: ${n} ticks, over ${h.over_budget - last.over_budget}, max_us ${h.ticks.max_us}${h.ticks.max_us > last.ticks.max_us ? ' new' : ''}, edit_check ${JSON.stringify(h.edit_check ?? h.queues ?? null).slice(0, 400)}`); last = h; };
+  let last = health(); const mark = async (what) => { await sleep(2100); const h = health(), n = h.ticks.count - last.ticks.count; console.log(`MARK ${what}: ${n} ticks, over ${h.over_budget - last.over_budget}, max_us ${h.ticks.max_us}${h.ticks.max_us > last.ticks.max_us ? ' new' : ''}, owed_maps ${JSON.stringify(h.owed_maps ?? null)}, edit_check ${JSON.stringify(h.edit_check ?? null).slice(0, 400)}`); last = h; };
   const inside = seats[2 * P]; await say(inside, 'act', `walk:${px},${pz - 1}`, '--wait'); await say(inside, 'act', `walk:${px},${pz + 1.5}`, '--wait');
   await Promise.all(loads.map(async (l, i) => {
     const a = seats[2 * i], b = seats[2 * i + 1], id = (await a.cli('find', l.name, '--limit', '1')).found[0].id;
