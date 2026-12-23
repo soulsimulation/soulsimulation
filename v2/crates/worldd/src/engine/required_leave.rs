@@ -247,15 +247,17 @@ impl Engine {
         &mut self,
         tree: &mut Tree,
         crew: Id,
+        asker: Id,
         now: Micros,
     ) -> R<()> {
-        self.activities.next = tree.next();
+        let mut leaving: BTreeSet<Id> = self.leavers(tree, crew).into_values().collect();
+        leaving.insert(asker);
         let why = refusal(
             "member.leave-held",
             "someone is under the load. Clear the ground below so the crew can put it down",
         );
-        self.activities
-            .member_wait(tree, crew, now, &why, None, false)
+        let told = wait_told::Told::plain(why);
+        self.say_wait(tree, crew, now, &told, &leaving, (false, None))
     }
 
     // A side carrier who can safely leave immediately keeps C5.
@@ -327,6 +329,7 @@ impl Engine {
                 .filter(|(_, o)| o.crew == w.crew)
                 .find_map(|(other, _)| self.leave_said.get(other))
         });
+        let why = why.map(|said| said.name);
         let detail = match (holds, why) {
             (true, Some(why)) => format!(
                 "you are still in the crew and still hold its part: it could not be put down in time ({why}). Nothing was let go. Ask to leave again to keep waiting"
@@ -577,7 +580,7 @@ impl Engine {
             && !self.leave_said.contains_key(&id)
             && !self.build_waits.contains_key(&parent)
         {
-            match self.say_obstructed_leave(t, crew, now) {
+            match self.say_obstructed_leave(t, crew, body, now) {
                 Ok(()) => {
                     self.departures.obstruction_said(id);
                     self.collect(None);

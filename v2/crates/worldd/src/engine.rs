@@ -89,6 +89,7 @@ mod route;
 #[path = "steps.rs"]
 pub mod steps;
 mod turning;
+mod wait_told;
 
 type R<T> = Result<T, Refusal>;
 
@@ -1113,9 +1114,10 @@ pub struct Engine {
     /// its row is cleared with its answer ([`Engine::kept_leave_ended`]).
     kept_leaves: BTreeSet<Id>,
     /// Why each kept holder's leave last waited, as the world said it ([`Engine::holder_leave_step`]), by intent.
-    leave_said: BTreeMap<Id, &'static str>,
+    leave_said: BTreeMap<Id, wait_told::LeaveSaid>,
     /// Live notices for blocked explicit returns, separate from a parked leave.
-    return_said: BTreeMap<Id, crate::assembly::Stated>,
+    /// Whose leaves wait with it, too.
+    return_said: BTreeMap<Id, (wait_told::Told, BTreeSet<Id>)>,
     /// The crews keeping their load held as breaking off would set it down on bodies outside them (#7250, #7259), and
     /// the bodies the world last said were in the way ([`Engine::say_waiting`]); forgotten when it breaks off or its
     /// carry goes on.
@@ -5215,7 +5217,7 @@ impl Engine {
                         && !self.kept_leaves.contains(&a.id)
                         && self.required_leave(&tree, activity, a)
                     {
-                        self.say_obstructed_leave(&mut tree, activity, now)?;
+                        self.say_obstructed_leave(&mut tree, activity, a.body, now)?;
                     }
                     self.say_waiting(
                         &mut tree,
