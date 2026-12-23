@@ -87,7 +87,8 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     // air, #9944
     air: { tint: '#ffe2c4', beams: 4, open: 0.03, glow: 0.015, specks: 800, haze: 5000 },
 
-    // bounce, #9945
+    // light from the ground, #9945
+    bounce: { strength: 1.2, across: 176 },
 
     // motion, #9946
 

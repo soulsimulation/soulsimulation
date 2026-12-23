@@ -1,0 +1,435 @@
+// Light the ground sends back up (#9945): what lies on the ground around the viewer, seen from straight above, is lit by
+// the page's own sun, sky and lamps, and gathered into a low 3D grid of the light a downward-facing surface gets there.
+//
+//   seen   colour and height of the ground from above, and the lowest roof over it: the scene drawn with its own programs
+//          under one even white light, a quarter a frame, when the viewer has moved on or something large came or went
+//   lit    the light that ground sends back, every frame: sun times both shadow maps, sky where nothing covers it, lamps
+//   light  the grid: 16 rays down from each cell, wide ones from a blurred level of `lit`; two layers a frame, eased in
+//
+// "Ground" is what stands less than `cut` metres over the lowest surface around the viewer. Ribs, canopies and roofs are
+// higher and never count. Under a roof (wide, closed and smooth) a cell sees only ground under a roof, and above it none:
+// a lawn does not light the room behind the wall. Where the grid knows nothing it changes nothing.
+import * as THREE from 'three';
+import { GRADE_A } from '../../atmosphere/grade.ts';
+import type { Daylight } from '../../daylight.ts';
+import { UNDO_TONE } from './inside-mirror.ts';
+
+export type GroundLightTuning = { strength: number; across: number; cut: number; roof: number; high: number };
+/** Pixels along a side: drawn from above; lit; cells of the grid, and its layers. */
+const DRAWN = 512, LIT = 256, CELLS = 96;
+export const LAYERS = 12;
+/** Metres: the layers stand this close together at the ground, and wider apart further up. */
+const NEAR = 1.5;
+/** The grid starts this far under the level found, for ground that falls away. */
+const UNDER = 0.5;
+/** Exposure while drawing: white stays under where any of the page's tone curves bends. */
+const DIMMED = 0.7;
+const DEEP = 30, NO_HOOK = () => {}, PLAIN = THREE.Object3D.prototype.onBeforeRender;
+
+/** Height of a layer over the grid's foot, metres. */
+export const layerHeight = (i: number, high: number) => NEAR * ((1 + high / NEAR) ** (i / (LAYERS - 1)) - 1);
+/** The middle of the map for a viewer here: further in the direction it looks, on a grid of whole cells, and kept until
+ *  the viewer is well away from it. */
+export function groundMiddle(eye: { x: number; z: number }, target: { x: number; z: number }, across: number, was: { x: number; z: number } | null): { x: number; z: number } {
+  const dx = target.x - eye.x, dz = target.z - eye.z, far = Math.hypot(dx, dz) || 1, on = Math.min(1, across / 5 / far), step = across / 16;
+  const x = eye.x + dx * on, z = eye.z + dz * on;
+  if (was && Math.max(Math.abs(x - was.x), Math.abs(z - was.z)) < across / 9) return was;
+  return { x: Math.round(x / step) * step, z: Math.round(z / step) * step };
+}
+/** The level most of these heights are at; NaN where nothing was hit. */
+export function commonLevel(heights: ArrayLike<number>): number | null {
+  const all = Array.from(heights).filter((h) => Number.isFinite(h)).sort((a, b) => a - b);
+  return all.length ? all[all.length >> 1] : null;
+}
+
+type Drawn = THREE.Mesh & { isPoints?: boolean; isLine?: boolean; isSprite?: boolean; isSkinnedMesh?: boolean };
+/** What is not ground: the sky, bodies, glow, and for `roofs` whatever light comes through. `key` changes when a thing
+ *  comes or goes. */
+export function sortScene(scene: THREE.Object3D): { left: THREE.Object3D[]; clear: THREE.Object3D[]; hooked: THREE.Object3D[]; lights: THREE.Light[]; key: number } {
+  const out = { left: [] as THREE.Object3D[], clear: [] as THREE.Object3D[], hooked: [] as THREE.Object3D[], lights: [] as THREE.Light[], key: 0 };
+  const visit = (o: THREE.Object3D, sky: boolean) => {
+    if (!o.visible) return;
+    sky ||= o.name.startsWith('atmosphere');
+    if ((o as THREE.Light).isLight) out.lights.push(o as THREE.Light);
+    const d = o as Drawn;
+    if (d.isMesh || d.isPoints || d.isLine || d.isSprite) {
+      const m = Array.isArray(d.material) ? d.material[0] : d.material;
+      if (sky || !d.isMesh || d.isSkinnedMesh || !m || o.userData.shadowProxy || m.blending !== THREE.NormalBlending || !m.colorWrite) out.left.push(o);
+      else {
+        if (m.transparent || (m as THREE.MeshPhysicalMaterial).transmission > 0) out.clear.push(o);
+        if (o.onBeforeRender !== PLAIN && !(d as unknown as THREE.BatchedMesh).isBatchedMesh) out.hooked.push(o);   // a batch chooses there what this camera sees
+        out.key = (Math.imul(out.key, 31) + o.id * 7 + d.geometry.id + ((d as unknown as THREE.InstancedMesh).count ?? 0)) | 0;
+      }
+    }
+    for (const c of o.children) visit(c, sky);
+  };
+  visit(scene, false);
+  return out;
+}
+
+const QUAD = 'varying vec2 vAt;\nvoid main() { vAt = position.xy * 0.5 + 0.5; gl_Position = vec4( position.xy, 0.0, 1.0 ); }';
+const screen = (uniforms: Record<string, THREE.IUniform>, fragmentShader: string) => new THREE.ShaderMaterial({ uniforms, vertexShader: QUAD, fragmentShader: `varying vec2 vAt;\n${fragmentShader}`, blending: THREE.NoBlending, depthTest: false, depthWrite: false, toneMapped: false });
+const map = (size: number, mipmaps: boolean, type: THREE.TextureDataType = THREE.HalfFloatType) => {
+  const t = new THREE.WebGLRenderTarget(size, size, { type, depthBuffer: false, generateMipmaps: mipmaps, minFilter: mipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter, magFilter: THREE.LinearFilter, colorSpace: THREE.NoColorSpace });
+  return t;
+};
+/** The height of whatever is drawn, and the lowest of it: the depth test runs backwards. */
+const lowest = (side: THREE.Side) => new THREE.ShaderMaterial({ side, depthFunc: THREE.GreaterDepth, blending: THREE.NoBlending, toneMapped: false,
+  vertexShader: /* glsl */`
+    #include <common>
+    #include <batching_pars_vertex>
+    varying float vHigh;
+    void main() {
+      #include <batching_vertex>
+      #include <begin_vertex>
+      #include <project_vertex>
+      vec4 highAt = vec4( transformed, 1.0 );
+      #ifdef USE_BATCHING
+      highAt = batchingMatrix * highAt;
+      #endif
+      #ifdef USE_INSTANCING
+      highAt = instanceMatrix * highAt;
+      #endif
+      vHigh = ( modelMatrix * highAt ).y;
+    }`,
+  fragmentShader: 'varying float vHigh;\nvoid main() { gl_FragColor = vec4( vHigh, 1.0, 0.0, 1.0 ); }' });
+
+type Place = { x: number; z: number; level: number };
+type Seen = { place: Place; colour: THREE.WebGLRenderTarget; ground: THREE.WebGLRenderTarget };
+type Grid = { target: THREE.WebGL3DRenderTarget; min: THREE.Vector3; size: THREE.Vector3 };
+
+/** What the materials read. `uGroundLight` rgb is what the grid adds to the light from below (less than 0 where the ground
+ *  sends back less than the page takes for granted); a: what the sky's map alone takes for granted, for materials without it. */
+export const groundLight = {
+  uGroundLight: { value: null as THREE.Data3DTexture | null },
+  uGroundLightMin: { value: new THREE.Vector3() }, uGroundLightSize: { value: new THREE.Vector3(1, 1, 1) },
+  /** 0: nothing is looked up. */
+  uGroundLightOn: { value: 0 },
+};
+/** Where a point stands in the grid. */
+const IN_GRID = /* glsl */`
+vec3 inGroundLight( vec3 world, vec3 least, vec3 size ) {
+  float up = log2( 1.0 + max( world.y - least.y, 0.0 ) / ${NEAR.toFixed(2)} ) / log2( 1.0 + size.y / ${NEAR.toFixed(2)} );
+  return vec3( ( world.xz - least.xz ) / size.xz, ( min( up, 1.0 ) * ${(LAYERS - 1).toFixed(1)} + 0.5 ) / ${LAYERS.toFixed(1)} );
+}`;
+/** For a material's fragment shader: the light from below at `world` for a side facing `n`, to add to `irradiance`. */
+export const GROUND_LIGHT_GLSL = /* glsl */`
+uniform highp sampler3D uGroundLight; uniform vec3 uGroundLightMin, uGroundLightSize; uniform float uGroundLightOn;
+${IN_GRID}
+vec3 groundLightFor( vec3 world, vec3 n, bool hasSkyMap ) {
+  float high = max( world.y - uGroundLightMin.y - ${UNDER.toFixed(1)}, 0.0 );
+  // a slanted side looks at the ground in front of it
+  vec3 at = inGroundLight( world + vec3( n.x, 0.0, n.z ) * min( 0.3 + 0.5 * high, 12.0 ), uGroundLightMin, uGroundLightSize );
+  if ( any( notEqual( at.xy, clamp( at.xy, 0.0, 1.0 ) ) ) ) return vec3( 0.0 );
+  vec4 c = textureLod( uGroundLight, at, 0.0 );
+  return ( c.rgb + ( hasSkyMap ? 0.0 : c.a ) ) * ( 0.5 - 0.5 * n.y );
+}`;
+
+export type GroundLightNow = { renderer: THREE.WebGLRenderer; scene: THREE.Scene; eye: THREE.Vector3; target: THREE.Vector3; light: Daylight; seconds: number; shot: boolean; tuning: GroundLightTuning;
+  /** The lamps' grid (groups/volume.ts), or null. */
+  lamps: { uVolume: { value: THREE.Data3DTexture | null }; uVolumeMin: { value: THREE.Vector3 }; uVolumeSize: { value: THREE.Vector3 }; uVolumeLight: { value: THREE.Color } } | null;
+};
+/** Seconds between two looks for things that came or went, and between two drawings because of one. */
+const LOOK_AGAIN = 3, DRAW_AGAIN = 10;
+/** Frames in which a `?shot` page settles. */
+const SETTLE = 30;
+/** How far a layer goes towards its new value each time it is worked out. */
+const EASE = 0.3;
+
+export class GroundLight {
+  /** Drawings from above so far, for tests and the curious. */
+  drawings = 0;
+  private readonly lit = map(LIT, true);
+  private readonly roof = map(LIT, false);
+  private readonly flat = map(LIT / 2, false);
+  private readonly wide = map(LIT / 2, false);
+  private readonly probe = new THREE.WebGLRenderTarget(24, 24, { type: THREE.FloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+  private seen: Seen; private next: Seen;
+  private grid: Grid; private other: Grid;
+  private readonly down = new THREE.OrthographicCamera();
+  private readonly quad = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 3, -1, 0, -1, 3, 0], 3)));
+  private readonly flatScene = new THREE.Scene();
+  private readonly flatCamera = new THREE.Camera();
+  private readonly fromAbove = lowest(THREE.FrontSide);
+  private readonly fromUnder = lowest(THREE.DoubleSide);
+  private work: { kind: 'level' | 'draw'; part: number; middle: { x: number; z: number }; level: number | null; sorted: ReturnType<typeof sortScene> } | null = null;
+  private ready = false;
+  private layer = 0;
+  private filled = false;
+  private key = 0;
+  private lookedAt = -Infinity;
+  private drawnAt = -Infinity;
+  private over = false;
+  private frames = 0;
+
+  constructor() {
+    const seen = (): Seen => ({ place: { x: 0, z: 0, level: 0 }, colour: this.colourTarget(), ground: map(LIT, true) });
+    const grid = (): Grid => {
+      const target = new THREE.WebGL3DRenderTarget(CELLS, CELLS, LAYERS, { type: THREE.HalfFloatType, depthBuffer: false, generateMipmaps: false, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter });
+      return { target, min: new THREE.Vector3(), size: new THREE.Vector3(1, 1, 1) };
+    };
+    this.seen = seen(); this.next = seen(); this.grid = grid(); this.other = grid();
+    this.roof.depthBuffer = this.probe.depthBuffer = true;
+    this.quad.frustumCulled = false; this.flatScene.add(this.quad);
+    this.down.up.set(0, 0, -1); this.down.matrixAutoUpdate = true;
+  }
+  private colourTarget() {
+    const depthTexture = new THREE.DepthTexture(DRAWN, DRAWN, THREE.FloatType);
+    const t = new THREE.WebGLRenderTarget(DRAWN, DRAWN, { type: THREE.UnsignedByteType, colorSpace: THREE.SRGBColorSpace, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter, depthTexture });
+    // as the canvas and WorldPost's target: three draws with the programs it has, tone-mapped and encoded, in plain bytes
+    t.texture.internalFormat = 'RGBA8'; (t as unknown as { isXRRenderTarget: boolean }).isXRRenderTarget = true;
+    return t;
+  }
+
+  /** Once a frame, before the page draws. */
+  frame(now: GroundLightNow) {
+    const { renderer, seconds, shot, tuning } = now, was = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), level = renderer.getActiveMipmapLevel();
+    try {
+      // a still picture holds the clock: there frames count, and all is worked out at once until the page has settled
+      const settling = shot && this.frames++ < SETTLE;
+      if (!this.work && (shot ? settling || this.frames % SETTLE === 0 || this.movedOn(now) : seconds - this.lookedAt >= LOOK_AGAIN || this.movedOn(now))) this.plan(now);
+      if (this.work) do this.step(now); while (shot && this.work);
+      if (!this.ready) return;
+      this.relight(now);
+      const all = settling || !this.filled;
+      for (let i = 0; i < (all ? LAYERS : 2); i++) { this.gather(now, this.layer, all || shot ? 1 : EASE); this.layer = (this.layer + 1) % LAYERS; }
+      this.filled = true;
+      const u = groundLight; u.uGroundLight.value = this.grid.target.texture as THREE.Data3DTexture; u.uGroundLightMin.value.copy(this.grid.min); u.uGroundLightSize.value.copy(this.grid.size);
+      u.uGroundLightOn.value = tuning.strength > 0 ? 1 : 0;
+    } finally { renderer.setRenderTarget(was, face, level); }
+  }
+  /** Draw it all anew: the values changed. */
+  forget() { this.ready = this.filled = false; this.work = null; this.frames = 0; this.lookedAt = this.drawnAt = -Infinity; groundLight.uGroundLightOn.value = 0; }
+
+  private movedOn({ eye, target, tuning }: GroundLightNow) { const at = this.seen.place; return this.ready && groundMiddle(eye, target, tuning.across, at) !== at; }
+  private plan(now: GroundLightNow) {
+    const { scene, eye, target, seconds, tuning, shot } = now, was = this.ready ? this.seen.place : null, middle = groundMiddle(eye, target, tuning.across, was);
+    this.lookedAt = seconds;
+    const sorted = sortScene(scene), changed = sorted.key !== this.key;
+    if (middle === was && !(changed && (shot || seconds - this.drawnAt >= DRAW_AGAIN))) return;
+    this.key = sorted.key; this.drawnAt = seconds;
+    this.work = { kind: 'level', part: 0, middle: { x: middle.x, z: middle.z }, level: null, sorted };
+  }
+
+  private step(now: GroundLightNow) {
+    const w = this.work!, { renderer, tuning, shot } = now, half = tuning.across / 2;
+    if (w.kind === 'level') {
+      if (w.part === 0) {
+        // the lowest surface that looks up, near the middle: the ground itself, under whatever stands on it
+        this.aim(w.middle.x, w.middle.z, 1000, 2000, -24, 24, -24, 24);
+        this.draw(now, this.probe, w.sorted.left, this.fromAbove, null);
+        w.part = 1;
+        const data = new Float32Array(24 * 24 * 4), take = () => { const at: number[] = []; for (let i = 0; i < data.length; i += 4) if (data[i + 1] > 0.5) at.push(data[i]); w.level = commonLevel(at) ?? 0; };
+        if (shot) { renderer.readRenderTargetPixels(this.probe, 0, 0, 24, 24, data); take(); }
+        else renderer.readRenderTargetPixelsAsync(this.probe, 0, 0, 24, 24, data).then(take, () => { w.level = 0; });
+      }
+      if (w.level === null) return;
+      w.kind = 'draw'; w.part = 0;
+      this.next.place = { ...w.middle, level: w.level };
+      if (!shot) return;
+    }
+    // a quarter at a time: first what lies on the ground, then the roofs over it
+    const quarter = w.part % 4, px = (w.part < 4 ? DRAWN : LIT) / 2, i = quarter % 2, j = quarter >> 1, top = w.level! + tuning.cut;
+    const left = -half + i * half, bottom = -half + j * half, part = [i * px, j * px, px, px] as const;
+    if (w.part < 4) { this.aim(w.middle.x, w.middle.z, top, tuning.cut + DEEP, left, left + half, bottom, bottom + half); this.draw(now, this.next.colour, w.sorted.left, null, part, w.sorted.lights); }
+    else { this.aim(w.middle.x, w.middle.z, top + tuning.roof, tuning.roof, left, left + half, bottom, bottom + half); this.draw(now, this.roof, [...w.sorted.left, ...w.sorted.clear], this.fromUnder, part); }
+    if (++w.part < 8) return;
+    this.understand(renderer, tuning);
+    this.work = null; this.drawings++; this.ready = true;
+    [this.seen, this.next] = [this.next, this.seen];
+    this.move(renderer, tuning);
+  }
+  /** A camera `y` metres up looks straight down; right is +x, up in the picture is -z. */
+  private aim(x: number, z: number, y: number, far: number, left: number, right: number, bottom: number, top: number) {
+    const c = this.down; c.position.set(x, y, z); c.lookAt(x, y - 1, z);
+    c.left = left; c.right = right; c.bottom = bottom; c.top = top; c.near = 0; c.far = far;
+    c.updateProjectionMatrix(); c.updateMatrixWorld(true);
+  }
+
+  /** The page's scene from above, with its own programs under one even white light, or with `over` for its heights. As
+   *  InsideMirror does it: no hook of the page runs, its shadow maps stay, and everything set here is put back. */
+  private draw({ renderer, scene, lamps }: GroundLightNow, to: THREE.WebGLRenderTarget, left: readonly THREE.Object3D[], over: THREE.Material | null, part: readonly [number, number, number, number] | null, lights: readonly THREE.Light[] = []) {
+    const { shadowMap } = renderer, { autoUpdate, needsUpdate } = shadowMap, { background, matrixWorldAutoUpdate, onBeforeRender, onAfterRender, overrideMaterial, environmentIntensity } = scene, exposure = renderer.toneMappingExposure, { autoClear } = renderer;
+    const fog = scene.fog as THREE.FogExp2 & THREE.Fog | null, density = fog?.density, far = fog?.far, grade = GRADE_A.x, clear = renderer.getClearColor(new THREE.Color()), alpha = renderer.getClearAlpha();
+    const masks = left.map((o) => o.layers.mask), hooked = this.work!.sorted.hooked, hooks = hooked.map((o) => Object.getOwnPropertyDescriptor(o, 'onBeforeRender'));
+    const powers = lights.map((l) => l.intensity), sky = lights.find((l) => (l as THREE.HemisphereLight).isHemisphereLight) as THREE.HemisphereLight | undefined, colours = sky && [sky.color.clone(), sky.groundColor.clone()];
+    const pools = (THREE.ShaderLib.standard.uniforms as Record<string, THREE.IUniform>).uEdenNight?.value as { x: number } | undefined, pool = pools?.x ?? 0, lamp = lamps?.uVolumeLight.value.clone(), on = groundLight.uGroundLightOn.value;
+    const depth = renderer.state.buffers.depth;
+    try {
+      for (const o of left) o.layers.mask = 0;
+      for (const o of hooked) o.onBeforeRender = NO_HOOK;
+      scene.onBeforeRender = scene.onAfterRender = NO_HOOK; scene.matrixWorldAutoUpdate = false; scene.background = null; scene.overrideMaterial = over;
+      GRADE_A.x = 0; if (fog) { if (density !== undefined) fog.density = 0; if (far !== undefined) fog.far = 1e9; }
+      // an even white light of pi all round shows every surface in its own colour
+      for (const l of lights) l.intensity = 0;
+      if (sky) { sky.color.setRGB(1, 1, 1); sky.groundColor.setRGB(1, 1, 1); sky.intensity = Math.PI; }
+      scene.environmentIntensity = 0; if (pools) pools.x = 0; lamps?.uVolumeLight.value.setRGB(0, 0, 0); groundLight.uGroundLightOn.value = 0;
+      shadowMap.autoUpdate = shadowMap.needsUpdate = false;
+      renderer.toneMappingExposure = DIMMED; renderer.autoClear = true; renderer.setClearColor(0, 0); if (over) depth.setClear(0);
+      to.viewport.set(...(part ?? [0, 0, to.width, to.height])); to.scissor.copy(to.viewport); to.scissorTest = part !== null;
+      renderer.setRenderTarget(to); renderer.render(scene, this.down);
+    } finally {
+      left.forEach((o, i) => { o.layers.mask = masks[i]; });
+      hooked.forEach((o, i) => { const had = hooks[i]; if (had) Object.defineProperty(o, 'onBeforeRender', had); else delete (o as Partial<THREE.Object3D>).onBeforeRender; });
+      Object.assign(scene, { onBeforeRender, onAfterRender, matrixWorldAutoUpdate, background, overrideMaterial, environmentIntensity });
+      GRADE_A.x = grade; if (fog) { if (density !== undefined) fog.density = density; if (far !== undefined) fog.far = far; }
+      lights.forEach((l, i) => { l.intensity = powers[i]; }); if (sky) { sky.color.copy(colours![0]); sky.groundColor.copy(colours![1]); }
+      if (pools) pools.x = pool; if (lamp) lamps!.uVolumeLight.value.copy(lamp); groundLight.uGroundLightOn.value = on;
+      shadowMap.autoUpdate = autoUpdate; shadowMap.needsUpdate = needsUpdate; depth.setClear(1);
+      renderer.toneMappingExposure = exposure; renderer.autoClear = autoClear; renderer.setClearColor(clear, alpha);
+    }
+  }
+  private fill(renderer: THREE.WebGLRenderer, using: THREE.ShaderMaterial, to: THREE.WebGLRenderTarget | THREE.WebGL3DRenderTarget, layer = 0) {
+    this.quad.material = using; renderer.setRenderTarget(to as THREE.WebGLRenderTarget, layer); renderer.render(this.flatScene, this.flatCamera);
+  }
+
+  // A roof is wide, closed and smooth: leaves are none of these, a rib is not wide.
+  private readonly smooth = screen({ uRoof: { value: null }, uStep: { value: 0 } }, /* glsl */`
+    uniform sampler2D uRoof; uniform float uStep;
+    vec2 high( vec2 by ) { return texture2D( uRoof, vAt + by * uStep ).rg; }
+    // how far three points in a row are off a straight line; at the roof's own edge there are no three
+    float bend( float c, vec2 way ) { vec2 a = high( way ), b = high( - way ); return a.g * b.g > 0.5 ? abs( a.r + b.r - 2.0 * c ) : 0.0; }
+    void main() {
+      vec2 c = high( vec2( 0.0 ) );
+      gl_FragColor = vec4( c.g > 0.5 && max( bend( c.r, vec2( 1.0, 0.0 ) ), bend( c.r, vec2( 0.0, 1.0 ) ) ) < 0.35 ? 1.0 : 0.0, c.g, 0.0, 1.0 );
+    }`);
+  private readonly closed = screen({ uFlat: { value: null }, uReach: { value: 0 } }, /* glsl */`
+    uniform sampler2D uFlat; uniform float uReach;
+    void main() { // most of a square of that many metres
+      float sum = 0.0;
+      for ( int j = -3; j <= 3; j ++ ) for ( int i = -3; i <= 3; i ++ ) sum += texture2D( uFlat, vAt + vec2( i, j ) * uReach / 3.0 ).r;
+      gl_FragColor = vec4( sum > 39.0 ? 1.0 : 0.0, texture2D( uFlat, vAt ).g, 0.0, 1.0 );
+    }`);
+  /** r height of the ground, g 1 under a roof, b height of what covers it, a 1 where anything does. Up in the maps is +z from here on. */
+  private readonly together = screen({ uDepth: { value: null }, uWide: { value: null }, uRoof: { value: null }, uReach: { value: 0 }, uTop: { value: 0 }, uFar: { value: 0 }, uLevel: { value: 0 } }, /* glsl */`
+    uniform sampler2D uDepth, uWide, uRoof; uniform float uReach, uTop, uFar, uLevel;
+    void main() {
+      vec2 at = vec2( vAt.x, 1.0 - vAt.y ); float d = texture2D( uDepth, at ).x, roof = 0.0;
+      for ( int j = -4; j <= 4; j ++ ) for ( int i = -4; i <= 4; i ++ ) roof = max( roof, texture2D( uWide, at + vec2( i, j ) * uReach / 4.0 ).r );
+      vec2 over = texture2D( uRoof, at ).rg;
+      gl_FragColor = vec4( d < 1.0 ? uTop - d * uFar : uLevel, roof, over.g > 0.5 ? over.r : uTop + 100.0, over.g );
+    }`);
+  private understand(renderer: THREE.WebGLRenderer, { across, cut }: GroundLightTuning) {
+    const { level } = this.next.place;
+    this.smooth.uniforms.uRoof.value = this.roof.texture; this.smooth.uniforms.uStep.value = 1 / across; this.fill(renderer, this.smooth, this.flat);
+    this.closed.uniforms.uFlat.value = this.flat.texture; this.closed.uniforms.uReach.value = 1.5 / across; this.fill(renderer, this.closed, this.wide);
+    const u = this.together.uniforms; u.uDepth.value = this.next.colour.depthTexture; u.uWide.value = this.wide.texture; u.uRoof.value = this.roof.texture;
+    u.uReach.value = 2 / across; u.uTop.value = level + cut; u.uFar.value = cut + DEEP; u.uLevel.value = level; this.fill(renderer, this.together, this.next.ground);
+  }
+
+  /** A new place: what the grid knew stays where it was in the world. */
+  private readonly carry = screen({ uGroundLight: { value: null }, uFromMin: { value: new THREE.Vector3() }, uFromSize: { value: new THREE.Vector3() }, uMin: { value: new THREE.Vector3() }, uSize: { value: new THREE.Vector3() }, uHigh: { value: 0 } }, /* glsl */`
+    uniform highp sampler3D uGroundLight; uniform vec3 uFromMin, uFromSize, uMin, uSize; uniform float uHigh;
+    ${IN_GRID}
+    void main() {
+      vec3 at = inGroundLight( vec3( uMin.x + vAt.x * uSize.x, uHigh, uMin.z + vAt.y * uSize.z ), uFromMin, uFromSize );
+      gl_FragColor = all( equal( at.xy, clamp( at.xy, 0.0, 1.0 ) ) ) ? textureLod( uGroundLight, at, 0.0 ) : vec4( 0.0 );
+    }`);
+  private move(renderer: THREE.WebGLRenderer, { across, high }: GroundLightTuning) {
+    const { x, z, level } = this.seen.place, to = this.other, from = this.grid;
+    to.min.set(x - across / 2, level - UNDER, z - across / 2); to.size.set(across, high, across);
+    if (this.filled) {
+      const u = this.carry.uniforms; u.uGroundLight.value = from.target.texture; u.uFromMin.value.copy(from.min); u.uFromSize.value.copy(from.size); u.uMin.value.copy(to.min); u.uSize.value.copy(to.size);
+      for (let i = 0; i < LAYERS; i++) { u.uHigh.value = to.min.y + layerHeight(i, high); this.fill(renderer, this.carry, to.target, i); }
+    }
+    this.grid = to; this.other = from;
+  }
+
+  private readonly shine = screen({
+    uColour: { value: null }, uGround: { value: null }, uMin: { value: new THREE.Vector2() }, uAcross: { value: 1 }, uVeil: { value: 0 }, uNeutral: { value: 0 },
+    uSun: { value: new THREE.Color() }, tMoving: { value: null }, tStill: { value: null }, uMoving: { value: new THREE.Matrix4() }, uStill: { value: new THREE.Matrix4() },
+    uSky: { value: null }, uSkyLod: { value: 0 }, uSkyPower: { value: 0 }, uPlainSky: { value: new THREE.Color() },
+    uVolume: { value: null }, uVolumeMin: { value: new THREE.Vector3() }, uVolumeSize: { value: new THREE.Vector3(1, 1, 1) }, uVolumeLight: { value: new THREE.Color(0, 0, 0) },
+  }, /* glsl */`
+    uniform sampler2D uColour, uGround; uniform vec2 uMin; uniform float uAcross, uVeil, uNeutral, uSkyLod, uSkyPower;
+    uniform vec3 uSun, uPlainSky, uVolumeMin, uVolumeSize, uVolumeLight; uniform mat4 uMoving, uStill;
+    uniform highp sampler2DShadow tMoving, tStill; uniform samplerCube uSky; uniform highp sampler3D uVolume;
+    ${UNDO_TONE}
+    void main() {
+      vec4 c = textureLod( uColour, vec2( vAt.x, 1.0 - vAt.y ), 1.0 ), g = textureLod( uGround, vAt, 0.0 );
+      vec3 s = clamp( c.rgb / max( c.a, 1e-3 ), 0.0, 1.0 ), own = mix( s / 12.92, pow( ( s + 0.055 ) / 1.055, vec3( 2.4 ) ), step( 0.04045, s ) );
+      if ( uNeutral > 0.5 ) own = undoToe( undoNeutral( own ), 0.04 );
+      if ( uVeil > 0.0 ) own = undoToe( own, uVeil );
+      own = clamp( own / ${DIMMED.toFixed(2)}, 0.0, 0.95 );
+      vec2 side = min( vAt, 1.0 - vAt ); float known = smoothstep( 0.0, 0.08, min( side.x, side.y ) ) * step( 0.5, c.a );
+      vec3 world = vec3( uMin.x + vAt.x * uAcross, g.r + 0.06, uMin.y + vAt.y * uAcross );
+      // the sky: all of it in the open, some between leaves and ribs, a third in a room, where the page draws it in full
+      float covered = textureLod( uGround, vAt, 3.0 ).a;
+      vec3 light = ( uPlainSky + ( uSkyPower > 0.0 ? textureLod( uSky, vec3( 0.0, 1.0, 0.0 ), uSkyLod ).rgb * uSkyPower : vec3( 0.0 ) ) ) * mix( 1.0 - 0.6 * covered, 0.35, g.g );
+      if ( uSun.r > 0.0 ) {
+        // both maps: which of them holds a thing is the page's own affair, and one of them can be empty
+        vec3 a = ( uMoving * vec4( world, 1.0 ) ).xyz, b = ( uStill * vec4( world, 1.0 ) ).xyz, e = smoothstep( vec3( 0.0 ), vec3( 0.06, 0.06, 0.001 ), min( a, 1.0 - a ) );
+        known *= e.x * e.y * e.z;
+        if ( known > 0.0 ) light += uSun * min( texture( tMoving, a ), texture( tStill, b ) );
+      }
+      if ( uVolumeLight.r > 0.0 ) {
+        vec3 at = ( world + vec3( 0.0, 0.5, 0.0 ) - uVolumeMin ) / uVolumeSize;
+        if ( all( equal( at, clamp( at, 0.0, 1.0 ) ) ) ) { vec4 v = textureLod( uVolume, at, 0.0 ); light += max( 0.0, 0.25 * v.w + 0.5 * v.y ) * uVolumeLight; }
+      }
+      gl_FragColor = vec4( own * light, 1.0 ) * known;
+    }`);
+  /** The tone curve the materials wear, to be undone (groups/tone.ts). */
+  tone = { curve: 'page', veil: 0 };
+  private relight({ renderer, scene, light, lamps, tuning }: GroundLightNow) {
+    const u = this.shine.uniforms, { x, z } = this.seen.place, { sun, baked, hemi } = light, moving = sun.shadow.map?.depthTexture ?? null, still = baked?.shadow.map?.depthTexture ?? null;
+    u.uColour.value = this.seen.colour.texture; u.uGround.value = this.seen.ground.texture; u.uMin.value.set(x - tuning.across / 2, z - tuning.across / 2); u.uAcross.value = tuning.across;
+    u.uNeutral.value = this.tone.curve === 'neutral' ? 1 : 0; u.uVeil.value = this.tone.veil;
+    const up = toSun.copy(sun.position).sub(sun.target.position).normalize().y;
+    (u.uSun.value as THREE.Color).copy(sun.color).multiplyScalar(moving && sun.intensity > 0.01 ? sun.intensity * Math.max(0, up) : 0);
+    u.tMoving.value = moving; u.tStill.value = still ?? moving; u.uMoving.value = sun.shadow.matrix; u.uStill.value = still ? baked!.shadow.matrix : sun.shadow.matrix;
+    const map = scene.environment as (THREE.CubeTexture & { isPMREMTexture?: boolean }) | null, sky = map?.isPMREMTexture ? map : null;
+    u.uSky.value = sky; u.uSkyLod.value = sky ? sky.mipmaps.length - 1 : 0; u.uSkyPower.value = sky ? Math.PI * scene.environmentIntensity : 0;
+    (u.uPlainSky.value as THREE.Color).copy(hemi.color).multiplyScalar(hemi.intensity);
+    if (lamps?.uVolume.value) { u.uVolume.value = lamps.uVolume.value; u.uVolumeMin.value = lamps.uVolumeMin.value; u.uVolumeSize.value = lamps.uVolumeSize.value; u.uVolumeLight.value.copy(lamps.uVolumeLight.value); } else u.uVolumeLight.value.setRGB(0, 0, 0);
+    this.fill(renderer, this.shine, this.lit);
+  }
+
+  private readonly rays = Object.assign(screen({
+    uLit: { value: null }, uGround: { value: null }, uMin: { value: new THREE.Vector3() }, uAcross: { value: 1 }, uHigh: { value: 0 }, uStrength: { value: 1 },
+    uSky: { value: null }, uSkyLod: { value: 0 }, uSkyPower: { value: 0 }, uPlainGround: { value: new THREE.Color() },
+  }, /* glsl */`
+    uniform vec3 uPlainGround; uniform sampler2D uLit, uGround; uniform vec3 uMin; uniform float uAcross, uHigh, uStrength, uSkyLod, uSkyPower; uniform samplerCube uSky;
+    // a level of the map without its squares showing: a B-spline over 4 by 4 texels, in four lookups
+    vec4 litAt( vec2 at, float lod ) {
+      lod = max( 0.0, floor( lod + 0.5 ) ); if ( lod < 1.0 ) return textureLod( uLit, at, 0.0 );
+      float size = ${LIT.toFixed(1)} / exp2( lod ); vec2 p = at * size - 0.5, f = fract( p ), i = p - f, g = 1.0 - f;
+      vec2 w0 = g * g * g / 6.0, w3 = f * f * f / 6.0, w1 = 2.0 / 3.0 - 0.5 * f * f * ( 2.0 - f ), w2 = 1.0 - w0 - w1 - w3;
+      vec2 a = w0 + w1, b = w2 + w3, x = ( i - 0.5 + w1 / a ) / size, y = ( i + 1.5 + w3 / b ) / size;
+      return a.y * ( a.x * textureLod( uLit, x, lod ) + b.x * textureLod( uLit, vec2( y.x, x.y ), lod ) ) + b.y * ( a.x * textureLod( uLit, vec2( x.x, y.y ), lod ) + b.x * textureLod( uLit, y, lod ) );
+    }
+    void main() {
+      vec4 here = textureLod( uGround, vAt, 0.0 ); float wall = textureLod( uGround, vAt, 2.0 ).g;
+      float inside = smoothstep( 0.02, 0.2, wall ), y = max( uHigh, here.r + 0.05 );
+      vec4 sum = vec4( 0.0 );
+      for ( int i = 0; i < 16; i ++ ) { // as many rays towards each part of the ground as a side that faces down gets light from it
+        float part = ( float( i ) + 0.5 ) / 16.0, slant = sqrt( part / ( 1.0 - part ) ), turn = float( i ) * 2.39996323;
+        vec2 way = vec2( cos( turn ), sin( turn ) ) * slant / uAcross; float drop = y - here.r;
+        drop = max( 0.05, y - textureLod( uGround, vAt + way * drop, 1.0 ).r );
+        vec2 at = vAt + way * drop; float lod = log2( max( 1.0, 0.3 * drop * ( 1.0 + slant ) / uAcross * ${LIT.toFixed(1)} ) );
+        if ( any( notEqual( at, clamp( at, 0.0, 1.0 ) ) ) ) continue;
+        // walls: from under a roof one sees ground under a roof, from the open none of it
+        float roof = textureLod( uGround, at, min( lod, 2.0 ) ).g;
+        sum += litAt( at, lod ) * mix( 1.0 - roof, roof, inside );
+      }
+      float known = smoothstep( 0.05, 0.4, sum.a / 16.0 ) * ( 1.0 - inside * smoothstep( -0.2, 0.2, uHigh - here.b ) );
+      vec3 granted = uSkyPower > 0.0 ? textureLod( uSky, vec3( 0.0, -1.0, 0.0 ), uSkyLod ).rgb * uSkyPower : vec3( 0.0 );
+      gl_FragColor = vec4( known * ( uStrength * sum.rgb / max( sum.a, 1e-3 ) - granted - uPlainGround ), known * dot( granted, vec3( 0.2126, 0.7152, 0.0722 ) ) );
+    }`), { blending: THREE.CustomBlending, blendSrc: THREE.ConstantAlphaFactor, blendDst: THREE.OneMinusConstantAlphaFactor, blendAlpha: 1 });
+  private gather({ tuning, renderer, light }: GroundLightNow, layer: number, ease: number) {
+    const u = this.rays.uniforms, s = this.shine.uniforms;
+    u.uLit.value = this.lit.texture; u.uGround.value = this.seen.ground.texture; u.uMin.value.copy(this.grid.min); u.uAcross.value = tuning.across; u.uHigh.value = this.grid.min.y + layerHeight(layer, tuning.high); u.uStrength.value = tuning.strength;
+    u.uSky.value = s.uSky.value; u.uSkyLod.value = s.uSkyLod.value; u.uSkyPower.value = s.uSkyPower.value;
+    (u.uPlainGround.value as THREE.Color).copy(light.hemi.groundColor).multiplyScalar(light.hemi.intensity);
+    this.rays.blendAlpha = ease; const { autoClear } = renderer; renderer.autoClear = false;
+    try { this.fill(renderer, this.rays, this.grid.target, layer); } finally { renderer.autoClear = autoClear; }
+  }
+
+  dispose() {
+    if (this.over) return; this.over = true; this.forget(); groundLight.uGroundLight.value = null;
+    for (const s of [this.seen, this.next]) { s.colour.depthTexture?.dispose(); s.colour.dispose(); s.ground.dispose(); }
+    for (const t of [this.lit, this.roof, this.flat, this.wide, this.probe, this.grid.target, this.other.target]) t.dispose();
+    for (const m of [this.fromAbove, this.fromUnder, this.smooth, this.closed, this.together, this.carry, this.shine, this.rays]) m.dispose();
+    this.quad.geometry.dispose();
+  }
+}
+const toSun = new THREE.Vector3();
