@@ -37,6 +37,10 @@
 //!    [`SUPPORT`]. Its `world.json` must name this instance. The world's own `facts.json` and `world.json` are among
 //!    its stores (#7797), shipped when it is placed or reseeded: step 4 brings them back, and the support folder's are
 //!    used only when the bucket holds none, so an imported world needs nothing from the lost machine.
+//!    The rest of a world's support is among its stores too (#9580: `boot`, `entries/` and the others, shipped at the
+//!    world's start and when a release's move changes them): when the bucket holds the world's `boot`, the whole
+//!    support is the world's own and nothing is copied from `--from`. A world whose support never shipped (it has
+//!    not started on a build that ships it) gets `--from`'s as before.
 //!
 //! It claims nothing. **Who claims is decided by how the folder is started:** `worldd serve` with no store runs a drill
 //! copy that claims and ships nothing; with the store it takes the next epoch as any restart does
@@ -270,7 +274,20 @@ fn restore(args: &[String]) -> R<()> {
             r.name, r.files, r.bytes
         ));
     }
-    if let Some(f) = &from {
+    // #9580: the world's own support, when its stores shipped it (its `boot` is there): nothing is then taken from
+    // `--from`, which is a template's fork or a seed as the release makes it that day, not as the world was made.
+    let own: Vec<&str> = SUPPORT
+        .iter()
+        .chain(&SUPPORT_DIRS)
+        .copied()
+        .filter(|n| to.join(n).exists())
+        .collect();
+    if own.contains(&"boot") {
+        say(&format!(
+            "support: the world's own, from its stores ({}); none taken from --from",
+            own.join(", ")
+        ));
+    } else if let Some(f) = &from {
         copy_support(f, &to)?;
     } else {
         say(

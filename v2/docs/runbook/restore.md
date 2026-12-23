@@ -56,6 +56,16 @@ enough) and claims nothing:
    imported world it is a seed of the same facts on its build, given as `--instance` and `--support`. The world's own
    `facts.json` and `world.json` are among its stores (#7797), shipped by its shipper when it is placed or reseeded:
    step 4 brings them back from the bucket and the support folder's copies are used only when the bucket holds none.
+   **The rest of the support is the world's own too (#9580):** a world ships its `boot`, `entries/`, kinds texts,
+   moves, bodies, stock and `hatches/` with its stores, at its first start on a build that does and whenever a
+   release's move changes them. When the bucket holds its `boot`, the restore takes the whole support from the bucket
+   and nothing from `--from`, so it no longer depends on the template as the catalogue holds it that day (each release
+   makes `empty` and `pond-village` again with its own kinds). A world that has not yet started on such a build still
+   gets the template's fork; the wrapper then checks what the world's start checks (the fork's `boot` names the
+   world's facts and its header's kinds) and refuses, leaving nothing, when the template has changed since the world
+   was made. The way back for such a world is the template as its release made it: `--templates <folder>` holding it
+   (a kept copy, or one made again by that release's `worldd seed` and `publish-template` from that commit's
+   `worlds/templates/<name>/` and `content/kinds`), with that release's `--worldd`.
    So an imported world (Eden) needs nothing from the lost machine: run `ops world-restore <instance> --to <scratch>`
    once with no `--from` to get its `facts.json` from the bucket, seed those facts on its build as the release's
    reseed does (`worldd seed --facts <scratch>/facts.json ...`) for the support, and restore with it.
