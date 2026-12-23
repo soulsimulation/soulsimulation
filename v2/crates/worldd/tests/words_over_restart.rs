@@ -15,6 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::channel;
@@ -50,6 +51,28 @@ impl Drop for Served {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+/// The world's checkpoints on the disk, by name.
+fn checkpoints(dir: &Path) -> BTreeSet<String> {
+    let names = std::fs::read_dir(dir).unwrap().map(Result::unwrap);
+    names
+        .map(|f| f.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with("ckpt-"))
+        .collect()
+}
+
+/// Stops the world as its unit does: by SIGTERM, and waits for its end. `every`: with no checkpoint due, it writes none.
+fn stop(mut world: Served, dir: &Path, every: &str) {
+    let before = checkpoints(dir);
+    let pid = libc::pid_t::try_from(world.child.id()).unwrap();
+    // SAFETY: a signal to this test's own child, which is not waited for yet, so its id is still its own.
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+    let ended = world.child.wait().unwrap();
+    assert_eq!(ended.signal(), Some(libc::SIGTERM), "it ends by the signal");
+    if every == FAR {
+        assert_eq!(checkpoints(dir), before, "a stop writes no checkpoint");
     }
 }
 
@@ -318,9 +341,9 @@ enum Restart {
     GatewayKilled,
     /// The world, ended at once; the gateway stays.
     World,
-    /// A release: the world, then the gateway.
+    /// A release: the world is stopped and started, then the gateway (`release.sh move`).
     Both,
-    /// The world while no gateway runs.
+    /// The other order: the gateway is stopped, the world stopped and started, and only then a gateway starts.
     WorldBehind,
     /// The world, ended at once and started from an older copy of itself: what was said since is no part of it.
     WorldBack,
@@ -460,8 +483,9 @@ fn burst(tag: &str, what: Restart, every: &str, whole: bool) {
             tell("the world listens");
         }
         Restart::Both => {
-            tell("the world is killed");
-            world_again(&mut world);
+            tell("the world is stopped");
+            stop(world.take().unwrap(), &dir, every);
+            world = Some(serve(&dir, &socket, every));
             tell("the world listens");
             std::thread::sleep(second);
             tell("the gateway stops");
@@ -474,8 +498,9 @@ fn burst(tag: &str, what: Restart, every: &str, whole: bool) {
             end_gate(&mut gate);
             tell("the gateway is gone");
             std::thread::sleep(second);
-            tell("the world is killed");
-            world_again(&mut world);
+            tell("the world is stopped");
+            stop(world.take().unwrap(), &dir, every);
+            world = Some(serve(&dir, &socket, every));
             tell("the world listens");
             gate = Some(Gate::start(&d, &socket, grant, &token));
             tell("a gateway starts");
@@ -563,7 +588,7 @@ fn burst(tag: &str, what: Restart, every: &str, whole: bool) {
     let _ = std::fs::remove_dir_all(&sockets);
 }
 
-/// No checkpoint falls in a run this short.
+/// A checkpoint each 8 MiB of log, as a world is served (`serve::EVERY`): none falls in a run this short.
 const FAR: &str = "8388608";
 /// A checkpoint every few entries: the last one stands just before the world's end.
 const CLOSE: &str = "2048";
