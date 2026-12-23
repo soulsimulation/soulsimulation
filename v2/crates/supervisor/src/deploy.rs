@@ -1244,14 +1244,15 @@ fn copy_support(state: &Path, scratch: &Path, entries: &Path) -> Result<(), Stri
     Ok(())
 }
 
-/// The room a rehearsal leaves on the disk beside its copy: the mark under which a world says `disk.low` (`worldd`'s
-/// `DISK_LOW_BYTES`), since the worlds served beside it, and the build on the copy, write there meanwhile.
+/// The room a rehearsal leaves beside its copy on the world's own disk: the mark under which a world says `disk.low`
+/// (`worldd`'s `DISK_LOW_BYTES`), since the worlds served there, and the build on the copy, write there meanwhile.
 pub const ROOM_LEFT: u64 = 1 << 30;
 
 /// Refuses `no-room`, before anything is copied, when the disk under `scratch` does not hold a copy of the world's
-/// folder `state` and [`ROOM_LEFT`]: a copy that filled it would leave no world there room to write. The log counts by
-/// what it holds on the disk (nothing in a compacted one's hole), which its copy never passes. A disk whose room
-/// cannot be read refuses nothing.
+/// folder `state` and, where that is the world's own disk, [`ROOM_LEFT`]: a copy that filled it would leave no world
+/// there room to write. On another disk (`worldd entries take`'s temporary folder, which may be a small one in memory)
+/// the copy alone has to fit. The log counts by what it holds on the disk (nothing in a compacted one's hole), which
+/// its copy never passes. A disk whose room cannot be read refuses nothing.
 fn room_for(state: &Path, scratch: &Path, entries: &Path) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt as _;
     fn bytes(p: &Path) -> u64 {
@@ -1272,11 +1273,17 @@ fn room_for(state: &Path, scratch: &Path, entries: &Path) -> Result<(), String> 
         return Ok(());
     };
     let free = s.f_bavail.saturating_mul(s.f_frsize);
-    if free >= copy.saturating_add(ROOM_LEFT) {
+    let disk = |p: &Path| std::fs::metadata(p).map(|m| m.dev()).ok();
+    let left = match disk(state) == disk(scratch) {
+        true => ROOM_LEFT,
+        false => 0,
+    };
+    if free >= copy.saturating_add(left) {
         return Ok(());
     }
     Err(format!(
-        "no-room: {copy} bytes to copy and {ROOM_LEFT} to leave free, {free} free on the disk: nothing was copied"
+        "no-room: {copy} bytes to copy to {} and {left} to leave free there, {free} free: nothing was copied",
+        scratch.display()
     ))
 }
 
@@ -1644,6 +1651,26 @@ impl Default for Back<'_> {
     }
 }
 
+/// The last three lines the build started on the copy in `scratch` wrote (`worldd.err`), as one; empty for none.
+fn last_said(scratch: &Path) -> String {
+    let said = std::fs::read(scratch.join("worldd.err")).unwrap_or_default();
+    let said = String::from_utf8_lossy(&said);
+    let last: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).collect();
+    last[last.len().saturating_sub(3)..].join(" / ")
+}
+
+/// A rehearsal's refusal `why`, with the last the build said on its copy in `scratch`: the copy goes with the next
+/// rehearsal there, in a release the next world's. One not named `rehearsal.` came before the copy, or is the probe's
+/// own.
+pub fn with_last_said(why: String, scratch: &Path) -> String {
+    match last_said(scratch) {
+        said if why.starts_with("rehearsal.") && !said.is_empty() => {
+            format!("{why} (the copy said: {said})")
+        }
+        _ => why,
+    }
+}
+
 /// The kinds a build's start named as left out, each with its reason, from what it wrote (`worldd.err`).
 pub fn left_out_said(said: &str) -> BTreeMap<String, String> {
     said.lines()
@@ -1764,11 +1791,10 @@ pub fn left_out(
     drop(child);
     let said = std::fs::read_to_string(&err).unwrap_or_default();
     if served.is_none() {
-        let last: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).collect();
         return Err(unasked(format!(
             "the build did not serve the scratch copy within {} s (it said: {})",
             within.as_secs(),
-            last[last.len().saturating_sub(3)..].join(" / ")
+            last_said(scratch)
         )));
     }
     Ok(left_out_said(&said))
@@ -1998,7 +2024,8 @@ impl Deploy<'_> {
     /// The rehearsal alone (`deploy --rehearse-only`): `new` on a scratch copy of the world, as [`Deploy::run`]
     /// begins. It reads neither the store nor the pin, restarts nothing and writes only under `rehearsals/`. The copy
     /// of a build that passed is removed, and one that was never whole; a refused build's stays for whoever looks into
-    /// it, until that build is rehearsed again.
+    /// it, until that build is rehearsed again, in a release on the next world: so the refusal ends with the last the
+    /// build said there ([`with_last_said`]).
     pub fn rehearse(&self, new: &[u8], probe: &mut Probe) -> Result<Rehearsal, String> {
         // Short, so its socket's path fits (104 bytes on macOS): one rehearsal of a build at a time on a machine.
         let scratch = self.root.join("rehearsals").join(&to_hex(new)[..16]);
@@ -2009,7 +2036,8 @@ impl Deploy<'_> {
             self.window,
             &self.canary,
             probe,
-        );
+        )
+        .map_err(|why| with_last_said(why, &scratch));
         if r.as_ref()
             .err()
             .is_none_or(|why| why.starts_with("rehearsal.scratch"))
@@ -3306,10 +3334,50 @@ mod tests {
         assert_eq!(std::fs::read_dir(&r.scratch).unwrap().count(), 0, "{why}");
         std::fs::remove_file(state.join("library")).unwrap();
         // A refused build's copy stays.
-        std::fs::write(&build, "#!/bin/sh\nexit 1\n").unwrap();
+        std::fs::write(
+            &build,
+            "#!/bin/sh\nprintf 'a\\nb\\n\\nc\\nd\\n' >&2\nexit 1\n",
+        )
+        .unwrap();
         let why = d.rehearse(&new, &mut Probe::Ask(0)).unwrap_err();
         assert!(why.starts_with("rehearsal.no-start"), "{why}");
+        assert!(why.ends_with(" (the copy said: b / c / d)"), "{why}");
         assert!(r.scratch.join("entries/a.json").exists(), "{why}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #9726: a copy on the world's own disk leaves [`ROOM_LEFT`] free there. On another one, as `worldd entries take`'s
+    /// temporary folder may be, the copy alone has to fit: on a small disk in memory that room is never there.
+    #[test]
+    fn i9726_a_copy_on_another_disk_than_the_worlds_only_has_to_fit() {
+        use std::os::unix::fs::MetadataExt as _;
+        let own = format!("room-{}", std::process::id());
+        let root = std::env::temp_dir().join(&own);
+        let _ = std::fs::remove_dir_all(&root);
+        let (state, here) = (root.join("w"), root.join("copy"));
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(&here).unwrap();
+        // A world (one hole) for which the disk under `scratch` has room, with half of `ROOM_LEFT` beside it at most.
+        let room = |scratch: &Path| {
+            let s = rustix::fs::statvfs(scratch).unwrap();
+            let free = s.f_bavail * s.f_frsize;
+            let hole = std::fs::File::create(state.join("library")).unwrap();
+            hole.set_len(free - (free / 2).min(ROOM_LEFT / 2)).unwrap();
+            room_for(&state, scratch, &state.join("entries"))
+        };
+        let why = room(&here).unwrap_err();
+        let at = format!("to {} and {ROOM_LEFT} to leave free", here.display());
+        assert!(why.starts_with("no-room: ") && why.contains(&at), "{why}");
+        // Linux's disk in memory, where there is one.
+        let disk = |p: &Path| std::fs::metadata(p).map(|m| m.dev()).ok();
+        let memory = Path::new("/dev/shm");
+        if disk(memory).is_some_and(|d| Some(d) != disk(&state)) {
+            let there = memory.join(&own);
+            std::fs::create_dir_all(&there).unwrap();
+            let fits = room(&there);
+            let _ = std::fs::remove_dir_all(&there);
+            assert_eq!(fits, Ok(()));
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

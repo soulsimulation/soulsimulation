@@ -1974,7 +1974,8 @@ test('the release log: every command `remote` runs prints no world, folder, host
     '[ "$1" != archived ] || { echo active; exit 0; }',
     'echo "$1: pinned in $WORLDS_ROOT/worlds/$1, asked at 10.1.2.3:7411, [fe80::12]:7411 and node-7.example.net:7412 or box.lan"',
     'echo "$1 answered on localhost:7413, port 7414, /srv/other/$1.sock" >&2',
-    `case $1 in b*|c*) echo 'NotDeployed { why: "rehearsal.no-start: x" }'; exit 1 ;; esac`,
+    // with the last a refused copy said (#9726): a thing's id and a folder
+    `case $1 in b*|c*) echo "NotDeployed { why: \\"rehearsal.no-start: x (the copy said: worldd: ${'f'.repeat(32)}:4 stays / worldd serve: $WORLDS_ROOT/rehearsals/1/log: y)\\" }"; exit 1 ;; esac`,
     'echo Kept',
   ].join('\n'));
   // ssh: its own words (an address) on stderr, then the command as the machine's shell runs it
@@ -1991,6 +1992,7 @@ test('the release log: every command `remote` runs prints no world, folder, host
   clean(moved, 'move');
   assert.match(moved.stdout, /^move: aaaaaaaaaaaa: worldd 1220111111111111…, canary \[world\], then 6 worlds in all$/m);
   assert.match(moved.stdout, /^move: \[world\] keeps its build: its rehearsal failed; the other worlds move/m);
+  assert.match(moved.stdout, /\(the copy said: worldd: \[id\]:4 stays \/ worldd serve: log: y\)/);
   assert.match(moved.stdout, /^refused: release\.deploy-failed: \[2 worlds\] kept their build \(refused before their pin, each named above\); every other world moved$/m);
   assert.match(moved.stdout, /release-log\.txt on the machine$/m);
   // The names, for whoever is on the machine.
