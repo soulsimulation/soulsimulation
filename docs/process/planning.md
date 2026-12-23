@@ -30,11 +30,26 @@ A contributor may report a problem or try an idea in an isolated copy. Use the m
 evidence. Keep raw transcripts local by default and separate permission to inspect a session from
 permission to share a report, spend compute or publish through an owner's account. A report can end
 with a private note. Treat a suspected intent as an inference and attach the observable steps.
-For shared work, find an existing issue, check current behavior and identify the adoption decision.
+For shared work, use the client guide where available or follow [the contributor instructions](../../CONTRIBUTING.md).
+Find an existing need, check for duplicates and ongoing work, confirm current behavior and claim the issue
+before editing. Reproduce the case on a disposable copy. Test the change and publish only the permitted
+evidence with the patch. Record what another contributor tried and who decides adoption.
 Keep personal preferences local and let worlds choose compatible contributions. A shared meaning needs
 its consumers, compatibility and a second use checked. Follow [CONTRIBUTING.md](../../CONTRIBUTING.md)
 and the same review, proof and merge rules for outside submissions. The project owner decides adoption.
 After release, invite a fresh attempt at the original experience.
+
+## Keeping the plan current
+
+Give each open task in the plan one primary tracker. Link related tasks across areas. Keep independently
+owned projects visible with their own boundary so the same work is never assigned twice. Update the
+issue, tracker, milestone and operational record together when ownership, prerequisites or holds change.
+A closed dependency clears only that dependency. Preserve the reason for a closure and any work still
+waiting on the owner. A technical test, a deployed change and a first-hand observation answer different questions.
+
+At handoff compare the tracker lists with open issues in both repositories and look for stale next steps,
+duplicates, missing work and efforts already at their ceiling. Resolve differences against current evidence.
+Keep longer-term questions in the [roadmap](../design/roadmap.md) until the owner decides to investigate them.
 
 ## A small ready queue
 

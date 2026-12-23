@@ -38,8 +38,11 @@ worker. Old waves, comments and unchecked boxes alone do not authorize dispatch.
 
 ## The order of work
 
-Use the owner's priorities in #6385. Honor existing obligations, including the live
-[rack proof](https://github.com/soulsimulation/soulsimulation/issues/6499) when its prerequisites and
+Use the owner's priorities in #6385. Read the [roadmap](../design/roadmap.md) for the distinction
+between current engineering work and questions reserved for design review. First-use friction can
+change technical priorities. Scheduling a return study needs its own decision.
+
+Honor existing obligations, including the live [rack proof](https://github.com/soulsimulation/soulsimulation/issues/6499) when its prerequisites and
 approval hold. Keep its existing criteria. Newer journeys involving furniture, later gatherings or
 other structures have their own acceptance. Treat a failed safety invariant or a broken core path
 as urgent. Fix a red nightly the same day. When a blocker needs authority, continue independent
@@ -57,8 +60,8 @@ actual experiments, live seats and infrastructure before scheduling them.
   exclusions, dependencies, files, applicable contracts, expected proof, ceiling and stop condition.
   Record the claim. Use [planning and intake](planning.md) for external contributions.
 - There is no minimum lane count. Count implementation, preparation and independent reviews separately.
-  Use the current allocation and observed capacity. A pause can mean zero. On active rack work use
-  one to four lanes as useful within the overall cap. Reserve review capacity. Report a concrete
+  Use the current allocation and observed capacity. A pause can mean zero. Keep room for independent
+  work across priorities and reserve review capacity. Report a concrete
   dependency when additional workers would duplicate work.
 - Keep one writer per overlapping surface and one open integration change at a time on that chain.
   Prepare tests, scope or independent designs while a predecessor is in CI. Reconcile with the landed
