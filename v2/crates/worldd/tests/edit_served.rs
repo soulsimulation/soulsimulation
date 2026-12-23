@@ -493,35 +493,54 @@ fn serve_args(
         .stderr(Stdio::piped())
         .spawn_world()
         .expect("worldd serve starts");
-    let (tx, lines) = channel();
     let out = child.stdout.take().expect("stdout");
     let err = child.stderr.take().expect("stderr");
-    for pipe in [Box::new(out) as Box<dyn Read + Send>, Box::new(err)] {
-        let tx = tx.clone();
-        std::thread::spawn(move || {
-            for l in BufReader::new(pipe).lines().map_while(Result::ok) {
-                // #6502: each turn's farthest hand from its feet as it begins, measured.
-                if l.contains("farthest hand from its feet") {
-                    println!("served: {l}");
-                }
-                // `SERVED_ECHO=1` shows everything the served world prints (with `--nocapture`), to read a failure.
-                // A stream that stops, or is held back, while the world goes on is always shown (#9104): a wait on it
-                // says nothing of why.
-                // #8511: each part moved with no clear way, as the world says it.
-                if l.starts_with("worldd: no clear way") {
-                    println!("served: {l}");
-                }
-                if l.starts_with("worldd: k18d-edit-stage ")
-                    || l.starts_with("worldd: the public stream ")
-                    || std::env::var_os("SERVED_ECHO").is_some()
-                {
-                    eprintln!("{l}");
-                }
-                let _ = tx.send(l);
-            }
-        });
-    }
+    let lines = world_child::lines(out, err, |l| {
+        // #6502: each turn's farthest hand from its feet as it begins, measured.
+        if l.contains("farthest hand from its feet") {
+            println!("served: {l}");
+        }
+        // `SERVED_ECHO=1` shows everything the served world prints (with `--nocapture`), to read a failure.
+        // A stream that stops, or is held back, while the world goes on is always shown (#9104): a wait on it
+        // says nothing of why.
+        // #8511: each part moved with no clear way, as the world says it.
+        if l.starts_with("worldd: no clear way") {
+            println!("served: {l}");
+        }
+        if l.starts_with("worldd: k18d-edit-stage ")
+            || l.starts_with("worldd: the public stream ")
+            || std::env::var_os("SERVED_ECHO").is_some()
+        {
+            eprintln!("{l}");
+        }
+    });
     Served { child, lines }
+}
+
+/// #9548: what a program says on stderr before a line of stdout is read before it, each time.
+#[test]
+fn a_served_worlds_lines_are_read_in_the_order_it_wrote_them() {
+    let each = "i=0; while [ $i -lt 500 ]; do echo \"err $i\" >&2; echo \"out $i\"; i=$((i+1)); done; printf end";
+    let mut child = Command::new("sh")
+        .args(["-c", each])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn_world()
+        .expect("a shell");
+    let (out, err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let said: Vec<String> = world_child::lines(out, err, |_| {}).iter().collect();
+    child.wait().unwrap();
+    assert_eq!(said.len(), 1001);
+    assert_eq!(said[1000], "end");
+    let at = |l: String| said.iter().position(|s| *s == l).expect("the line is read");
+    let late: Vec<i32> = (0..500)
+        .filter(|i| at(format!("err {i}")) > at(format!("out {i}")))
+        .collect();
+    assert_eq!(
+        late,
+        Vec::<i32>::new(),
+        "told after the line that followed them"
+    );
 }
 
 fn int(v: i64) -> Value {
