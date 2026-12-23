@@ -1556,8 +1556,20 @@ pub fn schemas(build: &Path) -> Result<Schemas, String> {
         .arg("schemas")
         .output()
         .map_err(|e| format!("rollback.schemas-unknown: {e}"))?;
+    let s = schemas_said(&String::from_utf8_lossy(&out.stdout));
+    if !out.status.success() || s.reads.is_empty() {
+        return Err(format!(
+            "rollback.schemas-unknown: {} did not name the schemas it reads",
+            build.display()
+        ));
+    }
+    Ok(s)
+}
+
+/// What a build says in `text`, its answer to `worldd schemas`.
+pub fn schemas_said(text: &str) -> Schemas {
     let mut s = Schemas::default();
-    for line in String::from_utf8_lossy(&out.stdout).lines() {
+    for line in text.lines() {
         match line.split_once(' ') {
             Some(("reads", h)) => s.reads.insert(h.trim().to_owned()),
             Some(("writes", h)) => s.writes.insert(h.trim().to_owned()),
@@ -1581,13 +1593,7 @@ pub fn schemas(build: &Path) -> Result<Schemas, String> {
             kept.extend(FIRST_KEPT.map(String::from));
         }
     }
-    if !out.status.success() || s.reads.is_empty() {
-        return Err(format!(
-            "rollback.schemas-unknown: {} did not name the schemas it reads",
-            build.display()
-        ));
-    }
-    Ok(s)
+    s
 }
 
 /// Whether the world may go back to `old` after `new` ran: always when `new` wrote nothing, else only when `old`
@@ -2531,7 +2537,7 @@ mod tests {
                 Some("canary.exited: stand-in".into())
             }
         }
-        let root = std::env::temp_dir().join(format!("rb-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("rf-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let world = World {
             lineage: [7; 16],
@@ -2677,40 +2683,17 @@ mod tests {
     /// seed's, its log's and its cut's. A build that names none reads the first of each.
     #[test]
     fn a_rollback_to_a_build_that_cannot_read_what_the_new_one_keeps_is_refused_by_name() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("kept-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let build = |name: &str, kept: &str| {
-            let path = dir.join(name);
-            let text = format!("#!/bin/sh\nprintf 'reads s\\nwrites s\\n{kept}'\n");
-            std::fs::write(&path, text).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-            super::schemas(&path).unwrap()
-        };
-        let silent = build("silent", "");
-        let every: Vec<String> = FIRST_KEPT
-            .iter()
-            .map(|k| format!("kept-reads {k}\\nkept-writes {k}\\n"))
-            .collect();
-        let first = build("first", &every.concat());
+        let says = |kept: &str| schemas_said(&format!("reads s\nwrites s\n{kept}"));
+        let line = |k: &str| format!("kept-reads {k}\nkept-writes {k}\n");
+        let every = FIRST_KEPT.map(line).concat();
+        let (silent, first) = (says(""), says(&every));
         assert_eq!(silent, first);
-        let second = build(
-            "second",
-            &format!(
-                "{}kept-reads checkpoint 2\\nkept-writes checkpoint 2\\n",
-                every.concat()
-            ),
-        );
-        for old in [&silent, &first] {
-            let e = rollback_check(old, &second, true).unwrap_err();
-            assert!(
-                e.starts_with("rollback.kept-unread") && e.contains("checkpoint 2"),
-                "{e}"
-            );
-            assert_eq!(rollback_check(old, &second, false), Ok(()));
-            assert_eq!(rollback_check(&second, old, true), Ok(()));
-        }
-        let _ = std::fs::remove_dir_all(&dir);
+        let second = says(&(every + &line("checkpoint 2")));
+        let e = rollback_check(&first, &second, true).unwrap_err();
+        assert!(e.starts_with("rollback.kept-unread"), "{e}");
+        assert!(e.contains("[\"checkpoint 2\"]"), "{e}");
+        assert_eq!(rollback_check(&first, &second, false), Ok(()));
+        assert_eq!(rollback_check(&second, &first, true), Ok(()));
     }
 
     #[test]
