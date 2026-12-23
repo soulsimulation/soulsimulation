@@ -26,6 +26,11 @@
 //!   from a Soul's hands: taking it moved it. A refusal changes nothing, neither the world nor the history. The hash
 //!   counts a field holding the value that reads as unset (the values above) as absent ([`settled`]), so an unset
 //!   value an undo left where the field was absent before is never a later change: undo, undo again, redo, redo.
+//! - **The sky changes by itself (#9771).** The timers of the light, the day and the weather write on the world's root,
+//!   where a creator's claims, zones and arrival point are too. What they wrote is no change to such an edit. An edit
+//!   that set the weather does compare it. A creator's weather ends by itself, though, and the timer writes only then:
+//!   an undo after that takes back whatever else the edit did, leaves the weather of now, and says so
+//!   ([`Reversed::weather_stays`]), so the edits before it can still be undone.
 //! - **Builds.** A build is a label and step names on batches ([`Step`]). Rewinding to a step undoes the batches after
 //!   it, newest first, and stops at the first refusal. A step here is a name on a batch, not K5's checkpoint.
 //! - **Named.** Each effect of an undo carries the named event `souls:undone`, a redo's `souls:redone`, naming all its
@@ -54,6 +59,7 @@ use replica::encode::{Name, Value, encode};
 use replica::hash::node_hash_without;
 use replica::ids::{Hash, Id};
 use replica::pose::{Frame, Pose};
+use replica::sky;
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::world_model::{Audience, End, plain};
@@ -98,6 +104,8 @@ struct Batch {
     first: u64,
     /// The touched nodes' content hashes after it (none for a node it removed).
     after: BTreeMap<Id, Option<Hash>>,
+    /// The sky's facts after it, of each timer whose facts it set itself, with that timer's place in [`SKY`].
+    sky: Vec<(usize, BTreeMap<u64, Value>)>,
     /// The changes that reverse it, or why there are none.
     inverse: Result<Vec<Write>, Refused>,
     step: Option<Step>,
@@ -391,7 +399,8 @@ fn subtree(tree: &Tree, id: Id) -> Vec<Id> {
 /// A node's content hash for the conflict check: [`node_hash_without`] the fields holding the value that reads as
 /// unset (`replica::edit::claims::neutral`, a part's origin laid back, and on the world's root
 /// `replica::sky::unset_on_world`), so such a field and its absence are the same state, and what the world alone writes
-/// after a change: an assembly's facts (E209), and what it says of a load left held (#9464) or in the air (#9493).
+/// after a change: an assembly's facts (E209), what it says of a load left held (#9464) or in the air (#9493), and on
+/// its root the sky's facts, which its timers write (#9771; those an edit set itself are compared apart, [`Batch::sky`]).
 fn settled(tree: &Tree, id: Id) -> Option<Hash> {
     use crate::activity::carry;
     // The world's root is the node with no parent, as `inverse` takes it.
@@ -415,7 +424,52 @@ fn settled(tree: &Tree, id: Id) -> Option<Hash> {
             || no_origin(k, v)
             || replica::edit::claims::neutral(k).as_ref() == Some(v)
             || (root && replica::sky::unset_on_world(k).as_ref() == Some(v))
+            || (root && SKY.iter().any(|facts| facts.contains(&k)))
     })
+}
+
+/// What the timer of the light, of the day and of the weather each write on the world's root. A creator sets the
+/// weather's too (`crate::edit::weather`).
+const SKY: [std::ops::RangeInclusive<u64>; 3] = [
+    sky::F_LIGHT..=sky::F_LIGHT_NEXT,
+    sky::F_DATE..=sky::F_DAY_NEXT,
+    sky::F_WEATHER..=sky::F_WEATHER_NEXT,
+];
+const WEATHER: usize = 2;
+
+/// The value `write` sets a field of the world's root to, when it is a field `wanted`.
+fn sets_on_root<'a>(
+    tree: &Tree,
+    write: &'a Write,
+    wanted: &dyn Fn(u64) -> bool,
+) -> Option<&'a Value> {
+    match &write.change {
+        Change::Set {
+            node, field, to, ..
+        } if wanted(*field) && tree.handle(*node) == Some(tree.root()) => Some(to),
+        _ => None,
+    }
+}
+
+/// The sky's facts of the timer `which` ([`SKY`]) as they stand.
+fn sky_on(tree: &Tree, which: usize) -> BTreeMap<u64, Value> {
+    tree.node(tree.root())
+        .into_iter()
+        .flat_map(|n| n.fields().range(SKY[which].clone()))
+        .map(|(k, v)| (*k, v.clone()))
+        .collect()
+}
+
+/// Whether a creator's weather holds at `at`: as the world stands, and once `writes` are written. While one holds, the
+/// timer leaves the weather alone (`crate::daylight`).
+fn creators_weather(tree: &Tree, writes: &[Write], at: Micros) -> (bool, bool) {
+    let holds = |until: &Value| sky::as_int(until).is_some_and(|u| u > at);
+    let now = tree.node(tree.root());
+    let now = now.and_then(|n| n.fields().get(&sky::F_WEATHER_UNTIL));
+    let then = writes
+        .iter()
+        .find_map(|w| sets_on_root(tree, w, &|k| k == sky::F_WEATHER_UNTIL));
+    (now.is_some_and(holds), then.or(now).is_some_and(holds))
 }
 
 fn no_inverse<T>(detail: impl Into<String>) -> Result<T, Refused> {
@@ -698,6 +752,9 @@ pub struct Reversed {
     pub part: Arc<Part>,
     /// The sequence of the reversed batch's first effect, which the part's cause names.
     pub reverses: u64,
+    /// The batch set the weather, a creator's weather has ended by itself since, and the weather of now was left (the
+    /// module's notes).
+    pub weather_stays: bool,
 }
 
 /// What a rewind did: the parts it wrote, newest batch's undo first, and the refusal it stopped at, if any.
@@ -838,7 +895,7 @@ impl History {
                 detail: "no batch to undo".to_owned(),
             })?
         };
-        let writes = Self::admit(b, live, world, actor)?;
+        let (writes, _) = Self::admit(b, live, world, actor, at)?;
         Ok(effects(
             &writes,
             live.version(),
@@ -974,7 +1031,7 @@ impl History {
         rule: Rule<'_>,
         event: &str,
     ) -> Result<(Reversed, Batch), Refused> {
-        let writes = Self::admit(b, live, world, actor)?;
+        let (writes, weather_stays) = Self::admit(b, live, world, actor, at)?;
         let tree = live.tree();
         let cause = Cause::Effect(b.first);
         let list = effects(&writes, live.version(), at, cause, actor, Some(event));
@@ -991,18 +1048,21 @@ impl History {
             Reversed {
                 part,
                 reverses: b.first,
+                weather_stays,
             },
             next,
         ))
     }
 
-    /// G1's gate and the conflict check for writing `b`'s inverse on `live`: its writes, or why not.
+    /// G1's gate and the conflict check for writing `b`'s inverse on `live` at `at`: its writes and whether they leave
+    /// the weather as it is ([`Reversed::weather_stays`]), or why not.
     fn admit(
         b: &Batch,
         live: &Replica,
         world: &World,
         actor: Actor,
-    ) -> Result<Vec<Write>, Refused> {
+        at: Micros,
+    ) -> Result<(Vec<Write>, bool), Refused> {
         if actor != Actor::Creator(world.creator) {
             return Err(Refused {
                 op: None,
@@ -1010,7 +1070,7 @@ impl History {
                 detail: "only the world's creator edits it".to_owned(),
             });
         }
-        let writes = b.inverse.clone()?;
+        let mut writes = b.inverse.clone()?;
         if writes.len() > NODES_MOST {
             return Err(Refused {
                 op: None,
@@ -1023,6 +1083,23 @@ impl History {
             let Some(was) = was else { continue };
             if settled(tree, *id).as_ref() != Some(was) {
                 return conflict(format!("{id:?} changed since batch {}", b.first));
+            }
+        }
+        let mut weather_stays = false;
+        for (which, was) in &b.sky {
+            if sky_on(tree, *which) == *was {
+                continue;
+            }
+            // The end of a creator's weather is no timer's to write, so the check above found it as the batch left it:
+            // when no creator's weather holds, only the timer has changed the weather since.
+            let (holds, then) = creators_weather(tree, &writes, at);
+            if *which != WEATHER || holds {
+                return conflict(format!("the sky was changed since batch {}", b.first));
+            }
+            // A creator's weather with time left comes back whole; one that is past, or the world's own of then, does not.
+            if !then {
+                writes.retain(|w| sets_on_root(tree, w, &|k| SKY[WEATHER].contains(&k)).is_none());
+                weather_stays = true;
             }
         }
         for w in &writes {
@@ -1044,7 +1121,7 @@ impl History {
             })
             .collect();
         replica::edit::in_use_on(tree, &removed)?;
-        Ok(writes)
+        Ok((writes, weather_stays))
     }
 
     /// The history's record of a committed part.
@@ -1085,6 +1162,14 @@ impl History {
             .into_iter()
             .map(|id| (id, settled(tree, id)))
             .collect();
+        let sky = (0..SKY.len())
+            .filter(|which| {
+                let of = |k| SKY[*which].contains(&k);
+                let mut writes = inverse.iter().flatten();
+                writes.any(|w| sets_on_root(tree, w, &of).is_some())
+            })
+            .map(|which| (which, sky_on(tree, which)))
+            .collect();
         let kept = inverse.as_ref().map_or(0, |w| {
             effects(w, 0, 0, Cause::World, Actor::World, None)
                 .iter()
@@ -1098,6 +1183,7 @@ impl History {
                 .first()
                 .map_or(nothing, |e| e.envelope.sequence),
             after,
+            sky,
             inverse,
             step,
             kept: kept + told.size,
