@@ -264,7 +264,12 @@ pub(super) fn ask(
     let to = events.clone();
     let spawned = thread::Builder::new().name("owed-map".into()).spawn(move || {
         let map = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &snapshot.map {
-            Some(source) => prepare(&town, &ask, souls, source, &snapshot),
+            Some(source) => {
+                let t0 = std::time::Instant::now();
+                let r = prepare(&town, &ask, souls, source, &snapshot);
+                eprintln!("OWED prepare_us={} ok={} {load:?}", t0.elapsed().as_micros(), r.is_ok());
+                r
+            }
             None => Err(NoMap::stale("no walkers' map to add the load to")),
         }));
         let failed = |_| Err(NoMap::stale("preparing the map panicked"));
@@ -305,6 +310,7 @@ impl Clock {
                         waits: None,
                         said: BTreeSet::new(),
                     };
+                    eprintln!("OWED let go at {now} {node:?}");
                     self.owed.loads.insert(*node, owed);
                 }
                 _ => {}
@@ -386,7 +392,9 @@ impl Clock {
         for mut back in backs {
             let load = back.load;
             let owed = self.owed.loads.get(&load).map(|o| o.lies) == Some(back.lies);
+            let t0 = std::time::Instant::now();
             let done = owed.then(|| self.owed_map(load, &mut back.map));
+            eprintln!("OWED clock_us={} at {now} done={:?} {load:?}", t0.elapsed().as_micros(), done.as_ref().map(|d| d.is_ok()));
             // Whatever was not installed is dropped off the clock.
             if let Ok(pm) = &mut back.map {
                 kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));

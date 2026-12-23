@@ -197,6 +197,13 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 type R<T> = Result<T, Refusal>;
+fn owe_off() -> bool {
+    static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *OFF.get_or_init(|| std::env::var_os("OWE_OFF").is_some())
+}
+thread_local! {
+    static COST: std::cell::RefCell<(u64, Vec<(u64, u64)>)> = const { std::cell::RefCell::new((0, Vec::new())) };
+}
 
 /// The entries of `samples` (#3799), numbered from `first`: per body, its leave and its arrive at its new parent when
 /// its frame changed (the transfer named from the leave's own number, which a zone gives once), then its sample.
@@ -10930,6 +10937,25 @@ impl Clock {
     }
 
     fn tick(&mut self, n: i64, now: Micros) {
+        let t0 = std::time::Instant::now();
+        self.tick_in(n, now);
+        COST.with(|c| {
+            let mut c = c.borrow_mut();
+            let whole = t0.elapsed().as_nanos() as u64;
+            let own = std::mem::take(&mut c.0);
+            c.1.push((whole, own));
+            if c.1.len() == 200 {
+                let mut w: Vec<u64> = c.1.iter().map(|v| v.0).collect();
+                let mut o: Vec<u64> = c.1.iter().map(|v| v.1).collect();
+                w.sort_unstable();
+                o.sort_unstable();
+                eprintln!("COST tick_ns p50={} p99={} max={} own_ns p50={} p99={} max={}", w[100], w[198], w[199], o[100], o[198], o[199]);
+                c.1.clear();
+            }
+        });
+    }
+
+    fn tick_in(&mut self, n: i64, now: Micros) {
         let on = self.measures.is_some();
         let mark = || on.then(measures::steady_us);
         let mut at = [None; measures::NPHASES + 1];
@@ -11163,7 +11189,9 @@ impl Clock {
         self.left_put(now);
         self.helds(now);
         self.crews_parts(now);
-        self.owed_maps(now);
+        let t0 = std::time::Instant::now();
+        if !owe_off() { self.owed_maps(now); }
+        COST.with(|c| c.borrow_mut().0 += t0.elapsed().as_nanos() as u64);
         // #8385: the places of things this tick's commits moved, before a form or a move of this tick reads them.
         self.places_follow();
         self.start_forms(now);
@@ -11317,7 +11345,9 @@ impl Clock {
         // #8385: and of things the tick's later commits moved (a form's, a landing set down on the clock).
         self.places_follow();
         self.places_followed = 0;
-        self.owe_maps(now);
+        let t0 = std::time::Instant::now();
+        if !owe_off() { self.owe_maps(now); }
+        COST.with(|c| c.borrow_mut().0 += t0.elapsed().as_nanos() as u64);
         // 6. The frozen copy, for the checkers and readers.
         let parts = std::mem::take(&mut self.parts);
         if !parts.is_empty() {
@@ -14408,6 +14438,7 @@ fn edit_checker(
                         continue;
                     }
                     CheckJob::Owed(ask) => {
+                        let t0 = std::time::Instant::now();
                         // The snapshot first: the town then has every commit its map holds, and one more only makes
                         // the answer stale. Nothing is waited for here ([`owed_map::ask`]).
                         let snapshot = walkers.current();
@@ -14432,9 +14463,11 @@ fn edit_checker(
                             }
                         };
                         let souls = buildsafe::souls(&copy, &kinds);
+                        let load = ask.load;
                         if owed_map::ask(*ask, own, souls, snapshot, &events).is_err() {
                             break;
                         }
+                        eprintln!("OWED checker_us={} {load:?}", t0.elapsed().as_micros());
                         continue;
                     }
                     CheckJob::Reprepare(_) | CheckJob::Release(_) | CheckJob::PlaceClasses(_) => {
