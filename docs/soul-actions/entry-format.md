@@ -658,6 +658,11 @@ to place parts. The carry's `member_steps` defaults to `assembly`. A carry on op
 members' commands. A place's optional `approach_mdeg` selects the lay before a raise, independently of
 `turn_mdeg`. Omit it or use 0 for the usual lay. Use 180000 for the opposite lay of a front-back symmetric part.
 
+Such a build waits for its others as long as somebody is in it ([#10038](https://github.com/soulsimulation/soulsimulation/issues/10038)).
+One that nobody joined is gone after the time its kind states, 60 s for a carry. It ends when the last one in it leaves.
+A member whose client has been gone for two minutes is taken out by the world, so one who joined alone and went away
+leaves no build behind. A carry on open ground that has not started is gone after its kind's time, whoever is in it.
+
 **What a member reads while a build waits** ([#8717](https://github.com/soulsimulation/soulsimulation/issues/8717)). The
 build's activity node carries the reason in field 162. The event `souls:member-waiting` reports the reason
 when it changes, and every member of the activity is told it wherever it stands

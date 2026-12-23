@@ -616,15 +616,8 @@ impl Engine {
     /// The opt-in belongs to the hashed entry's state, never to an engine kind or role name.
     pub(crate) fn member_mode(&self, kind: &Name) -> Option<&str> {
         let name = plain(kind.as_str()).strip_suffix("_activity")?;
-        self.entries
-            .obj()?
-            .iter()
-            .find(|(k, _)| k == name)?
-            .1
-            .get("state")?
-            .get("member_steps")?
-            .get("default")?
-            .str()
+        let entries = self.entries.obj()?;
+        mode_of(&entries.iter().find(|(k, _)| k == name)?.1)
     }
 
     /// An activity whose members are given their moves starts once its joins fill it: existing admission decides
@@ -659,6 +652,21 @@ impl Engine {
             );
         }
     }
+}
+
+/// How an entry gives the members of its activity their steps, if it does.
+fn mode_of(entry: &Json) -> Option<&str> {
+    let steps = entry.get("state")?.get("member_steps")?;
+    steps.get("default")?.str()
+}
+
+/// The activity kinds, by plain name, whose members the world gives their work on an assembly (`member_steps` is
+/// `assembly`, [`Engine::member_mode`]).
+pub(super) fn worked_kinds(entries: &Json) -> BTreeSet<String> {
+    let all = entries.obj().unwrap_or(&[]).iter();
+    all.filter(|(_, e)| mode_of(e) == Some("assembly"))
+        .map(|(k, _)| format!("{k}_activity"))
+        .collect()
 }
 
 use replica::activity::Member;

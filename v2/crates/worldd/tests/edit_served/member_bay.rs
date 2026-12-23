@@ -230,6 +230,18 @@ pub(super) fn build(tag: &str, file: &str, hash: &str, n: usize, joints: usize) 
 }
 
 fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff: bool) {
+    run_build_joined(tag, file, hash, (n, joints), handoff, Duration::ZERO);
+}
+
+/// [`run_build`], the others joining `late` after the first (#10038).
+pub(super) fn run_build_joined(
+    tag: &str,
+    file: &str,
+    hash: &str,
+    (n, joints): (usize, usize),
+    handoff: bool,
+    late: Duration,
+) {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let kinds = root.join("content/kinds");
@@ -399,7 +411,10 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
     assert_eq!(got.kind, 1, "{got:?}");
     let parent = created_by(&w, &got.entries, "mars:carry_activity@");
     let mut hands = [0, 1, 2, 3].map(|i| Hand::new(&socket, &w, w.souls[i]));
-    for h in &mut hands {
+    for (i, h) in hands.iter_mut().enumerate() {
+        if i == 1 && !late.is_zero() {
+            pass(&w, late);
+        }
         h.send("activity:join", parent, BTreeMap::new());
     }
     let mut receipts = BTreeMap::new();
