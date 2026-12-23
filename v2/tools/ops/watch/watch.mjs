@@ -40,8 +40,9 @@
 // backup, its log or its history has been behind, or its store has given no answer, for KEPT_MS (15 min); it heals by
 // itself. Each reason has its own time: the world's own count, and only where it gives none (a start that waits for its
 // store, an older build) the time since the run that first saw it, begun again once a look has seen it well. `claim` at
-// once: another process holds the world's claim. `archive` at once: the thread that writes its history ended, for good,
-// and the log on the disk is never cut again. `backup setting` at once: a world that had a bucket has none; one that never
+// once: another process holds the world's claim. `archive` at once: the thread that writes its history ended for good (what
+// may pass it tries again by itself, `behind` meanwhile, #9833): the history does not fit together, or another process
+// holds the claim. The log on the disk is never cut again, and a restart meets the same bytes. `backup setting` at once: a world that had a bucket has none; one that never
 // had one has chosen so. When half of the machine's worlds or more say the same at once (two at least), the cause is not
 // one world's: one message for the machine (`backups on <instance>`, `claims`, `archives`, `backup settings`) and none for
 // each world. They are judged on the run's last look. "Recovered" is said only when a look has seen the good state itself:
@@ -393,13 +394,13 @@ export function copies(instName, looks, state, down, t) {
   const one = {
     backup: (x) => `backup: ${x.why}, for ${span(x.ms)}`,
     claim: (x) => `claim: another process holds the claim of ${who(x.w)}, so what this one writes is not in its backup`,
-    archive: (x) => `archive: the history of ${who(x.w)} is no longer written, and its log on the disk is no longer cut, until it is started again`,
+    archive: (x) => `archive: the history of ${who(x.w)} is no longer written, and its log on the disk is no longer cut. A restart may not mend it, and the world may not come up again: read archive.fault in its health.json first`,
     'backup setting': (x) => `backup: the setting of its bucket is gone, so nothing of ${who(x.w)} is copied off the machine any more; it was there until ${when(buckets[`${x.w.world} on ${instName}`])}`,
   };
   const sum = {
     backup: (r) => `backup: ${r.length} of ${judged} worlds are behind, the longest for ${span(Math.max(...r.map((x) => x.ms)))}; most of them: ${most(r.map((x) => x.why))}`,
     claim: (r) => `claim: another process holds the claims of ${r.length} of ${judged} worlds`,
-    archive: (r) => `archive: the history of ${r.length} of ${judged} worlds is no longer written, and their logs on the disk are no longer cut, until they are started again`,
+    archive: (r) => `archive: the history of ${r.length} of ${judged} worlds is no longer written, and their logs on the disk are no longer cut. A restart may not mend it, and a world may not come up again: read archive.fault in each health.json first`,
     'backup setting': (r) => `backup: the setting of the bucket is gone, so nothing of ${r.length} of ${judged} worlds is copied off the machine any more`,
   };
   for (const c of kinds) {

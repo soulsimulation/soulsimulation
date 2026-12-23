@@ -4125,6 +4125,21 @@ fn archiving(
     })
 }
 
+/// #9833: `open` for [`archiving`], asked each time but the first whether the world still holds its claim
+/// ([`Again::still_ours`]): the first comes right after the claim.
+fn asking<T>(
+    again: Again,
+    mut open: impl FnMut() -> Result<T, Refusal>,
+) -> impl FnMut() -> Result<T, Refusal> {
+    let mut tried = false;
+    move || {
+        if std::mem::replace(&mut tried, true) {
+            again.still_ours()?;
+        }
+        open()
+    }
+}
+
 /// #9833: the pauses before an archiver that ended begins anew ([`archiving`]), ms; the last repeats. Longer than those
 /// between tries of one store call: a world that is no fork makes its public history again from its first part each time.
 const ARCHIVE_ANEW_MS: [u64; 6] = [1_000, 5_000, 15_000, 60_000, 300_000, 900_000];
@@ -4773,13 +4788,7 @@ fn off_machine(
         archive_base = base.record;
         let (store, header, words) = (store.clone(), built.header.clone(), Arc::clone(&text));
         let claimed = Arc::clone(&claimed);
-        let mut tried = false;
-        let open = move || {
-            held(&claimed);
-            // The first try comes right after the claim.
-            if std::mem::replace(&mut tried, true) {
-                again.still_ours()?;
-            }
+        let mut opens = asking(again.clone(), move || {
             let mut a = Archiver::open_based_keeping(
                 again.clone(),
                 "",
@@ -4798,6 +4807,10 @@ fn off_machine(
             again.put("header", header.stored(), When::Absent)?;
             again.restore_public()?;
             Ok(a)
+        });
+        let open = move || {
+            held(&claimed);
+            opens()
         };
         let (tx, rx) = channel();
         let closed = Arc::new(std::sync::atomic::AtomicU64::new(archive_base));
@@ -4829,22 +4842,17 @@ fn off_machine(
         // ends the process by name, as before R17; what may pass is tried again ([`begins_anew`]), and once the archive
         // has been open no refusal of it ends the world (#9833).
         let (header, claimed) = (built.header.clone(), Arc::clone(&claimed));
-        let (mut tried, mut opened) = (false, false);
+        let mut opens = asking(again.clone(), move || {
+            again.put("header", header.stored(), When::Absent)?;
+            let a = Archiver::open(again.clone(), "", &header, zone, kind.clone())?
+                .keeping_fields(closed_kinds.clone(), kept.clone());
+            again.restore_public()?;
+            Ok(a)
+        });
+        let mut opened = false;
         let open = move || {
             held(&claimed);
-            let first = !std::mem::replace(&mut tried, true);
-            let a = (|| -> Result<Archiver<Again>, Refusal> {
-                // The first try comes right after the claim.
-                if !first {
-                    again.still_ours()?;
-                }
-                again.put("header", header.stored(), When::Absent)?;
-                let a = Archiver::open(again.clone(), "", &header, zone, kind.clone())?
-                    .keeping_fields(closed_kinds.clone(), kept.clone());
-                again.restore_public()?;
-                Ok(a)
-            })();
-            match a {
+            match opens() {
                 Err(e) if !opened && !begins_anew(&e) => refused_at_start(e),
                 a => {
                     opened |= a.is_ok();
@@ -7934,7 +7942,7 @@ mod tests {
             memory.list("").unwrap().into_iter().map(held).collect()
         }
 
-        /// The log's cut at record `n`, as the compactor writes it before it gives the bytes back.
+        /// The log cut at record `n` as the compactor cuts it: its writer gives the bytes back after its next sync.
         fn cut(&self, n: u64) {
             let mut reader = LogReader {
                 path: self.dir.join("log"),
@@ -7944,10 +7952,9 @@ mod tests {
             let at = reader.at.unwrap();
             assert_eq!(at.record, n);
             let cut = sim::log::compact::Cut { at, note: n };
-            let upto = self.log.durable_mark().at();
-            sim::log::compact::prepare(&self.dir.join("log"), cut, upto)
-                .unwrap()
-                .expect("a cut");
+            let durable = self.log.durable_mark();
+            let cut = sim::log::compact::prepare(&self.dir.join("log"), cut, durable.at());
+            durable.compact(cut.unwrap().expect("a cut"));
         }
 
         /// The archiver's part of the store `s` under `name`.
@@ -7992,14 +7999,16 @@ mod tests {
                 let (again, opens) = (again.clone(), Arc::clone(&opens));
                 let (base, header) = (self.base.clone(), self.header.clone());
                 let (root, kind) = (self.root, self.kind.clone());
-                move || {
-                    opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    BATCH_BYTES.set(4 << 10);
-                    again.still_ours()?;
+                let mut open = asking(again.clone(), move || {
                     let a = Self::opened(&base, &header, root, &kind, again.clone())?;
                     again.put("header", header.stored(), When::Absent)?;
                     again.restore_public()?;
                     Ok(a)
+                });
+                move || {
+                    opens.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    BATCH_BYTES.set(4 << 10);
+                    open()
                 }
             };
             let minter = replica::ids::Minter::new(Scope([7; 16]));
@@ -8237,6 +8246,46 @@ mod tests {
         ended.expect("the store is back");
         world.is_whole(&again, "after the store was away");
         let _ = std::fs::remove_dir_all(&world.dir);
+    }
+
+    /// #9833: a world that has run for long has a cut log. An archiver that begins anew over one takes what the log no
+    /// longer has from its closed objects, and the store holds the whole history.
+    #[test]
+    fn i9833_an_archiver_begins_anew_over_a_cut_log_and_ends_whole() {
+        let _one = ONE_ARCHIVER.lock().unwrap_or_else(|e| e.into_inner());
+        for fork in [false, true] {
+            let all = Staged::new("archiver-cut", fork).parts;
+            let (half, most) = (all.len() / 2, all.len() * 3 / 4);
+            let mut world = Staged::logging("archiver-cut", fork, most);
+            let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+            let reach = Arc::new(std::sync::atomic::AtomicU64::new(0));
+            let durable = Arc::clone(&reach);
+            let closed = move |n| durable.store(n, std::sync::atomic::Ordering::SeqCst);
+            let mut work = world.at_work_with(&s, "w", Box::new(|| Ok(())), closed);
+            for (n, p) in all[..most].iter().enumerate() {
+                work.off.take(n as u64, p, false);
+            }
+            until("its closed objects hold the first half", || {
+                reach.load(std::sync::atomic::Ordering::SeqCst) > half as u64
+            });
+            world.cut(half as u64);
+            let public = world.dir.join("w").join("history");
+            STAGED_PANICS.lock().unwrap().insert(public, 0);
+            for (n, p) in all.iter().enumerate().skip(most) {
+                world.log.append(p.clone()).unwrap();
+                world.log.wait_durable(n as u64 + 1).unwrap();
+                work.off.take(n as u64, p, false);
+            }
+            let given_back = world.log.durable_mark().compacted();
+            assert!(matches!(given_back, Some(Ok(_))), "{given_back:?}");
+            until("it begins anew", || work.opens() == 2);
+            let opens = Arc::clone(&work.opens);
+            let (again, ended) = work.ends();
+            ended.expect("no panic ends it");
+            assert_eq!(opens.load(std::sync::atomic::Ordering::SeqCst), 2);
+            world.is_whole(&again, &format!("fork {fork}, over a cut log"));
+            let _ = std::fs::remove_dir_all(&world.dir);
+        }
     }
 
     /// #9833: once another process holds the world's claim, this archiver never writes again: not the call the store

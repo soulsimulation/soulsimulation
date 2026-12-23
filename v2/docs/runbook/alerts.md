@@ -77,7 +77,7 @@ fix.**
 | `late ticks` | ticks on time under 99 % between two runs, on two runs in a row (#6527): from the world's own counters (`health.json` `ticks.count` and `over_budget`); a run whose counters fell, a restart, is skipped |
 | `backup` | copies off the machine have been behind, or their store has given no answer, for 15 minutes (#9769): `health.json`'s `backup` (its stores), `shipping` (its log) and `archive` (its history), each by its own `behind_s`; a start that waits for its store, by the time since the run that first saw it. It heals by itself |
 | `claim` | claim is held by another process (`backup.state` is `claim-taken`): told at once, for what this process writes is not in the world's backup any more |
-| `archive` | history archiver ended, on a refusal of its store or by a panic (`archive.state` is `stopped`): told at once. Only a store that does not answer is tried again, so no history is written any more, and the log on the disk is never cut, until the world is started again |
+| `archive` | history archiver ended for good (`archive.state` is `stopped`): told at once. A store that refuses, a full disk and a panic it gets over by itself (#9833; `behind` meanwhile). So this says that the history does not fit together (an object missing or damaged, a hole, a record this build does not read), or that another process holds the world's claim. No history is written any more, and the log on the disk is never cut. A restart may not mend it, and the world may not come up again |
 | `backup setting` | machine's setting of the backup's bucket is gone (`backup.state` is `off`, and was not before): told at once. A world that never had one is not told: it has none by choice |
 
 When half of a machine's worlds or more (two at least) say one of these four at once, it is one message for the machine
@@ -86,14 +86,17 @@ look has seen the good state itself: `current`, and for a lost setting any state
 again or cannot tell yet stays in trouble until then.
 
 **What to do for `backup`, `claim` and `archive`:** [restore-stores.md](restore-stores.md) says what each state of a
-backup means. For one world, read its journal for `backup: not shipped` and `the archive is behind`. For the machine, the
-store or the bucket is what gives no answer: its provider's status and the keys in `secrets.env` first. The worlds go on
-and ship what waits by themselves once it answers; a restart ships nothing sooner. For `claim`, find the second process of that world (a copy of its
-folder that was started, or a folder left by a move) and stop the one that should not run. For `archive`, `health.json`
-has the refusal (`archive.fault`): mend its cause first, then restart the world; it archives on from its log, which has
-kept what is missing. Until then watch the disk. For `backup setting`, compare `SOULS_BACKUP_URL` in the settings the
-machine's worlds start with against what it was: a release or a hand took it away. Put it back and restart the worlds;
-each then ships everything it has.
+backup means. For one world, read its journal for `backup: not shipped` and `the archive is behind`. For the machine,
+the store or the bucket is what gives no answer: its provider's status and the keys in `secrets.env` first. The worlds
+go on and ship what waits by themselves once it answers; a restart ships nothing sooner. For `claim`, find the second
+process of that world (a copy of its folder that was started, or a folder left by a move) and stop the one that should
+not run. For `archive`, read the refusal in `health.json` (`archive.fault`) before anything else, and **do not restart
+the world first**: a restart meets the same bytes, and a world that is no fork ends at its start when its archive
+cannot be opened (its newest list of objects missing or damaged). `claim-taken`: as for `claim`. Any other fault names
+the object or the place in the history that does not fit. Keep the store as it is, file an issue with that line, and
+watch the disk: the log keeps what is missing, and grows. Once the cause is mended, restart the world; it archives on
+from its log. For `backup setting`, compare `SOULS_BACKUP_URL` in the settings the machine's worlds start with against
+what it was: a release or a hand took it away. Put it back and restart the worlds; each then ships everything it has.
 
 Not told: a world that is never awake for 15 minutes at a time, and one that goes to sleep behind before it was told
 (`ops support-ship --check` finds both), and the backup's own thread if it panics, whose last state then stays.

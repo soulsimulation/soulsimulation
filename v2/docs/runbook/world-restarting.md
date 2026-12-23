@@ -221,9 +221,9 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   meanwhile. Every other refusal says that the history does not fit together (`archive-gap`, `archive-missing`,
   `archive-hash`, `archive-crc`, a record this build does not read, …) or that another process holds the claim
   (`claim-taken`). It ends the archiver for good with `"state":"stopped"` and its fault, nothing is written past it,
-  and the log on the disk is no longer cut. A restart meets the same bytes: look at the named object first. `"faults"`
-  and `"last_fault"` in `"archive"` count what held the archiver up since the world's start, and stay once it is
-  `current`.
+  and the log on the disk is no longer cut. A restart meets the same bytes, and a world that is no fork may end at its
+  start on them: look at the named object first ([alerts.md](alerts.md), `archive`). `"faults"` and `"last_fault"` in
+  `"archive"` count what held the archiver up since the world's start, and stay once it is `current`.
 - **A world's writes wait for their answer by their size.** A write's body is sent once the connection's buffer holds
   it, so a large object's tail may still be on the wire while the answer is awaited: a world's store waits 5 s for a
   write's answer, plus 1 s per MiB sent. A small write that is not answered is still found within 5 s.

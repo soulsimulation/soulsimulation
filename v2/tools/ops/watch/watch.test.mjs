@@ -386,11 +386,11 @@ test('#9769 a store that is silent for every world is one message for the machin
 });
 
 test('#9769 an archive that ended for good is told at once, one that is behind after 15 min, and one message when it is all of them', async (t) => {
-  const m = await off(t, 5), ended = { archive: { state: 'stopped', fault: 'access-denied: h/w/bundles/7' } };
+  const m = await off(t, 5), ended = { archive: { state: 'stopped', fault: 'archive-missing: h/w/bundles/7' } };
   m.a.set(W(1), ended);
   assert.equal(await m.go(), 1, 'at once');
-  assert.match(m.sent[0], /- archive of world 00aa1-01-0 on a: archive: the history of world 00aa1-01-0 is no longer written, and its log on the disk is no longer cut, until it is started again$/);
-  assert.doesNotMatch(m.sent[0], /access-denied|bundles/, 'the fault stays on the machine');
+  assert.match(m.sent[0], /- archive of world 00aa1-01-0 on a: archive: the history of world 00aa1-01-0 is no longer written, and its log on the disk is no longer cut\. A restart may not mend it, and the world may not come up again: read archive\.fault in its health\.json first$/);
+  assert.doesNotMatch(m.sent[0], /archive-missing|bundles/, 'the fault stays on the machine');
   assert.equal(await m.go(20), 1);
   // Its next start waits for the store first: that is no recovery yet.
   m.a.set(W(1), { archive: { state: 'recovering' } });
@@ -405,10 +405,10 @@ test('#9769 an archive that ended for good is told at once, one that is behind a
   assert.match(m.sent[2], /- backup of world 00aa2-01-0 on a: backup: its history is behind, for 15 min$/);
   m.a.set(W(2), WELL);
   assert.equal(await m.go(), 4);
-  // A store that refuses ends them all.
+  // What ends them all.
   for (let i = 1; i <= 5; i++) m.a.set(W(i), ended);
   assert.equal(await m.go(), 5);
-  assert.match(m.sent[4], /in trouble\n- archives on a: archive: the history of 5 of 5 worlds is no longer written, and their logs on the disk are no longer cut, until they are started again$/);
+  assert.match(m.sent[4], /in trouble\n- archives on a: archive: the history of 5 of 5 worlds is no longer written, and their logs on the disk are no longer cut\. A restart may not mend it, and a world may not come up again: read archive\.fault in each health\.json first$/);
   // They all start again, and wait for the store: none has written anything yet, nor when the first has.
   for (let i = 1; i <= 5; i++) m.a.set(W(i), { archive: { state: 'recovering' } });
   assert.equal(await m.go(), 5);
