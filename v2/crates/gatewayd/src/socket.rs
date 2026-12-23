@@ -19,7 +19,6 @@ use replica::effects::Actor;
 use replica::encode::{Name, Value, decode, encode, from_hex};
 use replica::intent_decode::{LIMITS, decode as decode_intent};
 use replica::intents::{Answer, Hello, PROTOCOL, answer_hello};
-use tokio::sync::mpsc::Receiver;
 
 use crate::Gateway;
 use crate::floor;
@@ -28,7 +27,7 @@ use crate::receipts::{Outcome, Who};
 use crate::resume::Cursor;
 use crate::times;
 use crate::token::{self, Grant, Token, View, ViewToken};
-use crate::views;
+use crate::views::{self, Items};
 use crate::world_link::{
     FRAME_MOST, KEPT_MOST, RESTARTING, SLOW_DOWN, SYNCS_MOST, Sent, sync_refused,
 };
@@ -411,24 +410,29 @@ async fn unless_let_go(
 
 /// Sends `first`, and with it, as one write, the items that wait behind it in `more` now, in order. In a crowd a tick's
 /// items come together: each a write of its own is a packet of its own, now that a connection sends at once
-/// ([`crate::listed::prompt`]). `may` is asked before each of them: once it says no, the rest stay where they are.
+/// ([`crate::listed::prompt`]). `may` is asked before each of them: once it says no, the rest stay where they are. Until
+/// they are written they count as waiting ([`Items`]).
 async fn send_ready<S: Sink<Message> + Unpin>(
     socket: &mut S,
     first: Vec<u8>,
-    more: Option<&mut Receiver<Vec<u8>>>,
+    mut more: Option<&mut Items>,
     may: impl Fn() -> bool,
 ) -> Result<(), S::Error> {
     socket.feed(binary(first)).await?;
-    if let Some(more) = more {
-        for _ in 0..more.len() {
+    if let Some(more) = &mut more {
+        for _ in 0..more.queued() {
             if !may() {
                 break;
             }
-            let Ok(item) = more.try_recv() else { break };
+            let Some(item) = more.join() else { break };
             socket.feed(binary(item)).await?;
         }
     }
-    socket.flush().await
+    socket.flush().await?;
+    if let Some(more) = more {
+        more.written();
+    }
+    Ok(())
 }
 
 fn binary(frame: Vec<u8>) -> Message {
@@ -576,7 +580,7 @@ async fn serve(
     // 4. Intents in, the stream out; view items out once it subscribes, to this socket alone (`views.rs`). Until the
     // gateway stops: then the socket closes with 1012 (O16). Or until it is let go for a full queue, its stream's or
     // its view items': then it closes with 1013 `agent.behind` at once, what is still queued not sent (#4979).
-    let mut view: Option<(u64, Receiver<Vec<u8>>)> = None;
+    let mut view: Option<(u64, Items)> = None;
     let mut closing = gw.closing.subscribe();
     // The newest sequence of an intent read from this socket (#4978): told when another takes the grant from it.
     let mut read = 0;
@@ -822,7 +826,7 @@ async fn serve_view(gw: Arc<Gateway>, mut socket: WebSocket, presented: ViewToke
     };
     let mut ok = send(&mut socket, control(VIEW_STARTED)).await;
     let mut asked: Option<Value> = None;
-    let mut sub: Option<(u64, Receiver<Vec<u8>>)> = None;
+    let mut sub: Option<(u64, Items)> = None;
     // W10 (#2802): the owner's box. Its grants' messages are told on `mail`, and its own puts answered there too.
     let (watching, reply, mut mail) = gw.watch(&view.grants);
     // #4078: how far behind its stream the socket is, and whether it fell further than the bound.
@@ -1100,6 +1104,7 @@ pub(crate) fn unix_us() -> i64 {
 mod tests {
     use super::*;
     use std::pin::Pin;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::task::{Context, Poll};
 
     #[test]
@@ -1111,11 +1116,12 @@ mod tests {
         assert_eq!(of_a_client(asked), hashes);
     }
 
-    /// A socket that keeps what it is given, and how much of it each write took.
-    #[derive(Default)]
+    /// A socket that keeps what it is given, and at each write how much that is and how many of the queue's items
+    /// still count as waiting.
     struct Kept {
         given: Vec<Message>,
-        writes: Vec<usize>,
+        writes: Vec<(usize, usize)>,
+        left: Arc<AtomicUsize>,
     }
 
     impl Sink<Message> for Kept {
@@ -1131,8 +1137,8 @@ mod tests {
             mut self: Pin<&mut Self>,
             _: &mut Context<'_>,
         ) -> Poll<Result<(), axum::Error>> {
-            let given = self.given.len();
-            self.writes.push(given);
+            let at = (self.given.len(), self.left.load(Ordering::Relaxed));
+            self.writes.push(at);
             Poll::Ready(Ok(()))
         }
         fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), axum::Error>> {
@@ -1143,27 +1149,38 @@ mod tests {
     /// #10045: the items that wait together go in one write, in order; none goes once it may not be seen.
     #[tokio::test]
     async fn items_that_wait_together_go_in_one_write_each_while_it_may_be_seen() {
-        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        let (tx, queue) = tokio::sync::mpsc::channel(8);
+        let left = Arc::new(AtomicUsize::new(5));
+        let mut waiting = Items::new(queue, left.clone());
+        let kept = || Kept {
+            given: Vec::new(),
+            writes: Vec::new(),
+            left: left.clone(),
+        };
         for n in 1..=5u8 {
             tx.try_send(vec![n]).unwrap();
         }
         let items =
             |of: std::ops::RangeInclusive<u8>| of.map(|n| binary(vec![n])).collect::<Vec<_>>();
         // The permission is gone after two more: the other three stay in the queue.
-        let (mut socket, asked) = (Kept::default(), std::cell::Cell::new(0));
+        let (mut socket, asked) = (kept(), std::cell::Cell::new(0));
         let may = || asked.replace(asked.get() + 1) < 2;
-        send_ready(&mut socket, vec![0], Some(&mut rx), may)
+        send_ready(&mut socket, vec![0], Some(&mut waiting), may)
             .await
             .unwrap();
-        assert_eq!((socket.given, socket.writes), (items(0..=2), vec![3]));
+        assert_eq!((socket.given, socket.writes), (items(0..=2), vec![(3, 5)]));
         // The rest goes with the next, and one item with none behind it goes at once.
-        let mut socket = Kept::default();
-        send_ready(&mut socket, vec![2], Some(&mut rx), || true)
+        let mut socket = kept();
+        send_ready(&mut socket, vec![2], Some(&mut waiting), || true)
             .await
             .unwrap();
-        send_ready(&mut socket, vec![6], Some(&mut rx), || true)
+        send_ready(&mut socket, vec![6], Some(&mut waiting), || true)
             .await
             .unwrap();
-        assert_eq!((socket.given, socket.writes), (items(2..=6), vec![4, 5]));
+        assert_eq!(
+            (socket.given, socket.writes),
+            (items(2..=6), vec![(4, 3), (5, 0)])
+        );
+        assert_eq!(left.load(Ordering::Relaxed), 0);
     }
 }
