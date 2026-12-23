@@ -5307,8 +5307,8 @@ impl<'a> Pickable<'a> {
         }
     }
 
-    /// Whether `n` is in a closed container at any depth; the act's own thing aside, and one that `n`, or what holds it,
-    /// stands on.
+    /// Whether what holds `n`, at any depth, keeps it from the act's body: it is a closed container, the act's own thing
+    /// aside, and one that `n`, or what holds it, stands on; or it is shown to somebody else alone.
     fn shut_in(&self, n: &replica::tree::NodeRef<'_>) -> bool {
         let world = (self.tree, self.out);
         let (mut child, mut up) = (n.id(), self.holds(n));
@@ -5322,6 +5322,13 @@ impl<'a> Pickable<'a> {
                 && let Some(entry) = entry.filter(|e| e.get("closed").is_some())
                 && !crate::closed::stands_on(&Tops::of(entry), world, child, p)
             {
+                return true;
+            }
+            let shown = pn.audience() == replica::world_model::Audience::Everyone || {
+                let soul = soul_of(self.tree, self.body);
+                crate::closed::given((self.tree, self.out), p, soul)
+            };
+            if !shown {
                 return true;
             }
             (child, up) = (p, pn.parent());
@@ -5380,7 +5387,8 @@ impl<'a> Pickable<'a> {
             return Err(NotOne::Elsewhere);
         }
         if here {
-            // The same building or ground as the act's node, when both say; never inside a closed container.
+            // The same building or ground as the act's node, when both say; never inside a closed container, nor in a
+            // place shown to somebody else alone.
             let same = match (self.frame, replica::select::standing(self.tree, id)) {
                 (Some(f), Ok((g, _))) => f == g,
                 _ => true,
