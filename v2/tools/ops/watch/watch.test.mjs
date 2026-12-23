@@ -1266,19 +1266,29 @@ test('#10050 the scheduled run carries the state and its copy, and still finds a
   assert.deepEqual(paths('Read the state back'), ['state.json', 'state.json.before']);
 });
 
-test('#10050 the older states are deleted only when the new one was read back', () => {
-  const step = readFileSync(new URL('../../../../.github/workflows/watch.yml', import.meta.url), 'utf8').split(/\n      - /).find((s) => s.startsWith('name: Delete the older states\n'));
-  assert.match(step, /BACK: \$\{\{ steps\.back\.outputs\.cache-hit \}\}/);
-  const script = step.split('run: |\n')[1].replace(/^ {10}/gm, ''), dir = mkdtempSync(join(tmpdir(), 'o15-older-')), calls = join(dir, 'calls');
-  // A stand-in `gh`: lists three states and writes down each delete.
-  writeFileSync(join(dir, 'gh'), '#!/bin/sh\nif [ "$2" = list ]; then printf "watch-state-1\\nwatch-state-2\\nwatch-state-3\\n"; else echo "$3" >> "$CALLS"; fi\n', { mode: 0o755 });
+test('#10050 what a job carries between its runs: the older ones are deleted only when the new one was read back', () => {
+  // Each of the three jobs saves, reads back the same key and paths, and hands that answer to the one script.
+  const jobs = readFileSync(new URL('../../../../.github/workflows/watch.yml', import.meta.url), 'utf8').split(/\n  (?=(?:watch|canary|door):\n)/).slice(1);
+  assert.equal(jobs.length, 3);
+  for (const job of jobs) {
+    const name = job.slice(0, job.indexOf(':')), steps = job.split(/\n      - /), at = (start) => steps.findIndex((s) => s.startsWith(`name: ${start}`));
+    const [save, back, del] = [at('Save the '), at('Read the '), at('Delete the older ')], carried = (n) => steps[n].slice(steps[n].indexOf('path:')).split(/\n      #/)[0].trim();
+    assert.ok(save > 0 && save < back && back < del, name);
+    assert.equal(carried(back), carried(save), name);
+    assert.match(carried(save), new RegExp(`key: ${name}-state-\\$\\{\\{ github\\.run_id \\}\\}$`));
+    assert.match(steps[back], /id: back\n/);
+    assert.match(steps[del], new RegExp(`BACK: \\$\\{\\{ steps\\.back\\.outputs\\.cache-hit \\}\\}[\\s\\S]*KEEP: ${name}-state-\\$\\{\\{ github\\.run_id \\}\\}\\n        run: bash v2/tools/ops/watch/older-states\\.sh`));
+  }
+  // The script itself, with a stand-in `gh` that lists three states and writes down what it was asked.
+  const dir = mkdtempSync(join(tmpdir(), 'o15-older-')), calls = join(dir, 'calls');
+  writeFileSync(join(dir, 'gh'), '#!/bin/sh\necho "$2 $3 $4" >> "$CALLS"\n[ "$2" = list ] && printf "door-state-1\\ndoor-state-2\\ndoor-state-3\\n"\nexit 0\n', { mode: 0o755 });
   const go = (BACK) => {
     writeFileSync(calls, '');
-    const r = spawnSync('bash', ['-e', '-c', script], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, CALLS: calls, KEEP: 'watch-state-3', BACK } });
+    const r = spawnSync('bash', [join(import.meta.dirname, 'older-states.sh')], { encoding: 'utf8', env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, CALLS: calls, KEEP: 'door-state-3', BACK } });
     assert.equal(r.status, 0, r.stderr);
-    return [readFileSync(calls, 'utf8').split('\n').filter(Boolean), r.stdout.includes('::warning::')];
+    return [readFileSync(calls, 'utf8').split('\n').filter(Boolean).map((l) => l.trim()), r.stdout.includes('::warning::')];
   };
-  assert.deepEqual(go('true'), [['watch-state-1', 'watch-state-2'], false]);
+  assert.deepEqual(go('true'), [['list --key door-state-', 'delete door-state-1', 'delete door-state-2'], false]);
   for (const missed of ['', 'false']) assert.deepEqual(go(missed), [[], true]);
 });
 

@@ -408,8 +408,8 @@ from the run before (`<state>.before`) is there, it goes on from that, and what 
 second time. With no copy it begins anew: trouble that stands is told again, and nobody is told that trouble from before is
 over, so ask for the facts (`gh workflow run watch.yml -f mode=facts`). The scheduled workflow carries the state and its
 copy between its runs; the damaged file itself goes with the runner. It deletes the older
-states only once the new one has been read back; where that failed the log warns, and the next run goes on from the
-newest that is left. A missing file is a first run and says nothing. A list of machines
+states only once the new one has been read back (`older-states.sh`; the canary and the hourly check do the same with
+their lines); where that failed the log warns, and the next run goes on from the newest that is left. A missing file is a first run and says nothing. A list of machines
 that cannot be read, or has none in it, is an error in every mode (exit 2): the run is red and sends nothing, and the
 machine's own timer tells that no run succeeded.
 
