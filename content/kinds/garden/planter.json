@@ -118,9 +118,10 @@
     "pick": {
       "who": "anyone",
       "starts": "act",
-      "takes": { "basket": { "type": "thing", "select": { "of": "things", "kind": "eden:basket", "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } } },
+      "takes": { "basket": { "type": "thing", "select": { "of": "things", "kind": ["eden:basket", "eden:harvest_basket"], "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } } },
       "needs": [
         { "need": "state", "field": "stage", "is": "fruiting" },
+        { "need": "state", "field": "fruit", "at_least": 3, "says": "fewer_than_three" },
         { "need": "room", "says": "basket_full" }
       ],
       "steps": [
@@ -128,6 +129,39 @@
       ],
       "effects": [
         { "change": "transfer", "field": "fruit", "from": "this", "into": { "arg": "basket" }, "amount": 3, "event": "picked" },
+        { "change": "set", "field": "stage", "to": "flowering", "event": "back_to_flowering" },
+        { "change": "set", "field": "ripening", "to": 0, "rate": 1, "event": "ripening_restarted" },
+        { "change": "timer", "form": "fruit", "after_us": 86400000000, "event": "fruit_due" }
+      ]
+    },
+    "pick_one": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "stage", "is": "fruiting" },
+        { "need": "state", "field": "fruit", "at_least": 2, "says": "one_left" },
+        { "need": "hand", "free": true },
+        { "need": "within_reach", "point": "soil" }
+      ],
+      "steps": [{ "step": "move", "move": "tug", "at": "soil" }],
+      "effects": [
+        { "change": "set", "field": "fruit", "by": -1, "event": "fruit_used" },
+        { "change": "create", "kind": "eden:tomato", "into": "actor_hand", "event": "picked_by_hand" }
+      ]
+    },
+    "pick_last": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "stage", "is": "fruiting" },
+        { "need": "state", "field": "fruit", "at_least": 1, "at_most": 1, "says": "more_than_one" },
+        { "need": "hand", "free": true },
+        { "need": "within_reach", "point": "soil" }
+      ],
+      "steps": [{ "step": "move", "move": "tug", "at": "soil" }],
+      "effects": [
+        { "change": "set", "field": "fruit", "by": -1, "event": "fruit_used" },
+        { "change": "create", "kind": "eden:tomato", "into": "actor_hand", "event": "picked_by_hand" },
         { "change": "set", "field": "stage", "to": "flowering", "event": "back_to_flowering" },
         { "change": "set", "field": "ripening", "to": 0, "rate": 1, "event": "ripening_restarted" },
         { "change": "timer", "form": "fruit", "after_us": 86400000000, "event": "fruit_due" }
@@ -252,9 +286,12 @@
     "shape": {"round":10,"shapes":[{"kind":"box","at":[0,180,0],"size":[900,360,500],"round":20,"tint":"wood"},{"kind":"box","at":[0,362,0],"size":[820,16,420],"round":0,"tint":"soil","role":"fill","pivot":[0,372,0]},{"kind":"box","at":[-560,348,0],"size":[220,24,420],"round":4,"tint":"wood"},{"kind":"box","at":[560,348,0],"size":[220,24,420],"round":4,"tint":"wood"},{"kind":"box","at":[-560,380,0],"size":[180,40,320],"round":6,"tint":"tray","role":"lid","pivot":[-560,360,0]},{"kind":"box","at":[-560,430,-100],"size":[50,60,50],"round":10,"tint":"leaf","role":"lid","pivot":[-560,360,0]},{"kind":"box","at":[-560,430,0],"size":[50,60,50],"round":10,"tint":"leaf","role":"lid","pivot":[-560,360,0]},{"kind":"box","at":[-560,430,100],"size":[50,60,50],"round":10,"tint":"leaf","role":"lid","pivot":[-560,360,0]},{"kind":"box","at":[-270,470,40],"size":[30,200,30],"round":0,"tint":"weed","role":"blade","pivot":[0,372,0]},{"kind":"box","at":[-320,500,60],"size":[150,25,80],"round":0,"tint":"weed","roll":35000,"role":"blade","pivot":[0,372,0]},{"kind":"box","at":[-220,540,20],"size":[150,25,80],"round":0,"tint":"weed","roll":-35000,"role":"blade","pivot":[0,372,0]},{"kind":"box","at":[0,470,40],"size":[30,200,30],"round":0,"tint":"weed","role":"blade","pivot":[0,372,0]},{"kind":"box","at":[-50,500,60],"size":[150,25,80],"round":0,"tint":"weed","roll":35000,"role":"blade","pivot":[0,372,0]},{"kind":"box","at":[50,540,20],"size":[150,25,80],"round":0,"tint":"weed","roll":-35000,"role":"blade","pivot":[0,372,0]},{"kind":"box","at":[270,470,40],"size":[30,200,30],"round":0,"tint":"weed","role":"blade","pivot":[0,372,0]},{"kind":"box","at":[220,500,60],"size":[150,25,80],"round":0,"tint":"weed","roll":35000,"role":"blade","pivot":[0,372,0]},{"kind":"box","at":[320,540,20],"size":[150,25,80],"round":0,"tint":"weed","roll":-35000,"role":"blade","pivot":[0,372,0]},{"kind":"box","at":[0,380,140],"size":[760,20,110],"round":6,"tint":"compost","role":"flip","pivot":[0,372,140]}],"palette":{"compost":"#1f140b","wood":"#7a5a3c","soil":"#5b4632","tray":"#a8693a","leaf":"#5f9a3c","weed":"#829543"},"tags":["garden","planter","plant","object"]}
   },
   "text": {
-    "card": "A planter: sow or plant it, water, weed and feed it; pick its tomatoes.",
+    "card": "A planter: sow or plant, water, weed, feed; pick tomatoes, by hand: pick_one.",
     "soil_full": "The soil holds four portions of compost, all it takes, until this plant is cleared or wilts.",
     "basket_full": "The basket has no room for three more: take some out of it, or bring another.",
+    "fewer_than_three": "Fewer than three tomatoes hang there: take them by hand, with pick_one, and the last one with pick_last.",
+    "one_left": "One tomato is left: pick_last takes it.",
+    "more_than_one": "More than one tomato hangs there: pick_one takes one.",
     "garden": "garden",
     "plant": "plant",
     "grow": "grow",

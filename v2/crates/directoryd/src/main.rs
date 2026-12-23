@@ -7,7 +7,7 @@ use directoryd::accounts::session::{Jwks, Verifier};
 use directoryd::accounts::start;
 use directoryd::accounts::store::Store;
 use directoryd::accounts::view::ViewKey;
-use directoryd::backup;
+use directoryd::{backup, backup_standing};
 use std::collections::BTreeMap;
 use std::net::TcpListener;
 use std::path::Path;
@@ -143,8 +143,11 @@ fn main() {
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf))
         .unwrap_or_default();
+    let bucket = backup::Bucket::from_env().is_some();
     let with = backup::With {
         hooks,
+        lone: true,
+        standing: backup_standing::start(root.join(backup_standing::FILE), bucket),
         ..Default::default()
     };
     match backup::run("directoryd", root, stores, with, "") {

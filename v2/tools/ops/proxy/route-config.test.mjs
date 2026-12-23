@@ -1,7 +1,7 @@
 // The file every world is reached by: its writers' lock when a writer dies, and its readers when the file is damaged.
 // Real processes are killed and held between taking the lock and giving it back; no world runs.
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -200,4 +200,21 @@ test('the look tells of a file that cannot be read, of bad rows by their number,
   writeFileSync(file, '{"sch'); assert.equal(routesFile(file).file, 'cut or damaged');
   unlinkSync(file); assert.equal(routesFile(file).file, 'missing');
   assert.deepEqual((await look(join(dir, 'no-worlds'), { routes: file, mark: false, pause: async () => {}, systemctl: null, statfs: () => { throw Error('none'); } })).routes, { file: 'missing', bad_rows: 0, lock: null });
+});
+
+test('beside 0.197\'s origin, as a move back to it leaves them until its placement has run, the placing, archiving and host programs load and write the table; so do 0.197\'s beside this origin', (t) => {
+  const repo = fileURLToPath(new URL('../../../../', import.meta.url)), was = '5273d9e3dad3f52667ef3ba0e2769a3de75eda2a'; // v0.197
+  const git = (...args) => execFileSync('git', ['-C', repo, ...args], { maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] });
+  try { git('cat-file', '-e', `${was}^{commit}`); } catch { if (process.env.CI) throw Error('the checkout does not hold v0.197'); return t.skip('this clone does not hold v0.197'); }
+  const old = join(dir, 'v0.197'); mkdirSync(old);
+  execFileSync('tar', ['-xf', '-', '-C', old], { input: git('archive', was, 'v2/tools/ops', 'v2/tools/origin', 'v2/client/served', 'tools/world-launcher', 'tools/lib') });
+  for (const [name, ops, origin] of [['back', repo, old], ['forward', old, repo]]) {
+    const lib = join(dir, name); mkdirSync(lib);
+    for (const [part, from] of [['ops', ops], ['origin', origin]]) execFileSync('bash', [join(from, 'v2/tools/ops/install.sh'), part, join(lib, part)], { stdio: 'pipe' });
+    const file = join(lib, 'worlds.json');
+    execFileSync(process.execPath, ['--input-type=module', '-e', `for (const f of ['place-created-world', 'archive-world', 'host-agent/host']) await import(${JSON.stringify(lib)} + '/ops/' + f + '.mjs');
+      const { updateWorldRoute } = await import(${JSON.stringify(lib)} + '/ops/proxy/route-config.mjs');
+      for (const w of ['eden', 'garden']) await updateWorldRoute(${JSON.stringify(file)}, w, { gateway: 'http://127.0.0.1:7401', stream: '/s/' + w + '/', canonical: true });`], { stdio: 'pipe' });
+    assert.deepEqual(Object.keys(worldsOf(file)), ['eden', 'garden'], name); assert.equal(existsSync(`${file}.lock`), false, name);
+  }
 });

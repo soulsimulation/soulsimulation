@@ -712,6 +712,7 @@ impl Engine {
 mod tests {
     use super::super::turning::support_tests::fixture;
     use super::*;
+    use sim::walk::town::Town;
 
     #[test]
     fn i9398_the_former_return_pose_still_refuses_a_direct_rest() {
@@ -1058,52 +1059,183 @@ mod tests {
             .unwrap();
     }
 
+    /// When the load of [`going_down_over`] sets off, world µs.
+    const SETS_OFF: Micros = 6_000_000;
+
+    /// A crew's load on its way down from [`SETS_OFF`] on, over one body outside the crew, private to a Soul when
+    /// `hidden`: with the crew and that body.
+    fn going_down_over(hidden: bool) -> (Engine, Tree, Controller, Town, Id, Id) {
+        use super::super::turning::support_tests::{board_fixture, town};
+        let under = Some(Vec3::new(0, 0, 0));
+        let (mut e, mut tree, c, act) = board_fixture(under, 400_000, 0, 0, true, false);
+        let a = act.target.unwrap();
+        let who = c.ids().find(|b| !e.member(a, *b)).expect("SETUP: a third");
+        if hidden {
+            for (field, to) in [
+                (replica::who_may::F_ACCESS, Value::Uint(2)),
+                (replica::who_may::F_OWNER, act.soul.to_value()),
+            ] {
+                mark(&e, &mut tree, who, field, to);
+            }
+        }
+        let town = town(&e, &tree, &act);
+        let mut carry = e.carries.remove(&a).unwrap();
+        let ground = carry.ground;
+        // As thick as its box says ([`i9397_a_low_footprint_is_checked_again_on_reuse_and_at_commit`]).
+        carry.load.middle.y = 20_000;
+        carry.load.half.y = 20_000;
+        carry.held = Some((Vec3::ZERO, replica::pose::Quat::IDENTITY));
+        carry.load = carry
+            .load
+            .held_at(Vec3::ZERO, replica::pose::Quat::IDENTITY)
+            .unwrap();
+        carry.release(&tree, SETS_OFF, ground, None, HELD).unwrap();
+        e.carries.insert(a, carry);
+        e.activities.next = tree.next();
+        e.activities.stream.clear();
+        (e, tree, c, town, a, who)
+    }
+
+    /// Each `souls:set-down-waiting` that `e` wrote: its reason (field 3) and who is in the way (field 5).
+    fn waits_said(e: &Engine) -> Vec<(Value, Value)> {
+        e.out
+            .iter()
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|e| e.name.as_str() == "souls:set-down-waiting")
+            .map(|e| (e.fields[&3].clone(), e.fields[&5].clone()))
+            .collect()
+    }
+
+    /// #9914: a load that stops and goes on again as somebody passes under it says so once, not at each stop; and one
+    /// that stays stopped says who is in its way when that is somebody else for three seconds.
+    #[test]
+    fn i9914_a_lowering_that_stops_again_is_not_said_each_time_and_another_in_its_way_is() {
+        use super::super::turning::support_tests::humanoid;
+        use sim::activity::carry::HOIST_TICK;
+        let (mut e, tree, mut c, town, a, who) = going_down_over(false);
+        let mut slots = sim::slots::Slots::new();
+        let mut now = SETS_OFF;
+        let mut ticks = |e: &mut Engine, c: &mut Controller, n: u32| {
+            for _ in 0..n {
+                now += HOIST_TICK;
+                e.tick(&tree, c, &mut slots, &town, now);
+            }
+        };
+        let build = c.build(who).unwrap();
+        let stood = *c.body(who).unwrap();
+        let away = Vec3::new(8_000_000, 0, 0);
+        let put = |c: &mut Controller, id: Id, at: Vec3| {
+            let mut body = stood;
+            (body.id, body.pose.position) = (id, at);
+            c.remove(id);
+            c.add_built(humanoid(), body, build).unwrap();
+        };
+        for k in 0..6 {
+            put(&mut c, who, stood.pose.position);
+            ticks(&mut e, &mut c, 2);
+            assert!(e.carries[&a].descent_waiting(), "stop {k}");
+            put(&mut c, who, away);
+            ticks(&mut e, &mut c, 1);
+            assert!(
+                !e.carries[&a].descent_waiting(),
+                "it goes on after stop {k}"
+            );
+        }
+        let said = waits_said(&e);
+        println!("K9914 six stops: {} words", said.len());
+        let named = |v: Value| Value::Array(vec![v]);
+        let way: Vec<_> = said.iter().map(|w| w.1.clone()).collect();
+        assert_eq!(way, [named(who.to_value())], "the first of six stops");
+        // It stops for the same one. Another, that the crew may not see, comes under it, and the first one goes.
+        put(&mut c, who, stood.pose.position);
+        ticks(&mut e, &mut c, 2);
+        let other = Id::new(who.scope(), 90_000).unwrap();
+        put(&mut c, other, stood.pose.position);
+        put(&mut c, who, away);
+        ticks(&mut e, &mut c, 40);
+        assert_eq!(waits_said(&e).len(), 1, "two seconds");
+        ticks(&mut e, &mut c, 40);
+        assert!(
+            e.carries[&a].descent_waiting(),
+            "it waits for the other one"
+        );
+        let way: Vec<_> = waits_said(&e).into_iter().map(|w| w.1).collect();
+        let somebody = Value::Text(replica::encode::Name::new("souls:somebody").unwrap());
+        assert_eq!(
+            way,
+            [named(who.to_value()), named(somebody)],
+            "four seconds"
+        );
+    }
+
+    /// #9914: what a crew was told ends with its load's way down, though nothing else is carried in the world: its next
+    /// load, stopped by the same body, is said as the first was.
+    #[test]
+    fn i9914_the_same_crews_next_load_is_told_anew() {
+        let (mut e, tree, mut c, town, a, who) = going_down_over(false);
+        let mut slots = sim::slots::Slots::new();
+        let mut now = SETS_OFF;
+        let mut ticks = |e: &mut Engine, n: u32| {
+            for _ in 0..n {
+                now += sim::activity::carry::HOIST_TICK;
+                e.tick(&tree, &mut c, &mut slots, &town, now);
+            }
+        };
+        let next = e.carries[&a].planning_copy();
+        ticks(&mut e, 2);
+        assert!(e.carries[&a].descent_waiting(), "it stops");
+        assert_eq!(waits_said(&e).len(), 1);
+        // It lies, and nothing is carried.
+        e.carries.remove(&a);
+        ticks(&mut e, 1);
+        e.carries.insert(a, next);
+        ticks(&mut e, 2);
+        assert!(e.carries[&a].descent_waiting(), "the next one stops");
+        let named = Value::Array(vec![who.to_value()]);
+        let way: Vec<_> = waits_said(&e).into_iter().map(|w| w.1).collect();
+        assert_eq!(way, [named.clone(), named], "each of them is said");
+    }
+
+    /// #9914: a kept load whose reason changes with the same bodies in its way, or none, says so; who stands there now
+    /// is kept for the engine while the word on it is held back; and one who asks then is told.
+    #[test]
+    fn i9914_a_kept_load_says_another_reason_and_holds_back_who_only_passes() {
+        let (mut e, mut tree, c, act) = fixture(Some(Vec3::new(0, 0, 4_000_000)), 400_000);
+        let a = act.target.unwrap();
+        let load = holds_on(&tree, a).unwrap().load;
+        let passer = c.ids().find(|b| !e.member(a, *b)).expect("SETUP: a third");
+        let start = e.activities.stream.len();
+        let mut say = |e: &mut Engine, rule, who: &[Id], at: Micros| {
+            let by = (at, Actor::World, Cause::World);
+            let who = who.iter().copied().collect();
+            e.say_waiting(&mut tree, (a, load), (rule, HELD), (None, None), who, by);
+            e.activities.stream.len() - start
+        };
+        let (one, two) = (replica::edit::BURIES, replica::edit::CUTS_OFF);
+        assert_eq!(say(&mut e, one, &[], 5_000_000), 1);
+        assert_eq!(say(&mut e, one, &[], 5_050_000), 1, "said once");
+        assert_eq!(say(&mut e, two, &[], 5_100_000), 2, "another reason");
+        assert_eq!(say(&mut e, two, &[passer], 5_150_000), 2, "held back");
+        assert_eq!(e.waiting_said[&a], BTreeSet::from([passer]), "it is there");
+        e.load_wait_asked(a);
+        assert_eq!(say(&mut e, two, &[passer], 5_200_000), 3, "asked");
+        assert_eq!(say(&mut e, two, &[], 5_250_000), 3, "it has gone");
+        assert!(e.waiting_said[&a].is_empty(), "nobody is there");
+    }
+
     /// #9563: a load going down that stops for somebody under it says who that is: "somebody" for one its crew may not
     /// see.
     #[test]
     fn a_lowering_that_waits_for_somebody_under_it_says_who() {
-        use super::super::turning::support_tests::{board_fixture, town};
         for hidden in [false, true] {
-            let under = Some(Vec3::new(0, 0, 0));
-            let (mut e, mut tree, mut c, act) = board_fixture(under, 400_000, 0, 0, true, false);
-            let a = act.target.unwrap();
-            let who = c.ids().find(|b| !e.member(a, *b)).expect("SETUP: a third");
-            if hidden {
-                for (field, to) in [
-                    (replica::who_may::F_ACCESS, Value::Uint(2)),
-                    (replica::who_may::F_OWNER, act.soul.to_value()),
-                ] {
-                    mark(&e, &mut tree, who, field, to);
-                }
-            }
-            let town = town(&e, &tree, &act);
-            let mut carry = e.carries.remove(&a).unwrap();
-            let (now, ground) = (6_000_000, carry.ground);
-            // As thick as its box says ([`i9397_a_low_footprint_is_checked_again_on_reuse_and_at_commit`]).
-            carry.load.middle.y = 20_000;
-            carry.load.half.y = 20_000;
-            carry.held = Some((Vec3::ZERO, replica::pose::Quat::IDENTITY));
-            carry.load = carry
-                .load
-                .held_at(Vec3::ZERO, replica::pose::Quat::IDENTITY)
-                .unwrap();
-            carry.release(&tree, now, ground, None, HELD).unwrap();
-            e.carries.insert(a, carry);
-            e.activities.next = tree.next();
-            e.activities.stream.clear();
+            let (mut e, tree, mut c, town, a, who) = going_down_over(hidden);
             let mut slots = sim::slots::Slots::new();
             for n in 1..4 {
-                let at = now + n * sim::activity::carry::HOIST_TICK;
+                let at = SETS_OFF + n * sim::activity::carry::HOIST_TICK;
                 e.tick(&tree, &mut c, &mut slots, &town, at);
                 assert!(e.carries[&a].descent_waiting(), "it waits for that one");
             }
-            let said: Vec<_> = e
-                .out
-                .iter()
-                .flat_map(|e| e.events.iter().flatten())
-                .filter(|e| e.name.as_str() == "souls:set-down-waiting")
-                .map(|e| (e.fields[&3].clone(), e.fields[&5].clone()))
-                .collect();
+            let said = waits_said(&e);
             let why = Value::Bytes(b"part.way-back-held".to_vec());
             let named = match hidden {
                 true => Value::Text(replica::encode::Name::new("souls:somebody").unwrap()),
