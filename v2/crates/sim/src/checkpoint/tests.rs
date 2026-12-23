@@ -288,6 +288,11 @@ fn a_root_key_or_a_seed_this_build_does_not_read_passes_the_checkpoint_over() {
     let (_, why) = &r.rejected[0];
     assert_eq!(why.name, "checkpoint-root-bad");
     assert!(why.detail.contains("key 8"), "{}", why.detail);
+    assert_eq!(
+        super::FORMAT,
+        1,
+        "a root of keys 1 to 7: a key more is another format"
+    );
     assert_eq!(r.root.record, 1);
     fs::remove_dir_all(&d).unwrap();
 

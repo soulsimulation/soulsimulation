@@ -88,6 +88,9 @@ fn made_up() -> [(&'static str, Json); 6] {
           "effects": [{also}, {{ "change": "unlink", "link": "helper", "from": "actor", "event": "stopped_helping" }}] }}"#
         )
     };
+    // #9728: 1 s at the tray that changes nothing on it.
+    let look_over = r#"{ "who": "anyone", "starts": "act", "needs": [],
+      "steps": [{ "step": "wait", "us": 1000000 }], "effects": [] }"#;
     let help = r#"{ "who": "anyone", "starts": "act", "needs": [], "steps": [],
       "effects": [{ "change": "link", "link": "helper", "from": "actor", "event": "helping" }] }"#;
     let stop_helping =
@@ -110,7 +113,7 @@ fn made_up() -> [(&'static str, Json); 6] {
         "tags": {{ "admits": "thing", "kinds": ["test:tag"], "most": 1, "at_mm": [-300, 800, 0],
           "stand": "front" }} }}, "forms": {{ "stow": {stow}, "tuck": {tuck}, "shut_away": {shut_away}, "discard": {discard},
         "wear_out": {wear_out}, "mark": {mark}, "help": {help}, "stop_helping": {stop_helping},
-        "bow_out": {bow_out} }} }}"#
+        "bow_out": {bow_out}, "look_over": {look_over} }} }}"#
     );
     [
         (
@@ -333,13 +336,24 @@ impl Laid {
         kinds: Json,
         creator: Option<Id>,
     ) -> Laid {
+        let bodies = Box::new(move |_: &worldd::bodies::Placed| walkers(town()));
+        Laid::with_bodies(made, store, bodies, kinds, creator)
+    }
+
+    fn with_bodies(
+        made: Replica,
+        store: Mem,
+        bodies: answers::MakeBodies,
+        kinds: Json,
+        creator: Option<Id>,
+    ) -> Laid {
         let mut cfg = Config::new(LINEAGE, 1);
         cfg.edits = creator.map(|creator| replica::edit::World {
             creator,
             kinds: tree_rules().kinds,
         });
         cfg.lockstep = true;
-        cfg.bodies = Some(Box::new(move |_: &worldd::bodies::Placed| walkers(town())));
+        cfg.bodies = Some(bodies);
         cfg.engine = Some((tree_rules(), Vec::new()));
         let rules = Rules {
             kinds: kinds.into(),
@@ -3570,14 +3584,26 @@ fn tray_removed(w: &Laid, creator: Id, at: i64) -> std::sync::mpsc::Receiver<Vec
 
 /// The creator's edit, planned on `w` as it is now, that takes `node` out of the world: at tick `at`.
 fn removed_at(w: &Laid, creator: Id, node: Id, at: i64) -> std::sync::mpsc::Receiver<Vec<u8>> {
-    let remove = Intent {
+    let remove = replica::edit::Op::Remove {
+        node: replica::edit::Ref::Node(node),
+    };
+    let asked = replica::edit::wire::parameters(&[remove]);
+    creator_asks(w, (creator, 1), asked, at)
+}
+
+/// The creator's edit intent of `parameters`, its `sequence`th, planned on `w` as it is now: at tick `at`.
+fn creator_asks(
+    w: &Laid,
+    (creator, sequence): (Id, u64),
+    parameters: BTreeMap<u64, Value>,
+    at: i64,
+) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let asked = Intent {
         actor: Actor::Creator(creator),
         verb: name(replica::edit::wire::VERB),
         target: None,
-        parameters: replica::edit::wire::parameters(&[replica::edit::Op::Remove {
-            node: replica::edit::Ref::Node(node),
-        }]),
-        sequence: 1,
+        parameters,
+        sequence,
         basis: Version {
             lineage: LINEAGE,
             zone: Id::new(LINEAGE, 0).unwrap(),
@@ -3592,7 +3618,7 @@ fn removed_at(w: &Laid, creator: Id, node: Id, at: i64) -> std::sync::mpsc::Rece
         body: None,
         reflex: false,
     };
-    sent_at(w, at, encode(&remove.to_value()).unwrap())
+    sent_at(w, at, encode(&asked.to_value()).unwrap())
 }
 
 /// `bytes` sent to `w` for tick `tick`: where its answers come.
@@ -3799,4 +3825,323 @@ fn i9728_one_who_rises_is_let_out_whenever_its_place_is_removed() {
             );
         }
     }
+}
+
+/// Every entry this checkout ships, by its kind.
+fn shipped() -> Vec<(String, Json)> {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let (mut dirs, mut all) = (vec![root], Vec::new());
+    while let Some(dir) = dirs.pop() {
+        for f in std::fs::read_dir(&dir).expect("the entries") {
+            let path = f.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|x| x == "json") {
+                let e = parse(&std::fs::read_to_string(&path).unwrap()).expect("an entry");
+                if let Some(kind) = e.get("kind").and_then(Json::str) {
+                    all.push((kind.to_owned(), e.clone()));
+                }
+            }
+        }
+    }
+    all.sort_by(|a, b| a.0.cmp(&b.0));
+    all
+}
+
+/// The parts of form `f` under `key` (its `steps`, `needs` or `effects`).
+fn parts_of<'a>(f: &'a Json, key: &str) -> &'a [Json] {
+    f.get(key).and_then(Json::arr).unwrap_or(&[])
+}
+
+/// Whether part `p` says `key` is `is`.
+fn says(p: &Json, key: &str, is: &str) -> bool {
+    p.get(key).and_then(Json::str) == Some(is)
+}
+
+/// Where form `f` moves its own actor: `None` when it does not, else whether that is out onto the ground (`here`).
+fn lets_out(f: &Json) -> Option<bool> {
+    parts_of(f, "effects")
+        .iter()
+        .find(|e| says(e, "change", "reparent") && says(e, "what", "actor"))
+        .map(|e| says(e, "into", "here"))
+}
+
+/// A shipped form that lets its actor out of a thing's place and walks before it does: the entry's kind and the entry,
+/// the form that puts a body on its feet into such a place, the leave, and the state both ask for.
+struct WalksOut {
+    kind: String,
+    entry: Json,
+    enter: String,
+    leave: String,
+    state: BTreeMap<u64, Value>,
+}
+
+/// Every such form of the shipped entries, found by what it does.
+fn walks_out() -> Vec<WalksOut> {
+    let mut all = Vec::new();
+    for (kind, entry) in shipped() {
+        let forms = entry.get("forms").and_then(Json::obj).unwrap_or(&[]);
+        for (leave, f) in forms {
+            let walks = parts_of(f, "steps")
+                .iter()
+                .any(|s| says(s, "step", "walk_to"));
+            if !walks || lets_out(f) != Some(true) {
+                continue;
+            }
+            // The form that gives the place, and the part the leave is for when it is for one.
+            let part = f.get("who").and_then(|w| w.get("link")).and_then(Json::str);
+            let enter = forms.iter().find(|(_, g)| {
+                lets_out(g) == Some(false)
+                    && !parts_of(g, "steps").iter().any(|s| says(s, "step", "sit"))
+                    && part.is_none_or(|part| {
+                        let mut effects = parts_of(g, "effects").iter();
+                        effects.any(|e| says(e, "change", "link") && says(e, "link", part))
+                    })
+            });
+            let (enter, g) = enter.unwrap_or_else(|| panic!("{kind} {leave}: no way in"));
+            let state = [g, f]
+                .into_iter()
+                .flat_map(|f| parts_of(f, "needs"))
+                .filter(|n| says(n, "need", "state"))
+                .map(|n| {
+                    let field = n.get("field").and_then(Json::str).unwrap();
+                    let n_of = entry.get("state").and_then(|s| s.get(field)?.get("n"));
+                    match (n_of, n.get("is")) {
+                        (Some(Json::Int(k)), Some(Json::Bool(b))) => {
+                            (u64::try_from(*k).unwrap(), Value::Uint(u64::from(*b)))
+                        }
+                        other => panic!("{kind} {leave}: a state this test cannot set: {other:?}"),
+                    }
+                })
+                .collect();
+            all.push(WalksOut {
+                kind: kind.clone(),
+                entry: entry.clone(),
+                enter: enter.clone(),
+                leave: leave.clone(),
+                state,
+            });
+        }
+    }
+    all
+}
+
+/// The thing [`walks_out`]'s entries are tried on, on clear ground.
+fn way_out() -> Id {
+    id(170)
+}
+fn way_out_at() -> Vec3 {
+    spot(0, 11_000_000)
+}
+
+/// A world with one thing of `it`'s entry, its body places as a served world registers them, the first walker in one.
+fn in_its_place(it: &WalksOut, creator: Id) -> Laid {
+    let (g, at) = (ground(), way_out_at());
+    let more: Vec<_> = it.state.clone().into_iter().collect();
+    let thing = borrowing(create(way_out(), "test:borrower", g, at), &it.kind, &more);
+    let made = laid_out(false, &[], vec![thing]);
+    let entries = [(it.kind.clone(), it.entry.clone())];
+    let slots = import_eden::body_slots_of(way_out(), &it.kind, &BTreeMap::new(), &entries);
+    let bodies = move |_: &worldd::bodies::Placed| {
+        let mut all = walkers(town())?;
+        for s in slots {
+            all.add_place(sim::slots::PlaceAt {
+                thing: s.thing,
+                place: replica::moves::Place {
+                    slot: s.slot,
+                    height: s.at.y.max(0),
+                    stand: [s.stand.x - s.at.x, s.stand.z - s.at.z],
+                },
+                point: Vec3::new(at.x + s.at.x, at.y + s.at.y, at.z + s.at.z),
+                facing: Quat::IDENTITY,
+                floor: g,
+                more: s.more,
+                turns: s.turns,
+                yaw: s.yaw,
+            })?;
+        }
+        Ok(all)
+    };
+    let Json::Obj(mut kinds) = with_these() else {
+        unreachable!("the entries")
+    };
+    kinds.extend(entries);
+    let store = Mem::with(Vec::new());
+    let mut w = Laid::with_bodies(
+        made,
+        store,
+        Box::new(bodies),
+        Json::Obj(kinds),
+        Some(creator),
+    );
+    w.one(
+        1,
+        600,
+        w1(),
+        &format!("eden:{}", it.enter),
+        way_out(),
+        none(),
+    )
+    .unwrap_or_else(|e| panic!("{} {}: {e:?}", it.kind, it.enter));
+    assert_eq!(
+        parent(&w.now(), w1()).0,
+        Some(way_out()),
+        "{}: in its place",
+        it.kind
+    );
+    w
+}
+
+/// #9728: a stage's or a lectern's `step_down`, a wardrobe's `step_out`: every shipped leave that walks before it lets
+/// go is done whenever in it a creator removes the thing, and the body stands on the ground, no run of it left. Before,
+/// one whose thing went before its walk began ended `node-gone`.
+#[test]
+fn i9728_every_shipped_leave_that_walks_is_done_whenever_its_thing_is_removed() {
+    let creator = id(99);
+    let all = walks_out();
+    let (mut bad, mut told) = (Vec::new(), Vec::new());
+    for it in &all {
+        let form = format!("{} {}", it.kind, it.leave);
+        let mut gone = 0;
+        // How long the leave takes with its thing left alone, then the thing removed in every third tick of it.
+        let mut length = None;
+        let mut after = 0;
+        while length.is_none_or(|n| after < n) {
+            let mut w = in_its_place(it, creator);
+            let ends = runs(&w.run).1.len();
+            w.sent += 1;
+            let verb = format!("eden:{}", it.leave);
+            let leave = intent_bytes(w1(), w.sent, &verb, Some(way_out()), none());
+            let leave = sent_at(&w, 601, leave);
+            if length.is_none() {
+                let took = (1..400).find(|n| {
+                    ran_to(&w, 601 + n);
+                    runs(&w.run).1.len() > ends
+                });
+                let done = last_word(&leave);
+                w.run.stop();
+                println!("#9728 {form}: {took:?} ticks, {done:?}");
+                assert_eq!(done, Ok(()), "{form}: its thing left alone");
+                length = Some(took.expect("the leave ends"));
+                continue;
+            }
+            ran_to(&w, 601 + after);
+            let removed = removed_at(&w, creator, way_out(), 602 + after);
+            ran_to(&w, 1_000);
+            let [leave, removed] = [leave, removed].map(|rx| last_word(&rx));
+            let there = w.now().tree().handle(way_out()).is_some();
+            let on = parent(&w.now(), w1());
+            let open = runs(&w.run).2;
+            w.run.stop();
+            gone += usize::from(!there);
+            let refused = removed.as_ref().err().map(|(name, _)| name.as_str());
+            println!("#9728 {form}, removed {after} ticks in: {leave:?}; the edit {refused:?}");
+            let edit = if there {
+                matches!(refused, Some("edit.in-use" | "edit.stale"))
+            } else {
+                refused.is_none()
+            };
+            if leave != Ok(()) || on != (Some(ground()), None) || open != 0 || !edit {
+                bad.push((form.clone(), after, leave, removed, on, open));
+            }
+            after += 3;
+        }
+        told.push((form, length, gone));
+    }
+    println!("#9728 (leave, its ticks, removals that got in): {told:?}");
+    assert!(
+        all.len() >= 7,
+        "the seven known when this was written are found"
+    );
+    assert!(
+        told.iter().all(|t| t.2 > 1),
+        "a removal gets in during each"
+    );
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// #9728: a creator takes back the tray it placed while a Soul looks it over, in each tick around the end of that act.
+/// The act's end is in the log once, at a node that is there, whenever the undo comes: in the tick the act ends in, the
+/// undo is refused `edit.stale`, and done when it is asked again. Before, that undo was done and the act's end was lost.
+#[test]
+fn i9728_an_undo_that_takes_a_thing_back_loses_no_act_that_ends_at_it() {
+    use replica::edit::{Op, Ref, Spot, wire};
+    let creator = id(99);
+    let (g, on) = (ground(), spot(-100_000, 1_400_000));
+    let place = Op::Place {
+        name: 1,
+        kind: name(&fullname(TRAY)),
+        parent: Ref::Node(g),
+        at: Spot {
+            slot: None,
+            position: on,
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: g,
+                height: 0,
+            },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    };
+    let undo = || wire::parameters_of(&wire::Asked::Undo);
+    // The tray placed, and the Soul's act at it sent for tick 101.
+    let begun = || {
+        let made = laid_out(false, &[], Vec::new());
+        let store = Mem::with(Vec::new());
+        let mut w = Laid::edited(made, store, town, with_these(), Some(creator));
+        let before = w.now().children(g, None).unwrap_or_default();
+        let ask = wire::parameters(std::slice::from_ref(&place));
+        let placed = creator_asks(&w, (creator, 1), ask, 1);
+        ran_to(&w, 100);
+        assert_eq!(last_word(&placed), Ok(()), "the tray is placed");
+        let now = w.now().children(g, None).unwrap_or_default();
+        let tray = now.into_iter().find(|c| !before.contains(c));
+        let tray = tray.expect("the tray");
+        w.sent += 1;
+        let look = intent_bytes(w1(), w.sent, "test:look_over", Some(tray), none());
+        let look = sent_at(&w, 101, look);
+        (w, tray, look)
+    };
+    let (w, _, look) = begun();
+    let took = (1..200).find(|n| {
+        ran_to(&w, 101 + n);
+        !runs(&w.run).1.is_empty()
+    });
+    w.run.stop();
+    assert_eq!(last_word(&look), Ok(()), "its thing left alone");
+    let took = took.expect("the act ends");
+    let mut told = Vec::new();
+    for after in took - 6..=took + 2 {
+        let (w, tray, look) = begun();
+        ran_to(&w, 101 + after);
+        let undone = creator_asks(&w, (creator, 2), undo(), 102 + after);
+        ran_to(&w, 300);
+        let mut undone = vec![last_word(&undone)];
+        if undone[0].is_err() {
+            let again = creator_asks(&w, (creator, 3), undo(), 301);
+            ran_to(&w, 400);
+            undone.push(last_word(&again));
+        }
+        let there = w.now().tree().handle(tray).is_some();
+        let (started, ends, open) = runs(&w.run);
+        w.run.stop();
+        let look = last_word(&look);
+        println!("#9728 undone {after} of {took} ticks in: {look:?}; {undone:?}; {ends:?}");
+        told.push((after, look, undone, there, (started, ends.len(), open)));
+    }
+    let mut held = 0;
+    for (after, look, undone, there, log) in told {
+        assert_eq!(log, (1, 1, 0), "{after}: its end is in the log");
+        assert!(
+            !matches!(&look, Err((name, _)) if name == "node-missing"),
+            "{after}: {look:?}"
+        );
+        assert_eq!((undone.last(), there), (Some(&Ok(())), false), "{after}");
+        if let Err((name, _)) = &undone[0] {
+            assert_eq!(name, "edit.stale", "{after}: {undone:?}");
+            held += 1;
+        }
+    }
+    assert!(held > 0, "an undo came in the tick the act ends in");
 }

@@ -44,6 +44,9 @@ fn entry_of(kind: &str) -> Json {
         "eden:planter" => {
             include_str!("../../../../../content/kinds/garden/planter.json")
         }
+        "eden:workbench" => include_str!("../../../../../content/kinds/furniture/workbench.json"),
+        "eden:pot" => include_str!("../../../../../content/kinds/kitchen/pot.json"),
+        ask_first::POST => ask_first::POST_ENTRY,
         "eden:notice_board" => {
             include_str!("../../../../../content/kinds/calendar/notice_board.json")
         }
@@ -239,7 +242,7 @@ impl Round {
                     slots: (1..=slots)
                         .map(|s| (s, BTreeSet::from(["thing".to_owned()])))
                         .collect(),
-                    hands: Some(1),
+                    hands: Some(if kind == "eden:pot" { 2 } else { 1 }),
                     fields: Default::default(),
                 },
             );
@@ -704,3 +707,6 @@ fn a_soup_pot_that_is_served_out_is_filled_and_cooked_again() {
     assert_eq!(r.field(bowl, 28), Some(Value::Uint(2)));
     r.world.stop();
 }
+
+#[path = "ask_first.rs"]
+mod ask_first;

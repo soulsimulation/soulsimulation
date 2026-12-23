@@ -6,6 +6,7 @@ import { setWeatherInForce } from '@souls/world-compiler/weather-rules';
 import { nightOf, setClockNight, worldSeconds } from './gen-mesh/motion.ts';
 import { bulbSpacing, defLights, flickers, isStrand, lightPhase, PatternNightMap, storeyLayers, strandBulbs, lightKey, paintOnlySources, publishedLights, setNightLightStrength, sharedNightLights, worldNightBounds, type AuthoredLight, type NightBounds, type NightShare, type NightSource } from './WorldNightLights.ts';
 import type { HaloSource } from './atmosphere/halos.ts';
+import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
 
 type WorldStateLike = { weather?: { kind?: string; clouds?: number; rain?: number; wind?: number; fog?: number; intensity?: number; until?: number | null } } | null | undefined;
 
@@ -65,6 +66,10 @@ export function setWeatherOf(state: WorldStateLike, tick = NaN): SetWeather | nu
 /** The entity layer's world state (its model is private to the layer; read-only here). */
 export const entityWorldState = (layer: unknown): WorldStateLike => (layer as { model?: { state?: WorldStateLike } | null }).model?.state ?? null;
 
+/** The roof probe's and the lamps' rays go by the page's triangle cells (#9934). */
+const RAYS = new WorldVisibilityInstances();
+/** What keeps the rain off: a label or something the camera sees through doesn't. */
+const shelters = (o: THREE.Object3D) => o.visible && !(o as THREE.Sprite).isSprite && !(o.userData as { cameraTransparent?: boolean }).cameraTransparent;
 /** "Is this point under a god-built roof?" — one upward ray into the god's things, at most every 400 ms per point
  *  (rain, leaves and motes are camera-local: they must not fall through a ceiling). */
 export class CoverProbe {
@@ -86,7 +91,7 @@ export class CoverProbe {
     this.last = now; this.at.set(x, y, z);
     this.ray.set(this.at, this.up);
     const roots = this.candidates ? this.candidates(x, z) : this.roots();
-    this.covered = roots.length > 0 && this.ray.intersectObjects(roots, true).some((h) => h.object.visible && !(h.object as THREE.Sprite).isSprite && !(h.object.userData as { cameraTransparent?: boolean }).cameraTransparent);
+    this.covered = RAYS.meets(roots, this.ray, shelters);
     return this.covered;
   }
 }
@@ -150,13 +155,11 @@ function floorUnder(roots: THREE.Object3D[], own: THREE.Object3D | undefined, x:
   if (!roots.length) return null;
   STOREY_PROBE.set(_p.set(x, y + 0.3, z), DOWN); STOREY_PROBE.far = 0.3 + FLOOR_REACH;
   let stands = false, floor = Infinity;
-  for (const h of STOREY_PROBE.intersectObjects(roots, true)) {
-    if (!h.object.visible || (h.object as THREE.Sprite).isSprite || (h.object.userData as { cameraTransparent?: boolean }).cameraTransparent) continue;
-    let mine = false; for (let o: THREE.Object3D | null = h.object; o; o = o.parent) if (o === own) { mine = true; break; }
-    if (mine) continue;
+  RAYS.under(roots, STOREY_PROBE, shelters, (h) => {
+    for (let o: THREE.Object3D | null = h.object; o; o = o.parent) if (o === own) return;
     if (h.point.y >= y - 0.3) stands = true;
     floor = Math.min(floor, h.point.y);
-  }
+  });
   return stands ? floor : null;
 }
 type SkyModel = Pick<ModelLike, 'entities' | 'resolvedDef' | 'worldPose' | 'readPass' | 'constants'> & { ground?(): { waters?: { area?: [number, number][]; level?: number }[] } };

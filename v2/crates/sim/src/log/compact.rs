@@ -29,6 +29,9 @@ use super::record::{At, HEAD_LEN, HEADER_LEN, crc32c};
 type R<T> = Result<T, Refusal>;
 
 const CUT_LEN: usize = 32;
+/// The cut file's format, as `worldd schemas` names it to a rollback's check (#9726). Raised with any change that a
+/// build before it would refuse or misread.
+pub const FORMAT: u64 = 1;
 
 /// The first place a compacted log keeps, and the caller's note on it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

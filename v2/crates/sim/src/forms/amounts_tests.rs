@@ -3341,7 +3341,12 @@ fn a_refusal_for_no_room_says_the_amount_the_act_names_alone() {
     let mug = replica::world_model::show(mug);
     assert_eq!(
         ended.why.as_deref(),
-        Some(format!("{mug} has no room for the 5000 asked").as_str())
+        Some(
+            format!(
+                "{mug} has no room for the 5000 asked; next: make room in it, or give it to one that has room"
+            )
+            .as_str()
+        )
     );
     assert_eq!((b.things()[&pitcher], b.things()[&id(101)]), (400, 950));
 }
