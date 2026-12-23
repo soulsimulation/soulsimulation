@@ -183,20 +183,7 @@ pub fn resolve(list: &[Entry], worlds: &[&str]) -> Vec<Entry> {
 
 /// Every file under `root` that no line of `list` covers (paths relative to `root`, sorted). A folder line covers
 /// what is under it; an SQLite line its `-wal`, `-shm` and `-journal` files too.
-pub fn unlisted(root: &Path, list: &[Entry]) -> Vec<String> {
-    fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
-        let Ok(entries) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for e in entries.flatten() {
-            let p = e.path();
-            if p.is_dir() {
-                walk(root, &p, out);
-            } else if let Ok(rel) = p.strip_prefix(root) {
-                out.push(rel.to_string_lossy().into_owned());
-            }
-        }
-    }
+pub fn unlisted(root: &Path, list: &[Entry]) -> R<Vec<String>> {
     let covers = |pattern: &str, sqlite: bool, file: &str| {
         let (p, f): (Vec<&str>, Vec<&str>) =
             (pattern.split('/').collect(), file.split('/').collect());
@@ -216,11 +203,82 @@ pub fn unlisted(root: &Path, list: &[Entry]) -> Vec<String> {
                         .any(|s| b.strip_prefix(*a) == Some(s)))
         })
     };
-    let mut files = Vec::new();
-    walk(root, root, &mut files);
+    let mut files: Vec<String> = listing(root, "")?.into_iter().map(|(f, _)| f).collect();
     files.retain(|f| !list.iter().any(|e| covers(&e.path, e.kind == "sqlite", f)));
-    files.sort();
-    files
+    Ok(files)
+}
+
+/// What is at `path`, or `None` when nothing is. Any other answer is a refusal: a path that cannot be read is not one
+/// that is not there.
+fn there(path: &Path) -> R<Option<std::fs::Metadata>> {
+    match std::fs::metadata(path) {
+        Ok(m) => Ok(Some(m)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => refuse("io", format!("{}: {e}", path.display())),
+    }
+}
+
+/// A file as a listing found it: its length and when it was last written.
+type Stamp = (u64, Option<std::time::SystemTime>);
+
+/// Every file at or under `root/name`, in order, by its path under `root`. Nothing there lists nothing; a folder that
+/// cannot be read refuses, for it would otherwise pass for an empty one.
+fn listing(root: &Path, name: &str) -> R<Vec<(String, Stamp)>> {
+    fn walk(root: &Path, at: &Path, out: &mut Vec<(String, Stamp)>) -> R<()> {
+        let Some(m) = there(at)? else { return Ok(()) };
+        if !m.is_dir() {
+            if let Ok(rel) = at.strip_prefix(root) {
+                let stamp = (m.len(), m.modified().ok());
+                out.push((rel.to_string_lossy().into_owned(), stamp));
+            }
+            return Ok(());
+        }
+        let entries = match std::fs::read_dir(at) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return refuse("io", format!("{}: {e}", at.display())),
+        };
+        for e in entries {
+            walk(root, &io(at, e)?.path(), out)?;
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    let at = if name.is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(name)
+    };
+    walk(root, &at, &mut out)?;
+    out.sort();
+    Ok(out)
+}
+
+/// How often a copy of several files is begun again when one of them changes meanwhile.
+const STEADY_TRIES: usize = 3;
+
+/// The files `list` names under `root`, read together: listed before and after, and taken only when both lists are the
+/// same. A file moved, replaced or cut while the others are read never leaves a copy without it, or of two moments.
+fn steady(root: &Path, list: impl Fn() -> R<Vec<(String, Stamp)>>) -> R<Files> {
+    for _ in 0..STEADY_TRIES {
+        let before = list()?;
+        let mut out = Vec::new();
+        for (f, _) in &before {
+            if let Some(b) = read_if(&root.join(f))? {
+                out.push((f.clone(), b));
+            }
+        }
+        if out.len() == before.len() && list()? == before {
+            return Ok(out);
+        }
+    }
+    refuse(
+        "store-changing",
+        format!(
+            "{}: its files changed during each of {STEADY_TRIES} copies",
+            root.display()
+        ),
+    )
 }
 
 // --- Sealing ------------------------------------------------------------------------------------------------------
@@ -381,10 +439,12 @@ fn sqlite_backup(from: &Path, to: &Path) -> R<()> {
 }
 
 /// The mark in a world's folder that a restore has begun and not finished (`ops world-restore`): written first, taken
-/// away last, once every file is on the disk. A folder with it may lack any of its files.
+/// away last, once every file is on the disk. A folder with it may lack any of its files. The restore holds its lock.
 pub const UNFINISHED: &str = "restore-unfinished";
 
-/// Refuses, by the mark's name, a folder whose restore was cut off: it is not restored from, not served and not shipped.
+/// Refuses, by the mark's name, a folder whose restore has not ended: it is not restored from, not served and not shipped.
+/// The refusal says which case it is, and never to empty or delete the folder: a program from before the mark may have
+/// started a world in it.
 pub fn finished(dir: &Path) -> R<()> {
     use std::io::ErrorKind::{NotADirectory, NotFound};
     match std::fs::symlink_metadata(dir.join(UNFINISHED)) {
@@ -393,12 +453,58 @@ pub fn finished(dir: &Path) -> R<()> {
         Ok(_) => refuse(
             UNFINISHED,
             format!(
-                "{}: a restore into this folder was cut off, so it may lack files. Nothing has run in it: empty it, and \
-                 run that restore again",
-                dir.display()
+                "{}: {}. Restore again into a new, empty folder, and leave this one as it is until the world runs from \
+                 the new one",
+                dir.display(),
+                unfinished(dir)
             ),
         ),
     }
+}
+
+/// How a folder with the mark stands, by what can be seen in it: the restore holds the mark's lock while it runs, a
+/// served world its log's, and a world that ran left files that no restore writes.
+fn unfinished(dir: &Path) -> String {
+    let held = |f: &str| {
+        std::fs::File::open(dir.join(f)).is_ok_and(|f| {
+            matches!(f.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock))
+        })
+    };
+    if held(UNFINISHED) {
+        return "a restore is writing into this folder now".into();
+    }
+    let cut = "a restore into this folder was cut off, so it may lack files";
+    if held("log") {
+        return format!("{cut}, and a world is running in it");
+    }
+    let others = not_restored(dir);
+    if others.is_empty() {
+        return cut.into();
+    }
+    format!(
+        "{cut}, and a world seems to have run in it since (no restore writes {}), so it may hold what is nowhere else",
+        others.join(", ")
+    )
+}
+
+/// The names in a world's folder that `ops world-restore` never writes.
+fn not_restored(dir: &Path) -> Vec<String> {
+    let mut known: Vec<String> = [UNFINISHED, "header", "log.cut"].map(str::to_owned).into();
+    known.extend(SUPPORT.map(str::to_owned));
+    for e in checked_in().unwrap_or_default() {
+        if let Some(p) = e.path.strip_prefix("worlds/<world>/") {
+            known.extend(p.split('/').next().map(str::to_owned));
+        }
+    }
+    let mut out: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| !known.contains(n) && !n.ends_with(".restoring"))
+        .collect();
+    out.sort();
+    out
 }
 
 /// A consistent copy of `e` (its path under `root`), or `None` when the store is not there yet. Refused in a folder
@@ -416,7 +522,7 @@ pub fn copy(
         Copy::O3 => Ok(None),
         Copy::File | Copy::Append => Ok(one(read_if(&at)?)),
         Copy::OwnerBackup | Copy::SqliteBackup => {
-            if e.copy == Copy::SqliteBackup && !at.exists() {
+            if e.copy == Copy::SqliteBackup && there(&at)?.is_none() {
                 return Ok(None);
             }
             io(staging, std::fs::create_dir_all(staging))?;
@@ -435,37 +541,25 @@ pub fn copy(
             Ok(one(Some(b)))
         }
         Copy::Files => {
-            if !at.is_dir() {
+            if !there(&at)?.is_some_and(|m| m.is_dir()) {
                 return Ok(None);
             }
-            let mut out = Vec::new();
-            for f in unlisted(&at, &[]) {
-                if let Some(b) = read_if(&at.join(&f))? {
-                    out.push((f, b));
-                }
-            }
-            Ok(Some(out))
+            Ok(Some(steady(&at, || listing(&at, ""))?))
         }
         Copy::Support => {
             // No `boot`, no copy: a folder that is not yet a world's, or a world from before boots.
-            if !at.is_file() {
+            if !there(&at)?.is_some_and(|m| m.is_file()) {
                 return Ok(None);
             }
             let dir = at.parent().unwrap_or(root);
-            let mut out = Vec::new();
-            for name in SUPPORT {
-                let p = dir.join(name);
-                if p.is_dir() {
-                    for f in unlisted(&p, &[]) {
-                        if let Some(b) = read_if(&p.join(&f))? {
-                            out.push((format!("{name}/{f}"), b));
-                        }
-                    }
-                } else if let Some(b) = read_if(&p)? {
-                    out.push((name.to_owned(), b));
+            let list = || {
+                let mut out = Vec::new();
+                for name in SUPPORT {
+                    out.extend(listing(dir, name)?);
                 }
-            }
-            Ok(Some(out))
+                Ok(out)
+            };
+            Ok(Some(steady(dir, list)?))
         }
         Copy::TextStore => {
             // `text` first: every record in the copy then has its upload (synced and renamed before its record is
@@ -474,18 +568,12 @@ pub fn copy(
                 return Ok(None);
             };
             let mut out = vec![("text".to_owned(), text)];
-            let mut names: Vec<String> = std::fs::read_dir(at.join("uploads"))
-                .map(|d| {
-                    d.flatten()
-                        .map(|f| f.file_name().to_string_lossy().into_owned())
-                        .filter(|n| !n.ends_with(".incoming"))
-                        .collect()
-                })
-                .unwrap_or_default();
-            names.sort();
-            for n in names {
-                if let Some(b) = read_if(&at.join("uploads").join(&n))? {
-                    out.push((format!("uploads/{n}"), b));
+            for (f, _) in listing(&at, "uploads")? {
+                // Gone since the listing: erased, and the removal list says so.
+                if !f.ends_with(".incoming")
+                    && let Some(b) = read_if(&at.join(&f))?
+                {
+                    out.push((f, b));
                 }
             }
             out.push((
@@ -556,7 +644,7 @@ pub fn object_key(e: &Entry) -> String {
 /// that store's failure, tried again like any other.
 pub type May = Box<dyn Fn() -> R<()> + Send>;
 
-/// Told how the stores stand after each pass that did something.
+/// Told after each pass how the stores stand.
 pub type Told = Box<dyn Fn(&Standing) + Send>;
 
 /// Ships a machine's stores: each when it has changed, at most every `ship_s` seconds. The clock is the caller's.
@@ -957,4 +1045,54 @@ pub fn run(
         })
         .or_else(|e| refuse("backup", e.to_string()))?;
     Ok(said)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("souls-backup-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("held")).unwrap();
+        std::fs::write(d.join("a"), "a").unwrap();
+        std::fs::write(d.join("held/model"), "a model").unwrap();
+        d
+    }
+
+    #[test]
+    fn a_file_moved_while_the_others_are_read_is_in_the_copy() {
+        let d = scratch("moved");
+        let lists = Cell::new(0);
+        // Released from `held/` right after the first listing, as the gateway does.
+        let files = steady(&d, || {
+            let l = listing(&d, "")?;
+            lists.set(lists.get() + 1);
+            if lists.get() == 1 {
+                std::fs::rename(d.join("held/model"), d.join("model")).unwrap();
+            }
+            Ok(l)
+        })
+        .unwrap();
+        let want = [("a", "a"), ("model", "a model")];
+        assert_eq!(files, want.map(|(f, b)| (f.to_owned(), b.into())));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn files_that_change_during_every_copy_are_no_copy() {
+        let d = scratch("changing");
+        // Cut short, and longer again, after each listing.
+        let lists = Cell::new(0usize);
+        let copy = steady(&d, || {
+            let l = listing(&d, "")?;
+            lists.set(lists.get() + 1);
+            std::fs::write(d.join("a"), "x".repeat(lists.get() % 2)).unwrap();
+            Ok(l)
+        });
+        assert_eq!(copy.unwrap_err().name, "store-changing");
+        assert_eq!(lists.get(), 2 * STEADY_TRIES);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
