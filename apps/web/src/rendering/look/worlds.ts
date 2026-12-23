@@ -12,7 +12,8 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
       // glass
       glass: ['eden-glass'],
 
-      // orbs
+      // orbs: glass that gives light, floating or standing on the trees (the plain glass ribbons are 'kit:glass:0')
+      orbs: ['*kit:glass:2', '*kit:glass:3', '*kit:glass:4'],
 
       // lamps
       lamps: ['entity garden-bubble-*'],
@@ -35,7 +36,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     glass: { centre: 0.10, rim: 0.75, power: 3, bothSidesFrom: tiered(20, 0) },
 
     // round glass, #9595
-    orbs: {},
+    orbs: { centre: 0.08, rim: 1.32, power: 3, shine: 1.4, mirrorCentre: 0.1, glowByDay: 0, sortEvery: 0.25, roundNearest: tiered(24, 0) },
 
     // mirrored surroundings, #9596
     reflections: {},
@@ -44,7 +45,7 @@ export const WORLD_LOOKS: Readonly<Record<string, WorldLookEntry>> = {
     night: {},
 
     // light volume, #9599 and #9600
-    volume: { strength: 10 },
+    volume: { strength: 10, shell: ['eden-ceramic', 'eden-glass'] },
 
     // real lights near the camera, #9601
     glints: {},
