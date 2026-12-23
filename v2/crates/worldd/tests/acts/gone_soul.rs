@@ -200,6 +200,27 @@ fn a_soul_gone_with_an_act_waiting_leaves_neither() {
     assert!(wrong.is_empty(), "{wrong:?}");
 }
 
+/// It stops its act as it walks up and leaves the world in the same tick: the act it stopped has its end too, and the
+/// seat it was given is free.
+#[test]
+fn a_soul_gone_in_the_tick_it_stops_its_act_leaves_nothing_open() {
+    let at = tick_of(game, "test:sit_in", |r| seated(r, member(0))) - 25;
+    let mut g = game();
+    let a = g.each_at(
+        vec![
+            (0, (0, "test:sit_in", Some(wheel()), BTreeMap::new())),
+            (at, (0, "souls:cancel", None, BTreeMap::new())),
+            (at, (0, answers::LEAVE, None, BTreeMap::new())),
+        ],
+        2,
+    );
+    assert!(!there(&g.now(), 0), "it is gone");
+    let (told, open) = (next_in(&mut g, NORTH), left_open(&g));
+    println!("stopped and gone {at} ticks on: {a:?}; {told:?}, {open:?}");
+    assert_eq!((told, open), (None, (0, 0)), "{a:?}");
+    g.world.stop();
+}
+
 /// The world stops after such a leave and starts on its own log, twice: the seat is free, and the second start finds
 /// nothing more to end. A log written while such a run was still kept is let go in the same way.
 #[test]

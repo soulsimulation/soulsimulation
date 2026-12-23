@@ -962,7 +962,8 @@ impl Game {
     }
 
     /// Each of `sent` arriving its own number of ticks after the next tick, the world then run `ticks` past the last:
-    /// each one's final answer, with who it answers, in the order they were sent.
+    /// each one's final answer, with who it answers, in the order they were sent. A `souls:cancel` stops the act its
+    /// sender sent last.
     pub(super) fn each_at(
         &mut self,
         sent: Vec<(i64, Sent)>,
@@ -974,11 +975,16 @@ impl Game {
         for (gap, (k, verb, target, args)) in sent {
             let (tx, rx) = std::sync::mpsc::channel();
             self.seq[k] += 1;
+            let (who, n) = (self.actor(k), self.seq[k]);
+            let bytes = match verb {
+                "souls:cancel" => cancel_bytes(who, n, n - 1),
+                _ => intent_bytes(who, n, verb, target, args),
+            };
             self.world
                 .events
                 .send(answers::Event::ArrivalAt {
                     tick: self.t + 1 + gap,
-                    bytes: intent_bytes(self.actor(k), self.seq[k], verb, target, args),
+                    bytes,
                     reply: tx,
                 })
                 .unwrap();
