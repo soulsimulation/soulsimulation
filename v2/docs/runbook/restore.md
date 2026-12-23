@@ -52,14 +52,24 @@ enough) and claims nothing:
    from `$SOULS_BACKUP_URL`'s bucket (else the world's store), with the key `$SOULS_BACKUP_KEY_FILE` names.
 5. **The support files** the release's bundle gives (`world.json`, `facts.json`, `entries/`, `boot`, `moves.json`,
    `bodies.json`, the stock, `hatches/`, ...) from `--from`: for a created world the wrapper makes it by `worldd fork`
-   of its template under its lineage and creator, with the build the directory pins (it refuses another). A release can
-   have changed that template since (#9562), so the wrapper tries it and the previous ones kept in `templates/.aside`,
-   and takes the one whose `boot` names the world's own facts and kinds, which is what the world's start checks. With
-   none of them it refuses `missing: the <template> that <slug> was made from`, names what it tried and leaves
-   nothing; with no `facts.json` of the world's in the bucket it cannot tell, and refuses too. For an
+   of its template under its lineage and creator, with the build the directory pins (it refuses another); for an
    imported world it is a seed of the same facts on its build, given as `--instance` and `--support`. The world's own
    `facts.json` and `world.json` are among its stores (#7797), shipped by its shipper when it is placed or reseeded:
    step 4 brings them back from the bucket and the support folder's copies are used only when the bucket holds none.
+   **The rest of the support is the world's own too (#9580):** a world ships its `boot`, `entries/`, kinds texts,
+   moves, bodies, stock and `hatches/` as one of its stores (`support`, one copy read together), at its first start
+   on a build that does and whenever a file of it has changed. When the bucket holds it, the restore takes the whole
+   support from the bucket and nothing from `--from`, so it no longer depends on the template as the catalogue holds
+   it that day (each release makes `empty` and `pond-village` again with its own kinds). A world that has not yet
+   started on such a build still gets the template's fork, and `ops world-restore` then checks what the world's
+   start checks first (the folder's `boot` names its facts, its header's kinds and its files, each by hash): a
+   template that has changed since the world was made is refused (`restore-support-mismatch`) and nothing is left,
+   where it used to say "restored" and the world's start refused. **The way back for such a world, by hand:** fork
+   the template as the world's release made it, with that release's `worldd` (`worldd fork --from <template>/ckpt
+   --template <template> --to <folder> --through <creator> --scope <lineage>`; the template from a kept copy, or made
+   again at that release's commit by `worldd seed` of `worlds/templates/<name>/` with `content/kinds` as its entries
+   and `publish-template`), then `world-restore.sh <slug> --to <data root> --instance <instance> --support <folder>`.
+   A support given with `--support` is always used as given (`ops world-restore --from <folder> --from-only`).
    So an imported world (Eden) needs nothing from the lost machine: run `ops world-restore <instance> --to <scratch>`
    once with no `--from` to get its `facts.json` from the bucket, seed those facts on its build as the release's
    reseed does (`worldd seed --facts <scratch>/facts.json ...`) for the support, and restore with it.

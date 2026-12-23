@@ -181,7 +181,10 @@ function shapeLook(entry: Json): { make: Json; palette: Record<string, string>; 
   const parts = shape.shapes.map((p) => { const q = obj(p); if (!q || typeof q.role !== 'string' || ROLES.has(q.role)) return p; const { role: _r, pivot: _p, ...rest } = q; return rest; });
   try { args = inMetres({ ...(typeof shape.round === 'number' ? { round: shape.round } : {}), shapes: parts }) as Json; } catch { return null; }
   const fields = pictured(entry.state);
-  if (Array.isArray(looks!.table)) args = { ...args, looks_table: looks!.table, looks_units: Object.fromEntries(fields.filter(([, f]) => f.unit).map(([k, f]) => [k, f.unit])) };
+  // A row of a field the kind keeps to some is left out: the page is told no such field, so its part is drawn as built,
+  // always the same (a hand of cards is a fan of a few, however many its player holds).
+  const kept = (row: unknown) => { const a = obj(obj(obj(entry.state)?.[String(obj(row as Json)?.field)])?.audience); return !!a && a.rule !== 'everyone'; };
+  if (Array.isArray(looks!.table)) args = { ...args, looks_table: looks!.table.filter((r) => !kept(r)), looks_units: Object.fromEntries(fields.filter(([, f]) => f.unit).map(([k, f]) => [k, f.unit])) };
   const state = Object.fromEntries(fields.map(([k, f]) => [k, f.type === 'bool' ? { type: 'bool', default: f.default }
     : f.type === 'enum' ? { type: 'enum', values: f.values, default: f.default } : { type: 'number', default: drawnValue(f, defaultOf(f)) }]));
   const palette = Object.fromEntries(Object.entries(obj(shape.palette) ?? {}).filter(([, v]) => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v))) as Record<string, string>;

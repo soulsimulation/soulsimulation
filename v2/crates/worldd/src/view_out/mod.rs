@@ -509,6 +509,25 @@ fn unnames_new() -> bool {
     }
 }
 
+/// The rule a generation of the public stream begins with for the fields a kind keeps to some (`keeps`, its seed's
+/// field 18 = 1): a generation goes by the rule it began with until its next. A stored form follows one release
+/// after the build that first reads it, as [`UNNAMES_NEW`] has it, so that a switch back finds what it can read.
+/// `SOULS_STREAM_KEEPS` sets it for one served world.
+const KEEPS_NEW: bool = false;
+
+/// [`KEEPS_NEW`], or what `SOULS_STREAM_KEEPS` says. In this file's own tests it is on unless a test turns it off.
+/// The public's saved history goes by it too: its bundles are a stored form.
+pub fn keeps_new() -> bool {
+    #[cfg(test)]
+    {
+        tests::KEEPS_NEW.get()
+    }
+    #[cfg(not(test))]
+    {
+        env_u64("SOULS_STREAM_KEEPS").map_or(KEEPS_NEW, |v| v != 0)
+    }
+}
+
 fn env_u64(name: &str) -> Option<u64> {
     std::env::var(name).ok()?.parse().ok()
 }
@@ -532,6 +551,209 @@ fn fault(name: &'static str, detail: impl Into<String>) -> Refusal {
 
 fn io(e: std::io::Error) -> Refusal {
     fault("stream-write", e.to_string())
+}
+
+/// #9486: the record of a public stream begun anew, `<world>/stream-anew` beside the spool: four lines, `n` (how many
+/// times), `state`, `at` (the machine's clock, ms) and `why` (the refusal of the stream set aside). Text an earlier
+/// build never reads; nothing in the stream or its recovery chain says a stream was begun anew.
+pub const ANEW: &str = "stream-anew";
+/// [`ANEW`]'s states: set aside and no generation yet; its first generation begun; recovered by a later start.
+pub const ANEW_PENDING: &str = "pending";
+pub const ANEW_BEGUN: &str = "begun";
+pub const ANEW_RECOVERED: &str = "recovered";
+/// A stream begun anew and not recovered by a start since is not set aside again within this long: what stops a
+/// stream that is refused each time it is begun from being begun for ever (a day: one set kept a day at most).
+pub const ANEW_AGAIN_MS: i64 = 24 * 3600 * 1000;
+/// A world that writes no record this long (its own clock) after a stream begun anew has read its log begins the first
+/// generation at the log's end ([`PublicWriter::caught_up`]).
+pub const ANEW_STILL_US: Micros = 10_000_000;
+/// The sets kept of the streams set aside: the first, and this many of the newest. A world whose stream is recovered
+/// by one start and refused by the next makes a set each time; the ones between are removed as a new one is kept.
+pub const ANEW_KEPT_NEWEST: usize = 2;
+
+/// [`ANEW`] as read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Anew {
+    pub n: u64,
+    pub state: String,
+    pub at_ms: i64,
+    pub why: String,
+}
+
+impl Anew {
+    fn path(spool: &Path) -> PathBuf {
+        spool.with_file_name(ANEW)
+    }
+    /// The record beside `spool`; none where no stream was begun anew, or the file is not one.
+    pub fn read(spool: &Path) -> Option<Anew> {
+        let text = fs::read_to_string(Self::path(spool)).ok()?;
+        let of = |name: &str| {
+            text.lines()
+                .find_map(|l| l.strip_prefix(name)?.strip_prefix(' '))
+                .map(str::to_owned)
+        };
+        Some(Anew {
+            n: of("n")?.parse().ok()?,
+            state: of("state")?,
+            at_ms: of("at")?.parse().ok()?,
+            why: of("why")?,
+        })
+    }
+    fn write(&self, spool: &Path) -> R<()> {
+        let why = self.why.replace(['\n', '\r'], " ");
+        let text = format!(
+            "n {}\nstate {}\nat {}\nwhy {why}\n",
+            self.n, self.state, self.at_ms
+        );
+        write_whole(&Self::path(spool), text.as_bytes())
+    }
+    /// The spool this one's stream was taken out of, kept beside the spool.
+    pub fn aside(&self, spool: &Path) -> PathBuf {
+        let mut aside = spool.as_os_str().to_owned();
+        aside.push(format!(".aside-{}", self.n));
+        PathBuf::from(aside)
+    }
+    /// The sets kept beside `spool`, by their number, in order.
+    pub fn kept(spool: &Path) -> Vec<u64> {
+        let Some(name) = spool.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+            return Vec::new();
+        };
+        let mut kept: Vec<u64> = spool
+            .parent()
+            .and_then(|p| fs::read_dir(p).ok())
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let file = e.file_name().to_string_lossy().into_owned();
+                file.strip_prefix(&name)?
+                    .strip_prefix(".aside-")?
+                    .parse()
+                    .ok()
+            })
+            .collect();
+        kept.sort_unstable();
+        kept
+    }
+    /// `health.json`'s `stream_anew`: the record, and which sets are kept beside `spool` (`kept`; the others, of the
+    /// `n` there were, are removed: [`ANEW_KEPT_NEWEST`]).
+    pub fn json(&self, spool: &Path) -> String {
+        let kept: Vec<String> = Self::kept(spool).iter().map(u64::to_string).collect();
+        let kept = kept.join(",");
+        let why: String = self
+            .why
+            .chars()
+            .map(|c| {
+                if c == '"' || c == '\\' || c.is_control() {
+                    ' '
+                } else {
+                    c
+                }
+            })
+            .collect();
+        format!(
+            "{{\"n\":{},\"state\":\"{}\",\"at_ms\":{},\"why\":\"{why}\",\"kept\":[{kept}]}}",
+            self.n, self.state, self.at_ms
+        )
+    }
+}
+
+/// #9486: whether `e`, a start's refusal of the public stream's recovery chain, is one no later try cures: the chain
+/// is not what this build writes (a format it does not read, a baseline or a state it works out otherwise), or it is
+/// damaged. A store out of reach or a file that cannot be written is not: those are tried again.
+pub fn cannot_continue(e: &Refusal) -> bool {
+    matches!(
+        e.name,
+        "stream-recovery"
+            | "stream-recovery-hash"
+            | "public-stream-record"
+            | "public-stream-format"
+    )
+}
+
+/// #9486: sets aside a public stream this build cannot continue (`why`, its refusal), so the next
+/// [`PublicWriter::open_spooled`] begins one anew. Nothing is deleted: the spool, which holds the refused chain, is
+/// kept whole as `<spool>.aside-<n>` with the reason (`set-aside.txt`) and the pointer as it stood; the store keeps
+/// the chain's objects, and its head is copied to `stream-set-aside/<stream>/<n>/head` before the new chain's first
+/// head is put over it. The public pointer and the generations' files stay where they are until the new stream's
+/// first generation: a build without this rule started meanwhile finds the store's copy of the chain, or a pointer
+/// and no chain, and refuses as it refused before.
+///
+/// Refused (`stream-anew-again`) for a stream that was itself begun anew less than [`ANEW_AGAIN_MS`] ago and that no
+/// start has recovered since: it is left as it is, with what was set aside before it. Safe to repeat: a kill after any
+/// step leaves a record that says `pending`, which the next call takes up.
+pub fn set_aside<S: ObjectStore>(
+    spool: &Path,
+    pointer: &Path,
+    header: &Header,
+    store: &S,
+    why: &str,
+    now_ms: i64,
+) -> R<Anew> {
+    let head = format!("stream-recovery/{}/head", id_of(header));
+    let was = Anew::read(spool);
+    let anew = match was {
+        // Taken up again after a kill. Not where its set is already kept and the spool holds a chain once more: a
+        // build without this rule ran between, and what it wrote is the stream refused now, a set of its own.
+        Some(a)
+            if a.state == ANEW_PENDING
+                && !(a.aside(spool).exists() && spool.join(&head).is_file()) =>
+        {
+            a
+        }
+        Some(a) if a.state == ANEW_BEGUN && now_ms.saturating_sub(a.at_ms) < ANEW_AGAIN_MS => {
+            return Err(fault(
+                "stream-anew-again",
+                format!(
+                    "the stream begun anew {} s ago (for: {}) is refused in its turn; nothing more is set aside for a day",
+                    now_ms.saturating_sub(a.at_ms) / 1000,
+                    a.why
+                ),
+            ));
+        }
+        // Above the record's number and above every set kept: the record may be gone (removed by hand) while sets
+        // of earlier times stand, and a number never names two sets.
+        was => Anew {
+            n: was
+                .map_or(0, |a| a.n)
+                .max(Anew::kept(spool).last().copied().unwrap_or(0))
+                .saturating_add(1),
+            state: ANEW_PENDING.to_owned(),
+            at_ms: now_ms,
+            why: why.to_owned(),
+        },
+    };
+    anew.write(spool)?;
+    let aside = anew.aside(spool);
+    if spool.exists() && !aside.exists() {
+        fs::rename(spool, &aside).map_err(io)?;
+    }
+    // The first set and the newest ones stay; the ones between go, so a world that is set aside again and again
+    // never fills its disk. Best effort: one that cannot be removed now is tried at the next.
+    let kept = Anew::kept(spool);
+    let newest = kept.len().saturating_sub(ANEW_KEPT_NEWEST);
+    // Never the set just made, whatever its number (the record may have been removed by hand and the count begun again).
+    for n in kept.iter().take(newest).skip(1).filter(|n| **n != anew.n) {
+        let mut old = spool.as_os_str().to_owned();
+        old.push(format!(".aside-{n}"));
+        let _ = fs::remove_dir_all(PathBuf::from(old));
+    }
+    if aside.is_dir() {
+        // Best effort: what was refused and where the viewers were, beside the chain.
+        let _ = fs::write(aside.join("set-aside.txt"), format!("{why}\n"));
+        if !aside.join("pointer").exists() {
+            let _ = fs::copy(pointer, aside.join("pointer"));
+        }
+    }
+    if let Some(at_store) = store.get(&head)? {
+        let kept = format!("stream-set-aside/{}/{}/head", id_of(header), anew.n);
+        match store.put(&kept, &at_store.bytes, When::Absent) {
+            Ok(_) => {}
+            Err(e) if e.name == "precondition-failed" => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(anew)
 }
 
 // Source diagnostics name the bootstrap stage, never a device path. Required sources must not silently vanish.
@@ -1422,8 +1644,20 @@ use crate::closed::{Closed, Inside};
 /// The public projection of `tree` (#3948): with `closed`, what a closed container holds is left out, its links and
 /// its timers with it, as a Soul's copy leaves it out (#3915; `closed`), and with its `true` also what names it in a
 /// field of a node in the open (#9226: an activity's member, a crew's load). Without, the projection as before.
-fn shown(header: &Header, closed: Option<(&Closed, bool)>, tree: &replica::tree::Tree) -> R<Value> {
+///
+/// With `keeps`, each node is without the fields its kind keeps to some ([`Inside::unkept`]): the public is nobody.
+fn shown(
+    header: &Header,
+    closed: Option<(&Closed, bool)>,
+    keeps: Option<&Inside>,
+    tree: &replica::tree::Tree,
+) -> R<Value> {
     let mut state = tree.to_state();
+    if let Some(k) = keeps.filter(|k| !k.keeps_none()) {
+        for n in state.nodes.values_mut() {
+            k.unkept(n.kind.as_str(), &mut n.fields);
+        }
+    }
     let hidden = closed.map(|(c, _)| c.hidden(tree)).unwrap_or_default();
     leave_out(&mut state, &hidden);
     if !hidden.is_empty() && closed.is_some_and(|(_, unnames)| unnames) {
@@ -1664,6 +1898,10 @@ pub struct PublicWriter<S> {
     /// Whether this generation leaves what one holds out of the fields that name it too (#9226): one begun before keeps
     /// its rule until the next, as for `hides`. In the seed, both are field 17: 1 `hides`, 2 both.
     unnames: bool,
+    /// Whether this generation leaves out the fields a kind keeps to some, from its state and its entries: its seed's
+    /// field 18, a key of its own so that a build from before, which reads 17 alone, hides what it hid. One begun
+    /// before keeps its rule until the next, as for `hides`.
+    keeps: bool,
     /// R15: the recovery chain written here first and backed up to the store behind the stream ([`backup`]); none:
     /// written to the store before each part is published, as before.
     spool: Option<backup::Spool>,
@@ -1671,9 +1909,25 @@ pub struct PublicWriter<S> {
     /// passed `fresh_at`, the cursor recovered ([`PublicWriter::fresh_generation`]).
     fresh: bool,
     fresh_at: u64,
+    /// #9486: begun anew and no generation yet ([`set_aside`]). Until the source passes `fresh_at` (the log's end, once
+    /// [`PublicWriter::caught_up`] says it is read) nothing is published: no part, no pointer, no head.
+    anew: Option<AnewPending>,
     /// A part refused part way through on the writer's own tree (0.136): every later record is refused with it.
     poisoned: Option<Refusal>,
 }
+/// [`PublicWriter::anew`].
+struct AnewPending {
+    /// The spool, which [`ANEW`] is beside.
+    spool: PathBuf,
+    /// Where the source began: a reopen needs the log from here until the first generation holds it.
+    from: u64,
+    /// The world's clock when the log's end was reached with nothing more to take.
+    still_from: Option<Micros>,
+    /// The cursor at which a part was found under the address the log's end would give (said once): not worked out
+    /// again until the source moves.
+    taken_at: Option<u64>,
+}
+
 use std::collections::BTreeMap;
 /// What the public view reads of the source just before one entry (#3667): the parent chains of the nodes the entry
 /// names, removes or sends away, and the one transfer it names, taken from the tree before the entry applies. The
@@ -2990,14 +3244,19 @@ impl<S: ObjectStore> PublicWriter<S> {
         if initial.header().stored() != header.stored() {
             return Err(fault("header-mismatch", "stream initial header"));
         }
+        let mut inside = Inside::new(&closed);
+        inside.seed(initial.tree());
         let baseline = replica::stream::public::baseline_from_projection(
             header,
-            shown(header, Some((&closed, unnames_new())), initial.tree())?,
+            shown(
+                header,
+                Some((&closed, unnames_new())),
+                keeps_new().then_some(&inside),
+                initial.tree(),
+            )?,
             record,
         )?;
         let player = PublicPlayer::start(header.stored(), &baseline)?;
-        let mut inside = Inside::new(&closed);
-        inside.seed(initial.tree());
         let prefix = format!("stream-recovery/{}/", id_of(header));
         let dir = root.join(stream::dir(header, &key));
         let mut w = Self {
@@ -3071,9 +3330,11 @@ impl<S: ObjectStore> PublicWriter<S> {
             inside,
             hides: true,
             unnames: unnames_new(),
+            keeps: keeps_new(),
             spool: spool.map(|(dir, store)| backup::Spool::new(dir, store)),
             fresh: false,
             fresh_at: 0,
+            anew: None,
             poisoned: None,
         };
         // The baseline's bytes, held only until its file is written below (#6012).
@@ -3092,6 +3353,13 @@ impl<S: ObjectStore> PublicWriter<S> {
             }
         }
         let head_key = format!("{}head", w.prefix);
+        // #9486: set aside and not yet begun: the spool has no head. The store's, the chain set aside, is not read: it
+        // is what the new chain's first head is put over.
+        let record_of = w.spool.as_ref().and_then(|s| Anew::read(&s.dir));
+        let pending = record_of.as_ref().is_some_and(|a| a.state == ANEW_PENDING)
+            && w.spool
+                .as_ref()
+                .is_some_and(|s| s.read(&head_key).is_none());
         // R15: the spool's head is the newest (written before the store's); its ETag is the backup's to learn.
         let (head, from_store) = match w.spool.as_ref().and_then(|s| s.read(&head_key)) {
             Some(bytes) => (
@@ -3101,6 +3369,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                 }),
                 false,
             ),
+            None if pending => (None, true),
             None => (w.store.get(&head_key)?, true),
         };
         // R15: a spooled writer that recovered from the store alone (a new machine, or a spool lost) may be behind
@@ -3118,12 +3387,27 @@ impl<S: ObjectStore> PublicWriter<S> {
             }
             w.etag = Some(head.etag);
             w.head = Some(hash);
+            // #9486: a stream begun anew that a start recovers may be set aside in its turn.
+            if let (Some(spool), Some(mut a)) = (&w.spool, record_of)
+                && a.state != ANEW_RECOVERED
+            {
+                a.state = ANEW_RECOVERED.to_owned();
+                a.write(&spool.dir)?;
+            }
         } else {
             if let Some(spool) = &w.spool {
-                // A new chain: the store had no head, and its backup's first head is created, not put over one.
-                spool.confirm(&head_key, &[], "")?;
+                match w.store.get(&head_key)? {
+                    // #9486: the head of the chain set aside, which the new chain's first head is put over.
+                    Some(aside) if pending => {
+                        spool.confirm(&head_key, &aside.bytes, &aside.etag)?
+                    }
+                    // A new chain: the store had no head, and its backup's first head is created, not put over one.
+                    _ => spool.confirm(&head_key, &[], "")?,
+                }
             }
-            if record != 0 && checkpoint.is_none() {
+            // #9486: a stream begun anew commits no seed of this source: its first generation's seed carries the
+            // writer's copy, so it may start from the engine's own checkpoint with nothing but its tree.
+            if !pending && record != 0 && checkpoint.is_none() {
                 return Err(fault(
                     "stream-recovery-checkpoint",
                     "a nonzero source needs a checkpoint",
@@ -3146,7 +3430,8 @@ impl<S: ObjectStore> PublicWriter<S> {
             let mut bootstrap = Vec::new();
             let mut legacy_files = Vec::new();
             let mut legacy_header = Vec::new();
-            if w.dir.join(POINTER).exists() {
+            // #9486: the pointer of a stream set aside is no legacy stream to carry over.
+            if !pending && w.dir.join(POINTER).exists() {
                 let pointer = fs::read(w.dir.join(POINTER)).map_err(io)?;
                 if object_map(&pointer)?.contains_key(&8) {
                     return Err(fault(
@@ -3197,6 +3482,7 @@ impl<S: ObjectStore> PublicWriter<S> {
                 // A legacy stream holds what closed containers hold (#3948): kept until its next generation.
                 w.hides = false;
                 w.unnames = false;
+                w.keeps = false;
                 let target = reader.replica().version();
                 let expected = project(header, &reader.replica().tree().to_state())?;
                 if w.canonical.version() > target {
@@ -3293,6 +3579,9 @@ impl<S: ObjectStore> PublicWriter<S> {
             if w.hides {
                 seed.insert(17, Value::Uint(1 + u64::from(w.unnames)));
             }
+            if w.keeps {
+                seed.insert(18, Value::Uint(1));
+            }
             let seed = wire(Value::Map(seed))?;
             w.baseline_text = obj_bytes(&object_map(&seed)?, 9)?;
             w.seed = w.put(&seed)?;
@@ -3305,6 +3594,21 @@ impl<S: ObjectStore> PublicWriter<S> {
                 (6, Value::Bytes(Vec::new())),
                 (7, Value::Uint(w.cursor)),
             ])))?;
+            if pending {
+                // #9486: no head, no baseline's file and no pointer until the first generation, which begins past the
+                // log's end ([`PublicWriter::caught_up`]): this baseline may have the address of a generation of the
+                // stream set aside, whose parts a cache may keep for ever.
+                immutable(&w.root.join(stream::header_path(header)), header.stored())?;
+                w.fresh = true;
+                w.fresh_at = u64::MAX;
+                w.anew = w.spool.as_ref().map(|s| AnewPending {
+                    spool: s.dir.clone(),
+                    from: record,
+                    still_from: None,
+                    taken_at: None,
+                });
+                return Ok(w);
+            }
             w.commit(&manifest)?;
         }
         immutable(&w.root.join(stream::header_path(header)), header.stored())?;
@@ -3579,6 +3883,9 @@ impl<S: ObjectStore> PublicWriter<S> {
     /// Records `..durable_cursor()` are in published parts: a reopen needs the log from here on (#3837). With the part
     /// writer's thread, parts named by it, never a part still waiting for it.
     pub fn durable_cursor(&self) -> u64 {
+        if let Some(a) = &self.anew {
+            return a.from;
+        }
         match &self.files {
             Some(f) => f.durable.load(std::sync::atomic::Ordering::Acquire),
             None => self.chunk_start,
@@ -3604,23 +3911,37 @@ impl<S: ObjectStore> PublicWriter<S> {
         let (mut out, mut told) = (std::collections::BTreeSet::new(), BTreeMap::new());
         for e in &part.effects {
             let kept = self.inside.apply(e);
-            if !self.hides {
-                continue;
-            }
             let sequence = e.envelope.sequence;
-            if kept {
+            if self.hides && kept {
                 out.insert(sequence);
                 continue;
             }
-            let named = match self.unnames {
-                true => self.inside.named(e, &[]),
-                false => Default::default(),
-            };
-            if !named.is_empty() {
-                match self.inside.told(e, &named, None) {
-                    Some(e) => _ = told.insert(sequence, e),
-                    None => _ = out.insert(sequence),
+            // A field its kind keeps to some is nobody's: the entry without it, or left out when nothing is left.
+            let mut cut: Option<Effect> = None;
+            if self.keeps && self.inside.writes_kept(e) {
+                match self.inside.told_kept(e, None) {
+                    Some(e) => cut = Some(e),
+                    None => {
+                        out.insert(sequence);
+                        continue;
+                    }
                 }
+            }
+            if self.hides && self.unnames {
+                let now = cut.as_ref().unwrap_or(e);
+                let named = self.inside.named(now, &[]);
+                if !named.is_empty() {
+                    match self.inside.told(now, &named, None) {
+                        Some(e) => cut = Some(e),
+                        None => {
+                            out.insert(sequence);
+                            continue;
+                        }
+                    }
+                }
+            }
+            if let Some(e) = cut {
+                told.insert(sequence, e);
             }
         }
         (out, told)
@@ -3628,7 +3949,8 @@ impl<S: ObjectStore> PublicWriter<S> {
     /// The public projection of `tree` by this generation's rule (#3948).
     fn shown(&self, tree: &replica::tree::Tree) -> R<Value> {
         let closed = self.hides.then_some((&self.closed_kinds, self.unnames));
-        shown(&self.header, closed, tree)
+        let keeps = self.keeps.then_some(&self.inside);
+        shown(&self.header, closed, keeps, tree)
     }
     /// Whether node `id` of `tree` is kept out of this generation as in a closed container (#3948).
     fn hidden(&self, tree: &replica::tree::Tree, id: Id) -> bool {
@@ -3715,7 +4037,8 @@ impl<S: ObjectStore> PublicWriter<S> {
                 tests::as_started(&self.player, self.header.stored(), baseline);
             }
         }
-        let handoff = (same && digest_same).then_some(handoff);
+        // #9486: nor has the first generation of a stream begun anew: there is none before it to cross from.
+        let handoff = (self.anew.is_none() && same && digest_same).then_some(handoff);
         self.baseline_text = text;
         self.handoff = handoff;
         self.legacy = None;
@@ -3736,10 +4059,11 @@ impl<S: ObjectStore> PublicWriter<S> {
         // last state, it has no hand-off.
         // R15: a fresh generation (after a recovery from the store alone) starts from the source's state too, with the
         // records it took since in its baseline, and no hand-off.
-        // The rule the next generation begins with ([`UNNAMES_NEW`]): one that goes by another has no hand-off either.
-        let unnames = unnames_new();
-        let switch = !self.hides || self.unnames != unnames || self.fresh;
-        let was = (self.hides, self.unnames);
+        // The rule the next generation begins with ([`UNNAMES_NEW`], [`KEEPS_NEW`]): one that goes by another has no
+        // hand-off either.
+        let (unnames, keeps) = (unnames_new(), keeps_new());
+        let switch = !self.hides || self.unnames != unnames || self.keeps != keeps || self.fresh;
+        let was = (self.hides, self.unnames, self.keeps);
         // A new generation's baseline text holds every public name, as the first baseline's does (#3574). The state
         // is lent to the words and the baseline, copied once at most (#6012).
         let at = self.text.as_ref().map(|s| s.list_entries());
@@ -3747,6 +4071,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             let state = shown(
                 &self.header,
                 Some((&self.closed_kinds, unnames)),
+                keeps.then_some(&self.inside),
                 self.canonical.tree(),
             )?;
             let words = self.words_held(&state, &state)?;
@@ -3780,7 +4105,8 @@ impl<S: ObjectStore> PublicWriter<S> {
         // decoding, checking and hashing the baseline just encoded took a third of the time no part is cut. Else one
         // is started from the baseline, once, and says whether a viewer crosses (#6012).
         let same = self.baseline_id().1 == replica::stream::public::baseline_format(&baseline);
-        let goes_on = !switch && same && self.player.digest() == handoff.3;
+        // #9486: nor does the writer's own go on into the first generation of a stream begun anew.
+        let goes_on = self.anew.is_none() && !switch && same && self.player.digest() == handoff.3;
         #[cfg(test)]
         let goes_on = goes_on && !tests::START_ANEW.get();
         let player = if goes_on {
@@ -3790,11 +4116,13 @@ impl<S: ObjectStore> PublicWriter<S> {
             tests::BASELINE_STARTS.set(tests::BASELINE_STARTS.get() + 1);
             Some(PublicPlayer::start(self.header.stored(), &baseline)?)
         };
-        let crosses = match &player {
-            None => true,
-            Some(p) => same && p.hash_in(self.baseline_id().1)? == handoff.3,
-        };
-        (self.hides, self.unnames) = (true, unnames);
+        // #9486: a stream begun anew has no generation before its first to cross from.
+        let crosses = self.anew.is_none()
+            && match &player {
+                None => true,
+                Some(p) => same && p.hash_in(self.baseline_id().1)? == handoff.3,
+            };
+        (self.hides, self.unnames, self.keeps) = (true, unnames, keeps);
         let seed_hash = {
             let seed =
                 self.generation_seed(&baseline, &text, crosses.then_some(&handoff), &record)?;
@@ -3813,7 +4141,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.live = [seed_hash.clone(), text.clone()].into();
         if let Err(e) = self.commit(&manifest) {
             self.live = live;
-            (self.hides, self.unnames) = was;
+            (self.hides, self.unnames, self.keeps) = was;
             return Err(e);
         }
         self.seed = seed_hash;
@@ -3854,7 +4182,81 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.fresh = false;
         self.clear_pending();
         self.still_at = None;
+        // #9486: the first generation of a stream begun anew: its head is in the spool; then its record says so, and
+        // the pointer names it.
+        // The record follows the head: a kill between them leaves a head and `pending`, which the next start recovers
+        // from; never `begun` with no head, which would read the chain set aside again.
+        if let Some(a) = self.anew.take()
+            && let Some(mut record) = Anew::read(&a.spool)
+        {
+            self.wait_written()?;
+            record.state = ANEW_BEGUN.to_owned();
+            record.write(&a.spool)?;
+            crate::measures::STREAM_ANEW.set_json(record.json(&a.spool));
+            eprintln!(
+                "worldd: the public stream begun anew has its first generation, {}, from record {}",
+                replica::encode::to_hex(&self.baseline_id().0),
+                self.cursor
+            );
+        }
         self.pointer(None)
+    }
+    /// #9486: the log as this start found it is read. A stream begun anew begins its first generation past here: at
+    /// the world's next record, which no stream before it held, or, where the world stays still, here
+    /// ([`PublicWriter::anew_still`]).
+    pub fn caught_up(&mut self) {
+        if self.anew.is_some() && self.fresh_at == u64::MAX {
+            self.fresh_at = self.cursor;
+        }
+    }
+    /// #9486: an idle of a stream begun anew that has no generation yet (`now`: the world asks to sleep). What waits
+    /// is taken, which begins the generation once the log has passed its end. A world still for [`ANEW_STILL_US`], or
+    /// asking to sleep, begins it at the log's end, where a generation before it can hold no part (a part holds
+    /// records after its baseline, and the log has none): looked for on the disk all the same, and with one there the
+    /// world's next record is waited for. → false: nothing is called still by this idle.
+    fn anew_still(&mut self, real: Micros, now: bool) -> R<bool> {
+        self.flush()?;
+        let at = self.fresh_at;
+        let Some(a) = &mut self.anew else {
+            return Ok(false);
+        };
+        if at == u64::MAX {
+            return Ok(false);
+        }
+        let since = *a.still_from.get_or_insert(real);
+        if (!now && real.saturating_sub(since) < ANEW_STILL_US) || a.taken_at == Some(self.cursor) {
+            return Ok(false);
+        }
+        let baseline = replica::stream::public::baseline_from_projection(
+            &self.header,
+            // As the rollover makes it, by the rules a new generation begins with: the same bytes, so the same address.
+            shown(
+                &self.header,
+                Some((&self.closed_kinds, unnames_new())),
+                keeps_new().then_some(&self.inside),
+                self.canonical.tree(),
+            )?,
+            self.cursor,
+        )?;
+        let g = self
+            .dir
+            .join("g")
+            .join(replica::encode::to_hex(&replica::ids::sha256(&baseline)));
+        let taken = fs::read_dir(&g).is_ok_and(|d| {
+            d.flatten()
+                .any(|e| !e.file_name().to_string_lossy().starts_with("baseline"))
+        });
+        if taken {
+            if let Some(a) = &mut self.anew {
+                a.taken_at = Some(self.cursor);
+                eprintln!(
+                    "worldd: the public stream begun anew waits for the world's next record: a part stands under the address the log's end gives"
+                );
+            }
+            return Ok(false);
+        }
+        self.fresh_generation()?;
+        Ok(false)
     }
     /// How a live viewer crosses from the current generation (#3825): its id, the public version and part count it
     /// ends at, and its state's digest.
@@ -3952,6 +4354,9 @@ impl<S: ObjectStore> PublicWriter<S> {
         ]);
         if self.hides {
             m.insert(17, Value::Uint(1 + u64::from(self.unnames)));
+        }
+        if self.keeps {
+            m.insert(18, Value::Uint(1));
         }
         if let Some(to) = self.last_to {
             m.insert(15, int(to));
@@ -4330,6 +4735,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         self.baseline_text = take_bytes(&mut seed, 9)?;
         self.hides = matches!(seed.get(&17), Some(Value::Uint(1 | 2)));
         self.unnames = seed.get(&17) == Some(&Value::Uint(2));
+        self.keeps = seed.get(&18) == Some(&Value::Uint(1));
         self.live.insert(self.baseline_text.clone());
         self.player = PublicPlayer::start(self.header.stored(), &baseline)?;
         let checkpoint = take_bytes(&mut seed, 2)?;
@@ -5080,6 +5486,11 @@ impl<S: ObjectStore> PublicWriter<S> {
         if self.fresh && self.cursor > self.fresh_at {
             return self.fresh_generation();
         }
+        if self.anew.is_some() {
+            // #9486: taken, and held in the writer's copy: the first generation's baseline holds it.
+            self.clear_pending();
+            return Ok(());
+        }
         let began = trace::on().then(trace::now_ms);
         let mut lap = prof::Lap::start();
         // A cut of motion and fields set only (#3799): the published state with the touched nodes' rows replaced, its
@@ -5117,6 +5528,9 @@ impl<S: ObjectStore> PublicWriter<S> {
                         .then(|| {
                             if self.unnames {
                                 unname(&mut n.fields, &|id| self.hidden(tree, id));
+                            }
+                            if self.keeps {
+                                self.inside.unkept(n.kind.as_str(), &mut n.fields);
                             }
                             (*id, Some(n.to_value()))
                         }),
@@ -5594,6 +6008,9 @@ impl<S: ObjectStore> PublicWriter<S> {
     }
     /// The pointer written with no new part: at an open, a fresh generation, or a still world's quiet time.
     fn pointer(&self, quiet: Option<i64>) -> R<()> {
+        if self.anew.is_some() {
+            return Ok(());
+        }
         let (bytes, mut shown) = self.pointer_bytes(quiet)?;
         shown.part_ended = None;
         self.send(Op::Pointer(self.dir.join(POINTER), bytes, shown))
@@ -5735,6 +6152,9 @@ impl<S: ObjectStore> PublicWriter<S> {
     /// [`PublicWriter::idle`]: whether it wrote the pointer quiet.
     fn quiet_now(&mut self, real: i64) -> R<bool> {
         self.whole_on_disk()?;
+        if self.anew.is_some() {
+            return self.anew_still(real, self.asleep.is_some());
+        }
         if self.canonical.tree().time().is_empty() && self.clock_seed.is_none() {
             return Ok(false);
         }

@@ -3276,3 +3276,58 @@ fn i8899_two_two_handed_things_made_into_the_hand_in_one_form_are_refused() {
     );
     assert_eq!((how.as_str(), made), ("hands-full", 0));
 }
+
+/// What an `out-of-range` refusal says of a field's amount ([`super::amounts::past`], the words of both such refusals): the
+/// field, its node, the step and the end it would pass; it is given no amount to say.
+#[test]
+fn a_refusal_out_of_range_does_not_say_the_amount_held() {
+    let node = replica::world_model::show(id(100));
+    assert_eq!(
+        super::amounts::past(3, id(100), Some(5), true),
+        format!("field 3 of {node}: by 5, past its most")
+    );
+    assert_eq!(
+        super::amounts::past(3, id(100), Some(-5), false),
+        format!("field 3 of {node}: by -5, past its least")
+    );
+    assert_eq!(
+        super::amounts::past(3, id(100), None, false),
+        format!("field 3 of {node}: past its least")
+    );
+}
+
+/// What a `no-room` refusal says ([`super::amounts::no_room`], the words of both such refusals): the thing and the
+/// amount the act names, as it names it; it is given neither the room left nor what the source has. And as a form
+/// refuses: a pour of more than the source has, into a thing with room for less, says the form's own number.
+#[test]
+fn a_refusal_for_no_room_says_the_amount_the_act_names_alone() {
+    use super::amounts::no_room;
+    use skills::form_runner::Amount;
+    let node = replica::world_model::show(id(100));
+    assert_eq!(
+        no_room(id(100), &Amount::Units(20)),
+        format!("{node} has no room for the 20 asked")
+    );
+    assert_eq!(
+        no_room(id(100), &Amount::Room),
+        format!("{node} has no room for it")
+    );
+    // A pitcher of 400 and a mug with room for 50: 5,000 asked is more than the pitcher has and than the mug takes.
+    let mut b = Bench::new(1, 2, &[400, 950]);
+    let entry = b.entry.clone();
+    let (pitcher, mug) = (id(100), id(101));
+    let args = [("n", Arg::Int(5000))];
+    start(&mut b, &entry, id(2), pitcher, "pour_by", mug, &args, 1).expect("binds");
+    while !b.p.forms.is_empty() {
+        b.tick();
+        b.flush();
+    }
+    let ended = b.p.forms.ended.pop().expect("ended");
+    assert_eq!(ended.how.as_str(), "no-room");
+    let mug = replica::world_model::show(mug);
+    assert_eq!(
+        ended.why.as_deref(),
+        Some(format!("{mug} has no room for the 5000 asked").as_str())
+    );
+    assert_eq!((b.things()[&pitcher], b.things()[&id(101)]), (400, 950));
+}

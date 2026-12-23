@@ -17,8 +17,8 @@ const CONFIG = '/etc/souls/placement.json';
 const fail = name => { throw Error(name); };
 
 // Bounded T0 data decoder for immutable directory identity records; never evaluates or imports request data.
-export function record(bytes, most = 65536) {
-  if (bytes.length > most) fail('placement-record-too-large');
+export function record(bytes) {
+  if (bytes.length > 65536) fail('placement-record-too-large');
   let at = 0;
   const item = (depth = 0) => {
     if (depth > 16 || at >= bytes.length) fail('placement-record-invalid');

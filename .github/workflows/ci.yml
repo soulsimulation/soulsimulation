@@ -14,8 +14,9 @@
 # Pull request and push runs never run the qualify legs ci-scope.mjs marks `heavy: true` (lightOnly): the
 # full battery runs once a day on main (schedule, 06:23 UTC), on a manual run, and before a release in the remote gate,
 # not per change (Gene, 18 Nov: startup mode). A push to main runs the light set its paths pick. Push
-# runs share one concurrency group, `ci-main`, where a newer push cancels an older one still running; the daily run has
-# its own group, `ci-daily`, and is never cancelled (docs/testing.md#ci-window). GitHub creates scheduled runs hours
+# runs share one concurrency group, `ci-main`: the one under way finishes, and of those waiting GitHub keeps the newest
+# (#9490: when each merge cancelled it, 47 of 60 runs were cancelled on 22 Dec and the cargo cache went unsaved); the daily
+# run has its own group, `ci-daily`, and is never cancelled (docs/testing.md#ci-window). GitHub creates scheduled runs hours
 # late under load, and may drop one (#6736: none on 9 Dec, 8 Dec's at 18:47 UTC), so the schedule has two later times
 # as backups; a scheduled run stands down (cancels itself, which tells the merge train nothing) when a full-scope run
 # on main started in the 20 hours before it, so the battery still runs about once a day. After a red one, one more goes
@@ -41,7 +42,7 @@ permissions:
   contents: read
 concurrency:
   group: ${{ github.event_name == 'push' && 'ci-main' || github.event_name == 'schedule' && 'ci-daily' || format('ci-{0}', github.event.pull_request.number || inputs.pr || github.ref) }}
-  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 # tools/assets pull keeps its content-addressed download cache in its default ~/.cache/sim-assets: on a self-hosted
 # runner that persists on the host's disk across jobs; on a GitHub-hosted one, the media cache steps below carry it.
 # #8947: every cargo build here (the v2 legs, decoder, ops-tools, smoke, group-check) keeps line numbers only, not full
@@ -308,6 +309,20 @@ jobs:
             v2/target
           key: v2-cargo-lt-o1-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
           restore-keys: v2-cargo-lt-o1-${{ runner.os }}-
+      # The `soul` releases v2/client/release.json names, kept by hash (v2/client/pin.mjs reads the file's hash before it
+      # uses one, so a kept file is never trusted): a test asks GitHub only for a release not kept yet. With no cache the
+      # client leg failed when `gh release download` got no answer, on a change that had nothing to do with it (#9490).
+      # A pin that moves restores the releases before it. Saved on main only, by the client leg, which reads every one.
+      - name: Restore the soul releases
+        id: soul-releases
+        if: matrix.kind == 'v2' && contains(fromJSON('["client","optimised","rust","wasm"]'), matrix.leg)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .local/soul-releases/*.tar
+            .local/soul-releases/before-*.json
+          key: soul-releases-${{ hashFiles('v2/client/release.json') }}
+          restore-keys: soul-releases-
       # GitHub-hosted only (a self-hosted runner keeps ~/.cache/sim-assets on disk). The path must have no `.` or `..`
       # segment, or actions/cache refuses to save it. Saved below, right after a pull on main, whatever the tests do; a
       # PR or merge-queue ref restores main's cache (its own entries would be scoped to that ref and only evict main's).
@@ -358,6 +373,8 @@ jobs:
           # The v2 legs' full-run steps (v2/tools/ci.sh `full`: the nightly tests, the speed bars) on a manual full run
           # too; the daily run sets them by its event.
           V2_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.pr == '' && '1' || '' }}
+          # The rust leg, on the run that saves the cargo cache below, also builds what the other legs find in it (ci.sh).
+          V2_SAVES_CACHE: ${{ matrix.kind == 'v2' && matrix.leg == 'rust' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' && '1' || '' }}
           # The pick-up's and the v2-client leg's download of a `soul` release (v2/client/pin.mjs; the served set's A2
           # bundles the pinned client). Without a token `gh release download` meets the unauthenticated rate limit.
           # This run's own token reads only this repository; while soulsimulation/soul is internal, SOUL_READ_TOKEN
@@ -367,7 +384,7 @@ jobs:
           # 0.159: ops-tools starts the pinned release's chat-app connector as souls-mcp.service starts it.
           # #7364: web and decoder (creator-build's placeOps), v2-rust (origin's pair address) and v2-wasm (facts-history's
           # `history`) read the pinned client too.
-          GH_TOKEN: ${{ (contains(fromJSON('["pickup","playtest","playtest-nightly","client-cli","launcher","launcher-fast","ops-tools","web","decoder"]'), matrix.kind) || (matrix.kind == 'v2' && contains(fromJSON('["client","worldd-nightly","rust","wasm"]'), matrix.leg))) && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
+          GH_TOKEN: ${{ (contains(fromJSON('["pickup","playtest","playtest-nightly","client-cli","launcher","launcher-fast","ops-tools","web","decoder"]'), matrix.kind) || (matrix.kind == 'v2' && contains(fromJSON('["client","optimised","worldd-nightly","rust","wasm"]'), matrix.leg))) && (secrets.SOUL_READ_TOKEN || github.token) || '' }}
         shell: bash
         run: |
           case "$CHECK_KIND" in
@@ -583,6 +600,14 @@ jobs:
             ~/.cargo/git/db
             v2/target
           key: v2-cargo-lt-o1-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+      - name: Save the soul releases
+        if: matrix.kind == 'v2' && matrix.leg == 'client' && github.ref == 'refs/heads/main' && steps.soul-releases.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .local/soul-releases/*.tar
+            .local/soul-releases/before-*.json
+          key: soul-releases-${{ hashFiles('v2/client/release.json') }}
       # #8114: the night's crowd figures (every bar of four scenes) and the gate's log, kept for the next comparison.
       - name: Keep the crowd gate's table
         if: always() && matrix.leg == 'crowd-gate'
@@ -710,6 +735,10 @@ jobs:
       - name: Pair against the standalone local world
         timeout-minutes: 5
         run: node v2/tools/dev/pair.smoke.mjs
+      # #9623: a throwaway copy of a template's world: a Soul walks in it, it says it is a copy, and nothing of it is left.
+      - name: A throwaway copy of a world
+        timeout-minutes: 6
+        run: node v2/tools/dev/copy.smoke.mjs
       - name: Local smoke
         timeout-minutes: 15
         run: node e2e/local-smoke.mjs --build --port 9950 --out .local/e2e/ci

@@ -169,8 +169,13 @@ A member's leave that would break the carry off is judged the same way (#7250), 
 where the load would come straight down, a body outside the crew keeps the leave pending and the crew holding; the
 leave is asked again each tick and goes through once the place is clear. A side carrier the carry goes on without does
 not wait. A carrier a joined build's load needs keeps its hands on it while its leave waits, whatever keeps the load from
-coming straight down (#9356): it is told every 10 s that it waits, and a request that runs out is refused
-`intent.expired` in words that say it is still in the crew and still holds its part; a new request waits again.
+coming straight down (#9356).
+**A leave that waits has one end, and it is what happened (#9559).** Any crew's leave the world keeps is answered
+`accepted` as it is kept and every 10 s from then on: it still stands, and the act's 10 s deadline does not end it. Its
+one final answer comes with its end: a receipt once the Soul has left, over a restart too. A request whose own expiry
+passes first is refused `intent.expired` in words that say it is still in the crew (and, in a joined build, still holds
+its part), and nothing is done for it later; a new request waits again. A leave of an activity the Soul is not in, or of one that
+is over, is refused `not-a-member` in words that say so.
 Where the load cannot come down where the crew stands, the crew first carries it back to where it lay before it was
 taken up, when that is within 4.5 m of where its front stands (one number for every load) and on the floor it carries
 on. Before the first step the world checks that place: the whole load at rest there, each holder's standing place and
@@ -208,6 +213,18 @@ keeps holding it, told why, and a walk of the crew carries it on (#7408). The wo
 judged, so its answer is read without another act to wake it. A last carrier retiring while its landing is still
 judged leaves nobody to hold it: it comes straight down as before when no body outside the crew is under it. A load
 lowered and waiting for its landing's commit is on the walkers' map at once, so nobody walks through it.
+
+**Too slow to set down (#9464).** After a restart every load found held is kept, and one is set down at a time, the
+lowest first, so the world always comes up. A load whose set-down ended the world (the watchdog's note names it) is left
+held by the next start, as its crew's node says (`F_LEFT_HELD`: the load, the build, how far that build has got with
+it). Its crew's ask or leave tries it once more; if that ends the world too, this build no longer works it out on the
+clock unseen, and refuses a set-down asked of it (`carry.set-down-too-long`). A leave is still taken: one of several is
+let go at once; the last one's waits, the crew told why (`souls:member-waiting`), and while it does the same work is
+done on a copy beside the clock, once a minute. As soon as that is quick the load is set down as any other, its landing
+judged as ever, and the leave is done. One that never is keeps its last holder until another build starts, or until that
+Soul leaves the world. One load ends the world at most three times under one build (`stalled::MOST_ENDS`). A body that
+leaves the world is let go at once, its load left where it is (#7270). `health.json` counts such loads (`left_held`:
+`loads`, `for_good` of them, and `trials_late`: trials that have not come back in a minute).
 
 **Held up, not dropped (#5441).** A carrier's place is kept straight from its leader, with no route of its own, so one
 whose straight way meets a fixed box (the stand a frame was taken from, a post) is held against it while the leader walks

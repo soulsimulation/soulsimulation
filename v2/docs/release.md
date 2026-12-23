@@ -211,8 +211,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    `content/worlds/eden/map.json`) and they are never committed. Its entry point, moves and body catalogue stay the
    catalogue's. `placement`, a check too, prints for each repository template what a new world starts with before and
    after (things, things with settings, added, removed). The template this first replaced is kept for good in
-   `templates/.aside/eden-2026.own`, made again from its own facts and entries on each release's build so that a world
-   made from it still restores (`world-restore.sh`); `.aside/eden-2026` holds only the last release's. `rollback-v2.yml` leaves
+   `templates/.aside/eden-2026.own`, made again from its own facts and entries on each release's build: the kept copy the
+   way back by hand needs for a world made from it whose own support is not in the bucket yet ([restore](runbook/restore.md), step 5); `.aside/eden-2026` holds only the last release's. `rollback-v2.yml` leaves
    the templates alone, as below. A release cut without the `EXPORTED` line makes the template again from the
    catalogue's facts, by then the repository's; with `.aside/eden-2026.own` copied back over `templates/eden-2026`
    first, it makes the old one again, on its own build. None of this reads or writes a world that exists: a world made from

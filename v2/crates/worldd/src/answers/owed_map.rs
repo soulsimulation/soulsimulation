@@ -64,6 +64,13 @@ pub(super) struct Owing {
     primed: Option<i64>,
 }
 
+impl Owing {
+    /// Whether any load is still owed its map.
+    pub(super) fn any(&self) -> bool {
+        !self.loads.is_empty()
+    }
+}
+
 /// One owed map asked for: the load, where it lies, and the transfer its part is written as (in no log).
 pub(super) struct Ask {
     pub n: u64,
@@ -502,6 +509,52 @@ impl Clock {
         }
         Ok(())
     }
+}
+
+/// A served test's look (`WORLDD_TEST_OWN_TOWN`, #9568): whether the checker's own town, once it has taken in the parts
+/// up to `edited`, has every piece of ground that one built whole from the world as published has, and no other, for
+/// every class. Said once for each such version.
+#[cfg(debug_assertions)]
+pub(super) fn compare_own(copy: &Replica, edited: u64, own: &sim::walk::town::Town) {
+    static SAID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    if std::env::var_os("WORLDD_TEST_OWN_TOWN").is_none()
+        || SAID.swap(edited, std::sync::atomic::Ordering::Relaxed) == edited
+    {
+        return;
+    }
+    let doors = sim::links::Doors::new(
+        own.doors.header.clone(),
+        own.doors.rules.clone(),
+        copy.version(),
+    );
+    let classes: Vec<Size> = [Size::Small, Size::Medium, Size::Large, Size::Giant]
+        .into_iter()
+        .filter(|s| own.surfaces_for(*s).is_some())
+        .collect();
+    let mut whole = sim::walk::town::Town::new(copy.tree().frozen(), own.ground, doors)
+        .expect("the world's ground");
+    whole.prepare_classes(classes.clone()).expect("its classes");
+    let (mut pieces, mut differ) = (0, 0);
+    for size in classes.into_iter().chain([Size::Standard]) {
+        let all = |t: &sim::walk::town::Town| -> Vec<String> {
+            let mut out: Vec<String> = t
+                .surfaces_for(size)
+                .into_iter()
+                .flatten()
+                .flat_map(|(node, s)| {
+                    s.pieces()
+                        .into_iter()
+                        .map(move |p| format!("{} {p:?}", show(*node)))
+                })
+                .collect();
+            out.sort();
+            out
+        };
+        let (a, b) = (all(own), all(&whole));
+        pieces += b.len();
+        differ += usize::from(a != b);
+    }
+    eprintln!("worldd: test-own-town: at {edited} pieces={pieces} classes that differ={differ}");
 }
 
 /// A served test's look (`WORLDD_TEST_MAP`): whether the walkers' map about `load` is the one a start builds from the

@@ -1829,7 +1829,7 @@ fn i9359_a_stale_interrupted_turn_never_moves_the_load() {
 }
 
 #[test]
-fn i9359_gone_during_a_restart_with_a_stale_source_keeps_the_actual_pose() {
+fn i9359_gone_during_a_restart_with_a_stale_source_leaves_the_load_with_one_who_held_it() {
     for before_first_tick in [false, true] {
         let mut w = World::new(&UPRIGHT);
         w.record_lifts = true;
@@ -1864,6 +1864,11 @@ fn i9359_gone_during_a_restart_with_a_stale_source_keeps_the_actual_pose() {
                 "i9359-gone-{}-{before_first_tick}",
                 std::process::id()
             ));
+        let holds = |w: &World| -> Vec<_> {
+            let h = worldd::engine::holds_on(&w.tree, w.crew).expect("the crew's grips");
+            h.holds.iter().map(|x| (x.body, x.hands)).collect()
+        };
+        let held_at_the_stop = holds(&w);
         w.checkpoint(&dir);
         w.restart(&dir, None);
         let place = |w: &World, key| {
@@ -1873,13 +1878,7 @@ fn i9359_gone_during_a_restart_with_a_stale_source_keeps_the_actual_pose() {
                 .place()
                 .unwrap()
         };
-        let slot = place(&w, id(3));
-        let frame = place(&w, w.crew);
-        let at = frame
-            .position
-            .plus(frame.orientation.rotate(slot.position).unwrap())
-            .unwrap();
-        let turn = frame.orientation.then(slot.orientation).unwrap();
+        let poses = (place(&w, w.crew), place(&w, id(3)));
         if !before_first_tick {
             w.tick(w.now + 50_000);
         }
@@ -1888,24 +1887,33 @@ fn i9359_gone_during_a_restart_with_a_stale_source_keeps_the_actual_pose() {
             .collect::<Vec<_>>();
         let later = w.engine.gone(&w.tree, &mut w.controller, &gone, w.now);
         w.flush();
+        // #9493: the way back is unknown, so no place takes the load, and it is not left in the air with nobody: the last
+        // lost client's body holds on, asked again only once something has changed.
         assert!(later.is_empty(), "before first tick {before_first_tick}");
-        assert!(w.tree.handle(w.crew).is_none());
-        let n = w
-            .tree
-            .node(
-                w.tree
-                    .handle(id(3))
-                    .expect("the last departure preserves the actual load"),
-            )
-            .unwrap();
-        assert_eq!(n.parent(), Some(id(1)));
-        let p = n.place().unwrap();
-        assert_eq!((p.position, p.orientation), (at, turn));
-        assert_eq!(w.lifts, LiftHistory::default());
         for _ in 0..10 {
             w.tick(w.now + 50_000);
-            assert_eq!(place(&w, id(3)), p);
+            assert_eq!((place(&w, w.crew), place(&w, id(3))), poses);
+            assert!(w.engine.kept_changed().is_empty());
         }
+        let n = w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap();
+        assert_eq!(n.parent(), Some(w.crew));
+        let crew = w.tree.node(w.tree.handle(w.crew).unwrap()).unwrap();
+        let Some(Value::Array(members)) = crew.fields().get(&replica::activity::F_MEMBERS) else {
+            panic!("the crew's members")
+        };
+        assert_eq!(members.len(), 1);
+        // The one who holds on is one who really held at the stop, by the same grip: the start made nobody a holder.
+        let Value::Array(one) = &members[0] else {
+            panic!("a member")
+        };
+        let body = replica::effects::read_id(&one[1]).unwrap();
+        let now = holds(&w);
+        assert_eq!(now.len(), 1);
+        assert_eq!(now[0].0, body);
+        assert!(
+            held_at_the_stop.contains(&now[0]),
+            "{held_at_the_stop:?} {now:?}"
+        );
     }
 }
 

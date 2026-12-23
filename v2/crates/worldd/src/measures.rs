@@ -461,6 +461,7 @@ impl Measures {
             );
         }
         clock_json(&mut o);
+        crate::stalled::json(&mut o);
         DISK.json(&mut o);
         if let Some((kinds, act)) = ENTRIES_MISSING.get() {
             let _ = write!(
@@ -490,6 +491,7 @@ impl Measures {
         );
         OWED_MAPS.json(&mut o);
         STREAM.json("stream", &mut o);
+        STREAM_ANEW.json("stream_anew", &mut o);
         let _ = write!(o, ",\"stream_queue\":{{{}}}", STREAM_QUEUE.fields());
         let shown = STREAM_SHOWN_WALL_MS.load(Ordering::Relaxed);
         if shown != i64::MIN {
@@ -850,6 +852,10 @@ pub struct EditChecks {
     /// The times the checker's thread has cut the ground (#8714), as [`sim::edit::safety::cuts`] counts them: its
     /// guards', the maps' and its own town's.
     cuts: AtomicU64,
+    /// The times the checker's thread has built its own town whole (#9568, `buildsafe::TownCopy::on`) and the time that
+    /// took in all: seconds each on a large world, and every check behind it waits.
+    towns: AtomicU64,
+    towns_us: AtomicU64,
     /// The last edit's ground, and the last reason a whole ground was built.
     last: Mutex<(Option<EditGround>, Option<&'static str>)>,
     wholes: AtomicU64,
@@ -864,6 +870,8 @@ pub static EDIT_CHECKS: EditChecks = EditChecks {
     last_us: [const { AtomicU64::new(0) }; 6],
     longest_us: AtomicU64::new(0),
     cuts: AtomicU64::new(0),
+    towns: AtomicU64::new(0),
+    towns_us: AtomicU64::new(0),
     last: Mutex::new((None, None)),
     wholes: AtomicU64::new(0),
 };
@@ -883,6 +891,21 @@ impl EditChecks {
     /// The checker's thread: how many times it has cut the ground since it started (`sim::edit::safety::cuts`).
     pub fn cuts(&self, n: u64) {
         self.cuts.store(n, Ordering::Relaxed);
+    }
+
+    /// The checker's thread: `build` builds its own town whole, and `why`; counted, timed and said.
+    #[allow(clippy::disallowed_methods)] // A measure of this process, never in the world.
+    pub fn town_built<T>(&self, why: &str, build: impl FnOnce() -> T) -> T {
+        let from = std::time::Instant::now();
+        let built = build();
+        let us = u64::try_from(from.elapsed().as_micros()).unwrap_or(u64::MAX);
+        self.towns_us.fetch_add(us, Ordering::Relaxed);
+        self.towns.fetch_add(1, Ordering::Relaxed);
+        eprintln!(
+            "worldd: edit-check.ground-whole: built whole in {} ms: {why}",
+            us / 1000
+        );
+        built
     }
 
     /// The checker's thread: an edit's or an undo's check ended, passed or refused; the cuts a refused one made count.
@@ -905,19 +928,22 @@ impl EditChecks {
         self.checked.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// `,"edit_check":{"waiting":n,"most":n,"refused_busy":n,"checked":n,"longest_us":n,"cuts":n,"last_us":{<stage>:n,...},
+    /// `,"edit_check":{"waiting":n,"most":n,"refused_busy":n,"checked":n,"longest_us":n,"cuts":n,"towns_built":n,
+    /// "towns_built_us":n,"last_us":{<stage>:n,...},
     /// "last_ground":{"whole":false,"squares":n,"buildings":n},"whole":{"count":n,"why":"..."}}`; `last_ground` only
     /// when the last edit had its maps prepared, `why` once a whole ground was built.
     pub fn json(&self, o: &mut String) {
         let _ = write!(
             o,
-            ",\"edit_check\":{{\"waiting\":{},\"most\":{},\"refused_busy\":{},\"checked\":{},\"longest_us\":{},\"cuts\":{},\"last_us\":{{",
+            ",\"edit_check\":{{\"waiting\":{},\"most\":{},\"refused_busy\":{},\"checked\":{},\"longest_us\":{},\"cuts\":{},\"towns_built\":{},\"towns_built_us\":{},\"last_us\":{{",
             self.waiting.load(Ordering::Relaxed),
             self.most.load(Ordering::Relaxed),
             self.refused.load(Ordering::Relaxed),
             self.checked.load(Ordering::Relaxed),
             self.longest_us.load(Ordering::Relaxed),
-            self.cuts.load(Ordering::Relaxed)
+            self.cuts.load(Ordering::Relaxed),
+            self.towns.load(Ordering::Relaxed),
+            self.towns_us.load(Ordering::Relaxed)
         );
         for (i, name) in EDIT_STAGES.iter().enumerate() {
             let sep = if i == 0 { "" } else { "," };
@@ -1201,6 +1227,10 @@ pub struct Stream(Mutex<String>);
 /// This process's public stream.
 pub static STREAM: Stream = Stream(Mutex::new(String::new()));
 
+/// #9486: the public stream was begun anew (`stream_anew` in `health.json`: how many times, the state of the last,
+/// when, and the refusal of the stream set aside), from the record kept beside the spool. Unset where it never was.
+pub static STREAM_ANEW: Stream = Stream(Mutex::new(String::new()));
+
 /// R15: the stream's recovery chain, backed up to the store behind it (`stream_backup` in `health.json`). Viewers read
 /// the stream from this machine's disk, so a store that stalls or refuses shows here, not in `stream`.
 pub static BACKUP: Stream = Stream(Mutex::new(String::new()));
@@ -1406,6 +1436,11 @@ impl Backlog {
 }
 
 impl Stream {
+    /// [`STREAM_ANEW`]: the record as JSON.
+    pub fn set_json(&self, json: String) {
+        self.set(json);
+    }
+
     pub fn recovering(&self) {
         self.set("{\"state\":\"recovering\"}".to_owned());
     }

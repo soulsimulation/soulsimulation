@@ -138,7 +138,7 @@
 #                                  changes nothing: the previous templates stay. An exported template (EXPORTED,
 #                                  #9562) takes its facts and kinds from the release and its entry point, moves and
 #                                  body catalogue from the catalogue's; what it first replaced stays for good under
-#                                  templates/.aside/<name>.own, made again on each release's build (world-restore.sh).
+#                                  templates/.aside/<name>.own, made again on each release's build (restore.md).
 #                                  No world's folder is read or written
 #   news <sha> <version> <link> <date>   one release entry in $DATA/news.jsonl, keyed by its link; refuses
 #                                  `release.not-live` unless this release moved every world
@@ -1652,8 +1652,9 @@ placement() {
       if [ ! -f "$rel/templates/$t/facts.json" ] || [ ! -f "$tpl/$t/facts.json" ]; then continue; fi
       s=$tpl/$t
     fi
-    # Made again on this release's build, as it was in the catalogue: a restore forks it for the worlds made from it
-    # (world-restore.sh), and worldd forks only its own build's. One this build no longer makes is kept as it is.
+    # Made again on this release's build, as it was in the catalogue: it is the kept copy the way back by hand forks for
+    # a world made from it whose own support is not in the bucket (restore.md, step 5), and worldd forks only its own
+    # build's. One this build no longer makes is kept as it is.
     if (republish "$t" "$s" "$next/$t.kept" "$w" "$rel/bin/templates" | sed 's/^placement: [^ ]*/& (the one kept)/'); then
       mv "$next/$t.kept/out/$t" "$next/$t.own"
     else

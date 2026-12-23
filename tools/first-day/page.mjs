@@ -217,10 +217,108 @@ export async function godCheck(page, { want, timeout = 15_000 } = {}) {
     errors: button || open ? [`God Mode offered to a person who is not this world's god (button ${button}, panel ${open})`] : [] };
 }
 
+/** #9562: run in the page: puts `window.__firstDaySight(id, eye)` there. How much of the thing `id` a camera at `eye`
+ *  ([x, y, z]) sees past everything else that is drawn: nine points in the thing's box (its middle, and its corners
+ *  drawn in), each seen when no other mesh, the ground included, lies on the line to it. What a line meets inside the
+ *  box is the thing itself (many are drawn as one mesh, so no mesh is the thing's own). The meshes answer by their own
+ *  `raycast` (the page gives out no Raycaster), and what the page's own camera looks through (`cameraTransparent`)
+ *  hides nothing. → {seen (0 to 1), by (the name of what hides most of the rest, or null)}, or null when the page has
+ *  no box for it. */
+export function installSight() {
+  window.__firstDaySight = (id, eye) => {
+    const e = window.__soulsEntity ?? window.__simEntity, layer = e?.layer, m = layer?.model, ent = m?.entities?.get?.(id);
+    let scene = layer?.group;
+    if (!ent || !scene || !e.camera) return null;
+    while (scene.parent) scene = scene.parent;
+    const box = m.bake(m.resolvedDef(ent.def), ent.params ?? {}, ent.seed ?? 0, ent.shape)?.box, at = m.worldPose(ent), size = ent.s ?? 1;
+    if (!box?.every((v) => v > 0)) return null;
+    const V = e.camera.position.constructor, c = Math.cos(at.yaw ?? 0), s = Math.sin(at.yaw ?? 0), half = [box[0] * size / 2, box[1] * size / 2, box[2] * size / 2];
+    const world = (x, y, z) => [at.x + x * c + z * s, at.y + half[1] + y, at.z - x * s + z * c];
+    const inBox = (p) => { const x = p.x - at.x, z = p.z - at.z; return Math.abs(x * c - z * s) <= half[0] + 0.05 && Math.abs(p.y - at.y - half[1]) <= half[1] + 0.05 && Math.abs(x * s + z * c) <= half[2] + 0.05; };
+    const meshes = [];
+    const walk = (o) => {
+      if (!o.visible) return;
+      if (o.isMesh && o.userData?.cameraTransparent !== true) meshes.push(o);
+      for (const child of o.children) walk(child);
+    };
+    walk(scene);
+    const points = [world(0, 0, 0)];
+    for (let k = 0; k < 8; k++) points.push(world(...half.map((h, i) => (k & (1 << i) ? 0.6 : -0.6) * h)));
+    const hid = new Map();
+    let seen = 0;
+    for (const q of points) {
+      const origin = new V(...eye), direction = new V(...q).sub(origin), far = Math.hypot(direction.x, direction.y, direction.z);
+      direction.normalize();
+      const intersectsSphere = (b) => { const d = b.center.clone().sub(origin), t = Math.max(0, d.x * direction.x + d.y * direction.y + d.z * direction.z); return (d.x - direction.x * t) ** 2 + (d.y - direction.y * t) ** 2 + (d.z - direction.z * t) ** 2 <= b.radius ** 2; };
+      const caster = { ray: { origin, direction, intersectsSphere }, near: 0.05, far, params: { Mesh: {} } };
+      let first = null;
+      for (const o of meshes) {
+        const hits = [];
+        try { o.raycast(caster, hits); } catch { /* a mesh that cannot answer hides nothing */ }
+        for (const h of hits) if (h.distance > caster.near && h.distance < far && (!first || h.distance < first.distance) && !inBox(h.point)) first = { distance: h.distance, o };
+      }
+      if (!first) { seen++; continue; }
+      let name = '';
+      for (let o = first.o; o && !name; o = o.parent) name = o.name ?? '';
+      hid.set(name || 'something with no name', (hid.get(name || 'something with no name') ?? 0) + 1);
+    }
+    return { seen: seen / points.length, by: [...hid].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null };
+  };
+}
+
+/** #9562: the camera already on the thing `id` (cameraOnThings) goes round it to a side it is seen from, as a person
+ *  turns the view when a tree stands in front: the side it is on when three quarters of the thing are seen, else the
+ *  nearest of eight that has them, else the side that sees most. Same distance, same height. → {turned (degrees, 0:
+ *  it stayed), seen, before ({seen, by} from where it was)} or null when the page cannot say. */
+export async function clearSide(page, id) {
+  await page.evaluate(installSight).catch(() => {});
+  const side = await page.evaluate(async (id) => {
+    const e = window.__soulsEntity ?? window.__simEntity, camera = e?.camera, target = e?.controls?.target;
+    if (!camera || !target) return null;
+    const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+    // looked at from where the flight here ends, not from its way
+    for (let was = camera.position.clone(), rests = 0, end = Date.now() + 5000; rests < 2 && Date.now() < end; was = camera.position.clone()) {
+      await pause(150);
+      const p = camera.position;
+      rests = Math.hypot(p.x - was.x, p.y - was.y, p.z - was.z) < 0.01 ? rests + 1 : 0;
+    }
+    const dx = camera.position.x - target.x, y = camera.position.y, dz = camera.position.z - target.z;
+    const eyeAt = (deg) => { const a = deg * Math.PI / 180; return [target.x + dx * Math.cos(a) + dz * Math.sin(a), y, target.z - dx * Math.sin(a) + dz * Math.cos(a)]; };
+    let best = null, before = null;
+    for (const turned of [0, 45, -45, 90, -90, 135, -135, 180]) {
+      const s = window.__firstDaySight(id, eyeAt(turned));
+      if (!s) return null;
+      before ??= s;
+      if (!best || s.seen > best.seen) best = { turned, seen: s.seen };
+      if (s.seen >= 0.75) break;
+    }
+    // a flight to where the camera already is still writes it until it ends: turned until it stays
+    const eye = eyeAt(best.turned), there = () => Math.hypot(camera.position.x - eye[0], camera.position.z - eye[2]) < 0.5;
+    for (const end = Date.now() + 4000; best.turned && Date.now() < end;) {
+      camera.position.set(...eye); camera.lookAt(target); e.controls.update?.();
+      await pause(200);
+      if (there()) break;
+    }
+    return there() ? { ...best, before } : { turned: 0, seen: before.seen, before };
+  }, id).catch(() => null);
+  // the page's own flight keeps the side it starts from, and makes the camera the person's (#8304)
+  if (side?.turned) await cameraOnThings(page, [id]);
+  return side;
+}
+
+/** #9562: what the page says it draws plain because the world does not carry it (stream-scene.ts `plain`), when that is
+ *  the settings of its things: planted areas then get the page's default trees, buildings its default colours. → the
+ *  page's words, or null */
+export function settingsMissing(page) {
+  return page.evaluate(() => (window.__soulsStreamScene?.plain ?? []).find((p) => /import does not carry/.test(p)) ?? null).catch(() => null);
+}
+
 /** #8228: the things `ids` as the page has them now: each one's definition in the page's model (`def`, what it is
  *  drawn as: checks.mjs `kindOf` reads its kind from it), its place, whether the page draws it, and where in the picture (`at`: x and y from -1 to 1, 0 the middle;
- *  null behind the camera). A thing no longer in the model is left out. */
-export function thingsOnPage(page, ids) {
+ *  null behind the camera), and how much of it the camera sees past what stands in front (`sight`, `installSight`'s
+ *  answer, #9562). A thing no longer in the model is left out. */
+export async function thingsOnPage(page, ids) {
+  await page.evaluate(installSight).catch(() => {});
   return page.evaluate((ids) => {
     const e = window.__soulsEntity ?? window.__simEntity, layer = e?.layer, camera = e?.camera, out = [];
     for (const id of ids) {
@@ -235,6 +333,7 @@ export function thingsOnPage(page, ids) {
         v.y += 0.5;   // the camera is aimed half a metre above the thing's foot (cameraOnThings)
         v.project(camera);
         if (v.z > -1 && v.z < 1) x.at = [v.x, v.y];
+        x.sight = window.__firstDaySight?.(id, [camera.position.x, camera.position.y, camera.position.z]) ?? null;
       } catch { /* no place on the page */ }
       out.push(x);
     }

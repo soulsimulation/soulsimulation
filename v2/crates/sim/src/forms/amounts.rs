@@ -67,6 +67,27 @@ use crate::slots::{Entry, gone, in_slot, transfer, transfer_at};
 
 type R<T> = Result<T, Refusal>;
 
+/// What an `out-of-range` refusal says of a field's amount: the field, its node, what it was to move by (none when
+/// it was only read) and which end it would pass, its least or its most. Never the amount it holds: one who may be
+/// told the field reads it there.
+pub(super) fn past(field: u64, node: Id, by: Option<i64>, most: bool) -> String {
+    let end = if most { "most" } else { "least" };
+    match by {
+        Some(by) => format!("field {field} of {}: by {by}, past its {end}", show(node)),
+        None => format!("field {field} of {}: past its {end}", show(node)),
+    }
+}
+
+/// What a `no-room` refusal says: the thing and the amount the act itself names (`"room"` names none). Never the room
+/// the thing has left, which with its most is the amount it holds, nor the amount as cut down to what its source has:
+/// one who may be told either field reads it there.
+pub(super) fn no_room(node: Id, amount: &Amount) -> String {
+    match amount {
+        Amount::Units(n) => format!("{} has no room for the {n} asked", show(node)),
+        Amount::Room => format!("{} has no room for it", show(node)),
+    }
+}
+
 fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
     Err(Refusal {
         name,
@@ -672,8 +693,8 @@ pub(super) fn out_of_hands(
         return refuse(
             "no-room",
             format!(
-                "{} has room for {room}, {asked} asked; next: make room in it, or give it to one that has room",
-                show(node)
+                "{}; next: make room in it, or give it to one that has room",
+                no_room(node, &amount)
             ),
         );
     }
@@ -838,10 +859,7 @@ impl Cx<'_> {
         })?;
         // A value below zero (a timed field with no least) holds no amount, as the reference refuses it.
         if has < 0 {
-            return refuse(
-                "out-of-range",
-                format!("field {n} of {}: {has}", show(node)),
-            );
+            return refuse("out-of-range", past(n, node, None, false));
         }
         Ok(Lands {
             n,
@@ -1058,10 +1076,13 @@ impl Cx<'_> {
                             }]),
                         )])
                     }
-                    _ => refuse(
-                        "out-of-range",
-                        format!("field {field} of {}: {has} by {by}", show(self.node)),
-                    ),
+                    over => {
+                        let most = match over {
+                            Some(to) => l.max.is_some_and(|m| to > m),
+                            None => *by > 0,
+                        };
+                        refuse("out-of-range", past(*field, self.node, Some(*by), most))
+                    }
                 }
             }
             Bound::Transfer {
@@ -1100,10 +1121,7 @@ impl Cx<'_> {
                     Amount::Room => room.min(above),
                 };
                 if moved > room {
-                    return refuse(
-                        "no-room",
-                        format!("{} has room for {room}, {moved} asked", show(into)),
-                    );
+                    return refuse("no-room", no_room(into, amount));
                 }
                 // Nothing to move (an ask of 0, as a caddy's blend of no mint, or a source at its least, as a caddy's
                 // recover of an empty mint well) is never refused, as the reference never refuses it: both fields are
