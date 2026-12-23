@@ -132,6 +132,7 @@ c.ids = running(c.dir);
 process.kill(-c.p.pid, 'SIGINT'); await c.closed;   // to its whole group, as a terminal's Ctrl-C is
 await nothingLeft(c, 'Ctrl-C');
 
+first.nodes.find((n) => n.parent === null).fields[93] = [2000, -1500];   // where the world has Souls arrive
 first.nodes = first.nodes.map((n) => ({ ...n, kind: `${n.kind.split('@')[0]}@1220${'0'.repeat(64)}` }));
 writeFileSync(join(files, 'mine.souls.json'), JSON.stringify(first));
 c = await copy(join(files, 'mine.souls.json'));
@@ -140,13 +141,14 @@ assert.equal(soul(c, 'act', 'life:join', '--wait').phase, 'done');
 const again = soul(c, 'act', 'bank-bench', '--wait');
 assert.equal(again.phase, 'done', JSON.stringify(again).slice(0, 500));
 const second = exported(c, join(files, 'again.souls.json'));
+assert.deepEqual(kept(second).at, [2000, -1500], 'Souls arrive where the file has it');
 assert.deepEqual(things(second), things(first), 'the copy holds what the file holds, each where it stood');
 assert.deepEqual(kept(second).names, kept(first).names);
 assert.ok(!JSON.stringify(second).includes(letter));
 const holding = (text) => spawnSync('grep', ['-rlaF', text, c.dir], { encoding: 'utf8' }).stdout.trim();
 assert.deepEqual([holding(letter), /souls:conversation|_activity/.test(readFileSync(join(c.dir, 'facts.json'), 'utf8'))], ['', false], 'none of it is in the folder or in the log');
 assert.notEqual(holding('bank-bench'), '', 'what is in the copy is found so');
-assert.match(c.out, /^from .* 1 load laid back where it lay; left out: 4 Souls and what they held, 3 things under way between Souls, the contents of 1 closed thing$/m);
+assert.match(c.out, /^from .* 1 load laid back where it first lay; left out: 4 Souls and what they held, 3 things under way between Souls, the contents of 1 closed thing; came along, closed or not, for want of an entry here: what is in eden:plaza, eden:street$/m);
 console.log(`a Soul walked to ${again.resolved?.name} in a copy of an export: ${/^from .*/m.exec(c.out)?.[0]}`);
 rmSync(files, { recursive: true });
 c.ids = running(c.dir);

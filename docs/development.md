@@ -152,24 +152,29 @@ on this machine alone. Neither pairs with another world, and their sign-in is go
 its way, send `<folder>/soul act walk:<x>,<z>` without `--wait`, then the creator's command.
 
 To see what your change does, run the same acts in a copy without it (a second worktree at the commit you started
-from; its first build is a whole one) and compare the answers. For example, with the speed of `WALK` halved in `v2/crates/sim/src/gaits/mod.rs`, `look`
-says "about 57 s left" on the way to that bench where it said "about 27 s left".
+from; its first build is a whole one) and compare the answers. For example, with the speed of `WALK` halved in
+`v2/crates/sim/src/gaits/mod.rs`, `look` says "about 57 s left" on the way to that bench where it said "about 27 s left".
 
 To see your change in a world of your own, made at whatever release, give `--copy` the file its creator's client wrote
 (`node ~/.souls/soul.mjs god export mine.souls.json`):
 
 ```sh
-v2/tools/dev/run.sh --copy mine.souls.json --at 12,-4   # Souls arrive at x 12, z -4 metres; without --at, at 0,0
+v2/tools/dev/run.sh --copy mine.souls.json
 ```
 
 Its things stand where the file has them, each by this checkout's entry for its kind; one with no entry here is the
-shape the file gives. The file is read once and never written, and no served world is asked anything.
+shape the file gives. Souls arrive where they do in that world; `--at 12,-4` has them arrive at x 12, z -4 metres. The file is read once and never written, and no served world is asked anything.
 
 What a public viewer of the world could not read is not in the copy, in its folder or in its log: Souls and what they
 held, accounts and past days, what lies in a closed container (a chest, a wardrobe), and the fields an entry keeps to
 some (a hand of cards). Nor is whose a thing is, so nothing in the copy is private to anybody. A world may be exported
-while Souls talk or carry: what they were doing stays out, and their load is laid back where it lay, or left out by
-name. One more line, `from`, counts what came and what was left out.
+while Souls talk or carry: what they were doing stays out, and their load is laid back where it first lay, before any
+crew took it up, or left out by name. (On open ground, something else may stand there by now.) One more line, `from`,
+counts what came and what was left out.
+
+There is one exception. Whether a container is closed stands in its kind's entry, so of a kind this checkout has no entry
+for (the file is from a newer release, say) nobody can tell. What is in such a thing is in the copy, and `from` names
+the kind. Look at that line before you show the copy, or anything from it, to somebody else.
 
 A file that is no world's export, or one this engine cannot read, ends the command with a sentence that names the kind
 or the field, never a value, an id or a path. A copy takes a file of 256 MB and 200,000 things at most.

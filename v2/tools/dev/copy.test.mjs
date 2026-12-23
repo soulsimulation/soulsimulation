@@ -137,7 +137,13 @@ test('what only some may read in a world is not in its copy', () => {
   assert.equal(leftWords(got.nodes.length, got.left), '9 things; left out: the contents of 2 closed things, 3 kept fields, 2 owners, and with them what is private, 1 thing that stood on one of these');
 });
 
-test('a world exported while Souls talk, offer and carry is copied without what they were doing, a load laid back where it lay', () => {
+test('a kind with no entry here is named when something lies in it: nobody can tell whether it is closed', () => {
+  const got = kept(world(node('w-2', 'eden:strongbox', 'w-1'), node('w-3', 'eden:letter', 'w-2'), node('w-4', 'eden:no_such', 'w-1'), node('w-5', 'eden:room', 'w-1'), node('w-6', 'eden:mug', 'w-5')));
+  assert.deepEqual(ids(got), ['w-0', 'w-1', 'w-2', 'w-3', 'w-4', 'w-5', 'w-6']);
+  assert.equal(leftWords(got.nodes.length, got.left), '7 things; came along, closed or not, for want of an entry here: what is in eden:strongbox');
+});
+
+test('a world exported while Souls talk, offer and carry is copied without what they were doing, a load laid back where it first lay', () => {
   const member = (id, body, to) => ({ id, type: 'souls:member@1220aa', ends: [body, to], owner: 1 });
   const lay = (frame, slot) => ({ 161: [{ map: [[1, slot === undefined ? [{ id: frame }] : [{ id: frame }, slot]], [2, [7, 0, 9]], [3, [1, 0, 0, 0]], [4, { map: slot === undefined ? [[1, 1], [2, { id: frame }], [3, 0]] : [[1, 2]] }]] }] });
   // As the export writes it: the bodies are only a number, their links are on what they do.
@@ -147,8 +153,8 @@ test('a world exported while Souls talk, offer and carry is copied without what 
     node('w-9', 'eden:bench', 'w-1'), node('w-14', 'eden:cup', 'w-9', { pose: { frame: 'w-9', slot: 2, at: [0, 0, 0], orientation: [1, 0, 0, 0], support: { which: 2 } } }), node('w-15', 'mine:no_such_activity', 'w-1')), bodies: 2 });
   assert.deepEqual(ids(got), ['w-0', 'w-1', 'w-7', 'w-10', 'w-9', 'w-14', 'w-15']);
   const beam = got.nodes[2];
-  assert.deepEqual([beam.parent, beam.pose, beam.fields], ['w-1', on('w-1', 'w-1', [7, 0, 9]), {}], 'laid back where it lay');
-  assert.equal(leftWords(got.nodes.length, got.left), '7 things, 1 load laid back where it lay; left out: 2 Souls and what they held, 4 things under way between Souls, 3 loads of theirs (eden:bench, mars:rack_beam)');
+  assert.deepEqual([beam.parent, beam.pose, beam.fields], ['w-1', on('w-1', 'w-1', [7, 0, 9]), {}], 'laid back where it first lay');
+  assert.equal(leftWords(got.nodes.length, got.left), '7 things, 1 load laid back where it first lay; left out: 2 Souls and what they held, 4 things under way between Souls, 3 loads of theirs (eden:bench, mars:rack_beam)');
   assert.doesNotMatch(JSON.stringify(got.nodes), /b-[23]/);
 });
 
@@ -177,6 +183,13 @@ test('a long chain of things is read in one pass, and nothing of the file names 
   readExport(dir, from);
   assert.deepEqual([JSON.parse(readFileSync(join(dir, 'facts.json'), 'utf8')).nodes.length, readFileSync(join(dir, 'left'), 'utf8')], [2, '2 things\n']);
   assert.deepEqual(['facts.json', 'kinds/made-0.json', 'kinds/made-1.json'].map((f) => /q9z|undefined/.test(readFileSync(join(dir, f), 'utf8'))), [false, false, false]);
+  const arrives = () => readFileSync(join(dir, 'at'), 'utf8');
+  assert.equal(arrives(), '0,0', 'where Souls arrive is not in it');
+  for (const [point, metres] of [[[12500, -4000], '12.5005,-4.0005'], [['x', 1], '0,0']]) {
+    const file = world(); file.nodes[0].fields = { 93: point };
+    writeFileSync(from, JSON.stringify(file)); rmSync(join(dir, 'kinds'), { recursive: true }); readExport(dir, from);
+    assert.equal(arrives(), metres);
+  }
   for (const [text, said] of [['{"format":', /not JSON/], ['['.repeat(200_000), /./]]) { writeFileSync(from, text); assert.throws(() => readExport(dir, from), (e) => said.test(e.message) && !/q9z/.test(e.message) && e.constructor === Error); }
   assert.throws(() => readExport(dir, join(dir, 'q9z-none')), (e) => e.message === 'it cannot be opened (ENOENT)');
 });

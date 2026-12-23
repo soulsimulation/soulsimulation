@@ -37,7 +37,7 @@
 #           by this checkout's entry for its kind; what this engine cannot read ends the run, saying what. What a public
 #           viewer of that world could not read stays out, and so do its Souls, its owners' names and its own name: the
 #           copy is `world-copy-<build>` (export-file.mjs).
-#   --at    with an export file, where Souls arrive (`<x>,<z>` in metres; default 0,0): the file does not say.
+#   --at    with an export file, where Souls arrive (`<x>,<z>` in metres), in place of where the file has it.
 #
 # The world is at <url>/w/dev/: its agents' paths, its pairing and its stream, as soul.game's front door routes them.
 # The world page (apps/web, what soul.game draws) is not here: on soul.game the launcher serves it, and locally
@@ -95,7 +95,6 @@ if [ -n "$COPY" ]; then
   [ -z "$GIVEN" ] || die "--copy makes its own folder and world on this machine only: leave out$GIVEN"
   [ -z "${V2_PUBLIC_URL:-}" ] || die "a copy has no public address: unset V2_PUBLIC_URL"
   FACTS=$TEMPLATE/facts.json
-  [ -n "$AT" ] || AT=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).map((mm) => (mm + Math.sign(mm) / 2) / 1000).join()' "$TEMPLATE/entry.json")
   # A world's sockets have at most 104 bytes for their path (macOS), the Soul's among them.
   T=${TMPDIR:-/tmp} T=${T%/}
   [ ${#T} -le 50 ] || T=/tmp
@@ -105,7 +104,12 @@ if [ -n "$COPY" ]; then
   trap 'exit 0' INT TERM HUP
   node "$V2/tools/dev/copy.mjs" guard "$DIR" $$
   mkdir -p "$DIR/home" "$DIR/tmp"
-  if [ -n "$EXPORT" ]; then node "$V2/tools/dev/copy.mjs" read "$DIR" "$EXPORT" || die "that file is not copied (above)"; FACTS=$DIR/facts.json; fi
+  if [ -n "$EXPORT" ]; then
+    node "$V2/tools/dev/copy.mjs" read "$DIR" "$EXPORT" || die "that file is not copied (above)"
+    FACTS=$DIR/facts.json AT=${AT:-$(cat "$DIR/at")}
+  else
+    AT=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).map((mm) => (mm + Math.sign(mm) / 2) / 1000).join()' "$TEMPLATE/entry.json")
+  fi
   RUN=(sh -c 'echo $$ >> "$0/pids" && exec env -i PATH="$PATH" HOME="$0/home" TMPDIR="$0/tmp" "$@"' "$DIR")
 elif [ -n "$AT" ]; then
   die "--at goes with --copy and an export file"
