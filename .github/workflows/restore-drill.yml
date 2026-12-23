@@ -1,0 +1,68 @@
+# A world made at an earlier release comes back after its machine is lost (#9580): once a night and by hand, for each
+# template a person can make a world from. A world is made by a release as it was published, moved to main as a release
+# moves it, walked in and lost; it is rebuilt from folders that stand for the store and the bucket, compared with the lost
+# one, started and walked in again. What is done and compared: the drill in v2/tools/ops/restore-after-release.test.mjs.
+# It touches no world, machine or bucket, and needs no secret. Never on a pull request: it builds three releases.
+#   gh workflow run restore-drill.yml --ref main -f templates='empty pond-village'
+name: restore-drill
+on:
+  schedule:
+    - cron: '47 9 * * *'   # daily, 09:47 UTC, after the daily full ci run
+  workflow_dispatch:
+    inputs:
+      templates:
+        description: The templates, by name (default all four)
+        required: false
+      releases:
+        description: The releases the worlds are made at (default 0.196, the last but one to ship no support, and the newest)
+        required: false
+permissions:
+  contents: read
+concurrency: { group: restore-drill, cancel-in-progress: false }
+jobs:
+  drill:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      BRAIN_MODE: fake
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      TEMPLATES: ${{ inputs.templates || 'empty pond-village mars-camp eden-2026' }}
+      RELEASES: ${{ inputs.releases }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 1, persist-credentials: false }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      # Each release's worldd and templates, from its tag. One target folder for all, so what they share is built once.
+      - name: The releases' programs
+        run: |
+          set -euo pipefail
+          made=()
+          url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY
+          newest=$(git ls-remote --tags "$url" 'v0.*' | sed -nE 's,.*refs/tags/v(0\.[0-9]+(\.[0-9]+)?)$,\1,p' | sort -V | tail -1)
+          export CARGO_TARGET_DIR=$RUNNER_TEMP/target
+          for r in $(printf '%s\n' ${RELEASES:-0.196 "$newest"} | sort -uV); do
+            [[ $r =~ ^0\.[0-9.]+$ ]] || { echo "not a release: $r"; exit 1; }
+            at=$RUNNER_TEMP/$r
+            git fetch -q --depth 1 origin "refs/tags/v$r:refs/tags/v$r"
+            git worktree add -q "$at" "v$r"
+            git -C "$at" log -1 --format="$r: %H"
+            (cd "$at/v2" && cargo build -p worldd -p templates --locked --quiet)
+            mkdir -p "$at/v2/target/debug"
+            cp "$CARGO_TARGET_DIR"/debug/{worldd,templates} "$at/v2/target/debug/"
+            (cd "$at" && pnpm install --frozen-lockfile --silent)
+            made+=("$r=$at")
+          done
+          echo "DRILL_RELEASES=${made[*]}" >> "$GITHUB_ENV"
+      - name: This build's programs
+        run: |
+          pnpm install --frozen-lockfile --silent
+          cd v2
+          export CARGO_TARGET_DIR=$RUNNER_TEMP/target
+          cargo build -p worldd -p templates -p ops -p supervisor --locked --quiet
+          cargo test -p worldd --test first_walk --locked --quiet --no-run
+          echo "CARGO_TARGET_DIR=$CARGO_TARGET_DIR" >> "$GITHUB_ENV"
+      - name: The drill
+        run: DRILL=$TEMPLATES node --test --test-reporter spec --test-name-pattern '^drill:' v2/tools/ops/restore-after-release.test.mjs
