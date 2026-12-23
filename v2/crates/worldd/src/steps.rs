@@ -3053,7 +3053,7 @@ impl Engine {
         use sim::activity::Tested;
         // Its members are told it, and others read its node (#9545): nothing in it that one of them may not see.
         let (told, none) = (
-            self.wait_told(tree, activity, reason, tested),
+            wait_told::Told { refusal: reason.clone(), tested, somebody: false },
             BTreeSet::new(),
         );
         let Some((slot, summary)) = self.delivery_summary(tree, activity, reason) else {
