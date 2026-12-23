@@ -894,6 +894,8 @@ test('move: a world whose rehearsal fails keeps its build and the other worlds m
     `echo "$1" >> ${log}`,
     'case $(eval echo "\\${FAIL_$1:-}") in',
     '  rehearsal) echo "  120466 ms  rehearsal failed: rehearsal.no-start: x"; echo "NotDeployed { why: \\"rehearsal.no-start: the build did not serve the scratch copy\\" }"; exit 1 ;;',
+    '  uncounted) echo "NotDeployed { why: \\"deploy.records-uncounted: log-corrupt: x\\" }"; exit 1 ;;',
+    '  pin) echo "NotDeployed { why: \\"deploy.pin-moved: x\\" }"; exit 1 ;;',
     '  canary) echo "RolledBack { fault: \\"canary.unanswered\\" }"; exit 1 ;;',
     'esac',
     'echo Kept',
@@ -913,9 +915,21 @@ test('move: a world whose rehearsal fails keeps its build and the other worlds m
   const kept = run(['move', sha, 'a'], { ...env, FAIL_b: 'rehearsal' });
   assert.equal(kept.status, 3, kept.stdout + kept.stderr);
   assert.match(kept.stdout, /move: b keeps its build: its rehearsal failed; the other worlds move/);
-  assert.match(kept.stdout, /refused: release\.deploy-failed: b kept their build \(rehearsal failed\); every other world moved$/m);
+  assert.match(kept.stdout, /refused: release\.deploy-failed: b kept their build \(refused before their pin, each named above\); every other world moved$/m);
   assert.deepEqual(deployed(), ['a', 'b', 'c']);
   assert.deepEqual(['a', 'b', 'c', 'gateway'].map(moved), [true, false, true, false]);
+
+  // #9726: so does one whose log's records cannot be counted, also refused before its pin; another `deploy.` refusal
+  // stops the move.
+  rmSync(join(rel, 'moved', 'c'));
+  const uncounted = run(['move', sha, 'a'], { ...env, FAIL_b: 'uncounted' });
+  assert.equal(uncounted.status, 3, uncounted.stdout + uncounted.stderr);
+  assert.match(uncounted.stdout, /move: b keeps its build: its log's records could not be counted; the other worlds move/);
+  assert.match(uncounted.stdout, /refused: release\.deploy-failed: b kept their build/);
+  assert.deepEqual(deployed(), ['b', 'c']);
+  const other = run(['move', sha, 'a'], { ...env, FAIL_b: 'pin' });
+  assert.match(other.stdout, /refused: release\.deploy-failed: b \(worlds after it keep their build/);
+  assert.deepEqual(deployed(), ['b']);
 
   // A fault after b's pin (rolled back) stops the move as before; a rerun deploys only b.
   const fault = run(['move', sha, 'a'], { ...env, FAIL_b: 'canary' });
@@ -1358,7 +1372,7 @@ test('the release log: every command `remote` runs prints no world, folder, host
   clean(moved, 'move');
   assert.match(moved.stdout, /^move: aaaaaaaaaaaa: worldd 1220111111111111…, canary \[world\], then 6 worlds in all$/m);
   assert.match(moved.stdout, /^move: \[world\] keeps its build: its rehearsal failed; the other worlds move/m);
-  assert.match(moved.stdout, /^refused: release\.deploy-failed: \[2 worlds\] kept their build \(rehearsal failed\); every other world moved$/m);
+  assert.match(moved.stdout, /^refused: release\.deploy-failed: \[2 worlds\] kept their build \(refused before their pin, each named above\); every other world moved$/m);
   assert.match(moved.stdout, /release-log\.txt on the machine$/m);
   // The names, for whoever is on the machine.
   const kept = join(etc, 'release-log.txt');
