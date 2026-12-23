@@ -18,8 +18,23 @@
       "steps": [{ "step": "walk_to", "point": "front" }, { "step": "move", "move": "press", "at": "notices" }],
       "effects": [
         { "change": "set", "field": "blanks", "by": -1, "event": "blank_used" },
-        { "change": "create", "kind": "eden:calendar_entry", "into": "actor_hand", "event": "notice_taken" }
+        { "change": "create", "kind": "eden:calendar_entry", "into": "actor_hand", "event": "notice_taken" },
+        { "change": "timer", "form": "restock", "after_us": 3600000000, "keep_pending": true, "event": "restock_due" }
       ]
+    },
+    "put_out_blanks": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [{ "need": "state", "field": "blanks", "at_most": 0, "says": "blanks_left" }, { "need": "hand", "free": true }],
+      "steps": [{ "step": "walk_to", "point": "front" }, { "step": "move", "move": "press", "at": "notices" }],
+      "effects": [{ "change": "set", "field": "blanks", "to": 24, "event": "blanks_put_out" }]
+    },
+    "restock": {
+      "who": "world",
+      "starts": "timer",
+      "needs": [],
+      "steps": [],
+      "effects": [{ "change": "set", "field": "blanks", "to": 24, "event": "restocked" }]
     }
   },
   "motion": { "how": "fixed" },
@@ -72,7 +87,8 @@
   },
   "text": {
     "card": "A notice board: take a blank notice, write what is on and when, put it up.",
-    "no_blanks": "The board has no blank notices left.",
+    "no_blanks": "The board has no blank notices left: put_out_blanks puts out new ones.",
+    "blanks_left": "There are blank notices on the board: take_notice takes one.",
     "notice_board": "notice board",
     "board": "board",
     "calendar": "calendar"

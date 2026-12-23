@@ -3,7 +3,7 @@
   "kind": "eden:hall_panel",
   "owner": "thing",
   "state": {
-    "phase": { "n": 28, "type": "enum", "values": ["announced", "speaking"], "default": "announced", "audience": { "rule": "everyone" } }
+    "phase": { "n": 28, "type": "enum", "values": ["announced", "speaking"], "default": "announced", "audience": { "rule": "creator" } }
   },
   "links": {
     "speaker": { "n": 1, "from": "body", "most": 4, "audience": { "rule": "everyone" } },
@@ -37,7 +37,7 @@
     "speaker": { "need": "required", "leads": ["listener"], "places": { "in": "this", "slots": ["place_1", "place_2", "place_3", "place_4"] } },
     "listener": { "need": "optional", "places": { "in": "here", "posture": "sit", "within_mm": 12000 } },
     "moderator": { "need": "replaceable", "places": { "in": "here", "posture": "sit", "within_mm": 12000 } },
-    "now": { "floor": "floor", "stage": "phase" }
+    "now": { "floor": "floor" }
   },
   "forms": {
     "take_a_place": {
@@ -57,8 +57,7 @@
       "steps": [{ "step": "walk_to", "point": { "arg": "place" } }],
       "effects": [
         { "change": "link", "link": "speaker", "from": "actor", "event": "took_a_place" },
-        { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "stood_at_the_panel" },
-        { "change": "set", "field": "phase", "to": "speaking", "event": "panel_began" }
+        { "change": "reparent", "what": "actor", "into": { "arg": "place" }, "event": "stood_at_the_panel" }
       ]
     },
     "take_the_floor": {
@@ -194,7 +193,8 @@
     "debate": "debate",
     "roundtable": "roundtable",
     "howto_speak": "Take a place, take the floor when you want to speak (whoever held it loses it), yield it when you are done, and step down to leave.",
-    "howto_moderate": "Sit as the moderator; open the floor when someone has held it too long; stop moderating to leave."
+    "howto_moderate": "Sit as the moderator; open the floor when someone has held it too long; stop moderating to leave.",
+    "phase_kept": "The field phase is no longer used. It stays declared because a world that has this kind would otherwise keep its whole older entry (entries.state-removed)."
   },
   "card": { "text": "card", "category": "gathering", "synonyms": ["panel", "debate", "roundtable"] },
   "howtos": {
