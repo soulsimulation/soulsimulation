@@ -14424,3 +14424,297 @@ fn a_fork_gets_the_releases_new_kinds_at_its_move_and_defines_them_at_its_start(
     drop(s);
     let _ = std::fs::remove_dir_all(&d);
 }
+
+/// A served world started by `bin`'s `worldd`, what it said so far.
+struct L12 {
+    child: Child,
+    said: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl Drop for L12 {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl L12 {
+    fn start(bin: &Path, dir: &Path, socket: &Path, store: Option<&str>, envs: &[(&str, String)]) -> L12 {
+        let _ = std::fs::remove_file(socket);
+        let mut command = Command::new(bin.join("worldd"));
+        command.args(["serve", "--dir"]).arg(dir).arg("--socket").arg(socket);
+        command.args(["--machine", "machine-a"]);
+        if let Some(store) = store {
+            command.args(["--store", store]);
+        }
+        for k in ["WORLDD_STORE", "DIRECTORY_STORE_URL", "SOULS_BACKUP_URL", "SOULS_BACKUP_KEY_FILE"] {
+            command.env_remove(k);
+        }
+        command.envs(envs.iter().map(|(k, v)| (*k, v.as_str())));
+        let mut child = command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn_world()
+            .expect("worldd serve starts");
+        let said = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let pipes: [Box<dyn Read + Send>; 2] = [
+            Box::new(child.stdout.take().unwrap()),
+            Box::new(child.stderr.take().unwrap()),
+        ];
+        for pipe in pipes {
+            let said = Arc::clone(&said);
+            std::thread::spawn(move || {
+                for l in BufReader::new(pipe).lines().map_while(Result::ok) {
+                    said.lock().unwrap().push(l);
+                }
+            });
+        }
+        L12 { child, said }
+    }
+
+    /// The first line that starts with `prefix`, or everything it said, when it ended or 90 s went by.
+    fn line(&mut self, prefix: &str) -> Result<String, String> {
+        let end = Instant::now() + Duration::from_secs(90);
+        loop {
+            let gone = self.child.try_wait().expect("its state");
+            if gone.is_some() {
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            let said = self.said.lock().unwrap().clone();
+            if let Some(l) = said.iter().find(|l| l.starts_with(prefix)) {
+                return Ok(l.clone());
+            }
+            if gone.is_some() || Instant::now() > end {
+                return Err(format!("{gone:?}, no `{prefix}`:\n{}", said.join("\n")));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+/// The creator's edit `op`, planned against the newest version seen.
+fn l12_edit(w: &Seeded, s: &mut UnixStream, sequence: &mut u64, by: Actor, op: &dyn Fn() -> Op) -> Got {
+    let mut planned = 0;
+    loop {
+        *sequence += 1;
+        let bytes = edit_intent(w, by, *sequence, planned, op());
+        s.write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes()).unwrap();
+        s.write_all(&bytes).unwrap();
+        let got = socket_answer(s);
+        planned = planned.max(got.version);
+        if got.reason != "edit.stale" {
+            return got;
+        }
+    }
+}
+
+fn l12_kind(kind: &str, height: u64) -> (String, String) {
+    let record = format!(
+        r#"{{"format":"souls-entry/1","kind":"{kind}","owner":"thing","geometry":{{"bounds_mm":[400,{height},400]}},"text":{{"name":"own"}}}}"#
+    );
+    let full = replica::kinds::defined::read(record.as_bytes(), &|_| false).unwrap().full;
+    (record, full)
+}
+
+fn l12_define(w: &Seeded, record: &str) -> Op {
+    use replica::kinds::defined;
+    Op::Place {
+        name: 1,
+        kind: Name::new(&defined::kind().0).unwrap(),
+        parent: Ref::Node(w.zone),
+        at: Spot { slot: None, position: Vec3::ZERO, orientation: Quat::IDENTITY, support: Support::None },
+        audience: Audience::Everyone,
+        fields: BTreeMap::from([(defined::ENTRY, Value::Bytes(record.as_bytes().to_vec()))]),
+    }
+}
+
+fn l12_place(w: &Seeded, kind: &str, x: i64, z: i64) -> Op {
+    Op::Place {
+        name: 1,
+        kind: Name::new(kind).unwrap(),
+        parent: Ref::Node(w.ground),
+        at: Spot {
+            slot: None,
+            position: Vec3::new(x * M, 0, z * M),
+            orientation: Quat::IDENTITY,
+            support: Support::Surface { surface: w.ground, height: 0 },
+        },
+        audience: Audience::Everyone,
+        fields: BTreeMap::new(),
+    }
+}
+
+/// #9805, the restore's side: a world whose creator defined kinds of its own (two revisions of one, a thing of the first
+/// placed, and another kind with nothing placed) is lost with its machine and comes back from the bucket alone. Made
+/// both ways: New world's fork of a published template, and a seed. `L12_BINS`: `<name>=<folder>,...`, each folder with
+/// an `ops` that restores and a `worldd` that starts what it restored.
+#[test]
+fn l12_a_world_with_its_creators_own_kinds_comes_back_from_the_bucket() {
+    let bins: Vec<(String, PathBuf)> = std::env::var("L12_BINS")
+        .expect("L12_BINS")
+        .split(',')
+        .map(|b| b.split_once('=').unwrap())
+        .map(|(n, p)| (n.to_owned(), PathBuf::from(p)))
+        .collect();
+    let mut bad = Vec::new();
+    for made in ["fork", "seed"] {
+        l12_drill(made, &bins, &mut bad);
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+fn l12_drill(made: &str, bins: &[(String, PathBuf)], bad: &mut Vec<String>) {
+    let d = scratch(&format!("l12-{made}"));
+    let through = format!("{}:1", "ab".repeat(16));
+    let (c, by) = creator(0xab);
+    let run = |program: &Path, args: &[&std::ffi::OsStr], env: &[(&str, String)]| {
+        let o = Command::new(program)
+            .args(args)
+            .env_remove("SOULS_BACKUP_URL")
+            .env_remove("SOULS_BACKUP_KEY_FILE")
+            .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
+            .output()
+            .expect("it runs");
+        let said = format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        (o.status.success(), said)
+    };
+    let worldd = PathBuf::from(env!("CARGO_BIN_EXE_worldd"));
+    let (template, at) = (d.join("out/empty"), if made == "fork" { (3, 5) } else { (-30, 30) });
+    let w = if made == "fork" {
+        let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
+        let old = d.join("old");
+        std::fs::create_dir_all(&old).unwrap();
+        for (from, to) in [("body/humanoid.json", "humanoid.json"), ("street/railing.json", "railing.json")] {
+            std::fs::copy(format!("{root}/content/kinds/{from}"), old.join(to)).unwrap();
+        }
+        let facts = format!("{root}/worlds/templates/empty/facts.json");
+        let text = std::fs::read_to_string(&facts).unwrap();
+        let support = d.join("support");
+        let (ok, said) = run(&worldd, &["seed".as_ref(), "--facts".as_ref(), facts.as_ref(), "--entries".as_ref(), old.as_ref(), "--souls".as_ref(), "0".as_ref(), "--at".as_ref(), "0,0".as_ref(), "--dir".as_ref(), support.as_ref()], &[]);
+        assert!(ok, "{said}");
+        templates::publish_facts(&text, &d.join("out"), "empty", Some(&support), Scope([0x5a; 16]), vec![7; 32], 1_795_000_000_000_000).expect("published");
+        let dir = d.join("w");
+        let (ok, said) = run(&worldd, &["fork".as_ref(), "--from".as_ref(), template.join("ckpt").as_ref(), "--template".as_ref(), template.as_ref(), "--to".as_ref(), dir.as_ref(), "--through".as_ref(), through.as_ref(), "--scope".as_ref(), "cd".repeat(16).as_ref()], &[]);
+        assert!(ok, "{said}");
+        let header = replica::effects::Header::read(&std::fs::read(dir.join("header")).unwrap()).unwrap();
+        Seeded {
+            dir,
+            souls: Vec::new(),
+            root: Id::new(Scope([0xcd; 16]), 0).unwrap(),
+            zone: header.zone,
+            ground: import_eden::load(&text).expect("loads").nodes["ground"],
+            wall: header.kinds[0].clone(),
+        }
+    } else {
+        let w = seed(&d, &testworld::generate(1, 0).unwrap().text, 1, (-40, 30));
+        static_creator(&w, c);
+        w
+    };
+    let bucket = d.join("bucket");
+    record(&bucket, &w, c);
+    let spec = format!("folder:{}", bucket.display());
+    std::fs::write(d.join("key"), "a test passphrase, never production's\n").unwrap();
+    let backup = vec![
+        ("SOULS_BACKUP_URL", format!("folder:{}", d.join("backup").display())),
+        ("SOULS_BACKUP_KEY_FILE", d.join("key").display().to_string()),
+        ("SOULS_BACKUP_SHIP_S", "1".to_owned()),
+    ];
+    let here = worldd.parent().unwrap().to_path_buf();
+    let mut sequence = 0;
+    let ((one, one_full), (two, _), (other, other_full)) =
+        (l12_kind("garden:stool", 450), l12_kind("garden:stool", 460), l12_kind("garden:lamp", 900));
+    let placed = {
+        let mut a = L12::start(&here, &w.dir, &d.join("s"), Some(&spec), &backup);
+        a.line("listening").expect("the world starts");
+        println!("{made}: {:?}", a.line("creator: "));
+        let mut s = connect_socket(&d.join("s"));
+        for r in [&one, &two, &other] {
+            let got = l12_edit(&w, &mut s, &mut sequence, by, &|| l12_define(&w, r));
+            assert_eq!(got.kind, 1, "{made}: a definition: {got:?}");
+        }
+        let got = l12_edit(&w, &mut s, &mut sequence, by, &|| l12_place(&w, &one_full, at.0, at.1));
+        assert_eq!(got.kind, 1, "{made}: a thing of the first revision: {got:?}");
+        // Everything it wrote is in the store, and its own stores in the backup.
+        let store = directoryd::directory::folder::Folder::new(bucket.clone());
+        let end = Instant::now() + Duration::from_secs(120);
+        let mut still = 0;
+        while still < 4 {
+            std::thread::sleep(Duration::from_secs(1));
+            let disk = sim::log::recover(&std::fs::read(w.dir.join("log")).unwrap()).unwrap().records.len() as u64;
+            let there = worldd::shipping::fetch(&store, &w.root.scope().0, w.zone)
+                .ok()
+                .and_then(|f| f.pieces.last().map(|p| p.first + p.records.len() as u64));
+            let health = std::fs::read_to_string(w.dir.join("health.json")).unwrap_or_default();
+            still = if there == Some(disk) && health.contains("\"backup\":{\"state\":\"current\"}") { still + 1 } else { 0 };
+            assert!(Instant::now() < end, "{made}: never all shipped: {disk} {there:?} {health}");
+        }
+        got.names[&1]
+    };
+    let was = fork_node(&w.dir, placed);
+    assert_eq!(was.0, one_full);
+    let meta = json::parse(&std::fs::read_to_string(w.dir.join("world.json")).unwrap()).unwrap();
+    let instance = meta.get("name").and_then(json::Value::str).unwrap().to_owned();
+    // The control: the same folder, started again and never restored.
+    let lost = d.join("lost");
+    std::fs::rename(&w.dir, &lost).unwrap();
+    let mut look = |what: &str, program: &str, dir: &Path, bin: &Path, store: Option<&str>| {
+        let mut say = |text: String, good: bool| {
+            println!("L12 {made} | {what} | {program} | {text}");
+            if !good {
+                bad.push(format!("{made} | {what} | {program} | {text}"));
+            }
+        };
+        let after = match std::panic::catch_unwind(|| fork_node(dir, placed)) {
+            Ok(n) => n,
+            Err(_) => return say("the thing is not in the folder".into(), false),
+        };
+        say(format!("the thing in the folder is as it was: {} ({})", after == was, after.0), after == was);
+        let envs: &[(&str, String)] = if store.is_some() { &backup } else { &[] };
+        for round in 1..=2 {
+            let mut b = L12::start(bin, dir, &d.join("s"), store, envs);
+            match b.line("listening") {
+                Err(e) => return say(format!("start {round} REFUSED: {e}"), false),
+                Ok(_) => say(format!("start {round}: listening; {}", b.line("worldd: started at tick").unwrap_or_default()), true),
+            }
+            let mut s = connect_socket(&d.join("s"));
+            for (k, full) in [("the first revision", &one_full), ("the kind with nothing placed", &other_full)] {
+                let x = at.0 + 3 * round + if k.starts_with("the first") { 0 } else { 1 };
+                let got = l12_edit(&w, &mut s, &mut sequence, by, &|| l12_place(&w, full, x, at.1 + 4));
+                say(format!("start {round}: its creator places another of {k}: {}{}", got.kind, got.reason), got.kind == 1);
+            }
+        }
+        let after = fork_node(dir, placed);
+        say(format!("after two starts the thing is as it was: {}", after == was), after == was);
+    };
+    look("the same folder, not restored", "branch", &lost, &here, None);
+    for (name, bin) in bins {
+        let to = d.join(format!("back-{name}"));
+        let (ok, said) = run(&bin.join("ops"), &["world-restore".as_ref(), instance.as_ref(), "--to".as_ref(), to.as_ref(), "--store".as_ref(), spec.as_ref()], &backup);
+        println!("L12 {made} | restored from the bucket alone | {name} | exit ok: {ok}\n{said}");
+        assert!(ok, "{made} {name}: {said}");
+        look("restored from the bucket alone", name, &to, bin, None);
+    }
+    // The way by hand, for a world whose support never shipped: a fork of the template it was made from.
+    if made == "fork" {
+        let given = d.join("given");
+        let (ok, said) = run(&worldd, &["fork".as_ref(), "--from".as_ref(), template.join("ckpt").as_ref(), "--template".as_ref(), template.as_ref(), "--to".as_ref(), given.as_ref(), "--through".as_ref(), through.as_ref(), "--scope".as_ref(), "cd".repeat(16).as_ref()], &[]);
+        assert!(ok, "{said}");
+        for (name, bin) in bins {
+            let to = d.join(format!("hand-{name}"));
+            let (ok, said) = run(&bin.join("ops"), &["world-restore".as_ref(), instance.as_ref(), "--to".as_ref(), to.as_ref(), "--from".as_ref(), given.as_ref(), "--from-only".as_ref(), "--store".as_ref(), spec.as_ref()], &backup);
+            println!("L12 {made} | with the template's support by hand | {name} | exit ok: {ok}\n{said}");
+            assert!(ok, "{made} {name}: {said}");
+            look("with the template's support by hand", name, &to, bin, None);
+        }
+    }
+    // And as a real restore goes on: with the store, under a claim of its own.
+    let (name, bin) = &bins[0];
+    let to = d.join("real");
+    let (ok, said) = run(&bin.join("ops"), &["world-restore".as_ref(), instance.as_ref(), "--to".as_ref(), to.as_ref(), "--store".as_ref(), spec.as_ref()], &backup);
+    assert!(ok, "{said}");
+    look("restored, and served with its store", name, &to, bin, Some(&spec));
+    // The issue's own case, for comparison: a fork of the world itself.
+    let forked = d.join("forked");
+    let (ok, said) = run(&worldd, &["fork".as_ref(), "--from".as_ref(), lost.join("ckpt").as_ref(), "--template".as_ref(), lost.as_ref(), "--to".as_ref(), forked.as_ref(), "--through".as_ref(), through.as_ref()], &[]);
+    println!("L12 {made} | `worldd fork` of the world itself | ok: {ok} {said}");
+}
