@@ -111,7 +111,11 @@ fn serve_options(
     envs: &[(&str, &str)],
     options: &[&str],
 ) -> Served {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_worldd"));
+    // Trial only: `OLD_ENGINE=1` among `envs` serves with the released program at `$OLD_WORLDD`.
+    let mut command = match envs.iter().any(|(k, _)| *k == "OLD_ENGINE") {
+        true => Command::new(std::env::var_os("OLD_WORLDD").expect("the released program")),
+        false => Command::new(env!("CARGO_BIN_EXE_worldd")),
+    };
     command.envs(envs.iter().copied());
     command
         .env("BRAIN_MODE", "fake")

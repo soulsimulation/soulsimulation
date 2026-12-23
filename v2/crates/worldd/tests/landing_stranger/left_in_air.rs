@@ -168,3 +168,52 @@ fn i9493_a_load_a_crew_had_carried_and_a_creator_raised_is_never_touched() {
     }
     assert_eq!(left_there(&c), None);
 }
+
+/// Trial only: serves the world again with `--checkpoint-every 1`, by the released program when `old`.
+fn restart_checkpointing(c: &mut Case, old: bool) {
+    let sequences: Vec<u64> = c.hands.iter().map(|h| h.sequence).collect();
+    c.process.take();
+    let envs: &[(&str, &str)] = if old { &[("OLD_ENGINE", "1")] } else { &[] };
+    let process = serve_options(&c.w, &c.socket, None, envs, &["--checkpoint-every", "1"]);
+    process.line("listening ", 120);
+    c.process = Some(process);
+    for (i, sequence) in sequences.into_iter().enumerate() {
+        c.hands[i] = Hand {
+            sequence,
+            ..Hand::new(&c.socket, &c.w, c.w.souls[i])
+        };
+    }
+}
+
+fn newest_checkpoint(c: &Case) -> Option<String> {
+    let files = std::fs::read_dir(c.w.dir.join("checkpoints")).ok()?;
+    files
+        .filter_map(|f| f.ok()?.file_name().into_string().ok())
+        .filter(|n| n.starts_with("ckpt-"))
+        .max()
+}
+
+/// Trial only: the released program opens the log and the checkpoint that carry field 167 and goes on; the new one then
+/// still finds the load.
+#[test]
+fn i9493_the_released_program_reads_it_and_the_new_one_finds_the_load_after_it() {
+    let (mut c, at, stood) = hangs("in-air-old");
+    says_in_the_air(&c, 1);
+    let said = left_there(&c).expect("its node says where");
+    let mut near = stood;
+    let mut seen = Vec::new();
+    for (step, old) in [false, true, true, false].into_iter().enumerate() {
+        restart_checkpointing(&mut c, old);
+        near = Vec3::new(near.x, 0, near.z + if step % 2 == 0 { 200_000 } else { -200_000 });
+        c.walk(2, near);
+        std::thread::sleep(Duration::from_secs(2));
+        seen.push((old, newest_checkpoint(&c), in_the_air(&c)));
+        eprintln!("TRIAL step {step} old {old}: {:?}", seen.last().unwrap());
+        assert_eq!(left_there(&c), Some(said.clone()), "step {step}");
+        assert_eq!(where_is(&c.w, c.nodes["crate"]).2, at, "step {step}");
+    }
+    let marks: Vec<_> = seen.iter().map(|s| s.1.clone()).collect();
+    assert!(marks.iter().all(Option::is_some), "{marks:?}");
+    assert!(marks.windows(2).all(|w| w[0] < w[1]), "each run wrote its own: {marks:?}");
+    says_in_the_air(&c, 1);
+}
