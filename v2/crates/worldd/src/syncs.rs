@@ -1236,6 +1236,30 @@ mod tests {
         apply(&mut tree, &mut kept, &mut w, about.to_vec());
         look(&tree, &kept, &mut w, 7, &inside);
 
+        // And by the creator, back beside it: that Soul is given it no more, but still what came in with it, on it.
+        let about = put(creator, brought, outer);
+        apply(&mut tree, &mut kept, &mut w, about.to_vec());
+        let now = |inside: &mut Given, changed: &[(Id, Vec<Id>)]| {
+            for (id, to) in changed {
+                let was = inside.iter_mut().find(|(thing, _)| thing == id).unwrap();
+                was.1 = Some(to.clone());
+            }
+        };
+        now(&mut inside, &[(brought, vec![])]);
+        look(&tree, &kept, &mut w, 8, &inside);
+
+        // The second container taken out by the creator and put in again, in two parts: whoever put it and what it
+        // holds in there before is no longer given either.
+        for to in [zone, outer] {
+            let by_creator = put(creator, inner[1], to);
+            apply(&mut tree, &mut kept, &mut w, by_creator.to_vec());
+        }
+        now(
+            &mut inside,
+            &[(inner[1], vec![]), (key[1], vec![]), (on[5], vec![])],
+        );
+        look(&tree, &kept, &mut w, 9, &inside);
+
         // Out again, and what the container holds goes by that one's rule and who put it there.
         let out = [brought, stands, inner[1]].map(|n| put(Actor::World, n, zone));
         apply(&mut tree, &mut kept, &mut w, out.concat());
@@ -1245,7 +1269,7 @@ mod tests {
             (key[1], Some(vec![opens, both])),
             (on[5], Some(vec![opens, puts])),
         ]);
-        look(&tree, &kept, &mut w, 8, &open);
+        look(&tree, &kept, &mut w, 10, &open);
     }
 
     /// #9509: a Soul's bodies, asked for by its links, are the records a whole copy of the world has that tie a body to
