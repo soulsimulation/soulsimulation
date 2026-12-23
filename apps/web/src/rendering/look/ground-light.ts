@@ -124,8 +124,8 @@ uniform highp sampler3D uGroundLight; uniform vec3 uGroundLightMin, uGroundLight
 ${IN_GRID}
 vec3 groundLightFor( vec3 world, vec3 n, bool hasSkyMap ) {
   float high = max( world.y - uGroundLightMin.y - ${UNDER.toFixed(1)}, 0.0 );
-  // a slanted side looks at the ground in front of it
-  vec3 at = inGroundLight( world + vec3( n.x, 0.0, n.z ) * min( 0.3 + 0.5 * high, 12.0 ), uGroundLightMin, uGroundLightSize );
+  // an upright side looks at the ground in front of it; a wall, past the strip that counts as under its roof
+  vec3 at = inGroundLight( world + vec3( n.x, 0.0, n.z ) * min( 1.5 + 0.5 * high, 12.0 ), uGroundLightMin, uGroundLightSize );
   float near = 1.0 - smoothstep( 0.7, 1.0, distance( world.xz, uGroundLightAround.xz ) / uGroundLightAround.w );
   if ( near <= 0.0 ) return vec3( 0.0 );
   vec4 c = textureLod( uGroundLight, at, 0.0 );
@@ -321,7 +321,7 @@ export class GroundLight {
       }
       gl_FragColor = vec4( covered > 41.0 && ( smoothly > 39.0 || level > 23.0 ) ? 1.0 : 0.0, all[ 24 ].g, all[ 24 ].b, 1.0 );
     }`);
-  /** r height of the ground, g 1 under a roof and a step round it, b height of what covers it, a 1 where anything does. Up in the maps is +z from here on. */
+  /** r height of the ground, g 1 under a roof and two or three steps round it, b height of what covers it, a 1 where anything does. Up in the maps is +z from here on. */
   private readonly together = screen({ uDepth: { value: null }, uWide: { value: null }, uRoof: { value: null }, uReach: { value: 0 }, uTop: { value: 0 }, uFar: { value: 0 }, uLevel: { value: 0 } }, /* glsl */`
     uniform sampler2D uDepth, uWide, uRoof; uniform float uReach, uTop, uFar, uLevel;
     void main() {
@@ -338,7 +338,7 @@ export class GroundLight {
     this.smooth.uniforms.uRoof.value = this.roof.texture; this.smooth.uniforms.uStep.value = 1 / across; this.fill(renderer, this.smooth, this.flat);
     this.closed.uniforms.uFlat.value = this.flat.texture; this.closed.uniforms.uReach.value = 1.5 / across; this.fill(renderer, this.closed, this.wide);
     const u = this.together.uniforms; u.uDepth.value = this.next.colour.depthTexture; u.uWide.value = this.wide.texture; u.uRoof.value = this.roof.texture;
-    u.uReach.value = 1.5 / across; u.uTop.value = level + cut; u.uFar.value = cut + DEEP; u.uLevel.value = level; this.fill(renderer, this.together, this.next.ground);
+    u.uReach.value = 2.5 / across; u.uTop.value = level + cut; u.uFar.value = cut + DEEP; u.uLevel.value = level; this.fill(renderer, this.together, this.next.ground);
   }
 
   /** A new place: what the grid knew stays where it was in the world. */
