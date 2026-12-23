@@ -1168,6 +1168,34 @@ mod tests {
         );
     }
 
+    /// #9914: what a crew was told ends with its load's way down, though nothing else is carried in the world: its next
+    /// load, stopped by the same body, is said as the first was.
+    #[test]
+    fn i9914_the_same_crews_next_load_is_told_anew() {
+        let (mut e, tree, mut c, town, a, who) = going_down_over(false);
+        let mut slots = sim::slots::Slots::new();
+        let mut now = SETS_OFF;
+        let mut ticks = |e: &mut Engine, n: u32| {
+            for _ in 0..n {
+                now += sim::activity::carry::HOIST_TICK;
+                e.tick(&tree, &mut c, &mut slots, &town, now);
+            }
+        };
+        let next = e.carries[&a].planning_copy();
+        ticks(&mut e, 2);
+        assert!(e.carries[&a].descent_waiting(), "it stops");
+        assert_eq!(waits_said(&e).len(), 1);
+        // It lies, and nothing is carried.
+        e.carries.remove(&a);
+        ticks(&mut e, 1);
+        e.carries.insert(a, next);
+        ticks(&mut e, 2);
+        assert!(e.carries[&a].descent_waiting(), "the next one stops");
+        let named = Value::Array(vec![who.to_value()]);
+        let way: Vec<_> = waits_said(&e).into_iter().map(|w| w.1).collect();
+        assert_eq!(way, [named.clone(), named], "each of them is said");
+    }
+
     /// #9914: a kept load whose reason changes with the same bodies in its way, or none, says so; who stands there now
     /// is kept for the engine while the word on it is held back; and one who asks then is told.
     #[test]

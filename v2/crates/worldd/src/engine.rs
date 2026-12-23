@@ -6932,8 +6932,9 @@ impl Engine {
                     let times =
                         carry.set_down_by(&tree, now, ground, (f, k), Some(by), transfer, shift)?;
                     let board = carry.board;
-                    // Answered when the load rests.
+                    // Answered when the load rests. A new way down is a new wait (#9914).
                     self.answering.insert(activity, a.id);
+                    self.load_said.remove(&activity);
                     self.activities.next = tree.next();
                     let w = (now, Actor::Soul(a.soul), Cause::Intent(a.id));
                     self.activities.carry_track(
@@ -9157,6 +9158,12 @@ impl Engine {
                 })
         });
         self.lift_contacts = pickups;
+        // #9914: what a crew was told of its load, and who stood in the way, end with that carry, also when nothing else
+        // is carried: its next load is another wait.
+        let (carries, landings) = (&self.carries, &self.carry_landings);
+        let carried = |a: &Id| carries.contains_key(a) || landings.contains_key(a);
+        self.waiting_said.retain(|a, _| carried(a));
+        self.load_said.retain(|a, _| carried(a));
         if !self.carries.is_empty() {
             let tr = tree.get_or_insert_with(|| live.frozen());
             let mut gone = Vec::new();
@@ -9168,10 +9175,6 @@ impl Engine {
             // A carry that ended any other way (set down when asked, its crew gone) is no longer kept.
             let carries = &self.carries;
             self.kept.retain(|a, _| carries.contains_key(a));
-            self.waiting_said.retain(|a, _| carries.contains_key(a));
-            let landings = &self.carry_landings;
-            self.load_said
-                .retain(|a, _| carries.contains_key(a) || landings.contains_key(a));
             // Of the place it is held at: a crew that carried its load on is looked for anew.
             let kept = &self.kept;
             self.no_ground.retain(|a| kept.contains_key(a));

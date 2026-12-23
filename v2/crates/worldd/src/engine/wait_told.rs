@@ -102,7 +102,8 @@ pub(super) struct LoadSaid {
     there: BTreeMap<Option<Id>, Micros>,
     /// When it was last looked who is in the way.
     looked: Option<Micros>,
-    /// It was found stopped on its way down with no word of it here: its crew was told before a restart.
+    /// It was found stopped on its way down with no word of it here: its crew was told before a restart, or before one
+    /// of them left.
     found: bool,
     /// Somebody asks now: what it waits for is said, unless that is what was said last.
     asked: bool,
@@ -150,8 +151,8 @@ impl LoadSaid {
     }
 
     /// Whether to look now who stops the load: as it stops (`stops`), and from then on every [`LOOKED_AFTER`]. One that
-    /// is stopped and of which nothing was said here was stopped before a restart, and said then: what it waits for now
-    /// is taken as said.
+    /// is stopped and of which nothing is kept here was said before: before a restart, or before a member's leave, which
+    /// forgets what was said. What it waits for now is taken as said.
     fn look(&mut self, stops: bool, now: Micros) -> bool {
         let look = stops || self.looked.is_none_or(|at| now - at >= LOOKED_AFTER);
         if look {
