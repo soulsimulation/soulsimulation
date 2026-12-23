@@ -5340,8 +5340,7 @@ impl Engine {
                     && let Some(from) = c.body(a.body).map(|m| m.pose.position)
                 {
                     // Its leave's answer says the walk; the walk itself is under its join, as its other moves were.
-                    self.activities.next = tree.next();
-                    self.activities.stepping_clear(
+                    self.say_stepping_clear(
                         &mut tree,
                         request,
                         a.body,
@@ -7481,9 +7480,10 @@ impl Engine {
             return;
         }
         let who = self.shown_in_way(tree, activity, &in_way);
+        // #9552: the one who leaves, too, is named only when everyone told may see it.
+        let what = (leaver.map(|b| self.as_told(tree, activity, b)), aside);
         let e = &mut self.activities;
         e.next = tree.next();
-        let what = (leaver, aside);
         if let Err(r) = e.set_down_waiting_for(tree, activity, load, (rule, why), what, &who, by) {
             eprintln!(
                 "worldd: why {} keeps holding was not said: {r}",

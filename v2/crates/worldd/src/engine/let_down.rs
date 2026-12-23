@@ -1,4 +1,4 @@
-//! #9493: a load that hangs in the air with nobody at it ([`super::lowering::F_LEFT_IN_AIR`]) comes down when a place
+//! #9493: a load that hangs in the air with nobody at it ([`F_LEFT_IN_AIR`]) comes down when a place
 //! takes it.
 //!
 //! 1. **A place is looked for beside the clock** ([`Search`]), on a copy of the world and a thread of its own, so a slow
@@ -13,11 +13,11 @@
 //! The whole world has one search a second at most, the load that has waited longest first; each load has one in 1 s to
 //! 60 s, sooner once somebody who was in its way has moved, and none while a restart still owes a crew's load. While
 //! somebody is under it no place is taken. One that leans is only counted: setting it upright takes hands.
-use super::lowering::{F_LEFT_IN_AIR, Slow, let_go_at, pose_now};
+use super::lowering::{Slow, let_go_at, pose_now};
 use super::*;
 use replica::kinds::solid::Solid;
 use replica::pose::{Frame, Pose, Quat, Support};
-use sim::activity::carry::{Quad, RESTS_ON, overlap, rest_top, resting_outline};
+use sim::activity::carry::{F_LEFT_IN_AIR, Quad, RESTS_ON, overlap, rest_top, resting_outline};
 use sim::ground::scene::Terrain;
 use std::collections::VecDeque;
 use std::sync::Mutex;
