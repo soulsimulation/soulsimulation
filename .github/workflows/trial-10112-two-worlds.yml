@@ -1,70 +1,17 @@
-# Trial, never merged (#10112): one owner's two worlds in one home, on client 0.6.37 and on soul#606.
+# Trial, never merged (#10112): the directory alone, one creator in two placed worlds.
 name: trial-10112-two-worlds
 on: { push: { branches: [trial/10112-two-worlds] } }
 permissions: { contents: read }
 jobs:
   walk:
     runs-on: ubuntu-24.04
-    timeout-minutes: 80
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { arm: two, ref: 5273d9e3dad3f52667ef3ba0e2769a3de75eda2a }
-    env: { GH_TOKEN: '${{ github.token }}', BRAIN_MODE: fake, HUSKY: 0 }
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { ref: '${{ matrix.ref }}', persist-credentials: false }
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        with: { dest: '${{ runner.temp }}/setup-pnpm' }
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: 22 }
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/sim-assets
-          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
-          restore-keys: sim-assets-
-      - name: The page and the engine, built side by side
-        timeout-minutes: 45
-        run: |
+        with: { ref: '5273d9e3dad3f52667ef3ba0e2769a3de75eda2a', persist-credentials: false }
+      - run: |
           git fetch -q --depth 1 origin "$GITHUB_SHA" && git checkout -q FETCH_HEAD -- .github/scripts/two-worlds
           node .github/scripts/two-worlds/prepare.mjs
-          pnpm install --frozen-lockfile > "$RUNNER_TEMP/install" 2>&1
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)
           rustup toolchain install "$channel" --profile minimal --no-self-update
-          (cd v2 && rustup target add wasm32-unknown-unknown)
-          (
-            timeout 840 pnpm assets:pull --quiet --set web,runtime && pnpm --filter web build && pnpm build:viewer &&
-            pnpm --filter @souls/web exec playwright install --with-deps chromium
-          ) > "$RUNNER_TEMP/page" 2>&1 & page=$!
-          cd v2
-          cargo build --release --locked -q -p worldd -p gatewayd -p directoryd -p testworld
-          cargo build --release --locked -q -p assets --bin assets-check
-          cargo build --release --locked -q -p directoryd --bin register-world
-          version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
-          cargo install wasm-bindgen-cli --version "$version" --locked --root target/tools --quiet
-          cargo build -q -p replica --release --target wasm32-unknown-unknown --locked --features vectors
-          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
-          { echo "V2_BIN=$PWD/target/release"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
-          cd ..
-          wait $page || { tail -40 "$RUNNER_TEMP/page"; exit 1; }
-          bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
-          npm ci --prefix v2/web --no-audit --no-fund
-          (cd v2/web && V2_REPLICA_PKG="$PWD/../target/wasm-load/pkg" npx vite build --logLevel warn)
-      - name: The directory alone, one creator and two placed worlds
-        if: '!cancelled()'
-        timeout-minutes: 20
-        run: cd v2 && cargo test --release --locked -q -p directoryd trial_10112 -- --nocapture
-      - name: The two clients
-        if: '!cancelled()'
-        run: |
-          mkdir -p "$RUNNER_TEMP/c"
-          for x in old:v0.6.37 new:2bbd767af1544c136cd6f23efe278629cea706bb; do
-            d="$RUNNER_TEMP/c/${x%%:*}"; git init -q "$d"; cd "$d"
-            git fetch -q --depth 1 https://github.com/soulsimulation/soul "${x#*:}" && git checkout -q FETCH_HEAD
-            git log -1 --format='%H %s'; npm ci --no-audit --no-fund --silent; node tools/kit.mjs fetch
-          done
-      - name: The walk
-        if: '!cancelled()'
-        timeout-minutes: 25
-        run: node .github/scripts/two-worlds/walk.mjs "$RUNNER_TEMP/c/old" "$RUNNER_TEMP/c/new"
+          cd v2 && cargo test --locked -q -p directoryd trial_10112 -- --nocapture
