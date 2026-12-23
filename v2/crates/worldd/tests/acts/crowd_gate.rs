@@ -1795,6 +1795,10 @@ fn measure(s: &Served, orders: &[Order], seed: u64) -> Measured {
             }
         }
     }
+    // TRIAL #9252: each stuck order.
+    for (place, word, k, t) in &m.stuck {
+        println!("STUCK seed {seed}: body {k} to {place}: {word} at tick {t}");
+    }
     // Bar 7: sunk bodies, walk-outs, and rows off the class's ground (a seated body and a row on no surface of the
     // class's are not judged).
     m.sunk = events_named(s, "walk.body-sunk");
@@ -2272,7 +2276,8 @@ fn crowd_gate() {
                 m.digest,
                 t0.elapsed().as_secs_f64()
             );
-            if seed == from && pair_traced().is_none() {
+            if seed == from && pair_traced().is_none() && std::env::var("CROWD_GATE_ONCE").is_err()
+            {
                 let again = run_scene(&e, scene, seed);
                 digests.push((seed, m.digest.clone(), again.digest.clone()));
             }

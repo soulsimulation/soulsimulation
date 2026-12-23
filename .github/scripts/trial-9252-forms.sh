@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# TRIAL, never merged (#9252): one form of the walk (NEW) beside main's (0) and the first form (7), the same build.
+set -uo pipefail
+mkdir -p out
+export CARGO_TERM_COLOR=never NEW=${NEW:-5} OUT=$PWD/out V2=$PWD
+(cd .. && node v2/tools/import-eden/export/export.ts | tail -1; node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json | tail -1)
+export EDEN=$PWD/../.local/import-eden/eden-2026.facts.json; ls -l "$EDEN"
+cargo test --release --locked --no-run -p worldd -p sim --test edit_served --test acts --test walk_host --test stair_meeting --test spiral_landing --test turns 2>&1 | tee out/build.log | grep -E '^error|^ +-->'
+sed -n 's#.*Executable.*(\(target/[^)]*\)).*#\1#p' out/build.log >out/bins; cat out/bins
+bin() { echo "$V2/$(grep "/$1-" "$OUT/bins" | head -1)"; }
+export -f bin
+sim() { (cd crates/sim && L2V=$1 "$(bin "$2")" "${@:3}" 2>&1); }
+echo "== built $(date +%T)"
+for v in 0 7 "$NEW"; do sim "$v" walk_host --exact l2_table_past_bodies_side_by_side --nocapture >"out/t-$v.txt"; done
+for v in 0 "$NEW"; do for s in 0 1 2 3; do for p in 0 1; do for l in 0 1; do
+  if [ $l = 1 ]; then export L2LAD=1; else unset L2LAD; fi
+  L2SEED=$s L2PLACE=$p sim "$v" walk_host --exact trial_walks_among_still_bodies --nocapture >"out/w-$v-$s-$p-$l.txt"
+done; done; done; done; unset L2LAD
+for v in 0 "$NEW"; do
+  sim "$v" stair_meeting --ignored --nocapture --test-threads 1 >"out/meet-$v.txt"; sim "$v" spiral_landing --ignored --nocapture --test-threads 1 >"out/land-$v.txt"
+  sim "$v" turns --ignored --exact i9251_a_hundred_seeds_of_the_stair --nocapture >"out/hundred-$v.txt"
+done
+sim "$NEW" walk_host i9252 --nocapture --test-threads 1 >out/own.txt
+echo "== still bodies done $(date +%T)"
+R=$("$(bin acts)" --list 2>/dev/null | sed -n 's/^\(.*i9252_a_walker_is_past_a_body_that_closes_the_way_at_a_corner_within_4_s\): test$/\1/p')
+served() { # name form binary test
+  (cd crates/worldd && L2V=$2 timeout 400 "$(bin "$3")" --exact "$4" --nocapture) >"$OUT/s-$1.log" 2>&1; echo "SERVED $1 $2 $(grep -aq '^test result: ok. 1 passed' "$OUT/s-$1.log" && echo ok || echo FAILED)"
+}
+unit() { # form seed
+  (cd crates/worldd && L2V=$1 EDEN_FACTS=$EDEN CROWD_GATE_ONCE=1 CROWD_GATE_SCENES=indoors-12 CROWD_GATE_SEED_FROM=$2 CROWD_GATE_SEEDS=1 CROWD_GATE_OUT=$OUT/i-$1-$2 \
+    "$(bin acts)" crowd_gate::crowd_gate --ignored --nocapture --exact) >"$OUT/i-$1-$2.log" 2>&1
+  echo "PASSAGE $1 $2 exit $? $(date +%T)"
+}
+export -f served unit
+D=deck::a_part_cut_off_half_over_a_beam_by_a_restart_does_not_rest_on_that_beam_alone
+{ for i in 1 2 3; do echo "served corner-new-$i $NEW acts $R"; done; echo "served corner-main-1 0 acts $R"
+  for i in $(seq 12); do echo "served deck-$i $NEW edit_served $D"; done
+  for s in 8 9 15 17 19 33 18 $(seq 20 32) 34 35 36 37; do echo "unit 0 $s"; echo "unit $NEW $s"; done; } | xargs -P 4 -L 1 bash -c '"$@"' _ | tee out/served
+echo "== judged $(date +%T)"
+python3 ../.github/scripts/trial-9252-forms.py "$NEW"

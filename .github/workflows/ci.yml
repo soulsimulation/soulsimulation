@@ -20,7 +20,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Trial
         working-directory: v2
-        run: bash ../.github/scripts/trial-9252.sh
+        run: bash ../.github/scripts/trial-9252-forms.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: out, path: v2/out, retention-days: 5 }
