@@ -109,7 +109,9 @@ prove interrupted pending operations or crash replay.
 
 8. **A checked act gets a receipt or a refusal.** A receipt is `{1: actor, 2: sequence, 3: 1, 4: intent id, 5: [log
    sequence, ...], 6: {name: id}}`, naming the entries that carried it out (one act may be several, since each entry
-   writes one node); 6 is an edit's (rule 15), left out when empty. A refusal is `{.., 3: 2, 4: reason, 5: version
+   writes one node); 6 is an edit's (rule 15), left out when empty. An undo's or redo's that left something its edit
+   had set as it is now adds `8: words` and `11: [name, ...]` (#9771: `souls:weather`, a creator's weather that has
+   ended by itself since; the rest of the edit is undone). A refusal is `{.., 3: 2, 4: reason, 5: version
    now, 6: [node, ...], 7: operation, 8: detail}`, naming what changed since its basis (6 left out when empty), for an
    edit, the operation that failed by its place in the batch (7 left out when none), and the refusal's own words
    (8: UTF-8 bytes, at most 240, left out when it has none; words over 240 are cut at a word and end in `…`, and a
@@ -412,7 +414,10 @@ replaces input text with its reference; another argument's text remains private 
 thing (0.135 E14b: a lecture's attendee on a hall's bench) is `[id, slot number]`, the slot numbered 1, 2, ... in
 that thing's own entry; the numbered JSON surface writes it `{"node":"<id>","slot":2}`. A seat the act leaves out
 that its form selects from the free slots `in` its `parent` or `here` is chosen by the world in the selector's
-order; two seats it cannot tell apart (as far from the anchor and from the body) are refused `arg-ambiguous`.
+order; of two as far from the anchor, the one nearer the body, and of two as near it too, the one with the lower id,
+then the lower slot number (#9767: until then they were refused `arg-ambiguous`). The end of an act given one of
+several seats equally near names it (`souls:act-ended` field 8): `eden:bench <id>, place right, one of several equally
+near`.
 Arbitrary JSON objects are refused. Duplicate argument names and incompatible physical move targets are refused rather than
 selecting the last value. Signed whole-number parameters keep their exact canonical T0 values, including nested
 coordinate arrays; floating-point parameters remain unsupported. Named room/floor movement uses its separate
