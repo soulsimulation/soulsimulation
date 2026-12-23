@@ -1342,11 +1342,11 @@ fn put_off(
     stand: [i64; 2],
 ) -> (Option<usize>, Id, i64) {
     const S: i64 = 1_000_000;
-    let rode = last_put(&up.dir, up.bowl);
     let from = answers::now();
     let (put, at) = loop {
         let put = last_put(&up.dir, up.bowl);
-        if put != rode {
+        // Off the ride, not "elsewhere than at the first look": it may have been put down before that look.
+        if put.is_some_and(|(on, _)| on != up.ride) {
             break (put, answers::now() + up.step);
         }
         assert!(
