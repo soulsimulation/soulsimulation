@@ -1883,6 +1883,57 @@ fn panic_on_the_shipping_path_ends_the_process(tag: &str, hook: &str, claimed: b
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// A panic on the clock thread that nothing catches ends the process at once by a name of its own, `clock-panicked`,
+/// exit 88, the panic's words its last line; before, the world answered nobody until the watchdog's 15 s for a slow
+/// tick were over (`tick-stalled`, exit 86). The next start reads the same log and ticks on from it.
+#[cfg(debug_assertions)]
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn a_panic_on_the_clock_ends_the_process_at_once_and_the_next_start_ticks_on() {
+    let d = scratch("clock-panic");
+    let (dir, ..) = seeded(&d);
+    let once = d.join("once");
+    let env = [("WORLDD_TEST_PANIC_CLOCK", once.to_str().expect("a path"))];
+    let mut ticks = Vec::new();
+    for start in ["first", "second"] {
+        let mut w = serve_env(&dir, &d.join(start), &[], &env);
+        w.line("listening");
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(
+            w.child.try_wait().expect("its state").is_none(),
+            "{start}: it serves"
+        );
+        let from = Instant::now();
+        std::fs::write(&once, "").expect("the panic is asked for");
+        let status = w.child.wait().expect("it ends");
+        let took = from.elapsed();
+        let said = w.line("worldd: clock-panicked: after tick ");
+        println!(
+            "{start}: {status} {} ms after the panic was asked for; {said}",
+            took.as_millis()
+        );
+        assert_eq!(status.code(), Some(88), "{said}");
+        assert!(
+            took < Duration::from_secs(5),
+            "{start}: {took:?}, no slow tick's 15 s"
+        );
+        assert!(said.contains(": WORLDD_TEST_PANIC_CLOCK at "), "{said}");
+        while w.lines.recv().is_ok() {}
+        let all = w.all.lock().expect("its lines").clone();
+        // The two streams race: its last line on stderr.
+        let last = all.iter().rfind(|l| !l.starts_with("watchdog: "));
+        assert_eq!(last, Some(&said), "{all:?}");
+        let tick = said
+            .split(' ')
+            .nth(4)
+            .and_then(|n| n.trim_end_matches(':').parse().ok());
+        ticks.push(tick.unwrap_or_else(|| panic!("a tick: {said}")));
+    }
+    let [first, second]: [i64; 2] = ticks.try_into().expect("two starts");
+    assert!(second > first, "it ticked on: {first}, then {second}");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// R12 (0.133): a world whose public stream cannot recover from its store (as production's did on 23 Nov, a read past
 /// the client's cap) never ends for it, which systemd would only repeat: it listens degraded, with no public pointer
 /// (no viewers) and `health.json` naming the fault, and tries again with back-off. Once the store answers, the stream
