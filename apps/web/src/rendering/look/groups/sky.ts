@@ -10,7 +10,7 @@ import { clockMs, hash01 } from '../../../atmosphere/weather.ts';
 import type { Daylight } from '../../../daylight.ts';
 import { registerLookFrame, registerLookPatch } from '../registry.ts';
 import { airNow, airOf, asBrightAs, luma, readAir, type SkyAir, type SkyKind } from '../sky/air.ts';
-import { domeUniforms as drawn, drawAir, isSkyDome } from '../sky/dome.ts';
+import { domeUniforms as drawn, drawAir, isFarLand, isSkyDome, lightFar } from '../sky/dome.ts';
 import { turning, turnSky, type Turning } from '../sky/moons.ts';
 import { readWeather, smooth, weatherNow } from '../sky/weather-now.ts';
 import { tiered } from '../tiered.ts';
@@ -28,6 +28,9 @@ export const sky = {
   soft: 1.35,
   /** How much of the sky's colour the page's plain fill light takes. */
   fill: 0.4,
+  /** Where this sky is darker than the page's, as at dusk, the light it gives is raised, so that the ground and what stands on
+   *  it stay as bright: 1 makes up for just what the sky lost, 0 for nothing. A lighter one, as at night, gives no more. */
+  hold: tiered(2.4, 1.2),
 };
 
 type Dome = SkyDome['uniforms'];
@@ -49,12 +52,18 @@ export function iceAt(ms: number, share: number): number {
 }
 
 registerLookPatch({ id: 'sky', order: 300, uniforms: drawn, applies: (material, _object, { sky: k }) => k.drawn && airOf(k.kind) !== null && isSkyDome(material), patch: drawAir });
+registerLookPatch({ id: 'sky-far', order: 300, uniforms: drawn, applies: (material, _object, { sky: k }) => k.drawn && airOf(k.kind) !== null && isFarLand(material), patch: lightFar });
+let lift = 1;
+registerLookFrame({
+  id: 'sky-light', order: -45,   // right after the environment has set its strength anew, which also takes this back
+  frame({ scene, record: { sky: k, environment } }) { if (environment.on && lift !== 1 && airOf(k.kind) !== null) scene.environmentIntensity *= lift; },
+});
 registerLookFrame({
   id: 'sky', order: -60,   // after the lights' strengths, before the sky's light is read
-  start: ({ scene }) => () => letGo(scene),
+  start: ({ scene }) => () => { lift = 1; letGo(scene); },
   frame({ scene, light, record: { sky: k }, daylight }) {
     const own = airOf(k.kind), dome = (scene.userData.skyNow as (() => Dome | null) | undefined)?.() ?? null;
-    if (!own || !dome || daylight === null) { letGo(scene); return; }
+    if (!own || !dome || daylight === null) { lift = 1; letGo(scene); return; }
     let h = held.get(scene); if (!h) held.set(scene, h = hold(light));
     const fog = (scene.fog as THREE.FogExp2 | null)?.color ?? null, day = daylight, w = readWeather(dome, day, weather);
     readAir(own, w.sun, w.dust, air);
@@ -62,21 +71,25 @@ registerLookFrame({
     const clear = (1 - 0.75 * smooth(0.55, 1, w.cloud)) * (1 - smooth(0.2, 0.85, w.fog)) * (1 - 0.6 * w.rain), open = clear * (1 - smooth(0.45, 0.8, w.cloud));
     const low = 1 - smooth(3, 22, w.sun);
 
+    const was = luma(dome.uZenith.value) + luma(dome.uHorizon.value);
     dome.uZenith.value.lerp(air.zenith, clear); dome.uHorizon.value.lerp(air.horizon, clear); fog?.lerp(air.horizon, clear);
+    const share = (luma(dome.uZenith.value) + luma(dome.uHorizon.value)) / Math.max(1e-5, was);
+    lift = 1 + (1 / Math.max(0.2, share) - 1) * (share < 1 ? k.hold : 1) * low; drawn.uAirFar.value = 1 + (Math.min(1, share) - 1) * low;
     // no heaped clouds in fair weather; those of real weather take some of the air's colour
     const heaped = Math.max(smooth(0.4, 0.7, w.cloud), 1 - clear);
     dome.uCloud.value.x = heaped > 0 ? dome.uCloud.value.x * heaped : -1;
     if (heaped > 0) for (const c of [dome.uCloudLit.value, dome.uCloudShade.value]) c.lerp(asBrightAs(air.horizon, c, hue), 0.6 * clear);
     // the blue around a low sun, as the wide band the sky's light knows; the drawn sky has its true shape
     const band = air.glow * low * open;
-    dome.uDusk.value.set(air.around.r, air.around.g, air.around.b, band);
-    dome.uSunColor.value.copy(air.near); dome.uMoon.value.w = 0; dome.uBow.value.y = w.stars;
+    // a phone has no such shape: there the page's own is kept faint, or it is a pale patch in a grey sky
+    dome.uDusk.value.set(air.around.r, air.around.g, air.around.b, k.drawn ? band : band * 0.4);
+    dome.uSunColor.value.copy(air.near).multiplyScalar(k.drawn ? 1 : 1 - 0.65 * low); dome.uMoon.value.w = 0; dome.uBow.value.y = w.stars;
 
     // the lights, each as bright as the page has it
     const sun = h.sun.sample()!, hemi = h.hemi.sample()!, fill = h.fill.sample()!;
     h.sun.write(asBrightAs(grey.copy(sun).lerp(asBrightAs(air.light, sun, hue), clear), sun, hue));
     hue.copy(air.zenith).add(air.horizon); const l = luma(hue); hue.lerp(grey.setRGB(l, l, l), 1 - k.fill);
-    asBrightAs(hue, hemi, grey); h.hemi.write(hue.copy(hemi).lerp(grey, clear));
+    asBrightAs(hue, hemi, grey); h.hemi.write(hue.copy(hemi).lerp(grey, clear).multiplyScalar(lift));
     asBrightAs(NIGHT_FILL, fill, grey); h.fill.write(hue.copy(fill).lerp(grey, 1 - day));
     h.soft.apply(1 + (k.soft - 1) * open * (1 + w.dust));
 

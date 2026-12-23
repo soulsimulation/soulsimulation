@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
 
 (globalThis as { location?: unknown }).location ??= new URL('http://offline.invalid/w/fixture');  // world-path.ts reads it on import
@@ -7,7 +8,7 @@ const { Daylight } = await import('../../../daylight.ts');
 const { createWorldAtmosphere } = await import('../../../WorldAtmosphere.ts');
 const { LookNext } = await import('../index.ts');
 const { SKIES, airNow, luma, readAir } = await import('./air.ts');
-const { drawAir, isSkyDome } = await import('./dome.ts');
+const { drawAir, isFarLand, isSkyDome, lightFar } = await import('./dome.ts');
 const { loadTurning, turning, turnSky } = await import('./moons.ts');
 const { readWeather, weatherNow } = await import('./weather-now.ts');
 const { iceAt } = await import('../groups/sky.ts');
@@ -55,6 +56,15 @@ void test('by day the sky, the far things and the fill are brown, the light on t
   p.done();
 });
 
+void test('under a low sun the light this sky gives is raised by what the sky lost, and given back', () => {
+  const p = page('2026-06-21T19:40:00'), hemi = luma(p.light.hemi.color), sky = luma(p.dome.uZenith.value) + luma(p.dome.uHorizon.value);
+  p.look.set(true); p.look.values({ sky: { kind: 'mars', hold: 1 } }); p.frame(3);
+  const lost = sky / (luma(p.dome.uZenith.value) + luma(p.dome.uHorizon.value)); assert.ok(lost > 1.1);
+  assert.ok(Math.abs(luma(p.light.hemi.color) / hemi - lost) < 0.1, `${luma(p.light.hemi.color) / hemi} for ${lost}`);
+  p.look.values({ sky: { kind: 'mars', hold: 0 } }); p.frame(3); assert.ok(Math.abs(luma(p.light.hemi.color) - hemi) < 1e-6);
+  p.done();
+});
+
 void test('a creator\'s weather is read back from the page and wins', () => {
   const read = (clock: string, w: Partial<Weather>) => { const p = page(clock, { ...CLEAR, ...w }), out = p.weather(); p.done(); return out; };
   for (const clock of ['2026-12-23T12:00:00', '2026-12-23T22:30:00']) {
@@ -94,4 +104,7 @@ void test('the page\'s dome takes the drawing, and a dome with other text is lef
   const shader = { vertexShader: '', fragmentShader: material.fragmentShader, uniforms: {} } as unknown as LookShader;
   assert.ok(drawAir(shader)); assert.equal(shader.fragmentShader.match(/if\(false&&/g)?.length, 4);
   assert.equal(drawAir({ vertexShader: '', fragmentShader: 'void main(){}', uniforms: {} } as unknown as LookShader), false);
+  const source = readFileSync(new URL('../../../gen-mesh/scenery.mesh.ts', import.meta.url), 'utf8'), far = new THREE.ShaderMaterial({ fragmentShader: source.slice(source.indexOf('PANO_FRAG'), source.indexOf('type Range')) });
+  assert.ok(isFarLand(far) && !isFarLand(material)); const land = { vertexShader: '', fragmentShader: far.fragmentShader, uniforms: {} } as unknown as LookShader;
+  assert.ok(lightFar(land)); assert.equal(land.fragmentShader.match(/uLight \* uAirFar/g)?.length, 2); assert.equal(lightFar(land), false);
 });

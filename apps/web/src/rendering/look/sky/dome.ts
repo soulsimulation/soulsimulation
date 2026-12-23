@@ -13,6 +13,8 @@ export const domeUniforms = {
   /** x: how low the sun is, 0 to 1; y: width of its disc, radians; z: the ice veil; w: stars. */
   uAirSun: { value: new THREE.Vector4(0, 0.0098, 0, 0) },
   uAirIce: { value: new THREE.Color() },
+  /** This sky's light over that of the page's, for the far land, which is as bright as the page's sky. */
+  uAirFar: { value: 1 },
   /** xyz direction, w how well it is seen. */
   uAirMoonNear: { value: new THREE.Vector4(0, -1, 0, 0) },
   uAirMoonFar: { value: new THREE.Vector4(0, -1, 0, 0) },
@@ -20,8 +22,8 @@ export const domeUniforms = {
 const PARS = /* glsl */`
 uniform vec4 uAirAround, uAirNear, uAirSun, uAirMoonNear, uAirMoonFar; uniform vec3 uAirIce;
 // one star in a lit cell; few are bright and many are faint, as counts of real ones go
-vec3 airStars( vec3 s, float n, float keep, float faint, float top ) {
-  vec3 q = s * n, cell = floor( q ); float w = length( fwidth( q ) ), hs = h3( cell ); if ( hs < keep ) return vec3( 0.0 );
+vec3 airStars( vec3 s, float n, float keep, float faint, float top, float pixel ) {
+  vec3 q = s * n, cell = floor( q ); float w = pixel * n, hs = h3( cell ); if ( hs < keep ) return vec3( 0.0 );
   float u = ( hs - keep ) / ( 1.0 - keep ), b = min( faint * pow( max( u, 0.003 ), - 0.7 ), top );
   vec3 at = cell + 0.5 + ( vec3( h3( cell + 3.1 ), h3( cell + 7.7 ), h3( cell + 1.3 ) ) - 0.5 ) * 0.7;
   float warm = fract( u * 173.0 ); // most are white, some bluish, a few orange
@@ -41,21 +43,25 @@ vec3 airMoon( vec3 col, vec3 d, vec4 moon, float radius, float shape ) {
   return mix( col, max( col, vec3( 0.74, 0.7, 0.64 ) * ( lit * pits + 0.02 ) ), smoothstep( 1.0 + edge, 1.0 - edge, r ) * moon.w );
 }
 vec3 airSky( vec3 col, vec3 d, float up ) {
-  float off = length( d - uSun.xyz ), low = uAirSun.x, dusty = mix( 0.5, 1.0, smoothstep( - 0.03, 0.14, d.y ) );
+  float off = length( d - uSun.xyz ), low = uAirSun.x, pixel = length( fwidth( d ) ), dusty = mix( 0.65, 1.0, smoothstep( - 0.03, 0.14, d.y ) );
   // away from a low sun the sky is darker
-  col *= 1.0 - low * 0.25 * smoothstep( 0.4, 1.9, off );
+  col *= 1.0 - low * 0.12 * smoothstep( 0.4, 1.9, off );
   if ( uAirSun.w > 0.0 && d.y > 0.0 ) {
     vec3 s = uStarRot * d;
-    // the Milky Way: a narrow uneven band with a dark lane; whole turns of the noise go round it, so it has no seam
+    // the Milky Way: a narrow uneven band with a dark lane; whole turns of the noise go round it, so it has no seam.
+    // It is mostly faint stars: the denser it is, the more cells of a fine layer hold one
     float b = dot( s, normalize( vec3( 0.42, 0.55, - 0.72 ) ) ), along = atan( s.z, s.x ) * 0.15915494;
     float clouds = textureLod( uNoise, vec2( along * 5.0, b * 0.8 ), 0.0 ).r * 0.6 + textureLod( uNoise, vec2( along * 13.0, b * 2.07 + 0.3 ), 0.0 ).a * 0.4;
     float lane = textureLod( uNoise, vec2( along * 8.0, b * 1.27 + 0.5 ), 0.0 ).g, off = b + ( clouds - 0.5 ) * 0.12;
     float milky = exp( - off * off * 60.0 ) * smoothstep( 0.15, 0.9, clouds ) * ( 1.0 - 0.7 * smoothstep( 0.45, 0.7, lane ) * exp( - off * off * 500.0 ) );
-    vec3 stars = airStars( s, 62.0, 0.955, 0.36, 1.8 ) + airStars( s, 170.0, 0.88, 0.06, 0.5 );
-    col += ( stars + vec3( 0.021, 0.02, 0.0185 ) * milky ) * uAirSun.w * smoothstep( 0.0, 0.2, d.y );
+    vec3 stars = airStars( s, 62.0, 0.955, 0.36, 1.8, pixel ) + airStars( s, 170.0, 0.88, 0.06, 0.5, pixel );
+    if ( milky > 0.03 ) stars += airStars( s, 330.0, 1.0 - 0.75 * milky, 0.045, 0.22, pixel );
+    col += ( stars + vec3( 0.0075, 0.0072, 0.0068 ) * milky ) * uAirSun.w * smoothstep( 0.0, 0.2, d.y );
   }
   col += uAirAround.rgb * exp( - off * uAirAround.w ) * mix( 1.0, dusty, low );
-  col = mix( col, uAirNear.rgb, ( 1.0 - exp( - uAirNear.w * ( exp( - off * 24.0 ) + 0.5 * exp( - off * 8.0 ) ) ) ) * mix( 1.0, dusty, low ) );
+  // beside the sun: a small bright heart and a softer glow about it, both stronger the lower it stands
+  float heart = mix( exp( - off * 24.0 ) + 0.5 * exp( - off * 8.0 ), 3.5 * exp( - off * 28.0 ) + 1.1 * exp( - off * 7.5 ), low );
+  col = mix( col, uAirNear.rgb, ( 1.0 - exp( - uAirNear.w * heart ) ) * mix( 1.0, dusty, low ) );
   col = airMoon( col, d, uAirMoonFar, 0.0014, 0.0 );
   col = airMoon( col, d, uAirMoonNear, 0.006, 1.0 );
   if ( uSun.w > 0.0 ) { float edge = max( fwidth( off ), 1e-5 ); col = mix( col, max( col, mix( vec3( 1.0 ), uAirNear.rgb, low * 0.5 ) * 1.1 ), smoothstep( uAirSun.y + edge, uAirSun.y - edge, off ) * uSun.w ); }
@@ -80,8 +86,19 @@ export function drawAir(shader: LookShader): boolean {
     // the air's own, so that much is taken out beforehand. And a dark, even sky shows the steps of 8 bits: a grain of half a step hides them
     && insertShaderText(shader, 'fragmentShader', '#include <colorspace_fragment>', `{
   float light = smoothstep( 0.45, 1.0, dot( gl_FragColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) ) ) * uEdenGradeA.w * uEdenGradeA.x;
-  gl_FragColor.rgb /= 1.0 + vec3( 0.11, 0.022, - 0.11 ) * light;
-  gl_FragColor.rgb /= max( 1.0, max( gl_FragColor.r, max( gl_FragColor.g, gl_FragColor.b ) ) ); // white stays white
+  vec3 warm = 1.0 + vec3( 0.11, 0.022, - 0.11 ) * light;
+  gl_FragColor.rgb = min( gl_FragColor.rgb, warm.b ) / warm; // no brighter than the grade lets blue be, or white turns yellow
 }
 gl_FragColor.rgb += ( h( gl_FragCoord.xy * 0.017 ) - 0.5 ) / 255.0;`);
+}
+
+// Land beyond the view's reach (gen-mesh/scenery.mesh.ts) has no lights: it is as bright as the page's sky. Under this one it
+// would glow in front of a darker sky. Its haze stays the page's.
+const FAR = ['mix(uGroundLit, vec3(uLight), clamp(vW, 0.0, 1.0))', 'uHaze * uLight'] as const;
+export const isFarLand = (m: THREE.Material) => { const s = m as THREE.ShaderMaterial; return s.isShaderMaterial === true && FAR.every((text) => s.fragmentShader.includes(text)); };
+export function lightFar(shader: LookShader): boolean {
+  if (!FAR.every((text) => shader.fragmentShader.includes(text))) return false;
+  for (const text of FAR) shader.fragmentShader = shader.fragmentShader.replace(text, () => text.replace(/uLight/g, '(uLight * uAirFar)'));
+  shader.fragmentShader = `uniform float uAirFar;\n${shader.fragmentShader}`;
+  return true;
 }

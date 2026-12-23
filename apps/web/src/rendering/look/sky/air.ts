@@ -29,22 +29,22 @@ const row = (sun: number, zenith: string, horizon: string, around: string, glow:
 
 export const SKIES = {
   /** As the rovers' cameras show it in natural colour. */
-  mars: { dust: '#b48a5e', reach: [0.42, 0.34], rows: [
+  mars: { dust: '#b48a5e', reach: [0.42, 0.42], rows: [
     row(40, '#8c7359', '#cab493', '#e6d2ae', 0.3, '#fff6e2', '#fff1dc'),
     row(16, '#836e5a', '#c0a789', '#cfc6b8', 0.36, '#fbf6ea', '#fdf0de'),
-    row(6, '#736557', '#b0997d', '#5f98d0', 0.62, '#d6eaff', '#eef0f2'),
-    row(-1, '#423b38', '#7f6d5b', '#3f86cf', 0.62, '#b2d6fb', '#e2e9f2'),
-    row(-8, '#15151a', '#2d2828', '#27507e', 0.2, '#4a78a8', '#e2e9f2'),
-    row(-16, '#0b0c10', '#17171b', '#000000', 0, '#17171b', '#e2e9f2'),
+    row(6, '#7a6e5e', '#b6a285', '#5a9bc8', 0.72, '#e6f4ff', '#eef0f2'),
+    row(-1, '#484239', '#867664', '#4a95ca', 0.7, '#c4e4fb', '#e2e9f2'),
+    row(-8, '#292623', '#403b35', '#2a5a7a', 0.2, '#4a7fa4', '#e2e9f2'),
+    row(-16, '#1e1b18', '#2c2824', '#000000', 0, '#2c2824', '#e2e9f2'),
   ] },
   /** The same with less brown in it, and cooler and lighter overhead. */
-  'mars-held': { dust: '#bb9a76', reach: [0.42, 0.36], rows: [
+  'mars-held': { dust: '#bb9a76', reach: [0.42, 0.42], rows: [
     row(40, '#948e84', '#d0c4b0', '#e8dec9', 0.28, '#fffaf0', '#fff3e2'),
     row(16, '#8a857d', '#c8b8a2', '#d2d0c9', 0.36, '#fbf9f4', '#fef2e2'),
-    row(6, '#7a7876', '#b8a999', '#6aa3da', 0.64, '#daecff', '#f1f1f1'),
-    row(-1, '#48484d', '#8a7d72', '#468dd6', 0.64, '#b7dafd', '#e4eaf2'),
-    row(-8, '#15161c', '#2f2c2b', '#2a5483', 0.2, '#4e7dae', '#e4eaf2'),
-    row(-16, '#0a0c12', '#17181d', '#000000', 0, '#17181d', '#e4eaf2'),
+    row(6, '#7f7f7b', '#bcb1a1', '#66a5d4', 0.74, '#e8f5ff', '#f1f1f1'),
+    row(-1, '#4e4f50', '#90877b', '#509dcf', 0.72, '#c8e6fd', '#e4eaf2'),
+    row(-8, '#292725', '#413d38', '#2c5e80', 0.2, '#4e84aa', '#e4eaf2'),
+    row(-16, '#1d1b19', '#2b2826', '#000000', 0, '#2b2826', '#e4eaf2'),
   ] },
 } satisfies Record<string, SkyAir>;
 /** 'page': the page's own sky. */
