@@ -195,9 +195,6 @@ impl NoRest {
     }
 }
 
-/// How long a Soul leaving the world waits at most, in world time, for the load it holds alone to come down (#9493).
-/// Coming down and its judgment take about two seconds; past this it leaves as it did before.
-const LEAVE_OWED_MOST: Micros = 30 * replica::time::MICROS_PER_SECOND;
 const UNJUDGED: &str = "carry.landing-unjudged";
 
 pub(super) struct Retirement<'a> {
@@ -478,8 +475,8 @@ impl Engine {
         }
     }
 
-    /// #9493: whether the Soul of `body` waits to leave the world until the load it holds alone is down
-    /// ([`Engine::landing_owed`]), at most [`LEAVE_OWED_MOST`] from when it was first asked.
+    /// #9493: whether the Soul of `body` cannot leave the world yet, holding alone a load that must first come down
+    /// ([`Engine::landing_owed`]): the crew's node says so once. One found held at a restart is not down either.
     pub fn retire_owed(
         &mut self,
         live: &replica::apply::Replica,
@@ -488,23 +485,44 @@ impl Engine {
         body: Id,
         now: Micros,
     ) -> bool {
-        let (carries, landings) = (&self.carries, &self.carry_landings);
-        self.owed_since
-            .retain(|(a, _), _| carries.contains_key(a) || landings.contains_key(a));
         let c = &bodies.runner.controller;
-        self.activities.ids().into_iter().any(|activity| {
+        let owed = self.activities.ids().into_iter().find(|&activity| {
             let retiring = Some(Retirement {
                 body,
                 live,
                 bodies,
                 unmapped,
             });
-            if !self.landing_owed(c, live.tree(), activity, body, retiring, now) {
-                return false;
-            }
-            let since = *self.owed_since.entry((activity, body)).or_insert(now);
-            now - since < LEAVE_OWED_MOST
-        })
+            let alone = |m: &[sim::activity::Member]| m.len() == 1 && m[0].body == body;
+            self.riding.iter().any(|(a, _)| *a == activity)
+                && self.activities.everyone(activity).is_some_and(alone)
+                || self.landing_owed(c, live.tree(), activity, body, retiring, now)
+        });
+        if let Some(activity) = owed {
+            self.say_owed(&mut live.tree().frozen(), activity, now);
+            self.collect(None);
+        }
+        owed.is_some()
+    }
+
+    /// Says on crew `activity` that its load is still held as where it may land is not judged yet, once.
+    pub(super) fn say_owed(&mut self, tree: &mut Tree, activity: Id, now: Micros) {
+        let landing = self.carry_landings.get(&activity).map(|(k, _)| k);
+        let carry = self.carries.get(&activity).or(landing);
+        let Some(load) = carry.map(|k| k.board) else {
+            return;
+        };
+        if self.no_ground.contains(&activity) || self.waiting_said.contains_key(&activity) {
+            return;
+        }
+        self.say_waiting(
+            tree,
+            (activity, load),
+            (UNJUDGED, "souls:partner-left"),
+            (None, None),
+            BTreeSet::new(),
+            (now, Actor::World, Cause::World),
+        );
     }
 
     /// A final retirement can succeed without fulfilling the explicit
