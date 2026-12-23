@@ -12608,20 +12608,13 @@ impl Engine {
             .map_err(|e| refusal("id-counter-exhausted", e.to_string()))?;
         carry.set_down_here(tree, now, ground, None, transfer)?;
         let n = self.activities.stream.len();
-        if kept_of(tree, activity) > 0 {
-            self.mark(tree, now, activity, audience, 0)?;
-        }
         let foot = Vec3::new(place.x, place.y - carry.load.carried, place.z);
-        self.off_the_part(tree, now, (activity, audience), ground, (foot, yaw))?;
-        let word = (now, Actor::Soul(by.1), Cause::Intent(by.0));
-        regrip(
-            &mut self.activities,
-            tree,
-            activity,
-            grips::RELEASED,
-            None,
-            word,
-        )?;
+        let over = self.hold_over(tree, now, by, (activity, audience), ground, (foot, yaw));
+        if let Err(r) = over {
+            // Nothing of a refused lay-down is said later: its crew holds the part as before.
+            self.activities.stream.truncate(n);
+            return Err(r);
+        }
         let effects: Vec<Effect> = carry
             .log
             .parts
@@ -12649,6 +12642,32 @@ impl Engine {
             holders: Vec::new(),
         });
         Ok(())
+    }
+
+    /// Crew `activity`'s hold on a part its last holder lays down is over, written with the activities' entries: its
+    /// kept shares end, its node goes from under the part to `at` in the frame of `floor` ([`Engine::off_the_part`]) and
+    /// its hands let go.
+    fn hold_over(
+        &mut self,
+        tree: &mut Tree,
+        now: Micros,
+        by: (Id, Id),
+        (activity, audience): (Id, replica::world_model::Audience),
+        floor: Id,
+        at: (Vec3, replica::pose::Quat),
+    ) -> R<()> {
+        if kept_of(tree, activity) > 0 {
+            self.mark(tree, now, activity, audience, 0)?;
+        }
+        self.off_the_part(tree, now, (activity, audience), floor, at)?;
+        regrip(
+            &mut self.activities,
+            tree,
+            activity,
+            grips::RELEASED,
+            None,
+            (now, Actor::Soul(by.1), Cause::Intent(by.0)),
+        )
     }
 
     /// A part `r` (not a take) whose walkers' maps went stale before its commit (0.135 A2: a retiring holder's body
