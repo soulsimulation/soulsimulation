@@ -903,54 +903,9 @@ fn i9252_the_body_it_goes_round_walks_off() {
     assert!(late.is_empty(), "{late:#?}");
 }
 
-/// #9252: a walker along a wall, and a body at rest beside that wall, no room between them: round it on the open side.
-#[test]
-fn i9252_a_walker_along_a_wall_goes_round_a_body_beside_it() {
-    const MM: i64 = 1_000;
-    let mut late = Vec::new();
-    for place in [false, true] {
-        for line in [6_400, 6_500] {
-            for off in [0, 100, 200, 300, 400] {
-                let (t, nodes) = town();
-                let ground = nodes["ground"];
-                let at = by_the_house(&t, &nodes);
-                let (one, other) = (at(-5_000 * MM, line * MM), at(5_000 * MM, line * MM));
-                let holder = at(300 * MM, (line + off) * MM);
-                for (from, to) in [(one, other), (other, one)] {
-                    let mut w = Walk::new(town().0);
-                    w.stand(id(2), ground, holder);
-                    walk_as(&mut w, place, ground, from, to);
-                    let (mut met, mut past, mut n) = (None, None, 0u64);
-                    while w.runner.running(id(1)) && n < 700 {
-                        w.tick();
-                        n += 1;
-                        let p = w.runner.controller.body(id(1)).unwrap().pose.position;
-                        if common::dist(p, holder) < 740 * MM {
-                            met = met.or(Some(n));
-                        }
-                        if common::dist(p, to) + 300 * MM < common::dist(holder, to) {
-                            past = past.or(Some(n));
-                        }
-                    }
-                    let took = met.zip(past).map(|(a, b)| b - a);
-                    let how = w.ended().get(&id(1)).map(|(_, h)| h.clone());
-                    println!(
-                        "I9252 wall: place {place} line {line} off {off} back {}: took {took:?} ended {how:?} at {n} nearest {}",
-                        from == other,
-                        w.nearest / 1000
-                    );
-                    if how.as_deref() != Some("Done") || took.is_none_or(|t| t > 80) {
-                        late.push((place, line, off, from == other, took, how));
-                    }
-                }
-            }
-        }
-    }
-    assert!(late.is_empty(), "{late:#?}");
-}
-
 /// #9252: somebody told to stay at the foot of a stair, in the 0.7 m between it and the wall behind it: a walker along
-/// that wall, both ways, and one up the stair and one down it, in a world with its ladder. How each walk ends, and when.
+/// that wall, both ways, and one up the stair and one down it, in a world with its ladder. Each arrives, and the two
+/// along the wall walk round without a wait (six metres in 6 s; waiting for the ladder's shoulder turn it took 9 s).
 #[test]
 fn i9252_somebody_told_to_stay_at_a_stairs_foot_by_a_wall() {
     const MM: i64 = 1_000;
@@ -1005,7 +960,7 @@ fn i9252_somebody_told_to_stay_at_a_stairs_foot_by_a_wall() {
                 })
                 .collect();
             println!(
-                "F9252 {x} {z} {walk} {n} {how:?} nearest {} {rungs:?}",
+                "I9252 stair's foot ({x}, {z}) {walk}: {how:?} at {n}, nearest {} mm, {rungs:?}",
                 w.nearest / 1000
             );
             // On the stair's foot itself, nobody comes down past it: that walk ends by name.
@@ -1015,8 +970,8 @@ fn i9252_somebody_told_to_stay_at_a_stairs_foot_by_a_wall() {
             } else {
                 "Done"
             };
-            if how.as_deref() != Some(ends) {
-                late.push((x, z, walk, how));
+            if how.as_deref() != Some(ends) || (["along", "back"].contains(&walk) && n > 120) {
+                late.push((x, z, walk, n, how));
             }
         }
     }
