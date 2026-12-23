@@ -54,14 +54,21 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The longest line of a request's head, and the longest head (#9787): the longest an honest caller sends, a session
 /// beside a page's cookies, is a few KB.
 const LINE_MOST: usize = 16 << 10;
 const HEAD_MOST: usize = 64 << 10;
-/// How long a caller may take nothing of its answer before it is let go (#9787).
-const TAKEN_WITHIN: Duration = Duration::from_secs(10);
+/// How long a connection may go without a byte, sent or taken, before it is let go (#9787): a phone's line that drops
+/// and comes back does so within a few seconds.
+const QUIET_MOST: Duration = Duration::from_secs(10);
+/// How long a whole request may take to arrive (#9787): the largest, a picture of [`PICTURE_BODY_MOST`], then needs
+/// 6 KB a second (48 kbit/s), which every phone network above GPRS gives.
+const SENT_WITHIN: Duration = Duration::from_secs(60);
+/// How long an answer may take to be taken, for each MB of it begun (#9787): 17 KB a second (140 kbit/s). Most answers
+/// are far under one; the list of worlds and an account's Souls carry their pictures and can be several.
+const TAKEN_WITHIN: Duration = Duration::from_secs(60);
 /// The largest request body read.
 pub const BODY_MOST: usize = 4096;
 /// The largest body of a Soul's picture upload (W11): base64url of `pairing::souls::PICTURE_BYTES`, and its JSON.
@@ -96,8 +103,65 @@ pub fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// The most connections answered at once (#6585), each on a thread of its own with up to 10 s to send its request.
+/// The most connections answered at once (#6585), each on a thread of its own, for as long as [`TIMES`] allows.
 pub const SERVING_MOST: usize = 256;
+
+/// How long one connection may take (#9787).
+#[derive(Clone, Copy)]
+struct Times {
+    quiet: Duration,
+    sent: Duration,
+    taken: Duration,
+}
+const TIMES: Times = Times {
+    quiet: QUIET_MOST,
+    sent: SENT_WITHIN,
+    taken: TAKEN_WITHIN,
+};
+impl Times {
+    /// How long an answer of `bytes` may take to be taken.
+    fn for_answer(&self, bytes: usize) -> Duration {
+        self.taken * (1 + (bytes >> 20) as u32)
+    }
+}
+
+/// The time a connection's limits are counted in: a caller's, not the world's.
+#[allow(clippy::disallowed_methods)]
+fn clock() -> Instant {
+    Instant::now()
+}
+
+/// A connection read or written until `until`, and no longer than `quiet` without a byte.
+struct Timed<'a> {
+    stream: &'a TcpStream,
+    quiet: Duration,
+    until: Instant,
+}
+impl Timed<'_> {
+    /// How long the next read or write may wait, or that the time is up.
+    fn wait(&self) -> std::io::Result<Option<Duration>> {
+        let left = self.until.saturating_duration_since(clock());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        Ok(Some(left.min(self.quiet)))
+    }
+}
+impl Read for Timed<'_> {
+    fn read(&mut self, to: &mut [u8]) -> std::io::Result<usize> {
+        self.stream.set_read_timeout(self.wait()?)?;
+        self.stream.read(to)
+    }
+}
+impl Write for Timed<'_> {
+    fn write(&mut self, from: &[u8]) -> std::io::Result<usize> {
+        self.stream.set_write_timeout(self.wait()?)?;
+        self.stream.write(from)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.stream.flush()
+    }
+}
 
 /// Serves until the listener fails.
 pub fn run(listener: TcpListener, app: Arc<App>) {
@@ -359,10 +423,27 @@ pub struct Request {
 }
 
 /// The request on `stream`, or why there is none: `head-too-big` for a head over [`HEAD_MOST`] or a line of it over
-/// [`LINE_MOST`], `body-too-big` for a body over its path's cap, else `request`.
-fn read(stream: &TcpStream) -> Result<(Request, bool, Option<std::net::IpAddr>), &'static str> {
+/// [`LINE_MOST`], `body-too-big` for a body over its path's cap, `request-too-slow` for one not whole at the time's
+/// end, else `request`.
+fn read_timed(from: Timed) -> Result<(Request, bool, Option<std::net::IpAddr>), &'static str> {
     let mut why = "request";
-    read_request(stream, &mut why).ok_or(why)
+    let mut r = BufReader::new(from);
+    read_request(&mut r, &mut why).ok_or_else(|| {
+        if why == "request" && r.get_ref().wait().is_err() {
+            "request-too-slow"
+        } else {
+            why
+        }
+    })
+}
+
+#[cfg(test)]
+fn read(stream: &TcpStream) -> Result<(Request, bool, Option<std::net::IpAddr>), &'static str> {
+    read_timed(Timed {
+        stream,
+        quiet: QUIET_MOST,
+        until: clock() + SENT_WITHIN,
+    })
 }
 
 /// The next line of a head, `left` bytes of it still allowed; empty at the connection's end. `why` says when it is
@@ -380,12 +461,11 @@ fn head_line(r: &mut impl BufRead, left: &mut usize, why: &mut &'static str) -> 
 }
 
 fn read_request(
-    stream: &TcpStream,
+    r: &mut impl BufRead,
     why: &mut &'static str,
 ) -> Option<(Request, bool, Option<std::net::IpAddr>)> {
-    let mut r = BufReader::new(stream.try_clone().ok()?);
     let mut left = HEAD_MOST;
-    let line = head_line(&mut r, &mut left, why)?;
+    let line = head_line(r, &mut left, why)?;
     let mut words = line.split_whitespace();
     let method = words.next()?.to_string();
     let path = words.next()?.split('?').next()?.to_string();
@@ -410,7 +490,7 @@ fn read_request(
         BODY_MOST
     };
     loop {
-        let h = head_line(&mut r, &mut left, why)?;
+        let h = head_line(r, &mut left, why)?;
         if h.is_empty() {
             return None;
         }
@@ -600,15 +680,24 @@ fn gateway_path(path: &str) -> bool {
 }
 
 /// [`handle`]; on the private listener (`gateway_only`) any other path is answered `404 not-on-this-address`.
-fn handle_on(mut stream: TcpStream, app: &App, gateway_only: bool) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-    let _ = stream.set_write_timeout(Some(TAKEN_WITHIN));
-    let (req, indirect, forwarded) = match read(&stream) {
+fn handle_on(stream: TcpStream, app: &App, gateway_only: bool) {
+    handle_within(stream, app, gateway_only, TIMES);
+}
+
+fn handle_within(mut stream: TcpStream, app: &App, gateway_only: bool, times: Times) {
+    let _ = stream.set_write_timeout(Some(times.quiet));
+    let sent_by = clock() + times.sent;
+    let (req, indirect, forwarded) = match read_timed(Timed {
+        stream: &stream,
+        quiet: times.quiet,
+        until: sent_by,
+    }) {
         Ok(r) => r,
         Err(refused) => {
             let status = match refused {
                 "body-too-big" => 413,
                 "head-too-big" => 431,
+                "request-too-slow" => 408,
                 _ => 400,
             };
             let _ = respond(
@@ -619,10 +708,16 @@ fn handle_on(mut stream: TcpStream, app: &App, gateway_only: bool) {
                 app.origin.as_deref(),
             );
             if status != 400 {
-                // Read what the sender still sends, so the close does not reset the answer away before it is read.
+                // Read what the sender still sends, so the close does not reset the answer away before it is read: for
+                // what is left of its time, or a moment.
                 let _ = stream.shutdown(std::net::Shutdown::Write);
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                let _ = std::io::copy(&mut (&stream).take(1 << 20), &mut std::io::sink());
+                let moment = Duration::from_secs(2);
+                let rest = Timed {
+                    stream: &stream,
+                    quiet: moment,
+                    until: sent_by.max(clock() + moment),
+                };
+                let _ = std::io::copy(&mut rest.take(1 << 20), &mut std::io::sink());
             }
             return;
         }
@@ -704,7 +799,11 @@ fn handle_on(mut stream: TcpStream, app: &App, gateway_only: bool) {
         "no-store"
     };
     let given = respond_as(
-        &mut stream,
+        &mut Timed {
+            stream: &stream,
+            quiet: times.quiet,
+            until: clock() + times.for_answer(body.len()),
+        },
         status,
         kind,
         &body,
@@ -1224,7 +1323,7 @@ fn text(body: &Value) -> String {
     }
 }
 
-/// Whether an answer was given up because its caller took nothing of it for [`TAKEN_WITHIN`].
+/// Whether an answer was given up because its caller took nothing of it for [`QUIET_MOST`], or not all in its time.
 fn untaken(given: &std::io::Result<()>) -> bool {
     use std::io::ErrorKind::{TimedOut, WouldBlock};
     given
@@ -1255,6 +1354,7 @@ fn respond_as(
         400 => "Bad Request",
         401 => "Unauthorized",
         403 => "Forbidden",
+        408 => "Request Timeout",
         409 => "Conflict",
         413 => "Content Too Large",
         429 => "Too Many Requests",
@@ -1553,13 +1653,13 @@ mod body_cap_tests {
         }
     }
 
-    /// #9787: a served connection's answer is given up once nothing of it is taken for [`TAKEN_WITHIN`], and said so.
+    /// #9787: a served connection's answer is given up once nothing of it is taken for [`QUIET_MOST`], and said so.
     #[test]
     fn i9787_an_answer_nobody_takes_is_given_up() {
         let (_client, server) = asks(b"GET /v1/nothing HTTP/1.1\r\n\r\n".to_vec());
         let same = server.try_clone().unwrap();
         handle(server, &quiet());
-        assert_eq!(same.write_timeout().unwrap(), Some(TAKEN_WITHIN));
+        assert_eq!(same.write_timeout().unwrap(), Some(QUIET_MOST));
         // The same write with a shorter wait: more than two sockets hold, to a caller that reads nothing.
         let (client, mut server) = asks(Vec::new());
         let soon = Some(Duration::from_millis(200));
@@ -1569,6 +1669,88 @@ mod body_cap_tests {
         assert!(untaken(&given), "{given:?}");
         drop(client);
         assert!(!untaken(&Ok(())) && !untaken(&Err(std::io::ErrorKind::BrokenPipe.into())));
+    }
+
+    /// Sends `piece` every `each`, `times` times or until the connection is closed.
+    fn drips(mut to: TcpStream, piece: Vec<u8>, each: Duration, times: usize) {
+        std::thread::spawn(move || {
+            for _ in 0..times {
+                std::thread::sleep(each);
+                if to.write_all(&piece).is_err() {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// #9787: the largest picture, sent slowly for longer than a connection may be quiet, is read whole; a request that
+    /// is not whole at its time's end is refused by name though a byte came all along, in its head or in its body.
+    #[test]
+    fn i9787_a_slow_request_is_read_and_one_without_end_is_not() {
+        let tenth = Duration::from_millis(100);
+        let (client, server) = sent("/v1/pair/profile", PICTURE_BODY_MOST, Vec::new());
+        drips(client, vec![b'a'; PICTURE_BODY_MOST / 30], tenth, 30);
+        let began = clock();
+        let (req, _, _) = read_timed(Timed {
+            stream: &server,
+            quiet: Duration::from_secs(2),
+            until: began + Duration::from_secs(60),
+        })
+        .unwrap();
+        assert_eq!(req.body, vec![b'a'; PICTURE_BODY_MOST]);
+        assert!(clock() - began > Duration::from_secs(2), "slower than that");
+
+        let short = Times {
+            sent: Duration::from_secs(1),
+            ..TIMES
+        };
+        let head = b"GET /v1/worlds HTTP/1.1\r\ncookie: ".to_vec();
+        for (says, (mut client, server)) in [
+            ("in its head", asks(head)),
+            ("in its body", sent("/v1/pair/profile", 1000, Vec::new())),
+        ] {
+            drips(client.try_clone().unwrap(), b"a".to_vec(), tenth, 100);
+            let served = std::thread::spawn(move || handle_within(server, &quiet(), false, short));
+            let mut answer = String::new();
+            client.read_to_string(&mut answer).unwrap();
+            served.join().unwrap();
+            assert!(answer.starts_with("HTTP/1.1 408 "), "{says}: {answer}");
+            let named = answer.ends_with(r#"{"refused":"request-too-slow"}"#);
+            assert!(named, "{says}: {answer}");
+        }
+    }
+
+    /// #9787: an answer taken slowly is given whole within its time and given up at its end, though a part was taken
+    /// all along; the time grows with the answer, and a served connection's answer has it.
+    #[test]
+    fn i9787_a_slowly_taken_answer_has_an_end() {
+        let gives = |bytes: usize, within: u64| {
+            let (mut client, server) = asks(Vec::new());
+            std::thread::spawn(move || {
+                let mut some = vec![0; 64 << 10];
+                while client.read(&mut some).is_ok_and(|n| n > 0) {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            });
+            let mut to = Timed {
+                stream: &server,
+                quiet: QUIET_MOST,
+                until: clock() + Duration::from_secs(within),
+            };
+            let long = "a".repeat(bytes);
+            respond_as(&mut to, 200, "text/plain", &long, "no-store", None)
+        };
+        assert!(gives(8 << 20, 60).is_ok());
+        let given = gives(64 << 20, 1);
+        assert!(untaken(&given), "{given:?}");
+
+        assert_eq!(TIMES.for_answer(1000), TAKEN_WITHIN);
+        assert_eq!(TIMES.for_answer(5 << 20), TAKEN_WITHIN * 6);
+        let (_client, server) = asks(b"GET /v1/nothing HTTP/1.1\r\n\r\n".to_vec());
+        let same = server.try_clone().unwrap();
+        let taken = Duration::from_secs(5);
+        handle_within(server, &quiet(), false, Times { taken, ..TIMES });
+        assert!(same.write_timeout().unwrap().unwrap() <= taken);
     }
 }
 
