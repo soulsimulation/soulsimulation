@@ -190,7 +190,8 @@ impl Yard {
         );
         let socket = d.join("s");
         // TRIAL: on the wall clock when 0.196 serves it, as it is stopped and started again.
-        let s = match d.join("old-serve").exists() {
+        let again = std::env::var_os("TRIAL_RESTART").is_some();
+        let s = match again || d.join("old-serve").exists() {
             true => serve_with(&w, &socket, None),
             false => serve_clocked(&w, &socket),
         };

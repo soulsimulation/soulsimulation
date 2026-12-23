@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [checks, born]
+        part: [control, swap]
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -64,31 +64,33 @@ jobs:
             ~/.cargo/git/db
           key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('new/v2/rust-toolchain.toml', 'new/v2/Cargo.lock') }}
           restore-keys: v2-cargo-lt-${{ runner.os }}-
-      - name: Checks
-        if: matrix.part == 'checks'
-        working-directory: new/v2
-        run: |
-          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal -c clippy -c rustfmt --no-self-update
-          git -C .. fetch -q --depth 1 https://github.com/$GITHUB_REPOSITORY 9c8ff1e43aa5cd33bcb7966cb94ffd39f95482f2
-          git -C .. checkout -q FETCH_HEAD -- v2/crates
-          code=0
-          cargo test -p worldd --locked --bins entr -- --nocapture || code=1
-          cargo test -p worldd --locked --test edit_served -- --nocapture i7412 entries_upgrade a_library_kind_added added_by_the_upgrade || code=1
-          cargo clippy -p worldd --all-targets --locked -- -D warnings || code=1
-          cargo fmt --all --check || code=1
-          exit $code
-      - name: Worlds born on 0.196, moved, and built in
-        if: matrix.part == 'born'
+      - name: Three hold a sheet over a restart with no move
+        if: matrix.part == 'control'
         working-directory: new/v2
         run: |
           rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
-          export OLD_KINDS=$GITHUB_WORKSPACE/old/content/kinds
+          env -u OLD_WORLDD SERVED_ECHO=1 TRIAL_RESTART=1 cargo test -p worldd --locked --test edit_served -- --nocapture trial_three
+      - name: The swap's code
+        if: matrix.part == 'swap'
+        working-directory: new/v2
+        run: |
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal -c clippy -c rustfmt --no-self-update
+          git -C .. fetch -q --depth 1 https://github.com/$GITHUB_REPOSITORY 96541dafed3910130df5cc233fbf01a5363e4d5f
+          git -C .. checkout -q --detach FETCH_HEAD
           code=0
-          SERVED_ECHO=1 OLD_LATER=1 cargo test -p worldd --locked --test edit_served -- --nocapture trial_three || code=1
-          env -u OLD_WORLDD TRIAL_RESTART=1 cargo test -p worldd --locked --test edit_served -- --nocapture trial_three || code=1
-          python3 ../trial/live-texts.py "$GITHUB_WORKSPACE"
-          OLD_LATER=1 cargo test -p worldd --locked --test edit_served -- --nocapture trial_live_texts || code=1
+          cargo fmt --all --check || code=1
+          cargo test -p supervisor --locked --lib -- --nocapture entries swap || code=1
+          cargo test -p worldd --locked --bins -- --nocapture entr || code=1
+          cargo test -p worldd --locked --test edit_served -- --nocapture i9483 i9462 || code=1
+          cargo clippy -p worldd -p supervisor --all-targets --locked -- -D warnings || code=1
           exit $code
+      - name: The release script's test
+        if: matrix.part == 'swap' && !cancelled()
+        working-directory: new
+        run: |
+          npm install -g "$(node -p 'require("./package.json").packageManager.split("+")[0]')"
+          pnpm install --frozen-lockfile --filter @souls/ground
+          node --test --test-name-pattern='entries: plan' v2/tools/ops/release/release.test.mjs
       - name: The programs of main
         if: matrix.part == 'eden'
         working-directory: new/v2
