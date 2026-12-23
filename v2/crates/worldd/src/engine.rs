@@ -10892,8 +10892,8 @@ impl Engine {
             Some(holder) => self.lay_down(tree, c, by, activity, holder, part, now),
             None => Err(refusal("crew.size", show(activity))),
         };
-        // In the same commit as the lay-down: the world's word of it, its reason the retire (acted by the retiring
-        // Soul), and the kept share given back, so the crew counts only who holds it (#5313 review).
+        // In the same commit as the lay-down, which ends the kept share: the world's word of it, its reason the retire
+        // (acted by the retiring Soul, #5313 review).
         if laid.is_ok() {
             // Written on the same tree as the lay-down's own entries (`Engine::lay_down`), after them.
             let n = self.activities.stream.len();
@@ -10906,8 +10906,6 @@ impl Engine {
                 (now, Actor::Soul(by.1), Cause::Intent(by.0)),
             )?;
             let mut more: Vec<Effect> = self.activities.stream.drain(n..).collect();
-            self.mark(tree, now, activity, audience, kept)?;
-            more.extend(self.activities.stream.drain(n..));
             for e in &mut more {
                 e.envelope.cause = Cause::Intent(by.0);
                 e.envelope.actor = Actor::Soul(by.1);
@@ -11176,7 +11174,8 @@ impl Engine {
     }
 
     /// Sets crew `activity`'s kept holders ([`sim::structure::F_KEPT`]) to `holding` on `tree`, its entry added to the
-    /// activities' entries.
+    /// activities' entries. With the first share kept of a hold, those said to be missing before are missing no more:
+    /// they went from an earlier hold (#9776).
     fn mark(
         &mut self,
         tree: &mut Tree,
@@ -11186,6 +11185,10 @@ impl Engine {
         holding: u64,
     ) -> R<()> {
         use replica::effects::{Body, Change, ChangeRec, Rest};
+        if holding > 0 && kept_of(tree, activity) == 0 {
+            self.missing.retain(|(a, _), _| *a != activity);
+            self.back.retain(|(a, _), _| *a != activity);
+        }
         let mut log =
             sim::slots::hands::Log::new(self.header.clone(), self.rules.clone(), tree.next());
         let set = Change::Set {
@@ -12482,7 +12485,8 @@ impl Engine {
 
     /// A lone holder `holder` of crew `activity` lays its seated `part` down beside its bay ([`Engine::lay_place`]), at
     /// rest as its kind's entry lays it (C3's set-down, C4's load); written through the walkers' maps as a seating is,
-    /// and refused by B18 when another part hangs by it. Then its holder may leave.
+    /// and refused by B18 when another part hangs by it. Then its holder may leave. The shares kept for holders who went
+    /// ([`sim::structure::F_KEPT`]) end in the same commit: they were of the hold that ends here (#9776).
     #[allow(clippy::too_many_arguments)]
     fn lay_down(
         &mut self,
@@ -12529,11 +12533,16 @@ impl Engine {
             .mint()
             .map_err(|e| refusal("id-counter-exhausted", e.to_string()))?;
         carry.set_down_here(tree, now, ground, None, transfer)?;
+        let n = self.activities.stream.len();
+        if kept_of(tree, activity) > 0 {
+            self.mark(tree, now, activity, audience, 0)?;
+        }
         let effects: Vec<Effect> = carry
             .log
             .parts
             .drain(..)
             .flatten()
+            .chain(self.activities.stream.drain(n..))
             .map(|mut e| {
                 e.envelope.cause = Cause::Intent(by.0);
                 e.envelope.actor = Actor::Soul(by.1);
