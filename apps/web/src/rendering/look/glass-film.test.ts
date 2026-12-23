@@ -50,7 +50,8 @@ void test('a large shell draws both sides, a small pane and a phone do not, and 
   const large = pane('pane-1', 30), small = pane('pane-2', 3), side = (m: THREE.Mesh) => (m.material as THREE.Material).side;
   const look = view('full', large, small);
   assert.deepEqual([large, small].map(side), [THREE.DoubleSide, THREE.FrontSide]);
-  look.set(false); assert.equal(side(large), THREE.FrontSide);
+  assert.equal((large.material as THREE.Material).shadowSide, THREE.BackSide, 'the shadow three draws for a front side');
+  look.set(false); assert.deepEqual([side(large), (large.material as THREE.Material).shadowSide], [THREE.FrontSide, null]);
   look.dispose();
   const phone = pane('pane-1', 30); view('phone', phone); assert.equal(side(phone), THREE.FrontSide);
 });

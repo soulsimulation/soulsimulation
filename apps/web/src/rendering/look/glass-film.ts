@@ -67,10 +67,13 @@ export function registerGlassFilm(group: 'glass' | 'orbs', order: number, values
       && insertShaderText(shader, 'fragmentShader', '#include <common>', 'uniform vec4 uGlassFilm; // centre, rim, power, shine')
       && insertShaderText(shader, 'fragmentShader', '#include <opaque_fragment>', BODY),
     enter: (material, object, { record }) => {
-      const { premultipliedAlpha, side } = material, from = values(record).bothSidesFrom;
+      const { premultipliedAlpha, side, shadowSide } = material, from = values(record).bothSidesFrom;
       material.premultipliedAlpha = true;
-      if (from > 0 && across(object) >= from) material.side = THREE.DoubleSide; // three draws a see-through one far side first
-      return () => { material.premultipliedAlpha = premultipliedAlpha; material.side = side; };
+      if (from > 0 && side === THREE.FrontSide && across(object) >= from) {
+        material.side = THREE.DoubleSide; // three draws a see-through one far side first
+        material.shadowSide = shadowSide ?? THREE.BackSide; // its shadow stays the one a front side casts
+      }
+      return () => { material.premultipliedAlpha = premultipliedAlpha; material.side = side; material.shadowSide = shadowSide; };
     },
   });
   registerLookFrame({ id: `film-${group}`, frame: ({ record, changed }) => { if (!changed) return; const v = values(record); film.value.set(v.centre, v.rim, v.power, v.shine); } });
