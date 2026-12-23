@@ -204,7 +204,7 @@ async function runArm(a, o) {
         else {
           const took = Date.now(), holds = turn.kind === 'carry' || turn.kind === 'table';
           if (holds) s.busy = true;
-          try { Object.assign(row, await act(turn, { cli: s.cli, partner: turn.kind === 'carry' ? partner : null, load: s.load, nap: sleep })); }
+          try { Object.assign(row, await act(turn, { cli: s.cli, self: s, partner: turn.kind === 'carry' ? partner : null, load: s.load, nap: sleep })); }
           catch (e) { row.did = 'threw'; row.error = String(e.message).slice(0, 200); }
           finally { if (holds) s.busy = false; }
           row.ms = Date.now() - took;

@@ -5,7 +5,7 @@
 import { SHAPES, schedule, summarize } from '../../../../tools/bench/capacity/profiles/shapes.mjs';
 
 /** What a Soul does with a turn, shares in percent (an estimate: a gathering's ordinary things). */
-export const MIX = Object.freeze({ walk: 30, say: 22, sit: 16, gesture: 10, look: 8, 'sit-ground': 6, table: 5, carry: 3 });
+export const MIX = Object.freeze({ walk: 30, say: 22, sit: 17, gesture: 11, look: 8, table: 6, carry: 6 });
 /** The party minute: every Soul acts within this many seconds, and every second one speaks to a neighbour. */
 export const PARTY = Object.freeze({ withinS: 10, lengthS: 60 });
 /** Uneven only: a tenth of the Souls stop their client at the window's middle and come back this much later. */
@@ -58,17 +58,19 @@ export const joinHere = (look) => (look?.to_join ?? []).map((l) => /`join ([0-9a
 /**
  * One turn of a Soul's mind. `cli(...words)` runs the client's command and gives its JSON answer. `partner`: the other
  * of this Soul's pair (`{name, cli, busy}`), `load`: the pair's own load
- * (`{name, at: [x, z] in metres, trips}`); `nap(ms)` waits. → {did, thing?}
+ * (`{name, at: [x, z] in metres, trips}`); `self`: what this mind remembers of itself
+ * (`seated`); `nap(ms)` waits. → {did, thing?}
  */
-export async function act({ kind, pick }, { cli, partner = null, load = null, nap }) {
+export async function act({ kind, pick }, { cli, self = {}, partner = null, load = null, nap }) {
   if (kind === 'look') { const l = await cli('look'); const id = of(idsHere(l), pick); if (id) await cli('inspect', id); return { did: 'look' }; }
   if (kind === 'gesture') { await cli('act', 'wave'); return { did: 'gesture' }; }
-  if (kind === 'sit-ground') { await cli('act', 'sit_down', 'for=20'); return { did: 'sit-ground' }; }
   if (kind === 'say') {
     const to = of(namesNear(await cli('look')).slice(0, 3), pick), words = of(WORDS, pick >>> 3);
     await (to ? cli('say', '--to', to, words) : cli('say', words));
     return { did: to ? 'say-to' : 'say' };
   }
+  // on a seat it took: it gets up first, as the client's help teaches
+  if (self.seated) { await cli('act', 'stand', '--wait'); self.seated = false; }
   if (kind === 'table') {
     const table = joinHere(await cli('look'));
     if (table) {
@@ -82,7 +84,7 @@ export async function act({ kind, pick }, { cli, partner = null, load = null, na
   if (kind === 'sit') {
     const found = ((await cli('find', pick % 3 ? 'chair' : 'bench', '--limit', '12')).found ?? []).filter((f) => f.id && f.metres !== undefined);
     const first = of(found, pick >>> 2), other = of(found, (pick >>> 2) + 1);
-    if (first) { await cli('act', ...[...new Set([first.id, other.id])].map((id) => `sit:${id}`)); return { did: 'sit', thing: first.id }; }
+    if (first) { const a = await cli('act', ...[...new Set([first.id, other.id])].map((id) => `sit:${id}`)); self.seated = a.ok !== false; return { did: 'sit', thing: first.id }; }
   }
   // a walk: to one of the things the look lists, or to one found by its word
   let to = null;
@@ -99,6 +101,7 @@ async function carry({ cli, partner, load, nap }) {
   const thing = ((await cli('find', load.name, '--limit', '1')).found ?? [])[0], refused = (a) => !a || a.ok === false || a.phase === 'refused';
   if (!thing) return { did: 'carry-no-load' };
   partner.busy = true;
+  if (partner.seated) { await partner.cli('act', 'stand', '--wait'); partner.seated = false; }
   let crew = null;
   const steps = [
     ['grip', async () => { const [a, b] = await Promise.all([cli('carry', 'grip', thing.id, 'front'), partner.cli('carry', 'grip', thing.id, 'back')]); return refused(a) ? a : b; }],

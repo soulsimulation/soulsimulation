@@ -13,7 +13,7 @@ test('the plan is fixed by its seed, and its two arms intend about as many turns
   const uneven = plan({ arm: 'uneven', n: 50, seconds: 600, seed: 's' }), even = plan({ arm: 'even', n: 50, seconds: 600, seed: 's' });
   assert.deepEqual(plan({ arm: 'uneven', n: 50, seconds: 600, seed: 's' }), uneven);
   assert.notDeepEqual(plan({ arm: 'uneven', n: 50, seconds: 600, seed: 't' }).souls, uneven.souls);
-  assert.equal(createHash('sha256').update(JSON.stringify(uneven.souls)).digest('hex').slice(0, 16), '90212f929c409f20');
+  assert.equal(createHash('sha256').update(JSON.stringify(uneven.souls)).digest('hex').slice(0, 16), '932649c363180810');
   assert.ok(Math.abs(even.summary.acts - uneven.summary.acts) < 0.15 * uneven.summary.acts, `${even.summary.acts} against ${uneven.summary.acts}`);
   assert.ok(uneven.summary.topTenthShare > 1.5 * even.summary.topTenthShare);
   assert.equal(uneven.souls.filter((s) => s.away).length, Math.round(AWAY.share * 50));
