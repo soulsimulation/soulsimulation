@@ -618,10 +618,7 @@ fn i9214_the_last_place_is_free_once_the_walkers_own_act_is_refused() {
     assert!(a[0].is_ok(), "the leader leaves: {a:?}");
     let why = pip().remove(0).expect_err("refused on arrival");
     println!("#9214 the walker to the last place: {why}");
-    assert!(
-        why.contains("it changed while you were on your way"),
-        "{why}"
-    );
+    assert!(why.starts_with("not_linked: it changed "), "{why}");
     assert!(!plays(&g.now(), 0), "and is no player");
     let a = g.all(vec![asks(2, "test:join_leader")], 100);
     assert!(a[0].is_ok(), "a leader again: {a:?}");
