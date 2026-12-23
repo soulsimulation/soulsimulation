@@ -136,7 +136,7 @@ const AFTER_FOG_PHONE = `{
 	clear -= fogFactor;
 	#endif
 	vec3 light = paneSeen.rgb * clear; float shine = min( max( light.r, max( light.g, light.b ) ), 1.0 );
-	vec3 left = mix( mix( vec3( 1.0 ), paneShows( paneLeft ), paneShown * clear ), vec3( 1.0 ), shine * shine );
+	vec3 left = mix( mix( vec3( 1.0 ), paneShows( paneLeft ), paneShown * clear ) * ( 1.0 - light ), vec3( 1.0 ), shine * shine * shine );
 	gl_FragColor = vec4( left, min( dot( light, vec3( 0.2126, 0.7152, 0.0722 ) ) / max( dot( left, vec3( 0.2126, 0.7152, 0.0722 ) ), 1e-3 ), 1.0 ) );
 }`;
 
