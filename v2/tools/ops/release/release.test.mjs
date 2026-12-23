@@ -1178,7 +1178,7 @@ esac`);
   assert.equal(readFileSync(join(own, 'template'), 'utf8'), 'pins old lineage old\n', 'as its release made it');
   assert.equal(readFileSync(join(own, 'entries/mars.rack_bay.json'), 'utf8'), '{"kind": "mars:rack_bay"}', 'with its own kinds');
   assert.deepEqual(readdirSync(join(own, 'entries')), ['mars.rack_bay.json']);
-  assert.match(ran.stdout, /^placement: eden-2026: the one it first replaced is kept for good in .*\/\.aside\/eden-2026\.own$/m);
+  assert.match(ran.stdout, /^placement: eden-2026: the one it first replaced is kept for good in \.aside\/eden-2026\.own$/m);
   // No world that exists was touched: not a byte, not a time.
   assert.deepEqual(worldsNow(), worldsBefore);
 
@@ -1223,7 +1223,7 @@ esac`);
 // template that is about to be replaced, a bucket that is a folder, and stand-ins for worldd, publish-template and
 // `ops support-ship` (its contract: it ships where nothing lies yet; --check exits 0, or 1 with `missing <instance>:
 // <why>` lines, or 3 when it could not ask). `mv` can kill the release at its nth rename.
-const KINDS_OF_WORLD = ['awake', 'asleep', 'held', 'stopped', 'fails-to-start', 'broken-folder'];
+const KINDS_OF_WORLD = ['awake-1', 'asleep-1', 'held-1', 'stopped-1', 'fails-to-start-1', 'broken-folder-1'];
 const placementMachine = (name) => {
   const m = join(dir, name), data = join(m, 'data'), etc = join(m, 'etc'), lib = join(m, 'lib'), tpl = join(lib, 'templates');
   const rel = join(data, 'releases', sha), builds = join(data, 'worlds/builds'), worlds = join(data, 'worlds/worlds'), bucket = join(m, 'bucket');
@@ -1266,7 +1266,9 @@ case "$*" in "support-ship --in-release"|"support-ship --in-release --check") ;;
 m=0
 for w in *; do case "$*" in
   *--check) if [ "$w" = "$UNREAD" ]; then echo "unread $w: $SOULS_BACKUP_URL"; m=3
-    elif [ ! -e "${bucket}/$w" ]; then echo "missing $w: not in the bucket"; [ $m = 3 ] || m=1; fi ;;
+    elif [ "$w" = "$ODD" ]; then echo "missing $w: $SOULS_BACKUP_URL"; [ $m = 3 ] || m=1
+    elif [ ! -e "${bucket}/$w" ]; then
+      if [ -f "$w/boot" ]; then echo "missing $w: not in the bucket"; else echo "missing $w: nothing left to ship"; fi; [ $m = 3 ] || m=1; fi ;;
   *) [ -n "$SHIP_FAILS" ] || [ -e "${bucket}/$w" ] || [ ! -f "$w/boot" ] || cp "$w/boot" "${bucket}/$w" ;;
 esac; done
 exit $m`);
@@ -1280,7 +1282,7 @@ exit $m`);
   put(join(etc, 'placement.json'), JSON.stringify({ format: 'souls/placement/1', build: hashOf(before), templates: tpl, library: lib }));
   put(join(etc, 'host.key'), 'ab'.repeat(32));
   put(join(etc, 'secrets.env'), 'DIRECTORY_STORE_URL=s3:https://store.test/worlds\nexport SOULS_BACKUP_URL="s3:https://store.test/backup"\nSOULS_BACKUP_KEY_FILE=/a/key\n');
-  for (const w of KINDS_OF_WORLD) for (const f of ['world.json', 'facts.json', 'boot']) if (w !== 'broken-folder' || f !== 'boot') put(join(worlds, w, f), `${w}'s ${f}\n`);
+  for (const w of KINDS_OF_WORLD) for (const f of ['world.json', 'facts.json', 'boot']) if (w !== 'broken-folder-1' || f !== 'boot') put(join(worlds, w, f), `${w}'s ${f}\n`);
   const down = join(m, 'directory-down');
   exe(join(shim, 'systemctl'), `case "$*" in is-*) ;; *) echo "$*" >> ${log} ;; esac
 case "$*" in
@@ -1321,13 +1323,13 @@ echo "$*" >> ${renames}
     assert.equal(existsSync(join(lib, '.placement.renaming')), false, what);
     assert.equal(existsSync(down), false, `${what}: the directory runs`);
   };
-  return { m, etc, lib, tpl, rel, worlds, bucket, log, asked, renames, down, place, read, all, lines, live, whole, put };
+  return { m, etc, lib, tpl, rel, worlds, bucket, log, asked, renames, down, env, place, read, all, lines, live, whole, put };
 };
 const BEFORE = Array(5).fill('before');
 
 test('placement: a template is replaced only when every world has its support in the bucket; otherwise the whole placement waits, says so, and a rerun does it (#9562)', () => {
   const p = placementMachine('support');
-  const untouched = () => ({ ...p.all(p.lib), ...p.all(p.etc) }), first = untouched(), worldsFirst = p.all(p.worlds);
+  const untouched = () => { const t = { ...p.all(p.lib), ...p.all(p.etc) }; delete t['support-check.txt']; return t; }, first = untouched(), worldsFirst = p.all(p.worlds);
   const waits = (r, why) => {
     assert.equal(r.status, 0, `the release goes on: ${r.stdout}${r.stderr}`);
     assert.match(r.stdout, why);
@@ -1335,26 +1337,39 @@ test('placement: a template is replaced only when every world has its support in
     assert.deepEqual(untouched(), first, 'nothing is replaced');
     assert.equal(existsSync(join(p.rel, 'moved/placement')), false, 'not done, so a rerun does it');
     assert.deepEqual(p.lines(p.log).slice(-2), ['stop souls-host.service', 'start souls-host.service'], 'New world goes on');
-    assert.ok(!(r.stdout + r.stderr).includes('store.test'), 'a run\'s log is public: no store address in it');
+    quiet(r);
   };
+  // A release's log is public: no store address, no world's name and no path of this machine's settings in it.
+  const quiet = (r) => { for (const word of ['store.test', p.etc, ...KINDS_OF_WORLD]) assert.ok(!(r.stdout + r.stderr).includes(word), `${word}: ${r.stdout}${r.stderr}`); };
+  const noted = () => p.lines(join(p.etc, 'support-check.txt'));
   // Asked with the store settings a world ships its own with.
   waits(p.place('run', { BUCKET_DOWN: '1' }), /^warn: release\.placement-waits: the bucket could not be asked which worlds have their support \(ops support-ship --check exited 3\)/m);
   assert.deepEqual(p.lines(p.asked), ['', ' --check'].map((c) => `support-ship --in-release${c} backup=s3:https://store.test/backup key=/a/key`));
-  waits(p.place('run', { SHIP_FAILS: '1' }), /no support that fits in the bucket for asleep awake broken-folder fails-to-start held stopped \(/);
+  assert.deepEqual(noted(), []);
+  waits(p.place('run', { SHIP_FAILS: '1' }), /no support in the bucket for 6 worlds \(5 not in the bucket, 1 nothing left to ship\), named in support-check\.txt \(/);
+  assert.deepEqual(noted().sort(), [...KINDS_OF_WORLD].sort().map((w) => `missing ${w}: ${w === 'broken-folder-1' ? 'nothing left to ship' : 'not in the bucket'}`));
+  assert.equal(statSync(join(p.etc, 'support-check.txt')).mode & 0o777, 0o600);
   // Every world but the one whose folder is broken: it holds the release until the operator names it.
-  waits(p.place(), /no support that fits in the bucket for broken-folder \(one that has none to ship: name it in .*\/support-missing\)/);
-  assert.deepEqual(readdirSync(p.bucket).sort(), ['asleep', 'awake', 'fails-to-start', 'held', 'stopped']);
-  waits(p.place('run', { UNREAD: 'held' }), /ops support-ship --check exited 3; not read: held\)/);
+  waits(p.place(), /no support in the bucket for 1 world \(1 nothing left to ship\), named in support-check\.txt \(one with nothing to ship: name it in support-missing\)/);
+  assert.deepEqual(noted(), ['missing broken-folder-1: nothing left to ship']);
+  assert.deepEqual(readdirSync(p.bucket).sort(), ['asleep-1', 'awake-1', 'fails-to-start-1', 'held-1', 'stopped-1']);
+  waits(p.place('run', { UNREAD: 'held-1' }), /\(ops support-ship --check exited 3; 1 not read, named in support-check\.txt\)/);
   // By name only: `all`, a pattern or a part of a name lets nothing through.
   p.put(join(p.etc, 'support-missing'), 'all\n*\nbroken\n');
-  assert.match(p.place().stdout, /^warn: release\.placement-waits: no support that fits in the bucket for broken-folder \(/m);
+  assert.match(p.place().stdout, /^warn: release\.placement-waits: no support in the bucket for 1 world \(/m);
   assert.deepEqual(p.live(), BEFORE);
-  p.put(join(p.etc, 'support-missing'), '# broken since November\n broken-folder  # no boot\nasleep\n');
+  // A why that is not one of the command's fixed ones is never repeated in the log.
+  p.put(join(p.etc, 'support-missing'), '# broken since November\n broken-folder-1  # no boot\nasleep-1\n');
+  const odd = p.place('run', { ODD: 'held-1' });
+  assert.match(odd.stdout, /for 1 world \(1 other\), named/);
+  quiet(odd);
   const ran = p.place();
   assert.equal(ran.status, 0, ran.stdout + ran.stderr);
-  assert.match(ran.stdout, /^warn: release\.support-missing: going on without the support of broken-folder, named in /m);
-  assert.match(ran.stdout, /^warn: release\.support-missing: asleep is named in .* and is not missing: take it out$/m);
+  assert.match(ran.stdout, /^warn: release\.support-missing: going on without 1 world \(1 nothing left to ship\), each named in support-missing$/m);
+  assert.match(ran.stdout, /^warn: release\.support-missing: 1 named in support-missing not missing any more: take them out \(support-check\.txt names them\)$/m);
+  assert.deepEqual(noted(), ['missing broken-folder-1: nothing left to ship', 'not missing any more, take it out of support-missing: asleep-1']);
   assert.doesNotMatch(ran.stdout, /placement-waits/);
+  quiet(ran);
   p.whole('the rerun does the placement');
   assert.match(p.place().stdout, /already done by this release/);
   assert.deepEqual(p.all(p.worlds), worldsFirst, 'no world\'s folder is written');
@@ -1381,7 +1396,7 @@ test('placement: stopped at any of its renames, every world keeps a way back, an
   const ways = (p) => Object.fromEntries(KINDS_OF_WORLD.map((w) => [w, p.read(join(p.bucket, w)) !== null && p.read(join(p.bucket, w)) === p.read(join(p.worlds, w, 'boot')) ? 'own support, bucket'
     : p.read(join(p.tpl, 'eden-2026/template')) === 'pins old lineage old\n' ? 'template, on the machine' : 'none']));
   const row = (at, p) => { const w = ways(p); table.push([at, ...Object.values(w)]); return w; };
-  const machine = (name) => { const p = placementMachine(name); p.put(join(p.etc, 'support-missing'), 'broken-folder\n'); return p; };
+  const machine = (name) => { const p = placementMachine(name); p.put(join(p.etc, 'support-missing'), 'broken-folder-1\n'); return p; };
 
   const c = machine('stop-0');
   row('before the ship', c);
@@ -1390,7 +1405,7 @@ test('placement: stopped at any of its renames, every world keeps a way back, an
   rmSync(join(c.etc, 'support-missing'));
   assert.match(c.place().stdout, /placement-waits/);
   row('shipped, nothing replaced', c);
-  c.put(join(c.etc, 'support-missing'), 'broken-folder\n');
+  c.put(join(c.etc, 'support-missing'), 'broken-folder-1\n');
   assert.equal(c.place().status, 0);
   const done = row('after the renames', c);
   c.whole('not stopped');
@@ -1406,7 +1421,7 @@ test('placement: stopped at any of its renames, every world keeps a way back, an
       assert.equal(existsSync(join(p.tpl, 'eden-2026')), false, 'between the two renames of the live template');
       row('between its two renames', p);
     }
-    for (const k of KINDS_OF_WORLD) if (k !== 'broken-folder') assert.equal(w[k], 'own support, bucket', `${at}: ${k}`);
+    for (const k of KINDS_OF_WORLD) if (k !== 'broken-folder-1') assert.equal(w[k], 'own support, bucket', `${at}: ${k}`);
     // A check says it and changes nothing.
     const files = p.all(p.m), check = p.place('check');
     assert.equal(check.status, 0, check.stdout + check.stderr);
@@ -1427,12 +1442,12 @@ test('placement: stopped at any of its renames, every world keeps a way back, an
     assert.equal(again.status, 0, `${at}: ${again.stdout}${again.stderr}`);
     p.whole(at);
   }
-  for (const k of KINDS_OF_WORLD) if (k !== 'broken-folder') assert.equal(done[k], 'own support, bucket', k);
-  console.log(`| the restore uses | ${KINDS_OF_WORLD.join(' | ')} |\n${table.map((r) => `| ${r.join(' | ')} |`).join('\n')}\nthe ${steps.length} renames:\n${steps.join('\n')}`);
+  for (const k of KINDS_OF_WORLD) if (k !== 'broken-folder-1') assert.equal(done[k], 'own support, bucket', k);
+  console.log(`| the restore uses | ${KINDS_OF_WORLD.map((w) => w.slice(0, -2)).join(' | ')} |\n${table.map((r) => `| ${r.join(' | ')} |`).join('\n')}\nthe ${steps.length} renames:\n${steps.join('\n')}`);
 });
 
 test('placement: a template an older release left between its two renames is put back; one with no entry point anywhere is not made (#9562)', () => {
-  const machine = (name) => { const p = placementMachine(name); p.put(join(p.etc, 'support-missing'), 'broken-folder\n'); mkdirSync(join(p.tpl, '.aside')); return p; };
+  const machine = (name) => { const p = placementMachine(name); p.put(join(p.etc, 'support-missing'), 'broken-folder-1\n'); mkdirSync(join(p.tpl, '.aside')); return p; };
   // The state a release from before the list leaves: the template aside, none in the catalogue.
   const p = machine('older-stop');
   renameSync(join(p.tpl, 'eden-2026'), join(p.tpl, '.aside/eden-2026'));
@@ -1457,6 +1472,42 @@ test('placement: a template an older release left between its two renames is put
   assert.match(bare.stdout, /^warn: release\.template-entry: eden-2026: neither the repository nor this machine's catalogue says where people arrive in it: not made$/m);
   assert.deepEqual(readdirSync(n.tpl).sort(), ['.aside', 'mars-camp']);
   assert.equal(existsSync(join(n.lib, '.eden-2026.exported')), false, 'a later release that finds one keeps it');
+});
+
+test('placement: switching back to a release from before #9562 finds the templates it needs, and its own November Eden when that is put back (#9562)', () => {
+  const p = placementMachine('switch-back');
+  p.put(join(p.etc, 'support-missing'), 'broken-folder-1\n');
+  assert.equal(p.place().status, 0);
+  p.whole('this release');
+  // The older release, staged: its worldd forks only `pins old`; it carries no facts of Eden and no ops. OLDER_RELEASE_SH
+  // runs its own release.sh (a checkout of its tag), as its release does; without it, this one.
+  const older = 'b'.repeat(40), rel = join(p.rel, '..', older), before = readFileSync(join(p.lib, '.worldd.prev')), hash = `1220${createHash('sha256').update(before).digest('hex')}`;
+  cpSync(p.rel, rel, { recursive: true });
+  for (const f of ['bin/ops', 'templates/eden-2026', 'moved/placement']) rmSync(join(rel, f), { recursive: true });
+  const builds = join(p.worlds, '../builds'), now = readdirSync(builds).find((h) => existsSync(join(builds, h, 'worldd')));
+  cpSync(join(builds, now), join(builds, hash), { recursive: true });
+  writeFileSync(join(builds, hash, 'worldd'), before);
+  writeFileSync(join(rel, 'manifest.json'), readFileSync(join(rel, 'manifest.json'), 'utf8').replaceAll(now, hash).replaceAll(sha, older));
+  const place = () => spawnSync('bash', [process.env.OLDER_RELEASE_SH ?? release, 'placement', older, 'run'], { encoding: 'utf8', env: { ...process.env, ...p.env } });
+  const asked = p.lines(p.asked).length, eden = () => ['facts.json', 'entry.json', 'bodies.json'].map((f) => p.read(join(p.tpl, 'eden-2026', f)));
+  const back = place();
+  assert.equal(back.status, 0, back.stdout + back.stderr);
+  assert.equal(p.lines(p.asked).length, asked, 'no call of ops');
+  const olds = (what) => {
+    assert.equal(p.read(join(p.lib, 'worldd')), before.toString(), what);
+    for (const n of ['eden-2026', 'mars-camp']) assert.match(p.read(join(p.tpl, n, 'template')), /^pins old lineage \d+$/m, `${what}: ${n} is made on that release's build, so it makes new worlds`);
+  };
+  olds('switched back');
+  assert.deepEqual(eden(), ['{"name": "the repository\'s Eden", "things": []}', '[4000, -2500]', '{"format": "souls/bodies/1", "bodies": []}']);
+  assert.equal(p.read(join(p.tpl, '.aside/eden-2026.own/template')), 'pins old lineage old\n', 'the first one is not touched');
+  // With the first one put back over the catalogue's, as its release made it, that release makes the November Eden again.
+  rmSync(join(p.tpl, 'eden-2026'), { recursive: true });
+  cpSync(join(p.tpl, '.aside/eden-2026.own'), join(p.tpl, 'eden-2026'), { recursive: true });
+  rmSync(join(rel, 'moved/placement'));
+  const november = place();
+  assert.equal(november.status, 0, november.stdout + november.stderr);
+  olds('with the first one put back');
+  assert.deepEqual(eden(), ['{"name": "eden-2026, November"}', '[4000, -2500]', '{"format": "souls/bodies/1", "bodies": []}']);
 });
 
 // #6558: the front door, from a staged release's proxy.tar (the repository's files), on a machine whose live file is

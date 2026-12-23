@@ -227,10 +227,11 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    from. So `ops support-ship`, carried in the bundle, puts each world's in the bucket before the first world moves and
    again once the host agent is stopped, and its `--check` then asks for every world. If one has none that fits, or the
    bucket cannot be asked, the whole placement waits (`worldd`, `ops/`, pin and templates stay together: `worldd` forks
-   only its own build's templates): `warn: release.placement-waits` names the worlds, new worlds are made as before, the
-   release goes on, and `release.sh placement <sha> run` does it later. A world with nothing to ship (its folder is
-   broken) is named by the operator, one instance a line, in `/etc/souls/support-missing`; only the worlds named there
-   may be missing, and one named there that is not is said, so its line is taken out. A release from before this
+   only its own build's templates): `warn: release.placement-waits` says how many worlds and why, never which (the log is
+   public; `/etc/souls/support-check.txt` on the machine names them), new worlds are made as before, the release goes on,
+   and `release.sh placement <sha> run` does it later. A world with nothing to ship (its folder is broken) is named by
+   the operator, one instance a line, in `/etc/souls/support-missing`; only the worlds named there may be missing, and
+   one named there that is not is counted in the log and named in `support-check.txt`, so its line is taken out. A release from before this
    carries no `ops` and goes on without the call. Nothing
    creates meanwhile: the host agent (`souls-host.service`, which places the directory's creates, #6591) is stopped
    once the placement it is running finishes (it drains on stop, up to 300 s; the release lays its unit from
