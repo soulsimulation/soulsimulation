@@ -6103,6 +6103,10 @@ fn i9486_a_stream_set_aside_begins_anew_at_an_address_never_used() {
         out.handoff.is_none(),
         "no generation before it to cross from"
     );
+    assert!(
+        out.hides && out.keeps,
+        "its first generation begins by the rules of what the public's copy holds"
+    );
     drop(out);
 
     // A world that flips: each start recovers the stream the one before began, and the next refuses it. Each is a set
