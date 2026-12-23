@@ -1136,7 +1136,10 @@ mod tests {
             assert!(e.carries[&a].descent_waiting(), "stop {k}");
             put(&mut c, who, away);
             ticks(&mut e, &mut c, 1);
-            assert!(!e.carries[&a].descent_waiting(), "it goes on after stop {k}");
+            assert!(
+                !e.carries[&a].descent_waiting(),
+                "it goes on after stop {k}"
+            );
         }
         let said = waits_said(&e);
         println!("K9914 six stops: {} words", said.len());
@@ -1152,10 +1155,17 @@ mod tests {
         ticks(&mut e, &mut c, 40);
         assert_eq!(waits_said(&e).len(), 1, "two seconds");
         ticks(&mut e, &mut c, 40);
-        assert!(e.carries[&a].descent_waiting(), "it waits for the other one");
+        assert!(
+            e.carries[&a].descent_waiting(),
+            "it waits for the other one"
+        );
         let way: Vec<_> = waits_said(&e).into_iter().map(|w| w.1).collect();
         let somebody = Value::Text(replica::encode::Name::new("souls:somebody").unwrap());
-        assert_eq!(way, [named(who.to_value()), named(somebody)], "four seconds");
+        assert_eq!(
+            way,
+            [named(who.to_value()), named(somebody)],
+            "four seconds"
+        );
     }
 
     /// #9914: a kept load whose reason changes with the same bodies in its way, or none, says so; who stands there now

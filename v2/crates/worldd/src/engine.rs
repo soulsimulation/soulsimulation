@@ -7236,7 +7236,14 @@ impl Engine {
     ) {
         let in_way: BTreeSet<Id> = found.iter().map(|u| u.soul).collect();
         let rule = found.first().map_or(replica::edit::BURIES, |u| u.name);
-        self.say_waiting(tree, (activity, load), (rule, why), (None, None), in_way, by);
+        self.say_waiting(
+            tree,
+            (activity, load),
+            (rule, why),
+            (None, None),
+            in_way,
+            by,
+        );
     }
 
     /// A carry broken off as a carrier is gone from the world (`why`, #7270): nobody holds that end, so it is never

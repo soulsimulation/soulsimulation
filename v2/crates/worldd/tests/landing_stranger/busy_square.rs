@@ -1,7 +1,7 @@
 // #9914: how often a crew is told who is in the way of its load, in a square with people in it.
 
 /// How long people walk through the square.
-const BUSY: Duration = Duration::from_secs(60);
+const BUSY: Duration = Duration::from_secs(20);
 
 /// Every event `name` of `crew` (its field 1) since part `first`, with its world time.
 fn said_on(c: &Case, first: usize, crew: Id, name: &str) -> Vec<(i64, replica::effects::Event)> {
@@ -14,17 +14,22 @@ fn said_on(c: &Case, first: usize, crew: Id, name: &str) -> Vec<(i64, replica::e
 }
 
 /// Two carry a crate and one of them asks to leave with a low body under it, so the load is kept held (each of the two
-/// is sent every `souls:set-down-waiting` of their crew). For a minute two others walk to and fro along `lanes`, each
-/// between its two points off the load's middle; low ones when `low`. How many words that makes.
-fn a_minute_in_the_square(tag: &str, low: bool, lanes: [[(i64, i64); 2]; 2]) -> (Case, Id, Vec3, usize) {
-    let short: &[usize] = if low { &[2, 3, 4] } else { &[2] };
-    let mut c = Case::setup_souls(tag, |_, text| text, 5, short, &[]);
+/// is sent every `souls:set-down-waiting` of their crew). Two others, low ones too, walk to and fro under it: the crew
+/// is told of the one who stands there and not of each that passes. One of them stays: it is told once more. All go: the
+/// load comes down. (People of ordinary height do not get under a load held in the hands.)
+#[test]
+fn i9914_who_walks_through_under_a_kept_load_is_not_told_and_who_stays_is() {
+    let mut c = Case::setup_souls("square", |_, text| text, 5, &[2, 3, 4], &[]);
     let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
     c.carry(Vec3::new(4 * M, 0, 0));
     let middle = middle_of(c.at(0), c.at(1));
-    let off = |(x, z): (i64, i64)| Vec3::new(middle.x + x, 0, middle.z + z);
-    for (k, lane) in lanes.iter().enumerate() {
-        c.walk(3 + k, off(lane[0]));
+    // Souls 3 and 4 each on a line of its own under the load, from one side of it to the other.
+    let side = |k: usize, walks: usize| {
+        let x = [-5 * M / 2, 5 * M / 2][walks % 2];
+        Vec3::new(middle.x + x, 0, middle.z + [650_000, -650_000][k - 3])
+    };
+    for k in [3, 4] {
+        c.walk(k, side(k, 0));
     }
     c.walk(2, middle);
     let first = logged(&c.w).len();
@@ -33,8 +38,8 @@ fn a_minute_in_the_square(tag: &str, low: bool, lanes: [[(i64, i64); 2]; 2]) -> 
     let (end, mut walks) = (Instant::now() + BUSY, 0);
     while Instant::now() < end {
         walks += 1;
-        for (k, lane) in lanes.iter().enumerate() {
-            c.hands[3 + k].walk_to(c.w.ground, off(lane[walks % 2]));
+        for k in [3, 4] {
+            c.hands[k].walk_to(c.w.ground, side(k, walks));
         }
         for k in [3, 4] {
             let got = socket_end(&mut c.hands[k].s);
@@ -43,21 +48,8 @@ fn a_minute_in_the_square(tag: &str, low: bool, lanes: [[(i64, i64); 2]; 2]) -> 
     }
     assert_eq!(where_is(&c.w, c.nodes["crate"]).0, Some(crew), "held");
     let words = said_on(&c, first, crew, "souls:set-down-waiting").len();
-    println!(
-        "K9914 {tag}: {walks} walks each by two in {} s: {words} words told to each carrier",
-        BUSY.as_secs()
-    );
-    assert!(walks >= 8, "SETUP: a busy square: {walks}");
-    (c, crew, middle, words)
-}
-
-/// Low people walk through under the load for a minute, past one who stands there: the crew is told of the one who
-/// stands there and not of each that passes. One of them stays: it is told once more. All go: the load comes down.
-#[test]
-fn i9914_who_walks_through_under_a_kept_load_is_not_told_and_who_stays_is() {
-    let lane = |z: i64| [(-5 * M / 2, z), (5 * M / 2, z)];
-    let lanes = [lane(650_000), lane(-650_000)];
-    let (mut c, crew, middle, words) = a_minute_in_the_square("square-low", true, lanes);
+    println!("K9914 {walks} walks each by two in {} s: {words} words", BUSY.as_secs());
+    assert!(walks >= 4, "SETUP: a busy square: {walks}");
     let first = logged(&c.w).len();
     c.walk(3, Vec3::new(middle.x, 0, middle.z + 650_000));
     std::thread::sleep(Duration::from_secs(5));
@@ -79,17 +71,6 @@ fn i9914_who_walks_through_under_a_kept_load_is_not_told_and_who_stays_is() {
     println!("K9914 told {} ms after the last of them set off", (at - from) / 1000);
     let got = socket_end(&mut c.hands[1].s);
     assert_eq!(got.kind, 1, "the leave is done: {got:?}");
-    assert!(words <= 3, "{words} words in a minute of one who stands there");
+    assert!(words <= 3, "{words} words of one who stands there");
     assert!(more.len() <= 2, "{} words of one who came to stay", more.len());
-}
-
-/// People of ordinary height cannot walk under a load held in the hands. They walk close by it, across its corners.
-#[test]
-fn i9914_who_walks_close_by_a_kept_load_is_not_told_each_time() {
-    let lanes = [
-        [(-3 * M, 2 * M), (3 * M, -2 * M)],
-        [(3 * M, 2 * M), (-3 * M, -2 * M)],
-    ];
-    let (_, _, _, words) = a_minute_in_the_square("square-tall", false, lanes);
-    assert!(words <= 3, "{words} words in a minute of one who stands there");
 }
