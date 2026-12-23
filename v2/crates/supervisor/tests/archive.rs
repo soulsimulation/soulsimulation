@@ -245,7 +245,11 @@ fn a_start_goes_on_while_the_world_is_handed_over() {
     let listed = directoryd::worlds::list::archive::get(&m.store(), "garden");
     assert_eq!(listed.unwrap_err().name, "archive-handoff-pending");
     m.starts();
+    // A release's `deploy archived` still leaves it alone: the launcher on the machine may be older than the release.
+    let guard = || archive_guard(m.store(), &m.root.join("fences"), &m.world);
+    assert_eq!(guard(), Err("archive-handoff-pending".into()));
     m.row(&format!("{pending}{ARCHIVED}"));
+    assert_eq!(guard(), Err("world-archived".into()));
     m.held(&[], "world-archived");
     m.row("");
     m.starts();
