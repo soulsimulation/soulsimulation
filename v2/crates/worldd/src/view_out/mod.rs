@@ -443,6 +443,27 @@ const DELETES_PER_PART: usize = 16;
 /// How long a public generation older than the previous one is kept after its last write (#3825).
 pub const PRUNE_GRACE: Duration = Duration::from_secs(600);
 
+/// Whether a generation of the public stream that begins now leaves what a closed container holds out of the fields
+/// that name it too (`unnames`, #9226). Off for this release: the release before it recovers a stream only when it
+/// works out the same public state, and it knows `hides` (seed field 17 = 1) and not this rule, so a generation begun
+/// with it is one that build refuses after a switch back ("baseline differs from canonical prefix"), and its
+/// visitors have no stream. A build reads the rule (field 17 = 2) and keeps a generation begun with it by that rule
+/// until its next. Turn it on, and write the 2, in the release after: once a switch back leads to a build that reads
+/// it. `SOULS_STREAM_UNNAMES=1` turns it on for one served world (the tests of #9226 and #9247 do).
+const UNNAMES_NEW: bool = false;
+
+/// [`UNNAMES_NEW`], or what `SOULS_STREAM_UNNAMES` says. In this file's own tests it is on unless a test turns it off.
+fn unnames_new() -> bool {
+    #[cfg(test)]
+    {
+        tests::UNNAMES_NEW.get()
+    }
+    #[cfg(not(test))]
+    {
+        env_u64("SOULS_STREAM_UNNAMES").map_or(UNNAMES_NEW, |v| v != 0)
+    }
+}
+
 fn env_u64(name: &str) -> Option<u64> {
     std::env::var(name).ok()?.parse().ok()
 }
@@ -2765,7 +2786,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         }
         let baseline = replica::stream::public::baseline_from_projection(
             header,
-            shown(header, Some((&closed, true)), initial.tree())?,
+            shown(header, Some((&closed, unnames_new())), initial.tree())?,
             record,
         )?;
         let player = PublicPlayer::start(header.stored(), &baseline)?;
@@ -2843,7 +2864,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             closed_kinds: closed,
             inside,
             hides: true,
-            unnames: true,
+            unnames: unnames_new(),
             spool: spool.map(|(dir, store)| backup::Spool::new(dir, store)),
             fresh: false,
             fresh_at: 0,
@@ -3509,7 +3530,9 @@ impl<S: ObjectStore> PublicWriter<S> {
         // last state, it has no hand-off.
         // R15: a fresh generation (after a recovery from the store alone) starts from the source's state too, with the
         // records it took since in its baseline, and no hand-off.
-        let switch = !self.hides || !self.unnames || self.fresh;
+        // The rule the next generation begins with ([`UNNAMES_NEW`]): one that goes by another has no hand-off either.
+        let unnames = unnames_new();
+        let switch = !self.hides || self.unnames != unnames || self.fresh;
         let was = (self.hides, self.unnames);
         // A new generation's baseline text holds every public name, as the first baseline's does (#3574). The state
         // is lent to the words and the baseline, copied once at most (#6012).
@@ -3517,7 +3540,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         let (baseline, words) = if switch {
             let state = shown(
                 &self.header,
-                Some((&self.closed_kinds, true)),
+                Some((&self.closed_kinds, unnames)),
                 self.canonical.tree(),
             )?;
             let words = self.words_held(&state, &state)?;
@@ -3565,7 +3588,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             None => true,
             Some(p) => same && p.hash_in(self.baseline_id().1)? == handoff.3,
         };
-        (self.hides, self.unnames) = (true, true);
+        (self.hides, self.unnames) = (true, unnames);
         let seed_hash = {
             let seed =
                 self.generation_seed(&baseline, &text, crosses.then_some(&handoff), &record)?;
