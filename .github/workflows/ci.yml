@@ -2,18 +2,14 @@ name: ci
 on: workflow_dispatch
 permissions:
   contents: read
-env:
-  CARGO_PROFILE_DEV_DEBUG: line-tables-only
 jobs:
-  drop:
+  step:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - working-directory: v2
-        run: rustup toolchain install 1.94.0 --profile minimal --no-self-update
+        with: { persist-credentials: false }
+      - run: rustup toolchain install 1.94.0 --profile minimal --no-self-update
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -22,71 +18,33 @@ jobs:
             ~/.cargo/git/db
             v2/target
           key: v2-cargo-lt-o1-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
-      - name: Drop the workspace's own crates
-        id: drop
-        working-directory: v2
+      - name: The changed step
+        id: disk-after
+        env: { SAVES: 'true' }
         run: |
-          set -euo pipefail
-          du -sm target target/* target/debug/* | sort -rn | head -20
-          own=$(cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[].name')
-          echo "$own" | wc -l
-          args=(); for p in $own; do args+=(-p "$p"); done
-          time cargo clean --locked "${args[@]}"
-          time cargo clean --locked --release "${args[@]}"
-          time cargo clean --locked --release --target wasm32-unknown-unknown "${args[@]}"
-          rm -rf target/debug/incremental target/tmp
-          du -sm target target/* target/debug/* | sort -rn | head -20
-          ls -S target/debug/deps | sed 's/-[0-9a-f]*\..*//;s/-[0-9a-f]*$//' | sort | uniq -c | sort -rn | head -20
-          for p in worldd sim replica; do echo "$p left: $(ls target/debug/deps | grep -cE "^(lib)?$p-" || true)"; done
-          mb=$(du -sm target | cut -f1); echo "target $mb MB"
-          [ "$mb" -lt 5000 ] && echo small=true >> "$GITHUB_OUTPUT"
-      - if: steps.drop.outputs.small == 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            v2/target
-          key: trial-cargo-own-dropped
-  build:
-    needs: drop
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        kept: [all, deps]
-        leg: [slow, rust]
-        n: [1, 2, 3]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - working-directory: v2
-        run: |
-          rustup toolchain install 1.94.0 --profile minimal --component clippy --no-self-update
-          echo "T0=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            v2/target
-          key: ${{ matrix.kept == 'deps' && 'trial-cargo-own-dropped' || format('v2-cargo-lt-o1-{0}-{1}', runner.os, hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock')) }}
-          fail-on-cache-miss: true
-      - name: Build as the leg does
-        working-directory: v2
-        run: |
-          set -euo pipefail
-          t1=$(date +%s)
-          if [ ${{ matrix.leg }} = slow ]; then
-            args=(); for f in setdown stage_restart moved_places landing_stranger walk_to_moved_thing walk_map restart_owed; do args+=(--test $f); done
-            cargo test -p worldd --locked --no-run "${args[@]}" 2>&1 | tee b.log | tail -2
-          else
-            cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | tee b.log | tail -1
-            cargo test --workspace --exclude sim --exclude worldd --locked --no-run 2>&1 | tee -a b.log | tail -1
+          df -h /
+          # Two calls: in one, GNU du counts v2/target/debug in its first argument and then skips every path under it.
+          du -sh v2/target/* 2>/dev/null || true
+          du -sh v2/target/debug/* 2>/dev/null || true
+          # A leg that saves keeps only what the crates.io packages built: a fresh checkout's files are all newer than a
+          # kept build, so every leg compiles the workspace's own crates again whatever it restores, and they were most
+          # of what it fetched (#9490).
+          if [ "$SAVES" = true ]; then
+            (cd v2
+              own=$(cargo metadata --no-deps --locked --format-version 1 | jq -r '.packages[] | "-p", .name')
+              for of in "" --release "--release --target wasm32-unknown-unknown"; do cargo clean --locked $of $own; done
+              rm -rf target/debug/incremental target/tmp)
+            df -h /
           fi
-          t2=$(date +%s)
-          echo "RESULT ${{ matrix.leg }} ${{ matrix.kept }} restore $((t1 - T0)) build $((t2 - t1)) both $((t2 - T0)) compiled $(grep -cE '^ *(Compiling|Checking)' b.log)" | tee -a "$GITHUB_STEP_SUMMARY"
+          target=$(du -sm v2/target 2>/dev/null | cut -f1); free=$(df -m --output=avail / | tail -1)
+          echo "v2/target: ${target:-0} MB; free: $free MB"
+          # The save below writes its zstd archive to this disk before uploading it (on 20 Dec a 9.8 GB archive
+          # unpacked to a 46 GB target): leave it a quarter of the target and 2 GB besides.
+          if [ "$SAVES" = true ]; then
+            if [ "$free" -gt $(( ${target:-0} / 4 + 2048 )) ]; then echo "room=true" >> "$GITHUB_OUTPUT"
+            else echo "::warning::too little disk to save the cargo cache ($free MB free, v2/target $target MB)"; fi
+          fi
+      - run: |
+          echo "RESULT room=${{ steps.disk-after.outputs.room }}"
+          ls v2/target v2/target/debug v2/target/tools/bin
+          tar -C ~ -cf - .cargo/registry/index .cargo/registry/cache -C "$PWD" v2/target | zstd -T0 | wc -c
