@@ -52,7 +52,7 @@ void test('finite numbers, normals that point out, coarser levels with fewer tri
   }
 });
 void test('what grows stays near what is published', () => {
-  for (let v = 0; v < 3; v++) for (const [, g] of made(v, 0.5)) { g.computeBoundingBox(); const { min, max } = g.boundingBox!; assert.ok(min.x > -3.6 && max.x < 1.4 && max.y < 2.6 && min.y > -0.8 && max.z < 1.6, `${min.toArray()} ${max.toArray()}`); }
+  for (let v = 0; v < 3; v++) for (const [, g] of made(v, 0.5)) { g.computeBoundingBox(); const { min, max } = g.boundingBox!; assert.ok(min.x > -3.6 && max.x < 1.4 && max.y < 2.36 + 1.2 / 4 /* the cap's top, and a quarter of its radius for its youngest leaves */ && min.y > -0.8 && max.z < 1.6, `${min.toArray()} ${max.toArray()}`); }
 });
 void test('a stem that ends close under a crown goes on into it; a root that runs along the ground below one does not', () => {
   const pad = { kind: 'sphere', at: [0, 5, 0], r: 1.2, scale: [1, 0.3, 1], material: 'ceramic' }, sweep = (path: number[][]) => ({ kind: 'sweep', path, r: 0.1, material: 'ceramic' });
