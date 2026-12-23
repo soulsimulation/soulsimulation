@@ -9772,6 +9772,7 @@ fn synced_ids(dir: &Path, soul: Option<Id>) -> std::collections::BTreeSet<Id> {
 /// end on ground a walk reaches, and no more places end on sealed ground than the six stools that did before.
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file (see the module doc)"]
+#[allow(clippy::disallowed_methods)]
 fn i9525_a_places_walk_ends_on_ground_a_walk_reaches_where_there_is_any() {
     use replica::kinds::sizes::Size;
     use replica::pose::Vec3;
