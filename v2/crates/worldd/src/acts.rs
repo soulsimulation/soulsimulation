@@ -5357,7 +5357,7 @@ pub(crate) enum AskedAt<'a> {
 ///
 /// - One the asker names and may not see is `thing-missing`, in the words of a thing that never was: nothing of where it
 ///   is. What the world picked by itself is not held to that (a search of a place closed to whoever searches it finds
-///   what is in it); only when it is no longer to be had is one out of sight told so.
+///   what is in it); only when it is no longer to be had is that told, without its id: the asker may never have seen it.
 /// - One in another body's hand that has to be in this thing, beside it or in the asker's hand is `held-by-another`.
 /// - `here` is judged where the act takes its asker: near it now, or near the act's thing, which it walks to. A thing the
 ///   form walks to itself is near once it is there (the sink a kettle is filled at), so how far off it is now is not
@@ -5394,7 +5394,14 @@ pub(crate) fn named_right(
             continue;
         };
         let soul = soul_of(tree, body);
-        let missing = || refusal("thing-missing", gone_words(id));
+        let by_name = matches!(when, AskedAt::Start(named) if named.contains_key(key));
+        let missing = || match by_name {
+            true => refusal("thing-missing", gone_words(id)),
+            false => refusal(
+                "thing-missing",
+                format!("{key}: what was to be taken is no longer there; next: ask again"),
+            ),
+        };
         if !shown_to(tree, n.audience(), (soul, body)) {
             return Err(missing());
         }
@@ -5407,7 +5414,7 @@ pub(crate) fn named_right(
                     kept_from(tree, kinds, p, soul) || hidden_from(tree, kinds, p, body)
                 })
         };
-        if matches!(when, AskedAt::Start(named) if named.contains_key(key)) && unseen() {
+        if by_name && unseen() {
             return Err(missing());
         }
         let me = body_measured(tree, body, body_at);
