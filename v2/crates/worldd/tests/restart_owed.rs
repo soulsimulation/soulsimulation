@@ -283,10 +283,10 @@ fn i9464_a_start_that_owes_more_than_the_watchdog_allows_comes_up() {
     // The gateway sends each crew's unfinished walk again after a restart: none breaks a load off that waits for its
     // turn, which would have every such load's landing worked out at one tick.
     let mut waiting = 0;
-    for n in 0..h.loads.len() {
+    for (n, x) in AT.iter().enumerate() {
         let mut hand = h.hand(2 * n);
         hand.crew = Some(h.crews[n]);
-        hand.walk_to(h.w.ground, Vec3::new((AT[n] - 1) * M, 0, 42 * M));
+        hand.walk_to(h.w.ground, Vec3::new((x - 1) * M, 0, 42 * M));
         h.sequences[2 * n] = hand.sequence;
         let got = socket_end(&mut hand.s);
         println!("#9464: crew {n}'s walk: {got:?}");

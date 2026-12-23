@@ -8499,7 +8499,9 @@ impl Engine {
     /// one tick, or again where it ended the world before.
     fn restart_holds(&self, a: Id) -> Option<String> {
         if self.owed.contains(&a) {
-            return Some("held since a restart; next: wait, the world sets it down in its turn".into());
+            return Some(
+                "held since a restart; next: wait, the world sets it down in its turn".into(),
+            );
         }
         if let Some(left) = self.left.get(&a) {
             let next = if left.asked {
