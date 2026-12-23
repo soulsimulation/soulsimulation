@@ -100,7 +100,12 @@ export const STARTS_WINDOW_MS = 15 * 60_000;
 export const KEPT_LINES = 200;      // the lines of a restart record the supervisor keeps (health.rs KEEP)
 export const DAY_MS = 24 * 3600_000;
 /** The machine's own units that should be up when their unit file is enabled (v2/tools/ops/units). */
-export const SERVICES = ['souls-directory', 'souls-agents', 'souls-origin', 'souls-alarms', 'souls-mcp'];
+export const SERVICES = ['souls-directory', 'souls-agents', 'souls-origin', 'souls-alarms', 'souls-mcp', 'souls-host'];
+/** The units of ours that are always started again and are in neither SERVICES nor GATEWAY, and what tells of them. */
+export const TOLD_OTHERWISE = {
+  'worldd@': 'each world has a row of its own, judged from its health file and restart record',
+  'souls-watch-look': 'it is this look: when it does not answer, the watcher says so of the whole machine',
+};
 export const GATEWAY = (world) => `souls-gateway@${world}`;
 const UNIT_PROPS = 'Id,LoadState,UnitFileState,ActiveState,SubState,NRestarts';
 
