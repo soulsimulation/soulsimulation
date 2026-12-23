@@ -31,6 +31,7 @@ use std::process::Command;
 
 use directoryd::directory::s3::S3;
 use directoryd::directory::store::Store;
+use replica::effects::Refusal;
 use replica::encode::{from_hex, to_hex};
 use supervisor::bucket::Generation;
 use supervisor::folder::Folder;
@@ -177,7 +178,7 @@ fn run(args: &[String]) -> Result<i32, String> {
                 .ok_or("archive operation missing")?;
             let name = args.get(3).map(String::as_str).unwrap_or_default();
             let result = with_store(&root, |store| -> Result<String, String> {
-                let err = |e: replica::effects::Refusal| e.name.to_owned();
+                let err = |e: Refusal| e.name.to_owned();
                 let describe = |p: archive::Phase| -> Result<String, String> {
                     let mut value = p.json();
                     // Its record where its folder's store generation places it (#4954), as its launcher reads it.
@@ -208,6 +209,35 @@ fn run(args: &[String]) -> Result<i32, String> {
                     "get" if args.len() == 4 => describe(archive::get(&store, name).map_err(err)?),
                     "restore" if args.len() == 4 => {
                         describe(archive::begin(&store, name, None, "", true).map_err(err)?)
+                    }
+                    // #8083: `archive <world>` looks, `archive <world> <confirm> <souls>` begins. A refusal is an
+                    // answer here, by name, so the operator's command can say it.
+                    "archive" if args.len() == 4 || args.len() == 6 => {
+                        let base = std::env::var("SOULS_DIRECTORY").unwrap_or_default();
+                        let asked = match (args.get(4), args.get(5)) {
+                            (Some(confirm), Some(souls)) => Some((
+                                confirm.as_str(),
+                                souls
+                                    .parse::<u64>()
+                                    .map_err(|_| "archive-arguments-invalid".to_owned())?,
+                            )),
+                            _ => None,
+                        };
+                        let others = || archive::others_at(base.trim_end_matches('/'), name);
+                        match archive::operator(&store, name, asked, others) {
+                            Ok((phase, souls)) => {
+                                let souls = souls.map_or("null".to_owned(), |n| n.to_string());
+                                Ok(match describe(phase) {
+                                    Ok(phase) => format!(r#"{{"phase":{phase},"souls":{souls}}}"#),
+                                    Err(detail) => archive::refused(&Refusal {
+                                        name: "archive-pin-unreadable",
+                                        detail,
+                                    })
+                                    .to_string(),
+                                })
+                            }
+                            Err(e) => Ok(archive::refused(&e).to_string()),
+                        }
                     }
                     "finish" | "recover" if args.len() == 5 => {
                         let phase = archive::get(&store, name).map_err(err)?;

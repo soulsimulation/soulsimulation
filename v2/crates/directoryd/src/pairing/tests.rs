@@ -2733,6 +2733,39 @@ fn a_created_world_pairs_its_creator_by_any_key_and_a_soul_there_keeps_its_world
     );
     assert_eq!(mine["souls"][0]["world"], "my-mars-lab-2", "{mine}");
 
+    // #8083: the operator's archive is told how many Souls of other people live there: Bea's, not one of Ada's own.
+    // One number, by the world's name, and never to a caller from elsewhere.
+    use crate::worlds::list::{archive, http};
+    let base = format!("http://{addr}");
+    assert_eq!(archive::others_at(&base, "my-mars-lab-2"), Ok(1));
+    let named = json!({"world": "my-mars-lab-2"});
+    let (status, said) = served(&addr, http::OTHERS, None, &named);
+    assert_eq!((status, said), (200, json!({"souls": 1})));
+    let ada = crate::accounts::principal_from_text(&creator).unwrap();
+    let ada = app.store.account_of(ada).unwrap().unwrap();
+    let write = |sql: &str, value: &str| {
+        let db = p.db.lock().unwrap();
+        assert_eq!(db.execute(sql, [value]).unwrap(), 1, "{sql}");
+    };
+    let own = "INSERT INTO paired_souls_v1(account, grant_text) VALUES (?1, 'soul-own-0')";
+    write(own, &ada);
+    let lives = "INSERT INTO soul_profiles_v1(world, grant_text) VALUES (?1, 'soul-own-0')";
+    write(lives, &instance);
+    assert_eq!(archive::others_at(&base, "my-mars-lab-2"), Ok(1));
+    for table in ["paired_souls_v1", "soul_profiles_v1"] {
+        let gone = format!("DELETE FROM {table} WHERE grant_text = ?1");
+        write(&gone, "soul-own-0");
+    }
+    let ask = named.to_string();
+    let proxied = http::operator_others(&app, "POST", http::OTHERS, ask.as_bytes(), false).unwrap();
+    assert_eq!(proxied.0, 403);
+    assert!(proxied.2.contains("operator.direct-only"));
+    let refused = archive::others_at(&base, "nowhere").unwrap_err();
+    assert_eq!(refused.name, "archive-souls-unknown");
+    assert_eq!(refused.detail, "world-missing");
+    let refused = archive::others_at("http://127.0.0.1:1", "my-mars-lab-2").unwrap_err();
+    assert_eq!(refused.name, "archive-souls-unknown");
+
     // #6304 G2: the creator's agent is connected for this world now; a new device's request, unforced, is approvable
     // like any other, and approving it moves the creator's seat there.
     use serde_json::Value;

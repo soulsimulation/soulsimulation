@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, mkdir, writeFile, readFile, rm, lstat } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rename, rm, lstat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { archiveRequest, operator } from './archive-world.mjs';
@@ -24,11 +24,22 @@ async function fixture(){
   const route={gateway:'http://127.0.0.1:7500',stream:`/s/w/${id}/views/public/`,history:`/s/w/${id}/history/`,canonical:true};
   await json(config.worldRoutes,{schema:'souls/world-routes/1',worlds:{garden:route,'old-garden':route,other:{gateway:'http://127.0.0.1:7501',stream:'/s/other/',canonical:false}}});
   let phase={world:'garden',lineage,zone:`${scope}:0`,creator,creator_generation:1,generation:1,request:'a'.repeat(64),action:'archive',state:'archiving',build};
-  const units=new Set([`worldd@${id}`,`souls-gateway@${id}`]),calls=[];let failProbe=false,failFinish=false,failAfterFinish=false;
+  const units=new Set([`worldd@${id}`,`souls-gateway@${id}`]),calls=[];let failProbe=false,failFinish=false,failAfterFinish=false,others=0,countAgain=null;const asked=[];
   const getState=async(_config,args)=>{
     if(args[0]==='list')return phase.state==='active'?[]:[{...phase}];
     if(args[0]==='request')return args[1]===phase.request?{...phase}:null;
     if(args[0]==='get')return {...phase};
+    if(args[0]==='archive'){ // supervisor archive-state archive: a look, or the mark after a second count
+      asked.push(args.slice(1));
+      if(args[1]!==phase.world)return {refused:'world-missing',detail:'world not found'};
+      if(args.length===2)return {phase:{...phase},souls:phase.state==='active'?others:null};
+      assert.equal(args[2],phase.world);
+      if(phase.state==='active') {
+        const now=countAgain??others;if(String(now)!==args[3])return {refused:'archive-others-live-here',detail:String(now)};
+        phase={...phase,generation:phase.generation+1,request:hash(`archive ${phase.generation+1}`),action:'archive',state:'archiving'};
+      }
+      return {phase:{...phase},souls:null};
+    }
     if(args[0]==='restore'){if(phase.state==='archived')phase={...phase,generation:phase.generation+1,request:'b'.repeat(64),action:'restore',state:'restoring'};return {...phase};}
     if(args[0]==='recover'){assert.equal(args[2],phase.request);phase={...phase,state:'restoring'};return {...phase};}
     assert.equal(args[0],'finish');assert.equal(args[2],phase.request);if(failFinish&&phase.action==='restore')throw Error('fixture-final-cas-offline');phase={...phase,state:phase.action==='archive'?'archived':'active'};if(failAfterFinish&&phase.action==='restore')throw Error('fixture-final-reply-lost');return {...phase};
@@ -45,7 +56,7 @@ async function fixture(){
     assert.ok([`worldd@${id}`,`souls-gateway@${id}`].includes(args[1]));units.add(args[1]);
   }};
   const immutable=Object.fromEntries(await Promise.all(['world.json','facts.json','log','tokens'].map(async name=>[name,hash(await readFile(join(world,name)))])));
-  return {config,dir,world,id,options,calls,units,immutable,nextOwnerArchive(){phase={...phase,creator:`${'5'.repeat(32)}:0`,creator_generation:2,generation:1,request:'d'.repeat(64),action:'archive',state:'archiving'};},get phase(){return phase;},set failProbe(value){failProbe=value;},set failFinish(value){failFinish=value;},set failAfterFinish(value){failAfterFinish=value;}};
+  return {config,dir,world,id,options,calls,units,immutable,asked,never(){phase={...phase,generation:0,request:'',action:'',state:'active'};},set others(value){others=value;},set countAgain(value){countAgain=value;},nextOwnerArchive(){phase={...phase,creator:`${'5'.repeat(32)}:0`,creator_generation:2,generation:1,request:'d'.repeat(64),action:'archive',state:'archiving'};},get phase(){return phase;},set failProbe(value){failProbe=value;},set failFinish(value){failFinish=value;},set failAfterFinish(value){failAfterFinish=value;}};
 }
 async function unchanged(f){for(const[name,expected]of Object.entries(f.immutable))assert.equal(hash(await readFile(join(f.world,name))),expected,name);}
 
@@ -120,4 +131,130 @@ test('#1960 B7: on a bucket the archive reads the name record there, never the f
     assert.ok(keys.length>0&&keys.every(k=>k==='world-name/garden'));
     await assert.rejects(archiveRequest(f.config,f.phase.request,f.options),{code:'ENOENT'},'the folder has no record: the folder is not read on a bucket');
   }finally{await rm(f.dir,{recursive:true,force:true});}
+});
+
+// #8083: the operator's archive. `said` is what it tells the operator; the row has never been archived.
+async function operated(){const f=await fixture();f.never();const said=[];
+  const ask=(args,more={})=>operator(f.config,['archive',...args],{...f.options,uid:0,say:line=>said.push(line),every:5,wait:2000,...more});
+  const refusal=async(args,more)=>{try{await ask(args,more);}catch(error){return {refused:error.message,...error.more};}assert.fail(`archive ${args.join(' ')} was not refused`);};
+  // Nothing happened: the row, both units, the addresses, no fence, no request, no systemd call.
+  const nothing=async()=>{
+    assert.equal(f.phase.state,'active');assert.equal(f.units.size,2);assert.deepEqual(f.calls,[]);assert.equal(readWorldRoutes(f.config.worldRoutes).garden.archived,false);
+    for(const folder of ['archived','archives','requests'])assert.deepEqual(await readdir(join(f.config.placement,folder)),[]);
+    await unchanged(f);
+  };
+  return Object.assign(f,{said,ask,refusal,nothing,done:()=>rm(f.dir,{recursive:true,force:true})});
+}
+const UNDO='node /usr/local/lib/souls/ops/archive-world.mjs restore garden';
+
+test('#8083 without the exact confirm it only says what will happen, to whose Souls, and how to undo it',async()=>{
+  const f=await operated();try{
+    f.others=2;const next='node /usr/local/lib/souls/ops/archive-world.mjs archive garden --confirm garden --souls 2';
+    for(const args of [['garden'],['garden','--confirm','Garden'],['garden','--confirm','old-garden','--souls','2']]) {
+      f.said.length=0;assert.deepEqual(await f.refusal(args),{refused:'archive-confirmation',world:'garden',next});
+      const text=f.said.join('\n');
+      for(const part of ['garden, old-garden','goes offline','No Soul is retired','Souls of other people who live there: 2',`To undo it: ${UNDO}`])assert.ok(text.includes(part),part);
+    }
+    assert.ok(f.asked.every(args=>args.length===1),'only looks');await f.nothing();
+    for(const args of [[],['Garden!'],['garden','--confirm'],['garden','--force','garden'],['garden','--souls','-1'],['garden','--souls','1','--souls','2']])assert.equal((await f.refusal(args)).refused,'archive-arguments-invalid');
+    assert.equal((await f.refusal(['garden','--confirm','garden'],{uid:501})).refused,'archive-root-only');await f.nothing();
+  }finally{await f.done();}
+});
+
+test('#8083 other people\'s Souls: only with their exact number, and one that comes in after the count is refused',async()=>{
+  const f=await operated();try{
+    f.others=2;
+    for(const args of [[],['--souls','1'],['--souls','3']]) {
+      const said=await f.refusal(['garden','--confirm','garden',...args]);assert.equal(said.refused,'archive-others-live-here');assert.equal(said.souls,2);
+    }
+    f.countAgain=3;assert.deepEqual(await f.refusal(['garden','--confirm','garden','--souls','2']),{refused:'archive-others-live-here',world:'garden',souls:3});
+    await f.nothing();
+    const unknown=async(config,args)=>args[0]==='archive'?{refused:'archive-souls-unknown',detail:'no answer'}:f.options.getState(config,args);
+    assert.deepEqual(await f.refusal(['garden','--confirm','garden'],{getState:unknown}),{refused:'archive-souls-unknown',world:'garden',detail:'no answer'});await f.nothing();
+    f.countAgain=null;assert.deepEqual(await f.ask(['garden','--confirm','garden','--souls','2']),{archived:true,world:'garden',undo:UNDO});
+  }finally{await f.done();}
+});
+
+test('#8083 a slug of no world, of several, of a world elsewhere or without its data is refused before anything changes',async()=>{
+  const f=await operated();try{
+    const args=['garden','--confirm','garden'];
+    assert.equal((await f.refusal(['old-garden','--confirm','old-garden'])).refused,'world-missing');
+    const several=async(config,args)=>args[0]==='archive'?{refused:'archive-name-several',detail:'more than one world has this name'}:f.options.getState(config,args);
+    assert.equal((await f.refusal(args,{getState:several})).refused,'archive-name-several');
+    const kept=await readFile(f.config.worldRoutes),map=JSON.parse(kept);
+    await json(f.config.worldRoutes,{...map,worlds:{...map.worlds,garden:map.worlds.other}});
+    assert.equal((await f.refusal(args)).refused,'archive-name-several','its address leads to another world');
+    await writeFile(f.config.worldRoutes,kept);
+    // A world that never got as far as its log cannot be checked on its way back, so it is not taken down this way.
+    await rename(join(f.world,'log'),join(f.dir,'log'));
+    assert.deepEqual(await f.refusal(args),{refused:'archive-data-missing',world:'garden',detail:'missing: log'});
+    await rename(join(f.dir,'log'),join(f.world,'log'));
+    await rename(f.world,join(f.dir,'away'));assert.equal((await f.refusal(args)).refused,'archive-not-here');await rename(join(f.dir,'away'),f.world);
+    await f.nothing();
+  }finally{await f.done();}
+});
+
+test('#8083 there and back: an operator\'s archive is restored by the same command as any other, with the same data',async()=>{
+  const f=await operated();try{
+    assert.deepEqual(await f.ask(['garden','--confirm','garden']),{archived:true,world:'garden',undo:UNDO});
+    assert.equal(f.phase.state,'archived');assert.equal(f.units.size,0);assert.equal(readWorldRoutes(f.config.worldRoutes)['old-garden'].archived,true);
+    const calls=f.calls.length;
+    assert.deepEqual(await f.refusal(['garden','--confirm','garden']),{refused:'archive-already',world:'garden',undo:UNDO});assert.equal(f.calls.length,calls);
+    assert.deepEqual(await operator(f.config,['restore','garden'],{...f.options,uid:0}),{restored:true,world:'garden'});
+    assert.equal(f.phase.state,'active');assert.equal(f.units.size,2);assert.equal(readWorldRoutes(f.config.worldRoutes).garden.archived,false);await unchanged(f);
+    assert.equal((await f.ask(['garden','--confirm','garden'])).archived,true,'and again');await unchanged(f);
+  }finally{await f.done();}
+});
+
+test('#8083 a crash-looping world that never answered is archived: its units are down once they are stopped',async()=>{
+  const f=await operated();try{
+    // systemd starts the world again and again until it is told to stop; its gateway was never started.
+    const looping=new Set([`worldd@${f.id}`]),run=f.options.run;f.units.clear();
+    f.options.run=async(program,args)=>{
+      if(args[0]==='stop')looping.delete(args[1]);
+      if(args[0]==='show'&&args[1]===`worldd@${f.id}`)return looping.has(args[1])?'ActiveState=activating\nMainPID=0\n':'ActiveState=failed\nMainPID=0\n';
+      return run(program,args);
+    };
+    assert.equal((await f.ask(['garden','--confirm','garden'])).archived,true);assert.equal(looping.size,0);await unchanged(f);
+  }finally{await f.done();}
+});
+
+test('#8083 stopped half way it names what is done, what is open and what it could not see; the same command goes on',async()=>{
+  const f=await operated();try{
+    // The world's unit gives no answer at all; as the real unit does, the oneshot ends without error and logs why.
+    const run=f.options.run;let silent=true,logged;
+    f.options.unitWait=30;
+    f.options.run=async(program,args)=>{
+      if(args[1]==='souls-place.service'){
+        if(args[0]==='show')return 'ActiveState=inactive\nMainPID=0\n';
+        await rm(join(f.config.placement,'requests',f.phase.request));
+        try{await archiveRequest(f.config,f.phase.request,f.options);}catch(error){logged=error.message;}
+        return;
+      }
+      if(silent&&args[0]==='show'&&args[1]===`worldd@${f.id}`)return new Promise(()=>{});
+      return run(program,args);
+    };
+    const began=Date.now(),said=await f.refusal(['garden','--confirm','garden']);
+    assert.ok(Date.now()-began<1500,'no wait without end');assert.equal(logged,'archive-command-deadline');
+    assert.deepEqual(said,{refused:'archive-unfinished',world:'garden',done:['marked on the world list','fenced against a start','gateway stopped'],
+      open:['receipt kept','addresses say archived','receipt copied to the backup','archived on the world list'],unseen:{'world stopped':'archive-command-deadline'},
+      next:'node /usr/local/lib/souls/ops/archive-world.mjs archive garden --confirm garden',log:'journalctl -u souls-place.service -n 20'});
+    const {request}=f.phase;assert.equal(f.phase.state,'archiving');await unchanged(f);
+    // Someone came in before the mark or not, the archive under way needs no new number.
+    f.others=4;silent=false;f.said.length=0;
+    assert.equal((await f.ask(['garden','--confirm','garden'])).archived,true);assert.equal(f.phase.request,request,'the same request');
+    assert.match(f.said[0],/has begun and has not ended/);await unchanged(f);
+  }finally{await f.done();}
+});
+
+test('#8083 a oneshot that cannot be started, and a list that no longer answers, end the command with what it knows',async()=>{
+  const f=await operated();try{
+    let marked=false;const getState=async(config,args)=>{if(args[0]==='get'&&marked)throw Error('archive-command-deadline');const answer=await f.options.getState(config,args);marked||=args.length===4;return answer;};
+    const run=async(program,args)=>{if(args[0]==='start')throw Error('placement-command-failed: systemctl start souls-place.service | no');return f.options.run(program,args);};
+    const said=await f.refusal(['garden','--confirm','garden'],{getState,run});
+    assert.equal(said.refused,'archive-unfinished');assert.match(said.detail,/^placement-command-failed/);assert.deepEqual(said.done,[]);
+    assert.deepEqual(said.unseen,{'marked on the world list':'archive-command-deadline','archived on the world list':'archive-command-deadline'});
+    assert.ok(said.open.includes('world stopped'));
+    assert.equal((await f.ask(['garden','--confirm','garden'])).archived,true);await unchanged(f);
+  }finally{await f.done();}
 });

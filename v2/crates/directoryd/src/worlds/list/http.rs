@@ -18,6 +18,8 @@
 //!   (`front-paths.json`), where the public list (`GET /v1/worlds`) is the launcher's.
 //! - `POST /v1/worlds/operator/settings` with `{"world", "unlisted"}` (#8240), on this machine alone: the operator's
 //!   switch ([`operator_settings`]); never sent here by the site.
+//! - `POST /v1/worlds/operator/others` with `{"world"}` (#8083), on this machine alone: `{"souls": n}`, how many Souls
+//!   of other people live there ([`operator_others`]).
 
 use serde_json::{Value, json};
 
@@ -403,6 +405,66 @@ pub fn handoff(req: &Request, app: &App) -> Answer {
     }
 }
 
+/// How many Souls of other people than `account` live in `world`, by every name it has.
+fn others(
+    app: &App,
+    pairing: &crate::pairing::Pairing,
+    world: &str,
+    account: &str,
+) -> Result<u64, &'static str> {
+    let keys = pairing.world_keys(world)?;
+    let imported = app.store.imported_in(&keys).map_err(|_| "store")?;
+    pairing.others_living(&keys, account, &imported)
+}
+
+/// [`operator_others`]' path.
+pub const OTHERS: &str = "/v1/worlds/operator/others";
+
+/// `POST /v1/worlds/operator/others` with `{"world"}` (#8083): how many Souls of other people than its creator live
+/// there, the number the creator's own archive is refused with, for the operator's archive command
+/// ([`super::archive::others_at`]). One number, no names, and only to a caller on this machine, never through the
+/// proxy (`operator.direct-only`). A creator with no account here owns none of them, so every Soul counts.
+pub fn operator_others(
+    app: &App,
+    method: &str,
+    path: &str,
+    body: &[u8],
+    direct: bool,
+) -> Option<crate::pairing::route::Answer> {
+    if path != OTHERS {
+        return None;
+    }
+    let (status, value, note) = (|| {
+        if !direct {
+            return refuse(403, "operator.direct-only");
+        }
+        if method != "POST" {
+            return refuse(405, "method");
+        }
+        let (Some(worlds), Some(pairing)) = (&app.worlds, &app.pairing) else {
+            return refuse(404, "no-worlds");
+        };
+        let body: Value = serde_json::from_slice(body).unwrap_or(Value::Null);
+        let Some(world) = body.get("world").and_then(Value::as_str) else {
+            return refuse(400, "request");
+        };
+        let creator = match worlds.ownership(world) {
+            Ok(o) => o.creator,
+            Err(e) if e.name == "world-missing" => return refuse(404, e.name),
+            Err(e) => return refuse(503, e.name),
+        };
+        let account = match creator.map(|c| app.store.account_of(c)).transpose() {
+            Ok(a) => a.flatten().unwrap_or_default(),
+            Err(_) => return refuse(503, "store"),
+        };
+        match others(app, pairing, world, &account) {
+            Ok(souls) => (200, json!({"souls": souls}), "operator-others".into()),
+            Err(name) => refuse(503, name),
+        }
+    })();
+    Some((status, "application/json", value.to_string(), note))
+}
+
 /// Creator archive requires the current authority and exact name confirmation; restore is operator-only.
 pub fn archive(req: &Request, app: &App) -> Answer {
     let Some(worlds) = &app.worlds else {
@@ -436,11 +498,7 @@ pub fn archive(req: &Request, app: &App) -> Answer {
         super::archive::would_begin(&inner.dir.store, world)
     };
     if count && let Some(pairing) = &app.pairing {
-        let counted = pairing.world_keys(world).and_then(|keys| {
-            let imported = app.store.imported_in(&keys).map_err(|_| "store")?;
-            pairing.others_living(&keys, &account.account, &imported)
-        });
-        match counted {
+        match others(app, pairing, world, &account.account) {
             Ok(0) => {}
             Ok(souls) => {
                 return (

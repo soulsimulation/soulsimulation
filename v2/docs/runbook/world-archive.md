@@ -6,13 +6,31 @@ The existing finite placement initializer installs a root-owned restart fence, s
 
 ## Operator command
 
-On the installed Souls machine, an authenticated root operator runs the following commands. Use the exact
-name listed by the first command for `<world-name>`.
+On the installed Souls machine that holds the world, an authenticated root operator runs the following commands.
+`<world-name>` is the world's exact name: for a restore, as the first command lists it.
 
 ```sh
 node /usr/local/lib/souls/ops/archive-world.mjs list
+node /usr/local/lib/souls/ops/archive-world.mjs archive <world-name>
 node /usr/local/lib/souls/ops/archive-world.mjs restore <world-name>
 ```
+
+### Archive
+
+For a world its creator cannot archive, one that crash-loops for example. It is the archive the creator's button begins: the same mark on the same row, the same request, run by the same oneshot, and undone by the same `restore`. Without `--confirm` the command only looks. It says what will happen (the world leaves the list, its addresses say archived, the world and its gateway stop, every Soul in it goes offline where it is, no Soul is retired, nothing is deleted), how many Souls of other people live there and how to undo it, changes nothing, and gives the command that begins it:
+
+```sh
+node /usr/local/lib/souls/ops/archive-world.mjs archive <world-name> --confirm <world-name>
+node /usr/local/lib/souls/ops/archive-world.mjs archive <world-name> --confirm <world-name> --souls <n>
+```
+
+The creator is refused while other people's Souls live in the world; the operator is asked for their exact number, `<n>`, with `--souls`. They are counted again right before the row is marked, and a number that has changed is refused `archive-others-live-here` with the new one. A Soul that comes in between that count and the mark, a moment later, is stopped with the others and comes back with the world. The directory must be running, since only it can count them (`archive-souls-unknown`).
+
+It refuses before anything changes: a wrong or missing confirmation (`archive-confirmation`); a name of no world (`world-missing`: an alias is not a world's name) or of several, or whose address leads to another world (`archive-name-several`); a world already archived (`archive-already`); an unfinished creation, handoff or restore (`archive-world-starting`, `archive-handoff-pending`, `archive-pending`); a world whose folder is not on this machine (`archive-not-here`); and one without the data a restore checks (`archive-data-missing`, with what is missing: a world that never ran far enough to write its log is one).
+
+The command waits for its own result: at most 240 seconds for the oneshot and 90 more. When the archive has not ended it answers `archive-unfinished` with the steps that are `done`, those still `open`, and `unseen`, those it could not look at and why (`archive-command-deadline`: systemd did not say in time whether that unit is stopped). The row stays marked and the fence, once set, keeps the world from starting. The reason is in the oneshot's log, which the answer names. Run the same command again: it goes on with the same request, and `restore` is possible once the archive has ended.
+
+### Restore
 
 The command reads only fixed installed configuration. It refuses non-root execution, an occupied address, mismatching identity or missing retained data. It queues the exact conditional request into the existing placement inbox and starts only `souls-place.service`; that oneshot serializes lifecycle operations. The command waits up to 90 seconds for its own result. A pending result means retry this same command; it does not authorize a second operation or manual metadata change.
 
