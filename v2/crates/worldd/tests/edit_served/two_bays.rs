@@ -195,6 +195,7 @@ fn row_world(d: &Path, plan: &Plan) -> String {
             0,
         ],
     ));
+    things.truncate(1); // trial: only the row, no loose parts
     for (k, v) in top.iter_mut() {
         match (k.as_str(), v) {
             ("kinds", json::Value::Arr(a)) => {
@@ -2774,7 +2775,7 @@ fn sheet_return(rise: bool) {
 }
 
 /// Trial (never merged): both outer frames stand held by hand, then Souls 5 and 6 bring the middle one.
-fn outer_two(tag: &str) -> Row {
+fn outer_two(tag: &str, outer: bool) -> Row {
     let mut k = Row::serve(tag, 6);
     k.walk(
         &(0..6)
@@ -2783,6 +2784,9 @@ fn outer_two(tag: &str) -> Row {
         "the six to the site",
     );
     println!("TRIAL waits, empty plan: {}", waits_of(&k));
+    if !outer {
+        return k;
+    }
     k.raise("frame_1", -1, (0, 1));
     println!("TRIAL waits, frame_1 held: {}", waits_of(&k));
     k.raise("frame_3", 1, (3, 2));
@@ -2887,64 +2891,19 @@ fn into(k: &Row, frame: Id) -> BTreeMap<u64, Value> {
     ])
 }
 
-/// The middle frame lying with its foot at its place, `dir` its top's way, raised by Souls 5 and 6.
-fn middle_from_its_place(tag: &str, dir: i64) {
-    let mut k = outer_two(tag);
-    let spec = k.spec;
-    let p = Row::at(0, dir * FOOT_OFF);
-    let foot = v3(p.x, spec.half_thick, p.z);
-    let got = k.conjure(
-        vec![k.lying(1, "mars:rack_upright_12ft", foot, lies(dir))],
-        "the middle frame lying across the outer one's foot",
-    );
-    let frame = got.names[&1];
-    let beside = spec.half_width + SIDE;
-    let side = -dir;
-    let top = foot.z + dir * spec.height;
-    let far = beside + 1_500_000;
-    two_walk(
-        &mut k,
-        [
-            v3(foot.x + side * far, 0, top),
-            v3(foot.x - side * far, 0, foot.z),
-        ],
-        "to the raise stations, from further out",
-    );
-    two_walk(
-        &mut k,
-        [
-            v3(foot.x + side * beside, 0, top),
-            v3(foot.x - side * beside, 0, foot.z),
-        ],
-        "to the raise stations",
-    );
-    let crew = k.crew(4, &[5]);
-    let p = into(&k, frame);
-    asked(
-        &mut k,
-        4,
-        "part:raise",
-        crew,
-        p,
-        "RAISE of the middle frame",
-    );
-    after(&k, crew, frame, 40, "after the raise");
-}
-
-#[test]
-fn trial_middle_lying_toward_frame_1() {
-    middle_from_its_place("mid-a", -1);
-}
-
-#[test]
-fn trial_middle_lying_toward_frame_3() {
-    middle_from_its_place("mid-b", 1);
-}
-
 /// The middle frame raised in the open east of the row, taken upright, carried in from the side and put.
 #[test]
 fn trial_middle_carried_upright() {
-    let mut k = outer_two("mid-c");
+    carried_upright("mid-c", true);
+}
+
+#[test]
+fn trial_middle_carried_upright_no_outer_frames() {
+    carried_upright("mid-c0", false);
+}
+
+fn carried_upright(tag: &str, outer: bool) {
+    let mut k = outer_two(tag, outer);
     let spec = k.spec;
     let p = Row::at(6_000, 0);
     let foot = v3(p.x, spec.half_thick, p.z);
@@ -2998,7 +2957,16 @@ fn trial_middle_carried_upright() {
 /// and before that, asked to be put from where it is held.
 #[test]
 fn trial_middle_carried_lying() {
-    let mut k = outer_two("mid-d");
+    carried_lying("mid-d", true);
+}
+
+#[test]
+fn trial_middle_carried_lying_no_outer_frames() {
+    carried_lying("mid-d0", false);
+}
+
+fn carried_lying(tag: &str, outer: bool) {
+    let mut k = outer_two(tag, outer);
     let spec = k.spec;
     let p = Row::at(5_000, 0);
     let foot = v3(p.x, spec.half_thick, p.z);
@@ -3047,4 +3015,24 @@ fn trial_middle_carried_lying() {
         "PUT asked from there, lying",
     );
     after(&k, crew, frame, 15, "after that put");
+    asked(
+        &mut k,
+        4,
+        "carry:set-down",
+        crew,
+        BTreeMap::new(),
+        "SET DOWN there",
+    );
+    after(&k, crew, frame, 3, "set down");
+    let beside = spec.half_width + SIDE;
+    let foot = where_is(&k.w, frame).2;
+    let top = foot.z - spec.height;
+    two_walk(
+        &mut k,
+        [v3(foot.x + beside, 0, top), v3(foot.x - beside, 0, foot.z)],
+        "to the raise stations",
+    );
+    let p = into(&k, frame);
+    asked(&mut k, 4, "part:raise", crew, p, "RAISE into the place");
+    after(&k, crew, frame, 40, "after the raise");
 }
