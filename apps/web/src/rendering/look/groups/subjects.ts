@@ -14,10 +14,11 @@ export const subjects = {
 const compiled = new Map<string, RegExp>();
 const matcher = (pattern: string) => { let r = compiled.get(pattern); if (!r) compiled.set(pattern, r = new RegExp(`^${pattern.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 'i')); return r; };
 /** Does a pattern name this material, the object wearing it, or something it is part of (up to its entity, whose id also
- *  counts)? */
+ *  counts)? A thing drawn from a shared pool has no entity and its pool's name is a hash: there `userData.part` says which
+ *  shape it is, 'instances:' and the shape's own name (EntityInstancer.ts). */
 export function lookMatches(patterns: readonly string[], material: THREE.Material | null, object: THREE.Object3D | null): boolean {
   if (!patterns.length) return false;
   const names = material?.name ? [material.name] : [];
-  for (let o = object; o; o = o.parent) { if (o.name) names.push(o.name); if (o.userData.entity !== undefined) { names.push(String(o.userData.entity)); break; } }
+  for (let o = object; o; o = o.parent) { if (o.name) names.push(o.name); if (o.userData.part) names.push(String(o.userData.part)); if (o.userData.entity !== undefined) { names.push(String(o.userData.entity)); break; } }
   return patterns.some((p) => { const r = matcher(p); return names.some((n) => r.test(n)); });
 }
