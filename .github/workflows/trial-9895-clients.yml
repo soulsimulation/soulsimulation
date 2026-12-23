@@ -1,0 +1,30 @@
+# Trial, never merged (#9895): the clients in use, and the next one, with the new directory behind the last release's gateway and world.
+name: trial-9895-clients
+on: { push: { branches: [trial/9895-clients] } }
+permissions: { contents: read }
+defaults: { run: { shell: 'bash -eo pipefail {0}' } }
+jobs:
+  clients:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env: { CARGO_INCREMENTAL: '0', CARGO_PROFILE_DEV_DEBUG: line-tables-only, BRAIN_MODE: fake }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - run: cd v2 && cargo build -p directoryd --bin directoryd --locked 2>&1 | tail -2
+      - name: The prayers' whole path, client by client
+        run: |
+          red=0
+          for ref in v0.6.35 v0.6.36 agent/9895-creator-letters; do
+            d="$RUNNER_TEMP/$(basename "$ref")"; git clone -q --depth 1 --branch "$ref" https://github.com/soulsimulation/soul "$d"; cd "$d"
+            echo "== $ref $(git rev-parse HEAD)"
+            npm install --no-audit --no-fund > /dev/null 2>&1; node tools/kit.mjs fetch
+            old=$(ls kit/bin/*/directoryd); sha256sum "$old"
+            files=src/daemon/pray.test.mjs; [ -f src/daemon/ops-prayers.test.mjs ] && files="$files src/daemon/ops-prayers.test.mjs src/cli/commands.test.mjs"
+            cp "$GITHUB_WORKSPACE/v2/target/debug/directoryd" "$old"; sha256sum "$old"
+            node tools/test.mjs $files > "$d.txt" 2>&1 || { red=1; echo "RED: $ref"; }
+            grep -E '^(✔|✖|ℹ (tests|pass|fail|skipped))|AssertionError|Error:|actual|expected|^\s+[+-] ' "$d.txt" | cut -c1-260 | head -80
+          done
+          exit $red
