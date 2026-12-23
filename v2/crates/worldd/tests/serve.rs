@@ -4229,6 +4229,8 @@ fn i9580_only_the_folder_that_holds_the_claim_writes_the_backup() {
     // A restart claims anew, and ships.
     let last = facts();
     change(&copy, 4);
+    // What is said in it from now on is of this start: `current` only once its own first pass has ended.
+    std::fs::remove_file(copy.join("health.json")).unwrap();
     let b = start(&copy, "b", "machine-b");
     println!("{}", b.line("shipping: epoch 3 "));
     wait("the change in the bucket", &|| facts() != last);
