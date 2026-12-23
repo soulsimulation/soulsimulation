@@ -2376,7 +2376,13 @@ mod tests {
             assert_eq!(told.to_json(), verdict.to_json());
             // Not told it: no value, in the detail or in the words.
             let cut = kept_out(&verdict, far, &|_, field| field == "count");
-            assert!(!cut.to_json().contains("41") || need.get("is").is_some() || need.get("not").is_some(), "{}", cut.to_json());
+            assert!(
+                !cut.to_json().contains("41")
+                    || need.get("is").is_some()
+                    || need.get("not").is_some(),
+                "{}",
+                cut.to_json()
+            );
             for v in VALUES {
                 assert!(cut.get("detail").unwrap().get(v).is_none(), "{v}");
             }
@@ -2395,7 +2401,9 @@ mod tests {
         kept_out(&p(&cases[3].1), None, &note);
         kept_out(&p(&cases[0].1), Some(Some(far)), &note);
         assert_eq!(*at.borrow(), vec![None, unkey(other), Some(far)]);
-        let unread = p(r#"{"reason": "field_differs", "detail": {"node": "nowhere", "field": "count", "found": 41, "wanted": {"is": 1}}}"#);
+        let unread = p(
+            r#"{"reason": "field_differs", "detail": {"node": "nowhere", "field": "count", "found": 41, "wanted": {"is": 1}}}"#,
+        );
         for cut in [
             kept_out(&unread, None, &|_, _| false),
             kept_out(&p(&cases[0].1), Some(None), &|_, _| false),
@@ -2412,7 +2420,11 @@ mod tests {
         let cut = kept_out(&verdict, None, &|_, field| field == "water");
         let c = cut.get("detail").unwrap().get("changes").unwrap();
         assert!(c.get("stops").unwrap().get("found").is_none());
-        assert_eq!(c.get("to"), Some(&Value::Int(41)), "the field told is as it was");
+        assert_eq!(
+            c.get("to"),
+            Some(&Value::Int(41)),
+            "the field told is as it was"
+        );
         assert_eq!(
             changes_said("count", c).unwrap(),
             "; its count becomes 41 in 2 s, by the world's fill, which is not as needed; the world's sprout in 60 s \

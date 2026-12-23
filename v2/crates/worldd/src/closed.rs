@@ -2560,7 +2560,8 @@ mod tests {
                 "unwritten": {"n": 35}}}"#,
         )
         .unwrap();
-        let asked = |field, soul| field_kept(&tree, ("souls:key", &entry_again), field, thing, soul);
+        let asked =
+            |field, soul| field_kept(&tree, ("souls:key", &entry_again), field, thing, soul);
         assert!(!asked("kept", Some(player)));
         assert!(asked("kept", Some(other)) && asked("kept", None));
         assert!(asked("odd", Some(player)) && asked("odd", Some(other)));
