@@ -288,6 +288,8 @@ async fn main() {
             if let Some(f) = reread.tokens_file.get() {
                 f.refresh(&reread.tokens);
             }
+            // #9885: what is kept of an owner's messages goes with the agent's token
+            reread.tidy_mail();
         }
     });
     let listener = match tokio::net::TcpListener::bind(&listen).await {
@@ -330,6 +332,7 @@ async fn main() {
             gw.closing.send_replace(true);
         }
     };
+    let listener = gatewayd::listed::prompt(listener);
     if let Err(e) = axum::serve(listener, socket::router(gw.clone()))
         .with_graceful_shutdown(stopping)
         .await

@@ -37,7 +37,8 @@
 //! - **A way kept only because it is the last** (#9127) is no way out that a change leaves: with the whole-body room
 //!   check on, a floor's last flight stays offered though something stands on it ([`crate::links::last_way`]), so a
 //!   Soul already up there is not lost. A change that puts something there, or takes the other way, is judged with that
-//!   flight shut; one that leaves a flight as it was, kept already, is judged as before.
+//!   flight shut; one after which the way there has no more on it than before, by whichever flight, is judged as before.
+//!   So is a free place ([`Guard::stand_blocked`]): a floor with nobody on it may be shut off, one with a free place not.
 //! - **Seated, lying or held standing in a place** (#3280, #8000): a body in a slot is judged for what it uses, and
 //!   then for being shut in. One the world's seats hold ([`Who::rise`]) is judged by its own rise: the world's rule
 //!   itself ([`crate::slots::find_rise`]: the step off, the climb down its holds, the climb out), asked of each side's
@@ -54,6 +55,7 @@
 //! - **Partway across a link** (#3280): a body crossing a doorway, stair, ramp or ladder ([`Who::crossing`]) runs the
 //!   crossing to an end. A change that removes the link or newly blocks it (its passage filled, an end covered)
 //!   buries the body in it; one that leaves neither end's piece with a way out cuts it off.
+//!   A last way that is as it was and counts as shut only because a better one went (above) buries nobody on it.
 //! - **A zone with no open ground** (`ground` none): no ground is cut, so only what a body uses is judged.
 //!
 //! - **Other body classes** (S12): [`guard_for`] cuts the whole world for a class on both sides;
@@ -67,6 +69,7 @@
 mod tests;
 
 mod overlap;
+pub(crate) use overlap::through;
 pub use overlap::{Free, LOW, OVERLAPS, Overlap, SPOT_REACH, TOUCH, overlaps, refused};
 #[cfg(test)]
 pub(crate) use overlap::{overlaps_read, reads_in_part};
@@ -76,7 +79,7 @@ use crate::ground::Solid;
 use crate::ground::Versions;
 use crate::ground::scene::{Terrain, slot_points, solids_under, within, xform_to};
 use crate::links::{Building, Link};
-use crate::routes::{ALL, GroundIn, Map, Mask, SWIM, Spot, WADE};
+use crate::routes::{ALL, GroundIn, LAST_NOW, Map, Mask, SWIM, Spot, WADE};
 use crate::slots::{CLIMB_BOUND, Footing, Rise, find_rise, rise_bound};
 use crate::walk::town::{Basis, Fresh, Rebuilt, Town};
 use replica::edit::{BURIES, CUTS_OFF, IN_USE, Unsafe, Use};
@@ -1041,7 +1044,8 @@ impl Guard {
             let Some((now, after)) = s.after.links.get(&link) else {
                 return fail(BURIES, None);
             };
-            if was.is_none() && now.is_some() {
+            // One counted as shut though nothing was put on it (#9127) is no way out, and buries nobody on it.
+            if was.is_none() && now.is_some_and(|n| n != LAST_NOW) {
                 return fail(BURIES, None);
             }
             let out = |side: &Side, ends: &[u32]| ends.iter().any(|&q| side.out_piece(q, w.has));

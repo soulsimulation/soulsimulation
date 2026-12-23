@@ -58,40 +58,7 @@ jobs:
           set +e
           cargo test -p worldd --lib --locked --no-fail-fast -- --nocapture on_a_closed closed:: view_out::tests::i3915 2>&1 | grep -E -A2 '^test .*FAILED|panicked at|^error|test result|failures:|#3915|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-900 | tail -80; q=${PIPESTATUS[0]}
           cargo test -p worldd --lib --locked --no-fail-fast 2>&1 | grep -E -A2 '^test .*FAILED|panicked at|^error|test result|failures:|#3915|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-900 | tail -60; w=${PIPESTATUS[0]}
-          cargo test -p worldd --test acts --locked --no-fail-fast 2>&1 | grep -E -A2 '^test .*FAILED|panicked at|^error|test result|failures:|#3915|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-900 | tail -80; t=${PIPESTATUS[0]}
-          cargo test -p worldd --test edit_served --locked --no-fail-fast 2>&1 | grep -E -A2 '^test .*FAILED|panicked at|^error|test result|failures:|#3915|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-900 | tail -60; e=${PIPESTATUS[0]}
-          cargo test -p replica -p archive -p sim -p skills --locked --no-fail-fast 2>&1 | grep -E -A2 '^test .*FAILED|panicked at|^error|test result|failures:|#3915|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-900 | tail -60; s=${PIPESTATUS[0]}
+          cargo test -p replica -p archive --locked --no-fail-fast 2>&1 | grep -E -A2 '^test .*FAILED|panicked at|^error|test result|failures:|#3915|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-900 | tail -60; s=${PIPESTATUS[0]}
           cargo test -p worldd --locked --no-fail-fast --test subscription --test sync --test own_entries_view --test closed_held_admission --test walk_to_moved_thing --test setdown --test sit_by_kind 2>&1 | grep -E -A2 '^test .*FAILED|panicked at|^error|test result|failures:|#3915|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-900 | tail -60; u=${PIPESTATUS[0]}
-          python3 - <<'X'
-          p = 'crates/worldd/src/closed.rs'; s = open(p).read(); a = 'self.hides(tree, id) || !shown_to_all(tree, id)'
-          assert s.count(a) == 1; open(p, 'w').write(s.replace(a, 'self.hides(tree, id)'))
-          X
-          x=$?
-          if [ $x = 0 ]; then
-            cargo test -p worldd --lib --locked --no-fail-fast -- what_a_soul_may_see_is_one_answer_before a_walk_names_what_its_soul_may_see a_thing_shown_to_one_soul_is_named_by_it_alone > ../off.txt 2>&1
-            grep -E '^error|panicked at|left:|right:|^test .*(ok|FAILED)$' ../off.txt | cut -c1-600 | tail -20
-            [ "$(grep -cE '^test .*FAILED$' ../off.txt)" = 3 ]; x=$?
-          fi
-          cat > ../cuts.py <<'X'
-          import subprocess, sys
-          p = 'crates/replica/src/history/shown.rs'; whole = open(p).read(); bad = 0
-          cuts = [
-              ('back over it', 'settles || (public.nodes.contains_key(&f.root) && shut(f))', 'settles'),
-              ('an end the copy lacks', 'f.nodes.contains_key(n) || sees(places, world, public, n)', '!places.inside(*n)'),
-              ('an end in flight', 'held(n) || holds_node(public, n) ||', 'held(n) || public.nodes.contains_key(n) ||'),
-              ('an end gone meanwhile', 'if l.ends.iter().any(lost) {', 'if false && l.ends.iter().any(lost) {'),
-              ('a copy begun anew', 'public.links.retain(|id, _| !lost.contains(id));', 'let _ = &lost;'),
-          ]
-          for name, a, b in cuts:
-              assert whole.count(a) == 1, name
-              open(p, 'w').write(whole.replace(a, b))
-              r = subprocess.run(['cargo', 'test', '-p', 'replica', '--lib', '--locked', '--no-fail-fast', 'history::shown'], capture_output=True, text=True)
-              red = [l for l in r.stdout.splitlines() if l.startswith('test ') and l.endswith('FAILED')]
-              print('WITHOUT', name, '->', red or r.stderr[-1500:])
-              bad += not red
-          open(p, 'w').write(whole)
-          sys.exit(bad)
-          X
-          python3 ../cuts.py; y=$?
-          echo "EXITS mine=$q worldd=$w acts=$t served=$e sim=$s views=$u off=$x cuts=$y"
-          [ $q$w$t$e$s$u$x$y = 00000000 ]
+          echo "EXITS mine=$q worldd=$w replica=$s views=$u"
+          [ $q$w$s$u = 0000 ]

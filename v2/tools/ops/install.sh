@@ -193,7 +193,7 @@ directory_args() {
 # Arguments for souls-directory.service (directoryd; v2/crates/directoryd/src/accounts/start.rs). Written once by
 # the install, never overwritten. Add the sign-in provider (--issuer <https origin> --parties <origin,...>) before
 # starting it; only the configured origin mounts sign-in (docs/operations/auth.md).
-DIRECTORYD_ARGS=--listen $lo:$DIRECTORY_PORT --public-url https://soul.game --store $DATA/directory --view-key $ETC/view.key --mailbox-key $ETC/mailbox.key
+DIRECTORYD_ARGS=--listen $lo:$DIRECTORY_PORT --public-url https://soul.game --store $DATA/directory/accounts.sqlite --view-key $ETC/view.key --mailbox-key $ETC/mailbox.key
 EOF
 }
 SECRETS="# Secrets for Engine v2's programs, KEY=value lines (root only; systemd reads it before a unit drops to souls)."
@@ -433,6 +433,11 @@ check() {
   grep -qxF "would client $LIB/client (once; a release's move replaces it)" "$tmp/plan" || die "check: the served client missing from plan"
   grep -qxF "would file $ETC/view.key 640 root:$ACCOUNT (once, a new key)" "$tmp/plan" || die "check: the view key missing from plan"
   grep -qxF "would file $ETC/mailbox.key 640 root:$ACCOUNT (once, a new key)" "$tmp/plan" || die "check: the mailbox key missing from plan"
+  # The directory's store is a file in a folder this install makes for the account: directoryd opens no folder.
+  local store
+  store=$(MODE=plan directory_args | sed -n 's/^DIRECTORYD_ARGS=.* --store \([^ ]*\).*/\1/p')
+  ! grep -qF "would dir $store " "$tmp/plan" || die "check: the directory's --store $store is a folder this install makes"
+  grep -qxF "would dir $(dirname "$store") 750 $ACCOUNT:$ACCOUNT" "$tmp/plan" || die "check: no folder is made for the directory's --store $store"
   # The host agent (#6538, #6591): its unit, its key and its own two files beside the placement's, enabled and started;
   # the path unit it replaced is in no plan.
   for l in "file $UNITS/souls-host.service 644 root:root" "file $ETC/host.key 640 root:$ACCOUNT (once, a new key)" \
@@ -581,7 +586,8 @@ ops_files() {
   mkdir -p "$out/host-agent"
   cp "$HERE/host-agent/host.mjs" "$out/host-agent/"
   cp "$HERE/machine-facts.sh" "$out/"
-  cp "$HERE/proxy/route-config.mjs" "$HERE/proxy/routes.mjs" "$out/proxy/"
+  # The route writers' lock goes with them, whatever release's origin lies beside (route-config.mjs).
+  cp "$HERE/proxy/route-config.mjs" "$HERE/proxy/routes.mjs" "$HERE/../../../tools/world-launcher/world-machines.mjs" "$out/proxy/"
   # The cost meter (#6588), which souls-cost.service runs as $LIB/ops/cost/cost.mjs; it imports ../is-main.mjs.
   mkdir -p "$out/cost"
   cp "$HERE/cost/cost.mjs" "$HERE/cost/prices.json" "$out/cost/"

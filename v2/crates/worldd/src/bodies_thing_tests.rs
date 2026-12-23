@@ -329,6 +329,7 @@ fn a_thing_in_a_closed_container_is_never_placed_told_or_named_by_a_walk() {
 /// body sits or lies.
 #[test]
 fn a_walk_names_what_its_soul_may_see_and_what_goes_to_everyone_what_everyone_may() {
+    use crate::unstick::{place_shown, thing_shown};
     use replica::effects::{Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
     use replica::world_model::Audience;
     let (mut b, mut live, closed) = bench();
@@ -416,6 +417,12 @@ fn a_walk_names_what_its_soul_may_see_and_what_goes_to_everyone_what_everyone_ma
         assert_eq!(took, Some((0, named.then_some(thing))));
         let away = b.away_public(&live.tree, never);
         assert_eq!(away, named.then_some(700));
+        // An order's entries, and those that ask somebody to make way.
+        assert_eq!(thing_shown(&closed, &live.tree, thing), named);
+        for (floor, open) in [(ground, true), (its, false)] {
+            let place = place_shown(&closed, &live.tree, thing, Some((floor, Vec3::ZERO)));
+            assert_eq!(place, named && open);
+        }
     }
     let [kept, unknown] = [its, never].map(|n| b.goal(Some(&world), holder, n, None).unwrap_err());
     assert_eq!(kept.name, unknown.name);
@@ -1150,7 +1157,7 @@ fn i8812_the_places_round_the_projector_table() {
 /// place. A worker on the outside has none until the opposite wall is removed.
 #[test]
 fn i9380_an_occupied_point_across_a_wall_is_of_no_use_without_a_way_in() {
-    use crate::engine::steps::station_points;
+    use crate::engine::steps::{comes_to, station_points};
     let mut walls = vec![
         solid("north", (10_000, 20_900), (1_000, 50), 2_000),
         solid("east", (10_900, 20_000), (50, 1_000), 2_000),
@@ -1176,6 +1183,9 @@ fn i9380_an_occupied_point_across_a_wall_is_of_no_use_without_a_way_in() {
         } else {
             assert_eq!(from_outside, Some(dry));
         }
+        // #6499: whose turn it is comes to such a place too.
+        assert!(comes_to(&b, inside, node, at));
+        assert_eq!(comes_to(&b, worker, node, at), !shut);
         walls.pop();
     }
 }

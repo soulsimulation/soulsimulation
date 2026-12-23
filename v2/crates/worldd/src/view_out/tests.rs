@@ -8760,7 +8760,7 @@ fn i3915_ids() -> [Id; 4] {
     [1, 2, 3, 4].map(|n| Id::new(Scope([0x95; 16]), n).unwrap())
 }
 
-/// The world as built, at record 0: a crate 500 mm high, a thing on its top with another in it, and one inside.
+/// The world as built: a crate 500 mm high, a thing on its top with another in it, and one inside.
 fn i3915_world(h: &Header) -> Vec<Effect> {
     let [crate_, on, held, inner] = i3915_ids();
     let mut lid = i3948_create(h, 1, on, crate_, 3);
@@ -8811,6 +8811,7 @@ fn i3915_log(h: &Header) -> Vec<(&'static str, Vec<Effect>, [bool; 2])> {
     let [crate_, on, held, inner] = i3915_ids();
     let flight = |n| Id::new(Scope([0x96; 16]), n).unwrap();
     vec![
+        ("as built", i3915_world(h), [true, false]),
         ("touched", vec![i3948_set(5, held, 1)], [true, false]),
         ("slid into it", vec![i3915_slid(6, 100)], [false; 2]),
         ("touched in it", vec![i3948_set(7, on, 2)], [false; 2]),
@@ -8852,17 +8853,14 @@ fn i3915_run(tops: bool, incremental: bool, restart: Option<usize>) -> Vec<(Stri
     let [crate_, on, held, inner] = i3915_ids();
     let views = scratch(&format!("on-top-{run}")).join("views");
     let store = directoryd::directory::store::Memory::default();
+    // From the bare root: a stream with no checkpoint is recovered from there.
     let mut actual = Replica::start(h.stored()).unwrap();
-    actual
-        .apply_bytes(&w3e_packet(&h, i3915_world(&h)))
-        .unwrap();
-    let initial = actual.frozen();
-    let open = |initial: Replica| {
+    let open = || {
         let start = PublicStart {
             root: &views,
             header: &h,
             key: key(&h),
-            initial,
+            initial: Replica::start(h.stored()).unwrap(),
             record: 0,
             checkpoint: None,
             text: None,
@@ -8874,7 +8872,7 @@ fn i3915_run(tops: bool, incremental: bool, restart: Option<usize>) -> Vec<(Stri
         out.incremental = incremental;
         out
     };
-    let mut out = open(initial.frozen());
+    let mut out = open();
     let nineteen = |out: &PublicWriter<_>| {
         let seed = object_map(&out.get(&out.seed).unwrap()).unwrap();
         seed.get(&19).cloned()
@@ -8883,7 +8881,6 @@ fn i3915_run(tops: bool, incremental: bool, restart: Option<usize>) -> Vec<(Stri
     let header_bytes = fs::read(views.join(stream::header_path(&h))).unwrap();
     let mut viewer = PublicPlayer::start(&header_bytes, &out.baseline).unwrap();
     let seen = |p: &PublicPlayer| [crate_, on, held, inner].map(|id| p.holds(id).unwrap());
-    assert_eq!(seen(&viewer), [true, tops, tops, false], "as built");
     let mut number = 0;
     for (i, (what, effects, by_rule)) in i3915_log(&h).into_iter().enumerate() {
         let bytes = w3e_packet(&h, effects);
@@ -8912,7 +8909,7 @@ fn i3915_run(tops: bool, incremental: bool, restart: Option<usize>) -> Vec<(Stri
             drop(out);
             // By the rule it began with, whatever a new one would begin with.
             TOPS_NEW.set(!tops);
-            out = open(initial.frozen());
+            out = open();
             assert_eq!(out.tops, tops, "{what}: opened again");
             assert_eq!(viewer.state(), out.player.state(), "{what}: opened again");
             // What no part holds yet is read from the log again.
