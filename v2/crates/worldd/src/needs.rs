@@ -1774,12 +1774,78 @@ fn words(need: Option<&Value>, reason: &str, verdict: &Value, asked: &Asked) -> 
     {
         out.push_str(&format!("; its {} {fact}", movers.field.replace('_', " ")));
     }
+    // #8122: a count the fix's act moves one fixed step at a time: how many times it takes from where the count stands.
+    let often = way
+        .is_none()
+        .then(|| times(asked.entry, need, reason, verdict))
+        .flatten();
     if let Some(step) = way.or_else(|| asked.next(verdict.get("fix")))
         && !own_slot
     {
         out.push_str(&format!("; next: {step}"));
+        if let Some(n) = often {
+            out.push_str(&format!(", {n} times"));
+        }
     }
     out
+}
+
+/// #8122: how many times the act R2's fix names must be done before the refused need holds, where that is a fact of
+/// the entry and of the count as it stands: the need is on a whole-number field of the thing's own, short of its
+/// `at_least` or over its `at_most`; the fix is a form of this thing with nothing more to give (no argument, no other
+/// thing, nobody else's); and of that form's effects exactly one touches the field, a `set` of its own by a fixed whole
+/// step that way. The times are the distance over the step, rounded up. None for one time, and wherever any of this
+/// is not said (a value set outright, a rate, an amount moved between things, a field an argument names): then the
+/// words name the act alone, as before. The words before it already say what the count must reach, so one who finds
+/// it changed by another knows what is left.
+fn times(entry: &Value, need: Option<&Value>, reason: &str, verdict: &Value) -> Option<i128> {
+    let (d, fix) = (verdict.get("detail")?, verdict.get("fix")?);
+    if reason != "field_differs"
+        || need.is_some_and(|n| n.get("link").is_some())
+        || ["node", "fields"].iter().any(|k| d.get(k).is_some())
+        || fix.obj()?.iter().any(|(k, _)| k != "form")
+    {
+        return None;
+    }
+    let (form, field) = (fix.get("form")?.str()?, d.get("field")?.str()?);
+    let (Value::Int(found), wanted) = (d.get("found")?, d.get("wanted")?) else {
+        return None;
+    };
+    let gap = match (wanted.get("at_least"), wanted.get("at_most")) {
+        (Some(Value::Int(n)), _) if found < n => n - found,
+        (_, Some(Value::Int(n))) if found > n => n - found,
+        _ => return None,
+    };
+    if entry.get("state")?.get(field)?.get("type")?.str()? != "int" {
+        return None;
+    }
+    let f = entry.get("forms")?.get(form)?;
+    // A form answered by code (its `hatch`) writes what its effects do not show: the entry vouches for no number.
+    if f.get("hatch").is_some() {
+        return None;
+    }
+    // Every effect that may touch the field: one whose field is this one or is not a plain name, and any transfer.
+    let mut touch = f.get("effects")?.arr()?.iter().filter(|e| {
+        let named = e.get("field").or_else(|| e.get("into_field"));
+        named.is_some_and(|n| n.str().is_none_or(|n| n == field))
+            || e.get("change").and_then(Value::str) == Some("transfer")
+    });
+    let (Some(e), None) = (touch.next(), touch.next()) else {
+        return None;
+    };
+    let own = e.get("change")?.str()? == "set"
+        && e.get("field")?.str()? == field
+        && ["of", "node", "on", "rate", "to"]
+            .iter()
+            .all(|k| e.get(k).is_none());
+    let Value::Int(by) = e.get("by")? else {
+        return None;
+    };
+    if !own || *by == 0 || (*by > 0) != (gap > 0) {
+        return None;
+    }
+    let n = (gap.abs() + by.abs() - 1) / by.abs();
+    (n > 1).then_some(n)
 }
 
 /// The words of a refusal with the world's own change after them ([`changes_said`]): one `next:`, last, the fix's step
@@ -2543,6 +2609,64 @@ mod tests {
                 "the form's need cannot be decided here: not a choice"
             );
         }
+    }
+
+    /// #8122: the times a fix's act takes are said where the entry's step and the count as it stands give them, and
+    /// nowhere else. A made-up thing that is no pack of food: a wall of 6 courses, laid one at a time.
+    #[test]
+    fn i8122_the_times_a_step_takes_are_read_from_the_entry() {
+        let p = |s: &str| replica::rules::json::parse(s).unwrap();
+        let entry = |effect: &str, ty: &str| {
+            p(&format!(
+                r#"{{"state": {{"courses": {{"type": "{ty}"}}}}, "forms": {{"lay": {{"who": "anyone",
+                "starts": "act", "effects": [{effect}]}}}}}}"#
+            ))
+        };
+        let verdict = |found: i32, wanted: &str, fix: &str| {
+            p(&format!(
+                r#"{{"reason": "field_differs", "detail": {{"field": "courses", "found": {found}, "wanted": {wanted}}}, "fix": {fix}}}"#
+            ))
+        };
+        let step = |by: i32| format!(r#"{{"change": "set", "field": "courses", "by": {by}}}"#);
+        let lay = r#"{"form": "lay"}"#;
+        let of = |e: &Value, v: &Value| times(e, None, "field_differs", v);
+        let up = verdict(2, r#"{"at_least": 6}"#, lay);
+        assert_eq!(of(&entry(&step(1), "int"), &up), Some(4));
+        assert_eq!(of(&entry(&step(3), "int"), &up), Some(2), "rounded up");
+        assert_eq!(of(&entry(&step(4), "int"), &up), None, "once is not said");
+        assert_eq!(of(&entry(&step(-1), "int"), &up), None, "the other way");
+        let down = verdict(5, r#"{"at_most": 1}"#, lay);
+        assert_eq!(of(&entry(&step(-1), "int"), &down), Some(4));
+        // Not a fact of the entry: a value set outright, a field an argument names, a second effect on it, a rate, a
+        // fix that needs more than the act (an argument, another thing, another's act), a field that is no count.
+        let outright = r#"{"change": "set", "field": "courses", "to": 6}"#;
+        assert_eq!(of(&entry(outright, "int"), &up), None);
+        let named = r#"{"change": "set", "field": {"arg": "which"}, "by": 1}"#;
+        assert_eq!(of(&entry(named, "int"), &up), None);
+        let twice = format!("{}, {}", step(1), step(1));
+        assert_eq!(of(&entry(&twice, "int"), &up), None);
+        let rate = r#"{"change": "set", "field": "courses", "by": 1, "rate": 2}"#;
+        assert_eq!(of(&entry(rate, "int"), &up), None);
+        for fix in [
+            r#"{"form": "lay", "args": {"n": 1}}"#,
+            r#"{"form": "lay", "this": "v2"}"#,
+            r#"{"form": "lay", "by": "mason"}"#,
+            r#"{"step": "put"}"#,
+            "null",
+        ] {
+            let v = verdict(2, r#"{"at_least": 6}"#, fix);
+            assert_eq!(of(&entry(&step(1), "int"), &v), None, "{fix}");
+        }
+        assert_eq!(of(&entry(&step(1), "timed"), &up), None);
+        let hatched = p(
+            r#"{"state": {"courses": {"type": "int"}}, "forms": {"lay": {"who": "anyone", "starts": "act",
+            "hatch": "mason", "effects": [{"change": "set", "field": "courses", "by": 1}]}}}"#,
+        );
+        assert_eq!(of(&hatched, &up), None, "code answers it");
+        // On a need read through a link the count is another thing's: not said.
+        let through = p(r#"{"need": "state", "link": "site", "field": "courses"}"#);
+        let e = entry(&step(1), "int");
+        assert_eq!(times(&e, Some(&through), "field_differs", &up), None);
     }
 
     /// #8721: the acts that alone move a count are named when the entry says so and all are for one link, never on less.
