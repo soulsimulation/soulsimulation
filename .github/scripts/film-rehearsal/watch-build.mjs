@@ -12,7 +12,7 @@ const sample = to => {
     last = t + STEP; t0 ??= t;
     const holds = new Map();
     for (const o of rec.observations(t)) {
-      if (o.grips.phase === 'souls:released') continue;
+      if (o.grips.phase === 'souls:released' || o.grips.untilUs !== undefined && t >= o.grips.untilUs) continue;
       for (const h of o.grips.holds) holds.set(h.body, o.grips.load);
       if (!loads.has(o.grips.load)) loads.set(o.grips.load, `${plain(rec.nodeAt(o.grips.load, t)?.kind)}#${loads.size + 1}`);
     }
@@ -39,6 +39,11 @@ const result = await rehearseLocal({ plan, onError: e => console.log('error', e.
   async onBuilt() { marks.built = now(); await new Promise(r => setTimeout(r, 8000)); },
   async onLeft() { marks.left = now(); await new Promise(r => setTimeout(r, 6000)); },
 });
+for (const [crew, h] of rec.grips) {
+  const tail = h.slice(-4).map(r => `${((r.at - t0) / 1e6).toFixed(1)} ${r.value.phase}${r.value.untilUs === undefined ? '' : ` until ${((r.value.untilUs - t0) / 1e6).toFixed(1)}`} holds ${r.value.holds.length}`);
+  console.log(`crew of ${loads.get(h.at(-1).value.load) ?? 'nothing seen'}: ${tail.join(' | ')}`);
+}
+console.log('stream says', JSON.stringify((viewer?.errors ?? []).map(e => String(e).replace(/https?:\S+/g, '<address>').slice(0, 160))));
 console.log(JSON.stringify(result)); console.log('marks', JSON.stringify(marks), 'reader faults', faults, 'stream errors', viewer?.errors.length);
 const bodies = [...seen].sort((a, b) => Number(a[0].split('.').at(-1)) - Number(b[0].split('.').at(-1)));
 const name = i => i === 0 ? 'foreman' : `builder ${i}`, f = x => x.toFixed(1);
@@ -47,13 +52,15 @@ console.log(`first hold ${f(lift)} s, last let go ${f(end)} s, all counted from 
 for (const [i, [, r]] of bodies.entries()) {
   const spells = []; let from = null, at = null, still = [0, 0, 0];
   for (const [t, x, z, load] of r) {
-    const s = spells.at(-1); if (s && s[2] === load) s[1] = t; else spells.push([t, t, load]);
+    const s = spells.at(-1); if (s && s[2] === load) { s[1] = t; s[3] = [x, z]; } else spells.push([t, t, load, [x, z]]);
     if (t < lift || t > end) continue;
     if (load || !at || Math.hypot(x - at[0], z - at[1]) >= .2) { from = t; at = load ? null : [x, z]; }
     else if (t - from > still[0]) still = [t - from, from, t];
   }
   const e = r.at(-1);
-  console.log(`${name(i)}: ${spells.filter(s => s[2]).map(s => `${loads.get(s[2])} ${f(s[0])}-${f(s[1])}`).join(', ') || 'holds nothing'} | longest stand ${f(still[0])} s (${f(still[1])}-${f(still[2])}) | ends at ${e[1].toFixed(2)},${e[2].toFixed(2)}`);
+  const step = r.filter(x => x[0] > marks.built && x[0] < marks.built + 8.5 && Math.abs(x[0] * 1 - Math.round(x[0])) < .06).map(x => `${x[1].toFixed(1)},${x[2].toFixed(1)}`);
+  console.log(`${name(i)} after the last part, each second: ${step.join(' ')}`);
+  console.log(`${name(i)}: ${spells.filter(s => s[2]).map(s => `${loads.get(s[2])} ${f(s[0])}-${f(s[1])} (let go at ${s[3].map(v => v.toFixed(1))})`).join(', ') || 'holds nothing'} | longest stand ${f(still[0])} s (${f(still[1])}-${f(still[2])}) | ends at ${e[1].toFixed(2)},${e[2].toFixed(2)}`);
 }
 for (let a = 1; a < bodies.length; a++) for (let b = a + 1; b < bodies.length; b++) {
   const B = new Map(bodies[b][1].map(x => [x[0], x])); let near = [9, 0];
