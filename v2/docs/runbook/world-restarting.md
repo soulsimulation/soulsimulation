@@ -413,8 +413,8 @@ reads the world's whole log on the way, so an old world takes minutes and, meanw
   them. For `removed:` it refuses that, and also a damaged place past the copy's end, because words that were erased or
   hidden would be read again: keep the world stopped and file an issue with the line.
 - **When the command is cut off** (a lost connection), the world may stand stopped, and a `words-mend.…` folder with
-  people's words is left in `/var/lib/souls`. Run it again: that is safe, for the file is replaced in one step. Once the
-  world runs, remove each such folder.
+  people's words is left in `/var/lib/souls`. Run it again: that is safe, for the file is replaced in one step. The
+  folder that was left may hold the only file with the lost words, so it goes when the other does:
 - **Afterwards** remove the folder it names (`words-mend.…`, root's alone: people's words are in it), once the world has
   run for a day and `backup` in its `health.json` says `current`.
 
