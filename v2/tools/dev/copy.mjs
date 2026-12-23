@@ -1,9 +1,12 @@
 #!/usr/bin/env node
-// The throwaway copy `run.sh --copy <template>` serves (#9623): what ends it, and its one test Soul.
+// The throwaway copy `run.sh --copy <template or export file>` serves (#9623): what ends it, what an export file puts
+// in it, and its one test Soul.
 //
 //   node copy.mjs clean <folder>                 ends the copy's programs and removes its folder
 //   node copy.mjs guard <folder> <run.sh's pid>  does that too, once run.sh is gone without having done it (kill -9);
 //                                                returns at once, leaving a watcher in a session of its own
+//   node copy.mjs read <folder> <file>           reads an export file (`god export`) once into the folder, as what the
+//                                                copy is seeded with; refuses what is not one
 //   node copy.mjs soul <folder> <base> <world>   pairs one test Soul with the copy, in a home inside the folder
 //
 // What is ended: a process whose id one of the copy's programs (or a command of its Soul) wrote into `<folder>/pids`
@@ -15,6 +18,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, wr
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isMain } from '../../../tools/lib/is-main.mjs';
+import { readExport } from './export-file.mjs';
 
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const read = (f) => { try { return readFileSync(f, 'utf8'); } catch { return ''; } };
@@ -91,7 +95,8 @@ if (isMain(import.meta.url)) {
     if (what === 'clean') await clean(dir);
     else if (what === 'guard') spawn(process.execPath, [fileURLToPath(import.meta.url), 'watch', own(dir), rest[0]], { detached: true, stdio: ['ignore', 'ignore', 'inherit'] }).unref();
     else if (what === 'watch') await watch(own(dir), rest[0]);
+    else if (what === 'read') readExport(own(dir), rest[0]);
     else if (what === 'soul') await soul(dir, ...rest);
-    else throw new Error('usage: copy.mjs clean|guard|soul <folder> ...');
+    else throw new Error('usage: copy.mjs clean|guard|read|soul <folder> ...');
   } catch (e) { console.error(`copy: ${e.message}`); process.exitCode = 1; }
 }

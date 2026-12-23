@@ -5282,10 +5282,10 @@ fn goes_on_run(
     kept: bool,
 ) -> (BTreeMap<String, Vec<(String, Vec<u8>)>>, u64, u64) {
     use replica::effects::TimerRec;
-    let d = scratch(&format!(
-        "goes-on-{parts}-{restart:?}-{}-{kept}",
-        START_ANEW.get()
-    ));
+    // A folder of its own each time: tests that run at once ask for the same run.
+    static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let run = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let d = scratch(&format!("goes-on-{run}"));
     let store = directoryd::directory::store::Memory::default();
     let words = Arc::new(
         Store::open_dir(
