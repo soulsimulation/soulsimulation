@@ -315,7 +315,7 @@ fn conduct(args: &[String]) -> R<()> {
     for r in &restored {
         println!("  {}: {} files, {} bytes", r.name, r.files, r.bytes);
     }
-    let left = unlisted(&b, &checked_in()?);
+    let left = unlisted(&b, &checked_in()?)?;
     println!(
         "  files no line covers: {}",
         if left.is_empty() {

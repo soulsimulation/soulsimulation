@@ -93,7 +93,7 @@ fn a4_every_store_on_a_machine_is_listed() {
     let list = checked_in().expect("the list reads");
     assert!(list.iter().any(|e| e.copy == Copy::TextStore));
     assert_eq!(
-        unlisted(&root, &list),
+        unlisted(&root, &list).unwrap(),
         Vec::<String>::new(),
         "every store has a line in stores.json"
     );
@@ -109,7 +109,7 @@ fn a4_an_unlisted_store_fails() {
     std::fs::write(root.join("worlds").join("w1").join("notes"), b"x").expect("planted");
     let list = checked_in().expect("the list reads");
     assert_eq!(
-        unlisted(&root, &list),
+        unlisted(&root, &list).unwrap(),
         vec![
             "directory/bookmarks.sqlite".to_owned(),
             "worlds/w1/notes".to_owned()
@@ -183,7 +183,7 @@ fn w3b_placed_identity_and_private_authority_recovery_stores_are_covered() {
         )
         .unwrap();
     }
-    assert!(unlisted(&root, &checked_in().unwrap()).is_empty());
+    assert!(unlisted(&root, &checked_in().unwrap()).unwrap().is_empty());
     let held = folder
         .get(&directoryd::worlds::create::NameRecord::key("created"))
         .unwrap()
@@ -328,4 +328,56 @@ fn i7797_a_worlds_facts_and_world_json_ship_and_a_reseeds_come_back() {
         br#"{"name":"w1"}"#
     );
     let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_folder_that_cannot_be_read_is_a_failure_and_never_an_empty_one() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = scratch("unreadable");
+    let world = root.join("worlds/w1");
+    for (f, text) in [
+        ("uploads/kept", "a picture"),
+        ("uploads/held/model", "a held model"),
+        ("log.text/text", "words"),
+        ("log.text/removed", ""),
+        ("log.text/uploads/1", "a picture in words"),
+        ("boot", "a boot"),
+        ("entries/bench.json", "a bench"),
+        ("library/sign.json", "a sign"),
+    ] {
+        std::fs::create_dir_all(world.join(f).parent().unwrap()).unwrap();
+        std::fs::write(world.join(f), text).unwrap();
+    }
+    let stores = backup::world_stores("w1").unwrap();
+    let copy = |name: &str| {
+        let e = stores.iter().find(|e| e.name == name).unwrap();
+        backup::copy(&root, e, &Default::default(), &root.join("staging"))
+    };
+    let mode = |at: &Path, mode: u32| {
+        std::fs::set_permissions(at, std::fs::Permissions::from_mode(mode)).unwrap()
+    };
+    for (name, folder, files) in [
+        ("uploads", "uploads/held", 2),
+        ("text", "log.text/uploads", 3),
+        ("support", "entries", 3),
+    ] {
+        let whole = copy(name).unwrap().expect("there");
+        assert_eq!(whole.len(), files, "{name}");
+        let at = world.join(folder);
+        mode(&at, 0);
+        assert!(std::fs::read_dir(&at).is_err(), "planted (not as root)");
+        let e = copy(name).expect_err("no copy without what could not be read");
+        assert!(e.name == "io" && e.detail.contains(folder), "{e:?}");
+        mode(&at, 0o755);
+        assert_eq!(copy(name).unwrap().unwrap(), whole, "{name}: whole again");
+        // One that is not there is empty.
+        std::fs::remove_dir_all(&at).unwrap();
+        assert_eq!(copy(name).unwrap().unwrap().len(), files - 1, "{name}");
+    }
+    // The store's own folder: not there is no store yet; one that does not answer is a failure.
+    std::fs::remove_dir_all(world.join("uploads")).unwrap();
+    assert_eq!(copy("uploads").unwrap(), None);
+    std::os::unix::fs::symlink(world.join("uploads"), world.join("uploads")).unwrap();
+    assert_eq!(copy("uploads").unwrap_err().name, "io");
+    let _ = std::fs::remove_dir_all(&root);
 }

@@ -25,7 +25,9 @@ Each has one owning program; the list says how each is copied.
 The log and its checkpoints are listed too, as `o3`: O3 ships them. A task that adds a store adds a line;
 `cargo test -p backup` makes a data folder with every program's own open calls and fails on any file no line covers.
 
-**The copy.** SQLite's online backup, never a file copy. Each copy is sealed (AES-256-GCM, the object's key bound
+**The copy.** SQLite's online backup, never a file copy. A folder is listed before and after its files are read,
+and read again when it changed meanwhile; one that cannot be read is a failure of that store, never an empty folder, and
+nothing is sent. Each copy is sealed (AES-256-GCM, the object's key bound
 in) under a key derived from the recovery passphrase, and put at `store/<name>` (a world's at
 `store/worlds/<world>/<name>`) in the world's bucket, beside O3's `part/` pieces. The bucket holds the newest copy of
 each store. The shape is today's offsite target's: an S3-compatible bucket and its key pair
