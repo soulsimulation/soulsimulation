@@ -692,13 +692,15 @@ for (const name of words('DRILL')) test(`drill: a world made from ${name} comes 
 
     /** The machine lost: the world's folder is gone from it, and kept aside only to compare with. */
     const lost = (m) => { m.lost = join(m.d, 'lost'); renameSync(m.dir, m.lost); m.own = support(m.lost); };
-    /** The restored world is the lost one, and lives: `program` starts it as a drill copy and the Soul walks as before. */
-    const same = async (m, back, what, program = here, own = m.own) => {
+    /** The restored world is the lost one, and lives: `program` starts it as a drill copy and the Soul walks as before. A
+     *  fork made again from its template (`forked`) has the two files each start writes only once it has started. */
+    const same = async (m, back, what, program = here, own = m.own, forked = false) => {
       assert.equal(back.r.status, 0, `${what}: ${back.r.stdout}${back.r.stderr}`);
-      const is = support(back.to);
-      assert.deepEqual([...new Set([...Object.keys(is), ...Object.keys(own)])].filter((f) => is[f] !== own[f]), [], `${what}: its facts, world.json and support, byte for byte`);
+      const differ = (is, but = []) => [...new Set([...Object.keys(is), ...Object.keys(own)])].filter((f) => is[f] !== own[f] && !but.includes(f));
+      assert.deepEqual(differ(support(back.to), forked ? ['facts.courses', 'world.kinds'] : []), [], `${what}: its facts, world.json and support, byte for byte`);
       const state = await rust('drill_the_restored_state_is_the_lost_one', { DRILL_LOST: m.lost, DRILL_WORLD: back.to, DRILL_RECORDS: m.walk.records });
       const { rest } = await serving(program, back.to, null, walking(points, 1));
+      if (forked) assert.deepEqual(differ(support(back.to)), [], `${what}: all of them byte for byte once it has started`);
       const off = rest.map((p, i) => Math.max(...p.map((v, k) => Math.abs(v - m.walk.rest[i][k]))) / 1000);
       assert.ok(Math.max(...off) <= 50, `${what}: at rest ${off.map((v) => v.toFixed(1)).join(', ')} mm from where it was`);
       step(`${what}: ${Object.keys(own).length} files, ${state.match(/^records .*$/m)[0]}; walked again, at rest within ${Math.max(...off).toFixed(1)} mm`);
@@ -730,13 +732,16 @@ for (const name of words('DRILL')) test(`drill: a world made from ${name} comes 
       assert.doesNotMatch(no.r.stdout, /restored to/);
       assert.deepEqual(no.left, [], 'nothing is left');
       step(`C: never started here, no template: refused: ${no.r.stderr.trim().split('\n').at(-1)}`);
-      await same(c, back(c, 'kept', was.catalogue, old), `C: with the template of ${release}`, old);
+      await same(c, back(c, 'kept', was.catalogue, old), `C: with the template of ${release}`, old, c.own, true);
       rmSync(c.d, { recursive: true });
 
       const now = Date.now();
       writeFileSync(join(ship.root, 'health', `${ship.instance}.log`), `${now - 60_000} start\n${now - 50_000} ready\n${now - 40_000} asleep\n`);
       const r = sh(join(BIN, 'ops'), ['support-ship'], { env: ship.env });
-      assert.equal(r.status, 0, `support-ship: ${r.stdout}${r.stderr}`);
+      // Its log may end a few records after the last piece that was shipped, as after any hard stop: that is said, with exit 1.
+      assert.equal(r.status, /^log-missing /m.test(r.stdout) ? 1 : 0, `support-ship: ${r.stdout}${r.stderr}`);
+      assert.match(r.stdout, /^shipped \S+: support, /m);
+      assert.doesNotMatch(r.stdout, /^(missing|unread|replaced) /m);
       lost(ship);
       const s = back(ship, 'shipped');
       assert.match(s.r.stdout, OWN);
