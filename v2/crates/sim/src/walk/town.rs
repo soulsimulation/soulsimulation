@@ -802,7 +802,9 @@ impl Rebuilt {
         bases: &[crate::controller::BuildBasis],
         ground: Id,
     ) -> Result<Vec<crate::controller::PreparedRebind>, Refusal> {
-        let (surfaces, rebinds) = self.prepare_rebind_surfaces(bases, ground)?;
+        let (surfaces, rebinds) = self
+            .prepare_rebind_surfaces(bases, ground)
+            .map_err(NotPlaced::refusal)?;
         drop(surfaces);
         Ok(rebinds)
     }
@@ -926,12 +928,10 @@ impl From<Refusal> for NotPlaced {
     }
 }
 
-impl From<NotPlaced> for Refusal {
-    fn from(r: NotPlaced) -> Self {
-        Refusal {
-            name: r.name,
-            detail: r.detail,
-        }
+impl NotPlaced {
+    /// What who asked is told.
+    pub fn refusal(self) -> Refusal {
+        refusal(self.name, self.detail)
     }
 }
 

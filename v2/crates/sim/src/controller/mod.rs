@@ -1076,6 +1076,8 @@ impl Controller {
             lands_dry: match (&s.glide, &s.track) {
                 (Some((g, from)), _) => match g.land {
                     Some(node) => Some((node, g.to)),
+                    // Held where it is, it is on its way nowhere.
+                    None if g.to == *from => None,
                     None => left(*from),
                 },
                 (None, Some(t)) if t.link.is_none() => s.out_to.filter(|&o| {
