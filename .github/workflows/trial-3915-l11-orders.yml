@@ -40,7 +40,7 @@ jobs:
           grep -vE '^\s*(Compiling|Checking|Downloading|Downloaded)' ../clippy.txt | tail -400
           if [ $c != 0 ]; then echo "EXITS kinds=$k arch=$h clippy=$c, nothing else was run"; exit 1; fi
           cargo test -p worldd --test acts --locked --no-fail-fast -- --nocapture 3915 tied_by_an_act ask_first 2>&1 | grep -E '^error|panicked at|left:|right:|#3915|^test .*(ok|FAILED)$' | cut -c1-600 | tail -40; m=${PIPESTATUS[0]}
-          cargo test -p sim --lib --locked --no-fail-fast 3915 2>&1 | grep -E '^error|panicked at|left:|right:|#3915|^test .*(ok|FAILED)$' | cut -c1-600 | tail -40; n=${PIPESTATUS[0]}
+          cargo test -p sim --lib --locked --no-fail-fast -- 3915 4187 2>&1 | grep -E '^error|panicked at|left:|right:|#3915|^test .*(ok|FAILED)$' | cut -c1-600 | tail -40; n=${PIPESTATUS[0]}
           if [ $m$n != 00 ]; then echo "EXITS kinds=$k arch=$h clippy=$c mine=$m$n, nothing else was run"; exit 1; fi
           cargo test -p worldd --lib --locked --no-fail-fast 2>&1 | grep -E -A2 '^test .*FAILED|panicked at|^error|test result|failures:|#3915|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-900 | tail -80; w=${PIPESTATUS[0]}
           cargo test -p worldd --test sit_by_kind --test subscription --test sync --test own_entries_view --test closed_held_admission --test walk_to_moved_thing --test setdown --locked --no-fail-fast 2>&1 | grep -E -A2 '^test .*FAILED|panicked at|^error|test result|failures:|#3915|left:|right:' | grep -vE '^--$|^note:|RUST_BACKTRACE|\.\.\. ok$|unit.rs:132' | cut -c1-900 | tail -80; u=${PIPESTATUS[0]}
@@ -50,7 +50,7 @@ jobs:
           python3 - <<'X'
           def once(p, a, b):
               s = open(p).read(); assert s.count(a) == 1, (p, s.count(a)); open(p, 'w').write(s.replace(a, b))
-          once('crates/sim/src/forms/mod.rs', '        w.reach.out_of_sight(&self.out, fr.body, &noted.named)\n', '        let _ = &w.reach;\n        None\n')
+          once('crates/sim/src/forms/mod.rs', '        w.reach.out_of_sight(&self.out, body, &noted.named)\n', '        let _ = &w.reach;\n        None\n')
           once('crates/worldd/src/closed.rs', '        self.hidden_from_soul(tree, id, soul_of(tree, body))\n', '        self.hides_from(tree, id, body)\n')
           X
           x=$?
