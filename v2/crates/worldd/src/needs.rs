@@ -541,6 +541,47 @@ pub fn landing(
     decide(world, body, node, &e, form, args, now).map_err(|r| changed(r, "before you were done"))
 }
 
+/// Why form `form` may not move the thing's count `field` by `by` now (#9940), as an unmet need of it: the room for the
+/// move, in the words of any other need and with the act that makes it. `None` when there is room, or no such limit.
+#[allow(clippy::too_many_arguments)]
+pub fn past_limit(
+    tree: &Tree,
+    bodies: Option<&Bodies>,
+    kinds: &Value,
+    out: &[Effect],
+    body: Id,
+    node: Id,
+    (entry, form, args): (&Value, &str, &Args),
+    (field, by): (u64, i64),
+    now: Micros,
+) -> Option<Told> {
+    let numbered = |d: &Value| d.get("n") == Some(&Value::Int(i128::from(field)));
+    let state = entry.get("state")?.obj()?;
+    let (name, def) = state.iter().find(|(_, d)| numbered(d))?;
+    let limit = |k: &str| match def.get(k) {
+        Some(Value::Int(v)) => Some(*v),
+        _ => None,
+    };
+    let (word, bound) = match by > 0 {
+        true => ("at_most", limit("max")?),
+        false => ("at_least", limit("min").unwrap_or(0)),
+    };
+    let need = Value::object([
+        ("need", Value::s("state")),
+        ("field", Value::s(name)),
+        (word, Value::Int(bound - i128::from(by))),
+    ]);
+    let mut e = entry.clone();
+    if let Value::Obj(o) = &mut e
+        && let Some((_, Value::Obj(fs))) = o.iter_mut().find(|(k, _)| k == "forms")
+        && let Some((_, Value::Obj(f))) = fs.iter_mut().find(|(k, _)| k == form)
+    {
+        f.retain(|(k, _)| k != "needs");
+        f.push(("needs".to_owned(), Value::Arr(vec![need])));
+    }
+    check(tree, bodies, kinds, out, body, node, &e, form, args, now).err()
+}
+
 /// `entry` with only the needs of `form` that read `node`'s own fields and links ([`OF_THE_THING`]), or that a place of
 /// it is free which `asked` holds, by its slot.
 fn of_the_thing(
@@ -2192,8 +2233,9 @@ fn words(
 /// `at_least` or over its `at_most`; the fix is a form of this thing with nothing more to give (no argument, no other
 /// thing, nobody else's); and of that form's effects exactly one touches the field, a `set` of its own by a fixed whole
 /// step that way. The times are the distance over the step, rounded up. None for one time, and wherever any of this
-/// is not said (a value set outright, a rate, an amount moved between things, a field an argument names): then the
-/// words name the act alone, as before. The words before it already say what the count must reach, so one who finds
+/// is not said (a value set outright, a rate, an amount moved between things, a field an argument names), and where the
+/// act by its own effect ends what it needs, so it can't be done again at once (a score that passes the turn, #9480):
+/// then the words name the act alone, as before. The words before it already say what the count must reach, so one who finds
 /// it changed by another knows what is left.
 fn times(entry: &Value, need: Option<&Value>, reason: &str, verdict: &Value) -> Option<i128> {
     let (d, fix) = (verdict.get("detail")?, verdict.get("fix")?);
@@ -2219,6 +2261,28 @@ fn times(entry: &Value, need: Option<&Value>, reason: &str, verdict: &Value) -> 
     let f = entry.get("forms")?.get(form)?;
     // A form answered by code (its `hatch`) writes what its effects do not show: the entry vouches for no number.
     if f.get("hatch").is_some() {
+        return None;
+    }
+    // Whether one of its own sets leaves a field of this thing as a need of its own says it must not be.
+    let list = |k: &str| f.get(k).and_then(Value::arr).unwrap_or(&[]);
+    let own = |x: &Value| ["of", "link"].iter().all(|k| x.get(k).is_none());
+    let ends_itself = list("effects").iter().any(|e| {
+        let (Some("set"), Some(to), Some(at)) = (
+            e.get("change").and_then(Value::str),
+            e.get("to"),
+            e.get("field").and_then(Value::str),
+        ) else {
+            return false;
+        };
+        let bars = |n: &Value| {
+            n.get("need").and_then(Value::str) == Some("state")
+                && n.get("field").and_then(Value::str) == Some(at)
+                && own(n)
+                && (n.get("is").is_some_and(|is| is != to) || n.get("not") == Some(to))
+        };
+        own(e) && list("needs").iter().any(bars)
+    });
+    if ends_itself {
         return None;
     }
     // Every effect that may touch the field: one whose field is this one or is not a plain name, and any transfer.
@@ -3144,6 +3208,7 @@ mod tests {
                 include_str!("../../../../content/kinds/games/card_table.json"),
                 include_str!("../../../../content/kinds/play/petanque_piste.json"),
                 include_str!("../../../../content/kinds/gathering/lecture.json"),
+                include_str!("../../../../content/kinds/kitchen/bread_loaf.json"),
                 include_str!("../../../../content/kinds/kitchen/pot.json"),
                 include_str!("../../../../content/kinds/land/sand_garden.json"),
                 include_str!("../../../../content/kinds/music/guitar.json"),
@@ -3347,6 +3412,20 @@ mod tests {
             "hatch": "mason", "effects": [{"change": "set", "field": "courses", "by": 1}]}}}"#,
         );
         assert_eq!(of(&hatched, &up), None, "code answers it");
+        // #9480: an act that by its own effect ends what it needs is not done twice in a row (each laid course hands
+        // the trowel on); one that sets another field, or this one as it needs it, still is.
+        let passes = |need: &str, to: &str| {
+            p(&format!(
+                r#"{{"state": {{"courses": {{"type": "int"}}, "trowel": {{"type": "enum"}}}}, "forms": {{"lay": {{
+                "who": "anyone", "starts": "act", "needs": [{{"need": "state", "field": "trowel", {need}}}],
+                "effects": [{}, {{"change": "set", "field": "trowel", "to": "{to}"}}]}}}}}}"#,
+                step(1)
+            ))
+        };
+        assert_eq!(of(&passes(r#""is": "mine""#, "theirs"), &up), None);
+        assert_eq!(of(&passes(r#""not": "theirs""#, "theirs"), &up), None);
+        assert_eq!(of(&passes(r#""is": "mine""#, "mine"), &up), Some(4));
+        assert_eq!(of(&passes(r#""not": "theirs""#, "mine"), &up), Some(4));
         // On a need read through a link the count is another thing's: not said.
         let through = p(r#"{"need": "state", "link": "site", "field": "courses"}"#);
         let e = entry(&step(1), "int");

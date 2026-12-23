@@ -36,6 +36,10 @@
 // or its tasks + TASKS_PER_WORLD over its task cap. The two share no code (one is Rust, one runs off the machine), so
 // both tests use the same table and each names the other.
 //
+// The table the worlds are reached by, judged here from the look's `routes` (routesFile()), each a state: `routes` when the
+// file cannot be read or has a row no reader can use; `routes lock` when a writer's lock is ROUTES_LOCK_MS old. A writer holds
+// it for a moment, and the next one takes over from one that surely died, so an old lock is one nobody may take by itself.
+//
 // A world's copies off the machine (#9769), judged here from the look's `kept` (copies()), each a state: `backup` when its
 // backup, its log, its history or its public stream's copy has been behind, its store has given no answer, or its backup
 // has not looked at its stores, for KEPT_MS (15 min); only the last does not heal by itself. Each reason has its own time: the world's own count, and only where it gives none (a start that waits for its
@@ -50,6 +54,11 @@
 // A world whose log had lost records its newest checkpoint holds (#9916): with a store it is not started, and the check of the
 // world itself says `held` with the reason; without one it goes on from its checkpoint, and that is an event, said once
 // (lostLogs()). A public sink says of the event what it says of the copies above.
+//
+// `words` (#9923), a state, from the look's `words_aside`: the gateway set files of kept words aside at its start. It says
+// how many Souls' words that is, whether the world is awake or asleep, once and again when the number is twice the one
+// told or more, and is over when a look finds none: a file is taken back once it can be read, or goes with its words, and
+// the watcher cannot tell which. A folder that is there and cannot be opened is told in words of its own (`closed`).
 //
 // The day (#6527): `late ticks` (a state) when a world's ticks on time (tickShare(), from the look's `ticks` counters,
 // the difference between two runs) are under ON_TIME (99 %) on two runs in a row; a run whose counters fell (a
@@ -101,6 +110,7 @@ export const DISK_PCT = 10;
 export const DEGRADED_MS = 15 * 60_000;
 /** #9769: how long a world's copies off the machine may be behind before it is trouble. */
 export const KEPT_MS = 15 * 60_000;
+export const ROUTES_LOCK_MS = 3 * 60_000;  // a writer holds it for a moment; the next one waits 5 s
 const SHIPPED_MS = 60_000;   // a log whose oldest record waits no longer than this is shipped: a piece is at most 10 s old when it is sent
 export const NEW_WORLD_GB = 1;      // the directory's DIRECTORYD_FIT_NEW_BYTES default (#5491)
 export const RESERVE_GB = 2;        // its DIRECTORYD_FIT_RESERVE_BYTES default
@@ -170,6 +180,11 @@ function checksOf(inst, body, { memoryPct = MEMORY_PCT, diskPct = DISK_PCT, newW
   if (d?.total_bytes > 0) {
     const pct = (100 * d.free_bytes) / d.total_bytes;
     out[`disk on ${inst.name}`] = pct < diskPct ? `disk: ${Math.round(pct)} % free (${gb(d.free_bytes)} of ${gb(d.total_bytes)} GB), alert under ${diskPct} %` : null;
+  }
+  const r = body.routes;
+  if (r) {
+    out[`routes on ${inst.name}`] = r.file ? `routes: the table the worlds are reached by is ${r.file}` : r.bad_rows > 0 ? `routes: ${r.bad_rows} row${r.bad_rows === 1 ? '' : 's'} of the table cannot be used` : null;
+    out[`routes lock on ${inst.name}`] = r.lock?.age_ms >= ROUTES_LOCK_MS ? `routes lock: held for ${span(r.lock.age_ms)}: no world can be made, archived or restored` : null;
   }
   const n = room(body, { newWorldGb, reserveGb });
   if (n != null) out[`full on ${inst.name}`] = n < 1 ? 'full: no room for one more world (new worlds are refused)' : null;
@@ -315,19 +330,23 @@ export function transitions(prev, seen, instances, now) {
   const checks = { ...prev }, down = [], up = [];
   const reachable = (inst) => seen[`instance ${inst}`]?.every((v) => v === null);
   const held = (v) => typeof v === 'string' && v.startsWith('held: ');
+  // #9923: twice as many Souls' words as were told, or the other of the two things it can say.
+  const words = (v) => Number(/^kept words of (\d+) /.exec(v)?.[1] ?? NaN);
+  const more = (name, v) => name.startsWith('words ') && v !== checks[name].reason && !(words(v) < 2 * words(checks[name].reason));
   for (const [name, vals] of Object.entries(seen)) {
-    if (vals.every((v) => typeof v === 'string') && (!checks[name] || (vals.every(held) && !held(checks[name].reason)))) {
-      checks[name] = { since: now, reason: vals[LOOKS - 1] };
-      down.push({ name, line: `- ${name}: ${vals[LOOKS - 1]}${/^(late ticks|backups?|claims?|archives?) /.test(name) ? '' : ` (${LOOKS} looks over ${(GAP_MS * (LOOKS - 1)) / 1000} s)`}` });
+    if (vals.every((v) => typeof v === 'string') && (!checks[name] || (vals.every(held) && !held(checks[name].reason)) || more(name, vals[LOOKS - 1]))) {
+      checks[name] = { since: name.startsWith('words ') ? checks[name]?.since ?? now : now, reason: vals[LOOKS - 1] };
+      down.push({ name, line: `- ${name}: ${vals[LOOKS - 1]}${/^(late ticks|words|backups?|claims?|archives?) /.test(name) ? '' : ` (${LOOKS} looks over ${(GAP_MS * (LOOKS - 1)) / 1000} s)`}` });
     } else if (vals.every((v) => v === null) && checks[name]) {
-      up.push({ name, line: `- ${name} (down since ${stamp(checks[name].since)}, ${Math.round((now - checks[name].since) / 60_000)} min)` });
+      const none = name.startsWith('words ') ? ': no file stands aside any more, each taken back or let go' : '';
+      up.push({ name, line: `- ${name}${none} (down since ${stamp(checks[name].since)}, ${Math.round((now - checks[name].since) / 60_000)} min)` });
       delete checks[name];
     }
   }
   // A world, memory or machine check that was down and is on no look of a reachable instance (moved, removed, a world's
   // gateway once the world stops) is no longer watched.
   for (const name of Object.keys(checks)) {
-    const m = /^(?:(?:restarts of |late ticks of |stream of |backup of |backup setting of |claim of |archive of )?world .+|memory|service .+|disk|full|backups|backup settings|claims|archives) on (.+)$/.exec(name);
+    const m = /^(?:(?:restarts of |late ticks of |words of |stream of |backup of |backup setting of |claim of |archive of )?world .+|memory|service .+|disk|full|routes|routes lock|backups|backup settings|claims|archives) on (.+)$/.exec(name);
     if (m && !seen[name] && instances.includes(m[1]) && reachable(m[1])) {
       up.push({ name, gone: true, line: `- ${name} (no longer on the machine)` });
       delete checks[name];
@@ -559,6 +578,9 @@ export async function run(instances, state, send, { now = Date.now, dailyHour = 
   const degraded = {};
   for (const [name, body] of Object.entries(bodies)) {
     for (const w of body.worlds) {
+      // #9923: with no folder, or a look of before, nothing is known: what was told stays.
+      const n = w.words_aside;
+      seen[`words of world ${w.world} on ${name}`] = Array(LOOKS).fill(n === 'closed' ? 'the folder of its kept words cannot be opened' : Number.isFinite(n) ? (n ? `kept words of ${n} Soul${n === 1 ? '' : 's'} cannot be read yet` : null) : undefined);
       if (!w.stream) continue;
       const key = `stream of world ${w.world} on ${name}`;
       let v = null;

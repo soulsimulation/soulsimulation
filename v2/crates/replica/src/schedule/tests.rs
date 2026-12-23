@@ -330,6 +330,48 @@ fn a1_the_three_readings_from_the_copy_with_no_request() {
     );
 }
 
+/// #9876: hours at the value an undo of the first ones leaves (0) are none, as a field that is not there; an empty list
+/// is a place always closed; any other value is malformed.
+#[test]
+fn i9876_hours_undone_are_no_hours_and_an_empty_list_is_always_closed() {
+    let mut r = copy();
+    let header = r.header().hash().to_bytes();
+    let mut read = |to: Value| {
+        let e = Effect {
+            envelope: Envelope {
+                sequence: r.version(),
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: Audience::Everyone,
+                node: ee(SHOP),
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change: Change::Set {
+                    node: ee(SHOP),
+                    field: F_HOURS,
+                    to,
+                    by: None,
+                },
+                rest: BTreeMap::new(),
+            }]),
+            events: None,
+            rest: BTreeMap::new(),
+        };
+        let part = Value::Map(BTreeMap::from([
+            (1, Value::Bytes(header.clone())),
+            (2, Value::Array(vec![e.to_value()])),
+        ]));
+        r.apply(&Part::read(&encode(&part).unwrap()).unwrap())
+            .unwrap();
+        hours(&r, ee(SHOP), now(), now() + DAY_US).map_err(|e| e.name)
+    };
+    let none = crate::edit::claims::neutral(F_HOURS).unwrap();
+    assert_eq!(read(none), Err("schedule-missing"));
+    assert_eq!(read(Value::Array(Vec::new())), Ok(Vec::new()));
+    assert_eq!(read(Value::Uint(1)), Err("schedule-malformed"));
+}
+
 #[test]
 fn a3_four_kinds_of_order_and_no_intent_with_a_start_time_or_a_condition() {
     // The kinds of order the engine carries out, found from one intent of each kind (T10's fixtures): an order's

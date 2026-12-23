@@ -21,6 +21,8 @@ pub const HEAD_LEN: usize = 12;
 pub const MAX_RECORD: usize = 64 << 20;
 const MAGIC: &[u8; 8] = b"souls-lg";
 const VERSION: u32 = 1;
+/// The format of a log's header and records' heads, as `worldd schemas` names it to a rollback's check (#9726).
+pub const FORMAT: u64 = VERSION as u64;
 
 const fn crc_table() -> [u32; 256] {
     let mut t = [0u32; 256];
