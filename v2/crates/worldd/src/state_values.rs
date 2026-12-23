@@ -41,25 +41,22 @@ struct Entries<'a> {
 }
 
 impl Entries<'_> {
-    /// `judge` on the entry of a thing of `kind` that borrows `borrows`.
+    /// `judge` on the entry of a thing of `kind` that borrows `borrows`, found as the acts find it: the library's of the
+    /// name it borrows, else of its kind's; with none there, its kind's own, a creator's.
     fn on<T>(
         &mut self,
         kind: &str,
         borrows: Option<&str>,
         judge: impl FnOnce(&Json) -> Option<T>,
     ) -> Option<T> {
-        if let Some(entry) = borrows.and_then(|b| self.boot.get(plain(b))) {
+        if let Some(entry) = self.boot.get(plain(borrows.unwrap_or(kind))) {
             return judge(entry);
         }
-        let name = borrows.unwrap_or(kind);
-        if !self.own.contains_key(name) {
-            let found = defined::defined_named(self.tree, name);
-            self.own.insert(name.to_owned(), found);
+        if !self.own.contains_key(kind) {
+            let found = defined::defined_named(self.tree, kind);
+            self.own.insert(kind.to_owned(), found);
         }
-        match &self.own[name] {
-            Some(own) => judge(&own.entry),
-            None => judge(self.boot.get(plain(name))?),
-        }
+        judge(&self.own[kind].as_ref()?.entry)
     }
 }
 
