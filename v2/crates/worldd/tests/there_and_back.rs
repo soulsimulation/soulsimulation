@@ -2283,46 +2283,74 @@ fn worlds_of_the_release_before() {
 
 /// The words the world keeps, damaged on its disk while the earlier build runs: whichever way the switch ends, the
 /// world serves and is one of the two builds whole.
-#[test]
-#[ignore = "needs two builds: v2/tools/ops/tests/there-and-back.sh"]
-fn a_world_with_a_damaged_word() {
+/// What was said in a world, and the file that keeps it.
+struct Words {
+    file: PathBuf,
+    said: Vec<String>,
+}
+
+impl Words {
+    /// Where a thing said lies in the file.
+    fn lies(&self, said: &str) -> Option<usize> {
+        let (all, said) = (std::fs::read(&self.file).unwrap_or_default(), format!("said {said}"));
+        all.windows(said.len()).position(|w| w == said.as_bytes())
+    }
+
+    fn gone(&self) -> Vec<String> {
+        self.said.iter().filter(|w| self.lies(w).is_none()).cloned().collect()
+    }
+}
+
+/// A world on the earlier build in which four things were said, the first record of their file then damaged: its
+/// length runs past the file's end, with whole records after it. The first record's own words are not counted.
+fn with_a_damaged_word(tag: &str) -> (Place, Words) {
     use std::os::unix::fs::FileExt;
-    let library = library("t");
-    let mut p = Place::new("t", &library, &chests_and_bowls(), 2, &[]);
-    let (old, new) = (p.old.clone(), p.new.clone());
-    println!("SCENE t");
-    p.answers("0 old", &old);
-    let mut words: Vec<String> = ["a", "b", "c", "d"].map(|n| format!("0 old {n}")).into();
-    for w in &words {
+    let library = library(tag);
+    let mut p = Place::new(tag, &library, &chests_and_bowls(), 2, &[]);
+    let old = p.old.clone();
+    println!("SCENE {tag}");
+    let stage = format!("{tag} 0 old");
+    p.answers(&stage, &old);
+    let said: Vec<String> = ["a", "b", "c", "d"].map(|n| format!("{stage} {n}")).into();
+    for w in &said {
         p.walk_and_talk(w, 1, TALK);
     }
     std::thread::sleep(Duration::from_secs(2));
-    let file = p.w.dir.join("log.text/text");
-    // Where each thing said lies in the file.
-    let lies = |said: &str| {
-        let (all, said) = (std::fs::read(&file).unwrap_or_default(), format!("said {said}"));
-        all.windows(said.len()).position(|w| w == said.as_bytes())
-    };
-    let head = std::fs::read(&file).unwrap();
+    let mut words = Words { file: p.w.dir.join("log.text/text"), said };
+    let head = std::fs::read(&words.file).unwrap();
     let first = 8 + u32::from_le_bytes(head[..4].try_into().unwrap()) as usize;
-    let had: Vec<_> = words.iter().map(|w| lies(w)).collect();
-    // What the damaged record itself says may be lost, nothing else.
-    words.retain(|w| lies(w).is_some_and(|at| at >= first));
+    let had: Vec<_> = words.said.iter().map(|w| words.lies(w)).collect();
+    let after: Vec<String> =
+        words.said.iter().filter(|w| words.lies(w).is_some_and(|at| at >= first)).cloned().collect();
     p.ask(
-        "0 old: all that was said is in the words' file, whole records after the first",
-        had.iter().all(Option::is_some) && words.len() >= 3,
+        &format!("{stage}: all that was said is in the words' file, whole records after the first"),
+        had.iter().all(Option::is_some) && after.len() >= 3,
         (first, &had),
     );
-    let gone = |words: &[String]| -> Vec<String> {
-        words.iter().filter(|w| lies(w).is_none()).cloned().collect()
-    };
-    // The first record's length: it now runs past the file's end, with whole records after it.
-    let f = std::fs::OpenOptions::new().read(true).write(true).open(&file).unwrap();
+    words.said = after;
+    let f = std::fs::OpenOptions::new().read(true).write(true).open(&words.file).unwrap();
     let mut b = [0u8; 1];
     f.read_exact_at(&mut b, 1).unwrap();
     f.write_all_at(&[b[0] ^ 0x40], 1).unwrap();
     f.sync_all().unwrap();
-    drop(f);
+    (p, words)
+}
+
+#[test]
+#[ignore = "needs two builds: v2/tools/ops/tests/there-and-back.sh"]
+fn a_world_with_a_damaged_word() {
+    // Without any switch: what the earlier build itself loses as it starts again on the same damage.
+    let (mut p, words) = with_a_damaged_word("t2");
+    let old = p.old.clone();
+    let before = p.seen_still();
+    let ok = p.switched(Place::restart);
+    p.arrived("t2 1 old, started again", &old, ok, &before, &[]);
+    let alone = words.gone().len();
+    println!("SEEN t2: the earlier build started again, no switch: {alone} of {} things said are gone", words.said.len());
+    p.done();
+
+    let (mut p, mut words) = with_a_damaged_word("t");
+    let (old, new) = (p.old.clone(), p.new.clone());
     let before = p.seen_still();
     let mut said = String::new();
     p.switched(|p| {
@@ -2332,24 +2360,32 @@ fn a_world_with_a_damaged_word() {
     let kept = said.lines().any(|l| l == "Kept");
     let went_back = said.lines().any(|l| l.starts_with("RolledBack"));
     println!("SEEN the switch ended: kept {kept}, taken back by itself {went_back}");
-    p.ask("1: the switch is kept, or taken back by itself", kept || went_back, said.lines().last());
-    p.answers("1", if kept { &new } else { &old });
-    p.compare("1", &before, &[]);
-    p.walk_and_talk("1", 1, TALK);
-    words.push("1".into());
-    let lost = gone(&words);
-    p.ask("1: nothing said is gone but the damaged one", lost.is_empty(), (&lost, words.len()));
+    p.ask("t 1: the switch is kept, or taken back by itself", kept || went_back, said.lines().last());
+    p.answers("t 1", if kept { &new } else { &old });
+    p.compare("t 1", &before, &[]);
+    let lost = words.gone();
+    p.ask("t 1: nothing said is gone but the damaged one", lost.is_empty(), (&lost, words.said.len()));
+    let no_more = "no more is gone than the earlier build loses by itself";
+    if !kept {
+        p.ask(&format!("t 1, taken back: {no_more}"), lost.len() <= alone, (lost.len(), alone));
+    }
+    words.said.retain(|w| !lost.contains(w));
+    p.walk_and_talk("t 1", 1, TALK);
+    words.said.push("t 1".into());
     if kept {
         let before = p.seen_still();
         let ok = p.back();
-        p.arrived("2 old", &old, ok, &before, &[]);
-        p.walk_and_talk("2 old", 1, TALK);
-        words.push("2 old".into());
-        let lost = gone(&words);
-        p.ask("2 old: nothing said is gone but the damaged one", lost.is_empty(), (&lost, words.len()));
-        p.once_more("2 old", &old, &[], None);
-        let lost = gone(&words);
-        p.ask("2 old, started again: nothing said is gone", lost.is_empty(), (&lost, words.len()));
+        p.arrived("t 2 old", &old, ok, &before, &[]);
+        let lost = words.gone();
+        p.ask("t 2 old: nothing said is gone", lost.is_empty(), (&lost, words.said.len()));
+        let older = lost.iter().filter(|w| *w != "t 1").count();
+        p.ask(&format!("t 2 old: {no_more}"), older <= alone, (older, alone));
+        words.said.retain(|w| !lost.contains(w));
+        p.walk_and_talk("t 2 old", 1, TALK);
+        words.said.push("t 2 old".into());
+        p.once_more("t 2 old", &old, &[], None);
+        let lost = words.gone();
+        p.ask("t 2 old, started again: nothing said is gone", lost.is_empty(), (&lost, words.said.len()));
     }
     p.done();
 }
