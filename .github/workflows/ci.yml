@@ -26,5 +26,11 @@ jobs:
           good() { echo "== $1"; shift; "$@" > /tmp/log 2>&1 && echo PASSED || { echo "NOT PASSED"; bad=1; }; say; }
           wrong() { echo "== $1"; w=$2; shift 2; git diff --stat | cat; if "$@" > /tmp/log 2>&1; then echo "DOES NOT FAIL"; bad=1; elif grep -aqE "^test .*$w.* FAILED" /tmp/log; then echo "fails, as it should"; else echo "ANOTHER FAILURE"; bad=1; fi; say; git checkout -q .; }
           good "directory" cargo test -p directoryd --locked --no-fail-fast --all-targets
+          M=crates/directoryd/src/pairing
+          T="cargo test -p directoryd --locked --lib a_waiting_client"
+          sed -i 's/Some(_) => Poll::Fault(name),/Some(_) => refused(name),/' $M/mod.rs
+          wrong "a pairing's poll refuses at a fault, as before" a_waiting_client $T
+          sed -i 's/crate::accounts::session::fault(e).ok_or(e)?;/if !e.is_empty() { return Err(e); }/' $M/account.rs
+          wrong "the account's sign-in refuses at a fault, as before" a_waiting_client $T
           good "lints" cargo clippy -p directoryd --all-targets --locked -- -D warnings
           echo "TOTAL bad $bad"; [ $bad = 0 ]
