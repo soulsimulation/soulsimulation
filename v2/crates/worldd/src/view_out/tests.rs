@@ -5712,7 +5712,10 @@ fn a_stream_set_aside_begins_anew_from_the_worlds_source() {
     // Killed after the pointer went: the chain is whole, and a start that refuses it again sets it aside whole.
     fs::remove_file(&pointer).unwrap();
     set_unread_aside(&views, &h, &key(&h), &store, Some(&spool)).unwrap();
-    assert!(!spool.exists() && aside.exists(), "the spool is kept beside itself");
+    assert!(
+        !spool.exists() && aside.exists(),
+        "the spool is kept beside itself"
+    );
     assert!(
         !store.list("").unwrap().iter().any(|k| k.ends_with("head")),
         "the store's head is gone"
@@ -5722,7 +5725,10 @@ fn a_stream_set_aside_begins_anew_from_the_worlds_source() {
     set_unread_aside(&views, &h, &key(&h), &store, Some(&spool)).unwrap();
     assert!(aside.exists());
     for f in &generations {
-        assert!(f.exists(), "{f:?} of the old generation is left where it was");
+        assert!(
+            f.exists(),
+            "{f:?} of the old generation is left where it was"
+        );
     }
 
     // The next open finds no chain and begins one from the world as built, as a new world's does.
