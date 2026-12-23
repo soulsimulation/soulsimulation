@@ -917,7 +917,7 @@ fn f2_a3_a_resend_across_a_restart_gets_the_first_receipt() {
     let now = b.now;
     let mut b = Bench::new();
     let (body, node) = b.add(&entry, Vec3::new(0, 0, 3_000_000), Vec3::ZERO);
-    b.forms = Forms::recover(&log, now);
+    b.forms = Forms::recover(&log, now, &|_| false);
     b.now = now;
     let after = b.ask(body, node, &entry, &form, limits, it);
     println!("a resend before the restart: {before:?}; after it: {after:?}");
@@ -990,7 +990,10 @@ fn a_runs_move_record_is_written_for_viewers_and_a_restart_ignores_it() {
     // A restart mid-run: the same endings, entries and runs with the record as without it.
     let now = b.now;
     let without: Vec<Effect> = log.iter().filter(|e| !is_move_record(e)).cloned().collect();
-    let (a, c) = (Forms::recover(&log, now), Forms::recover(&without, now));
+    let (a, c) = (
+        Forms::recover(&log, now, &|_| false),
+        Forms::recover(&without, now, &|_| false),
+    );
     assert_eq!(a.ended, c.ended);
     assert_eq!(a.out, c.out);
     assert_eq!((a.is_empty(), a.len()), (c.is_empty(), c.len()));
@@ -1096,7 +1099,7 @@ fn f2_a2_a3_ten_thousand_runs_with_resends_doubled_timers_and_kills_apply_each_e
                 let now = b.now;
                 b = Bench::new();
                 b.add(&entry, start, Vec3::ZERO);
-                b.forms = Forms::recover(&log, now);
+                b.forms = Forms::recover(&log, now, &|_| false);
                 b.now = now;
                 restarted = true;
             }
