@@ -4,11 +4,12 @@
 //
 // Glass takes light away, it does not cover: what comes through is what is behind, times colour ^ (way through the glass /
 // `thickness`), so a pane is deepest at a slant and everything behind it keeps its drawing. One blend cannot multiply by a
-// colour and add another, so there are two draws, and each needs one side only of the slab a pane is:
-//  - the colour, from the faces turned away from the eye: one a slab, so it is counted once. No light is worked out. The
-//    picture is blended as the screen shows it, and there a product of light is a product of shown values (both are
-//    powers, but for the ends of the tone curve), so the factor is the glass's colour to the power of 1 / 2.2.
-//  - what is mirrored, from the faces turned to the eye, by the material itself, with every light and patch it has.
+// colour and add another, so there are two draws, and each needs only the side of the slab that is turned to the eye:
+//  - the colour: one face a slab, so it is counted once. (The far face would do as well, but beside the seal the frame
+//    hides it.) No light is worked out. The picture is blended as the screen shows it, and there a product of light is a
+//    product of shown values (both are powers, but for the ends of the tone curve), so the factor is the glass's colour to
+//    the power of 1 / 2.2.
+//  - what is mirrored, from the same faces, by the material itself, with every light and patch it has.
 // The colour is drawn in two halves: panes the eye is within first of all see-through things, panes it is outside of last,
 // so a lamp in the hall is tinted by the pane in front of it and not by the pane behind it.
 // On phones there is one draw, of the faces turned to the eye: the same colour, and the mirrored light without its hue.
@@ -107,6 +108,7 @@ const LIGHT = (phone: boolean) => /* glsl */`
 	vec3 paneFall = ( reflectedLight.directDiffuse + reflectedLight.indirectDiffuse ) / max( diffuseColor.rgb, vec3( 0.02 ) );
 	vec3 paneLight = ( reflectedLight.directSpecular + reflectedLight.indirectSpecular * uGlassMirror.x ) * uPaneMore.z
 		* ( 1.0 + paneLeft * paneLeft ); // the far face mirrors as much, seen through the glass twice
+	${phone ? '' : 'paneLight *= min( 1.0, paneCos / max( 3.0 * length( fwidth( paneFlat ) ), 1e-4 ) ); // a fold too tight to see is no white line'}
 	paneLight += paneFall * paneLeft * uPaneMore.y;
 	${phone ? '' : 'paneLight = mix( paneLight, paneFall * uPaneDust.rgb * ( vPane.w > 0.0 ? vec3( 1.0 ) : paneLeft * 0.6 ), paneDusty );'}
 	float paneBright = max( paneLight.r, max( paneLight.g, paneLight.b ) );
@@ -187,8 +189,8 @@ varying vec3 vColour, vFacing, vPaneAt; varying vec4 vPane;
 #include <fog_pars_fragment>
 ${PARS}${SHARED}
 void main() {
-	if ( vPane.w * uFar < 0.0 ) discard; // the face behind is an outer one where the eye is within
-	vec3 eye = normalize( cameraPosition - vPaneAt ), n = - normalize( vFacing ); float cosine = clamp( dot( eye, n ), 0.0, 1.0 ), px = max( fwidth( vPane.z ), 1e-5 );
+	if ( vPane.w * uFar > 0.0 ) discard; // an inner face is seen where the eye is within
+	vec3 eye = normalize( cameraPosition - vPaneAt ), n = normalize( vFacing ); float cosine = clamp( dot( eye, n ), 0.0, 1.0 ), px = max( fwidth( vPane.z ), 1e-5 );
 	float mirrored = 0.04 + 0.96 * pow( 1.0 - cosine, 5.0 );
 	vec3 left = paneThrough( vColour * uColour, vPane.xyz, cosine, px ) * ( 1.0 - mirrored ) * ( 1.0 - mirrored );
 	left *= 1.0 - paneDust( vPaneAt, n, paneInward( vPaneAt, n, vPane.z ), vPane.z, px );
@@ -205,7 +207,7 @@ const found = new Set<THREE.Mesh>(), tints = new Map<THREE.Mesh, Tint>(), box = 
 function colourMesh(of: THREE.Mesh, far: boolean, middle: THREE.Vector3): THREE.Mesh {
   // the weather's own numbers, by reference, as every fogged material has them (atmosphere/chunks.ts)
   const weather = Object.fromEntries(Object.entries(THREE.ShaderLib.physical.uniforms).filter(([k]) => k.startsWith('uEden')));
-  const material = new THREE.ShaderMaterial({ name: 'pane colour', vertexShader: COLOUR_VERTEX, fragmentShader: COLOUR, side: THREE.BackSide, transparent: true, depthWrite: false, toneMapped: false, fog: true,
+  const material = new THREE.ShaderMaterial({ name: 'pane colour', vertexShader: COLOUR_VERTEX, fragmentShader: COLOUR, side: THREE.FrontSide, transparent: true, depthWrite: false, toneMapped: false, fog: true,
     uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...weather, ...uniforms, uPaneMiddle: { value: middle }, uColour: { value: (of.material as Glass).color }, uShown: { value: 1 }, uFar: { value: far ? 1 : -1 } },
     // alpha is left as it is: glass dims all of the light behind it alike
     blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.ZeroFactor, blendDst: THREE.SrcColorFactor, blendSrcAlpha: THREE.ZeroFactor, blendDstAlpha: THREE.OneFactor });

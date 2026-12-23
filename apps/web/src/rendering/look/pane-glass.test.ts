@@ -32,7 +32,7 @@ void test('a shell without the panes\' numbers keeps the film; one that has them
   assert.ok(far.geometry === thick.geometry && near.geometry === thick.geometry);
   assert.ok(far.renderOrder < 0 && 0 < near.renderOrder && near.renderOrder < thick.renderOrder, 'far panes, what stands in the room, near panes, what they mirror');
   for (const { material: m, matrix } of [far, near]) {
-    assert.deepEqual([m.side, m.blending, m.blendSrc, m.blendDst, m.blendSrcAlpha, m.blendDstAlpha], [THREE.BackSide, THREE.CustomBlending, THREE.ZeroFactor, THREE.SrcColorFactor, THREE.ZeroFactor, THREE.OneFactor]);
+    assert.deepEqual([m.side, m.blending, m.blendSrc, m.blendDst, m.blendSrcAlpha, m.blendDstAlpha], [THREE.FrontSide, THREE.CustomBlending, THREE.ZeroFactor, THREE.SrcColorFactor, THREE.ZeroFactor, THREE.OneFactor]);
     assert.ok(matrix.equals(thick.matrixWorld));
   }
   look.set(false);
