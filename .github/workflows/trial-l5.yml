@@ -1,0 +1,36 @@
+name: trial-l5
+on:
+  push:
+    branches: ['trial/l5-generation-*']
+permissions:
+  contents: read
+  actions: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+  CARGO_TARGET_DIR: /tmp/target
+jobs:
+  crossing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: The programs the run before built (0.197 and e9c63b6083)
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh run download 51337058240 --repo "$GITHUB_REPOSITORY" -n programs -D /tmp/programs
+          mv /tmp/programs/* /tmp/; chmod +x /tmp/old/* /tmp/new/*
+          sha256sum /tmp/old/worldd /tmp/new/worldd | cut -c1-16
+          pnpm install --frozen-lockfile > /tmp/install.log 2>&1
+      - name: From a new generation's first file to the page's ask for it
+        run: node v2/tools/bench/late-parts/trial-cross.mjs /tmp/facts.json /tmp/cross /tmp/old /tmp/new /tmp/pkg content/kinds main=apps/web/src/v2-engine/source/worker.ts 240 40
+      - if: failure()
+        run: tail -n 30 /tmp/cross/*.log | cut -c1-400
