@@ -1,11 +1,12 @@
 // #9623: what ends a throwaway copy, with stand-ins for its programs (the real ones: copy.smoke.mjs).
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { clean, running } from './copy.mjs';
+import { clean, kept, running } from './copy.mjs';
 
 const COPY = join(import.meta.dirname, 'copy.mjs'), RUN = join(import.meta.dirname, 'run.sh');
 const mine = [], folders = [];
@@ -74,12 +75,21 @@ test('one `ps` that gives no answer ends no healthy copy', async () => {
 test('--copy refuses what it cannot copy and what would lead it off this machine, and leaves no folder', () => {
   const tmp = mkdtempSync(join(tmpdir(), 'r-'));
   folders.push(tmp);
+  // Files a person might give, kept apart from the folder the copies would be made in.
+  const files = mkdtempSync(join(tmpdir(), 'f-')), file = (name, text) => { writeFileSync(join(files, name), text); return join(files, name); };
+  folders.push(files);
   const run = (args, env = {}) => spawnSync('bash', [RUN, ...args], { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: tmp, TMPDIR: tmp, CADDY: 'true', ...env } });
   for (const [args, said, env] of [
     [['--copy', 'no-such'], /takes a template's name, one of: .*pond-village/],
     [['--copy', '../eden'], /takes a template's name/],
     [['--copy', 'pond-village', '--dir', tmp], /leave out --dir/],
     [['--host', '0.0.0.0', '--copy', 'pond-village'], /leave out --host/],
+    [['--copy', tmp], /never a world's folder or address/],
+    [['--copy', 'https://soul.game/w/eden/'], /never a world's folder or address/],
+    [['--copy', 'pond-village', '--at', '1,2'], /--at goes with an export file/],
+    [['--copy', file('cut.json', '{"format":"souls-world/1","nodes":[{"id"')], /cut\.json: it is not JSON[^]*not copied/],
+    [['--copy', file('batch.json', '{"format":"souls-named-batch/1"}')], /batch\.json: it is not a world's export \(souls-world\/1\).*it says souls-named-batch\/1/],
+    [['--copy', file('hand.json', '{"format":"souls-world/1","nodes":[]}')], /its nodes cannot be read/],
     [['--copy', 'pond-village'], /no public address/, { V2_PUBLIC_URL: 'https://world.example' }],
   ]) {
     const r = run(args, env);
@@ -87,4 +97,24 @@ test('--copy refuses what it cannot copy and what would lead it off this machine
     assert.match(r.stderr, said);
   }
   assert.equal(spawnSync('ls', ['-A', tmp], { encoding: 'utf8' }).stdout.replace(/node-compile-cache\n/, ''), '');
+});
+
+test('what a file holds beside a world\'s things stays out of its copy', () => {
+  const n = (id, kind, parent, more = {}) => ({ id, kind: `${kind}@1220aa`, parent, fields: {}, ...more });
+  const made = { format: 'souls-entry/1', kind: 'mine:lamp', owner: 'thing' };
+  const got = kept({ format: 'souls-world/1', world: 'https://world.example/w/mine/', by: 'someone', names: { aa: 'a mug', bb: 3 }, words: { 'q-2': 'The hut' }, nodes: [
+    n('w-0', 'souls:place', null), n('w-1', 'eden:ground', 'w-0'),
+    n('w-2', 'souls:kind', 'w-0', { fields: { 1: 'mine:lamp@1220aa', 2: { hex: Buffer.from(JSON.stringify(made)).toString('hex') } } }),
+    n('w-3', 'souls:body', 'w-1', { links: [{ id: 'w-9', type: 'souls:body-of@1220aa', ends: ['w-3', 'p-1'], owner: 0 }] }), n('w-4', 'eden:mug', 'w-3'),
+    n('w-5', 'eden:board', 'w-1', { fields: { 7: 1, 30: [{ id: 'p-1' }, 2], 31: { map: [[21, { id: 'q-1' }]] }, 32: { id: 'w-6' } } }),
+    n('w-6', 'eden:hut', 'w-1', { note: 'x', links: [{ id: 'w-7', type: 'eden:doorway', ends: ['w-6', 'w-1'], owner: 0 }], fields: { 4: { map: [[21, { id: 'q-2' }]] }, 22: [[{ id: 'w-7' }, 0]] } }),
+  ] });
+  assert.deepEqual(got.nodes.map((x) => x.id), ['w-0', 'w-1', 'w-5', 'w-6'], 'no Soul, nothing it held, and a made kind is an entry');
+  assert.deepEqual(got.entries, { 'mine:lamp': made });
+  assert.deepEqual(got.nodes[2].fields, { 7: 1, 32: { id: 'w-6' } });
+  assert.deepEqual(got.left, { bodies: 1, fields: { 'eden:board 30': 1, 'eden:board 31': 1 } });
+  const hut = createHash('sha256').update('The hut').digest('hex');
+  assert.deepEqual([got.names, got.nodes[3].fields[4]], [{ aa: 'a mug', [hut]: 'The hut' }, { hex: hut }], 'a title is its words\' hash');
+  assert.ok(got.nodes[3].links.length === 1 && got.nodes[3].fields[22] && !('note' in got.nodes[3]));
+  assert.doesNotMatch(JSON.stringify(got), /p-1|someone|world\.example/);
 });

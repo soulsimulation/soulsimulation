@@ -1,13 +1,14 @@
 // #9623: `run.sh --copy pond-village` with real local programs and no mind: a Soul walks in the copy, every answer names
 // the copy and its build, nothing of the shell's environment is in its programs, nothing listens off this machine, and
-// however it ends (stopped, killed, a program of it fallen over) no process and no folder is left.
+// however it ends (stopped, killed, a program of it fallen over) no process and no folder is left. The second copy is of
+// the first one's world as its creator exported it, its kinds named as another release would name them.
 // Run as pair.smoke.mjs is; V2_BIN, V2_REPLICA_PKG and V2_WEB name prebuilt ones.
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
-import { networkInterfaces } from 'node:os';
+import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { freePorts } from '../../../tools/playtest/arena/new-engine/world.mjs';
 import { running } from './copy.mjs';
@@ -17,9 +18,9 @@ const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const started = [];
 process.on('exit', () => { for (const p of started) if (p.exitCode === null && p.signalCode === null) p.kill('SIGTERM'); });
 
-async function copy() {
+async function copy(...of) {
   const port = await freePorts(), t0 = Date.now();
-  const p = spawn('bash', [join(import.meta.dirname, 'run.sh'), '--copy', 'pond-village', '--port', String(port)],
+  const p = spawn('bash', [join(import.meta.dirname, 'run.sh'), '--copy', ...(of.length ? of : ['pond-village']), '--port', String(port)],
     { env: { ...process.env, WORLDD_STORE: PLANTED, SOULS_BACKUP_URL: PLANTED }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   started.push(p);
   const c = { p, port, out: '' };
@@ -32,10 +33,23 @@ async function copy() {
   c.build = /build (1220[0-9a-f]{64})/.exec(c.out)[1];
   c.ids = running(c.dir);
   assert.ok(c.ids.length >= 6, `its five programs and its Soul's client: ${c.ids}`);
-  console.log(`a copy in ${((Date.now() - t0) / 1000).toFixed(1)} s, ${c.ids.length} processes`);
+  console.log(`a copy of ${of[0] ? 'an export' : 'pond-village'} in ${((Date.now() - t0) / 1000).toFixed(1)} s, ${c.ids.length} processes`);
   return c;
 }
 const soul = (c, ...words) => JSON.parse(spawnSync(join(c.dir, 'soul'), words, { encoding: 'utf8', timeout: 120_000 }).stdout.trim().split('\n').at(-1));
+/** The copy's world as its creator, the test person Ada, exports it to `file`. */
+async function exported(c, file) {
+  const asked = soul(c, 'god', 'pair', c.world, '--creator', `creator-${readFileSync(join(c.dir, 'creator'), 'utf8').trim()}`);
+  const yes = await fetch(new URL('/v1/pair/approve', c.world), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: asked.code, confirm: true, test_person: 'Ada' }) });
+  assert.ok(yes.ok, `the approval answered ${yes.status}`);
+  soul(c, 'god', 'start');
+  for (const end = Date.now() + 60_000; !soul(c, 'god', 'status').connected; await sleep(250)) assert.ok(Date.now() < end, 'the creator is not connected');
+  const did = soul(c, 'god', 'export', file);
+  assert.ok(did.ok, JSON.stringify(did));
+  return JSON.parse(readFileSync(file, 'utf8'));
+}
+/** A world's things, however their ids and kinds are named: how many of each kind, and where each stands. */
+const things = (w) => w.nodes.map((n) => `${n.kind.split('@')[0]} ${n.pose?.slot ?? ''} ${n.pose?.at} ${n.pose?.orientation} ${Object.keys(n.fields).length} ${n.links?.length ?? 0}`).sort();
 const alive = (id) => { try { process.kill(id, 0); return true; } catch { return false; } };
 async function nothingLeft(c, how) {
   for (const end = Date.now() + 20_000; existsSync(c.dir) || c.ids.some(alive);) { assert.ok(Date.now() < end, `${how}: left ${c.ids.filter(alive)} ${existsSync(c.dir) ? c.dir : ''}`); await sleep(100); }
@@ -66,10 +80,24 @@ assert.equal(soul(c, 'act', 'life:join', '--wait').phase, 'done');
 const t0 = Date.now(), walked = soul(c, 'act', 'bank-bench', '--wait');
 assert.equal(walked.phase, 'done', JSON.stringify(walked).slice(0, 500));
 console.log(`the Soul walked ${walked.resolved?.metres} m to ${walked.resolved?.name} in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+const files = mkdtempSync(join(tmpdir(), 'export-')), first = await exported(c, join(files, 'mine.souls.json'));
+c.ids = running(c.dir);
 process.kill(-c.p.pid, 'SIGINT'); await c.closed;   // to its whole group, as a terminal's Ctrl-C is
 await nothingLeft(c, 'Ctrl-C');
 
-c = await copy();
+first.nodes = first.nodes.map((n) => ({ ...n, kind: `${n.kind.split('@')[0]}@1220${'0'.repeat(64)}` }));
+writeFileSync(join(files, 'mine.souls.json'), JSON.stringify(first));
+c = await copy(join(files, 'mine.souls.json'));
+assert.match(new URL(c.world).pathname, /^\/w\/pond-village-copy-[0-9a-f]{8}\/$/);
+assert.equal(soul(c, 'act', 'life:join', '--wait').phase, 'done');
+const again = soul(c, 'act', 'bank-bench', '--wait');
+assert.equal(again.phase, 'done', JSON.stringify(again).slice(0, 500));
+const second = await exported(c, join(files, 'again.souls.json'));
+assert.deepEqual(things(second), things(first), 'the copy holds what the file holds, each where it stood');
+assert.deepEqual(second.names, first.names);
+console.log(`a Soul walked to ${again.resolved?.name} in a copy of an export: ${/^from .*/m.exec(c.out)?.[0]}`);
+rmSync(files, { recursive: true });
+c.ids = running(c.dir);
 process.kill(-c.p.pid, 'SIGKILL');   // everything but its watcher, which is in a session of its own, and the Soul's client
 await nothingLeft(c, 'killed');
 

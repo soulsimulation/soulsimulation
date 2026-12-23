@@ -140,6 +140,19 @@ To see what your change does, run the same acts in a copy without it (a second w
 from) and compare the answers. For example, with the speed of `WALK` halved in `v2/crates/sim/src/gaits/mod.rs`, `look`
 says "about 57 s left" on the way to that bench where it said "about 27 s left".
 
+To see your change in a world of your own, made at whatever release, give `--copy` the file its creator's client wrote
+(`node ~/.souls/soul.mjs god export mine.souls.json`):
+
+```sh
+v2/tools/dev/run.sh --copy mine.souls.json --at 12,-4   # Souls arrive at x 12, z -4 metres; without --at, at 0,0
+```
+
+Its things stand where the file has them, each by this checkout's entry for its kind; one with no entry here is the
+shape the file gives. The file is read once and never written, and no served world is asked anything. Souls, what they
+held, accounts and past days are not in it. One more line, `from`, says how many things came and what was left out. A
+file that is no world's export, or one this engine cannot read, ends the command with a sentence that says why:
+`v2/tools/dev/copy.mjs` refuses the first, the engine the second.
+
 - **What it costs.** Measured on a Linux x64 machine with 6 build jobs, an empty compiler cache and the toolchain
   already installed: 4 minutes to the first copy, 2.5 minutes after a one-line change in `sim`, 6 seconds with nothing
   changed. A hosted machine with 4 processors and nothing installed needed 7 to 10 minutes for a first local world.
@@ -148,7 +161,8 @@ says "about 57 s left" on the way to that bench where it said "about 27 s left".
 - **Ports.** It takes four in a row from 7400; a second copy, or a machine where one is taken, needs another first one
   (`--port 7500`).
 - **What it is.** The copy is made from the repository's template (`worlds/templates/<name>/facts.json`; `--copy` with
-  a wrong name lists those there are), never from a served world. Its name is `<template>-copy-<build>`, the Soul's
+  a wrong name lists those there are) or from your export file, never from a served world or a world's folder. Its
+  name is `<template>-copy-<build>` (of a file, the world's name in the template's place), the Soul's
   `status` gives that name and the whole build, and every answer carries the header `X-Souls-Copy`.
 - **What stays out.** Its programs get none of your shell's environment, so no key or sign-in set there reaches them;
   its accounts are local test ones; it listens on this machine's loopback address only. Its Soul has a home inside the
