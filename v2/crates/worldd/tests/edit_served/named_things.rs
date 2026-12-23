@@ -1,0 +1,402 @@
+//! Served: a named thing is held to the same conditions as one the world picks. At a shipped shelf, a shipped chest and
+//! a made-up stand, a Soul names a thing to forms that take theirs from this thing, from the hand or from near: one that
+//! is where the form says is taken; any other is refused by name, and nothing has moved. Asked as the act is taken, and
+//! again as its effects land. A thing that is only pushed goes into no hand but by a form that needs to push it.
+use super::closed_public::entries;
+use super::*;
+
+const WATER: u64 = 1;
+
+/// A made-up stand of six places, with water in it. `swap` takes two things: one in the hand and one that lies here.
+/// `fill` pours into a jug near it, `draw` walks to a jug and pours from it.
+const STAND: &str = r#"{ "format": "souls-entry/1", "kind": "test:stand", "owner": "thing",
+  "motion": { "how": "fixed" }, "loose": { "ever": true },
+  "state": { "water": { "n": 1, "type": "int", "unit": "count", "default": 5, "min": 0, "max": 9,
+    "audience": { "rule": "everyone" } } },
+  "slots": {
+    "in_front": { "admits": "thing", "most": 1, "at_mm": [-300, 700, 200], "stand": "front" },
+    "beside": { "admits": "thing", "most": 1, "at_mm": [0, 700, 200], "stand": "front" },
+    "low": { "admits": "thing", "most": 1, "at_mm": [300, 100, 200], "stand": "front" } },
+  "points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 } },
+  "geometry": { "bounds_mm": [1000, 900, 600] },
+  "forms": {
+    "take_off": { "who": "anyone", "starts": "act",
+      "takes": { "thing": { "type": "thing", "select": { "of": "things", "in": "this", "anchor": "me",
+        "order": "nearest", "rank": 1 } } },
+      "needs": [{ "need": "hand", "free": true }], "steps": [{ "step": "walk_to", "point": "front" }],
+      "effects": [{ "change": "reparent", "what": { "arg": "thing" }, "into": "actor_hand", "event": "taken" }] },
+    "swap": { "who": "anyone", "starts": "act",
+      "takes": {
+        "give": { "type": "thing", "select": { "of": "things", "in": "held", "anchor": "me", "order": "nearest",
+          "rank": 1 } },
+        "take": { "type": "thing", "select": { "of": "things", "in": "this", "anchor": "me", "order": "nearest",
+          "rank": 1 } } },
+      "needs": [{ "need": "slot_free", "slot": "in_front" }], "steps": [{ "step": "walk_to", "point": "front" }],
+      "effects": [{ "change": "reparent", "what": { "arg": "give" }, "into": "in_front", "event": "given" },
+        { "change": "reparent", "what": { "arg": "take" }, "into": "actor_hand", "event": "taken" }] },
+    "fill": { "who": "anyone", "starts": "act",
+      "takes": { "jug": { "type": "thing", "select": { "of": "things", "kind": "test:jug", "in": "here",
+        "anchor": "me", "order": "nearest", "rank": 1 } } },
+      "needs": [], "steps": [{ "step": "walk_to", "point": "front" }],
+      "effects": [{ "change": "transfer", "field": "water", "from": "this", "into": { "arg": "jug" }, "amount": 1,
+        "event": "filled" }] },
+    "draw": { "who": "anyone", "starts": "act",
+      "takes": { "jug": { "type": "thing", "select": { "of": "things", "kind": "test:jug", "in": "here",
+        "anchor": "me", "order": "nearest", "rank": 1 } } },
+      "needs": [], "steps": [{ "step": "walk_to", "point": { "arg": "jug" } }],
+      "effects": [{ "change": "transfer", "field": "water", "from": { "arg": "jug" }, "into": "this", "amount": 1,
+        "event": "drawn" }] } } }"#;
+const JUG: &str = r#"{ "format": "souls-entry/1", "kind": "test:jug", "owner": "thing",
+  "motion": { "how": "one_hand" }, "loose": { "ever": true },
+  "state": { "water": { "n": 1, "type": "int", "unit": "count", "default": 5, "min": 0, "max": 9,
+    "audience": { "rule": "everyone" } } },
+  "points": { "grip": { "role": "grip", "at_mm": [0, 100, 0] } }, "geometry": { "bounds_mm": [150, 200, 150] },
+  "forms": { "take": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }], "steps": [],
+    "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] } } }"#;
+
+struct Room {
+    w: Seeded,
+    _s: Served,
+    hands: [Hand; 2],
+    made: BTreeMap<&'static str, Id>,
+}
+
+/// What is asked for a thing: its name, its kind, and where it is: on the ground (x and z, m) or in another's place.
+enum At {
+    Ground(i64, i64),
+    In(&'static str, usize),
+}
+
+/// A served world with two Souls at (-30, 30) and (-28, 30) and `things`, each placed by the world's creator.
+async fn room(tag: &str, things: &[(&'static str, &str, At)]) -> Room {
+    let d = scratch(tag);
+    let facts = testworld::generate(1, 0).unwrap().text;
+    let shipped = entries(&d);
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    for file in [
+        "storage/chest.json",
+        "containers/swap_shelf.json",
+        "storage/barrel.json",
+    ] {
+        let to = shipped.join(Path::new(file).file_name().unwrap());
+        std::fs::copy(root.join(file), to).unwrap();
+    }
+    std::fs::write(shipped.join("stand.json"), STAND).unwrap();
+    std::fs::write(shipped.join("jug.json"), JUG).unwrap();
+    let w = seed_entries(&d, &facts, 2, (-40, 30), Some(&shipped));
+    let bucket = d.join("bucket");
+    let (c, god) = creator(0xc9);
+    record(&bucket, &w, c);
+    let socket = d.join("s");
+    let s = serve(&w, &socket, &bucket);
+    s.line("listening ", 120);
+    let (_, rules) = served_copy(&w);
+    let pinned = |plain: &str| {
+        let full = |k: &&String| replica::world_model::plain(k) == plain;
+        Name::new(rules.kinds.keys().find(full).expect("pinned")).unwrap()
+    };
+    let (url, tokens) = gateway(&socket, &[god]).await;
+    let mut ws = sign_in(&url, &tokens[0]).await;
+    let mut made: BTreeMap<&'static str, Id> = BTreeMap::new();
+    let mut version = 0;
+    for (n, (name, kind, at)) in things.iter().enumerate() {
+        let (parent, slot, position, support) = match at {
+            At::Ground(x, z) => {
+                let on = Support::Surface {
+                    surface: w.ground,
+                    height: 0,
+                };
+                (w.ground, None, v3(x * M, 0, z * M), on)
+            }
+            At::In(on, k) => {
+                let on = made[on];
+                let copy = served_copy(&w).0;
+                let node = copy.tree().node(copy.tree().handle(on).unwrap()).unwrap();
+                let slots = &rules.kinds[node.kind().as_str()].slots;
+                let slot = *slots.keys().nth(*k).expect("a place");
+                (on, Some(slot), Vec3::ZERO, Support::Slot)
+            }
+        };
+        let op = Op::Place {
+            name: 1,
+            kind: pinned(kind),
+            parent: Ref::Node(parent),
+            at: Spot {
+                slot,
+                position,
+                orientation: Quat::IDENTITY,
+                support,
+            },
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        let (got, _) = send(&mut ws, edit_intent(&w, god, n as u64 + 1, version, op)).await;
+        assert_eq!(got.kind, 1, "{name} placed: {got:?}");
+        version = got.version;
+        made.insert(name, got.names[&1]);
+    }
+    let hands = [0, 1].map(|n| {
+        let mut hand = Hand::new(&socket, &w, w.souls[n]);
+        hand.walk_to(w.ground, v3((-30 + 2 * n as i64) * M, 0, 30 * M));
+        let got = socket_end(&mut hand.s);
+        assert_eq!(got.kind, 1, "walks: {got:?}");
+        hand
+    });
+    Room {
+        w,
+        _s: s,
+        hands,
+        made,
+    }
+}
+
+impl Room {
+    fn args(&self, named: &[(&str, &str)]) -> BTreeMap<u64, Value> {
+        let row = |(key, thing): &(&str, &str)| {
+            let id = match *thing {
+                "never" => Id::new(self.w.ground.scope(), 9_999_999).unwrap(),
+                t => self.made[t],
+            };
+            Value::Array(vec![Value::Bytes(key.as_bytes().to_vec()), id.to_value()])
+        };
+        match named.is_empty() {
+            true => BTreeMap::new(),
+            false => BTreeMap::from([(1, Value::Array(named.iter().map(row).collect()))]),
+        }
+    }
+
+    fn act(&mut self, who: usize, verb: &str, on: &str, named: &[(&str, &str)]) -> Got {
+        let (args, on) = (self.args(named), self.on(who, on));
+        let got = self.hands[who].act(verb, on, args);
+        println!(
+            "named: Soul {who} {verb} {named:?}: {} {} {}",
+            got.kind, got.reason, got.detail
+        );
+        got
+    }
+
+    fn done(&mut self, who: usize, verb: &str, on: &str, named: &[(&str, &str)]) {
+        let got = self.act(who, verb, on, named);
+        assert_eq!(got.kind, 1, "{verb} {named:?}: {got:?}");
+    }
+
+    fn on(&self, who: usize, on: &str) -> Id {
+        match on {
+            "me" => body_of(&self.w, self.w.souls[who]),
+            on => self.made[on],
+        }
+    }
+
+    fn walk(&mut self, who: usize, x: i64, z: i64) {
+        self.hands[who].walk_to(self.w.ground, v3(x * M, 0, z * M));
+        let got = socket_end(&mut self.hands[who].s);
+        assert_eq!(got.kind, 1, "walks: {got:?}");
+    }
+
+    /// Where each thing is, and how much water it holds.
+    fn places(&self) -> BTreeMap<&'static str, (Option<Id>, Option<u64>, Option<Value>)> {
+        let copy = served_copy(&self.w).0;
+        let tree = copy.tree();
+        self.made
+            .iter()
+            .map(|(name, id)| {
+                let n = tree.node(tree.handle(*id).expect("there")).unwrap();
+                (
+                    *name,
+                    (n.parent(), n.slot(), n.fields().get(&WATER).cloned()),
+                )
+            })
+            .collect()
+    }
+
+    /// Refused as `name`, its words holding `says`, with nothing moved and nothing poured.
+    fn refused(&mut self, verb: &str, on: &str, named: &[(&str, &str)], name: &str, says: &str) {
+        let before = self.places();
+        let got = self.act(0, verb, on, named);
+        assert_eq!((got.kind, got.reason.as_str()), (2, name), "{got:?}");
+        assert!(got.detail.contains(says), "{says:?} in {got:?}");
+        assert_eq!(self.places(), before, "{verb} {named:?}: nothing moved");
+    }
+
+    fn holds(&self, who: usize, thing: &str) {
+        let me = body_of(&self.w, self.w.souls[who]);
+        assert_eq!(self.places()[thing].0, Some(me), "{thing} in its hand");
+    }
+}
+
+/// At the shelf, the chest and the stand, whichever form of theirs takes a thing out of them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thing_named_is_taken_only_from_where_the_form_says() {
+    let mug = "eden:coffee_mug";
+    let mut r = room(
+        "named-places",
+        &[
+            ("chest", "eden:chest", At::Ground(-30, 27)),
+            ("shut", "eden:chest", At::Ground(-26, 27)),
+            ("shelf", "eden:swap_shelf", At::Ground(-32, 27)),
+            ("stand", "test:stand", At::Ground(-34, 27)),
+            ("across", mug, At::Ground(-30, 46)),
+            ("locked_up", mug, At::In("shut", 0)),
+            ("hers", mug, At::Ground(-28, 31)),
+            ("in_chest", mug, At::In("chest", 0)),
+            ("on_shelf", mug, At::In("shelf", 0)),
+            ("on_stand", mug, At::In("stand", 0)),
+        ],
+    )
+    .await;
+    r.done(1, "eden:take", "hers", &[]);
+    r.done(0, "eden:open", "chest", &[]);
+    for (on, verb, own) in [
+        ("chest", "eden:take_out", "in_chest"),
+        ("shelf", "eden:take", "on_shelf"),
+        ("stand", "test:take_off", "on_stand"),
+    ] {
+        if on == "chest" {
+            r.done(0, "eden:look_in", "chest", &[]);
+        }
+        let not_in = "is not in it; next: name one that is";
+        let none = "thing.none-selected";
+        r.refused(verb, on, &[("thing", "across")], none, not_in);
+        let beside = if on == "shelf" {
+            "on_stand"
+        } else {
+            "on_shelf"
+        };
+        r.refused(verb, on, &[("thing", beside)], none, not_in);
+        r.refused(
+            verb,
+            on,
+            &[("thing", "hers")],
+            "held-by-another",
+            "next: ask ",
+        );
+        // One out of sight reads as one that never was.
+        let said = ["locked_up", "never"].map(|t| {
+            let got = r.act(0, verb, on, &[("thing", t)]);
+            assert_eq!(got.reason, "thing-missing", "{got:?}");
+            let id = match t {
+                "never" => Id::new(r.w.ground.scope(), 9_999_999).unwrap(),
+                t => r.made[t],
+            };
+            got.detail.replace(&replica::world_model::show(id), "it")
+        });
+        assert_eq!(said[0], said[1], "{on}: out of sight, and never was");
+        r.refused(verb, on, &[("thing", "shut")], none, not_in);
+        // The one that is there, by its name.
+        if on == "chest" {
+            r.done(0, "eden:look_in", "chest", &[]);
+        }
+        r.done(0, verb, on, &[("thing", own)]);
+        r.holds(0, own);
+        r.walk(0, -31, 31);
+        r.done(0, "hands:set-down", own, &[]);
+    }
+}
+
+/// Two things named, the second of them wrong: nothing of the act is done. A thing near: one across the ground is too
+/// far, one carried past is near, one of another kind is not one; one the form walks to is walked to from afar.
+#[tokio::test(flavor = "multi_thread")]
+async fn each_thing_named_is_asked_before_the_first_is_touched() {
+    let mug = "eden:coffee_mug";
+    let mut r = room(
+        "named-two",
+        &[
+            ("stand", "test:stand", At::Ground(-30, 27)),
+            ("mine", mug, At::Ground(-30, 31)),
+            ("there", mug, At::In("stand", 1)),
+            ("loose", mug, At::Ground(-31, 31)),
+            ("jug", "test:jug", At::Ground(-28, 31)),
+            ("far_jug", "test:jug", At::Ground(-30, 56)),
+        ],
+    )
+    .await;
+    r.done(0, "eden:take", "mine", &[]);
+    let none = "thing.none-selected";
+    let two = [("give", "mine"), ("take", "loose")];
+    r.refused("test:swap", "stand", &two, none, "take: ");
+    let two = [("give", "loose"), ("take", "there")];
+    r.refused("test:swap", "stand", &two, none, "is not in your hand");
+    r.done(
+        0,
+        "test:swap",
+        "stand",
+        &[("give", "mine"), ("take", "there")],
+    );
+    r.holds(0, "there");
+
+    r.refused(
+        "test:fill",
+        "stand",
+        &[("jug", "far_jug")],
+        none,
+        "is not within 20 m",
+    );
+    r.refused(
+        "test:fill",
+        "stand",
+        &[("jug", "loose")],
+        none,
+        "is no test:jug",
+    );
+    // Carried past in another's hand: near, as the world itself would pick it.
+    r.done(1, "test:take", "jug", &[]);
+    r.done(0, "test:fill", "stand", &[("jug", "jug")]);
+    assert_eq!(r.places()["jug"].2, Some(int(6)), "poured");
+    r.done(0, "test:draw", "stand", &[("jug", "far_jug")]);
+    assert_eq!(r.places()["far_jug"].2, Some(int(4)), "drawn there");
+}
+
+/// The thing named was there as the act was asked, and is taken away before it lands: refused then, and it stays where
+/// it was put.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_thing_moved_before_the_act_lands_is_asked_again() {
+    let mug = "eden:coffee_mug";
+    let mut r = room(
+        "named-moved",
+        &[
+            ("stand", "test:stand", At::Ground(-30, 27)),
+            ("there", mug, At::In("stand", 1)),
+        ],
+    )
+    .await;
+    r.walk(1, -30, 28);
+    r.walk(0, -30, 44);
+    let (args, on) = (r.args(&[("thing", "there")]), r.made["stand"]);
+    r.hands[0].send("test:take_off", on, args);
+    r.done(1, "test:take_off", "stand", &[("thing", "there")]);
+    r.done(1, "hands:set-down", "there", &[]);
+    let put = r.places();
+    let got = socket_end(&mut r.hands[0].s);
+    println!(
+        "named: after it was moved: {} {} {}",
+        got.kind, got.reason, got.detail
+    );
+    assert_eq!(
+        (got.kind, got.reason.as_str()),
+        (2, "thing.none-selected"),
+        "{got:?}"
+    );
+    assert!(
+        got.detail.contains("it was moved before you were done"),
+        "{got:?}"
+    );
+    assert_eq!(r.places(), put, "it stays where it was put");
+}
+
+/// A barrel is pushed, never carried: no form takes it into the hand but one that needs to push it.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_only_pushed_goes_into_no_hand() {
+    let mut r = room(
+        "named-heavy",
+        &[
+            ("stand", "test:stand", At::Ground(-30, 27)),
+            ("barrel", "eden:barrel", At::In("stand", 2)),
+        ],
+    )
+    .await;
+    for named in [&[][..], &[("thing", "barrel")][..]] {
+        r.refused("test:take_off", "stand", named, "moves_by", "next: push it");
+    }
+    r.done(0, "eden:push", "me", &[("thing", "barrel")]);
+    r.holds(0, "barrel");
+}
