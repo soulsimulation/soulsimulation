@@ -2128,6 +2128,10 @@ const LIFT_RETURN: &str = "souls:lift-held";
 /// A lift held again within this much world time is the same wait, µs.
 const LIFT_HELD_GAP: Micros = 500_000;
 
+/// #9423: how long a walking crew is stood by one of its own holders, tick after tick, before its leader's walk is
+/// stopped and told ([`Engine::held_up`]), µs: a walk's stall watch.
+const PRESSED_WAIT: Micros = 3_000_000;
+
 /// The radius of `body`'s size class, mm, as the controller has its build (#7584): what a seating's check, a step aside
 /// and a walk beside a part judge it by, as the walkers' map cuts round its class; standard for one with no build.
 fn class_radius(c: &Controller, body: Id) -> i64 {
@@ -14159,11 +14163,26 @@ impl Engine {
                 Some(_) => None,
                 None => self.walking_into_seated(c, *a, led, carry, walking),
             };
+            // #9423: stood tick after tick for a walk's stall watch because its step would take the load deeper into
+            // one of its own holders (one who does not keep its place while the leader walks toward it): the walk
+            // stops and is told who, as for a carrier fallen behind. Never a crew left standing with its walk going.
+            let pressed = (crossing.is_none() && into.is_none() && walking)
+                .then(|| self.lift_holds.get(a).copied())
+                .flatten()
+                .and_then(|(since, last, by)| {
+                    let by = by?;
+                    let members = self.activities.members(*a).unwrap_or(&[]);
+                    let holds = members.iter().take(2).any(|m| m.body == by)
+                        || carry.sides.iter().any(|s| s.0 == by);
+                    (holds && now - last <= LIFT_HELD_GAP && now - since >= PRESSED_WAIT)
+                        .then_some(by)
+                });
             let off = match (crossing, into) {
                 (Some(_), _) | (_, Some(_)) => None,
                 (None, None) if !walking => continue,
                 (None, None) => match self.off(c, tree, *a, Some(led.front)) {
                     Some(o) if o.over > HELD_UP.max(led.from + HELD_SLACK) => Some(o),
+                    _ if pressed.is_some() => None,
                     _ => continue,
                 },
             };
@@ -14240,7 +14259,13 @@ impl Engine {
                     }
                     off_words(&o, way)
                 }
-                (None, None, None) => continue,
+                (None, None, None) => match pressed {
+                    Some(who) => format!(
+                        "{} does not keep its place, and this way would carry the load into it",
+                        show(who)
+                    ),
+                    None => continue,
+                },
             };
             told_now.push((*a, [l.x, l.z], aside.clone()));
             let words = match (crossing, aside.is_empty()) {

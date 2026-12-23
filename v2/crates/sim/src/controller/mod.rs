@@ -2407,9 +2407,7 @@ impl Controller {
         let joined = (!crews.is_empty()
             || joint.has_obstacles()
             || self.crossing.iter().any(|&id| self.guarded_link(id)))
-        .then(|| {
-            std::sync::Mutex::new(self.step_crews(crews, joint, &step_body, (dt, at), tree))
-        });
+        .then(|| std::sync::Mutex::new(self.step_crews(crews, joint, &step_body, (dt, at), tree)));
         let mut slots: Vec<(Id, &mut Slot)> =
             self.bodies.iter_mut().map(|(&id, s)| (id, s)).collect();
         let step_run = |run: &mut [(Id, &mut Slot)]| {
@@ -2601,9 +2599,13 @@ fn keeping(own: Vec3, me: &Moved, [was, tried]: [Moved; 2], dt: Micros) -> Vec3 
     let per = |d: i64| i64::try_from(i128::from(d) * 1_000_000 / i128::from(dt)).unwrap_or(0);
     let (p, q) = (was.pose.position, tried.pose.position);
     let v = Vec3::new(
-        own.x.saturating_add(per(q.x - p.x)).saturating_sub(was.linear.x),
+        own.x
+            .saturating_add(per(q.x - p.x))
+            .saturating_sub(was.linear.x),
         own.y,
-        own.z.saturating_add(per(q.z - p.z)).saturating_sub(was.linear.z),
+        own.z
+            .saturating_add(per(q.z - p.z))
+            .saturating_sub(was.linear.z),
     );
     let most = i128::from(skills::close::FASTEST);
     let len = (i128::from(v.x).pow(2) + i128::from(v.z).pow(2)).isqrt();

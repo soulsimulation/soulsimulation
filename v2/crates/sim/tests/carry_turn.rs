@@ -12,8 +12,8 @@ use replica::time::Micros;
 use sim::activity::carry::clear::{self, Stands};
 use sim::activity::carry::{Carry, GRIP_REACH, Load};
 use sim::controller::{Controller, Joint};
-use sim::mover::Body;
 use sim::host::Runner;
+use sim::mover::Body;
 use sim::walk::town::Town;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -40,6 +40,12 @@ fn plank() -> Load {
 
 fn sheet() -> Load {
     load(2_440, 18, 1_220, 1_100)
+}
+
+/// A short crate (700 x 400 x 500 mm): its carriers stand near each other, so a turn swings through a wide angle in
+/// each tick.
+fn crate_load() -> Load {
+    load(700, 400, 500, 300)
 }
 
 /// How a crew is stepped.
@@ -175,7 +181,12 @@ impl Crew {
     }
 
     fn feet(&self, k: usize) -> Vec3 {
-        self.runner.controller.body(self.ends[k]).unwrap().pose.position
+        self.runner
+            .controller
+            .body(self.ends[k])
+            .unwrap()
+            .pose
+            .position
     }
 
     fn stands(&self, k: usize, feet: Vec3) -> Stands {
@@ -191,11 +202,15 @@ impl Crew {
     /// How deep the load is in each body with its carriers at `feet`, and how far each grip is from its carrier.
     fn read(&self, feet: [Vec3; 2]) -> ([i64; 2], i64) {
         let node = Carry::pose_at(feet[0], feet[1], self.load.carried).unwrap();
-        let deep = [0, 1].map(|k| clear::depth(&self.load, node, &self.stands(k, feet[k])).unwrap());
+        let deep =
+            [0, 1].map(|k| clear::depth(&self.load, node, &self.stands(k, feet[k])).unwrap());
         let reach = [0, 1]
             .map(|k| {
                 // The back's grip, then the front's ([`Load::grips`]), along the carry's own +x.
-                let g = node.1.rotate(Vec3::new(self.load.grips[1 - k], 0, 0)).unwrap();
+                let g = node
+                    .1
+                    .rotate(Vec3::new(self.load.grips[1 - k], 0, 0))
+                    .unwrap();
                 common::dist(
                     Vec3::new(node.0.x + g.x, 0, node.0.z + g.z),
                     Vec3::new(feet[k].x, 0, feet[k].z),
@@ -225,7 +240,15 @@ impl Crew {
         );
         self.runner.start(f, Box::new(follow)).unwrap();
         let body = *self.runner.controller.body(l).unwrap();
-        common::walk(&mut self.runner, &mut self.town, body, SPEED, self.ground, goal).unwrap();
+        common::walk(
+            &mut self.runner,
+            &mut self.town,
+            body,
+            SPEED,
+            self.ground,
+            goal,
+        )
+        .unwrap();
     }
 
     /// One tick, read at its end and [`READS`] times on its way: each foot in a straight line, the load where the
@@ -238,13 +261,14 @@ impl Crew {
         self.runner
             .controller
             .set_place_keepers(keeps.then_some((f, l)).into_iter().collect());
-        self.runner.tick_jointly(&mut self.town, &mut self.hands).unwrap();
+        self.runner
+            .tick_jointly(&mut self.town, &mut self.hands)
+            .unwrap();
         let now = [self.feet(0), self.feet(1)];
         for k in 1..=READS {
             let part = |a: i64, b: i64| a + (b - a) * k / READS;
-            let feet = [0, 1].map(|e| {
-                Vec3::new(part(was[e].x, now[e].x), was[e].y, part(was[e].z, now[e].z))
-            });
+            let feet = [0, 1]
+                .map(|e| Vec3::new(part(was[e].x, now[e].x), was[e].y, part(was[e].z, now[e].z)));
             let (deep, reach) = self.read(feet);
             for e in 0..2 {
                 if deep[e] > seen.deepest[e] {
@@ -319,7 +343,11 @@ fn begun(
 ) -> Crew {
     let half = load.half_length + BEYOND;
     let mut crew = Crew::new(name, load, rule, [-half, 0], [half, 0]);
-    let offset = if lead == 0 { [2 * half, 0] } else { [-2 * half, 0] };
+    let offset = if lead == 0 {
+        [2 * half, 0]
+    } else {
+        [-2 * half, 0]
+    };
     crew.walk(lead, goal, turn.map(|t| turned(offset, t)));
     crew
 }
@@ -367,16 +395,99 @@ fn say(what: &str, s: &Seen) {
 fn walks() -> Vec<(&'static str, Load, usize, [i64; 2], Option<[i64; 2]>)> {
     let p = plank().half_length + BEYOND;
     let s = sheet().half_length + BEYOND;
+    let c = crate_load().half_length + BEYOND;
     vec![
-        ("plank, front inward, turn left", plank(), 0, [-p + 1_000_000, 200_000], Some([2_000_000, -800_000])),
-        ("plank, front inward, turn right", plank(), 0, [-p + 1_000_000, -200_000], Some([2_000_000, 800_000])),
-        ("sheet, front inward, turn left", sheet(), 0, [-s + 1_000_000, 200_000], Some([2_000_000, -800_000])),
-        ("sheet, front inward, turn right", sheet(), 0, [-s + 1_000_000, -200_000], Some([2_000_000, 800_000])),
-        ("plank, back inward, turn left", plank(), 1, [p - 1_000_000, 200_000], Some([-2_000_000, -800_000])),
-        ("plank, pivot on a short walk", plank(), 0, [-p + 400_000, 0], Some([0, -2_000_000])),
-        ("plank, straight, leader away", plank(), 0, [-p - 3_000_000, 0], None),
-        ("plank, straight, leader toward", plank(), 0, [-p + 2_000_000, 0], None),
-        ("sheet, straight, leader toward", sheet(), 0, [-s + 2_000_000, 0], None),
+        (
+            "plank, front inward, turn left",
+            plank(),
+            0,
+            [-p + 1_000_000, 200_000],
+            Some([2_000_000, -800_000]),
+        ),
+        (
+            "plank, front inward, turn right",
+            plank(),
+            0,
+            [-p + 1_000_000, -200_000],
+            Some([2_000_000, 800_000]),
+        ),
+        (
+            "sheet, front inward, turn left",
+            sheet(),
+            0,
+            [-s + 1_000_000, 200_000],
+            Some([2_000_000, -800_000]),
+        ),
+        (
+            "sheet, front inward, turn right",
+            sheet(),
+            0,
+            [-s + 1_000_000, -200_000],
+            Some([2_000_000, 800_000]),
+        ),
+        (
+            "plank, back inward, turn left",
+            plank(),
+            1,
+            [p - 1_000_000, 200_000],
+            Some([-2_000_000, -800_000]),
+        ),
+        (
+            "plank, pivot on a short walk",
+            plank(),
+            0,
+            [-p + 400_000, 0],
+            Some([0, -2_000_000]),
+        ),
+        (
+            "plank, straight, leader away",
+            plank(),
+            0,
+            [-p - 3_000_000, 0],
+            None,
+        ),
+        (
+            "plank, straight, leader toward",
+            plank(),
+            0,
+            [-p + 2_000_000, 0],
+            None,
+        ),
+        (
+            "sheet, straight, leader toward",
+            sheet(),
+            0,
+            [-s + 2_000_000, 0],
+            None,
+        ),
+        (
+            "plank, quarter turn on a 2 m walk",
+            plank(),
+            0,
+            [-p - 1_500_000, 1_300_000],
+            Some([0, -2_000_000]),
+        ),
+        (
+            "plank, half turn on a short walk",
+            plank(),
+            0,
+            [-p - 400_000, 0],
+            Some([-2_000_000, -10_000]),
+        ),
+        (
+            "crate, quarter turn on a short walk",
+            crate_load(),
+            0,
+            [-c - 400_000, 0],
+            Some([0, 2_000_000]),
+        ),
+        (
+            "crate, front inward, turn left",
+            crate_load(),
+            0,
+            [-c + 600_000, 300_000],
+            Some([2_000_000, -1_500_000]),
+        ),
     ]
 }
 
@@ -392,7 +503,11 @@ fn no_deeper(what: &str, s: &Seen) {
             s.at
         );
     }
-    assert!(s.reach <= GRIP_REACH, "{what}: a grip out of reach, {}", s.reach);
+    assert!(
+        s.reach <= GRIP_REACH,
+        "{what}: a grip out of reach, {}",
+        s.reach
+    );
 }
 
 /// The rule: on every walk the load is never deeper in either carrier than as the walk began, at a tick or between
@@ -423,17 +538,35 @@ fn a_crew_that_steps_together_never_takes_its_load_deeper_into_a_carrier() {
 fn a_carrier_that_does_not_follow_is_never_walked_into() {
     for (what, goal, stood) in [("toward", 1_000_000, true), ("away", -1_000_000, false)] {
         let (load, half) = (plank(), plank().half_length + BEYOND);
-        let mut crew = Crew::new(b"carry-turn-stalled", load, Rule::Together, [-half, 0], [half, 0]);
+        let mut crew = Crew::new(
+            b"carry-turn-stalled",
+            load,
+            Rule::Together,
+            [-half, 0],
+            [half, 0],
+        );
         let goal = [-half + goal, 0];
         let body = *crew.runner.controller.body(crew.ends[0]).unwrap();
         let to = at(goal[0], goal[1]);
-        common::walk(&mut crew.runner, &mut crew.town, body, SPEED, crew.ground, to).unwrap();
+        common::walk(
+            &mut crew.runner,
+            &mut crew.town,
+            body,
+            SPEED,
+            crew.ground,
+            to,
+        )
+        .unwrap();
         let seen = crew.watch(0, goal, 40);
         say(&format!("no follow, leader {what}"), &seen);
         no_deeper(what, &seen);
         assert_eq!(seen.held > 0, stood, "{what}: stood {}", seen.held);
         let back = crew.feet(1);
-        assert_eq!([back.x, back.z], [HERE[0] + half, HERE[1]], "{what}: the other never moved");
+        assert_eq!(
+            [back.x, back.z],
+            [HERE[0] + half, HERE[1]],
+            "{what}: the other never moved"
+        );
     }
 }
 
@@ -481,15 +614,25 @@ fn a_stop_and_a_leave_in_mid_turn_never_take_the_load_deeper() {
 fn what_a_step_together_costs() {
     let timed = |rule: Option<Rule>| {
         let (load, half) = (plank(), plank().half_length + BEYOND);
-        let mut crew = Crew::new(b"carry-turn-cost", load, rule.unwrap_or(Rule::Together), [-half, 0], [half, 0]);
+        let mut crew = Crew::new(
+            b"carry-turn-cost",
+            load,
+            rule.unwrap_or(Rule::Together),
+            [-half, 0],
+            [half, 0],
+        );
         crew.walk(0, [-half - 3_000_000, 0], None);
         let began = std::time::Instant::now();
         for _ in 0..40 {
             match rule {
                 Some(_) => {
                     let keeper = (crew.ends[1], crew.ends[0]);
-                    crew.runner.controller.set_place_keepers([keeper].into_iter().collect());
-                    crew.runner.tick_jointly(&mut crew.town, &mut crew.hands).unwrap();
+                    crew.runner
+                        .controller
+                        .set_place_keepers([keeper].into_iter().collect());
+                    crew.runner
+                        .tick_jointly(&mut crew.town, &mut crew.hands)
+                        .unwrap();
                 }
                 None => crew.runner.tick(&mut crew.town).unwrap(),
             }
@@ -508,12 +651,24 @@ fn what_a_step_together_costs() {
         radius: 280_000,
         height: 1_750_000,
     };
-    let node = |d: i64| Carry::pose_at(Vec3::new(-half + d, 0, d), Vec3::new(half + d, 0, 0), load.carried).unwrap();
-    let holders = [[stands(-half), stands(-half + 70_000)], [stands(half), stands(half + 70_000)]];
+    let node = |d: i64| {
+        Carry::pose_at(
+            Vec3::new(-half + d, 0, d),
+            Vec3::new(half + d, 0, 0),
+            load.carried,
+        )
+        .unwrap()
+    };
+    let holders = [
+        [stands(-half), stands(-half + 70_000)],
+        [stands(half), stands(half + 70_000)],
+    ];
     let began = std::time::Instant::now();
     let mut kept = Vec::new();
     for _ in 0..10_000 {
-        std::hint::black_box(clear::step_meets(&load, [node(0), node(70_000)], &holders, &mut kept).unwrap());
+        std::hint::black_box(
+            clear::step_meets(&load, [node(0), node(70_000)], &holders, &mut kept).unwrap(),
+        );
     }
     println!(
         "COST a tick of the walk: no joint {alone} us, together with the check {together} us; the check alone {} ns a step",

@@ -542,14 +542,15 @@ impl Follow {
         to
     }
 
-    /// One step toward the place `offset` from the leader at `them`: at the place's own pace (the leader's, or more
-    /// while the place swings) plus the gap closed in a second and a half, at most that pace or a jog's, as beside.
+    /// One step toward the place `offset` from the leader at `them`, the leader moving `ahead` (its pace, and its
+    /// motion on the plan as last seen): to the place within the step, round the leader, at most the place's own pace
+    /// (the leader's, or more while the place swings) or a jog's, with the leader's motion on top (#9423).
     fn step_at(
         &mut self,
         host: &mut dyn Host,
         me: Vec3,
         them: Vec3,
-        pace: i64,
+        (pace, ahead): (i64, Vec3),
         offset: [i64; 2],
     ) -> Progress {
         let now = host.now();
@@ -559,24 +560,21 @@ impl Follow {
             me.y,
             them.z.saturating_add(offset[1]),
         );
-        // The place's own motion since the last step (#9423): the leader's, and the swing's while it turns, as a
-        // velocity on the plan. Its pace is that motion's, never less than the leader's.
-        let turning = self.turn.is_some();
-        let drift = match self.place.replace((place, now)) {
-            Some((was, at)) if now > at => {
-                let per = |d: i64| {
-                    i64::try_from(
-                        i128::from(d) * i128::from(MICROS_PER_SECOND) / i128::from(now - at),
-                    )
-                    .unwrap_or(0)
-                };
-                Vec3::new(per(place.x - was.x), 0, per(place.z - was.z))
-            }
-            _ => Vec3::ZERO,
+        // The place's own pace: the leader's, and the swing's while it turns.
+        let last = self.place.replace((place, now));
+        let pace = match last {
+            Some((was, at)) if now > at && self.turn.is_some() => i64::try_from(
+                i128::from(apart(was, place)) * i128::from(MICROS_PER_SECOND)
+                    / i128::from(now - at),
+            )
+            .unwrap_or(pace)
+            .max(pace),
+            _ => pace,
         };
-        let pace = match turning {
-            true => apart(Vec3::ZERO, drift).max(pace),
-            false => pace,
+        // The length of this step: since the last, or a tick before it has seen two.
+        let tick = match last {
+            Some((_, at)) if now > at => now - at,
+            _ => TICK,
         };
         let gap = apart(me, place);
         if self.lost(host, gap > LET_GO) {
@@ -637,24 +635,41 @@ impl Follow {
                 }
             }
         }
-        // #9423: the place's own motion, and the gap closed in a second and a half toward it, each the way it points:
-        // a carrier at its place moves as its place does, whichever way that is, and is never sent along the
-        // direction of a gap of a few µm. At most the place's pace, or a jog's.
+        // #9423: to its place within this step, round its leader. Where it stands from the leader is swung toward
+        // the place's offset as the place itself swings ([`swung`]: its length kept, or eased when the two differ), at
+        // most a jog's pace or the place's own along the chord, so no step cuts across the turn and brings it nearer
+        // its leader than either end of the step; on top of that, the leader's own motion as last seen, the way it
+        // went. A carrier at its place so moves exactly as its place does, and one off it closes at once, not in a
+        // second and a half: the load between two carriers is never left for long where neither holds it.
         let velocity = if gap <= THERE && pace == 0 {
             Vec3::ZERO
         } else {
-            let want = Vec3::new(
-                drift.x.saturating_add((place.x - me.x) * 2 / 3),
+            let from = [me.x - them.x, me.z - them.z];
+            let most = i64::try_from(
+                i128::from(pace.clamp(FAST, FASTEST)) * i128::from(tick)
+                    / i128::from(MICROS_PER_SECOND),
+            )
+            .unwrap_or(i64::MAX);
+            let to = match gap <= most {
+                true => offset,
+                false => swung(from, offset, most, gap),
+            };
+            let per = |d: i64| {
+                i64::try_from(i128::from(d) * i128::from(MICROS_PER_SECOND) / i128::from(tick))
+                    .unwrap_or(0)
+            };
+            Vec3::new(
+                per(to[0] - from[0]).saturating_add(ahead.x),
                 0,
-                drift.z.saturating_add((place.z - me.z) * 2 / 3),
-            );
-            let (speed, most) = (apart(Vec3::ZERO, want), pace.clamp(FAST, FASTEST));
-            match speed > most {
-                true => along(want.x, want.z, most),
-                false => want,
-            }
+                per(to[1] - from[1]).saturating_add(ahead.z),
+            )
         };
-        self.asked = Some((gap, now, apart(Vec3::ZERO, velocity)));
+        let own = Vec3::new(velocity.x - ahead.x, 0, velocity.z - ahead.z);
+        let asked = match velocity == Vec3::ZERO {
+            true => 0,
+            false => apart(Vec3::ZERO, own),
+        };
+        self.asked = Some((gap, now, asked));
         go(host, velocity);
         Progress::Going
     }
@@ -808,9 +823,22 @@ impl Skill for Follow {
             .unwrap_or(0),
             _ => 0,
         };
+        // #9423: and its motion on the plan, the way it went.
+        let ahead = match self.seen {
+            Some((was, at)) if now > at => {
+                let per = |d: i64| {
+                    i64::try_from(
+                        i128::from(d) * i128::from(MICROS_PER_SECOND) / i128::from(now - at),
+                    )
+                    .unwrap_or(0)
+                };
+                Vec3::new(per(them.x - was.x), 0, per(them.z - was.z))
+            }
+            _ => Vec3::ZERO,
+        };
         self.seen = Some((them, now));
         if let Some(offset) = self.at {
-            return self.step_at(host, me, them, pace, offset);
+            return self.step_at(host, me, them, (pace, ahead), offset);
         }
         if let Some(width) = self.beside {
             return self.step_beside(host, me, them, pace, width);
