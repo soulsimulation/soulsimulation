@@ -3,7 +3,7 @@ name: ci
 on:
   workflow_dispatch:
     inputs:
-      part: { type: choice, options: [quick, crowd], default: quick }
+      part: { type: choice, options: [quick, crowd, cases], default: quick }
 permissions:
   contents: read
 defaults:

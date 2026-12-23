@@ -167,6 +167,12 @@ pub const DETOUR_TICKS: u32 = 60;
 pub const AT_DETOUR: i64 = 100_000;
 /// How far beyond two radii a way round passes a body at rest, µm.
 pub const PASS: i64 = 100_000;
+/// TRIAL, never merged: walks made, ways asked of the planner, ways round begun, kept to, points taken, ways asked for them.
+pub static COUNT: [std::sync::atomic::AtomicU64; 6] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 6];
+pub fn count(k: usize) {
+    COUNT[k].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
 /// How far round a body at rest each point of a way kept to round it lies from the last, thousandths (cosine, sine),
 /// the farthest first (#9252): 60, 45, 30 and 20 degrees.
 const ROUND: [(i64, i64); 4] = [(500, 866), (707, 707), (866, 500), (940, 342)];
@@ -319,6 +325,7 @@ pub struct Route {
 
 impl Route {
     pub fn new(legs: Vec<Leg>, speed: i64, tick: Micros) -> Route {
+        count(0);
         Route {
             legs,
             speed,
@@ -2001,6 +2008,9 @@ impl Route {
         let kept = self.rounded.iter().any(|(id, _)| *id == b.id);
         let turn = i128::from(p.x - q.x) * i128::from(s.z - q.z)
             - i128::from(p.z - q.z) * i128::from(s.x - q.x);
+        if !no && !kept {
+            count(2);
+        }
         (!no && !kept).then_some(Round {
             at: b,
             space,
@@ -2033,6 +2043,7 @@ impl Route {
             return None;
         }
         let from = host.body();
+        count(5);
         let Some(Answer::Point(aim)) = host.ask(&Ask::Toward { from, to }) else {
             return None;
         };
@@ -2045,11 +2056,13 @@ impl Route {
             return None;
         }
         if r.points == 0 {
+            count(3);
             self.rounded.push((r.at.id, b));
         }
         while r.points < ROUND_MOST {
             r.points += 1;
             if let Some(s) = self.point_round(host, p, &r, near, spacing) {
+                count(4);
                 self.round = Some(r);
                 return Some((s, DETOUR_TICKS));
             }

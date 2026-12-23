@@ -5234,6 +5234,7 @@ impl<'a> View<'a> {
                 _ => {
                     lines.forget(body.id);
                     if !self.clear(body, [to.x, to.z], 0)? || along() {
+                        skills::route::count(1);
                         plans.asked.borrow_mut().push((*body, to));
                         return Ok(p);
                     }

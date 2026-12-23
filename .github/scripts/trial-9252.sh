@@ -18,6 +18,14 @@ if [[ $1 == crowd ]]; then
   for s in event-60 gather-50 indoors-12 mingle-24; do for f in 0 9; do for v in 0 1; do echo "$v $s $f"; done; done; done |
     xargs -P 4 -L 1 bash -c 'unit "$@"' _
   python3 ../.github/scripts/trial-9252-crowd.py
+  grep -a "^WAYS" out/c-*.log
+  exit 0
+fi
+if [[ $1 == cases ]]; then
+  for v in 0 1; do
+    echo "== form $v"
+    L2V=$v cargo test --release --locked -q -p sim --test walk_host i9252 -- --nocapture --test-threads 1 2>&1 | grep -a "9252\|test result\|panicked"
+  done
   exit 0
 fi
 (cd .. && node v2/tools/import-eden/export/export.ts | tail -2)
