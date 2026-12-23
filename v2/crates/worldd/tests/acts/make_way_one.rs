@@ -864,3 +864,59 @@ fn i9409_a_step_held_off_for_a_moment_or_not_the_ladders_goes_on() {
         }
     }
 }
+
+/// #9409, after the step ends: the stepped body gets no order, the material stays, and the walker goes on waiting for
+/// 40 s. The body is free again, so the ladder could pick it round after round for the same walker; it asks once a
+/// climb, so the step is written once and its stop once, and the walker's order ends by the ladder's ordinary name.
+#[test]
+fn i9409_a_body_held_off_is_not_stepped_aside_again_and_again_for_one_walker() {
+    let mut b = ringed_south(Vec3::new(at1().x - 10_000_000, 0, at1().z - 3_000_000));
+    let (mut ended, mut entries) = (Vec::new(), Vec::new());
+    send(&mut b, w1(), id(6188), out());
+    let who = still();
+    let mut held = Material {
+        who,
+        from: gap(),
+        to: gap(),
+        past: 0,
+        open: i64::MAX,
+        now: 0,
+    };
+    let (mut begun, mut over) = (Vec::new(), None);
+    let mut was = false;
+    for _ in 0..800 {
+        tick_beside(&mut b, &mut held, &mut ended, &mut entries);
+        let carried = b.runner.controller.carried(who);
+        if carried && !was {
+            begun.push(b.runner.now);
+            held.from = place(&b, who);
+            held.to = *b
+                .runner
+                .controller
+                .track_line(who)
+                .and_then(<[Vec3]>::last)
+                .expect("the ladder's step");
+            held.past = gap_of(held.from, held.to) / 4;
+        }
+        was = carried;
+        if over.is_none() && !ended.is_empty() {
+            over = Some(b.runner.now);
+        }
+    }
+    println!(
+        "#9409 again: steps begun {begun:?}, {} written; the walk over at {over:?}: {ended:?}; the body at {:?}",
+        steps_named(&entries, who),
+        place(&b, who)
+    );
+    assert_eq!(begun.len(), 1, "asked once a climb");
+    assert_eq!(
+        steps_named(&entries, who),
+        2,
+        "the step, and where it stopped"
+    );
+    assert!(!b.runner.controller.carried(who), "free again");
+    assert!(
+        matches!(&ended[..], [(i, Err(e))] if *i == id(6188) && e.contains("goal-unreachable")),
+        "ended once, by the ordinary name: {ended:?}"
+    );
+}
