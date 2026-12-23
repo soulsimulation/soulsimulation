@@ -318,8 +318,18 @@ test('#9935: a damaged status of one request stops no other world, and its port 
   }
 });
 
+test('#9935: a request whose own status is damaged goes on as without one: the same world, at the same port',async()=>{
+  const f=await machine();
+  try {
+    const garden=await f.ask('garden','b'),meadow=await f.ask('meadow','c');
+    await f.place(garden);const first=await f.place(meadow);
+    for(const text of ['{"request":"cc','']){await writeFile(meadow.status,text);assert.deepEqual(await f.place(meadow),first);}
+    assert.deepEqual(JSON.parse(await readFile(meadow.status)),first);assert.deepEqual(await names(f.authority),['garden','meadow']);
+  } finally {await rm(f.dir,{recursive:true,force:true});}
+});
+
 test('#9935: a damaged or missing authority is taken from its last whole reading; without one it is refused by name, never begun anew beside other worlds',async()=>{
-  for(const damage of [f=>writeFile(f.authority,'{"format":"souls/wor'),f=>writeFile(f.authority,''),f=>rm(f.authority)]){
+  for(const damage of [f=>writeFile(f.authority,JSON.stringify({format:'souls/world-authority/1',worldsRoot:f.config.worldsRoot,worlds:{}})),f=>writeFile(f.authority,'{"format":"souls/wor'),f=>writeFile(f.authority,''),f=>rm(f.authority)]){
     const f=await machine();
     try {
       const garden=await f.ask('garden','b'),meadow=await f.ask('meadow','c'),harbour=await f.ask('harbour','d');
@@ -328,7 +338,10 @@ test('#9935: a damaged or missing authority is taken from its last whole reading
       assert.deepEqual(await names(f.authority),['garden','harbour','meadow']);assert.deepEqual(await names(`${f.authority}.before`),['garden','harbour','meadow']);
     } finally {await rm(f.dir,{recursive:true,force:true});}
   }
+  const imported=f=>mkdir(join(f.config.worldsRoot,'worlds',`${'9'.repeat(32)}-${'8'.repeat(32)}-0`),{recursive:true}), empty=f=>writeFile(f.authority,JSON.stringify({format:'souls/world-authority/1',worldsRoot:f.config.worldsRoot,worlds:{}}));
   const refusals=[
+    ['cut, a copy without an imported world, which has no receipt',/placement-authority-damaged/,async f=>{await imported(f);await writeFile(f.authority,'{"for');}],
+    ['emptied, no copy, a ready receipt',/placement-authority-missing/,async f=>{await empty(f);await rm(`${f.authority}.before`);}],
     ['cut, no copy',/placement-authority-damaged/,async f=>{await writeFile(f.authority,'{"for');await rm(`${f.authority}.before`);}],
     ['cut, copy cut',/placement-authority-damaged/,async f=>{await writeFile(f.authority,'{"for');await writeFile(`${f.authority}.before`,'');}],
     ['missing, no copy',/placement-authority-missing/,async f=>{await rm(f.authority);await rm(`${f.authority}.before`);}],

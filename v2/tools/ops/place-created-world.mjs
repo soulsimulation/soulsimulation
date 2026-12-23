@@ -166,24 +166,29 @@ async function asSouls(mode, request) {
 
 const whole = (config, value) => value?.format === 'souls/world-authority/1' && value.worldsRoot === resolve(config.worldsRoot) && Boolean(value.worlds) && typeof value.worlds === 'object' && !Array.isArray(value.worlds);
 const parsed = async path => { try { return { value: JSON.parse(await data(path)) }; } catch (error) { if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error; return { [error.code === 'ENOENT' ? 'absent' : 'damaged']: true }; } };
-/** The authority (#9935): which world has which name, creator and port here. `authority.json`; when that is damaged or gone, the
- *  copy `authority.json.before` of its last whole reading, unless a ready receipt names a world the copy has not. Absent
- *  with no copy, it is begun anew only on a machine with no other world than `own` (an instance). → {registry, from:
- *  'file' | 'before' | 'new'}; everything else is refused by name. */
+/** The authority (#9935): which world has which name, creator and port here. `authority.json`; when that is damaged, gone
+ *  or emptied (no world in it, though the copy or a ready receipt names one), the copy `authority.json.before` of its last
+ *  whole reading, unless the copy lacks a world of this machine: one that a ready receipt names, or a folder under worlds/
+ *  that no row, no receipt and not `own` (an instance) explains. With no copy, it is begun anew only on a machine with no
+ *  other world than `own`. → {registry, from: 'file' | 'before' | 'new'}; everything else is refused by name. */
 export async function readAuthority(config, own = null) {
   const path = join(config.placement, 'authority.json'), root = resolve(config.worldsRoot), now = await parsed(path);
-  if (now.value !== undefined) { if (!whole(config, now.value)) fail('placement-authority-invalid'); return { registry: now.value, from: 'file' }; }
-  const before = await parsed(`${path}.before`);
-  if (whole(config, before.value)) {
-    for (const name of await readdir(join(config.placement, 'status'))) {
-      const receipt = REQUEST.test(name) ? (await parsed(join(config.placement, 'status', name)).catch(() => ({}))).value : null;
-      if (receipt?.ready && before.value.worlds[receipt.name]?.instance !== receipt.instance) fail('placement-authority-damaged');
-    }
-    return { registry: before.value, from: 'before' };
+  if (now.value !== undefined && !whole(config, now.value)) fail('placement-authority-invalid');
+  if (now.value && Object.keys(now.value.worlds).length) return { registry: now.value, from: 'file' };
+  const before = await parsed(`${path}.before`), receipts = [], listed = folder => readdir(folder).catch(error => { if (error.code === 'ENOENT') return []; throw error; });
+  for (const name of await listed(join(config.placement, 'status'))) if (REQUEST.test(name)) {
+    const receipt = (await parsed(join(config.placement, 'status', name)).catch(() => ({}))).value; if (receipt && typeof receipt === 'object') receipts.push(receipt);
+  }
+  const ready = receipts.filter(receipt => receipt.ready), copy = whole(config, before.value) ? before.value : null;
+  if (now.value && !ready.length && !Object.keys(copy?.worlds ?? {}).length) return { registry: now.value, from: 'file' };
+  const folders = (await listed(join(root, 'worlds'))).filter(name => INSTANCE.test(name) && name !== own);
+  if (copy) {
+    const known = new Set([...Object.values(copy.worlds), ...receipts].map(world => world?.instance));
+    if (ready.some(receipt => copy.worlds[receipt.name]?.instance !== receipt.instance) || folders.some(name => !known.has(name))) fail('placement-authority-damaged');
+    return { registry: copy, from: 'before' };
   }
   if (now.damaged || before.damaged || before.value !== undefined) fail('placement-authority-damaged');
-  const worlds = await readdir(join(root, 'worlds')).catch(error => { if (error.code === 'ENOENT') return []; throw error; });
-  if (worlds.some(name => INSTANCE.test(name) && name !== own)) fail('placement-authority-missing');
+  if (folders.length) fail('placement-authority-missing');
   return { registry: { format: 'souls/world-authority/1', worldsRoot: root, worlds: {} }, from: 'new' };
 }
 /** The ports the machine's gateways listen on, by their settings files, `own` left out. */
@@ -282,8 +287,9 @@ export async function placeRequest(config, request, { run = command, asSouls: un
   const instance = `${row.lineage}-${row.zone.replace(':','-')}`; if (!INSTANCE.test(instance)) fail('placement-identity-invalid');
   const statusPath = await beneath(config.placement,join(config.placement,'status',request),{missing:true});
   const phase = { request,name:row.name,template:row.template,zone:row.zone,lineage:row.lineage,creator:row.creator,ready:false,instance };
-  let receipt;
-  try { receipt = JSON.parse(await data(statusPath)); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+  // #9935: its own status damaged is as none: a world that was ready has its row and its folder, and is placed again as it is.
+  const own = await parsed(statusPath); let receipt = own.value;
+  if (own.damaged) console.error(`placement: the status of request ${request.slice(0,12)} cannot be read; placed again as without one`);
   if (receipt && ['request','name','template','zone','lineage','creator','instance'].some(k => receipt[k] !== phase[k])) fail('placement-status-mismatch');
   if (receipt?.ready) return receipt;
   const authorityPath = join(config.placement,'authority.json'), { registry, from } = await readAuthority(config, instance);
@@ -293,7 +299,7 @@ export async function placeRequest(config, request, { run = command, asSouls: un
     await atomic(authorityPath,registry);
   }
   const keep = async () => { const before = await parsed(`${authorityPath}.before`); if (JSON.stringify(before.value) !== JSON.stringify(registry)) await atomic(`${authorityPath}.before`,registry); };
-  if (from === 'file') await keep();
+  if (from === 'file' && Object.keys(registry.worlds).length) await keep();
   const existing = registry.worlds[row.name];
   if (existing && ['instance','creator','lineage','zone'].some(k => existing[k] !== phase[k])) fail('placement-authority-conflict');
   const reservations = Object.entries(registry.worlds).filter(([name]) => name !== row.name).map(([,v]) => v.port).filter(Number.isInteger);
