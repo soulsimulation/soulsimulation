@@ -1864,10 +1864,10 @@ mod tests {
         read(text.as_bytes(), &|_| false)
     }
 
-    /// A creator's lamp whose one form has `effects`, as sent.
-    fn lamp(effects: &str) -> String {
+    /// A creator's kind whose one form has `effects`, as sent.
+    fn sent_with(effects: &str) -> String {
         format!(
-            r#"{{"format": "souls-entry/1", "kind": "yard:lamp", "owner": "thing",
+            r#"{{"format": "souls-entry/1", "kind": "yard:glow", "owner": "thing",
                 "state": {{"lit": {{"n": 28, "type": "bool", "default": false, "audience": {{"rule": "everyone"}}}}}},
                 "links": {{"holder": {{"n": 1, "from": "body", "most": 1, "audience": {{"rule": "everyone"}}}}}},
                 "forms": {{"light": {{"who": "anyone", "starts": "act", "effects": [{effects}]}}}}}}"#
@@ -1879,7 +1879,7 @@ mod tests {
     #[test]
     fn i9535_a_word_the_world_does_not_know_in_an_effect_is_refused_by_name() {
         let asked = |effects: &str| {
-            let d = read_new(lamp(effects).as_bytes(), &|_| false).expect("a record");
+            let d = read_new(sent_with(effects).as_bytes(), &|_| false).expect("a record");
             effects_checked(&d.entry, &d.kind, &BTreeMap::new(), &BTreeMap::new())
         };
         for good in [
@@ -1931,7 +1931,7 @@ mod tests {
             assert!(why.starts_with(says), "{why}");
         }
         // A long form's stages are asked too.
-        let staged = lamp("").replace(
+        let staged = sent_with("").replace(
             r#""effects": []"#,
             r#""stages": [{"effects": []}, {"effects": [{"change": "set", "feild": "lit", "to": true}]}]"#,
         );
@@ -1947,7 +1947,7 @@ mod tests {
     /// before reads it as it did, so it still starts: the loader's own readers find it, and its bytes are the same.
     #[test]
     fn i9535_a_stored_kind_with_an_unknown_word_is_still_read() {
-        let old = lamp(r#"{"change": "set", "field": "lit", "to": true, "evnt": "lit"}"#);
+        let old = sent_with(r#"{"change": "set", "field": "lit", "to": true, "evnt": "lit"}"#);
         let d = read(old.as_bytes(), &|_| false).expect("a stored record is read");
         assert!(effect_words_checked(&d.entry).is_err(), "refused when new");
         let kept = stored(&d.full, &d.bytes).expect("found by its full name");
