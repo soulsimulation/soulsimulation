@@ -8511,19 +8511,20 @@ impl Acts {
         // the one hiding rule, no entry is written and the one who waits reads "somebody".
         let mut words = BTreeMap::new();
         for w in std::mem::take(&mut self.forms.in_way) {
-            let hidden =
-                self.hides_from(tree, w.by, w.waiter) || self.hides_from(tree, w.waiter, w.by);
-            if w.tell && !hidden {
+            let closed = crate::closed::Closed::of(self.kinds.obj().unwrap_or(&[]));
+            let told = closed.tells_both(tree, w.by, w.waiter);
+            if w.tell && told {
                 // #8941: the place's point, field 6, is public and logged ([`crate::unstick::place_shown`]).
-                let closed = crate::closed::Closed::of(self.kinds.obj().unwrap_or(&[]));
                 let thing = crate::unstick::thing_shown(&closed, tree, w.thing);
                 let shown = crate::unstick::place_shown(&closed, tree, w.thing, w.to);
                 self.forms
                     .out
                     .push(crate::unstick::in_way(&w, thing, shown));
             }
-            let by = (!hidden && self.tells_of(tree, w.by, w.waiter)).then_some(w.by);
-            words.insert(w.intent, crate::unstick::way_waits(w.thing, by));
+            words.insert(
+                w.intent,
+                crate::unstick::way_waits(w.thing, told.then_some(w.by)),
+            );
         }
         std::mem::take(&mut self.forms.waits)
             .into_iter()
@@ -8607,8 +8608,7 @@ impl Acts {
                 let why = why.filter(|_| e.how.as_str() == BLOCKED).or(e.why);
                 let why = match named.get(&e.run) {
                     Some(&by)
-                        if !self.tells_of(tree, by, e.body)
-                            || self.hides_from(tree, e.body, by) =>
+                        if !self.tells_of(tree, by, e.body) || !self.tells_of(tree, e.body, by) =>
                     {
                         why.map(|w| crate::unstick::unnamed(&w, by))
                     }
