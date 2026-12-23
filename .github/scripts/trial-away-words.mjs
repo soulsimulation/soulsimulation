@@ -37,12 +37,12 @@ try {
     await sleep(15_000); await away.stop(); await sleep(5000);
     const before = letGo(), t = Date.now();
     const answers = (await Promise.all(speakers.map((s, i) => Promise.all(Array.from({ length: lines }, async (_, k) => { const words = `${name}, line ${i}-${k}.`; return { words, a: await s.cli('shout', words, '--to', name) }; }))))).flat();
-    const took = answers.filter(({ a: x }) => x.ok && x.sequence != null);
+    const took = answers.filter(({ a: x }) => x.ok && x.sequence != null && x.to?.heard === true);
     if (!r) for (const x of [answers[0], answers.find(({ a: y }) => !y.ok)].filter(Boolean)) say(`an answer: ${JSON.stringify(x).slice(0, 700)}`);
     await sleep(75_000);   // past the time the world has to send again what was missed
     const have = kept(name), missing = took.filter(({ words }) => !have.has(words));
     all.said += took.length; all.kept += took.length - missing.length;
-    say(`${name}: ${answers.length} asked in ${Date.now() - t - 75_000} ms, ${took.length} in the world's log (sequences ${Math.min(...took.map((x) => x.a.sequence))} to ${Math.max(...took.map((x) => x.a.sequence))}), ${have.size} kept, ${missing.length} lost, inbox complete ${[...new Set(have.values())]}, captures let go in the burst ${letGo() - before}${missing.length ? `; lost: ${missing.map((x) => `${x.words}@${x.a.sequence}`).join(' ')}` : ''}`);
+    say(`${name}: ${answers.length} asked in ${Date.now() - t - 75_000} ms, ${took.length} heard by it, as the world answered (sequences ${Math.min(...took.map((x) => x.a.sequence))} to ${Math.max(...took.map((x) => x.a.sequence))}), ${have.size} kept, ${missing.length} lost, inbox complete ${[...new Set(have.values())]}, captures let go in the burst ${letGo() - before}${missing.length ? `; lost: ${missing.map((x) => `${x.words}@${x.a.sequence}`).join(' ')}` : ''}`);
   }
   say(`in all: ${all.said} said, ${all.kept} kept, ${all.said - all.kept} lost; captures let go: ${letGo()}`);
   say(`files: ${files(join(out, 'world')).filter((f) => /inbox/.test(f)).map((f) => f.replace(out, '')).slice(0, 8)}`);
