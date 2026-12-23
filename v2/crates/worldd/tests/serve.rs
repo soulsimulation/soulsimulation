@@ -2066,6 +2066,72 @@ fn a_panic_on_the_clock_ends_the_process_at_once_and_the_next_start_ticks_on() {
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// #9833: a world whose store answers its history's writes with 403, at its start and later as it runs, goes on, and so
+/// does its archive once the store takes them, with no restart: `health.json` says `behind` with the fault meanwhile, then `current`, and
+/// keeps the count of its faults and the last one.
+// A real process on the real clock: the archiver's publishes, its waits and the health file's writes are real time.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn i9833_a_running_worlds_archive_outlives_a_store_that_refuses() {
+    use directoryd::directory::stand_in::{KEY_ID, StandIn};
+    use std::ffi::OsStr;
+    let d = scratch("i9833");
+    let (dir, body, root, ground) = seeded(&d);
+    let socket = d.join("s");
+    let env = [
+        ("AWS_ACCESS_KEY_ID", KEY_ID),
+        ("AWS_SECRET_ACCESS_KEY", "stand-in-secret"),
+    ];
+    let s = StandIn::start(1000).expect("a stand-in");
+    let spec = format!("{}/i9833", s.url("souls"));
+    let args = [
+        OsStr::new("--store"),
+        OsStr::new(&spec),
+        OsStr::new("--machine"),
+        OsStr::new("test-machine"),
+    ];
+    // Reads `health.json` until its archive says `state`; the deadline only stops a hung test.
+    let archive_until = |state: &str| -> String {
+        let want = format!("\"archive\":{{\"state\":\"{state}\"");
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let h = std::fs::read_to_string(dir.join("health.json")).unwrap_or_default();
+            if let Some(at) = h.find(&want) {
+                let rest = &h[at..];
+                return rest[..rest.find('}').expect("its end")].to_owned();
+            }
+            assert!(Instant::now() < end, "no archive {state}: {h}");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    };
+    // Its history's first write is refused at the start: it serves meanwhile, and says so.
+    s.refuse_writes(usize::MAX, 403, "/header");
+    let mut w = serve_env(&dir, &socket, &args, &env);
+    w.line("listening");
+    let away = archive_until("behind");
+    assert!(away.contains("/header"), "{away}");
+    let mut c = connect(&socket);
+    walk(&mut c, body, root.scope(), ground, 1, -34, 30);
+    assert_eq!(answer(&mut c).0, 1, "the walk ends in a receipt");
+    s.refuse_writes(0, 403, "");
+    archive_until("current");
+    // Refused as it runs.
+    s.refuse_writes(usize::MAX, 403, "/bundles/");
+    walk(&mut c, body, root.scope(), ground, 2, -36, 30);
+    assert_eq!(answer(&mut c).0, 1, "the walk ends in a receipt");
+    let behind = archive_until("behind");
+    assert!(behind.contains("\"fault\":\"store-error: "), "{behind}");
+    assert!(behind.contains("/bundles/"), "{behind}");
+    walk(&mut c, body, root.scope(), ground, 3, -34, 30);
+    assert_eq!(answer(&mut c).0, 1, "the world goes on meanwhile");
+    s.refuse_writes(0, 403, "");
+    let again = archive_until("current");
+    assert!(again.contains("\"last_fault\":\"store-error: "), "{again}");
+    assert!(w.child.try_wait().expect("its state").is_none(), "still up");
+    w.kill();
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// R12 (0.133): a world whose public stream cannot recover from its store (as production's did on 23 Nov, a read past
 /// the client's cap) never ends for it, which systemd would only repeat: it listens degraded, with no public pointer
 /// (no viewers) and `health.json` naming the fault, and tries again with back-off. Once the store answers, the stream
