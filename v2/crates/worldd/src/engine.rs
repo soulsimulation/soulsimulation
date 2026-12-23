@@ -7416,7 +7416,9 @@ impl Engine {
                         .ok();
                 };
                 checked_offset = true;
-                let holder = self.offset_holder(tree, c, &carry, &h, start)?;
+                let holder = self.offset_holder(tree, c, &carry, &h, start);
+                eprintln!("DBG holder {} start {start:?}", holder.is_some());
+                let holder = holder?;
                 let kept = {
                     let places = occupied.get_or_insert_with(|| {
                         carry_room::places_at(tree, c, Some(&*points), by.0)
@@ -7428,15 +7430,14 @@ impl Engine {
                 let check = |d: [i64; 2], q: &sim::activity::carry::Quad, band: [i64; 2]| {
                     let low = band[0] + carry.load.rest - carry.load.above;
                     let at = |y| (Vec3::new(start.0.x + d[0], y, start.0.z + d[1]), start.1);
-                    holder.leg([0, 0], d)
-                        && holder.can_lower(d, low)
-                        && carry_room::down_clear(
-                            &carry.load,
-                            slot,
-                            [at(start.0.y), at(low)],
-                            &kept,
-                        )
-                        && rests(q, band)
+                    let all = [
+                        holder.leg([0, 0], d),
+                        holder.can_lower(d, low),
+                        carry_room::down_clear(&carry.load, slot, [at(start.0.y), at(low)], &kept),
+                        rests(q, band),
+                    ];
+                    eprintln!("DBG at {d:?} low {low} leg, lower, down, rests {all:?} sitters {}", kept.len());
+                    all.iter().all(|x| *x)
                 };
                 let mut corner = |d: [i64; 2],
                                   id: Id,
@@ -7473,7 +7474,14 @@ impl Engine {
         for place in places {
             carry.aside = place;
             carry.bend = place.and_then(|d| bends.get(&d).copied());
+            eprintln!("DBG place {place:?} bend {:?}", carry.bend);
             if checked_offset && place.is_some() {
+                {
+                    let mut plan = carry.planning_copy();
+                    let r = plan.release(tree, now, ground, here, why);
+                    let far = carry_room::places_at(tree, c, Some(&*points), now);
+                    eprintln!("DBG   release {r:?} physical {:?} free {}", self.physical_descent_clear(tree, &plan, c, now, 0), carry_room::offset_free(tree, c, &plan, &far, self.offset_contacts.get(&activity)));
+                }
                 let mut plan = carry.planning_copy();
                 if !matches!(plan.release(tree, now, ground, here, why), Ok(Some(_)))
                     // At this point one grip can still be leaving. Check
@@ -7494,6 +7502,7 @@ impl Engine {
             let judged = self.judge_landing(tree, &carry, now, |p, t| {
                 p.release(t, now, ground, here, why).map(|_| ())
             });
+            eprintln!("DBG   judged {}", match &judged { Err(e) => format!("error {e:?}"), Ok(Judged::Clear) => "clear".into(), Ok(Judged::Pending) => "pending".into(), Ok(Judged::Refused(v)) => format!("refused {}", v.len()) });
             match judged {
                 Err(_) if carry.bend.is_some() => continue,
                 Ok(Judged::Clear) | Err(_) => return Beside::Goes(carry),
