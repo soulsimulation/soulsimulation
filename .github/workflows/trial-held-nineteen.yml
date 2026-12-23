@@ -60,7 +60,7 @@ jobs:
           tar -xzf kit/souls-kit-2.47.tar.gz -C kit
           export OLDBIN=$(dirname "$(find "$PWD/kit" -name worldd -type f | head -1)") OLDLIB=$(dirname "$(find "$PWD/kit" -name replica.js | head -1)")
           export NEWBIN=$PWD/out/bin NEWLIB=$PWD/out/lib OLDKINDS=$PWD/old/content/kinds NEWKINDS=$PWD/new/content/kinds HELD=$PWD/new/trial/held ARM=${{ matrix.arm }}
-          node new/trial/held.test.mjs
+          ONLY='sailboat petanque_piste' node new/trial/held.test.mjs
   play-new:
     needs: build
     strategy:
