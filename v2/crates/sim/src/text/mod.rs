@@ -26,9 +26,10 @@
 //!    checksum is written again (an upload's file is deleted). A power cut between leaves a record that does not
 //!    check: on opening, a record whose reference is erased is accepted whatever its checksum, and the overwrite is
 //!    finished. The log of effects holds only references, so no byte of it changes (T8 rule 9).
-//! 7. **Opening reads both files forward.** A record that does not check and runs to the end of the file is a torn
-//!    tail: cut back and synced (bytes after the last sync, never a returned reference). One that does not check with
-//!    bytes after it is `text-corrupt`, refused and never trimmed.
+//! 7. **Opening reads both files forward.** A record that does not check and runs to the end of the file, or past it, is
+//!    a torn tail only when no whole record follows: cut back and synced (bytes after the last sync, never a returned
+//!    reference). Any other is damage, its length itself damaged too: `text-corrupt`, refused and never trimmed. Words
+//!    that hold a whole record's bytes are not taken (`text-holds-a-record`), so one that follows is the store's own.
 //!
 //! 8. **A person's words are found by their author** ([`Store::written_by`], W7 #2826): each record keeps its author,
 //!    so the references one person's Souls wrote are listed from the store alone, with how each is removed now.
@@ -193,9 +194,39 @@ struct Raw<'a> {
     body: &'a [u8],
 }
 
+/// Whether a whole record starts at byte `at`: it checks, and holds what a record of the store holds.
+fn whole(b: &[u8], at: usize) -> bool {
+    let Some(head) = b.get(at..at + FRAME) else {
+        return false;
+    };
+    let len = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize;
+    let crc = u32::from_le_bytes([head[4], head[5], head[6], head[7]]);
+    if len > META + MAX_TEXT {
+        return false;
+    }
+    b.get(at + FRAME..at + FRAME + len).is_some_and(|body| {
+        (read_meta(body).is_some() || read_removal(body).is_some())
+            && crc32c(crc32c(0, &head[..4]), body) == crc
+    })
+}
+
+/// The record at byte `at` runs to the end of the file or past it, and does not check: a torn tail (`Some(at)`), or
+/// damage when a whole record follows it anywhere (its length may be what is damaged), refused and never cut away.
+fn torn(b: &[u8], name: &str, at: usize) -> R<Option<usize>> {
+    match (at + 1..b.len()).find(|&next| whole(b, next)) {
+        None => Ok(Some(at)),
+        Some(next) => refuse(
+            "text-corrupt",
+            format!(
+                "{name}: the record at byte {at} is damaged, and a whole one follows at byte {next}"
+            ),
+        ),
+    }
+}
+
 /// Reads records forward (rule 7). A record that does not check is kept when `accept` takes its body (an erasure cut
-/// short); otherwise, running to the end of the file, it is a torn tail (`Some(at)`: cut back to `at`), and with
-/// bytes after it, `text-corrupt`.
+/// short); otherwise, running to the end of the file with no whole record after it, it is a torn tail (`Some(at)`: cut
+/// back to `at`), and with bytes after it, `text-corrupt`.
 fn scan<'a>(
     b: &'a [u8],
     name: &str,
@@ -210,11 +241,11 @@ fn scan<'a>(
         let len = u32::from_le_bytes([head[0], head[1], head[2], head[3]]) as usize;
         let crc = u32::from_le_bytes([head[4], head[5], head[6], head[7]]);
         let Some(body) = b.get(at + FRAME..at + FRAME + len) else {
-            return Ok((out, Some(at)));
+            return Ok((out, torn(b, name, at)?));
         };
         if crc32c(crc32c(0, &head[..4]), body) != crc && !accept(body) {
             if at + FRAME + len == b.len() {
-                return Ok((out, Some(at)));
+                return Ok((out, torn(b, name, at)?));
             }
             return refuse(
                 "text-corrupt",
@@ -580,6 +611,9 @@ impl Store {
                 "text-size",
                 format!("{} bytes (at most {MAX_TEXT})", payload.len()),
             );
+        }
+        if (0..payload.len()).any(|at| whole(payload, at)) {
+            return refuse("text-holds-a-record", "words with a whole record in them");
         }
         let mut body = meta(kind, reference, audience, author);
         body.extend_from_slice(payload);

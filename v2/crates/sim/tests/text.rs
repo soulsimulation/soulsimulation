@@ -470,3 +470,86 @@ fn a5_an_erasure_cut_short_is_finished_on_opening() {
         Err("text-corrupt")
     );
 }
+
+/// Where each record of a file starts, and the file's end.
+fn starts(b: &[u8]) -> Vec<usize> {
+    let mut at = vec![0];
+    while *at.last().unwrap() < b.len() {
+        let here = *at.last().unwrap();
+        let len = u32::from_le_bytes(b[here..here + 4].try_into().unwrap()) as usize;
+        at.push(here + 8 + len);
+    }
+    at
+}
+
+/// Three sentences, the first two hidden: the bytes of both files, and the references.
+fn three_words(scope: Scope) -> (Vec<u8>, Vec<u8>, [Id; 3]) {
+    let (text, list) = (Mem::default(), Mem::default());
+    let store = Store::open_mem(text.clone(), list.clone(), Minter::new(scope)).expect("opens");
+    let ids = ["one", "two", "three"].map(|words| {
+        store
+            .write(words.as_bytes(), Audience::Everyone, id(0xdd, 1))
+            .expect("written")
+    });
+    for r in &ids[..2] {
+        store
+            .remove(*r, id(0xaa, 1), 7, Grade::Hidden)
+            .expect("hidden");
+    }
+    drop(store);
+    let bytes = |m: &Mem| m.0.lock().unwrap().bytes.clone();
+    (bytes(&text), bytes(&list), ids)
+}
+
+/// A record whose length is damaged so that it seems to run to the file's end, or past it, is damage and no torn end
+/// when a whole record follows: nothing is cut from either file. What a power cut leaves is still cut.
+#[test]
+fn a_damaged_length_is_never_taken_for_a_torn_end() {
+    let scope = Scope([0x5e; 16]);
+    let (text, list, ids) = three_words(scope);
+    let open = |text: &[u8], list: &[u8]| {
+        let (text, list) = (Mem::with(text.to_vec()), Mem::with(list.to_vec()));
+        let opened = Store::open_mem(text.clone(), list.clone(), Minter::new(scope));
+        let left = |m: &Mem| m.0.lock().unwrap().bytes.clone();
+        (name(opened), left(&text), left(&list))
+    };
+    // The length of the record at `at` made `len`.
+    let damaged = |b: &[u8], at: usize, len: usize| {
+        let mut b = b.to_vec();
+        b[at..at + 4].copy_from_slice(&(len as u32).to_le_bytes());
+        b
+    };
+    for past in [0, 1, 1 << 30] {
+        let at = starts(&text)[1];
+        let bad = damaged(&text, at, text.len() - at - 8 + past);
+        let (opened, left, _) = open(&bad, &list);
+        assert_eq!(opened.err(), Some("text-corrupt"), "{past} past");
+        assert_eq!(left, bad, "the words are not cut");
+        let bad = damaged(&list, 0, list.len() - 8 + past);
+        let (opened, _, left) = open(&text, &bad);
+        assert_eq!(opened.err(), Some("text-corrupt"), "{past} past");
+        assert_eq!(left, bad, "the list is not cut");
+    }
+    // Words that hold a whole record are not taken: one found after damage is always the store's own.
+    let store = open(&text, &list).0.expect("opens");
+    let held = [&b"said: "[..], &text[..starts(&text)[1]], &b"."[..]].concat();
+    let refused = store.write(&held, Audience::Everyone, id(0xdd, 1));
+    assert_eq!(name(refused), Err("text-holds-a-record"));
+    // A power cut takes the end: the last record from any byte on.
+    let last = starts(&text)[2];
+    for end in last + 1..text.len() {
+        let (opened, left, _) = open(&text[..end], &list);
+        let store = opened.expect("opens");
+        assert_eq!(left.len(), last, "cut at {end}");
+        assert_eq!(name(store.read(ids[2], &[])), Err("text-unknown"));
+        assert_eq!(name(store.read(ids[1], &[])), Err("removed"));
+    }
+    let last = starts(&list)[1];
+    for end in last + 1..list.len() {
+        let (opened, _, left) = open(&text, &list[..end]);
+        let store = opened.expect("opens");
+        assert_eq!(left.len(), last, "cut at {end}");
+        assert_eq!(name(store.read(ids[0], &[])), Err("removed"));
+        assert_eq!(name(store.read(ids[1], &[])), Ok(b"two".to_vec()));
+    }
+}
