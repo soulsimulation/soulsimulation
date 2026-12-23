@@ -70,12 +70,13 @@ export class WorldVisibilityInstances {
  private hits:THREE.Intersection[]=[];
  private meshCells=new Map<THREE.Mesh,Cells|null>();
  private cellProxy?:THREE.Mesh;
+ private copyProxy?:THREE.Mesh;
  private inverse=new THREE.Matrix4();
  private localRay=new THREE.Ray();
  private entry=new THREE.Vector3();
  private segment=new THREE.Box3();
  private stack=new Int32Array(256);
- reset(){this.generation++;this.bounds=undefined;this.boundsObjects=undefined;this.kept=new WeakMap();this.keptNow=undefined;this.cache.clear();this.meshCells.clear();this.cellProxy=undefined;this.proxy=undefined;this.query=undefined;this.members=undefined;this.queryObjects=undefined;this.hits.length=0;}
+ reset(){this.generation++;this.bounds=undefined;this.boundsObjects=undefined;this.kept=new WeakMap();this.keptNow=undefined;this.cache.clear();this.meshCells.clear();this.cellProxy=undefined;this.copyProxy=undefined;this.proxy=undefined;this.query=undefined;this.members=undefined;this.queryObjects=undefined;this.hits.length=0;}
  /** Keep validated caches for meshes still collected; every use still revalidates them. */
  retain(objects:readonly THREE.Object3D[]){const keep=new Set(objects);for(const mesh of [...this.cache.keys()])if(!keep.has(mesh))this.cache.delete(mesh);for(const mesh of [...this.meshCells.keys()])if(!keep.has(mesh))this.meshCells.delete(mesh);}
  private cellsOf(mesh:THREE.Mesh):Cells|null{
@@ -233,18 +234,36 @@ export class WorldVisibilityInstances {
   return !!g.boundingBox&&!this.localRay.copy(raycaster.ray).applyMatrix4(this.inverse.copy(mesh.matrixWorld).invert()).intersectsBox(g.boundingBox);
  }
  /** #9934: whether a ray meets something under these roots that `counts`: what intersectObjects(roots,true) followed by
-  * `some` answers, without trying what doesn't count and ending at the first that does. Large meshes go by their cells. */
- meets(roots:readonly THREE.Object3D[],raycaster:THREE.Raycaster,counts:(object:THREE.Object3D)=>boolean):boolean{
+  * `some` answers, without trying what doesn't count and ending at the first that does. */
+ meets(roots:readonly THREE.Object3D[],raycaster:THREE.Raycaster,counts:(object:THREE.Object3D)=>boolean):boolean{return this.under(roots,raycaster,counts,()=>true);}
+ /** Every hit of intersectObjects(roots,true) whose object `counts`, each given to `hit` in the order of the tree, not of
+  * distance, until one answers true (then so does this). Large meshes, and large ones drawn in copies, go by their cells. */
+ under(roots:readonly THREE.Object3D[],raycaster:THREE.Raycaster,counts:(object:THREE.Object3D)=>boolean,hit:(hit:THREE.Intersection)=>boolean|void):boolean{
   const hits:THREE.Intersection[]=[];
-  const under=(o:THREE.Object3D):boolean=>{
-   if(o.layers.test(raycaster.layers)){const stock=o.raycast===meshRaycast;
+  const walk=(o:THREE.Object3D):boolean=>{
+   if(o.layers.test(raycaster.layers)){hits.length=0;let on:unknown;
     // A raycast of its own may keep the ray from the children (three: false), or answer with other objects than itself.
-    if(stock){if(counts(o)&&!this.passes(o as THREE.Mesh,raycaster)){this.intersect(o,raycaster,hits);if(hits.length)return true;}}
-    else{const on=o.raycast(raycaster,hits) as unknown;if(hits.some(h=>counts(h.object)))return true;hits.length=0;if(on===false)return false;}}
-   return o.children.some(under);
+    if(o.raycast===meshRaycast){if(counts(o)&&!this.passes(o as THREE.Mesh,raycaster))this.intersect(o,raycaster,hits);}
+    else if(o.raycast===instanceRaycast){if(counts(o))this.copies(o as THREE.InstancedMesh,raycaster,hits);}
+    else on=o.raycast(raycaster,hits);
+    for(const h of hits)if(counts(h.object)&&hit(h))return true;
+    if(on===false)return false;}
+   return o.children.some(walk);
   };
-  try{return roots.some(under);}finally{this.meshCells.clear();}   // nothing is held here for a mesh that goes: BUILT has the cells
+  try{return roots.some(walk);}finally{this.meshCells.clear();}   // nothing is held here for a mesh that goes: BUILT has the cells
  }
+ /** #10007: stock InstancedMesh.raycast, each copy of a large geometry by the cells. Holds nothing for the mesh, unlike `intersect`. */
+ private copies(mesh:THREE.InstancedMesh,raycaster:THREE.Raycaster,target:THREE.Intersection[]){
+  const geometry=mesh.geometry,copy=this.copyProxy??(this.copyProxy=new THREE.Mesh());
+  if(((geometry.index??geometry.attributes.position)?.count??0)/3<CELL_MIN_TRIANGLES||mesh.material===undefined){mesh.raycast(raycaster,target);return;}
+  if(!mesh.boundingSphere)mesh.computeBoundingSphere();
+  if(!raycaster.ray.intersectsSphere(this.sphere.copy(mesh.boundingSphere!).applyMatrix4(mesh.matrixWorld)))return;
+  copy.geometry=geometry;copy.material=mesh.material;
+  for(let i=0;i<mesh.count;i++){mesh.getMatrixAt(i,this.local);copy.matrixWorld.multiplyMatrices(mesh.matrixWorld,this.local);if(this.passes(copy,raycaster))continue;
+   const from=target.length;this.ofCopy(copy,raycaster,target);for(let k=from;k<target.length;k++){target[k]!.object=mesh;target[k]!.instanceId=i;}}
+ }
+ /** One copy's hits: by the geometry's cells if it has them, else its every triangle. */
+ private ofCopy(copy:THREE.Mesh,raycaster:THREE.Raycaster,target:THREE.Intersection[]){const cells=this.cellsOf(copy);if(cells)this.intersectCells(copy,cells,raycaster,target);else copy.raycast(raycaster,target);}
  /** index: position of object in the current query list, enabling the bounds pre-test. */
  intersect(object:THREE.Object3D,raycaster:THREE.Raycaster,target:THREE.Intersection[],index?:number){
   if(index!==undefined&&this.bounds&&this.boundsObjects===this.queryObjects&&this.queryObjects?.[index]===object&&segmentMisses(this.bounds,index,raycaster))return;
@@ -265,10 +284,9 @@ export class WorldVisibilityInstances {
    if(t.left[k]>=0){stack[top++]=t.right[k];stack[top++]=t.left[k];continue;}
    for(let j=t.start[k],e=j+t.count[k];j<e;j++){const i=t.order[j];
     // Remaining triangles still use stock Mesh.raycast, including
-    // groups/material sides/draw range/UVs.
+    // groups/material sides/draw range/UVs; a large geometry's by its cells.
     if(off(c.spheres[i])||this.misses(c.spheres[i],raycaster))continue;
-    proxy.matrixWorld=c.matrices[i];this.hits.length=0;proxy.raycast(raycaster,this.hits);
-    for(const hit of this.hits){hit.object=object;hit.instanceId=i;target.push(hit);}this.hits.length=0;
+    proxy.matrixWorld=c.matrices[i];const from=target.length;this.ofCopy(proxy,raycaster,target);for(let k=from;k<target.length;k++){target[k]!.object=object;target[k]!.instanceId=i;}
    }
   }
  }
