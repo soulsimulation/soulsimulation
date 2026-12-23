@@ -404,6 +404,8 @@ fn lies_after_ticks(tag: &str, ms: &str) -> i64 {
     };
     let (mut clock, tick) = in_lockstep(&mut c, &[]);
     run_to(&mut clock, tick + 20);
+    // Read once while it runs: it writes its header on a thread of its own, and stopped before that it leaves none.
+    served_copy(&c.w);
     left_hanging(&mut c, &[("crate", 900_000, replica::pose::Quat::IDENTITY)]);
     let (mut clock, first) = in_lockstep(&mut c, &[("WORLDD_TEST_SEARCH_MS", ms)]);
     for n in 1..200 {
