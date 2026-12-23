@@ -96,9 +96,28 @@ folder that was started, or a folder left by a move) and stop the one that shoul
 has the refusal (`archive.fault`): mend its cause first, then restart the world; it archives on from its log, which has
 kept what is missing. Until then watch the disk. For `backup setting`, compare `SOULS_BACKUP_URL` in the settings the
 machine's worlds start with against what it was: a release or a hand took it away. Put it back and restart the worlds;
-each then ships everything it has. Was the bucket taken away on purpose, let the watcher forget what it knew: between
-two of its runs, delete its state (`gh cache list --key watch-state-`, then `gh cache delete <that key>`). Its next run is
-a first run: worlds without a bucket are not told, no "recovered" is sent, and other trouble that stands is told once more.
+each then ships everything it has.
+
+**A step for the owner alone, and only when the bucket was taken away on purpose:** let the watcher forget what it knew.
+Between two of its runs, delete its state (`gh cache list --key watch-state-`, then `gh cache delete <that key>`). Its next
+run is a first run: worlds without a bucket are not told, no "recovered" is sent, and other trouble that stands is told
+once more. (Only the listing has been run so far, not the delete.)
+
+**Where these four are told in full.** The owner's own channel gets the whole sentence. The public issue `Souls watcher`,
+which is the channel while no Discord channel is set, says only `<world>: its saved copies need a look, since <when>` (for
+a machine's message `the worlds on <machine>: their saved copies need a look`, for the directory's own files `the directory:
+its saved copies need a look`) and later `its saved copies are in order
+again`: once for all four together, so neither the words nor their number say which. "Since" is the run that told it, not
+when the trouble began, for the four differ in that. To read what is wrong, run this on the machine, as `souls` or root. It
+reads the files the look reads, opens no port, writes nothing and wakes no world:
+
+```text
+node /usr/local/lib/souls/watch/watch/watch.mjs --copies
+```
+
+It prints one line for each trouble of an awake world and of the directory, also one younger than 15 minutes (`- <world>: backup: its history is
+behind, for 1 h 5 min`), and last how many worlds it asked. `no bucket is set` can be a choice: one look does not know
+whether there was one before.
 
 **The directory's own files** (accounts, pairings, the world list) are told in the same way (#9853), each by itself:
 
@@ -214,7 +233,8 @@ anything else keeps what it was. So:
   names each world as `-f mode=facts` does (`--world-list`: its slug only when the public world list has it, else
   `unlisted-<n>`, or `world-<n>` when the list cannot be read), a gateway by its world's public name, and every
   message loses any world id (`a world` for one no longer on the machine), IP address, URL and absolute path
-  (`publicText`, `scrubAddresses` in `watch.mjs`). The canary's messages go through the same sink.
+  (`publicText`, `scrubAddresses` in `watch.mjs`). Of a world's saved copies it says only that they need a look
+  ([what to do](#what-is-trouble) has the command for the rest). The canary's messages go through the same sink.
 - `--sink discord-webhook`: the delivery (Gene, 29 Nov: alerts go to Discord), a post to one Discord channel's
   webhook. The URL is read at each send from the file `DISCORD_WEBHOOK_FILE` names (one line, mode 600, as the
   operator's `notify` keeps its channels), else from `DISCORD_WEBHOOK_URL`; never from the repository, never printed.

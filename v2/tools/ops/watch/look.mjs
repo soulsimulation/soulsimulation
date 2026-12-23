@@ -330,6 +330,9 @@ function keptOf(h) {
     stream: s?.state ? { state: s.state, behind_s: num(s.behind_s) } : null };
 }
 
+/** Where the directory of a machine writes how its own copies stand (#9853), unless `named`. */
+export const directoryBackup = (root, named) => named ?? join(dirname(resolve(root)), 'directory', 'backup.json');
+
 /** #9853: how the directory's own copies stand, from the file it writes, at `t`; null when there is none to read. */
 export function directoryKept(file, t) {
   const f = json(file), b = f?.backup;
@@ -432,7 +435,7 @@ if (isMain(import.meta.url)) {
     }
   } else {
     const server = serve({ root, alarms: opt('alarms', join(root, 'directory', 'alarms', process.env.SOULS_MACHINE ?? 'local')),
-      directory: opt('directory-backup', join(dirname(resolve(root)), 'directory', 'backup.json')), lagBoundMs: Number(opt('lag-bound-ms', LAG_BOUND_MS)),
+      directory: directoryBackup(root, opt('directory-backup')), lagBoundMs: Number(opt('lag-bound-ms', LAG_BOUND_MS)),
       cgroup: opt('cgroup', CGROUP), routes: opt('routes', ROUTES), mark: !argv.includes('--no-mark'), ...(argv.includes('--no-services') ? { systemctl: null } : {}) });
     server.listen(Number(opt('port', 8091)), opt('host', '127.0.0.1'), () => console.log(`watch look ${server.address().port}`));
   }
