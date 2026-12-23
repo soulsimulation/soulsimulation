@@ -13,7 +13,7 @@
 #
 # The log and the summary are public. A scheduled run prints counts only (looks answered, checks down, messages sent),
 # never a message, the token or the webhook. The state carries between runs in the Actions cache (`watch-state-*`):
-# world ids, check names and counters, nothing secret.
+# world ids, check names and counters, nothing secret; what it knows of saved copies is sealed with the look's token.
 #
 # Dispatch from main:
 #   gh workflow run watch.yml --ref main                                    a run as the schedule makes it
