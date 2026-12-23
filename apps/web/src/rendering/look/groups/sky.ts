@@ -76,7 +76,8 @@ registerLookFrame({
     const was = luma(dome.uZenith.value) + luma(dome.uHorizon.value);
     dome.uZenith.value.lerp(air.zenith, clear); dome.uHorizon.value.lerp(air.horizon, clear); fog?.lerp(air.horizon, clear);
     const share = (luma(dome.uZenith.value) + luma(dome.uHorizon.value)) / Math.max(1e-5, was);
-    lift = Math.min(2, 1 + (1 / Math.max(0.2, share) - 1) * (share < 1 ? k.hold : 1) * low); drawn.uAirFar.value = 1 + (Math.min(1, share) - 1) * low;
+    lift = Math.min(2, 1 + (1 / Math.max(0.2, share) - 1) * (share < 1 ? k.hold : 1) * low);
+    drawn.uAirFar.value = 1 + (Math.min(1, share) * 0.7 - 1) * low; // and behind the dust of a low sun, darker than the sky
     // no heaped clouds in fair weather; those of real weather take some of the air's colour
     const heaped = Math.max(smooth(0.4, 0.7, w.cloud), 1 - clear);
     dome.uCloud.value.x = heaped > 0 ? dome.uCloud.value.x * heaped : -1;
