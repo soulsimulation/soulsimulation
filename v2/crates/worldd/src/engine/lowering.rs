@@ -1023,7 +1023,7 @@ mod tests {
         use super::super::turning::support_tests::board_fixture;
         use replica::pose::Quat;
         let under = Some(Vec3::ZERO);
-        let (mut e, mut tree, c, act) = board_fixture(under, 400_000, 0, 0, true, false);
+        let (mut e, tree, c, act) = board_fixture(under, 400_000, 0, 0, true, false);
         let a = act.target.unwrap();
         let who = c.ids().find(|b| !e.member(a, *b)).expect("SETUP: a third");
         let mut carry = e.carries.remove(&a).unwrap();
