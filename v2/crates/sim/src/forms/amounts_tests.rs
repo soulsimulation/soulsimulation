@@ -3295,3 +3295,14 @@ fn a_refusal_out_of_range_does_not_say_the_amount_held() {
         format!("field 3 of {node}: past its least")
     );
 }
+
+/// What a `no-room` refusal says ([`super::amounts::no_room`], the words of both such refusals): the thing and the
+/// amount asked; it is given no room left to say.
+#[test]
+fn a_refusal_for_no_room_does_not_say_the_room_left() {
+    let node = replica::world_model::show(id(100));
+    assert_eq!(
+        super::amounts::no_room(id(100), 20),
+        format!("{node} has no room for the 20 asked")
+    );
+}

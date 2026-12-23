@@ -78,6 +78,12 @@ pub(super) fn past(field: u64, node: Id, by: Option<i64>, most: bool) -> String 
     }
 }
 
+/// What a `no-room` refusal says: the thing and the amount asked. Never the room it has left, which with its most is
+/// the amount it holds: one who may be told the field reads it there.
+pub(super) fn no_room(node: Id, asked: i64) -> String {
+    format!("{} has no room for the {asked} asked", show(node))
+}
+
 fn refuse<T>(name: &'static str, detail: impl Into<String>) -> R<T> {
     Err(Refusal {
         name,
@@ -683,8 +689,8 @@ pub(super) fn out_of_hands(
         return refuse(
             "no-room",
             format!(
-                "{} has room for {room}, {asked} asked; next: make room in it, or give it to one that has room",
-                show(node)
+                "{}; next: make room in it, or give it to one that has room",
+                no_room(node, asked)
             ),
         );
     }
@@ -1113,7 +1119,7 @@ impl Cx<'_> {
                 if moved > room {
                     return refuse(
                         "no-room",
-                        format!("{} has room for {room}, {moved} asked", show(into)),
+                        no_room(into, moved),
                     );
                 }
                 // Nothing to move (an ask of 0, as a caddy's blend of no mint, or a source at its least, as a caddy's
