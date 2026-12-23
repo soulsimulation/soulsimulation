@@ -1,0 +1,53 @@
+name: trial-l5
+on:
+  push:
+    branches: ['trial/l5-generation-*']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  BEFORE: d9d4d94fc12265d323aff771780d1fbc892b9941
+jobs:
+  tests-and-same-bytes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { path: before, ref: '${{ env.BEFORE }}', persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: Format, the writer's tests, clippy
+        working-directory: v2
+        run: |
+          set +e
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
+          cargo fmt --all
+          echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
+          skip='^\s*(Compiling|Downloaded|Downloading|Checking) '
+          cargo test -p worldd --locked --lib -- view_out 2>&1 | grep -vE "$skip" | tail -n 150; echo "EXIT view_out ${PIPESTATUS[0]}"
+          cargo test -p replica --locked 2>&1 | grep -E "^test result|FAILED|panicked|error" | tail -n 60; echo "EXIT replica ${PIPESTATUS[0]}"
+          cargo clippy -p replica -p worldd --all-targets --locked -- -D warnings 2>&1 | grep -vE "$skip" | tail -n 150; echo "EXIT clippy ${PIPESTATUS[0]}"
+          rm -rf target; git checkout -q .
+      - name: Facts and both builds
+        run: |
+          pnpm install --frozen-lockfile > /tmp/install.log 2>&1 &
+          p=$!
+          export CARGO_TARGET_DIR=/tmp/target
+          (cd before/v2 && cargo build --release --locked -q -p worldd -p gatewayd -p driver)
+          mkdir -p /tmp/base /tmp/head; cp /tmp/target/release/{worldd,gatewayd,driver} /tmp/base/
+          (cd v2 && cargo build --release --locked -q -p worldd)
+          cp /tmp/target/release/worldd /tmp/head/
+          sha256sum /tmp/base/worldd /tmp/head/worldd | cut -c1-16
+          wait $p
+          node v2/tools/import-eden/export/export.ts --out /tmp/facts.json | tail -3
+      - name: The same log, both engines
+        run: node v2/tools/bench/late-parts/trial-same.mjs /tmp/facts.json /tmp/same /tmp/base /tmp/head 240
