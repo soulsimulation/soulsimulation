@@ -84,6 +84,7 @@ async function fixture(t, { dir: opts = {}, launcher: extra = {} } = {}) {
     const failure = stub.fail.shift();
     if (failure === 'drop') return req.socket.destroy();
     if (failure === 'store') return answer(503, { refused: 'store-unreachable', detail: '' });
+    if (failure === 'agent') return answer(503, { refused: 'machine-unreachable', detail: '' });
     if (failure === 'paused') return answer(503, { refused: 'worlds-paused', detail: '' });
     if (failure === 'full') return answer(429, { refused: 'world-limit-machine', limit: 'Every machine is full. Try again later.', retry_after: null });
     if (!token) return answer(401, { refused: 'token-missing' });
@@ -195,11 +196,11 @@ test('W1: placed but not yet routed within the request: 202 "still starting", th
   assert.equal(stub.rows.size, 1);
 });
 
-test('W1: no answer and store-unreachable are asked again with the same key; still nothing is a resumable 503', async t => {
-  const { stub, create } = await fixture(t, { dir: { starting: 0, fail: ['drop', 'store'] } });
+test('W1: no answer, store-unreachable and machine-unreachable (#9694) are asked again with the same key; still nothing is a resumable 503', async t => {
+  const { stub, create } = await fixture(t, { dir: { starting: 0, fail: ['drop', 'store', 'agent'] } });
   const made = await create({ name: 'Bumpy', template: 'hello-hamlet' }, 'Bearer dev:ada');
   assert.equal(made.status, 201, JSON.stringify(made.body));
-  assert.equal(stub.asks.length, 3); assert.equal(new Set(stub.asks.map(a => a.key)).size, 1, 'one key across the retries');
+  assert.equal(stub.asks.length, 4); assert.equal(new Set(stub.asks.map(a => a.key)).size, 1, 'one key across the retries');
 
   stub.fail.push(...Array(500).fill('store'));
   const down = await create({ name: 'Down', template: 'hello-hamlet' }, 'Bearer dev:ada');

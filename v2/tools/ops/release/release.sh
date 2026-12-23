@@ -1724,13 +1724,20 @@ host_placing() {
     <<< "header = \"authorization: Bearer $(tr -d '[:space:]' < "$ETC/host.key")\"" \
     | sed -n 's/^{"placing":\([0-9]*\),"paused":\([a-z]*\)}.*/\1 \2/p' || true
 }
-# host_again: a host agent that ran through the pause is restarted, once, on the ops/ that is live now.
+# host_again: a host agent that ran through the pause is restarted, once, on the ops/ that is live now, and waited for
+# until it answers (10 s at most): systemd calls it active before it listens, and a click in between finds no agent.
 KEPT=
 host_again() {
+  local end=$((SECONDS + ${RELEASE_HOST_WAIT_S:-10}))
   [ -n "$KEPT" ] || return 0
   systemctl restart souls-host.service || true
-  systemctl is-active --quiet souls-host.service 2> /dev/null \
-    || echo "placement: warning: souls-host.service is not active after its restart: New world is not placing (journalctl -u souls-host.service)"
+  while [ -z "$(host_placing)" ]; do
+    if [ "$SECONDS" -ge "$end" ]; then
+      echo "placement: warning: souls-host.service does not answer after its restart: New world is not placing (journalctl -u souls-host.service)"
+      return 0
+    fi
+    sleep 0.2
+  done
 }
 # placed: waits until no world is being placed, by souls-place.service or by a host agent that runs through the pause, for
 # at most 5 minutes; 1 when one still is.
@@ -2042,7 +2049,8 @@ placement() {
     echo "placement: souls-directory.service answered $s, not 401: the previous worldd, ops/, pin and templates go back"
     # nothing creates while they do: the host agent still refuses to (or is stopped again), and the directory is stopped
     [ -n "$KEPT" ] || quiet souls-host.service || true
-    placed || true
+    # an agent that ran through the pause holds none, and may be down on the new ops/: it is not waited for
+    KEPT='' placed || true
     quiet souls-directory.service || true
     unswap
     host_again

@@ -1073,7 +1073,7 @@ export async function openLauncher(cfg = {}) {
   //   and the directory answers that key with the same world (never a second one, never `<slug>-2`);
   // - `worlds-paused` (some minutes of a release, #9694) answers 503 `worlds.paused` with the key: the page says so and
   //   asks on;
-  // - no answer, or `store-unreachable`, is asked again with the same key within the request; still nothing: 503 with
+  // - no answer, `store-unreachable` or `machine-unreachable` (its host agent restarts), is asked again with the same key within the request; still nothing: 503 with
   //   the key, as resumable as 202 (whether the world was begun is not known, so nothing says it was not);
   // - made and routed: 201, the world served at /w/<slug>/ and listed as a world with no old twin (D2).
   // On (Gene's yes, 24 Nov) wherever a cutover binding is in place, as on soul.game; off with --no-create-on-new-engine
@@ -1094,7 +1094,7 @@ export async function openLauncher(cfg = {}) {
     if (slug !== base && !(n && /^[1-9][0-9]{0,3}$/.test(n) && Number(n) >= 2)) return false;
     return !registry.slugs().has(slug) && !archivedSlugs(dataDir).has(slug);
   }
-  const transientAnswer = (r, d) =>!r || r.status === 502 || r.status === 504 || (r.status === 503 && d.refused === 'store-unreachable');
+  const transientAnswer = (r, d) =>!r || r.status === 502 || r.status === 504 || (r.status === 503 && ['store-unreachable', 'machine-unreachable'].includes(d.refused));
   async function createOnNewEngine(body, authorization) {
     const tok = /^Bearer\s+(\S+)$/i.exec(authorization ?? '')?.[1];
     if (!tok || (!auth && !/^dev:[^\s:]{1,36}$/.test(tok))) return [401, { ok: false, code: 'signin-required', message: 'sign in first: a new world belongs to whoever makes it' }];
