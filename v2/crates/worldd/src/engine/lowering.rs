@@ -2,14 +2,8 @@
 use super::*;
 use replica::kinds::sizes::Size;
 use replica::pose::Quat;
+use sim::activity::carry::F_LEFT_IN_AIR;
 use sim::edit::safety::Who;
-
-/// Where and when a load was let go in the air with nobody left at it (#9493), a field of the load's own node:
-/// `[pose, world time in µs]`, the pose as [`replica::pose::Pose::to_value`] writes it, set as the last carrier goes and
-/// no place near takes the load; `[]` once it is anywhere else: taken up, moved by a creator, or down. Only while the
-/// load is at that very pose is it one that hangs: where a thing is says nothing of why, and a creator may want one in
-/// the air. 167: the next free after 166.
-pub(crate) const F_LEFT_IN_AIR: u64 = 167;
 
 /// The loads that hang in the air with nobody at them (#9493), read from their nodes at a start.
 #[derive(Default)]
