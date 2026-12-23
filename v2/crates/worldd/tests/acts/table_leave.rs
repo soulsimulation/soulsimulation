@@ -1546,7 +1546,8 @@ fn i8297_a_leave_the_world_refuses_still_takes_every_link_down() {
 #[test]
 fn i10068_a_hand_of_cards_goes_with_the_table_it_is_from() {
     let mut told = Vec::new();
-    for after in (0..60).step_by(3) {
+    // The leave ends 21 ticks in.
+    for after in (0..=21).step_by(3) {
         let mut g = Game::shipped();
         // The other two leave first, so that nobody else keeps the table in use.
         g.ok(1, "test:leave", 200);
