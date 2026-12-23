@@ -5032,7 +5032,9 @@ fn a_generation_the_writer_goes_on_into_keeps_a_kept_field_out() {
         let named = |id: Id| {
             let pat = encode(&id.to_value()).unwrap();
             (went_on.values().flatten())
-                .filter(|(_, bytes)| i3948_names(bytes, id) || bytes.windows(pat.len()).any(|w| w == pat))
+                .filter(|(_, bytes)| {
+                    i3948_names(bytes, id) || bytes.windows(pat.len()).any(|w| w == pat)
+                })
                 .count()
         };
         for n in [1, 2] {

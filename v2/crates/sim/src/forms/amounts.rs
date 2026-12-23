@@ -1117,10 +1117,7 @@ impl Cx<'_> {
                     Amount::Room => room.min(above),
                 };
                 if moved > room {
-                    return refuse(
-                        "no-room",
-                        no_room(into, moved),
-                    );
+                    return refuse("no-room", no_room(into, moved));
                 }
                 // Nothing to move (an ask of 0, as a caddy's blend of no mint, or a source at its least, as a caddy's
                 // recover of an empty mint well) is never refused, as the reference never refuses it: both fields are
