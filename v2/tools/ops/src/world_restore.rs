@@ -886,7 +886,10 @@ mod tests {
         clear(&to, false, &first);
         assert!(to.join("facts.json").exists(), "its files stay");
         assert!(backup::finished(&to).is_err(), "and its mark");
-        assert!(backup::finished(&aside).is_err(), "the one moved aside is marked too");
+        assert!(
+            backup::finished(&aside).is_err(),
+            "the one moved aside is marked too"
+        );
         finish(&to, &second).expect("the next one ends as ever");
         backup::finished(&to).expect("whole");
         let _ = std::fs::remove_dir_all(&d);
