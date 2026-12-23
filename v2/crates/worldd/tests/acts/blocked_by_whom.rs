@@ -602,7 +602,7 @@ fn pen_as_set() -> Result<Bodies, replica::effects::Refusal> {
 }
 
 /// A closed container nobody opens to the asker, with whoever is `hidden` in it.
-const CLOSET: &str = "test:closet";
+const CLOSET: &str = "test:locker";
 
 fn world_as(l: &Layout) -> Replica {
     let mut changes = built();
@@ -625,7 +625,7 @@ fn with_closet() -> Json {
     let Json::Obj(mut all) = entries() else {
         unreachable!("the entries")
     };
-    let entry = r#"{ "format": "souls-entry/1", "kind": "test:closet", "owner": "thing",
+    let entry = r#"{ "format": "souls-entry/1", "kind": "test:locker", "owner": "thing",
       "closed": { "audience": { "rule": "owner" }, "fields": [] }, "geometry": { "bounds_mm": [600, 1800, 600] } }"#;
     all.push((CLOSET.into(), parse(entry).unwrap()));
     Json::Obj(all)
