@@ -5,7 +5,7 @@
 # (`tools/ops/proxy/soul-game.caddy`, its addresses replaced), all on loopback. No model runs: the engine has no mind.
 #
 #   v2/tools/dev/run.sh [--port <n>] [--dir <folder>] [--host <name>] [--facts <file>] [--stock <file>] [--client <folder>]
-#   v2/tools/dev/run.sh --copy <template> [--port <n>] [--client <folder>]
+#   v2/tools/dev/run.sh --copy <template or export file> [--at <x,z>] [--port <n>] [--client <folder>]
 #
 # It prints `ready <url>` and runs until it is stopped (Ctrl-C or SIGTERM), which stops everything it started.
 # SIGUSR1, once it is ready, restarts the world server alone on the same folder and socket (the gateway reconnects; a
@@ -31,6 +31,11 @@
 #           paired (`<folder>/soul look`), and is gone when this command ends, however it ends (copy.mjs). Its world is
 #           named `<template>-copy-<build>` and every answer carries `X-Souls-Copy`. Its programs get none of the
 #           shell's environment. No --dir, --facts, --bodies, --stock or --host beside it.
+#           With a file in the template's place, a copy of the world a creator wrote to it (`god export`), at any
+#           release: read once, never a served world or a world's folder. Its things stand where the file has them, each
+#           by this checkout's entry for its kind; what this engine cannot read ends the run, saying what. No Soul and no
+#           account comes with it.
+#   --at    with an export file, where Souls arrive (`<x>,<z>` in metres; default 0,0): the file does not say.
 #
 # The world is at <url>/w/dev/: its agents' paths, its pairing and its stream, as soul.game's front door routes them.
 # The world page (apps/web, what soul.game draws) is not here: on soul.game the launcher serves it, and locally
@@ -52,19 +57,20 @@
 # Local only: loopback ports, its own folder, never a production world or its data.
 set -euo pipefail
 V2=$(cd "$(dirname "$0")/../.." && pwd)
-PORT=7400 HOST=127.0.0.1 DIR=$V2/../.local/v2-dev FACTS= BODIES= STOCK= CLIENT= COPY= GIVEN= WORLD=dev AT=0,0
+PORT=7400 HOST=127.0.0.1 DIR=$V2/../.local/v2-dev FACTS= BODIES= STOCK= CLIENT= COPY= EXPORT= AT= GIVEN= WORLD=dev
 CREATOR_NAME=${V2_CREATOR:-Ada}
 while [ $# -gt 0 ]; do
   case "$1" in
     --port) PORT=$2; shift 2 ;;
-    --copy) [ "$#" -gt 1 ] || { echo "run.sh: --copy needs a template's name" >&2; exit 2; }; COPY=$2; shift 2 ;;
+    --copy) [ "$#" -gt 1 ] || { echo "run.sh: --copy needs a template's name or a world's export file" >&2; exit 2; }; COPY=$2; shift 2 ;;
+    --at) [[ "${2:-}" =~ ^-?[0-9]+(\.[0-9]+)?,-?[0-9]+(\.[0-9]+)?$ ]] || { echo "run.sh: --at needs <x>,<z> in metres" >&2; exit 2; }; AT=$2; shift 2 ;;
     --dir) GIVEN+=" $1" DIR=$2; shift 2 ;;
     --host) GIVEN+=" $1" HOST=$2; shift 2 ;;
     --client) [ "$#" -gt 1 ] && [ -d "$2" ] || { echo "run.sh: --client needs a built client folder" >&2; exit 2; }; CLIENT=$(cd "$2" && pwd); shift 2 ;;
     --facts) GIVEN+=" $1" FACTS=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
     --bodies) GIVEN+=" $1" BODIES=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
     --stock) GIVEN+=" $1" STOCK=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
-    *) sed -n '2,42p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,46p' "$0" >&2; exit 2 ;;
   esac
 done
 die() { echo "run.sh: $*" >&2; exit 1; }
@@ -76,23 +82,33 @@ command -v node > /dev/null || die "node is not on PATH"
 # backup, sign-in or model key set in the shell reaches it, its id written in the copy's folder before it begins.
 RUN=(env)
 if [ -n "$COPY" ]; then
-  TEMPLATE=$V2/../worlds/templates/$COPY
-  [[ "$COPY" =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]] && [ -f "$TEMPLATE/facts.json" ] ||
-    die "--copy takes a template's name, one of: $(cd "$V2/../worlds/templates" && ls -d */facts.json | sed 's|/facts.json||' | paste -sd' ' -)"
+  if [ -f "$COPY" ]; then
+    EXPORT=$(cd "$(dirname "$COPY")" && pwd)/$(basename "$COPY") TEMPLATE=$V2/../worlds/templates/empty
+  else
+    TEMPLATE=$V2/../worlds/templates/$COPY
+    [[ "$COPY" =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]] && [ -f "$TEMPLATE/facts.json" ] ||
+      die "--copy takes a template's name, one of: $(cd "$V2/../worlds/templates" && ls -d */facts.json | sed 's|/facts.json||' | paste -sd' ' -); or the file a world's creator wrote with \`god export\`, never a world's folder or address"
+    [ -z "$AT" ] || die "--at goes with an export file: the template says where Souls arrive"
+  fi
   [ -z "$GIVEN" ] || die "--copy makes its own folder and world on this machine only: leave out$GIVEN"
   [ -z "${V2_PUBLIC_URL:-}" ] || die "a copy has no public address: unset V2_PUBLIC_URL"
-  FACTS=$TEMPLATE/facts.json AT=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).map((mm) => (mm + Math.sign(mm) / 2) / 1000).join()' "$TEMPLATE/entry.json")
+  FACTS=$TEMPLATE/facts.json
+  [ -n "$AT" ] || AT=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).map((mm) => (mm + Math.sign(mm) / 2) / 1000).join()' "$TEMPLATE/entry.json")
   # A world's sockets have at most 104 bytes for their path (macOS), the Soul's among them.
   T=${TMPDIR:-/tmp} T=${T%/}
   [ ${#T} -le 50 ] || T=/tmp
   DIR=$(cd "$(mktemp -d "$T/souls-copy.XXXXXX")" && pwd)
-  echo "$COPY" > "$DIR/copy"
+  echo "$(basename "$COPY")" > "$DIR/copy"
   trap 'node "$V2/tools/dev/copy.mjs" clean "$DIR"' EXIT
   trap 'exit 0' INT TERM HUP
   node "$V2/tools/dev/copy.mjs" guard "$DIR" $$
   mkdir -p "$DIR/home" "$DIR/tmp"
+  if [ -n "$EXPORT" ]; then COPY=$(node "$V2/tools/dev/copy.mjs" read "$DIR" "$EXPORT") || die "that file is not copied (above)"; FACTS=$DIR/facts.json; fi
   RUN=(sh -c 'echo $$ >> "$0/pids" && exec env -i PATH="$PATH" HOME="$0/home" TMPDIR="$0/tmp" "$@"' "$DIR")
+elif [ -n "$AT" ]; then
+  die "--at goes with --copy and an export file"
 fi
+AT=${AT:-0,0}
 mkdir -p "$DIR/logs"
 DIR=$(cd "$DIR" && pwd)
 BASE=http://$HOST:$PORT
@@ -230,12 +246,13 @@ if [ ! -f world/world.json ]; then
   grep -Eq '^[0-9a-f]{32}-[0-9]+$' creator || die "the directory gave $CREATOR_NAME no principal: $(tail -n 3 logs/directoryd.log)"
   if [ -n "$FACTS" ]; then
     cp -R "$V2/../content/kinds/." seed/entries/ && cp "$FACTS" seed/world.facts.json
+    [ -z "$EXPORT" ] || cp -R kinds/. seed/entries/
   else
     "${RUN[@]}" "$BIN/testworld" --seed 1 --things 0 --out seed > logs/seed.log && mv seed/testworld-s1-t0.facts.json seed/world.facts.json
     cp "$V2/../content/kinds/body/humanoid.json" seed/entries/
   fi
   "${RUN[@]}" "$BIN/worldd" seed --facts "$DIR/seed/world.facts.json" --dir "$DIR/world" --souls "${V2_SEED_SOULS:-0}" --at "$AT" --entries "$DIR/seed/entries" \
-    --creator "$(cat creator)" ${BODIES:+--bodies "$BODIES"} ${STOCK:+--stock "$STOCK"} >> logs/seed.log 2>&1 || die "worldd seed failed: $(tail -n 3 logs/seed.log)"
+    --creator "$(cat creator)" ${BODIES:+--bodies "$BODIES"} ${STOCK:+--stock "$STOCK"} >> logs/seed.log 2>&1 || die "${EXPORT:+this engine cannot read $(basename "$EXPORT"): }worldd seed failed: $(tail -n 3 logs/seed.log)"
 fi
 [ -f creator ] || die "$DIR holds a world seeded before its creator was Ada's principal: use a new --dir"
 CREATOR=$(cat creator)
@@ -335,6 +352,7 @@ if [ -n "$COPY" ]; then
   else
     echo "soul  none: the test Soul could not be paired (above); the world is served all the same"
   fi
+  [ -z "$EXPORT" ] || echo "from  $(basename "$EXPORT"), its kinds as this checkout has them: $(cat left)"
   echo "end   Ctrl-C ends the copy: its programs, its Soul and its folder go"
 fi
 # A program that ends is named with its exit status, here and at the end of its own log (128+n: signal n; 143 is a
