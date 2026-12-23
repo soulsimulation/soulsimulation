@@ -3,7 +3,7 @@
 //! when the rules and the places find nothing against it for the asker now, and never tells of a thing kept from them.
 use super::{Acts, Here, Json, Vec3, refusal};
 use crate::bodies::Bodies;
-use replica::effects::Told;
+use replica::effects::{Actor, Told};
 use replica::ids::Id;
 use replica::intents::NextStep;
 use replica::kinds::place::Word;
@@ -460,6 +460,27 @@ impl Acts {
             )
         })
         .map_err(said)?;
+        // What its effects would be refused for as they land (#9940).
+        if let Some(b) = on.bodies
+            && let Ok(steps) = bind_with(act.entry, form, &all)
+            && let Ok(effects) = bind_effects_args(act.entry, form, &all)
+        {
+            let asking = sim::forms::ahead::Asking {
+                body: act.body,
+                node: act.node,
+                actor: Actor::Soul(super::soul_of(tree, act.body)),
+                form: (act.entry, form),
+                steps: &steps,
+                effects: &effects,
+            };
+            let controller = &b.runner.controller;
+            let forms = &self.forms;
+            if let Some((_, e)) =
+                forms.refused_if_asked(tree, controller, &self.mint, &asking, on.now)
+            {
+                return Err((format!("{}: {}", e.name, e.detail), None));
+            }
+        }
         match self.no_reach.refusal(tree, act.node, form) {
             Some(e) => Err((e.detail, None)),
             None => Ok(all),
