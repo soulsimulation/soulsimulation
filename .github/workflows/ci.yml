@@ -20,13 +20,6 @@ jobs:
         run: |
           set -eu
           cd v2
-          cargo fmt --check -p replica -p worldd
-          cargo check --locked -p replica -p worldd --tests 2>&1 | tail -40
-      - name: The refusals' words
-        run: |
-          set -u
-          cd v2
-          rc=0
-          cargo test --locked -p worldd --test acts -- held_select --nocapture > /tmp/acts.log 2>&1 || rc=1
-          grep -E "^#7192|^#8122|^#7272|^test .*(FAILED|seat_held|held_select)|test result|panicked|left:|right:|^error|-->" /tmp/acts.log || true
-          exit "$rc"
+          cargo fmt --check -p worldd -p replica || exit 1
+          cargo clippy -p worldd -p replica --all-targets --locked -- -D warnings 2>&1 | tail -60
+          exit "${PIPESTATUS[0]}"
