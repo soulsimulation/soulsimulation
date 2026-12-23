@@ -3241,12 +3241,11 @@ fn flights_joined(t: &Town) -> usize {
 }
 
 /// #9451: a flight whose foot is on the open ground and whose top lands on nothing stands on the ground as it is: a
-/// hill made at its foot, and taken away again, leaves the town a whole build leaves.
+/// post set at its foot, and taken away again, leaves the town a whole build leaves.
 #[test]
 fn the_foot_of_a_flight_that_lands_on_nothing_follows_the_ground() {
     let w = testworld::generate(1, 0).expect("the test world");
-    let text = with_terrain(&w.text, &|x, z| 15 * ((x + 2 * z).rem_euclid(5) - 2));
-    let mut t = town_of(&text);
+    let mut t = town_of(&w.text);
     t.prepare_classes(CLASSES).unwrap();
     let (x, z) = clear_row(&t);
     let kind = building_kinds(&t).0;
@@ -3257,29 +3256,36 @@ fn the_foot_of_a_flight_that_lands_on_nothing_follows_the_ground() {
     let flight = |t: &Town| {
         let b = t.buildings.iter().find(|b| b.thing == new_id(t, 200));
         let b = b.expect("the flight's thing");
-        assert!(
-            !b.loose.is_empty(),
-            "a flight that lands on nothing: {:?}",
-            b.links
-        );
-        format!("{:?}", b.loose)
+        (format!("{:?} {:?}", b.links, b.loose), b.loose.len())
     };
     let before = flight(&t);
-    let (_, rows) = tile_rows(&t);
-    let (p, _) = landform(&t, 300, (x + 6, z + 6), 4, 200, None);
-    apply(&mut t, &p);
-    println!("before the hill {before}\non it {}", flight(&t));
-    assert_ne!(flight(&t), before, "its foot is on the hill");
-    let mut w = whole_of(&t);
-    let made = differences(&mut t, &mut w, 40);
-    let p = unlandform(&t, new_id(&t, 300), rows);
-    apply(&mut t, &p);
-    let mut w = whole_of(&t);
-    let taken = differences(&mut t, &mut w, 40);
-    assert!(
-        made.is_empty() && taken.is_empty(),
-        "the hill made: equals the whole: {made:?}; taken away: {taken:?}"
-    );
+    assert_eq!(before.1, 1, "it lands on nothing: {}", before.0);
+    let (mut moved, mut wrong) = (0, Vec::new());
+    // Across the foot from its middle, and behind it (mm).
+    for (k, (dx, dz)) in [(0, 0), (0, 400), (0, 700), (-300, 0), (-300, 400)]
+        .into_iter()
+        .enumerate()
+    {
+        let post = new_id(&t, 300 + k as u64);
+        let at = Vec3::new(at.x + dx * 1000, 0, at.z + dz * 1000);
+        let p = boxes_at(&t, 300 + k as u64, &[(at, 150, 150)]);
+        apply(&mut t, &p);
+        moved += usize::from(flight(&t) != before);
+        let mut w = whole_of(&t);
+        let set = differences(&mut t, &mut w, 40);
+        let p = part_on(&t, post, vec![Change::Remove { node: post }]);
+        apply(&mut t, &p);
+        let mut w = whole_of(&t);
+        let taken = differences(&mut t, &mut w, 40);
+        if !set.is_empty() || !taken.is_empty() {
+            wrong.push(format!(
+                "a post at {dx}, {dz}: set {set:?}, taken {taken:?}"
+            ));
+        }
+    }
+    println!("{moved} posts of 5 change the flight's foot");
+    assert!(wrong.is_empty(), "equals the whole: {wrong:?}");
+    assert!(moved > 0, "a post at its foot moves it");
 }
 
 /// #8366: many edits in a row, drawn at random, on low platforms close beside each other over a terrain: one is placed,
