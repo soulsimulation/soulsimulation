@@ -17,8 +17,8 @@ const LOCKER: &str = "test:locker";
 /// A rail whose one place takes cups alone, and a tray whose first place takes cups and whose second takes tags.
 const RAIL: &str = "test:cup_rail";
 const TRAY: &str = "test:tray";
-/// A cart whose one place takes any thing, and a sign a Soul walks up to and ties itself to: that act keeps the sign for
-/// nobody, so what holds the sign may go meanwhile.
+/// A cart whose one place takes any thing, and a sign a Soul walks up to and then to its side: that act does nothing to the
+/// sign and keeps it for nobody, so what holds the sign may go meanwhile.
 const CART: &str = "test:cart";
 const SIGN: &str = "test:sign";
 
@@ -164,12 +164,12 @@ fn made_up() -> [(&'static str, Json); 8] {
             SIGN,
             parse(
                 r#"{ "format": "souls-entry/1", "kind": "test:sign", "owner": "thing",
-      "links": { "caller": { "n": 1, "from": "body", "audience": { "rule": "everyone" } } },
-      "points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 } },
+      "points": { "front": { "role": "stand", "at_mm": [0, 0, 700], "yaw_mdeg": 180000 },
+        "by": { "role": "stand", "at_mm": [-1500, 0, 700] } },
       "geometry": { "bounds_mm": [300, 300, 50] },
-      "forms": { "call_it": { "who": "anyone", "starts": "act", "needs": [],
-        "steps": [{ "step": "walk_to", "point": "front" }],
-        "effects": [{ "change": "link", "link": "caller", "from": "actor", "event": "called" }] } } }"#,
+      "forms": { "look_round": { "who": "anyone", "starts": "act", "needs": [],
+        "steps": [{ "step": "walk_to", "point": "front" }, { "step": "walk_to", "point": "by" }],
+        "effects": [] } } }"#,
             )
             .unwrap(),
         ),
@@ -2129,7 +2129,7 @@ fn i3915_what_goes_out_of_sight_meanwhile_is_answered_as_what_is_gone() {
     for (what, (verb, on, args), holds, lost) in [
         (
             "its own thing",
-            ("test:call_it", sign, none()),
+            ("test:look_round", sign, none()),
             (cart, with_sign),
             sign,
         ),
