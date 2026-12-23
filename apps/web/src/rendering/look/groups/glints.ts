@@ -69,10 +69,20 @@ if ( uGlintLight.a > 0.0 ) {
 				float glintWide = min( 1.0, glintAlpha + uGlintLamp.y * glintNear );
 				float glintSeen = V_GGX_SmithCorrelated( glintWide, glintNL, glintNV ) * D_GGX( glintWide, saturate( dot( glintN, glintH ) ) )
 					* glintNL * uGlintAt[ i ].w * glintWindow * glintWindow / ( glintD2 + 4.0 ) * uGlintLight.a;
+#ifdef GLINT_PEAK
+				// the lamp dimmed until the middle of its image is this bright, and a faint sheen four times as wide around it: all of
+				// it fades outward, where the cut below would leave a patch with an edge
+				float glintMiddle = V_GGX_SmithCorrelated( glintWide, glintNV, glintNV ) * glintNV * uGlintAt[ i ].w * glintWindow * glintWindow / ( glintD2 + 4.0 ) * uGlintLight.a, glintNH = saturate( dot( glintN, glintH ) );
+				float glintCore = D_GGX( glintWide, 1.0 ), glintSheen = min( 1.0, 4.0 * glintWide );
+				glintSeen = ( glintSeen + 0.15 * smoothstep( 0.0, 0.5, glintNL ) * glintMiddle * glintCore * D_GGX( glintSheen, glintNH ) / D_GGX( glintSheen, 1.0 ) )
+					* GLINT_PEAK / ( GLINT_PEAK + glintMiddle * glintCore * F_Schlick( material.specularColorBlended, material.specularF90, glintNV ).g );
+#endif
 				glintSum += F_Schlick( material.specularColorBlended, material.specularF90, saturate( dot( glintV, glintH ) ) ) * glintSeen;
 			}
 		}
+#ifndef GLINT_PEAK
 		glintSum *= uGlintLamp.z / ( uGlintLamp.z + max( glintSum.r, max( glintSum.g, glintSum.b ) ) );
+#endif
 		reflectedLight.directSpecular += glintSum * uGlintLight.rgb${share};
 	}
 }

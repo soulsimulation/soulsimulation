@@ -16,6 +16,8 @@ uniform vec4 uCeramicWear;
 uniform vec4 uCeramicMore;
 /** metres from the eye where the colour begins to return to the asset's own, and where it has; metres between casting joints (0: none) and their width */
 uniform vec4 uCeramicFar;
+/** how much of it is night, the brightest the moon's and a lamp's image in the glaze get, and how much wider the moon's is */
+uniform vec4 uCeramicNight;
 uniform vec3 uCeramicDeep, uCeramicClay, uCeramicStain, uCeramicIron, uCeramicDust;
 varying vec3 vCeramicBend; varying float vCeramicSpan; varying vec4 vCeramicAlong;
 vec2 ceramicSkin; vec4 ceramicGlint; float ceramicMade = 0.0;
@@ -100,7 +102,9 @@ const SURFACE = /* glsl */`{${PLACE}
 	// the glaze finds its own level: its skin follows the shape and waves of its own, not the asset's normal map
 	vec3 cSlope = cBroad * uCeramicCoat.z, cSmall = cFine * uCeramicCoat.z * cNear;
 	vec3 cSkin = cSlope + cSmall + cJointSlope; cSkin -= dot( cSkin, cN ) * cN;
-	clearcoatNormal = normalize( ( viewMatrix * vec4( normalize( cN - cSkin ), 0.0 ) ).xyz );
+	// the moon is a weak light: only the slow waves bend its image, and gently, or they would tear it to shreds
+	vec3 cCoat = mix( cSkin, 0.4 * ( cSlope - dot( cSlope, cN ) * cN ), uCeramicNight.x );
+	clearcoatNormal = normalize( ( viewMatrix * vec4( normalize( cN - cCoat ), 0.0 ) ).xyz );
 	// a lamp is small and near: on every pinhole's wall it would be a spark of its own, so its glints follow the slow waves only, and know no pinholes
 	vec3 cCalm = cSlope + 0.2 * cSmall; cCalm -= dot( cCalm, cN ) * cN;
 	cCalm = normalize( ( viewMatrix * vec4( normalize( cN - cCalm ), 0.0 ) ).xyz );
@@ -111,7 +115,7 @@ const SURFACE = /* glsl */`{${PLACE}
 	// thick glaze ran smooth and shines, thin glaze is drier: colour and shine change together
 	float cRough = uCeramicCoat.y * mix( 1.55, 0.75, smoothstep( 0.1, 0.65, cThick ) ) + 0.35 * cDust + 0.05 * cLine;
 	ceramicSkin = vec2( uCeramicCoat.x * ( 1.0 - 0.85 * cRust ) * ( 1.0 - 0.85 * cDust ) * ( 1.0 - 0.7 * cJoint ),
-		CERAMIC_WIDE( cRough, cFolded + dot( cTurnX, cTurnX ) + dot( cTurnY, cTurnY ) ) );
+		CERAMIC_WIDE( cRough, cFolded + dot( cTurnX, cTurnX ) + dot( cTurnY, cTurnY ) + uCeramicNight.x * uCeramicNight.w ) );
 	roughnessFactor = mix( mix( uCeramicCoat.w, 0.86, cRust ), 0.95, cDust ); metalnessFactor = 0.0;
 	ceramicGlint = vec4( cCalm, mix( CERAMIC_WIDE( cRough, cFolded + dot( cCalmX, cCalmX ) + dot( cCalmY, cCalmY ) ), roughnessFactor, max( cRust, cDust ) ) );
 	ceramicMade = max( cNear, 1.0 - smoothstep( uCeramicFar.x, uCeramicFar.y, length( vViewPosition ) ) );
@@ -120,6 +124,19 @@ const SURFACE = /* glsl */`{${PLACE}
 const perMetre = (of: number) => (1 / of).toFixed(6);
 const MAPS = `${READ('ceramicFine', 'uCeramicFine', perMetre(FINE_M))}\n${READ('ceramicBroad', 'uCeramicBroad', perMetre(BROAD_M))}`;
 
+/* A highlight as bright as the page's exposure at night makes it would be a white patch with an edge. The light is dimmed
+ * instead until the middle of its image is as bright as wanted, so all of the image keeps its shape and fades outward. */
+const MOON = /* glsl */`
+#if NUM_DIR_LIGHTS > 0
+if ( uCeramicNight.x > 0.0 ) {
+	float cNVc = saturate( dot( geometryClearcoatNormal, geometryViewDir ) ), cAlpha = pow2( material.clearcoatRoughness );
+	vec3 cPeak = vec3( 0.0 ); // of the brightest of the lights from afar
+	for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) cPeak = max( cPeak, directionalLights[ i ].color );
+	cPeak *= F_Schlick( material.clearcoatF0, material.clearcoatF90, cNVc ) * ( cNVc * V_GGX_SmithCorrelated( cAlpha, cNVc, cNVc ) * D_GGX( cAlpha, 1.0 ) );
+	clearcoatSpecularDirect *= mix( 1.0, uCeramicNight.y / ( uCeramicNight.y + max( cPeak.r, max( cPeak.g, cPeak.b ) ) ), uCeramicNight.x );
+}
+#endif`;
+
 export function patchGlaze(shader: LookShader, common: string): boolean {
   if (!common.includes('varying vec3 vEdenNightWorld;')) return false; // the page's world position (WorldNightLights.installNightLighting)
   return insertShaderText(shader, 'vertexShader', '#include <common>', 'attribute vec4 _curvature; attribute float _span; attribute vec4 _along;\nvarying vec3 vCeramicBend; varying float vCeramicSpan; varying vec4 vCeramicAlong;')
@@ -127,11 +144,13 @@ export function patchGlaze(shader: LookShader, common: string): boolean {
     && insertShaderText(shader, 'fragmentShader', '#define STANDARD', '#define USE_CLEARCOAT')
     && insertShaderText(shader, 'fragmentShader', '#include <common>', `${DECLARE}\n${MAPS}`)
     && insertShaderText(shader, 'fragmentShader', '#include <clearcoat_normal_fragment_maps>', SURFACE)
-    && insertShaderText(shader, 'fragmentShader', '#include <lights_physical_fragment>', 'material.clearcoat = saturate( ceramicSkin.x ); material.clearcoatRoughness = clamp( ceramicSkin.y, 0.0525, 1.0 ); material.clearcoatF0 = vec3( 0.06 ); material.clearcoatF90 = 0.5;');
+    && insertShaderText(shader, 'fragmentShader', '#include <lights_physical_fragment>', 'material.clearcoat = saturate( ceramicSkin.x ); material.clearcoatRoughness = clamp( ceramicSkin.y, 0.0525, 1.0 ); material.clearcoatF0 = vec3( 0.06 ); material.clearcoatF90 = 0.5;')
+    && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', MOON, 'before');
 }
 
 /** The lamps' glints (#9601) read `normal` and `material.roughness`: between these two they fall on the glaze. */
-export const glintsOnGlaze = (shader: LookShader) => insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', 'vec3 ceramicKeptN = normal; float ceramicKeptR = material.roughness; normal = ceramicGlint.xyz; material.roughness = ceramicGlint.w;', 'before');
+export const glintsOnGlaze = (shader: LookShader) => insertShaderText(shader, 'fragmentShader', '#include <common>', '#define GLINT_PEAK uCeramicNight.z')
+  && insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', 'vec3 ceramicKeptN = normal; float ceramicKeptR = material.roughness; normal = ceramicGlint.xyz; material.roughness = ceramicGlint.w;', 'before');
 export const glintsDone = (shader: LookShader) => insertShaderText(shader, 'fragmentShader', '#include <lights_fragment_end>', 'normal = ceramicKeptN; material.roughness = ceramicKeptR;', 'before');
 
 /** What holds the panes: rubber, bars, fixings. Colour, roughness and metal are the record's; here they get wear, and dust

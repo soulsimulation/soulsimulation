@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { Curvature } from './ceramic/curvature.ts';
+import { bends, packed, sliced } from './ceramic/curvature.ts';
 import { LookNext, type LookValues } from './index.ts';
 import { installNightLighting } from '../../WorldNightLights.ts';
 
-const bend = (g: THREE.BufferGeometry, reach: number) => { const { position } = g.attributes, { index } = g, c = new Curvature({ vertices: position.count, triangles: (index ?? position).count / 3, corner: (i) => index ? index.getX(i) : i, at: (i, out) => { out[0] = position.getX(i); out[1] = position.getY(i); out[2] = position.getZ(i); } }, [reach]); while (!c.step(1)); return c.values; };
+const bend = (g: THREE.BufferGeometry, reach: number) => { const { position } = g.attributes, { index } = g, step = sliced(bends({ vertices: position.count, triangles: (index ?? position).count / 3, corner: (i) => index ? index.getX(i) : i, at: (i, out) => { out[0] = position.getX(i); out[1] = position.getY(i); out[2] = position.getZ(i); } }, [reach])); while (!step(1)); return step.value!; };
 const mean = (a: ArrayLike<number>) => Array.from(a).reduce((s, v) => s + v, 0) / a.length;
 
 void test('a ball of radius r bends 1/r everywhere, whatever its triangles and seams; its inside bends the other way', () => {
@@ -22,9 +22,26 @@ void test('flat is 0, a box stands out at its edges', () => {
   for (let i = 0; i < position.count; i++) { const on = [position.getX(i), position.getY(i), position.getZ(i)].filter((c) => Math.abs(c) > 1.99).length, middle = [position.getX(i), position.getY(i), position.getZ(i)].every((c) => Math.abs(c) > 1.99 || Math.abs(c) < 1); if (on >= 2) assert.ok(v[i] > 0.5, `${v[i]}`); else if (middle) assert.ok(Math.abs(v[i]) < 0.05); }
 });
 void test('water carries rust down from a rim, less with every metre, and never up', () => {
-  const box = new THREE.BoxGeometry(6, 4, 6, 30, 20, 30), { position } = box.attributes, c = new Curvature({ vertices: position.count, triangles: box.index!.count / 3, corner: (i) => box.index!.getX(i), at: (i, out) => { out[0] = position.getX(i); out[1] = position.getY(i); out[2] = position.getZ(i); } }, [0.2], { source: (bend) => bend > 0.5 ? 1 : 0, metres: 0.5 }); while (!c.step(1));
-  const at = (y: number) => { for (let i = 0; i < position.count; i++) if (Math.hypot(position.getX(i), position.getY(i) - y, position.getZ(i) - 3) < 1e-6) return c.values[2 * i + 1]; throw Error('no vertex'); };
+  const box = new THREE.BoxGeometry(6, 4, 6, 30, 20, 30), { position } = box.attributes, step = sliced(bends({ vertices: position.count, triangles: box.index!.count / 3, corner: (i) => box.index!.getX(i), at: (i, out) => { out[0] = position.getX(i); out[1] = position.getY(i); out[2] = position.getZ(i); } }, [0.2], { source: (bend) => bend > 0.5 ? 1 : 0, metres: 0.5 })); while (!step(1));
+  const at = (y: number) => { for (let i = 0; i < position.count; i++) if (Math.hypot(position.getX(i), position.getY(i) - y, position.getZ(i) - 3) < 1e-6) return step.value![2 * i + 1]; throw Error('no vertex'); };
   assert.equal(at(2), 1); assert.ok(at(1.4) < at(1.8) && at(1.4) > 0.1); assert.ok(at(-1) < 0.05); assert.ok(at(-1.4) < 0.05, 'a rim below sends nothing up');
+});
+void test('a large shape is worked out in small pieces: no piece goes through all of it, sorting and writing out included', () => {
+  const g = new THREE.TorusKnotGeometry(8, 2, 1500, 19), { position } = g.attributes, corners = g.index!.array, places = g.attributes.position.array;
+  // every array the work makes counts what is done to it; what the language does to a whole array in one go counts in full
+  const kinds = ['Int8Array', 'Int32Array', 'Uint32Array', 'Float32Array', 'Float64Array'] as const, real = kinds.map((k) => globalThis[k]); let touched = 0;
+  const counted = (Kind: Float32ArrayConstructor) => new Proxy(Kind, { construct(_, args) {
+    const a = new Kind(...args as [number]); if (typeof args[0] !== 'number') touched += a.length;
+    return new Proxy(a, { get(_t, key) { if (key === 'length') return a.length; const v = Reflect.get(a, key); if (typeof v !== 'function') { touched++; return v; } return (...rest: unknown[]) => { touched += a.length; return (v as (...r: unknown[]) => unknown).apply(a, rest); }; }, set(_t, key, value) { touched++; return Reflect.set(a, key, value); } });
+  } });
+  const pieces: number[] = [];
+  try {
+    kinds.forEach((k, i) => { Object.assign(globalThis, { [k]: counted(real[i] as unknown as Float32ArrayConstructor) }); });
+    const work = packed({ vertices: position.count, triangles: corners.length / 3, corner: (i) => { touched++; return corners[i]; }, at: (i, out) => { out[0] = places[3 * i]; out[1] = places[3 * i + 1]; out[2] = places[3 * i + 2]; } }, [0.05, 0.1], { source: (b) => Math.min(1, Math.max(0, b)), metres: 0.5 });
+    for (;;) { touched = 0; const { done } = work.next(); pieces.push(touched); if (done) break; }
+  } finally { kinds.forEach((k, i) => { Object.assign(globalThis, { [k]: real[i] }); }); }
+  assert.ok(position.count >= 30_000 && pieces.reduce((a, b) => a + b, 0) > 100 * position.count, 'the work was counted');
+  assert.ok(Math.max(...pieces) < 0.9 * position.count, `one piece touches ${Math.max(...pieces)} numbers`);
 });
 
 const VALUES: LookValues = { ceramic: { of: ['pot'] } };

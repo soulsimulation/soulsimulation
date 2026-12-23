@@ -2,7 +2,7 @@
 // the shader (../ceramic/glaze.ts) from two maps the page draws itself (../ceramic/maps.ts) and from how the shape bends
 // (../ceramic/curvature.ts). Never on phones.
 import * as THREE from 'three';
-import { Curvature } from '../ceramic/curvature.ts';
+import { packed, sliced, squash } from '../ceramic/curvature.ts';
 import { glintsDone, glintsOnGlaze, patchGlaze, patchTrim } from '../ceramic/glaze.ts';
 import { drawCeramicMaps, type CeramicMaps } from '../ceramic/maps.ts';
 import { patchSources } from '../ceramic/sources.ts';
@@ -46,6 +46,11 @@ export const ceramic = {
    *  limb a vertex lies (a glTF `_SPAN`, metres, below 0 where limbs meet, and `_ALONG`, the direction and how sure). */
   joints: 7,
   jointWide: 0.008,
+  /** At night: the brightest the moon's image in the glaze gets, and a lamp's (linear, before the exposure); and how much wider
+   *  the moon's is than the sun's (added to its squared roughness squared). */
+  moon: 0.1,
+  lamp: 0.25,
+  moonWide: 0.006,
   /** Metres from the eye where the colour begins to return to the asset's own, and where it is: from there on only its
    *  skin is this one's. */
   ownColour: [16, 40] as readonly [number, number],
@@ -74,7 +79,7 @@ const glazed = (material: THREE.Material, object: THREE.Object3D | null, record:
 const colour = () => ({ value: new THREE.Color() });
 const uniforms = {
   uCeramicFine: { value: null as THREE.Texture | null }, uCeramicBroad: { value: null as THREE.Texture | null },
-  uCeramicCoat: { value: new THREE.Vector4() }, uCeramicWear: { value: new THREE.Vector4() }, uCeramicMore: { value: new THREE.Vector4() }, uCeramicFar: { value: new THREE.Vector4() },
+  uCeramicCoat: { value: new THREE.Vector4() }, uCeramicWear: { value: new THREE.Vector4() }, uCeramicMore: { value: new THREE.Vector4() }, uCeramicFar: { value: new THREE.Vector4() }, uCeramicNight: { value: new THREE.Vector4() },
   uCeramicTrim: { value: 0 },
   uCeramicDeep: colour(), uCeramicClay: colour(), uCeramicStain: colour(), uCeramicIron: colour(), uCeramicDust: colour(),
 };
@@ -100,13 +105,11 @@ registerLookPatch({
   patch: (shader) => patchSources(shader),
 });
 
-/** What the shader reads as `_curvature`, for rims and for hollows: 0 flat, above 0 standing out, 0.5 at HALF (1/m; 2 is
- *  a rod of 25 cm radius); the third number is the rust water brought. An asset may bring its own (a glTF `_CURVATURE`,
+/** What the shader reads as `_curvature`, for rims and for hollows: 0 flat, above 0 standing out, 0.5 at HALF (curvature.ts); the third number is the rust water brought. An asset may bring its own (a glTF `_CURVATURE`,
  *  three numbers a vertex); one that has none reads 0 until it is worked out here. */
-const NAME = '_curvature', HALF = [2, 0.6];
-export const squash = (bend: number, of: 0 | 1) => bend / (Math.abs(bend) + HALF[of]);
+const NAME = '_curvature';
 const FILL_MS = 2;
-let maps: CeramicMaps | null = null, px = 0, filling: { work: Curvature; geometry: THREE.BufferGeometry } | null = null;
+let maps: CeramicMaps | null = null, px = 0, filling: { step: ReturnType<typeof sliced<Int8Array>>; geometry: THREE.BufferGeometry } | null = null;
 let done = new WeakSet<THREE.BufferGeometry>(); const ours = new Set<WeakRef<THREE.BufferGeometry>>();
 const known = new WeakMap<THREE.Material, boolean>(), point = new THREE.Vector3();
 
@@ -122,17 +125,15 @@ function next({ renderer, scene, record }: LookFrameContext): THREE.Mesh | null 
   }
   return null;
 }
-function begin(mesh: THREE.Mesh, reaches: readonly number[], drawn: number) {
+function begin(mesh: THREE.Mesh, reaches: readonly [number, number], drawn: number) {
   const { geometry } = mesh, { index, attributes: { position } } = geometry, at = mesh.matrixWorld.clone();
   if ((mesh as THREE.InstancedMesh).isInstancedMesh) { const one = new THREE.Matrix4(); (mesh as THREE.InstancedMesh).getMatrixAt(0, one); at.multiply(one); }
-  const work = new Curvature({ vertices: position.count, triangles: Math.floor((index ?? position).count / 3), corner: (i) => index ? index.getX(i) : i,
-    at: (i, out) => { point.fromBufferAttribute(position, i).applyMatrix4(at); out[0] = point.x; out[1] = point.y; out[2] = point.z; } }, reaches, { source: (bend) => Math.min(1, Math.max(0, squash(bend, 0) - 0.14) * 4), metres: drawn });
-  filling = { work, geometry };
+  const step = sliced(packed({ vertices: position.count, triangles: Math.floor((index ?? position).count / 3), corner: (i) => index ? index.getX(i) : i,
+    at: (i, out) => { point.fromBufferAttribute(position, i).applyMatrix4(at); out[0] = point.x; out[1] = point.y; out[2] = point.z; } }, reaches, { source: (bend) => Math.min(1, Math.max(0, squash(bend, 0) - 0.14) * 4), metres: drawn }));
+  filling = { step, geometry };
 }
-function finish({ work, geometry }: NonNullable<typeof filling>) {
-  const n = work.values.length / 3, values = new Int8Array(4 * n); // four bytes: a vertex on the card is a whole number of words
-  for (let i = 0; i < n; i++) { const [rim, hollow, rust] = work.values.subarray(3 * i, 3 * i + 3); values.set([127 * squash(rim, 0), 127 * squash(hollow, 1), 127 * rust].map(Math.round), 4 * i); }
-  geometry.setAttribute(NAME, new THREE.BufferAttribute(values, 4, true)); ours.add(new WeakRef(geometry));
+function finish({ step, geometry }: NonNullable<typeof filling>) {
+  geometry.setAttribute(NAME, new THREE.BufferAttribute(step.value!, 4, true)); ours.add(new WeakRef(geometry));
 }
 function forgetShapes() {
   for (const ref of ours) ref.deref()?.deleteAttribute(NAME);
@@ -143,8 +144,10 @@ registerLookFrame({
   id: 'ceramic',
   start: () => () => { forgetShapes(); maps?.dispose(); maps = null; uniforms.uCeramicFine.value = uniforms.uCeramicBroad.value = null; },
   frame(ctx) {
-    const { renderer, record, record: { ceramic: c }, tier, changed, shot } = ctx;
+    const { renderer, record, record: { ceramic: c }, tier, changed, shot, daylight } = ctx;
     if (!wanted(record, tier)) return;
+    // the sun's highlight stays as it is until it is nearly gone
+    uniforms.uCeramicNight.value.set(1 - THREE.MathUtils.smoothstep(daylight ?? 1, 0, 0.25), c.moon, c.lamp, c.moonWide);
     if (changed) {
       if (!maps || px !== c.px) { maps?.dispose(); maps = drawCeramicMaps(renderer, px = c.px); uniforms.uCeramicFine.value = maps.fine; uniforms.uCeramicBroad.value = maps.broad; }
       if (reach !== `${c.rims} ${c.hollows} ${c.drawn}`) { reach = `${c.rims} ${c.hollows} ${c.drawn}`; forgetShapes(); }
@@ -157,7 +160,7 @@ registerLookFrame({
     const until = performance.now() + (shot ? Infinity : FILL_MS);
     do {
       if (!filling) { const mesh = next(ctx); if (!mesh) return; begin(mesh, [c.rims, c.hollows], c.drawn); }
-      if (filling!.work.step(until - performance.now())) { finish(filling!); filling = null; }
+      if (filling!.step(until - performance.now())) { finish(filling!); filling = null; }
     } while (performance.now() < until);
   },
 });
