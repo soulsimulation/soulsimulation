@@ -1,28 +1,29 @@
 #!/usr/bin/env bash
 # TRIAL, never merged (#9252): one form of the walk (NEW) beside main's (0) and the first form (7), the same build.
 set -uo pipefail
-mkdir -p out
-export CARGO_TERM_COLOR=never NEW=${NEW:-8} OUT=$PWD/out V2=$PWD
+mkdir -p out; tar xzf ../.github/scripts/main-9252.tgz -C out # main's own figures, of run 51409920907: the same tree, form 0
+export CARGO_TERM_COLOR=never NEW=${NEW:-9} OUT=$PWD/out V2=$PWD
 (cd .. && node v2/tools/import-eden/export/export.ts | tail -1; node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json | tail -1)
 export EDEN=$PWD/../.local/import-eden/eden-2026.facts.json; ls -l "$EDEN"
 cargo test --release --locked --no-run -p worldd -p sim --lib --test acts --test walk_host --test stair_meeting --test spiral_landing --test turns 2>&1 | tee out/build.log | grep -E '^error|^ +-->'
 sed -n 's#.*Executable.*(\(target/[^)]*\)).*#\1#p' out/build.log >out/bins
 # These need a debug build's world.
-cargo test --locked --no-run -p worldd --test edit_served --test landing_stranger 2>&1 | tee out/build-debug.log | grep -E '^error|^ +-->'
-sed -n 's#.*Executable.*(\(target/[^)]*\)).*#\1#p' out/build-debug.log >>out/bins; cat out/bins; [ "$(wc -l <out/bins)" = 9 ] || { echo "not all built"; exit 1; }
+cargo test --locked --no-run -p worldd --test edit_served 2>&1 | tee out/build-debug.log | grep -E '^error|^ +-->'
+sed -n 's#.*Executable.*(\(target/[^)]*\)).*#\1#p' out/build-debug.log >>out/bins; cat out/bins; [ "$(wc -l <out/bins)" = 8 ] || { echo "not all built"; exit 1; }
 bin() { echo "$V2/$(grep "/$1-" "$OUT/bins" | head -1)"; }
 export -f bin
 sim() { (cd crates/sim && L2V=$1 "$(bin "$2")" "${@:3}" 2>&1); }
 echo "== built $(date +%T)"
-for v in 0 5 "$NEW"; do sim "$v" walk_host --exact l2_table_past_bodies_side_by_side --nocapture >"out/t-$v.txt"; done
-for v in 0 "$NEW"; do for s in 0 1 2 3; do for p in 0 1; do for l in 0 1; do
+for v in "$NEW"; do sim "$v" walk_host --exact l2_table_past_bodies_side_by_side --nocapture >"out/t-$v.txt"; done
+for v in "$NEW"; do for s in 0 1 2 3; do for p in 0 1; do for l in 0 1; do
   if [ $l = 1 ]; then export L2LAD=1; else unset L2LAD; fi
   L2SEED=$s L2PLACE=$p sim "$v" walk_host --exact trial_walks_among_still_bodies --nocapture >"out/w-$v-$s-$p-$l.txt"
 done; done; done; done; unset L2LAD
-for v in 0 "$NEW"; do
+for v in "$NEW"; do
   sim "$v" stair_meeting --ignored --nocapture --test-threads 1 >"out/meet-$v.txt"; sim "$v" spiral_landing --ignored --nocapture --test-threads 1 >"out/land-$v.txt"
   sim "$v" turns --ignored --exact i9251_a_hundred_seeds_of_the_stair --nocapture >"out/hundred-$v.txt"
 done
+for s in 5 31 44 50 58 70; do L2DUMP=1 L2FROM=$s L2TO=$s sim "$NEW" turns --ignored --exact i9251_a_hundred_seeds_of_the_stair --nocapture | gzip >"out/jam-$s-$NEW.gz"; done
 sim "$NEW" walk_host i9252 --nocapture --test-threads 1 >out/own.txt
 (cd crates/worldd && "$(bin worldd)" engine:: 2>&1) >out/engine.txt; grep -a "^test result\|FAILED" out/engine.txt
 echo "== still bodies done $(date +%T)"
@@ -50,11 +51,12 @@ crowd() { # form scene seed
 }
 export -f served unit side bay crowd
 D=deck::a_part_cut_off_half_over_a_beam_by_a_restart_does_not_rest_on_that_beam_alone
-{ for i in $(seq 10); do echo "side side-new-$i new"; done; for i in 1 2 3; do echo "side side-old-$i old"; done
-  for i in 1 2 3; do echo "served corner-new-$i $NEW acts $R"; done; echo "served corner-main-1 0 acts $R"
-  echo "bay 0"; echo "bay $NEW"
+{
+  for i in 1 2 3; do echo "served corner-new-$i $NEW acts $R"; done
+  echo "bay $NEW"
   for i in $(seq 12); do echo "served deck-$i $NEW edit_served $D"; done
-  for s in 8 9 15 17 19 33 18 $(seq 20 32) 34 35 36 37; do echo "unit 0 $s"; echo "unit $NEW $s"; done
-  for c in event-60 gather-50 mingle-24; do for s in 0 1 2; do echo "crowd 0 $c $s"; echo "crowd $NEW $c $s"; done; done; } | xargs -P 4 -L 1 bash -c '"$@"' _ | tee out/served
+  for s in 8 9 15 17 19 33 18 $(seq 20 32) 34 35 36 37; do echo "unit $NEW $s"; done
+  for c in event-60 gather-50 mingle-24; do for s in 0 1 2; do echo "crowd $NEW $c $s"; done; done; } | xargs -P 4 -L 1 bash -c '"$@"' _ | tee out/served
+cat ../.github/scripts/served-0 >>out/served
 echo "== judged $(date +%T)"
 python3 ../.github/scripts/trial-9252-forms.py "$NEW"

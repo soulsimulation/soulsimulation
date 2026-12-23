@@ -469,6 +469,13 @@ fn route_of(route: Option<Value>, taken: u64) -> Option<(u64, Vec<Leg>)> {
     Some((*n, out))
 }
 
+/// Whether a walker keeps to a way round `n` (#9252): somebody who stands there. Not one waiting their turn at a link:
+/// they shift a little all the while, and each time would count as another place to go round. Nor a load held still:
+/// it is several points under one id.
+fn stands_there(host: &dyn Host, n: &Near) -> bool {
+    n.velocity == Vec3::ZERO && mark_of(host, n.id).is_none() && host.apart(n.id).is_some()
+}
+
 /// A body's waiting mark, `[link, distance]`, or none.
 fn mark_of(host: &dyn Host, body: Id) -> Option<(Id, i64)> {
     let Value::Array(a) = host.field(body, F_WAITING)? else {
@@ -1271,12 +1278,16 @@ impl Skill for Route {
         // through an opening (#7456) walks on to its second point once the first is reached.
         // #9252: on the way from point to point round a body, another that has come into sight closes it: the next one
         // from here.
-        let shut = matches!(form(), 4 | 5 | 8)
+        let shut = matches!(form(), 4 | 5 | 8 | 9)
             && !self.out
             && self.round.is_some_and(|r| r.points > 0)
-            && self
-                .detour
-                .is_some_and(|(s, ..)| !clear_by(p, s, &near, space));
+            && self.detour.is_some_and(|(s, ..)| {
+                let still = (near.iter())
+                    .filter(|n| form() != 9 || n.velocity == Vec3::ZERO)
+                    .copied()
+                    .collect::<Vec<_>>();
+                !clear_by(p, s, &still, space)
+            });
         let detour = match self.detour {
             Some((s, l, left))
                 if l == self.leg
@@ -1716,7 +1727,7 @@ impl Skill for Route {
         {
             self.detour = Some((s, self.leg, DETOUR_TICKS));
             self.exit = exit;
-            self.round = self.begin_round(b, space(&b), (p, s), wait || exit.is_some());
+            self.round = self.begin_round(&*host, b, space(&b), (p, s), wait || exit.is_some());
         }
         // Held by a body standing ahead: after DETOUR_AFTER ticks, a way round it (A2-2). Not while it gives way: it
         // stands for the one it named, and a step back would end the giving uncounted (#6775).
@@ -1867,6 +1878,7 @@ impl Skill for Route {
                             }
                             self.exit = exit;
                             self.round = self.begin_round(
+                                &*host,
                                 *b,
                                 space(b),
                                 (p, s),
@@ -2049,6 +2061,7 @@ impl Route {
     /// once it kept to one round that body where it stands.
     fn begin_round(
         &mut self,
+        host: &dyn Host,
         b: Near,
         space: i64,
         (p, s): (Vec3, Vec3),
@@ -2062,13 +2075,15 @@ impl Route {
         self.grazed.retain(|(id, at)| *id != b.id || *at == q);
         let turn = i128::from(p.x - q.x) * i128::from(s.z - q.z)
             - i128::from(p.z - q.z) * i128::from(s.x - q.x);
-        (!no && !self.went_round(b.id)).then_some(Round {
-            at: b,
-            space,
-            side: if turn < 0 { 1 } else { -1 },
-            points: 0,
-            turned: false,
-        })
+        (!no && (form() != 9 || stands_there(host, &b)) && !self.went_round(b.id)).then_some(
+            Round {
+                at: b,
+                space,
+                side: if turn < 0 { 1 } else { -1 },
+                points: 0,
+                turned: false,
+            },
+        )
     }
 
     /// Whether it kept to a way round body `b`.
@@ -2132,13 +2147,14 @@ impl Route {
         };
         // A world that looks for ways off its clock answers with the walker's own place until it has one.
         if (aim.x, aim.z) == (p.x, p.z) {
+            let left = left.checked_sub(1)?;
             self.round = Some(r);
-            return left.checked_sub(1).map(|left| (s, left));
+            return Some((s, left));
         }
         let clear = |n: &Near, room| clear_by(p, aim, &[*n], |_| room);
         if clear(&r.at, r.space)
             && (near.iter())
-                .filter(|n| matches!(form(), 4 | 5 | 8) && self.went_round(n.id))
+                .filter(|n| matches!(form(), 4 | 5 | 8 | 9) && self.went_round(n.id))
                 .all(|n| clear(n, spacing(n)))
         {
             return None;
@@ -2159,17 +2175,21 @@ impl Route {
         if form() == 7 && !self.went_round(r.at.id) {
             self.rounded.push((r.at.id, b));
         }
-        while r.points < ROUND_MOST {
-            r.points += 1;
-            let beside = |n: &&Near| {
+        let beside: Vec<Near> = (near.iter())
+            .filter(|n| {
                 let q = [n.position.x - b.x, n.position.z - b.z];
-                matches!(form(), 4 | 5 | 8)
+                matches!(form(), 4 | 5 | 8 | 9)
                     && n.id != r.at.id
                     && n.velocity == Vec3::ZERO
+                    && (form() != 9 || stands_there(&*host, n))
                     && len(q) < r.space + spacing(n)
-            };
+            })
+            .copied()
+            .collect();
+        while r.points < ROUND_MOST {
+            r.points += 1;
             let next = std::iter::once(r)
-                .chain(near.iter().filter(beside).map(|n| Round {
+                .chain(beside.iter().map(|n| Round {
                     at: *n,
                     space: spacing(n),
                     ..r

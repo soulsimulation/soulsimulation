@@ -12,7 +12,7 @@ jams)
     L2V=$v L2DUMP=1 L2FROM=$s L2TO=$s sim | gzip >"$OUT/jam-$s-$v.gz"; echo "seed $s form $v: $(zcat "$OUT/jam-$s-$v.gz" | grep -ao 'stair, a hundred seeds.*\|panicked.*')"
   done; done ;;
 seeds)
-  for v in 0 5; do L2V=$v L2FROM=101 L2TO=500 sim >"$OUT/more-$v.txt"; grep -a 'a hundred seeds:\|panicked' "$OUT/more-$v.txt"; date +%T; done ;;
+  for v in 9; do L2V=$v L2FROM=101 L2TO=500 sim >"$OUT/more-$v.txt"; grep -a 'a hundred seeds:\|panicked' "$OUT/more-$v.txt"; date +%T; done ;;
 scenes)
   (cd .. && node v2/tools/import-eden/export/export.ts | tail -1; node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json | tail -1)
   export EDEN=$PWD/../.local/import-eden/eden-2026.facts.json; ls -l "$EDEN"

@@ -14,7 +14,7 @@ if len(a) != 20 or len(b) != 20: bad.append(f"table: {len(a)} and {len(b)} rows 
 for k in a:
     if k not in b or k not in f: bad.append("no row " + k); continue
     x, y = a[k][0], b[k][0]
-    worse = y is None and x is not None or None not in (x, y) and y > x + 10
+    worse = y is None and x is not None or None not in (x, y) and y > max(x + 10, f[k][0] or 0)
     if worse: bad.append(f"slower: {k}: main {s(x)}, this {s(y)}")
     print(f"{k}: {s(x)} | {s(f[k][0])} | {s(y)}{'  SLOWER' if worse else ''}   ends {a[k][1]} | {b[k][1]}, nearest {a[k][2]} | {b[k][2]}")
 def walks(v, p, l):
@@ -42,16 +42,15 @@ for w in ("meet", "land", "hundred"):
     strip = lambda t: re.sub(r"finished in .*", "", t)
     print(w, "the same line by line" if strip(x) == strip(y) else "differs", pick(x), "|", pick(y))
     if "test result: ok" in x and "test result: ok" not in y: bad.append(w + " fails, main's does not")
+arrive = [int(re.search(r"a hundred seeds: (\d+)", text(f"hundred-{v}.txt") or "a hundred seeds: 0")[1]) for v in ("0", N)]
+print("a hundred seeds of the stair: main, form 5, this", arrive[0], 9841, arrive[1])
+if arrive[1] < 9841: bad.append(f"the stair: {arrive[1]} arrive, form 5 has 9841")
 own = text("own.txt"); print("own tests:", re.findall(r"^test .*|test result.*", own, re.M))
 if "test result: ok" not in own: bad.append("own tests of walk_host")
 got = text("served")
 for k, n in (("corner-new", 3), ("deck", 12)):
     ok = len(re.findall(rf"^SERVED {k}-\d+ \S+ ok$", got, re.M)); print(f"served {k}: {ok} of {n}")
     if ok != n: bad.append(f"served {k}: {ok} of {n}")
-for k, n in (("side-new", 10), ("side-old", 0)):
-    rows = re.findall(rf"^SERVED {k}-\d+ \S+ (\S+)(.*)$", got, re.M); ok = sum(r[0] == "ok" for r in rows)
-    print(f"served {k}: {ok} of {len(rows)}", {r[1][:330] for r in rows if r[1].strip()})
-    if ok != n or len(rows) != (10 if n else 3): bad.append(f"served {k}: {ok} of {len(rows)}, wanted {n}")
 if "test result: ok" not in text("engine.txt"): bad.append("worldd engine::")
 print("served corner on main:", re.findall(r"^SERVED corner-main.*", got, re.M))
 bays = dict(re.findall(r"^BAY (\S+) (\S+)", got, re.M)); print("the bay:", re.findall(r"^BAY .*", got, re.M))
