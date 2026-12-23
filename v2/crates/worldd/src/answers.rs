@@ -7464,9 +7464,10 @@ impl Clock {
             // #9016: what it holds is put where its ride has it by the clock, not at a tick the world owes.
             let clock = self.opened(now);
             held = self.held(body, clock);
-            // A form's run on the body is left first, while the body is still the controller's.
+            // A form's run on the body is ended first, while the body is still the controller's: at once, for no step
+            // of a body that is gone ever ends.
             self.forms
-                .leave(self.replica.tree(), self.bodies.as_mut(), body, None, now);
+                .gone(self.replica.tree(), self.bodies.as_mut(), body, now);
             // And every activity it is in, as a leave (0.135 A2): its partners are not left holding with a ghost.
             if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {
                 leaving = e.retiring(
