@@ -449,6 +449,11 @@ impl Engine {
                 Ok(Some(_)) => {}
                 Ok(None) | Err(_) => return false,
             }
+            // #9360: its landing is being judged now: straight down may close somebody's only way out.
+            if self.probe_out(activity) {
+                self.bring_down(activity);
+                return true;
+            }
         }
         let stays = retiring.is_none();
         let owed = match self.retirement_rest(c, tree, &mut plan, now, retiring, was_lowering) {
