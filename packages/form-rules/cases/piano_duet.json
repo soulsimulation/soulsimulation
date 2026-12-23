@@ -182,7 +182,7 @@
     "reason": "already_linked",
     "need": 1,
     "detail": {
-     "link": "player",
+     "link": "secondo",
      "count": 1
     },
     "fix": {"form": "leave_secondo"}
@@ -235,7 +235,7 @@
    "expect": {
     "verdict": "no",
     "reason": "slot_taken",
-    "need": 2,
+    "need": 3,
     "detail": {
      "node": "p1",
      "slot": "bench"
@@ -282,7 +282,7 @@
    "expect": {
     "verdict": "no",
     "reason": "slot_taken",
-    "need": 3,
+    "need": 4,
     "detail": {
      "node": "p1",
      "slot": "treble"
@@ -574,7 +574,7 @@
     "reason": "already_linked",
     "need": 1,
     "detail": {
-     "link": "player",
+     "link": "primo",
      "count": 1
     },
     "fix": {"form": "leave_primo"}
@@ -627,7 +627,7 @@
    "expect": {
     "verdict": "no",
     "reason": "slot_taken",
-    "need": 2,
+    "need": 3,
     "detail": {
      "node": "p1",
      "slot": "bench"
@@ -674,7 +674,7 @@
    "expect": {
     "verdict": "no",
     "reason": "slot_taken",
-    "need": 3,
+    "need": 4,
     "detail": {
      "node": "p1",
      "slot": "bass"

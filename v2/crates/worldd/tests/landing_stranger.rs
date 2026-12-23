@@ -294,6 +294,7 @@ impl Case {
 
 include!("landing_stranger/positions.rs");
 include!("landing_stranger/released_map.rs");
+include!("landing_stranger/owed_landing.rs");
 
 fn distance(a: Vec3, b: Vec3) -> i64 {
     (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
@@ -913,14 +914,9 @@ fn a_carrier_gone_from_the_world_sets_its_load_down_beside_a_stranger() {
     departure_rows(&c.w, crew, first, retired, true);
 }
 
-/// #7270: with no clear ground beside within the load's own length, a load whose carrier is gone from the world stays
-/// where it is, unsupported: the world says so by name (`carry.no-clear-ground`) and goes on, another Soul's walk
-/// answered. The crate lies in a walled pen 250 mm wider than it each side, closed past its carriers, with a gap a
-/// body and 400 mm wide where each carrier and the stranger come in; the crew lifts it and carries it 100 mm across,
-/// and the stranger stands under its middle. Aside is a wall each way across and a carrier and the pen's end along it.
-/// Its last carrier gone too, it is left in the world where it was held, never taken with the crew.
-#[test]
-fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() {
+/// The crate held in a pen that leaves no place to put it down beside, the stranger standing under its middle, served
+/// with `envs`: the case, the crew and where the stranger stands.
+fn held_over_a_stranger(tag: &str, envs: &[(&str, &str)]) -> (Case, Id, Vec3) {
     let [back, front] = sim::activity::carry::Load::of(&crate_entry())
         .unwrap()
         .places();
@@ -945,7 +941,7 @@ fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() 
         ("end_front", (p(0, at + hi + 50_000), [650, 50], 2000)),
     ];
     let mut c = Case::setup(
-        "no-clear",
+        tag,
         |d, text| {
             let boxes: Vec<_> = walls
                 .iter()
@@ -955,7 +951,10 @@ fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() 
         },
         true,
     );
-    c.crew("crate", p(0, at), &crate_entry());
+    if !envs.is_empty() {
+        restart_with(&mut c, envs);
+    }
+    let crew = c.crew("crate", p(0, at), &crate_entry());
     c.carry(Vec3::new(100_000, 0, 0));
     let middle = middle_of(c.at(0), c.at(1));
     c.walk(2, Vec3::new(middle.x - 2 * M, 0, middle.z));
@@ -965,6 +964,18 @@ fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() 
         under(stood, middle),
         "the stranger stands under the held load: {stood:?}, middle {middle:?}"
     );
+    (c, crew, stood)
+}
+
+/// #7270: with no clear ground beside within the load's own length, a load whose carrier is gone from the world stays
+/// where it is, unsupported: the world says so by name (`carry.no-clear-ground`) and goes on, another Soul's walk
+/// answered. The crate lies in a walled pen 250 mm wider than it each side, closed past its carriers, with a gap a
+/// body and 400 mm wide where each carrier and the stranger come in; the crew lifts it and carries it 100 mm across,
+/// and the stranger stands under its middle. Aside is a wall each way across and a carrier and the pen's end along it.
+/// Its last carrier gone too, it is left in the world where it was held, never taken with the crew.
+#[test]
+fn a_load_with_no_clear_ground_beside_stays_where_it_is_and_the_world_goes_on() {
+    let (mut c, _, stood) = held_over_a_stranger("no-clear", &[]);
     c.hands[1].send_to("life:leave", None, BTreeMap::new());
     let got = socket_end(&mut c.hands[1].s);
     assert_eq!(got.kind, 1, "Soul 1 leaves the world: {got:?}");

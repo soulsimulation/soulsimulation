@@ -403,6 +403,8 @@ struct Hand {
     sequence: u64,
     /// The crew this Soul last acted in ([`crew_mark`]).
     crew: Option<Id>,
+    /// The last intent as it was sent.
+    last: Vec<u8>,
 }
 
 fn crew_mark(crew: &mut Option<Id>, verb: &str, target: Option<Id>, p: &mut BTreeMap<u64, Value>) {
@@ -434,6 +436,7 @@ impl Hand {
             lineage: w.root.scope(),
             sequence: 0,
             crew: None,
+            last: Vec::new(),
         }
     }
 
@@ -459,10 +462,15 @@ impl Hand {
             reflex: false,
         };
         let bytes = encode(&i.to_value()).unwrap();
+        self.send_bytes(bytes);
+    }
+
+    fn send_bytes(&mut self, bytes: Vec<u8>) {
         self.s
             .write_all(&u32::try_from(bytes.len()).unwrap().to_be_bytes())
             .unwrap();
         self.s.write_all(&bytes).unwrap();
+        self.last = bytes;
     }
 
     fn act(&mut self, verb: &str, target: Id, parameters: BTreeMap<u64, Value>) -> Got {

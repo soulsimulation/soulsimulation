@@ -4286,6 +4286,8 @@ mod edge_walk;
 mod edit_order;
 #[path = "edit_served/entries_back.rs"]
 mod entries_back;
+#[path = "edit_served/field_audience.rs"]
+mod field_audience;
 #[path = "edit_served/live_cut_off.rs"]
 mod live_cut_off;
 #[path = "edit_served/live_ground.rs"]

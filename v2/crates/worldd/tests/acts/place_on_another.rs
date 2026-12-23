@@ -377,7 +377,7 @@ impl Laid {
 }
 
 /// A refusal's words in its answer frame (field 8).
-fn detail_in(frame: &[u8]) -> String {
+pub(crate) fn detail_in(frame: &[u8]) -> String {
     let Value::Map(m) = decode(frame).unwrap().value else {
         panic!("a frame")
     };
@@ -1502,6 +1502,116 @@ fn i9480_a_step_never_names_a_hidden_thing_the_world_chose() {
         "{words}"
     );
     assert_eq!(step, None, "{words}");
+}
+
+/// #9480: `walk to it, then ask again` says where to stand as a fact (field 9), and the world takes it: walked to that
+/// node and point, the same act is no longer out of reach, and says what it sought. The words are the same with the
+/// fact and without it. It is left out when no way on foot leads near the thing, when somebody stands there, and for a
+/// thing a closed container keeps from the asker, which is answered as not there.
+#[test]
+fn i9480_walk_to_it_says_where_and_the_act_is_in_reach_from_there() {
+    let kinds = || {
+        let hand_in = parse(
+            r#"{ "who": "anyone", "starts": "act", "steps": [], "effects": [], "needs": [],
+              "takes": { "item": { "type": "thing", "select": { "of": "things", "kind": "test:tag", "in": "this",
+                  "anchor": "me", "order": "nearest", "rank": 1 } } } }"#,
+        )
+        .unwrap();
+        let Json::Obj(mut all) = with_these() else {
+            unreachable!("the entries")
+        };
+        for (kind, entry) in &mut all {
+            let Json::Obj(fields) = entry else { continue };
+            if kind.as_str() != TRAY {
+                continue;
+            }
+            match fields.iter_mut().find(|(k, _)| k == "forms") {
+                Some((_, Json::Obj(forms))) => forms.push(("hand_in".into(), hand_in.clone())),
+                _ => panic!("the tray's forms"),
+            }
+        }
+        Json::Obj(all)
+    };
+    let tray = id(160);
+    let world = |town: fn() -> (Town, Id), more: Vec<(Id, Change)>| {
+        Laid::of_kinds(
+            laid_out(false, &[], more),
+            Mem::with(Vec::new()),
+            town,
+            kinds(),
+        )
+    };
+    let ask = |w: &mut Laid, tick: i64| {
+        let end = w.final_frame((tick, tick + 100), w1(), "test:hand_in", Some(tray), none());
+        let Value::Map(m) = decode(&end).unwrap().value else {
+            panic!("a frame")
+        };
+        let Some(Value::Map(a)) = m.get(&2) else {
+            panic!("an answer")
+        };
+        let stand = a
+            .get(&9)
+            .map(|v| replica::intents::Stand::from_value(v).expect("a place to stand"));
+        let got = (
+            answer_in(&end).1.expect_err("refused"),
+            detail_in(&end),
+            stand,
+        );
+        println!("#9480 hand_in at {tick}: {got:?}");
+        got
+    };
+    let words = "item: test:tag in it is told only within reach; next: walk to it, then ask again";
+    let far = spot(0, 8_500_000);
+    let mut w = world(town, vec![create(tray, TRAY, ground(), far)]);
+    let (name, said, stand) = ask(&mut w, 1);
+    assert_eq!((name.as_str(), said.as_str()), ("out-of-reach", words));
+    let s = stand.expect("where to stand");
+    assert!(s.again && !s.carried && s.on == ground(), "{s:?}");
+    let to = |s: replica::intents::Stand| {
+        let at = s.at.map(|n| {
+            u64::try_from(n).map_or_else(|_| Value::Nint(n.unsigned_abs() - 1), Value::Uint)
+        });
+        BTreeMap::from([(1, Value::Array(at.to_vec()))])
+    };
+    // The asker takes the step: the walk is done, and the act asked again is in reach.
+    w.one(200, 1_200, w1(), "test:walk", s.on, to(s))
+        .expect("the world takes the walk it named");
+    let (name, _, stand) = ask(&mut w, 1_300);
+    assert_eq!(name, "thing.none-selected", "in reach from there");
+    assert_eq!(stand, None);
+    w.run.stop();
+    // Somebody else goes to stand there: no place is named that a walk could not end at.
+    let mut w = world(town, vec![create(tray, TRAY, ground(), far)]);
+    let (.., stand) = ask(&mut w, 1);
+    assert_eq!(stand, Some(s), "the same place for the same ask");
+    w.one(200, 1_200, w2(), "test:walk", s.on, to(s))
+        .expect("the other walks to the place named");
+    let (name, said, taken) = ask(&mut w, 1_300);
+    assert_eq!((name.as_str(), said.as_str()), ("out-of-reach", words));
+    assert_eq!(taken, None, "somebody stands there");
+    w.run.stop();
+    // A block 5 m wide and deep round it, 8 m off: nowhere in reach of it to stand.
+    let walled = || put_reach::walled(-6_000, [2_500, 2_500]);
+    let mut w = world(
+        walled,
+        vec![create(tray, TRAY, ground(), spot(0, -6_000_000))],
+    );
+    let (name, said, stand) = ask(&mut w, 1);
+    assert_eq!((name.as_str(), said.as_str()), ("out-of-reach", words));
+    assert_eq!(stand, None, "no way near it");
+    w.run.stop();
+    // In a locker nobody opens to the asker: not in the world, and no place told.
+    let mut w = world(
+        town,
+        vec![
+            create(id(150), LOCKER, ground(), far),
+            inside(tray, TRAY, id(150), 1),
+        ],
+    );
+    let (name, said, stand) = ask(&mut w, 1);
+    assert_eq!((name, said), gone(tray));
+    assert_eq!(stand, None, "a hidden thing's place is not told");
+    w.run.stop();
 }
 
 /// A world with a locker beside the first walker (owned by its Soul when `owned`) holding a tray on its shelf, and

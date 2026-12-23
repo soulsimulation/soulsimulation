@@ -2518,6 +2518,32 @@ fn placed(name: &str, dir: &Path) -> R<(supervisor::World, Option<String>)> {
     ))
 }
 
+#[cfg(test)]
+std::thread_local! {
+    /// What a test does between [`own_folder`]'s look and its making, as another thread might.
+    static BETWEEN: std::cell::Cell<Option<Box<dyn FnOnce()>>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether `path` is a folder of its own, no link; one that is not there is made. A start and the archive's copies both
+/// make `history`, on threads of their own: one made by the other meanwhile is judged by the same look.
+fn own_folder(path: &Path) -> std::io::Result<bool> {
+    let own = |m: std::fs::Metadata| m.is_dir() && !m.file_type().is_symlink();
+    match std::fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        seen => return seen.map(own),
+    }
+    #[cfg(test)]
+    if let Some(other) = BETWEEN.take() {
+        other();
+    }
+    match std::fs::create_dir(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            std::fs::symlink_metadata(path).map(own)
+        }
+        made => made.map(|()| true),
+    }
+}
+
 /// Public navigation only: the same restored header/root as the live writer, beside the history export.
 fn public_history_live(dir: &Path, name: &str, header: &Header, key: &Key) -> R<()> {
     if name.is_empty()
@@ -2533,13 +2559,8 @@ fn public_history_live(dir: &Path, name: &str, header: &Header, key: &Key) -> R<
         return Err("history-live-invalid".into());
     }
     let history = dir.join("history");
-    match std::fs::symlink_metadata(&history) {
-        Ok(m) if m.is_dir() && !m.file_type().is_symlink() => {}
-        Ok(_) => return Err("history-live-export".into()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            std::fs::create_dir(&history).map_err(|_| "history-live-export")?;
-        }
-        Err(_) => return Err("history-live-export".into()),
+    if !matches!(own_folder(&history), Ok(true)) {
+        return Err("history-live-export".into());
     }
     for path in [history.join("live"), history.join("live.tmp")] {
         match std::fs::symlink_metadata(path) {
@@ -3048,8 +3069,11 @@ impl Again {
                         .map_err(|_| fail("cannot move the day index beside its hours"))?;
                 }
                 Ok(_) => return Err(fail("directory symlink or type mismatch")),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::fs::create_dir(&path)
-                    .map_err(|_| fail("cannot create export directory"))?,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => match own_folder(&path) {
+                    Ok(true) => {}
+                    Ok(false) => return Err(fail("directory symlink or type mismatch")),
+                    Err(_) => return Err(fail("cannot create export directory")),
+                },
                 Err(_) => return Err(fail("cannot inspect export directory")),
             }
         }
@@ -4165,6 +4189,9 @@ struct SourceContext<'a> {
     text: Arc<sim::text::Store>,
     /// The kinds whose contents the public history's event index says nothing of (#8801).
     closed: replica::history::events::ClosedKinds,
+    /// The fields the public history's bundles say nothing of, by the rule the public stream's generations begin
+    /// with (`view_out::keeps_new`).
+    kept: Option<replica::history::events::KeptFields>,
 }
 
 /// Claims the world in the store `spec` names ([`supervisor::bucket::Bucket`]) and starts its shipper and archiver,
@@ -4183,6 +4210,7 @@ fn off_machine(
         checkpoint,
         text,
         closed: closed_kinds,
+        kept,
     } = source;
     let (first, end) = (log.first, log.end);
     let (world, generation) = placed(name, dir)?;
@@ -4342,12 +4370,13 @@ fn off_machine(
         let claimed = Arc::clone(&claimed);
         let open = move || {
             held(&claimed);
-            let mut a = Archiver::open_based_with_redactions(
+            let mut a = Archiver::open_based_keeping(
                 again.clone(),
                 "",
                 &base,
                 words.redactions(),
                 closed_kinds.clone(),
+                kept.clone(),
             )?;
             archive_bridge(&store, &mut a, &header, first)?;
             if a.source_base() != base.record {
@@ -4392,7 +4421,7 @@ fn off_machine(
             let opened = (|| -> Result<Archiver<Again>, Refusal> {
                 again.put("header", header.stored(), When::Absent)?;
                 let a = Archiver::open(again.clone(), "", &header, zone, kind.clone())?
-                    .keeping(closed_kinds.clone());
+                    .keeping_fields(closed_kinds.clone(), kept.clone());
                 again.restore_public()?;
                 Ok(a)
             })();
@@ -4850,6 +4879,9 @@ fn serve(args: &[String]) -> R<()> {
     };
     // `resumed` is the engine's starting point (a checkpoint's tree and record) when it differs from the stream's.
     let (initial, resumed, stream_mapping, checkpoint, (mut town, mut planner)) = started;
+    // #9486: where a public stream begun anew reads the log from: the engine's own checkpoint, which the log is kept
+    // from, not the world's first record, which a compacted log no longer holds.
+    let stream_anew_from = resumed.as_ref().map(|(at, record)| (at.frozen(), *record));
     // New Soul Actions (#4954): the kinds the release's entries upgrade added since the header, defined in the world's
     // history at the first tick; before the activities are served and the rules handed to the engine. The town and the
     // planner commit the edits that change the ground (BUILDSAFE) under their doors' rules, made before: each takes the
@@ -5147,6 +5179,7 @@ fn serve(args: &[String]) -> R<()> {
                     checkpoint: checkpoint.as_deref(),
                     text: Arc::clone(&text),
                     closed: closed_kinds.names(),
+                    kept: worldd::view_out::keeps_new().then(|| closed_kinds.kept_names()),
                 },
             )?)
         }
@@ -5233,6 +5266,11 @@ fn serve(args: &[String]) -> R<()> {
     println!("{backup}");
     cfg.synced = Some(tx);
     cfg.synced_to = Some(Arc::clone(&synced_to));
+    // #9464: the load the run before ended itself on, if it did: this start leaves it held.
+    cfg.build = build_id();
+    cfg.note = worldd::stalled::read(&dir);
+    let work = cfg.work.clone();
+    let mut noted = Some(dir.clone());
     // A failed log or text store ends the process by name; the unit restarts the world from its log (#4134).
     cfg.halted = Some(answers::exit_on_halt());
     // E6's day, night and weather on the world's calendar in its own zone, written at the first tick of a world whose
@@ -5429,6 +5467,8 @@ fn serve(args: &[String]) -> R<()> {
     #[cfg(debug_assertions)]
     test_part_barrier(&mut cfg);
     #[cfg(debug_assertions)]
+    test_landing_held(&mut cfg);
+    #[cfg(debug_assertions)]
     test_seat_delay(&mut cfg);
     #[cfg(feature = "log-stall")]
     let store = crate::log_stall::Stalling::new(store);
@@ -5488,6 +5528,7 @@ fn serve(args: &[String]) -> R<()> {
             world.clock_end.clone(),
             world.real,
             crate::watchdog::LIMIT_MS,
+            (dir.clone(), build_id(), work),
         );
     }
     let views_dir = views.clone();
@@ -5536,6 +5577,10 @@ fn serve(args: &[String]) -> R<()> {
                     hand(s);
                 }
                 if to != i64::MIN {
+                    // The first tick is on the disk, and with it what the note said (#9464).
+                    if let Some(dir) = noted.take() {
+                        worldd::stalled::remove(&dir);
+                    }
                     stream_handed.handed_to(to);
                 }
             }
@@ -5552,14 +5597,29 @@ fn serve(args: &[String]) -> R<()> {
         .spawn(move || {
             view_out::io::count_here();
             let result = (|| -> Result<(), Refusal> {
+                let spool = view_out::backup_beside(&views_dir);
+                // #9486: whether the last try's refusal was of the chain (the open), not of the log read after it.
+                let of_chain = std::cell::Cell::new(true);
                 let recover = || -> Result<_, Refusal> {
+                    of_chain.set(true);
+                    // #9486: a stream set aside and not yet begun starts from the engine's checkpoint.
+                    let pending = view_out::Anew::read(&spool)
+                        .is_some_and(|a| a.state == view_out::ANEW_PENDING);
+                    let (initial, record, checkpoint) = match &stream_anew_from {
+                        Some((at, record)) if pending => (at.frozen(), *record, None),
+                        _ => (
+                            stream_initial.frozen(),
+                            stream_record,
+                            stream_checkpoint.clone(),
+                        ),
+                    };
                     let start = view_out::PublicStart {
                         root: &views_dir,
                         header: &stream_header,
                         key,
-                        initial: stream_initial.frozen(),
-                        record: stream_record,
-                        checkpoint: stream_checkpoint.clone(),
+                        initial,
+                        record,
+                        checkpoint,
                         text: stream_text.clone(),
                         names: stream_names.clone(),
                         clock_seed: stream_clock,
@@ -5578,6 +5638,7 @@ fn serve(args: &[String]) -> R<()> {
                             )),
                         )
                     })?;
+                    of_chain.set(false);
                     // Both the pointer and placement bootstrap resolve the existing strict public history export.
                     let history = "history/";
                     let pointer = format!(
@@ -5595,6 +5656,8 @@ fn serve(args: &[String]) -> R<()> {
                         Ok(true)
                     })?;
                     writer.flush()?;
+                    // #9486: the log as this start found it is read: a stream begun anew begins past here.
+                    writer.caught_up();
                     Ok(writer)
                 };
                 // R12: a refused recovery (the store out of reach or refusing, as a read past its cap did on 23 Nov)
@@ -5602,14 +5665,53 @@ fn serve(args: &[String]) -> R<()> {
                 // degraded: no public pointer, so no viewers; `health.json` names the fault; tried again with back-off
                 // until the store answers. Records wait in `stream_rx` meanwhile, and past its window in the log.
                 measures::STREAM.recovering();
+                // #9486: a stream begun anew, now or before, is said in `health.json` while its record is kept.
+                if let Some(a) = view_out::Anew::read(&spool) {
+                    measures::STREAM_ANEW.set_json(a.json(&spool));
+                }
                 let mut tries = 0u64;
+                // The last refusal, and whether this start has already set a stream aside or been told not to.
+                let (mut last, mut anew) = (None::<String>, false);
                 let mut writer = loop {
                     match recover() {
                         Ok(w) => break w,
                         Err(e) => {
+                            // #9486: a chain the build cannot continue, refused twice running with the same words (no
+                            // later try reads it, and a restart finds it again), is set aside whole and the stream
+                            // begins anew from the log: the world is not left without viewers for ever. Once a start.
+                            let unread = of_chain.get() && view_out::cannot_continue(&e);
+                            let fault = refusal(e);
+                            if unread && !anew && last.as_deref() == Some(fault.as_str()) {
+                                anew = true;
+                                let pointer = views_dir
+                                    .join(stream::dir(&stream_header, &key))
+                                    .join(stream::POINTER);
+                                match view_out::set_aside(
+                                    &spool,
+                                    &pointer,
+                                    &stream_header,
+                                    &stream_store,
+                                    &fault,
+                                    answers::now() / 1000,
+                                ) {
+                                    Ok(a) => {
+                                        measures::STREAM_ANEW.set_json(a.json(&spool));
+                                        eprintln!(
+                                            "worldd: the public stream is set aside and begins anew (time {}): {fault}; the refused chain is kept whole in {}",
+                                            a.n,
+                                            a.aside(&spool).file_name().unwrap_or_default().to_string_lossy()
+                                        );
+                                        continue;
+                                    }
+                                    Err(kept) => eprintln!(
+                                        "worldd: the public stream is not set aside: {}",
+                                        refusal(kept)
+                                    ),
+                                }
+                            }
+                            last = Some(fault.clone());
                             tries += 1;
                             let wait = STREAM_RETRY_MS[(tries as usize - 1).min(STREAM_RETRY_MS.len() - 1)];
-                            let fault = refusal(e);
                             // Degraded before the pointer goes: the main thread's check of it reads both.
                             measures::STREAM.degraded(&fault, tries, wait);
                             let _ = std::fs::remove_file(views_dir.join("world.json"));
@@ -5637,6 +5739,9 @@ fn serve(args: &[String]) -> R<()> {
                 // taken), an idle stays within what the recovered stream holds.
                 writer.reached_restored();
                 measures::STREAM.serving();
+                if let Some(a) = view_out::Anew::read(&spool) {
+                    measures::STREAM_ANEW.set_json(a.json(&spool));
+                }
                 if tries > 0 {
                     eprintln!("worldd: the public stream recovered after {tries} refused tries");
                 }
@@ -5877,6 +5982,27 @@ fn test_seat_delay(cfg: &mut Config) {
     cfg.test_part_checked(move |ready, _| {
         if ready.step == worldd::assembly::Step::Seated {
             std::thread::sleep(std::time::Duration::from_millis(ms));
+        }
+    });
+}
+
+/// #9493: a debug build's held judgments of where a load may land: none of a landing comes back while the file
+/// `$WORLDD_TEST_LANDING_HELD` is there, and none asked before a load goes down while it holds a word. So a test decides
+/// when the world knows. Unset, nothing is installed; a release build has no such code.
+#[cfg(debug_assertions)]
+fn test_landing_held(cfg: &mut Config) {
+    use worldd::assembly::Step;
+    let Some(held) = std::env::var_os("WORLDD_TEST_LANDING_HELD").map(PathBuf::from) else {
+        return;
+    };
+    cfg.test_part_checked(move |ready, _| {
+        let waits = || match (ready.step, std::fs::read(&held)) {
+            (Step::GenericLanding, Ok(_)) => true,
+            (Step::Probe, Ok(word)) => !word.is_empty(),
+            _ => false,
+        };
+        while waits() {
+            std::thread::sleep(std::time::Duration::from_millis(1));
         }
     });
 }
@@ -6546,6 +6672,65 @@ mod tests {
         std::os::unix::fs::symlink(dir.join("outside"), dir.join("history")).unwrap();
         assert!(public_history_live(&dir, "restored-instance", &header, &key).is_err());
         assert!(!dir.join("outside/live").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A first start writes `history/live` while the archive's copies go out on their own thread, and both make
+    /// `history`: whichever comes second, between its look and its making, finds the other's folder and goes on. A
+    /// link or a file put there at that moment is refused as ever, and nothing is written through it.
+    #[test]
+    fn i8398_a_history_folder_made_by_another_thread_meanwhile_is_taken() {
+        let dir = std::env::temp_dir().join(format!("history-meanwhile-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("outside")).unwrap();
+        let header = archive::script::world(0, 0, None).header;
+        let key = Key {
+            node: header.zone,
+            level: Level::Full,
+            audience: Audience::Everyone,
+        };
+        let bucket = Shared(Arc::new(Patient::new(
+            supervisor::bucket::Bucket::parse(
+                &format!("folder:{}", dir.join("store").display()),
+                |_| String::new(),
+            )
+            .unwrap()
+            .into(),
+        )));
+        let under = Under {
+            store: bucket,
+            prefix: "w/".into(),
+        };
+        let history = dir.join("history");
+        let again = Again::new(under, history.clone(), header.stored().to_vec());
+        let live = || public_history_live(&dir, "a-world", &header, &key);
+        let copy = || again.place("header", header.stored()).map_err(refusal);
+        let meanwhile = |other: fn(&Path, &Path)| {
+            let (history, outside) = (history.clone(), dir.join("outside"));
+            BETWEEN.set(Some(Box::new(move || other(&history, &outside))));
+        };
+        let folder = |at: &Path, _: &Path| std::fs::create_dir(at).unwrap();
+        let mut refused = Vec::new();
+        for (who, file, write) in [
+            ("the start", "live", &live as &dyn Fn() -> R<()>),
+            ("a copy", "header", &copy as &dyn Fn() -> R<()>),
+        ] {
+            meanwhile(folder);
+            match write() {
+                Ok(()) => assert!(history.join(file).is_file()),
+                Err(e) => refused.push(format!("{who}: {e}")),
+            }
+            std::fs::remove_dir_all(&history).unwrap();
+            meanwhile(|at, outside| std::os::unix::fs::symlink(outside, at).unwrap());
+            assert!(write().is_err(), "{who} through a link");
+            std::fs::remove_file(&history).unwrap();
+            meanwhile(|at, _| std::fs::write(at, b"a file").unwrap());
+            assert!(write().is_err(), "{who} over a file");
+            assert_eq!(std::fs::read(&history).unwrap(), b"a file");
+            std::fs::remove_file(&history).unwrap();
+        }
+        assert_eq!(std::fs::read_dir(dir.join("outside")).unwrap().count(), 0);
+        assert!(refused.is_empty(), "{refused:?}");
         std::fs::remove_dir_all(dir).unwrap();
     }
 

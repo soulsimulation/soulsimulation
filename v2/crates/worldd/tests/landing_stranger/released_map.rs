@@ -182,6 +182,17 @@ fn here(c: &Case, socket: &mut UnixStream, carriers: bool) {
     std::thread::sleep(Duration::from_millis(300));
 }
 
+/// Waits until nobody is in crew `crew` and its crate lies on the ground: the last one goes once it is down (#9493).
+fn all_let_go(c: &Case, crew: Id) {
+    let end = Instant::now() + Duration::from_secs(10);
+    while !members_of(&c.w, crew).is_empty()
+        || where_is(&c.w, c.nodes["crate"]).0 != Some(c.w.ground)
+    {
+        assert!(Instant::now() < end, "somebody still holds it");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 /// Both carriers' clients are gone in mid carry: the clock lets the load go at once, and their bodies
 /// stay standing at its ends.
 #[test]
@@ -196,7 +207,7 @@ fn i9369_a_crate_two_lost_clients_let_go_is_walked_round() {
     here(&c, &mut socket, true);
     here(&c, &mut socket, false);
     mapped(&c);
-    assert!(members_of(&c.w, crew).is_empty());
+    all_let_go(&c, crew);
     assert_eq!([c.at(0), c.at(1)], stood, "nobody was moved");
     walks_round(&mut c, "crate", [300_000, M]);
     assert_eq!([c.at(0), c.at(1)], stood, "nor by the restart");
@@ -214,7 +225,7 @@ fn i9369_a_load_taken_up_again_is_owed_no_map_where_it_lay() {
     here(&c, &mut socket, true);
     here(&c, &mut socket, false);
     c.process.as_ref().unwrap().line("worldd: carry.map-owed", 20);
-    assert!(members_of(&c.w, first).is_empty());
+    all_let_go(&c, first);
     here(&c, &mut socket, true);
     let invited = vec![body_of(&c.w, c.w.souls[1]).to_value()];
     let again = c.lift_between("crate", invited, false);
@@ -287,13 +298,14 @@ fn i9369_a_load_taken_up_in_the_tick_its_map_comes_back_gets_none_where_it_lay()
         ("WORLDD_TEST_OWED_HELD", "1"),
     ];
     restart_with(&mut c, &held);
-    c.crew("crate", p(0, 8 * M), &crate_entry());
+    let first = c.crew("crate", p(0, 8 * M), &crate_entry());
     c.carry(Vec3::new(4 * M, 0, 0));
     c.walk(2, p(M, 8 * M));
     let mut socket = connect_socket(&c.socket);
     here(&c, &mut socket, true);
     here(&c, &mut socket, false);
     c.process.as_ref().unwrap().line("worldd: test-owed: the map of", 30);
+    all_let_go(&c, first);
     let lay = axes_of(&c.w, c.nodes["crate"]);
     here(&c, &mut socket, true);
     let invited = vec![body_of(&c.w, c.w.souls[1]).to_value()];
