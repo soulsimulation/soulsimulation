@@ -4,7 +4,7 @@
 // speed by launch-video/capture.mjs, from ten seconds before the build opens to ten seconds after the last leave.
 //
 //   node tools/playtest/rack-bay/film.mjs --out <file.mp4> [--plan mars:deck_single] [--camera x,y,z/x,y,z/fov[@seconds] ...]
-//        [--hour HH:MM] [--weather clear] [--size 1920x1080] [--fps 60] [--mbps 40] [--stills <folder> --cameras <a> --cameras <b>]
+//        [--hour HH:MM] [--weather clear|world] [--size 1920x1080] [--fps 60] [--mbps 40] [--stills <folder> --cameras <a> --cameras <b>]
 //
 // More than one --camera is one slow move: each is reached at its `@seconds` into the film, and the last is kept.
 // --stills: no film; the staged site from each named camera, two seconds each, to choose a place from. It needs what
@@ -19,8 +19,9 @@ import { cameraShot } from '../../launch-video/scene.mjs';
 import { launchArgs } from '../lib/platform.mjs';
 import { rehearseLocal } from './site.mjs';
 
-/** South-west of the bay: both sheets, the frames, the 2x4s and the four builders' first places are in the picture. */
-export const CAMERA = '-3.6,2.9,15.4/5.4,1.2,7.7/42';
+/** From the south-west: wide while the frames are fetched and raised (the stock and the four builders' first places are
+ *  in the picture), then slowly nearer for the beams, the 2x4s and the sheets. */
+export const CAMERA = ['-5.9,2.8,14.9/3.4,1.4,8.4/41@0', '-5.9,2.8,14.9/3.4,1.4,8.4/41@74', '-3.4,2.5,14.2/4.3,1.5,8.2/37@94'];
 const LEAD_MS = 10_000, MOST_S = 900;
 
 /** `x,y,z/x,y,z/fov`: where the camera stands, what it looks at (metres), its angle of view (degrees). */
@@ -42,8 +43,8 @@ export function moveOf(cameras) {
 
 async function main(argv) {
   const { values: o } = parseArgs({ args: argv, options: {
-    out: { type: 'string' }, plan: { type: 'string', default: 'mars:deck_single' }, camera: { type: 'string', multiple: true, default: [CAMERA] },
-    hour: { type: 'string', default: '16:00' }, weather: { type: 'string', default: 'clear' }, size: { type: 'string', default: '1920x1080' },
+    out: { type: 'string' }, plan: { type: 'string', default: 'mars:deck_single' }, camera: { type: 'string', multiple: true, default: CAMERA },
+    hour: { type: 'string', default: '15:00' }, weather: { type: 'string', default: 'clear' }, size: { type: 'string', default: '1920x1080' },
     fps: { type: 'string', default: '60' }, mbps: { type: 'string', default: '40' }, stills: { type: 'string' }, cameras: { type: 'string', multiple: true, default: [] },
   } });
   if (!o.out && !o.stills) throw Error('film.mjs --out <file.mp4> | --stills <folder>');
@@ -63,7 +64,7 @@ async function main(argv) {
       // a camera may carry its own hour: x,y,z/x,y,z/fov@HH:MM
       for (const [i, camera] of (o.cameras.length ? o.cameras : o.camera).entries()) {
         const [pose, hour] = camera.split('@');
-        await take(page, join(o.stills, `camera-${i + 1}.mp4`), pose, { seconds: 2, settle: 4, ...(hour ? { hour } : {}) });
+        await take(page, join(o.stills, `camera-${i + 1}.mp4`), pose, { seconds: 2, settle: 4, ...(/^\d\d:\d\d$/.test(hour) ? { hour } : {}) });
         say(`camera ${i + 1}: ${camera}`);
       }
       throw Error('stills taken; the build is not opened');
