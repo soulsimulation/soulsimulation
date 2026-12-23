@@ -48,7 +48,6 @@ test('A2: the kettle fills from a sink, a tap or a washbasin (data: the nearest 
   const kettle = load('content/kinds/kitchen/kettle.json'), sink = load('content/kinds/kitchen/sink.json');
   assert.deepEqual(F.validateEntry(sink), []);
   assert.equal(sink.points.outlet.role, 'outlet');
-  assert.ok(F.kindRefs(kettle).includes('eden:sink'));
   assert.equal(kettle.state.water.default, 0);
   const fill = kettle.forms.fill;
   assert.deepEqual(fill.needs.find(n => n.need === 'state'), {need: 'state', field: 'water', at_most: 0});
@@ -59,4 +58,11 @@ test('A2: the kettle fills from a sink, a tap or a washbasin (data: the nearest 
   // Without them in its selector the fill would be a magic refill: the selector names the kinds, and an amount is drawn
   // from no other.
   assert.deepEqual(fill.takes.from.select.kind, ['eden:sink', 'eden:tap', 'eden:washbasin']);
+  // Each is a kind that ships, holds water in the kettle's unit and has a place to stand at it.
+  for (const file of ['kitchen/sink', 'kitchen/tap', 'washing/washbasin']) {
+    const from = load(`content/kinds/${file}.json`);
+    assert.ok(fill.takes.from.select.kind.includes(from.kind), file);
+    assert.deepEqual([from.state.water.type, from.state.water.unit], ['int', kettle.state.water.unit], file);
+    assert.ok(Object.values(from.points).some(p => p.role === 'stand'), file);
+  }
 });
