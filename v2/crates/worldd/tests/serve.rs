@@ -1492,11 +1492,17 @@ fn i9916_a_world_with_a_store_and_a_lost_log_is_left_for_a_restore() {
         let mut w = serve_with(&at, &d.join("s"), &more);
         let wait = Duration::from_secs(30);
         let said = first_line(&w.lines, &w.early, "worldd serve: ", wait).unwrap_or_default();
-        assert!(said.contains(&format!("ops world-restore {name} --to ")), "{said}");
+        assert!(
+            said.contains(&format!("ops world-restore {name} --to ")),
+            "{said}"
+        );
         assert_eq!(w.child.wait().unwrap().code(), Some(76), "held");
         let record = std::fs::read_to_string(record).unwrap();
         println!("store, {case}: {record}");
-        assert!(record.contains(" exit held: log-behind-checkpoint: "), "{record}");
+        assert!(
+            record.contains(" exit held: log-behind-checkpoint: "),
+            "{record}"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 }
