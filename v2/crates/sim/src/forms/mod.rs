@@ -1849,8 +1849,9 @@ impl Forms {
     /// ending's unlink is refused once the body and its links are gone.
     ///
     /// Returned: what the ending of a run on `node` as a body writes, for the caller to write before it removes the
-    /// node, with its own part of the leave; before it, an ending of an earlier run on `node` that still waits in
-    /// [`Forms::out`] (an act stopped in this tick). The endings of others' runs are there, as ever.
+    /// node, with its own part of the leave; before it, in their order, the beginnings and endings of runs
+    /// on `node` that still wait in [`Forms::out`] (an act stopped in this tick, and one that then began). Those of
+    /// others' runs are there, as ever.
     pub fn gone<G: Geometry, R: Reach>(
         &mut self,
         w: &mut World<'_, G, R>,
@@ -1861,7 +1862,9 @@ impl Forms {
         let (mut its, others): (Vec<_>, Vec<_>) =
             std::mem::take(&mut self.out).into_iter().partition(|e| {
                 let mut told = e.events.iter().flatten();
-                told.any(|ev| ev.name.as_str() == ENDED && ev.fields.get(&2) == of.as_ref())
+                told.any(|ev| {
+                    [STARTED, ENDED].contains(&ev.name.as_str()) && ev.fields.get(&2) == of.as_ref()
+                })
             });
         self.out = others;
         if let Some(p) = self.waiting.remove(&node) {
