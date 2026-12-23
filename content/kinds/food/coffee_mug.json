@@ -60,7 +60,7 @@
       ]
     },
     "empty": {
-      "who": "holder",
+      "who": "anyone",
       "starts": "act",
       "needs": [
         { "need": "held_by_actor" },
