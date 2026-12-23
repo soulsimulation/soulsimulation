@@ -90,7 +90,8 @@ impl NoMap {
     }
 }
 
-pub(super) struct Back {
+/// An ask's answer, on its way back to the clock.
+pub struct Back {
     n: u64,
     load: Id,
     lies: Lies,
@@ -246,37 +247,42 @@ fn in_the_way(found: &[edit::Unsafe], bodies: &[Who]) -> Vec<Id> {
 
 /// The edit checker's part of an ask, and all it does for one: it copies its town, whose ground is that of every edit
 /// committed (`town`), and waits for nothing. The map is prepared from the copy on a thread of its own, so an edit or a
-/// set-down that comes meanwhile is checked at once. Its answer always comes: `events` gets one for every ask.
+/// set-down that comes meanwhile is checked at once. Its answer always comes: `events` gets one for every ask. False when
+/// the clock is gone.
 pub(super) fn ask(
     ask: Ask,
     town: Result<sim::walk::town::Town, NoMap>,
     souls: Vec<Who>,
     snapshot: Arc<buildsafe::BodySnapshot>,
     events: &Sender<Event>,
-) -> Result<(), std::sync::mpsc::SendError<Event>> {
+) -> bool {
     let (n, load, lies) = (ask.n, ask.load, ask.lies);
     let back = move |map| Event::Owed(Box::new(Back { n, load, lies, map }));
     let town = match town {
         Ok(town) => town,
-        Err(e) => return events.send(back(Err(e))),
+        Err(e) => return events.send(back(Err(e))).is_ok(),
     };
     let to = events.clone();
-    let spawned = thread::Builder::new().name("owed-map".into()).spawn(move || {
-        let began = std::time::Instant::now();
-        let map = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &snapshot.map {
-            Some(source) => prepare(&town, &ask, souls, source, &snapshot),
-            None => Err(NoMap::stale("no walkers' map to add the load to")),
-        }));
-        let failed = |_| Err(NoMap::stale("preparing the map panicked"));
-        OWED_MAPS.took(u64::try_from(began.elapsed().as_micros()).unwrap_or(u64::MAX));
-        let _ = to.send(back(map.unwrap_or_else(failed)));
-    });
+    let spawned = thread::Builder::new()
+        .name("owed-map".into())
+        .spawn(move || {
+            let began = std::time::Instant::now();
+            let map =
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &snapshot.map {
+                    Some(source) => prepare(&town, &ask, souls, source, &snapshot),
+                    None => Err(NoMap::stale("no walkers' map to add the load to")),
+                }));
+            let failed = |_| Err(NoMap::stale("preparing the map panicked"));
+            OWED_MAPS.took(u64::try_from(began.elapsed().as_micros()).unwrap_or(u64::MAX));
+            let _ = to.send(back(map.unwrap_or_else(failed)));
+        });
     match spawned {
-        Ok(_) => Ok(()),
+        Ok(_) => true,
         Err(e) => {
             let e = NoMap::stale(&format!("no thread to prepare the map: {e}"));
             let map = Err(e);
-            events.send(Event::Owed(Box::new(Back { n, load, lies, map })))
+            let back = Back { n, load, lies, map };
+            events.send(Event::Owed(Box::new(back))).is_ok()
         }
     }
 }
@@ -394,7 +400,23 @@ impl Clock {
         backs.sort_by_key(|b| b.load);
         for mut back in backs {
             let load = back.load;
-            let owed = self.owed.loads.get(&load).map(|o| o.lies) == Some(back.lies);
+            // This tick's edits and crews' parts are written by now: the load must lie where its map was cut for in
+            // the world as it is, not only as the last tick left it.
+            let there = lies(self.replica.tree(), load) == Some(back.lies);
+            #[cfg(debug_assertions)]
+            if std::env::var_os("WORLDD_TEST_OWED_HELD").is_some() {
+                let first = self.owed.out.is_none();
+                self.owed.out = there.then_some(back.n);
+                if there {
+                    if first {
+                        eprintln!("worldd: test-owed: the map of {} is held", show(load));
+                    }
+                    self.owed_back.push(back);
+                    continue;
+                }
+                eprintln!("worldd: test-owed: {} is let go of", show(load));
+            }
+            let owed = there && self.owed.loads.get(&load).map(|o| o.lies) == Some(back.lies);
             let done = owed.then(|| self.owed_map(load, &mut back.map));
             // Whatever was not installed is dropped off the clock.
             if let Ok(pm) = &mut back.map {
