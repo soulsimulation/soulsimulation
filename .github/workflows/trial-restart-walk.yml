@@ -26,7 +26,7 @@ jobs:
         working-directory: at/v2
         env: { REF: "${{ matrix.ref }}" }
         run: |
-          set -uo pipefail
+          set +e -uo pipefail
           t=crates/worldd/tests/landing_stranger.rs
           cat ../../trial/v2/crates/worldd/tests/landing_stranger/walk_while_held.rs.in >> $t
           cargo test --locked -p worldd --test landing_stranger --no-run || exit 1
