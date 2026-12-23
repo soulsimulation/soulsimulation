@@ -6,6 +6,8 @@
 //!
 //! - not everyone may see it (`open`): what says who may goes with the field, and a value may be written until the
 //!   restart that reads the new entry; or
+//! - the kind has roles: its open activity goes on over the restart, by the new entry's forms, from what the old one's
+//!   left in it; or
 //! - a thing of the kind carries it ([`Things`]). The value is never taken from the thing; or
 //! - an entry the world keeps may read it ([`reads`]): the world's own, one held itself, or a creator's.
 //!
