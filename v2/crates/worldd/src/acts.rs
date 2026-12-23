@@ -8563,6 +8563,7 @@ impl Acts {
             bodies: bodies.as_deref(),
             near: &near,
             now,
+            deep: 0,
         };
         Err(self.with_a_way(on, act, told))
     }
@@ -8599,6 +8600,7 @@ impl Acts {
             bodies,
             near: &OnceLock::new(),
             now,
+            deep: 0,
         };
         self.with_a_way(on, act, missing(String::new()))
     }

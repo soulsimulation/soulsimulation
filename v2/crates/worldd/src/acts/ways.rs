@@ -22,6 +22,8 @@ const ANOTHER: &str = "; next: choose another act";
 const PICK_UP: &str = "pick_up";
 /// What to do first when nothing near fits an argument.
 const LOOK: &str = "look for one";
+/// The most acts looked through, each for what the one after it needs: play a card, deal, sit in.
+const DEEP: usize = 3;
 /// The most values tried as an argument's example, and the most a list of choices names.
 const TRIED: usize = 9;
 
@@ -43,6 +45,8 @@ pub(super) struct On<'a> {
     /// What a `here` selector reads, built at its first use.
     pub(super) near: &'a OnceLock<Here>,
     pub(super) now: Micros,
+    /// How many acts that lead to one another are behind this one ([`DEEP`] at most).
+    pub(super) deep: usize,
 }
 
 /// Why an act cannot be done now, in words, and the step those words end with.
@@ -400,7 +404,19 @@ impl Acts {
             form,
         );
         if let Err(e) = may {
-            return Err((e.detail, None));
+            // An act for another part in turn: what gives the asker that one.
+            let further = e.name == "not-permitted" && !e.detail.contains(NEXT);
+            let (way, step) = match further && on.deep < DEEP {
+                true => {
+                    let on = On {
+                        deep: on.deep + 1,
+                        ..on
+                    };
+                    self.becomes(on, Act { args: &all, ..act })
+                }
+                false => (String::new(), None),
+            };
+            return Err((format!("{}{way}", e.detail), step));
         }
         // A put that names a place is a set-down, which the form runner binds none of.
         let set_down = crate::setdown::of_form(f, &BTreeMap::new(), &all).is_some();
