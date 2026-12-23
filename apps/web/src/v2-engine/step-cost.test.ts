@@ -1,0 +1,206 @@
+// #9660: the page's 200 ms step (picture-hands.ts `wireHands`) looks again only at what has changed: it says what a page that
+// looks at everything each time says, diff for diff and in the same order, through everything that makes the world new.
+// Offline: node --import=./tools/test-harness/web-loader.mjs --test apps/web/src/v2-engine/step-cost.test.ts
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { WorldModel } from '@souls/world-compiler';
+import { CarriedParts } from './take-parts.ts';
+import { CreatorKinds, entityId } from './creator-kinds.ts';
+import { EdgeLog, setKindFields, WorldState } from './world-state.ts';
+import { wireHands } from './picture-hands.ts';
+import { handStep, setHandStep } from './hand-step.ts';
+import { entryLooks } from './source/stream-scene.ts';
+import { reconcileSnapshot, type NodeRec } from './source/source.ts';
+import { contentKinds, edenModel, plainLayer, stretch, type Stretch } from './step-stretch.ts';
+
+const content = contentKinds(), enc = new TextEncoder(), town = edenModel('eden-district'), SECONDS = 24, SOULS = 40, S = 1e6;
+type Part = { number: number; from: number; to: number; nodes: NodeRec[]; removed: string[]; samples: unknown[]; carryChanges: unknown[] };
+type Page = ReturnType<typeof page>;
+/** What a page remembers between steps, by name (its own; read here to forget it, and to see that it stays small). */
+const inside = (p: Page) => ({ kinds: p.kinds as unknown as Record<string, Map<string, unknown> | Set<string> | null>, world: p.world as unknown as Record<string, unknown> });
+
+/** One page. `forgets`: it remembers nothing between steps, so it looks at every thing at each, as the page once did. */
+function page(first: Stretch['first'], forgets: boolean) {
+  setKindFields(content.state as never);
+  const kinds = new CreatorKinds(), world = new WorldState(), parts = new CarriedParts(kinds as never, entryLooks(content.bounds)), edges = new EdgeLog();
+  const step = wireHands(parts, world, kinds, edges, () => []), said: unknown[] = [], out: string[] = [];
+  const read = (m: { t: 'snapshot'; s: unknown } | { t: 'part'; p: unknown }) => { // as `watch` hands a message on
+    parts.receive(m as never); world.receive(m as never);
+    const c = (m.t === 'part' ? m.p : m.s) as { nodes: never[]; removed: string[] };
+    kinds.apply(c.nodes, m.t === 'part' ? c.removed.filter((id) => !kinds.keeps(id)) : c.removed);
+  };
+  const p = { kinds, world, parts, out, read, layer: plainLayer(town.fork()), plans: false,
+    /** The step at world time `at`, then a frame: what is in a hand, and the log (`late`: the layer takes no log yet). */
+    step(at: number, late = false) {
+      const forget = () => { if (forgets) { (kinds as unknown as { due: null }).due = null; (world as unknown as { quiet: null }).quiet = null; } };
+      forget();
+      const log = step(p.layer as never, at, Math.round(at / 1000), said, p.plans), before = p.layer.seq;
+      for (const again of [false, true]) {
+        forget();
+        for (const d of handStep(p.layer as never, at / 50_000, again)) { out.push(`hand ${JSON.stringify(d)}`); p.layer.put(d as never, p.layer.seq); }
+        if (!again && !late) p.layer.take(log);
+      }
+      for (const d of log as { seq: number }[]) if (d.seq > before) out.push(JSON.stringify(d));
+    } };
+  read({ t: 'snapshot', s: structuredClone(first) });
+  parts.addLooks(new Map(Object.entries(content.looks).map(([k, e]) => [k, enc.encode(JSON.stringify(e))]))); kinds.addFollows(content.looks);
+  return p;
+}
+
+const plain = stretch(town, SOULS, SECONDS);
+/** Plays the stretch on both pages, `then(second, page, its parts so far)` before each second's steps; the diffs of both are the same. */
+function same(then: (k: number, p: Page) => void = () => {}, s: Stretch = plain, late: (k: number) => boolean = () => false, least = 10) {
+  const run = (forgets: boolean) => {
+    const p = page(s.first, forgets), from = (s.parts[0] as Part).from;
+    try {
+      s.parts.forEach((part, k) => { p.read({ t: 'part', p: structuredClone(part) }); then(k, p); if (k) for (let i = 0; i < 5; i++) p.step(from + (k - 1) * S + i * 0.2 * S, late(k)); });
+      for (let i = 0; i < 5; i++) p.step(from + (s.parts.length - 1) * S + i * 0.2 * S);
+      return p;
+    } finally { setHandStep(null); }
+  };
+  const all = run(true), some = run(false);
+  assert.ok(all.out.length > least, `${all.out.length} diffs`);
+  assert.equal(some.out.length, all.out.length);
+  some.out.forEach((d, i) => assert.equal(d, all.out[i], `diff ${i}`));
+  assert.deepEqual([...some.layer.model.entities], [...all.layer.model.entities]);
+  return some;
+}
+const still = (n: number): Stretch => ({ ...plain, first: { ...plain.first, nodes: plain.first.nodes.filter((x) => !x.soul) }, parts: plain.parts.slice(0, n).map((p) => ({ ...p, nodes: [], removed: [], samples: [], carryChanges: [] })) });
+/** A world in which nothing happens but `what`, by second: the nodes that part brings, and those it takes away. */
+const one = (what: Record<number, [nodes: object[], removed?: string[], carryChanges?: object[]]>, then: (k: number, p: Page) => void = () => {}) => {
+  const s = still(19);
+  s.parts = s.parts.map((p, k) => (what[k] ? { ...p, nodes: what[k][0], removed: what[k][1] ?? [], carryChanges: what[k][2] ?? [] } : p));
+  return same(then, s, () => false, 0);
+};
+/** What the stream holds after second `k`: a new copy of the world, as the reader reconciles it with the last. */
+function copyAt(s: Stretch, k: number, held: Iterable<string>) {
+  const now = new Map(s.first.nodes.map((n) => [n.id, n]));
+  for (const p of s.parts.slice(0, k + 1) as Part[]) { for (const id of p.removed) now.delete(id); for (const n of p.nodes) now.set(n.id, n); }
+  return structuredClone(reconcileSnapshot(held, { nodes: [...now.values()], removed: [] }));
+}
+
+test('Souls walk, take things, set them down and switch lamps; creators add, change and remove things', () => {
+  const p = same();
+  assert.ok(p.out.some((d) => d.startsWith('hand ')), 'things went through hands');
+});
+test('a kind made anew while the world runs, that revision taken away again, and a kind’s only definition', () => {
+  const box = (kind: string) => enc.encode(JSON.stringify({ format: 'souls-entry/1', kind, owner: 'thing', geometry: { bounds_mm: [300, 300, 300], parts: [{ kind: 'box', at: [0, 150, 0], size: [300, 300, 300] }] } }));
+  const definer = plain.first.nodes.find((n) => n.id === 'k.1')!, defs: string[] = [], there: boolean[] = [];
+  const again = { ...definer, id: 'k.4', defines: 'maker:b@2', entry: box('maker:b') }, lone = { ...definer, id: 'k.5', defines: 'maker:z@1', entry: box('maker:z') };
+  const of = { id: 'z.1', kind: 'maker:z@1', parent: 'w.0', slot: null, pos: [0, 0, 0], rot: [2 ** 30, 0, 0, 0], at: null };
+  one({ 2: [[lone, of]], 4: [[again]], 8: [[], ['k.4']], 12: [[], ['k.5']] }, (k, q) => {
+    const d = q.layer.model.entities.get(entityId('c.10'))?.def ?? 'none'; // c.10 names `maker:b` plainly
+    if (k > 1 && defs.at(-1) !== d) defs.push(d);
+    if (k === 11 || k === 14) there.push(q.layer.model.entities.has(entityId('z.1')));
+  });
+  assert.ok(new Set(defs).size >= 2 && defs.every((d) => d.startsWith('v2-')), defs.join());
+  assert.deepEqual(there, [true, false, true, false], 'a thing whose kind has no definition left is not drawn');
+});
+test('a thing placed, moved with what stands on it, and removed', () => {
+  const at = (id: string, parent: string, pos: number[], extra = {}) => ({ id, kind: 'maker:a@1', parent, slot: null, pos, rot: [2 ** 30, 0, 0, 0], at: null, ...extra });
+  const put = (q: Page, k: number, nodes: object[], removed: string[] = []) => q.read({ t: 'part', p: { ...structuredClone(plain.parts[k]), nodes, removed, samples: [], carryChanges: [] } });
+  const seen: unknown[] = [];
+  same((k, q) => {
+    const top = () => q.layer.model.entities.get(entityId('x.2'))?.p;
+    if (k === 5) put(q, k, [at('x.1', 'w.0', [S, 0, 0]), at('x.2', 'x.1', [0, S, 0])]);
+    if (k === 8) { seen.push(top()); put(q, k, [at('x.1', 'w.0', [5 * S, 0, 0])]); }
+    if (k === 11) { seen.push(top()); put(q, k, [], ['x.1']); } // and what stood on it is nowhere
+    if (k === 14) { seen.push(top()); put(q, k, [at('x.2', 'w.0', [0, 0, 0])]); }
+    if (k === 17) { seen.push(top()); assert.ok(!q.layer.model.entities.has(entityId('x.1')), 'what was taken away is not drawn'); }
+  });
+  assert.deepEqual(seen.slice(4), [[1, 1, 0], [5, 1, 0], undefined, [0, 0, 0]]);
+});
+for (const [what, sort] of [['with a state', /:chair@/], ['with none', /:bench_seat@/]] as const) test(`one of the world’s own things, ${what}: switched, moved, moved with what it stands on, taken, set down, gone and back`, () => {
+  const own = plain.first.nodes.filter((n) => n.origin && !n.origin.includes('/')), thing = own.find((n) => sort.test(n.kind))!, lamp = own.find((n) => /:lamp_post@/.test(n.kind))!, other = own.filter((n) => /:bench_seat@/.test(n.kind)).at(-1)!;
+  const T0 = (plain.parts[0] as Part).from, Q = 2 ** 30, seat = { id: 'x.1', kind: 'maker:a@1', parent: 'w.0', slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: null }, who = { id: 'b.1', kind: 'souls:body@1', parent: 'w.0', slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0], at: null, soul: 'soul-1' };
+  const on = { ...thing, parent: 'x.1', pos: [0, S, 0] }, taken = { ...thing, parent: 'b.1', slot: 5, pos: [0, 0, 0] }, put = { ...thing, pos: [7 * S, 0, 0] };
+  const change = (k: number, n: typeof thing) => ({ at: T0 + (k + 0.5) * S, node: n.id, pose: { parent: n.parent, slot: n.slot, pos: n.pos, rot: n.rot } });
+  const places: unknown[] = [], lit: unknown[] = [], e = (q: Page, n: typeof thing) => q.layer.model.entities.get(n.origin!);
+  one({ 0: [[seat, who]], 1: [[{ ...other, parent: 'b.1', slot: 6, pos: [0, 0, 0] }]], 2: [[{ ...lamp, fields: { 28: 0 } }]], 4: [[on]], 6: [[{ ...seat, pos: [3 * S, 0, 0] }]], 7: [[{ ...lamp, fields: { 28: 0 }, pos: [9 * S, 0, 0] }]], 8: [[taken], [], [change(8, taken as typeof thing)]], 9: [[other]], 10: [[put], [], [change(10, put as typeof thing)]], 14: [[], [thing.id]], 16: [[{ ...put, id: 'w.99999' }]] },
+    (k, q) => {
+      if (k === 2 || k === 4) lit.push(e(q, lamp)?.state?.on); const p = JSON.stringify(e(q, thing)?.p?.map((v) => Math.round(v)) ?? 'not here'); if (k >= 5 && places.at(-1) !== p) places.push(p);
+      if (k === 8) assert.equal(p, '[3,1,0]', 'it went with what it stands on, at the latest when another thing moves');
+      if (k === 8 || k === 12) assert.equal(!!e(q, other), k === 12, 'taken, and put back on the very place it had');
+      if (k === 12) { const m = q.layer.model, was = m.entities.get(thing.origin!)!; m.delete(was.id); m.insert({ ...was, p: [1, 0, 1] }); } // the layer has it elsewhere: put right
+    });
+  const all = ['[0,1,0]', '[3,1,0]', '"not here"', '[7,0,0]', '"not here"', '[7,0,0]'];
+  assert.deepEqual(places, [...all, ...all], 'on the page that forgets, then on the one that does not');
+  assert.deepEqual(lit, [true, false, true, false], 'the lamp was switched off');
+});
+test('the kinds’ state table comes after the world, and a kind of the world’s own is met late', () => {
+  const own = plain.first.nodes.filter((n) => n.origin && !n.origin.includes('/')), lamp = own.find((n) => /:lamp_post@/.test(n.kind))!, chair = own.find((n) => /:chair@/.test(n.kind))!;
+  let p!: Page;
+  const odd = { id: 'z.1', kind: 'town:odd@1', parent: 'w.0', slot: null, pos: [0, 0, 0], rot: [2 ** 30, 0, 0, 0], at: null }, drawn: boolean[] = [], lit: unknown[] = [];
+  try {
+    p = one({ 2: [[odd, { ...lamp, kind: 'town:light@1', fields: { 28: 0 } }]], 6: [[{ ...chair, id: 'z.2', kind: 'town:odd@1' }]], 7: [[{ ...own.find((n) => /:bench_seat@/.test(n.kind))!, id: 'z.3', pos: [7 * S, 0, 0] }]] }, (k, q) => {
+      if (k === 0) setKindFields({} as never);
+      if (k === 9) { setKindFields({ 'town:light': content.state['eden:lamp_post'] } as never); q.world.restate(); }
+      if (k === 5 || k === 9) { drawn.push(q.layer.model.entities.has(entityId('z.1'))); }
+      if (k === 9 || k === 12) lit.push(q.layer.model.entities.get(lamp.origin!)?.state?.on);
+    });
+  } finally { setKindFields(content.state as never); }
+  assert.ok(p.layer.model.entities.get(own.find((n) => /:bench_seat@/.test(n.kind))!.origin!)!.p![0] === 7, 'a thing first seen where the scene does not have it');
+  assert.deepEqual(drawn, [false, true, false, true], 'as the world’s own of its kind, once there is one');
+  assert.equal(lit[1], false, 'switched off once the table says which field that is');
+  assert.notEqual(lit[0], false);
+});
+test('a reconnect: the world comes as a new copy, some things gone and some new', () => {
+  const held = (q: Page) => q.kinds.seen.keys();
+  same((k, q) => { if (k === 12) { const c = copyAt(plain, k, [...held(q)].filter((id) => /^[a-z]+\.\d+$/.test(id))); c.nodes = c.nodes.filter((n) => n.id !== 'c.7' && n.id !== 'w.9'); c.removed.push('c.7', 'w.9'); q.read({ t: 'snapshot', s: c }); } });
+});
+test('the layer has another model: a new generation of the world, or a new copy of its scene', () => {
+  const p = same((k, q) => { if (k === 12) q.layer = plainLayer(town.fork()); });
+  assert.ok(p.layer.model.entities.has(entityId('c.3')) || p.layer.model.entities.has(entityId('c.4')), 'the creators’ things are drawn in the new one');
+});
+test('the layer takes its things and defs again under the same model', () => {
+  same((k, q) => {
+    const m = q.layer.model as WorldModel;
+    if (k === 10) for (const id of [...m.entities.keys()].filter((x) => x.startsWith('e_v')).slice(0, 40)) m.delete(id);
+    if (k === 15) for (const ref of [...m.defs.keys()].filter((r) => r.startsWith('v2-')).slice(0, 5)) m.defs.delete(ref);
+  });
+});
+test('the time slider: the picture goes back, stands and comes forward again', () => {
+  const from = (plain.parts[0] as Part).from;
+  same((k, q) => { if (k === 14) for (const s of [13, 6, 6, 6, 2, 9, 13]) q.step(from + s * S); });
+});
+test('plans are shown while Build is open, and hidden after', () => {
+  const first = structuredClone(plain.first), kind = 'maker:plan@1';
+  const plan = { format: 'souls-entry/1', kind: 'maker:plan', owner: 'thing', geometry: { bounds_mm: [2000, 100, 2000], frame: true, parts: [] }, slots: { leg: { joins: [{ to: 'beam' }] }, beam: {} } };
+  first.nodes.push({ id: 'k.9', kind: 'souls:kind@1', parent: null, slot: null, pos: [0, 0, 0], rot: [2 ** 30, 0, 0, 0], at: null, defines: kind, entry: enc.encode(JSON.stringify(plan)) },
+    { id: 'p.1', kind, parent: 'w.0', slot: null, pos: [0, 0, 0], rot: [2 ** 30, 0, 0, 0], at: null });
+  const seen: boolean[] = [];
+  same((k, q) => { if (k === 6 || k === 12 || k === 18) seen.push(q.layer.model.entities.has(entityId('p.1'))); q.plans = k >= 6 && k < 12; }, { ...plain, first });
+  assert.deepEqual(seen.slice(3), [false, true, false]);
+});
+test('the layer takes no diff for a while (a hidden page), then all of them', () => {
+  same(undefined, plain, (k) => k > 6 && k < 11);
+});
+
+test('a step in which nothing has changed asks the layer for next to nothing', () => {
+  const p = page(plain.first, false), from = (plain.parts[0] as Part).from;
+  try {
+    for (let i = 0; i < 6; i++) p.step(from);
+    const m = p.layer.model, get = m.entities.get.bind(m.entities);
+    let asked = 0;
+    m.entities.get = (id) => { asked++; return get(id); };
+    p.step(from);
+    assert.ok(m.entities.size > 300 && asked < 20, `${asked} of ${m.entities.size} things`);
+  } finally { setHandStep(null); }
+});
+test('what is remembered grows with the things there are, not with time', () => {
+  const long = stretch(town, SOULS, 90, 7), p = page(long.first, false), from = (long.parts[0] as Part).from, sizes: number[] = [];
+  try {
+    long.parts.forEach((part, k) => {
+      p.read({ t: 'part', p: structuredClone(part) });
+      // the same thing comes and goes, each time under a new id
+      p.read({ t: 'part', p: { ...(part as Part), samples: [], carryChanges: [], removed: k ? [`y.${k - 1}`] : [], nodes: [{ id: `y.${k}`, kind: 'maker:a@1', parent: 'w.0', slot: null, pos: [0, 0, 0], rot: [2 ** 30, 0, 0, 0], at: null }] } });
+      for (let i = 0; i < 5; i++) p.step(from + Math.max(0, k - 1) * S + i * 0.2 * S);
+      const { kinds, world } = inside(p), nodes = p.kinds.seen.size;
+      assert.ok((world.changed as Set<string>).size <= nodes, 'nor what has yet to be placed');
+      for (const name of ['due', 'settled', 'loose', 'children', 'order', 'unnamed']) assert.ok((kinds[name]?.size ?? 0) <= nodes, `${name}: ${kinds[name]?.size} for ${nodes} nodes`);
+      const kids = [...(kinds.children as Map<string, Set<string>>).values()].reduce((n, c) => n + c.size, 0), framed = [...p.kinds.seen.values()].filter((n) => n.parent != null).length;
+      sizes.push(kinds.order!.size - nodes, kids - framed);
+    });
+    assert.ok(sizes.every((x) => x === 0), 'a place in the order, and one in its frame, for each node held and no other');
+  } finally { setHandStep(null); }
+});
