@@ -107,6 +107,9 @@ type Plan = {
   rollover?: number;
   /** Generations that end sooner or later than `generation` parts, by their place. */
   counts?: number[];
+  /** #9657: what the origin's "not there" for a part carries besides: its pointer, by the header or the body; a page of the
+   *  edge's own in its place; or, by an edge that keeps the answer all the same, the pointer of `old` ms before. */
+  tells?: 'header' | 'body' | 'page' | { old: number };
   /** #9657: how much longer a pointer asked for at `t` takes. */
   pointerSlow?: (t: number) => number;
   /** How long any answer takes (50 ms), a pointer the edge must fetch again 100 ms more. */
@@ -176,9 +179,9 @@ async function watch(plan: Plan) {
   const bridge = new V2Bridge({ rulesVersion: 'test/1' });
   bridge.reloadFor = () => true;
   const looks: number[] = [], stills: { t: number; to: number }[] = [];
-  const answer = (path: string, own = false): Promise<{ status: number; body: Uint8Array | string | null }> => new Promise((ok) => {
+  const answer = (path: string, own = false): Promise<{ status: number; body: Uint8Array | string | null; pointer?: string }> => new Promise((ok) => {
     const file = path.split('/').pop()!;
-    const reply = (ms: number, status: number, body: Uint8Array | string | null) => { const at = now + Math.max(0, ms + (plan.vary?.(file) ?? 0)); later((plan.gap?.(at) ?? at) - now, () => ok({ status, body })); };
+    const reply = (ms: number, status: number, body: Uint8Array | string | null, pointer?: string) => { const at = now + Math.max(0, ms + (plan.vary?.(file) ?? 0)); later((plan.gap?.(at) ?? at) - now, () => ok({ status, body, pointer })); };
     reads.push({ t: now, file: path.split('/').slice(-3).join('/') });
     const g = /\/g\/([0-9a-f]{64})\//.exec(path)?.[1];
     if (own && file === 'pointer') { looks.push(now); const trip = (plan.origin ?? TRIP + 130) + (plan.pointerSlow?.(now) ?? 0); return void later(trip / 2, () => reply(trip / 2, 200, pointerAt(now))); }
@@ -198,7 +201,9 @@ async function watch(plan: Plan) {
       if (isPart && !there && k === plan.keeps404) kept404.add(path);
       if (/^\d/.test(file)) (isPart ? asks : words).push({ t: now - trip / 2, gen: g!, n: k, status: there ? 200 : 404 });
       const body = !there ? null : isPart ? JSON.stringify({ n: p.n, to: p.end * 1000, v: p.v }) : encode([[[new Uint8Array(16).fill(3), p.v], new TextEncoder().encode(`line ${p.v}`)]]);
-      reply(trip / 2, there ? 200 : 404, body);
+      if (there || !isPart || !plan.tells) return reply(trip / 2, there ? 200 : 404, body);
+      const said = plan.tells === 'page' ? '<html>Not found</html>' : pointerAt(typeof plan.tells === 'object' ? Math.max(0, now - plan.tells.old) : now), head = plan.tells !== 'page' && plan.tells !== 'body';
+      reply(trip / 2, 404, head ? null : said, head ? said : undefined);
     });
   });
   try {
@@ -216,14 +221,14 @@ async function watch(plan: Plan) {
       fetch: async (input: string | URL, init?: RequestInit) => {
         most = Math.max(most, ++out);
         const late = new Promise<never>((_, no) => init?.signal?.addEventListener('abort', () => no(init.signal!.reason as Error)));
-        const { status, body } = await Promise.race([answer(new URL(String(input)).pathname, new URL(String(input)).origin === SITE), late]).finally(() => { out--; });
+        const { status, body, pointer } = await Promise.race([answer(new URL(String(input)).pathname, new URL(String(input)).origin === SITE), late]).finally(() => { out--; });
         const bytes = typeof body === 'string' ? new TextEncoder().encode(body) : body ?? new Uint8Array();
         const isBaseline = String(input).endsWith('/baseline'), ranged = !!init?.headers;
         if (isBaseline && ranged) baselineBytes += 16;
         let sent = 0;
         // a baseline comes a kilobyte at a time, counted as it is taken
         const body1 = isBaseline && !ranged ? new ReadableStream<Uint8Array>({ pull: (c) => { if (sent >= bytes.length) return c.close(); const b = bytes.slice(sent, sent += 1024); baselineBytes += b.length; c.enqueue(b); } }, { highWaterMark: 0 }) : undefined;
-        return { ok: status === 200, status, body: body1, arrayBuffer: async () => { if (isBaseline && !ranged) baselineBytes += bytes.length; return bytes.slice(0, ranged ? 16 : undefined).buffer; } };
+        return { ok: status === 200, status, headers: new Headers(pointer ? { 'x-souls-pointer': btoa(pointer) } : {}), body: body1, arrayBuffer: async () => { if (isBaseline && !ranged) baselineBytes += bytes.length; return bytes.slice(0, ranged ? 16 : undefined).buffer; } };
       },
       self: { location: { origin: SITE }, onmessage: null, postMessage: (m: { t: string; waits?: boolean; p: PartRec & { asks?: typeof told[0] }; message: string }) => {
         if (m.t === 'error') errors.push(m.message);
@@ -753,6 +758,57 @@ test('#9657 through an edge a world that goes still sends no pointer read past i
     const from = run.played.find((p) => p.part.to === 30_000_000)!.t, reads = run.pointers.filter((t) => t > from && t < from + 1500);
     assert.ok(reads.length <= 5, `${reads.length} reads of the edge's pointer in the first 1.5 s, no more than in any still time`);
     assert.ok(run.asks.filter((a) => a.status === 404 && a.t > from && a.t < from + 4000).length <= 5);
+  }
+});
+
+test('#9657 through an edge, 48 times: "not there" carries the pointer, and the page knows at once that the world is still', async () => {
+  const stills = new Set<number>(), ends: number[] = [];
+  let end = SETTLED, r = 5;
+  const some = (n: number) => (r = r * 16807 % 2147483647) % n;
+  for (let k = 0; k < 48; k++) { end += PERIOD * (5 + some(8)); ends.push(end); for (let n = 2 + some(5); n > 0; n--) stills.add(end += PERIOD); }
+  const seconds = end / 1000 + 5, plan: Plan = { ...local(3, { seconds, still: (e) => stills.has(e) }), own: false, line: 50 };
+  const long = (run: Run) => ends.map((e) => silence(run, e)).filter((ms) => ms > HOLDS).length, misses = (run: Run) => run.asks.filter((a) => a.status === 404).length;
+  const before = await watch(plan);
+  assert.ok(long(before) > 24, `without it ${long(before)} of 48 are heard of too late`);
+  for (const tells of ['header', 'body'] as const) {
+    const run = await watch({ ...plan, tells });
+    whole(run, seconds);
+    assert.equal(long(run), 0, `${tells}: ${long(run)} of 48 heard of too late`);
+    assert.ok(misses(run) < misses(before) / 2, `${tells}: ${misses(run)} asks for a part that is not there, ${misses(before)} without it`);
+    assert.ok(run.pointers.length <= before.pointers.length * 1.2, `${run.pointers.length} reads of the pointer, ${before.pointers.length} without it`);
+  }
+});
+
+test('#9657 a "not there" that carries nothing the page can read is what it was: the same asks and reads, at the same times', async () => {
+  const plan: Plan = { seconds: 60, says: true, seed: 4, generation: 50, still: (e) => e > 30_000 && e <= 35_000 };
+  const plain = await watch(plan), page = await watch({ ...plan, tells: 'page' });
+  whole(page, 60);
+  assert.deepEqual([page.reads, page.stills, page.errors], [plain.reads, plain.stills, plain.errors]);
+});
+
+test('#9657 an old pointer in a "not there", as an edge that keeps the answer hands it on, changes nothing', async () => {
+  // older than what the page has: of parts before, of the last still time, of the generation it has left
+  for (const old of [600, 1500, 4000, 30_000]) for (const seed of [1, 2, 3]) {
+    const plan: Plan = { seconds: 70, says: true, seed, generation: 40, still: (e) => (e > 30_000 && e <= 33_000) || (e > 45_000 && e <= 46_000), late: (e) => (e % 7000 === 0 ? 300 : 0) };
+    const run = await watch({ ...plan, tells: { old } }), plain = await watch(plan), what = `${old} ms old, chances ${seed}`;
+    whole(run, 70);
+    assert.deepEqual([run.errors, run.snapshots, run.baselineBytes, run.view.askFallbacks ?? 0], [plain.errors, plain.snapshots, plain.baselineBytes, plain.view.askFallbacks ?? 0], what);
+    assert.ok(run.stills.every((x, i) => !i || x.to >= run.stills[i - 1]!.to), `${what}: the time the world is still to never goes back`);
+    if (old >= 4000) assert.deepEqual([run.asks, run.pointers], [plain.asks, plain.pointers], `${what}: the same asks and reads`);
+  }
+});
+
+test('#9657 a new generation is followed by the pointer in a "not there" as by any other, also where the page does not look for it', async () => {
+  // the third generation ends 7 parts sooner than the page takes it to: the part it asks for then will never be there
+  const plan = (seed: number): Plan => ({ seconds: 90, says: true, seed, generation: 40, counts: [40, 40, 33, 47] });
+  const wait = (r: Run) => { const first = r.played.findIndex((p, i) => i > 90 && p.part.number === 0); return r.played[first]!.t - r.played[first]!.written; };
+  for (const seed of [1, 2, 3]) {
+    const run = await watch({ ...plan(seed), tells: 'header' }), before = await watch(plan(seed));
+    assert.ok(wait(before) > 300 && wait(run) <= 150, `its first part came ${wait(run)} ms after it was written, ${wait(before)} ms without the pointer`);
+    whole(run, 90);
+    assert.ok(forward(run));
+    assert.deepEqual([run.errors, run.snapshots], [[], 1]);
+    assert.equal(run.view.askFallbacks ?? 0, 0);
   }
 });
 
