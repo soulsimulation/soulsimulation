@@ -14,6 +14,9 @@
 //!    else the one in `--kinds` (a world made since has no `entries.before`), repaired against the world's facts as
 //!    a seed repairs it. Every other entry stays the release's: the old build reads it, and the world may hold
 //!    things of it.
+//!    A kind the old build names nothing of may still hold a key it has no reader for, and pass over it without a
+//!    word: one whose entry from before differs and lacks a key the release's entry has, at any depth, goes back
+//!    too (the old release's library stands in for `entries.before` only in a world that keeps none).
 //! 3. The world's state must fit the earlier entry, by the rules of an upgrade the other way round
 //!    ([`super::unfit`], from the release's entry to the earlier one): a state field, slot or role only the release's
 //!    entry has, a narrowed range and the rest hold the kind, by the same names. A kind with no earlier entry is
@@ -35,7 +38,7 @@
 // Operations, not the engine: the check's limit is wall-clock time (the wall-clock rule, K7).
 #![allow(clippy::disallowed_methods)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -120,6 +123,22 @@ struct Earlier {
     text: String,
     entry: Json,
     from: &'static str,
+    /// For a kind the old build did not name: the keys of the release's entry that the earlier one has nowhere.
+    lacks: Option<String>,
+}
+
+/// Every key `v` holds, at any depth.
+fn keys<'a>(v: &'a Json, out: &mut BTreeSet<&'a str>) {
+    match v {
+        Json::Obj(fields) => {
+            for (k, x) in fields {
+                out.insert(k.as_str());
+                keys(x, out);
+            }
+        }
+        Json::Arr(items) => items.iter().for_each(|x| keys(x, out)),
+        _ => {}
+    }
 }
 
 /// What [`mix`] decided.
@@ -189,6 +208,49 @@ fn mix(dir: &Path, kinds: Option<&Path>, left: &BTreeMap<String, String>) -> R<M
                 text,
                 entry,
                 from,
+                lacks: None,
+            },
+        );
+    }
+    // A kind the old build names nothing of may still hold a key it has no reader for, which it passes over without a
+    // word: where the entry the deploy replaced differs and lacks a key the release's has, it goes back too. A world
+    // that keeps no set from before takes those from the old release's library.
+    for (kind, (path, _, now)) in world.iter().filter(|(k, _)| !left.contains_key(*k)) {
+        let differs = |e: &Json| e.to_json() != now.to_json();
+        let earlier = match before.is_empty() {
+            false => before
+                .get(kind)
+                .filter(|(_, _, e)| differs(e))
+                .map(|(_, text, e)| (text.clone(), e.clone(), ENTRIES_BEFORE)),
+            true => library
+                .get(kind)
+                .filter(|e| differs(e))
+                .map(|e| (e.to_json(), e.clone(), "the old release's library")),
+        };
+        let Some((text, entry, from)) = earlier else {
+            continue;
+        };
+        let lacks = {
+            let (mut has, mut had) = (BTreeSet::new(), BTreeSet::new());
+            keys(now, &mut has);
+            keys(&entry, &mut had);
+            let lacks: Vec<&str> = has.difference(&had).copied().collect();
+            lacks.join(" ")
+        };
+        if lacks.is_empty() {
+            continue;
+        }
+        let lacks = Some(lacks);
+        let (path, now) = (path.clone(), now.clone());
+        out.back.insert(
+            kind.clone(),
+            Earlier {
+                path,
+                now,
+                text,
+                entry,
+                from,
+                lacks,
             },
         );
     }
@@ -330,10 +392,6 @@ pub(super) fn run(args: &[String]) -> i32 {
         Ok(l) => l,
         Err(why) => return not(&why),
     };
-    if unread.is_empty() {
-        println!("entries: {world}: the old build reads every entry: nothing to put back");
-        return 0;
-    }
     let mixed = match mix(dir, kinds, &unread) {
         Ok(m) => m,
         Err(why) => return not(&why),
@@ -344,11 +402,21 @@ pub(super) fn run(args: &[String]) -> i32 {
             println!("kept: {name}: {world}: {why}");
         }
     };
+    let kept: BTreeSet<&str> = mixed
+        .held
+        .iter()
+        .filter_map(|h| h.split(": ").nth(1))
+        .collect();
+    if mixed.back.is_empty() && kept.is_empty() {
+        println!("entries: {world}: the old build reads every entry: nothing to put back");
+        return 0;
+    }
     if mixed.back.is_empty() {
         held(&mixed);
         println!(
-            "entries: {world}: nothing put back: {} kinds keep the release's entries, and the old build leaves them out",
-            unread.len()
+            "entries: {world}: nothing put back: {} kinds keep the release's entries, and the old build leaves out \
+             those it cannot read",
+            kept.len()
         );
         return 0;
     }
@@ -384,8 +452,14 @@ pub(super) fn run(args: &[String]) -> i32 {
     }
     let _ = std::fs::File::open(dir).and_then(|f| f.sync_all());
     for (kind, e) in &mixed.back {
+        let why = match &e.lacks {
+            None => String::new(),
+            Some(keys) => {
+                format!("; the old build does not name it, and its earlier entry has no {keys}")
+            }
+        };
         println!(
-            "entries: {world}: put back {kind} {}..{} (from {})",
+            "entries: {world}: put back {kind} {}..{} (from {}{why})",
             rev(&e.now),
             rev(&e.entry),
             e.from
@@ -395,7 +469,7 @@ pub(super) fn run(args: &[String]) -> i32 {
     println!(
         "entries: {world}: {} put back for the old build, {} kept as the release has them",
         mixed.back.len(),
-        unread.len() - mixed.back.len()
+        kept.len()
     );
     0
 }
