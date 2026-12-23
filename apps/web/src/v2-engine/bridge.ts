@@ -6,7 +6,7 @@ import type { PlayDelay } from '../play-delay.ts';
 import type { FurtherBack } from '../further-back.ts';
 import { GO_ON_US, STILL_US } from './still-time.ts';
 import { caughtUp, lateStep, type Late } from './late-step.ts';
-import { ownLiveChunk } from '../owned-live-chunks.ts';
+import { ownMadeChunk } from '../owned-live-chunks.ts';
 import { inTime, quickTransfers } from './hand-line.ts';
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, arrivals, TICK_US, type BeatGesture, heldToBeat, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
 import { bodySlotsOf, propOf, seatOf, seededLooksReady, SEAT_REACH, type CatalogueBody, type Held, type Seat } from './take-bodies.ts';
@@ -159,10 +159,10 @@ const samePlace = (a: NodeRec, b: NodeRec) => a.parent === b.parent && a.slot ==
 /** World time the page keeps in chunks: 12 s, as useSouls keeps the socket's twelve one-second ones. */
 const KEEP_CHUNKS_US = 12_000_000;
 
-/** A chunk as the page keeps it: checked once and frozen, so the page's next look at the list knows it. (#8116: every look
- *  checked each chunk again into a new copy, and all the page had worked out from the old copies was worked out again,
- *  twice a second for each of 24 chunks.) One the check refuses stays as it is: the page drops it, as before. */
-const kept = (chunk: RecordedChunk): RecordedChunk => (ownLiveChunk(chunk) as RecordedChunk | null) ?? chunk;
+/** A chunk as the page keeps it: frozen, and known as its own, so the page's next look at the list takes it as it is. (#8116:
+ *  every look checked each chunk again into a new copy, and all the page had worked out from the old copies was worked out again,
+ *  twice a second for each of 24 chunks.) One with a number that is none stays as it is: the page drops it, as before. */
+const kept = (chunk: RecordedChunk): RecordedChunk => (ownMadeChunk(chunk) as RecordedChunk | null) ?? chunk;
 export class V2Bridge {
   readonly view: V2View = { unplaced: 0, unplacedFrames: [], takes: { serverTick: 0, chunks: [], receivedAt: 0, playDelay: PLAY_DELAY }, souls: new Map(), newestTo: null, error: null, parts: 0, lateParts: 0, lateSamples: 0, directAsks: 0, earlyAsks: 0, askFallbacks: 0, originLooks: 0, lateTurns: 0, speech: [], conversations: [], ticker: [], world: null };
   private readonly nodes = new Map<string, NodeRec>();
