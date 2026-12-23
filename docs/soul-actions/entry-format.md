@@ -494,7 +494,7 @@ or more seats, a big wheel or a carousel) the seats turn one step at a time betw
 The old page draws a cabin at each seat that moves, unless the ride's def has cars of its own (a big wheel's gondolas). A rider
 boards only at its seat's own stop, gets off at any stop within reach, and is carried on between them (a rise there is
 refused `boarding-frame-away`; a form that sits is refused before any walk while no cabin waits at its stop, saying
-when the next is back). What a Soul that leaves the world held on such a seat stays on the seat, rides on with it, and
+when the next with a free place is back, or that no place in them is free). What a Soul that leaves the world held on such a seat stays on the seat, rides on with it, and
 is put down by the world beside the stand point of the next stop riders get off at, clear of it and of every other
 thing, once the seat stands there ([#8926](https://github.com/soulsimulation/soulsimulation/issues/8926)). A trip ends when the seats next come to a stop: the fields its `start` form `set` (a bool or a
 whole number, such as `under_way`) go back to their defaults, so a ride set off once is boarded again. A kind is a
@@ -932,6 +932,20 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   thing's own children, `here` those of the node the actor is in, `parent` those of the thing's parent, `held` what
   the actor holds (#7638: a guitar put back on its stand, a thing put in a bin), never the thing, the actor or a body; by squared distance from the anchor, ties by id; then the rank. None qualifying is
   refused by name: `none_selected` in the rules (`@souls/form-rules`), `thing.none-selected` from the world.
+  A `thing` the act names is held to the same conditions as one the world picks: its selector's `in`, `kind` and `has`,
+  asked before anything of the act is done, again as a walk to a seat ends, and again as the effects land if it was moved
+  since. Otherwise it is refused by name with the next step: `thing.none-selected`, or `held-by-another` when it is in
+  another's hand. One the actor names and can't see is `thing-missing`; one the world picks by itself needs not be seen
+  (a search of a closed stump finds what is in it). A `kind` the selector does not list, such as one a creator defines, is
+  right by name where the form's use of the thing says what it has to be: a form that only moves an amount into it or out
+  of it takes any that declares that field, and one that only puts it into a place, or takes it out of this thing into
+  the hand, leaves its kind to the place's own list. A form that does anything else with it (`remove`: a log on a fire),
+  or nothing, takes the kinds it lists and things that borrow the entry of one (a creator sets the thing's field 27 to that kind; the refusal says so). `here` is judged where the act takes the actor, so a thing a step
+  walks to is near however far off it is when asked. A thing shown to the actor alone may be named, though the world
+  never picks one. An argument only the steps name (a point to turn to) is not limited so. The world asks this; the rules
+  (`@souls/form-rules`) do not yet.
+  A thing no hand carries (`motion.how` other than `one_hand` and `two_hands`) comes into a hand only by a form that
+  needs `moves` by `push` for it; any other form is refused `moves_by`.
   A `slot` argument the act leaves out whose selector is `free_slots` `in` `this` and that no body takes (a rack's
   stand) is bound after the things: the free slot its selector ranks, by the slot's own point; none free is
   `place.none-free`. A thing so chosen that the form puts into such a place with no take first (a bicycle wheeled in)
@@ -963,7 +977,9 @@ A running world's entry whose slot is arranged otherwise is held as it is by `wo
   for an id not in the world. Letting go is never asked of one who has a part in it: a member's leave, set-down or
   turn, a decline by one who was asked, steering by one aboard, a cancel, and a holder's lower or unseat of the part
   its crew holds. Anyone else who asks one of these of such a thing is answered `thing-missing`, as for an id that
-  never was; and an offer that ended with its withdrawn kind is `kind-withdrawn` only to a body it asked (#8969).
+  never was; and a leave (a form that hands the actor's body out, or one only for who holds a link, `who: {"link"}`,
+  that takes that link down; and that links the actor to nothing) is done also when its thing leaves the world while it
+  runs, without what it would change on that thing (#9728); and an offer that ended with its withdrawn kind is `kind-withdrawn` only to a body it asked (#8969).
   Anywhere a point, slot or value is expected, `{"arg": <name>}` uses an argument. Two more types are a **choice from
   the form's own closed list**, `of`: `field` (two or more of this kind's state fields, of one type) and `value` (two
   or more values). A `set` or a `state` need may name a field argument as its `field`, and a value argument as its

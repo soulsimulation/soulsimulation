@@ -16,14 +16,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 const V2 = resolve(import.meta.dirname, '../..'), ROOT = resolve(V2, '..');
 const BIN = join(process.env.CARGO_TARGET_DIR ? resolve(V2, process.env.CARGO_TARGET_DIR) : join(V2, 'target'), 'debug');
 const NAME = 'pond-village', CREATOR = `${'ab'.repeat(16)}:1`;
-const SUPPORT = ['world.json', 'facts.json', 'facts.courses', 'header.kinds', 'world.kinds', 'boot', 'bodies.json', 'births.json', 'entry.json', 'moves.json', 'stock.json', 'library', 'entries', 'hatches'];
+const SUPPORT = ['world.json', 'facts.json', 'facts.courses', 'header.kinds', 'world.kinds', 'boot', 'bodies.json', 'births.json', 'entry.json', 'moves.json', 'stock.json', 'library', 'entries', 'entries.held', 'hatches'];
 
 const sh = (program, args, opt = {}) => spawnSync(program, args, { encoding: 'utf8', timeout: 600_000, maxBuffer: 1 << 28, ...opt });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -156,6 +156,11 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     }
     await once.sleep();
     for (const n of ['support', 'generation']) for (const f of made(m.backup, asleep, n)) rmSync(join(m.backup, f));
+    // The support that start kept beside the newest: put back once the world has gone through what a check says of it.
+    const [placed] = files(m.backup).filter((f) => f.includes('/supports/')), sealed = readFileSync(join(m.backup, placed));
+    rmSync(join(m.backup, placed));
+    const heldList = join(m.dir(asleep), 'entries.held');
+    writeFileSync(heldList, '{"held":[{"kind":"eden:bench","why":"a reason"}],"pinned":0}\n');
     m.lived(asleep, 'asleep');
     const own = support(m.dir(asleep));
 
@@ -312,6 +317,8 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     const name = `${added.kind.replaceAll(':', '.')}.json`;
     assert.ok(!existsSync(join(m.dir(asleep), 'entries', name)), 'the older library had no such kind');
     writeFileSync(join(m.dir(asleep), 'entries', name), JSON.stringify(added));
+    // The list of the kinds it held goes with the release that held them: that is no file the folder has lost.
+    rmSync(heldList);
     const old = m.ship();
     assert.equal(old.status, 1);
     assert.match(old.of(asleep), /^missing \S+: there but does not fit: support \(/, 'by hand it is not replaced');
@@ -364,7 +371,23 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     // The machine is lost. The world that slept comes back from the bucket alone; there is no template of its release.
     for (const r of running.splice(0)) await r.stop();
     rmSync(m.dir(asleep), { recursive: true });
-    assert.match(m.ship(['--check']).of(asleep), /^fits \S+: \(made from pond-village; asleep; its folder is gone; the bucket's copy is whole; its log to record \d+; the folder has none to compare\)$/);
+    writeFileSync(join(m.backup, placed), sealed);
+    const checked = m.ship(['--check']), all = `supports kept: 1, ${sealed.length} bytes`;
+    assert.match(checked.of(asleep), new RegExp(`^fits \\S+: \\(made from pond-village; asleep; its folder is gone; the bucket's copy is whole; its log to record \\d+; the folder has none to compare; its supports kept: 1, ${sealed.length} bytes\\)$`));
+    assert.ok(checked.stdout.includes(`: 1; ${all}; `), 'and how many there are in all, and how large');
+    // Only counted: a bucket that does not let them be read makes no world `unread`, and a release does not ask. Here the
+    // read of one's size fails; a list that fails is caught in the same place.
+    chmodSync(dirname(join(m.backup, placed)), 0o400);
+    assert.throws(() => statSync(join(m.backup, placed)), /EACCES/, 'planted (not as root)');
+    const release = m.ship(['--in-release', '--check', '--world', asleep]), blind = m.ship(['--check', '--world', asleep]);
+    chmodSync(dirname(join(m.backup, placed)), 0o755);
+    console.log(`its supports cannot be read: ${release.stdout}${blind.stdout}`);
+    assert.equal(release.status, 0);
+    assert.match(release.of(asleep), /^support-fits \S+: \(made from pond-village; asleep; its folder is gone; the bucket's copy is whole\)$/);
+    assert.match(release.stdout, / 0 unread;.* supports kept: not counted; \d+ bytes read in /);
+    assert.equal(blind.status, 0);
+    assert.match(blind.of(asleep), /^fits \S+: .*; its supports kept: not counted \(store-error\)\)$/);
+    assert.match(blind.stdout, / 0 unread;.* supports kept: 0, 0 bytes, and those of 1 worlds not counted; /);
     const back = (into) => sh(join(BIN, 'ops'), ['world-restore', asleep, '--to', into, '--store', `folder:${store}`], { env: m.env });
     const to = join(d, 'back'), r = back(to);
     console.log(`ops world-restore, no --from: exit ${r.status}\n${r.stdout}${r.stderr}`);
@@ -373,6 +396,7 @@ test('every world\'s support, facts and world.json reach the bucket, and a world
     assert.match(r.stdout, /^support: the world's own, from its stores/m);
     assert.deepEqual(support(to), changed, 'its facts and support, byte for byte as the folder was');
     assert.deepEqual(Object.keys(changed).filter((f) => own[f] !== changed[f]), [`entries/${name}`]);
+    assert.ok(own['entries.held'] && !changed['entries.held'], 'the list of held kinds went with the release');
     const up = await served(to, join(d, 'run/back'), [], bare);
     await up.stop();
     // The copy put aside, copied back over the key it is sealed for, is the older support again.
@@ -421,7 +445,7 @@ test('forty worlds: a run killed halfway is run again, two at once do no harm, a
 
     const check = m.ship(['--in-release', '--check']);
     assert.equal(check.status, 0);
-    assert.match(check.stdout, /^support-ship: 40 worlds: 40 fit, 0 missing, their logs not looked at, 0 unread; \d+ bytes read in \d+ ms$/m);
+    assert.match(check.stdout, /^support-ship: 40 worlds: 40 fit, 0 missing, their logs not looked at, 0 unread; supports kept: not counted; \d+ bytes read in \d+ ms$/m);
     // None of them ever ran, so none has a log in the store: by hand that is no backup.
     const byHand = m.ship(['--check']);
     assert.equal(byHand.status, 1);
