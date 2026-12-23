@@ -10,7 +10,7 @@ defaults:
 jobs:
   starts:
     runs-on: ubuntu-latest
-    strategy: { fail-fast: false, matrix: { what: [table, kill, suites] } }
+    strategy: { fail-fast: false, matrix: { what: [pointer] } }
     timeout-minutes: 150
     env:
       BEFORE: 11cc96cc08
@@ -50,5 +50,6 @@ jobs:
           case ${{ matrix.what }} in
             table) starts before table; starts after table ;;
             kill) starts after kill ;;
+            pointer) starts before pointer; starts after pointer ;;
             suites) run before 1; run after 1; run after 2; run before 2 ;;
           esac
