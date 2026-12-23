@@ -628,11 +628,11 @@ const GRIPPED: [string, [number, number, number], { min: [number, number, number
 test('#9658: a thing with its grip on its far side is held beside the forearm, not through it, and does not turn where it is taken or laid down', async (t) => {
   setHumanGround(() => 0);
   try {
-    for (const name of Object.keys(CHARACTER_WIRE)) { const tpl = await template(name); for (const hand of [1, 2] as const) for (const [what, grip, box, turns] of GRIPPED) await t.test(`${name}: ${what}, ${hand === 1 ? 'left' : 'right'} hand`, () => {
+    for (const name of Object.keys(CHARACTER_WIRE)) { const tpl = await template(name); for (const hand of [1, 2] as const) for (const [what, grip, box, turns] of GRIPPED) for (const both of turns ? [false, true] : [false]) await t.test(`${name}: ${what}, ${hand === 1 ? 'left' : 'right'} hand${both ? ', and the other takes one just before it lays this down' : ''}`, () => {
       const side = hand === 1 ? 'left' : 'right', seen: { ms: number; turn: number; off: number; inside: number }[] = [], at = new THREE.Vector3(...grip).divideScalar(1000), body = new THREE.Box3(new THREE.Vector3(...box.min), new THREE.Vector3(...box.max));
-      const f = play(tpl, { mode: 'take', hand, ahead: 420, aside: hand === 1 ? -160 : 160, thing: { kind: 'fixture:held@1', grip, box }, lays: { after: 1_800_000, ahead: 420, aside: hand === 1 ? -160 : 160 } }, 5, (x) => {
+      const f = play(tpl, { mode: 'take', hand, ahead: 420, aside: hand === 1 ? -160 : 160, thing: { kind: 'fixture:held@1', grip, box }, lays: { after: 1_800_000, ahead: 420, aside: hand === 1 ? -160 : 160 }, ...(both ? { then: { after: 1_500_000, ahead: 420, aside: hand === 1 ? 160 : -160 } } : {}) }, 5, (x) => {
         const held = [...(x.body as unknown as { heldPictures: Map<string, Map<string, { picture: { object: THREE.Object3D } }>> }).heldPictures.values()].flatMap((m) => [...m.values()])[0]?.picture.object;
-        if (!held) return;
+        if (!held || x.ms > 1_799) return;
         const arm = (x.body as unknown as { views: Map<string, { arms: Arm[] }> }).views.values().next().value!.arms.find((a) => Math.sign(a.side) === (hand === 1 ? 1 : -1))!, turned = x.root.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(held.getWorldQuaternion(new THREE.Quaternion()));
         const wrist = arm.hand.getWorldPosition(new THREE.Vector3()), elbow = arm.lower.getWorldPosition(new THREE.Vector3());
         const inside = Math.max(...Array.from({ length: 21 }, (_, k) => held.worldToLocal(wrist.clone().lerp(elbow, k / 20))).map((p) => -body.distanceToPoint(p) || Math.min(...[p.x - body.min.x, body.max.x - p.x, p.y - body.min.y, body.max.y - p.y, p.z - body.min.z, body.max.z - p.z])));
