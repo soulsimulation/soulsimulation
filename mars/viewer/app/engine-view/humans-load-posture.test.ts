@@ -1,0 +1,101 @@
+// #6499: how a body goes down to a load, comes up with it and up again after it, on the production rigs. In the film of the
+// four builders everybody folded onto one knee, the head at the ground, for a tenth of a second at every pick-up.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { fileURLToPath } from 'node:url';
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { CHARACTER_WIRE } from './character-wire.ts';
+import { templateFromGltf } from './people.ts';
+import { HumanViews, setHumanGround, type SampledHuman } from './humans.ts';
+import { CarriedParts, bundledEntries } from '../../../../apps/web/src/v2-engine/take-parts.ts';
+import { carryPageAt } from '../../../../apps/web/src/v2-engine/carry-page.ts';
+import type { PartRec } from '../../../../apps/web/src/v2-engine/source/source.ts';
+
+const dir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public/modular/environment/', import.meta.url));
+type P = [number, number, number];
+async function template(name: 'woman' | 'casual') {
+  const load = async (file: string) => { const b = await readFile(dir + '/' + file); return new GLTFLoader().parseAsync(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength), ''); };
+  const mesh = await load(CHARACTER_WIRE[name].mesh); mesh.animations = (await load(CHARACTER_WIRE[name].clips)).animations;
+  return templateFromGltf(name, mesh);
+}
+type View = { legs: { upper: THREE.Object3D; foot: THREE.Object3D }[]; cur: { pose: { kneel: number } } };
+/** One body of each rig, and what is measured on it: hips' height, feet, a knee on the floor, how far each palm is from its point. */
+async function eachRig(run: (model: string, draw: (person: Partial<SampledHuman>, time: number) => { hips: number; feet: P[]; kneel: number; gap: number }) => void) {
+  setHumanGround(() => 0);
+  try {
+    for (const model of ['woman', 'casual'] as const) {
+      const t = await template(model), v = new HumanViews();
+      v.setTemplates([t]); v.setBodyTemplates(new Map([[model, t]]));
+      run(model, (person, time) => {
+        v.setFrame([{ id: 'body', bodyModel: model, p: [0, 0, 0], yaw: 0, walk: 0, walkDist: 0, activity: 'idle', restAge: 10, ...person } as SampledHuman], time);
+        v.render(1);
+        const view = (v as unknown as { views: Map<string, View> }).views.get('body')!, at = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3());
+        let gap = 0;
+        for (const side of ['left', 'right'] as const) { const q = person.hands?.[side], p = new THREE.Vector3(); if (q && v.palmOf('body', side, p)) gap = Math.max(gap, p.distanceTo(new THREE.Vector3(...q))); }
+        return { hips: at(view.legs[0].upper).y, feet: view.legs.map((l) => at(l.foot).toArray() as P), kneel: view.cur.pose.kneel, gap };
+      });
+      v.clear();
+    }
+  } finally { setHumanGround(null); }
+}
+const apart = (a: P[], b: P[]) => Math.max(...a.map((p, i) => Math.hypot(...p.map((x, k) => x - b[i][k]))));
+
+// where the world puts the hands: on a beam's end one behind the other, on a wide load side by side
+const HOLDS: Record<string, (y: number) => { left: P; right: P }> = {
+  beam: (y) => ({ left: [0.34, y, 0], right: [0.54, y, 0] }),
+  wide: (y) => ({ left: [0.35, y, -0.3], right: [0.35, y, 0.3] }),
+};
+test('a body rises with the load in its hands: no knee on the floor, no drop on the way up, and upright with it at the waist', async (ctx) => {
+  await eachRig((model, draw) => {
+    const stood = draw({}, 90);
+    for (const [name, hold] of Object.entries(HOLDS)) {
+      let last = -Infinity, back = 0, step = 0, gap = 0, feet = 0, kneel = 0, top = 0;
+      for (let k = 0; k <= 60; k++) { // 1 m/s, as the world lifts
+        const f = draw({ hands: hold(0.05 + k / 60), carryWeight: 1 }, 100 + k / 60);
+        if (k) { back = Math.max(back, last - f.hips); step = Math.max(step, f.hips - last); }
+        last = top = f.hips; gap = Math.max(gap, f.gap); feet = Math.max(feet, apart(f.feet, stood.feet)); kneel = Math.max(kneel, f.kneel);
+      }
+      ctx.diagnostic(JSON.stringify({ model, name, back, step, gap, feet, kneel, bentAtWaist: stood.hips - top }));
+      assert.equal(kneel, 0, `${model}, ${name}: on one knee`);
+      assert(back <= 0.002, `${model}, ${name}: the hips went ${back.toFixed(3)} m down while the load rose`);
+      assert(step <= 0.04, `${model}, ${name}: the hips jumped ${step.toFixed(3)} m between two pictures`);
+      assert(gap <= 0.01, `${model}, ${name}: a palm ${gap.toFixed(3)} m from its point`);
+      assert(feet <= 0.01, `${model}, ${name}: a foot moved ${feet.toFixed(3)} m`);
+      assert(stood.hips - top <= 0.06, `${model}, ${name}: ${(stood.hips - top).toFixed(3)} m down with the load at 1.05 m`);
+    }
+  });
+});
+
+test('a body goes down to a load and up from it no faster than it would fall, its hands on it for the whole hold', async (ctx) => {
+  const Q = 2 ** 30, T = 100e6, END = T + 1e6, y = 0.05;
+  const parts = new CarriedParts({ apply: () => {} } as never, bundledEntries({ load: { kind: 'fixture:load', points: { g: { at_mm: [440, 50, 0] } }, geometry: { bounds_mm: [1000, 100, 100] } } } as never));
+  const n = (id: string, parent: string | null) => ({ id, parent, kind: 'fixture:load', slot: null, pos: [0, 0, 0] as P, rot: [Q, 0, 0, 0] as [number, number, number, number], at: null });
+  parts.receive({ t: 'snapshot', s: { nodes: [n('ground', null), n('crew', 'ground'), n('load', 'ground'), { ...n('native', 'ground'), kind: 'souls:body' }], removed: [] } } as never);
+  const members = [{ body: 'native', role: 'souls:front', soul: 's', link: 'l', intent: 'i' }], points = HOLDS.beam(y);
+  const grips = (phase: string, sinceUs: number) => ({ crew: 'crew', load: 'load', phase, sinceUs, holds: [{ body: 'native', grip: 'point:g', gripUm: [440000, 50000, 0] as P, handsUm: [points.left, points.right].map((p) => p.map((x) => Math.round(x * 1e6))) as [P, P] }] });
+  // a live stream: half a second a part, so that the page knows of the hold 0.6 s before it draws it
+  const part = (number: number, from: number, carryChanges: unknown[]) => parts.receive({ t: 'part', p: { number, from, to: from + 5e5, nodes: [], removed: [], samples: [], hash: true, carryChanges } as unknown as PartRec });
+  part(1, T - 5e5, [{ at: T, node: 'crew', members }, { at: T, node: 'crew', grips: grips('souls:carry', T) }]);
+  part(2, T, []); part(3, T + 5e5, [{ at: END, node: 'crew', grips: grips('souls:released', END) }]);
+  await eachRig((model, draw) => {
+    const at = (us: number) => {
+      const f = carryPageAt(us, new Map([['native', 'body']]), parts)!, b = f.bodies.body;
+      assert.deepEqual(f.errors, []);
+      return draw(b ? { ...(b.weight ? { hands: b.hands, carryWeight: b.weight } : {}), ...(b.stoop ? { stoop: b.stoop } : {}) } as Partial<SampledHuman> : {}, us / 1e6);
+    };
+    const stood = at(T - 1e6);
+    for (const [way, from, to] of [['down', T - 8e5, T], ['up', END, END + 8e5]] as const) {
+      let fastest = 0, last = at(from), feet = 0;
+      for (let us = from + 1e6 / 60; us <= to + 1; us += 1e6 / 60) { const f = at(Math.round(us)); fastest = Math.max(fastest, Math.abs(f.hips - last.hips) * 60); feet = Math.max(feet, apart(f.feet, stood.feet)); last = f; }
+      ctx.diagnostic(JSON.stringify({ model, way, fastest, feet }));
+      assert(fastest <= 1.6, `${model}, ${way}: the hips move at ${fastest.toFixed(1)} m/s`);
+      assert(feet <= 0.01, `${model}, ${way}: a foot moved ${feet.toFixed(3)} m`);
+    }
+    for (const us of [T, T + 5e5, END - 1]) assert(at(us).gap <= 0.01, `${model}: a palm off the load it holds`);
+    assert(at(T).hips < stood.hips - 0.3, `${model}: down at the load when the hold begins`);
+    assert(Math.abs(at(END + 8e5).hips - stood.hips) <= 0.002, `${model}: upright again after it`);
+    const once = at(T - 3e5).hips; at(T + 5e5); assert(Math.abs(at(T - 3e5).hips - once) < 1e-6, `${model}: the same moment looks the same again`);
+  });
+});
