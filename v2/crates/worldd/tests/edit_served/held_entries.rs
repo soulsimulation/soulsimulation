@@ -6,10 +6,10 @@ use super::*;
 /// The number of the field the old entries have and the release's do not.
 const GONE: u64 = 62;
 
-#[tokio::test(flavor = "multi_thread")]
-async fn i7412_a_field_that_is_gone_holds_an_entry_only_where_something_has_it() {
+/// Two folders of entries under `d`: the shipped ones of `kinds` each with the field more, and as they ship. With the
+/// body's in both.
+fn folders(d: &Path, kinds: &[&str]) -> (PathBuf, PathBuf) {
     let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
-    let d = scratch("gone-field");
     let (old, release) = (d.join("entries"), d.join("release"));
     for f in [&old, &release] {
         std::fs::create_dir_all(f).unwrap();
@@ -24,7 +24,7 @@ async fn i7412_a_field_that_is_gone_holds_an_entry_only_where_something_has_it()
         release.join("humanoid.json"),
     )
     .unwrap();
-    for f in ["storage/chest", "food/coffee_mug", "seating/bench"] {
+    for f in kinds {
         let text = std::fs::read_to_string(content.join(format!("{f}.json"))).unwrap();
         let name = format!("{}.json", f.rsplit('/').next().unwrap());
         std::fs::write(release.join(&name), &text).unwrap();
@@ -43,6 +43,13 @@ async fn i7412_a_field_that_is_gone_holds_an_entry_only_where_something_has_it()
         state.push(("gone_mm".into(), json::parse(field).unwrap()));
         std::fs::write(old.join(&name), e.to_json()).unwrap();
     }
+    (old, release)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn i7412_a_field_that_is_gone_holds_an_entry_only_where_something_has_it() {
+    let d = scratch("gone-field");
+    let (old, release) = folders(&d, &["storage/chest", "food/coffee_mug", "seating/bench"]);
     let facts = testworld::generate(1, 0).expect("the test world").text;
     let w = seed_entries(&d, &facts, 1, (-40, 30), Some(&old));
     let (maker, actor) = creator(0xc7);
@@ -182,5 +189,51 @@ async fn i7412_a_field_that_is_gone_holds_an_entry_only_where_something_has_it()
     assert_eq!(state.nodes[&late].fields.get(&GONE), Some(&int(9)));
     drop(served);
     assert!(log_records(&w).starts_with(&past));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A world that keeps an old entry says so in its health, with why, until it has the release's.
+#[test]
+fn i7412_a_world_on_an_old_entry_says_so_in_its_health() {
+    let d = scratch("held-health");
+    let (old, release) = folders(&d, &["seating/bench"]);
+    let facts = testworld::generate(1, 0).expect("the test world").text;
+    let w = seed_entries(&d, &facts, 1, (-40, 30), Some(&old));
+    let own = w.dir.join("entries/yard.tap.json");
+    std::fs::write(
+        &own,
+        r#"{"format": "souls-entry/1", "kind": "yard:tap", "owner": "thing", "forms": {"fill": {"effects": [
+            {"change": "transfer", "field": "water", "into_field": "gone_mm"}]}}}"#,
+    )
+    .unwrap();
+    let health = |tag: &str| {
+        let _ = std::fs::remove_file(w.dir.join("health.json"));
+        let served = serve_with(&w, &d.join(tag), None);
+        served.line("listening ", 120);
+        for _ in 0..150 {
+            let text = std::fs::read_to_string(w.dir.join("health.json")).unwrap_or_default();
+            if let Ok(v) = json::parse(&text) {
+                return v;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        panic!("no health.json");
+    };
+    let (code, said) = entries_cmd("stage", &w.dir, &release);
+    assert_eq!(code, 0, "{said}");
+    let said = health("s1");
+    let rows = said.get("entries_held").and_then(json::Value::arr);
+    let rows = rows.expect("entries_held");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    let word = |k: &str| rows[0].get(k).and_then(json::Value::str).unwrap();
+    assert_eq!(word("kind"), "eden:bench");
+    let why = "entries.state-removed: state field gone_mm is gone, and yard:tap, which the world keeps, may read it";
+    assert_eq!(word("why"), why);
+
+    std::fs::remove_file(&own).unwrap();
+    let (code, said) = entries_cmd("stage", &w.dir, &release);
+    assert_eq!(code, 0, "{said}");
+    supervisor::deploy::swap_entries(&w.dir, true).unwrap();
+    assert!(health("s2").get("entries_held").is_none());
     let _ = std::fs::remove_dir_all(&d);
 }
