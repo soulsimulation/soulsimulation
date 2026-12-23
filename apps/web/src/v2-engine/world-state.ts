@@ -362,6 +362,11 @@ export class WorldState {
   removing: (id: string, after: number) => boolean = () => false;
   /** Node id → its old entity id, for every thing of the captured world the stream has shown. */
   private readonly captured = new Map<string, string>();
+  /** The things of the captured world that are to leave once the picture is there (`keeps`), by node, and the nodes that are
+   *  such a thing next, in the order they came: a creator moves a thing by removing it and placing it anew under its
+   *  origin. The entity stays the old node's until that has left, and is the next one's from then on. */
+  private readonly leaving = new Map<string, string>();
+  private readonly awaiting = new Map<string, string>();
   /** The take tick each state was read at (a part's end; 0 from a snapshot); '' is the weather's. */
   private readonly ticks = new Map<string, number>();
   /** The sequence number of the last diff handed to the page: each is sent once (the layer applies the first of a seq). */
@@ -390,12 +395,16 @@ export class WorldState {
     if (!c) return;
     // a node record does not say when in its part it changed: its end, so a change is never drawn before it happened
     const tick = 'to' in c && typeof c.to === 'number' ? Math.ceil(c.to / TICK_US) : 0;
-    for (const id of c.removed) if (!this.keeps(id)) this.remove(id, tick);
+    for (const id of c.removed) if (!this.keeps(id)) this.remove(id, tick); else if (this.captured.has(id)) this.leaving.set(id, this.captured.get(id)!);
     let moves = false;
     // #8874: back in the world after it left: drawn where the world has it now (`place`), also at its first place, never
     // where the layer last had it
     for (const n of c.nodes) if (!this.nodes.has(n.id) && this.first.has(n.id)) this.returned.add(n.id);
     for (const n of c.nodes) {
+      if (this.leaving.size) {
+        this.leaving.delete(n.id); // back before it had left
+        if (n.origin && [...this.leaving.values()].includes(n.origin)) { this.nodes.set(n.id, n); this.awaiting.set(n.id, n.origin); continue; }
+      }
       if (n.origin && n.pos && !n.origin.includes('/')) this.captured.set(n.id, n.origin);
       this.nodes.set(n.id, n); this.changed.add(n.id);
       if (n.parent === null && n.sky) { const w = weatherOf(n.sky); if (w) { this.weather = w; this.ticks.set('', tick); } }
@@ -419,6 +428,13 @@ export class WorldState {
     this.nodes.delete(id); this.changed.delete(id);
     const o = this.origins.get(id); if (o) { forgetText(o); this.things.delete(o); this.moved.delete(o); this.ticks.delete(o); this.origins.delete(id); }
     const was = this.captured.get(id); if (was) { this.hidden.set(was, tick); this.holding.delete(was); this.captured.delete(id); }
+    this.leaving.delete(id); this.awaiting.delete(id);
+    // as if it came now: a thing gone and back under its origin
+    for (const [then, origin] of this.awaiting) if (origin === was) {
+      const n = this.nodes.get(then)!; this.awaiting.delete(then); this.nodes.delete(then);
+      this.receive({ t: 'part', p: { nodes: [n], removed: [], to: tick * TICK_US } } as never);
+      break;
+    }
   }
 
   /** Which of these things of the captured world are in a hand (not drawn by the layer), from `tick`. */
