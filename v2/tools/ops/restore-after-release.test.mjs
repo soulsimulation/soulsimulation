@@ -375,11 +375,14 @@ async function cutOff(instance, to, store, env, file, during) {
   for (const end = Date.now() + 60_000; pipe === null && gone === null && Date.now() < end; await sleep(20)) {
     try { pipe = openSync(file, constants.O_WRONLY | constants.O_NONBLOCK); } catch (e) { if (e.code !== 'ENXIO') throw e; }
   }
-  assert.ok(pipe !== null, `the restore reads ${file}; it ended (${gone}) and said:\n${said}`);
-  during();
-  child.kill('SIGKILL');
-  while (gone === null) await sleep(20);
-  closeSync(pipe);
+  try {
+    assert.ok(pipe !== null, `the restore reads ${file}; it ended (${gone}) and said:\n${said}`);
+    during();
+  } finally {
+    child.kill('SIGKILL');
+    while (gone === null) await sleep(20);
+    if (pipe !== null) closeSync(pipe);
+  }
 }
 
 test('a restore that was cut off is not taken for a restored world', async () => {
