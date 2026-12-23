@@ -16,7 +16,7 @@ jobs:
     env:
       BRAIN_MODE: fake
       ENGINE: cb3975a840de8fbb7da8537837c35f3e8ad3d4aa
-      CLIENT: 65a51563916fb5bb7c4f2de4ec1b4c92dfcb7581
+      CLIENT: 949825607eda67aa548247267eec50692f42f23c
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { ref: "${{ env.ENGINE }}", persist-credentials: false }
@@ -70,9 +70,18 @@ jobs:
           }
           back="client comes back" waits="two leaves wait"
           arm built pass built
+          ! grep -aE '# SKIP|﹣' ../built.txt || { echo "ARM built skips a case: its world has every word"; red=1; }
+          arm built-again pass built
+          node tools/test.mjs src/carry/leave-waits.test.mjs src/carry/hold-words.test.mjs src/daemon/stream-lines.test.mjs src/daemon/printed-commands.test.mjs > ../units.txt 2>&1 && echo "ARM units exit 0" || { echo "ARM units red"; tail -60 ../units.txt; red=1; }
+          grep -aE '^# (tests|pass|fail|skipped)' ../units.txt || true
           arm pinned pass pinned
-          grep -aE 'SKIP|﹣|skipped' ../pinned.txt || { echo "ARM pinned does not say what it skips"; red=1; }
+          [ "$(grep -acE '^ *(ok .*# SKIP|﹣)' ../pinned.txt)" = 2 ] || { echo "ARM pinned does not say both cases it skips"; red=1; }
           fault() { node -e "const f=require('fs'),[p,a,b]=process.argv.slice(1),s=f.readFileSync(p,'utf8');if(s.split(a).length!==2)throw new Error('the line moved: '+a);f.writeFileSync(p,s.replace(a,()=>b))" "$@"; git diff --unified=0 "$1" | tail -3; }
+          # the client's words as they are on main
+          git fetch -q --depth 1 origin main; git show FETCH_HEAD:src/carry/leave-waits.mjs > src/carry/leave-waits.mjs; git diff --stat
+          arm before "$waits" built
+          node tools/test.mjs src/carry/leave-waits.test.mjs > ../before-units.txt 2>&1 && { echo "ARM before-units should fail"; red=1; } || echo "ARM before-units red as planned: $(grep -aE '^ *(not ok|✖)' ../before-units.txt | head -3)"
+          git checkout -q src/carry/leave-waits.mjs
           fault src/carry/leave-waits.mjs "const f = ev?.name === MEMBER_WAITS ?" "const f = ev?.name === 'none' ?"
           arm no-words-of-a-waiting-leave "$waits" built
           git checkout -q src/carry/leave-waits.mjs
