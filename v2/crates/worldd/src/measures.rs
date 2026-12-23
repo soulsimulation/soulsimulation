@@ -1353,7 +1353,11 @@ fn archive_fields(archive: &Stream, queue: &Backlog, late: &Mutex<Option<Instant
         return queue.fields();
     }
     let since = *late.get_or_insert_with(Instant::now);
-    format!("{},\"behind_s\":{}", queue.fields(), since.elapsed().as_secs())
+    format!(
+        "{},\"behind_s\":{}",
+        queue.fields(),
+        since.elapsed().as_secs()
+    )
 }
 
 /// #9580: how the backup of the world's own stores stands (`backup` in `health.json`; `worldd::backup_claim::health`).
@@ -1500,16 +1504,6 @@ impl Backlog {
 }
 
 impl Stream {
-    #[cfg(test)]
-    pub const fn unset() -> Stream {
-        Stream(Mutex::new(String::new()))
-    }
-
-    #[cfg(test)]
-    pub fn said(&self) -> String {
-        self.0.lock().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-
     /// [`STREAM_ANEW`]: the record as JSON.
     pub fn set_json(&self, json: String) {
         self.set(json);
@@ -1776,8 +1770,7 @@ mod tests {
             ",\"archive\":{\"state\":\"behind\",\"fault\":\"store-unreachable: k: timeout: receive response\",\"tries\":3,\"next_try_ms\":4000,\"queued\":2,\"queued_bytes\":25,\"in_log\":7,\"behind_s\":0}"
         );
         // The spell goes on from try to try, and a new one is counted from its own start.
-        let ago = |s| Instant::now().checked_sub(Duration::from_secs(s));
-        *late.lock().unwrap() = ago(70);
+        *late.lock().unwrap() = Instant::now().checked_sub(Duration::from_secs(70));
         archive.behind("store-unreachable: k: timeout: receive response", 4, 8000);
         assert!(json().ends_with(",\"behind_s\":70}"), "{}", json());
         archive.current();
