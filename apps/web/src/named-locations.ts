@@ -25,7 +25,7 @@ export type NamedLocation = WorldLocation & { aliases: readonly string[]; origin
   doing?: readonly string[]; souls?: number };
 
 const plain = (k: string) => k.split('@')[0];
-/** Lower-case, accents removed: what Explore's search compares (EdenTour.tsx `searchKey`). */
+/** Lower-case, accents removed: what Explore's search compares (ExplorePlaces.tsx `searchKey`). */
 const key = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLocaleLowerCase();
 
 /** Whether `loc` is found by `query`: its name, one of its aliases, its description or what is on there (`doing`) holds

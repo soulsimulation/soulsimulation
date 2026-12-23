@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import React from 'react';import {renderToStaticMarkup} from 'react-dom/server';import * as THREE from 'three';import {AccountMenu,worldSignOutReturnUrl} from './AccountMenu.tsx';import {depictedWorldLocations} from './WorldLocations.ts';import {soulPortraitView} from './SoulAvatars.ts';import {createWorldViewerHandle} from './WorldViewer.ts';import regionFixture from './fixtures/public-world-regions-20261010.json';
 Object.assign(globalThis,{location:{origin:'https://sim.eden.art',pathname:'/w/eden/',search:'?year=2026',hash:'#watch'}});
-const {MySouls}=await import('./MySouls.tsx');const {EdenTour,locationCount}=await import('./EdenTour.tsx');
+const {MySouls}=await import('./MySouls.tsx');const {EdenTour}=await import('./EdenTour.tsx'),{locationCount}=await import('./ExplorePlaces.tsx');
 const {WorldPlacePreviews}=await import('./WorldPlacePreviews.ts');
 const {WorldAccountControls}=await import('./AccountMenu.tsx');
 const auth={ready:true,authed:false,label:null,avatarUrl:'https://profile.example/private.png',login(){},logout(){}};
