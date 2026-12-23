@@ -5093,18 +5093,6 @@ impl Engine {
                     self.collect(Some((a.id, a.soul)));
                     return Ok(());
                 }
-                // #9493: the last one's leave waits the same way while where its load may land is not known, or a body
-                // stands in the way of every place (one kept since a restart has no sample, so `in_way` misses it).
-                // Where the landing's guard refused them all, the load is left where it is held, as before (#7408).
-                let judged_out =
-                    self.landing_refused(activity) && self.no_ground.contains(&activity);
-                if !judged_out && self.landing_owed(c, &tree, activity, a.body, None, now) {
-                    self.keep_parked_leave(&mut tree, request, a, now)?;
-                    self.leave_waits.insert(a.id, request);
-                    self.say_owed(&mut tree, activity, now);
-                    self.collect(Some((a.id, a.soul)));
-                    return Ok(());
-                }
                 self.leave_waits.remove(&a.id);
                 self.waiting_said.remove(&activity);
                 let said = self.activities.stream.len();
