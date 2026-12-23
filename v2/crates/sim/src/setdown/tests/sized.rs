@@ -203,7 +203,6 @@ fn a_full_top_refuses_and_says_where_there_is_room() {
 fn what_is_left_behind_comes_down_amid_cups() {
     for step in [0, 150_000] {
         let mut e = world();
-        let holder = e.on_ground(spot().plus(Vec3::new(9_000_000, 0, 0)).unwrap());
         let first = lying(&mut e, "tub", spot());
         if step > 0 {
             // Tubs over all of the 3 m a place is looked for in.
@@ -219,7 +218,6 @@ fn what_is_left_behind_comes_down_amid_cups() {
             "cup",
             spot().plus(Vec3::new(9_000_000, 0, 1_000_000)).unwrap(),
         );
-        e.take(holder, cup);
         let hd = e.header();
         let rules = e.town.doors.rules.clone();
         let (mint, g) = (&mut e.mint, e.ground);
