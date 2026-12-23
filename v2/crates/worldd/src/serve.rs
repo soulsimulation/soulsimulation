@@ -8459,9 +8459,9 @@ mod tests {
         }
     }
 
-    /// #9833: the archive holds what another life of the world wrote after a start they share, as two processes at once
-    /// could leave it. The archiver finds it at the first part that differs: it ends for good and `health.json` says so,
-    /// nothing is added, and the compactor is never told that those parts are archived, so the log keeps its own.
+    /// #9833: the archive holds what another life of the world wrote after a start they share. The archiver finds it at
+    /// the first part that differs: it ends for good and `health.json` says so, nothing is added, and the compactor is
+    /// never told that those parts are archived, so the log keeps its own.
     #[test]
     fn i9833_an_archive_of_another_life_is_told_and_the_log_keeps_its_own() {
         use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
