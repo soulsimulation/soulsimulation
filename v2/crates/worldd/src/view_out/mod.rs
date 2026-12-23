@@ -5946,18 +5946,21 @@ impl<S: ObjectStore> PublicWriter<S> {
             None => None,
         };
         // A node whose fields name a thing put into a closed container, or taken out, has another row though no entry
-        // wrote it (#9226): it changed at this cut, as every row that differs is bound to a version.
+        // wrote it (#9226): it changed at this cut, as every row that differs is bound to a version. So did what comes to
+        // stand on a closed container, or stands there no more, with what it holds: no entry is at each of them, nor
+        // at any when the container's own boxes changed (`tops`, #3915).
         let differs = whole_delta.as_ref().or(delta.as_ref());
-        if let Some(Value::Map(d)) = differs.filter(|_| self.unnames)
+        if let Some(Value::Map(d)) = differs.filter(|_| self.unnames || self.tops)
             && let Some(Value::Array(rows)) = d.get(&2)
         {
             for row in rows {
-                let Value::Array(pair) = row else { continue };
-                if let [id, _] = pair.as_slice() {
-                    let id = replica::effects::read_id(id)?;
-                    if !self.changes.contains_key(&id) && self.player.holds(id)? {
-                        self.changes.insert(id, version);
-                    }
+                let Value::Array(row) = row else { continue };
+                let Some(id) = row.first() else { continue };
+                let id = replica::effects::read_id(id)?;
+                if !self.changes.contains_key(&id)
+                    && (self.tops || row.len() == 2 && self.player.holds(id)?)
+                {
+                    self.changes.insert(id, version);
                 }
             }
         }

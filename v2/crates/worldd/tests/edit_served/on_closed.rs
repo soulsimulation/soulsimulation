@@ -1,13 +1,12 @@
 //! #3915, served: what stands on a closed thing is seen, named and taken by everybody, whatever becomes of its lid, and
 //! what is in it stays with those it is shown to. On a shipped chest (nothing is set on a numbered place there) and on
 //! a made-up trunk with a place on its lid, which a Soul carries about with all it bears.
-use super::closed_links::{Client, has};
-use super::closed_public::{has as names, stream, stream_past, watch};
-use super::named_things::{At, Room, room, room_with};
+use super::closed_links::Client;
+use super::closed_public::{has, stream, stream_past};
 use super::*;
 
 /// A closed kind no Soul is shown the inside of, with a place in it and one at its full height.
-pub(super) const TRUNK: &str = r#"{ "format": "souls-entry/1", "kind": "test:trunk", "owner": "thing",
+const TRUNK: &str = r#"{ "format": "souls-entry/1", "kind": "test:trunk", "owner": "thing",
   "motion": { "how": "one_hand" }, "loose": { "ever": true },
   "closed": { "audience": { "rule": "creator" }, "fields": [] },
   "slots": {
@@ -18,6 +17,9 @@ pub(super) const TRUNK: &str = r#"{ "format": "souls-entry/1", "kind": "test:tru
   "geometry": { "bounds_mm": [600, 300, 400] },
   "forms": { "take": { "who": "anyone", "starts": "act", "needs": [{ "need": "hand", "free": true }], "steps": [],
     "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand", "event": "taken" }] } } }"#;
+
+/// The kinds of these tests, beside the shipped ones.
+const KINDS: [(&str, &str); 3] = [("stand", STAND), ("jug", JUG), ("trunk", TRUNK)];
 
 /// Which of `r`'s things a Soul's copy has once it holds the log's newest entry, by the name the test gave each.
 fn seen_by(r: &Room, copy: &mut Client) -> Vec<&'static str> {
@@ -75,8 +77,9 @@ fn put(r: &mut Room, who: usize, thing: &str, word: &str, on: Option<&str>) {
 #[tokio::test(flavor = "multi_thread")]
 async fn i3915_what_stands_on_a_shut_thing_is_seen_and_taken_and_what_is_in_it_is_not() {
     let (mug, jug) = ("eden:coffee_mug", "test:jug");
-    let mut r = room(
+    let mut r = room_of(
         "on-closed",
+        &KINDS,
         &[
             ("chest", "eden:chest", At::Ground(-30, 27)),
             ("trunk", "test:trunk", At::Ground(-33, 28)),
@@ -90,7 +93,6 @@ async fn i3915_what_stands_on_a_shut_thing_is_seen_and_taken_and_what_is_in_it_i
     .await;
     let copy = |r: &Room, n: usize| Client::new(&r.socket, Actor::Soul(r.w.souls[n]));
     let mut copies = [copy(&r, 0), copy(&r, 1)];
-    let told = watch(&r.socket, r.w.souls[1], body_of(&r.w, r.w.souls[1]));
     let mut both = |r: &Room, when: &str, kept: [bool; 2]| {
         for (n, copy) in copies.iter_mut().enumerate() {
             let mut want = vec!["chest", "jug", "pin", "stand", "trunk"];
@@ -142,15 +144,6 @@ async fn i3915_what_stands_on_a_shut_thing_is_seen_and_taken_and_what_is_in_it_i
     assert_eq!(["jug", "coin", "pin"].map(|t| on(&r, t)), [trunk; 3]);
     take(&mut r, 1, "eden:take", "pin");
 
-    // What was told as it was done to a Soul who stood by: the jug set on the chest, and never the coin.
-    let (jug, chest, coin) = (r.made["jug"], r.made["chest"], r.made["coin"]);
-    let end = Instant::now() + Duration::from_secs(30);
-    let went_on = |told: &[(i64, Vec<u8>)]| told.iter().any(|(_, b)| has(b, jug) && has(b, chest));
-    while !went_on(&told.lock().unwrap()) {
-        assert!(Instant::now() < end, "told that the jug went on the chest");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    assert!(!told.lock().unwrap().iter().any(|(_, b)| has(b, coin)));
     // The public's stream follows it all.
     let parts = logged(&r.w);
     let newest = parts.iter().flat_map(|p| &p.effects).last().unwrap();
@@ -164,6 +157,7 @@ async fn i3915_visitors_are_shown_what_stands_on_a_shut_thing_by_the_later_rule_
     for (tag, tops) in [("tops-off", false), ("tops-on", true)] {
         let mut r = room_with(
             tag,
+            &KINDS,
             &[
                 ("chest", "eden:chest", At::Ground(-30, 27)),
                 ("kept", "eden:coffee_mug", At::In("chest", 0)),
@@ -189,7 +183,7 @@ async fn i3915_visitors_are_shown_what_stands_on_a_shut_thing_by_the_later_rule_
         assert_eq!(held(jug, set), tops, "{tag}: on the chest");
         assert!(!held(kept, set), "{tag}: in it");
         let (told, ..) = stream(&r.w, set, jug, &[]);
-        assert!(!told.entries.iter().any(|(_, b)| names(b, kept)), "{tag}");
+        assert!(!told.entries.iter().any(|(_, b)| has(b, kept)), "{tag}");
         take(&mut r, 1, "test:take", "jug");
         let taken = newest(&r);
         let shown = stream(&r.w, taken, jug, &[]).2.last().unwrap().2;

@@ -29,6 +29,7 @@ jobs:
       - working-directory: v2
         run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
       - name: Clippy
+        id: first
         working-directory: v2
         run: |
           set +e
@@ -44,45 +45,14 @@ jobs:
         working-directory: v2
         run: |
           set +e
-          cargo test -p replica --lib --locked --no-fail-fast 2>&1 | grep -E '^error|panicked at|left:|right:|seed |#3915|^test .*(ok|FAILED)$|^test result' | grep -vE '^test .*ok$' | cut -c1-900 | tail -40; a=${PIPESTATUS[0]}
-          cargo test -p worldd --lib --locked --no-fail-fast 3915 2>&1 | grep -E '^error|panicked at|left:|right:|seed |#3915|^test .*(ok|FAILED)$|^test result' | grep -vE '^test .*ok$' | cut -c1-900 | tail -40; b=${PIPESTATUS[0]}
-          cargo test -p worldd --test edit_served --locked --no-fail-fast -- --nocapture on_closed 2>&1 | grep -E '^error|panicked at|left:|right:|seed |#3915|^test .*(ok|FAILED)$|^test result' | grep -vE '^test .*ok$' | cut -c1-900 | tail -40; c=${PIPESTATUS[0]}
-          cargo test -p worldd --test acts --locked --no-fail-fast 3915 2>&1 | grep -E '^error|panicked at|left:|right:|seed |#3915|^test .*(ok|FAILED)$|^test result' | grep -vE '^test .*ok$' | cut -c1-900 | tail -40; d=${PIPESTATUS[0]}
+          cargo test -p replica --lib --locked --no-fail-fast 2>&1 | grep -E -A4 '^error|panicked at|left:|right:|seed |#3915|^test .*FAILED$|^test result' | grep -vE '^--$|^note:|RUST_BACKTRACE|^test .*ok$' | cut -c1-900 | tail -60; a=${PIPESTATUS[0]}
+          cargo test -p worldd --lib --locked --no-fail-fast 3915 2>&1 | grep -E -A4 '^error|panicked at|left:|right:|seed |#3915|^test .*FAILED$|^test result' | grep -vE '^--$|^note:|RUST_BACKTRACE|^test .*ok$' | cut -c1-900 | tail -60; b=${PIPESTATUS[0]}
+          cargo test -p worldd --test edit_served --locked --no-fail-fast -- --nocapture on_closed 2>&1 | grep -E -A4 '^error|panicked at|left:|right:|seed |#3915|^test .*FAILED$|^test result' | grep -vE '^--$|^note:|RUST_BACKTRACE|^test .*ok$' | cut -c1-900 | tail -60; c=${PIPESTATUS[0]}
+          cargo test -p worldd --test acts --locked --no-fail-fast 3915 2>&1 | grep -E -A4 '^error|panicked at|left:|right:|seed |#3915|^test .*FAILED$|^test result' | grep -vE '^--$|^note:|RUST_BACKTRACE|^test .*ok$' | cut -c1-900 | tail -60; d=${PIPESTATUS[0]}
           echo "MINE replica=$a lib=$b on_closed=$c acts=$d"
           [ $a$b$c$d = 0000 ]
-      - name: Links alone
-        if: ${{ !cancelled() }}
-        run: |
-          set +e
-          git fetch -q --depth 1 https://github.com/soulsimulation/soulsimulation.git 13b1118574841acdc310b9c6c7c614920a00ed1e && git worktree add -q ../links FETCH_HEAD || exit 1
-          export CARGO_TARGET_DIR="$PWD/v2/target"
-          cd ../links/v2; git log -1 --format='%H'
-          cargo fmt --all --check; f=$?
-          cargo clippy -p replica -p archive --all-targets --locked -- -D warnings > ../clippy.txt 2>&1; c=$?
-          grep -vE '^\s*(Compiling|Checking|Downloading|Downloaded)' ../clippy.txt | tail -100
-          cargo test -p replica -p archive --locked --no-fail-fast 2>&1 | grep -E '^error|panicked at|left:|right:|seed |^test .*(ok|FAILED)$|^test result' | grep -vE '^test .*ok$' | cut -c1-900 | tail -60; t=${PIPESTATUS[0]}
-          cat > ../cuts.py <<'X'
-          import subprocess, sys
-          p = 'crates/replica/src/history/shown.rs'; whole = open(p).read(); bad = 0
-          cuts = [
-              ('an end the copy lacks', 'f.nodes.contains_key(n) || sees(&places, world, public, n)', '!places.inside(*n)'),
-              ('an end in flight', 'held(n) || holds_node(public, n) ||', 'held(n) || public.nodes.contains_key(n) ||'),
-              ('an end gone meanwhile', 'if l.ends.iter().any(lost) {', 'if false && l.ends.iter().any(lost) {'),
-          ]
-          for name, a, b in cuts:
-              assert whole.count(a) == 1, name
-              open(p, 'w').write(whole.replace(a, b))
-              r = subprocess.run(['cargo', 'test', '-p', 'replica', '--lib', '--locked', '--no-fail-fast', 'history::shown'], capture_output=True, text=True)
-              red = [l for l in r.stdout.splitlines() if l.startswith('test ') and l.endswith('FAILED')]
-              print('LINKS WITHOUT', name, '->', red or r.stderr[-1500:])
-              bad += not red
-          open(p, 'w').write(whole)
-          sys.exit(bad)
-          X
-          python3 ../cuts.py; y=$?
-          echo "LINKS fmt=$f clippy=$c tests=$t cuts=$y"
-          [ $f$c$t$y = 0000 ]
       - name: Tests
+        if: ${{ !cancelled() && steps.first.outcome == 'success' }}
         working-directory: v2
         run: |
           set +e

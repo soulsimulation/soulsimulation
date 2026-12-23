@@ -212,9 +212,12 @@ export function loadPosture(d: Dims, ts: Target[], reach: number): Posture {
     if (now <= 0) return at((i - now / (now - gaps[i - 1])) / LOAD_STEPS);
     gaps.push(now);
   }
-  // out of reach (a load above the head): the nearest, between the steps, so that it does not hop from step to step
+  // out of reach (a load above the head): the nearest, between the steps, so that it does not hop from step to step,
+  // and as far up on the toes as the arms, stretched as far as they go, still fall short
   const i = gaps.indexOf(Math.min(...gaps)), a = gaps[i - 1], b = gaps[i], c = gaps[i + 1];
-  return at((i + (a === undefined || c === undefined || a + c === 2 * b ? 0 : (a - c) / (a + c - 2 * b) / 2)) / LOAD_STEPS);
+  const k = (i + (a === undefined || c === undefined || a + c === 2 * b ? 0 : (a - c) / (a + c - 2 * b) / 2)) / LOAD_STEPS;
+  const lacks = short(k) - (BODY_MODEL.maxExtension - reach) * d.armLen;
+  return { ...at(k), rise: share > 0 ? 0 : Math.max(0, Math.min(RISE_MAX, lacks)) };
 }
 
 /** The shortest time a body's hips take to go down (or come up) by `depth` m, s: eased at both ends, they are never
