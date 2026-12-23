@@ -84,15 +84,17 @@ fn standing(
     Ok(b)
 }
 
+/// The pen's walls about the sofa, its gap at the middle of the last side ([`town_walled`]).
+const PEN: [[i64; 4]; 5] = [
+    [-2_500, 0, 50, 2_550],
+    [0, -2_500, 2_550, 50],
+    [0, 2_500, 2_550, 50],
+    [2_500, -1_485, 50, 1_065],
+    [2_500, 1_485, 50, 1_065],
+];
+
 fn pen() -> Result<Bodies, replica::effects::Refusal> {
-    let walls = [
-        [-2_500, 0, 50, 2_550],
-        [0, -2_500, 2_550, 50],
-        [0, 2_500, 2_550, 50],
-        [2_500, -1_485, 50, 1_065],
-        [2_500, 1_485, 50, 1_065],
-    ];
-    let (town, ground) = town_walled(sofa_at(), &walls);
+    let (town, ground) = town_walled(sofa_at(), &PEN);
     let frame = Frame {
         node: ground,
         slot: None,
@@ -481,5 +483,201 @@ fn i9248_souls_that_join_a_thing_with_no_places_of_its_own_stand_apart_about_it(
         let ahead = |q: Quat| q.rotate(Vec3::new(0, 0, 1_000_000)).unwrap();
         let off = apart(ahead(q), ahead(want));
         assert!(off <= 50_000, "{b:?} faces {off} um off the thing");
+    }
+}
+
+/// One layout of the comparison: who stands where (east of the pen's gap, mm; 0 in it, below 0 inside), how many of
+/// them, the nearest first, are private to their own Souls, whether they stay where they are when the world would step
+/// them aside, and whether a wall closes the gap.
+#[derive(Clone, Copy)]
+struct Layout {
+    says: &'static str,
+    stand: &'static [i64],
+    private: usize,
+    stay: bool,
+    walled: bool,
+}
+
+const LAYOUTS: [Layout; 9] = {
+    let both = Layout {
+        says: "both in line",
+        stand: &[0, -560],
+        private: 0,
+        stay: true,
+        walled: false,
+    };
+    [
+        both,
+        Layout {
+            says: "the nearer gone",
+            stand: &[-560],
+            ..both
+        },
+        Layout {
+            says: "the farther gone",
+            stand: &[0],
+            ..both
+        },
+        Layout {
+            says: "both gone",
+            stand: &[],
+            ..both
+        },
+        Layout {
+            says: "both, the nearer private",
+            private: 1,
+            ..both
+        },
+        Layout {
+            says: "both private",
+            private: 2,
+            ..both
+        },
+        Layout {
+            says: "both, free to be stepped aside",
+            stay: false,
+            ..both
+        },
+        Layout {
+            says: "a wall in the gap, nobody",
+            stand: &[],
+            walled: true,
+            ..both
+        },
+        Layout {
+            says: "a wall in the gap, two before it",
+            stand: &[1_060, 500],
+            walled: true,
+            ..both
+        },
+    ]
+};
+
+/// The layout the next world is made in (a world's bodies are made by a function that takes nothing).
+static LAYOUT: std::sync::Mutex<Layout> = std::sync::Mutex::new(LAYOUTS[0]);
+
+/// Who stands in `l`, the nearest to the asker first.
+fn standers(l: &Layout) -> Vec<(Id, Vec3)> {
+    let at = |mm: i64| Vec3::new(sofa_at().x + 2_500_000 + mm * 1000, 0, sofa_at().z);
+    l.stand
+        .iter()
+        .zip([id(60), id(61)])
+        .map(|(mm, who)| (who, at(*mm)))
+        .collect()
+}
+
+fn off_way() -> Vec3 {
+    Vec3::new(at1().x + 6_000_000, 0, at1().z + 6_000_000)
+}
+
+/// The pen in the layout set; the test world's second walker stands far off.
+fn pen_as_set() -> Result<Bodies, replica::effects::Refusal> {
+    let l = *LAYOUT.lock().unwrap();
+    let mut walls = PEN.to_vec();
+    if l.walled {
+        walls.push([2_500, 0, 50, 450]);
+    }
+    let (town, ground) = town_walled(sofa_at(), &walls);
+    let frame = Frame {
+        node: ground,
+        slot: None,
+    };
+    let more: Vec<_> = standers(&l)
+        .into_iter()
+        .map(|(b, p)| town.surfaces[&ground].place(b, frame, p, Quat::IDENTITY))
+        .collect::<Result<_, _>>()?;
+    let mut b = bodies_on(town, ground, [(ground, at1()), (ground, off_way())])?;
+    for p in more {
+        b.add_body(humanoid(), p)?;
+    }
+    if l.stay {
+        b.runner
+            .staying
+            .extend(standers(&l).iter().map(|(b, _)| *b));
+    }
+    Ok(b)
+}
+
+fn world_as(l: &Layout) -> Replica {
+    let mut changes = built();
+    let at = Vec3::new(sofa_at().x + 500_000, 0, sofa_at().z - 1_000_000);
+    changes.push(create(pen_rack(), RACK, ground(), at));
+    for (k, (who, p)) in standers(l).into_iter().enumerate() {
+        let mut made = create(who, WALKER, ground(), p);
+        if let Change::Create { fields, .. } = &mut made.1
+            && k < l.private
+        {
+            fields.insert(replica::who_may::F_OWNER, who.to_value());
+            fields.insert(replica::who_may::F_ACCESS, Value::Uint(2));
+        }
+        changes.push(made);
+    }
+    world_of(zone_place(), changes)
+}
+
+/// #9344, a comparison and not a rule: what a Soul is told when its way into the pen is closed, by the order it gave. Two
+/// acts that walk to their place (a seat, and a rack rung by hand) and a walk of its own to a point inside, each in every
+/// layout above. It prints one row for each: the answer, when it came, and where everybody stood then. Only what must
+/// hold however the answers are worded is checked: with nobody there each order is done, and behind a wall none is.
+#[test]
+fn i9344_what_an_act_and_a_walk_are_told_of_a_closed_way() {
+    let inside = Vec3::new(sofa_at().x + 1_000_000, 0, sofa_at().z + 1_000_000);
+    let gap = Vec3::new(sofa_at().x + 2_500_000, 0, sofa_at().z);
+    let show = replica::world_model::show;
+    let m = |um: i64| format!("{}.{:02}", um / 1_000_000, um % 1_000_000 / 10_000);
+    println!(
+        "| layout | order | answer | after, s | from the gap, m | the others, m from the asker | words |"
+    );
+    println!("|---|---|---|---|---|---|---|");
+    for l in LAYOUTS {
+        for (order, verb, target, p) in [
+            ("act: sit", "test:sit_first", sofa(), BTreeMap::new()),
+            (
+                "act: ring",
+                "test:ring_by_hand",
+                pen_rack(),
+                BTreeMap::new(),
+            ),
+            ("walk", "test:walk", ground(), point(inside)),
+        ] {
+            *LAYOUT.lock().unwrap() = l;
+            let run = lockstep_on(world_as(&l), pen_as_set);
+            let rx = arrive(&run, 1, intent_bytes(w1(), 1, verb, Some(target), p));
+            let (again, got) = std::sync::mpsc::channel();
+            let (mut over, mut tick) = (false, 1);
+            while !over && tick < 2_400 {
+                tick += 10;
+                run_to(&run, tick);
+                for f in rx.try_iter() {
+                    over |= answers::progress_of(&f).is_none();
+                    again.send(f).unwrap();
+                }
+            }
+            let mut at: BTreeMap<Id, Vec3> = standers(&l).into_iter().collect();
+            at.insert(w1(), at1());
+            at.extend(stood(&run.store));
+            run.stop();
+            assert!(over, "{}, {order}: answered within 120 s", l.says);
+            let (_, how, words) = ended(&got);
+            let others: Vec<String> = standers(&l)
+                .iter()
+                .enumerate()
+                .map(|(k, (b, _))| {
+                    let kept = if k < l.private { " (private)" } else { "" };
+                    format!("{}{kept} {}", show(*b), m(apart(at[b], at[&w1()])))
+                })
+                .collect();
+            let answer = how.as_ref().map_or_else(Clone::clone, |()| "done".into());
+            println!(
+                "| {} | {order} | {answer} | {} | {} | {} | {words} |",
+                l.says,
+                m(tick * 50_000),
+                m(apart(at[&w1()], gap)),
+                others.join(", "),
+            );
+            let row = format!("{}, {order}: {answer}: {words}", l.says);
+            assert!(!l.walled || how.is_err(), "through a wall: {row}");
+            assert!(l.walled || !l.stand.is_empty() || how.is_ok(), "{row}");
+        }
     }
 }
