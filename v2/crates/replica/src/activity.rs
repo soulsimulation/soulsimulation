@@ -798,8 +798,12 @@ pub const HOLD_OUT_OF_REACH: &str = "souls:hold-out-of-reach";
 /// The world's word to a member that holds a part that the hold is kept as it stands, and why (0.135 A2, #5378):
 /// `{1: crew, 2: part, 3: why, 4?: the Soul missing, or souls:somebody when a member may not see its body, 5?: the body
 /// it is said to}` (#9552). Said to each member that still holds the part, each in an entry of its own; without 5
-/// nobody holds it, and nobody is told.
+/// nobody holds it, and nobody is told. With [`MEMBER_BACK`] in 3 the Soul in 4 is missing no more.
 pub const HOLD_KEPT: &str = "souls:hold-kept";
+
+/// Why a hold is kept, once the client of the Soul said to be missing from it is back (#9552): that Soul is out of the
+/// crew and holds nothing, its share is kept still, and it may join again.
+pub const MEMBER_BACK: &str = "souls:member-back";
 
 /// Of [`TO_MEMBERS`], the words said to one member at a time (#9552): whom event `name` is for, by its own field, `None`
 /// inside when it names nobody. `None` for a word every member is told.
