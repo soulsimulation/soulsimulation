@@ -44,7 +44,7 @@ export function petal(g: Growth, s: PetalShape, fine: number, along = 14, around
     const angle = mix(rise[k], rise[k + 1], t), o = mix(out[k], out[k + 1], t), h = mix(up[k], up[k + 1], t);
     // the outline: a narrow foot, widest at the belly, a round end drawn out to a small point
     const past = clamp((u - s.belly) / (1 - s.belly)), side = cos(turn * TURN), lid = sin(turn * TURN);
-    let wide = s.width * mix(0.42, 1, smooth(0, s.belly, u)) * Math.sqrt(max(0, 1 - pow(past, mix(2.6, 1.7, s.point))));
+    let wide = s.width * mix(0.42, 1, smooth(0, s.belly, u)) * pow(max(0, 1 - pow(past, mix(2.6, 1.9, s.point))), mix(0.5, 0.78, s.point));
     if (s.bite && side * s.biteSide > 0) wide *= 1 - s.biteDeep * exp(-(((u - s.bite) / 0.075) ** 2)) * smooth(0.15, 0.7, abs(side));
     const across = Math.sign(side) * pow(abs(side), 0.86), edge = abs(across), x = across * wide;
     const body = s.thick * mix(0.85, 1, smooth(0, 0.35, u)) * mix(1, 0.42, past * past) * min(1, (wide / s.width) * 2.2);
@@ -79,7 +79,7 @@ export type RosetteLook = {
   old: number; bitten: number;
   thin: number;
 };
-export const ROSETTE: RosetteLook = { petals: [26, 36], width: 0.3, thick: 0.2, open: 0.16, shut: 1.3, bend: 0.42, cup: 0.55, wave: 0.07, point: 0.9, edge: '#b4566a', under: '#a9a29a', dry: '#8a6a4c', base: '#a5b59a', tip: '#cf7c8a', turned: 0.6, blush: 0.5, old: 0.5, bitten: 0.12, thin: 0.8 };
+export const ROSETTE: RosetteLook = { petals: [26, 36], width: 0.3, thick: 0.2, open: 0.16, shut: 1.2, bend: 0.42, cup: 0.55, wave: 0.07, point: 0.9, edge: '#b4566a', under: '#a9a29a', dry: '#8a6a4c', base: '#a5b59a', tip: '#cf7c8a', turned: 0.6, blush: 0.5, old: 0.22, bitten: 0.12, thin: 0.8 };
 
 /** Petal over petal, each turned by the golden angle: flat and long below, short and shut at the heart. */
 export function rosette(g: Growth, { at, radius, height, outer, inner }: { at: V3; radius: number; height: number; outer: Rgb; inner: Rgb }, k: RosetteLook, d: Dice, fine: number) {
@@ -89,12 +89,12 @@ export function rosette(g: Growth, { at, radius, height, outer, inner }: { at: V
   for (let i = 0; i < n; i++) {
     const c = d.fork(i), t = i / (n - 1), azimuth = turn + i * GOLDEN + c.between(-0.13, 0.13), low = i < n * 0.14;
     const isOld = low && c() < k.old, isBitten = !isOld && t < 0.6 && c() < k.bitten;
-    const long = radius * mix(1, 0.56, pow(t, 1.2)) * c.between(0.9, 1.05) * (isOld ? 0.86 : 1), shut = pow(t, 1.05);
+    const long = radius * mix(1, 0.56, pow(t, 1.2)) * c.between(0.9, 1.05) * (isOld ? 0.74 : 1), shut = pow(t, 1.05);
     const own = blend(lay, inner, clamp(t * 1.1 + c.between(-0.14, 0.14))), colour = blend(own, rose, k.turned * c.between(0.75, 1.15));
     petal(g, {
       from: [at[0] + cos(azimuth) * radius * 0.05 * (1 - t), at[1] + height * mix(0.05, 0.3, t), at[2] + sin(azimuth) * radius * 0.05 * (1 - t)],
       azimuth, rise: mix(k.open + opened, k.shut, shut) + lean * cos(azimuth - leanTo) - (isOld ? 0.16 : 0), bend: k.bend * mix(1, 0.42, t) * c.between(0.75, 1.25) * (isOld ? -0.1 : 1), tip: isOld ? -0.5 : mix(0.3, -0.25, t) + c.between(-0.2, 0.2),
-      length: long, width: long * k.width * broad * mix(1, 1.18, t) * c.between(0.92, 1.08) * (isOld ? 0.72 : 1), thick: long * k.thick * mix(1, 1.25, t) * (isOld ? 0.45 : 1), cup: k.cup * mix(1, 1.5, t) * (isOld ? 2 : 1) * c.between(0.8, 1.2),
+      length: long, width: long * k.width * broad * mix(1, 1.18, t) * c.between(0.92, 1.08) * (isOld ? 0.8 : 1), thick: long * k.thick * mix(1, 1.25, t) * (isOld ? 0.5 : 1), cup: k.cup * mix(1, 1.5, t) * (isOld ? 2 : 1) * c.between(0.8, 1.2),
       belly: 0.58, point: clamp(k.point + c.between(-0.15, 0.15)), wave: k.wave * c.between(0.5, 1.4) * (isOld ? 2 : 1), waves: c.between(1.2, 2.1), swing: c() * TURN,
       bite: isBitten ? c.between(0.55, 0.85) : 0, biteSide: c() < 0.5 ? -1 : 1, biteDeep: c.between(0.35, 0.7),
       foot: isOld ? dry : blend(own, sage, k.turned * 1.4), body: isOld ? blend(dry, colour, 0.2) : colour, edge: isOld ? blend(dry, [0.03, 0.015, 0.01], 0.5) : edge, under: isOld ? dry : blend(under, colour, 0.4),
@@ -147,31 +147,33 @@ const tangent = new THREE.Vector3(), here = new THREE.Vector3(), side = new THRE
 
 /** A tube along the published line that swells, twists, wanders, and goes into the ground with toes. `widths` (0..1 along)
  *  replaces the even radius. An end nearer the ground than its own radius is a foot and is carried on into the earth. */
-export function stem(g: Growth, { path, radius, colour, widths, laid, collar = 0 }: { path: readonly V3[]; radius: number; colour: Rgb; widths?: (y: number) => number; /** Its ends are where they should be: no foot is made. */ laid?: boolean; /** How much it widens at the far end, where it goes into a crown. */ collar?: number }, k: StemLook, d: Dice, fine: number, phase: number) {
+export function stem(g: Growth, { path, radius, colour, widths, laid, collar = 0, born = 1 }: { path: readonly V3[]; radius: number; colour: Rgb; widths?: (y: number) => number; /** Its ends are where they should be: no foot is made. */ laid?: boolean; /** How much it widens at the far end, where it goes into a crown. */ collar?: number; /** Its width where it starts, times its own: a branch starts slim inside its stem, a root broad. */ born?: number }, k: StemLook, d: Dice, fine: number, phase: number) {
   const line = path.map(([x, y, z]) => new THREE.Vector3(x, y, z)), low = rgb(k.low), furrow = blend(rgb(k.furrow), colour, 0.6), last = line.length - 1;
   const near = (p: THREE.Vector3) => p.y < radius * 1.3 + 0.08, footed = !laid && near(line[0]), ends = !laid && near(line[last]);
   const bury = (end: number, next: number, sign: number) => { const p = line[end], q = line[next]; here.subVectors(p, q).setY(0); if (here.length() > 1e-6) here.normalize(); return p.clone().addScaledVector(here, radius * 0.7).setY(-radius * 1.5 * sign); };
   if (footed && !widths) line.unshift(bury(0, 1, 1));
   if (ends) line.push(bury(line.length - 1, line.length - 2, 1));
   const curve = new THREE.CatmullRomCurve3(line), long = curve.getLength(), ribTurn = d() * TURN, twist = k.twist * d.between(0.5, 1.5) * (d() < 0.5 ? -1 : 1), knotAt = d() * TURN, toeTurn = d() * TURN, lumpAt = d() * TURN, lumps = d.between(0.75, 1.3), lobes = d.fork('toes'), toes = max(2, k.toes + round(lobes.between(-1, 1)));
-  const rows = max(5, round((laid ? Math.min(32, (long / radius) * 0.9 + 8) : Math.min(76, (long / radius) * 1.2 + (footed ? 14 : 8))) * fine)), around = cuts(laid ? 16 : footed && radius > 0.1 ? 40 : 24, fine, radius > 0.2 ? 12 : 6);
+  const tip = 4, rows = max(9, round((laid ? Math.min(32, (long / radius) * 0.9 + 8) : Math.min(76, (long / radius) * 1.2 + (footed ? 14 : 8))) * fine)), around = cuts(laid ? 16 : footed && radius > 0.1 ? 40 : 24, fine, radius > 0.2 ? 12 : 6);
   const cells = clamp(4 * round(TURN * radius * 4), 8, 252);   // about 16 a metre
   let row = -1, r = radius, run = 0, h = 0, cap = 1, wide = 1;
   over.set(1, 0, 0.0001);
   // rows stand closer together at the foot, where the shape changes most
   const crowd = footed ? 1.6 : 1;
   g.grid(rows, around, true, SKIN.stem, phase, (at, v, p) => {
-    const u = at >= 1 ? 1 : min(pow(at, crowd), 1 - 0.25 * min(0.1, radius / long));
+    // the last rows round the end off
+    const n = round(at * rows), q = max(0, n - rows + tip) / tip, tail = min(0.12, (1.3 * radius * (widths ? 1 : k.taper)) / long), u = q > 0 ? 1 - tail + tail * sin((q * PI) / 2) : pow(n / (rows - tip), crowd) * (1 - tail);
     if (v === 0) {
       row++;
       curve.getPoint(u, here); curve.getTangent(u, tangent).normalize();
       // carried along the line without turning
       over.addScaledVector(tangent, -over.dot(tangent)); if (over.lengthSq() < 1e-8) over.set(0, 0, 1).addScaledVector(tangent, -tangent.z); over.normalize(); side.crossVectors(over, tangent);
       run = u * long; h = here.y;
-      cap = row === rows ? 0 : row === rows - 1 && !widths ? 0.86 : 1;
+      cap = q >= 1 ? 0 : cos((q * PI) / 2);
       const down = footed && ends ? 0 : 1;
-      r = widths ? widths(h) : radius * mix(1.04, k.taper, smooth(0.1, 1, u)) * (1 + k.knots * pow(0.5 + 0.5 * sin((run / (radius * k.knotEvery)) * TURN + knotAt), 6))
+      r = widths ? widths(h) * mix(1, 0.6, smooth(0.6, 1, u)) : radius * mix(1.04, k.taper, smooth(0.1, 1, u)) * (1 + k.knots * pow(0.5 + 0.5 * sin((run / (radius * k.knotEvery)) * TURN + knotAt), 6))
         * (1 + k.uneven * (sin((run / radius) * 0.31 * lumps + lumpAt) * 0.6 + sin((run / radius) * 0.83 * lumps + 2 * lumpAt) * 0.4)) * (1 + collar * smooth(1 - (3 * radius) / long, 1, u));
+      r *= mix(born, 1, smooth(0, 0.22, u));
       wide = footed || widths ? k.foot * exp(-pow(max(0, h) / (k.footHigh * radius), 1.3)) : 0;
       if (ends && !widths) r *= mix(1, 0.34, pow(u, 1.5)) * down + (1 - down);
     }
@@ -203,10 +205,10 @@ export function leaf(g: Growth, s: LeafShape, fine: number) {
   rise[0] = s.rise; out[0] = up[0] = 0;
   for (let i = 1; i <= STEPS; i++) { const u = i / STEPS; rise[i] = s.rise - s.droop * pow(u, 1.5); const a = (rise[i] + rise[i - 1]) / 2; out[i] = out[i - 1] + (s.length / STEPS) * cos(a); up[i] = up[i - 1] + (s.length / STEPS) * sin(a); }
   g.grid(cuts(s.length > 1.1 ? 30 : 22, fine, 6), cuts(s.length > 1.1 ? 20 : 16, fine, 6), true, SKIN.leaf, s.phase, (row, turn, p) => {
-    const u = row, f = min(STEPS - 1e-4, u * STEPS), k = f | 0, t = f - k, angle = mix(rise[k], rise[k + 1], t), o = mix(out[k], out[k + 1], t), h = mix(up[k], up[k + 1], t);
+    const u = 1 - pow(1 - row, 1.35), f = min(STEPS - 1e-4, u * STEPS), k = f | 0, t = f - k, angle = mix(rise[k], rise[k + 1], t), o = mix(out[k], out[k + 1], t), h = mix(up[k], up[k + 1], t);
     const c = cos(turn * TURN), lid = sin(turn * TURN), across = Math.sign(c) * pow(abs(c), 0.8), edge = abs(across), hand = across < 0 ? -1 : 1;
     // the outline: a stalk, broadest before the middle, a long point; the two sides are not the same
-    const blade = smooth(0.05, 0.2, u), body = pow(sin(PI * pow(clamp((u - 0.04) / 0.96), 0.72)), 0.7) * (1 + 0.05 * sin(u * 6 + s.swing * 2 + hand));
+    const blade = smooth(0.05, 0.2, u), body = pow(sin(PI * pow(clamp((u - 0.04) / 0.96), 0.72)), mix(0.7, 1.2, smooth(0.45, 0.95, u))) * (1 + 0.05 * sin(u * 6 + s.swing * 2 + hand));
     let wide = max(s.width * 0.055 * (1 - u), s.width * body * blade);
     for (const [at, side, deep] of s.splits) if (side === hand) wide *= 1 - deep * exp(-(((u - at) / 0.055) ** 2)) * smooth(0.25, 0.8, edge);
     const x = across * wide, rib = exp(-((across / 0.1) ** 2)), wavy = s.wave * s.width * pow(edge, 2.4) * blade * sin(s.waves * TURN * u + s.swing + hand * 1.3) * (1 - 0.6 * pow(u, 4));

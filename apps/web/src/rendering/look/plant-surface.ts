@@ -101,9 +101,9 @@ diffuseColor.a = opacity;
 		plantRound = cells * 0.5; float ring = smoothstep( 0.9, 1.0, sin( at.x * 13.0 + 9.0 * plantNoise( vec2( at.x * 1.1, 2.0 ) ) + 1.6 * plantNoise( at * vec2( 1.0, 8.0 ) ) ) ) * plantShow( 0.05, pixel ) * smoothstep( 0.4, 0.7, plantNoise( at * vec2( 1.7, 8.0 ) + vec2( 5.0, 0.0 ) ) );
 		plantRound = cells * 3.0; vec2 pores = show > 0.0 ? plantCells( at * vec2( 26.0, 48.0 ) ) : vec2( 0.5 );
 		plantRound = cells; float pore = smoothstep( 0.17, 0.07, pores.x ) * show * smoothstep( 0.5, 0.7, plantNoise( at * vec2( 5.0, 16.0 ) + vec2( 3.0, 0.0 ) ) );
-		plantHigh = 0.007 * ( strand - 0.5 ) * show + 0.0024 * ( strands - 0.5 ) * fine + 0.003 * ring + 0.002 * pore;
+		plantHigh = 0.007 * ( strand - 0.5 ) * show + 0.0024 * ( strands - 0.5 ) * fine + 0.003 * ring + 0.0008 * pore;
 		diffuseColor.rgb *= mix( 1.0, mix( 0.7, 1.22, 0.6 * strand + 0.4 * strands ), show ) * mix( 0.84, 1.14, blot ) * ( 1.0 - 0.12 * ring );
-		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 1.35 + 0.03, 0.5 * pore );
+		diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 1.35 + 0.03, 0.28 * pore );
 		// bark that has come in patches, thicker low down, and flakes; above it a down that catches light at the edge
 		if ( cells > 0.0 ) {
 			plantRound = cells * 0.5; float bark = plantNoise( vec2( at.x * 1.6 + vGrain.w * 53.0, at.y * 8.0 ) );
