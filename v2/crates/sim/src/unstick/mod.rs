@@ -1965,6 +1965,60 @@ impl Ladder {
         }
         // The next tick's step of each still body being stepped aside, those begun this tick too (#6178).
         self.guard_steps(runner, town);
+        if std::env::var_os("TRIAL").is_some() {
+            for (&who, c) in &self.clocks {
+                if runner.now % 1_000_000 != 0 {
+                    continue;
+                }
+                let Some(body) = runner.controller.body(who) else {
+                    continue;
+                };
+                let (node, p) = (node_of(body), body.pose.position);
+                let line = town.next_corner_toward(who);
+                let end = self.leg(who).map(|(_, l)| [l.to.x, l.to.z]);
+                let aim = line
+                    .filter(|&(n, _, to)| n == node && to == end)
+                    .map(|(_, a, _)| a)
+                    .or(c.aim);
+                let by = aim.map(|a| {
+                    crate::walk::stall::closers(&runner.controller, who, node, [p.x, p.z], a)
+                });
+                let ends = |to: Vec3| {
+                    let s = town.surfaces.get(&node)?;
+                    let v = replica::pose::ControllerInput {
+                        velocity: Vec3::new(to.x - p.x, 0, to.z - p.z),
+                        mode: replica::pose::Mode::Surface,
+                    };
+                    let b = crate::controller::Controller::probe(s, body, v, 1_000_000, 0).ok()?;
+                    Some(dist([b.pose.position.x, b.pose.position.z], [to.x, to.z]))
+                };
+                println!(
+                    "TRIAL {} s {who:?}: idle {} rung {} waits {:?} carried {:?} at [{}, {}] line {line:?} end {end:?} kept {:?} straight {:?} off {:?} by {:?}",
+                    runner.now / 1_000_000,
+                    c.idle / 1000,
+                    c.rung,
+                    waiting(runner.fields.get(&who)),
+                    runner.controller.carrying(who),
+                    p.x,
+                    p.z,
+                    c.aim,
+                    aim.map(|a| town.walks_straight(body, Vec3::new(a[0], p.y, a[1]))),
+                    aim.map(|a| ends(Vec3::new(a[0], p.y, a[1]))),
+                    by.map(|by| by
+                        .into_iter()
+                        .map(|(id, d, still)| (
+                            id,
+                            d,
+                            still,
+                            runner
+                                .controller
+                                .body(id)
+                                .map(|b| ends(b.pose.position))
+                        ))
+                        .collect::<Vec<_>>()),
+                );
+            }
+        }
     }
 
     /// The make-way for a walk the ladder does not keep (a form's walk: the walk inside a sit, a use, a step up, #6188):
