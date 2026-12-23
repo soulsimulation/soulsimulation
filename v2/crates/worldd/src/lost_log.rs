@@ -108,7 +108,10 @@ pub fn open(
     if !behind {
         return was;
     }
+    // What was found the first time, where that start was stopped before its end: the cut may be the new one already.
+    let known = Missing::read(dir).filter(|m| m.to == record);
     let from = match bare {
+        _ if known.is_some() => known.and_then(|m| m.from),
         true => Some(read_cut(&path).ok().flatten().map_or(0, |c| c.at.record)),
         false => sim::log::look(&path)
             .ok()

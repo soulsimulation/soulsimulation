@@ -134,6 +134,13 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   this rule that starts between the set-aside and the first generation refuses as it refused the stream (it finds
   the store's copy of the chain, or a pointer and no chain: `stream-recovery-missing`); after it, it finds an
   ordinary chain.
+- **A log that ends before its checkpoint** (#9916): deleted, emptied, copied by hand, or a disk that lied. The world
+  starts from its newest checkpoint. The journal says once `worldd: the log ends at record <n>, and the newest
+  checkpoint holds the records before <m>: …`, and `health.json` has `"log_missing":{"from":…,"to":…,"at_ms":…}` from
+  then on (the record is `<world>/log.missing`). What those records did is in the checkpoint; what was done after it is
+  lost, and how much that was is not known. The log as it was found is kept as `<world>/log.lost-<n>`
+  (its cut beside it, `.cut`); remove it by hand once it has been looked at. A world with a store is not started: see
+  `log-behind-checkpoint` below.
 - **A public stream behind the world.** The stream writes each half second of the world as a part on its own thread:
   the part's files (its recovery objects, the chain's head, the part and its words, the pointer) are written, synced
   together with one wait on the disk, then named, each after the files it names (until late November 2026, four waits
@@ -380,6 +387,7 @@ make until it is reseeded, and those with no definition here. A start that refus
 |---|---|
 | `header-missing` | no `header` file, and the log names another header than this build's: restore the folder's `header` and `header.kinds` from its backup, or reseed the world |
 | `header-mismatch` | the `header` file is not the header the log names: restore it from the backup (never hand-edit it), or reseed |
+| `log-behind-checkpoint` | the log lost records its newest checkpoint holds, and the world has a store, which may hold them and later ones (#9916). Nothing was changed: restore the world from its store ([restore.md](restore.md), "A placed world") |
 | `world-identity-mismatch` | the `header` (or the folder) is another world's: the folder holds files of two worlds; restore it from this world's backup |
 
 ## The runs (O1's proof)

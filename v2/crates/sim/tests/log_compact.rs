@@ -206,6 +206,11 @@ fn i9916_a_log_begun_at_a_checkpoints_record_keeps_the_old_one_and_takes_what_co
             if !new_cut {
                 std::fs::copy(cut_path(&kept), cut_path(&path)).unwrap();
             }
+            let store = FileStore::open(&path).unwrap();
+            let (log, found) = Log::open_at(store, 1, Some(place)).unwrap();
+            drop(log);
+            let short = found.first + (found.records.len() as u64) < 40;
+            assert!(short || old.len() < found.end, "found short again");
             begun();
         }
         for n in [0, 3] {
