@@ -18,6 +18,9 @@ const BACK_MOST: i64 = 8_000_000;
 /// How many walks of one way back a crew is led on before it is given up: each pose of a way found is one, and a walk
 /// held up is led again.
 const BACK_LEADS: u32 = 16;
+/// How long a crew is on its way back before it is given up, µs of the world's time: many times what its longest way
+/// takes at a carry's pace, its turns counted.
+const BACK_LONGEST: Micros = 120_000_000;
 
 /// A crew's way back to where its load last lay, for a leave that waits on a load with no rest where the crew stands:
 /// where its front and back stand there (µm, its floor's frame) and the load's heading, checked before the first step.
@@ -26,7 +29,11 @@ struct Return {
     front: Vec3,
     back: Vec3,
     face: Quat,
+    /// Since when it has been led, and how many different walks.
+    since: Micros,
     leads: u32,
+    /// The walk its front is on: sent again each pass while it lasts, as a build's place walks are.
+    going: Option<(Vec3, Quat)>,
     /// Given up: the place is not what it was checked to be, no way was found, or the load could not rest there
     /// either. The crew holds, as with no such place.
     over: bool,
@@ -509,7 +516,7 @@ impl Engine {
         let mut tried =
             (resting && !on_its_way).then(|| self.start_departure(t, b, crew, now, busy));
         let mut walk = None;
-        if resting && (on_its_way || matches!(tried, Some(Err(_)))) {
+        if on_its_way || matches!(tried, Some(Err(_))) {
             let why = match self.walk_back(t, b, crew, now, busy) {
                 Back::Hold => None,
                 Back::Looking | Back::Turning => Some(looking()),
@@ -523,9 +530,9 @@ impl Engine {
                 self.collect(None);
                 return walk;
             }
-            // No place to carry it back to: as with none, the rest where it stands is what is said.
+            // Given up on its way: the rest where it stands is asked again from the next pass on, as with no place.
             if on_its_way {
-                tried = Some(Err(blocked()));
+                tried = None;
             }
         }
         let began = tried.is_some();
@@ -644,7 +651,9 @@ impl Engine {
             front: front_there,
             back: back_there,
             face: sim::activity::carry::yaw_toward([d.x, d.z]).ok()?,
+            since: now,
             leads: 0,
+            going: None,
             over: false,
         })
     }
@@ -676,7 +685,7 @@ impl Engine {
         let Some(d) = self.bound_crew(t, k) else {
             return Back::Hold;
         };
-        // Standing still, each of them: a crew on its walk is left to it.
+        // Standing still, each of them: a crew on a walk is left to it, and its walk back is the same one, sent again.
         if d.crew.iter().any(|m| {
             busy(crew, m.body)
                 || b.asking(m.body)
@@ -684,7 +693,13 @@ impl Engine {
                 || c.carried(m.body)
                 || c.body(m.body).is_none_or(|v| v.linear != Vec3::ZERO)
         }) {
-            return Back::Looking;
+            let on = self.departures.returning.get(&crew).and_then(|r| r.going);
+            return match (on, by_holders(t, crew, &d.crew).first()) {
+                (Some((point, face)), Some(f)) => {
+                    Back::Go((crew, f.body, f.soul, ground, point, face), f.intent)
+                }
+                _ => Back::Looking,
+            };
         }
         if !self.departures.returning.contains_key(&crew) {
             let Some(r) = self.place_back(t, b, crew, now) else {
@@ -697,14 +712,20 @@ impl Engine {
             return Back::Hold;
         };
         let r = &self.departures.returning[&crew];
-        let (to, back_to, face, leads) = (r.front, r.back, r.face, r.leads);
+        let (to, back_to, face) = (r.front, r.back, r.face);
+        // Never from farther than the place was checked from: a crew that has since been walked elsewhere is not led.
+        let late = r.leads >= BACK_LEADS
+            || now.saturating_sub(r.since) > BACK_LONGEST
+            || apart(front, to) > (apart(front, back) + BACK_MORE).min(BACK_MOST);
+        // There, and still no rest: nothing more is tried.
+        let there = self.back_there(t, c, crew, r);
         let give_up = |e: &mut Self| {
             if let Some(r) = e.departures.returning.get_mut(&crew) {
                 r.over = true;
             }
             Back::Hold
         };
-        if leads >= BACK_LEADS {
+        if late || there {
             return give_up(self);
         }
         // Where it would rest there, judged off the clock before the first step and again before each walk on.
@@ -766,7 +787,10 @@ impl Engine {
             Next::Go(point, face) => (point, face),
         };
         if let Some(r) = self.departures.returning.get_mut(&crew) {
-            r.leads += 1;
+            if r.going != Some((point, face)) {
+                r.leads += 1;
+            }
+            r.going = Some((point, face));
         }
         Back::Go((crew, f.body, f.soul, ground, point, face), f.intent)
     }
