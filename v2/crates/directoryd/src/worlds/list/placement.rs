@@ -194,7 +194,10 @@ mod tests {
         for bad in [json!({"release": "0.198.0"}), json!({"build": "1220ab"})] {
             assert_eq!(of(bad.clone()), Err("build-invalid"), "{bad}");
         }
-        assert_eq!(configured(b"{").err().map(|e| e.name), Some("build-invalid"));
+        assert_eq!(
+            configured(b"{").err().map(|e| e.name),
+            Some("build-invalid")
+        );
     }
 
     #[test]

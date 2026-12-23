@@ -184,11 +184,7 @@ fn a_template_is_read_with_its_files_hash() {
     std::fs::create_dir_all(&dir).expect("a folder");
     let zone = Id::new(Scope([7; 16]), 1).expect("an id");
     let bytes = replica::encode::encode(&Value::Map(
-        [
-            (2, Value::Bytes(vec![7; 16])),
-            (3, zone.to_value()),
-        ]
-        .into(),
+        [(2, Value::Bytes(vec![7; 16])), (3, zone.to_value())].into(),
     ))
     .expect("a manifest");
     std::fs::write(dir.join("template"), &bytes).expect("written");
