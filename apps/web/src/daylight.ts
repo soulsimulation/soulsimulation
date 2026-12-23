@@ -26,6 +26,12 @@ export class Daylight {
   private nightLighting=false;
   private readonly edenDaylight=createEdenDaylight();
   private daylightFactor:number|null=null;
+  private lookScale={sun:1,hemi:1,fill:1};
+  /** The look record's multipliers on the three lights (rendering/look/groups/light.ts); 1 is the page's own light. */
+  setLookScale(sun:number,hemi:number,fill:number){
+    const k=this.lookScale;if(k.sun===sun&&k.hemi===hemi&&k.fill===fill)return;
+    this.lookScale={sun,hemi,fill};this.key='';this.update(this.datetime);
+  }
   /** 0 at night .. 1 in full day; null before the first clock. */
   get daylight(){return this.daylightFactor;}
   /** With lamp/window light pools active, night drops to dim moonlight away from lights. */
@@ -43,12 +49,12 @@ export class Daylight {
     const d=this.daylightFactor;
     if(this.nightLighting){
       // Same daytime fill; at night a dim blue moon instead of a bright observer fill.
-      this.hemi.intensity=.3+((this.commonsReadability?1.70:1.70)-.3)*d;
-      this.fill.intensity=.18*(1-d)+.2*d;
+      this.hemi.intensity=(.3+((this.commonsReadability?1.70:1.70)-.3)*d)*this.lookScale.hemi;
+      this.fill.intensity=(.18*(1-d)+.2*d)*this.lookScale.fill;
       return;
     }
-    this.hemi.intensity=(this.commonsReadability?1.20:.75)+(this.commonsReadability ? .50 : .95)*d;
-    this.fill.intensity=.2+(this.commonsReadability ? .7 : .45)*(1-d);
+    this.hemi.intensity=((this.commonsReadability?1.20:.75)+(this.commonsReadability ? .50 : .95)*d)*this.lookScale.hemi;
+    this.fill.intensity=(.2+(this.commonsReadability ? .7 : .45)*(1-d))*this.lookScale.fill;
   }
   /** Sun elevation in degrees at the last update (null before the first). */
   elevation: number | null = null;
@@ -131,8 +137,8 @@ export class Daylight {
     if (!datetime) { // no clock yet: a soft midday so the camp reads
       this.daylightFactor=null;
       this.sun.position.copy(this.sun.target.position).add(new THREE.Vector3(20, 35, 15));
-      this.sun.intensity = 2; this.hemi.intensity = 1.6; this.hemi.color.set(0xffffff); this.sun.color.copy(SUN_WHITE);
-      this.fill.intensity = 0.2;
+      this.sun.intensity = 2 * this.lookScale.sun; this.hemi.intensity = 1.6 * this.lookScale.hemi; this.hemi.color.set(0xffffff); this.sun.color.copy(SUN_WHITE);
+      this.fill.intensity = 0.2 * this.lookScale.fill;
       (this.scene.background as THREE.Color).copy(DAY_SKY);
       this.elevation = null;
       return;
@@ -145,7 +151,7 @@ export class Daylight {
     const dir = new THREE.Vector3(...pos.direction);
     if (dir.y < 0.05) dir.y = 0.05; // below the horizon: keep the shadow camera sane; intensity goes to ~0 anyway
     this.sun.position.copy(this.sun.target.position).addScaledVector(dir.normalize(), 80);
-    this.sun.intensity = 2.6 * f.daylight;
+    this.sun.intensity = 2.6 * f.daylight * this.lookScale.sun;
     this.sun.color.copy(SUN_WHITE).lerp(SUN_WARM, f.warmth * 0.7);
     // night stays readable: a moonlit fill rather than black
     this.observerFill();

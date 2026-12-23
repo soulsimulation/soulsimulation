@@ -121,5 +121,5 @@ test('#8802: the kinds still without crew grips are exactly those listed, and on
   }
   const listed = JSON.parse(readFileSync(root + 'content/kinds/seating/bench.json', 'utf8'));
   listed.kind = C.NO_CREW_GRIPS[0];
-  assert.deepEqual(C.checkText(JSON.stringify(listed)).findings.map(f => f.rule), ['crew']);
+  assert.deepEqual(C.checkText(JSON.stringify(listed)).findings.map(f => f.rule).filter(r => r !== 'slot-order'), ['crew'], 'under a listed name (whose slots it lacks, #9497)');
 });
