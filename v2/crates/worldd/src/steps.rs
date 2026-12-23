@@ -5399,9 +5399,10 @@ impl Engine {
         Ok(())
     }
 
-    /// Says on crew `activity` why kept leave `intent`'s step waits (`souls:member-waiting`), once per reason, into
-    /// the activities' stream; `why` None, after a reason was said, says it waits no more (an empty reason). Its
-    /// members are told it, as every one of them may read it ([`Engine::leave_told`]).
+    /// Says on crew `activity` why kept leave `intent`'s step waits (`souls:member-waiting`), once per reason and what
+    /// is in the way, into the activities' stream ([`Engine::leaves_to_tell`]: whose leaves it is said of, and when
+    /// again); `why` None, after a reason was said, says that this leave waits no more (an empty reason). Its members
+    /// are told it, as every one of them may read it ([`Engine::wait_told`]).
     pub(super) fn say_leave_wait(
         &mut self,
         tree: &mut Tree,
@@ -5410,31 +5411,20 @@ impl Engine {
         why: Option<&Refusal>,
         now: Micros,
     ) {
-        // Whose leaves wait for it (#9545): its own, and those of its crew nothing was said of by themselves (one leave
-        // of a crew is tried at a time). One asked since is told too.
-        let told = self.said_by_others(intent);
-        let mut leaving: BTreeSet<Id> = self
-            .leavers(tree, activity)
-            .into_iter()
-            .filter(|(id, body)| *id == intent || !told.contains(body))
-            .map(|(_, body)| body)
-            .collect();
-        let told = match (why, self.leave_said.get(&intent)) {
-            (None, None) => return,
-            (Some(r), Some(s)) if s.name == r.name && leaving.is_subset(&s.bodies) => return,
-            (Some(r), _) => {
-                let said = wait_told::LeaveSaid {
-                    crew: activity,
-                    name: r.name,
-                    bodies: leaving.clone(),
+        let (told, leaving) = match why {
+            Some(r) => {
+                let tested = self.leave_tested(tree, activity, r);
+                let of = (activity, intent);
+                let Some(leaving) = self.leaves_to_tell(tree, of, (r.name, tested), now) else {
+                    return;
                 };
-                self.leave_said.insert(intent, said);
-                self.leave_told(tree, activity, r)
+                (self.wait_told(tree, activity, r, tested), leaving)
             }
-            (None, Some(s)) => {
-                leaving = s.bodies.difference(&told).copied().collect();
-                self.leave_said.remove(&intent);
-                wait_told::Told::over()
+            None => {
+                let Some(leaving) = self.leave_goes_on(tree, activity, intent) else {
+                    return;
+                };
+                (wait_told::Told::over(), leaving)
             }
         };
         if let Err(r) = self.say_wait(tree, activity, now, &told, &leaving, (false, None)) {
