@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { folder } from './probe-edits.stand-in.mjs';
-import { editLoop, failureCodes, notMeasured, seatMissing } from './probe-edits.mjs';
+import { ROUND, editLoop, failureCodes, notMeasured, seatMissing } from './probe-edits.mjs';
 
 /** Runs the loop for `edits` names. */
 async function loop(f, edits = 4, more = {}) {
@@ -59,4 +59,23 @@ test('a client that crashes is unclean; a folder with no seat, or none at all, s
   assert.equal(none.calls, 0);
   assert.equal(notMeasured(none, 0), "no creator's seat: the test person owns no world named release-look");
   assert.match(seatMissing(join(f.dir, 'nowhere')), /holds no paired client/);
+});
+
+test('a release waited for longer than there are spots: each round read back and taken away, none refused for the probe\'s own', async () => {
+  // the client's answers in this process: some 400 calls
+  const things = new Map(), words = []; let next = 1, most = 0;
+  const f = folder(), file = join(f.dir, 'export.json');
+  const god = async ([verb, ...a]) => {
+    words.push(verb); let answer = { ok: true };
+    if (verb === 'describe') answer = { ok: true, nodes: [{ id: 'g', kind: 'souls:ground@1' }] };
+    if (verb === 'place') { const at = a[a.indexOf('--at') + 1]; if ([...things.values()].some((t) => t.at === at)) answer = { ok: false, code: 'edit.overlaps-thing' }; else { const id = `b${next++}`; things.set(id, { at, name: a.at(-1) }); answer = { ok: true, names: { 1: id } }; } most = Math.max(most, things.size); }
+    if (verb === 'export') writeFileSync(file, JSON.stringify({ nodes: [...things].map(([id]) => ({ id, fields: { 4: { map: [[21, { id }]] } } })), words: Object.fromEntries([...things].map(([id, t]) => [id, t.name])) }));
+    if (verb === 'batch') for (const o of JSON.parse(a[0])) things.delete(o.node);
+    return { code: 0, ms: 1, answer, out: '' };
+  };
+  try {
+    const c = await loop(f, 2 * ROUND + 10, { god });
+    assert.deepEqual([c.placed.length, c.failures.length, c.lost, c.duplicates, c.inWorld, c.cleanup.left], [2 * ROUND + 10, 0, [], [], 2 * ROUND + 10, 0]);
+    assert.equal(most, ROUND); assert.equal(things.size, 0);
+  } finally { f.done(); }
 });
