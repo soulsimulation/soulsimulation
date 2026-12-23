@@ -245,6 +245,10 @@ impl<R: Reach> Reach for SeatReach<'_, R> {
     ) -> Option<crate::moves::NoStand> {
         self.inner.no_stand(body, target, point, reach)
     }
+
+    fn on_plan(&self, body: Id, floor: Id, at: Vec3) -> Option<[i64; 2]> {
+        self.inner.on_plan(body, floor, at)
+    }
 }
 
 /// [`SeatReach`] for `body` and the seat `place` of `slots`, over `inner`.
@@ -3830,7 +3834,16 @@ impl Forms {
                         self.still_way.insert(run, (end, by));
                         self.seat_way.insert(run, (node, slot, lie, stand));
                     }
-                    Some(Err(r)) => self.refused(w, run, r, now),
+                    // #8746: a sit out of reach names the body in its way, so the hiding rule is asked of it too.
+                    Some(Err(r)) => {
+                        if r.name == "out-of-reach"
+                            && let Some((by, _)) =
+                                places.slots.way_body(w.controller, body, node, slot)
+                        {
+                            self.way_named.insert(run, by);
+                        }
+                        self.refused(w, run, r, now);
+                    }
                     None => self.wake(w, run, Woke::Moved(name("place-unknown")), now),
                 }
             }

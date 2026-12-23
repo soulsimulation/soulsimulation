@@ -31,14 +31,27 @@ fn i7192_a_jump_while_flopped_on_the_sofa_is_refused_with_what_holds_the_body() 
     let jump = a.act("test:jump", Some(w1()), BTreeMap::new());
     let detail = a.detail();
     println!("#7192 jump: {jump:?} {detail:?}");
+    // #8122: the refusal's own next step, taken, makes the act possible.
+    let rise = a.act("test:rise", None, BTreeMap::new());
+    let again = a.act("test:jump", Some(w1()), BTreeMap::new());
+    println!(
+        "#8122 rise: {rise:?}, jump again: {again:?} {:?}",
+        a.detail()
+    );
     // #7193: a sit with its seat left out is the seat the Soul holds, done where it is.
     let here = a.act("test:sit", Some(sofa()), BTreeMap::new());
     println!("#7193 sit where it sits: {here:?}");
     run.stop();
     assert_eq!(jump, Err("resource-held".to_owned()));
     let d = detail.expect("the refusal says what holds the body");
-    assert!(d.contains("held by"), "names the hold: {d}");
-    assert!(d.contains("try "), "says what would work: {d}");
+    let seat = replica::world_model::show(sofa());
+    assert_eq!(
+        d,
+        format!("you are sitting in {seat}, which holds your legs; next: rise, then ask again"),
+        "names the seat and the way out, and no resource or instance of the body's claims"
+    );
+    rise.expect("the rise it names is done");
+    again.expect("and the jump, asked again, is done");
     assert!(
         here.is_ok(),
         "a sit into the seat it holds is done where it is: {here:?}"
@@ -65,7 +78,7 @@ fn i7272_a_sit_asked_lying_on_the_sofa_is_not_answered_done_lying() {
     );
     let d = detail.expect("the refusal says what holds the body");
     assert!(
-        d.contains("held by") && d.contains("try "),
+        d.contains("you are lying in") && d.contains("next: rise, then ask again"),
         "names the hold and what would work: {d}"
     );
 }
@@ -120,4 +133,41 @@ fn i7265_a_sit_naming_the_other_seat_while_flopped_moves_over_to_it() {
     assert_eq!(flopped.0, Some(sofa()));
     assert_eq!(sat.0, Some(sofa()), "still on the sofa: it never stood up");
     assert_ne!(sat.1, flopped.1, "in its other seat");
+}
+
+/// #8122: the Soul client finds a refusal's next step in these exact words of the world's (soulsimulation/soul:
+/// `src/daemon/ops-inspect.mjs` `suggestionFor`, `src/daemon/refusal.mjs` `fullHandsTry` and `selectedTry`). Whoever
+/// rewords one changes the client's reader with it, or the client quietly goes back to offering another act of the
+/// thing. Held against the source that writes them, so a rewording fails here by name.
+#[test]
+fn i8122_the_words_the_client_reads_a_next_step_from() {
+    let read = [
+        // any refusal: the step after "; next: " is given as the try
+        (
+            "the words' own next step",
+            include_str!("../../src/needs.rs"),
+            "; next: ",
+        ),
+        // full hands: the set-down of what is held, then the act again
+        (
+            "full hands",
+            include_str!("../../src/needs.rs"),
+            "\"put down what you hold\"",
+        ),
+        // seated: the rise, then the act again, also for an act of the thing sat in
+        (
+            "held by a seat",
+            include_str!("../../src/answers.rs"),
+            "; next: rise, then ask again",
+        ),
+        // none of the kind anywhere: no find is offered
+        (
+            "none anywhere",
+            include_str!("../../src/acts.rs"),
+            " is out anywhere in this world now",
+        ),
+    ];
+    for (what, source, words) in read {
+        assert!(source.contains(words), "{what}: the client reads {words:?}");
+    }
 }
