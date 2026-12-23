@@ -785,6 +785,20 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
         t.state_hashes_whole().unwrap(),
         replay.tree().state_hashes_whole().unwrap()
     );
+    let labels: BTreeMap<Id, String> = inverse
+        .iter()
+        .map(|(id, k)| (*id, slots[*k as usize - 1].0.clone()))
+        .collect();
+    let bodies: Vec<Id> = ms.iter().map(|m| m.body).collect();
+    pass(&w, Duration::from_secs(12));
+    super::crew_trace::print(&w, &format!("{tag}-stay"), &labels, &bodies, point(0, 0));
+    for h in &mut hands {
+        let got = h.act("activity:leave", parent, BTreeMap::new());
+        println!("CREW {tag} leave answered {} {}", got.kind, got.reason);
+        pass(&w, Duration::from_secs(1));
+    }
+    pass(&w, Duration::from_secs(10));
+    super::crew_trace::print(&w, &format!("{tag}-left"), &labels, &bodies, point(0, 0));
 }
 
 fn check_handoff(
