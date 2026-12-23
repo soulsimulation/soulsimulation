@@ -99,7 +99,8 @@ const SHORT_MM: i64 = 700;
 /// The carried crate is 600 mm high, held at its middle 1,050 mm above
 /// the floor. Only the third walker is shorter than the 750 mm underside.
 /// A set-down would still bury this body. Use the ordinary body catalogue.
-fn short_walker(w: &Seeded) {
+/// `which` are the Souls so built, the first is 0.
+fn short_walkers(w: &Seeded, which: &[usize]) {
     let bodies = format!(
         r#"{{"format":"souls/bodies/1","bodies":[{{"preset":"short","hash":"{}","size":"standard","height":{SHORT_MM},"hover":0}}]}}"#,
         "31".repeat(32)
@@ -113,11 +114,13 @@ fn short_walker(w: &Seeded) {
     let (_, json::Value::Arr(rows)) = top.iter_mut().find(|(k, _)| k == "souls").unwrap() else {
         panic!("souls")
     };
-    let json::Value::Arr(third) = &mut rows[2] else {
-        panic!("third walker")
-    };
-    assert_eq!(third.len(), 3);
-    third.push(json::Value::s("short"));
+    for k in which {
+        let json::Value::Arr(row) = &mut rows[*k] else {
+            panic!("walker {k}")
+        };
+        assert_eq!(row.len(), 3);
+        row.push(json::Value::s("short"));
+    }
     std::fs::write(file, meta.to_json()).unwrap();
 }
 
@@ -155,6 +158,18 @@ impl Case {
         short: bool,
         options: &[&str],
     ) -> Self {
+        let which: &[usize] = if short { &[2] } else { &[] };
+        Self::setup_souls(tag, more, 3, which, options)
+    }
+
+    /// [`Case::setup_options`] with `souls` Souls, those in `short` built low ([`short_walkers`]).
+    fn setup_souls(
+        tag: &str,
+        more: impl FnOnce(&Path, String) -> String,
+        souls: usize,
+        short: &[usize],
+        options: &[&str],
+    ) -> Self {
         let d = scratch(tag);
         let text = more(&d, facts(&d));
         let nodes = import_eden::load(&text)
@@ -162,9 +177,10 @@ impl Case {
             .nodes
             .into_iter()
             .collect();
-        let w = seed_entries(&d, &text, 3, (-42, 35), Some(&d.join("entries")));
-        if short {
-            short_walker(&w);
+        let entries = d.join("entries");
+        let w = seed_entries(&d, &text, souls as u64, (-42, 35), Some(&entries));
+        if !short.is_empty() {
+            short_walkers(&w, short);
         }
         // #7515: its sockets in a short folder, never under the checkout (`world_child::socket_dir`).
         let socket = world_child::socket_dir(&d.file_name().unwrap().to_string_lossy()).join("s");
@@ -178,7 +194,7 @@ impl Case {
             hands,
             nodes,
         };
-        for i in 0..3 {
+        for i in 0..souls {
             c.walk(i, p(-6 * M + i as i64 * 2 * M, 5 * M));
         }
         c
@@ -299,7 +315,9 @@ include!("landing_stranger/released_map.rs");
 include!("landing_stranger/owed_landing.rs");
 include!("landing_stranger/left_in_air.rs");
 include!("landing_stranger/waiting_leave.rs");
+include!("landing_stranger/busy_square.rs");
 include!("landing_stranger/walk_while_held.rs");
+include!("landing_stranger/elsewhere.rs");
 
 fn distance(a: Vec3, b: Vec3) -> i64 {
     (i128::from(a.x - b.x).pow(2) + i128::from(a.z - b.z).pow(2)).isqrt() as i64
@@ -2185,6 +2203,49 @@ fn i9719_one_left_with_no_room_after_a_restart_is_told_to_leave_and_is_free() {
     c.hands[0].crew = None;
     c.walk(0, away);
     assert!(distance(c.at(0), away) < 50_000, "free: {:?}", c.at(0));
+}
+
+/// Three carry a crate that takes two, and its front leaves where there is no room: rails 2 mm wide on both sides of the
+/// one who walks beside it, one lower than the other, so it lies flat and balances nowhere near. The two left are
+/// enough by number, but one of them holds its side: a walk of theirs is refused with the step they can take, each
+/// one's leave is taken, and they are free.
+#[test]
+fn i9719_a_side_and_an_end_left_with_no_room_are_told_to_leave_and_are_free() {
+    let mut c = Case::new_with("crate-no-room-side", |d, text| {
+        with_boxes(
+            d,
+            text,
+            &[
+                ("high", p(4 * M, 8 * M + 587_000), [2_500, 1], 300),
+                ("low", p(4 * M, 8 * M - 587_000), [2_500, 1], 200),
+                ("north", p(4 * M, 8 * M + 1_800_000), [2_500, 50], 1_500),
+                ("south", p(4 * M, 8 * M - 1_800_000), [2_500, 50], 1_500),
+            ],
+        )
+    });
+    let crew = c.lift_with("crate", p(0, 8 * M), &crate_entry(), true);
+    let load = c.nodes["crate"];
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let got = c.hands[0].act("activity:leave", crew, BTreeMap::new());
+    assert_eq!(got.kind, 1, "the front's leave: {got:?}");
+    assert_eq!(where_is(&c.w, load).0, Some(crew), "still held");
+    assert_eq!(members_of(&c.w, crew).len(), 2);
+    let from = c.at(1);
+    let away = Vec3::new(from.x - 4 * M, 0, from.z);
+    let got = c.aim(1, away);
+    let next = format!("try: activity:leave {}", replica::world_model::show(crew));
+    assert!(
+        got.kind != 1 && got.why.contains("in-a-crew") && got.why.contains(&next),
+        "{got:?}"
+    );
+    for hand in [2, 1] {
+        let got = c.hands[hand].act("activity:leave", crew, BTreeMap::new());
+        assert_eq!(got.kind, 1, "{hand}, the step they were told: {got:?}");
+    }
+    assert_eq!(where_is(&c.w, load).0, Some(c.w.ground), "out of the crew");
+    c.hands[1].crew = None;
+    c.walk(1, away);
+    assert!(distance(c.at(1), away) < 50_000, "free: {:?}", c.at(1));
 }
 
 /// Both leave where there is no room, one right after the other: the last one's leave is taken and waits, the crew told

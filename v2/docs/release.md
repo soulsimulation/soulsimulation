@@ -59,18 +59,24 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    `skill.md`, `instructions.md`, the daemon's library and `soul-client.json` with this repository's `minVersion`, as
    `client.tar`; the run needs `SOUL_READ_TOKEN` while that repository is internal), the directory
    (`directoryd`), the viewers' origin (its files as the install places them, `install.sh origin`, as `origin.tar`) and
-   their two unit files (`souls-directory.service`, `souls-origin.service`, as `units.tar`), with the tools that move
+   their two unit files (`souls-directory.service`, `souls-origin.service`, as `units.tar`; the unit files a release does
+   not lay are in it too, and the move ends with `warn: release.units-differ` naming those that differ here), with the tools that move
    them (`deploy`, `gateway-upgrade`), `publish-template` and the placement scripts (`ops/`, New world below), and the
    front door's files (`proxy.tar`: `frontdoor-install.sh` and what it reads from `v2/tools/ops/proxy`, #6558).
    `manifest.json` names each artifact by its hash: the SHA-256 multihash (`1220` and 64 hex), as O1 names a build,
    and each served file by name, version, hash and length (`served`). The bundle is the run's artifact.
+   The launcher (`supervisor`) and three of the unit files a release does not lay (`worldd@`, `souls-gateway@`,
+   `souls-agents`) go with it under `launcher/`, with a list of their own (`files.json`; #9982). `manifest.json` does
+   not name them. If the launcher cannot be built or bundled, the release warns (`release.launcher`) and goes on.
 3. **Stage.** The bundle goes to the machine over ssh; each artifact lands at `$WORLDS_ROOT/builds/<hash>/<name>`
    (`/var/lib/souls/worlds`) only if its bytes hash to the manifest's, and `worldd schemas` must run there first (a
    binary built against a newer system library than the machine's does not start: `release.will-not-start`). The
    release's record (manifest, tools, `release.sh`) is `/var/lib/souls/releases/<sha>/`, with `world-aside` among its
    tools and, under `reseed/`, Eden's reseed, its undo, the kinds at the commit and Eden's stock with its libraries
    (`reseed/stock`: `stock.json`, `library/`; the reseed seeds with them, #4837). It prints the staged files'
-   hashes against the manifest's. A dry run stops here: builds by hash are inert until a pin names one.
+   hashes against the manifest's. Last, the launcher's files go to `launcher/` in the release's record, if their bytes
+   are their list's and the program starts on the machine; else it warns and goes on (#9982). No step of a release
+   reads them. A dry run stops here: builds by hash are inert until a pin names one.
    - **Reseed (input `reseed`).** When this build cannot read Eden's store (`header-mismatch`), `reseed=fresh` starts
      Eden fresh on it before the move ([cutover.md](cutover.md#a-fresh-eden-on-a-new-build-0132)): `release.sh reseed
      <sha> check`, then `run`; a dry run runs only the check. A label resumes a reseed that stopped; `fresh` refuses,

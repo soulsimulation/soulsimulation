@@ -211,8 +211,9 @@ test('A1 status: by name and lineage, as directoryd reads it: placed, still plac
     await writeFile(f.config.worldRoutes, JSON.stringify({ schema: 'souls/world-routes/1', worlds: { 'new-world': { canonical: true, gateway: 'http://127.0.0.1:7500', ...own } } }));
     assert.deepEqual((await f.call('status', { name: 'new-world', lineage: LINEAGE })).body.route, own);
     assert.deepEqual((await f.call('status', { name: 'other', lineage: LINEAGE })).body, { state: 'none' });
-    // A status that cannot be parsed makes it not known, as directoryd's `placed` says.
-    await writeFile(join(status, 'b'.repeat(64)), 'null');
+    // A status that cannot be parsed may be any world's: one found in no other is not known (#9935: only that one).
+    await writeFile(join(status, '0'.repeat(64)), '{"request":"00'); await writeFile(join(status, 'b'.repeat(64)), 'null');
+    assert.equal((await f.call('status', { name: 'new-world', lineage: LINEAGE })).body.state, 'placed');
     assert.deepEqual((await f.call('status', { name: 'other', lineage: LINEAGE })).body, { state: 'unknown', why: 'unreadable' });
   } finally { await f.close(); }
 });
@@ -231,6 +232,11 @@ test('#6540 route: the front\'s route of a world on another listed machine, its 
       assert.equal((await f.call('route', { ...route, name: 'other-world', ...bad })).body.refused, why, JSON.stringify(bad));
     }
     assert.equal(JSON.parse(await readFile(f.config.worldRoutes, 'utf8')).worlds['other-world'], undefined, 'a refused route writes nothing');
+    // the table lost, with no copy of it yet, on a machine that has worlds of its own: refused by name, never begun with this row alone
+    await rm(join(f.config.worldRoutes, '..'), { recursive: true });
+    await writeFile(join(f.config.placement, 'authority.json'), JSON.stringify({ format: 'souls/world-authority/1', worldsRoot: f.config.worldsRoot, worlds: { garden: { port: 7500 } } }));
+    assert.equal((await f.call('route', route)).body.refused, 'world-routes-missing');
+    await assert.rejects(readFile(f.config.worldRoutes), { code: 'ENOENT' });
   } finally { await f.close(); }
 });
 

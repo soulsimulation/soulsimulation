@@ -242,17 +242,17 @@ export function verbs(config, { now = Date.now, clock = () => performance.now(),
       return last ? { request, accepted: true, last_refused: last } : { request, accepted: true };
     },
     // directoryd's `placed` (worlds/list/placement.rs): a status of this name and lineage that is ready is placed; one
-    // not ready and written in the last ten minutes, or one that cannot be read, is not known yet; else none.
+    // not ready and written in the last ten minutes is not known yet; else none. One that cannot be read may be any world's:
+    // it makes the answer not known only for a world found in no other.
     async status({ name, lineage }) {
       if (typeof name !== 'string' || !SLUG.test(name) || typeof lineage !== 'string' || !LINEAGE.test(lineage)) refuse('host-world-invalid');
       const folder = join(config.placement, 'status');
-      let unknown = null;
+      let unknown = null, unreadable = false;
       for (const file of await readdir(folder)) {
         if (!REQUEST.test(file)) continue;
-        // As `placed`: a status that cannot be read or parsed makes the answer not known at once.
         let value, st;
         try { st = await lstat(join(folder, file)); value = st.isFile() ? JSON.parse(await data(join(folder, file))) : null; } catch { /* below */ }
-        if (!value || typeof value !== 'object') return { state: 'unknown', why: 'unreadable' };
+        if (!value || typeof value !== 'object') { unreadable = true; continue; }
         if (value.name !== name || value.lineage !== lineage) continue;
         if (value.ready === true) {
           // The world's own route here (place-created-world's publishData): the paths the front's route names (#6540).
@@ -263,7 +263,7 @@ export function verbs(config, { now = Date.now, clock = () => performance.now(),
         }
         if (now() < st.mtimeMs + PLACING_FOR_MS) unknown = 'placing';
       }
-      return unknown ? { state: 'unknown', why: unknown } : { state: 'none' };
+      return unknown || unreadable ? { state: 'unknown', why: unknown ?? 'unreadable' } : { state: 'none' };
     },
     async tokens({ world, tokens, souls }) {
       if (!text(tokens) || !text(souls) || (tokens === undefined && souls === undefined)) refuse('host-body-invalid');
@@ -295,7 +295,11 @@ export function verbs(config, { now = Date.now, clock = () => performance.now(),
       const path = (p) => typeof p === 'string' && /^\/s\/w\/[A-Za-z0-9._/-]{1,300}\/$/.test(p) && !p.includes('..');
       if (typeof name !== 'string' || !SLUG.test(name) || !Number.isInteger(port) || port < 1 || port > 65535 || !path(stream) || !path(history)) refuse('host-body-invalid');
       if (!list || typeof machine !== 'string' || !Object.hasOwn(list.machines, machine) || machine === list.here) refuse('host-machine-unlisted');
-      await updateWorldRoute(config.worldRoutes, name, { canonical: true, machine, gateway: `http://${list.machines[machine].address}:${port}`, stream, history }, { machines: list });
+      // as place-created-world.mjs: with other worlds here there was a table, so a lost one is mended, never begun anew
+      const authority = JSON.parse(await data(join(config.placement, 'authority.json')).catch((error) => { if (error.code === 'ENOENT') return '{}'; throw error; }));
+      const begin = Object.keys(authority.worlds ?? {}).every(other => other === name);
+      await updateWorldRoute(config.worldRoutes, name, { canonical: true, machine, gateway: `http://${list.machines[machine].address}:${port}`, stream, history }, { machines: list, begin })
+        .catch((error) => { if (error.message === 'world-routes-missing') refuse(error.message, 500); throw error; });
       return { name, machine, written: true };
     },
     async placing() { return { placing: waiting.size, paused: paused() }; },

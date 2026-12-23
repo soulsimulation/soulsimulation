@@ -70,6 +70,8 @@ type ActStreams={ t: number[]; v: string[]; pt: number[]; pv: string[]; bt: numb
 /** `start`: when that reach began (tick); `own`: as the take says it, where hands reach at once (#9685). */
 type ReachPlace={t:number;at:[number,number,number];hand:'left'|'right';start:number;own?:true};
 const lastOf=(places:readonly ReachPlace[],hand:'left'|'right')=>places.filter(p=>p.hand===hand).at(-1);
+/** A change as a body's hands see it: whether they were empty before, whether they hold the same on both sides, and which of them ease. */
+type HeldChange={empty:boolean;same:boolean;hands:('left'|'right')[]};
 const samePlace=(a:readonly number[],b:readonly number[])=>a.every((x,axis)=>Math.abs(x-b[axis])<=1e-3);
 /** A record by hand of [x, y, z, world µs]: the place and how long ago that was, s. #9685: also when the first of that hand's reaches
  *  in a row began, and the start of the one it goes over to within the tick: from where the hand is as far out by that. */
@@ -82,12 +84,14 @@ const byHand=(value:unknown,timeUs:number):SampledHuman['reaches']=>{
   return out.left||out.right?out:undefined;
 };
 const onFeet=(state:Record<string,unknown>|undefined)=>!!state&&state.seatIn===undefined&&typeof state.seatHeight!=='number';
-const gestureHandOf=(state:Record<string,unknown>,timeUs:number):Pick<SampledHuman,'gestureHand'|'handAt'|'otherAt'|'takenAt'|'reaches'>=>{
+const gestureHandOf=(state:Record<string,unknown>,timeUs:number):Pick<SampledHuman,'gestureHand'|'handAt'|'otherAt'|'takenAt'|'reaches'|'lows'>=>{
   // #8301: and where the world says that hand touches (v2 takes.ts `handAt`, world metres), verbatim
   const point=<K extends 'handAt'|'otherAt'>(key:K)=>{const at=state[key];return (Array.isArray(at)&&at.length===3&&at.every(Number.isFinite)?{[key]:[at[0],at[1],at[2]]}:{}) as {[k in K]?:[number,number,number]};};
   // #8653: `takenAt` is [x, y, z, world µs of the take]; the renderer gets its age. #9685: so is `reaches`, with the start of the hand's reach
   const takenAt=byHand(state.takenAt,timeUs),reaches=byHand(state.reaches,timeUs);
-  const handAt={...point('handAt'),...point('otherAt'),...(takenAt?{takenAt}:{}),...(reaches?{reaches}:{})};
+  // #9788: what it goes down for, [hand, m ahead, m to its right, m up, world µs of the moment, s it has for it, s of those it stands, world µs it leaves]
+  const lows=Array.isArray(state.lows)?(state.lows as ['left'|'right',number,number,number,number,number,number,number?][]).map(([hand,f,lat,up,at,has,stood,off])=>({hand,f,lat,up,has,stood,t:(timeUs-at)/1e6,...(off===undefined?{}:{off:(off-at)/1e6})})):undefined;
+  const handAt={...point('handAt'),...point('otherAt'),...(takenAt?{takenAt}:{}),...(reaches?{reaches}:{}),...(lows?{lows}:{})};
   return state.gestureHand==='left'||state.gestureHand==='right'?{gestureHand:state.gestureHand,...handAt}:handAt;
 };
 /** #8127: the activity the take records this body doing on the world's beat as a member of one (v2 takes.ts `onBeat`), verbatim. */
@@ -275,13 +279,17 @@ export class TakePeople {
   private heldWindows:readonly [Take,number][]=[];
   private heldContext={};
   private heldStreams=new WeakMap<Take,Map<string,number[]>>();
-  private readonly heldSettled=new Map<string,{key:string;known:boolean}>();
+  /** #8116: what each kept change says about a body's hands, by body and change. That is of the change alone, not of where the body
+   *  stands now: worked out once for as long as the windows stay the same, not on every frame of every fade. */
+  private readonly heldChanges=new Map<string,Map<string,HeldChange|null>>();
   private clipContext = {};
   private clipFirstTick=Infinity;
   private clipChains = new Map<string,{boundary:number;origin:NonNullable<SampledHuman['clipOrigin']>}>();
   private acts = new Map<string, ActStreams>();
   /** P5d: per person, the ticks at which the recorded sit or rise (`seatMove`, v2 takes.ts) changed, and the records. */
   private seatMoves = new Map<string, { t: number[]; v: (SeatMoveRec | null)[] }>();
+  /** #8116: the sits and rises a window records, by body: read out of its changes once, not again for every body in it. */
+  private readonly seatMovesIn = new WeakMap<Take, ReadonlyMap<string, SeatMoveRec[]>>();
   private base: SpatialScene;
   private stairKey = '';
   private supplementalStairs:readonly SupplementalStair[]=[];
@@ -623,7 +631,24 @@ export class TakePeople {
   private heldOrigin(id:string,tick:number,current:SampledHuman):{heldArmKnown:boolean;heldArmOrigin?:HeldArmOrigin}{
     if(heldArmBinding(current)===undefined)return {heldArmKnown:false};
     const outermost=!this.heldMemo;if(outermost)this.heldMemo=new Map();
-    try{return this.heldOriginOf(id,tick,current);}finally{if(outermost)this.heldMemo=null;}
+    // (a clip origin worked out for a pose of the past is not the present frame's: that one is drawn where the body stands now)
+    try{return this.heldOriginOf(id,tick,current);}finally{if(outermost){if(this.heldMemo!.size)this.clipChains.delete(id);this.heldMemo=null;}}
+  }
+  /** What becomes of the hands of body `id` in its change at `at` (`moved`: a reach that goes on to another place); null: not known. */
+  private heldChange(id:string,at:number,moved:boolean,current:SampledHuman):HeldChange|null{
+    const before=this.heldSampleOnce(id,at-1e-6,current),after=this.heldSampleOnce(id,at,current);
+    if(!before||!after)return null;
+    const a=heldArmBinding(before),b=heldArmBinding(after);
+    if(a===undefined||b===undefined||before.nativeHands?.kindHash!==after.nativeHands?.kindHash||before.nativeHands?.kind!==after.nativeHands?.kind)return null;
+    // #8856: a reach that ends, or that a walk or another move cuts short, gives up both arms, full or empty
+    const hands=(before.activity==='reach'&&before.stood&&(after.activity!=='reach'||moved)?['left','right'] as const:heldArmHands(before,after))
+      // #9637: at the end of a walk the reaching hand is on the thing's place just before and just after it is handed over, and the
+      // body still goes its last step: eased from its pose on the body it went on with it, 12 cm past the thing
+      // #9685: nor is a hand on a reach of its own given up for what only the other one takes or lays down: it came late to its own thing;
+      // and one that is at its thing when that changes hands is there before and after
+      .filter(hand=>{const was=reachOf(before,hand),now=reachOf(after,hand);return !(was&&now&&samePlace(was.at,now.at)&&Math.abs(now.age-was.age)<.01&&(before.walk>=.5||after.reaches&&(now.age>REACH_AT[0]&&now.age<REACH_AT[1]||holds(before,hand)===holds(after,hand))));});
+    const changed=a!==b||before.activity!==after.activity||before.baseActivity!==after.baseActivity||before.seatHeight!==after.seatHeight||moved;
+    return {empty:before.heldEntries?.entries.length===0,same:a===b,hands:changed?hands:[]};
   }
   private heldOriginOf(id:string,tick:number,current:SampledHuman):{heldArmKnown:boolean;heldArmOrigin?:HeldArmOrigin}{
     const times=new Set<number>(),fields=new Set(['heldEntries','body','activity','baseActivity','seatHeight','hands','grip','on','prop','instrument','partner','sleepPose','handHold','rps','handActuator','itemTransferV1','heldItemsV1','handTransferV1','carryContactV1','wateringV1','letGoV1','cupV1','formPress']);
@@ -634,41 +659,31 @@ export class TakePeople {
     // #8856: a reach that goes on to another place gives up both arms too
     const acts=this.acts.get(id),placeAt=new Set<number>();
     if(acts&&this.touching.has(id))for(let k=this.runAt(acts,tick);k>=0;k--){const moved=this.reachMoved(this.reachPlaces(id,acts,k,tick));if(moved){times.add(moved.at);placeAt.add(moved.at);}if((tick-acts.t[k])*this.take.dt>=2*HELD_ARM_EASE)break;}
-    const boundaries:{tick:number;sample:SampledHuman;hands:('left'|'right')[]}[]=[],changes=[...times].sort((a,b)=>a-b);
-    let known=false;
-    // #8116: once the newest change is older than the ease, the answer is only whether an empty hand came before, and that
-    // stays the same until something changes or the windows do: walked back through once, not on every frame of every body
-    const settled=!((tick-changes.at(-1)!)*this.take.dt<HELD_ARM_EASE)&&changes.length?`${current.bodyModel}|${changes.join()}|${[...placeAt].join()}`:undefined;
-    const kept=settled===undefined?undefined:this.heldSettled.get(id);
-    if(kept&&kept.key===settled)return {heldArmKnown:kept.known};
-    for(const at of changes){
-      const before=this.heldSampleOnce(id,at-1e-6,current),after=this.heldSampleOnce(id,at,current);
-      if(!before||!after){boundaries.length=0;known=false;continue;}
-      const a=heldArmBinding(before),b=heldArmBinding(after);
-      if(a===undefined||b===undefined||before.nativeHands?.kindHash!==after.nativeHands?.kindHash||before.nativeHands?.kind!==after.nativeHands?.kind){boundaries.length=0;known=false;continue;}
-      // Known empty predecessors establish entry. A first already-held snapshot never supplies a fictitious pickup.
-      if(!known&&before.heldEntries?.entries.length===0)known=true;
-      // #8856: a reach that ends, or that a walk or another move cuts short, gives up both arms, full or empty
-      const hands=(before.activity==='reach'&&before.stood&&(after.activity!=='reach'||placeAt.has(at))?['left','right'] as const:heldArmHands(before,after))
-        // #9637: at the end of a walk the reaching hand is on the thing's place just before and just after it is handed over, and the
-        // body still goes its last step: eased from its pose on the body it went on with it, 12 cm past the thing
-        // #9685: nor is a hand on a reach of its own given up for what only the other one takes or lays down: it came late to its own thing;
-        // and one that is at its thing when that changes hands is there before and after
-        .filter(hand=>{const was=reachOf(before,hand),now=reachOf(after,hand);return !(was&&now&&samePlace(was.at,now.at)&&Math.abs(now.age-was.age)<.01&&(before.walk>=.5||after.reaches&&(now.age>REACH_AT[0]&&now.age<REACH_AT[1]||holds(before,hand)===holds(after,hand))));});
-      const changed=a!==b||before.activity!==after.activity||before.baseActivity!==after.baseActivity||before.seatHeight!==after.seatHeight||placeAt.has(at);
-      if(!changed||!hands.length)continue;
+    const changes=[...times].sort((a,b)=>a-b),dt=this.take.dt;
+    this.clipChains.delete(id); // as after it (heldOrigin)
+    let said=this.heldChanges.get(id);if(!said)this.heldChanges.set(id,said=new Map());
+    const change=(i:number)=>{
+      const at=changes[i],moved=placeAt.has(at),key=`${at}|${moved}|${current.bodyModel}`;let known=said.get(key);
+      if(known===undefined)said.set(key,known=this.heldChange(id,at,moved,current));
+      return known;
+    };
+    // Known empty predecessors establish entry. A first already-held snapshot never supplies a fictitious pickup.
+    // (#8116: looked for from the newest change back: what lies before an empty hand, or before a pose nobody knows, says no more)
+    const knownBy=(i:number)=>{for(;i>=0;i--){const c=change(i);if(!c)return false;if(c.empty)return true;}return false;};
+    const known=knownBy(changes.length-1);
+    // the changes whose fades still run, the newest first, each begun within the ease of the one after it
+    const chain:{tick:number;age:number;hands:HeldChange['hands']}[]=[];
+    for(let i=changes.length-1,next=tick;i>=0&&(next-changes[i])*dt<HELD_ARM_EASE;i--){
+      const c=change(i);if(!c)break;
       // #8653: the same thing held the same way on both sides is no pickup: a change of what the body does is eased from
       // the pose before it though the pickup itself is older than the windows kept
-      if(!known&&a!==b)continue;
-      boundaries.push({tick:at,sample:before,hands});
+      if(!c.hands.length||!c.same&&!knownBy(i))continue;
+      chain.push({tick:changes[i],age:(next-changes[i])*dt,hands:c.hands});next=changes[i];
     }
-    if(settled!==undefined)this.heldSettled.set(id,{key:settled,known});
-    const last=boundaries.at(-1);if(!last)return {heldArmKnown:known};
-    const age=(tick-last.tick)*this.take.dt;if(age>=HELD_ARM_EASE)return {heldArmKnown:known};
-    const history:NonNullable<HeldArmOrigin['history']>[number][]=[];
-    for(let i=boundaries.length-2;i>=0;i--){const next=boundaries[i+1],prior=boundaries[i],age=(next.tick-prior.tick)*this.take.dt;if(age>=HELD_ARM_EASE)break;
-      history.push({offset:(last.tick-prior.tick)*this.take.dt,age,hands:prior.hands,sample:prior.sample});}
-    return {heldArmKnown:known,heldArmOrigin:{at:(this.take.startTick+last.tick)*this.take.dt,age,hands:last.hands,sample:last.sample,history,context:this.heldContext}};
+    const [last,...before]=chain;if(!last)return {heldArmKnown:known};
+    const pose=(at:number)=>this.heldSampleOnce(id,at-1e-6,current)!;
+    const history=before.map(prior=>({offset:(last.tick-prior.tick)*dt,age:prior.age,hands:prior.hands,sample:pose(prior.tick)}));
+    return {heldArmKnown:known,heldArmOrigin:{at:(this.take.startTick+last.tick)*dt,age:last.age,hands:last.hands,sample:pose(last.tick),history,context:this.heldContext}};
   }
 
   private clipOrigin(id: string, tick: number, current: SampledHuman): SampledHuman['clipOrigin'] {
@@ -774,7 +789,7 @@ export class TakePeople {
     }
     const heldWindows:[Take,number][]=[];let next:Take|undefined;
     for(let i=windows.length-1;i>=0;i--){const [take,offset]=windows[i];if(take.rulesVersion!==this.take.rulesVersion||next&&!adjacentTakes(take,next))break;heldWindows.unshift([take,offset]);next=take;}
-    this.heldWindows=heldWindows;this.heldContext={};this.heldSettled.clear();
+    this.heldWindows=heldWindows;this.heldContext={};this.heldChanges.clear();
     const firstTick=windows[0][0].startTick;
     if(firstTick<this.clipFirstTick){this.clipContext={};this.clipChains.clear();}
     this.clipFirstTick=Math.min(this.clipFirstTick,firstTick);
@@ -900,6 +915,14 @@ export class TakePeople {
     return g;
   }
 
+  private seatMovesOf(take: Take): ReadonlyMap<string, SeatMoveRec[]> {
+    const known = this.seatMovesIn.get(take);
+    if (known) return known;
+    const by = new Map<string, SeatMoveRec[]>();
+    for (const [, id, field, value] of take.changes) if (field === 'seatMove') { const r = seatMoveRecOf(value), own = by.get(id); if (r) { if (own) own.push(r); else by.set(id, [r]); } }
+    this.seatMovesIn.set(take, by);
+    return by;
+  }
   /** P5d: the glides of `id`'s recorded sits, lies and rises (v2 takes.ts), on this take's tick axis. */
   private glideTicks(id: string): [number, number][] {
     const out: [number, number][] = [], tick = (us: number) => us / (this.take.dt * 1e6) - this.take.startTick;
@@ -909,9 +932,7 @@ export class TakePeople {
     // #6871: and those the next adjacent window begins (a sit started at this window's end): its glide is no walk here
     // either, so the walk eases out to the stop as it does when the sit starts inside a window
     const next = this.neighbours.next;
-    if (next && adjacentTakes(this.take, next)) for (const [, who, field, value] of next.changes) if (who === id && field === 'seatMove') {
-      const r = seatMoveRecOf(value); if (r && !newest.has(r.kind + '@' + r.start)) newest.set(r.kind + '@' + r.start, r);
-    }
+    if (next && adjacentTakes(this.take, next)) for (const r of this.seatMovesOf(next).get(id) ?? []) if (!newest.has(r.kind + '@' + r.start)) newest.set(r.kind + '@' + r.start, r);
     for (const r of newest.values()) {
       // #7746: carried while the rise leans out of its seat; the rest of a longer step off is walked (take-gestures.ts glideOf)
       if (r.kind === 'rise') { if (r.cut === undefined || r.cut >= r.contact) out.push([tick(r.contact), tick(Math.min(r.land, r.contact + Math.round(RISE_LEAN * 1e6)))]); }

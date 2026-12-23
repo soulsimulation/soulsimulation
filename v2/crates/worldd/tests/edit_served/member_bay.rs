@@ -229,7 +229,41 @@ pub(super) fn build(tag: &str, file: &str, hash: &str, n: usize, joints: usize) 
     run_build(tag, file, hash, n, joints, false);
 }
 
+/// #6499: once the frames are braced all four are free, and the crews take turns: nobody who brought one of the last
+/// seven parts brings the next.
+fn crews_took_turns(w: &Seeded) {
+    let mut crews: Vec<(Id, BTreeSet<Id>)> = Vec::new();
+    for e in logged(w).iter().flat_map(|p| &p.effects) {
+        for v in e.events.iter().flatten() {
+            if v.name.as_str() != grips::GRIPS {
+                continue;
+            }
+            let h = grips::Holds::read(&Value::Map(v.fields.clone())).unwrap();
+            if h.phase == grips::LIFT && crews.last().is_none_or(|(load, _)| *load != h.load) {
+                crews.push((h.load, h.holds.iter().map(|g| g.body).collect()));
+            }
+        }
+    }
+    let last = &crews[crews.len() - 7..];
+    assert!(
+        last.windows(2).all(|two| two[0].1.is_disjoint(&two[1].1)),
+        "the same ones again: {last:?}"
+    );
+}
+
 fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff: bool) {
+    run_build_joined(tag, file, hash, (n, joints), handoff, Duration::ZERO);
+}
+
+/// [`run_build`], the others joining `late` after the first (#10038).
+pub(super) fn run_build_joined(
+    tag: &str,
+    file: &str,
+    hash: &str,
+    (n, joints): (usize, usize),
+    handoff: bool,
+    late: Duration,
+) {
     let d = scratch(tag);
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let kinds = root.join("content/kinds");
@@ -399,7 +433,10 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
     assert_eq!(got.kind, 1, "{got:?}");
     let parent = created_by(&w, &got.entries, "mars:carry_activity@");
     let mut hands = [0, 1, 2, 3].map(|i| Hand::new(&socket, &w, w.souls[i]));
-    for h in &mut hands {
+    for (i, h) in hands.iter_mut().enumerate() {
+        if i == 1 && !late.is_zero() {
+            pass(&w, late);
+        }
         h.send("activity:join", parent, BTreeMap::new());
     }
     let mut receipts = BTreeMap::new();
@@ -779,6 +816,9 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
         ms
     );
     holders_were_there(&w);
+    if n == 13 {
+        crews_took_turns(&w);
+    }
     let (replay, _) = served_copy(&w);
     assert_eq!(copy.version(), replay.version());
     assert_eq!(
@@ -787,6 +827,8 @@ fn run_build(tag: &str, file: &str, hash: &str, n: usize, joints: usize, handoff
     );
     let low = lowered_over_their_places(&w);
     assert_eq!(low, if n == 13 { 2 } else { 0 });
+    pass(&w, Duration::from_secs(10));
+    stood_back(&w, site, &ms.iter().map(|m| m.body).collect::<Vec<_>>());
 }
 
 /// #6499: each part set in from half a metre off or farther to a place lower than it was held is walked in at the height
@@ -831,6 +873,42 @@ fn lowered_over_their_places(w: &Seeded) -> usize {
         }
     }
     low
+}
+
+/// #6499: `bodies`, who built `site`, stand clear of it and of each other, turned to it: the middles of any two at least
+/// 1.2 m apart, each a metre or more from every solid of it.
+pub(super) fn stood_back(w: &Seeded, site: Id, bodies: &[Id]) {
+    let (copy, _) = served_copy(w);
+    let t = copy.tree();
+    let (h, ground) = (t.handle(site).unwrap(), t.handle(w.ground).unwrap());
+    let solids = sim::ground::scene::solids_under(t, h, ground).unwrap();
+    assert!(!solids.is_empty());
+    let points = sim::ground::scene::slot_points(t, h, ground).unwrap();
+    let mean = |of: fn(&Vec3) -> i64| {
+        points.iter().map(|(_, p)| of(p)).sum::<i64>() / i64::try_from(points.len()).unwrap()
+    };
+    let middle = Vec3::new(mean(|p| p.x), 0, mean(|p| p.z));
+    let mut poses = BTreeMap::new();
+    for part in logged_all(w) {
+        if let Some(Value::Array(rows)) = part.rest.get(&answers::BODIES) {
+            let rows = rows.iter().filter_map(worldd::bodies::read_row);
+            poses.extend(rows.map(|(id, pose, _)| (id, pose)));
+        }
+    }
+    let feet: Vec<Vec3> = bodies.iter().map(|b| poses[b].position).collect();
+    println!("#6499 stood back: {feet:?} round {middle:?}");
+    for (i, (b, p)) in bodies.iter().zip(&feet).enumerate() {
+        for q in &feet[..i] {
+            assert!(flat(*p, *q) >= 1_200_000, "too near: {feet:?}");
+        }
+        let near =
+            |s: &sim::ground::scene::Solid| sim::ground::cut_round(&s.ring, [p.x, p.z], 1_000);
+        assert!(!solids.iter().any(near), "{p:?} is not clear of it");
+        let ahead = poses[b].orientation.rotate(Vec3::new(M, 0, 0)).unwrap();
+        let (dx, dz) = ((middle.x - p.x) as f64, (middle.z - p.z) as f64);
+        let toward = (ahead.x as f64 * dx + ahead.z as f64 * dz) / (M as f64 * dx.hypot(dz));
+        assert!(toward > 0.99, "{p:?} looks away from it: {toward}");
+    }
 }
 
 fn check_handoff(
