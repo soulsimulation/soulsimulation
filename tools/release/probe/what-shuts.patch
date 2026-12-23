@@ -221,9 +221,9 @@ index f1cb7737d9..91b8868382 100644
 +    let text = std::fs::read_to_string(&facts).unwrap();
 +    let im = import_eden::load(&text).expect("Eden loads");
 +    let scope = im.nodes["world"].scope();
-+    let ladder = im.nodes[facts_id(&text, "barn-ladder").as_str()];
++    let table = im.nodes[facts_id(&text, "barn-craft-table").as_str()];
 +    let fountain = im.nodes[facts_id(&text, "campus-quad-fountain").as_str()];
-+    for at in ["-12,-97", "2.5,-80.07"] {
++    for at in ["-12,-97", "2.5,-79"] {
 +        let (served, dir, _) = {
 +            let root = format!("{}/../../..", env!("CARGO_MANIFEST_DIR"));
 +            seed_and_serve(&facts, &format!("{root}/content/kinds"), &[], at, "t8061", &[])
@@ -247,12 +247,12 @@ index f1cb7737d9..91b8868382 100644
 +                        std::thread::sleep(Duration::from_secs(3));
 +                    }
 +                    let t0 = std::time::Instant::now();
-+                    soul.send("eden:climb", Some(ladder), BTreeMap::new(), 200_000_000);
++                    soul.send("eden:walk", Some(table), BTreeMap::new(), 200_000_000);
 +                    if fountain_first {
 +                        let walked = soul.answer_said("eden:walk");
 +                        println!("SOUL {k} walk: {walked:?} {:.1} s", t0.elapsed().as_secs_f64());
 +                    }
-+                    let climbed = soul.answer_said("eden:climb");
++                    let climbed = soul.answer_said("eden:walk");
 +                    println!("SOUL {k} {height} fountain first {fountain_first}: {climbed:?} after {:.1} s", t0.elapsed().as_secs_f64());
 +                })
 +            })
