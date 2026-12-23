@@ -52,6 +52,7 @@ const onOther = (others: Other[], x: number, z: number, pad = 0) => others.some(
  */
 type Junction = { x: number; z: number; r: number; other: Other; kind: 'x' | 't-mine' | 't-theirs'; side?: [number, number]; d?: [number, number]; wEnd?: number; wThru?: number; join?: boolean; whole?: boolean };
 const RF = 2.5; // corner fillet radius (m)
+const UNDER = 0.04; // the lift of what is tucked under a road's own surface (0.05), so that no seam of ground shows between them
 function junctions(id: string, L: Line, w: number, others: Other[]): Junction[] {
   const out: Junction[] = [];
   const ends = (M: Line) => [{ p: M.c[0], q: 0 }, { p: M.c[M.c.length - 1], q: M.total }];
@@ -90,13 +91,19 @@ function junctions(id: string, L: Line, w: number, others: Other[]): Junction[] 
   }
   return out;
 }
-/** Stretches at this road's ends that stick out past the road it stops at by less than its own width, and lead nowhere: not drawn (#9953). */
+/**
+ * Stretches at this road's ends that are not drawn (#9953): where it stops at another road, what would stick out on that one's
+ * far side. A road that goes on past it by its own width or more, or that leads to a third one there, keeps its end.
+ */
 function tipsPast(L: Line, w: number, juncs: Junction[], others: Other[]): [number, number][] {
   const out: [number, number][] = [];
-  for (const [q0, way] of [[0, 1], [L.total, -1]]) for (const j of juncs) {
-    const end = at(L, q0);
-    if (j.kind !== 't-mine' || j.whole || paves(j.other, end[0], end[1]) || others.some((o) => o !== j.other && nearestOn(o.L, end[0], end[1]).d < o.w / 2 + 0.5)) continue;
-    for (let k = 0.1; k < Math.min(w, L.total); k += 0.1) { const p = at(L, q0 + way * k); if (paves(j.other, p[0], p[1])) { out.push(way > 0 ? [0, k] : [L.total - k, L.total]); break; } }
+  for (const back of [false, true]) for (const j of juncs) {
+    if (j.kind !== 't-mine' || j.whole) continue;
+    const p = (k: number) => at(L, back ? L.total - k : k), on = (k: number) => paves(j.other, ...p(k)), [x, z] = p(0);
+    let k = 0; while (k < Math.min(w, L.total) && !on(k)) k += 0.1;
+    if (!on(k) || (k > 0 && others.some((o) => o !== j.other && nearestOn(o.L, x, z).d < o.w / 2 + 0.5))) continue;
+    let inner = 0; while (k + inner < L.total && on(k + inner)) inner += 0.1;
+    k += Math.min(w, inner / 2); out.push(back ? [L.total - k, L.total] : [0, k]);
   }
   return out;
 }
@@ -131,12 +138,12 @@ function fillets(soup: Soup, j: Junction, L: Line, others: Other[], G: (x: numbe
     const P = (s: number, t: number): [number, number] => { const a = at(T, c + way * s, left * e0), b = edge(q1 + t); return [a[0] + b[0] - C[0], a[1] + b[1] - C[1]]; };
     // both sides of it are paved
     if (![0.1, 0.5, 0.9].every((f) => { const a = at(T, c + way * RF * f, left * (e0 - 0.25)); return others.some((o) => inBB(o, a[0], a[1]) && paves(o, a[0], a[1])); })) continue;
-    const N = 5;
-    for (let i = 0; i < N; i++) for (let k = 0; k < N; k++) {
-      const s0 = (RF * i) / N, s1 = (RF * (i + 1)) / N, t0 = (RF * k) / N, t1 = (RF * (k + 1)) / N, sm = (s0 + s1) / 2, tm = (t0 + t1) / 2;
+    const N = 5, S = (i: number) => (i < 0 ? -0.3 : (RF * i) / N); // from 0.3 m under both roads
+    for (let i = -1; i < N; i++) for (let k = -1; k < N; k++) {
+      const s0 = S(i), s1 = S(i + 1), t0 = S(k), t1 = S(k + 1), sm = (s0 + s1) / 2, tm = (t0 + t1) / 2;
       if ((sm - RF) ** 2 + (tm - RF) ** 2 < RF * RF) continue; // inside the quarter-round: grass
       const q = [P(s0, t0), P(s1, t0), P(s1, t1), P(s0, t1)];
-      soup.topQuad(G(q[0][0], q[0][1], 0.076), G(q[1][0], q[1][1], 0.076), G(q[2][0], q[2][1], 0.076), G(q[3][0], q[3][1], 0.076), col);
+      soup.topQuad(G(q[0][0], q[0][1], UNDER), G(q[1][0], q[1][1], UNDER), G(q[2][0], q[2][1], UNDER), G(q[3][0], q[3][1], UNDER), col);
     }
     // the triangle wedge between C, the arc ends and the cells covers the corner; the kerb follows the arc
     if (kerb) for (let k = 0; k < 8; k++) {
@@ -172,12 +179,13 @@ export function buildRoad(ctx: MeshCtx, kind: 'road' | 'path'): THREE.Object3D |
     for (let cI = 0; cI < cols; cI++) {
       const t0 = w / 2 - (w * cI) / cols, t1 = w / 2 - (w * (cI + 1)) / cols;
       const a = at(L, q0, t0), b = at(L, q1, t0), c = at(L, q1, t1), d = at(L, q0, t1);
-      { const m = at(L, (q0 + q1) / 2, (t0 + t1) / 2); if (giveWay(m[0], m[1])) continue; }
+      const over = [a, b, c, d].filter((v) => giveWay(v[0], v[1])).length; if (over === 4) continue;
+      const y = over ? UNDER : 0.05;
       const speck = (x: number, z: number) => mat === 'gravel' ? scale(base, 0.82 + h01(Math.round(x * 3), Math.round(z * 3), 1) * 0.3) : mat === 'asphalt' ? scale(base, 0.94 + h01(Math.round(x), Math.round(z), 2) * 0.1) : (mat === 'dirt' || mat === 'sand') ? scale(base, 0.92 + h01(Math.round(x * 2), Math.round(z * 2), 3) * 0.14) : baseCol;
-      soup.topQuad(G(a[0], a[1], 0.05), G(b[0], b[1], 0.05), G(c[0], c[1], 0.05), G(d[0], d[1], 0.05), [speck(a[0], a[1]), speck(b[0], b[1]), speck(c[0], c[1]), speck(d[0], d[1])]);
+      soup.topQuad(G(a[0], a[1], y), G(b[0], b[1], y), G(c[0], c[1], y), G(d[0], d[1], y), [speck(a[0], a[1]), speck(b[0], b[1]), speck(c[0], c[1]), speck(d[0], d[1])]);
     }
     // wheel ruts on dirt / sand tracks
-    if (mat === 'dirt' || mat === 'sand') for (const t of [w * 0.22, -w * 0.22]) { const a = at(L, q0, t + 0.25), b = at(L, q1, t + 0.25), c = at(L, q1, t - 0.25), d = at(L, q0, t - 0.25); soup.topQuad(G(a[0], a[1], 0.06), G(b[0], b[1], 0.06), G(c[0], c[1], 0.06), G(d[0], d[1], 0.06), scale(base, 0.8)); }
+    if (mat === 'dirt' || mat === 'sand') for (const t of [w * 0.22, -w * 0.22]) { const m = at(L, (q0 + q1) / 2, t); if (giveWay(m[0], m[1])) continue; const a = at(L, q0, t + 0.25), b = at(L, q1, t + 0.25), c = at(L, q1, t - 0.25), d = at(L, q0, t - 0.25); soup.topQuad(G(a[0], a[1], 0.06), G(b[0], b[1], 0.06), G(c[0], c[1], 0.06), G(d[0], d[1], 0.06), scale(base, 0.8)); }
   }
   // 2) setts: running bond along the road (cobble 0.45 × 0.3, stone flags 0.9 × 0.6, wood boards)
   if (mat === 'cobble' || mat === 'stone' || mat === 'wood') {
