@@ -1412,8 +1412,10 @@ fn i9846_a_soul_in_a_wardrobe_leaves_the_world_in_the_middle_of_an_act() {
         after.len()
     );
     assert!(!after.is_empty(), "the other Soul's walk, at least");
-    for e in after {
+    let holds = |e: &replica::effects::Effect| {
         let bytes = encode(&e.to_value()).unwrap();
-        assert!(!bytes.windows(id.len()).any(|w| w == id), "{e:?}");
-    }
+        bytes.windows(id.len()).any(|w| w == id)
+    };
+    let wrong: Vec<_> = after.iter().filter(|e| holds(e)).collect();
+    assert!(wrong.is_empty(), "{}: {wrong:#?}", wrong.len());
 }

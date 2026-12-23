@@ -8053,15 +8053,29 @@ impl Acts {
 
     /// `body` goes out of the world for good at world time `now`: whatever it is in the middle of ends now, with all it
     /// holds of any thing and the act that waits behind it ([`Forms::gone`]). Called while the body is still the
-    /// controller's, before its node is removed: what is returned is written first.
+    /// controller's, before its node is removed: what is returned is written first, the entries and then each act that
+    /// ended, by its intent, with how. [`Acts::ended`] does not give those again.
     pub fn gone(
         &mut self,
         tree: &Tree,
         bodies: Option<&mut Bodies>,
         body: Id,
         now: Micros,
-    ) -> Vec<Effect> {
-        self.with(tree, bodies, (0, now), |forms, w| forms.gone(w, body, now))
+    ) -> (Vec<Effect>, Vec<(Id, String)>) {
+        let ending = self.with(tree, bodies, (0, now), |forms, w| forms.gone(w, body, now));
+        let (its, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.forms.ended)
+            .into_iter()
+            .partition(|e| e.body == body);
+        self.forms.ended = others;
+        self.blocked.remove(&body);
+        self.held_short.remove(&body);
+        self.approached.remove(&body);
+        let acts = its.into_iter().filter_map(|e| {
+            let id = self.runs.remove(&e.run)?;
+            self.timer_runs.remove(&id);
+            Some((id, e.how.as_str().to_owned()))
+        });
+        (ending, acts.collect())
     }
 
     /// The clock committed this form's effects with their maps, or refused them; resume its hand boundary.
