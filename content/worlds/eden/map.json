@@ -121,7 +121,7 @@
     {"def": "core/stove@1", "placed": 6, "entry": "eden:stove", "forms": "own", "pr": 7268, "state": {"lit": "default", "cooking": "default"}},
     {"def": "eden-golf-flag@1", "placed": 5, "entry": "eden:golf_flag", "forms": "own", "pr": 3062, "state": {"out": "default"}},
     {"def": "core/bike-rack@1", "placed": 4, "entry": "eden:bike_rack", "forms": "own", "pr": 3049},
-    {"def": "core/bridge@1", "placed": 4, "entry": "eden:bridge", "forms": "own", "note": "placed along a path; the entry is one 10 m span", "pr": 3076},
+    {"def": "core/bridge@2", "placed": 4, "entry": "eden:bridge", "forms": "own", "note": "placed along a path; the entry is one 10 m span", "pr": 3076},
     {"def": "core/compost-heap@1", "placed": 4, "entry": "eden:compost_bin", "forms": "own", "pr": 3060, "state": {"compost": "default"}, "dropped": {"level": "a share of a full heap; the bin counts portions (0 to 3) and starts full"}},
     {"def": "core/desk-lamp@1", "placed": 4, "entry": "eden:desk_lamp", "forms": "own", "pr": 3034, "state": {"on": {"from": "on"}}},
     {"def": "core/firewood@1", "placed": 4, "entry": "eden:firewood", "forms": "own", "pr": 3060, "state": {"logs": "default"}},

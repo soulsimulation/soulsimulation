@@ -116,8 +116,6 @@ const ALLOWED: &[Allowed] = &[
     allowed("Eden", "core-hall", &[1, 2], Cut::Shut, 24, &[Size::Medium], &[Reading::Room], BESIDE),
     allowed("Eden", "core-shop", &[1, 2], Cut::Shut, 20, &[Size::Medium], &[Reading::Room], BESIDE),
     allowed("Eden", "core-barn", &[1], Cut::Shut, 1, &[Size::Medium], &[Reading::Room], BESIDE),
-    allowed("Eden", "core-cottage", &[0, 1], Cut::Shut, 2, &[Size::Medium], &READINGS, "the mountain restaurant: a medium body has no ground at the outer end of its front door; the cause is not traced (#9188)"),
-    allowed("Eden", "core-bridge", &[0], Cut::Shut, 2, &[Size::Medium], &READINGS, "two bridges: the first plank is less than the 900 mm deep a medium body needs (#9188)"),
     allowed("the Mars campus", "core-mars-tool-library-stair", &[1], Cut::NoPlace, 1, &SIZES, &READINGS, LANDING),
     allowed("the Mars campus", "core-mars-tool-camp", &[0], Cut::Shut, 1, &[Size::Medium], &READINGS, "the workshop's low deck: all of its steps but one are narrower than 900 mm, and that one does not lead up from the ground (#9188)"),
     allowed("the Mars campus", "core-mars-tool-camp", &[2], Cut::NoWay, 1, &[Size::Medium], &READINGS, "the tool library's loft and terrace: the open ground between the foot of its flight and the workshop deck's entrance tread is room for a standard body, 680 mm, and not for a medium one, 900 mm (#9188)"),
