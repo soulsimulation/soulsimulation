@@ -157,13 +157,15 @@ async fn i7412_a_field_that_is_gone_holds_an_entry_only_where_something_has_it()
     drop((ws, served));
     let past = log_records(&w);
 
-    // Its last record cut off half-way, as a world that is writing has it: read up to the last whole one.
-    let mut log = std::fs::OpenOptions::new()
-        .append(true)
-        .open(w.dir.join("log"))
-        .unwrap();
-    std::io::Write::write_all(&mut log, &[200, 0, 0, 0, 7, 7, 7, 7, 7, 7, 7, 7]).unwrap();
-    drop(log);
+    // One record more, 200 bytes long, of which the first 20 are written, as a world that is writing has it: read up
+    // to the last whole one.
+    let at = w.dir.join("log");
+    let mut log = std::fs::read(&at).unwrap();
+    let last = sim::log::recover(&log).unwrap().last_crc;
+    log.extend(200u32.to_le_bytes());
+    log.extend(last.to_le_bytes());
+    log.extend([7; 24]);
+    std::fs::write(&at, log).unwrap();
     let said = plan();
     assert!(said.contains(&kept("eden:bench", one)), "{said}");
     assert!(said.contains("2 would change"), "{said}");

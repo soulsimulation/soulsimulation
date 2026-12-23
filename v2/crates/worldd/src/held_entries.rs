@@ -151,10 +151,8 @@ mod tests {
     #[test]
     fn i7412_an_entry_reads_a_field_of_another_kind() {
         let of = |text: &str| json::parse(text).unwrap();
-        let pours = of(
-            r#"{"state":{"level":{"n":28}},"forms":{"pour":{"effects":[
-                {"change":"transfer","field":"level","into_field":"soup"}]}}}"#,
-        );
+        let pours = of(r#"{"state":{"level":{"n":28}},"forms":{"pour":{"effects":[
+                {"change":"transfer","field":"level","into_field":"soup"}]}}}"#);
         assert!(reads(&pours, "soup"));
         assert!(reads(&pours, "level"), "the same name at both ends");
         assert!(!reads(&pours, "stand_mm"));
