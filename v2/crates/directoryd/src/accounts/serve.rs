@@ -1714,7 +1714,9 @@ mod body_cap_tests {
             "/v1/pair/waiting",
             "/v1/agent/feedback/list",
         ] {
-            let head = format!("POST {path} HTTP/1.1\r\nauthorization: Bearer {token}\r\n\r\n");
+            let head = format!(
+                "POST {path} HTTP/1.1\r\nauthorization: Bearer {token}\r\ncontent-length: 2\r\n\r\n{{}}"
+            );
             let (mut client, server) = asks(head.into_bytes());
             handle(server, &app);
             let mut answer = String::new();
