@@ -97,7 +97,7 @@ v2/target/release/ops support-ship   # puts what is missing into the bucket, rea
   |---|---|---|
   | `missing <world>: not in the bucket` | support, facts or `world.json` is not there, or the `generation` of a world whose log lies under a label (one reseeded since #4954) | run it without `--check` |
   | `missing <world>: there but does not fit` | the bucket has another copy, or one that does not open | a running world ships its own within minutes; else see the next points |
-  | `missing <world>: nothing left to ship` | the folder is gone or broken, and the bucket holds no whole copy | the line says what is wrong with the folder; a world from before `boot` gets one at its next start |
+  | `missing <world>: nothing left to ship` | the folder is gone or broken, and the bucket holds no whole copy | the line says what is wrong with the folder; with no `boot` in it, it is damaged or was made without one (with Souls in its seed, or before worlds kept one), and no start writes one |
   | `missing <world>: could not be judged` | a fault of this one world | the line names it |
   | `log-missing <world>: <why>` | the three are there, but the store holds no record of the world, a log that does not read, or one that ends before the folder's (a stop up to and including 0.197 ships no last piece, and neither does a kill: up to the last ten seconds are then in the folder alone) | start the world with its store and let it ship (`shipping` in its `health.json`) |
   | `fits <world>` | the three and the log are there, to the end of the folder's: it comes back without this machine | |
@@ -123,7 +123,8 @@ v2/target/release/ops support-ship   # puts what is missing into the bucket, rea
 - To bring an older copy back, copy the object `aside/support-ship/<hash>/<key>` over `<key>` in the bucket, as it is:
   it is sealed for that key. The world must not run, for a running one ships its folder's again.
 - Each line and the last one say how many supports the bucket keeps beside the newest, and how large they are: `its
-  supports kept: <n>, <bytes> bytes`. This command writes none of those; a world does, at its start.
+  supports kept: <n>, <bytes> bytes`. It is a count and judges nothing: `not counted` when the bucket does not let them be
+  read, and always with `--in-release`, which does not ask. This command writes none of those; a world does, at its start.
 - `--in-release` does not look at the logs. A world whose three copies fit is `support-fits` there, never `fits`.
 - It writes only where nothing lies, deletes nothing, and stops, starts and locks no world. It can be run again after it
   was stopped halfway, and beside another run. It refuses while a release runs, and stops before it writes when more
@@ -164,8 +165,14 @@ answer: the backup waits for it, the list of erased words too. A world with a bu
 all the same, and says `backup: WARNING: this world has no store` at its start; a directory whose store is set by
 `DIRECTORY_STORE_ENDPOINT` alone gives its worlds none, so set `DIRECTORY_STORE_URL`. `backup` in the world's
 `health.json` says how it stands: `state` is `current`, `behind` (the bucket or a file fails), `claim-taken`,
-`claim-unread`, `no-store` or `off` (no bucket), with `stores_behind` and `behind_s`, the longest in seconds. A claim
+`claim-unread`, `no-store` or `off` (no bucket), with `stores_behind` and `behind_s`, the longest in seconds;
+`starting` until its first look at the stores has ended. `last_pass_s` is how long ago the last look ended: 0 to 3 is
+right, and one that grows is a thread that hangs or has panicked, whose `state` is then an old one. A claim
 that was taken shows at the world's next change of a store, for only then is it asked.
+
+`behind` for good with one store, and `backup: not shipped, ...: supports (...)` in the journal: the bucket does not let
+the world list its keys. The newest copy of every store still ships, `support` too, and a restore works from it. Only the
+older supports are not kept. Give the bucket's key the right to list.
 
 Not yet: O20's drill still runs its own stand-in machine-a. The next step is to make machine-a start `directoryd
 --test-sign-in --pairing ... --gateway-tokens ...` and `worldd serve` on a seeded world, with `SOULS_BACKUP_URL=folder:

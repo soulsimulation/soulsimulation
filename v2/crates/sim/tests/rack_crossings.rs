@@ -17,8 +17,8 @@
 mod common;
 
 use common::yard::{
-    Thing, Way, anew, change, crossings, edit, loft, moved, part_of, reached, read, read_in, right,
-    standing, told, ways, yard,
+    POST_A, Thing, Way, anew, change, crossings, edit, loft, moved, part_of, reached, read,
+    read_in, right, standing, told, ways, yard,
 };
 use import_eden::F_SOLIDS;
 use replica::effects::Change;
@@ -27,7 +27,7 @@ use replica::kinds::sizes::Size;
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
 use replica::rules::json::{Value as Json, parse};
 use sim::ground::scene::{solids_for_entry, solids_under};
-use sim::links::last_way::kept_ways;
+use sim::links::last_way::{UNHELD, kept_ways, own_ways};
 use sim::links::{Building, Kind, Link, swept};
 use sim::walk::town::Town;
 use std::collections::{BTreeMap, BTreeSet};
@@ -312,6 +312,53 @@ fn the_step_onto_the_deck_leads_through_the_ladders_own_frame() {
         // Up the rungs there is room: 349 mm from them to the frame's middle panel.
         assert_eq!(site.depth(of, &line[..2], 340), None);
     }
+}
+
+/// Nothing holds a crossing against its own thing's boxes where the thing has no floor to stand on: each that leads
+/// through them is listed by name (#9127), so what the check lets by is known. A bay's two outer ladders; and, on no
+/// rack, a flight that stands alone and lands on a loft beside it, with a post of its own beside its line.
+#[test]
+fn a_crossing_through_its_own_thing_with_no_floor_is_listed() {
+    let site = Site::built(BAY.1);
+    let tree = &site.town.tree;
+    let (_, bs) = read_in(tree, site.town.ground, Size::Standard, true);
+    let listed = own_ways(tree, &bs).unwrap();
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    for w in &listed {
+        assert_eq!((w.kind, w.reaches / 1000), (Kind::Ladder, THROUGH[1]));
+        let of = site.nodes.iter().find(|(_, n)| **n == w.thing).unwrap().0;
+        assert!(of.starts_with("frame_"), "{of}");
+        assert!(w.to_string().starts_with(UNHELD), "{w}");
+    }
+
+    let mut floor = loft();
+    let flight = Thing {
+        name: "flight",
+        ways: std::mem::take(&mut floor.ways),
+        solids: vec![POST_A],
+        ..Thing::default()
+    };
+    let through = |things: &[Thing]| {
+        let im = yard(things);
+        let (_, bs) = read(&im, Size::Standard, true);
+        let open = bs.iter().flat_map(|b| &b.links);
+        let open = open.filter(|l| told(l) == "open").count();
+        let listed = own_ways(&im.tree, &bs).unwrap();
+        (open, listed.iter().map(|w| w.reaches).collect::<Vec<_>>())
+    };
+    // The post's near face is 278 mm from the line, 2 mm inside a standard body.
+    assert_eq!(through(&[floor.clone(), flight.clone()]), (1, vec![2_000]));
+    let clear = Thing {
+        solids: Vec::new(),
+        ..flight
+    };
+    assert_eq!(through(&[floor, clear]), (1, vec![]));
+    // The loft's own flight past the same post is held against it: kept as its last way, and not listed twice.
+    let own = Thing {
+        solids: vec![POST_A],
+        ..loft()
+    };
+    assert_eq!(through(&[own]), (0, vec![]));
 }
 
 #[test]

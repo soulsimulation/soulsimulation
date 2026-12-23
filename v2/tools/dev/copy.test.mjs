@@ -6,7 +6,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { clean, running } from './copy.mjs';
+import { clean, running, script } from './copy.mjs';
+import { fresh, keyOf, record } from './copy-page.mjs';
 import { kept, leftWords, readExport } from './export-file.mjs';
 
 const COPY = join(import.meta.dirname, 'copy.mjs'), RUN = join(import.meta.dirname, 'run.sh');
@@ -92,12 +93,63 @@ test('--copy refuses what it cannot copy and what would lead it off this machine
     [['--copy', file('batch.json', '{"format":"souls-named-batch/1"}')], /copy: it is not a world's export \(souls-world\/1\).*it says souls-named-batch\/1/],
     [['--copy', file('hand.json', '{"format":"souls-world/1","nodes":[]}')], /its nodes cannot be read/],
     [['--copy', 'pond-village'], /no public address/, { V2_PUBLIC_URL: 'https://world.example' }],
+    [['--page'], /--page goes with --copy/],
+    [['--copy', 'pond-village', '--page', '--port', '65530'], /at most 65500 with --page/],
   ]) {
     const r = run(args, env);
     assert.equal(r.status, 1, r.stderr);
     assert.match(r.stderr, said);
   }
   assert.equal(spawnSync('ls', ['-A', tmp], { encoding: 'utf8' }).stdout.replace(/node-compile-cache\n/, ''), '');
+});
+
+test('the drawn page is built again when something it is built from changed, and only then (#9856)', () => {
+  const repo = mkdtempSync(join(tmpdir(), 'page-')), put = (name, text) => { mkdirSync(join(repo, name, '..'), { recursive: true }); writeFileSync(join(repo, name), text); };
+  folders.push(repo);
+  const git = (...args) => assert.equal(spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t.invalid', '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...args]).status, 0, args.join(' '));
+  git('init', '-q');
+  put('.gitignore', 'node_modules\ndist\n'); put('content/kinds/sign.json', '1'); put('v2/crates/sim/lib.rs', '1'); put('apps/web/node_modules/x', ''); put('apps/web/dist/index.html', 'page 1');
+  git('add', '.'); git('commit', '-qm', 'one');
+  assert.equal(fresh(repo), false, 'never built here');
+  record(repo); assert.equal(fresh(repo), true);
+  put('v2/crates/sim/lib.rs', '2'); assert.equal(fresh(repo), true, 'the engine is not in the page');
+  put('content/kinds/sign.json', '2'); assert.equal(fresh(repo), false, 'a changed kind');
+  record(repo); assert.equal(fresh(repo), true, 'built with it');
+  put('content/kinds/sign.json', '3'); assert.equal(fresh(repo), false, 'changed once more');
+  put('content/kinds/sign.json', '2'); put('content/kinds/new.json', '1'); assert.equal(fresh(repo), false, 'a new file');
+  rmSync(join(repo, 'content/kinds/new.json')); assert.equal(fresh(repo), true);
+  const before = keyOf(repo); put('content/kinds/sign.json', '4'); record(repo, before); assert.equal(fresh(repo), false, 'saved while it was built');
+  record(repo); put('apps/web/dist/index.html', 'page 2'); assert.equal(fresh(repo), false, 'another build lies there');
+});
+
+test('the copy\'s command opens no other home and asks no other world, and its answers name it', () => {
+  const d = folder(), copy = 'http://copy.example/w/pond-village-copy-1/', other = 'https://world.example/w/other/', home = mkdtempSync(join(tmpdir(), 'person-'));
+  folders.push(home);
+  mkdirSync(join(d, 'home/.souls/bin'), { recursive: true });
+  // stands in for the client: says what it was given
+  const says = (as) => `console.log(JSON.stringify({ as: '${as}', words: process.argv.slice(2), command: process.env.SOULS_COMMAND, home: process.env.HOME, planted: process.env.PLANTED }))\n`;
+  writeFileSync(join(d, 'home/soul.mjs'), says('fetched'));
+  writeFileSync(join(d, 'soul'), script(d, copy, { HOME: join(d, 'home') }), { mode: 0o700 });
+  const run = (...words) => spawnSync(join(d, 'soul'), words, { encoding: 'utf8', cwd: home, env: { PATH: process.env.PATH, HOME: home, SOULS_HOME: home, PLANTED: 'x' } });
+  assert.equal(JSON.parse(run('pair', copy).stdout).as, 'fetched', 'until the client has installed itself');
+  writeFileSync(join(d, 'home/.souls/bin/eden.mjs'), says('installed'));
+  for (const [named, ...words] of [
+    ['--home', '--home', home, 'pair', copy], ['--home', 'look', '--home', home], ['--home', `--home=${home}`, 'look'], ['--home', 'god', '--home', home, 'map'],
+    [other, 'pair', other], [other, '--soul', 'Bo', 'pair', other], [other, 'Bo', 'pair', '--wait', other], [other, 'god', 'pair', other, '--creator', 'x'], [other, 'pair', copy, other],
+    [other, 'login', other], [other, 'login', '--as', 'me', other], ['HTTPS://world.example/w/other', 'login', 'HTTPS://world.example/w/other'], [other, 'adopt', 's_1-0', other],
+    [other, 'cast', 'up', 'picnic.json', '--world', other], [`${copy}x`, 'pair', `${copy}x`],
+    ['cast up without --world', 'cast', 'up', 'picnic.json'], ['cast up without --world', '--soul', 'Bo', 'cast', 'up', copy],
+    ['import', 'import', home], ['import', 'import', '--yes', home], ['import', '--soul', 'Bo', 'import', home],
+  ]) {
+    const r = run(...words);
+    assert.deepEqual([r.status, r.stdout], [2, ''], words.join(' '));
+    assert.ok(r.stderr.startsWith(`${named}`) && r.stderr.includes(`the throwaway copy ${copy} on this machine`) && /for no other world or home/.test(r.stderr), r.stderr);
+  }
+  for (const words of [['look'], ['pair', copy], ['pair', copy.slice(0, -1)], ['login', copy], ['cast', 'up', 'picnic.json', '--world', copy], ['say', `it's at ${other}, "there"`], ['god', 'import', home], ['find', 'pair', ''], ['help', 'import'], []]) {
+    const r = run(...words);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(JSON.parse(r.stdout), { as: 'installed', words, command: join(d, 'soul'), home: join(d, 'home') });
+  }
 });
 
 const node = (id, kind, parent, more = {}) => ({ id, kind: `${kind}@1220aa`, parent, fields: {}, ...more });
@@ -137,7 +189,13 @@ test('what only some may read in a world is not in its copy', () => {
   assert.equal(leftWords(got.nodes.length, got.left), '9 things; left out: the contents of 2 closed things, 3 kept fields, 2 owners, and with them what is private, 1 thing that stood on one of these');
 });
 
-test('a world exported while Souls talk, offer and carry is copied without what they were doing, a load laid back where it lay', () => {
+test('a kind with no entry here is named when something lies in it: nobody can tell whether it is closed', () => {
+  const got = kept(world(node('w-2', 'eden:strongbox', 'w-1'), node('w-3', 'eden:letter', 'w-2'), node('w-4', 'eden:no_such', 'w-1'), node('w-5', 'eden:room', 'w-1'), node('w-6', 'eden:mug', 'w-5')));
+  assert.deepEqual(ids(got), ['w-0', 'w-1', 'w-2', 'w-3', 'w-4', 'w-5', 'w-6']);
+  assert.equal(leftWords(got.nodes.length, got.left), '7 things; came along, closed or not, for want of an entry here: what is in eden:strongbox');
+});
+
+test('a world exported while Souls talk, offer and carry is copied without what they were doing, a load laid back where it first lay', () => {
   const member = (id, body, to) => ({ id, type: 'souls:member@1220aa', ends: [body, to], owner: 1 });
   const lay = (frame, slot) => ({ 161: [{ map: [[1, slot === undefined ? [{ id: frame }] : [{ id: frame }, slot]], [2, [7, 0, 9]], [3, [1, 0, 0, 0]], [4, { map: slot === undefined ? [[1, 1], [2, { id: frame }], [3, 0]] : [[1, 2]] }]] }] });
   // As the export writes it: the bodies are only a number, their links are on what they do.
@@ -147,8 +205,8 @@ test('a world exported while Souls talk, offer and carry is copied without what 
     node('w-9', 'eden:bench', 'w-1'), node('w-14', 'eden:cup', 'w-9', { pose: { frame: 'w-9', slot: 2, at: [0, 0, 0], orientation: [1, 0, 0, 0], support: { which: 2 } } }), node('w-15', 'mine:no_such_activity', 'w-1')), bodies: 2 });
   assert.deepEqual(ids(got), ['w-0', 'w-1', 'w-7', 'w-10', 'w-9', 'w-14', 'w-15']);
   const beam = got.nodes[2];
-  assert.deepEqual([beam.parent, beam.pose, beam.fields], ['w-1', on('w-1', 'w-1', [7, 0, 9]), {}], 'laid back where it lay');
-  assert.equal(leftWords(got.nodes.length, got.left), '7 things, 1 load laid back where it lay; left out: 2 Souls and what they held, 4 things under way between Souls, 3 loads of theirs (eden:bench, mars:rack_beam)');
+  assert.deepEqual([beam.parent, beam.pose, beam.fields], ['w-1', on('w-1', 'w-1', [7, 0, 9]), {}], 'laid back where it first lay');
+  assert.equal(leftWords(got.nodes.length, got.left), '7 things, 1 load laid back where it first lay; left out: 2 Souls and what they held, 4 things under way between Souls, 3 loads of theirs (eden:bench, mars:rack_beam)');
   assert.doesNotMatch(JSON.stringify(got.nodes), /b-[23]/);
 });
 
@@ -177,6 +235,13 @@ test('a long chain of things is read in one pass, and nothing of the file names 
   readExport(dir, from);
   assert.deepEqual([JSON.parse(readFileSync(join(dir, 'facts.json'), 'utf8')).nodes.length, readFileSync(join(dir, 'left'), 'utf8')], [2, '2 things\n']);
   assert.deepEqual(['facts.json', 'kinds/made-0.json', 'kinds/made-1.json'].map((f) => /q9z|undefined/.test(readFileSync(join(dir, f), 'utf8'))), [false, false, false]);
+  const arrives = () => readFileSync(join(dir, 'at'), 'utf8');
+  assert.equal(arrives(), '0,0', 'where Souls arrive is not in it');
+  for (const [point, metres] of [[[12500, -4000], '12.5005,-4.0005'], [['x', 1], '0,0']]) {
+    const file = world(); file.nodes[0].fields = { 93: point };
+    writeFileSync(from, JSON.stringify(file)); rmSync(join(dir, 'kinds'), { recursive: true }); readExport(dir, from);
+    assert.equal(arrives(), metres);
+  }
   for (const [text, said] of [['{"format":', /not JSON/], ['['.repeat(200_000), /./]]) { writeFileSync(from, text); assert.throws(() => readExport(dir, from), (e) => said.test(e.message) && !/q9z/.test(e.message) && e.constructor === Error); }
   assert.throws(() => readExport(dir, join(dir, 'q9z-none')), (e) => e.message === 'it cannot be opened (ENOENT)');
 });

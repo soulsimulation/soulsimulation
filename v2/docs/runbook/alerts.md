@@ -31,8 +31,11 @@ fix.**
   scheduled workflow, [`.github/workflows/watch.yml`](../../../.github/workflows/watch.yml), on a GitHub-hosted
   runner. A watcher on the machine would die with it, and this one needs no machine at all. It asks the one instance,
   `m1` (`v2/tools/ops/watch/instances.production.json`), and keeps its state between runs in the Actions cache
-  (`watch-state-<run id>`: world ids, check names and counters, nothing secret). With no state (the first run, or an
-  evicted cache) it does what a first run does: it tells what is in trouble now and only learns the counters.
+  (`watch-state-<run id>`: world ids, check names and counters, nothing secret; what it knows of saved copies is in one
+  sealed part, `sealed`, which opens only with the look's token, for the state needs no names of those). With no state
+  (the first run, or an evicted cache) it does what a first run does: it tells what is in trouble now and only learns the
+  counters. After a change of the look's token it does so for the saved copies, and a setting that was gone
+  already is not told again: run `--copies` ([below](#what-is-trouble)) once after such a change.
 
   **How late a message can be:** GitHub keeps the schedule about twice a day, so a timer on the world machine asks for
   each run ([the beat](#the-beat)): trouble that lasts is told within about six minutes. While that timer is stopped
@@ -75,6 +78,52 @@ fix.**
 | `stream` | public stream (`health.json` `stream.state`) is `stopped`, still `recovering` more than 5 minutes after its last start, or `degraded` (its recovery refused, tried again) for more than 15 minutes, timed by the watcher from the run that first saw it (#8431): the world answers but no viewer sees it. The message names the fault |
 | `restarting` | started three times or more in the last 15 minutes (a world killed every few minutes never reaches `restart-loop`) |
 | `late ticks` | ticks on time under 99 % between two runs, on two runs in a row (#6527): from the world's own counters (`health.json` `ticks.count` and `over_budget`); a run whose counters fell, a restart, is skipped |
+| `backup` | copies off the machine have been behind, or their store has given no answer, for 15 minutes (#9769): `health.json`'s `backup` (its stores), `shipping` (its log), `archive` (its history) and `stream_backup` (its public stream's copy), each by its own `behind_s`; a start that waits for its store, by the time since the run that first saw it. It heals by itself, but for `its backup has stopped looking at its stores`: its thread has ended no look at them for 15 minutes (`backup.last_pass_s`; one a second is right), so it hangs or has panicked, and what `backup.state` says is old |
+| `claim` | claim is held by another process (`backup.state` is `claim-taken`), or its public stream's copy is written by one (`stream_backup.state` is `fenced`): told at once, for what this process writes is not in the world's copies any more |
+| `archive` | history archiver ended, on a refusal of its store or by a panic (`archive.state` is `stopped`): told at once. Only a store that does not answer is tried again, so no history is written any more, and the log on the disk is never cut, until the world is started again |
+| `backup setting` | machine's setting of the backup's bucket is gone (`backup.state` is `off`, and was not before): told at once. A world that never had one is not told: it has none by choice |
+
+When half of a machine's worlds or more (two at least) say one of these four at once, it is one message for the machine
+(`backups on <machine>`, `claims`, `archives`, `backup settings`) and none for each world. "Recovered" follows only when a
+look has seen the good state itself: `current`, and for a lost setting any state but `off`. A world that stops, starts
+again or cannot tell yet stays in trouble until then. A machine's message ends with the worlds that are awake: one that
+sleeps through it is looked at afresh when it wakes.
+
+**What to do for `backup`, `claim` and `archive`:** [restore-stores.md](restore-stores.md) says what each state of a
+backup means. For one world, read its journal for `backup: not shipped` and `the archive is behind`. For the machine, the
+store or the bucket is what gives no answer: its provider's status and the keys in `secrets.env` first. The worlds go on
+and ship what waits by themselves once it answers; a restart ships nothing sooner. Only a backup that has stopped looking at its stores needs one: look for `thread 'backup' panicked` in the world's journal
+first and keep it, then restart the world. For `claim`, find the second process of that world (a copy of its
+folder that was started, or a folder left by a move) and stop the one that should not run; for a stream's copy, `fenced` in
+[world-restarting.md](world-restarting.md) says how the right one goes on. For `archive`, `health.json`
+has the refusal (`archive.fault`): mend its cause first, then restart the world; it archives on from its log, which has
+kept what is missing. Until then watch the disk. For `backup setting`, compare `SOULS_BACKUP_URL` in the settings the
+machine's worlds start with against what it was: a release or a hand took it away. Put it back and restart the worlds;
+each then ships everything it has.
+
+**A step for the owner alone, and only when the bucket was taken away on purpose:** let the watcher forget what it knew.
+Between two of its runs, delete its state (`gh cache list --key watch-state-`, then `gh cache delete <that key>`). Its next
+run is a first run: worlds without a bucket are not told, no "recovered" is sent, and other trouble that stands is told
+once more. (Only the listing has been run so far, not the delete.)
+
+**Where these four are told in full.** The owner's own channel gets the whole sentence. The public issue `Souls watcher`,
+which is the channel while no Discord channel is set, says only `<world>: its saved copies need a look, since <when>` (for
+a machine's message `half or more of the worlds on <machine>: their saved copies need a look`) and later `its saved
+copies are in order again`: once for all four together, so neither the words nor their number say which. While a
+machine's line stands none of its worlds is said to be in order, for it may be among those meant. "Since" is the run that
+told it, not when the trouble began, for the four differ in that. To read what is wrong, run this on the machine, as
+`souls` or root. It reads the files the look reads, opens no port, writes nothing and wakes no world:
+
+```text
+node /usr/local/lib/souls/watch/watch/watch.mjs --copies
+```
+
+It prints one line for each trouble of an awake world, also one younger than 15 minutes (`- <world>: backup: its history is
+behind, for 1 h 5 min`), and last how many worlds it asked. `no bucket is set` can be a choice: one look does not know
+whether there was one before.
+
+Not told: a world that is never awake for 15 minutes at a time, and one that goes to sleep behind before it was told
+(`ops support-ship --check` finds both).
 
 The instance itself is trouble when its look does not answer in 8 s, or answers anything but a list of worlds, and
 `memory` when the slice's anonymous bytes are 85 % of its cap or more (`--memory-pct` on the watcher, which judges it,
@@ -174,7 +223,8 @@ anything else keeps what it was. So:
   names each world as `-f mode=facts` does (`--world-list`: its slug only when the public world list has it, else
   `unlisted-<n>`, or `world-<n>` when the list cannot be read), a gateway by its world's public name, and every
   message loses any world id (`a world` for one no longer on the machine), IP address, URL and absolute path
-  (`publicText`, `scrubAddresses` in `watch.mjs`). The canary's messages go through the same sink.
+  (`publicText`, `scrubAddresses` in `watch.mjs`). Of a world's saved copies it says only that they need a look
+  ([what to do](#what-is-trouble) has the command for the rest). The canary's messages go through the same sink.
 - `--sink discord-webhook`: the delivery (Gene, 29 Nov: alerts go to Discord), a post to one Discord channel's
   webhook. The URL is read at each send from the file `DISCORD_WEBHOOK_FILE` names (one line, mode 600, as the
   operator's `notify` keeps its channels), else from `DISCORD_WEBHOOK_URL`; never from the repository, never printed.
@@ -199,7 +249,7 @@ sequence with stand-in worlds.
 A watcher that dies is silent. Each look writes `$WORLDS_ROOT/watcher.json` (`at_unix_ms`), and the site owner's
 health page (O21, `/ops/health`) shows it in each world's Watcher row: a time more than a couple of minutes old means
 the watcher has stopped looking. The watcher's own last run is in its state file (`last.at`, what it saw, what it
-sent).
+sent; nothing there of saved copies).
 
 ## The beat
 

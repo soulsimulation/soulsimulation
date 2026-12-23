@@ -30,7 +30,9 @@ use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use crate::shipping::{Mark, Waits};
 
 /// This machine's steady clock, µs: `CLOCK_MONOTONIC`, one clock for every process on the machine, so the gateway
 /// and the world may subtract each other's stamps. Not `Instant`, which is a process's own and cannot be sent.
@@ -489,10 +491,11 @@ impl Measures {
             ",\"takes\":{{\"beyond_arm\":{}}}",
             TAKES_BEYOND_ARM.load(Ordering::Relaxed)
         );
-        let [n, oldest] = [&LOADS_IN_AIR, &OLDEST_IN_AIR_S].map(|m| m.load(Ordering::Relaxed));
+        let [n, oldest, leaning, new] =
+            [0, 1, 2, 3].map(|i| LOADS_IN_AIR[i].load(Ordering::Relaxed));
         let _ = write!(
             o,
-            ",\"loads_in_air\":{{\"count\":{n},\"oldest_s\":{oldest}}}"
+            ",\"loads_in_air\":{{\"count\":{n},\"oldest_s\":{oldest},\"leaning_needs_crew\":{leaning},\"not_looked_yet\":{new}}}"
         );
         OWED_MAPS.json(&mut o);
         STREAM.json("stream", &mut o);
@@ -524,11 +527,24 @@ impl Measures {
             ",\"stream_files\":{{\"queued\":{queued},\"queued_bytes\":{queued_bytes},\"done\":{done},\"busy_ms\":{}}}",
             busy_ns / 1_000_000
         );
-        BACKUP.json("stream_backup", &mut o);
+        match BACKUP_LATE.field(BACKUP.is("degraded")) {
+            Some(late) => BACKUP.json_with("stream_backup", &late, &mut o),
+            None => BACKUP.json("stream_backup", &mut o),
+        }
         CLEANUP.json(&mut o);
-        SHIPPING.json("shipping", &mut o);
-        WORLD_BACKUP.json("backup", &mut o);
-        ARCHIVE.json_with("archive", &ARCHIVE_QUEUE.fields(), &mut o);
+        match log_waits() {
+            Some(fields) => SHIPPING.json_with("shipping", &fields, &mut o),
+            None => SHIPPING.json("shipping", &mut o),
+        }
+        match last_pass(&BACKUP_PASS) {
+            Some(pass) => WORLD_BACKUP.json_with("backup", &pass, &mut o),
+            None => WORLD_BACKUP.json("backup", &mut o),
+        }
+        ARCHIVE.json_with(
+            "archive",
+            &archive_fields(&ARCHIVE, &ARCHIVE_QUEUE, &ARCHIVE_LATE),
+            &mut o,
+        );
         HISTORY_EXPORT.json(&mut o);
         HISTORY_COPIES.json(&mut o);
         CREATOR.json("creator", &mut o);
@@ -1015,16 +1031,18 @@ pub static FROZEN_KEPT: AtomicU64 = AtomicU64::new(0);
 /// started, with nothing about the thing or the body; not in the log or the state.
 pub static TAKES_BEYOND_ARM: AtomicU64 = AtomicU64::new(0);
 
-/// The loads that hang in the air now with nobody at them, since their last carrier went and no place near took them,
-/// and how many seconds of world time the first of them has (`loads_in_air` in `health.json`, #9493).
-static LOADS_IN_AIR: AtomicU64 = AtomicU64::new(0);
-static OLDEST_IN_AIR_S: AtomicU64 = AtomicU64::new(0);
+/// The loads that hang in the air now with nobody at them, since their last carrier went and no place near took them;
+/// how many seconds of world time the first of them has; how many of them lean, so that only a crew can set them down;
+/// and for how many of the others no place was looked for yet (`loads_in_air` in `health.json`, #9493).
+static LOADS_IN_AIR: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
-/// Written by the clock thread each tick: how many hang, and how long the oldest has, µs.
-pub fn loads_in_air(count: usize, oldest: i64) {
-    LOADS_IN_AIR.store(count as u64, Ordering::Relaxed);
+/// Written by the clock thread each tick: how many hang, how long the oldest has, µs, how many lean, and how many were
+/// not looked at yet.
+pub fn loads_in_air(count: u64, oldest: i64, leaning: u64, new: u64) {
     let s = u64::try_from(oldest / 1_000_000).unwrap_or(0);
-    OLDEST_IN_AIR_S.store(s, Ordering::Relaxed);
+    for (m, n) in LOADS_IN_AIR.iter().zip([count, s, leaning, new]) {
+        m.store(n, Ordering::Relaxed);
+    }
 }
 
 /// The loads let go with no walkers' map and the thread that prepares theirs (`owed_maps` in `health.json`, #9369):
@@ -1317,6 +1335,65 @@ impl Cleanup {
 /// answer, `current` once it did, `stopped` with the fault if that helper ended on a refusal of another kind. The world
 /// listens and serves meanwhile; its log on the disk is the truth, and shipping catches up from it.
 pub static SHIPPING: Stream = Stream(Mutex::new(String::new()));
+/// #9769: the marks of the log's shipper, set by `worldd serve` with a store, and what the health writer has seen of
+/// them: `waiting` (records not in the store yet) and `behind_s` (how long the oldest known to has waited) of `shipping`.
+static LOG_WAITS: Mutex<Option<(Mark, Waits)>> = Mutex::new(None);
+
+/// The log is shipped under `mark`.
+pub fn ships_log(mark: Mark) {
+    *LOG_WAITS.lock().unwrap_or_else(|e| e.into_inner()) = Some((mark, Waits::default()));
+}
+
+fn log_waits() -> Option<String> {
+    let mut held = LOG_WAITS.lock().unwrap_or_else(|e| e.into_inner());
+    let (mark, waits) = held.as_mut()?;
+    let (n, age) = waits.look(mark.landed(), mark.handed(), Instant::now());
+    Some(format!("\"waiting\":{n},\"behind_s\":{}", age.as_secs()))
+}
+
+/// #9769: since when the health writer has seen a helper behind its store.
+struct Late(Mutex<Option<Instant>>);
+
+static ARCHIVE_LATE: Late = Late(Mutex::new(None));
+static BACKUP_LATE: Late = Late(Mutex::new(None));
+
+impl Late {
+    /// `"behind_s":n` while it is `behind`: how long this spell has lasted.
+    fn field(&self, behind: bool) -> Option<String> {
+        let mut since = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if !behind {
+            *since = None;
+            return None;
+        }
+        let s = since.get_or_insert_with(Instant::now).elapsed().as_secs();
+        Some(format!("\"behind_s\":{s}"))
+    }
+}
+
+/// The archiver's backlog, and `behind_s` while it is behind.
+fn archive_fields(archive: &Stream, queue: &Backlog, late: &Late) -> String {
+    match late.field(archive.is_behind()) {
+        Some(late) => format!("{},{late}", queue.fields()),
+        None => queue.fields(),
+    }
+}
+
+/// #9769: when the backup's thread last ended a pass over the world's own stores, or began its first.
+static BACKUP_PASS: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// The backup's thread starts, or a pass of it has ended: `state` is [`WORLD_BACKUP`]'s from now on.
+pub fn backup_passed(state: String) {
+    *BACKUP_PASS.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    WORLD_BACKUP.set_json(state);
+}
+
+/// `"last_pass_s":n`: how long ago that was. It is counted by the health writer, so it goes on when the thread hangs or
+/// has panicked, while `state` stays the thread's last word.
+fn last_pass(at: &Mutex<Option<Instant>>) -> Option<String> {
+    let at = (*at.lock().unwrap_or_else(|e| e.into_inner()))?;
+    Some(format!("\"last_pass_s\":{}", at.elapsed().as_secs()))
+}
+
 /// #9580: how the backup of the world's own stores stands (`backup` in `health.json`; `worldd::backup_claim::health`).
 pub static WORLD_BACKUP: Stream = Stream(Mutex::new(String::new()));
 /// R17: the history archive's open (its header, bundle index and public history), as [`SHIPPING`].
@@ -1377,24 +1454,25 @@ impl ExportFaults {
 /// The public history's copies waiting for their own thread (`history_copies` in `health.json`, #8031): the keys the
 /// archive store holds whose copy into the world's public history directory is not placed yet, and their bytes. A key
 /// written again before its copy is placed waits once, with its newest bytes, so they are at most the public keys
-/// written since, never the writes. No field until the first copy waits.
-pub struct Copies(Mutex<Option<(u64, u64)>>);
+/// written since, never the writes. Past the most bytes kept in memory a key waits without them (`waiting_in_store`,
+/// #9795): above 0, the directory does not keep up. No field until the first copy waits.
+pub struct Copies(Mutex<Option<(u64, u64, u64)>>);
 
 /// This process's public history copies.
 pub static HISTORY_COPIES: Copies = Copies(Mutex::new(None));
 
 impl Copies {
-    /// `keys` copies wait now, `bytes` long in all.
-    pub fn waiting(&self, keys: u64, bytes: u64) {
-        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((keys, bytes));
+    /// `keys` copies wait now, with `bytes` in memory; `in_store` of them wait without theirs.
+    pub fn waiting(&self, keys: u64, bytes: u64, in_store: u64) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((keys, bytes, in_store));
     }
 
-    /// `,"history_copies":{"waiting":n,"waiting_bytes":b}`, or nothing before the first copy waits.
+    /// `,"history_copies":{"waiting":n,"waiting_bytes":b,"waiting_in_store":n}`, or nothing before the first copy waits.
     fn json(&self, o: &mut String) {
-        if let Some((keys, bytes)) = *self.0.lock().unwrap_or_else(|e| e.into_inner()) {
+        if let Some((keys, bytes, in_store)) = *self.0.lock().unwrap_or_else(|e| e.into_inner()) {
             let _ = write!(
                 o,
-                ",\"history_copies\":{{\"waiting\":{keys},\"waiting_bytes\":{bytes}}}"
+                ",\"history_copies\":{{\"waiting\":{keys},\"waiting_bytes\":{bytes},\"waiting_in_store\":{in_store}}}"
             );
         }
     }
@@ -1506,10 +1584,12 @@ impl Stream {
 
     /// Whether a running helper waits for the store ([`Stream::behind`]).
     pub fn is_behind(&self) -> bool {
-        self.0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .starts_with("{\"state\":\"behind\"")
+        self.is("behind")
+    }
+
+    fn is(&self, state: &str) -> bool {
+        let said = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        said.starts_with(&format!("{{\"state\":\"{state}\""))
     }
 
     fn set(&self, json: String) {
@@ -1713,9 +1793,10 @@ mod tests {
             Stream(Mutex::new(String::new())),
             Backlog(Mutex::new((0, 0, 0))),
         );
+        let late = Late(Mutex::new(None));
         let json = || {
             let mut o = String::new();
-            archive.json_with("archive", &queue.fields(), &mut o);
+            archive.json_with("archive", &archive_fields(&archive, &queue, &late), &mut o);
             o
         };
         assert_eq!(json(), "", "unset: no field");
@@ -1723,13 +1804,30 @@ mod tests {
         queue.set(2, 25, 7);
         assert_eq!(
             json(),
-            ",\"archive\":{\"state\":\"behind\",\"fault\":\"store-unreachable: k: timeout: receive response\",\"tries\":3,\"next_try_ms\":4000,\"queued\":2,\"queued_bytes\":25,\"in_log\":7}"
+            ",\"archive\":{\"state\":\"behind\",\"fault\":\"store-unreachable: k: timeout: receive response\",\"tries\":3,\"next_try_ms\":4000,\"queued\":2,\"queued_bytes\":25,\"in_log\":7,\"behind_s\":0}"
         );
+        // The spell goes on from try to try, and a new one is counted from its own start.
+        *late.0.lock().unwrap() = Instant::now().checked_sub(Duration::from_secs(70));
+        archive.behind("store-unreachable: k: timeout: receive response", 4, 8000);
+        assert!(json().ends_with(",\"behind_s\":70}"), "{}", json());
         archive.current();
         assert_eq!(
             json(),
             ",\"archive\":{\"state\":\"current\",\"queued\":2,\"queued_bytes\":25,\"in_log\":7}"
         );
+        archive.behind("store-unreachable: k: timeout: receive response", 1, 1000);
+        assert!(json().ends_with(",\"behind_s\":0}"), "{}", json());
+    }
+
+    /// #9769: the age of the backup's last pass goes on whatever its state says, and a pass ends it.
+    #[test]
+    fn a_backup_whose_thread_ends_no_pass_grows_old() {
+        let at = Mutex::new(None);
+        assert_eq!(last_pass(&at), None, "no backup runs: no field");
+        *at.lock().unwrap() = Instant::now().checked_sub(Duration::from_secs(901));
+        assert_eq!(last_pass(&at).unwrap(), "\"last_pass_s\":901");
+        *at.lock().unwrap() = Some(Instant::now());
+        assert_eq!(last_pass(&at).unwrap(), "\"last_pass_s\":0");
     }
 
     /// The Souls embodied as the last tick left them are `souls` in `health.json`; never set, no field (26 Nov).
