@@ -4287,6 +4287,12 @@ pub(crate) fn loaded(kinds: &Json) -> replica::kinds::Kinds {
     loaded_and_left_out(kinds).0
 }
 
+/// Each entry of `kinds` this build leaves out of the kinds its acts read their fields from, by its name with the
+/// loader's refusal: what its start says of them, for `worldd entries unread` (#9512).
+pub fn left_out(kinds: &Json) -> Vec<(String, String)> {
+    loaded_and_left_out(kinds).1
+}
+
 /// [`loaded`], and each entry left out of it by its name with the loader's refusal, so the world says which it does
 /// not know the fields of ([`Acts::pinned`]): left out without a word, the first sign of one was an act refused
 /// `field-unknown` (#8267).

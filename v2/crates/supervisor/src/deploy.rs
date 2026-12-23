@@ -18,7 +18,8 @@
 //!
 //! A release's library entries for the world, when it staged them (`<state>/entries.next`, `worldd entries stage`),
 //! go with the build: the rehearsal runs on them, the restart after the pin takes them (the world's own kept as
-//! `entries.before`), and a rollback puts the world's own back only when the new build wrote nothing.
+//! `entries.before`), and a rollback puts the world's own back whole only when the new build wrote nothing; otherwise
+//! it puts back the kinds the old build cannot read ([`Deploy::roll_back_with`], #9512).
 //!
 //! A build's folder is `builds/<hash>/`; it is started as the launcher starts it, `worldd serve --dir <state>` (C1,
 //! #3365), and `worldd schemas` prints `reads <hash>` and `writes <hash>` lines. The served log is `<state>/log`; the
@@ -1490,6 +1491,212 @@ pub fn rollback_check(old: &Schemas, new: &Schemas, new_wrote: bool) -> Result<(
     Ok(())
 }
 
+/// The mix a rollback's check built for the old build (`worldd entries back`, #9512): `<state>/entries.back`, the
+/// world's whole `entries/` with the kinds put back. It takes [`ENTRIES_BEFORE`]'s name just before the swap back.
+pub const ENTRIES_BACK: &str = "entries.back";
+/// The longest a rollback waits for its entries (#9512): past it the code goes back as before and the entries stay.
+pub const ENTRIES_BACK_WITHIN: Duration = Duration::from_secs(300);
+/// What a build's start says of each entry it leaves out, after the entry's name (`worldd`'s `Acts::pinned`).
+const LEFT_OUT: &str = " is left out of the kinds acts read their fields from: ";
+/// The last line of `worldd entries unread`, before the number of kinds it named.
+pub const UNREAD_END: &str = "entries-unread ";
+
+/// What a rollback does about the world's entries (#9512).
+#[derive(Clone, Copy, Debug)]
+pub struct Back<'a> {
+    /// The library of the release that brought the old build, for a kind the world keeps no earlier entry of.
+    pub kinds: Option<&'a Path>,
+    /// The limit ([`ENTRIES_BACK_WITHIN`]).
+    pub within: Duration,
+}
+
+impl Default for Back<'_> {
+    fn default() -> Self {
+        Back {
+            kinds: None,
+            within: ENTRIES_BACK_WITHIN,
+        }
+    }
+}
+
+/// The kinds a build's start named as left out, each with its reason, from what it wrote (`worldd.err`).
+pub fn left_out_said(said: &str) -> BTreeMap<String, String> {
+    said.lines()
+        .filter_map(|l| {
+            let (name, why) = l.strip_prefix("worldd: entry ")?.split_once(LEFT_OUT)?;
+            let name = replica::world_model::plain(name.trim());
+            Some((name.to_owned(), why.trim().to_owned()))
+        })
+        .collect()
+}
+
+/// `c` with only a rehearsal's environment ([`REHEARSAL_ENV`]).
+fn cleared(build: &Path) -> Command {
+    let mut c = Command::new(build);
+    c.env_clear();
+    for k in REHEARSAL_ENV {
+        if let Some(v) = std::env::var_os(k) {
+            c.env(k, v);
+        }
+    }
+    c.env("WORLDD_REHEARSAL", "1");
+    c
+}
+
+/// Runs `c` to its end, its output in the files `out` and `err`, and gives its exit code (-1 when a signal ended it).
+/// At `within` it is killed with every process it started (it leads its own group), and the error is `late`.
+pub fn run_within(
+    c: &mut Command,
+    out: &Path,
+    err: &Path,
+    within: Duration,
+) -> Result<i32, String> {
+    use std::os::unix::process::CommandExt as _;
+    let file = |p: &Path| File::create(p).map_err(|e| format!("{}: {e}", p.display()));
+    let mut child = c
+        .stdin(Stdio::null())
+        .stdout(file(out)?)
+        .stderr(file(err)?)
+        .process_group(0)
+        .spawn()
+        .map_err(|e| format!("no-start: {e}"))?;
+    let until = Instant::now() + within;
+    loop {
+        match child.try_wait() {
+            Ok(Some(s)) => return Ok(s.code().unwrap_or(-1)),
+            Ok(None) => {}
+            Err(e) => return Err(format!("no-start: {e}")),
+        }
+        if Instant::now() >= until {
+            let group = rustix::process::Pid::from_child(&child);
+            let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("late".into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The kinds `build` leaves out of a world's entries, each with its reason (#9512): asked on a scratch copy of the
+/// world's folder `state` (into `scratch`, which it empties), with the entries under `entries` in place of the
+/// world's when given. A build that has `worldd entries unread` answers by it. One from before has no command: it is
+/// started on the copy, as a rehearsal starts it, and its start names each (`left_out_said`); it is stopped once it
+/// serves. The served folder is only read. Errors: `entries.unasked: <why>`.
+pub fn left_out(
+    build: &Path,
+    state: &Path,
+    scratch: &Path,
+    entries: Option<&Path>,
+    within: Duration,
+) -> Result<BTreeMap<String, String>, String> {
+    let until = Instant::now() + within;
+    let unasked = |why: String| format!("entries.unasked: {why}");
+    let _ = std::fs::remove_dir_all(scratch);
+    std::fs::create_dir_all(scratch).map_err(|e| unasked(format!("scratch: {e}")))?;
+    // The checkpoints before the log, so the copied log reaches every one of them.
+    let kept = checkpoints(state);
+    for name in FOLDER {
+        let from = match (name, entries) {
+            ("entries", Some(mix)) => mix.to_path_buf(),
+            _ => state.join(name),
+        };
+        if from.exists() {
+            copy_tree(&from, &scratch.join(name))
+                .map_err(|e| unasked(format!("scratch: {name}: {e}")))?;
+        }
+    }
+    let (out, err) = (scratch.join("unread.out"), scratch.join("worldd.err"));
+    let mut ask = cleared(build);
+    ask.args(["entries", "unread", "--dir"]).arg(scratch);
+    let left = until.saturating_duration_since(Instant::now());
+    match run_within(&mut ask, &out, &scratch.join("unread.err"), left) {
+        Ok(0) => {
+            let said = std::fs::read_to_string(&out).unwrap_or_default();
+            // Only a build that has the command ends its answer so.
+            if said.lines().any(|l| l.starts_with(UNREAD_END)) {
+                return Ok(said
+                    .lines()
+                    .filter_map(|l| l.strip_prefix("unread ")?.split_once(": "))
+                    .map(|(k, why)| (k.to_owned(), why.to_owned()))
+                    .collect());
+            }
+        }
+        Err(why) if why == "late" => {
+            return Err(unasked(format!("no answer within {} s", within.as_secs())));
+        }
+        _ => {}
+    }
+    let bytes = std::fs::read(log_path(state)).map_err(|e| unasked(format!("no log: {e}")))?;
+    let found = recover(&bytes).map_err(|e| unasked(format!("log unread: {e}")))?;
+    let epoch = found.header.map_or(1, |h| h.epoch);
+    let io = |e: std::io::Error| unasked(format!("scratch: {e}"));
+    for (_, ckpt) in kept
+        .iter()
+        .filter(|(n, _)| *n <= found.records.len() as u64)
+    {
+        let to = scratch.join("checkpoints");
+        std::fs::create_dir_all(&to)
+            .and_then(|()| std::fs::copy(ckpt, to.join(ckpt.file_name().unwrap_or_default())))
+            .map_err(io)?;
+    }
+    let store =
+        FileStore::open(&log_path(scratch)).map_err(|e| unasked(format!("scratch: {e}")))?;
+    let (mut log, _) = Log::open(store, epoch).map_err(|e| unasked(format!("scratch: {e}")))?;
+    for r in &found.records {
+        log.append(r.clone())
+            .map_err(|e| unasked(format!("scratch: {e}")))?;
+    }
+    log.wait_durable(found.records.len() as u64)
+        .map_err(|e| unasked(format!("scratch: {e}")))?;
+    drop(log.close());
+    let said = File::create(&err).map_err(io)?;
+    let child = cleared(build)
+        .arg("serve")
+        .arg("--dir")
+        .arg(scratch)
+        .arg("--socket")
+        .arg(socket_path(scratch))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(said)
+        .spawn()
+        .map_err(|e| unasked(format!("no start: {e}")))?;
+    let child = Killed(child);
+    let served = connect(
+        &socket_path(scratch),
+        until.saturating_duration_since(Instant::now()),
+    );
+    drop(child);
+    let said = std::fs::read_to_string(&err).unwrap_or_default();
+    if served.is_none() {
+        let last: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).collect();
+        return Err(unasked(format!(
+            "the build did not serve the scratch copy within {} s (it said: {})",
+            within.as_secs(),
+            last[last.len().saturating_sub(3)..].join(" / ")
+        )));
+    }
+    Ok(left_out_said(&said))
+}
+
+/// Gives the mix ([`ENTRIES_BACK`]) the name [`ENTRIES_BEFORE`], in one step where that holds a set: a kill leaves
+/// the world's own set there or the mix, whole.
+fn place_back(state: &Path) -> std::io::Result<()> {
+    let (back, before) = (state.join(ENTRIES_BACK), state.join(ENTRIES_BEFORE));
+    if !before.exists() {
+        return std::fs::rename(&back, &before);
+    }
+    match exchange(&back, &before) {
+        Ok(()) => std::fs::remove_dir_all(&back),
+        Err(e) if no_exchange(&e) => {
+            std::fs::remove_dir_all(&before)?;
+            std::fs::rename(&back, &before)
+        }
+        Err(e) => Err(e),
+    }
+}
+
 /// How a world's process is restarted.
 pub trait Unit {
     fn restart(&mut self) -> Result<(), String>;
@@ -1740,28 +1947,113 @@ impl Deploy<'_> {
         let wrote = records(&state) > before;
         // Code rolls back, data never: the world's own entries go back only when the new build wrote nothing under
         // the release's (a body may already hold a slot only they declare).
-        if swapped {
-            if wrote {
-                note("entries: the release's kept: the new build wrote records under them".into());
-            } else {
-                match swap_entries(&state, false) {
-                    Ok(()) => note("entries: the world's own put back".into()),
-                    Err(e) => note(format!("entries: the release's kept, not put back: {e}")),
-                }
+        // Under records the release's set stays, but for the kinds the old build cannot read (#9512, in the rollback).
+        if swapped && !wrote {
+            match swap_entries(&state, false) {
+                Ok(()) => note("entries: the world's own put back".into()),
+                Err(e) => note(format!("entries: the release's kept, not put back: {e}")),
             }
         }
-        match self.roll_back(&old, new, wrote, unit, probe, &mut note) {
+        // Entries this deploy did not bring are those the old build ran on.
+        let back = (swapped && wrote).then(Back::default);
+        match self.roll_back_with(&old, new, wrote, back, unit, probe, &mut note) {
             Ok(()) => (Ended::RolledBack { fault }, tl, Some(r)),
             Err(why) => (Ended::Refused { why }, tl, Some(r)),
         }
     }
 
     /// Takes the world from `new` back to `old`: the schema check, the pin, the restart, and a watch until it serves.
+    /// The entries the old build cannot read are put back on the way ([`Deploy::roll_back_with`]), within
+    /// [`ENTRIES_BACK_WITHIN`].
     pub fn roll_back(
         &self,
         old: &[u8],
         new: &[u8],
         new_wrote: bool,
+        unit: &mut dyn Unit,
+        probe: &mut Probe,
+        note: &mut dyn FnMut(String),
+    ) -> Result<(), String> {
+        let back = Some(Back::default());
+        self.roll_back_with(old, new, new_wrote, back, unit, probe, note)
+    }
+
+    /// Before the pin moves, what a rollback to `old` does about the world's entries (#9512): whether a set stands
+    /// ready to be swapped in once the pin is back. A world never started on the release's set (a deploy killed as it
+    /// swapped them) gets its own set back whole. Otherwise the build being left, which reads both sets, is asked
+    /// for the mix (`worldd entries back`: the old build asked on a scratch copy, the kinds it cannot read taken from
+    /// [`ENTRIES_BEFORE`] or `back.kinds` where the world's state fits them, the mix tried once), as
+    /// [`ENTRIES_BACK`]. Every line it says is noted. Whatever fails, or is not done within `back.within`, leaves the
+    /// entries as they are and says so: the rollback goes on.
+    fn entries_back(
+        &self,
+        old: &[u8],
+        new: &[u8],
+        back: &Back<'_>,
+        note: &mut dyn FnMut(String),
+    ) -> Option<bool> {
+        let state = state_path(self.root, &self.world);
+        if !state.join("entries").is_dir() {
+            return None;
+        }
+        match settle_entries(&state) {
+            Ok(Some(s)) if s.forward && s.unserved => return Some(true),
+            Ok(_) => {}
+            Err(why) => {
+                note(format!("entries: not put back: {why}"));
+                return None;
+            }
+        }
+        let room = self.root.join("rehearsals");
+        // Short, as a rehearsal's: its socket's path must fit.
+        let scratch = room.join(format!("{}b", &to_hex(old)[..15]));
+        let said = room.join(format!("{}b.out", &to_hex(old)[..15]));
+        let _ = std::fs::create_dir_all(&room);
+        let mut ask = cleared(&self.path(new));
+        ask.args(["entries", "back", "--dir"])
+            .arg(&state)
+            .arg("--old")
+            .arg(self.path(old))
+            .arg("--scratch")
+            .arg(&scratch)
+            .arg("--within-s")
+            .arg(back.within.as_secs().max(1).to_string());
+        if let Some(kinds) = back.kinds {
+            ask.arg("--kinds").arg(kinds);
+        }
+        let ended = run_within(&mut ask, &said, &room.join("back.err"), back.within);
+        for line in std::fs::read_to_string(&said).unwrap_or_default().lines() {
+            if !line.trim().is_empty() {
+                note(line.trim_end().to_owned());
+            }
+        }
+        let _ = std::fs::remove_dir_all(&scratch);
+        let staged = state.join(ENTRIES_BACK);
+        match ended {
+            Ok(0) if staged.is_dir() => return Some(false),
+            Ok(0) => {}
+            Ok(2) => note(
+                "entries: not put back: the build being left has no `entries back` (one from before #9512)".into(),
+            ),
+            Ok(n) => note(format!("entries: not put back: the check ended {n}")),
+            Err(why) if why == "late" => note(format!(
+                "entries: not put back: the check did not end within {} s; the code goes back as it is",
+                back.within.as_secs()
+            )),
+            Err(why) => note(format!("entries: not put back: {why}")),
+        }
+        let _ = std::fs::remove_dir_all(&staged);
+        None
+    }
+
+    /// [`Deploy::roll_back`], with what it does about the entries: `back`, or nothing for none.
+    #[allow(clippy::too_many_arguments)]
+    pub fn roll_back_with(
+        &self,
+        old: &[u8],
+        new: &[u8],
+        new_wrote: bool,
+        back: Option<Back<'_>>,
         unit: &mut dyn Unit,
         probe: &mut Probe,
         note: &mut dyn FnMut(String),
@@ -1773,8 +2065,31 @@ impl Deploy<'_> {
             note(format!("rollback refused: {why}"));
             return Err(why);
         }
+        // Asked before the pin moves; `Some(whole)` is a set to swap in once it has.
+        let ready = back.and_then(|b| self.entries_back(old, new, &b, note));
         set_pin(self.store, &self.world, old)?;
         note(format!("pinned back {}", &to_hex(old)[..16]));
+        // Between the pin and the restart, as a deploy's swap: only the old build starts on them. A sleeper gets both.
+        if let Some(whole) = ready {
+            let state = state_path(self.root, &self.world);
+            let placed = match whole {
+                true => Ok(()),
+                false => place_back(&state),
+            };
+            match placed.and_then(|()| swap_entries(&state, false)) {
+                Ok(()) if whole => note(
+                    "entries: the world's own put back: it was never started on the release's"
+                        .into(),
+                ),
+                Ok(()) => note(format!(
+                    "entries: swapped in: the kinds above are put back; the release's set kept in {ENTRIES_NEXT}"
+                )),
+                Err(e) => {
+                    let _ = std::fs::remove_dir_all(state.join(ENTRIES_BACK));
+                    note(format!("entries: not put back: the swap failed: {e}"));
+                }
+            }
+        }
         if self.leave_asleep && unit.asleep() {
             note("asleep: not restarted; its next wake runs the build pinned back".into());
             return Ok(());
@@ -2848,5 +3163,292 @@ mod tests {
             "{took:?}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A build at `<root>/builds/<its hash>/worldd`: the shell script `text` after a `schemas` that reads and writes
+    /// one schema.
+    fn planted(root: &Path, name: &[u8], text: &str) -> Vec<u8> {
+        use std::os::unix::fs::PermissionsExt;
+        let hash = crate::build_hash(name);
+        let build = build_path(root, &hash);
+        std::fs::create_dir_all(build.parent().unwrap()).unwrap();
+        let schemas = "if [ \"$1\" = schemas ]; then echo 'reads s1'; echo 'writes s1'; exit 0; fi";
+        std::fs::write(&build, format!("#!/bin/sh\n{schemas}\n{text}\n")).unwrap();
+        std::fs::set_permissions(&build, std::fs::Permissions::from_mode(0o755)).unwrap();
+        hash
+    }
+
+    /// The script of an old build: it has no `entries` command for the question, and its start says of every entry
+    /// with a `newer` section what a build that does not read a section says, then serves (the catch-up test's fake).
+    fn old_script() -> String {
+        let exe = std::env::current_exe().unwrap();
+        let quoted = format!("'{}'", exe.to_string_lossy().replace('\'', "'\\''"));
+        format!(
+            "if [ \"$1\" = entries ]; then echo usage >&2; exit 2; fi\n\
+             for f in \"$3\"/entries/*.json; do\n\
+               if grep -q newer \"$f\"; then\n\
+                 echo \"worldd: entry test:$(basename \"$f\" .json)@1220ab is left out of the kinds acts read their \
+             fields from: entry-section-not-read: newer\" >&2\n\
+               fi\n\
+             done\n\
+             export {CHILD}=\"$5\" SOULS_REHEARSAL_DELAY_MS=0\n\
+             exec {quoted} --exact {NAME} --nocapture"
+        )
+    }
+
+    /// #9512: the old build is asked which entries it leaves out by starting it on a scratch copy, with the world's
+    /// entries or a set in their place; the world's folder is only read. A build with the command answers by it, with
+    /// no start. One that never serves is given up at the limit, by name.
+    #[test]
+    fn i9512_a_build_is_asked_which_entries_it_leaves_out() {
+        let root = std::env::temp_dir().join(format!("lo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let state = root.join("w");
+        let write = |d: &str, name: &str, text: &str| {
+            std::fs::create_dir_all(state.join(d)).unwrap();
+            std::fs::write(state.join(d).join(name), text).unwrap();
+        };
+        write("entries", "a.json", "a newer");
+        write("entries", "b.json", "b");
+        write("mix", "a.json", "a");
+        write("mix", "b.json", "b");
+        let (mut log, _) = Log::open(FileStore::open(&log_path(&state)).unwrap(), 1).unwrap();
+        log.append(encode(&Value::Map(BTreeMap::new())).unwrap())
+            .unwrap();
+        log.wait_durable(1).unwrap();
+        drop(log.close());
+        let served = std::fs::read(log_path(&state)).unwrap();
+        let old = build_path(&root, &planted(&root, b"old", &old_script()));
+        let (scratch, within) = (root.join("s"), Duration::from_secs(20));
+        let left = left_out(&old, &state, &scratch, None, within).expect("asked by its start");
+        let why = "entry-section-not-read: newer".to_owned();
+        assert_eq!(left, BTreeMap::from([("test:a".to_owned(), why)]));
+        let mix = state.join("mix");
+        let left = left_out(&old, &state, &scratch, Some(&mix), within).expect("asked again");
+        assert!(left.is_empty(), "with the mix: {left:?}");
+        assert_eq!(std::fs::read(log_path(&state)).unwrap(), served);
+        assert_eq!(
+            std::fs::read_to_string(state.join("entries/a.json")).unwrap(),
+            "a newer"
+        );
+        // A build that has the command: no start (this one has none to give).
+        let new = planted(
+            &root,
+            b"new",
+            "if [ \"$2\" = unread ]; then echo 'unread test:c: entry-value: x'; echo 'entries-unread 1'; exit 0; fi\n\
+             exit 9",
+        );
+        let left = left_out(&build_path(&root, &new), &state, &scratch, None, within).unwrap();
+        let why = "entry-value: x".to_owned();
+        assert_eq!(left, BTreeMap::from([("test:c".to_owned(), why)]));
+        // One whose start never serves: given up at the limit.
+        let hung = planted(
+            &root,
+            b"hung",
+            "if [ \"$1\" = entries ]; then exit 2; fi\nexec sleep 30",
+        );
+        let t0 = Instant::now();
+        let why = left_out(
+            &build_path(&root, &hung),
+            &state,
+            &scratch,
+            None,
+            Duration::from_secs(1),
+        )
+        .unwrap_err();
+        assert!(why.starts_with("entries.unasked: "), "{why}");
+        assert!(t0.elapsed() < Duration::from_secs(10), "{:?}", t0.elapsed());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// #9512: a rollback puts back the entries the old build cannot read. The build being left stages the mix
+    /// (`worldd entries back`; a stand-in here: the real one is `worldd`'s test) and the rollback swaps it in between the
+    /// pin and the restart, the release's set kept; a sleeper gets both and is not started. A build from before the
+    /// command, a check that does not come back within its limit, and a world never started on the release's set: the
+    /// rollback is done each time, and says what became of the entries. A kill at each step of placing and swapping the
+    /// mix leaves `entries/` one whole set.
+    #[test]
+    fn i9512_a_rollback_swaps_in_the_entries_put_back_for_the_old_build() {
+        use directoryd::directory::store::Memory;
+        struct Asleep(usize);
+        impl Unit for Asleep {
+            fn restart(&mut self) -> Result<(), String> {
+                self.0 += 1;
+                Err("stand-in: restarted".into())
+            }
+            fn asleep(&mut self) -> bool {
+                true
+            }
+        }
+        let root = std::env::temp_dir().join(format!("rb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let world = World {
+            lineage: [9; 16],
+            zone: Id::new(Scope([9; 16]), 1).unwrap(),
+        };
+        let state = state_path(&root, &world);
+        let read = |d: &str, f: &str| std::fs::read_to_string(state.join(d).join(f)).ok();
+        let write = |d: &str, f: &str, text: &str| {
+            std::fs::create_dir_all(state.join(d)).unwrap();
+            std::fs::write(state.join(d).join(f), text).unwrap();
+        };
+        // The release's set in, the world's own kept: `a` has a section the old build does not read, `c` it reads.
+        let released = || {
+            let _ = std::fs::remove_dir_all(&state);
+            write("entries", "a.json", "a newer");
+            write("entries", "c.json", "c changed");
+            write(ENTRIES_BEFORE, "a.json", "a");
+            write(ENTRIES_BEFORE, "c.json", "c");
+        };
+        let old = planted(&root, b"old", &old_script());
+        // The build being left: asked for the mix, it takes `a` from the set before (slowly, or not at all, by a file
+        // in the world's folder).
+        let new = planted(
+            &root,
+            b"new",
+            "[ \"$2\" = back ] || exit 2\n\
+             d=\"$4\"\n\
+             if [ -f \"$d/slow\" ]; then sleep 30; fi\n\
+             if [ -f \"$d/fails\" ]; then echo 'entries: w: not put back: stand-in'; exit 3; fi\n\
+             rm -rf \"$d/entries.back\" \"$d/entries.next\"\n\
+             cp -R \"$d/entries\" \"$d/entries.back\"\n\
+             cp \"$d/entries.before/a.json\" \"$d/entries.back/a.json\"\n\
+             echo 'entries: w: put back test:a 1..2 (from entries.before)'",
+        );
+        let before = planted(&root, b"before-9512", "exit 2");
+        let store = Memory::default();
+        let d = Deploy {
+            store: &store,
+            root: &root,
+            world,
+            canary: Canary {
+                window: Duration::from_secs(1),
+                start_within: Duration::from_secs(5),
+                answer_within: Duration::from_millis(200),
+                every: Duration::from_millis(100),
+            },
+            window: 2,
+            leave_asleep: true,
+        };
+        let back = |from: &[u8], within: u64| {
+            set_pin(&store, &world, from).unwrap();
+            let (mut unit, mut said) = (Asleep(0), Vec::new());
+            let how = Back {
+                kinds: None,
+                within: Duration::from_secs(within),
+            };
+            let t0 = Instant::now();
+            d.roll_back_with(
+                &old,
+                from,
+                true,
+                Some(how),
+                &mut unit,
+                &mut Probe::Ask(0),
+                &mut |s| said.push(s),
+            )
+            .expect("the rollback is never refused for the entries");
+            assert_eq!(pin(&store, &root, &world).unwrap().0, old, "pinned back");
+            assert_eq!(unit.0, 0, "a sleeper is not started");
+            println!("{said:#?}");
+            (said.join("\n"), t0.elapsed())
+        };
+        let sets = || {
+            (
+                read("entries", "a.json"),
+                read("entries", "c.json"),
+                read(ENTRIES_NEXT, "a.json"),
+                read(ENTRIES_BEFORE, "a.json"),
+            )
+        };
+        let are = |a: &str, c: &str, next: Option<&str>, before: Option<&str>| {
+            let own = |s: &str| Some(s.to_owned());
+            (own(a), own(c), next.and_then(own), before.and_then(own))
+        };
+        // A build from before the command, as every rollback until now: the old build is left what it cannot read.
+        released();
+        let (said, _) = back(&before, 20);
+        assert!(
+            said.contains("entries: not put back: the build being left has no"),
+            "{said}"
+        );
+        assert_eq!(sets(), are("a newer", "c changed", None, Some("a")));
+        // The put-back: `a` is the earlier entry again, `c` stays the release's, and the release's set is kept.
+        released();
+        let (said, _) = back(&new, 20);
+        assert!(said.contains("put back test:a"), "{said}");
+        assert!(said.contains("entries: swapped in"), "{said}");
+        assert_eq!(sets(), are("a", "c changed", Some("a newer"), None));
+        assert!(!state.join(ENTRIES_BACK).exists() && !state.join(ENTRIES_SWAPPING).exists());
+        // The check fails, or does not come back within its limit: the code goes back, the entries stay, and it says so.
+        released();
+        write("", "fails", "");
+        let (said, _) = back(&new, 20);
+        assert!(said.contains("not put back: stand-in"), "{said}");
+        assert!(
+            said.contains("entries: not put back: the check ended 3"),
+            "{said}"
+        );
+        assert_eq!(sets(), are("a newer", "c changed", None, Some("a")));
+        released();
+        write("", "slow", "");
+        let (said, took) = back(&new, 1);
+        assert!(said.contains("did not end within 1 s"), "{said}");
+        assert!(took < Duration::from_secs(10), "{took:?}");
+        assert_eq!(sets(), are("a newer", "c changed", None, Some("a")));
+        // A deploy killed as it swapped the release's set in, the world never started on it: its own set goes back whole.
+        let _ = std::fs::remove_dir_all(&state);
+        write("entries", "a.json", "a");
+        write("entries", "c.json", "c");
+        write(ENTRIES_NEXT, "a.json", "a newer");
+        write(ENTRIES_NEXT, "c.json", "c changed");
+        let served = entries_digest(&state.join("entries")).unwrap();
+        write_whole(&state, ENTRIES_SERVED, &served).unwrap();
+        let killed = |forward: bool, step: &str| {
+            let mut stop = |at: &str| {
+                if at == step {
+                    std::panic::resume_unwind(Box::new(()));
+                }
+            };
+            let run =
+                std::panic::AssertUnwindSafe(|| swap_by(&state, forward, &exchange, &mut stop));
+            assert!(std::panic::catch_unwind(run).is_err(), "killed at {step}");
+        };
+        killed(true, "exchanged");
+        let (said, _) = back(&new, 20);
+        assert!(
+            said.contains("it was never started on the release's"),
+            "{said}"
+        );
+        assert_eq!(sets(), are("a", "c", Some("a newer"), None));
+        // Killed once the mix has its name, and at each step of its swap: `entries/` is the release's set or the mix,
+        // whole, and what the kill left is settled.
+        for step in ["placed", "noted", "exchanged", "named"] {
+            released();
+            write(ENTRIES_BACK, "a.json", "a");
+            write(ENTRIES_BACK, "c.json", "c changed");
+            place_back(&state).unwrap();
+            assert_eq!(
+                sets(),
+                are("a newer", "c changed", None, Some("a")),
+                "{step}"
+            );
+            assert_eq!(read(ENTRIES_BEFORE, "c.json").as_deref(), Some("c changed"));
+            if step != "placed" {
+                killed(false, step);
+                settle_entries(&state).expect("settled");
+            }
+            let whole = (read("entries", "a.json"), read("entries", "c.json"));
+            let own = |s: &str| Some(s.to_owned());
+            let release = (own("a newer"), own("c changed"));
+            let mix = (own("a"), own("c changed"));
+            assert!(whole == release || whole == mix, "{step}: {whole:?}");
+            assert_eq!(
+                whole == mix,
+                matches!(step, "exchanged" | "named"),
+                "{step}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

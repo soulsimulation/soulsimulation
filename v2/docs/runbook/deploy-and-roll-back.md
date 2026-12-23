@@ -33,7 +33,7 @@ the machine, not a person. The code is `v2/crates/supervisor/src/deploy.rs`; the
    the world (`<world>/entries.next`, `worldd entries stage`, [release.md](../release.md)), the copy gets those
    instead of `entries/`, and after the pin they are swapped in just before the restart, in one step, so a deploy killed
    there leaves the world one whole set (the world's own kept as `entries.before`); a canary rollback puts the world's
-   own back only when the new build wrote no record. While they change places `<world>/entries.swapping` says which set
+   own back whole only when the new build wrote no record, and otherwise only the kinds the old build cannot read (below). While they change places `<world>/entries.swapping` says which set
    goes out and to what name. A deploy killed there leaves that note, and the next stage or deploy finishes the renaming
    by it: the world's own are `entries.before` again, never taken for the release's or removed. Where the folders do not
    hold what the note says, both refuse `entries.swap-unsettled` and move nothing: look at `entries`, `entries.next` and
@@ -51,6 +51,37 @@ the machine, not a person. The code is `v2/crates/supervisor/src/deploy.rs`; the
    must read every schema the new one writes (each build prints them: `worldd schemas`), or the rollback is refused
    `rollback.schema-unread` and the world keeps running the new build: a person decides then. Otherwise the pin goes
    back, the world restarts, and the deploy ends when the old build answers the probe.
+
+**A rollback puts back the entries the old build cannot read** (#9512). A build from before a release leaves out
+every entry with a section it does not know (its start says `worldd: entry <kind> is left out of the kinds acts read
+their fields from: entry-section-not-read: <section>`), so with the release's entries nothing of those kinds works on
+it. Before the pin moves, the build being left (it reads both sets) runs `worldd entries back`:
+
+1. The old build is asked which kinds it leaves out, on a scratch copy of the world
+   (`$WORLDS_ROOT/rehearsals/<old build>b/`): by `worldd entries unread` where it has that command, else it is started
+   there as a rehearsal starts it and its start names them. None: nothing more is done.
+2. Only those kinds are taken back, each from `entries.before` (what the deploy replaced), else from the library of
+   the release that brought the old build (`deploy rollback --kinds`, which `release.sh rollback` passes while that
+   release is still staged; a world made since has no `entries.before`). Every other entry stays the release's.
+3. The world's state must fit the earlier entry, by the rules an upgrade holds a change by, the other way round, and
+   by the same names (`entries.state-removed`, `entries.slot-removed`, `entries.role-removed`, ...). The old build is
+   then asked once more on the scratch copy with the mix.
+4. After the pin and before the restart the mix takes the name `entries.before` and is swapped in, each in one step
+   (`entries.swapping`, as a deploy's swap): `entries/` is the release's set or the mix, whole, at every moment. The
+   release's set is kept as `entries.next`. A sleeper gets its pin and its entries and stays asleep.
+
+The timeline says `entries: <world>: put back <kind> <release's>..<earlier> (from ...)` for each kind put back and
+`kept: entries.<name>: <world>: <kind>: <why>` for each that is held. **A kind held keeps the release's entry, and the
+old build goes on leaving it out**: nothing of that kind can be used until the world is on a build that reads it, or
+its entry is put right by hand with the world stopped. `entries.no-earlier` is a kind with no earlier entry anywhere
+(one the release added), with the number of its things. A slot or role that only the release's entry has holds the
+kind whether or not anything is in it.
+
+This never stops a rollback. If the check fails, the build being left is from before #9512, or it is not done within
+its limit (`--entries-within-s`, 300 s), the timeline says `entries: not put back: <why>` and the code goes back as
+before, with the entries the world has. A deploy that rolls itself back after the new build wrote a record does the
+same; one whose new build wrote nothing puts the world's own set back whole, as does a rollback of a world never
+started on the release's set.
 
 **A sleeping world is moved asleep** (#6586). With `--leave-asleep`, which a release passes for every world but its
 canary, a world whose unit is inactive with last exit 75 ([sleep-and-wake.md](sleep-and-wake.md)) is rehearsed, pinned
