@@ -109,6 +109,7 @@ pub mod turn;
 mod whole;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use replica::effects::{Body as EffectBody, Change, ChangeRec, Header, Refusal, Rest, TransferRec};
 use replica::group::{Belonging, Group, Leave, Member, Outline};
@@ -1825,10 +1826,9 @@ fn floor_band(y0: i64, y1: i64, levels: impl Iterator<Item = i64> + Clone) -> Op
 /// that rise above it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Fixed {
-    pub quads: Vec<Quad>,
-    /// Each outline's height span above the floor or ground under it, µm (0.135 C7: a load carried over a low box
-    /// passes it).
-    pub heights: Vec<[i64; 2]>,
+    /// Shared with the copies of this geometry until one is written to: a ground's is read many times a tick and is
+    /// large (#9440).
+    boxes: Arc<FixedBoxes>,
     /// On a floor: the height in its frame (its building's, the same on every storey) its boxes are measured from, its
     /// own surface's; a reader standing at another height takes them from there ([`Fixed::seen_from`], #8766). None on
     /// the open ground, where each box is measured from the ground under it.
@@ -1836,7 +1836,30 @@ pub struct Fixed {
     /// On a floor: its building's boxes that do not rise above [`Fixed::level`] (a storey below, a footing), each with
     /// its span from that level. No reader at that level meets them; one standing lower may.
     under: Vec<(Quad, [i64; 2])>,
+}
+
+/// The boxes of a [`Fixed`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FixedBoxes {
+    pub quads: Vec<Quad>,
+    /// Each outline's height span above the floor or ground under it, µm (0.135 C7: a load carried over a low box
+    /// passes it).
+    pub heights: Vec<[i64; 2]>,
     cells: BTreeMap<(i64, i64), Vec<u32>>,
+}
+
+impl std::ops::Deref for Fixed {
+    type Target = FixedBoxes;
+    fn deref(&self) -> &FixedBoxes {
+        &self.boxes
+    }
+}
+
+/// Writing takes a copy of its own first, where the boxes are shared.
+impl std::ops::DerefMut for Fixed {
+    fn deref_mut(&mut self) -> &mut FixedBoxes {
+        Arc::make_mut(&mut self.boxes)
+    }
 }
 
 impl Fixed {
@@ -1954,9 +1977,7 @@ impl Fixed {
     /// floor's own surface on a floor, [`Fixed::level`]): they are read from another height with them.
     pub fn with(&self, quads: &[Quad], heights: &[[i64; 2]]) -> Fixed {
         let mut all = self.clone();
-        for (q, h) in quads.iter().zip(heights) {
-            all.push(*q, *h);
-        }
+        all.add(quads.iter().copied().zip(heights.iter().copied()));
         all
     }
 
@@ -1969,28 +1990,35 @@ impl Fixed {
     /// Outlines, each with its height span above its floor (µm).
     pub fn with_heights(quads: Vec<Quad>, heights: Vec<[i64; 2]>) -> Fixed {
         let mut all = Fixed {
-            quads: Vec::with_capacity(quads.len()),
-            heights: Vec::with_capacity(quads.len()),
+            boxes: Arc::default(),
             level: None,
             under: Vec::new(),
-            cells: BTreeMap::new(),
         };
-        for (q, h) in quads.into_iter().zip(heights) {
-            all.push(q, h);
-        }
+        all.add(quads.into_iter().zip(heights));
         all
     }
 
-    /// One more outline, last.
-    fn push(&mut self, q: Quad, height: [i64; 2]) {
-        let (k, b) = (self.quads.len() as u32, bounds(&q));
-        for i in b[0].div_euclid(CELL)..=b[2].div_euclid(CELL) {
-            for j in b[1].div_euclid(CELL)..=b[3].div_euclid(CELL) {
-                self.cells.entry((i, j)).or_default().push(k);
-            }
+    /// More outlines, last. With none, what is shared stays shared.
+    fn add(&mut self, more: impl Iterator<Item = (Quad, [i64; 2])>) {
+        let mut more = more.peekable();
+        if more.peek().is_none() {
+            return;
         }
-        self.quads.push(q);
-        self.heights.push(height);
+        let FixedBoxes {
+            quads,
+            heights,
+            cells,
+        } = &mut **self;
+        for (q, height) in more {
+            let (k, b) = (quads.len() as u32, bounds(&q));
+            for i in b[0].div_euclid(CELL)..=b[2].div_euclid(CELL) {
+                for j in b[1].div_euclid(CELL)..=b[3].div_euclid(CELL) {
+                    cells.entry((i, j)).or_default().push(k);
+                }
+            }
+            quads.push(q);
+            heights.push(height);
+        }
     }
 
     /// The same clearance rule while choosing an aside and while
