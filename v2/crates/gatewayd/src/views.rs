@@ -132,8 +132,7 @@ impl Views {
             audiences,
             None,
             behind,
-            crate::OUTBOUND,
-            FRAME_MOST,
+            (crate::OUTBOUND, FRAME_MOST),
             A_SOCKET,
         )
     }
@@ -152,22 +151,22 @@ impl Views {
             audiences,
             since,
             None,
-            CAPTURED,
-            16 * 1024,
+            (CAPTURED, 16 * 1024),
             A_CAPTURE,
         )
     }
 
+    /// `queue`: how many items may wait on it, and its largest.
     fn subscribe_limited(
         &self,
         request: Value,
         audiences: &[Id],
         since: Option<u64>,
         behind: Option<Arc<Notify>>,
-        capacity: usize,
-        most: usize,
+        queue: (usize, usize),
         whose: &'static str,
     ) -> (u64, mpsc::Receiver<Vec<u8>>) {
+        let (capacity, most) = queue;
         let (tx, rx) = mpsc::channel(capacity);
         let mut s = self.state();
         s.next += 1;

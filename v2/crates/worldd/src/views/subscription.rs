@@ -1938,7 +1938,7 @@ mod ownership_tests {
 mod seed_speech_tests {
     use super::*;
     use replica::effects::{Actor, Cause, ChangeRec, Envelope, Event, Header, Rest, schema_hash};
-    use replica::encode::Name;
+    use replica::encode::{Name, decode};
     use replica::ids::{Hash, Purpose, Scope as IdScope};
     use replica::pose::{Frame, Pose, Quat, Support};
     use replica::speech::heard;
