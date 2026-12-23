@@ -9134,7 +9134,7 @@ impl Clock {
             e.forms_wrote(&self.forms.forms.out);
             // #9110: the members whose walks ended take their holds, once a crew.
             if let Some(b) = self.bodies.as_ref() {
-                e.walk_ends_hold(self.replica.tree(), &b.runner.controller, now);
+                e.walk_ends_hold(self.replica.tree(), &b.runner.controller, &b.town, now);
             }
         }
         // The way thread ended: every lift still waiting for a way is refused by name, and none waits again.

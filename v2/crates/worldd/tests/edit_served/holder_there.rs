@@ -170,8 +170,13 @@ fn one_goes_one_stays(tag: &str, shade: bool) {
     assert_ne!(body_at(&p.y.w, p.body(last)), stood[last], "it stepped");
     assert_eq!(p.named(), p.bodies([last]), "and holds on");
 
-    // Back in reach, the first holds again; stopped on its way out by its own Soul, it is told as before.
-    p.y.walk(&[(gone + 1, p.at[gone])], "back beside the part");
+    // At the point the world told it, the first holds again; stopped on its way out by its own Soul, it is told so.
+    let (to, by_way) = told_to_stand(&p.y.w, p.crew, p.body(gone));
+    println!("K9470 {tag}: told to stand at {to:?}, {by_way:?} in the way");
+    assert_eq!(by_way, None, "a clear point is named");
+    let g = p.y.w.ground;
+    p.y.hands[gone + 1].walk_to(g, to);
+    assert_eq!(p.ends(gone).kind, 1, "to the point the world named");
     pass(&p.y.w, Duration::from_millis(200));
     assert_eq!(p.named(), p.bodies([0, 1]), "both hold it again");
     let from = logged(&p.y.w).len();
@@ -213,6 +218,39 @@ fn i9470_a_holder_alone_in_its_crew_is_told_who_may_relieve_it() {
     );
     assert!(got.detail.ends_with(&next), "{got:?}");
     holders_were_there(&y.w);
+}
+
+/// A last holder that stands out of its part's reach (its hold as a restart would leave it, planted while the world is
+/// stopped) may walk back to it and nowhere else.
+#[test]
+fn i9470_a_last_holder_out_of_reach_walks_back_to_its_part_and_nowhere_else() {
+    use sim::activity::carry::grips::F_GRIPS;
+    let mut p = Pair::new("k9470-b", true);
+    let site = where_is(&p.y.w, p.part).0;
+    let mut h = {
+        let (copy, _) = served_copy(&p.y.w);
+        worldd::engine::holds_on(copy.tree(), p.crew).expect("the crew's holds")
+    };
+    let away = p.body(0);
+    h.holds.retain(|k| k.body == away);
+    p.sends(0, FAR[0]);
+    assert_eq!(p.ends(0).kind, 1, "one of two may go");
+    let stopped = stop(&mut p.y, &[p.crew]);
+    let fields = Value::Map(h.fields(p.crew).unwrap());
+    plant(&p.y.w, &[p.crew], F_GRIPS, fields);
+    start(&mut p.y, &stopped);
+    pass(&p.y.w, Duration::from_secs(1));
+    assert_eq!(p.named(), [away].into(), "SETUP: it alone is counted");
+    let stood = body_at(&p.y.w, away);
+    p.sends(0, (4_500, -4_500));
+    let got = p.ends(0);
+    let next = format!("wait until {} is back in reach", show(p.body(1)));
+    p.stays(0, &got, stood, &next);
+    p.y.walk(&[(1, p.at[0])], "back to its part");
+    pass(&p.y.w, Duration::from_millis(200));
+    assert_ne!(body_at(&p.y.w, away), stood, "it walked");
+    assert_eq!(p.named(), p.bodies([0, 1]), "both in reach hold it");
+    p.stands(site, "held");
 }
 
 /// While one of two is walking off, the one that stays goes too: by its own leave, or its client is gone for good.
