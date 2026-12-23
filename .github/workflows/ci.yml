@@ -34,5 +34,7 @@ jobs:
           wrong "a former id lost in silence, as before" an_upgrades_answer $T an_upgrades_answer
           sed -i 's/ tx.commit()?;/ let _ = tx.commit();/' $M/mod.rs
           wrong "a failed commit not seen" a_commit_that_fails $T a_commit_that_fails
+          perl -0pi -e 's/if let Some\(authority\) = &authority \{\s*self\.owe\(Some\(&authority\.world\)\);\s*\}\s*return failed\("store"\);/return failed("store");/' $M/mod.rs
+          wrong "the world is not owed at a failed commit" leaves_the_earlier_device $T leaves_the_earlier_device
           good "lints" cargo clippy -p directoryd --all-targets --locked -- -D warnings
           echo "TOTAL bad $bad"; [ $bad = 0 ]
