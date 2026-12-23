@@ -5,17 +5,18 @@ import type { GLTF } from 'three/addons/loaders/GLTFLoader.js';
 
 /** One copy of a loaded file. `object` is fitted to its thing and holds `model`, the file's own scene, in the file's own
  *  coordinates. */
-export type PlacedModel = { gltf: GLTF; object: THREE.Group; model: THREE.Object3D;
-  /** Set by whoever draws something else in `object` than `model`: puts `model` back. */
-  restore?: () => void };
+export type PlacedModel = { gltf: GLTF; object: THREE.Group; model: THREE.Object3D };
 
 /** Weak: a view that closes drops its models without telling each. */
 let refs: WeakRef<PlacedModel>[] = [];
 let version = 0, pruneAt = 256;
 export const placedVersion = () => version;
+/** Per file whose only copy draws something else in `object` than `model`: puts `model` back. */
+const putBack = new WeakMap<GLTF, () => void>();
+export function drawnInstead({ gltf }: PlacedModel, back: (() => void) | null) { if (back) putBack.set(gltf, back); else putBack.delete(gltf); }
 export function placeModel(placed: PlacedModel) {
   // copies of one file share instanced draws, made from the file's own scene (glb-instances.ts): so it must be back
-  for (const other of placedModels()) if (other.gltf === placed.gltf) other.restore?.();
+  putBack.get(placed.gltf)?.();
   if (refs.length >= pruneAt) { refs = refs.filter((r) => r.deref()); pruneAt = Math.max(256, refs.length * 2); }
   refs.push(new WeakRef(placed)); version++;
 }
