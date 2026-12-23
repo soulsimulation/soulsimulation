@@ -36,7 +36,7 @@ jobs:
           console.log(`  ${n} asked, ${wide} at once: ${[...seen].map(([k, v]) => `${v} x ${k}`).join('; ')}`);
           J
           ask() { # name, program
-            local d=$T/$1; mkdir -p $d
+            local d=$T/run-$1; mkdir -p $d
             printf '{"schema": "souls/machines/1", "machines": {"m1": {"address": "127.0.0.2", "memory_bytes": 68719476736, "accepts": false}}}' > $d/machines.json; chmod 644 $d/machines.json
             SOULS_MACHINES_OWNER=$(id -u) $2 --listen 127.0.0.1:18080 --public-url http://127.0.0.1:18080 --store $d/a.sqlite --test-sign-in --machines $d/machines.json --machine m1 > $d/log 2>&1 & local p=$!
             for i in $(seq 100); do grep -q "for the listed machines" $d/log && break; sleep 0.1; done
