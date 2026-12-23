@@ -46,18 +46,20 @@ export const filmLight = {
 type Worn = THREE.Material & { envMap: THREE.Texture | null };
 const wearing = { glass: new Set<Worn>(), orbs: new Set<Worn>() };
 const mirrored = { glass: null as THREE.Texture | null, orbs: null as THREE.Texture | null };
-/** x: strength of the mirrored surroundings, 1 as the lighting has them (the glints of lights are not touched); y: `colours`;
+/** x: strength of the mirrored surroundings at the rim, 1 as the lighting has them (the middle keeps `mirrorCentre`, and the glints of lights are not touched); y: `colours`;
  *  z: how much of the material's own light is seen now; w: `mirrorCentre`. */
 const mirrors = { glass: { value: new THREE.Vector4(1, 0, 1, 1) }, orbs: { value: new THREE.Vector4(1, 0, 1, 1) } };
 /** What these bodies mirror instead of the scene's environment, for three's own envMap slot; null, as it is until someone
- *  calls this, leaves the materials as they are and adds no sampler. */
+ *  calls this, leaves the materials as they are and adds no sampler. `strength` is the rim's: the clear middle stays clear. */
 export function setFilmReflection(group: 'glass' | 'orbs', map: THREE.Texture | null, strength = 1) {
   mirrors[group].value.x = strength;
   if (mirrored[group] === map) return;
-  mirrored[group] = map;
+  mirrored[group] = map; if (map) given.add(map);
   for (const m of wearing[group]) { m.envMap = map ?? own.get(m) ?? null; m.needsUpdate = true; }
 }
 const own = new WeakMap<Worn, THREE.Texture | null>();
+/** Every map set here so far: a material copied from one that wears a film brings it along, and it is not the copy's own. */
+const given = new WeakSet<THREE.Texture>();
 
 /* What is mirrored, and light the body gives off, are not thinned by its transparency. The frame is blended after the
  * tone curve and display encoding, so they cannot simply be added to what is behind: they take their share of the cover
@@ -68,7 +70,7 @@ const BODY = /* glsl */`{
 	float filmRim = pow( 1.0 - filmCos, uGlassFilm.z );
 	float filmAlpha = clamp( diffuseColor.a * mix( uGlassFilm.x, uGlassFilm.y, filmRim ), 0.0, 1.0 );
 	vec3 filmThrough = max( outgoingLight - reflectedLight.directSpecular - reflectedLight.indirectSpecular - totalEmissiveRadiance, vec3( 0.0 ) ) * filmAlpha;
-	vec3 filmMirror = reflectedLight.directSpecular + reflectedLight.indirectSpecular * uGlassMirror.x * mix( uGlassMirror.w, 1.0, filmRim );
+	vec3 filmMirror = reflectedLight.directSpecular + reflectedLight.indirectSpecular * mix( uGlassMirror.w, uGlassMirror.x, filmRim );
 	if ( uGlassMirror.y > 0.0 ) { // a soap film: thicker at the foot, and the path through it longer at the rim
 		float filmThick = 2.1 - 0.9 * dot( normal, viewMatrix[ 1 ].xyz ) + 0.2 * sin( 5.0 * dot( normal, viewMatrix[ 0 ].xyz ) );
 		vec3 filmHue = 0.5 + 0.5 * cos( 6.2831853 * ( filmThick * ( 0.55 + 0.9 * filmCos ) + vec3( 0.0, 0.33, 0.67 ) ) );
@@ -114,8 +116,8 @@ export function registerGlassFilm(group: 'glass' | 'orbs', order: number, values
     enter: (material, object, { record }) => {
       const { premultipliedAlpha, side, shadowSide } = material, from = values(record).bothSidesFrom;
       material.premultipliedAlpha = true;
-      const worn = material as Worn, envMap = worn.envMap;
-      own.set(worn, envMap); wearing[group].add(worn); if (mirrored[group]) worn.envMap = mirrored[group];
+      const worn = material as Worn, envMap = worn.envMap && given.has(worn.envMap) ? null : worn.envMap;
+      own.set(worn, envMap); wearing[group].add(worn); worn.envMap = mirrored[group] ?? envMap;
       if (from > 0 && side === THREE.FrontSide && across(object) >= from) {
         material.side = THREE.DoubleSide; // three draws a see-through one far side first
         material.shadowSide = shadowSide ?? THREE.BackSide; // its shadow stays the one a front side casts

@@ -6,7 +6,7 @@ def text(p):
     try: return open("out/" + p, errors="replace").read()
     except OSError: bad.append("missing " + p); return ""
 def table(v):
-    return {m[1]: (None if m[2] == "never" else int(m[2]), m[3], int(m[4])) for m in re.finditer(r"T (place=\S+ bodies=\S+ at=\S+ back=\S+) took=(\S+) how=(\S+) nearest=(\S+)", text(f"t-{v}.txt"))}
+    return {m[1]: (None if m[2] == "never" else int(m[2]), m[3], int(m[4])) for m in re.finditer(r"T (place=\S+ bodies=\S+ at=\S+ back=\S+) took=(\S+) how=(\S*) nearest=(\S+)", text(f"t-{v}.txt"))}
 a, f, b = table("0"), table("7"), table(N)
 print("== past bodies side by side, seconds: main | first form | this form")
 s = lambda x: "never" if x is None else f"{x / 20:.2f}"

@@ -2523,6 +2523,8 @@ enum CheckJob {
     /// B12b: the same checked edit back, an affected body having walked out of its prepared triangle; placed again
     /// on its kept surfaces as the bodies stand now, nothing else prepared again.
     Reprepare(Box<(Id, Checked, Vec<sim::controller::BuildBasis>)>),
+    /// The same for an owed map (#9369): its bodies only walked on.
+    PlaceOwed(Box<(owed_map::Back, Vec<sim::controller::BuildBasis>)>),
     /// B12b: kept surfaces the clock is done with, dropped here rather than on the clock.
     Release(Vec<sim::walk::town::RebindSurfaces>),
     /// #7688: the world's places after an edit or its undo, and the things it touched: the place classes judged again.
@@ -5731,6 +5733,17 @@ impl Clock {
                 }
                 checked = Err(full.into());
             }
+            // #9493: a load let down with nobody at it: anything may have come under it or to its place since.
+            if r.step == crate::assembly::Step::LetDown
+                && let (Some(e), Some(b)) = (&self.engine, &self.bodies)
+                && let Err(changed) =
+                    e.still_lets_down(self.replica.tree(), &b.runner.controller, &r, now)
+            {
+                if let Ok(Some(pm)) = &mut checked {
+                    kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
+                }
+                checked = Err(changed.into());
+            }
             // #8725: a body may have taken a place of what a crew lifts or takes since its check: refused by that name,
             // also where the guard above saw it, so the refusal says the way out.
             let crew: Vec<Id> = members
@@ -7464,9 +7477,21 @@ impl Clock {
             // #9016: what it holds is put where its ride has it by the clock, not at a tick the world owes.
             let clock = self.opened(now);
             held = self.held(body, clock);
-            // A form's run on the body is left first, while the body is still the controller's.
-            self.forms
-                .leave(self.replica.tree(), self.bodies.as_mut(), body, None, now);
+            // A form's run on the body is ended first, while the body is still the controller's: at once, not when the
+            // step it is in ends, for its links go with the body. All that tells of its end is written here, before the
+            // body goes, as everything this leave writes is.
+            let (ending, acts) =
+                self.forms
+                    .gone(self.replica.tree(), self.bodies.as_mut(), body, now);
+            if !ending.is_empty()
+                && let Err(r) = self.commit_free(ending)
+            {
+                eprintln!("worldd: the end of a leaving Soul's act was not written: {r}");
+            }
+            for (act, how) in acts {
+                self.role_parts.2.ended(act, how == "done", now);
+                self.form_ended(act, how, None, None, None, now);
+            }
             // And every activity it is in, as a leave (0.135 A2): its partners are not left holding with a ghost.
             if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {
                 leaving = e.retiring(
@@ -8891,6 +8916,7 @@ impl Clock {
             e.controller_tick = Some(b.runner.tick);
             // #8305: how far the clock has got, for the waits this tick starts on work done off the clock thread.
             e.newest_due = self.newest_due;
+            e.lockstep = self.lockstep;
             e.keep_open_departures(|id, body, soul| {
                 self.open.get(&id).is_some_and(|o| {
                     o.body == body
@@ -14604,6 +14630,14 @@ fn edit_checker(
                         }
                         continue;
                     }
+                    Ok(CheckJob::PlaceOwed(job)) => {
+                        let (back, bases) = *job;
+                        let back = back.place_again(&bases);
+                        if events.send(Event::Owed(Box::new(back))).is_err() {
+                            break;
+                        }
+                        continue;
+                    }
                     next => next,
                 };
                 // Each edit committed since, on the town; a copy that holds them all, for a town built whole.
@@ -15059,7 +15093,10 @@ fn edit_checker(
                         }
                         continue;
                     }
-                    CheckJob::Reprepare(_) | CheckJob::Release(_) | CheckJob::PlaceClasses(_) => {
+                    CheckJob::Reprepare(_)
+                    | CheckJob::PlaceOwed(_)
+                    | CheckJob::Release(_)
+                    | CheckJob::PlaceClasses(_) => {
                         continue;
                     }
                     CheckJob::Wear(request) => {

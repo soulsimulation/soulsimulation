@@ -5,8 +5,11 @@ mkdir -p out
 export CARGO_TERM_COLOR=never NEW=${NEW:-5} OUT=$PWD/out V2=$PWD
 (cd .. && node v2/tools/import-eden/export/export.ts | tail -1; node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json | tail -1)
 export EDEN=$PWD/../.local/import-eden/eden-2026.facts.json; ls -l "$EDEN"
-cargo test --release --locked --no-run -p worldd -p sim --test edit_served --test landing_stranger --lib --test acts --test walk_host --test stair_meeting --test spiral_landing --test turns 2>&1 | tee out/build.log | grep -E '^error|^ +-->'
-sed -n 's#.*Executable.*(\(target/[^)]*\)).*#\1#p' out/build.log >out/bins; cat out/bins
+cargo test --release --locked --no-run -p worldd -p sim --lib --test acts --test walk_host --test stair_meeting --test spiral_landing --test turns 2>&1 | tee out/build.log | grep -E '^error|^ +-->'
+sed -n 's#.*Executable.*(\(target/[^)]*\)).*#\1#p' out/build.log >out/bins
+# These need a debug build's world.
+cargo test --locked --no-run -p worldd --test edit_served --test landing_stranger 2>&1 | tee out/build-debug.log | grep -E '^error|^ +-->'
+sed -n 's#.*Executable.*(\(target/[^)]*\)).*#\1#p' out/build-debug.log >>out/bins; cat out/bins; [ "$(wc -l <out/bins)" = 9 ] || { echo "not all built"; exit 1; }
 bin() { echo "$V2/$(grep "/$1-" "$OUT/bins" | head -1)"; }
 export -f bin
 sim() { (cd crates/sim && L2V=$1 "$(bin "$2")" "${@:3}" 2>&1); }

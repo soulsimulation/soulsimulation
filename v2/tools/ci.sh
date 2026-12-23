@@ -408,8 +408,12 @@ step cost node --test tools/ops/cost/cost.test.mjs
 # The cut-over's count of what a rollback leaves in the new system (X7, #2836).
 step cutover-count node --test tools/ops/cutover/count.test.mjs
 # The release head's checks (the merge queue's ci run counts) and the reseed a release carries (0.133 R13). The bundle's
-# mcp.tar carries the client's modules with packages/ground's zod (#6198), so the bundle needs it installed.
+# mcp.tar carries the client's modules with packages/ground's zod (#6198), so the bundle needs it installed. The bundle
+# can export a template's facts too (#9562, EXPORTED), which reads the packages linked as for showcase-plans below.
 step ops-release bash -c 'npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages/ground zod@4.6.7 &&
+  npm install --no-save --no-package-lock --no-audit --no-fund --prefix ../packages zod@4.6.7 &&
+  mkdir -p ../packages/node_modules/@souls && ln -sfn ../../ground ../packages/node_modules/@souls/ground &&
+  ln -sfn ../../generators ../packages/node_modules/@souls/generators &&
   node --test tools/ops/release/release.test.mjs'
 # The site owner's health page, usage table and history (O21, #3325); A2 runs the supervisor the tests above built.
 }
@@ -643,8 +647,8 @@ step two-machines bash -c 'node --test tools/ops/tests/two-machines-ports.test.m
 step directory-remote bash -c 'cargo build -p gatewayd -p worldd -p directoryd -p testworld --locked --quiet && bash tools/ops/tests/directory-remote.sh target/debug target/wasm-load/pkg'
 # Forsake world (#5006) against the real directory, its machine's host agent and the gateway (#6591).
 step forsake bash -c 'cargo build -p gatewayd -p worldd -p directoryd --bins --locked --quiet && node --test tools/ops/tests/forsake.test.mjs'
-# The operator's archive there and back on a real world that has stopped answering (#8083).
-step operator-archive bash -c 'cargo build -p gatewayd -p worldd -p directoryd -p supervisor -p templates --bins --locked --quiet && node --test tools/ops/tests/operator-archive.test.mjs'
+# The operator's archive there and back on a real world that has stopped answering (#8083), and on another build (#9704).
+step operator-archive bash -c 'cargo build -p gatewayd -p worldd -p directoryd -p supervisor -p templates -p ops --bins --locked --quiet && node --test tools/ops/tests/operator-archive.test.mjs'
 # The world's side of the served client (R17, #2818; K43): a machine's switch between served sets, and the pinned
 # client on served worlds: a calendar item (E7), a climb onto a deck bay, a walk on open ground, and speech.
 step client-served bash -c 'cargo build -p directoryd -p gatewayd -p worldd --locked --quiet &&

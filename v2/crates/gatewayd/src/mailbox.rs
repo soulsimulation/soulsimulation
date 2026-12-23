@@ -23,7 +23,7 @@ use std::time::Duration;
 use replica::edit::wire as edits;
 use replica::encode::{Value, decode, to_hex};
 use replica::intents::Intent;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc};
 
@@ -33,7 +33,7 @@ use crate::token::Grant;
 /// How often the open messages are read: a message reaches a reader within about this long.
 pub const POLL: Duration = Duration::from_secs(1);
 /// The longest answer read from the directory.
-const ANSWER_MOST: u64 = 4 << 20;
+const ANSWER_MOST: usize = 4 << 20;
 /// The longest frame passed on: a close, or a prayer or an answer (G11; the directory reads at most 40,000 bytes).
 const CLOSE_MOST: usize = 40_000;
 /// The frames passed on to the directory by their first key, and where; G11's prayers are answered back.
@@ -186,21 +186,15 @@ async fn http(
         mb.key,
         body.len()
     );
-    tokio::time::timeout(Duration::from_secs(5), s.write_all(req.as_bytes()))
+    // A refusal may be here before the request is sent: a failed write is told by there being no answer.
+    let _ = tokio::time::timeout(Duration::from_secs(5), s.write_all(req.as_bytes()))
         .await
-        .ok()?
         .ok()?;
-    let mut out = Vec::new();
-    tokio::time::timeout(
-        Duration::from_secs(5),
-        s.take(ANSWER_MOST).read_to_end(&mut out),
-    )
-    .await
-    .ok()?
-    .ok()?;
-    let text = String::from_utf8(out).ok()?;
-    let (head, body) = text.split_once("\r\n\r\n")?;
-    head.starts_with("HTTP/1.1 200").then(|| body.to_owned())
+    let read = crate::directory::answer(s, ANSWER_MOST);
+    let (status, body) = tokio::time::timeout(Duration::from_secs(5), read)
+        .await
+        .ok()??;
+    (status == 200).then_some(body)
 }
 
 /// The directory's open lines as `(grant key, id, text frame)`; a line not in the form is skipped.
