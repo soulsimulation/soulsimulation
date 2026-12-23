@@ -239,4 +239,10 @@ lacks a world of this machine (a ready receipt, or a folder under `worlds/`, tha
 receipts in `status/`, the mirror in `directory/placement-backup/` and the imported worlds' own registration.
 
 `placement-world-missing` means that a world was placed (its row, or its mirrored receipt, says so) and its folder under
-`worlds/` is gone. It is never forked anew. Restore its folder from the backup, then ask for the placement again.
+`worlds/` is gone. It is never forked anew. Restore its folder from the backup, then ask for the placement again. If that
+says `placed identity or public support differs`, the template was published anew since: the placement compares the world
+with the fork it was placed from, and that one is gone too. Move `creating/<request>` aside, make it again with the
+restored world's own `world.json`, `facts.json` and `boot` and an empty folder `checkpoints`, all owned by `souls`, and
+ask once more. The world's data are not touched.
+
+`placement-no-room` means that the disk lacks room for the fork, its copy and 256 MiB more. No fork was begun.

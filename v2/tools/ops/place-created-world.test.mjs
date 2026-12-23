@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, readdir, utimes, chmod } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, symlink, readdir, utimes, chmod, rename, copyFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -208,7 +208,7 @@ async function forking() {
     await mkdir(join(to,'checkpoints'));
     await json(join(to,'world.json'),whole);
   };
-  return {...f,phase,staging,state,placed,whole,prepare:()=>prepareData(f.config,phase,{run}),creating:async()=>(await readdir(join(f.config.worldsRoot,'creating'))).sort()};
+  return {...f,phase,staging,state,placed,whole,run,prepare:()=>prepareData(f.config,phase,{run}),creating:async()=>(await readdir(join(f.config.worldsRoot,'creating'))).sort()};
 }
 
 test('#9929: a fork cut in the middle stops no later try: each forks into its own folder, and only a whole one gets the staging name',async()=>{
@@ -375,6 +375,36 @@ test('#9968: a world that was placed and whose folder is gone is refused by name
       await mkdir(folder);assert.deepEqual(await f.place(meadow),ready,`${what}: its folder is back, so it is placed as it was`);
     } finally {await rm(f.dir,{recursive:true,force:true});}
   }
+});
+
+test('#9968: no fork is begun on a disk without room for it, its copy and 256 MiB more',async()=>{
+  const f=await forking();
+  try {
+    await writeFile(join(f.config.templates,f.row.template,'big'),Buffer.alloc(3<<20));
+    const template=(await readFile(join(f.config.templates,f.row.template,'template'))).length+(3<<20), need=2*template+(256<<20);
+    for(let n=0;n<2;n++)await assert.rejects(prepareData(f.config,f.phase,{run:async()=>assert.fail('nothing runs'),free:async()=>need-1}),/placement-no-room/);
+    await assert.rejects(f.creating(),{code:'ENOENT'},'no folder for a try');
+    await prepareData(f.config,f.phase,{run:f.run,free:async()=>need});assert.deepEqual(f.placed,[f.staging]);
+  } finally {await rm(f.dir,{recursive:true,force:true});}
+});
+
+test('#9968: a world restored from the backup under a template published anew: refused, then placed as restore-stores.md says',async()=>{
+  const f=await forking(), root=join(f.dir,'install');
+  try {
+    f.config.worldsRoot=join(root,'var/lib/souls/worlds');
+    const world=join(f.config.worldsRoot,'worlds',f.instance), staging=join(f.config.worldsRoot,'creating',f.request);
+    const place=()=>prepareData(f.config,f.phase,{run:async(program,args)=>{
+      if(program!=='/bin/bash'){await f.run(program,args);await writeFile(join(args[args.indexOf('--to')+1],'boot'),`boot ${f.state.to.length}`);return;}
+      const r=spawnSync(program,[join(import.meta.dirname,'place-world.sh'),...args.slice(1)],{env:{...process.env,PLACE_ROOT:root},encoding:'utf8'});if(r.status)throw Error(r.stderr);}});
+    await place();await writeFile(join(world,'log'),'what they lived');
+    // the disk is lost with creating/; the world's folder comes back from the backup; the next fork is another one
+    await rm(staging,{recursive:true});
+    await assert.rejects(place(),/placed identity or public support differs/);await assert.rejects(place(),/differs/,'and again');
+    await rename(staging,`${staging}.aside`);await mkdir(join(staging,'checkpoints'),{recursive:true});
+    for(const file of ['world.json','facts.json','boot'])await copyFile(join(world,file),join(staging,file));
+    await place();
+    assert.equal(f.state.to.length,2,'no third fork');assert.equal(await readFile(join(world,'log'),'utf8'),'what they lived');assert.equal(await readFile(join(world,'boot'),'utf8'),'boot 1');
+  } finally {await rm(f.dir,{recursive:true,force:true});}
 });
 
 test('#9968: place-world.sh: a copy that fails leaves nothing, none begins without room, and a whole one is synced before it gets its name',async()=>{

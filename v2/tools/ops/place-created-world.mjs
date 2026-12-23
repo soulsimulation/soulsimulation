@@ -2,7 +2,7 @@
 // W3b's finite, root-owned initializer. The path unit supplies no arguments: the inbox is request identity only.
 import { isMain } from './is-main.mjs';
 import { constants } from 'node:fs';
-import { lstat, realpath, readdir, mkdir, open, rename, rmdir, chmod, copyFile } from 'node:fs/promises';
+import { lstat, realpath, readdir, mkdir, open, rename, rmdir, chmod, copyFile, statfs } from 'node:fs/promises';
 import { basename, dirname, join, resolve, relative, isAbsolute } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
@@ -214,7 +214,15 @@ async function neverPlaced(config, { request, instance, name }) {
   return !Object.entries(authority?.worlds ?? {}).some(([key, row]) => key === name || row?.instance === instance);
 }
 
-export async function prepareData(config, phase, { run = command } = {}) {
+/** The bytes of the files in a folder. */
+async function bytesIn(folder) {
+  let sum = 0;
+  for (const entry of await readdir(folder, { withFileTypes: true, recursive: true })) if (entry.isFile()) sum += (await lstat(join(entry.parentPath, entry.name))).size;
+  return sum;
+}
+const freeAt = async folder => { const at = await statfs(folder); return at.bavail * at.bsize; };
+
+export async function prepareData(config, phase, { run = command, free = freeAt } = {}) {
   const { request, instance, port } = phase, root = resolve(config.worldsRoot);
   const template = await beneath(config.templates, join(config.templates, phase.template));
   const binary = await beneath(config.library, join(config.library, 'worldd'));
@@ -244,6 +252,10 @@ export async function prepareData(config, phase, { run = command } = {}) {
       if ((await readdir(staging)).length) { const aside = next(); await rename(staging, aside); console.error(`placement: ${request.slice(0, 12)}: a cut fork set aside as ${basename(aside).split('.').pop()}, forked again`); }
       else await rmdir(staging);
     }
+    // #9968: the fork is about its template's size and is then copied to the world's place: on a disk without room for both
+    // and 256 MiB more it is not begun, for the worlds that run write there too.
+    const need = 2 * await bytesIn(template) + (256 << 20), room = await free(root);
+    if (room < need) { console.error(`placement: ${request.slice(0, 12)}: ${need >> 20} MiB needed, ${Math.floor(room / 2 ** 20)} free`); fail('placement-no-room'); }
     // Made here and only if new, before the fork starts: a try stopped before its fork wrote anything has used its name too.
     const own = next(); await mkdir(dirname(own), { recursive: true });
     await mkdir(own).catch(error => { if (error.code !== 'EEXIST') throw error; fail('placement-fork-incomplete'); });
