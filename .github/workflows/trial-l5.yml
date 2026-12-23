@@ -1,0 +1,73 @@
+name: trial-l5
+on:
+  push:
+    branches: ['trial/l5-generation-*']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+env:
+  BRAIN_MODE: fake
+  CARGO_INCREMENTAL: '1'
+jobs:
+  kept-words:
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Format, the tests, each rule taken out
+        working-directory: v2
+        run: |
+          set +e
+          rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt --component clippy --no-self-update
+          cargo fmt --all
+          echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
+          git checkout -q -- .
+          skip='^\s*(Compiling|Downloaded|Downloading|Checking) '
+          cargo check -p sim -p directoryd -p worldd --all-targets --locked 2>&1 | grep -vE "$skip" | tail -n 150; k=${PIPESTATUS[0]}; echo "EXIT check $k"; [ $k -eq 0 ] || exit 1
+          bad=0
+          cargo test -p sim --locked --test text --test text_saved --test text_damage 2>&1 | grep -vE "$skip" | tail -n 90; a=${PIPESTATUS[0]}; echo "EXIT text $a"
+          cargo clippy -p sim -p directoryd -p worldd --all-targets --locked -- -D warnings 2>&1 | grep -vE "$skip" | tail -n 60; c=${PIPESTATUS[0]}; echo "EXIT clippy $c"
+          change() { python3 - "$1" "$2" "$3" <<'PY'
+          import sys
+          p,a,b=sys.argv[1:]; s=open(p).read()
+          assert s.count(a)==1,(s.count(a),a)
+          open(p,"w").write(s.replace(a,b))
+          PY
+          }
+          arm() {
+            what=$1; t=$2; shift 2
+            cargo test --locked "$@" -- "$t" > /tmp/arm.log 2>&1; x=$?
+            if [ $x -ne 0 ] && grep -qE "^test .*$t \.\.\. FAILED$" /tmp/arm.log; then echo "ARM $what: $t failed, as expected"
+              grep -A3 -E "panicked at" /tmp/arm.log | cut -c1-260 | head -n 5
+            else echo "ARM $what: $t NOT AS EXPECTED, exit $x"; grep -E "^test |^error" -A6 /tmp/arm.log | cut -c1-300 | tail -n 20; bad=1; fi
+            git checkout -q -- crates
+          }
+          f=crates/sim/src/text/saved.rs
+          change $f 'is_gone(body) && follows() &&' 'is_gone(body) &&' || bad=1
+          arm "a damaged length makes an erased record a cut-short one" an_erased_record_with_a_damaged_length_is_mended -p sim --test text_saved
+          change $f 'r.scope() == LOST && !gone.contains(&r)' 'r.scope() == LOST && false' || bad=1
+          arm "a filled place counts as whole for the save" a_start_and_a_save_after_damage_bring_everything_back -p sim --test text_damage
+          f=crates/sim/src/text/damage.rs
+          change $f 'held(r).framed(&mut recs);' 'let _ = held(r);' || bad=1
+          arm "nothing is held back for a lost entry" a_lost_entry_holds_back_what_was_said_before -p sim --test text_damage
+          change $f 'if removed.iter().any(|(_, r)| r.grade == Grade::Erased) {' 'if removed.iter().any(|(_, r)| r.grade == Grade::Erased) && false {' || bad=1
+          arm "an erased word is put back" a_word_erased_while_it_was_lost_never_comes_back -p sim --test text_damage
+          change $f 'if !erased {' 'if !erased || true {' || bad=1
+          arm "the damaged bytes of an erased word are kept" an_erasure_reaches_damaged_and_mended_words -p sim --test text_damage
+          change $f 'if !hide.is_empty() {' 'if !hide.is_empty() && false {' || bad=1
+          arm "a word hidden while it was lost comes back shown" a_word_hidden_while_it_was_lost_comes_back_hidden -p sim --test text_damage
+          change $f 'pub(super) const UNKNOWN: u64 = 1 << 20;' 'pub(super) const UNKNOWN: u64 = 0;' || bad=1
+          arm "new words may take a lost reference" any_damaged_byte_costs_at_most_its_own_sentence -p sim --test text_damage
+          cargo test -p directoryd --locked --test backup 2>&1 | grep -vE "$skip" | tail -n 40; d=${PIPESTATUS[0]}; echo "EXIT directoryd $d"
+          served=o20b_a2_a3_served_world_ships_its_words_and_they_restore
+          cargo test -p worldd --locked --test serve -- "$served" 2>&1 | grep -vE "$skip" | tail -n 60; w=${PIPESTATUS[0]}; echo "EXIT served $w"
+          git fetch -q --depth 1 origin refs/tags/v0.197 && git worktree add -q ../on-0.197 FETCH_HEAD
+          cat ../.github/trial-old197.rs >> ../on-0.197/v2/crates/worldd/tests/serve.rs
+          cargo build -p worldd --locked 2>&1 | grep -vE "$skip" | tail -n 5
+          new="$PWD/target/debug/worldd"; ls -l "$new"
+          o=1; (cd ../on-0.197/v2 && git rev-parse HEAD && NEW_WORLDD=$new cargo test -p worldd --locked --test serve -- trial_9986_an_older_program_on_the_mended_files --nocapture 2>&1 | grep -vE "$skip" | tail -n 60; exit ${PIPESTATUS[0]}); o=$?; echo "EXIT 0.197 $o"
+          exit $((a | c | d | w | o | bad))
