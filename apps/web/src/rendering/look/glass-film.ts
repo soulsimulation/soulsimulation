@@ -46,11 +46,11 @@ export const filmLight = {
 type Worn = THREE.Material & { envMap: THREE.Texture | null };
 const wearing = { glass: new Set<Worn>(), orbs: new Set<Worn>() };
 const mirrored = { glass: null as THREE.Texture | null, orbs: null as THREE.Texture | null };
-/** x: strength of the mirrored surroundings, 1 as the lighting has them (the glints of lights are not touched); y: `colours`;
+/** x: strength of the mirrored surroundings at the rim, 1 as the lighting has them (the middle keeps `mirrorCentre`, and the glints of lights are not touched); y: `colours`;
  *  z: how much of the material's own light is seen now; w: `mirrorCentre`. */
 const mirrors = { glass: { value: new THREE.Vector4(1, 0, 1, 1) }, orbs: { value: new THREE.Vector4(1, 0, 1, 1) } };
 /** What these bodies mirror instead of the scene's environment, for three's own envMap slot; null, as it is until someone
- *  calls this, leaves the materials as they are and adds no sampler. */
+ *  calls this, leaves the materials as they are and adds no sampler. `strength` is the rim's: the clear middle stays clear. */
 export function setFilmReflection(group: 'glass' | 'orbs', map: THREE.Texture | null, strength = 1) {
   mirrors[group].value.x = strength;
   if (mirrored[group] === map) return;
@@ -68,7 +68,7 @@ const BODY = /* glsl */`{
 	float filmRim = pow( 1.0 - filmCos, uGlassFilm.z );
 	float filmAlpha = clamp( diffuseColor.a * mix( uGlassFilm.x, uGlassFilm.y, filmRim ), 0.0, 1.0 );
 	vec3 filmThrough = max( outgoingLight - reflectedLight.directSpecular - reflectedLight.indirectSpecular - totalEmissiveRadiance, vec3( 0.0 ) ) * filmAlpha;
-	vec3 filmMirror = reflectedLight.directSpecular + reflectedLight.indirectSpecular * uGlassMirror.x * mix( uGlassMirror.w, 1.0, filmRim );
+	vec3 filmMirror = reflectedLight.directSpecular + reflectedLight.indirectSpecular * mix( uGlassMirror.w, uGlassMirror.x, filmRim );
 	if ( uGlassMirror.y > 0.0 ) { // a soap film: thicker at the foot, and the path through it longer at the rim
 		float filmThick = 2.1 - 0.9 * dot( normal, viewMatrix[ 1 ].xyz ) + 0.2 * sin( 5.0 * dot( normal, viewMatrix[ 0 ].xyz ) );
 		vec3 filmHue = 0.5 + 0.5 * cos( 6.2831853 * ( filmThick * ( 0.55 + 0.9 * filmCos ) + vec3( 0.0, 0.33, 0.67 ) ) );
