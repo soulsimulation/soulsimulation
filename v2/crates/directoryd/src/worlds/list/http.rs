@@ -18,8 +18,8 @@
 //!   (`front-paths.json`), where the public list (`GET /v1/worlds`) is the launcher's.
 //! - `POST /v1/worlds/operator/settings` with `{"world", "unlisted"}` (#8240), on this machine alone: the operator's
 //!   switch ([`operator_settings`]); never sent here by the site.
-//! - `POST /v1/worlds/operator/others` with `{"world"}` (#8083), on this machine alone: `{"souls": n}`, how many Souls
-//!   of other people live there ([`operator_others`]).
+//! - `POST /v1/worlds/operator/souls` with `{"world"}` (#8083), on this machine alone: `{"souls": n, "others": m}`, how
+//!   many Souls live there, and how many of them are other people's ([`operator_souls`]).
 
 use serde_json::{Value, json};
 
@@ -417,21 +417,21 @@ fn others(
     pairing.others_living(&keys, account, &imported)
 }
 
-/// [`operator_others`]' path.
-pub const OTHERS: &str = "/v1/worlds/operator/others";
+/// [`operator_souls`]' path.
+pub const OPERATOR_SOULS: &str = "/v1/worlds/operator/souls";
 
-/// `POST /v1/worlds/operator/others` with `{"world"}` (#8083): how many Souls of other people than its creator live
-/// there, the number the creator's own archive is refused with, for the operator's archive command
-/// ([`super::archive::others_at`]). One number, no names, and only to a caller on this machine, never through the
-/// proxy (`operator.direct-only`). A creator with no account here owns none of them, so every Soul counts.
-pub fn operator_others(
+/// `POST /v1/worlds/operator/souls` with `{"world"}` (#8083): how many Souls live there, and how many of them are of
+/// other people than its creator (the number the creator's own archive is refused with), for the operator's archive
+/// command ([`super::archive::living_at`]). Two numbers, no names, and only to a caller on this machine, never through
+/// the proxy (`operator.direct-only`). A creator with no account here owns none of them, so every Soul is another's.
+pub fn operator_souls(
     app: &App,
     method: &str,
     path: &str,
     body: &[u8],
     direct: bool,
 ) -> Option<crate::pairing::route::Answer> {
-    if path != OTHERS {
+    if path != OPERATOR_SOULS {
         return None;
     }
     let (status, value, note) = (|| {
@@ -457,8 +457,14 @@ pub fn operator_others(
             Ok(a) => a.flatten().unwrap_or_default(),
             Err(_) => return refuse(503, "store"),
         };
-        match others(app, pairing, world, &account) {
-            Ok(souls) => (200, json!({"souls": souls}), "operator-others".into()),
+        // Of nobody's account, every Soul is another's: all of them.
+        let all = others(app, pairing, world, "");
+        match all.and_then(|all| Ok((all, others(app, pairing, world, &account)?))) {
+            Ok((souls, others)) => (
+                200,
+                json!({"souls": souls, "others": others}),
+                "operator-souls".into(),
+            ),
             Err(name) => refuse(503, name),
         }
     })();

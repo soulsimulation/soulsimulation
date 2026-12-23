@@ -646,7 +646,7 @@ fn handle_on(mut stream: TcpStream, app: &App, gateway_only: bool) {
         crate::worlds::list::http::operator_settings(app, &req.method, &req.path, &req.body, direct)
     })
     .or_else(|| {
-        crate::worlds::list::http::operator_others(app, &req.method, &req.path, &req.body, direct)
+        crate::worlds::list::http::operator_souls(app, &req.method, &req.path, &req.body, direct)
     })
     .or_else(|| {
         crate::pairing::route::route(

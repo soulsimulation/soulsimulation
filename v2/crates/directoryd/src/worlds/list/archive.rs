@@ -176,7 +176,7 @@ fn begin_if<S: Store>(
             if confirmation != world {
                 return refuse("archive-confirmation", "type the exact world name");
             }
-            if row.get("_handoff_offer").is_some() {
+            if offered(row) {
                 return refuse(
                     "archive-handoff-pending",
                     "cancel the offered handoff first",
@@ -216,18 +216,35 @@ fn begin_if<S: Store>(
     Ok(phase)
 }
 
+/// Whether `row` holds a handoff offer that can still be accepted: one past its expiry stands in nobody's way (as
+/// `begin_handoff` refuses it, `handoff-expired`).
+fn offered(row: &Json) -> bool {
+    row.get("_handoff_offer")
+        .and_then(|offer| offer.get("expires"))
+        .and_then(Json::as_u64)
+        .is_some_and(|expires| crate::accounts::serve::now() < expires)
+}
+
+/// How many Souls live in a world ([`http::operator_souls`]): all of them, and those of other people than its creator.
+/// The operator's test Souls do not count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Living {
+    pub souls: u64,
+    pub others: u64,
+}
+
 /// The operator's archive of `world` (#8083), for root on the world's own machine: the same mark on the same row as the
 /// creator's, begun in the name of its current creator. With `asked` `None` it only looks: the row as it is and, for an
-/// active world, how many Souls of other people live there. With the typed name and the number of those Souls the
-/// operator was told, it marks the row; the Souls are counted again right before the mark, so one that came in since is
-/// refused `archive-others-live-here` with the new number (its detail). An archive already begun is given back as it
-/// is, so the same command goes on from there.
+/// active world, how many Souls live there. With the typed name and the number of Souls the operator was told, it marks
+/// the row; the Souls are counted again right before the mark, so one that came or left since is refused
+/// `archive-souls-changed` with the new number (its detail). An archive already begun is given back as it is, so the
+/// same command goes on from there.
 pub fn operator<S: Store>(
     store: &S,
     world: &str,
     asked: Option<(&str, u64)>,
-    others: impl Fn() -> R<u64>,
-) -> R<(Phase, Option<u64>)> {
+    living: impl Fn() -> R<Living>,
+) -> R<(Phase, Option<Living>)> {
     let (_, rows) = read_rows(store)?;
     let mut named = rows
         .iter()
@@ -242,9 +259,9 @@ pub fn operator<S: Store>(
     let phase = read(store, row)?;
     if let Some((confirmation, told)) = asked {
         let check = || {
-            let souls = others()?;
+            let souls = living()?.souls;
             if souls != told {
-                return refuse("archive-others-live-here", souls.to_string());
+                return refuse("archive-souls-changed", souls.to_string());
             }
             Ok(())
         };
@@ -255,14 +272,14 @@ pub fn operator<S: Store>(
     if row.get("ready") == Some(&Json::Bool(false)) {
         return refuse("archive-world-starting", "world creation must finish first");
     }
-    if row.get("_handoff_offer").is_some() {
+    if offered(row) {
         return refuse(
             "archive-handoff-pending",
             "cancel the offered handoff first",
         );
     }
     let souls = if phase.state == "active" {
-        Some(others()?)
+        Some(living()?)
     } else {
         None
     };
@@ -274,18 +291,18 @@ pub fn refused(e: &Refusal) -> Json {
     json!({"refused": e.name, "detail": e.detail})
 }
 
-/// How many Souls of other people live in `world`, asked of the directory at `base` on this machine
-/// ([`http::operator_others`]). It is asked, not read from the files: the directory holds its account store under
-/// SQLite's exclusive lock while it runs, and that store alone says which account the creator is and who owns the
-/// Souls brought over. `archive-souls-unknown` when there is no number to be had.
-pub fn others_at(base: &str, world: &str) -> R<u64> {
+/// How many Souls live in `world`, asked of the directory at `base` on this machine ([`http::operator_souls`]). It is
+/// asked, not read from the files: the directory holds its account store under SQLite's exclusive lock while it runs,
+/// and that store alone says which account the creator is and who owns the Souls brought over. `archive-souls-unknown`
+/// when there is no number to be had.
+pub fn living_at(base: &str, world: &str) -> R<Living> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .timeout_global(Some(std::time::Duration::from_secs(3)))
         .build()
         .into();
     let answer = agent
-        .post(&format!("{base}{}", http::OTHERS))
+        .post(&format!("{base}{}", http::OPERATOR_SOULS))
         .header("content-type", "application/json")
         .send(json!({ "world": world }).to_string().as_bytes());
     let text = answer
@@ -293,9 +310,10 @@ pub fn others_at(base: &str, world: &str) -> R<u64> {
         .and_then(|mut a| a.body_mut().read_to_string().map_err(|e| e.to_string()))
         .or_else(|e| refuse("archive-souls-unknown", e))?;
     let value: Json = serde_json::from_str(&text).unwrap_or(Json::Null);
-    match value.get("souls").and_then(Json::as_u64) {
-        Some(souls) => Ok(souls),
-        None => refuse(
+    let number = |key| value.get(key).and_then(Json::as_u64);
+    match (number("souls"), number("others")) {
+        (Some(souls), Some(others)) => Ok(Living { souls, others }),
+        _ => refuse(
             "archive-souls-unknown",
             value
                 .get("refused")
@@ -401,7 +419,7 @@ pub(super) fn would_begin<S: Store>(store: &S, world: &str) -> bool {
         return false;
     };
     row.get("ready") != Some(&Json::Bool(false))
-        && row.get("_handoff_offer").is_none()
+        && !offered(row)
         && read(store, row).is_ok_and(|p| p.state == "active")
 }
 

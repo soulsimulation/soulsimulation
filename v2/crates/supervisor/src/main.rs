@@ -223,12 +223,16 @@ fn run(args: &[String]) -> Result<i32, String> {
                             )),
                             _ => None,
                         };
-                        let others = || archive::others_at(base.trim_end_matches('/'), name);
-                        match archive::operator(&store, name, asked, others) {
+                        let living = || archive::living_at(base.trim_end_matches('/'), name);
+                        match archive::operator(&store, name, asked, living) {
                             Ok((phase, souls)) => {
-                                let souls = souls.map_or("null".to_owned(), |n| n.to_string());
+                                let (souls, others) = souls.map_or(("null".into(), "null".into()), |n| {
+                                    (n.souls.to_string(), n.others.to_string())
+                                });
                                 Ok(match describe(phase) {
-                                    Ok(phase) => format!(r#"{{"phase":{phase},"souls":{souls}}}"#),
+                                    Ok(phase) => format!(
+                                        r#"{{"phase":{phase},"souls":{souls},"others":{others}}}"#
+                                    ),
                                     Err(detail) => archive::refused(&Refusal {
                                         name: "archive-pin-unreadable",
                                         detail,

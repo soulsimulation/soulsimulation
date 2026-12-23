@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // W17: existing finite placement lifecycle only. Root authenticates the operator; the Souls child owns Store/data.
 //   archive-world.mjs list | restore <world>
-//   archive-world.mjs archive <world> [--confirm <world>] [--souls <n>]   (#8083; without --confirm it only looks)
+//   archive-world.mjs archive <world> [--confirm <world> --souls <n>]   (#8083; without both it only looks and tells)
 import { isMain } from './is-main.mjs';
 import { lstat, mkdir, unlink, readdir, chown } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
@@ -207,6 +207,24 @@ export async function archiveRequest(config,request,{getState=state,run=system,p
 async function mirrorReceipt(config,id) {
   await capture(process.execPath,[fileURLToPath(import.meta.url),'--as-souls','mirror',id],{PATH:'/usr/bin:/bin',BRAIN_MODE:'fake'});
 }
+/** Holds the lock that keeps a release and this command apart, and gives what lets go of it. A release takes
+ *  `release.lock` whole for its move, its placement (the pause of new worlds), its rollback and a reseed; this takes it
+ *  shared, so a release that starts meanwhile is refused at once. The lock is a child's, whose input ends with this
+ *  process: it is never left behind. Where nobody can say whether a release runs, it is refused too. */
+export async function heldFromRelease(config,flock='/usr/bin/flock') {
+  const child=spawn(flock,['-n','-s',join(config.worldsRoot,'release.lock'),'/bin/sh','-c','echo held && exec cat'],{stdio:['pipe','pipe','ignore'],env:{PATH:'/usr/bin:/bin'}});
+  child.stdin.on('error',()=>{});
+  const ended=new Promise(ok=>{child.once('error',error=>ok(error.code));child.once('close',code=>ok(code));});
+  const late=setTimeout(()=>child.kill('SIGKILL'),10_000);
+  const got=await Promise.race([new Promise(ok=>child.stdout.once('data',()=>ok('held'))),ended]);
+  clearTimeout(late);
+  if(got===1)refuse('archive-release-running',{detail:'a release moves worlds or pauses new ones: run this again when it has ended'});
+  if(got!=='held')refuse('archive-release-unknown',{detail:`whether a release runs could not be asked (${flock}: ${got})`});
+  const release=async()=>{child.stdin.end();await ended;};
+  try{await lstat(join(config.library,'.placement.renaming'));}catch(error){if(error.code==='ENOENT')return release;await release();throw error;}
+  await release();
+  refuse('archive-release-halted',{detail:'a release stopped while it paused new worlds: end it first with release.sh placement <sha> run'});
+}
 // The operator's request into the placement's existing inbox, and the one oneshot that takes it.
 async function queue(config,phase,run) {
   await mkdir(join(config.placement,'requests'),{recursive:false}).catch(error=>{if(error.code!=='EEXIST')throw error;});
@@ -225,7 +243,7 @@ function archiveArguments(args) {
     if(!['--confirm','--souls'].includes(flag)||flag in given||(flag==='--souls'&&!/^(?:0|[1-9][0-9]{0,8})$/.test(value)))fail('archive-arguments-invalid');
     given[flag]=value;
   }
-  return {world,confirm:given['--confirm'],told:Number(given['--souls']??0)};
+  return {world,confirm:given['--confirm'],told:given['--souls']===undefined?undefined:Number(given['--souls'])};
 }
 /** What an archive that has not ended has done, step by step in its order, read from where each step leaves its mark:
  *  `done`, `open`, and `unseen` with why for one that could not be looked at. It changes nothing. */
@@ -253,23 +271,25 @@ async function steps(config,phase,{getState,run,unitWait=UNIT_WAIT}) {
 const ownAddresses=(config,phase)=>Object.entries(readWorldRoutes(config.worldRoutes)).filter(([,row])=>row.stream.startsWith(`/s/w/${instance(phase)}/`));
 
 /** What an archive will do, in the operator's words, before anything is done. */
-function plan({world,names,souls,begun}) {
+function plan({world,names,souls,others,begun}) {
   return [
     begun?`An archive of ${world} has begun and has not ended; this goes on with it.`:`Archiving ${world} on this machine:`,
     `- The world leaves the world list, and nobody can enter it. Its addresses (${names.join(', ')}) stay reserved and say it is archived.`,
     '- The world and its gateway stop. Every Soul in it goes offline where it is, whoever it belongs to.',
     '- No Soul is retired, and nothing of the world or its Souls is deleted.',
-    ...(begun?[]:[`- Souls of other people who live there: ${souls} (its creator's own and the operator's test Souls are not counted).`]),
+    ...(begun?[]:[`- Souls that live there: ${souls}, of other people ${others}, of its creator ${Math.max(0,souls-others)} (the operator's test Souls are not counted).`]),
+    '- Nobody gets a notice, neither the creator nor any owner: their agents only see a lost connection. Write to them yourself.',
     `- To undo it: ${COMMAND} restore ${world}`,
+    '  It needs a world that starts: one that does not start on the build it has now stays archived, its data kept.',
   ];
 }
 
 // #8083: the archive the creator's button begins, begun by root: the same mark on the same row, the same request, run by
 // the same oneshot. Everything that can be refused is refused before the mark.
-async function operatorArchive(config,args,{getState,run,store,unitWait,say=line=>console.error(line),wait=90_000,every=1000}) {
+async function operatorArchive(config,args,{getState,run,store,unitWait,hold,say=line=>console.error(line),wait=90_000,every=1000}) {
   const {world,confirm,told}=archiveArguments(args),undo=`${COMMAND} restore ${world}`;
-  const answered=answer=>{if(answer.refused)refuse(answer.refused,{world,...(answer.refused==='archive-others-live-here'?{souls:Number(answer.detail)}:{detail:answer.detail})});return answer;};
-  const {phase,souls}=answered(await getState(config,['archive',world]));
+  const answered=answer=>{if(answer.refused)refuse(answer.refused,{world,detail:answer.detail});return answer;};
+  const {phase,souls,others}=answered(await getState(config,['archive',world]));
   if(phase.state==='archived')refuse('archive-already',{world,undo});
   if(!['active','archiving'].includes(phase.state))refuse('archive-pending',{world,detail:'a restore has not ended',next:undo});
   const begun=phase.state==='archiving',id=instance(phase);
@@ -280,37 +300,61 @@ async function operatorArchive(config,args,{getState,run,store,unitWait,say=line
   const row=readWorldRoutes(config.worldRoutes)[world],own=ownAddresses(config,phase).map(([name])=>name);
   if(!row)refuse('archive-address-missing',{world});
   if(!own.includes(world))refuse('archive-name-several',{world,detail:'its address leads to another world'});
-  for(const line of plan({world,names:own,souls,begun}))say(line);
-  const next=`${COMMAND} archive ${world} --confirm ${world}${!begun&&souls?` --souls ${souls}`:''}`;
-  if(confirm!==world)refuse('archive-confirmation',{world,next});
-  if(!begun&&souls!==told)refuse('archive-others-live-here',{world,souls,next});
-  // The supervisor counts again right before it marks the row (directoryd's archive::operator).
-  const {phase:mark}=answered(await getState(config,['archive',world,confirm,String(told)]));
-  let why;try{await queue(config,mark,run);}catch(error){why=error.message;}
-  // It ends when the row says archived, or when the oneshot has taken the request and is at rest without that.
-  const rested=async()=>{
-    try{await lstat(join(config.placement,'requests',mark.request));return false;}catch(error){if(error.code!=='ENOENT')return false;}
-    return stopped(run,'souls-place.service',unitWait??UNIT_WAIT).catch(()=>false);
-  };
-  const until=Date.now()+wait;
-  for(let last=false;;) {
-    const now=await getState(config,['get',world]).catch(()=>null);
-    if(now&&!same(mark,now))fail('archive-stale');
-    if(now?.state==='archived')return {archived:true,world,undo};
-    if(last)break;
-    last=why!==undefined||Date.now()>=until||await rested();
-    if(!last)await new Promise(ok=>setTimeout(ok,every));
+  // Told first: the command that begins it carries the number of Souls this plan gives.
+  const tell=(souls,others)=>{for(const line of plan({world,names:own,souls,others,begun}))say(line);return `${COMMAND} archive ${world} --confirm ${world}${begun?'':` --souls ${souls}`}`;};
+  const next=tell(souls,others);
+  if(confirm!==world||(!begun&&told===undefined))refuse('archive-confirmation',{world,next});
+  if(!begun&&souls!==told)refuse('archive-souls-changed',{world,souls,next});
+  // Held from here to this command's answer, whatever it is; nothing below waits for a person.
+  let release;try{release=await hold(config);}catch(error){refuse(error.message,{world,...error.more,next});}
+  try{return await work();}finally{await release();}
+  async function work() {
+    // The supervisor counts again right before it marks the row (directoryd's archive::operator).
+    let mark;
+    try{mark=await getState(config,['archive',world,confirm,String(told??0)]);}
+    catch(error) {
+      // Its answer is lost, not always its mark: what stands is read, and the same command goes on from there.
+      const now=await getState(config,['get',world]).catch(()=>null);
+      const stands=now&&now.state!=='active'?now:{...phase,action:'archive',generation:phase.generation+1,request:null};
+      refuse('archive-unfinished',{world,detail:error.message,...await steps(config,stands,{getState,run,unitWait}),next});
+    }
+    if(mark.refused==='archive-souls-changed') {
+      const again=answered(await getState(config,['archive',world]));
+      if(again.phase.state==='active')refuse('archive-souls-changed',{world,souls:again.souls,next:tell(again.souls,again.others)});
+      refuse('archive-pending',{world,detail:'it changed meanwhile: look again',next:`${COMMAND} archive ${world}`});
+    }
+    mark=answered(mark).phase;
+    let why;try{await queue(config,mark,run);}catch(error){why=error.message;}
+    // It ends when the row says archived, or when the oneshot has taken the request and is at rest without that.
+    const rested=async()=>{
+      try{await lstat(join(config.placement,'requests',mark.request));return false;}catch(error){if(error.code!=='ENOENT')return false;}
+      return stopped(run,'souls-place.service',unitWait??UNIT_WAIT).catch(()=>false);
+    };
+    const until=Date.now()+wait;
+    for(let last=false;;) {
+      const now=await getState(config,['get',world]).catch(()=>null);
+      if(now&&!same(mark,now))fail('archive-stale');
+      if(now?.state==='archived')return {archived:true,world,undo};
+      if(last)break;
+      last=why!==undefined||Date.now()>=until||await rested();
+      if(!last)await new Promise(ok=>setTimeout(ok,every));
+    }
+    refuse('archive-unfinished',{world,...(why===undefined?{}:{detail:why}),...await steps(config,mark,{getState,run,unitWait}),next,log:'journalctl -u souls-place.service -n 20'});
   }
-  refuse('archive-unfinished',{world,...(why===undefined?{}:{detail:why}),...await steps(config,mark,{getState,run,unitWait}),next,log:'journalctl -u souls-place.service -n 20'});
 }
 
 export async function operator(config,args,options={}) {
-  const {getState=state,run=system,uid=process.getuid?.(),store}=options;
+  const {getState=state,run=system,uid=process.getuid?.(),store,hold=heldFromRelease}=options;
   if(uid!==0)fail('archive-root-only');
   if(args.length===1&&args[0]==='list')return getState(config,['list']);
-  if(args[0]==='archive')return operatorArchive(config,args,{...options,getState,run,store});
+  if(args[0]==='archive')return operatorArchive(config,args,{...options,getState,run,store,hold});
   if(args.length!==2||args[0]!=='restore'||!SLUG.test(args[1]))fail('archive-arguments-invalid');
-  let phase=await getState(config,['get',args[1]]);
+  const release=await hold(config);
+  try{return await operatorRestore(config,args[1],{getState,run,store});}finally{await release();}
+}
+
+async function operatorRestore(config,world,{getState,run,store}) {
+  let phase=await getState(config,['get',world]);
   if(phase.action==='restore'&&phase.state==='active') {
     const path=await beneath(config.placement,join(config.placement,'archived',instance(phase)),{missing:true});
     let kept;try{kept=JSON.parse(await data(path));}catch(error){if(error.code!=='ENOENT')throw error;}
