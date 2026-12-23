@@ -6498,6 +6498,22 @@ impl Engine {
                 }
             }
             if given_up.is_none() {
+                if now % 1_000_000 < 50_000 {
+                    eprintln!(
+                        "PROBE {now} crew {} waits: gaps {gaps:?}; {:?}",
+                        show(crew),
+                        hands
+                            .iter()
+                            .map(|h| (
+                                show(h.body),
+                                c.body(h.body).map(|p| (p.pose.position, p.linear)),
+                                c.input(h.body).map(|v| v.velocity),
+                                (busy(crew, h.body), b.asking(h.body), b.moving(h.body)),
+                                b.orders.open(h.body).map(|o| format!("{:?}", o.what)),
+                            ))
+                            .collect::<Vec<_>>()
+                    );
+                }
                 return Ok(None);
             }
         }
