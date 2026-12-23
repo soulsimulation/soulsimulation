@@ -654,7 +654,10 @@ fn what_a_step_together_costs() {
     // One step of the check: the crew standing, walking straight, and turning as it walks.
     let step = |front: [i64; 2], back: [i64; 2]| {
         let feet = [
-            [Vec3::new(-half, 0, 0), Vec3::new(-half + front[0], 0, front[1])],
+            [
+                Vec3::new(-half, 0, 0),
+                Vec3::new(-half + front[0], 0, front[1]),
+            ],
             [Vec3::new(half, 0, 0), Vec3::new(half + back[0], 0, back[1])],
         ];
         let node = [0, 1].map(|k| Carry::pose_at(feet[0][k], feet[1][k], load.carried).unwrap());

@@ -472,6 +472,10 @@ pub fn step(
             .then_some(*body)
         })
         .collect();
+    // #9423: what each order asked before its guard.
+    let asked: BTreeMap<_, _> = (staged.controls.iter())
+        .map(|(body, _, input)| (*body, input.velocity))
+        .collect();
     for (_, refusal) in b
         .runner
         .guard_order_inputs(&mut b.town, &followers, &mut staged)
@@ -481,10 +485,12 @@ pub fn step(
     b.orders.finish(&mut b.runner.controller, &staged, now);
     // #9423: each body whose own open order, stepped this tick, keeps it a place from another (a carrier's from its
     // crew's leader, moving-group rule 3), with that other: in the controller's step of this tick it moves with it.
-    // Said again at every tick, so an order that ended, expired or was replaced keeps nobody.
+    // Said again at every tick, so an order that ended, expired or was replaced keeps nobody. One whose input its
+    // guard cut or refused this tick (a body in its way) is left out: it takes only the step its guard left it.
     let keepers = staged
         .controls
         .iter()
+        .filter(|(body, _, input)| asked.get(body) == Some(&input.velocity))
         .filter_map(|(body, _, _)| match &b.orders.open(*body)?.what {
             sim::orders::What::Follow {
                 leader,
