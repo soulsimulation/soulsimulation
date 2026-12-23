@@ -23,16 +23,15 @@ jobs:
         with: { package_json_file: engine/package.json }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22 }
-      - run: pnpm install --frozen-lockfile
-        working-directory: engine
       - name: The released bodies' heights
         working-directory: engine
         run: |
-          (npm --prefix v2/web ci >/dev/null 2>&1 && node v2/tools/import-body/prepare.mjs --out "$RUNNER_TEMP/body-assets" | tail -2
-          find "$RUNNER_TEMP/body-assets" -name bodies.json | head -1 | xargs node -e '
-            const d = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"));
-            for (const b of d.bodies.sort((a, b) => b.height - a.height)) console.log("BODY", b.height, "mm, hover", b.hover, b.size, b.preset);') || echo 'BODIES: not built'
+          npm --prefix v2/web ci >/dev/null 2>&1
+          node v2/tools/import-body/prepare.mjs --out "$RUNNER_TEMP/body-assets" | tail -2
+          f=$(find "$RUNNER_TEMP/body-assets" -name bodies.json | head -1)
+          node -e 'const d = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); for (const b of d.bodies.sort((a, b) => b.height - a.height)) console.log("BODY", b.height, "mm, hover", b.hover, b.size, b.preset);' "$f"
       - name: Every world's facts
+        if: false # done: run 51366919585
         working-directory: engine
         run: |
           mkdir -p .local/import-eden/all
@@ -43,6 +42,7 @@ jobs:
           cp worlds/templates/pond-village/facts.json .local/import-eden/all/pond-village.json
           ls -la .local/import-eden/all
       - name: The room over every passage
+        if: false # done: run 51366919585
         working-directory: engine/v2
         run: |
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
