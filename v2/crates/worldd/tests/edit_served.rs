@@ -14631,7 +14631,7 @@ fn a_fork_of_a_world_with_its_creators_own_kinds_starts_and_holds_them() {
         );
     }
     // An entry of the fork that its `boot` does not name as it is.
-    let railing = w.dir.join("entries/railing.json");
+    let railing = w.dir.join("entries/eden.railing.json");
     let text = std::fs::read_to_string(&railing).unwrap();
     let changed = text.replacen("never leaned on.", "never leaned on, changed.", 1);
     assert_ne!(changed, text);
