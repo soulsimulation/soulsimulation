@@ -4,6 +4,7 @@ import type { SkyDome } from '../../../atmosphere/sky.ts';
 import { registerLookFrame, registerLookPatch } from '../registry.ts';
 import { applyAnisotropy, raiseAnisotropy } from '../environment/anisotropy.ts';
 import { readSky, skyColours } from '../environment/sky-colours.ts';
+import { roughReadsOnce } from '../environment/rough.ts';
 import { SkyLight } from '../environment/sky-light.ts';
 
 export const environment = {
@@ -51,6 +52,7 @@ function off(scene: THREE.Scene, light: { setSkyShare(k: number): void }) {
   mine.map.dispose();
 }
 
+registerLookPatch(roughReadsOnce);
 registerLookPatch({
   id: 'anisotropy', order: 0,
   applies: (_material, _object, { environment: k }) => k.anisotropy > 1,
