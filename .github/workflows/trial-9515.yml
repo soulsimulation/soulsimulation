@@ -10,7 +10,7 @@ jobs:
   long:
     strategy:
       fail-fast: false
-      matrix: { arm: [change-queue-of-8] }
+      matrix: { arm: [change-let-go-every-50th] }
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     # The pinned `soul` client's download, as smoke's (#7312).
@@ -55,7 +55,20 @@ jobs:
       - name: The arm's engine
         run: |
           git fetch -q --depth 1 origin main
-          sed -i 's/^const CAPTURED: usize = 512;/const CAPTURED: usize = 8;/' v2/crates/gatewayd/src/views.rs; grep -n 'const CAPTURED' v2/crates/gatewayd/src/views.rs
+          python3 - <<'P'
+          p='v2/crates/gatewayd/src/views.rs'; s=open(p).read()
+          a="        match tx.try_send(bytes) {\n            Ok(()) => None,\n"; assert s.count(a)==1
+          s=s.replace(a,"""        static NTH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                  let sent = if whose == A_CAPTURE && NTH.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 50 == 49 {
+                      Err(mpsc::error::TrySendError::Full(bytes))
+                  } else {
+                      tx.try_send(bytes)
+                  };
+                  match sent {
+                      Ok(()) => None,
+          """)
+          open(p,'w').write(s)
+          P
       - name: Build the engine's programs, release, and replica's WASM package
         timeout-minutes: 30
         working-directory: v2
