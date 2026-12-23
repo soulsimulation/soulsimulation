@@ -15,9 +15,9 @@ here: ten-second shipping (O3), serving a restored world (O12), search by Soul (
 A filtered fork starts with a real K5 checkpoint, often at a high effect sequence and with a pinned root other than
 `souls:place`. Its archive does not pretend to start at sequence zero. On first publication, the server captures
 its original sealed record-zero fork checkpoint before pruning can start. It validates CRC, hashes, full header
-identity and definition pins, the exact initial K4 boundary, and canonical replay agreement with the newest engine
-checkpoint and complete log. Missing required original source refuses by name; the engine still restores its newest
-checkpoint. Those exact original bytes are stored privately as `archive/base/<SHA-256>`. The head's optional field
+identity, that every kind in it is one the header pins or the world defines itself (#9805), the exact initial K4
+boundary, and canonical replay agreement with the newest engine checkpoint and complete log. Missing required
+original source refuses by name; the engine still restores its newest checkpoint. Those exact original bytes are stored privately as `archive/base/<SHA-256>`. The head's optional field
 5 binds that object. A legacy constructor explicitly refuses a based head; legacy heads and format-1 bundles
 retain their existing encoding and aligned windows.
 
@@ -75,6 +75,11 @@ archive stops the start.
 A served world places its copies on a thread of its own (#8031), so the archiver's next store write never waits for
 the last one's copy: a key written again before its copy is placed waits once, with its newest bytes, and stays in
 `history.pending` until they are placed. `health.json` says what waits (`history_copies`: `waiting`, `waiting_bytes`).
+A day's index sorts its day's waiting bundles: one is dropped when a newer one it names waits too, and those it names
+are placed before it, so the directory's index never names a bundle whose copy still waits. The waiting copies keep at
+most 64 MiB in memory (#9795), the day indexes aside: past it a key waits without its bytes, which the thread reads
+from the store at its turn, and `waiting_in_store` counts those: above 0, the directory does not keep up with the
+world.
 The folder store (one machine, no object store) locks each key on its own, so a slow write of one key never holds
 up another's, as in an object store.
 

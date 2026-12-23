@@ -297,7 +297,8 @@ type View = {
   gait?: GaitChoice;
   /** todo (leisure): the dock bicycle under a cycling body, metres ridden (turns the cranks), when it last cycled (s). */
   bike?: THREE.Group; ridden?: number; bikeAt?: number;
-  prop?: { kind: PropKind; obj: THREE.Object3D };
+  /** `arm`: whose palm it was put at, if it is in one hand (what lies across both goes with neither). */
+  prop?: { kind: PropKind; obj: THREE.Object3D; arm?: Arm };
   /** Soul Actions entry 38: the poster in the hands while it goes up or comes down (sheet on the wall, roll between the palms). */
   sheet?: { key: string; group: THREE.Group; flat: THREE.Mesh; roll: THREE.Mesh; tapes: THREE.Mesh[] };
   /** Library clip layer (clip-library.ts): seconds since `activity` began (undefined: before the record), the activity
@@ -2099,7 +2100,7 @@ export class HumanViews {
     }
     if (lean > 0) for (const l of leans) lookAtReach(v, l.at, lean + leanLeft + (act?.lean ?? 0) + (act?.look ?? 0), leanTurn, smooth(lean / 0.35) * l.bend / leans.reduce((sum, o) => sum + o.bend, 0));
     if (canonicalHeld && v.prop) v.prop.obj.visible = false;
-    if (wantProp && !canonicalHeld) {
+    const putProp = !wantProp || canonicalHeld ? undefined : () => {
       if (!v.prop || v.prop.kind !== wantProp) { if (v.prop) h.remove(v.prop.obj); v.prop = { kind: wantProp, obj: makeProp(wantProp) }; h.add(v.prop.obj); }
       const hand = (side: 'left' | 'right') => { const i = v.arms.findIndex((_, k) => armSide(v, k) === side); return i >= 0 ? palm(v.arms[i], V()) : null; };
       let L = hand('left'), R = hand('right');
@@ -2119,7 +2120,10 @@ export class HumanViews {
       }else placeProp(v.prop.obj, wantProp, namedHand === 'right' ? null : L, namedHand === 'left' ? null : R, V().copy(_fwd));
       // placeProp wrote a world matrix: express it in the holder's frame (the prop is the holder's child)
       v.prop.obj.matrix.premultiply(_inv.copy(h.matrixWorld).invert());
-    }
+      const at = V().setFromMatrixPosition(v.prop.obj.matrix);
+      v.prop.arm = !namedHand && spansHands(wantProp, [L, R]) ? undefined : v.arms.find((a) => h.worldToLocal(palm(a, V())).distanceTo(at) < 1e-3);
+    };
+    putProp?.();
     heldSheet(v, h, tSec);
     if (v.spine?.head && Math.abs(gaze) > 1e-5) {
       const head = v.spine.head;
@@ -2182,6 +2186,8 @@ export class HumanViews {
     // No recorded pickup predecessor: preserve the actual initial owner, not an invented open-arm base.
     if(sourcePose&&v.heldArmKnown===false&&heldOwnerHands?.size)v.ownerArmBase=armBases(v,heldOwnerHands);
     if(!act?.lying)v.arms.forEach((arm,i)=>{const side=armSide(v,i),r=reaching[side];if(r?.k&&r.at)reachOver(v,arm,r.at,r.k*gone(side),r.age>REACH_TURN,canonicalHeld?heldIn(side):undefined);});
+    // #8876: those two moved the arms: what is drawn in place of a thing the page has no picture of goes with the hand, as the thing itself does
+    if(v.heldArmOrigin||act?.reach!==undefined)putProp?.();
     this.drawHeld(v);
     v.diag = diagOf(v, gait?.g ?? null, gait?.f.id ?? '', pz, targets, source, fp, proneW > 0 ? pr : null);
     if(expression)v.diag.expression=expression;
@@ -2201,9 +2207,13 @@ export class HumanViews {
   /** #8876: puts every thing in a hand at the hand again, where the hand is drawn now. The page moves the bodies after
    *  they are posed (idle life turns a body to its neighbour and shifts its weight; zombie arms, a sleeper's float) and
    *  puts them back after the draw; a held thing placed at the pose went the other way. Called after those, before the draw.
-   *  Only bodies that hold something in view are visited. */
+   *  Only bodies that hold something in view are moved; what stands in for a thing in one hand goes along too. */
   followHands() {
-    for (const v of this.views.values()) if (v.rig.holder.visible && this.heldPictures.get(v.rig.holder.name)?.size) this.drawHeld(v);
+    for (const v of this.views.values()) {
+      const h = v.rig.holder, { obj, arm } = v.prop ?? {}; if (!h.visible) continue;
+      if (this.heldPictures.get(h.name)?.size) this.drawHeld(v);
+      else if (obj?.visible && arm) { h.updateMatrixWorld(true); obj.matrix.setPosition(h.worldToLocal(palm(arm, V()))); obj.matrixWorldNeedsUpdate = true; }
+    }
   }
 
   /** #8653: asks once more, in the same frame, for what a hand holds and got no picture of. The page poses the people before
@@ -2211,6 +2221,7 @@ export class HumanViews {
    *  thing was in neither for a frame. Called once the layer is brought up to the frame; the pose is as it was. */
   heldAgain() {
     for (const v of this.views.values()) if (v.heldRefused && this.prepareHeld(v,false)) {
+      if (v.prop) v.prop.obj.visible = false; // (this frame's pose put something in its place)
       this.drawHeld(v);
       for (const item of this.heldPictures.get(v.rig.holder.name)?.values() ?? []) item.picture.object.visible = v.rig.holder.visible;
     }

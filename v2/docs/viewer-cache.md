@@ -42,7 +42,8 @@ price are the owner's (C4 on #2636).
    | A sealed bundle (`bundles/<day>/<start>-<sha256>`) or a world's history `header` | 200 | `public, max-age=31536000, immutable, no-transform` |
    | One valid `Range` on an immutable file (a crossing reader asks for a baseline's first 16 bytes) | 206, those bytes of the decoded file, never encoded | `public, max-age=31536000, immutable, no-transform` |
    | A `Range` that starts past the end of an immutable file | 416, `Content-Range: bytes */<size>` | `no-store` |
-   | Anything not there, a temporary file (`*.tmp`), a URL with a query string, a path outside the directory | 404 | `no-store` |
+   | Anything not there, a temporary file (`*.tmp`), a URL with a query string, a path outside the directory | 404, empty | `no-store` |
+   | A part of a generation that is not there (`<stream>/g/<generation>/<n>`), where the stream has a pointer (#9657) | 404, the pointer's bytes; the same in base64 in `x-souls-pointer`, which a page on another name may read | `no-store` |
 
    Every 200 and 206 is `application/octet-stream` with an `ETag`: but for joined objects (item 6), the SHA-256 of its decoded bytes, in hex, strong
    on the bytes as they are. An immutable file of 16 KiB or more that packs well (a generation's `baseline`, 8.97 MB
@@ -74,6 +75,14 @@ price are the owner's (C4 on #2636).
    draws on with everything as it last was and rides along their courses, up to 2.5 s past the world's newest word. A
    world that says nothing for longer stops the picture there, and the notice of a lost stream comes as before. No file and
    no request is added by it.
+   **The "not there" carries the pointer** (#9657). Every ask for a part that is not there reaches the origin, which reads the
+   stream's pointer afresh and sends it with the answer. So a page behind a cache knows at its first such ask that the world
+   is still, or that the generation has ended, and asks no more: in a replay about 150 such answers in 20 minutes for one
+   viewer, not 525, each with one small file read. The origin looks for the part once more after it has read the pointer, so
+   that a pointer never names a part it comes with the absence of. A page takes from it only what is newer than what it has,
+   and a generation only when it follows its own. A cache or a proxy may put a page of its own in the body's place, so the
+   pointer is in a header as well; with neither, the answer is what it was. Such an answer doesn't count as a pointer served
+   (`watched`, #6531): its page reads the pointer too.
    **At a new generation the page reads the pointer from the site's own origin, past the cache** (#8096). The pointer
    says how many parts the generation before had (`legacyNext`). When the next part's number is that count, the page
    asks the origin for the pointer instead of the part, at a random moment in the 200 ms that end a quarter second
