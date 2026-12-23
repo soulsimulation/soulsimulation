@@ -90,6 +90,7 @@ mod route;
 pub mod steps;
 mod turning;
 mod wait_told;
+pub(crate) use wait_told::told_of;
 
 type R<T> = Result<T, Refusal>;
 
@@ -8224,6 +8225,7 @@ impl Engine {
         for mut e in effects {
             if let Some((intent, soul)) = by
                 && !steps::own_leave_row(&e)
+                && !said_to_one(&e)
             {
                 e.envelope.cause = Cause::Intent(intent);
                 e.envelope.actor = Actor::Soul(soul);
@@ -10434,7 +10436,7 @@ impl Engine {
             .stream
             .drain(..)
             .map(|mut e| {
-                if steps::own_leave_row(&e) {
+                if steps::own_leave_row(&e) || said_to_one(&e) {
                     return e;
                 }
                 e.envelope.cause = Cause::Intent(intent);
@@ -10703,13 +10705,18 @@ impl Engine {
                     self.drop_grip(tree, activity, m.body, now, world);
                 }
                 self.activities.next = tree.next();
-                // #9552: told of as any body is; said at the body itself, to no mate, when it was the last.
-                let named = tree.handle(activity).is_none() || self.told_of(tree, activity, m.body);
+                // #9552: told of as any body is, the last one too: no mate is left, but the public and the history read it.
+                let named = self.told_of(tree, activity, m.body);
                 let who = (m.body, soul, named);
                 match why {
-                    WorldLeave::Gone(since) => self
-                        .activities
-                        .member_gone(tree, activity, audience, who, since, world),
+                    WorldLeave::Gone(since) => self.activities.member_gone(
+                        tree,
+                        (activity, part),
+                        audience,
+                        who,
+                        since,
+                        world,
+                    ),
                     WorldLeave::Withdrawn(_) => Ok(()),
                 }
             }
@@ -10898,7 +10905,8 @@ impl Engine {
     }
 
     /// The world's word that kept hold `activity` on `part` stays (`souls:hold-kept`,
-    /// `souls:holder-left-structure-kept`), for `by` at `now`. `leaving`: a holder on its way out, still a member.
+    /// `souls:holder-left-structure-kept`), caused by `by`'s intent at `now` and acted by the world: whose act it was is
+    /// not told to the one it is said to (#9552). `leaving`: a holder on its way out, still a member.
     fn kept_word(
         &mut self,
         tree: &mut Tree,
@@ -10909,7 +10917,7 @@ impl Engine {
         by: (Id, Id),
     ) -> R<()> {
         let why = ("souls:holder-left-structure-kept", None);
-        let by = (now, Actor::Soul(by.1), Cause::Intent(by.0));
+        let by = (now, Actor::World, Cause::Intent(by.0));
         self.say_hold_kept(tree, activity, part, why, leaving, by)
     }
 
@@ -11773,6 +11781,16 @@ impl Engine {
             });
         }
         for (body, ground, at, full, by_way) in stand_at {
+            // Its own word (#9552): acted by itself and, at a walk's end, caused by its own join, so whose act or walk
+            // it came of is not in it.
+            let own = self.activities.members(activity).unwrap_or_default();
+            let own = own.iter().find(|m| m.body == body);
+            let by = match own.map(|m| (Actor::Soul(m.soul), Cause::Intent(m.intent))) {
+                Some((actor, join)) if actor != by.1 => {
+                    (by.0, actor, if all { by.2 } else { join })
+                }
+                _ => by,
+            };
             // One a member may not see is "somebody", never named (#9552).
             let named = |id: Id| self.told_of(tree, activity, id).then_some(id);
             let holders: Vec<Option<Id>> = h.holds.iter().map(|k| named(k.body)).collect();
@@ -15508,6 +15526,13 @@ fn in_the_way(
                 .min_by_key(|o| plan_len([o.1[0] - at.x, o.1[1] - at.z]))
                 .map(|o| o.0)
         })
+}
+
+/// Whether `e` says a word to one member alone (#9552): its actor is that member or the world, never another.
+fn said_to_one(e: &Effect) -> bool {
+    let to_one = replica::activity::to_one;
+    let mut said = e.events.iter().flatten();
+    said.any(|v| to_one(v.name.as_str(), &v.fields).is_some())
 }
 
 /// `id`, or the outermost container of a kind in `closed` it is in (#8998, the hiding rule: a body in a closed container
