@@ -122,13 +122,15 @@ v2/tools/dev/run.sh --copy pond-village
 
 **Install first:** Node and `caddy` 2.10 ([Requirements](#requirements); some systems' own `caddy` package is too old), `rustup`
 (the build takes the toolchain `v2/rust-toolchain.toml` names) and a C compiler, and `gh`. `pnpm install` and the
-media are not needed. `run.sh` itself downloads the pinned Soul client with `gh`, so with your own GitHub sign-in when
-you have one; that sign-in is not handed to the copy. `--client <folder>` serves a client you built and downloads none.
+media are not needed. On Linux, `RUNNER_TEMP=<a folder> bash .github/scripts/install-caddy.sh` downloads the right
+`caddy` there and prints the folder to put on your `PATH`. `run.sh` itself downloads the pinned Soul client with `gh`,
+so with your own GitHub sign-in when you have one; that sign-in is not handed to the copy. `--client <folder>` serves a client you built and downloads none.
 
 It builds the engine from this checkout as it is on disk, committed or not, serves a throwaway copy of the template's
 world on this machine only, and pairs one test Soul with it. When it is up it prints six lines: `ready` (the
 address), `world`, `copy` (the template, the commit, how many files differ from it, the build), `soul` (the command
-that drives the test Soul), `god` (the command that acts as the copy's creator) and `end`. In a second terminal, with the folder the `soul` line names:
+that drives the test Soul), `god` (the command that acts as the copy's creator) and `end`. In a second terminal, with
+the folder the `soul` line names:
 
 ```sh
 <folder>/soul act life:join --wait        # its body stands in the world
@@ -146,10 +148,11 @@ are those of [the building guide](https://soul.game/docs/build-a-world), with `<
 ```
 
 The first of them takes some seconds: it pairs the creator, a test person of this copy. Both commands are for this copy
-on this machine alone. Neither pairs with another world, and their sign-in is gone with the copy.
+on this machine alone. Neither pairs with another world, and their sign-in is gone with the copy. To catch the Soul on
+its way, send `<folder>/soul act walk:<x>,<z>` without `--wait`, then the creator's command.
 
 To see what your change does, run the same acts in a copy without it (a second worktree at the commit you started
-from) and compare the answers. For example, with the speed of `WALK` halved in `v2/crates/sim/src/gaits/mod.rs`, `look`
+from; its first build is a whole one) and compare the answers. For example, with the speed of `WALK` halved in `v2/crates/sim/src/gaits/mod.rs`, `look`
 says "about 57 s left" on the way to that bench where it said "about 27 s left".
 
 To see your change in a world of your own, made at whatever release, give `--copy` the file its creator's client wrote
@@ -174,7 +177,8 @@ or the field, never a value, an id or a path. A copy takes a file of 256 MB and 
 
 - **What it costs.** Measured on a Linux x64 machine with 6 build jobs, an empty compiler cache and the toolchain
   already installed: 4 minutes to the first copy, 2.5 minutes after a one-line change in `sim`, 6 seconds with nothing
-  changed. A hosted machine with 4 processors and nothing installed needed 7 to 10 minutes for a first local world.
+  changed, each in the same checkout. A hosted machine with 4 processors needed 7 to 12 minutes for a first copy, and
+  as long again in a second checkout.
   Disk: about 2.1 GB with the checkout, besides the toolchain (0.7 GB) and what cargo downloads. A copy itself is about
   50 MB while it runs. Not measured on a Mac.
 - **Ports.** It takes four in a row from 7400; a second copy, or a machine where one is taken, needs another first one
