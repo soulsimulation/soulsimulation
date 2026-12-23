@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { prepareFor, queryOf } from '@souls/generators';
+import { centreLine, prepareFor, queryOf } from '@souls/generators';
 import { CORE_KIT, WorldModel, applyBatch, type DefInput } from '@souls/world-compiler';
 import terrainKit from '../../../../packages/world-compiler/src/core-kit/terrain.json' with { type: 'json' };
 import { meshFor, type MeshCtx } from './registry.ts';
@@ -85,4 +85,50 @@ test('the road picture sits on the graded ground; river water at its frozen leve
   const r = draw(w, 'river')!; const water = r.getObjectByName('river-water') as THREE.Mesh;
   const flow = w.get('river')!.params!.flow as { levels: number[] };
   assert.ok(water && Math.abs((water.geometry.attributes.position as THREE.BufferAttribute).getY(0) - flow.levels[0]) < 1e-6);
+});
+
+/** Square metres in `box` that lie under a path of `names` and that none draws (`bare`), and that one draws beside them all (`loose`). */
+function paving(w: WorldModel, names: string[], box: [number, number, number, number]): { bare: number; loose: number } {
+  const step = 0.1, tri: [number, number][][] = [];
+  const roads = names.map((n) => { const e = w.get(n)!; return { c: centreLine(e.shape!), half: Number(e.params!.width) / 2 }; });
+  for (const n of names) {
+    draw(w, n)?.traverse((o) => {
+      const m = o as THREE.Mesh; if (!m.isMesh) return;
+      const at = m.geometry.attributes.position, ix = m.geometry.index, count = ix ? ix.count : at.count;
+      for (let i = 0; i < count; i += 3) tri.push([0, 1, 2].map((k) => { const v = ix ? ix.getX(i + k) : i + k; return [at.getX(v), at.getZ(v)] as [number, number]; }));
+    });
+  }
+  const side = (a: [number, number], b: [number, number], x: number, z: number) => (b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0]);
+  let bare = 0, loose = 0;
+  for (let x = box[0] + step / 2; x < box[2]; x += step) for (let z = box[1] + step / 2; z < box[3]; z += step) {
+    let under = false, beside = true;
+    for (const { c, half } of roads) for (let i = 1; i < c.length; i++) {
+      const [ax, az] = c[i - 1], vx = c[i][0] - ax, vz = c[i][1] - az, len = Math.hypot(vx, vz), along = ((x - ax) * vx + (z - az) * vz) / len, k = Math.max(0, Math.min(len, along));
+      const d = Math.hypot(x - ax - (vx / len) * k, z - az - (vz / len) * k);
+      if (d < half - 0.12 && along > 0.12 && along < len - 0.12) under = true;
+      if (d < half + 0.12) beside = false;
+    }
+    if (!under && !beside) continue;
+    const drawn = tri.some(([a, b, c]) => { const p = side(a, b, x, z), q = side(b, c, x, z), r = side(c, a, x, z); return (p >= 0 && q >= 0 && r >= 0) || (p <= 0 && q <= 0 && r <= 0); });
+    if (under && !drawn) bare += step * step; else if (beside && drawn) loose += step * step;
+  }
+  return { bare, loose };
+}
+
+// Three footpaths of Eden's Old Town, and its east promenade with the two paths that go on from it.
+test('paths that end on each other leave no hole between them and no loose pieces (#9953)', () => {
+  const w = world(), plain = { maxGrade: 0, autoBridge: false, edging: false };
+  placeP(w, 'core/footpath@1', 'link', { path: [[120, 63], [127, 63], [130, 66], [147, 66]] }, { ...plain, width: 3, material: 'stone' });
+  placeP(w, 'core/footpath@1', 'short', { path: [[145, 64], [148, 67]] }, { ...plain, width: 2, material: 'gravel' });
+  placeP(w, 'core/footpath@1', 'plaza', { path: [[145, 66], [141, 70], [141, 71], [141, 77], [139, 79], [139, 81]] }, { ...plain, width: 2, material: 'gravel' });
+  const town = paving(w, ['link', 'short', 'plaza'], [138, 60, 152, 72]);
+  placeP(w, 'core/footpath@1', 'promenade', { path: [[105, -40], [105, 90.5], [105, 133]] }, { ...plain, width: 4, material: 'stone' });
+  placeP(w, 'core/footpath@1', 'harbour', { path: [[105, 90.5], [105, 131], [99, 139]] }, { ...plain, width: 3, material: 'gravel' });
+  placeP(w, 'core/footpath@1', 'resort', { path: [[105, 133], [154, 133], [158, 128.5], [170, 128.5], [174, 133], [198, 133], [259, 130]] }, { ...plain, width: 3.5, material: 'stone' });
+  const gate = paving(w, ['promenade', 'harbour', 'resort'], [98, 118, 114, 140]);
+  console.log(JSON.stringify({ town, gate }));
+  // a whole flag is left out or kept where another path begins: up to 1 m² of such edges in all
+  assert.ok(town.bare < 1, `Old Town: ${town.bare.toFixed(2)} m² of path is drawn by none`);
+  assert.ok(town.loose < 0.1, `Old Town: ${town.loose.toFixed(2)} m² of paving lies beside every path`);
+  assert.ok(gate.bare < 1, `promenade: ${gate.bare.toFixed(2)} m² of path is drawn by none`);
 });
