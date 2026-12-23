@@ -3277,9 +3277,15 @@ fn a_crate_over_the_edge_of_its_own_platform_cuts_its_treads_back_and_equals_the
 
 /// A sheet, a floor that is one only while a part seated under it bears it and nothing lies over it, at `at` on the
 /// open ground: 300 mm up, `half` mm each side; its nodes and its bearer's numbered from `n`. The bearer is seated in a
-/// place of the ground's own, given it here.
+/// place of the ground's own, given it here, its kind made to admit a thing there: the kind an import writes for the
+/// ground admits nothing in a slot, so no world made from one has such a sheet.
 fn sheet_on_a_bearer(t: &mut Town, at: Vec3, half: (i64, i64), n: u64) {
     let (ground, mm) = (t.ground, |v: i64| v / 1000);
+    let kind = t.tree.node(t.tree.handle(ground).unwrap()).unwrap().kind();
+    let kind = kind.as_str().to_owned();
+    let kind = t.doors.rules.kinds.get_mut(&kind);
+    let admits = &mut kind.expect("the ground's kind").slots;
+    admits.insert(1, ["thing".to_owned()].into_iter().collect());
     let slots = Value::Array(vec![row(&[1, mm(at.x), 0, mm(at.z), 0, 1])]);
     let set = Change::Set {
         node: ground,
