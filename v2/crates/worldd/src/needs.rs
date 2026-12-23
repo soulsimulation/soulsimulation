@@ -2001,9 +2001,10 @@ fn words(
                 format!("its {} is one of {}", text("arg"), of.join(", "))
             }
         }
-        // A state need read through a link with nothing at its far end: the thing is in no such place.
+        // A state need read through a link with nothing at its far end that the asker may see: in no such place, tied to
+        // nothing, or to a thing kept from them. The words are the same, so they tell nothing of a thing out of sight.
         "not_linked" if of_need("need") == Some("state") => format!(
-            "it has no {link} to read its {} from",
+            "it has no {link} in sight to read its {} from",
             of_need("field").unwrap_or("state").replace('_', " ")
         ),
         "not_linked" if by_actor => format!("you are not its {link}"),
@@ -2877,7 +2878,7 @@ mod tests {
               "fix": null, "says": "no_rain"}"#,
         );
         let w = say(Some(&need), "not_linked", &verdict, &barrel, &p("{}"));
-        assert_eq!(w, "it has no place to read its rain from");
+        assert_eq!(w, "it has no place in sight to read its rain from");
         assert!(!raw(&w));
         // The guitar's play_sad while it plays happy: need 2, `state` `music`.
         let need = p(r#"{"need": "state", "field": "music", "is": "silent"}"#);
