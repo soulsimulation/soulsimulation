@@ -1992,6 +1992,10 @@ impl Route {
         (p, s): (Vec3, Vec3),
         no: bool,
     ) -> Option<Round> {
+        // TRIAL, never merged: main's walk, for the figures beside it.
+        if std::env::var("L2V").as_deref() == Ok("0") {
+            return None;
+        }
         let q = b.position;
         self.rounded.retain(|(id, at)| *id != b.id || *at == q);
         let kept = self.rounded.iter().any(|(id, _)| *id == b.id);

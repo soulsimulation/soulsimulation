@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# TRIAL, never merged (#9252): the walk beside main's (L2V=0, the same build). `quick` or `crowd`.
+set -uo pipefail
+mkdir -p out
+export CARGO_TERM_COLOR=never
+if [[ $1 == crowd ]]; then
+  (cd .. && node v2/tools/import-eden/export/export.ts --map content/worlds/eden/map.json | tail -2)
+  cargo test --release --locked -q -p worldd --test acts --no-run 2>&1 | tail -20
+  bin=$(cargo test --release --locked -p worldd --test acts --no-run 2>&1 | sed -n 's/.*(\(.*\))$/\1/p' | tail -1)
+  export BIN=$PWD/$bin FACTS=$PWD/../.local/import-eden/eden-2026.facts.json OUT=$PWD/out
+  unit() { # form scene from
+    cd crates/worldd
+    L2V=$1 EDEN_FACTS=$FACTS CROWD_GATE_SCENES=$2 CROWD_GATE_SEED_FROM=$3 CROWD_GATE_SEEDS=9 CROWD_GATE_OUT=$OUT/c-$1-$2-$3 \
+      "$BIN" crowd_gate::crowd_gate --ignored --nocapture --exact >"$OUT/c-$1-$2-$3.log" 2>&1
+    echo "done $1 $2 $3: $?"
+  }
+  export -f unit
+  for s in event-60 gather-50 indoors-12 mingle-24; do for f in 0 9; do for v in 0 1; do echo "$v $s $f"; done; done; done |
+    xargs -P 4 -L 1 bash -c 'unit "$@"' _
+  python3 ../.github/scripts/trial-9252-crowd.py
+  exit 0
+fi
+(cd .. && node v2/tools/import-eden/export/export.ts | tail -2)
+cargo test --release --locked -q -p sim -p skills -p worldd --tests --no-run 2>&1 | tail -20
+t() { cargo test --release --locked -q "$@"; }
+for v in 0 1; do
+  export L2V=$v
+  echo "== form $v: the served corner"
+  t -p worldd --test acts round_a_holder -- --nocapture 2>&1 | grep -a "9252\|test result\|panicked"
+  echo "== form $v: walk_host"
+  t -p sim --test walk_host i9252 -- --nocapture --test-threads 1 2>&1 | grep -a "9252\|test result\|panicked"
+  echo "== form $v: meetings and landings"
+  t -p sim --test stair_meeting -- --ignored --nocapture >"out/meet-$v.txt" 2>&1; grep -a "CLOSE\|test result\|panicked" "out/meet-$v.txt"
+  t -p sim --test spiral_landing -- --ignored --nocapture >"out/land-$v.txt" 2>&1; grep -a "CLOSE\|test result\|panicked" "out/land-$v.txt"
+  for s in 0 1 2 3; do for p in 0 1; do for l in "" 1; do
+    if [[ -n $l ]]; then export L2LAD=1; else unset L2LAD; fi
+    L2SEED=$s L2PLACE=$p t -p sim --test walk_host trial_walks -- --nocapture >"out/w-$v-$s-$p-${l:-0}.txt" 2>&1
+  done; done; done
+  unset L2LAD
+done
+python3 ../.github/scripts/trial-9252.py
+for v in 0 1; do
+  export L2V=$v
+  echo "== form $v: a hundred seeds of the stair"
+  t -p sim --test turns -- --ignored --exact i9251_a_hundred_seeds_of_the_stair --nocapture 2>&1 | grep -a "stair, a hundred\|test result"
+done
+unset L2V
+echo "== the suites, as committed"
+t -p sim -p skills --no-fail-fast 2>&1 | grep -a "test result\|FAILED\|panicked"
+t -p worldd --test acts --no-fail-fast 2>&1 | grep -a "test result\|FAILED\|panicked"
+exit 0
