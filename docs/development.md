@@ -82,8 +82,9 @@ book carries). `tools/playtest/arena/new-engine/world.mjs` seeds a local Eden wi
 
 A world's kinds of things and activities are its own copies, in `entries/` in its folder (`<run>/world/entries/` under
 `run.sh --dir <run>`), written when it was seeded. A world you run yourself takes one from the library
-([`content/kinds`](../content/kinds)), or a newer one of a kind it has, when you say so. Put the entry's file, and the
-`.wasm` file beside it if it names one, in a folder of its own, then ask first what would change:
+([`content/kinds`](../content/kinds)), or a newer one of a kind it has, when you say so (a world made from a template takes
+only kinds it does not have). Put the entry's file, and the `.wasm` file beside it if it names one, in a folder of its
+own, then ask first what would change:
 
 ```sh
 mkdir -p .local/one && cp content/kinds/seating/bench.json .local/one/
