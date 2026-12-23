@@ -1427,7 +1427,9 @@ impl Creator {
 /// inside: the copy's zone has no open ground or its town could not be built; edits are planned whole.
 pub struct TownCopy {
     kinds: BTreeMap<String, Kind>,
-    /// The version up to which it holds every committed edit, its open ground, and the town.
+    /// The version it was read at, from the walkers' town or built whole, its open ground, and the town. It holds every
+    /// part committed by that version. A later one is handed over once and taken whatever its number: several can be
+    /// handed over with one version (kinds defined one after another).
     built: Option<(u64, Option<Id>, Option<Town>)>,
     /// The edits handed off and not yet installed, in order ([`TownCopy::add`]).
     pending: Vec<Committed>,
@@ -1492,18 +1494,16 @@ impl TownCopy {
         let committed = std::mem::take(&mut self.pending);
         let mut whole = !matches!(&self.built, Some((_, g, _)) if *g == ground);
         let mut why = "it has none on this open ground".to_string();
-        if let Some((at, _, Some(town))) = &mut self.built {
+        if let Some((read_at, _, Some(town))) = &mut self.built {
             for c in committed {
                 let (p, version, map, late) = (c.part, c.version, c.map, c.late);
-                if version <= *at && !late {
+                if version <= *read_at && !late {
                     continue;
                 }
-                let held = if late { *at } else { version };
                 // The ground prepared for the edit, as the walkers' town installs it (#3743).
                 if let Some(r) = map
                     && town.install(r, &p).is_ok()
                 {
-                    *at = held;
                     continue;
                 }
                 // The town's tree has the edits, not what else the world wrote between them: the edit's entries are
@@ -1528,7 +1528,6 @@ impl TownCopy {
                     whole = true;
                     break;
                 }
-                *at = held;
             }
         }
         if whole {
@@ -2072,7 +2071,11 @@ mod checker_town_tests {
                 "edit on {thing:?} reached the town: {solids:?}"
             );
         }
-        assert_eq!(checker.built.as_ref().map(|b| b.0), Some(next + 2));
+        assert_eq!(
+            checker.built.as_ref().map(|b| b.0),
+            Some(next),
+            "the seed's"
+        );
     }
 
     /// #9369: a crew's part is prepared off the clock and committed later, its numbers those of its preparation. The
@@ -2109,14 +2112,11 @@ mod checker_town_tests {
             let built = checker.on(&copy, Some(ground), false).expect("the town");
             let n = built.tree.node(built.tree.handle(thing).unwrap()).unwrap();
             let solids = n.fields().get(&import_eden::F_SOLIDS).unwrap();
-            let has = format!("{solids:?}").contains(&h.to_string());
-            (has, checker.built.as_ref().map(|b| b.0))
+            format!("{solids:?}").contains(&h.to_string())
         };
-        assert_eq!(
-            high(1_234, next + 5),
-            (false, Some(next + 5)),
-            "in the seed"
-        );
-        assert_eq!(high(1_357, next + 6), (true, Some(next + 6)), "after it");
+        assert!(!high(1_234, next + 5), "in the seed");
+        assert!(high(1_357, next + 7), "after it");
+        // Kinds defined one after another are all handed over with the version the last one left.
+        assert!(high(1_468, next + 7), "another at the same version");
     }
 }
