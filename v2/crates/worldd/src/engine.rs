@@ -8089,6 +8089,7 @@ impl Engine {
         let versions = &town.versions;
         self.landed.clear();
         self.retain_departures();
+        self.settle_departures(live, c);
         if !self.steered.is_empty() {
             let home = crate::carrier::settle(live, slots, &mut self.steered, now);
             self.out.extend(home);

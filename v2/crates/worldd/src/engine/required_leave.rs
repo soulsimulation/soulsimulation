@@ -19,6 +19,9 @@ struct Waiting {
     notice: Micros,
     asked: Option<Micros>,
     obstruction_said: bool,
+    /// The part could not come straight down where the crew last stood still: the build goes on with the steps it
+    /// already has, and the rest is tried again wherever the crew next stands.
+    go_on: bool,
 }
 
 impl Waiting {
@@ -37,10 +40,27 @@ struct Descent {
     stands: Vec<sim::activity::carry::clear::Stands>,
 }
 
+impl Descent {
+    /// A carrier moved after the descent began (a creator's edit, a ground that changed under it) leaves the feet
+    /// recorded at its start unequal for good, and the descent waiting with no end. Once every carrier stands
+    /// still again (`now` is Some), the descent is judged from where they stand: [`Engine::check_rest`] runs the
+    /// same clearance and reach checks against these feet on every tick, never fewer. While one still moves, the
+    /// record stays and the descent waits.
+    fn settle(&mut self, now: Option<Vec<sim::activity::carry::clear::Stands>>) -> bool {
+        match now {
+            Some(stands) if stands != self.stands && stands.len() == self.stands.len() => {
+                self.stands = stands;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 fn blocked() -> Refusal {
     refusal(
         "member.leave-held",
-        "the crew still needs its carriers. Clear the ground below and leave room for the part to come down",
+        "the crew still needs its carriers: the part cannot come straight down here. The crew goes on if it can, and lets go where the part can rest",
     )
 }
 
@@ -117,6 +137,7 @@ impl Engine {
             notice: 0,
             asked,
             obstruction_said: false,
+            go_on: false,
         });
     }
 
@@ -306,6 +327,33 @@ impl Engine {
         self.check_rest(t, k, d, c, slots, shift)
     }
 
+    /// Each tick, for a descent that waits: see [`Descent::settle`].
+    pub(in crate::engine) fn settle_departures(&mut self, t: &Tree, c: &Controller) {
+        for (a, d) in &mut self.departures.lowering {
+            let Some(k) = self.carries.get(a).filter(|k| k.descent_waiting()) else {
+                continue;
+            };
+            let feet: Option<Vec<(Id, Vec3)>> = d
+                .assignment
+                .holds
+                .iter()
+                .map(|g| {
+                    let still = stands_to_hold(c, g.body)
+                        && c.body(g.body).is_some_and(|m| m.linear == Vec3::ZERO);
+                    let at = stands_on(t, c, k.ground, g.body).ok()?;
+                    still.then_some((g.body, at))
+                })
+                .collect();
+            let stands = feet.map(|f| holders_stand(c, f.iter()));
+            if d.settle(stands) {
+                eprintln!(
+                    "worldd: a waiting descent of {} is judged from where its carriers now stand",
+                    show(*a)
+                );
+            }
+        }
+    }
+
     pub(in crate::engine) fn retain_departures(&mut self) {
         self.departures.lowering.retain(|a, d| {
             self.carries
@@ -324,7 +372,7 @@ impl Engine {
         parent: Id,
         now: Micros,
         busy: &impl Fn(Id, Id) -> bool,
-    ) {
+    ) -> bool {
         let Some((id, crew, body)) = self.departures.waiting.iter().find_map(|(&id, w)| {
             let a = w.crew;
             if member_parent(t, a) != Some(parent)
@@ -347,11 +395,11 @@ impl Engine {
                 self.required_leave(t, a, &ask).then_some((id, a, ask.body))
             })
         }) else {
-            return;
+            return false;
         };
         let c = &b.runner.controller;
         if self.kept.contains_key(&crew) {
-            return;
+            return false;
         }
         let since = *self
             .departures
@@ -378,7 +426,7 @@ impl Engine {
             }
         }
         if blocked_now {
-            return;
+            return false;
         }
         let why = if self.lift_held_for(crew, now).is_some() {
             Some(refusal(
@@ -392,26 +440,55 @@ impl Engine {
                 || self.leave_said.contains_key(&id)
                 || self.build_waits.contains_key(&parent)
             {
-                return;
+                return false;
             }
             Some(refusal(
                 CHECKING_ROOM,
                 "The crew is checking that everyone can walk out after the part comes down.",
             ))
-        } else if self.working(c, crew, now) || self.departures.waiting[&id].retry > now {
-            return;
+        } else if self.working(c, crew, now) {
+            // A step in flight runs to its end, as on any tick.
+            return false;
+        } else if self.departures.waiting[&id].retry > now {
+            // Between two tries of the rest: the crew's ordinary next step, if it has one. The leaver keeps its
+            // membership, its join and its hands through it, and nothing is asked that the build would not ask.
+            return self.departures.waiting[&id].go_on
+                && goal_of(t, crew).is_some()
+                && self.only_required_leaves(t, parent);
         } else {
-            match self.start_departure(t, b, crew, now, busy) {
+            let tried = self.start_departure(t, b, crew, now, busy);
+            let w = self.departures.waiting.get_mut(&id).unwrap();
+            w.go_on = matches!(tried, Err((_, true)));
+            match tried {
                 Ok(()) => None,
-                Err(r) => {
-                    self.departures.waiting.get_mut(&id).unwrap().retry =
-                        now.saturating_add(1_000_000);
+                Err((r, _)) => {
+                    w.retry = now.saturating_add(1_000_000);
                     Some(refusal(r.name, blocked().detail))
                 }
             }
         };
         self.say_leave_wait(t, crew, id, why.as_ref(), now);
         self.collect(None);
+        false
+    }
+
+    /// Whether every leave that waits in build `parent` or a crew of it is a carrier's kept here: the build goes on
+    /// under no other pending leave.
+    fn only_required_leaves(&self, t: &Tree, parent: Id) -> bool {
+        let known = |id: &Id| self.departures.waiting.contains_key(id);
+        let ok = |a: Id| {
+            self.held.get(&a).is_none_or(|acts| {
+                acts.iter()
+                    .filter(|act| act.verb == Verb::Leave)
+                    .all(|act| known(&act.id))
+            }) && parked_leaves(t, a).is_ok_and(|rows| rows.iter().all(|r| known(&r.id)))
+        };
+        ok(parent)
+            && self
+                .activities
+                .ids()
+                .into_iter()
+                .all(|a| member_parent(t, a) != Some(parent) || ok(a))
     }
 
     fn start_departure(
@@ -421,10 +498,14 @@ impl Engine {
         a: Id,
         now: Micros,
         busy: &impl Fn(Id, Id) -> bool,
-    ) -> R<()> {
+    ) -> Result<(), (Refusal, bool)> {
+        // The second says the part itself has no rest here, by the checks of the set-down; false is a crew not
+        // ready to be asked yet (a carrier still moving or busy), which is tried again where it stands.
+        let wait = |r: Refusal| (r, false);
+        let no_rest = |r: Refusal| (r, true);
         let c = &b.runner.controller;
         let k = &self.carries[&a];
-        let mut d = self.bound_crew(t, k).ok_or_else(blocked)?;
+        let mut d = self.bound_crew(t, k).ok_or_else(|| wait(blocked()))?;
         if !self.judges
             || k.sides.len() + 2 != d.crew.len()
             || k.sides.iter().zip(&d.crew[2..]).any(|(s, m)| s.0 != m.body)
@@ -436,13 +517,13 @@ impl Engine {
                     || c.body(m.body).is_none_or(|v| v.linear != Vec3::ZERO)
             })
         {
-            return Err(blocked());
+            return Err(wait(blocked()));
         }
         let order = by_holders(t, a, &d.crew);
         let m = &order[0];
         let ground = k.ground;
-        let front = stands_on(t, c, ground, m.body)?;
-        let back = stands_on(t, c, ground, order[1].body)?;
+        let front = stands_on(t, c, ground, m.body).map_err(wait)?;
+        let back = stands_on(t, c, ground, order[1].body).map_err(wait)?;
         let mut trial = k.planning_copy();
         trial.set_down(
             t,
@@ -452,15 +533,18 @@ impl Engine {
             back,
             Some((m.intent, m.soul)),
             m.intent,
-        )?;
+        )
+        .map_err(no_rest)?;
         let feet = d
             .assignment
             .holds
             .iter()
             .map(|g| Ok((g.body, stands_on(t, c, ground, g.body)?)))
-            .collect::<R<Vec<_>>>()?;
+            .collect::<R<Vec<_>>>()
+            .map_err(wait)?;
         d.stands = holders_stand(c, feet.iter());
-        self.check_rest(t, &trial, &d, c, &b.slots, 0)?;
+        self.check_rest(t, &trial, &d, c, &b.slots, 0)
+            .map_err(no_rest)?;
         // The ordinary set-down reuses this verdict. While a checker
         // works, retry only the leave, never a detached second order.
         let plan = k.planning_copy();
@@ -475,10 +559,12 @@ impl Engine {
                 m.intent,
             )
             .map(|_| ())
-        })? {
+        })
+        .map_err(no_rest)?
+        {
             Judged::Clear => (),
             Judged::Pending => return Ok(()),
-            Judged::Refused(_) => return Err(blocked()),
+            Judged::Refused(_) => return Err(no_rest(blocked())),
         }
         let action = at_member(m, a, Verb::SetDown, BTreeMap::new());
         let result = self.act(
@@ -498,7 +584,7 @@ impl Engine {
             d.transfer = transfer;
             self.departures.lowering.insert(a, d);
         }
-        result
+        result.map_err(no_rest)
     }
 }
 
@@ -623,6 +709,40 @@ impl Engine {
 }
 
 #[test]
+fn i9356_a_descent_whose_carrier_was_moved_is_judged_again_once_all_stand_still() {
+    use sim::activity::carry::clear::Stands;
+    let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+    let at = |n, x| Stands {
+        body: id(n),
+        feet: Vec3::new(x, 0, 0),
+        radius: 250_000,
+        height: 1_750_000,
+    };
+    let mut d = Descent {
+        transfer: id(9),
+        crew: Vec::new(),
+        assignment: Holds {
+            load: id(5),
+            phase: grips::CARRY.to_owned(),
+            since: 0,
+            until: None,
+            holds: Vec::new(),
+        },
+        stands: vec![at(1, 0), at(2, 2_000_000)],
+    };
+    let moved = vec![at(1, 40_000), at(2, 2_000_000)];
+    // One carrier still moves: the record stays, and the exact comparison keeps the descent waiting.
+    assert!(!d.settle(None));
+    assert_eq!(d.stands[0].feet.x, 0);
+    // A carrier gone from the list changes nothing either.
+    assert!(!d.settle(Some(vec![at(2, 2_000_000)])));
+    // All stand still, one 40 mm off: judged from there from now on, once.
+    assert!(d.settle(Some(moved.clone())));
+    assert_eq!(d.stands, moved);
+    assert!(!d.settle(Some(moved)));
+}
+
+#[test]
 fn i9356_a_late_bystander_during_a_slow_check_is_explained_once_per_request() {
     let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
     let mut d = Departures::default();
@@ -640,6 +760,7 @@ fn i9356_a_late_bystander_during_a_slow_check_is_explained_once_per_request() {
                 notice: 0,
                 asked: Some(start),
                 obstruction_said: false,
+                go_on: false,
             },
         );
     }
