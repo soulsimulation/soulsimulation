@@ -2730,6 +2730,10 @@ fn r15_a_store_stall_delays_only_the_backup_never_a_viewer_and_it_catches_up() {
     std::thread::sleep(STALL.saturating_sub(began.elapsed()));
     advances("at the stall's end");
     let h = health_says("\"stream_backup\":{\"state\":\"degraded\"");
+    // #9769: how long it has been so, counted by the health file's writer.
+    let stream_backup = h.split("\"stream_backup\":").nth(1).unwrap_or_default();
+    let stream_backup = stream_backup.split('}').next().unwrap_or_default();
+    assert!(stream_backup.contains("\"behind_s\":"), "{h}");
     let behind: u64 = h
         .split("\"behind\":")
         .nth(1)
@@ -4098,6 +4102,33 @@ fn i9580_only_the_folder_that_holds_the_claim_writes_the_backup() {
         !said(&b, "backup: not shipped", ""),
         "a start is no failure"
     );
+
+    // #9769: its thread hangs in a read (a pipe nobody writes to). The state stays its last word, and the age of its last
+    // pass goes on, until a pass ends again.
+    let last_pass = || {
+        let text = std::fs::read_to_string(copy.join("health.json")).unwrap_or_default();
+        let after = text.split("\"last_pass_s\":").nth(1)?;
+        after.split([',', '}']).next()?.parse::<u64>().ok()
+    };
+    wait("a pass each second", &|| {
+        last_pass().is_some_and(|s| s <= 2)
+    });
+    let (at, pipe) = (copy.join("facts.json"), d.join("pipe"));
+    let text = std::fs::read_to_string(&at).unwrap();
+    std::fs::remove_file(&at).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(&at)
+            .status()
+            .is_ok_and(|s| s.success())
+    );
+    wait("no pass for 8 s", &|| last_pass().is_some_and(|s| s >= 8));
+    assert!(state(&copy, "current"), "the thread's last word");
+    std::fs::rename(&at, &pipe).unwrap();
+    std::fs::write(&at, &text).unwrap();
+    std::fs::write(&pipe, &text).unwrap();
+    wait("a pass again", &|| last_pass().is_some_and(|s| s <= 2));
+    assert!(state(&copy, "current"));
     b.kill();
     let _ = std::fs::remove_dir_all(&d);
 }
@@ -4485,6 +4516,26 @@ fn a_world_made_from_a_template_is_rehearsed_and_served_again_as_a_deploy_moves_
     let _ = std::fs::remove_dir_all(&d);
 }
 
+/// #9726: `worldd schemas` names the format of each thing a world's folder keeps beside its records, for a rollback's
+/// check. 0.197 names none and reads the first of each, so a world may still go back to it. A build that raises one of
+/// them fails here: from then on no world it wrote goes back to a build before it.
+#[test]
+fn i9726_a_build_names_the_formats_it_keeps_a_world_in() {
+    use supervisor::deploy::{FIRST_KEPT, rollback_check, schemas_said};
+    let said = worldd().arg("schemas").output().expect("worldd").stdout;
+    let said = String::from_utf8(said).unwrap();
+    let kept = |l: &&str| l.starts_with("kept-");
+    assert_eq!(said.lines().filter(kept).count(), 2 * FIRST_KEPT.len());
+    let this = schemas_said(&said);
+    assert!(this.kept_writes.is_subset(&this.kept_reads), "{this:?}");
+    let first: Vec<&str> = this.kept_writes.iter().map(String::as_str).collect();
+    assert_eq!(first, FIRST_KEPT);
+    // 0.197's answer: this build's without the lines it did not have.
+    let before: Vec<&str> = said.lines().filter(|l| !kept(l)).collect();
+    let old = schemas_said(&before.join("\n"));
+    assert_eq!(rollback_check(&old, &this, true), Ok(()));
+}
+
 /// #9726: a world whose log was compacted is rehearsed as any other: its log is read from its cut, as its start reads
 /// it. It was refused (`rehearsal.log-unread: log-corrupt`), which left the world on its old build. The rehearsal
 /// changes nothing in the served folder, and the deploy's restart after it serves the world.
@@ -4691,11 +4742,13 @@ fn a_fork_with_kinds_its_creator_defined_is_rehearsed_and_goes_back() {
     live.kill();
     assert_eq!(of_its_creator(&dir), (one.clone(), 2));
     let before = files(&dir);
-    for window in [200, 0] {
+    // Both of its edits are fed, or none.
+    for (window, edits) in [(200, 2), (0, 0)] {
         let copy = d.join("r");
         let r = rehearsed(&dir, &copy, window);
         println!("the last {window} records: {r:?}");
         assert!(r.served_kept && r.ended == r.fed, "{r:?}");
+        assert!(r.fed >= edits, "{r:?}");
         assert_eq!(of_its_creator(&copy).0, one, "the copy's");
     }
     // The way back, by this build and by one that has no `entries unread` and is started on the copy.

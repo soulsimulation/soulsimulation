@@ -127,14 +127,28 @@ impl Refused {
     }
 }
 
-/// The status a refused sign-in is answered with, by its name (#9787): 503 when the provider's keys are not to be had,
-/// which the caller asks again; 500 when the directory's own store failed; else 401, the sign-in's own.
-pub fn status_of(name: &str) -> u16 {
+/// The status of a refusal `name` that is a fault on the directory's side, which the caller may ask again as it is
+/// (#9850): 503 when what the directory needs did not answer (the provider's keys, the world store), 500 when its own
+/// store or files failed. None for a refusal of what was asked.
+pub fn fault(name: &str) -> Option<u16> {
     match name {
-        "keys-unavailable" => 503,
-        "store" => 500,
-        _ => 401,
+        "keys-unavailable"
+        | "store-unreachable"
+        | "store-error"
+        | "contended"
+        | "world-authority-unavailable" => Some(503),
+        "store" | "tokens-file" | "souls-file" => Some(500),
+        _ => None,
     }
+}
+
+/// What a person is told of a [`fault`].
+pub const FAULT_SAID: &str =
+    "The directory could not check this just now. Try again in a few seconds.";
+
+/// The status a refused sign-in is answered with, by its name (#9787): a [`fault`]'s own, else 401.
+pub fn status_of(name: &str) -> u16 {
+    fault(name).unwrap_or(401)
 }
 
 struct Cache {
