@@ -606,7 +606,6 @@ impl sim::controller::Joint for CarryJoint<'_> {
         }
     }
 
-
     fn crews(&mut self, _: Micros) -> Vec<(Id, Vec<Id>)> {
         let e = &*self.e;
         // Sample before the first crew moves. Unprocessed and refused crews

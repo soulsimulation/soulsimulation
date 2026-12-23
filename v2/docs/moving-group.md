@@ -95,16 +95,21 @@ need not set off within the 0.7 s a 1 m stretch allows.
 
 **The crew steps together (#9423).** A follow reads where its leader stood before the tick, so by itself a carrier
 would set off, stop and turn one tick after its front, and the load, held between them, would be pushed into both
-bodies by half of what the front walked toward the other in that tick (34 mm at a walk). So: (1) the place's own
-motion is fed to the carrier as a velocity, the way it points (`Follow::step_at`); (2) in the controller's step a
-carrier whose own open follow keeps it a place from another body of its crew is stepped after that body, with the
-step that body tries in this tick in place of the one it took in the last (`Controller::set_place_keepers`,
-`step_crews`): they start, stop and turn in the same tick, and a front the ground stops carries nobody on; (3) no
-step of the crew takes the load deeper into a holder's body than it was when that holder was first read, at the
-step's end or on its way (`sim::activity::carry::clear::step_meets`, 1 mm for rounding, once): such a step is not
-taken, the whole crew stands that tick with its load and its grips, and the walk ends by its own stall rule if
-nothing changes. A carrier with no open follow is fed nothing. Nothing here gives a body an input its own order did
-not ask for: the follow already names the leader, the place and the goal; only the tick it is read at changes.
+bodies by half of what the front walked toward the other in that tick (34 mm at a walk, on a turn or a straight way).
+So: (1) a carrier's follow asks for its place within the step, round its leader and never across the turn by more
+than 1 mm a step (`skills::close::ACROSS`), with the leader's motion as last seen on top (`Follow::step_at`); (2) in
+the controller's step a carrier whose own open follow keeps it a place from another body of its crew is stepped
+after that body, with the step that body tries in this tick in place of the one it took in the last
+(`Controller::set_place_keepers`, `step_crews`): they start, stop and turn in the same tick, and a front the ground
+stops carries nobody on. A carrier whose input its own guard cut this tick (a body at its place) takes only what the
+guard left it; (3) no step of the crew takes the load deeper into a holder's body than it was when that holder was
+first read, at the step's end or on its way (`sim::activity::carry::clear::step_meets`, 1 mm for rounding, once).
+Such a step is first tried again with the carriers that keep a place standing and the rest stepping
+(`Joint::again`): a carrier's own step toward its leader holds only itself. Refused so too, the whole crew stands
+that tick with its load and its grips, and the holder is named; (4) a walk stood so for 3 s is stopped and told
+(`souls:crew-held-up`: who does not keep its place), the load still held: never a crew left standing with its walk
+going. A carrier with no open follow is fed nothing. Nothing here gives a body an input its own order did not ask
+for: the follow already names the leader, the place and the goal; only the tick it is read at changes.
 
 **The crew turns with its front.** A front's walk that names the carry's heading at its goal (the walk's parameter 3,
 `[x, z]`, from the back toward the front: the client's `carry to <crew> <bay> <slot>` and `carry to <crew> the loading

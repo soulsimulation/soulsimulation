@@ -2590,7 +2590,8 @@ impl Controller {
                 let keeps: Vec<Id> = (tried.iter())
                     .filter(|t| {
                         (self.place_keepers.get(&t.0)).is_some_and(|l| crew.contains(&l.0))
-                            && (self.bodies.get(&t.0)).is_some_and(|s| s.moved.pose != t.1.moved.pose)
+                            && (self.bodies.get(&t.0))
+                                .is_some_and(|s| s.moved.pose != t.1.moved.pose)
                     })
                     .map(|t| t.0)
                     .collect();
