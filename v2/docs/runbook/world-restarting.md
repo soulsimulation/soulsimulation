@@ -172,7 +172,7 @@ pinned build, restarted alone and for ever. `<world>` is `<lineage hex>-<zone sc
   chain in the spool `<world>/stream-backup/` (never served, because it holds the world's records). The store gets
   them from the backup thread, behind the stream, so a stall or refusal delays only the backup. The journal says
   `worldd: the public stream's backup is behind, viewers unaffected: <fault>; pass <n> refused, <k> objects wait, the
-  next in <ms> ms`. `health.json` has `"stream_backup":{"state":"degraded",…,"behind":<k>}` while `stream` stays
+  next in <ms> ms`. `health.json` has `"stream_backup":{"state":"degraded",…,"behind":<k>,"behind_s":<s>}` while `stream` stays
   `serving`. The backup tries again after 1, 2, 4 … s, then every 60 s, for ever, and says `caught up` once the store
   holds the spool's head; a refused pass that put objects first waits 1 s again, since the store is answering. Nothing is dropped: the spool holds what the store lacks, bounded only by the disk, as the
   log is (`behind_bytes` says how much). Each object the store holds moves to `stream-backup/kept/` at once, so a
