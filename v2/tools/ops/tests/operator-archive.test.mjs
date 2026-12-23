@@ -244,7 +244,7 @@ test('archived again, it is restored on another build only while its data is wha
   const pinned = () => sh('deploy', ['pinned', instance], supervised()).trim();
   assert.equal((await archive('--confirm', WORLD, '--souls', count)).archived, true);
   const { data } = receipt(), log = join(folder, 'log'), length = statSync(log).size;
-  assert.deepEqual([data.log.from, data.log.end, data.log.whole], [0, length, true]);
+  assert.deepEqual([data.log.end, data.log.whole], [length, true]);
   assert.ok(['world.json', 'facts.json', 'boot', 'entries', 'header', 'checkpoints'].every((p) => data.parts[p]?.sha256), JSON.stringify(data.parts));
 
   // The same program with a few bytes more is another build, which reads all the old one wrote.

@@ -1,6 +1,6 @@
 //! `deploy logged <world>` (#9704): what a stopped world's log holds, as the log's own reader finds it, so that an
 //! archive can say later whether it is still the same one. Prints one line of JSON: `from`, the byte reading starts at
-//! (the log's cut, 0 for one never compacted); `end`, where its last whole record ends; `whole`; and `sha256`, of the
+//! (the log's cut, or the end of its header when it was never compacted); `end`, where its last whole record ends; `whole`; and `sha256`, of the
 //! header and the bytes `from..end`. What follows the last whole record is a torn end, which the next start cuts off:
 //! neither hashed nor counted. A log its reader refuses (`log-corrupt`, a header or a cut that does not check) has no
 //! such end: `whole` is false, `why` is the reader's name for it, and `end` is the file's length.
@@ -16,7 +16,9 @@ use replica::encode::to_hex;
 use replica::ids::Sha256;
 use sim::log::{At, HEAD_LEN, HEADER_LEN, Header, MAX_RECORD, compact::read_cut, recover_from};
 
-/// A piece holds the longest record there may be, so each piece but the last goes on by at least one.
+/// A piece holds the longest record there may be, so each piece but the last goes on by at least one whole record. One
+/// that does not is read again, twice as long, until a record after the bad one is found (a damaged log) or the file
+/// ends (a torn one), as a start judges it.
 const PIECE: usize = MAX_RECORD + HEAD_LEN;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -46,7 +48,7 @@ pub fn logged(log: &Path) -> Result<Logged, String> {
     by_pieces(log, PIECE)
 }
 
-fn by_pieces(path: &Path, piece: usize) -> Result<Logged, String> {
+fn by_pieces(path: &Path, mut piece: usize) -> Result<Logged, String> {
     let io = |e: std::io::Error| format!("{}: {e}", path.display());
     let mut file = File::open(path).map_err(io)?;
     let length = file.metadata().map_err(io)?.len();
@@ -91,8 +93,11 @@ fn by_pieces(path: &Path, piece: usize) -> Result<Logged, String> {
                 let end = found.end as u64;
                 sha.update(&bytes[..(end - at.offset) as usize]);
                 taken = end;
-                if last || end == at.offset {
+                if last {
                     break;
+                }
+                if end == at.offset {
+                    piece = piece.saturating_mul(2);
                 }
                 place = Some(At {
                     record: found.first + found.records.len() as u64,
@@ -150,7 +155,7 @@ mod tests {
         }];
         for k in 0..n {
             let prev = ends.last().expect("one").crc;
-            let crc = encode_record(&mut b, header.salt, prev, &vec![k as u8 + 1; 40]).expect("fits");
+            let crc = encode_record(&mut b, header.salt, prev, &[k as u8 + 1; 40]).expect("fits");
             ends.push(At {
                 record: u64::from(k) + 1,
                 offset: b.len() as u64,
@@ -173,7 +178,7 @@ mod tests {
         let dir = folder("torn");
         let (whole, _) = log(9);
         let was = of(&dir, &whole);
-        assert_eq!((was.from, was.end, was.refused), (0, whole.len() as u64, None));
+        assert_eq!((was.from, was.end, was.refused), (HEADER_LEN as u64, whole.len() as u64, None));
         for cut in [1, 11, 12, 30] {
             let mut torn = whole.clone();
             let mut next = Vec::new();
