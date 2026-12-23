@@ -6,34 +6,60 @@ use replica::ids::{Hash, Purpose};
 use serde_json::json;
 use std::path::PathBuf;
 
-pub(super) fn build_pin() -> R<Vec<u8>> {
-    let configured = std::env::var_os("DIRECTORYD_PLACEMENT_CONFIG")
+/// The world program a new world is pinned to, and the release it was installed by, when the settings name one.
+pub(super) struct Installed {
+    pub build: Vec<u8>,
+    pub release: Option<String>,
+}
+
+/// Both from one read of the settings, which a release replaces whole: never one's build with another's name.
+pub(super) fn installed() -> R<Installed> {
+    let config = std::env::var_os("DIRECTORYD_PLACEMENT_CONFIG")
         .map(|path| {
-            let bytes = std::fs::read(path)
-                .or_else(|_| refuse("build-invalid", "placement configuration is unreadable"))?;
-            let config: serde_json::Value = serde_json::from_slice(&bytes)
-                .or_else(|_| refuse("build-invalid", "placement configuration is malformed"))?;
-            config
-                .get("build")
-                .and_then(|v| v.as_str())
-                .map(str::to_owned)
-                .ok_or_else(|| replica::effects::Refusal {
-                    name: "build-invalid",
-                    detail: "placement build is missing".into(),
-                })
+            std::fs::read(path)
+                .or_else(|_| refuse("build-invalid", "placement configuration is unreadable"))
         })
         .transpose()?;
-    match configured.or_else(|| std::env::var("WORLDD_BUILD").ok()) {
-        Some(pin) => {
-            let bytes = replica::encode::from_hex(&pin)
-                .or_else(|_| refuse("build-invalid", "the installed build pin"))?;
-            if bytes.len() != 34 || !bytes.starts_with(&[0x12, 0x20]) {
-                return refuse("build-invalid", "the installed build pin");
-            }
-            Ok(bytes)
-        }
-        None => Ok(Hash::of(Purpose::Fixture, b"souls/worldd/0.0.0").to_bytes()),
+    match config {
+        Some(bytes) => configured(&bytes),
+        None => Ok(Installed {
+            build: match std::env::var("WORLDD_BUILD").ok() {
+                Some(pin) => pinned(&pin)?,
+                None => Hash::of(Purpose::Fixture, b"souls/worldd/0.0.0").to_bytes(),
+            },
+            release: None,
+        }),
     }
+}
+
+fn configured(bytes: &[u8]) -> R<Installed> {
+    let config: serde_json::Value = serde_json::from_slice(bytes)
+        .or_else(|_| refuse("build-invalid", "placement configuration is malformed"))?;
+    let Some(pin) = config["build"].as_str() else {
+        return refuse("build-invalid", "placement build is missing");
+    };
+    // A name that is no version is left out, never a reason to make no world.
+    let version = |r: &&str| {
+        (1..=32).contains(&r.len())
+            && r.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b".-+".contains(&b))
+    };
+    Ok(Installed {
+        build: pinned(pin)?,
+        release: config["release"]
+            .as_str()
+            .filter(version)
+            .map(str::to_owned),
+    })
+}
+
+fn pinned(pin: &str) -> R<Vec<u8>> {
+    let bytes = replica::encode::from_hex(pin)
+        .or_else(|_| refuse("build-invalid", "the installed build pin"))?;
+    if bytes.len() != 34 || !bytes.starts_with(&[0x12, 0x20]) {
+        return refuse("build-invalid", "the installed build pin");
+    }
+    Ok(bytes)
 }
 
 /// The starter over the host agents (#6591): the placement of the world's machine is asked for (`request`) and asked
@@ -141,6 +167,35 @@ pub(super) fn starter(hosts: Hosts, placed: Option<PathBuf>, clock: fn() -> u64)
 mod tests {
     use super::*;
     use replica::ids::{Id, Scope};
+
+    /// #9580: the build and the release that installed it are of one read; without a release, or with what is no
+    /// version, the build alone, and a world is made as before.
+    #[test]
+    fn the_settings_name_the_build_and_its_release() {
+        let pin = format!("1220{}", "ab".repeat(32));
+        let of = |config: serde_json::Value| {
+            configured(config.to_string().as_bytes())
+                .map(|i| (replica::encode::to_hex(&i.build), i.release))
+                .map_err(|e| e.name)
+        };
+        assert_eq!(
+            of(json!({"build": pin, "release": "0.198.0"})),
+            Ok((pin.clone(), Some("0.198.0".into())))
+        );
+        for none in [
+            json!({"build": pin}),
+            json!({"build": pin, "release": ""}),
+            json!({"build": pin, "release": 198}),
+            json!({"build": pin, "release": "a name with spaces"}),
+            json!({"build": pin, "release": "1".repeat(33)}),
+        ] {
+            assert_eq!(of(none.clone()), Ok((pin.clone(), None)), "{none}");
+        }
+        for bad in [json!({"release": "0.198.0"}), json!({"build": "1220ab"})] {
+            assert_eq!(of(bad.clone()), Err("build-invalid"), "{bad}");
+        }
+        assert_eq!(configured(b"{").err().map(|e| e.name), Some("build-invalid"));
+    }
 
     #[test]
     fn rule10_a_probe_asks_the_worlds_machine_by_name_and_lineage_and_records_what_it_placed() {

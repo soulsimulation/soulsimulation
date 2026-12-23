@@ -2,7 +2,7 @@
 //!
 //! 1. **One object, one read.** Every world made through the directory has a row in one object, `world-list`:
 //!    `{"worlds": [{name, label, template, lineage, zone, creator, made}]}`, written after G9's create on condition of
-//!    the version read. Each list request reads this one authoritative object, including operator archive changes;
+//!    the version read (with [`TEMPLATE_HASH`] and [`MADE_RELEASE`], for a restore). Each list request reads this one authoritative object, including operator archive changes;
 //!    it asks no world anything, so it wakes none. Awake or asleep comes from the
 //!    world records this machine's directory has cached, never from the store or a world.
 //! 2. **Create** takes a name, a template and the creator's label, and runs G9's create
@@ -73,6 +73,12 @@ use crate::worlds::create::{Create, NameRecord, Source, create};
 pub const KEY: &str = "world-list";
 /// The template an imported world's row names ([`register`]): made by no create, so it counts toward no limit.
 pub const IMPORTED: &str = "imported";
+/// What a world was made from (#9580), in its row since it joined the list and never written again: the hash of its
+/// template's sealed file ([`Template::hash`]), and the release whose build and templates made it, where the machine's
+/// settings name one. By them a person who rebuilds a lost machine finds the template a world needs; a row with neither
+/// is of a world made before. For operators only: no answer carries them ([`handoff::public_row`]).
+pub const TEMPLATE_HASH: &str = "template_hash";
+pub const MADE_RELEASE: &str = "made_release";
 /// The site's owners, canonical account ids, comma separated (the variable the ops page and the launcher read): no
 /// limit of rule 4 applies to them.
 pub const SITE_OWNERS_ENV: &str = "SIM_SITE_OWNERS";
@@ -250,6 +256,10 @@ pub struct Template {
     pub dir: PathBuf,
     pub lineage: [u8; 16],
     pub zone: Id,
+    /// `1220` and the SHA-256 of its `template` file, of the same read its lineage is from. Each publication of a
+    /// template has a lineage of its own, and no world is made or placed from a template of another lineage than its
+    /// name's record holds, so this is the file it was made from.
+    pub hash: String,
 }
 
 impl Template {
@@ -273,6 +283,7 @@ impl Template {
             dir: dir.to_owned(),
             lineage,
             zone: read_id(zone)?,
+            hash: format!("1220{}", to_hex(&sha256(&bytes))),
         })
     }
 }
@@ -301,6 +312,8 @@ pub struct Worlds<S: Store> {
     /// Rule 4: accounts no limit applies to ([`SITE_OWNERS_ENV`]).
     pub site_owners: std::collections::BTreeSet<String>,
     starter: Starter,
+    /// The installed build and its release ([`placement::installed`]).
+    installed: fn() -> R<placement::Installed>,
     /// Read-only placement confirmation and publication for an interrupted create, when the host path is configured.
     recovery: Option<recovery::Placement>,
     /// The host agent of every world machine (#6591): where a world is placed, and its Souls asked (rule 9).
@@ -367,6 +380,7 @@ impl<S: Store> Worlds<S> {
             limits: Limits::default(),
             site_owners: Default::default(),
             starter,
+            installed: placement::installed,
             recovery: None,
             hosts: None,
             counts_read: Mutex::new((0, BTreeMap::new())),
@@ -1052,7 +1066,7 @@ impl<S: Store> Worlds<S> {
                 "the template or creator no longer matches",
             );
         }
-        let build = placement::build_pin()?;
+        let placement::Installed { build, release } = (self.installed)()?;
         let claim = match inner.dir.store.get(&NameRecord::key(&ask.name))? {
             None => Some(
                 create(
@@ -1094,6 +1108,12 @@ impl<S: Store> Worlds<S> {
                 }
             }
         };
+        // The name's record holds this template's lineage, just written or just read, so it is what the world is made
+        // from, also when the click was first taken before a release and nothing was reserved then.
+        row[TEMPLATE_HASH] = json!(template.hash);
+        if let Some(release) = release {
+            row[MADE_RELEASE] = json!(release);
+        }
         let (etag, rows) = read_rows(&inner.dir.store)?;
         let (rows, ()) = write_rows(&inner.dir.store, etag, rows, |rows| {
             if let Some(current) = rows.iter().find(|r| r.get("name") == row.get("name")) {
@@ -1131,6 +1151,8 @@ impl<S: Store> Worlds<S> {
                 .map(|made| made.saturating_add(PLACE_WITHIN)),
         })?;
         row["ready"] = json!(true);
+        // Kept in the list alone: neither the click's record nor its answer has them.
+        handoff::public_row(&mut row);
         let (etag, rows) = read_rows(&inner.dir.store)?;
         let (rows, ()) = write_rows(&inner.dir.store, etag, rows, |rows| {
             let found = rows

@@ -2623,6 +2623,7 @@ fn a_created_world_pairs_its_creator_by_any_key_and_a_soul_there_keeps_its_world
             dir: "hello-hamlet".into(),
             lineage: [0xe0; 16],
             zone,
+            hash: format!("1220{}", "e0".repeat(32)),
         },
     );
     let worlds = Worlds::new(
@@ -2891,6 +2892,7 @@ fn a_created_world_names_its_creator_in_its_tokens_file_once_placed() {
             dir: "hello-hamlet".into(),
             lineage: [0xe0; 16],
             zone,
+            hash: format!("1220{}", "e0".repeat(32)),
         },
     );
     // The placement, as place-created-world.mjs runs it: the fork's tokens file (no marker) and the registry row, both

@@ -78,7 +78,10 @@ enough) and claims nothing:
    where it used to say "restored" and the world's start refused. **The way back for such a world, by hand:** fork
    the template as the world's release made it, with that release's `worldd` (`worldd fork --from <template>/ckpt
    --template <template> --to <folder> --through <creator> --scope <lineage>`), then `world-restore.sh <slug> --to
-   <data root> --instance <instance> --support <folder>`. The template is a kept copy of it. Only one the repository
+   <data root> --instance <instance> --support <folder>`. The template is a kept copy of it. Which one: the world's row
+   in the directory's `world-list` says `template_hash`, `1220` and the SHA-256 of the right copy's
+   `<template>/template`, and `made_release`, the release (#9580). A row without them is of a world made before a
+   release wrote them; without `made_release` alone, the machine's settings named none. Only one the repository
    holds whole (`worlds/templates/<name>/facts.json`: `empty`, `pond-village`) can also be made again at that
    release's commit, by `worldd seed` of that folder with `content/kinds` as its entries and `publish-template`. The
    first `eden-2026`, as the release before #9562 made it, is kept whole on the machine, in
