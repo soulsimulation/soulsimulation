@@ -11,10 +11,9 @@ pub(in crate::engine) struct Departures {
     returning: BTreeMap<Id, Return>,
 }
 
-/// The most a crew's front walks to carry its load back to where it lay, beyond the distance between its two ends,
-/// µm, and the most in all: to back a load out of where it cannot rest, a crew moves by its own length and a step more.
-const BACK_MORE: i64 = 2_000_000;
-const BACK_MOST: i64 = 8_000_000;
+/// The most a crew's front walks to carry its load back to where it lay, µm: one number for every load. The crews
+/// that could not rest a deck's frame where they stood were 4.11 m from it.
+const BACK_MOST: i64 = 4_500_000;
 /// How many walks of one way back a crew is led on before it is given up: each pose of a way found is one, and a walk
 /// held up is led again.
 const BACK_LEADS: u32 = 16;
@@ -617,7 +616,7 @@ impl Engine {
         };
         let (front_there, back_there) = (there(front)?, there(back)?);
         let way = apart(front, front_there);
-        if way <= skills::route::AT_SPOT || way > (apart(front, back) + BACK_MORE).min(BACK_MOST) {
+        if way <= skills::route::AT_SPOT || way > BACK_MOST {
             return None;
         }
         // Every holder's standing place there, and its straight way to it.
@@ -716,7 +715,7 @@ impl Engine {
         // Never from farther than the place was checked from: a crew that has since been walked elsewhere is not led.
         let late = r.leads >= BACK_LEADS
             || now.saturating_sub(r.since) > BACK_LONGEST
-            || apart(front, to) > (apart(front, back) + BACK_MORE).min(BACK_MOST);
+            || apart(front, to) > BACK_MOST;
         // There, and still no rest: nothing more is tried.
         let there = self.back_there(t, c, crew, r);
         let give_up = |e: &mut Self| {
