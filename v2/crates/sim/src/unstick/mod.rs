@@ -1139,13 +1139,15 @@ impl Ladder {
         self.clocks.retain(|who, _| walkers.contains_key(who));
     }
 
-    /// The corner the line of `who`'s walk aims at on `node` (x and z µm): the line it has, or, while its legs are asked
-    /// for again, the last one the ladder watched (#9344).
+    /// The corner the line of `who`'s walk aims at on `node` (x and z µm) on its way to its leg's end: the line it has,
+    /// or, while it steps round somebody or its legs are asked for again, the last one the ladder watched (#9344).
     pub fn line(&self, town: &Town, who: Id, node: Id) -> Option<[i64; 2]> {
-        match town.next_corner_toward(who) {
-            Some((n, aim, _)) => (n == node).then_some(aim),
-            None => self.clocks.get(&who).and_then(|c| c.aim),
-        }
+        let (_, leg) = self.leg(who)?;
+        let end = [leg.to.x, leg.to.z];
+        town.next_corner_toward(who)
+            .filter(|&(n, _, to)| n == node && to == Some(end))
+            .map(|(_, aim, _)| aim)
+            .or_else(|| self.clocks.get(&who)?.aim)
     }
 
     /// The leg `who` walks as the ladder keeps it: its index in the route and the leg.
