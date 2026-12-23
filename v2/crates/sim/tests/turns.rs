@@ -446,6 +446,9 @@ struct Seen {
     was: std::collections::BTreeSet<Id>,
     landed_at: i64,
     still: i64,
+    came: BTreeMap<Id, i64>,
+    open: BTreeMap<(Id, Id), (String, i64)>,
+    kinds: BTreeMap<String, [u64; 4]>,
 }
 thread_local! { static SEEN: std::cell::RefCell<Seen> = std::cell::RefCell::new(Seen::default()); }
 
@@ -479,6 +482,33 @@ fn measure(r: &Run) {
                 s.under[k] += u64::from(d < m);
             }
         });
+        let line = &r.t.buildings.iter().find_map(|b| b.link(r.stair)).unwrap().line;
+        let ends = [line[0], line[line.len() - 1]];
+        let (now, mut seen) = (r.c.now, std::collections::BTreeSet::new());
+        pairs(r, |x, y, d| {
+            if d >= 314_000 { return; }
+            let key = (x.min(y), x.max(y));
+            seen.insert(key);
+            let state = |i: Id| {
+                let f = r.c.fields.get(&i);
+                if f.is_some_and(|f| f.contains_key(&replica::host::F_GIVES_WAY)) { "G" }
+                else if waiting(f).is_some() { "W" }
+                else if r.c.running(i) { "n" }
+                else { "s" }
+            };
+            let zone = |i: Id| { let p = r.c.controller.body(i).unwrap().pose.position; let m = ends.iter().map(|e| dist(*e, p)).min().unwrap(); if m < 400_000 { 0 } else if m < 1_300_000 { 1 } else { 2 } };
+            if !s.open.contains_key(&key) {
+                let land = |i: Id| s.came.get(&i).is_some_and(|t| now - t < 1_000_000);
+                let mut st = [state(x), state(y)]; st.sort();
+                let how = format!("{}{}{}", if land(x) || land(y) { "landed" } else { "walked" }, st.concat(), zone(x).min(zone(y)));
+                s.kinds.entry(how.clone()).or_default()[0] += 1;
+                s.open.insert(key, (how, now));
+            }
+            let how = s.open[&key].0.clone();
+            let k = s.kinds.entry(how).or_default();
+            k[1] += 1; k[2] += u64::from(d < 200_000); k[3] += u64::from(d < 100_000);
+        });
+        s.open.retain(|k, _| seen.contains(k));
         s.off += c
             .bodies()
             .filter(|b| !c.carried(b.id) && !r.c.staying.contains(&b.id))
@@ -489,6 +519,8 @@ fn measure(r: &Run) {
             .filter(|b| c.carrying(b.id) == Some(r.stair))
             .map(|b| b.id)
             .collect();
+        let off: Vec<Id> = s.was.iter().filter(|i| !on.contains(i)).copied().collect();
+        for i in off { s.came.insert(i, r.c.now); }
         if s.was.iter().any(|i| !on.contains(i)) {
             s.landed_at = r.c.now;
         }
@@ -524,6 +556,9 @@ fn zz_measure() {
             }
         });
         let s = SEEN.with(|s| s.borrow().clone());
+        let sum: i64 = r.c.controller.bodies().filter(|b| !r.c.staying.contains(&b.id)).map(|b| arrived(&r.c, b.id).unwrap_or(600_000_000)).sum();
+        println!("WHEN {} {seed} {}", if packed { "packed" } else { "cross" }, sum / 100_000_000);
+        for (k, v) in &s.kinds { println!("KIND {} {seed} {k} {} {} {} {}", if packed { "packed" } else { "cross" }, v[0], v[1], v[2], v[3]); }
         println!(
             "MEAS {} {seed} arrive {} ends {} ticks {} near {} u314 {} u300 {} u200 {} u100 {} off {} still {} rest540 {rest} restnear {}",
             if packed { "packed" } else { "cross" },
