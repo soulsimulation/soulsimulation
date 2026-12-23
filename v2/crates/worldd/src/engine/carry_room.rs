@@ -1167,6 +1167,7 @@ mod tests {
     /// load goes down every such step is refused, as before.
     #[test]
     fn i9652_one_inside_walks_out_of_a_descent_that_has_stopped() {
+        use super::super::Engine;
         use super::super::turning::support_tests::{fixture, town};
         use sim::controller::Joint;
         let start = Vec3::new(3_000_000, 0, 1_200_000);

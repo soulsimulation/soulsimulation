@@ -397,27 +397,26 @@ fn place_beside(c: &Case, crew: Id) -> Vec3 {
 }
 
 /// #9652: Soul 2 is sent through the place a load is going down to, to `goal`, while no landing's judgment comes back.
-/// It waits there, no nearer than the landing needs, the load comes down, and its walk goes on round it to its end.
-/// Before, it was let in to where the load waits for whoever stands there and was stopped by the load, for good.
+/// It comes no nearer to that place than the landing needs, the load comes down, and its walk goes on round it to its
+/// end. Before, it was let in to where the load waits for whoever stands there and was stopped by the load, for good.
 fn walks_through_the_landing(c: &mut Case, crew: Id, goal: Vec3) {
-    let from = c.at(2);
     going_down(c, crew);
+    let first = logged(&c.w).len();
     c.hands[2].walk_to(c.w.ground, goal);
     // Long enough for the load to be at its lowest and the walk to have gone as far as it may.
     std::thread::sleep(Duration::from_secs(2));
-    let waits = c.at(2);
     let (parent, ..) = where_is(&c.w, c.nodes["crate"]);
     assert_eq!(parent, Some(crew), "the load is not down yet");
     judged_again(c);
     comes_down(c, "crate", 20);
-    assert!(
-        distance(from, waits) < distance(from, goal) / 4,
-        "it had not gone past before the load was down: {from:?} {waits:?}"
-    );
     let went = socket_end(&mut c.hands[2].s);
-    assert_eq!(went.kind, 1, "it waited, then went round: {went:?}");
+    assert_eq!(went.kind, 1, "it goes round to the end: {went:?}");
     let ends = c.at(2);
     assert!(distance(ends, goal) < 50_000, "{ends:?}, not {goal:?}");
+    // The ground cut round the load, less a millimetre of its grid.
+    let room = (sim::ground::HUMAN_RADIUS + sim::ground::CUT_ROOM - 1) * 1000;
+    let near = nearest(c, first, [300_000, M], axes_of(&c.w, c.nodes["crate"]));
+    assert!(near >= room, "it came within {near} um of the place");
 }
 
 /// A crew with the crate up and Soul 2 `aside` of its middle, in a world whose landings' judgments a test can hold.
@@ -435,9 +434,9 @@ fn crew_with_a_walker(tag: &str, aside: i64) -> (Case, Id, Vec3) {
     (c, crew, middle)
 }
 
-/// Both holders ask for the set-down and Soul 2, 400 mm beside the load, walks through under it.
+/// A holder asks for the set-down and Soul 2, 400 mm beside the load, is sent through under it.
 #[test]
-fn i9652_a_walker_waits_for_a_set_down_and_walks_round_the_load() {
+fn i9652_a_walker_goes_round_a_load_being_set_down() {
     let (mut c, crew, middle) = crew_with_a_walker("walk-at-set-down", 700_000);
     c.hands[1].send("carry:set-down", crew, BTreeMap::new());
     walks_through_the_landing(
@@ -447,9 +446,9 @@ fn i9652_a_walker_waits_for_a_set_down_and_walks_round_the_load() {
     );
 }
 
-/// A holder leaves the world, Soul 2 stands under the load, and it goes down to a place beside. Soul 2 walks there.
+/// A holder leaves the world, Soul 2 stands under the load, and it goes down to a place beside. Soul 2 is sent there.
 #[test]
-fn i9652_a_walker_waits_for_a_load_that_goes_down_beside_it() {
+fn i9652_a_walker_goes_round_a_load_that_goes_down_beside_it() {
     let (mut c, crew, middle) = crew_with_a_walker("walk-at-beside", 0);
     c.hands[1].send_to("life:leave", None, BTreeMap::new());
     let got = socket_end(&mut c.hands[1].s);
@@ -462,7 +461,7 @@ fn i9652_a_walker_waits_for_a_load_that_goes_down_beside_it() {
 
 /// The same after a restart, with both holders' leaves waiting (#9586's case, that failed by chance): both leave.
 #[test]
-fn i9652_a_walker_waits_for_a_load_that_goes_down_beside_it_after_a_restart() {
+fn i9652_a_walker_goes_round_a_load_that_goes_down_beside_it_after_a_restart() {
     let (mut c, crew, aside) = both_wait_to_leave("walk-at-beside-restart");
     let middle = Vec3::new(aside.x - 3 * M, 0, aside.z);
     let asked = [0, 1].map(|hand: usize| c.hands[hand].last.clone());
