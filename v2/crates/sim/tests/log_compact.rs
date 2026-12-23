@@ -5,7 +5,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use sim::log::compact::{Cut, cut_path, prepare, read_cut};
-use sim::log::{At, FileStore, Log};
+use sim::log::{At, FileStore, Log, look};
 
 const BIG: usize = 64 << 10;
 
@@ -87,6 +87,35 @@ fn i3837_a_compacted_log_reopens_from_its_cut_with_the_same_records_and_frees_th
     let (first, records) = reopened(&path);
     assert_eq!(first, 50);
     assert_eq!(records, (50..110).map(payload).collect::<Vec<_>>());
+}
+
+/// #9726: a log another process is writing is looked at as its open would find it, from its cut when it was compacted,
+/// and nothing of it is changed, a torn end included. One that is not there is `log-io`, and is not made.
+#[test]
+fn i9726_a_log_is_looked_at_as_its_open_finds_it_and_is_left_as_it_is() {
+    let path = fresh("i9726-look");
+    assert_eq!(look(&path).unwrap_err().name, "log-io");
+    assert!(!path.exists());
+    let (log, at) = written(&path, 30, 60);
+    let whole = look(&path).expect("while its writer holds it");
+    assert_eq!((whole.first, whole.records.len()), (0, 60));
+    let p = prepare(&path, Cut { at, note: 0 }, log.durable_at());
+    drop(p.unwrap().unwrap());
+    let cut = look(&path).expect("from its cut");
+    assert_eq!(cut.first, 30);
+    assert_eq!(cut.records, (30..60).map(payload).collect::<Vec<_>>());
+    drop(log);
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes.extend_from_slice(b"half a record");
+    std::fs::write(&path, &bytes).unwrap();
+    let torn = look(&path).expect("a torn end is found, not refused");
+    assert_eq!(torn.torn.expect("torn").dropped, 13);
+    assert_eq!(torn.records, cut.records);
+    assert_eq!(std::fs::read(&path).unwrap(), bytes, "left as it is");
+    assert!(
+        path.with_file_name("log.compact").exists(),
+        "and what a compaction left too"
+    );
 }
 
 #[test]

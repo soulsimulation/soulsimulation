@@ -491,6 +491,11 @@ impl Measures {
             ",\"takes\":{{\"beyond_arm\":{}}}",
             TAKES_BEYOND_ARM.load(Ordering::Relaxed)
         );
+        let [n, oldest] = [&LOADS_IN_AIR, &OLDEST_IN_AIR_S].map(|m| m.load(Ordering::Relaxed));
+        let _ = write!(
+            o,
+            ",\"loads_in_air\":{{\"count\":{n},\"oldest_s\":{oldest}}}"
+        );
         OWED_MAPS.json(&mut o);
         STREAM.json("stream", &mut o);
         STREAM_ANEW.json("stream_anew", &mut o);
@@ -1014,6 +1019,18 @@ pub static FROZEN_KEPT: AtomicU64 = AtomicU64::new(0);
 /// found no place to stand that reaches it (`takes.beyond_arm` in `health.json`, #8860). A count since the process
 /// started, with nothing about the thing or the body; not in the log or the state.
 pub static TAKES_BEYOND_ARM: AtomicU64 = AtomicU64::new(0);
+
+/// The loads that hang in the air now with nobody at them, since their last carrier went and no place near took them,
+/// and how many seconds of world time the first of them has (`loads_in_air` in `health.json`, #9493).
+static LOADS_IN_AIR: AtomicU64 = AtomicU64::new(0);
+static OLDEST_IN_AIR_S: AtomicU64 = AtomicU64::new(0);
+
+/// Written by the clock thread each tick: how many hang, and how long the oldest has, µs.
+pub fn loads_in_air(count: usize, oldest: i64) {
+    LOADS_IN_AIR.store(count as u64, Ordering::Relaxed);
+    let s = u64::try_from(oldest / 1_000_000).unwrap_or(0);
+    OLDEST_IN_AIR_S.store(s, Ordering::Relaxed);
+}
 
 /// The loads let go with no walkers' map and the thread that prepares theirs (`owed_maps` in `health.json`, #9369):
 /// one map at a time (`limit`), so a load past it waits for its turn, and no edit or set-down waits for any.
