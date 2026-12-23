@@ -3613,7 +3613,7 @@ mod tests {
     #[test]
     fn i9211_a_need_through_a_tie_to_a_thing_out_of_sight_finds_no_tie() {
         let kinds = replica::world_model::parse_kinds(&format!(
-            "{}\n{{1: \"test:gate\", 2: \"thing\"}}\n{{1: \"test:lamp\", 2: \"thing\"}}\n\
+            "{}\n{{1: \"test:gate\", 2: \"thing\"}}\n{{1: \"test:bell\", 2: \"thing\"}}\n\
              {{1: \"test:box\", 2: \"thing\", 11: [\"thing\"]}}",
             replica::world_model::FIXTURE_KINDS
         ))
@@ -3628,23 +3628,23 @@ mod tests {
                     "needs": [{"need": "state", "link": "follows", "field": "level", "at_least": 101}]}}}"#,
         )
         .expect("the gate's entry");
-        let lamp = replica::rules::json::parse(
-            r#"{"kind": "test:lamp", "state": {"level": {"n": 28, "type": "int", "default": 0,
+        let bell = replica::rules::json::parse(
+            r#"{"kind": "test:bell", "state": {"level": {"n": 28, "type": "int", "default": 0,
                 "audience": {"rule": "everyone"}}}}"#,
         )
-        .expect("the lamp's entry");
+        .expect("the bell's entry");
         let shut = replica::rules::json::parse(
             r#"{"kind": "test:box", "closed": {"audience": {"rule": "owner"}, "fields": []}}"#,
         )
         .expect("the box's entry");
         let entries = Value::object([
             ("test:gate", gate.clone()),
-            ("test:lamp", lamp),
+            ("test:bell", bell),
             ("test:box", shut),
         ]);
         let id = |n| Id::new(replica::ids::FIXTURE_SCOPE_A, n).unwrap();
         let (owner, other) = (id(3), id(4));
-        // The answer to `by` at the gate: the lamp it is tied to (or no lamp) at `level`, in the box or on the floor.
+        // The answer to `by` at the gate: the bell it is tied to (or no bell) at `level`, in the box or on the floor.
         let asked = |by: Id, form: &str, level: u32, in_the_box: bool, tied: bool| {
             let up = if in_the_box { 5 } else { 1 };
             let tie = match tied {
@@ -3658,7 +3658,7 @@ mod tests {
                     {{1: 3, 2: "souls:body", 3: 1}},
                     {{1: 4, 2: "souls:body", 3: 1}},
                     {{1: 5, 2: "test:box", 3: 1}},
-                    {{1: 6, 2: "test:lamp", 3: {up}, 6: {{28: {level}}}}}
+                    {{1: 6, 2: "test:bell", 3: {up}, 6: {{28: {level}}}}}
                 ], 4: [
                     {{1: 10, 2: "souls:body-of", 3: [3, 100], 4: 0, 5: "everyone"}},
                     {{1: 11, 2: "souls:body-of", 3: [4, 101], 4: 0, 5: "everyone"}},
@@ -3689,7 +3689,7 @@ mod tests {
             assert_eq!(
                 asked(other, "pass", level, true, true).expect_err("out of sight"),
                 no_tie,
-                "a lamp out of sight at {level} is no tie"
+                "a bell out of sight at {level} is no tie"
             );
         }
         for (by, in_the_box) in [(owner, true), (other, false)] {
