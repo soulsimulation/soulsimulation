@@ -353,13 +353,14 @@ processor time from every other world for as long as it looped, so its next laun
 
 ## Words that do not read (`text-corrupt`)
 
-A world keeps its words in `log.text/text`, and the list of the hidden and the erased ones in `log.text/removed`. When
-one of the two is damaged, a start that cannot read it ends, exit 1. The unit tries again for ever (`restart-loop`), and
-no try can succeed: the file stays as it is. The last line of each try in `journalctl -u worldd@<world>` names the file
-and the byte: `worldd serve: the text store: text-corrupt: text: the record at byte 8421 does not check`, or `... is
-damaged, and a whole one follows at byte 8533`; `removed:` in the place of `text:` for the list.
+A world keeps its words in `log.text/text`, and the list of the hidden and the erased ones in `log.text/removed`. Up to
+and including 0.197, a start that finds one of the two damaged ends, exit 1. The unit tries again for ever
+(`restart-loop`), and no try can succeed: the file stays as it is. The last line of each try in
+`journalctl -u worldd@<world>` names the file and the byte: `worldd serve: the text store: text-corrupt: text: the
+record at byte 8421 does not check`; `removed:` in the place of `text:` for the list. A later release starts such a
+world and mends its files by itself ([restore-stores.md](restore-stores.md), #9986).
 
-As root on its machine, from a checkout of the running release:
+As root on its machine, from a checkout of `main` in which `cargo build --release -p ops` has run:
 
 ```sh
 bash v2/tools/ops/world-words.sh <world>
@@ -368,9 +369,7 @@ bash v2/tools/ops/world-words.sh <world>
 Both files only grow and each record keeps its place, so the backup's copy is an earlier beginning of the same file. The
 command stops the world, reads that copy from the bucket, puts after it what the world's own file has beyond the copy's
 end, and starts the world. It writes nothing to the bucket, and says what is lost and where the damaged file is kept. It
-reads the world's whole log on the way, so an old world takes minutes and, meanwhile, the room of its log. A release up
-to and including 0.197 has neither this script nor `ops` on the machine: take the script from a later checkout, build
-`ops` at the running release's commit (`cargo build --release -p ops`) and name it with `--ops`.
+reads the world's whole log on the way, so an old world takes minutes and, meanwhile, the room of its log.
 
 - **What is lost:** nothing, when the damaged byte lies within the copy. Past its end, the words from the damaged one
   on: they were said after the last copy, which is at most 270 s old while `backup` in `health.json` says `current`.

@@ -1,22 +1,23 @@
 #!/usr/bin/env bash
-# Brings back a world whose start ends with `text-corrupt`: the file of its words (`log.text/text`), or the list of the
-# hidden and erased ones (`log.text/removed`), is damaged. Both files only grow and a record keeps its place, so the
-# backup's copy is an earlier beginning of the same file: the whole file is that copy, and after it what the world's own
-# file has beyond the copy's end. The damaged file is kept. Runbook: v2/docs/runbook/world-restarting.md ("Words that
-# do not read"), which says what is lost.
+# Brings back a world of release 0.197 or before whose start ends with `text-corrupt`: the file of its words
+# (`log.text/text`), or the list of the hidden and erased ones (`log.text/removed`), is damaged. A later release mends
+# such files by itself (#9986). Both files only grow and a record keeps its place, so the backup's copy is an earlier
+# beginning of the same file: the whole file is that copy, and after it what the world's own file has beyond the copy's
+# end. The damaged file is kept. Runbook: v2/docs/runbook/world-restarting.md ("Words that do not read"), which says
+# what is lost.
 #
+#   cargo build --release -p ops        (in v2)
 #   bash v2/tools/ops/world-words.sh <world> [--no-copy] [--ops <path>]
 #
 # As root on the world's machine. It takes the file and the byte from the world's journal, stops the world, reads the
 # copy from the bucket (`ops world-restore` into a new folder; the bucket is only read), joins the two and starts it.
 #   --no-copy   the copy does not read either: the words from the damaged one on are left out. Never for the list.
-#   --ops       the running release's `ops`; default the one its bundle staged, else this checkout's
-#               v2/target/release/ops (`cargo build --release -p ops`; 0.197 and before stage none).
+#   --ops       another `ops` than this checkout's v2/target/release/ops
 . "$(dirname "$0")/world-lib.sh"
 world_arg "${1:-}" "mend its damaged file of words from the backup, and start it"
 shift
 die() { echo "world-words: $*" >&2; exit 1; }
-COPY=1 OPS=''
+COPY=1 OPS=$HERE/../../target/release/ops
 while [ $# -gt 0 ]; do
   case "$1" in
     --no-copy) COPY=''; shift ;;
@@ -37,12 +38,7 @@ FILE=${BASH_REMATCH[1]} BYTE=${BASH_REMATCH[3]}
 echo "damaged: log.text/$FILE at byte $BYTE of $(stat -c %s "$AT/log.text/$FILE")"
 AGAIN="words that were erased or hidden would be read again"
 [ -n "$COPY" ] || [ "$FILE" = text ] || die "never without a copy for the list: $AGAIN"
-if [ -n "$COPY" ] && [ -z "$OPS" ]; then
-  for OPS in "${WORLDS_ROOT%/worlds}/releases/$(git -c safe.directory='*' -C "$HERE" rev-parse HEAD)/bin/ops" "$HERE/../../target/release/ops"; do
-    [ ! -x "$OPS" ] || break
-  done
-fi
-[ -z "$COPY" ] || [ -x "$OPS" ] || die "no ops program: --ops <the running release's>"
+[ -z "$COPY" ] || [ -x "$OPS" ] || die "no ops program here: cargo build --release -p ops, or --ops <path>"
 
 # Root's alone, for it holds people's words; beside the worlds, so the last step is a rename.
 MEND=$(mktemp -d "${WORLDS_ROOT%/worlds}/words-mend.XXXXXX")
