@@ -439,7 +439,11 @@ impl Engine {
         use sim::activity::Tested;
         let unnamed =
             wait("the way back is blocked. Clear the path and check the carriers' footing");
-        let told = self.wait_told(tree, a, &unnamed, why.tested);
+        let told = Told {
+            refusal: unnamed,
+            tested: why.tested,
+            somebody: false,
+        };
         match told.tested {
             Some(
                 Tested::Body(id)
