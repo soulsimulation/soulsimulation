@@ -2523,6 +2523,8 @@ enum CheckJob {
     /// B12b: the same checked edit back, an affected body having walked out of its prepared triangle; placed again
     /// on its kept surfaces as the bodies stand now, nothing else prepared again.
     Reprepare(Box<(Id, Checked, Vec<sim::controller::BuildBasis>)>),
+    /// The same for an owed map (#9369): its bodies only walked on.
+    PlaceOwed(Box<(owed_map::Back, Vec<sim::controller::BuildBasis>)>),
     /// B12b: kept surfaces the clock is done with, dropped here rather than on the clock.
     Release(Vec<sim::walk::town::RebindSurfaces>),
     /// #7688: the world's places after an edit or its undo, and the things it touched: the place classes judged again.
@@ -10099,6 +10101,7 @@ impl Clock {
         // tell of. Asked first, so what is kept of a run nobody waits for (one the world started) goes with it.
         let told = self.forms.tellable(self.replica.tree(), id);
         let told = told.filter(|_| how == "done");
+        let given = self.forms.given_seat(self.replica.tree(), id);
         let Some(o) = self.open.get(&id) else { return };
         let (actor, sequence, body) = (o.actor, o.sequence, o.body);
         let noted = match &why {
@@ -10108,7 +10111,8 @@ impl Clock {
         // #5063: a done act whose move was made from afar says so on its end (field 8), which its receipt names.
         self.words_next = why.clone().filter(|_| how == "done");
         if how == "done" && self.words_next.is_none() {
-            self.words_next = self.chosen.remove(&id);
+            // #9767: the seat it was given of several equally near, when the act's own thing was named.
+            self.words_next = self.chosen.remove(&id).or(given);
         }
         self.act_next = told;
         self.note(id, FORM_ENDED, Some(&noted), now);
@@ -14602,6 +14606,14 @@ fn edit_checker(
                         }
                         continue;
                     }
+                    Ok(CheckJob::PlaceOwed(job)) => {
+                        let (back, bases) = *job;
+                        let back = back.place_again(&bases);
+                        if events.send(Event::Owed(Box::new(back))).is_err() {
+                            break;
+                        }
+                        continue;
+                    }
                     next => next,
                 };
                 // Each edit committed since, on the town; a copy that holds them all, for a town built whole.
@@ -15057,7 +15069,10 @@ fn edit_checker(
                         }
                         continue;
                     }
-                    CheckJob::Reprepare(_) | CheckJob::Release(_) | CheckJob::PlaceClasses(_) => {
+                    CheckJob::Reprepare(_)
+                    | CheckJob::PlaceOwed(_)
+                    | CheckJob::Release(_)
+                    | CheckJob::PlaceClasses(_) => {
                         continue;
                     }
                     CheckJob::Wear(request) => {
