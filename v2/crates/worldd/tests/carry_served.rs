@@ -2478,3 +2478,5 @@ mod standing;
 mod floors;
 #[path = "carry_served/place_taken.rs"]
 mod place_taken;
+#[path = "carry_served/door.rs"]
+mod door;
