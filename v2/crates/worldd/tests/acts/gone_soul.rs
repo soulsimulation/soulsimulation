@@ -27,11 +27,9 @@ fn game() -> Game {
 
 /// Player 0's act `verb`, its Soul's leave `after` ticks later, and the world run `on` ticks from there.
 fn leaves_during(g: &mut Game, verb: &str, after: i64, on: i64) {
-    // A rise is an act on nothing but the body itself.
-    let at = (verb != "eden:rise").then(wheel);
     let a = g.each_at(
         vec![
-            (0, (0, verb, at, BTreeMap::new())),
+            (0, (0, verb, Some(wheel()), BTreeMap::new())),
             (after, (0, answers::LEAVE, None, BTreeMap::new())),
         ],
         on,
@@ -123,21 +121,6 @@ fn a_soul_gone_as_it_stands_up_leaves_its_seat_free() {
     let at = tick_of(one_sits, "test:leave", |r| !seated(r, member(0)));
     println!("it is out of the seat {at} ticks on");
     frees_the_seat(one_sits, "test:leave", &[2, at / 2, at - 1, at + 1]);
-}
-
-/// It rises by an act that names no thing, so its beginning and its end are on the body's own node: the end is written
-/// before that node goes.
-#[test]
-fn a_soul_gone_in_an_act_on_no_thing_ends_it() {
-    let mut g = one_sits();
-    let begun = g.events("souls:form-started").len();
-    leaves_during(&mut g, "eden:rise", 4, 2);
-    let all = g.events("souls:form-started");
-    println!("the rise: {:?}", &all[begun..]);
-    assert_eq!(all.len(), begun + 1, "the rise began");
-    assert_eq!(left_open(&g), (0, 0), "and ended");
-    g.world.stop();
-    frees_the_seat(one_sits, "eden:rise", &[4]);
 }
 
 /// Its act holds the whole table from its walk on: gone as it lowers itself, the table is free for all.

@@ -8053,7 +8053,7 @@ impl Acts {
 
     /// `body` goes out of the world for good at world time `now`: whatever it is in the middle of ends now, with all it
     /// holds of any thing and the act that waits behind it ([`Forms::gone`]). Called while the body is still the
-    /// controller's, before its node is removed: what is returned is written on that node first.
+    /// controller's, before its node is removed: what is returned is written first.
     pub fn gone(
         &mut self,
         tree: &Tree,

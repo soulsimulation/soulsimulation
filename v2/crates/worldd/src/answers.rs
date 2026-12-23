@@ -7465,13 +7465,15 @@ impl Clock {
             let clock = self.opened(now);
             held = self.held(body, clock);
             // A form's run on the body is ended first, while the body is still the controller's: at once, not when the
-            // step it is in ends, for its links go with the body. An ending on the body itself is written here, while
-            // it is there to write on.
+            // step it is in ends, for its links go with the body. Its end is written here, before the body goes, as
+            // everything this leave writes is.
             let ended = self
                 .forms
                 .gone(self.replica.tree(), self.bodies.as_mut(), body, now);
-            if !ended.is_empty() {
-                self.write_own(ended, "the end of what a Soul that leaves was in");
+            if !ended.is_empty()
+                && let Err(r) = self.commit_free(ended)
+            {
+                eprintln!("worldd: the end of a leaving Soul's act was not written: {r}");
             }
             // And every activity it is in, as a leave (0.135 A2): its partners are not left holding with a ghost.
             if let (Some(e), Some(b)) = (self.engine.as_mut(), self.bodies.as_mut()) {

@@ -1848,15 +1848,15 @@ impl Forms {
     /// act ([`Forms::leave`]) waits for the step it is in to end, with its thing and its seat held till then, and that
     /// ending's unlink is refused once the body and its links are gone.
     ///
-    /// Returned: what the ending writes on `node` itself, which the caller writes before it removes the node, or drops
-    /// when it is removed already.
+    /// Returned: what the ending of a run on `node` as a body writes, for the caller to write before it removes the
+    /// node, with its own part of the leave. The endings of others' runs are in [`Forms::out`], as ever.
     pub fn gone<G: Geometry, R: Reach>(
         &mut self,
         w: &mut World<'_, G, R>,
         node: Id,
         now: Micros,
     ) -> Vec<Effect> {
-        let mut on_it = Vec::new();
+        let mut its = Vec::new();
         if let Some(p) = self.waiting.remove(&node) {
             self.ended.push(Ended {
                 run: p.run,
@@ -1898,14 +1898,10 @@ impl Forms {
             let written = self.out.len();
             self.finish(w, run, name(how), now);
             if how == "body-gone" {
-                let ending = self.out.split_off(written);
-                let (its, others): (Vec<_>, Vec<_>) =
-                    ending.into_iter().partition(|e| e.envelope.node == node);
-                on_it.extend(its);
-                self.out.extend(others);
+                its.extend(self.out.split_off(written));
             }
         }
-        on_it
+        its
     }
 
     /// Writes the entry that ends run `o`: its reservation removed (when its link still stands) and its ending named,
