@@ -30,6 +30,9 @@ const WORTH_NAMING: u64 = 1_000_000;
 /// One set-down under way or over: the crew, the load, and when it began and ended, µs of the steady clock.
 type Spell = (Id, Id, u64, Option<u64>);
 
+/// The end of a set-down that panicked.
+const PANICKED: u64 = u64::MAX;
+
 /// The loads the clock has begun to set down in the tick under way.
 #[derive(Debug, Default)]
 pub struct Work(Mutex<Vec<Spell>>);
@@ -39,8 +42,14 @@ pub struct On(Arc<Work>, usize);
 
 impl Drop for On {
     fn drop(&mut self) {
+        // A panic ends the clock on this load: it stays under way, and is the one named.
+        let to = if std::thread::panicking() {
+            PANICKED
+        } else {
+            steady_us()
+        };
         if let Some(s) = self.0.spells().get_mut(self.1) {
-            s.3 = Some(steady_us());
+            s.3 = Some(to);
         }
     }
 }
@@ -66,7 +75,7 @@ impl Work {
         on
     }
 
-    /// The crew and load the tick under way has spent longest on, at `now`, µs.
+    /// The crew and load the tick under way panicked on, or has spent longest on, at `now`, µs.
     fn longest(&self, now: u64) -> Option<(Id, Id)> {
         self.spells()
             .iter()
@@ -180,7 +189,7 @@ pub fn read(dir: &Path) -> Option<Note> {
         return None;
     };
     eprintln!(
-        "worldd: the run before ended itself: a tick passed the watchdog's limit while {} was being set down for {}",
+        "worldd: the run before ended itself while {} was being set down for {}",
         show(note.load),
         show(note.crew)
     );
@@ -329,6 +338,15 @@ mod tests {
         ]));
         assert_eq!(w.longest(1_700_000), Some((id(3), id(4))));
         assert_eq!(w.longest(9_000_000), Some((id(5), id(6))));
+        w.tick();
+        let w = Arc::new(w);
+        let hung = w.clone();
+        let _ = std::thread::spawn(move || {
+            let _on = hung.on(id(3), id(4));
+            panic!("the set-down panics");
+        })
+        .join();
+        assert_eq!(w.longest(steady_us()), Some((id(3), id(4))));
         w.tick();
         w.spells().push((id(1), id(2), 0, Some(10)));
         assert_eq!(
