@@ -350,9 +350,11 @@ test('#9769 a backup whose thread hangs or has ended is told after 15 min, whate
   says('current', 901);
   assert.equal(await m.go(), 1);
   assert.match(m.sent[0], /- backup of world 00aa1-01-0 on a: backup: its backup has stopped looking at its stores, for 15 min$/);
-  // Started again: its first look is under way.
-  says('starting', 300);
-  assert.equal(await m.go(), 1);
+  // Started again: its first look is under way, and until it has ended nothing has been seen well.
+  for (const age of [2, 20, 300]) {
+    says('starting', age);
+    assert.equal(await m.go(), 1, `starting, ${age} s`);
+  }
   says('current', 0);
   assert.equal(await m.go(), 2);
   assert.match(m.sent[1], /^Souls recovered:\n- backup of world 00aa1-01-0 on a /);
@@ -546,9 +548,20 @@ test("#9769 the public issue says only that a world's saved copies need a look; 
   [mine, anyones] = await go();
   assert.match(mine[0], /- backup settings on a: backup: the setting of the bucket is gone, so nothing of 5 of 5 worlds is copied off the machine any more/);
   assert.match(anyones[0], /\n- unlisted-2 on a: stalled/);
-  assert.match(anyones[0], /\n- the worlds on a: their saved copies need a look, since 2026-12-08 \d\d:\d\d UTC$/);
+  assert.match(anyones[0], /\n- half or more of the worlds on a: their saved copies need a look, since 2026-12-08 \d\d:\d\d UTC$/);
   for (let i = 1; i <= 5; i++) a.set(W(i), { ...WELL, stalled: false });
-  assert.match((await go())[1][0], /\n- the worlds on a: their saved copies are in order again/);
+  assert.match((await go())[1][0], /\n- half or more of the worlds on a: their saved copies are in order again/);
+  // One told by itself, then the machine with it among them: the end of its own is not the end of all.
+  a.set(W(2), { archive: { state: 'behind', behind_s: 1000 } });
+  assert.match((await go())[1][0], /\n- unlisted-1 on a: its saved copies need a look, since /);
+  for (let i = 1; i <= 4; i++) a.set(W(i), { ...(i === 2 && { archive: { state: 'behind', behind_s: 1000 } }), backup: { state: 'claim-taken' } });
+  assert.match((await go())[1][0], /\n- half or more of the worlds on a: their saved copies need a look, since /);
+  a.set(W(2), { ...WELL, backup: { state: 'claim-taken' } });
+  [mine, anyones] = await go();
+  assert.match(mine[0], /^Souls recovered:\n- backup of world |^Souls recovered:\n- archive of world /);
+  assert.deepEqual([mine.length, anyones], [1, []]);
+  for (let i = 1; i <= 4; i++) a.set(W(i), WELL);
+  assert.deepEqual((await go())[1], ['Souls recovered:\n- half or more of the worlds on a: their saved copies are in order again']);
   for (const text of open) assert.doesNotMatch(text, /backup|claim|archive|history|bucket|store|process|behind|setting|quiet-garden|00aa/);
   assert.deepEqual(states.map((s) => s.checks), [{}, {}]);
 });
@@ -562,6 +575,7 @@ test('#9769 the state between runs has no names of the checks of saved copies, a
   assert.doesNotMatch(text, names);
   assert.deepEqual(Object.keys(kept.checks), [`world ${W(1)} on a`], 'every other check as ever');
   assert.deepEqual([kept.last.sent.length, kept.last.sent[0].split('\n').length], [1, 2]);
+  assert.deepEqual(sealState({ ...m.state(), last: { ...m.state().last, sent: ['Souls recovered:\n- backups on a (down)', 'test'] } }, key).last.sent, ['test']);
   // Its length does not tell either.
   assert.equal(kept.sealed.length, sealState({ ...m.state(), checks: {}, behind: undefined, buckets: undefined }, key).sealed.length);
   assert.notEqual(kept.sealed, sealState(m.state(), key).sealed);
