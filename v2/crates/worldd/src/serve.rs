@@ -5554,6 +5554,8 @@ fn serve(args: &[String]) -> R<()> {
                         Ok(true)
                     })?;
                     writer.flush()?;
+                    // #9486: the log as this start found it is read: a stream begun anew begins past here.
+                    writer.caught_up();
                     Ok(writer)
                 };
                 // R12: a refused recovery (the store out of reach or refusing, as a read past its cap did on 23 Nov)
@@ -5561,14 +5563,54 @@ fn serve(args: &[String]) -> R<()> {
                 // degraded: no public pointer, so no viewers; `health.json` names the fault; tried again with back-off
                 // until the store answers. Records wait in `stream_rx` meanwhile, and past its window in the log.
                 measures::STREAM.recovering();
+                // #9486: a stream begun anew, now or before, is said in `health.json` while its record is kept.
+                let spool = view_out::backup_beside(&views_dir);
+                if let Some(a) = view_out::Anew::read(&spool) {
+                    measures::STREAM_ANEW.set_json(a.json());
+                }
                 let mut tries = 0u64;
+                // The last refusal, and whether this start has already set a stream aside or been told not to.
+                let (mut last, mut anew) = (None::<String>, false);
                 let mut writer = loop {
                     match recover() {
                         Ok(w) => break w,
                         Err(e) => {
+                            // #9486: a chain the build cannot continue, refused twice running with the same words (no
+                            // later try reads it, and a restart finds it again), is set aside whole and the stream
+                            // begins anew from the log: the world is not left without viewers for ever. Once a start.
+                            let unread = view_out::cannot_continue(&e);
+                            let fault = refusal(e);
+                            if unread && !anew && last.as_deref() == Some(fault.as_str()) {
+                                anew = true;
+                                let pointer = views_dir
+                                    .join(stream::dir(&stream_header, &key))
+                                    .join(stream::POINTER);
+                                match view_out::set_aside(
+                                    &spool,
+                                    &pointer,
+                                    &stream_header,
+                                    &stream_store,
+                                    &fault,
+                                    answers::now() / 1000,
+                                ) {
+                                    Ok(a) => {
+                                        measures::STREAM_ANEW.set_json(a.json());
+                                        eprintln!(
+                                            "worldd: the public stream is set aside and begins anew (time {}): {fault}; the refused chain is kept whole in {}",
+                                            a.n,
+                                            a.aside(&spool).file_name().unwrap_or_default().to_string_lossy()
+                                        );
+                                        continue;
+                                    }
+                                    Err(kept) => eprintln!(
+                                        "worldd: the public stream is not set aside: {}",
+                                        refusal(kept)
+                                    ),
+                                }
+                            }
+                            last = Some(fault.clone());
                             tries += 1;
                             let wait = STREAM_RETRY_MS[(tries as usize - 1).min(STREAM_RETRY_MS.len() - 1)];
-                            let fault = refusal(e);
                             // Degraded before the pointer goes: the main thread's check of it reads both.
                             measures::STREAM.degraded(&fault, tries, wait);
                             let _ = std::fs::remove_file(views_dir.join("world.json"));
