@@ -189,7 +189,11 @@ impl Yard {
             Some(&d.join("entries")),
         );
         let socket = d.join("s");
-        let s = serve_clocked(&w, &socket);
+        // TRIAL: on the wall clock when 0.196 serves it, as it is stopped and started again.
+        let s = match d.join("old-serve").exists() {
+            true => serve_with(&w, &socket, None),
+            false => serve_clocked(&w, &socket),
+        };
         s.line("listening ", 120);
         let nodes = served_nodes(&d, &facts);
         let hands = w.souls.iter().map(|s| Hand::new(&socket, &w, *s)).collect();
@@ -1653,3 +1657,60 @@ mod ground_put;
 
 #[path = "lowering.rs"]
 mod lowering;
+
+/// TRIAL: three carry a sheet as the world is moved from 0.196: it is set down, and the three take it again.
+#[test]
+fn trial_three_hold_a_sheet_across_the_move() {
+    let mut y = Yard::serve("deckthree", 6);
+    let sheet = y.id("plywood-sheet");
+    y.walk(
+        &[
+            (1, (5_000 - 1_264, 0)),
+            (2, (5_000 + 1_264, 0)),
+            (3, (4_700, -960)),
+        ],
+        "three about the sheet",
+    );
+    let c = y.crew(1, &[2, 3]);
+    y.ok(1, "part:take", c, Yard::part(sheet), "three take the sheet");
+    y.walk(
+        &[
+            (1, (5_000 - 1_264, 1_000)),
+            (2, (5_000 + 1_264, 1_000)),
+            (3, (4_700, 40)),
+        ],
+        "the sheet carried 1 m north",
+    );
+    assert_eq!(where_is(&y.w, sheet).0, Some(c), "carried");
+    let holds = |w: &Seeded| {
+        let (copy, _) = served_copy(w);
+        worldd::engine::holds_on(copy.tree(), c)
+    };
+    println!("HELD ON 0.196: {:?}", holds(&y.w));
+    trial_move(&y.w, &mut y._s, &mut y.hands, false);
+    for _ in 0..12 {
+        pass(&y.w, Duration::from_secs(1));
+        println!("AFTER: {:?}", where_is(&y.w, sheet));
+    }
+    println!("HELD AFTER: {:?}", holds(&y.w));
+    let (parent, _, at) = where_is(&y.w, sheet);
+    assert_eq!((parent, at.y), (Some(y.w.ground), 0), "lies on the ground");
+    let (dx, dz) = (at.x / 1000 - y.x, at.z / 1000 - y.z);
+    let got = y.act(1, "part:take", c, Yard::part(sheet), "taken as they stand");
+    if got.kind != 1 {
+        y.walk(
+            &[
+                (1, (dx - 1_264, dz)),
+                (2, (dx + 1_264, dz)),
+                (3, (dx - 500, dz - 960)),
+            ],
+            "to the sheet's places",
+        );
+        y.ok(1, "part:take", c, Yard::part(sheet), "taken again");
+    }
+    println!("HELD AGAIN: {:?}", holds(&y.w));
+    assert_eq!(where_is(&y.w, sheet).0, Some(c), "carried again");
+    let p = y.ground_at(dx, dz);
+    y.ok(1, "part:put", c, p, "laid down");
+    assert_eq!(where_is(&y.w, sheet).0, Some(y.w.ground));
+}

@@ -2092,6 +2092,43 @@ impl Kinds {
         (holds.try_into().expect("two frame crews"), crew.unwrap())
     }
 
+    /// TRIAL: how the standing rack stands: each part's parent, slot, place and turn, what it is joined to, and what the
+    /// bay keeps on what, as published and as worked out anew.
+    fn stands(&self) -> String {
+        let (copy, _) = served_copy(&self.w);
+        let t = copy.tree();
+        let mut out = String::new();
+        let mut parts = self.frames().to_vec();
+        parts.extend(KBEAM.map(|(slot, _, _)| self.beam(slot)));
+        for p in parts {
+            let n = t.node(t.handle(p).unwrap()).unwrap();
+            let mut on: Vec<String> = t
+                .links_at(p)
+                .iter()
+                .filter_map(|e| t.link(e.link))
+                .map(|(_, ends, _, _)| format!("{ends:?}"))
+                .collect();
+            on.sort();
+            let line = format!(
+                "{} in {:?} at {:?}: {on:?}\n",
+                show(p),
+                n.parent(),
+                n.place()
+            );
+            println!("STANDS {line}");
+            out += &line;
+        }
+        let structure =
+            sim::structure::Structure::from_entries(&json::Value::Obj(seeded_entries(&self.w)));
+        let bay = t.node(t.handle(self.bay()).unwrap()).unwrap();
+        let live = structure.keeps(t, self.bay()).unwrap();
+        out += &format!(
+            "{:?} {live:?}",
+            bay.fields().get(&sim::structure::F_KEEPS)
+        );
+        out
+    }
+
     /// Build the same frame, let its holders go, then seat the 2x4s across the two 1.8 m beams.
     fn build(&mut self) {
         let (holds, c) = self.brace_frames();
@@ -2101,6 +2138,9 @@ impl Kinds {
         }
         self.leave(0, c);
         self.leave(5, c);
+        let was = self.stands();
+        trial_move(&self.w, &mut self._s, &mut self.hands, false);
+        assert_eq!(self.stands(), was, "TRIAL: the rack stands as it did");
         // #7101: the frames' posts are on the walk map from the start, so their holders stand clear of them, within a
         // body of where the 2x4s' ends are carried from (j1 and j5 lie by the frames): they step out of the way first.
         self.walk(
