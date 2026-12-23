@@ -29,5 +29,5 @@ jobs:
         run: |
           set -u
           cd v2
-          cargo test -p worldd --test eden --locked i9525 -- --ignored --nocapture 2>&1 | grep -E "I9525|refused|test result|panicked|error|hide_in|open:|step_out" | tail -80
+          cargo test -p worldd --test eden --locked i9525 -- --ignored --nocapture 2>&1 | grep -E "I9525|test result|panicked|error\[" | tail -40
           test "${PIPESTATUS[0]}" = 0
