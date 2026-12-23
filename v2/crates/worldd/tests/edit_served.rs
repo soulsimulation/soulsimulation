@@ -4300,6 +4300,8 @@ mod slow_edit;
 
 #[path = "edit_served/held_unstuck.rs"]
 mod held_unstuck;
+#[path = "edit_served/last_way_shut.rs"]
+mod last_way_shut;
 #[path = "edit_served/teardown.rs"]
 mod teardown;
 
@@ -4345,6 +4347,8 @@ mod member_unloaded;
 mod member_variants;
 #[path = "edit_served/member_wait.rs"]
 mod member_wait;
+#[path = "edit_served/panel_stage.rs"]
+mod panel_stage;
 #[path = "edit_served/put_off_surface.rs"]
 mod put_off_surface;
 #[path = "edit_served/reopened.rs"]

@@ -28,10 +28,11 @@
 //! **What nothing holds** is listed beside it ([`own_ways`], #9127). A thing's own boxes are read with its floors, so a
 //! thing none of whose floors can be stood on has its crossings held against everything but itself, and one that leads
 //! through the thing stays open without a word: the step from the ladder on a wall's face to the floor beside it, where
-//! the wall goes on up.
+//! the wall goes on up. A thing with a floor holds its flight onto another thing's floor against itself only as far as
+//! the flight's top, not on the piece from there onto that floor ([`super::floor_joins`]).
 
 use super::{Building, End, Kind, Link, Open, about, swept};
-use crate::ground::scene::solids_under;
+use crate::ground::scene::{Scene, solids_under};
 use crate::ground::sizes::too_narrow;
 use crate::ground::{Patch, SQUARE};
 use replica::ids::Id;
@@ -43,8 +44,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The name of a crossing with no room that is offered all the same, as a floor's last way.
 pub const KEPT: &str = "link-no-room-kept";
 
-/// The name of a crossing that leads through its own thing's boxes, which nothing holds it against: the thing has no
-/// floor to stand on.
+/// The name of a crossing that leads through its own thing's boxes, which nothing holds it against there: the thing has
+/// no floor to stand on, or the crossing is joined to another thing's floor.
 pub const UNHELD: &str = "link-through-own";
 
 /// How far a doorway's or a step's end may lie off a piece and still be on it, mm: what the route map allows
@@ -265,20 +266,29 @@ fn way(name: &'static str, b: &Building, l: &Link, reaches: i64) -> KeptWay {
     }
 }
 
-/// The open crossings of those of `buildings` with no floor to stand on that lead through the thing's own boxes, in the
-/// buildings' order; none where the room check is not asked for. A thing's boxes are read here alone, for this list.
+/// The open crossings that lead through their own thing's boxes where nothing holds them against those, in the
+/// buildings' order: every one of a thing with no floor to stand on, and of the others the ones joined to another
+/// thing's floor. None where the room check is not asked for. A thing's boxes are read here alone, for this list, as
+/// its floors read them (without the leaves of its doors).
 pub fn own_ways(tree: &Tree, buildings: &[Building]) -> Result<Vec<KeptWay>, String> {
     let mut out = Vec::new();
-    for b in buildings.iter().filter(|b| b.floors.is_empty()) {
+    for b in buildings {
         let (Some(room), Some(th)) = (&b.room, tree.handle(b.thing)) else {
             continue;
         };
+        let floor = b.floors.keys().next();
+        let unheld = |l: &Link| floor.is_none() || b.loose.iter().any(|s| s.link == l.id);
         let open = |l: &&Link| about::walked(l.kind) && l.blocked.is_none() && l.kept.is_none();
-        let mut open = b.links.iter().filter(open).peekable();
+        let mut open = (b.links.iter().filter(open))
+            .filter(|l| unheld(l))
+            .peekable();
         if open.peek().is_none() {
             continue;
         }
-        let own = solids_under(tree, th, th)?;
+        let own = match floor {
+            Some(&f) => Scene::of(tree, f)?.solids,
+            None => solids_under(tree, th, th)?,
+        };
         out.extend(open.filter_map(|l| {
             let reaches = swept::no_room(&l.line, &own, room.radius)?;
             Some(way(UNHELD, b, l, reaches))
