@@ -44,7 +44,8 @@
 //!    shipped gets `--from`'s as before, and a fork's is then checked the same way: a template a release changed
 //!    since the world was made is refused (`restore-support-mismatch`), as is a fork with no `facts.json` of its own
 //!    in the bucket (`restore-no-facts`), never restored to a folder its start refuses. `--from-only` leaves the
-//!    bucket's support where it is and takes `--from`'s: the operator's own choice of support.
+//!    bucket's support where it is and takes `--from`'s: the operator's own choice of support. For a world that is not
+//!    a fork a given `--from` is always taken so, as before.
 //!
 //! It claims nothing. **Who claims is decided by how the folder is started:** `worldd serve` with no store runs a drill
 //! copy that claims and ships nothing; with the store it takes the next epoch as any restart does
@@ -238,6 +239,9 @@ fn restore(args: &[String]) -> R<()> {
             got.is_some() && support_world(&to, instance)?
         }
     };
+    // A world that is not a fork (an imported one) is restored as before: a support that is given is the one used.
+    // Its start checks no `boot`, so nothing here could tell a copy from the bucket from the one the operator means.
+    let from_only = from_only || (from.is_some() && !fork);
     let store = ReadOnly(Generation::new(
         Bucket::from_spec(&spec)?.for_world(),
         world,

@@ -192,6 +192,21 @@ test('a world made from pond-village before a release comes back from its backup
     console.log(`its start: ${up3.ok ? 'listening' : `refused\n${up3.said}`}`);
     assert.ok(up3.ok, `it starts; it said:\n${up3.said}`);
     assert.deepEqual(support(bySupport.to), own, 'the same bytes');
+    // A support given by hand is the one used, also when the bucket holds the world's own.
+    const forced = restore(d, 'forced', instance, before, store, env, given);
+    console.log(`and --support given while the bucket holds the world's own: exit ${forced.r.status}\n${forced.r.stdout}${forced.r.stderr}`);
+    assert.equal(forced.r.status, 0);
+    assert.match(forced.r.stdout, /^support: .*\bboot\b/m);
+    assert.doesNotMatch(forced.r.stdout, /^(store support|support: the world's own)/m);
+    // No facts of the world's own in the bucket: nothing says which template it was made from, so no guess.
+    const noFacts = join(d, 'backup-no-facts');
+    cpSync(bare, noFacts, { recursive: true });
+    for (const f of files(noFacts).filter((f) => /\/facts[^/]*$/.test(f))) rmSync(join(noFacts, f));
+    const guess = restore(d, 'no-facts', instance, before, store, { ...env, SOULS_BACKUP_URL: `folder:${noFacts}` });
+    console.log(`and with no facts of its own in the bucket, the right template: exit ${guess.r.status}\n${guess.r.stderr}`);
+    assert.equal(guess.r.status, 2);
+    assert.match(guess.r.stderr, /restore-no-facts/);
+    assert.deepEqual(guess.left, [], 'nothing is left');
   } finally {
     rmSync(d, { recursive: true, force: true });
   }
