@@ -79,8 +79,11 @@ export function loadOf(records:RecordedCarry,body:string,at:number,live:Recorded
 }
 /** The same of a past moment, by the page's entity id and the past's own record of the holds; null where it has none. */
 export function pastLoad(past:{carry(at:number):{parts:CarriedParts;bodies:ReadonlyMap<string,string>}|null}|null,entity:string,at:number):Load|null{
- const w=past?.carry(at);if(w)for(const body of w.parts.recorded.loadsAt(at).keys())if(w.bodies.get(body)===entity)return loadOf(w.parts.recorded,body,at);
- return null;
+ const w=past?.carry(at),held=w?.parts.recorded.loadsAt(at);if(!w||!held?.size)return null;
+ let of=heldAs.get(held);if(!of)heldAs.set(held,of=new Map([...held.keys()].map(b=>[w.bodies.get(b),b])));
+ const body=of.get(entity);return body?loadOf(w.parts.recorded,body,at):null;
 }
+/** Those with a load at a moment by their entity ids, made once with the answer of `loadsAt` it is read from. */
+const heldAs=new WeakMap<object,Map<string|undefined,string>>();
 
 export function carryOwnerBetween(entity:string,fromSeconds:number,toSeconds:number,byBody:ReadonlyMap<string,string>,source:CarriedParts|null=current){if(!source)return false;for(const[body,id]of byBody)if(id===entity)return source.recorded.ownedBetween(body,Math.round(fromSeconds*1e6),Math.round(toSeconds*1e6));return false;}
