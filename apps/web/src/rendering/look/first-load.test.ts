@@ -1,0 +1,56 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as THREE from 'three';
+import { LookSwitch } from './first-load.ts';
+
+/** A view's switch, and how often it asked for the look's code. */
+function view(search: string, load: () => Promise<typeof import('./runtime.ts')> = () => import('./runtime.ts'), available = true) {
+  const asked = { times: 0 }, scene = new THREE.Scene(), drawn = { opaque: [], transmissive: [], transparent: [] };
+  const renderer = { renderLists: { get: () => drawn } } as unknown as THREE.WebGLRenderer;
+  const look = new LookSwitch({ worldId: 'w', tier: 'full', search, renderer, scene, available }, () => { asked.times++; return load(); });
+  return { look, scene, asked };
+}
+
+void test('with the look off its code is never asked for; a page that wants it asks at once, and the first link waits for it', async () => {
+  const off = view(''), flat = view('?look=next', undefined, false);
+  await off.look.scan(off.scene); off.look.dispose(); await flat.look.scan(flat.scene);
+  assert.deepEqual([off.asked.times, off.look.look, flat.asked.times], [0, null, 0]);
+  const on = view('?look=next');
+  assert.deepEqual([on.asked.times, on.look.look], [1, null]);
+  await on.look.scan(on.scene);
+  assert.equal(on.look.probe().on, true); on.look.dispose();
+});
+
+void test('code that fails or hangs never holds the page: it is said once, and what comes late still starts', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const failed = view('?look=next', () => Promise.reject(Error('gone')));
+  await failed.look.scan(failed.scene); await failed.look.probe().set(true); await failed.look.scan(failed.scene);
+  assert.deepEqual([failed.look.look, failed.asked.times, warn.mock.callCount()], [null, 1, 1]);
+  let arrive = (_: typeof import('./runtime.ts')) => {};
+  const slow = view('?look=next', () => new Promise((r) => { arrive = r; })), closed = view('?look=next', async () => import('./runtime.ts'));
+  await slow.look.scan(slow.scene, 1); assert.equal(slow.look.look, null);
+  arrive(await import('./runtime.ts')); await slow.look.scan(slow.scene); assert.equal(slow.look.probe().on, true); slow.look.dispose();
+  closed.look.dispose(); await closed.look.scan(closed.scene); assert.equal(closed.look.look, null, 'a view closed meanwhile starts nothing');
+});
+
+void test('a ?shot page that started with the look off can switch it on, change values and switch it off', async () => {
+  const { look, asked } = view(''), probe = look.probe();
+  await probe.set(false); assert.deepEqual([asked.times, probe.on, probe.record], [0, false, null]);
+  const on = probe.set(true), off = probe.set(false); await Promise.all([on, off]); assert.equal(probe.on, false, 'in the order asked');
+  await probe.set(true); assert.deepEqual([asked.times, probe.on], [1, true]);
+  assert.equal((await probe.values({ light: { sun: 2 } }))?.light.sun, 2); assert.equal(probe.record?.light.sun, 2);
+  await assert.rejects(probe.values({ light: { sum: 1 } } as never), /light\.sum/);
+  look.dispose(); assert.equal(probe.on, false);
+});
+
+void test('page code takes values from first-load.ts only, so the rest of the look stays out of the first load', () => {
+  const src = fileURLToPath(new URL('../../', import.meta.url)), here = join(src, 'rendering/look/'), wrong: string[] = [];
+  for (const file of readdirSync(src, { recursive: true, encoding: 'utf8' })) {
+    const path = join(src, file); if (!/(?<!\.test)\.tsx?$/.test(file) || (path.startsWith(here) && !path.endsWith('first-load.ts'))) continue;
+    for (const [line, from] of readFileSync(path, 'utf8').matchAll(/^\s*(?:import|export)\s+(?!type\b)[^'"\n]*?['"]([^'"]+)['"]/gm)) if (path.startsWith(here) || /(^|\/)look\/(?!first-load\.ts)/.test(from)) wrong.push(`${file}: ${line.trim()}`);
+  }
+  assert.deepEqual(wrong, []);
+});
