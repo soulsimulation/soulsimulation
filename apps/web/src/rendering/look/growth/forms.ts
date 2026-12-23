@@ -53,7 +53,7 @@ export function petal(g: Growth, s: PetalShape, fine: number, along = 14, around
     const body = s.thick * mix(0.85, 1, smooth(0, 0.35, u)) * mix(1, 0.42, past * past) * min(1, (wide / s.width) * 2.2);
     let y = lid > 0 ? body * 0.38 * lid : body * 0.68 * lid * (1 + 0.25 * exp(-((across / 0.4) ** 2)));   // a keel along the underside
     y -= lid > 0 ? body * 0.16 * exp(-((across / 0.16) ** 2)) * smooth(0.02, 0.3, u) * (1 - past) : 0;      // a groove above it
-    y += s.cup * wide * edge * edge * mix(1.15, 0.75, u) + s.wave * s.width * edge * edge * edge * smooth(0.25, 0.75, u) * sin(s.waves * u * TURN + s.swing + (across > 0 ? 1.9 : 0));
+    y += s.cup * wide * edge * edge * (1.75 - 1.6 * smooth(0.22, 0.92, u)) + s.wave * s.width * edge * edge * edge * smooth(0.25, 0.75, u) * sin(s.waves * u * TURN + s.swing + (across > 0 ? 1.9 : 0));
     const drawn = s.point * 0.075 * s.length * exp(-((across / 0.6) ** 2)) * smooth(0.72, 1, u), m = o + drawn * cos(angle) - y * sin(angle);
     p.x = s.from[0] + da * m - db * x; p.y = s.from[1] + h + drawn * sin(angle) + y * cos(angle); p.z = s.from[2] + db * m + da * x;
     p.along = u * s.length; p.across = x; p.upper = lid >= 0 ? 1 : 0;
