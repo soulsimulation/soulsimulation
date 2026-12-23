@@ -7382,10 +7382,19 @@ impl Engine {
                     .ok()
             })
         };
+        let t0 = std::time::Instant::now();
         places.extend(look(None).into_iter().flatten().map(Some));
+        let t1 = t0.elapsed().as_micros();
         let rings = places.len();
         if let Some(n) = between {
             places.extend(look(Some(shift_of(n))).into_iter().flatten().map(Some));
+        }
+        let t2 = t0.elapsed().as_micros() - t1;
+        if between.is_none_or(|n| n < 40) {
+            eprintln!(
+                "L2 look {between:?}: rings {rings} in {t1} us, between {} in {t2} us",
+                places.len() - rings
+            );
         }
         let now = by.0;
         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();

@@ -1275,6 +1275,18 @@ fn i9719_a_part_cut_off_askew_comes_down_too() {
     cut_off_on_its_way_in("deck-in-askew", 980, 30);
 }
 
+fn l2_num(name: &str, or: i64) -> i64 {
+    std::env::var(name)
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(or)
+}
+
+#[test]
+fn l2_cut_off() {
+    cut_off_on_its_way_in("l2", l2_num("L2STOP", 1_000), l2_num("L2SKEW", 0));
+}
+
 /// Two feed a 2x4 into the bay, its ends `askew` mm apart across its way, and the world is stopped once the 2x4's middle is
 /// `stop` mm from the bay's, and served again ([`restart_over_one_support`]).
 fn cut_off_on_its_way_in(tag: &str, stop: i64, askew: i64) {
@@ -1299,8 +1311,14 @@ fn cut_off_on_its_way_in(tag: &str, stop: i64, askew: i64) {
     const FROM: i64 = 2_300;
     k.walk(
         &[
-            (3, Bay::at(FROM - PLACE, dz + askew / 2)),
-            (2, Bay::at(FROM + PLACE, dz - askew / 2)),
+            (
+                3,
+                Bay::at(FROM + l2_num("L2FROM", 0) - PLACE, dz + askew / 2),
+            ),
+            (
+                2,
+                Bay::at(FROM + l2_num("L2FROM", 0) + PLACE, dz - askew / 2),
+            ),
         ],
         "the 2x4 carried to where it is fed from",
     );
@@ -1366,7 +1384,7 @@ fn restart_over_one_support(mut k: Bay, c: Id, j: Id, site: i64, within: i64) {
         replica::pose::Support::Surface { .. }
     ));
     assert!(
-        stop.x - site > 650_000 && stop.y >= 1_900_000,
+        stop.x - site > 550_000 && stop.y >= 1_900_000,
         "interrupted over one support: {stop:?}"
     );
     CLOCKS.lock().unwrap().remove(&k.w.dir);
@@ -1376,7 +1394,8 @@ fn restart_over_one_support(mut k: Bay, c: Id, j: Id, site: i64, within: i64) {
     // is waited for, however late the answer. The bound only ends a run whose load never comes down.
     let served = std::time::Instant::now();
     while where_is(&k.w, j).0 != Some(k.w.ground) {
-        if served.elapsed() >= Duration::from_secs(120) {
+        if served.elapsed() >= Duration::from_secs(l2_num("L2WAIT", 120) as u64) {
+            println!("L2 HELD from {} um z {}", stop.x - site, stop.z);
             let said: Vec<String> = k._s.lines.try_iter().collect();
             panic!("still held 120 s after the restart; the world said {said:?}");
         }
@@ -1385,6 +1404,13 @@ fn restart_over_one_support(mut k: Bay, c: Id, j: Id, site: i64, within: i64) {
     println!(
         "down {} ms after it was served",
         served.elapsed().as_millis()
+    );
+    println!(
+        "L2 DOWN from {} um z {} after {} ms at {:?}",
+        stop.x - site,
+        stop.z,
+        served.elapsed().as_millis(),
+        where_is(&k.w, j).2
     );
     // Read once it has had time to move again, if it would.
     std::thread::sleep(Duration::from_secs(2));

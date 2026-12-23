@@ -1,0 +1,676 @@
+diff --git a/v2/crates/sim/src/activity/carry/mod.rs b/v2/crates/sim/src/activity/carry/mod.rs
+index 439a4cee36..844f868103 100644
+--- a/v2/crates/sim/src/activity/carry/mod.rs
++++ b/v2/crates/sim/src/activity/carry/mod.rs
+@@ -311,6 +311,36 @@ pub const HOIST_PACE: i64 = 1_000_000;
+ pub const HOIST_LEAST: i64 = 12;
+ pub const HOIST_MOST: i64 = 24;
+ 
++/// How far apart the rings are on which a place beside is looked for, µm ([`Carry::clear_aside`]).
++const RING: i64 = 100_000;
++/// How far apart the places are that all the looks between those rings take together, µm, and how many looks that is
++/// ([`shift_of`]).
++const FINE: i64 = 25_000;
++pub const SHIFTS: u32 = ((RING / FINE) * (RING / FINE)) as u32;
++
++/// #9719: how far the places of the `n`th look between the rings lie from whole rings along each axis, µm. Always in
++/// this one order, so that which place is found first follows from what stands there alone.
++pub fn shift_of(n: u32) -> Xz {
++    let side = RING / FINE;
++    let n = i64::from(n % SHIFTS);
++    [n % side * FINE, n / side * FINE]
++}
++
++/// The places out to `far` that lie whole rings from `shift` along both axes, nearest first, each as its distance and
++/// its direction (ppm of a unit step).
++fn places_between(shift: Xz, far: i64) -> Vec<(i64, [i64; 2])> {
++    let n = far / RING + 1;
++    let mut all: Vec<(i64, [i64; 2])> = (-n..=n)
++        .flat_map(|i| (-n..=n).map(move |j| [i * RING + shift[0], j * RING + shift[1]]))
++        .filter_map(|d| {
++            let r = len(d);
++            (r > 0 && r <= far).then(|| (r, d.map(|v| v * 1_000_000 / r)))
++        })
++        .collect();
++    all.sort_unstable();
++    all
++}
++
+ type Corner<'a> = dyn FnMut(Xz, Id, &Quad, [i64; 2]) -> Option<Xz> + 'a;
+ struct Detour<'a> {
+     reaches: &'a dyn Fn(Xz) -> bool,
+@@ -4717,6 +4747,22 @@ impl Carry {
+         self.accepted_asides(here, fixed, bodies, |_, q, band| rests(q, band), most)
+     }
+ 
++    /// The places between those of [`Carry::clear_asides`] (#9719), by its rules, each a whole number of rings from
++    /// `shift` along both axes ([`shift_of`]).
++    pub fn asides_between(
++        &self,
++        here: Option<((Vec3, Quat), Option<i64>)>,
++        fixed: &Fixed,
++        bodies: impl Fn(&Quad) -> BTreeSet<Id>,
++        rests: impl Fn(&Quad, [i64; 2]) -> bool,
++        most: usize,
++        shift: Xz,
++    ) -> R<Vec<Xz>> {
++        let far = 2 * self.load.half.x.max(self.load.half.z).max(self.load.half.y);
++        let rests = |_, q: &Quad, band| rests(q, band);
++        self.search_asides(here, fixed, bodies, rests, most, (far, Some(shift)), None)
++    }
++
+     /// As [`Carry::clear_asides`], allowing a caller to check a
+     /// candidate's actual transfer before looking for the next one.
+     pub fn accepted_asides(
+@@ -4765,11 +4811,12 @@ impl Carry {
+         most: usize,
+         far: i64,
+     ) -> R<Vec<Xz>> {
+-        self.search_asides(here, fixed, bodies, rests, most, far, None)
++        self.search_asides(here, fixed, bodies, rests, most, (far, None), None)
+     }
+ 
+     /// Same plan, with an active holder. Reject impossible offsets before testing
+     /// their geometry, and allow a single corner when a person bars the direct slide.
++    /// With `shift`, the places between those instead ([`Carry::asides_between`]).
+     #[allow(clippy::too_many_arguments)]
+     pub fn around_body<'a>(
+         &self,
+@@ -4780,6 +4827,7 @@ impl Carry {
+         most: usize,
+         reaches: &'a dyn Fn(Xz) -> bool,
+         corner: &'a mut Corner<'a>,
++        shift: Option<Xz>,
+     ) -> R<Vec<Xz>> {
+         let far = 2 * self.load.half.x.max(self.load.half.z).max(self.load.half.y);
+         self.search_asides(
+@@ -4788,7 +4836,7 @@ impl Carry {
+             bodies,
+             rests,
+             most,
+-            far,
++            (far, shift),
+             Some(Detour { reaches, corner }),
+         )
+     }
+@@ -4801,7 +4849,7 @@ impl Carry {
+         bodies: impl Fn(&Quad) -> BTreeSet<Id>,
+         mut rests: impl FnMut(Xz, &Quad, [i64; 2]) -> bool,
+         most: usize,
+-        far: i64,
++        (far, shift): (i64, Option<Xz>),
+         mut detour: Option<Detour<'_>>,
+     ) -> R<Vec<Xz>> {
+         let (Some(landing), Some((under, turn))) = (
+@@ -4842,7 +4890,6 @@ impl Carry {
+             [707_107, -707_107],
+             [923_880, -382_683],
+         ];
+-        const RING: i64 = 100_000;
+         let mut found = Vec::new();
+         let shifted = |d: [i64; 2]| landing.map(|p| [p[0] + d[0], p[1] + d[1]]);
+         let (_, band) = load.as_held()?;
+@@ -4857,138 +4904,146 @@ impl Carry {
+         } else {
+             far
+         };
+-        let mut rings = far / RING;
+         let mut secondary = Vec::new();
+-        for directions in [
+-            ROUND,
+-            [
+-                [980785, 195090],
+-                [831470, 555570],
+-                [555570, 831470],
+-                [195090, 980785],
+-                [-195090, 980785],
+-                [-555570, 831470],
+-                [-831470, 555570],
+-                [-980785, 195090],
+-                [-980785, -195090],
+-                [-831470, -555570],
+-                [-555570, -831470],
+-                [-195090, -980785],
+-                [195090, -980785],
+-                [555570, -831470],
+-                [831470, -555570],
+-                [980785, -195090],
++        let guided = detour.is_some();
++        let way = |r: i64, [cx, sz]: [i64; 2]| {
++            guided
++                || (1..=(r + RING - 1) / RING).all(|k| {
++                    let s = r.min(RING * k);
++                    free(&shifted([s * cx / 1_000_000, s * sz / 1_000_000]))
++                })
++        };
++        const HALF: [[i64; 2]; 16] = [
++            [980785, 195090],
++            [831470, 555570],
++            [555570, 831470],
++            [195090, 980785],
++            [-195090, 980785],
++            [-555570, 831470],
++            [-831470, 555570],
++            [-980785, 195090],
++            [-980785, -195090],
++            [-831470, -555570],
++            [-555570, -831470],
++            [-195090, -980785],
++            [195090, -980785],
++            [555570, -831470],
++            [831470, -555570],
++            [980785, -195090],
++        ];
++        // Each place as its distance and the direction it lies in, ppm of a unit step.
++        let rings = |n: i64, round: [[i64; 2]; 16]| -> Vec<(i64, [i64; 2])> {
++            let ring = |k: i64| round.map(|way| (RING * k, way));
++            (1..=n.min(primary / RING)).flat_map(ring).collect()
++        };
++        let looks = match shift {
++            None => [
++                rings(far / RING, ROUND),
++                rings(far / RING - primary / RING, HALF),
+             ],
+-        ] {
+-            let mut r = RING;
+-            while r <= primary && rings > 0 {
+-                rings -= 1;
+-                for [cx, sz] in directions {
+-                    let d = [r * cx / 1_000_000, r * sz / 1_000_000];
+-                    if let Some(extra) = detour.as_ref()
+-                        && !(extra.reaches)(d)
+-                    {
+-                        continue;
+-                    }
+-                    let way = detour.is_some()
+-                        || (1..=r / RING).all(|k| {
+-                            let s = RING * k;
+-                            free(&shifted([s * cx / 1_000_000, s * sz / 1_000_000]))
+-                        });
+-                    if !way {
+-                        continue;
+-                    }
+-                    let target = shifted(d);
+-                    let below = resting(d)?;
+-                    let top = below[0] - under.y;
+-                    let contact = material.map(|p| [p[0] + d[0], p[1] + d[1]]);
+-                    if !borne_at_top(fixed, top, contact)
+-                        || !self.box_borne(
+-                            fixed,
+-                            top,
+-                            (Vec3::new(under.x + d[0], under.y, under.z + d[1]), turn),
+-                        )
+-                        || fixed.hit_but(&target, [top, band[1]], &[]).is_some()
+-                    {
++            Some(by) => [places_between(by, primary), Vec::new()],
++        };
++        for look in looks {
++            for (r, toward) in look {
++                let d = toward.map(|v| r * v / 1_000_000);
++                if let Some(extra) = detour.as_ref()
++                    && !(extra.reaches)(d)
++                {
++                    continue;
++                }
++                // Between the rings the place itself is asked first: most fall there, and it costs less.
++                if shift.is_none() && !way(r, toward) {
++                    continue;
++                }
++                let target = shifted(d);
++                let below = resting(d)?;
++                let top = below[0] - under.y;
++                let contact = material.map(|p| [p[0] + d[0], p[1] + d[1]]);
++                if !borne_at_top(fixed, top, contact)
++                    || !self.box_borne(
++                        fixed,
++                        top,
++                        (Vec3::new(under.x + d[0], under.y, under.z + d[1]), turn),
++                    )
++                    || fixed.hit_but(&target, [top, band[1]], &[]).is_some()
++                    || (shift.is_some() && !way(r, toward))
++                {
++                    continue;
++                }
++                if let Some(extra) = detour.as_mut() {
++                    if !rests(d, &target, below) {
+                         continue;
+                     }
+-                    if let Some(extra) = detour.as_mut() {
+-                        if !rests(d, &target, below) {
+-                            continue;
++                    let sweep = |a: Xz, b: Xz| -> Result<(), Option<Id>> {
++                        let q = shifted(a);
++                        let end = shifted(b);
++                        let dir = [b[0] - a[0], b[1] - a[1]];
++                        // A person already below can stay beneath a high leg.
++                        // After separation no later leg can cross that person.
++                        let allowed = bodies(&q);
++                        if !allowed.is_subset(&first) {
++                            return Err(None);
+                         }
+-                        let sweep = |a: Xz, b: Xz| -> Result<(), Option<Id>> {
+-                            let q = shifted(a);
+-                            let end = shifted(b);
+-                            let dir = [b[0] - a[0], b[1] - a[1]];
+-                            // A person already below can stay beneath a high leg.
+-                            // After separation no later leg can cross that person.
+-                            let allowed = bodies(&q);
+-                            if !allowed.is_subset(&first) {
+-                                return Err(None);
+-                            }
+-                            let hit = |o: &Quad| {
+-                                if !clear(o) {
+-                                    return Err(None);
+-                                }
+-                                if let Some(id) = bodies(o).difference(&allowed).next() {
+-                                    return Err(Some(*id));
+-                                }
+-                                Ok(())
+-                            };
+-                            let n = (leg_distance(dir[0], dir[1]) + RING - 1) / RING;
+-                            if n == 0 || n > (far + RING - 1) / RING {
++                        let hit = |o: &Quad| {
++                            if !clear(o) {
+                                 return Err(None);
+                             }
+-                            for k in 1..=n {
+-                                let p = shifted([a[0] + k * dir[0] / n, a[1] + k * dir[1] / n]);
+-                                hit(&p)?;
+-                            }
+-                            for i in 0..4 {
+-                                let j = (i + 1) % 4;
+-                                if i128::from(q[j][0] - q[i][0]) * i128::from(dir[1])
+-                                    != i128::from(q[j][1] - q[i][1]) * i128::from(dir[0])
+-                                {
+-                                    hit(&[q[i], q[j], end[j], end[i]])?;
+-                                }
++                            if let Some(id) = bodies(o).difference(&allowed).next() {
++                                return Err(Some(*id));
+                             }
+                             Ok(())
+                         };
+-                        match sweep([0, 0], d) {
+-                            Ok(()) => found.push(d),
+-                            Err(None) => continue,
+-                            Err(Some(id)) => {
+-                                if secondary.len() < most
+-                                    && let Some(m) = (extra.corner)(d, id, &landing, below)
+-                                    && sweep([0, 0], m).is_ok()
+-                                    && sweep(m, d).is_ok()
+-                                {
+-                                    secondary.push(d);
+-                                }
+-                            }
++                        let n = (leg_distance(dir[0], dir[1]) + RING - 1) / RING;
++                        if n == 0 || n > (far + RING - 1) / RING {
++                            return Err(None);
+                         }
+-                    } else {
+-                        // The track goes across at the held height before lowering.
+-                        // The four strips swept by the edges close gaps between probes.
+-                        let clear = (0..4).all(|i| {
++                        for k in 1..=n {
++                            let p = shifted([a[0] + k * dir[0] / n, a[1] + k * dir[1] / n]);
++                            hit(&p)?;
++                        }
++                        for i in 0..4 {
+                             let j = (i + 1) % 4;
+-                            let strip = [landing[i], landing[j], target[j], target[i]];
+-                            let edge =
+-                                [landing[j][0] - landing[i][0], landing[j][1] - landing[i][1]];
+-                            i128::from(edge[0]) * i128::from(d[1])
+-                                == i128::from(edge[1]) * i128::from(d[0])
+-                                || free(&strip)
+-                        });
+-                        if clear && rests(d, &target, below) {
+-                            found.push(d);
++                            if i128::from(q[j][0] - q[i][0]) * i128::from(dir[1])
++                                != i128::from(q[j][1] - q[i][1]) * i128::from(dir[0])
++                            {
++                                hit(&[q[i], q[j], end[j], end[i]])?;
++                            }
++                        }
++                        Ok(())
++                    };
++                    match sweep([0, 0], d) {
++                        Ok(()) => found.push(d),
++                        Err(None) => continue,
++                        Err(Some(id)) => {
++                            if secondary.len() < most
++                                && let Some(m) = (extra.corner)(d, id, &landing, below)
++                                && sweep([0, 0], m).is_ok()
++                                && sweep(m, d).is_ok()
++                            {
++                                secondary.push(d);
++                            }
+                         }
+                     }
+-                    if found.len() >= most {
+-                        return Ok(found);
++                } else {
++                    // The track goes across at the held height before lowering.
++                    // The four strips swept by the edges close gaps between probes.
++                    let clear = (0..4).all(|i| {
++                        let j = (i + 1) % 4;
++                        let strip = [landing[i], landing[j], target[j], target[i]];
++                        let edge = [landing[j][0] - landing[i][0], landing[j][1] - landing[i][1]];
++                        i128::from(edge[0]) * i128::from(d[1])
++                            == i128::from(edge[1]) * i128::from(d[0])
++                            || free(&strip)
++                    });
++                    if clear && rests(d, &target, below) {
++                        found.push(d);
+                     }
+                 }
+-                r += RING;
++                if found.len() >= most {
++                    return Ok(found);
++                }
+             }
+-            if !found.is_empty() || !secondary.is_empty() || rings == 0 {
++            if !found.is_empty() || !secondary.is_empty() {
+                 break;
+             }
+         }
+diff --git a/v2/crates/sim/src/activity/carry/tests.rs b/v2/crates/sim/src/activity/carry/tests.rs
+index b79a838e64..b519bff3e9 100644
+--- a/v2/crates/sim/src/activity/carry/tests.rs
++++ b/v2/crates/sim/src/activity/carry/tests.rs
+@@ -4048,7 +4048,7 @@ mod on_its_own_floor {
+     use replica::pose::{Quat, Vec3};
+     use replica::world_model::{Audience, plain};
+ 
+-    use super::super::{Carry, Fixed, Quad};
++    use super::super::{Carry, Fixed, Quad, SHIFTS, shift_of};
+     use crate::ground::scene::{FLOOR, Scene, Terrain};
+ 
+     const UP: i64 = 3_000_000;
+@@ -4151,12 +4151,93 @@ mod on_its_own_floor {
+                 4,
+                 &|_| true,
+                 &mut |_, _, _, _| None,
++                None,
+             )
+             .unwrap();
+         assert!(places.is_empty());
+         assert_eq!(count, 16 * 20);
+     }
+ 
++    /// #9719: room of 25 mm by 25 mm anywhere beside a load is found by one of the looks between the rings, though the
++    /// rings pass most of it by; every place found is one that the checks let rest. One look costs less than two of
++    /// the rings.
++    #[test]
++    fn i9719_the_looks_between_the_rings_miss_no_room_as_wide_as_their_step() {
++        let im = import_eden::load(TWO_FLOORS).unwrap();
++        let board = held(&im, HIGH, false, [0, UP, 0]);
++        let fixed = Fixed::new(Vec::new());
++        let nobody = |_: &Quad| BTreeSet::new();
++        let middle = |q: &Quad| [0, 1].map(|i| q[0][i].midpoint(q[2][i]));
++        let at = |shift: Option<[i64; 2]>, room: [i64; 2]| {
++            let mut asked = 0;
++            let found = board
++                .around_body(
++                    None,
++                    &fixed,
++                    nobody,
++                    |_, q, _| {
++                        asked += 1;
++                        // The step and the rounding of a place on its way.
++                        let m = middle(q);
++                        (0..2).all(|i| (room[i]..=room[i] + 25_004).contains(&m[i]))
++                    },
++                    4,
++                    &|_| true,
++                    &mut |_, _, _, _| None,
++                    shift,
++                )
++                .unwrap();
++            (found, asked)
++        };
++        let mut missed = 0;
++        for x in (-900_000..900_000).step_by(131_000) {
++            for z in (-900_000..900_000).step_by(137_000) {
++                missed += usize::from(at(None, [x, z]).0.is_empty());
++                let looks: Vec<_> = (0..SHIFTS).map(|n| at(Some(shift_of(n)), [x, z])).collect();
++                assert!(looks.iter().any(|l| !l.0.is_empty()), "room at {x}, {z}");
++                for (found, asked) in looks {
++                    assert!(asked < 2 * 16 * 20, "{asked} places in one look");
++                    for d in found {
++                        let on = |i: usize, r: i64| (r - 4..=r + 25_008).contains(&d[i]);
++                        assert!(on(0, x) && on(1, z), "{d:?} for {x}, {z}");
++                    }
++                }
++            }
++        }
++        assert!(missed > 100, "the rings find {missed} less");
++    }
++
++    /// #9719: the looks between are held to what a place on the rings is: never across a wall, by either search.
++    #[test]
++    fn i9719_a_look_between_the_rings_stays_on_its_side_of_a_wall() {
++        let im = import_eden::load(TWO_FLOORS).unwrap();
++        let fixed = Fixed::of(&im.tree, im.nodes[HIGH]).unwrap();
++        for (z, across) in [(-3 * M, true), (3 * M, false)] {
++            let carry = held(&im, HIGH, false, [-600_000, UP, z]);
++            let mut over = 0;
++            for n in 0..SHIFTS {
++                let none = |_: &Quad| BTreeSet::new();
++                let by = shift_of(n);
++                let beside = carry.asides_between(None, &fixed, none, |_, _| true, 1_000, by);
++                let held = carry.around_body(
++                    None,
++                    &fixed,
++                    none,
++                    |_, _, _| true,
++                    1_000,
++                    &|_| true,
++                    &mut |_, _, _, _| None,
++                    Some(by),
++                );
++                for found in [beside.unwrap(), held.unwrap()] {
++                    assert!(!found.is_empty());
++                    over += found.iter().filter(|d| d[0] >= 600_000).count();
++                }
++            }
++            assert_eq!(over > 0, across, "z {z}: {over}");
++        }
++    }
++
+     #[test]
+     fn i9355_the_bend_reserves_only_its_remaining_legs_and_stops_at_a_changed_site() {
+         use super::super::{HOIST_TICK, hoist_time, leg_distance};
+diff --git a/v2/crates/worldd/src/engine.rs b/v2/crates/worldd/src/engine.rs
+index ef46f66e80..bc1e37f9d1 100644
+--- a/v2/crates/worldd/src/engine.rs
++++ b/v2/crates/worldd/src/engine.rs
+@@ -57,7 +57,7 @@ use replica::tree::{Handle, Rules, Tree};
+ use replica::world_model::{named, plain, show};
+ use sim::activity::carry::grips::{self, Grip, Holds};
+ use sim::activity::carry::room::{quad_distance, walks_into};
+-use sim::activity::carry::{Carry, Fixed, Holder, Load, NoLift, OffGrip, turn};
++use sim::activity::carry::{Carry, Fixed, Holder, Load, NoLift, OffGrip, SHIFTS, shift_of, turn};
+ use sim::activity::{Activities, Ask};
+ use sim::controller::Controller;
+ use sim::moves::{Moves, Reach};
+@@ -1179,6 +1179,10 @@ pub struct Engine {
+     probes: BTreeMap<Id, Vec<Probe>>,
+     /// The carries kept as no ground below or beside their load is clear (#7270, #7353), said once.
+     no_ground: BTreeSet<Id>,
++    /// #9719: the kept crews whose load found no ground on the rings beside it, and how many looks between them
++    /// ([`shift_of`]) found none either. Only how far the looking has come, as [`Engine::probes`]: the looks come in one
++    /// order, so a world just started finds the same place, and where a load goes down is on its own track.
++    between: BTreeMap<Id, u32>,
+     /// Whether the open ground's fixed geometry was read once since the start (#9440).
+     ground_read: bool,
+     /// Whether a checker judges landings off the clock (#7353): with none (an engine driven without one), a load goes
+@@ -4050,6 +4054,7 @@ impl Engine {
+             landing_waits: BTreeMap::new(),
+             probes: BTreeMap::new(),
+             no_ground: BTreeSet::new(),
++            between: BTreeMap::new(),
+             ground_read: false,
+             judges: false,
+             unjudged: BTreeMap::new(),
+@@ -7255,7 +7260,14 @@ impl Engine {
+         self.down_beside(c, tree, carry, here, why, by, (fixed, borne))
+     }
+ 
+-    /// Probe the unshifted landing only if it balances, then nearby alternatives.
++    /// #9719: whether places between the rings are still to be looked at for crew `a`'s kept load.
++    fn looks_on(&self, a: Id) -> bool {
++        self.between.get(&a).is_some_and(|n| *n < SHIFTS)
++    }
++
++    /// Probe the unshifted landing only if it balances, then nearby alternatives: on the rings first, and once they
++    /// have none, at each later judging one of the looks between them too (#9719), each place by the same checks. That
++    /// there is no ground is said once every look found none.
+     #[allow(clippy::too_many_arguments)]
+     fn down_beside(
+         &mut self,
+@@ -7302,8 +7314,9 @@ impl Engine {
+         }
+         let mut checked_offset = false;
+         let mut bends = BTreeMap::new();
+-        let asides = fixed
+-            .and_then(|f| {
++        let between = self.between.get(&activity).copied();
++        let mut look = |shift: Option<[i64; 2]>| {
++            fixed.as_ref().and_then(|f| {
+                 // The leave can be judged before it has removed the old hand.
+                 // A later retry sees the actual remaining assignments instead.
+                 let mut held = holds_on(tree, activity);
+@@ -7326,9 +7339,11 @@ impl Engine {
+                     .zip(start)
+                     .filter(|(_, (_, q))| matches!(q.parts(), [_, 0, _, 0]))
+                 else {
+-                    return carry
+-                        .clear_asides(here, &f, bodies, rests, PROBE_PLACES)
+-                        .ok();
++                    return match shift {
++                        None => carry.clear_asides(here, f, bodies, rests, PROBE_PLACES),
++                        Some(by) => carry.asides_between(here, f, bodies, rests, PROBE_PLACES, by),
++                    }
++                    .ok();
+                 };
+                 checked_offset = true;
+                 let holder = self.offset_holder(tree, c, &carry, &h, start)?;
+@@ -7356,21 +7371,35 @@ impl Engine {
+                 carry
+                     .around_body(
+                         here,
+-                        &f,
++                        f,
+                         bodies,
+                         check,
+                         PROBE_PLACES,
+                         &|d| holder.reaches(d),
+                         &mut corner,
++                        shift,
+                     )
+                     .ok()
+             })
+-            .unwrap_or_default();
+-        places.extend(asides.into_iter().map(Some));
++        };
++        let t0 = std::time::Instant::now();
++        places.extend(look(None).into_iter().flatten().map(Some));
++        let t1 = t0.elapsed().as_micros();
++        let rings = places.len();
++        if let Some(n) = between {
++            places.extend(look(Some(shift_of(n))).into_iter().flatten().map(Some));
++        }
++        let t2 = t0.elapsed().as_micros() - t1;
++        if between.is_none_or(|n| n < 40) {
++            eprintln!(
++                "L2 look {between:?}: rings {rings} in {t1} us, between {} in {t2} us",
++                places.len() - rings
++            );
++        }
+         let now = by.0;
+         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();
+         let mut occupied = None;
+-        for place in places {
++        for (n, place) in places.into_iter().enumerate() {
+             carry.aside = place;
+             carry.bend = place.and_then(|d| bends.get(&d).copied());
+             if checked_offset && place.is_some() {
+@@ -7417,12 +7446,21 @@ impl Engine {
+                     self.kept.insert(activity, (why, here));
+                     return None;
+                 }
+-                Ok(Judged::Refused(v)) => refused.extend(v),
++                // Those of the rings are said: the looks between change from one judging to the next.
++                Ok(Judged::Refused(v)) if n < rings => refused.extend(v),
++                Ok(Judged::Refused(_)) => {}
+             }
+         }
+         carry.aside = None;
+         carry.bend = None;
+-        if self.no_ground.insert(activity) {
++        // A place out to be judged is looked for again at the same look: only one that took nothing is passed over.
++        // One of the rings that is refused for somebody needs no other: it is said, and free once they have gone.
++        let all = !refused.is_empty() || {
++            let looked = between.map_or(0, |n| n.saturating_add(1));
++            self.between.insert(activity, looked);
++            looked >= SHIFTS
++        };
++        if all && self.no_ground.insert(activity) {
+             eprintln!(
+                 "worldd: carry.no-clear-ground: {} stays where it is, unsupported: no ground below it or beside it \
+                  within its own length is clear ({})",
+@@ -7441,7 +7479,7 @@ impl Engine {
+         self.kept.insert(activity, (why, here));
+         if in_way.is_empty() && !refused.is_empty() {
+             self.say_refused(tree, (activity, load), why, &refused, by);
+-        } else {
++        } else if all || !in_way.is_empty() {
+             self.say_waiting(
+                 tree,
+                 (activity, load),
+@@ -8819,6 +8857,10 @@ impl Engine {
+         if self.kept.get(&a).is_none_or(|k| k.0 != RESTARTED) {
+             return None;
+         }
++        // #9719: every place it could go to was looked at and none takes it: only its crew can bring it to one that does.
++        if self.no_ground.contains(&a) {
++            return None;
++        }
+         let when = match self.held_below(a) {
+             Some(_) => "after another crew's load held under it",
+             None if self.owed.contains(&a) => "in its turn",
+@@ -9057,7 +9099,10 @@ impl Engine {
+             let carries = &self.carries;
+             self.kept.retain(|a, _| carries.contains_key(a));
+             self.waiting_said.retain(|a, _| carries.contains_key(a));
+-            self.no_ground.retain(|a| carries.contains_key(a));
++            // Of the place it is held at: a crew that carried its load on is looked for anew.
++            let kept = &self.kept;
++            self.no_ground.retain(|a| kept.contains_key(a));
++            self.between.retain(|a, _| kept.contains_key(a));
+             self.slow.retain(|a, _| carries.contains_key(a));
+             self.unjudged.retain(|a, _| carries.contains_key(a));
+             self.refused.retain(|a| carries.contains_key(a));
+@@ -9247,7 +9292,7 @@ impl Engine {
+                     self.kept_over(c, tr, carry, here, why, world)
+                 };
+                 let Some(mut carry) = kept else {
+-                    if !self.probe_out(a) {
++                    if !self.probe_out(a) && !self.looks_on(a) {
+                         self.slow_judged(c, a, now);
+                     }
+                     continue;
+diff --git a/v2/crates/worldd/src/engine/turning.rs b/v2/crates/worldd/src/engine/turning.rs
+index 1bb9650879..52d5a3d558 100644
+--- a/v2/crates/worldd/src/engine/turning.rs
++++ b/v2/crates/worldd/src/engine/turning.rs
+@@ -2859,6 +2859,10 @@ pub(crate) mod support_tests {
+         // Its turn came, and its landing is judged off the clock, or found no room.
+         e.owed.clear();
+         refused(walk(&e, &tree), "once it can rest there");
++        // #9719: no place near takes it: only its crew can bring it to one, so the walk is taken.
++        e.no_ground.insert(key);
++        assert_eq!(walk(&e, &tree), None);
++        e.no_ground.clear();
+         use crate::stalled::Tried;
+         for (tried, next) in [
+             (Tried::No, "carry:set-down tries"),
