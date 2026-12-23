@@ -26,7 +26,7 @@ jobs:
           cp v2/tools/ops/watch/watch.mjs /tmp/watch.kept
           sed -i 's/ && !down && s.restarts/ \&\& s.restarts/' v2/tools/ops/watch/watch.mjs
           cmp -s v2/tools/ops/watch/watch.mjs /tmp/watch.kept && { echo "the watcher was not changed"; bad=1; }
-          node --test --test-name-pattern='a host agent that ends' v2/tools/ops/watch/watch.test.mjs | grep -E "^not ok|not told again|^# (pass|fail)"; say "watcher without the mend" $(( PIPESTATUS[0] != 0 )) 1
+          timeout 120 node --test --test-force-exit --test-name-pattern='a host agent that ends' v2/tools/ops/watch/watch.test.mjs | grep -E "^not ok|not told again|^# (pass|fail)"; say "watcher without the mend" $(( PIPESTATUS[0] != 0 )) 1
           cp /tmp/watch.kept v2/tools/ops/watch/watch.mjs
           cp v2/tools/ops/install.sh /tmp/install.kept
           sed -i 's#--store $DATA/directory/accounts.sqlite#--store $DATA/directory#' v2/tools/ops/install.sh
