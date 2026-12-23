@@ -88,11 +88,19 @@ fn over(ring: &[P], face: &[P]) -> Vec<Vec<P>> {
 }
 
 impl Headroom {
-    pub(super) fn prepare(s: &Scene, boxes: &[GrownBox]) -> Result<Self, String> {
+    /// The limits of each square the scene's solids meet; with `only`, of those squares alone (#8366): the same
+    /// limits in the same order as without it, for a cut that reads no other square.
+    pub(super) fn prepare(
+        s: &Scene,
+        boxes: &[GrownBox],
+        only: Option<&BTreeSet<Square>>,
+    ) -> Result<Self, String> {
         let mut out = Self::default();
         if !s.open {
             return Ok(out);
         }
+        let squares =
+            |bb: [i32; 4]| squares(bb).filter(move |sq| only.is_none_or(|only| only.contains(sq)));
         for ((_, under, top, bb, ..), solid) in boxes.iter().zip(&s.solids) {
             if !solid.lying && *top > scene::STRIDE && *under < BAND {
                 for sq in squares(*bb) {
@@ -128,7 +136,9 @@ impl Headroom {
                 }
                 let [x, z, u, v] = bounds(&ring);
                 let bb = [x - 4, z - 4, u + 4, v + 4];
-                for sq in squares(bb) {
+                // Past the bounds by more than the rounding of an outline over the top ([`over`]), so that every
+                // top whose overlay reaches a square is found from that square.
+                for sq in squares([x - 12, z - 12, u + 12, v + 12]) {
                     nearby.entry(sq).or_default().push(faces.len());
                 }
                 faces.push((top.y, ring, bb));

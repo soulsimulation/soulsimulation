@@ -65,7 +65,7 @@ installLookToneCurve();installMaterialDetail();  // look pass (rendering/WorldLo
 import {arrivalMark,arrivalOver,whenArrivalCardGone,whenMarked} from './arrival-marks.ts';import {earlyArrival,earlyArrivalWanted} from './early-arrival.ts';import {connectionLost} from './viewer-arrival.ts';import {activityWords,doingText} from './place-names.ts';
 import {worldDepictionBeat,type WorldBeatSampler} from './WorldDepiction.ts';
 import {RecordedGaitContinuity} from '../../../mars/viewer/app/engine-view/recorded-gait-continuity.ts';
-import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'; import { flushSync } from 'react-dom';
 import { startWakeLock } from './wake-lock.ts';
 import * as THREE from 'three';
 import { CSS2DObject, CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
@@ -321,8 +321,13 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     latestViewerState.current=state;
     const signature = JSON.stringify(state);
     if (signature === stateSignature.current || !context.current.onViewerState) return;
-    stateSignature.current = signature; context.current.onViewerState(state);
+    stateSignature.current = signature;
+    // #8116: the first drawn world lifts the card in this frame: as an ordinary update it waited behind the stream's
+    // queued messages, and with 200 Souls the card covered a drawn world for 48 s
+    if(!arrivalCommitted.current&&!state.loading&&state.shownTick!==null&&!state.unavailableReason){arrivalCommitted.current=true;flushSync(()=>{if(arrivalProgress.current)onInitialProgress?.(arrivalProgress.current);context.current.onViewerState!(state);});return;}
+    context.current.onViewerState(state);
   };
+  const arrivalCommitted=useRef(false),arrivalProgress=useRef<InitialWorldProgress|null>(null);
   const seeking = useRef<AbortController | null>(null);
   const controlsApi = useRef<{ feedbackContext(): import('./WorldViewer.ts').WorldViewContext; overview(): void; frameSouls(ids:readonly string[]):boolean; framePoint(point:THREE.Vector3,radius:number):void; flyToPoint(point:readonly [number,number,number],distance:number):boolean; locations():readonly WorldLocation[];refreshLocations():void;locationPage():import('./WorldLocations.ts').WorldLocationPage|null;searchLocations(query:string):void;moreLocations():void;cancelLocationPictures():void;frameLocation(id:string):boolean;locationPreview(id:string):Promise<string|null>;framePlace(place:WorldPlaceId): boolean; placePreview(place:WorldPlaceId):Promise<string|null>; focusSelected(): boolean; reset(): boolean; releaseInput(): void; flyToSoul(soulId:string,opts?:{chip?:boolean;cut?:boolean}):boolean; move(delta: CameraMove): boolean; inputOwned(): boolean } | null>(null);
   const playbackCommands = useRef<{ seek(tick: number, now?: number): Promise<void>; live(): void; setPlaying(playing: boolean): boolean } | null>(null);
@@ -667,7 +672,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       locationPage:()=>{if(expansion||!entityLayer.active||past.current)return null;const page=contextViews.page();if(!page)return page;
         // K18: the count says the named places too, less the listed rows they stand for (#7415: a renamed imported place
         // found by its new name stands for none, and the count said "1 of 0")
-        const more=namedCount(namedLocations(buildNodes() as ReadonlyMap<string,NamedNode>|null,page.query),contextViews.locations);return more?{...page,total:page.total+more}:page;},
+        // counted when it is read (#8116): only Explore's open dialog shows it, and the page asks for this on every render
+        return {...page,get total(){return page.total+namedCount(namedLocations(buildNodes() as ReadonlyMap<string,NamedNode>|null,page.query),contextViews.locations);}};},
       searchLocations:query=>void contextViews.search(query),
       moreLocations:()=>void contextViews.more(),
       cancelLocationPictures:()=>contextViews.cancelPictures(),
@@ -794,7 +800,7 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
     let locationRegions:unknown=null,depictedLocations:readonly WorldLocation[]=[];
     let sceneKey:string|null=null,sceneRequest=0,sceneRetryAt=0,sceneReason:string|null=null;
     let initialGeneration=0,initialGate:InitialWorldReadiness|null=null,initialSnapshot=false,preparingGeneration=0,initialBodyIds:readonly string[]=[];
-    const newInitialGate=()=>{initialGate?.cancel();const generation=++initialGeneration;initialSnapshot=false;preparingGeneration=0;initialBodyIds=[];const gate=new InitialWorldReadiness(generation,progress=>{if(!abort.signal.aborted&&initialGate===gate){arrivalMark('initial-'+progress.stage);setInitialProgress(progress);}});initialGate=gate;setInitialProgress(gate.snapshot());retryInitial.current=()=>{if(initialGate===gate){preparingGeneration=0;gate.retry();}};return gate;};
+    const newInitialGate=()=>{initialGate?.cancel();const generation=++initialGeneration;initialSnapshot=false;preparingGeneration=0;initialBodyIds=[];const gate=new InitialWorldReadiness(generation,progress=>{if(!abort.signal.aborted&&initialGate===gate){arrivalMark('initial-'+progress.stage);arrivalProgress.current=progress;setInitialProgress(progress);}});initialGate=gate;setInitialProgress(gate.snapshot());retryInitial.current=()=>{if(initialGate===gate){preparingGeneration=0;gate.retry();}};return gate;};
 
     const sceneryStatus=(reason:string|null)=>{sceneReason=reason;setSceneryNotice(reason);};
     const captureUrl=(hash:string)=>apiPath('/v1/scenes/'+hash)+'?world='+encodeURIComponent(owner.worldId);
@@ -967,7 +973,8 @@ export function LiveWorld({ sim, selected, onSelect, onChipNote, onViewerHandle,
       if (abort.signal.aborted) return;
       frame = eyes && !entityLayer.building ? eyes.schedule(animate, cb => pacer.next(cb)) : pacer.next(animate);  // eyes: render on demand (builds keep their pace)
       // lane W1: while a new world's first build runs in slices nothing is drawn: look at the takes 4 times a second, no more
-      if(entityLayer.building){const t=performance.now();if(t-buildingFrameAt<250)return;buildingFrameAt=t;}
+      // (#8116: 250 ms from the end of the last look: with 200 Souls a look takes 100 ms, and the build needs the time between)
+      if(entityLayer.building){if(performance.now()-buildingFrameAt<250)return;queueMicrotask(()=>{buildingFrameAt=performance.now();});}
       if(eyes&&!eyes.wake(performance.now()))return;  // VF1b: a slow frame leaves room for socket messages
       const now = performance.now(), real = (now - last) / 1000, step = Math.min(0.1, real);
       last = now;
