@@ -24,7 +24,7 @@ jobs:
           cargo fmt --all
           echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
           cargo test -p worldd --locked --lib i9356 2>&1 | grep -E '^test |test result|panicked|^error|assertion|left:|right:|-->|^ *[0-9]+ \|' | head -80
-          cargo test -p worldd --locked --test edit_served -- i9356_explore i9356_a_carrier --no-fail-fast --nocapture 2>&1 | grep -E 'no longer leaves|waits "|carried back|the build said|where the part lay|stuck:|was told|samples over|member-leave-offset-[0-9]+: (t[0-9]+ (kept|the)|asked)|^\| |^test |test result|panicked|^error|assertion|left:|right:' | awk '!seen[$0]++' | head -200 | tee "$GITHUB_STEP_SUMMARY"
+          cargo test -p worldd --locked --test edit_served -- i9356_explore i9356_a_carrier --nocapture 2>&1 | grep -E 'no longer leaves|waits "|carried back|the build said|where the part lay|stuck:|was told|samples over|member-leave-offset-[0-9]+: (t[0-9]+ (kept|the)|asked)|^\| |^test |test result|panicked|^error|assertion|left:|right:' | awk '!seen[$0]++' | head -200 | tee "$GITHUB_STEP_SUMMARY"
   lints:
     runs-on: ubuntu-latest
     timeout-minutes: 50
