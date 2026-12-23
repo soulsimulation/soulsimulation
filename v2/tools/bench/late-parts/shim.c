@@ -8,6 +8,9 @@
 // in memory and every run waits the same way whatever the machine's disk does. The model is a journal's: one commit at
 // a time, each taking the next duration of the file; a sync that finds no commit running starts one and waits for it, a
 // sync that finds one running waits for the one after it, with every other sync that came meanwhile.
+//
+// LATE_SKIP=<text>[,<text>...] does not sync a file whose path holds one of the texts: what those syncs cost, measured
+// by their absence. For the bench only: a world run so would lose what it told after a power cut.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
@@ -25,6 +28,7 @@
 #include <unistd.h>
 
 static int out = -1;
+static char skip[400];
 static int64_t *commits;
 static size_t commits_n, commits_at;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -37,7 +41,8 @@ static int64_t now_us(void) {
 }
 
 __attribute__((constructor)) static void init(void) {
-  const char *log = getenv("LATE_LOG"), *plant = getenv("LATE_COMMITS");
+  const char *log = getenv("LATE_LOG"), *plant = getenv("LATE_COMMITS"), *not = getenv("LATE_SKIP");
+  if (not) snprintf(skip, sizeof skip, "%s", not);
   if (log) out = (int)syscall(SYS_openat, AT_FDCWD, log, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
   if (plant) {
     FILE *f = fopen(plant, "r");
@@ -103,12 +108,22 @@ static void planted(void) {
   static ret (*real)(__VA_ARGS__); \
   if (!real) real = (ret(*)(__VA_ARGS__))dlsym(RTLD_NEXT, name)
 
+static int skipped(const char *path) {
+  char one[400], *rest;
+  if (!skip[0]) return 0;
+  snprintf(one, sizeof one, "%s", skip);
+  for (char *t = strtok_r(one, ",", &rest); t; t = strtok_r(NULL, ",", &rest))
+    if (strstr(path, t)) return 1;
+  return 0;
+}
+
 static int sync_with(const char *op, int fd, int (*real)(int)) {
   char path[400];
   name_of(fd, path, sizeof path);
   int64_t t = now_us();
   int r = 0;
-  if (commits_n) planted();
+  if (skipped(path)) {}
+  else if (commits_n) planted();
   else r = real(fd);
   note(op, path, t);
   return r;

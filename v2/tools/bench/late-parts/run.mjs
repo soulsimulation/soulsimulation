@@ -6,13 +6,16 @@
 //   node v2/tools/import-eden/export/export.ts --out <facts.json>     (from the root)
 //   node v2/tools/bench/late-parts/run.mjs --facts <facts.json> --out <folder> [--bin v2/target/release]
 //        [--seconds 600] [--souls 10] [--every 10] [--cpus 0-5] [--load none|busy] [--world-in <folder>] [--commits <file>]
+//        [--store disk|memory] [--skip <text,...>]
 //
 // Each Soul is sent a walk every --every seconds. `--load busy` is load.mjs with its defaults on the same --cpus as the
-// world. `--commits` plants a slow disk (shim.c): put the world in memory with --world-in. Writes world.log (the
+// world. A served world of soul.game keeps the stream's backup in a store over the network; a world with none keeps it in
+// a folder of its own, whose syncs are on the same disk: `--store memory` (the default) puts that folder in memory, so
+// they are not counted here, `--store disk` leaves it. `--skip` is shim.c's LATE_SKIP. `--commits` plants a slow disk (shim.c): put the world in memory with --world-in. Writes world.log (the
 // engine's own STREAM_TRACE), disk.log (shim.c), samples.jsonl (health.json, the machine's load and pressure, each world
 // thread's time waiting for a processor, every 5 s) and split.json; split.mjs prints the table.
 import { execFileSync, spawn } from 'node:child_process';
-import { appendFileSync, closeSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { loadavg } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -75,8 +78,9 @@ try {
   const entries = join(out, 'entries');
   cpSync(join(ROOT, 'content/kinds'), entries, { recursive: true });
   execFileSync(join(bin, 'worldd'), ['seed', '--facts', resolve(opt('facts')), '--dir', world, '--souls', String(souls), '--at', '0,0', '--entries', entries], { stdio: ['ignore', 'ignore', 'inherit'] });
-  const commits = opt('commits', null);
-  const w = start('world', join(bin, 'worldd'), ['serve', '--dir', world, '--socket', sock], { env: { STREAM_TRACE: '1', LD_PRELOAD: shim, LATE_LOG: join(mem, 'disk.log'), ...(commits ? { LATE_COMMITS: resolve(commits) } : {}) } });
+  const commits = opt('commits', null), skip = opt('skip', null);
+  if (opt('store', 'memory') === 'memory') { mkdirSync(join(mem, 'store')); symlinkSync(join(mem, 'store'), join(world, '.stream-recovery-store')); }
+  const w = start('world', join(bin, 'worldd'), ['serve', '--dir', world, '--socket', sock], { env: { STREAM_TRACE: '1', LD_PRELOAD: shim, LATE_LOG: join(mem, 'disk.log'), ...(commits ? { LATE_COMMITS: resolve(commits) } : {}), ...(skip ? { LATE_SKIP: skip } : {}) } });
   await until('world', /listening /);
   start('gateway', join(bin, 'gatewayd'), ['--listen', '127.0.0.1:0', '--world', sock, '--tokens', join(world, 'tokens'), '--build', `1220${'0'.repeat(64)}`, '--entries', join(world, 'entries')]);
   const [, address] = await until('gateway', /listening (\S+)/);
@@ -101,9 +105,9 @@ try {
   }
   try { copyFileSync(join(world, 'health.json'), join(out, 'health.json')); } catch { /* none */ }
   await end();
-  for (const f of readdirSync(mem)) copyFileSync(join(mem, f), join(out, f));
+  for (const f of readdirSync(mem).filter((n) => n.endsWith('.log'))) copyFileSync(join(mem, f), join(out, f));
   const s = split({ world: readFileSync(join(out, 'world.log'), 'utf8'), disk: readFileSync(join(out, 'disk.log'), 'utf8'), samples: readFileSync(join(out, 'samples.jsonl'), 'utf8'), from, to });
-  writeFileSync(join(out, 'split.json'), JSON.stringify({ arm: { load, souls, every, seconds, cpus, commits: !!commits }, ...s }));
+  writeFileSync(join(out, 'split.json'), JSON.stringify({ arm: { load, souls, every, seconds, cpus, store: opt('store', 'memory'), commits: !!commits, skip }, ...s }));
   console.log(table(s));
   rmSync(world, { recursive: true, force: true });
 } catch (e) { say(String(e?.stack ?? e)); await end(); process.exitCode = 1; } finally { rmSync(mem, { recursive: true, force: true }); }
