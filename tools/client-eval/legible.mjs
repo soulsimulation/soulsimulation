@@ -10,7 +10,7 @@
 //                           on for up to MAX_STEPS answers: `cured` in so many commands, `not-cured` (the step was done
 //                           and the same refusal came back), `step-refused` (the step itself was refused and named no
 //                           further one), `loop` (a step came round a third time), `found-none` (the step was to find
-//                           a thing and `find` names none), `gave-up` (more than MAX_STEPS answers), `already` (refused
+//                           a thing and `find` names none), `unread` (a set-down was sent and the hand could not be read after), `gave-up` (more than MAX_STEPS answers), `already` (refused
 //                           because it is so already: nothing to do), or no step at all: `none`,
 //                           `words` (a next step in words only), `wait`, `another` (only another Soul can), `other`
 //                           (the answer names something else to do and says it is no way to this act)
@@ -124,7 +124,10 @@ async function take(seat, s, id) {
     // `set-down <id>` has no receipt to wait for: sent is not yet an outcome, so the hand is read afterwards
     if (s.cli[0] === 'set-down' && a?.ok === true && a?.sent === true) {
       await new Promise((r) => setTimeout(r, 3000));
-      const down = !heldIds((await seat.cli('look')).holding).includes(s.cli[1]);
+      const look = await seat.cli('look');
+      // no read of the hand (the look failed, or names no `holding`): not known, neither done nor misled
+      if (!look || look.ok === false || look.holding === undefined) return { ok: false, commands: 1, answer: null, code: 'unread' };
+      const down = !heldIds(look.holding).includes(s.cli[1]);
       return { ok: down, commands: 1, answer: a, code: down ? null : 'still-in-hand' };
     }
     const v = a?.sent === undefined && a?.ok !== false ? { result: 'done' } : judge(a);
@@ -165,7 +168,7 @@ export async function follow(seat, a, id, again, code) {
     if (s.cli?.[1] === again[1]) return { end: t.ok ? 'cured' : 'not-cured', commands: commands + 1, steps: [...steps, 'the same again'], ...(t.ok ? {} : { code }) };
     commands += t.commands;
     steps.push(`${scrub(s.key)} → ${t.ok ? 'done' : `refused ${t.code ?? ''}`.trim()}`);
-    if (!t.ok) { if (!t.answer) return { end: t.code === 'found-none' ? 'found-none' : 'step-refused', commands, steps, code: t.code }; cur = t.answer; continue; }
+    if (!t.ok) { if (!t.answer) return { end: t.code === 'found-none' || t.code === 'unread' ? t.code : 'step-refused', commands, steps, code: t.code }; cur = t.answer; continue; }
     const b = await finish(seat, await seat.cli(...again));
     commands += 1;
     const v = judge(b);
