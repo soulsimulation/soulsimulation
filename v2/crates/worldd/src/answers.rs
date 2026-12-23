@@ -1812,7 +1812,7 @@ impl Real {
 impl Real {
     /// The world's real time now, µs from the Unix epoch.
     pub fn now_us(&self) -> Micros {
-        self.wall0 + self.mono0.elapsed().as_micros() as Micros
+        self.wall0 + self.mono0.elapsed().as_micros() as Micros - crate::trial("TRIAL_BEHIND_MS") * 1000
     }
 }
 
@@ -7497,7 +7497,7 @@ impl Clock {
         }
         // #9166: where a seat stands is judged by the clock, as the leave that left the thing on it is (#9016): a tick a
         // restarted world still owes starts where the ride has been, and would put the thing down at a stop it has left.
-        let clock = self.opened(now);
+        let clock = self.opened(now) + crate::trial("TRIAL_PUT_AHEAD_MS") * 1000;
         let riding = self.aboard.clone().unwrap_or_default();
         let mut done = Vec::new();
         let mut waits = Vec::new();
