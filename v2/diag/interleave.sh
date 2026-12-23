@@ -23,6 +23,8 @@ A=i9359_an_interrupted B=i9369_a_load_taken_up_again
 for i in $(seq "$rounds"); do
   if ((i % 2)); then one fix "$here" "$F" "$i" $A; one main "$main/v2" "$M" "$i" $A
   else one main "$main/v2" "$M" "$i" $A; one fix "$here" "$F" "$i" $A; fi
+done
+for i in $(seq "$rounds"); do
   # main's own reading of this one (at once), then this branch's (waits), on main's code; and this branch.
   one main "$main/v2" "$M" "$i" $B 1; one main "$main/v2" "$M" "$i" $B; one fix "$here" "$F" "$i" $B
 done
