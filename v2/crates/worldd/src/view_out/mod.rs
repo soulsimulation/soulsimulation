@@ -516,7 +516,8 @@ fn unnames_new() -> bool {
 const KEEPS_NEW: bool = false;
 
 /// [`KEEPS_NEW`], or what `SOULS_STREAM_KEEPS` says. In this file's own tests it is on unless a test turns it off.
-fn keeps_new() -> bool {
+/// The public's saved history goes by it too: its bundles are a stored form.
+pub fn keeps_new() -> bool {
     #[cfg(test)]
     {
         tests::KEEPS_NEW.get()
