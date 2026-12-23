@@ -1163,9 +1163,9 @@ fn headroom_follows_support_and_stature_in_both_directions() {
         (1900, true, Build::STANDARD, true, false),
         (1900, false, Build::STANDARD, false, false),
         (2050, true, medium, false, false),
-        (2050, true, tall, false, true),
+        (2050, true, tall, true, true),
         (2050, false, tall, false, false),
-        (2050, true, hover, false, true),
+        (2050, true, hover, true, true),
     ] {
         let mut things = vec![overhead(height)];
         if top {
@@ -1206,10 +1206,8 @@ fn headroom_follows_support_and_stature_in_both_directions() {
                 let step = surface.step(&mut probe, input, 1_000_000, 0);
                 assert_eq!(step.unwrap_err().name, "no-route");
                 assert_eq!(probe, body);
-                let path = walk(&mut runner, &mut town, body, SPEED, g, to);
-                assert_eq!(path.unwrap_err().name, "no-route");
-                continue;
             }
+            // Under it for a body that fits, round it for one that does not (#9691).
             walk(&mut runner, &mut town, body, SPEED, g, to).unwrap();
             let mut deviation = 0;
             for _ in 0..250 {
@@ -1438,8 +1436,18 @@ fn went(things: &[Placed], height: i64, from: [i64; 2], to: [i64; 2]) -> Went {
         .add_built(common::humanoid(), body, build)
         .unwrap();
     t.spent.set(Spent::default());
-    let legs = walk(&mut r, &mut t, body, SPEED, g, at(to)).expect("a plan");
-    l.add(who, id(10_001), SPEED, g, at(to), legs);
+    match walk(&mut r, &mut t, body, SPEED, g, at(to)) {
+        Ok(legs) => l.add(who, id(10_001), SPEED, g, at(to), legs),
+        Err(e) => {
+            return Went {
+                places: vec![body.pose.position],
+                arrived: false,
+                ended: Some(e.name),
+                skill: e.detail,
+                searches: 0,
+            };
+        }
+    }
     let mut places = vec![body.pose.position];
     while !r.runs.is_empty() && places.len() <= 1200 {
         l.step(&mut r, &mut t).unwrap();
@@ -1490,7 +1498,7 @@ fn headroom_over_the_look_ahead_leaves_the_way_round_open() {
 }
 
 /// #8061: the only way through a wall is 1.88 m high. A body of 1.75 m walks through it; one of 1.9 m is refused by
-/// name and is never under it.
+/// name before it sets out (#9691).
 #[test]
 fn headroom_on_the_only_way_ends_the_walk_by_name() {
     let things = [
@@ -1514,12 +1522,61 @@ fn headroom_on_the_only_way_ends_the_walk_by_name() {
     let w = went(&things, 1900, from, to);
     assert!(!w.arrived);
     assert_eq!(w.ended, Some("no-route"), "{}", w.skill);
-    assert!(w.searches <= 5, "{} searches", w.searches);
-    for p in &w.places {
-        assert!(
-            p.x.abs() > 600_000 || (p.z - 3_700_000).abs() > 700_000,
-            "under it at {p:?}"
-        );
+    assert_eq!(w.places.len(), 1, "it set out");
+}
+
+/// #9691: the search asks a body's own height. Of two ways through a wall the nearer is 1.88 m high: a body of 1.75 m
+/// takes it, one of 1.9 m the other, whether the two lie on one square of the ground or on two; and a low thing alone
+/// in the open is walked round.
+#[test]
+fn headroom_is_asked_by_the_search_which_leads_a_tall_body_another_way() {
+    let wall = |x: i64, solids: &str| boxes("wall", [x, 0], [100, 7000], 2400, solids);
+    let low = |at: [i64; 2]| {
+        boxes(
+            "low",
+            at,
+            [600, 700],
+            1980,
+            "[0,0,600,700,0,1880,1980]",
+        )
+    };
+    // The wall's ways through, from z to z (mm), the low one first; where the wall stands; the ends of the walk.
+    let ways = [
+        // On two squares: the low way in one, the clear one in the next.
+        (
+            "[0,-6250,100,750,0,0,2400],[0,-650,100,3650,0,0,2400],[0,5700,100,1300,0,0,2400]",
+            [3500, 3700],
+            [3500, 0],
+        ),
+        // On one square: 1.4 m from z 1 to 2.4 m, and 1 m from z 4.7 to 5.7 m.
+        (
+            "[0,-3000,100,4000,0,0,2400],[0,3550,100,1150,0,0,2400],[0,6350,100,650,0,0,2400]",
+            [3500, 1700],
+            [3500, 0],
+        ),
+    ];
+    for (solids, low_at, wall_at) in ways {
+        let things = [wall(wall_at[0], solids), low(low_at)];
+        let to = [6000, low_at[1]];
+        let from = [1000, low_at[1]];
+        let under = |w: &Went| {
+            (w.places.iter()).any(|p| {
+                (p.x / 1000 - low_at[0]).abs() < 600 && (p.z / 1000 - low_at[1]).abs() < 700
+            })
+        };
+        let w = went(&things, 1750, from, to);
+        assert!(w.arrived && under(&w), "{low_at:?}: the low way is the way");
+        let w = went(&things, 1900, from, to);
+        assert!(w.arrived, "{low_at:?}: {:?} {}", w.ended, w.skill);
+        assert!(!under(&w), "{low_at:?}: under it");
+    }
+    let things = [low([0, 0])];
+    for height in [1750, 1900] {
+        let w = went(&things, height, [-3000, 0], [3000, 0]);
+        let off = w.places.iter().map(|p| p.z.abs()).max().unwrap();
+        assert!(w.arrived, "{height} mm: {:?} {}", w.ended, w.skill);
+        assert_eq!(off > 700_000, height > 1800, "{height} mm: {off} µm aside");
+        assert!(w.places.len() < 20 * 8, "{height} mm: {}", w.places.len());
     }
 }
 

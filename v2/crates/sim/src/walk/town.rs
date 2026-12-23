@@ -51,6 +51,7 @@
 //!   the target's node, or within half the link's width and half that of its line (placed on the open ground by its
 //!   building's frame).
 
+use super::low::Tall;
 use super::water::Water;
 use super::{Leg, Mark, World, node_of};
 use crate::controller::{Controller, LANDING_ROOM, Track};
@@ -3775,7 +3776,7 @@ const LEAVE: u32 = 4;
 const ASIDE: i64 = 2_500_000;
 /// How near the points asked for a walk of [`View::walks`] must land and end, µm: a walk up or down a slope covers a
 /// little less level ground than it was sent.
-const ON_POINT: i64 = 5_000;
+pub(super) const ON_POINT: i64 = 5_000;
 
 /// A walker's line of corners toward `to` on `node` (#3167): where the body stood when it was searched for, then
 /// the corners, x and z µm. It ends at `to` (`whole`), or where the route leaves the piece the search began on.
@@ -3920,7 +3921,7 @@ fn outward(a: [i64; 2], c: [i64; 2], n: [i64; 2]) -> Option<[i128; 2]> {
     unit(v)
 }
 
-fn sq(v: i64) -> i128 {
+pub(super) fn sq(v: i64) -> i128 {
     i128::from(v) * i128::from(v)
 }
 
@@ -3939,7 +3940,7 @@ fn nearest_on(p: [i64; 2], a: [i64; 2], c: [i64; 2]) -> [i64; 2] {
     [a[0] + (e[0] * t / l2) as i64, a[1] + (e[1] * t / l2) as i64]
 }
 
-fn walk(v: [i64; 2]) -> ControllerInput {
+pub(super) fn walk(v: [i64; 2]) -> ControllerInput {
     ControllerInput {
         velocity: Vec3::new(v[0], 0, v[1]),
         mode: Mode::Surface,
@@ -4426,10 +4427,22 @@ impl MapRef<'_> {
         }
     }
 
-    fn route(&mut self, tree: &Tree, from: Spot, to: Spot, has: Mask) -> Result<Route, Refusal> {
-        match self {
-            MapRef::Own(m) => m.route(tree, from, to, has),
-            MapRef::Shared(m, sc) => m.route_in(sc, tree, from, to, has),
+    /// The route, for a body too high for the ground's own cut (`tall`, #9691) by legs that lead it.
+    fn route(
+        &mut self,
+        tree: &Tree,
+        from: Spot,
+        to: Spot,
+        has: Mask,
+        tall: Option<&Tall>,
+    ) -> Result<Route, Refusal> {
+        match (self, tall) {
+            (MapRef::Own(m), None) => m.route(tree, from, to, has),
+            (MapRef::Own(m), Some(t)) => m.route_under(tree, from, to, has, t),
+            (MapRef::Shared(m, sc), None) => m.route_in(sc, tree, from, to, has),
+            (MapRef::Shared(m, sc), Some(t)) => {
+                m.route_by(sc, tree, from, None, to, has, true, t)
+            }
         }
     }
 
@@ -4870,26 +4883,22 @@ impl Town {
         goal: Vec3,
     ) -> Result<(Vec<Leg>, RouteMetrics), Refusal> {
         let size = self.size_of(body.id);
-        if node == self.ground
-            && node_of(body) == node
-            && let Some(surface) = self.surfaces_for(size).and_then(|s| s.get(&node))
-        {
-            surface.check_headroom(body, goal)?;
-        }
         let (has, wet) = if size == Size::Standard {
             (self.water.has(body.id), self.water.here(&self.map, body))
         } else {
             (super::water::WALKER, None)
         };
-        let (map, link_at, buildings) = if size == Size::Standard {
-            (&mut self.map, &self.link_at, self.buildings.as_slice())
+        let (map, link_at, buildings, surfaces) = if size == Size::Standard {
+            let buildings = self.buildings.as_slice();
+            (&mut self.map, &self.link_at, buildings, &self.surfaces)
         } else {
             let g = self
                 .classes
                 .get_mut(&size)
                 .ok_or_else(|| refusal("body-class-unprepared", "no prepared geometry"))?;
-            (&mut g.map, &g.link_at, g.buildings.as_slice())
+            (&mut g.map, &g.link_at, g.buildings.as_slice(), &g.surfaces)
         };
+        let tall = Tall::of(surfaces.get(&self.ground), self.ground, body);
         let (legs, ground, squares, metrics) = plan_on(
             &mut MapRef::Own(map),
             &self.tree,
@@ -4897,7 +4906,7 @@ impl Town {
             buildings,
             self.ground,
             (has, wet),
-            body,
+            (body, tall.as_ref()),
             node,
             goal,
         )?;
@@ -4949,6 +4958,25 @@ fn too_high(map: &Map, tree: &Tree, open: Id, to: Spot, e: Refusal) -> Refusal {
     )
 }
 
+/// Leads the line `points` of a body too high for the ground's own cut round what hangs too low over it (#9691). A
+/// stretch with no way round is left as it is: the body is held at what hangs there, as on every step. Its straight
+/// stretch past an edge keeps its place among the points, as in [`View::round_lying`].
+fn round_low(t: &Tall, points: &mut Vec<[i64; 2]>, mut past: Option<Past>) -> Option<Past> {
+    let mut k = 1;
+    while k < points.len() {
+        let by = t.round(points[k - 1], points[k]).unwrap_or_default();
+        let n = by.len();
+        match past.as_mut() {
+            Some(p) if p.at == k && n > 0 => past = None,
+            Some(p) if p.at >= k => p.at += n,
+            _ => {}
+        }
+        points.splice(k..k, by);
+        k += n + 1;
+    }
+    past
+}
+
 /// The ground a route crosses, each node with its version then (G3).
 type Crossed = Vec<(Id, u64)>;
 /// The open ground's squares a route crosses, in order (N17b).
@@ -4964,10 +4992,13 @@ fn plan_on(
     buildings: &[Building],
     open: Id,
     (has, wet): (Mask, Option<Spot>),
-    body: &Body,
+    (body, tall): (&Body, Option<&Tall>),
     node: Id,
     goal: Vec3,
 ) -> Result<(Vec<Leg>, Crossed, Squares, RouteMetrics), Refusal> {
+    if let Some(t) = tall {
+        t.check_goal(node, goal)?;
+    }
     let here = node_of(body);
     // A body in the water starts from its own wet piece (#3225).
     let from = wet
@@ -4978,7 +5009,7 @@ fn plan_on(
         .spot_for(node, goal, has)
         .ok_or_else(|| refusal("destination-gone", show(node)))?;
     let route = map
-        .route(tree, from, to, has)
+        .route(tree, from, to, has, tall)
         .map_err(|e| too_high(map.get(), tree, open, to, e))?;
     let mut ground: Vec<(Id, u64)> = Vec::new();
     let mut squares: Vec<(i32, i32)> = Vec::new();
@@ -5694,12 +5725,7 @@ impl<'a> View<'a> {
     /// way (C17, #3453): [`Town::plan`]'s route, the ground it crosses not recorded (a form's walk is not planned again
     /// by the ladder).
     pub fn plan(&self, body: &Body, node: Id, goal: Vec3) -> Result<Vec<Leg>, Refusal> {
-        if node == self.ground
-            && node_of(body) == node
-            && let Some(surface) = self.surface_of(body)
-        {
-            surface.check_headroom(body, goal)?;
-        }
+        let tall = Tall::of(self.surfaces.get(&self.ground), self.ground, body);
         let mut scratch = self.scratch.borrow_mut();
         plan_on(
             &mut MapRef::Shared(self.map, &mut scratch),
@@ -5708,7 +5734,7 @@ impl<'a> View<'a> {
             self.buildings,
             self.ground,
             self.wet(body),
-            body,
+            (body, tall.as_ref()),
             node,
             goal,
         )
@@ -5778,9 +5804,18 @@ impl<'a> View<'a> {
         // ground changed, or it was sent where its walk was not planned), the line there is as a whole route gives it.
         let mut scratch = self.scratch.borrow_mut();
         let side = Some(p);
-        let r = map
-            .route_on_node(&mut scratch, self.tree, from, side, goal, has)
-            .or_else(|_| map.route_from(&mut scratch, self.tree, from, side, goal, has));
+        let tall = Tall::of(self.surfaces.get(&self.ground), self.ground, body);
+        let r = match &tall {
+            None => map
+                .route_on_node(&mut scratch, self.tree, from, side, goal, has)
+                .or_else(|_| map.route_from(&mut scratch, self.tree, from, side, goal, has)),
+            Some(t) => {
+                let mut by = |cross| {
+                    map.route_by(&mut scratch, self.tree, from, side, goal, has, cross, t)
+                };
+                by(false).or_else(|_| by(true))
+            }
+        };
         drop(scratch);
         let t1 = self.now();
         self.spend(|s| {
@@ -5831,7 +5866,10 @@ impl<'a> View<'a> {
             points.push([on[0] * 1000, on[1] * 1000]);
         }
         self.round(body, &mut points);
-        let (past, led) = self.round_lying(body, &mut points, past);
+        let (mut past, led) = self.round_lying(body, &mut points, past);
+        if let Some(t) = tall.as_ref().filter(|_| node == self.ground) {
+            past = round_low(t, &mut points, past);
+        }
         let mut l = line(points, whole);
         (l.past, l.led) = (past.map(Box::new), led);
         Ok(l)
@@ -5923,22 +5961,8 @@ impl<'a> View<'a> {
     /// Whether `body`, were it at `from`, walks straight to `to` on the surface it stands on (x and z, µm): the
     /// controller's dry run, as [`View::straight`] from its own place.
     fn walks(&self, body: &Body, from: [i64; 2], to: [i64; 2]) -> bool {
-        let Some(s) = self.surface_of(body) else {
-            return false;
-        };
-        let start = Vec3::new(from[0], body.pose.position.y, from[1]);
-        let at = |b: &Body, p| dist2_xz([b.pose.position.x, b.pose.position.z], p) <= sq(ON_POINT);
-        s.land(body, start).is_ok_and(|b| {
-            at(&b, from)
-                && Controller::probe(
-                    s,
-                    &b,
-                    walk([to[0] - from[0], to[1] - from[1]]),
-                    1_000_000,
-                    0,
-                )
-                .is_ok_and(|b| at(&b, to))
-        })
+        self.surface_of(body)
+            .is_some_and(|s| super::low::walks(s, body, from, to))
     }
 
     /// `line` (where the body stands, then its first piece's corners, the last the point `edge` on the piece's edge,
@@ -6012,6 +6036,7 @@ impl<'a> View<'a> {
                 let frame = Frame { node, slot: None };
                 if s.place(node, frame, Vec3::new(o[0], 0, o[1]), Quat::IDENTITY)
                     .is_ok()
+                    && s.room_over(body, o, o)
                 {
                     points[k] = o;
                     break;

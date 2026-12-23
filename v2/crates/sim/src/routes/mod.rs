@@ -190,6 +190,40 @@ pub struct PatchAt {
     pub version: u64,
 }
 
+/// What a body too high for the ground's own cut asks of the legs of its route (#9691, `crate::walk`'s `low`).
+pub(crate) trait Room {
+    /// Whether it asks anything: a search for a body that does not is built without the questions.
+    const ASKS: bool;
+    /// Whether anything over the patch `at` hangs too low for it.
+    fn over(&self, at: &PatchAt) -> bool;
+    /// Whether nothing hangs too low for it at `p` (mm, the patch's frame).
+    fn stands(&self, p: [i64; 2]) -> bool;
+    /// Whether it gets along `line` (mm, the patch's frame), or beside it.
+    fn leads(&self, line: &[[i64; 2]]) -> bool;
+    /// Another way between the ends of `line`, which does not lead it: by the piece's turning `corners` (mm) and beside
+    /// what hangs too low.
+    fn past(&self, line: &[[i64; 2]], corners: &[[i64; 2]]) -> Option<Vec<[i64; 2]>>;
+}
+
+/// A body the ground is cut for: each line on the ground leads it.
+struct Fits;
+
+impl Room for Fits {
+    const ASKS: bool = false;
+    fn over(&self, _: &PatchAt) -> bool {
+        false
+    }
+    fn stands(&self, _: [i64; 2]) -> bool {
+        true
+    }
+    fn leads(&self, _: &[[i64; 2]]) -> bool {
+        true
+    }
+    fn past(&self, _: &[[i64; 2]], _: &[[i64; 2]]) -> Option<Vec<[i64; 2]>> {
+        None
+    }
+}
+
 /// A piece on one map: where it is, with the version its node had when it was cut (the map's own, written in place),
 /// its portals and the route lengths found across it (the map's own: shared with the maps cloned from this one until
 /// one writes them, M21, #5558), and its shape, shared by the maps cloned from this one and never written (M15, #5514).
@@ -2727,8 +2761,10 @@ impl Map {
     /// to the goal on the goal's piece, is the line inside that piece, as between two portals (#6717): a straight
     /// leg cuts through what stands on the piece, so the way to a portal behind a building beside the walker looked
     /// as short as the way through the portal at its side, and walkers walked to one edge and back round to another.
-    /// `cross` says whether it may cross links: without, it goes over the patches of one node alone.
-    fn search(
+    /// `cross` says whether it may cross links: without, it goes over the patches of one node alone. `room` is asked
+    /// whether each leg leads its body ([`Map::leads`]).
+    #[allow(clippy::too_many_arguments)]
+    fn search<R: Room>(
         &self,
         sc: &mut Scratch,
         tree: &Tree,
@@ -2736,6 +2772,7 @@ impl Map {
         to: Spot,
         has: Mask,
         cross: bool,
+        room: &R,
     ) -> (bool, u32, Vec<Failed>) {
         sc.stamp = sc.stamp.wrapping_add(1);
         let stamp = sc.stamp;
@@ -2784,6 +2821,9 @@ impl Map {
             if self.shore_shut(p, has) {
                 continue;
             }
+            if !self.leads(room, sc, from.piece, Err(start_xz), Ok(p)) {
+                continue;
+            }
             let mid = self.portals[p as usize].mid();
             let g = self.run(sc, from.piece, start_xz, mid);
             let h = h_of(self, p);
@@ -2819,7 +2859,10 @@ impl Map {
                 }
                 // From the start's own piece back to it, only after leaving it: its line inside the piece is the
                 // direct route, which [`Map::route`] weighs against this search.
-                if q == to.piece && !(same && sc.seen[u as usize].3 == q) {
+                if q == to.piece
+                    && !(same && sc.seen[u as usize].3 == q)
+                    && self.leads(room, sc, q, Ok(u), Err(goal_xz))
+                {
                     let mid = self.portals[u as usize].mid();
                     let d = self.run(sc, q, mid, goal_xz);
                     relax(&mut sc.seen, &sc.closed, &mut heap, goal, g + d, 0, u, q);
@@ -2830,6 +2873,16 @@ impl Map {
                         continue;
                     }
                     let d = self.between(sc, q, u, r);
+                    if R::ASKS {
+                        // Only a leg on a shorter way to its portal is asked about.
+                        let (s, far) = (sc.seen[r as usize], g.saturating_add(d));
+                        if sc.closed[r as usize] == stamp
+                            || (s.0 == stamp && s.1 < far)
+                            || !self.leads(room, sc, q, Ok(u), Ok(r))
+                        {
+                            continue;
+                        }
+                    }
                     let h = h_of(self, r);
                     relax(
                         &mut sc.seen,
@@ -2875,6 +2928,59 @@ impl Map {
             }
         }
         (found, searched, failed)
+    }
+
+    /// Whether the body `room` speaks for gets over piece `q` from `a` to `b`, each a portal or a point (mm).
+    fn leads<R: Room>(
+        &self,
+        room: &R,
+        sc: &mut Scratch,
+        q: u32,
+        a: Result<u32, [i64; 2]>,
+        b: Result<u32, [i64; 2]>,
+    ) -> bool {
+        if !R::ASKS || !self.low_over(room, q) {
+            return true;
+        }
+        let at = |e: Result<u32, [i64; 2]>| e.map_or_else(Some, |p| self.clear_of(room, p));
+        let (Some(a), Some(b)) = (at(a), at(b)) else {
+            return false;
+        };
+        let line = self.line_in(sc, q, a, b);
+        self.lead(room, sc, q, line).is_some()
+    }
+
+    /// `line` inside piece `q` if it leads the body `room` speaks for, or another there between its ends that does.
+    fn lead<R: Room>(
+        &self,
+        room: &R,
+        sc: &mut Scratch,
+        q: u32,
+        line: Vec<[i64; 2]>,
+    ) -> Option<Vec<[i64; 2]>> {
+        if !R::ASKS || !self.low_over(room, q) || room.leads(&line) {
+            return Some(line);
+        }
+        self.adjacency(sc, q);
+        let corners = &self.corners(self.adj_of(sc, q), q).list;
+        room.past(&line, &corners.iter().map(|c| c.at).collect::<Vec<_>>())
+    }
+
+    /// Whether anything over the piece `q` may hang too low for the body `room` speaks for: dry ground alone is asked.
+    fn low_over<R: Room>(&self, room: &R, q: u32) -> bool {
+        let pc = &self.pieces[q as usize];
+        pc.water.is_none() && room.over(&pc.at)
+    }
+
+    /// Where the body `room` speaks for meets portal `p`: its middle, or the first place beside that, to either side in
+    /// turn, that nothing hangs too low over.
+    fn clear_of<R: Room>(&self, room: &R, p: u32) -> Option<[i64; 2]> {
+        let Portal { a, b, .. } = &self.portals[p as usize];
+        // In sixteenths of its length.
+        [8, 6, 10, 4, 12, 2, 14, 1, 15]
+            .map(|k| [0, 1].map(|i| a[i] + (b[i] - a[i]) * k / 16))
+            .into_iter()
+            .find(|&at| room.stands(at))
     }
 
     /// The portals from the start to the goal of the last search, each with how it was reached.
@@ -2929,7 +3035,7 @@ impl Map {
         to: Spot,
         has: Mask,
     ) -> Result<Route, Refusal> {
-        self.route_by(sc, tree, from, side, to, has, true)
+        self.route_by(sc, tree, from, side, to, has, true, &Fits)
     }
 
     /// [`Map::route_from`] that crosses no link: the way over the ground of the node the body stands on, round a
@@ -2945,11 +3051,29 @@ impl Map {
         to: Spot,
         has: Mask,
     ) -> Result<Route, Refusal> {
-        self.route_by(sc, tree, from, side, to, has, false)
+        self.route_by(sc, tree, from, side, to, has, false, &Fits)
     }
 
+    /// [`Map::route`] for a body `room` speaks for (#9691).
+    pub(crate) fn route_under<R: Room>(
+        &mut self,
+        tree: &Tree,
+        from: Spot,
+        to: Spot,
+        has: Mask,
+        room: &R,
+    ) -> Result<Route, Refusal> {
+        let mut scratch = std::mem::take(&mut self.scratch);
+        let r = self.route_by(&mut scratch, tree, from, None, to, has, true, room);
+        self.keep(&mut scratch);
+        self.scratch = scratch;
+        r
+    }
+
+    /// [`Map::route_from`], or without `cross` [`Map::route_on_node`], each of its legs one that leads the body `room`
+    /// speaks for.
     #[allow(clippy::too_many_arguments)]
-    fn route_by(
+    pub(crate) fn route_by<R: Room>(
         &self,
         sc: &mut Scratch,
         tree: &Tree,
@@ -2958,6 +3082,7 @@ impl Map {
         to: Spot,
         has: Mask,
         cross: bool,
+        room: &R,
     ) -> Result<Route, Refusal> {
         crate::commit::off_clock();
         sc.fit(self.portals.len());
@@ -2979,6 +3104,21 @@ impl Map {
                 searched: 0,
             }
         });
+        let within = direct.is_some();
+        let direct = if R::ASKS {
+            direct.and_then(|d| {
+                let first_line = self.lead(room, sc, from.piece, d.first_line)?;
+                let length = first_line.windows(2).map(|w| len2(w[0], w[1])).sum::<i64>() as u64;
+                Some(Route {
+                    first_line,
+                    length,
+                    ..d
+                })
+            })
+        } else {
+            direct
+        };
+        let shut = within && direct.is_none();
         // On one piece, the line inside it, unless a shore this body may cross leaves it: across a pond may be shorter
         // than round it.
         let shore = cross
@@ -2991,11 +3131,20 @@ impl Map {
             Some(d) if !shore => return Ok(d),
             d => d,
         };
-        let (found, searched, failed) = self.search(sc, tree, from, to, has, cross);
+        let (found, searched, failed) = self.search(sc, tree, from, to, has, cross, room);
         if let Some(d) = direct
             && (!found || u64::from(sc.seen[self.portals.len()].1) >= d.length)
         {
             return Ok(d);
+        }
+        if R::ASKS
+            && !found
+            && (shut || self.search(sc, tree, from, to, has, cross, &Fits).0)
+        {
+            return Err(Refusal {
+                name: "no-route",
+                detail: "what hangs over the way is too low for this body".to_owned(),
+            });
         }
         if !found && !cross {
             return Err(Refusal {
@@ -3007,7 +3156,7 @@ impl Map {
             // The link that failed: the first this body cannot use on the route a body with every ability takes;
             // when there is none, of the links it came to, the one whose far end is nearest the goal, then the least
             // id (#5602: a link's number depends on how the map was built).
-            let (relaxed, ..) = self.search(sc, tree, from, to, ALL, true);
+            let (relaxed, ..) = self.search(sc, tree, from, to, ALL, true, &Fits);
             let first = if relaxed {
                 self.chain(sc).iter().find_map(|&(_, via)| {
                     (via != NONE && via & LINK != 0)
@@ -3062,7 +3211,18 @@ impl Map {
         let aims = self.aims(sc, &chain, start_xz, goal_xz, length);
         let waypoints = aims.iter().map(|&(q, at)| self.world_at(q, at)).collect();
         let target = aims.first().map_or(goal_xz, |&(_, at)| at);
-        let first_line = (self.line_full(sc, from.piece, start_xz, side, target)).line;
+        let mut first_line = (self.line_full(sc, from.piece, start_xz, side, target)).line;
+        // The search asked about the way to where its body meets the portal, not to this aim on it.
+        if R::ASKS && self.low_over(room, from.piece) {
+            let mut led = self.lead(room, sc, from.piece, first_line.clone());
+            if led.is_none()
+                && let Some(clear) = self.clear_of(room, chain[0].0)
+            {
+                let line = (self.line_full(sc, from.piece, start_xz, side, clear)).line;
+                led = self.lead(room, sc, from.piece, line);
+            }
+            first_line = led.unwrap_or(first_line);
+        }
         Ok(Route {
             size: self.size,
             hops,

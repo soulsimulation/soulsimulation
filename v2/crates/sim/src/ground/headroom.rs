@@ -321,6 +321,42 @@ impl Headroom {
         }
     }
 
+    /// The bounds (µm) of what hangs too low for a body `height` high over some ground within `bb`, each once (#9691).
+    pub(crate) fn too_low(
+        &self,
+        t: Option<&Terrain>,
+        height: i64,
+        bb: [i64; 4],
+    ) -> BTreeSet<[i64; 4]> {
+        let mut out = BTreeSet::new();
+        if height <= BAND || self.0.is_empty() {
+            return out;
+        }
+        let [x, z, u, v] = bb.map(|x| x.div_euclid(SQUARE * 1000) as i32);
+        for (&sq, limits) in self.0.range((x, z)..=(u, v)) {
+            let Some(here) = overlap(bb, window(sq)) else {
+                continue;
+            };
+            for (limit, whole) in limits.iter() {
+                if *whole || (!limit.terrain && (limit.gap >= height || limit.gap < BAND)) {
+                    continue;
+                }
+                let bounds = limit.bounds.map(|x| i64::from(x) * 1000);
+                let Some(under) = overlap(here, bounds).filter(|_| !out.contains(&bounds)) else {
+                    continue;
+                };
+                let mut low = !limit.terrain || (t.is_none() && limit.gap < height);
+                if let Some(t) = t.filter(|_| limit.terrain) {
+                    t.above(under, limit.gap.saturating_sub(height), |_| low = true);
+                }
+                if low {
+                    out.insert(bounds);
+                }
+            }
+        }
+        out
+    }
+
     pub(crate) fn permits(
         &self,
         t: Option<&Terrain>,

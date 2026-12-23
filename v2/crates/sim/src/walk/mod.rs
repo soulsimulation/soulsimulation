@@ -27,6 +27,7 @@
 //!   and gait changing at each shore.
 //! - **Integers.** Positions in µm, time in µs.
 
+mod low;
 mod lying;
 pub mod stall;
 pub mod town;
