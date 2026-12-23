@@ -505,6 +505,12 @@ jobs:
               # (#9183 changed a display's face and its own run never ran the first).
               node --test tools/playtest/join-once/join-once.test.mjs tools/playtest/gathering/rehearse.test.mjs
               ;;
+            set-down)
+              # #9806: how far the height a thing is set down at is from the top that is drawn, with the stored meshes it reads
+              media=$(node tools/set-down/heights.mjs --media)
+              pnpm assets:pull --quiet --only "$media"
+              node --test tools/set-down/heights.test.mjs
+              ;;
             playtest)
               # tools/playtest's unit tests (#6669), picked by tools/playtest changes (ci-scope.mjs) and the full runs; the
               # slow ones are playtest-nightly's, and the files left out, with why, are in .github/scripts/playtest-tests.mjs.
