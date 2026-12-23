@@ -14432,7 +14432,7 @@ fn edit_checker(
                             }
                         };
                         let souls = buildsafe::souls(&copy, &kinds);
-                        if owed_map::ask(*ask, own, souls, snapshot, &events).is_err() {
+                        if !owed_map::ask(*ask, own, souls, snapshot, &events) {
                             break;
                         }
                         continue;
