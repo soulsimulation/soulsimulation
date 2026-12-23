@@ -1,0 +1,45 @@
+name: trial-9548-l11
+on:
+  push:
+    branches: [trial/9548-l11-late-page]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @souls/web exec playwright install chromium
+      - name: Tests
+        run: |
+          set +e
+          T=tools/world-launcher/deploy/release-probe.test.mjs
+          B=$PWD/tools/world-launcher/deploy/release-probe.before.mjs
+          run() { # label, rounds, name pattern
+            local ok=0 red=0
+            for i in $(seq "$2"); do
+              if node --test --test-name-pattern="$3" "$T" > out.txt 2>&1; then ok=$((ok+1)); else red=$((red+1)); echo "--- $1 round $i"; grep -E "^not ok|^✖|null ->|we-.* ->|ROLLED|unchanged|Error" out.txt | head -12; fi
+            done
+            echo "RESULT $1: $ok green, $red red of $2"
+          }
+          echo "cpus $(nproc)"
+          echo "== the whole file, the machine idle"; node --test "$T" > whole.txt 2>&1; echo "RESULT whole file: exit $?"; grep -E "^(ok|not ok|✔|✖|#|ℹ) " whole.txt | head -40
+          echo "== the probe as it was, the new tests"; RELEASE_PROBE=$B run "old probe, welcome early" 2 "however early its welcome comes"
+          pids=(); for i in $(seq $((3 * $(nproc)))); do (while :; do :; done) & pids+=($!); done
+          sleep 5; cat /proc/loadavg
+          echo "== the probe as it was, the test that was red in the daily run, under load"; RELEASE_PROBE=$B run "old probe, 503 test, load" 12 "is retried, and the build it then shows is read"
+          cat /proc/loadavg
+          echo "== the probe as it is now, under load"; run "new probe, 503 test and the two new ones, load" 20 "is retried, and the build it then shows is read|however early its welcome comes"
+          cat /proc/loadavg
+          kill "${pids[@]}"
+          tail -1 whole.txt; echo EXITS done
