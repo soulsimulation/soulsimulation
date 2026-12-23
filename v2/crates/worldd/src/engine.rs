@@ -4003,7 +4003,7 @@ impl Engine {
                 .values()
                 .any(|(_, by)| by.is_some_and(|by| by.0 == id))
             || self.held.values().flatten().any(|a| a.id == id)
-            || self.answering.values().any(|i| *i == id)
+            || self.coming_down(id)
     }
 
     /// The end of an explicit fit and its bounded allowance for the walkers' map.
@@ -4025,6 +4025,55 @@ impl Engine {
             self.retried.remove(&activity);
             self.stop_refused(&mut live.frozen(), now);
         }
+    }
+
+    /// #9477: act `id` has ended. A lift of it that waits for its commit is dropped, as when a member leaves: nothing
+    /// of it is written, its map finds no such lift when it comes back ([`Engine::ready_current`]), and what the crew
+    /// asked meanwhile runs.
+    pub(crate) fn stop_lift(&mut self, id: Id) {
+        let crew = self
+            .carry_commits
+            .iter()
+            .find(|(_, (_, by))| by.is_some_and(|by| by.0 == id))
+            .map(|(crew, _)| *crew);
+        if let Some(crew) = crew {
+            self.carry_commits.remove(&crew);
+            self.unhold(crew);
+        }
+    }
+
+    /// #9477: whether `id` is a set-down whose load is on its way down: it is answered when the load rests.
+    pub(crate) fn coming_down(&self, id: Id) -> bool {
+        self.answering.values().any(|i| *i == id)
+    }
+
+    /// #9477: set-down `id` is answered before its load rests, held up on its way down too long after its deadline. From
+    /// here the world brings the load down, as it does one whose landing was refused ([`Engine::landing_written`]):
+    /// what is written of it later is the world's, never the act's. A landing still out is prepared again so.
+    pub(crate) fn world_sets_down(&mut self, id: Id) {
+        let Some(activity) = self
+            .answering
+            .iter()
+            .find(|(_, i)| **i == id)
+            .map(|(activity, _)| *activity)
+        else {
+            return;
+        };
+        self.answering.remove(&activity);
+        if let Some((carry, _)) = self.carry_landings.remove(&activity) {
+            self.retried.remove(&activity);
+            self.probes.remove(&activity);
+            self.fixed.remove(&carry.ground);
+            self.carries.insert(activity, carry);
+        }
+        if let Some(h) = self
+            .carries
+            .get_mut(&activity)
+            .and_then(|c| c.hoist.as_mut())
+        {
+            h.by = None;
+        }
+        self.unhold(activity);
     }
 
     /// The crews' set-downs whose load has come to rest since the last call (#5067), by intent: each answered now.
@@ -5335,6 +5384,8 @@ impl Engine {
                     && *m == a.body
                 {
                     let part = param_id(&a.params, 1, "take-needs-a-part")?;
+                    // #9477: asked for, so it ends with its act, unless that is a kept leave's own step
+                    // (`crate::answers::asks_a_part`); the other lay-down is in `Engine::holder_retired`.
                     return self.lay_down(
                         &mut tree,
                         c,
@@ -10079,6 +10130,8 @@ impl Engine {
             .activities
             .members(activity)
             .and_then(|m| m.iter().find(|m| c.body(m.body).is_some()).map(|m| m.body));
+        // #9477: the world's own care for the bay under the leaver's act: it goes on when that act is answered. One asked
+        // for by `part:unseat` ends with its act (`crate::answers::asks_a_part`, which tells the two apart by verb).
         let laid = match rest {
             Some(holder) => self.lay_down(tree, c, by, activity, holder, part, now),
             None => Err(refusal("crew.size", show(activity))),
@@ -12645,7 +12698,7 @@ impl Engine {
         {
             return Err(refusal(
                 "carry.lift-cancelled",
-                "a carrier left before the lift was written",
+                "a carrier left, or its act ended, before the lift was written",
             ));
         }
         // #8305: a seating that comes back after the wait for it was given up, its part already being laid down

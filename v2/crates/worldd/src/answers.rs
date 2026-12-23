@@ -2090,6 +2090,8 @@ struct Clock {
     /// Acts whose deadline passed while their sit, lie or rise was going: each ends `act.timed-out` when its move
     /// ends, so no move outlives its act.
     overdue: BTreeSet<Id>,
+    /// Until when each set-down past its deadline is waited for, its load on its way down (#9477, [`DOWN_LATE`]).
+    down_late: BTreeMap<Id, Micros>,
     /// How far from its target the walk being ended stood, mm, for its end's field 7 ([`Clock::note_away`]).
     away_next: Option<u64>,
     /// The passage a walk's goal was moved off, for the next note (fields 9 and 10, #5254).
@@ -2127,8 +2129,10 @@ struct Clock {
     /// Crews' takes and seatings with their maps, committed (or refused) at the next tick (0.135 A2).
     seated: Vec<PartChecked>,
     ground_writes: GroundWrites,
+    /// The open part acts whose first write is being prepared (#9477): one whose act ends first is not written.
+    begins: BTreeSet<Id>,
     /// The crews' lifts of one tick prepared and written together, as one part with one map (#7128): each such
-    /// part's lifts, by the activity of its first.
+    /// part's lifts, by the act of its first.
     together: BTreeMap<Id, Vec<crate::assembly::Ready>>,
     /// The crews whose lift is prepared alone next: its part written together with others was refused.
     alone: BTreeSet<Id>,
@@ -2355,6 +2359,15 @@ const EDIT_BUSY: &str = "edit.checker-busy";
 /// dropped: never committed after its creator was told it was not. At the act's own 10 s both ended together, and the
 /// refusal went to nobody: the edit was lost with no reason given.
 pub const EDIT_ANSWERED_WITHIN: Micros = 8_000_000;
+
+/// #9477: how long past its deadline a crew's set-down whose load is on its way down is waited for. The way down takes
+/// a second or two; one still held up then (another load below, a body where it would rest) is answered
+/// `carry-setting-down`, and the world brings the load down when it can ([`engine::Engine::world_sets_down`]).
+const DOWN_LATE: Micros = 5_000_000;
+
+/// What the Soul of such a set-down is told.
+const DOWN_LATE_NEXT: &str = "the load is still on its way down, held up past the act's deadline; the world brings it \
+    down when it can, without this act; next: look what is under it, and where it lies, before you ask more of this crew";
 
 /// How long an act stays open from its arrival when its expiry is later: a creator's edit, undo or redo (`edit`) at
 /// most [`EDIT_ANSWERED_WITHIN`], any other act the world's `deadline`.
@@ -2899,6 +2912,15 @@ fn edit_lowering(r: Refusal) -> Refused {
         name: r.name,
         detail: r.detail,
     }
+}
+
+/// Whether `o` asks for a part by its own verb (`part:take`, `part:unseat`, `part:raise`, `part:lower`): what is
+/// prepared for it is its Soul's wish, and ends with it (#9477). What the world prepares under another act (a holder's
+/// leave, a build's step under a join) goes on without it. The prepared part does not say which it is, so a new verb
+/// that takes or lays down a part belongs here, and in the test of every part act (`i9477_every_part_act_...`).
+fn asks_a_part(o: &Open) -> bool {
+    matches!(&o.intent, Value::Map(m)
+        if matches!(m.get(&2), Some(Value::Text(verb)) if verb.as_str().starts_with("part:")))
 }
 
 /// Whether a crew's part refused `name` at its commit is prepared again from the world as it is then (`Engine::retry`),
@@ -3828,8 +3850,11 @@ impl Clock {
         self.replies.push((waiters, frame, stamps));
     }
 
-    /// Withdraw a placement before answering it. A map already with the checker can arrive later.
+    /// Withdraw a placement or a lift before answering it. A map already with the checker can arrive later.
     fn stop_put(&mut self, id: Id, now: Micros) {
+        if let Some(e) = self.engine.as_mut() {
+            e.stop_lift(id);
+        }
         if self.pending_setdowns.contains_key(&id)
             && let Some(e) = self.engine.as_mut()
         {
@@ -3847,6 +3872,7 @@ impl Clock {
         self.listed.remove(&id);
         self.in_flight.remove(&(o.key.clone(), o.sequence));
         self.deadlines.close(o.body, id);
+        self.down_late.remove(&id);
         self.progress.retain(|p| p.0 != id);
         // A kept leave's row goes with its answer, however the request ends.
         if self.engine.as_ref().is_some_and(|e| e.leave_kept(id)) {
@@ -4313,7 +4339,12 @@ impl Clock {
                 true => acts::STILL_SEATED,
                 false => STOPPED,
             };
-            let cut = self.bodies.as_mut().and_then(|b| b.cancel(open));
+            // #9477: a load on its way down comes down, and its act is answered as done when it rests.
+            let down = self.engine.as_ref().is_some_and(|e| e.coming_down(open));
+            let cut = match down {
+                true => Some(Cut::Finishing),
+                false => self.bodies.as_mut().and_then(|b| b.cancel(open)),
+            };
             self.forms.leave(
                 self.replica.tree(),
                 self.bodies.as_mut(),
@@ -5195,6 +5226,12 @@ impl Clock {
         }
         let mut together = Vec::new();
         for mut r in ready {
+            if matches!(r.step, Step::Taken | Step::Laid)
+                && let Some(id) = r.answer_intent()
+                && self.open.get(&id).is_some_and(asks_a_part)
+            {
+                self.begins.insert(id);
+            }
             // Resolve resting geometry on the exact post-part state before the checker cuts its maps. The
             // resulting facts join the canonical part as well; neither reader invents a second geometry state.
             let geometry = (|| {
@@ -5231,7 +5268,7 @@ impl Clock {
         }
         if together.len() > 1 {
             let r = crate::assembly::Ready {
-                by: None,
+                by: together[0].by,
                 activity: together[0].activity,
                 step: Step::Together,
                 effects: together.iter().flat_map(|r| r.effects.clone()).collect(),
@@ -5239,7 +5276,9 @@ impl Clock {
                 // refused is prepared again member by member, each with its own holders not judged.
                 holders: Vec::new(),
             };
-            self.together.insert(r.activity, together);
+            // By that lift's act, not its crew: one ended meanwhile may be asked again before this is back (#9477).
+            let key = r.answer_intent().unwrap_or(r.activity);
+            self.together.insert(key, together);
             self.part_job(r);
         } else if let Some(r) = together.pop() {
             self.part_job(r);
@@ -5479,7 +5518,8 @@ impl Clock {
             }
             // #7128: a member may leave while the checker prepares a lift; a cancelled lift is never written.
             let members = if r.step == crate::assembly::Step::Together {
-                self.together.remove(&r.activity).unwrap_or_default()
+                let key = r.answer_intent().unwrap_or(r.activity);
+                self.together.remove(&key).unwrap_or_default()
             } else {
                 vec![r.clone()]
             };
@@ -5490,6 +5530,25 @@ impl Clock {
                     kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
                 }
                 checked = Err(reason.into());
+            }
+            // #9477: nor is a part's take, raise or lay-down whose own act has ended since. One the world makes for
+            // the bay's safety under another act (a holder's leave: the rest lay its part down) goes on whatever became
+            // of that act's answer, and is not in `begins`.
+            if matches!(
+                r.step,
+                crate::assembly::Step::Taken | crate::assembly::Step::Laid
+            ) && r
+                .answer_intent()
+                .is_some_and(|id| self.begins.contains(&id) && !self.open.contains_key(&id))
+            {
+                if let Ok(Some(pm)) = &mut checked {
+                    kept.extend(pm.maps.as_mut().map(|m| std::mem::take(&mut m.surfaces)));
+                }
+                checked = Err(Refusal {
+                    name: STOPPED,
+                    detail: "its act ended before it was written".into(),
+                }
+                .into());
             }
             // #8800: a carrier may have taken something up since the lift's check.
             if let (Some(engine), Some(b)) = (&self.engine, &self.bodies)
@@ -5611,6 +5670,9 @@ impl Clock {
             {
                 continue;
             }
+            if let Some(id) = r.answer_intent() {
+                self.begins.remove(&id);
+            }
             // Another crew's occupied lowering can change between
             // preparation and commit. Keep the request pending while
             // the clock checks the last step and reports the hold.
@@ -5631,6 +5693,8 @@ impl Clock {
                 && r.step == crate::assembly::Step::GenericLanding
                 && set_down_on_the_clock(refused)
                 && let Some(e) = self.engine.as_mut()
+                // #9477: a landing another has replaced says nothing of that one: it is judged as any is.
+                && e.ready_current(&r).is_ok()
             {
                 e.landing_unmapped(r.activity);
             }
@@ -11146,7 +11210,8 @@ impl Clock {
             }
         }
         // 1. Due timers: acts whose deadline passed. A walk going for one stops in this tick and its end is written
-        // by the deadline's name; a sit, a lie or a rise runs to its end, and the act ends with it.
+        // by the deadline's name; a sit, a lie or a rise runs to its end, and the act ends with it. What was only being
+        // prepared off the clock is dropped (#9477).
         while let Some(id) = self.deadlines.due(now) {
             let Some(o) = self.open.get(&id) else {
                 continue;
@@ -11165,6 +11230,30 @@ impl Clock {
             // A lift still waiting for its way (0.135 R2) is refused by name; the way, when it comes, is dropped.
             if self.engine.as_mut().is_some_and(|e| e.way_late(id)) {
                 self.end(id, |c| c.refusal(actor, sequence, "carry-way-late"));
+                continue;
+            }
+            // #9477: an act's answer and what the world does are one decision. One done in the tick before is answered
+            // so in this one. A crew's load already on its way down comes down, so its set-down is answered as done when
+            // it rests, never as ended before; held up on its way for [`DOWN_LATE`], it is handed to the world.
+            if self.engine_done.contains(&id) {
+                continue;
+            }
+            if self.engine.as_ref().is_some_and(|e| e.coming_down(id)) {
+                let until = self.down_late.get(&id).copied();
+                if until.is_none_or(|t| now < t) {
+                    let until = until.unwrap_or(now.saturating_add(DOWN_LATE));
+                    self.down_late.insert(id, until);
+                    self.deadlines.open(body, id, until);
+                    continue;
+                }
+                if let Some(e) = self.engine.as_mut() {
+                    e.world_sets_down(id);
+                }
+                let why = Refusal {
+                    name: "carry-setting-down",
+                    detail: DOWN_LATE_NEXT.to_owned(),
+                };
+                self.end(id, |c| c.refused(actor, sequence, &why));
                 continue;
             }
             let cut = self.bodies.as_mut().and_then(|b| b.time_out(id));
@@ -13283,6 +13372,7 @@ pub fn start<S: Storage + 'static>(
         headings: BTreeMap::new(),
         besides_checked: false,
         overdue: BTreeSet::new(),
+        down_late: BTreeMap::new(),
         away_next: None,
         passage_next: None,
         words_next: None,
@@ -13300,6 +13390,7 @@ pub fn start<S: Storage + 'static>(
         owed_back: Vec::new(),
         seated: Vec::new(),
         ground_writes: GroundWrites::default(),
+        begins: BTreeSet::new(),
         together: BTreeMap::new(),
         alone: BTreeSet::new(),
         ways,
