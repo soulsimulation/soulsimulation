@@ -5093,6 +5093,15 @@ impl Engine {
                     self.collect(Some((a.id, a.soul)));
                     return Ok(());
                 }
+                // #9493: the last one's leave waits the same way while where its load may land is not known, or no place
+                // near can take it: the load is never left up with nobody.
+                if self.landing_owed(c, &tree, activity, a.body, None, now) {
+                    self.keep_parked_leave(&mut tree, request, a, now)?;
+                    self.leave_waits.insert(a.id, request);
+                    self.say_owed(&mut tree, activity, now);
+                    self.collect(Some((a.id, a.soul)));
+                    return Ok(());
+                }
                 self.leave_waits.remove(&a.id);
                 self.waiting_said.remove(&activity);
                 let said = self.activities.stream.len();
