@@ -109,7 +109,7 @@ export const groundLight = {
   uGroundLightMin: { value: new THREE.Vector3() }, uGroundLightSize: { value: new THREE.Vector3(1, 1, 1) },
   /** x and z: what the light is worked out around; w: metres from there to where it has faded out. */
   uGroundLightAround: { value: new THREE.Vector4() },
-  /** 0: nothing is looked up. */
+  /** 0: nothing is looked up; it comes up to 1 once the ground is known. */
   uGroundLightOn: { value: 0 },
 };
 /** Where a point stands in the grid. */
@@ -129,10 +129,10 @@ vec3 groundLightFor( vec3 world, vec3 n, bool hasSkyMap ) {
   float near = 1.0 - smoothstep( 0.7, 1.0, distance( world.xz, uGroundLightAround.xz ) / uGroundLightAround.w );
   if ( near <= 0.0 ) return vec3( 0.0 );
   vec4 c = textureLod( uGroundLight, at, 0.0 );
-  return ( c.rgb + ( hasSkyMap ? 0.0 : c.a ) ) * ( 0.5 - 0.5 * n.y ) * near;
+  return ( c.rgb + ( hasSkyMap ? 0.0 : c.a ) ) * ( 0.5 - 0.5 * n.y ) * near * uGroundLightOn;
 }`;
 
-export type GroundLightNow = { renderer: THREE.WebGLRenderer; scene: THREE.Scene; eye: THREE.Vector3; target: THREE.Vector3; light: Daylight; seconds: number; shot: boolean; tuning: GroundLightTuning;
+export type GroundLightNow = { renderer: THREE.WebGLRenderer; scene: THREE.Scene; eye: THREE.Vector3; target: THREE.Vector3; light: Daylight; dt: number; seconds: number; shot: boolean; tuning: GroundLightTuning;
   /** The lamps' grid (groups/volume.ts), or null. */
   lamps: { uVolume: { value: THREE.Data3DTexture | null }; uVolumeMin: { value: THREE.Vector3 }; uVolumeSize: { value: THREE.Vector3 }; uVolumeLight: { value: THREE.Color } } | null;
 };
@@ -145,6 +145,8 @@ const LOOK_AGAIN = 3, DRAW_AGAIN = 10;
 const SETTLE = 30;
 /** How far a layer goes towards its new value each time it is worked out. */
 const EASE = 0.3;
+/** Seconds in which the light comes up after a page has opened. */
+const COMES_UP = 1.5;
 
 export class GroundLight {
   /** Drawings from above so far, for tests and the curious. */
@@ -171,6 +173,7 @@ export class GroundLight {
   private drawnAt = -Infinity;
   private over = false;
   private frames = 0;
+  private here = 0;
 
   constructor() {
     const seen = (): Seen => ({ place: { x: 0, z: 0, level: 0 }, colour: this.colourTarget(), ground: map(LIT, true) });
@@ -206,11 +209,11 @@ export class GroundLight {
       this.filled = true;
       const u = groundLight; u.uGroundLight.value = this.grid.target.texture as THREE.Data3DTexture; u.uGroundLightMin.value.copy(this.grid.min); u.uGroundLightSize.value.copy(this.grid.size);
       const around = groundAhead(now.eye, now.target, tuning.across); u.uGroundLightAround.value.set(around.x, 0, around.z, FADED * tuning.across);
-      u.uGroundLightOn.value = tuning.strength > 0 ? 1 : 0;
+      this.here = shot ? 1 : Math.min(1, this.here + now.dt / COMES_UP); u.uGroundLightOn.value = this.here;
     } finally { renderer.setRenderTarget(was, face, level); }
   }
   /** Draw it all anew: the values changed. */
-  forget() { this.ready = this.filled = false; this.work = null; this.frames = 0; this.lookedAt = this.drawnAt = -Infinity; groundLight.uGroundLightOn.value = 0; }
+  forget() { this.ready = this.filled = false; this.work = null; this.frames = this.here = 0; this.lookedAt = this.drawnAt = -Infinity; groundLight.uGroundLightOn.value = 0; }
 
   private movedOn({ eye, target, tuning }: GroundLightNow) { const at = this.seen.place; return this.ready && groundMiddle(eye, target, tuning.across, at) !== at; }
   private plan(now: GroundLightNow) {

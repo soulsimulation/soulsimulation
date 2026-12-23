@@ -43,12 +43,12 @@ let mine: GroundLight | null = null;
 registerLookFrame({
   id: 'bounce', order: 20,   // after the sky's light and the lamps, before what mirrors them
   start: () => () => { mine?.dispose(); mine = null; },
-  frame({ renderer, scene, camera, target, light, seconds, shot, changed, tier, daylight, record: { bounce: k, tone, volume: v } }) {
+  frame({ renderer, scene, camera, target, light, dt, seconds, shot, changed, tier, daylight, record: { bounce: k, tone, volume: v } }) {
     if (tier !== 'full' || !(k.strength > 0) || daylight === null) { mine?.dispose(); mine = null; return; }
     mine ??= new GroundLight();
     if (changed) mine.forget();
     mine.tone = tone;
     const lamps = v.strength > 0 ? lookPatches().find((p) => p.id === 'volume')?.uniforms : null;
-    mine.frame({ renderer, scene, eye: camera.position, target, light, seconds, shot, tuning: k, lamps: (lamps ?? null) as Parameters<GroundLight['frame']>[0]['lamps'] });
+    mine.frame({ renderer, scene, eye: camera.position, target, light, dt, seconds, shot, tuning: k, lamps: (lamps ?? null) as Parameters<GroundLight['frame']>[0]['lamps'] });
   },
 });
