@@ -685,6 +685,8 @@ struct Noted {
     asked: Option<(String, form_runner::Args)>,
     /// What those needs read of the thing, as it was when they were last decided.
     seen: touch::Seen,
+    /// It is a leave ([`amounts::lets_go`], #9728).
+    leave: bool,
 }
 
 /// A body whose walk brought it to the place its act takes (#9214): the host decides whether what the act needs of the
@@ -2956,9 +2958,9 @@ impl Forms {
 
     /// Keeps what act `intent`'s entry says of it, before [`Forms::start`]: whether its form needs a thing in the
     /// actor's hand (#5608: a `hand` need that `holds` a kind, or `held_by_actor`; its run's moves use what that hand
-    /// holds and are given no empty hand), and what it needs and changes of its thing (#9214, [`touch`]), from its steps
-    /// and effects as `bound` (none for a long form), and what its needs read of the thing on `tree`, which they were
-    /// decided on. The run takes it as it opens; a start that does not open drops it.
+    /// holds and are given no empty hand), and what it needs and changes of its thing (#9214, [`touch`]) and whether it
+    /// is a leave (#9728), from its steps and effects as `bound` (none for a long form), and what its needs read of the
+    /// thing on `tree`, which they were decided on. The run takes it as it opens; a start that does not open drops it.
     pub fn note(
         &mut self,
         tree: &Tree,
@@ -2987,6 +2989,7 @@ impl Forms {
             .is_some_and(touch::Touch::needs_state)
             .then(|| (act.form.to_owned(), act.args.clone()));
         let seen = touch.as_ref().map(|t| t.seen(&judged(tree), act.node));
+        let leave = bound.is_some_and(|(s, e)| amounts::lets_go(act.entry, act.form, s, e));
         self.noted.insert(
             intent,
             Noted {
@@ -2994,6 +2997,7 @@ impl Forms {
                 touch,
                 asked,
                 seen: seen.unwrap_or_default(),
+                leave,
             },
         );
     }
@@ -3359,9 +3363,7 @@ impl Forms {
                     }),
                 },
                 // #9728: a leave stands when the thing left is gone, without what it would change on that thing.
-                _ if amounts::lets_go(fr.runner.steps(), &fr.effects) && cx.falls_away(e) => {
-                    Ok(Vec::new())
-                }
+                _ if fr.noted.leave && cx.falls_away(e) => Ok(Vec::new()),
                 _ => cx.entries(mint, e),
             };
             let entries = match worked {

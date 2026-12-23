@@ -56,6 +56,7 @@ use replica::host::Made;
 use replica::ids::{Id, Minter};
 use replica::kinds::{Field, Kinds, Type};
 use replica::pose::{Frame, Pose, Quat, Support, Vec3};
+use replica::rules::json::Value as Json;
 use replica::rules::unit_scale;
 use replica::time::Micros;
 use replica::timed::Timed;
@@ -547,11 +548,21 @@ pub(crate) struct Cx<'a> {
     pub rules: &'a replica::tree::Rules,
 }
 
-/// Whether a form of `steps` and `effects` only lets go (#9728): it takes down a link of the actor's own, or hands its
-/// body out, and links it to nothing. A form whose every step is a rise carries its `here` in them, not in its effects.
-/// Such a form is accepted also when the thing it leaves is gone.
-pub(crate) fn lets_go(steps: &[Step], effects: &[Bound]) -> bool {
-    let out = |e: &Bound| matches!(e, Bound::Unlink { all: false, .. } | Bound::Here);
+/// Whether form `form` of `entry`, bound to `steps` and `effects`, is a leave (#9728): it hands the actor's body out, or
+/// it is only for one who holds a link and takes that same link down (a player's `leave`, a drummer's `stop`); and it
+/// links the actor to nothing. A form whose every step is a rise carries its `here` in them, not in its effects. A form
+/// for anyone that takes a link down on its way (a fridge's `close`, a chest's `unlock`) is none. A leave is accepted
+/// also when the thing left is gone.
+pub(crate) fn lets_go(entry: &Json, form: &str, steps: &[Step], effects: &[Bound]) -> bool {
+    let who = entry.get("forms").and_then(|f| f.get(form)?.get("who"));
+    let role = who.and_then(|w| w.get("link")).and_then(Json::str);
+    let kind = entry.get("kind").and_then(Json::str).unwrap_or_default();
+    let role = role.map(|l| replica::audience::link_type(kind, l));
+    let own = |e: &Bound| match e {
+        Bound::Unlink { ty, all: false, .. } => role.as_deref() == Some(ty.as_str()),
+        _ => false,
+    };
+    let out = |e: &Bound| own(e) || matches!(e, Bound::Here);
     let joins = |e: &Bound| matches!(e, Bound::Link { .. });
     let rises = !steps.is_empty() && steps.iter().all(|s| matches!(s, Step::Rise));
     (rises || effects.iter().any(out)) && !effects.iter().any(joins)

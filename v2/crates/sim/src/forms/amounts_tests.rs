@@ -3332,9 +3332,9 @@ fn a_refusal_for_no_room_says_the_amount_the_act_names_alone() {
     assert_eq!((b.things()[&pitcher], b.things()[&id(101)]), (400, 950));
 }
 
-/// #9728: every form content ships that only lets go (a dancer's, a drummer's, a chess player's leave), its thing gone
-/// since it started: each effect is written at the body, or on what the body holds, or falls away; none is refused.
-/// Every other form that writes on its thing is refused `thing-missing`.
+/// #9728: every leave content ships (a dancer's, a drummer's, a chess player's), its thing gone since it started: each
+/// effect is written at the body, or on what the body holds, or falls away; none is refused. Every other form that
+/// writes on its thing is refused `thing-missing`, one that takes a link down on its way too.
 #[test]
 fn i9728_every_shipped_leave_goes_through_with_its_thing_gone() {
     use super::amounts::{Cx, lets_go};
@@ -3393,7 +3393,7 @@ fn i9728_every_shipped_leave_goes_through_with_its_thing_gone() {
                 let what = format!("{of} {form}");
                 let mut m = Minter::new(Scope([0xe5; 16]));
                 let steps = bind(&entry, form).unwrap_or_default();
-                if lets_go(&steps, &effects) {
+                if lets_go(&entry, form, &steps, &effects) {
                     let away = effects.iter().filter(|e| cx.falls_away(e)).count();
                     // (an activity's end is told by the forms' own writer, never worked out here)
                     let end = |e: &Effect| matches!(e, Effect::End { .. });
@@ -3424,6 +3424,10 @@ fn i9728_every_shipped_leave_goes_through_with_its_thing_gone() {
         "wardrobe step_out",
     ] {
         assert!(leaves.get(what).is_some_and(|n| *n > 0), "{what}");
+    }
+    // A form for anyone that takes a link down on its way is no leave.
+    for what in ["fridge close", "chest unlock"] {
+        assert!(!leaves.contains_key(what), "{what}");
     }
     assert!(others > 0);
 }
