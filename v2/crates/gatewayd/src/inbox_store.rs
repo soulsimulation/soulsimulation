@@ -473,7 +473,7 @@ impl Store {
     /// it is complete until everything is heard again.
     pub fn behind(&mut self, grant: &str) {
         if let Some(e) = self.entries.get_mut(grant) {
-            e.heard_at = 0;
+            e.heard_at = i64::MIN;
         }
     }
     /// #9515: the capture has every word said to this recipient until now. Whether its inbox is complete only from now
