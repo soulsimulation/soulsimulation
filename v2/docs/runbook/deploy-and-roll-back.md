@@ -48,7 +48,8 @@ the machine, not a person. The code is `v2/crates/supervisor/src/deploy.rs`; the
    answer the probe within 2 s, every 0.5 s, for `--window-s` (default 60). The first miss is the fault, by name:
    `canary.not-serving` (it does not start, or dies), `canary.exited`, `canary.unanswered` (its clock does not tick),
    `canary.refused: <reason>` (it refuses the probe).
-3. **Roll back on a fault, by itself.** Code rolls back, data never. If the new build wrote any record, the old build
+3. **Roll back on a fault, by itself.** Code rolls back, data never. If the new build wrote any record (the timeline
+   says how many; a log that cannot be counted, or holds fewer than before, is taken as written to), the old build
    must read every schema the new one writes (each build prints them: `worldd schemas`), or the rollback is refused
    `rollback.schema-unread` and the world keeps running the new build: a person decides then. Otherwise the pin goes
    back, the world restarts, and the deploy ends when the old build answers the probe.

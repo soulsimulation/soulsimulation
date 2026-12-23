@@ -4214,7 +4214,8 @@ fn made_from_template(d: &Path) -> PathBuf {
     std::fs::write(
         &facts,
         r#"{"format":"souls/import-eden/1","kinds":[{"ref":"t-bay@1","hash":"aa","name":"mars:rack_bay","form":"point"},
-{"ref":"t-upright@1","hash":"bb","name":"mars:rack_upright","form":"point"}],"things":[{"id":"e_bay","def":"t-bay@1",
+{"ref":"t-upright@1","hash":"bb","name":"mars:rack_upright","form":"point"},
+{"ref":"t-beam@1","hash":"cc","name":"mars:rack_beam","form":"point"}],"things":[{"id":"e_bay","def":"t-bay@1",
 "ref":"t-bay@1","parent":null,"pose":[0,0,0,0],"world":[0,0,0,0],"scale_ppm":1000000},{"id":"e_upright","def":"t-upright@1",
 "ref":"t-upright@1","parent":null,"pose":[3000,0,0,0],"world":[3000,0,0,0],"scale_ppm":1000000}],"doors":[],"places":[],
 "ground":{"tileM":2,"tiles":[{"tx":0,"tz":0,"heights":"AAAAAOgDAADQBwAAAAAAAOgDAADQBwAADP7///QBAADcBQAA","classes":"AAECAw=="}]},
@@ -4360,26 +4361,18 @@ fn i9726_a_world_whose_log_was_compacted_is_rehearsed_and_served_again() {
 fn i9726_a_fork_that_keeps_an_older_reading_of_a_kind_is_rehearsed_with_it() {
     let d = scratch("k9726");
     let dir = made_from_template(&d);
-    // One kind no thing in the world has, as another build read it: the fork's line, its header's pin and `boot`.
+    // The kind no thing in the world has, as another build read it: the fork's line, its header's pin and `boot`.
     let text = std::fs::read_to_string(dir.join("world.kinds")).expect("the fork's kinds");
     let one = |l: &str| {
         let kinds = replica::world_model::parse_kinds(l).ok()?;
         kinds.into_iter().next()
     };
-    let (line, pin) = text
+    let line = text
         .lines()
-        .filter(|l| !l.contains("19:"))
-        .filter_map(|l| Some((l, one(l)?)))
-        .find(|(_, (name, kind))| {
-            let placed = ["mars:rack_bay@", "mars:rack_upright@"];
-            kind.owner == "thing" && !placed.iter().any(|p| name.starts_with(p))
-        })
-        .map(|(l, (name, _))| (l, name))
-        .expect("a kind of a thing");
-    let old = format!(
-        "{}, 19: \"before\"}}",
-        line.trim_end().strip_suffix('}').expect("a kind line")
-    );
+        .find(|l| l.contains("rack_beam") && l.contains("19: \"cc\""))
+        .unwrap_or_else(|| panic!("no line of the beam: {text}"));
+    let pin = one(line).expect("the line reads").0;
+    let old = line.replace("19: \"cc\"", "19: \"older\"");
     let old_pin = one(&old).expect("the older line reads").0;
     assert_ne!(old_pin, pin);
     println!("{pin} kept as {old_pin}");

@@ -12,9 +12,10 @@
 //!    restarted. It must serve within `start_within` and answer the probe within `answer_within`, every
 //!    `every`, for `window`. The first miss is a fault, by name: `canary.not-serving`, `canary.unanswered`,
 //!    `canary.refused` (with the world's reason).
-//! 3. **Roll back** ([`roll_back`]): code rolls back, data never. If the new build wrote any record, the old build
-//!    must read every schema the new one writes (T6), or the rollback is refused `rollback.schema-unread` and the
-//!    world keeps running what it runs. Otherwise the pin goes back and the world is restarted.
+//! 3. **Roll back** ([`roll_back`]): code rolls back, data never. If the new build wrote any record, or it cannot be
+//!    told, the old build must read every schema the new one writes (T6; asked of the two builds, not of the log), or
+//!    the rollback is refused `rollback.schema-unread` and the world keeps running what it runs. Otherwise the pin goes
+//!    back and the world is restarted.
 //!
 //! A release's library entries for the world, when it staged them (`<state>/entries.next`, `worldd entries stage`),
 //! go with the build: the rehearsal runs on them, the restart after the pin takes them (the world's own kept as
@@ -1895,9 +1896,11 @@ pub enum Ended {
     Refused { why: String },
 }
 
-/// The records the world has written to its served log, those a compaction gave back among them.
-pub fn records(state: &Path) -> usize {
-    look(&log_path(state)).map_or(0, |f| f.first as usize + f.records.len())
+/// The records the world has written to its served log, those a compaction gave back among them; why, when they cannot
+/// be counted (never 0 then: that would read as a build that wrote nothing).
+pub fn records(state: &Path) -> Result<u64, String> {
+    let found = look(&log_path(state)).map_err(|e| e.to_string())?;
+    Ok(found.first + found.records.len() as u64)
 }
 
 /// One world, one deploy.
@@ -1977,7 +1980,14 @@ impl Deploy<'_> {
             "rehearsed on a scratch copy: {} records copied, {} recorded intents fed, {} named ends",
             r.copied, r.fed, r.ended
         ));
-        let before = records(&state);
+        let before = match records(&state) {
+            Ok(n) => n,
+            Err(e) => {
+                let why = format!("deploy.records-uncounted: {e}");
+                note(format!("not deployed: {why}"));
+                return (Ended::NotDeployed { why }, tl, Some(r));
+            }
+        };
         if let Err(why) = set_pin(self.store, &self.world, new) {
             return (Ended::NotDeployed { why }, tl, Some(r));
         }
@@ -2031,7 +2041,15 @@ impl Deploy<'_> {
             Err(f) => f,
         };
         note(format!("fault: {fault}"));
-        let wrote = records(&state) > before;
+        // It wrote nothing only where the log holds exactly what it held. One that cannot be counted, or holds fewer,
+        // is taken as written, as the rollback by hand takes every one: the schemas are compared then.
+        let now = records(&state);
+        let wrote = now != Ok(before);
+        note(match now {
+            Ok(n) if n >= before => format!("the new build wrote {} records", n - before),
+            Ok(n) => format!("the log holds {n} records, {before} before: taken as written to"),
+            Err(e) => format!("the log's records cannot be counted, taken as written to: {e}"),
+        });
         // Code rolls back, data never: the world's own entries go back only when the new build wrote nothing under
         // the release's (a body may already hold a slot only they declare).
         // Under records the release's set stays, but for the kinds the old build cannot read (#9512, in the rollback).
@@ -2311,14 +2329,14 @@ mod tests {
         }
     }
 
-    /// Writes a log of records `..n` in `state` and compacts it to begin at record `cut`, as a world's compactor does.
+    /// Writes the log in `state` on to `n` records and compacts it to begin at record `cut`, as a world's compactor does.
     fn compacted_log(state: &Path, cut: u64, n: u64) {
         use sim::log::compact::{Cut, prepare};
         std::fs::create_dir_all(state).unwrap();
         let path = log_path(state);
-        let (mut log, _) = Log::open(FileStore::open(&path).unwrap(), 1).unwrap();
+        let (mut log, found) = Log::open(FileStore::open(&path).unwrap(), 1).unwrap();
         let empty = encode(&Value::Map(BTreeMap::new())).unwrap();
-        for _ in 0..cut {
+        for _ in found.first + found.records.len() as u64..cut {
             log.append(empty.clone()).unwrap();
         }
         log.wait_durable(cut).unwrap();
@@ -2340,20 +2358,172 @@ mod tests {
         panic!("the log was not compacted");
     }
 
-    /// #9726: the records of a world whose log was compacted count on from its cut, so a build that wrote some is known
-    /// to have written: a rollback asks then whether the old build reads them. They counted 0, before and after.
+    /// #9726: the records of a world whose log was compacted count on from its cut (they counted 0), and a log that
+    /// cannot be read has no count.
     #[test]
     fn a_compacted_logs_records_are_counted_from_the_worlds_first() {
         let dir = std::env::temp_dir().join(format!("counted-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         compacted_log(&dir, 12, 20);
-        assert_eq!(records(&dir), 20);
+        assert_eq!(records(&dir), Ok(20));
         let (mut log, _) = Log::open(FileStore::open(&log_path(&dir)).unwrap(), 1).unwrap();
         log.append(vec![1]).unwrap();
         log.wait_durable(21).unwrap();
         drop(log.close());
-        assert_eq!(records(&dir), 21, "one record more is seen");
+        assert_eq!(records(&dir), Ok(21), "one record more is seen");
+        std::fs::remove_file(log_path(&dir)).unwrap();
+        assert!(records(&dir).unwrap_err().starts_with("log-io"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #9726: after a fault the new build is taken to have written nothing only where the log holds exactly what it held
+    /// before the pin. A log it had compacted in the watch counted 0 records, so the world went back to a build that
+    /// does not read what was written, unasked. The check compares what the two builds say they read and write, never
+    /// the log, so it is made for a log that cannot be read too.
+    #[test]
+    fn i9726_a_fault_after_the_new_build_compacted_the_log_asks_whether_the_old_one_reads_it() {
+        use directoryd::directory::store::Memory;
+        use std::os::unix::fs::PermissionsExt;
+        /// The unit: its first start is the new build's, which does `wrote` to the log and ends; the next is the old
+        /// build's, which serves and answers the probe.
+        struct Stand {
+            wrote: fn(&Path),
+            state: PathBuf,
+            socket: PathBuf,
+            starts: usize,
+        }
+        impl Unit for Stand {
+            fn restart(&mut self) -> Result<(), String> {
+                self.starts += 1;
+                if self.starts == 1 {
+                    (self.wrote)(&self.state);
+                    return Ok(());
+                }
+                let listener = std::os::unix::net::UnixListener::bind(&self.socket)
+                    .map_err(|e| format!("stand-in: {e}"))?;
+                std::thread::spawn(move || {
+                    let (mut s, _) = listener.accept().unwrap();
+                    while let Ok(frame) = read_or_closed(&mut s, Duration::from_secs(10)) {
+                        let Value::Map(m) = decode(&frame).unwrap().value else {
+                            panic!("a map")
+                        };
+                        let answer = Value::Map(BTreeMap::from([
+                            (1, Value::Uint(1)),
+                            (wire::ASK, m[&wire::ASK].clone()),
+                            (wire::IDS, Value::Array(vec![Value::Bytes(vec![1])])),
+                        ]));
+                        if !send(&mut s, &encode(&answer).unwrap()) {
+                            return;
+                        }
+                    }
+                });
+                Ok(())
+            }
+            fn exited(&mut self) -> Option<String> {
+                Some("canary.exited: stand-in".into())
+            }
+        }
+        let root = std::env::temp_dir().join(format!("rb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let world = World {
+            lineage: [7; 16],
+            zone: Id::new(Scope([8; 16]), 1).unwrap(),
+        };
+        let state = state_path(&root, &world);
+        let socket = served_socket(&root, &world);
+        // A Unix socket's path is at most 104 bytes on macOS, whose temporary folder is a long one: the old build's
+        // start fails there, once the world is pinned back.
+        let fits = socket.as_os_str().len() < 104;
+        // The new build is the catch-up test's fake world; it writes two schemas, and one of the old builds reads both.
+        let exe = std::env::current_exe().unwrap();
+        let quoted = format!("'{}'", exe.to_string_lossy().replace('\'', "'\\''"));
+        let serves = format!(
+            "export {CHILD}=\"$5\" SOULS_REHEARSAL_DELAY_MS=0\nexec {quoted} --exact {NAME} --nocapture"
+        );
+        let build = |name: &str, schemas: &str, body: &str| {
+            let hash = crate::build_hash(name.as_bytes());
+            let path = build_path(&root, &hash);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let schemas = format!("[ \"$1\" != schemas ] || {{ printf '{schemas}'; exit 0; }}");
+            std::fs::write(&path, format!("#!/bin/sh\n{schemas}\n{body}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            hash
+        };
+        let reads_both = build("reads both", r"reads s\nreads t\nwrites s\n", "");
+        let reads_one = build("reads one", r"reads s\nwrites s\n", "");
+        let new = build("new", r"reads s\nreads t\nwrites s\nwrites t\n", &serves);
+        // What the log is at the deploy, and what the new build does to it before it ends.
+        let whole: fn(&Path) = |state| {
+            let (mut log, _) = Log::open(FileStore::open(&log_path(state)).unwrap(), 1).unwrap();
+            for _ in 0..3 {
+                log.append(encode(&Value::Map(BTreeMap::new())).unwrap())
+                    .unwrap();
+            }
+            log.wait_durable(3).unwrap();
+            drop(log.close());
+        };
+        let compacted: fn(&Path) = |state| compacted_log(state, 5, 8);
+        let more: fn(&Path) = |state| compacted_log(state, 9, 12);
+        let nothing: fn(&Path) = |_| {};
+        let damaged: fn(&Path) = |state| {
+            let mut bytes = std::fs::read(log_path(state)).unwrap();
+            bytes[sim::log::HEADER_LEN + sim::log::HEAD_LEN] ^= 1;
+            std::fs::write(log_path(state), bytes).unwrap();
+        };
+        let fewer: fn(&Path) = |state| {
+            std::fs::remove_file(log_path(state)).unwrap();
+            drop(Log::open(FileStore::open(&log_path(state)).unwrap(), 1).unwrap());
+        };
+        for (held, wrote, old, back, said) in [
+            (whole, compacted, &reads_one, false, "wrote 5 records"),
+            (whole, compacted, &reads_both, true, "wrote 5 records"),
+            (compacted, more, &reads_one, false, "wrote 4 records"),
+            (compacted, more, &reads_both, true, "wrote 4 records"),
+            (compacted, nothing, &reads_one, true, "wrote 0 records"),
+            (whole, damaged, &reads_one, false, "cannot be counted"),
+            (whole, damaged, &reads_both, true, "cannot be counted"),
+            (whole, fewer, &reads_one, false, "holds 0 records, 3 before"),
+        ] {
+            let _ = std::fs::remove_dir_all(&state);
+            std::fs::create_dir_all(&state).unwrap();
+            held(&state);
+            let store = Memory::default();
+            set_pin(&store, &world, old).unwrap();
+            let d = Deploy {
+                store: &store,
+                root: &root,
+                world,
+                canary: Canary {
+                    window: Duration::from_secs(1),
+                    start_within: Duration::from_secs(5),
+                    answer_within: Duration::from_millis(200),
+                    every: Duration::from_millis(100),
+                },
+                window: 2,
+                leave_asleep: false,
+            };
+            let mut unit = Stand {
+                wrote,
+                state: state.clone(),
+                socket: socket.clone(),
+                starts: 0,
+            };
+            let (ended, tl, _) = d.run(&new, &mut unit, &mut Probe::Ask(0));
+            let pinned = pin(&store, &root, &world).unwrap().0;
+            if back {
+                assert_eq!((&pinned, unit.starts), (old, 2), "{ended:?} {tl:?}");
+                let rolled_back = matches!(ended, Ended::RolledBack { .. });
+                assert!(rolled_back || !fits, "{ended:?} {tl:?}");
+            } else {
+                assert_eq!((&pinned, unit.starts), (&new, 1), "{ended:?} {tl:?}");
+                assert!(
+                    matches!(&ended, Ended::Refused { why } if why.starts_with("rollback.schema-unread")),
+                    "{ended:?} {tl:?}"
+                );
+            }
+            assert!(tl.0.iter().any(|(_, s)| s.contains(said)), "{said}: {tl:?}");
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// #9486: a switch back to a build that does not read the public stream format the new one writes is said, and
