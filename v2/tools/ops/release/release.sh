@@ -170,6 +170,8 @@ ARTIFACTS=(worldd gatewayd page.tar client.tar directoryd origin.tar units.tar w
 EXPORTED=()
 # Templates whose first copy, as the release before #9562 made it, `placement` keeps for good: .aside/<name>.own.
 FIRST_KEPT=(eden-2026)
+# Unit files a release does not lay (install.sh does); units.tar carries them so the move can say which are older here.
+UNITS_COMPARED=(worldd@.service souls-gateway@.service souls-agents.service souls-alarms.service souls-place.service souls-cost.service)
 # The front door's files (#6558): proxy.tar, unpacked to $LIB/proxy by the move; Caddy's folder, whose
 # sites/soul-game.caddy is the live front door; the routes table its world lines are made from.
 FRONT_DOOR_FILES=(soul-game-moved.caddy moved-install.sh frontdoor-install.sh front-paths.json souls-game.caddy)
@@ -259,6 +261,7 @@ bundle() {
     "$(dirname "$0")/../units/souls-watch-look.service" "$(dirname "$0")/../units/souls-mcp.service" \
     "$(dirname "$0")/../units/souls-host.service" "$(dirname "$0")/../units/souls-usage.service" \
     "$(dirname "$0")/../units/souls-usage.timer" "$out/units/"
+  for t in "${UNITS_COMPARED[@]}"; do cp "$(dirname "$0")/../units/$t" "$out/units/"; done
   COPYFILE_DISABLE=1 tar -C "$out/units" -cf "$out/artifacts/units.tar" .
   bash "$(dirname "$0")/../install.sh" watch "$out/watch"
   COPYFILE_DISABLE=1 tar -C "$out/watch" -cf "$out/artifacts/watch.tar" .
@@ -1145,6 +1148,7 @@ move() {
   if grep -qw mcp <<< " $SERVICES "; then mcp_move "$rel"; fi
   # Then the front door (#6558): compared, or installed when the owner said so; a failure only warns.
   front_door_move "$rel"
+  units_older "$rel"
   echo "moved: ${sha:0:12} is live on ${#order[@]} worlds$([ -z "$slept" ] || echo " ($(wc -l <<< "$slept" | tr -d ' ') of them asleep, at their next wake)"), their gateways, the page, the served client$([ -z "$SERVICES" ] || echo ', the directory and the origin')"
 }
 
@@ -1190,6 +1194,17 @@ answers() {
 # $LIB/origin from origin.tar) and its unit file (from units.tar, then a daemon-reload) go in beside the old ones and
 # are renamed over them, the unit is restarted once, and the request must get <want>. If it does not, the previous
 # program and unit go back, the unit is restarted on them, and the release stops: `release.<name>-unhealthy`.
+# units_older <release>: names the unit files on this machine that a release does not lay and that are not this one's.
+units_older() {
+  local d t older=()
+  d=$(mktemp -d)
+  tar --no-same-owner -xf "$WORLDS_ROOT/builds/$(artifact "$1/manifest.json" units.tar)/units.tar" -C "$d" 2> /dev/null || true
+  for t in "${UNITS_COMPARED[@]}"; do
+    if [ -f "$d/$t" ] && [ -f "$UNITS/$t" ] && ! cmp -s "$d/$t" "$UNITS/$t"; then older+=("$t"); fi
+  done
+  rm -rf "$d"
+  [ ${#older[@]} = 0 ] || echo "warn: release.units-older: this machine's ${older[*]} are not this release's: a release does not lay them, install.sh does; until then those services run as before"
+}
 # mcp_move <release>: the chat-app connector (souls-mcp.service, mcp.tar; v2/docs/runbook/mcp.md), after everything
 # else has moved. Moved by `service` in a subshell whose failure ends `warn: release.mcp-unhealthy: …` (the connector
 # put back on a previous copy that answers, else stopped), so an unhealthy connector never stops the release: the
@@ -1724,8 +1739,9 @@ placed() {
 # quiet <unit>: stopped when it runs, and started again by resume. resume: every unit quiet stopped, last first.
 STOPPED=()
 quiet() {
-  # one waiting for its next start (`activating`) would come up in the middle of the renames: it is stopped too
-  systemctl is-active --quiet "$1" 2> /dev/null || [ "$(systemctl is-active "$1" 2> /dev/null)" = activating ] || return 1
+  # one waiting for its next start (`activating`) would come up in the middle of the renames: it is stopped too. Asked
+  # once: between two questions it could come up.
+  case "$(systemctl is-active "$1" 2> /dev/null)" in active | activating | reloading | deactivating) ;; *) return 1 ;; esac
   # on the list first, so a run killed from here on is known to have stopped it
   printf 'stopped\t%s\n' "$1" >> "$RENAMING" && { sync "$RENAMING" 2> /dev/null || true; }
   systemctl stop "$1" && STOPPED+=("$1")
@@ -1736,7 +1752,8 @@ resume() {
   local i
   for ((i = ${#STOPPED[@]} - 1; i >= 0; i--)); do systemctl start "${STOPPED[i]}" || true; done
   STOPPED=()
-  if [ -n "$REVIVED" ] && ! systemctl is-active --quiet souls-host.service; then
+  # systemd calls it active before it can end: asked after a moment
+  if [ -n "$REVIVED" ] && sleep 3 && ! systemctl is-active --quiet souls-host.service; then
     echo "placement: warning: souls-host.service is not active after its reset: New world is still not placing (journalctl -u souls-host.service)"
   fi
   REVIVED=
@@ -1947,8 +1964,11 @@ placement() {
     systemctl enable --now --quiet souls-usage.timer && echo "placement: souls-usage.timer enabled and started" \
       || echo "warn: release.usage-timer: souls-usage.timer did not start (journalctl -u souls-usage.timer)"
   fi
+  # One that ends at each start (waiting for its next, or given up by systemd) never stops the release that may mend it.
+  local ends=
+  case "$(systemctl is-active souls-host.service 2> /dev/null)" in failed | activating) ends=1 ;; esac
   # A host agent that was never started is started now; one that does not come up stops the release, nothing renamed.
-  if ! systemctl is-active --quiet souls-host.service 2> /dev/null && ! systemctl is-failed --quiet souls-host.service 2> /dev/null; then
+  if [ -z "$ends" ] && ! systemctl is-active --quiet souls-host.service 2> /dev/null; then
     echo "placement: souls-host.service was not running: enabled and started"
     systemctl enable --now souls-host.service || true
     systemctl is-active --quiet souls-host.service 2> /dev/null \
@@ -1971,6 +1991,9 @@ placement() {
     printf 'stopped\tsouls-host.service\n' >> "$RENAMING"
     systemctl reset-failed souls-host.service || true
     STOPPED+=(souls-host.service)
+    REVIVED=1
+  elif [ -n "$ends" ]; then
+    echo "placement: souls-host.service ended at each start (New world was not placing): stopped, started again with the others"
     REVIVED=1
   fi
   if ! placed; then
