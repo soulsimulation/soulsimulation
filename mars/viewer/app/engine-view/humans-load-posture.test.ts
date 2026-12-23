@@ -11,7 +11,7 @@ import { templateFromGltf } from './people.ts';
 import { HumanViews, setHumanGround, type SampledHuman } from './humans.ts';
 import { CarriedParts, bundledEntries } from '../../../../apps/web/src/v2-engine/take-parts.ts';
 import { carryPageAt } from '../../../../apps/web/src/v2-engine/carry-page.ts';
-import '../../../../apps/web/src/v2-engine/carry-stoop.ts';
+import { stoopsOf } from './stoop.ts';
 import type { PartRec } from '../../../../apps/web/src/v2-engine/source/source.ts';
 
 const dir = process.env.HUMAN_RIG_DIR ?? fileURLToPath(new URL('../../public/modular/environment/', import.meta.url));
@@ -81,9 +81,9 @@ test('a body goes down to a load and up from it no faster than it would fall, it
   part(2, T, []); part(3, T + 5e5, [{ at: END, node: 'crew', grips: grips('souls:released', END) }]);
   await eachRig((model, draw) => {
     const at = (us: number) => {
-      const f = carryPageAt(us, new Map([['native', 'body']]), parts)!, b = f.bodies.body;
+      const f = carryPageAt(us, new Map([['native', 'body']]), parts)!, b = f.bodies.body, stoop = stoopsOf(f.bodies).get('body');
       assert.deepEqual(f.errors, []);
-      return draw(b ? { ...(b.weight ? { hands: b.hands, carryWeight: b.weight } : {}), ...(b.stoop ? { stoop: b.stoop } : {}) } as Partial<SampledHuman> : {}, us / 1e6);
+      return draw({ ...(b?.weight ? { hands: b.hands, carryWeight: b.weight } : {}), ...(stoop ? { stoop } : {}) }, us / 1e6);
     };
     const stood = at(T - 1e6);
     for (const [way, from, to] of [['down', T - 8e5, T], ['up', END, END + 8e5]] as const) {

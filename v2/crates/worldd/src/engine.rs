@@ -1102,6 +1102,9 @@ pub struct Engine {
     /// #9201: the bodies that step clear of the part they carried as the last part of their leave of a joined build
     /// ([`steps::StepClear`]).
     step_clears: BTreeMap<Id, steps::StepClear>,
+    /// The joined builds seen with a crew at work: the pass that finds one finished sends its members back from it once
+    /// ([`Engine::stand_back`]). In memory only: after a restart nobody is sent back from what stands finished.
+    unfinished: BTreeSet<Id>,
     /// #9201: each crew of a joined build whose leader walks its lifted part to a place: the place, how near the
     /// leader has come to it, and since when it has come no nearer ([`steps::LED_SAID`], [`steps::LED_GIVEN_UP`]).
     led_stalls: BTreeMap<Id, (Vec3, i64, Micros)>,
@@ -1118,9 +1121,6 @@ pub struct Engine {
     joined_clearances: BTreeMap<Id, steps::JoinedClearance>,
     /// The working places of each joined build that a body kept a member off (#9185).
     stations_off: BTreeMap<Id, Vec<steps::StationOff>>,
-    /// The turns of the joined builds' members at their work, by body: whose is next ([`steps::by_turn`]). In memory
-    /// only: after a restart nobody has worked yet.
-    turns: BTreeMap<Id, steps::Turn>,
     /// The leaves kept on an activity's node ([`steps::F_PARKED_LEAVES`]), by intent: however each one's request ends,
     /// its row is cleared with its answer ([`Engine::kept_leave_ended`]).
     kept_leaves: BTreeSet<Id>,
@@ -4027,13 +4027,13 @@ impl Engine {
             no_routes: cfg!(debug_assertions)
                 && std::env::var_os("WORLDD_TEST_NO_ROUTES").is_some(),
             step_clears: BTreeMap::new(),
+            unfinished: BTreeSet::new(),
             led_stalls: BTreeMap::new(),
             led_near: BTreeMap::new(),
             lift_holds: BTreeMap::new(),
             build_waits: BTreeMap::new(),
             room_checks: BTreeMap::new(),
             stations_off: BTreeMap::new(),
-            turns: BTreeMap::new(),
             joined_clearances: BTreeMap::new(),
             kept_leaves: BTreeSet::new(),
             leave_said: BTreeMap::new(),

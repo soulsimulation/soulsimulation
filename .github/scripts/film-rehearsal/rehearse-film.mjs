@@ -64,7 +64,7 @@ try {
   await Promise.all(comes.map(async (_, i) => row(`builder ${i + 1} left`, { answer: code(await seats[i + 1].cli('leave', activity)) })));
   const wait = setTimeout(() => film.kill('SIGTERM'), 420_000), exit = await ended; clearTimeout(wait);
   row('the film is written', { exit, placed: await placed() });
-  ok = arm === 'missing' ? exit === 1 && seen.includes('all-left') : exit === 0 && seen.includes('finished');
+  ok = arm === 'missing' ? exit === 1 && (seen.includes('all-left') || seen.includes('still')) : exit === 0 && seen.includes('finished');
 } catch (e) { row('failed', { why: clean(e.message ?? e).split('\n')[0].slice(0, 300) }); }
 finally {
   if (film?.exitCode === null) film.kill('SIGTERM');

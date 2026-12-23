@@ -7,8 +7,6 @@
 //! deploy rollback <world> <to hash> --from <hash> [--leave-asleep] [--kinds <dir>] [--entries-within-s 300]
 //! deploy pinned <world>
 //! deploy archived <world>
-//! deploy logged <world>
-//! deploy reads <world> <build hash> --wrote <hash>[,<hash> ...]
 //! ```
 //!
 //! The release probe has its own unpaired operator identity (O18d #3575). It joins through K10/C3, commits an
@@ -40,14 +38,9 @@
 //! it): `archived <why>` when its start would be refused (its archive fence is set, or its directory row is archiving
 //! or archived), else `active`. A release's move leaves such a world as it is (#7677): the row changes before the
 //! host's archive runs, so a failed archive leaves a world serving with no fence that no restart can bring back.
-//!
-//! `logged` prints what a stopped world's log holds (`logged.rs`), and `reads` whether a build reads every schema the
-//! named builds write (`rollback_check`, the rollback's own rule): `reads`, or `refused: rollback.schema-unread: ...`
-//! and exit 1. An archive's restore asks both (`archive-world.mjs`, #9704). Neither reads the directory.
 // Operations, not the engine: the rollback's timeline is wall-clock time (the wall-clock rule, K7).
 #![allow(clippy::disallowed_methods)]
 
-mod logged;
 mod step;
 
 use std::path::PathBuf;
@@ -56,12 +49,9 @@ use std::time::Duration;
 use directoryd::directory::s3::S3;
 use directoryd::directory::store::Store;
 use replica::encode::from_hex;
-use supervisor::deploy::{
-    Back, Canary, Deploy, Ended, Probe, Systemd, Timeline, log_path, rollback_check, schemas,
-    state_path,
-};
+use supervisor::World;
+use supervisor::deploy::{Back, Canary, Deploy, Ended, Probe, Systemd, Timeline};
 use supervisor::folder::Folder;
-use supervisor::{World, build_path};
 
 fn fail(msg: impl std::fmt::Display) -> ! {
     eprintln!("deploy: {msg}");
@@ -80,36 +70,11 @@ fn main() {
     let rollback = a.get(1).map(String::as_str) == Some("rollback");
     let pinned = a.get(1).map(String::as_str) == Some("pinned");
     let archived = a.get(1).map(String::as_str) == Some("archived");
-    let logged = a.get(1).map(String::as_str) == Some("logged");
-    let reads = a.get(1).map(String::as_str) == Some("reads");
-    let at = match rollback || pinned || archived || logged || reads {
-        true => 2,
-        false => 1,
-    };
+    let at = if rollback || pinned || archived { 2 } else { 1 };
     let world = World::parse(a.get(at).unwrap_or_else(|| fail("no world named")))
         .unwrap_or_else(|e| fail(e));
     let root = std::env::var_os("WORLDS_ROOT")
         .map_or_else(|| PathBuf::from("/var/lib/souls/worlds"), PathBuf::from);
-    if logged {
-        let log = log_path(&state_path(&root, &world));
-        let found = logged::logged(&log).unwrap_or_else(|e| fail(e));
-        println!("{}", found.json());
-        return;
-    }
-    if reads {
-        let hash = |h: &str| from_hex(h).unwrap_or_else(|e| fail(e));
-        let of = |h: &str| schemas(&build_path(&root, &hash(h))).unwrap_or_else(|e| fail(e));
-        let own = of(a.get(at + 1).unwrap_or_else(|| fail("no build named")));
-        let wrote = get("--wrote").unwrap_or_else(|| fail("no --wrote builds"));
-        for build in wrote.split(',') {
-            if let Err(why) = rollback_check(&own, &of(build), true) {
-                println!("refused: {why}");
-                std::process::exit(1)
-            }
-        }
-        println!("reads");
-        return;
-    }
     let s3;
     let folder;
     let store: &dyn Store = match S3::from_env() {

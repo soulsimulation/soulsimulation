@@ -12,10 +12,11 @@
 // has, with nothing but what every visitor gets: the page, and the public stream beside it (observer/new-engine/
 // stream.mjs), from which it reads the one build of the plan: opened, who is in it, the first part off the ground, each
 // part placed, who has left. One JSON line each, with its second of the film. Open the build at `open now`. It ends ten
-// seconds after the last member has left, or by itself when nobody came, everybody left, or nothing changed for --still
-// seconds, and says which. A move of the camera starts with the first part off the ground, not with the film. The
-// checkout must be the release the world runs (its replica package reads the stream). The address is never printed: a
-// staged world is unlisted (docs/release.md, "A world for a live sitting"). Never a public world.
+// seconds after the last member has left, or by itself, and says why: nothing began for --still seconds, everybody left,
+// or no part was placed for a minute once the first was lifted. A move of the camera starts with the first part off the
+// ground, not with the film. The checkout must be the release the world runs (its replica package reads the stream).
+// The address is never printed: a staged world is unlisted (docs/release.md, "A world for a live sitting"). Never a
+// public world.
 //
 // More than one --camera is one slow move: each is reached at its `@seconds` into the film, and the last is kept.
 // --stills: no film; the staged site from each named camera, two seconds each, to choose a place from. It needs what
@@ -36,6 +37,8 @@ import { readPlan } from './v1-build-plan.mjs';
  *  in the picture), then slowly nearer for the beams, the 2x4s and the sheets. */
 export const CAMERA = ['-5.9,2.8,14.9/3.4,1.4,8.4/41@0', '-5.9,2.8,14.9/3.4,1.4,8.4/41@74', '-3.4,2.5,14.2/4.3,1.5,8.2/37@94'];
 const LEAD_MS = 10_000, MOST_S = 900;
+/** The builders stand back from the finished build, unasked, before the first is told to leave. */
+const STAND_MS = 8000;
 /** The first part leaves the ground about this far into a film of rehearseLocal, whose seconds CAMERA is in. */
 const FIRST_LIFT_S = 16;
 
@@ -75,7 +78,7 @@ export function buildSeen(nodes, plan, lay = new Map()) {
 
 /** Follows the build until its film is over. `look()` answers as buildSeen; `tell(what, facts)` hears each change once.
  *  → `finished` (every part placed, everybody left), or why not: `not-opened`, `nobody-came`, `all-left`, `still` */
-export async function followBuild({ look, tell, stillMs = 180_000, now = Date.now, wait = () => sleep(100) }) {
+export async function followBuild({ look, tell, stillMs = 180_000, stoppedMs = 60_000, now = Date.now, wait = () => sleep(100) }) {
   let was = { open: false, members: 0, lifted: false, placed: 0 }, most = 0, changed = now();
   for (;; await wait()) {
     const is = look();
@@ -86,7 +89,7 @@ export async function followBuild({ look, tell, stillMs = 180_000, now = Date.no
     if (['open', 'members', 'lifted', 'placed'].some(k => is[k] !== was[k])) changed = now();
     most = Math.max(most, is.members); was = is;
     if (most && !is.members) return is.placed === is.parts ? 'finished' : 'all-left';
-    if (now() - changed >= stillMs) return !is.open ? 'not-opened' : !most ? 'nobody-came' : 'still';
+    if (now() - changed >= (is.lifted ? stoppedMs : stillMs)) return !is.open ? 'not-opened' : !most ? 'nobody-came' : 'still';
   }
 }
 
@@ -105,10 +108,10 @@ async function filmWorld({ world, plan, cameras, take, out, stillMs, say }) {
     if (first.plans !== 1 || first.open || first.placed) throw Error(`the world must hold one untouched ${plan}: it shows ${JSON.stringify(first)}${viewer.errors.length ? `, ${viewer.errors.at(-1)}` : ''}`);
     const move = cameras.length > 1 ? cameras.map((c, i) => { const [pose, at] = c.split('@'); return `${pose}@${i ? Math.max(i / 100, Number(at) - FIRST_LIFT_S) : 0}`; }) : cameras;
     const until = new Promise(done => { end = done; });
-    let shown;
+    let shown, broke;
     await new Promise((play, stop) => {
       film = take(page.href, out, move, { seconds: Math.max(MOST_S, 1800), until, onPlay: p => { from = Date.now(); shown = p; play(); } });
-      film.catch(stop);
+      film.catch(error => { broke = error; stop(error); });
     });
     tell('recording');
     // the live track's clock is set back until the first part is off the ground, so a late builder is not filmed from close
@@ -118,7 +121,7 @@ async function filmWorld({ world, plan, cameras, take, out, stillMs, say }) {
     try {
       await sleep(LEAD_MS);
       tell('open now');
-      const over = await followBuild({ look, stillMs, tell: (what, facts) => { if (what === 'first part lifted') { clearInterval(holding); again(); } tell(what, facts); } });
+      const over = await followBuild({ stillMs, look: () => { if (broke) throw broke; return look(); }, tell: (what, facts) => { if (what === 'first part lifted') { clearInterval(holding); again(); } tell(what, facts); } });
       tell(over, { streamErrors: viewer.errors.length });
       await sleep(LEAD_MS);
       end();
@@ -178,6 +181,7 @@ async function main(argv) {
       await sleep(LEAD_MS);
       say(`the build opens ${((Date.now() - from) / 1000).toFixed(1)} s into the film`);
     },
+    async onBuilt() { say(`all parts are in ${((Date.now() - from) / 1000).toFixed(1)} s into the film`); await sleep(STAND_MS); },
     async onLeft() { say(`the last leave is answered ${((Date.now() - from) / 1000).toFixed(1)} s into the film`); await sleep(LEAD_MS); end(); await film; },
   });
   end();

@@ -7,19 +7,13 @@ import {setCarryHeading} from './carry-heading.ts';
 import type {CarryObservation} from './recorded-carry.ts';
 import type {CarryGrips} from './source/carry-record.ts';
 export type CarryHands={left:[number,number,number];right:[number,number,number]};
-/** #6499: a body on its way down to a load it is about to hold, or up from one it let go: where its hands are on the load
- *  (metres), where it stands and how it is turned then (`at`), and s until the hold and since the page knew of it, or s since it let go.
- *  The body needs longer than the hands' 0.3 s for its way, by how far down it is (humans.ts `stoopPosture`). */
-export type Stand={p:[number,number,number];yaw:number};
-export type Stoop={down?:{hands:CarryHands;at:Stand;before:number;known:number};up?:{hands:CarryHands;at:Stand;after:number}};
-/** The bodies of `held` (by the entity each is drawn as) that go down to a load or up from one at `at`; `waits`: such a body as a
- *  carrier whose hands are not on the load yet, or no longer (weight 0). carry-stoop.ts, there with the people's drawing (people-kit.ts). */
-export type StoopsAt=(records:CarriedParts['recorded'],at:number,byBody:ReadonlyMap<string,string>,held:Record<string,NativeCarryBody>)=>Iterable<[string,{stoop:Stoop;waits:NativeCarryBody}]>;
-let stoopsAt:StoopsAt|undefined;
-export const setStoops=(f:StoopsAt)=>{stoopsAt=f;};
 // assignment describes the adapter's unlabelled-pair drawing choice, never a native left/right fact.
-export type NativeCarryBody={body:string;crew:string;load:string;grip:string;phase:string;sinceUs:number;untilUs?:number;hands:CarryHands;order:[number,number];weight:number;assignment:Omit<DrawingAssignment,'order'>;preparing?:boolean;stoop?:Stoop};
+export type NativeCarryBody={body:string;crew:string;load:string;grip:string;phase:string;sinceUs:number;untilUs?:number;hands:CarryHands;order:[number,number];weight:number;assignment:Omit<DrawingAssignment,'order'>;preparing?:boolean};
 export type CarryPageFrame={at:number;loads:Record<string,NativePose>;bodies:Record<string,NativeCarryBody>;observations:CarryObservation[];preparations:CarryGrips[];contactStates:ReturnType<CarriedParts['recorded']['contactStates']>;phaseHistory:Record<string,CarryGrips[]>;evidence:Record<string,ReturnType<CarriedParts['recorded']['evidence']>>;errors:string[]};
+/** #6499: what a page's `bodies` were read from, for who draws them and needs more of the record than the holds of that moment (stoop.ts). */
+export type CarriersRead={bodies:Record<string,NativeCarryBody>;records:CarriedParts['recorded'];at:number;byBody:ReadonlyMap<string,string>;unsure:ReadonlySet<string>};
+const readFrom=new WeakMap<object,CarriersRead>();
+export const carriersFrom=(bodies:object)=>readFrom.get(bodies);
 let current:CarriedParts|null=null;
 let bodies:ReadonlyMap<string,string>=new Map();
 export const setNativeBodyEntities=(map:ReadonlyMap<string,string>)=>{bodies=map;};
@@ -69,7 +63,7 @@ export function carryPageAt(at:number,byBody:ReadonlyMap<string,string>,source:C
    bodies[entity]={body:h.body,crew:g.crew,load:g.load,grip:h.grip,phase:g.phase,sinceUs:g.sinceUs,hands,order,assignment:{source:choice.source,chosenAt:choice.chosenAt},weight,preparing:true};
   }
  }
- if(stoopsAt)for(const[entity,stoop]of stoopsAt(records,at,byBody,bodies))if(!ambiguous.has(entity)){const b=bodies[entity]??=stoop.waits;b.stoop=stoop.stoop;}
+ readFrom.set(bodies,{bodies,records,at,byBody,unsure:ambiguous});
  const contactStates=records.contactStates(at);return{at,loads,bodies,observations,preparations:preparing.map(p=>p.grips),contactStates,phaseHistory:Object.fromEntries(contactStates.map(o=>[o.crew,records.phaseHistory(o.crew,at)])),evidence,errors};
 }
 

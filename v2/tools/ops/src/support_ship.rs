@@ -705,9 +705,7 @@ fn whole(dir: &Path, name: &str) -> Result<Whole, String> {
     }
     let fork = meta.get("fork") == Some(&Json::Bool(true));
     if !dir.join("boot").exists() {
-        return Err(
-            "no boot in it: damaged, or a world made without one; no start writes it".into(),
-        );
+        return Err("no boot in it: damaged, or a world from before worlds kept one, which gets it at its next start".into());
     }
     let boot = read("boot")?;
     let (facts, kinds, named) = manifest(&boot).ok_or("boot does not read")?;

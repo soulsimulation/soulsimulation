@@ -54,7 +54,8 @@ import { disposeSkeletons } from '../../lib/three-resources.ts';
 import { seatHeight } from './fixtures.ts';
 import {blendWaterFoot} from './water-foot-blend.ts';
 import { BODY_MODEL, UP, ankleLocal, armLen, armTo, armsOf, clamp01, contact, curlHand, legTo, legsOf, palm, place, restHand, setWorldQuat, smooth, spineOf, swing, turn, type Arm, type Leg, type Spine } from './rig.ts';
-import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, downTime, kneelDrop, loadPosture, reachBend, reachTurn, shoulderAt, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
+import { BEND_SHARE, KNEE_Y, KNEEL_SIDE, NEUTRAL, approach, kneelDrop, loadPosture, reachBend, reachTurn, shoulderAt, solvePosture, styleFor, type Dims, type Posture, type Target } from './posture.ts';
+import { LOAD_REACH, stoopPosture, type Stoop } from './stoop.ts';
 import { groundFootLift } from './ground-foot-fit.ts';
 import { flightOf, gaitAt, stairFootTarget, type Flight, type Gait } from './stair-gait.ts';
 import {measureStairRigContact,stairContactEnvelope,stairBearingRotation,type StairRigContact} from './stair-rig-contact.ts';
@@ -542,31 +543,9 @@ export type Reach = (entity: string, from: THREE.Vector3, out: THREE.Vector3) =>
 
 const BLEND = DT / 0.2; // Walk↔Idle crossfade: a stopped walker is standing within 0.2 s (§3)
 const POSE_BLEND = DT / 0.4; // sit / warm / postures in and out over 0.4 s
-/** #6499: the ways of a body down to a load it takes hold of `before` s from now (known for `known` s by then) and up
- *  from one it let go of `after` s ago: its hands on the load and where it stands at that moment. */
-export type Stoop = Partial<Record<'down' | 'up', { hands: Hands; at: { p: Vec3; yaw: number }; before?: number; known?: number; after?: number }>>;
-/** The share of its arms' length a body with both hands on a load is planned for: less than they reach, for the gait's sway. */
-const LOAD_REACH = 0.8;
 /** #6499: a hand the world has on a load goes there as far as the arm can, this much farther than a hand that only reaches
  *  for a thing (rig.ts `contact`): under a sheet held at 2 m one arm hung and the other was half raised. */
 const HELD_REACH = 1.4;
-/** #6499: the crouch of a body before it takes hold of a load and after it lets go: its hips go down no faster than they
- *  would fall (`downTime`), or, where the page learns of the hold later than that, over the time that is left. */
-function stoopPosture(d: Dims, { down, up }: Stoop): Posture {
-  const part = (w: Stoop['down'], share: (depth: number) => number): Posture => {
-    if (!w) return NEUTRAL;
-    const c = Math.cos(w.at.yaw), s = Math.sin(w.at.yaw), [x, y, z] = w.at.p, ts: Target[] = [];
-    for (const [q, sign] of [[w.hands.left, -1], [w.hands.right, 1]] as const) if (q) {
-      const rx = q[0] - x, rz = q[2] - z;
-      ts.push({ f: rx * c + rz * s, up: q[1] - y, lat: sign * Math.max(0.01, sign * (-rx * s + rz * c)) });
-    }
-    const p = loadPosture(d, ts, LOAD_REACH), k = smooth(clamp01(share(p.drop)));
-    return { drop: p.drop * k, bend: p.bend * k, rise: p.rise * k, kneel: 0 };
-  };
-  const from = part(up, (depth) => 1 - up!.after! / downTime(depth));
-  const to = part(down, (depth) => 1 - down!.before! / Math.max(0.05, Math.min(downTime(depth), down!.known ?? Infinity)));
-  return { drop: Math.max(from.drop, to.drop), bend: Math.max(from.bend, to.bend), rise: Math.max(from.rise, to.rise), kneel: 0 };
-}
 const WALK_EPS = 0.08; // m/s: Walk plays iff ground speed ≥ this (engine locomotion/walk.ts WALK_MIN, MOVEMENT.md §3)
 const SEAT_DEFAULT = 0.45; // m, when the seat fixture is unknown (take replay)
 const SEAT_MATCH = 0.8; // m, body point to nearest seat point (covers the sit-down / stand-up approach line)

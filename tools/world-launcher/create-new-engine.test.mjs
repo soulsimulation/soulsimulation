@@ -49,7 +49,7 @@ async function fixture(t, { dir: opts = {}, launcher: extra = {} } = {}) {
     const chunks = []; for await (const c of req) chunks.push(c);
     const answer = (status, body) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
     // the public list (asked with no sign-in) leaves an unlisted world out, as directoryd's list_for(None) does
-    if (req.method === 'GET' && req.url.split('?')[0] === '/v1/worlds') return answer(200, { worlds: [...stub.rows.values()].filter((r) => r.unlisted !== true), templates: ['hello-hamlet'] });
+    if (req.method === 'GET' && req.url === '/v1/worlds') return answer(200, { worlds: [...stub.rows.values()].filter((r) => r.unlisted !== true), templates: ['hello-hamlet'] });
     if (req.method === 'POST' && req.url === '/v1/worlds/operator/time-zone') {
       // #8253: the operator's direct route (http.rs operator): refused through the proxy
       const ask = JSON.parse(Buffer.concat(chunks).toString('utf8'));

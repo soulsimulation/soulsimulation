@@ -224,10 +224,11 @@ test('rehearsal verifies the five controller acts, slot ids and joints on each p
   const dir = await inScratch(t);
   for (const [plan, count, joints] of [[deck, 13, 24], [shade, 5, 6]]) {
     const world = fake(plan, { pending: true });
-    let atLeft;  // #6499: a film keeps running after the last leave, on a world that still runs
+    const leaves = () => world.calls.filter(([, verb]) => verb === 'leave').length;
+    let atBuilt, atLeft;  // #6499: a film keeps running after the last leave, on a world that still runs
     const result = await rehearse({ dir, plan, list: world.list, harness: world.harness, buildMs: 3000,
-      onLeft: () => { atLeft = [world.closed, world.calls.filter(([, verb]) => verb === 'leave').length]; } });
-    assert.deepEqual(atLeft, [false, 4]);
+      onBuilt: () => { atBuilt = leaves(); }, onLeft: () => { atLeft = [world.closed, leaves()]; } });
+    assert.deepEqual([atBuilt, atLeft], [0, [false, 4]]);
     assert.deepEqual([result.ok, result.placed, result.joints, result.acts, result.left], [true, count, joints, 5, 4], JSON.stringify(result));
     assert.deepEqual([result.refusals, result.clientErrors], [{}, {}]);
     for (const verb of ['look', 'leave']) {

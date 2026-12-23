@@ -576,7 +576,7 @@ ops_files() {
   rm -rf "$out"
   mkdir -p "$out/proxy"
   # is-main.mjs is tools/lib's, kept beside the scripts: their import of it resolves where they are installed ($LIB/ops).
-  cp "$HERE/place-created-world.mjs" "$HERE/archive-world.mjs" "$HERE/archive-data.mjs" "$HERE/place-world.sh" "$HERE/world-limits.mjs" "$HERE/is-main.mjs" "$HERE/give-world.mjs" "$out/"
+  cp "$HERE/place-created-world.mjs" "$HERE/archive-world.mjs" "$HERE/place-world.sh" "$HERE/world-limits.mjs" "$HERE/is-main.mjs" "$HERE/give-world.mjs" "$out/"
   # The host agent (souls-host.service, #6538) beside the placement it calls, and the facts line it reads.
   mkdir -p "$out/host-agent"
   cp "$HERE/host-agent/host.mjs" "$out/host-agent/"

@@ -1641,36 +1641,11 @@ fn a_created_world_is_unlisted_and_listed_by_its_creator_over_http() {
     });
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap().to_string();
-    let served = app.clone();
-    std::thread::spawn(move || run(listener, served));
+    std::thread::spawn(move || run(listener, app));
 
     let ask = json!({"key": "click-1", "name": "my-mars-lab-2", "template": "mars-camp", "label": "My Mars Lab"});
     let (status, made) = call(&addr, "POST", "/v1/worlds", Some("test:Ada"), &ask);
     assert_eq!(status, 200, "{made}");
-    // Its picture is in the list, and left out when asked so; every other field is the same.
-    let url = format!("data:image/png;base64,{}", "A".repeat(174_764));
-    let kept = app.worlds.as_ref().expect("worlds");
-    let ada = app
-        .store
-        .sign_in(crate::accounts::start::TEST_ISSUER, "Ada", 0)
-        .expect("signed in");
-    kept.settings("my-mars-lab-2", ada.principal, None, None, Some(&url))
-        .expect("her picture");
-    let list = |path: &str| call(&addr, "GET", path, None, &Json::Null).1;
-    let (mut whole, bare) = (list("/v1/worlds"), list("/v1/worlds?pictures=no"));
-    println!(
-        "a world with a full picture: {} bytes, without it {}",
-        whole.to_string().len(),
-        bare.to_string().len()
-    );
-    let row = whole["worlds"][0].as_object_mut().expect("a row");
-    assert_eq!(row.remove("picture"), Some(json!(url)));
-    assert_eq!(whole, bare);
-    assert_eq!(
-        list("/v1/worlds?pictures=yes")["worlds"][0]["picture"],
-        json!(url)
-    );
-
     let public = || {
         let (status, list) = call(&addr, "GET", "/v1/worlds", None, &Json::Null);
         assert_eq!(status, 200, "{list}");

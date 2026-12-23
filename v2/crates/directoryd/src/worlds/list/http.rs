@@ -1,8 +1,7 @@
 //! The list and create over HTTP (W3), on W1's listener ([`crate::accounts::serve`]):
 //!
 //! - `GET /v1/worlds`: the list (one request, cacheable for a few seconds, the same for everyone). Signed in as for
-//!   create, it also lists the caller's own unlisted worlds (#3698), and is not cached. `?pictures=no` leaves each
-//!   row's `picture` out, for a caller that shows none.
+//!   create, it also lists the caller's own unlisted worlds (#3698), and is not cached.
 //! - `POST /v1/worlds` with `{"key", "name", "template", "label"}`, signed in as W1's session request is: a provider
 //!   token as `Authorization: Bearer <token>`, or, with the sign-in for test worlds on, `Bearer test:<name>`.
 //!   Answers `{"world": {...}}`, or `{"refused", "detail"}`; a limit's refusal (429) adds `limit` and `retry_after`.
@@ -255,16 +254,7 @@ pub fn route(req: &Request, app: &App) -> Answer {
             },
         };
         return match worlds.list_for(viewer) {
-            Ok(mut v) => {
-                for row in v["worlds"].as_array_mut().into_iter().flatten() {
-                    if !req.pictures
-                        && let Some(row) = row.as_object_mut()
-                    {
-                        row.remove("picture");
-                    }
-                }
-                (200, v, "list".into())
-            }
+            Ok(v) => (200, v, "list".into()),
             Err(e) => refuse(503, e.name),
         };
     }
@@ -416,12 +406,12 @@ pub fn handoff(req: &Request, app: &App) -> Answer {
     }
 }
 
-/// How many Souls of other people than `account` live in `world`, by every name it has; of none, all of them.
+/// How many Souls of other people than `account` live in `world`, by every name it has.
 fn others(
     app: &App,
     pairing: &crate::pairing::Pairing,
     world: &str,
-    account: Option<&str>,
+    account: &str,
 ) -> Result<u64, &'static str> {
     let keys = pairing.world_keys(world)?;
     let imported = app.store.imported_in(&keys).map_err(|_| "store")?;
@@ -465,11 +455,12 @@ pub fn operator_souls(
             Err(e) => return refuse(503, e.name),
         };
         let account = match creator.map(|c| app.store.account_of(c)).transpose() {
-            Ok(a) => a.flatten(),
+            Ok(a) => a.flatten().unwrap_or_default(),
             Err(_) => return refuse(503, "store"),
         };
-        let all = others(app, pairing, world, None);
-        match all.and_then(|all| Ok((all, others(app, pairing, world, account.as_deref())?))) {
+        // Of nobody's account, every Soul is another's: all of them.
+        let all = others(app, pairing, world, "");
+        match all.and_then(|all| Ok((all, others(app, pairing, world, &account)?))) {
             Ok((souls, others)) => (
                 200,
                 json!({"souls": souls, "others": others}),
@@ -514,7 +505,7 @@ pub fn archive(req: &Request, app: &App) -> Answer {
         super::archive::would_begin(&inner.dir.store, world)
     };
     if count && let Some(pairing) = &app.pairing {
-        match others(app, pairing, world, Some(&account.account)) {
+        match others(app, pairing, world, &account.account) {
             Ok(0) => {}
             Ok(souls) => {
                 return (

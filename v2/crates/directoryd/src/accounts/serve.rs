@@ -419,8 +419,6 @@ pub struct Request {
     pub soul: Option<String>,
     /// The gateway's `souls-creator` header on a prayer (#5006 row 15): the creator grant of the world it fronts.
     pub creator: Option<String>,
-    /// Whether the list of worlds is asked for with its pictures: unless the address says `?pictures=no`.
-    pub pictures: bool,
     pub body: Vec<u8>,
 }
 
@@ -470,8 +468,7 @@ fn read_request(
     let line = head_line(r, &mut left, why)?;
     let mut words = line.split_whitespace();
     let method = words.next()?.to_string();
-    let (path, query) = words.next().map(|p| p.split_once('?').unwrap_or((p, "")))?;
-    let (path, pictures) = (path.to_string(), query != "pictures=no");
+    let path = words.next()?.split('?').next()?.to_string();
     let (mut bearer, mut soul, mut creator, mut length) = (None, None, None, 0usize);
     let mut indirect = false;
     let (mut forwarded, mut forwarded_count) = (None, 0u8);
@@ -550,7 +547,6 @@ fn read_request(
             bearer,
             soul,
             creator,
-            pictures,
             body,
         },
         indirect,
@@ -2067,7 +2063,6 @@ mod w16_current_account_tests {
             bearer: None,
             soul: None,
             creator: None,
-            pictures: true,
             body: json!({"name":who}).to_string().into_bytes(),
         };
         assert_eq!(
@@ -2084,7 +2079,6 @@ mod w16_current_account_tests {
             bearer: Some("test:first".into()),
             soul: None,
             creator: None,
-            pictures: true,
             body: json!({"world":"eden"}).to_string().into_bytes(),
         };
         let (status, code, _) = route(&offer_request, &app);
@@ -2184,7 +2178,6 @@ mod w16_current_account_tests {
             bearer: Some(format!("test:{who}")),
             soul: None,
             creator: None,
-            pictures: true,
             body: body.to_string().into_bytes(),
         };
         let worlds = app.worlds.as_ref().unwrap();
@@ -2360,7 +2353,6 @@ mod view_token_reads_tests {
             bearer: None,
             soul: None,
             creator: None,
-            pictures: true,
             body: json!({"name": "first"}).to_string().into_bytes(),
         };
         let started = Instant::now();
@@ -2459,7 +2451,6 @@ mod view_token_reads_tests {
             bearer: None,
             soul: None,
             creator: None,
-            pictures: true,
             body: json!({"name": "first"}).to_string().into_bytes(),
         };
         let exchange = |which: &str| {
@@ -2565,7 +2556,6 @@ mod view_token_reads_tests {
             bearer: None,
             soul: None,
             creator: None,
-            pictures: true,
             body: json!({"name": "first"}).to_string().into_bytes(),
         };
         let (status, body, _) = route(&request, &app);
@@ -2650,7 +2640,6 @@ mod view_token_reads_tests {
             bearer: None,
             soul: None,
             creator: None,
-            pictures: true,
             body: json!({"name": "first"}).to_string().into_bytes(),
         };
         let (status, body, _) = route(&request, &app);
@@ -2737,7 +2726,6 @@ mod own_worlds_tests {
                     bearer: bearer.map(str::to_string),
                     soul: None,
                     creator: None,
-                    pictures: true,
                     body: Vec::new(),
                 },
                 &app,

@@ -27,7 +27,6 @@ import { FurtherBack } from '../../apps/web/src/further-back.ts';
 import { chunkAt, recordingTick, validChunks } from '../../apps/web/src/WorldGeometry.ts';
 import { PLAY_DELAY, V2Bridge } from '../../apps/web/src/v2-engine/bridge.ts';
 import { framesAt, handOver } from '../../apps/web/src/v2-engine/hand-over.ts';
-import { stands } from '../../apps/web/src/v2-engine/still-time.ts';
 import { DT, TICK_US } from '../../apps/web/src/v2-engine/takes.ts';
 import { bodiesTick } from '../../apps/web/src/v2-engine/picture-hands.ts';
 import { CarriedParts } from '../../apps/web/src/v2-engine/take-parts.ts';
@@ -115,19 +114,16 @@ const setDowns = (parts, gap) => {
 };
 /** A trace's parts as the reader posts them, with one walker on a straight line at 1.4 m/s and a sample every 0.2 s of
  *  world time (what the world sends: v2/crates/worldd/src/bodies.rs KEYFRAME_US). A recorded line with no part number
- *  (a still world's quiet time) is the pointer message the reader posts for it, which says that the world stands by the
- *  reader's own rule. `gap`: the walker also holds a thing, sets
+ *  (a still world's quiet time) is the pointer message the reader posts for it. `gap`: the walker also holds a thing, sets
  *  it down every EVERY of world time and takes it again `gap` s later (#8850), each dated as the world's transfers are. */
 export function arrivalsOf({ parts }, gap) {
   const from = parts[0].from, out = [{ at: parts[0].t, m: { t: 'snapshot', s: { nodes: [node('w.0', null, 'souls:place@1'), node('b.1', 'w.0', 'souls:body@1', { soul: 'soul-walker-1', name: 'Walker', at: from })], removed: [] } } }];
   const thing = node(THING, 'b.1', 'fixture:cup@1'), down = gap === undefined ? [] : setDowns(parts, gap).flatMap((at) => [{ at, parent: 'w.0' }, { at: at + gap * 1e6, parent: 'b.1' }]);
   if (gap !== undefined) out[0].m.s.nodes.push(thing);
-  let partTo = null, movedTo = -Infinity;
   for (const { t, n, from: a, to: b } of parts) {
-    if (n === null) { out.push({ at: t, m: { t: 'pointer', p: { newest: null, newestTo: null, period: PERIOD, anchorWorld: b, anchorWallMs: 0, quietUntil: b, ...(stands(b, partTo, movedTo) ? { stands: true } : {}) } } }); continue; }
+    if (n === null) { out.push({ at: t, m: { t: 'pointer', p: { newest: null, newestTo: null, period: PERIOD, anchorWorld: b, anchorWallMs: 0, quietUntil: b } } }); continue; }
     const samples = [];
     for (let at = Math.ceil(a / SAMPLE) * SAMPLE; at < b; at += SAMPLE) samples.push(['b.1', 'w.0', null, at, Math.round((at - from) * SPEED), 0, 0]);
-    partTo = b; movedTo = samples.at(-1)?.[3] ?? movedTo;
     const now = down.filter((d) => d.at >= a && d.at < b);
     out.push({ at: t, m: { t: 'part', p: { number: n, from: a, to: b, nodes: now.length ? [{ ...thing, parent: now.at(-1).parent }] : [], removed: [], samples,
       ...(gap === undefined ? {} : { carryChanges: now.map((d) => ({ at: d.at, node: THING, pose: { parent: d.parent, slot: null, pos: [0, 0, 0], rot: [Q, 0, 0, 0] } })) }) } } });
