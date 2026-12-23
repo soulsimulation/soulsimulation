@@ -224,6 +224,9 @@ fn i9344_a_walk_blocked_by_souls_not_shown_to_it_says_somebody() {
         ("a third's house", Some(id(62)), true),
         ("the asker's house", Some(w1()), true),
     ] {
+        if std::env::var("ONE").is_ok_and(|o| o != says) {
+            continue;
+        }
         let mut changes = built();
         let is = |c: &Change, id: Id| matches!(c, Change::Create { node, .. } if *node == id);
         for (_, change) in &mut changes {

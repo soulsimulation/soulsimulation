@@ -43,8 +43,6 @@ use replica::world_model::{End, plain};
 const BODY_OF: &str = "souls:body-of";
 /// The one owner relation (T8 rule 2).
 const OWNS: &str = "souls:owns";
-/// The link that makes a Soul one of an audience (T8 rule 1).
-const MEMBER: &str = "souls:member";
 
 /// Who sees into a closed container besides the hider and the creator.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -403,43 +401,6 @@ impl Closed {
             let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
             !std::iter::successors(Some(id), up).any(|n| soul_of(tree, n) == soul)
         }
-    }
-
-    /// Whether an answer may name the body `id`, and say how far it is, to the Soul of body `to`, or with none to
-    /// everybody (a note in the log). Its own body always; any other where it and all it is in are open to the reader
-    /// and no closed container keeps it from them: what the reader's own copy of the world shows by name. Where this is
-    /// false the answer says "somebody". A private mark says who may use a thing, not who may see who stands there, so
-    /// one reader is told of the others in a private house; a note many read leaves out a body private to anybody, as a
-    /// wait's members are told (#9545). One not in `tree` is hidden by nothing here, as for [`Closed::hides_from`].
-    /// Lookups up the tree only.
-    pub(crate) fn tells_of(&self, tree: &Tree, id: Id, to: Option<Id>) -> bool {
-        use replica::world_model::Audience;
-        let node = |id: Id| tree.node(tree.handle(id)?);
-        if node(id).is_none() {
-            return true;
-        }
-        let soul = to.map(|b| soul_of(tree, b));
-        if to.is_some() && (to == Some(id) || soul == Some(soul_of(tree, id))) {
-            return true;
-        }
-        let member = |of: Id| soul.is_some_and(|s| Seen(self, tree).linked(of, MEMBER, s));
-        let open =
-            std::iter::successors(node(id), |n| node(n.parent()?)).all(|n| match n.audience() {
-                Audience::Everyone => true,
-                Audience::Of(of) => Some(of) == soul || Some(of) == to || member(of),
-            });
-        let kept = match to {
-            Some(body) => self.hides_from(tree, id, body),
-            None => self.hides(tree, id),
-        };
-        let private = || matches!(replica::who_may::ownership(tree, id), Some((_, true, _)));
-        open && !kept && (to.is_some() || !private())
-    }
-
-    /// Whether each of the bodies `a` and `b` may be told of the other ([`Closed::tells_of`]): else the one who waits for
-    /// the other reads "somebody", and no make-way, which names both, is written (#8853).
-    pub(crate) fn tells_both(&self, tree: &Tree, a: Id, b: Id) -> bool {
-        self.tells_of(tree, a, Some(b)) && self.tells_of(tree, b, Some(a))
     }
 
     /// Whether a refusal's next step names a thing or a body kept from `soul` ([`Closed::hidden_from_soul`], #9480): as
@@ -1907,46 +1868,6 @@ mod tests {
             closed.step_names_hidden(tree, &step, s)
         };
         assert!(!named(&tree, place, body, seeker), "one standing free");
-        // #9344: who an answer names, and to whom: in the open, to all.
-        let told = |tree: &Tree, to| closed.tells_of(tree, body, to);
-        assert!(
-            told(&tree, Some(seeker)) && told(&tree, None),
-            "in the open"
-        );
-        for (access, says) in [(2, "private to its Soul"), (1, "public")] {
-            let mut marked = tree.frozen();
-            let set = |field, to| Change::Set {
-                node: body,
-                field,
-                to,
-                by: None,
-            };
-            let marks = vec![
-                set(replica::who_may::F_OWNER, hider.to_value()),
-                set(replica::who_may::F_ACCESS, Value::Uint(access)),
-            ];
-            let at = marked.next();
-            marked
-                .apply(&h, &part(&h, at, vec![changes(body, marks)]))
-                .unwrap();
-            assert!(told(&marked, Some(seeker)), "{says}: a mark hides nobody");
-            assert_eq!(told(&marked, None), access == 1, "{says}, to all");
-            assert!(told(&marked, Some(hider)), "{says}, to itself");
-        }
-        // One whose audience is its own Soul's.
-        let mut apart = tree.frozen();
-        let lone = id(7);
-        let mut made = create(lone, BODY, pose(zone, None));
-        if let Change::Create { audience, .. } = &mut made {
-            *audience = Audience::Of(hider);
-        }
-        let mut own = changes(zone, vec![made]);
-        own.envelope.audience = Audience::Of(hider);
-        let at = apart.next();
-        apart.apply(&h, &part(&h, at, vec![own])).unwrap();
-        for (to, says) in [(Some(hider), true), (Some(seeker), false), (None, false)] {
-            assert_eq!(closed.tells_of(&apart, lone, to), says, "{to:?}");
-        }
         // The world's hand-off of the body into the box's place: a leave and an arrive, the world's entries.
         let transfer = id(5);
         let leave = entry(
@@ -1986,8 +1907,6 @@ mod tests {
             "the body is the closed thing's child"
         );
         assert!(closed.hides(&tree, body), "kept from the public");
-        assert!(!told(&tree, Some(seeker)) && !told(&tree, None), "#9344");
-        assert!(told(&tree, Some(hider)), "#9344: its own body is");
         for (on, with) in [(place, body), (body, place), (place, thing)] {
             assert!(named(&tree, on, with, seeker), "#9480: never named");
         }

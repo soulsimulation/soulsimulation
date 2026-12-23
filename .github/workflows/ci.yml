@@ -21,7 +21,7 @@ jobs:
           set -uo pipefail
           rustup component add clippy
           f='^ *(Compiling|Downloaded|Checking)|\.\.\. ok$|^worldd:'
-          t() { cargo test -p worldd --locked --test acts -- i9344 i8941 i9545 2>&1 | grep -E '^test |panicked|^error' || true; cargo test -p worldd --locked --lib closed:: 2>&1 | grep -E 'FAILED|test result|panicked|^error' || true; }
-          echo "== as pushed"; t
-          sed -i 's/open \&\& !kept \&\& (to.is_some() || !private())/open \&\& !kept \&\& !private()/' crates/worldd/src/closed.rs; git diff --stat; [ "$(git diff --numstat | cut -f1)" = 1 ] || exit 1
-          echo "== a private mark hides again"; t
+          cargo test -p worldd --locked --test acts --no-run 2>&1 | grep -E '^error|^ +-->|Executable'
+          one() { if ONE="$2" cargo test -p worldd --locked --test acts -- --exact --nocapture "$1" >o.log 2>&1; then e=ok; else e=FAILED; fi; echo "RESULT $2: $e"; grep -E '^#9344|^#8941 d|panicked|^error|test result' o.log | cut -c1-420; }
+          for w in "apart" "a third's house" "the asker's house"; do one blocked_by_whom::i9344_a_walk_blocked_by_souls_not_shown_to_it_says_somebody "$w"; done
+          for k in bare form; do for n in 0 1 2 3 4; do one attend::role_part::played_card::i8941_a_body_kept_from_the_one_who_sits_is_never_named_on_either_path "$k $n"; done; done

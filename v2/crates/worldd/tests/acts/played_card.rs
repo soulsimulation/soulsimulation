@@ -729,13 +729,16 @@ fn i8941_a_body_kept_from_the_one_who_sits_is_never_named_on_either_path() {
         ("bare", at_the_sofa(), "eden:sit", sofa()),
         ("form", at_the_table(), "test:sit_in", wheel()),
     ] {
-        for (hidden, shut) in [
+        for (n, (hidden, shut)) in [
             (false, Shut::Open),
             (true, Shut::GroundIn(0)),
             (false, Shut::House(2)),
             (false, Shut::House(0)),
             (false, Shut::House(1)),
-        ] {
+        ].into_iter().enumerate() {
+            if std::env::var("ONE").is_ok_and(|o| o != format!("{what} {n}")) {
+                continue;
+            }
             let mut g = Game::standing(starts, shut);
             let a = g.all_said(vec![(0, verb, Some(thing), BTreeMap::new())], 1_300);
             let words = way_words(&g);
