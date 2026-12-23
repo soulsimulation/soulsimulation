@@ -3136,3 +3136,62 @@ mod about_link;
 /// #7943: a near role's member off its seat.
 #[path = "near_member.rs"]
 mod near_member;
+
+/// Diagnostic: who goes how many ticks after a restart, and what is left.
+#[test]
+fn i9535_diag_a_restart_then_gone() {
+    for (case, parts) in [
+        ("alone", vec![(w1(), "eden:play_happy")]),
+        (
+            "duet",
+            vec![(w1(), "eden:play_primo"), (w2(), "eden:play_secondo")],
+        ),
+    ] {
+        for own in [false, true] {
+            for after in [1i64, 2, 3, 5, 20] {
+                let hall = |store| {
+                    let tag = format!("diag-{case}-{own}-{after}");
+                    hall_world(&tag, true, store, worldd::away::GONE_AFTER, None, true)
+                };
+                let (world, store, initial, _) = hall(Mem::default());
+                tell(&world, vec![(w1(), true), (w2(), true)], true);
+                let send = |who, n, verb: &str, on| intent_bytes(who, n, verb, on, BTreeMap::new());
+                let mut t = 0;
+                for (who, part) in &parts {
+                    let (done, at, _) = run_to(
+                        &world,
+                        t + 600,
+                        Some((t + 1, send(*who, 1, part, Some(piano())))),
+                    );
+                    assert!(matches!(done, Some(Ok(_))), "{part}: {done:?}");
+                    t = at;
+                }
+                world.stop();
+                let (world, store, ..) = hall(store);
+                tell(&world, vec![(w1(), true), (w2(), true)], true);
+                let (_, now, seated) = run_to(&world, 0, None);
+                let leave = if case == "alone" {
+                    "eden:stop"
+                } else {
+                    "eden:leave_primo"
+                };
+                let act = match own {
+                    true => send(w1(), 2, leave, Some(piano())),
+                    false => send(w1(), 2, "eden:rise", None),
+                };
+                let (done, at, _) = run_to(&world, now + 600, Some((now + after, act)));
+                run_to(&world, at + 100, None);
+                let r = replay(&initial, &store);
+                println!(
+                    "#DIAG {case} own={own} after={after}: stopped at {t}, now {now}, seated {}, {done:?}; players {}, primo {}, secondo {}, music {}",
+                    seated.len(),
+                    linked(&r, piano(), "player"),
+                    linked(&r, piano(), "primo"),
+                    linked(&r, piano(), "secondo"),
+                    music(&r)
+                );
+                world.stop();
+            }
+        }
+    }
+}
