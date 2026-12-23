@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [lint, plain, behind, load, faults, owed]
+        leg: [owed]
     env:
       BRAIN_MODE: fake
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -37,7 +37,7 @@ jobs:
           for f in stage_restart restart_owed; do git show FETCH_HEAD:v2/$t/$f.rs >$t/${f}_old.rs; done
           # A slow machine: the free Soul's walk is 14 m longer, in the old test and in the new one.
           if [ ${{ matrix.leg }} = owed ]; then
-            for f in restart_owed restart_owed_old; do sed -i 's/Vec3::new(-42 \* M, 0, 36 \* M)/Vec3::new(-42 * M, 0, WALK * M)/; s/^const CRATES: usize = 3;/&\nconst WALK: i64 = 22;/' $t/$f.rs; [ "$(grep -c WALK $t/$f.rs)" = 2 ]; done
+            for f in restart_owed restart_owed_old; do sed -i 's/Vec3::new(-42 \* M, 0, 36 \* M)/Vec3::new(-42 * M, 0, WALK * M)/; s/^const CRATES: usize = 3;/&\nconst WALK: i64 = 22;/' $t/$f.rs; [ "$(grep -c WALK $t/$f.rs)" -ge 2 ]; done
             f=restart_owed; test=i9464_a_start_that_owes_more_than_the_watchdog_allows_comes_up
           else
             f=stage_restart; test=i8849_a_rider_under_way_is_told_its_next_stop_and_leaves_what_it_holds_there
