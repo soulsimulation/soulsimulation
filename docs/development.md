@@ -160,10 +160,17 @@ v2/tools/dev/run.sh --copy mine.souls.json --at 12,-4   # Souls arrive at x 12, 
 ```
 
 Its things stand where the file has them, each by this checkout's entry for its kind; one with no entry here is the
-shape the file gives. The file is read once and never written, and no served world is asked anything. Souls, what they
-held, accounts and past days are not in it. One more line, `from`, says how many things came and what was left out. A
-file that is no world's export, or one this engine cannot read, ends the command with a sentence that says why:
-`v2/tools/dev/copy.mjs` refuses the first, the engine the second.
+shape the file gives. The file is read once and never written, and no served world is asked anything.
+
+What a public viewer of the world could not read is not in the copy, in its folder or in its log: Souls and what they
+held, accounts and past days, what lies in a closed container (a chest, a wardrobe), and the fields an entry keeps to
+some (a hand of cards). Nor is whose a thing is, so nothing in the copy is private to anybody. A world may be exported
+while Souls talk or carry: what they were doing stays out, and their load is laid back where it lay, or left out by
+name. One more line, `from`, counts what came and what was left out.
+
+A file that is no world's export, or one this engine cannot read, ends the command with a sentence that names the kind
+or the field, never a value, an id or a path. A copy takes a file of 256 MB and 200,000 things at most.
+`v2/tools/dev/export-file.mjs` holds the whole rule.
 
 - **What it costs.** Measured on a Linux x64 machine with 6 build jobs, an empty compiler cache and the toolchain
   already installed: 4 minutes to the first copy, 2.5 minutes after a one-line change in `sim`, 6 seconds with nothing
@@ -174,7 +181,7 @@ file that is no world's export, or one this engine cannot read, ends the command
   (`--port 7500`).
 - **What it is.** The copy is made from the repository's template (`worlds/templates/<name>/facts.json`; `--copy` with
   a wrong name lists those there are) or from your export file, never from a served world or a world's folder. Its
-  name is `<template>-copy-<build>` (of a file, the world's name in the template's place), the Soul's
+  name is `<template>-copy-<build>` (of a file, `world` in the template's place), the Soul's
   `status` gives that name and the whole build, and every answer carries the header `X-Souls-Copy`.
 - **What stays out.** Its programs get none of your shell's environment, so no key or sign-in set there reaches them;
   its accounts are local test ones; it listens on this machine's loopback address only. Its Soul has a home inside the

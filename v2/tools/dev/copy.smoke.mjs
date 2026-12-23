@@ -6,12 +6,13 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { freePorts } from '../../../tools/playtest/arena/new-engine/world.mjs';
 import { running } from './copy.mjs';
+import { kept } from './export-file.mjs';
 
 const PLANTED = 'folder:/planted-by-the-smoke';
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -38,14 +39,32 @@ async function copy(...of) {
 }
 const soul = (c, ...words) => JSON.parse(spawnSync(join(c.dir, 'soul'), words, { encoding: 'utf8', timeout: 120_000 }).stdout.trim().split('\n').at(-1));
 const god = (c, ...words) => JSON.parse(spawnSync(join(c.dir, 'god'), words, { encoding: 'utf8', timeout: 120_000 }).stdout.trim().split('\n').at(-1));
+/** Three more Souls of the copy, each with a home of its own in its folder, as `copy.mjs soul` makes the first. */
+async function more(c) {
+  const all = [(...words) => soul(c, ...words)], text = readFileSync(join(c.dir, 'soul'), 'utf8');
+  for (let k = 1; k < 4; k++) {
+    const file = join(c.dir, `soul-${k}`), say = (...words) => JSON.parse(spawnSync(file, words, { encoding: 'utf8', timeout: 120_000 }).stdout.trim().split('\n').at(-1));
+    writeFileSync(file, text.replaceAll(`${c.dir}/home/.souls`, `${c.dir}/home-${k}/.souls`), { mode: 0o700 });
+    mkdirSync(join(c.dir, `home-${k}`));
+    const yes = await fetch(new URL('/v1/pair/approve', c.world), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: say('pair', c.world).code, confirm: true, test_person: 'Ada' }) });
+    assert.ok(yes.ok, `the approval answered ${yes.status}`);
+    const began = say('start');
+    assert.ok(began.started, JSON.stringify(began));
+    appendFileSync(join(c.dir, 'pids'), `${began.pid}\n`);   // ended with the copy, as its programs are
+    assert.equal(say('act', 'life:join', '--wait').phase, 'done');
+    all.push(say);
+  }
+  return all;
+}
 /** The copy's world as its creator, the test person Ada, exports it to `file`. */
 function exported(c, file) {
   const did = god(c, 'export', file);
   assert.ok(did.ok, JSON.stringify(did));
   return JSON.parse(readFileSync(file, 'utf8'));
 }
-/** A world's things, however their ids and kinds are named: how many of each kind, and where each stands. */
-const things = (w) => w.nodes.map((n) => `${n.kind.split('@')[0]} ${n.pose?.slot ?? ''} ${n.pose?.at} ${n.pose?.orientation} ${Object.keys(n.fields).length} ${n.links?.length ?? 0}`).sort();
+/** The things of a world a copy takes, however their ids and kinds are named: how many of each kind, and where each
+ *  stands. */
+const things = (w) => kept(w).nodes.map((n) => `${n.kind.split('@')[0]} ${n.pose?.slot ?? ''} ${n.pose?.at} ${n.pose?.orientation} ${Object.keys(n.fields).length} ${n.links?.length ?? 0}`).sort();
 const alive = (id) => { try { process.kill(id, 0); return true; } catch { return false; } };
 async function nothingLeft(c, how) {
   for (const end = Date.now() + 20_000; existsSync(c.dir) || c.ids.some(alive);) { assert.ok(Date.now() < end, `${how}: left ${c.ids.filter(alive)} ${existsSync(c.dir) ? c.dir : ''}`); await sleep(100); }
@@ -85,7 +104,30 @@ for (const words of [['god', 'pair'], ['soul', 'pair'], ['soul', 'god', 'pair']]
   assert.equal(other.status, 2, `${words}: ${other.stdout}`); assert.match(other.stderr, /for no other world/);
 }
 console.log('its creator set a bench in it, which its Soul finds');
-const files = mkdtempSync(join(tmpdir(), 'export-')), first = exported(c, join(files, 'mine.souls.json'));
+const files = mkdtempSync(join(tmpdir(), 'export-')), letter = 'only for the keeper';
+// Exported in the middle of things: two Souls talk, one waits for an answer to its offer, two carry a board, and a
+// letter lies in a chest.
+{
+  const ok = (a) => { assert.ok(a.ok && (a.phase ?? 'done') === 'done', JSON.stringify(a).slice(0, 600)); return a; };
+  const [a, b, d, e] = await more(c), [, B, D, E] = [a, b, d, e].map((s) => s('status').body), ground = b('inspect', B).parent;
+  const placed = (kind, ...where) => ok(god(c, 'place', kind, '--in', ...where)).names[1];
+  const board = placed('mars:two_by_four', ground, '--at', '3,3'), chest = placed('eden:chest', ground, '--at', '6,-3.3');
+  placed('eden:apple', chest, '--slot', '1', '--title', letter);
+  ok(a('act', E, '--wait'));
+  ok(a('converse', 'start', E, 'the boat leaves at nine'));
+  let talk;
+  for (const end = Date.now() + 20_000; !(talk = e('conversations').conversations?.[0]?.id); await sleep(250)) assert.ok(Date.now() < end, 'no invitation came');
+  ok(e('converse', 'accept', talk));
+  const { crew } = ok(b('carry', 'offer', D, '--wait'));
+  ok(d('carry', 'accept', '--wait'));
+  ok(b('carry', 'grip', board, 'front', '--wait')); ok(d('carry', 'grip', board, 'back', '--wait'));
+  ok(b('carry', 'lift', crew, board, '--wait'));
+  ok(e('together', 'offer', 'bow-to-each-other', B, '--wait'));
+}
+const first = exported(c, join(files, 'mine.souls.json'));
+const doing = first.nodes.filter((n) => n.links?.some((l) => l.type.split('@')[0] === 'souls:member'));
+assert.ok(doing.length === 3 && first.nodes.some((n) => doing.includes(first.nodes.find((x) => x.id === n.parent))), `a talk, an offer and a carry with its load: ${doing.map((n) => n.kind)}`);
+assert.ok(JSON.stringify([first.names, first.words]).includes(letter), 'the creator sees what is in the chest');
 c.ids = running(c.dir);
 process.kill(-c.p.pid, 'SIGINT'); await c.closed;   // to its whole group, as a terminal's Ctrl-C is
 await nothingLeft(c, 'Ctrl-C');
@@ -93,13 +135,18 @@ await nothingLeft(c, 'Ctrl-C');
 first.nodes = first.nodes.map((n) => ({ ...n, kind: `${n.kind.split('@')[0]}@1220${'0'.repeat(64)}` }));
 writeFileSync(join(files, 'mine.souls.json'), JSON.stringify(first));
 c = await copy(join(files, 'mine.souls.json'));
-assert.match(new URL(c.world).pathname, /^\/w\/pond-village-copy-[0-9a-f]{8}\/$/);
+assert.match(new URL(c.world).pathname, /^\/w\/world-copy-[0-9a-f]{8}\/$/);
 assert.equal(soul(c, 'act', 'life:join', '--wait').phase, 'done');
 const again = soul(c, 'act', 'bank-bench', '--wait');
 assert.equal(again.phase, 'done', JSON.stringify(again).slice(0, 500));
 const second = exported(c, join(files, 'again.souls.json'));
 assert.deepEqual(things(second), things(first), 'the copy holds what the file holds, each where it stood');
-assert.deepEqual(second.names, first.names);
+assert.deepEqual(kept(second).names, kept(first).names);
+assert.ok(!JSON.stringify(second).includes(letter));
+const holding = (text) => spawnSync('grep', ['-rlaF', text, c.dir], { encoding: 'utf8' }).stdout.trim();
+assert.deepEqual([holding(letter), /souls:conversation|_activity/.test(readFileSync(join(c.dir, 'facts.json'), 'utf8'))], ['', false], 'none of it is in the folder or in the log');
+assert.notEqual(holding('bank-bench'), '', 'what is in the copy is found so');
+assert.match(c.out, /^from .* 1 load laid back where it lay; left out: 4 Souls and what they held, 3 things under way between Souls, the contents of 1 closed thing$/m);
 console.log(`a Soul walked to ${again.resolved?.name} in a copy of an export: ${/^from .*/m.exec(c.out)?.[0]}`);
 rmSync(files, { recursive: true });
 c.ids = running(c.dir);

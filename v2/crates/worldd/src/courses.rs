@@ -20,7 +20,7 @@ type R<T> = Result<T, String>;
 /// `stamp` is told each step as it ends (`worldd serve`'s start-up times).
 pub fn facts(facts: &str, entries: &[(String, Json)], stamp: impl Fn(&str)) -> R<String> {
     // #9623: a world given by its nodes has its punts and its rides' courses among them.
-    if import_eden::given::given(&json::parse(facts).map_err(|e| format!("the facts: {e:?}"))?) {
+    if import_eden::given::given(facts)? {
         return with_entry_kinds(facts, entries);
     }
     let (punts, waters) = with_punts(facts)?;
