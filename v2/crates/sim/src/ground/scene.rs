@@ -3203,6 +3203,20 @@ impl Scene {
         Scene::of_among(tree, id, None)
     }
 
+    /// [`Scene::of`] with every child of the open ground looked at for what stands about a floor's treads, however far
+    /// it is: what [`may_fill`] leaves out must change nothing (#9440). For the tests; the engine never calls it.
+    pub fn of_looking_everywhere(tree: &Tree, id: Id) -> Result<Scene, String> {
+        let mut top = tree.handle(id);
+        while let Some(n) = top.and_then(|h| tree.node(h)) {
+            if plain(n.kind().as_str()) == GROUND {
+                break;
+            }
+            top = n.parent().and_then(|p| tree.handle(p));
+        }
+        let every = top.and_then(|h| tree.children(h)).unwrap_or_default();
+        Scene::of_among(tree, id, Some(&|_| every.to_vec()))
+    }
+
     /// [`Scene::of`] for a reader that keeps how far each of the open ground's children reaches.
     pub(crate) fn of_among(tree: &Tree, id: Id, among: Among) -> Result<Scene, String> {
         let h = tree.handle(id).ok_or("no such node")?;

@@ -101,14 +101,15 @@ struct Child {
 impl Child {
     fn of(tree: &Tree, ground: Handle, c: Handle) -> Result<Child, String> {
         let mut read = Vec::new();
-        read_below(tree, c, false, &mut read).ok_or("a node that is gone")?;
+        // Any box or floor, a thing's on a place too: a neighbour's treads keep clear of it (`near_of`).
+        let shaped = read_below(tree, c, false, &mut read).ok_or("a node that is gone")?;
         let mut solids = Vec::new();
         solids_on(tree, c, ground, &mut solids)?;
         let mut out = Child {
             read,
             fill: may_fill(tree, ground, c),
             lowest: Vec::new(),
-            shaped: !solids.is_empty(),
+            shaped,
             solids,
         };
         let mut lowest: BTreeMap<Handle, (i64, Handle)> = BTreeMap::new();
@@ -122,7 +123,6 @@ impl Child {
                     stack.push(k);
                     continue;
                 }
-                out.shaped = true;
                 let y = xform_to(tree, k, ground)?.pos.y;
                 let e = lowest.entry(h).or_insert((y, k));
                 if y < e.0 {
@@ -164,7 +164,10 @@ thread_local! {
 /// The open ground `ground`'s fixed geometry as `tree` holds it now; `None` for any other node, and where something of
 /// it cannot be read, which [`Fixed::afresh`] then says.
 pub(super) fn of(tree: &Tree, ground: Id) -> Option<Result<Fixed, String>> {
-    let gh = tree.handle(ground)?;
+    let Some(gh) = tree.handle(ground) else {
+        KEPT.with(|k| k.borrow_mut().remove(&ground));
+        return None;
+    };
     if plain(tree.node(gh)?.kind().as_str()) != GROUND || crate::ground::scene::without_under() {
         return None;
     }
@@ -172,8 +175,13 @@ pub(super) fn of(tree: &Tree, ground: Id) -> Option<Result<Fixed, String>> {
     let was = KEPT.with(|k| k.borrow_mut().remove(&ground));
     let kept = again(tree, gh, was).ok()?;
     let fixed = kept.fixed.clone();
-    KEPT.with(|k| k.borrow_mut().insert(ground, kept));
     crate::m9440(0, clock.elapsed());
+    KEPT.with(|k| {
+        let mut k = k.borrow_mut();
+        // A ground that is gone keeps nothing.
+        k.retain(|&g, _| tree.handle(g).is_some());
+        k.insert(ground, kept);
+    });
     #[cfg(debug_assertions)]
     assert!(
         Fixed::afresh(&tree.frozen(), ground).is_ok_and(|f| f == fixed),

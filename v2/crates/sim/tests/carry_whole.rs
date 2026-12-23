@@ -18,7 +18,7 @@ use replica::rules::json::parse;
 use replica::tree::{Handle, Rules, Tree};
 use replica::world_model::{Audience, Kind, plain};
 use sim::activity::carry::{Carry, Fixed, Load, Quad};
-use sim::ground::scene::{F_SOLIDS, F_SURFACES, solids_under, xform_to};
+use sim::ground::scene::{F_SOLIDS, F_SURFACES, Scene, solids_under, xform_to};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
@@ -175,6 +175,17 @@ fn a_box(at: [i64; 2], half: i64, high: i64) -> Value {
     )])
 }
 
+/// A turn of `mdeg` about the z axis: a quarter turn about x undone after a yaw.
+fn tilted(mdeg: i64) -> Quat {
+    let a = 759_250_125;
+    let (x, back) = (
+        Quat::new(a, a, 0, 0).unwrap(),
+        Quat::new(a, -a, 0, 0).unwrap(),
+    );
+    let yaw = Quat::from_yaw_mdeg(mdeg).unwrap();
+    back.then(yaw).unwrap().then(x).unwrap()
+}
+
 /// One world being changed: its header, its rules and what the test has put in it.
 struct World {
     header: Header,
@@ -249,26 +260,37 @@ impl World {
 
     /// A thing comes, goes, or has its boxes changed, among the platforms and in the village.
     fn change(&mut self, tree: &mut Tree) {
-        let (x, z) = (
-            self.any(130_000) as i64 * 1_000 - 15 * M,
-            self.any(12_000) as i64 * 1_000 - 6 * M,
+        // Where its box goes: about one of the raised floors, or anywhere from them to the village, on the ground or as
+        // high as a floor.
+        let mm = |v: u64, half: i64| (v as i64 - half) * 1_000;
+        let [x, z] = [self.any(130_000), self.any(12_000)];
+        let by = [90 * M, 100 * M, 110 * M]
+            .get(self.any(4) as usize)
+            .copied();
+        let to = Vec3::new(
+            by.map_or(mm(x, 15_000), |by| by + mm(x % 10_000, 5_000)),
+            [0, 0, 400_000, 900_000][self.any(4) as usize],
+            mm(z, 6_000),
         );
-        let (yaw, half, high) = (
-            self.any(360_000) as i64,
-            100 + self.any(900) as i64,
-            20 + self.any(2_000) as i64,
-        );
+        let (half, high) = (100 + self.any(900) as i64, 20 + self.any(2_000) as i64);
         match self.any(4) {
             0 | 1 => {
+                // Up to 60 m from where the thing itself is, whatever way it is turned; one in three is tilted.
+                let mut q = Quat::from_yaw_mdeg(self.any(360_000) as i64).unwrap();
+                if self.any(3) == 0 {
+                    q = q.then(tilted(self.any(360_000) as i64)).unwrap();
+                }
+                let far = self.any(3) as i64 * 30_000;
+                let off = q.rotate(Vec3::new(far * 1_000, 0, 0)).unwrap();
+                let mut pose = self.pose_at([to.x - off.x, to.y - off.y, to.z - off.z], 0);
+                pose.orientation = q;
+                pose.support = Support::None;
                 let node = self.mint.mint().unwrap();
-                let far = self.any(2) as i64 * 30_000;
-                // On the ground, or as high as a raised floor.
-                let up = [0, 0, 400_000, 900_000][self.any(4) as usize];
                 self.put.push(node);
                 let c = Change::Create {
                     node,
                     kind: self.kind.clone(),
-                    pose: self.pose_at([x, up, z], yaw),
+                    pose,
                     audience: Audience::Everyone,
                     fields: BTreeMap::from([(F_SOLIDS, a_box([far, 0], half, high))]),
                 };
@@ -406,11 +428,67 @@ fn a_crate_on_a_raised_floor_changes_the_porch_beside_it() {
         };
         w.commit(&mut im.tree, put);
         held(&im.tree, w.ground, "a crate on the ledge");
+        nothing_out_of_reach_matters(&im.tree, "a crate on the ledge");
         assert_eq!(low(&Fixed::of(&im.tree, w.ground).unwrap()), [ground]);
         w.commit(&mut im.tree, Change::Remove { node });
         assert_eq!(held(&im.tree, w.ground, "taken up"), lies);
         assert!(Fixed::of(&im.tree, w.ground).unwrap() == before);
     }
+}
+
+/// Every floor's scene of `tree`, its treads with it, read with what is out of reach passed over and with every thing
+/// on the ground looked at; how many floors, and what they are.
+fn nothing_out_of_reach_matters(tree: &Tree, after: &str) -> (usize, String) {
+    let (mut floors, mut all_of_them) = (0, String::new());
+    let mut stack = vec![tree.root()];
+    while let Some(h) = stack.pop() {
+        stack.extend(tree.children(h).unwrap());
+        let n = tree.node(h).unwrap();
+        if plain(n.kind().as_str()) != FLOOR {
+            continue;
+        }
+        let (near, all) = (
+            Scene::of(tree, n.id()),
+            Scene::of_looking_everywhere(tree, n.id()),
+        );
+        let near = format!("{near:?}");
+        assert_eq!(near, format!("{all:?}"), "{after}: {:?}", n.id());
+        floors += 1;
+        all_of_them.push_str(&near);
+    }
+    (floors, all_of_them)
+}
+
+/// What a floor's treads pass over as out of their reach never changes them. Both the kept ground and one read afresh
+/// pass it over, so only this can tell. The same under a box whose thing stands 60 m off, tilted ones, and a crate on a
+/// raised floor.
+#[test]
+fn what_is_out_of_a_floors_reach_changes_no_tread() {
+    let mut im = village(0);
+    let mut w = world(&im);
+    let mut seen = BTreeSet::new();
+    for k in 0..120 {
+        w.change(&mut im.tree);
+        if k % 3 == 0 {
+            seen.insert(nothing_out_of_reach_matters(
+                &im.tree,
+                &format!("change {k}"),
+            ));
+        }
+    }
+    let n = seen.len();
+    assert!(n > 10, "the changes take treads and give them: {n} ways");
+}
+
+/// The same on Eden, as it is and with things put about its floors.
+#[test]
+#[ignore = "needs Eden's exported facts file (EDEN_FACTS)"]
+fn what_is_out_of_a_floors_reach_changes_no_tread_on_eden() {
+    let path = std::env::var("EDEN_FACTS").expect("EDEN_FACTS");
+    let im = import_eden::load(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let (floors, _) = nothing_out_of_reach_matters(&im.tree, "Eden");
+    println!("{floors} floors alike");
+    assert!(floors > 100);
 }
 
 /// Two copies of one world go their own ways and are read in turn on one thread, as the engine's tick reads its tree
