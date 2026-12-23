@@ -504,8 +504,8 @@ impl Pairing {
 
     /// This world's owner from the store, if it answers within [`OWNER_WITHIN`]; a late answer still becomes the
     /// owner last read. `None`: the store did not answer in time, is out of reach, or is being read for this world
-    /// already. Any other answer of the store (the world is missing, or its record differs from the registry's or is
-    /// invalid) is a refusal the owner last read never covers, and that owner is forgotten.
+    /// already. Any other answer of the store (it failed, the world is missing, or its record differs from the
+    /// registry's or is invalid) is a refusal the owner last read never covers, and that owner is forgotten.
     fn read_owner(
         &self,
         read: &super::OwnerReader,
@@ -534,6 +534,8 @@ impl Pairing {
                         match e.as_str() {
                             "world-missing" => "world-authority-missing",
                             "handoff-authority-mismatch" => "world-authority-mismatch",
+                            // #9919: the store's own failure keeps its name, so who asked is told to ask again.
+                            "store-error" => "store-error",
                             _ => "world-authority-invalid",
                         }
                     }

@@ -1070,7 +1070,7 @@ fn r18_a_former_soul_pairs_only_as_the_soul_x11_brought_over_for_its_owner() {
         panic!("a token")
     };
     assert_eq!(grant, brought);
-    assert_eq!(p.former_by_secret(&secret).as_deref(), Some("s_ada"));
+    assert_eq!(p.former_by_secret(&secret), Ok(Some("s_ada".into())));
     assert_eq!(
         p.souls("acct_owner"),
         Ok(vec![(brought.clone(), Some("studio laptop".into()))])
@@ -3849,6 +3849,126 @@ fn a_waiting_client_outlasts_a_fault_of_the_store() {
         (told, heard, asked_early, asked_late),
         (vec![], pending, waits.clone(), waits)
     );
+}
+
+/// #9919: nor does a world store that fails while the world's owner is read. The fault keeps its name, and the owner
+/// last read never stands in for it.
+#[test]
+fn a_waiting_client_outlasts_a_failed_read_of_its_worlds_owner() {
+    use replica::ids::{Id, Scope};
+    use std::sync::{Arc, RwLock};
+    let (mut p, _) = store();
+    let a = Id::new(Scope([1; 16]), 0).unwrap();
+    let garden: Answer = Arc::new(RwLock::new(owned_by(Some(a), 0)));
+    two_worlds(&mut p, garden.clone(), None);
+    let (secret, code) = ask(&p, "phone", None, false, T0);
+    p.ask_world(&code, "garden").expect("a placed world");
+    p.approve("acct_owner", &code, T0).expect("approved");
+    *garden.write().unwrap() = Err("store-error".into());
+    for n in 1..3 {
+        let told = p.poll(&secret, T0 + n * 10);
+        assert_eq!(told, Poll::Fault("store-error"));
+    }
+    *garden.write().unwrap() = owned_by(Some(a), 0);
+    let told = p.poll(&secret, T0 + 30);
+    assert!(matches!(told, Poll::Token { .. }), "{told:?}");
+}
+
+/// #9919: an upgrade's answer is never without the Soul's former id because the store failed: the client would take
+/// the Soul for another and end. It waits, and is handed the same token with the id.
+#[test]
+fn an_upgrades_answer_waits_for_the_former_id() {
+    use crate::accounts::serve::{App, now};
+    use serde_json::{Value, json};
+    let (p, _) = store();
+    let brought = format!("soul-{}-0", "ab".repeat(16));
+    let (secret, code) = ask(&p, "phone", None, false, now());
+    p.ask_world(&code, "eden").expect("a world");
+    p.ask_former(&code, "s_ada").expect("a former id");
+    let imported = |_: &str, _: &str| Ok(Some((brought.clone(), "acct_owner".to_string())));
+    p.approve_with("acct_owner", &code, now(), &imported)
+        .expect("approved");
+    let app = App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(p),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    let p = app.pairing.as_ref().unwrap();
+    let poll = || -> Value {
+        // Asked at once: its interval is not what is tested.
+        p.polls.lock().unwrap().clear();
+        let body = json!({"secret": secret}).to_string();
+        let got = route::route(&app, "POST", "/v1/pair/poll", None, body.as_bytes(), None);
+        serde_json::from_str(&got.expect("a pairing path").2).unwrap()
+    };
+    let rename = |a: &str, b: &str| {
+        let sql = format!("ALTER TABLE {a} RENAME TO {b}");
+        p.db.lock().unwrap().execute_batch(&sql).unwrap();
+    };
+    rename("pair_request_formers_v1", "away");
+    assert_eq!(
+        poll(),
+        json!({"pending": "authorization_pending", "fault": "store"})
+    );
+    rename("away", "pair_request_formers_v1");
+    let got = poll();
+    assert_eq!(
+        (&got["grant"], &got["former"]),
+        (&json!(brought), &json!("s_ada"))
+    );
+    let token = got["token"].as_str().expect("the token");
+    assert_eq!(p.token_owner(token).expect("it holds").0, "acct_owner");
+}
+
+/// #9919: when the store fails at the commit itself, the gateway's file already names a token. It was given to nobody,
+/// and the client's next question replaces it.
+#[test]
+fn a_commit_that_fails_leaves_no_token_that_works() {
+    let (p, tokens) = store();
+    let (secret, code) = ask(&p, "phone", None, false, T0);
+    let grant = p.approve("acct_owner", &code, T0).expect("approved");
+    // A row that points at nothing, which SQLite refuses only at the commit.
+    let sql = "PRAGMA foreign_keys = ON; CREATE TABLE nothing(id INTEGER PRIMARY KEY);
+        CREATE TABLE points(id INTEGER REFERENCES nothing(id) DEFERRABLE INITIALLY DEFERRED);
+        CREATE TRIGGER at_the_commit AFTER INSERT ON pair_handed_v1 BEGIN INSERT INTO points VALUES (1); END;";
+    p.db.lock().unwrap().execute_batch(sql).unwrap();
+    let named = || -> Vec<String> {
+        let text = std::fs::read_to_string(&tokens).unwrap_or_default();
+        let of = |l: &str| Some(l.strip_prefix(&grant)?.trim().to_owned());
+        text.lines().filter_map(of).collect()
+    };
+    assert_eq!(named(), Vec::<String>::new());
+    assert_eq!(p.poll(&secret, T0 + 10), Poll::Fault("store"));
+    let early = named();
+    assert_eq!(
+        early.len(),
+        1,
+        "the file was written before the commit failed"
+    );
+    let held: i64 =
+        p.db.lock()
+            .unwrap()
+            .query_row(
+                "SELECT COUNT(*) FROM paired_souls_v1 WHERE token_hash IS NOT NULL",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+    assert_eq!(held, 0, "the store holds no token");
+
+    let sql = "DROP TRIGGER at_the_commit";
+    p.db.lock().unwrap().execute_batch(sql).unwrap();
+    let Poll::Token { token, .. } = p.poll(&secret, T0 + 20) else {
+        panic!("a token after the fault")
+    };
+    assert_eq!(named(), [to_hex(&sha256(token.as_bytes()))]);
+    assert_ne!(named(), early);
 }
 
 /// Takes the tables the pairing requests read out of the store.
