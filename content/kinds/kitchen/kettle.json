@@ -26,7 +26,7 @@
       "who": "holder",
       "starts": "act",
       "takes": {
-        "from": { "type": "thing", "select": { "of": "things", "kind": "eden:sink", "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } }
+        "from": { "type": "thing", "select": { "of": "things", "kind": ["eden:sink", "eden:tap", "eden:washbasin"], "in": "here", "anchor": "me", "order": "nearest", "rank": 1 } }
       },
       "needs": [
         { "need": "held_by_actor" },
