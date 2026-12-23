@@ -340,12 +340,20 @@ There is no start limit (`StartLimitIntervalSec=0`) and no breaker. Every failur
 (`systemctl restart`) is no failure.
 
 There are two exceptions. The first (#7783) is a launch that no retry can fix. The directory may answer that it holds no record of the
-world (`pin.missing: record-missing`), or the world's archive guard may refuse it (archived, or a bad local fence).
+world (`pin.missing: record-missing`), or the world is archived, by its row in the world list or by its fence on this
+machine, or that fence is there and bad.
 Either way the launcher writes `exit held: <reason>` and exits 76, and the unit does not restart it
 (`RestartPreventExitStatus=75 76`). The world is `held`, and the watcher's look lists it as trouble with that reason.
 Before #7783 such worlds looped every 29 s for ever. Bring one back by fixing the reason, for example by pinning it
 (`supervisor pin`) or restoring its record, then `bash v2/tools/ops/world-start.sh <world>`. A store that is out of
 reach with no cached copy is still `pin.missing` (exit 77) and is retried.
+
+A launch that cannot learn whether the world is archived starts nothing and is retried: a world list that does not read,
+settings of the store that are wrong, or a folder of fences that cannot be looked into. It exits 80, `archive.unread` in
+the restart record, and its journal has the reason: `launch: archive.unread: <reason>`. Mend that, and every world that
+waited starts at its next try, within 29 s. It is not started meanwhile, because it might be archived; a store out of
+reach is the one exception, as before: this machine's fence and its cached pin decide then. A world whose accepted
+handoff is just being finished starts: its row says whether it is archived.
 
 The second (#8105) is a world the kernel killed for memory three times within 30 minutes. It would take memory and
 processor time from every other world for as long as it looped, so its next launch is refused the same way:
