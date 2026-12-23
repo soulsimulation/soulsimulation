@@ -351,14 +351,7 @@ async fn refused_at_the_ask(tag: &str, id: &str, file: &str, on: Vec3, set_down:
 
 /// [`refused_at_the_ask`]; with `apart`, before the lift the back first steps into the hall: a lift, and a take, by
 /// members on two floors are refused `carry-floors-apart`, and the back walks back to its place.
-async fn refused_as_asked(
-    tag: &str,
-    id: &str,
-    file: &str,
-    on: Vec3,
-    set_down: bool,
-    apart: bool,
-) {
+async fn refused_as_asked(tag: &str, id: &str, file: &str, on: Vec3, set_down: bool, apart: bool) {
     let d = scratch(tag);
     let facts = floors_world(&d);
     let socket = d.join("s");
