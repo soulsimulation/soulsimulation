@@ -100,11 +100,13 @@ test('#9694 while a release\'s list stands only a new placement is refused, by n
 test('#9694 the release reads the pause from the agent itself: its count, or nothing from one that does not say', async () => {
   const f = await fixture();
   try {
-    const [placing] = /^host_placing\(\) \{$[^]*?^\}$/m.exec(await readFile('v2/tools/ops/release/release.sh', 'utf8'));
-    const says = async (base, key = KEY) => {
+    const [asks] = /^host_placing\(\) \{[^]*?^host_ask\(\) \{$[^]*?^\}$/m.exec(await readFile('v2/tools/ops/release/release.sh', 'utf8'));
+    const says = async (base, key = KEY, does = 'echo "$(host_placing)"') => {
       await writeFile(join(f.dir, 'host.key'), `${key}\n`);
-      return (await promisify(execFile)('bash', ['-c', `set -euo pipefail\n${placing}\necho "$(host_placing)"`], { env: { ...process.env, ETC: f.dir, RELEASE_HOST_URL: base } })).stdout;
+      return (await promisify(execFile)('bash', ['-c', `set -euo pipefail\n${asks}\n${does}`], { env: { ...process.env, ETC: f.dir, RELEASE_HOST_URL: base } })).stdout;
     };
+    // what the release waits for after a restart: any answer
+    const answers = (base, key) => says(base, key, 'if host_ask > /dev/null; then echo yes; else echo no; fi');
     await mkdir(f.config.library, { recursive: true });
     assert.equal(await says(f.url), '0 false\n');
     await writeFile(join(f.config.library, '.placement.renaming'), '');
@@ -112,6 +114,7 @@ test('#9694 the release reads the pause from the agent itself: its count, or not
     assert.equal(await says(`${f.url}/older`), '\n', 'an agent with no such verb');
     assert.equal(await says(f.url, 'd'.repeat(64)), '\n', 'another key');
     assert.equal(await says('http://127.0.0.1:1'), '\n', 'no agent');
+    assert.deepEqual([await answers(f.url), await answers(`${f.url}/older`), await answers('http://127.0.0.1:1')], ['yes\n', 'yes\n', 'no\n']);
   } finally { await f.close(); }
 });
 
