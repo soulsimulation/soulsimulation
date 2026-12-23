@@ -269,16 +269,16 @@ impl Acts {
         }
         let names = act.entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
         let drive = act.entry.get("vehicle").and_then(|v| str_of(v, "drive"));
-        let seat = drive
+        let spot = drive
             .and_then(|d| names.iter().position(|(n, _)| n == d))
             .map(|i| i as u64 + 1);
-        if let (Some(drive), Some(seat), Some(b)) = (drive, seat, on.bodies) {
-            return if self.forms.seat_taken(&b.slots, act.node, seat, act.body) {
+        if let (Some(drive), Some(spot), Some(b)) = (drive, spot, on.bodies) {
+            return if self.forms.seat_taken(&b.slots, act.node, spot, act.body) {
                 let words = format!("ask whoever sits in its {drive}, or wait until it is free");
                 (format!("{NEXT}{words}"), None)
             } else if let Err(e) = b.slots.boardable(act.node, on.now) {
                 (format!("; {}", e.refusal.detail), e.next)
-            } else if let Some(e) = b.slots.ground_refused(act.body, act.node, Some(seat)) {
+            } else if let Some(e) = b.slots.ground_refused(act.body, act.node, Some(spot)) {
                 let (why, step) = onward((e.detail, None), act);
                 (format!("; {why}"), step)
             } else {
@@ -396,7 +396,7 @@ impl Acts {
                     &taken,
                     on.now,
                 );
-                let seat = match there {
+                let spot = match there {
                     Some(Ok((t, s, _))) => Some(Arg::Slot(t, s)),
                     Some(Err(e)) => return Err(said(e.into())),
                     None => b
@@ -407,10 +407,10 @@ impl Acts {
                         .and_then(|s| slots.get(usize::try_from(s).ok()?.checked_sub(1)?))
                         .map(|(n, _)| Arg::Name(n.clone())),
                 };
-                let Some(seat) = seat else {
+                let Some(spot) = spot else {
                     return words("no place for it is free; next: wait until one is");
                 };
-                all.insert(key.clone(), seat);
+                all.insert(key.clone(), spot);
             } else if str_of(take, "type") == Some("thing") {
                 let at = (body_at, node_at);
                 let found = super::select_thing_at(
