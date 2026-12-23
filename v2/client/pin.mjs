@@ -3,8 +3,8 @@
 // this one (K36b #6094; docs/design/soul-repository.md, section 4): `{version, sha256, bytes, kit: {version, protocol},
 // minVersion, supported: [{version, sha256, bytes}]}`. `sha256` and `bytes` are those of the release's file,
 // `soul-client-<version>.tar` (the served set). The world owns the window (#6398): the pinned release is the client it
-// recommends, `supported` the one before it, and `minVersion`, the oldest client it accepts, that one's version. Each
-// release in the window is fetched by its hash and tested (`check`, ci.yml `pickup`). An optional `hold: "<reason>"`
+// recommends, `supported` the ones before it, and `minVersion`, the oldest client it accepts. Each release in the
+// window is fetched by its hash and tested (`check`, ci.yml `pickup`). An optional `hold: "<reason>"`
 // is read by `stale --release`. The served set carries a copy of the pin as `release.json`, with `world: {release, protocol, kit}`;
 // a world's /v1/config lays its minVersion and supported over `soulClient` and adds `world` (serve.mjs, cutover.mjs).
 //
@@ -15,9 +15,11 @@
 //   node v2/client/pin.mjs check                  the pick-up check: the pinned release and each supported one fetched
 //                                                 and verified by hash, unpacked and checked file by file, and the
 //                                                 kit's protocol the world's
-//   node v2/client/pin.mjs pin <x.y.z>            writes release.json for that release, from its release.json (its
+//   node v2/client/pin.mjs pin <x.y.z> [--min-version <x.y.z> --site <url>]
+//                                                 writes release.json for that release, from its release.json (its
 //                                                 hash, length and kit); the release pinned before becomes supported[0]
-//                                                 and minVersion
+//                                                 and minVersion stays. --min-version moves it, and stops when the
+//                                                 client <url>'s /w/eden/v1/config serves today would be refused
 //   node v2/client/pin.mjs stale [--site <url>] [--pin <file>] [--release]
 //                                                 three comparisons as JSON (#6559): the pin against soul's newest
 //                                                 release; what <url>'s /w/eden/v1/config serves against the pin; soul's
@@ -168,15 +170,19 @@ export async function check({ pin = readPin(), scratch = join(CACHE, 'check'), .
 }
 
 /**
- * release.json for release `version` from its own release.json (hash, length, kit). The window moves with it: the
- * release pinned before becomes supported[0] and minVersion (the recommended client and the one before it). Pinning
- * the pinned version again keeps the window; a first pin's window is that release alone. A hold is not carried over.
+ * release.json for release `version` from its own release.json (hash, length, kit). The window grows with it: the
+ * release pinned before becomes supported[0], and minVersion stays unless `min` names another; then the supported
+ * releases under it go. Pinning the pinned version again keeps the window; a first pin's window is that release alone.
+ * A hold is not carried over. `live`: the client a site serves today; a pin that would refuse it is refused, and so is
+ * one that would refuse the release it names. Nothing is written then.
  */
-export function pinTo(version, { file = PIN, read = readReleaseJson } = {}) {
+export function pinTo(version, { file = PIN, read = readReleaseJson, min, live } = {}) {
   const was = existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {}, r = read(version);
-  const moved = X_Y_Z.test(was.version ?? '') && was.version !== version;
-  const window = moved ? { minVersion: was.version, supported: [release(was, 'the pin before')] }
-    : { minVersion: was.minVersion ?? version, supported: was.supported ?? [] };
+  const moved = X_Y_Z.test(was.version ?? '') && was.version !== version, minVersion = min ?? was.minVersion ?? version;
+  if (cmp(version, minVersion) < 0) refuse('pin.bad', `this pin would refuse client ${version}, which it names: its minVersion would be ${minVersion}`);
+  if (live !== undefined && cmp(live, minVersion) < 0) refuse('pin.refuses-live', `this pin would refuse client ${live}, which is live today: its minVersion would be ${minVersion}. Nothing was written`);
+  const before = [...(moved ? [release(was, 'the pin before')] : []), ...(was.supported ?? [])];
+  const window = { minVersion, supported: before.filter((s) => s.version !== version && cmp(s.version, minVersion) >= 0) };
   const next = { ...release(r, `release v${version}`), kit: { version: r.kit?.version, protocol: r.kit?.protocol }, ...window };
   if (next.version !== version) refuse('pin.bad', `release v${version}'s release.json names ${next.version}`);
   writeFileSync(file, JSON.stringify(next, null, 2) + '\n');
@@ -224,6 +230,16 @@ function ghLines(path, jq) {
   return g.stdout.split('\n').map((l) => l.trim()).filter(Boolean);
 }
 
+/** The client `site` serves today, as its /w/eden/v1/config names it: `{url, version}`. Throws when it names none. */
+export async function siteClient(site, { get = fetch } = {}) {
+  const url = new URL(SITE_CONFIG, site).href;
+  const res = await get(url, { signal: AbortSignal.timeout(30_000) });
+  if (!res.ok) throw new Error(`${url} answered ${res.status}`);
+  const version = (await res.json())?.soulClient?.version;
+  if (!X_Y_Z.test(version ?? '')) throw new Error(`${url} names no soulClient.version`);
+  return { url, version };
+}
+
 /**
  * The three comparisons (#6559), each `{state: equal|behind|ahead|unknown, …}`, with one line each in `lines`:
  * `client`, the pin against soul's newest release (neither draft nor prerelease); `site`, only when `site` is given,
@@ -240,11 +256,7 @@ export async function stale({ pin = readPin(), site, ask = ghLines, get = fetch 
     return { state: order(pin.version, v), pin: pin.version, newest: v };
   });
   const served = site === undefined ? undefined : await one(async () => {
-    const url = new URL(SITE_CONFIG, site).href;
-    const res = await get(url, { signal: AbortSignal.timeout(30_000) });
-    if (!res.ok) throw new Error(`${url} answered ${res.status}`);
-    const v = (await res.json())?.soulClient?.version;
-    if (!X_Y_Z.test(v ?? '')) throw new Error(`${url} names no soulClient.version`);
+    const { url, version: v } = await siteClient(site, { get });
     return { state: order(v, pin.version), site: url, serves: v, pin: pin.version };
   });
   const kit = await one(() => {
@@ -296,7 +308,13 @@ if (isMain(import.meta.url)) {
       for (const f of c.files) console.error(`served: ${f.name.padEnd(16)} ${f.version}  ${f.bytes} bytes  ${f.sha256}`);
       out = { ok: true, version: c.version, clientSha256: c.sha256, minVersion: c.minVersion };
     } else if (cmd === 'check') out = await check({ from });
-    else if (cmd === 'pin' && X_Y_Z.test(args[0] ?? '')) out = { ok: true, pin: pinTo(args[0]) };
+    else if (cmd === 'pin' && X_Y_Z.test(args[0] ?? '')) {
+      const min = opt('--min-version'), site = opt('--site');
+      if ((args.includes('--min-version') && !(X_Y_Z.test(min ?? '') && site)) || (args.includes('--site') && !site)) {
+        refuse('pin.usage', '--min-version <x.y.z> needs --site <url>, whose client of today the pin is held against');
+      }
+      out = { ok: true, pin: pinTo(args[0], { min, live: site && (await siteClient(site)).version }) };
+    }
     else if (cmd === 'stale') {
       const s = await stale({ pin: readPin(opt('--pin') ? resolve(opt('--pin')) : PIN), site: opt('--site') });
       if (!args.includes('--release')) out = s;
@@ -309,7 +327,7 @@ if (isMain(import.meta.url)) {
         process.exitCode = v.stop ? 1 : 0;
       }
     }
-    else refuse('pin.usage', 'node v2/client/pin.mjs fetch | served --out <dir> [--release <n>] | check | pin <x.y.z> | stale [--site <url>] [--pin <file>] [--release]');
+    else refuse('pin.usage', 'node v2/client/pin.mjs fetch | served --out <dir> [--release <n>] | check | pin <x.y.z> [--min-version <x.y.z> --site <url>] | stale [--site <url>] [--pin <file>] [--release]');
     if (out) console.log(JSON.stringify(out));
   } catch (e) {
     console.log(JSON.stringify({ ok: false, code: e.code ?? 'pin.failed', message: e.message }));
