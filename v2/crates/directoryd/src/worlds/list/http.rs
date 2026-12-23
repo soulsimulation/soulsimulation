@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 use super::Ask;
 use crate::accounts::correlate;
 use crate::accounts::serve::{App, Request, now};
+use crate::accounts::session::status_of;
 use crate::accounts::start::TEST_ISSUER;
 use crate::accounts::store::Account;
 
@@ -55,7 +56,7 @@ fn signed_in(req: &Request, app: &App) -> Result<Account, Answer> {
                 }
                 (s.issuer, s.subject)
             }
-            Err(r) => return Err(refuse(401, r.name())),
+            Err(r) => return Err(refuse(status_of(r.name()), r.name())),
         },
         _ => return Err(refuse(401, "no-provider")),
     };

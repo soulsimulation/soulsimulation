@@ -22,6 +22,10 @@ use replica::pose::Vec3;
 use replica::rules::json::{self, Value as Json};
 use worldd::answers::{self, JOIN, MOVE_ENDED};
 
+/// #8497: a cup carried into Chiba stands on its projector table's real tops (needs the Mars facts).
+#[path = "walk_to_moved_thing/projector_table.rs"]
+mod projector_table;
+
 mod body_steps;
 use body_steps::{flat, in_world, parts, rows};
 mod world_child;

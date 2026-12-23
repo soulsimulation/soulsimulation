@@ -28,15 +28,16 @@
 #   --copy  a throwaway copy of a template's world (`worlds/templates/<template>/facts.json`, such as pond-village) on
 #           the engine built from this checkout, to try a change with a Soul (#9623; docs/development.md, "Try an
 #           engine change"). It lives in a new folder of the system's temporary folder, holds one test Soul already
-#           paired (`<folder>/soul look`), and is gone when this command ends, however it ends (copy.mjs). Its world is
-#           named `<template>-copy-<build>` and every answer carries `X-Souls-Copy`. Its programs get none of the
-#           shell's environment. No --dir, --facts, --bodies, --stock or --host beside it.
+#           paired (`<folder>/soul look`), its creator's commands are `<folder>/god`, for this copy alone, and it is gone
+#           when this command ends, however it ends (copy.mjs). Its world is named `<template>-copy-<build>` and every
+#           answer carries `X-Souls-Copy`. Its programs get none of the shell's environment. No --dir, --facts,
+#           --bodies, --stock or --host beside it.
 #           With a file in the template's place, a copy of the world a creator wrote to it (`god export`), at any
 #           release: read once, never a served world or a world's folder. Its things stand where the file has them, each
 #           by this checkout's entry for its kind; what this engine cannot read ends the run, saying what. What a public
 #           viewer of that world could not read stays out, and so do its Souls, its owners' names and its own name: the
 #           copy is `world-copy-<build>` (export-file.mjs).
-#   --at    with an export file, where Souls arrive (`<x>,<z>` in metres; default 0,0): the file does not say.
+#   --at    with an export file, where Souls arrive (`<x>,<z>` in metres), in place of where the file has it.
 #
 # The world is at <url>/w/dev/: its agents' paths, its pairing and its stream, as soul.game's front door routes them.
 # The world page (apps/web, what soul.game draws) is not here: on soul.game the launcher serves it, and locally
@@ -71,7 +72,7 @@ while [ $# -gt 0 ]; do
     --facts) GIVEN+=" $1" FACTS=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
     --bodies) GIVEN+=" $1" BODIES=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
     --stock) GIVEN+=" $1" STOCK=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
-    *) sed -n '2,46p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,47p' "$0" >&2; exit 2 ;;
   esac
 done
 die() { echo "run.sh: $*" >&2; exit 1; }
@@ -94,7 +95,6 @@ if [ -n "$COPY" ]; then
   [ -z "$GIVEN" ] || die "--copy makes its own folder and world on this machine only: leave out$GIVEN"
   [ -z "${V2_PUBLIC_URL:-}" ] || die "a copy has no public address: unset V2_PUBLIC_URL"
   FACTS=$TEMPLATE/facts.json
-  [ -n "$AT" ] || AT=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).map((mm) => (mm + Math.sign(mm) / 2) / 1000).join()' "$TEMPLATE/entry.json")
   # A world's sockets have at most 104 bytes for their path (macOS), the Soul's among them.
   T=${TMPDIR:-/tmp} T=${T%/}
   [ ${#T} -le 50 ] || T=/tmp
@@ -104,7 +104,12 @@ if [ -n "$COPY" ]; then
   trap 'exit 0' INT TERM HUP
   node "$V2/tools/dev/copy.mjs" guard "$DIR" $$
   mkdir -p "$DIR/home" "$DIR/tmp"
-  if [ -n "$EXPORT" ]; then node "$V2/tools/dev/copy.mjs" read "$DIR" "$EXPORT" || die "that file is not copied (above)"; FACTS=$DIR/facts.json; fi
+  if [ -n "$EXPORT" ]; then
+    node "$V2/tools/dev/copy.mjs" read "$DIR" "$EXPORT" || die "that file is not copied (above)"
+    FACTS=$DIR/facts.json AT=${AT:-$(cat "$DIR/at")}
+  else
+    AT=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).map((mm) => (mm + Math.sign(mm) / 2) / 1000).join()' "$TEMPLATE/entry.json")
+  fi
   RUN=(sh -c 'echo $$ >> "$0/pids" && exec env -i PATH="$PATH" HOME="$0/home" TMPDIR="$0/tmp" "$@"' "$DIR")
 elif [ -n "$AT" ]; then
   die "--at goes with --copy and an export file"
@@ -350,6 +355,7 @@ if [ -n "$COPY" ]; then
   echo "copy  a throwaway copy of $COPY on the engine of ${V2_BIN:+V2_BIN, not }this checkout: commit $FROM and $CHANGED changed file(s) in v2/ and content/; build $BUILD"
   if COPY_PKG=$PKG node "$V2/tools/dev/copy.mjs" soul "$DIR" "$BASE" "$BASE/w/$WORLD/"; then
     echo "soul  $DIR/soul look   (then: act <id> --wait, say, help; one test Soul, paired with this copy only)"
+    echo "god   $DIR/god map   (then: describe, place, move, remove; this copy's creator, on this machine, and no other world's)"
   else
     echo "soul  none: the test Soul could not be paired (above); the world is served all the same"
   fi
