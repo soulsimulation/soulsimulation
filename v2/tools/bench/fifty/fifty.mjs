@@ -136,7 +136,7 @@ async function runArm(a, o) {
       s.cli = async (...words) => {
         const at = Date.now(), answer = await seat.cli(...words.map(String));
         const c = { i: s.i, at, ms: Date.now() - at, op: words[0], words: words.slice(0, 2).join(' '), ok: answer.ok !== false && answer.phase !== 'refused', code: answer.code ?? (answer.raw !== undefined ? 'no-answer' : null), sequence: answer.sequence ?? null, ...(answer.raw !== undefined ? { raw: answer.raw.slice(-200) } : {}) };
-        if (!c.ok) c.said = JSON.stringify({ note: answer.note, next: answer.next, detail: answer.detail }).slice(0, 600); // what the Soul was told
+        if (!c.ok) c.said = JSON.stringify({ why: answer.why, note: answer.note, next: answer.next, detail: answer.detail }).slice(0, 600); // what the Soul was told
         commands.push(c); appendFileSync(join(out, 'commands.jsonl'), JSON.stringify(c) + '\n');
         return answer;
       };
