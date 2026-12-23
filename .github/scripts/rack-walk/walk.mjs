@@ -21,7 +21,7 @@ const env = { PATH: process.env.PATH, HOME: person, BRAIN_MODE: 'fake' };
 let owner, stack, browser, page, world; const jobs = [];
 /** One command as the agent types it; a pairing code it prints is approved as the card's Approve does. */
 function eden(words, { show = 1500, ms = 180_000, quiet = false, line = null } = {}) {
-  const t = Date.now(), p = spawn(line ? 'bash' : process.execPath, line ? ['-c', line] : [join(person, '.souls/soul.mjs'), ...words], { cwd: chat, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const t = Date.now(), p = spawn(line ? 'bash' : process.execPath, line ? ['-c', own(line)] : [join(person, '.souls/soul.mjs'), ...words], { cwd: chat, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let o = '', e = '', approved = null; const kill = setTimeout(() => p.kill('SIGKILL'), ms);
   const read = () => { const m = !approved && /(?:shows the code |"code":")([A-Z0-9]{3,}(?:-[A-Z0-9]+)*)/.exec(o + e); if (m) approved = owner.post('/v1/pair/approve', { code: m[1], confirm: true }).then(r => r.status); };
   p.stdout.on('data', d => { o += d; read(); }); p.stderr.on('data', d => { e += d; read(); });
@@ -41,15 +41,18 @@ const PAGE = readFileSync(new URL('./page.md', import.meta.url), 'utf8'), blocks
 /** A command of block `n` as the page has it, its placeholders filled; refused when the page does not hold it. The names are the ones the Souls got. */
 const names = { Ada: 'Ada', Bo: 'Bo', Cy: 'Cy', Di: 'Di' };
 function typed(n, text, fill = {}, who = null, o = {}) {
-  if (!blocks[n - 2].includes(text)) throw Error(`block ${n} does not hold: ${text}`);
+  if (!blocks[n - 1].includes(text)) throw Error(`block ${n} does not hold: ${text}`);
   let l = text; for (const [k, v] of Object.entries(fill)) l = l.replaceAll(k, v);
   if (who) l = l.replace(/--soul \w+|--name "\w+"/, m => m.startsWith('--soul') ? `--soul ${names[who]}` : `--name "${names[who]}"`);
   return eden([], { line: l, ...o });
 }
-const S = 'node ~/.souls/soul.mjs';
+const S = 'node OWN_FOLDER/.souls/soul.mjs';
+/** The page's folder, in the person's home. */
+function own(line) { return line.replaceAll('OWN_FOLDER', '"$HOME"/rack-bay'); }
+const mine = (words, o) => eden(words, { ...o, line: `${S} ${words.join(' ')}` });
 let ok = false;
 try {
-  say(`the page as run (its one path written SCENE_FILE): sha256 ${createHash('sha256').update(PAGE).digest('hex')}, ${blocks.length} blocks`);
+  say(`the page as run (its scene file and its folder written SCENE_FILE and OWN_FOLDER): sha256 ${createHash('sha256').update(PAGE).digest('hex')}, ${blocks.length} blocks`);
   stack = await startOldPage({ template: 'worlds/templates/empty/genesis.json', dir: join(dir, 'stack'), create: true, history: false, pinnedArtifacts: true, timeoutMs: 400_000 });
   owner = testOwner(stack.base); hide = [stack.base, new URL(stack.base).host, process.cwd()];
   const grants = async () => (await owner.owned() ?? []).map(o => o.grant).filter(g => /^creator-[0-9a-f]{32}-\d+$/.test(g ?? ''));
@@ -68,19 +71,22 @@ try {
   say('STEP 1: the new world, the God Mode line, Approve');
   const slug = await newWorld(owner, { name: 'By hand', template: 'genesis' }); world = new URL(`/w/${slug}/`, stack.base).href;
   hide = [stack.base, new URL(stack.base).host, process.cwd()];
-  const grant = (await grants()).find(g => g !== oldGrant), id = grant.slice('creator-'.length), seat = `c_${id}`;
-  await eden(['god', 'pair', world, '--creator', grant, '--wait'], { show: 700 }); await eden(['version'], { show: 300 });
-  const nodesNew = async () => (await eden(['god', 'describe', '--creator', seat], { quiet: true })).j;
+  const all = await grants(), grant = all.find(g => g !== oldGrant) ?? oldGrant; say(`the owner's creator grants with two worlds: ${all.length}; the new world's is ${grant === oldGrant ? 'THE SAME as the old one\'s' : 'its own'}`);
+  const guide = await (await fetch(new URL('creator.md', world))).text(), moved = t => { if (!guide.includes(t)) throw Error(`the guide does not say: ${t}`); return t.replaceAll('~/.souls/soul.mjs', 'OWN_FOLDER/.souls/soul.mjs').replaceAll('<world>', world.replace(/\/$/, '')).replaceAll('<grant>', grant); };
+  if (!blocks[0].includes('wherever a guide or an answer says ~/.souls/soul.mjs, write OWN_FOLDER/.souls/soul.mjs')) throw Error('block 1 changed');
+  execFileSync('bash', ['-c', own(moved('curl -fsS --create-dirs -o ~/.souls/soul.mjs <world>/soul.mjs'))], { env });
+  const paired = await eden([], { line: moved('node ~/.souls/soul.mjs god pair <world> --creator <grant> --wait'), show: 900 }); if (paired.code) throw Error('the creator did not pair');
+  await mine(['version'], { show: 300 });
+  const nodesNew = async () => (await mine(['god', 'describe'], { quiet: true })).j;
   browser = await chromium().launch(launchOptions(['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'], process.env));
   page = await (await browser.newContext({ viewport: { width: 1280, height: 720 }, locale: 'en-US' })).newPage(); await page.goto(`${world}?hour=12:00`, { timeout: 120_000 }).catch(e => say(`page: ${e.message.split('\n')[0]}`));
-  say('WITHOUT --creator, only to know what it says'); await eden(['god', 'scene', 'place', FILE, '--at', '4,8.5'], { show: 500 });
   say('BLOCK 2');
-  const placed = await typed(2, `${S} god scene place SCENE_FILE --at 4,8.5 --creator c_<id>`, { SCENE_FILE: FILE, '<id>': id }, null, { show: 500 });
+  const placed = await typed(2, `${S} god scene place SCENE_FILE --at 4,8.5`, { SCENE_FILE: FILE }, null, { show: 500 });
   if (!placed.j.ok) throw Error('the set was not placed');
   await sleep(10_000); await shot('1-set');
   const pairs = async () => { for (const n of ['Ada', 'Bo', 'Cy', 'Di']) {
-    const go = () => typed(3, `${S} pair <the new world's address> --name "Ada" --another --wait`, { "<the new world's address>": world }, n, { show: 420 });
-    names[n] = n; let r = await go(); if (/name-here/.test(r.text + r.err)) { names[n] = `${n}2`; r = await go(); } if (r.code) throw Error(`${n} did not come`); } };
+    const go = () => typed(3, `${S} pair <this world's address> --name "Ada" --another --wait`, { "<this world's address>": world }, n, { show: 420 });
+    const r = await go(); if (r.code) throw Error(`${n} did not come`); } };
   say('BLOCK 3'); await pairs(); say(`the four names: ${JSON.stringify(names)}`);
   const looks = async () => { for (const [n, l] of [['Ada', 'casual'], ['Bo', 'woman'], ['Cy', 'punk'], ['Di', 'casual']]) await typed(3, `${S} look set ${l} --soul ${n}`, {}, n, { show: 160 }); };
   await looks(); say('BLOCK 3 PASTED AGAIN'); await pairs(); await looks();
@@ -108,6 +114,11 @@ try {
   for (const k of changed.slice(0, 6)) say(`   ${before.nodes[k] ?? 'was not there'}\n   -> ${after.nodes[k] ?? 'is gone'}`);
   const same = changed.length === 0 && JSON.stringify(before.souls) === JSON.stringify(after.souls); say(same ? 'THE OLD WORLD: nothing changed' : 'THE OLD WORLD CHANGED');
   ok = n === 13 && same;
+  const live = (await eden(['god', 'status'], { show: 260 })).j; say(`the old home still builds its world: connected ${live.connected}`);
+  say('AND WITHOUT A FOLDER OF ITS OWN (after all is compared): the same home pairs with the new world too, then asks what it builds');
+  await eden(['god', 'pair', world, '--creator', grant, '--wait'], { show: 400 });
+  const which = (await eden(['god', 'describe'], { show: 200 })).j; say(`god describe of that home shows ${(which.nodes ?? []).some(x => x.name === 'Zoe') ? 'the OLD world' : (which.nodes ?? []).some(x => x.name === 'Bo') ? 'the new world' : 'neither'}`);
+  await eden(['god', 'status'], { show: 300 });
 } catch (e) { say(`FAILED ${e.stack?.split('\n').slice(0, 4).join(' | ')}`); await shot('failed'); }
-finally { for (const n of [...Object.values(names), 'Ada', 'Zoe']) await eden(['quit', '--soul', n], { quiet: true, ms: 15_000 }).catch(() => {}); await browser?.close().catch(() => {}); await stack?.stop().catch(() => {}); }
+finally { for (const n of Object.values(names)) await mine(['quit', '--soul', n], { quiet: true, ms: 15_000 }).catch(() => {}); for (const n of ['Ada', 'Zoe']) await eden(['quit', '--soul', n], { quiet: true, ms: 15_000 }).catch(() => {}); await browser?.close().catch(() => {}); await stack?.stop().catch(() => {}); }
 say(ok ? 'RESULT the walk works' : 'RESULT the walk does not work'); process.exit(ok ? 0 : 1);
