@@ -81,6 +81,23 @@ for (const quiet of [undefined, 0, 30, 60, 90]) for (const wide of [40, 90, -90,
   });
 }
 
+// The body has just taken a step: the page still turns it into that step's way (0.6 s at most) as the hold comes.
+for (const gap of [1, 2, 4, 6, 8, 10, 12]) for (const step of [0, 90, 150, 180, -120]) {
+  test(`#9319: a hold ${gap * 50} ms after a short step ${step} degrees round: whatever way it takes hold, the body turns to it from the way it is drawn, at the page's own rate`, () => {
+    const hold = t0 + 2_000_000 + 7 * TICK_US, ends = hold - gap * TICK_US, way = step * Math.PI / 180, p = (m: number): [number, number, number] => [10_000 + Math.round(m * Math.cos(way)), 0, 5_000 + Math.round(m * Math.sin(way))];
+    const samples = [{ at: t0 - 1_000_000, p: p(0) }, { at: ends - 200_000, p: p(0) }, { at: ends, p: p(300) }, { at: hold + 1_000_000, p: p(300) }];
+    for (const wide of [0, 60, 120, 180, -60, -120]) {
+      const to = wide * Math.PI / 180, yaws: number[] = [];
+      setCarryHeading((_, t) => (t >= hold ? to : null));
+      try {
+        for (let from = FROM + 20; from < FROM + 60; from += 10) { const take = chunkOf([{ entity: 'v2_c_1', soul: 's', name: 'C', heading: 0, samples, turns: [{ at: t0 - 900_000, from: 0, to: 0 }, { at: hold, from: way, to }] }], from, frame, 10).take as unknown as Take; for (let k = 0; k < 10; k++) yaws.push(sampleTake(take, k * TICK_US / 1e6).entities.v2_c_1.yaw); }
+      } finally { setCarryHeading(null); }
+      const most = Math.max(...yaws.slice(1).map((y, i) => Math.abs(Math.atan2(Math.sin(y - yaws[i]), Math.cos(y - yaws[i])))));
+      assert.ok(most <= RATE, `held ${wide} degrees round: ${(most * 180 / Math.PI).toFixed(0)} degrees in one tick`);
+    }
+  });
+}
+
 test('#9319: only the bodies a hold names are asked for, and the chunk is the same', () => {
   const two = [walker('v2_a_1'), walker('v2_a_2')], asked = new Set<string>(), holds = (entity: string, t: number) => { asked.add(entity); return entity === 'v2_a_1' && t >= t0 + 500_000 ? HOLD : null; };
   try {
