@@ -39,6 +39,8 @@
 //! whose words and purging the stream's text files (W7, `worldd::removal`), the view tier (R3), copies off the machine
 //! (O20).
 
+mod saved;
+
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
@@ -53,6 +55,8 @@ use replica::views::Redactions;
 use replica::world_model::Audience;
 
 use crate::log::{FileStore, Mem, Storage, crc32c};
+
+pub use saved::{Files, LOST, Mended, mended};
 
 type R<T> = Result<T, Refusal>;
 

@@ -694,3 +694,37 @@ fn every_support_a_world_has_had_is_kept_once() {
     assert_eq!(there(&shipper, Some("two")).len(), 1);
     assert_eq!(there(&shipper, None).len(), 4, "and not among the others");
 }
+
+/// A store whose owner can tell a damaged file: what is written is mended from the copy the bucket holds, and what
+/// cannot be mended is not written, and is behind.
+#[test]
+fn a_damaged_file_is_written_mended_or_not_at_all() {
+    let dir = scratch("mend");
+    let mut shipper = world_shipper(&dir, "none", 0);
+    let facts = dir.join("w1").join("facts.json");
+    shipper.mend = Some(Box::new(|store, files, last| {
+        match (store.name.as_str(), files[0].1.as_slice()) {
+            ("facts", b"damaged") => last(),
+            ("facts", b"damaged for good") => refuse("text-corrupt", "not mended"),
+            _ => Ok(None),
+        }
+    }));
+    assert!(shipped(&shipper.due(&|| S)).contains(&"facts"));
+    let whole = held(&shipper, "facts");
+    assert!(whole.is_some());
+    std::fs::write(&facts, "damaged").unwrap();
+    assert!(shipped(&shipper.due(&|| 1_000 * S)).contains(&"facts"));
+    assert_eq!(held(&shipper, "facts"), whole, "mended");
+    std::fs::write(&facts, "damaged for good").unwrap();
+    let pass = shipper.due(&|| 2_000 * S);
+    assert!(!shipped(&pass).contains(&"facts"));
+    let mut said = Said::default();
+    assert!(said.lines(&pass)[0].ends_with(": facts (0 s behind): text-corrupt: not mended"));
+    assert_eq!(said.standing(2_000 * S).0, [("text-corrupt", 0)]);
+    assert_eq!(held(&shipper, "facts"), whole, "the bucket keeps what it has");
+    // Whole again, it is written as it is.
+    std::fs::write(&facts, "other facts").unwrap();
+    assert!(shipped(&shipper.due(&|| 3_000 * S)).contains(&"facts"));
+    assert_eq!(held(&shipper, "facts").unwrap()[0].1, b"other facts");
+    let _ = std::fs::remove_dir_all(&dir);
+}
