@@ -99,12 +99,12 @@ fn refused(what: &str, answer: Answer, reason: &str, when: &str) {
 const LANDING: &str = "it changed before you were done";
 const ARRIVING: &str = "it changed while you were on your way";
 
-/// Two acts at a new `one`, the second sent `gap` ticks after the first (before it, when negative), the world run until
-/// both are over: their answers, in the order given.
+/// Two acts at a new `one`, the second sent `gap` ticks after the first (before it, when negative; in the same tick, when
+/// 0), the world run until both are over: their answers, in the order given.
 fn two(one: One, starts: [Vec3; 2], acts: [&str; 2], gap: i64, ticks: i64) -> (Game, [Answer; 2]) {
     let mut g = Game::with_one(one, starts.to_vec());
     let k = usize::from(gap < 0);
-    let first = asks(&mut g, k, acts[k], gap.abs().max(1));
+    let first = asks(&mut g, k, acts[k], gap.abs());
     let then = asks(&mut g, 1 - k, acts[1 - k], ticks);
     let (first, then) = (first(), then());
     let both = if k == 0 { [first, then] } else { [then, first] };
@@ -286,13 +286,13 @@ fn i9214_a_duets_part_is_not_taken_beside_a_soloist_who_sat_down_meanwhile() {
     g.world.stop();
 }
 
-/// A soloist and a duet's part that arrive within a few ticks of each other: never both at the piano, one of them plays,
-/// and the other is told why and stands free.
+/// A soloist and a duet's part that arrive within a few ticks of each other, and in the same one: never both at the
+/// piano, one of them plays, and the other is told why and stands free.
 #[test]
 fn i9214_a_soloist_and_a_duets_part_that_meet_never_sit_in_each_other() {
     let (starts, acts) = ([off(-1, 8), off(1, 8)], ["test:play", "test:play_primo"]);
-    let mut won = BTreeSet::new();
-    for gap in [-24, -12, -6, -2, 1, 2, 6, 12, 24] {
+    let mut won = Vec::new();
+    for gap in [-24, -12, -6, -3, -2, -1, 0, 1, 2, 3, 6, 12, 24] {
         let (g, answers) = two(PIANO, starts, acts, gap, 400);
         println!("#9214 {gap} ticks apart: {answers:?}");
         let both = |r: &Replica| (0..2).all(|k| place_of(r, k).is_some());
@@ -304,8 +304,13 @@ fn i9214_a_soloist_and_a_duets_part_that_meet_never_sit_in_each_other() {
         free(&r, other);
         let why = answers[other][0].clone().expect_err("the other");
         assert!(why.contains("; next: "), "{gap}: {why}");
-        won.insert(done[0]);
+        won.push((gap, done[0]));
         g.world.stop();
     }
-    assert_eq!(won.len(), 2, "each came first at least once");
+    // Asked a tick later, one arrives a tick later. So where the one who plays changes between two runs a tick apart, the
+    // two arrived in the same tick in one of them: it was the second in it that found the first there.
+    println!("#9214 who played, by the ticks apart: {won:?}");
+    let turns: Vec<_> = won.windows(2).filter(|w| w[0].1 != w[1].1).collect();
+    assert_eq!(turns.len(), 1, "each came first, by its time: {won:?}");
+    assert_eq!(turns[0][1].0 - turns[0][0].0, 1, "a tick apart: {won:?}");
 }
