@@ -5,6 +5,7 @@
 # (`tools/ops/proxy/soul-game.caddy`, its addresses replaced), all on loopback. No model runs: the engine has no mind.
 #
 #   v2/tools/dev/run.sh [--port <n>] [--dir <folder>] [--host <name>] [--facts <file>] [--stock <file>] [--client <folder>]
+#   v2/tools/dev/run.sh --copy <template> [--port <n>] [--client <folder>]
 #
 # It prints `ready <url>` and runs until it is stopped (Ctrl-C or SIGTERM), which stops everything it started.
 # SIGUSR1, once it is ready, restarts the world server alone on the same folder and socket (the gateway reconnects; a
@@ -24,6 +25,12 @@
 #   --stock the world's stock (`content/worlds/<world>/stock.json`, #4837) to seed it with, as a release seeds Eden:
 #           what its containers hold and the title and first page each book carries. Read only when the folder holds no
 #           world yet.
+#   --copy  a throwaway copy of a template's world (`worlds/templates/<template>/facts.json`, such as pond-village) on
+#           the engine built from this checkout, to try a change with a Soul (#9623; docs/development.md, "Try an
+#           engine change"). It lives in a new folder of the system's temporary folder, holds one test Soul already
+#           paired (`<folder>/soul look`), and is gone when this command ends, however it ends (copy.mjs). Its world is
+#           named `<template>-copy-<build>` and every answer carries `X-Souls-Copy`. Its programs get none of the
+#           shell's environment. No --dir, --facts, --bodies, --stock or --host beside it.
 #
 # The world is at <url>/w/dev/: its agents' paths, its pairing and its stream, as soul.game's front door routes them.
 # The world page (apps/web, what soul.game draws) is not here: on soul.game the launcher serves it, and locally
@@ -45,18 +52,19 @@
 # Local only: loopback ports, its own folder, never a production world or its data.
 set -euo pipefail
 V2=$(cd "$(dirname "$0")/../.." && pwd)
-PORT=7400 HOST=127.0.0.1 DIR=$V2/../.local/v2-dev FACTS= BODIES= STOCK= CLIENT=
+PORT=7400 HOST=127.0.0.1 DIR=$V2/../.local/v2-dev FACTS= BODIES= STOCK= CLIENT= COPY= GIVEN= WORLD=dev AT=0,0
 CREATOR_NAME=${V2_CREATOR:-Ada}
 while [ $# -gt 0 ]; do
   case "$1" in
     --port) PORT=$2; shift 2 ;;
-    --dir) DIR=$2; shift 2 ;;
-    --host) HOST=$2; shift 2 ;;
+    --copy) [ "$#" -gt 1 ] || { echo "run.sh: --copy needs a template's name" >&2; exit 2; }; COPY=$2; shift 2 ;;
+    --dir) GIVEN+=" $1" DIR=$2; shift 2 ;;
+    --host) GIVEN+=" $1" HOST=$2; shift 2 ;;
     --client) [ "$#" -gt 1 ] && [ -d "$2" ] || { echo "run.sh: --client needs a built client folder" >&2; exit 2; }; CLIENT=$(cd "$2" && pwd); shift 2 ;;
-    --facts) FACTS=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
-    --bodies) BODIES=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
-    --stock) STOCK=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
-    *) sed -n '2,34p' "$0" >&2; exit 2 ;;
+    --facts) GIVEN+=" $1" FACTS=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
+    --bodies) GIVEN+=" $1" BODIES=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
+    --stock) GIVEN+=" $1" STOCK=$(cd "$(dirname "$2")" && pwd)/$(basename "$2"); shift 2 ;;
+    *) sed -n '2,42p' "$0" >&2; exit 2 ;;
   esac
 done
 die() { echo "run.sh: $*" >&2; exit 1; }
@@ -64,6 +72,27 @@ die() { echo "run.sh: $*" >&2; exit 1; }
 CADDY=${CADDY:-caddy}
 command -v "$CADDY" > /dev/null || die "caddy is not on PATH (CADDY names another)"
 command -v node > /dev/null || die "node is not on PATH"
+# How the run starts a program (RUN): with the shell's environment, or for a copy with an empty one, so no store,
+# backup, sign-in or model key set in the shell reaches it, its id written in the copy's folder before it begins.
+RUN=(env)
+if [ -n "$COPY" ]; then
+  TEMPLATE=$V2/../worlds/templates/$COPY
+  [[ "$COPY" =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]] && [ -f "$TEMPLATE/facts.json" ] ||
+    die "--copy takes a template's name, one of: $(cd "$V2/../worlds/templates" && ls -d */facts.json | sed 's|/facts.json||' | paste -sd' ' -)"
+  [ -z "$GIVEN" ] || die "--copy makes its own folder and world on this machine only: leave out$GIVEN"
+  [ -z "${V2_PUBLIC_URL:-}" ] || die "a copy has no public address: unset V2_PUBLIC_URL"
+  FACTS=$TEMPLATE/facts.json AT=$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).map((mm) => (mm + Math.sign(mm) / 2) / 1000).join()' "$TEMPLATE/entry.json")
+  # A world's sockets have at most 104 bytes for their path (macOS), the Soul's among them.
+  T=${TMPDIR:-/tmp} T=${T%/}
+  [ ${#T} -le 50 ] || T=/tmp
+  DIR=$(cd "$(mktemp -d "$T/souls-copy.XXXXXX")" && pwd)
+  echo "$COPY" > "$DIR/copy"
+  trap 'node "$V2/tools/dev/copy.mjs" clean "$DIR"' EXIT
+  trap 'exit 0' INT TERM HUP
+  node "$V2/tools/dev/copy.mjs" guard "$DIR" $$
+  mkdir -p "$DIR/home" "$DIR/tmp"
+  RUN=(sh -c 'echo $$ >> "$0/pids" && exec env -i PATH="$PATH" HOME="$0/home" TMPDIR="$0/tmp" "$@"' "$DIR")
+fi
 mkdir -p "$DIR/logs"
 DIR=$(cd "$DIR" && pwd)
 BASE=http://$HOST:$PORT
@@ -129,6 +158,7 @@ stop() {
   trap - EXIT INT TERM
   [ ${#PIDS[@]} -eq 0 ] || kill "${PIDS[@]}" 2> /dev/null || true
   wait 2> /dev/null || true
+  [ -z "$COPY" ] || { cd / && node "$V2/tools/dev/copy.mjs" clean "$DIR"; }
 }
 trap stop EXIT
 trap 'exit 0' INT TERM
@@ -136,7 +166,7 @@ trap 'exit 0' INT TERM
 start() {
   local name=$1
   shift
-  "$@" > "logs/$name.log" 2>&1 &
+  "${RUN[@]}" "$@" > "logs/$name.log" 2>&1 &
   PIDS+=($!) NAMES+=("$name")
 }
 # until_up <name> <test command...>: waits for a program's own ready signal for as long as it runs (#8388: a world
@@ -175,6 +205,13 @@ until_ready() {
   die "$name was not ready in 60 s: $(tail -n 3 "logs/$name.log")"
 }
 
+# The build the gateway names: none for a plain run; for a copy the hash of its worldd, as a hosted world's is.
+BUILD=1220$(printf '%064d' 0)
+if [ -n "$COPY" ]; then
+  BUILD=1220$( (command -v sha256sum > /dev/null && sha256sum "$BIN/worldd" || shasum -a 256 "$BIN/worldd") | cut -c1-64)
+  WORLD=$COPY-copy-${BUILD:4:8}
+fi
+
 # The world: N2's test world and the body's family from the repository's own entries, its creator the test person
 # Ada. Seeded once per folder. The gateway's session exchange compares a session's principal with the world's creator
 # (gatewayd `creator.rs`), and the directory makes Ada's principal, at random, on her first sign-in: so the directory
@@ -194,10 +231,10 @@ if [ ! -f world/world.json ]; then
   if [ -n "$FACTS" ]; then
     cp -R "$V2/../content/kinds/." seed/entries/ && cp "$FACTS" seed/world.facts.json
   else
-    "$BIN/testworld" --seed 1 --things 0 --out seed > logs/seed.log && mv seed/testworld-s1-t0.facts.json seed/world.facts.json
+    "${RUN[@]}" "$BIN/testworld" --seed 1 --things 0 --out seed > logs/seed.log && mv seed/testworld-s1-t0.facts.json seed/world.facts.json
     cp "$V2/../content/kinds/body/humanoid.json" seed/entries/
   fi
-  "$BIN/worldd" seed --facts seed/world.facts.json --dir world --souls "${V2_SEED_SOULS:-0}" --at 0,0 --entries seed/entries \
+  "${RUN[@]}" "$BIN/worldd" seed --facts "$DIR/seed/world.facts.json" --dir "$DIR/world" --souls "${V2_SEED_SOULS:-0}" --at "$AT" --entries "$DIR/seed/entries" \
     --creator "$(cat creator)" ${BODIES:+--bodies "$BODIES"} ${STOCK:+--stock "$STOCK"} >> logs/seed.log 2>&1 || die "worldd seed failed: $(tail -n 3 logs/seed.log)"
 fi
 [ -f creator ] || die "$DIR holds a world seeded before its creator was Ada's principal: use a new --dir"
@@ -220,17 +257,17 @@ start worldd "$BIN/worldd" serve --dir "$DIR/world" --socket "$DIR/w.sock"
 WORLDD=$((${#PIDS[@]} - 1))
 # its ready signal: the "listening <socket>" line it prints once it serves (views/world.json can come after it, below)
 until_up worldd said logs/worldd.log "listening $DIR/w.sock"
-start gatewayd "$BIN/gatewayd" --listen "$GATEWAY" --world "$DIR/w.sock" --tokens world/tokens --build "1220$(printf '%064d' 0)" \
+start gatewayd "$BIN/gatewayd" --listen "$GATEWAY" --world "$DIR/w.sock" --tokens world/tokens --build "$BUILD" \
   --entries world/entries --view-key view.key --creator "$CREATOR" --directory "$DIRECTORY" --mailbox "$DIRECTORY" --mailbox-key mailbox.key \
   --uploads world/uploads --inbox-dir world/inbox
 until_ready gatewayd said logs/gatewayd.log "listening $GATEWAY"
 
 # The origin serves the world's stream and history as a placed world's (place-world.sh's links), and routes the
 # world's name to its gateway (world-routes.mjs). No provider is configured, so the page signs in with `as=`.
-mkdir -p public/w/dev slugs
-ln -sfn "$DIR/world/views" public/w/dev/views
-ln -sfn "$DIR/world/history" public/w/dev/history
-: > slugs/dev
+mkdir -p "public/w/$WORLD" slugs
+ln -sfn "$DIR/world/views" "public/w/$WORLD/views"
+ln -sfn "$DIR/world/history" "public/w/$WORLD/history"
+: > "slugs/$WORLD"
 # The stream's pointer (views/world.json): worldd listens before its public stream's first flush writes it (#8398), and
 # a stream still recovering (its store slow or out of reach) writes it later (#8388). Waited for as long as worldd
 # runs, saying every 30 s what worldd last said; a stream that stopped, or a worldd that ended, ends the run by name.
@@ -247,24 +284,27 @@ until [ -f world/views/world.json ]; do
 done
 STREAM=$(node -p 'JSON.parse(require("fs").readFileSync("world/views/world.json", "utf8")).stream')
 cat > routes.json << JSON
-{"schema": "souls/world-routes/1", "worlds": {"dev": {"gateway": "http://$GATEWAY", "stream": "/s/w/dev/${STREAM%/}/",
-  "history": "/s/w/dev/history/", "canonical": true}}}
+{"schema": "souls/world-routes/1", "worlds": {"$WORLD": {"gateway": "http://$GATEWAY", "stream": "/s/w/$WORLD/${STREAM%/}/",
+  "history": "/s/w/$WORLD/history/", "canonical": true}}}
 JSON
 start origin env -u AUTH_PROVIDER SOULS_WEB="$WEB" SOULS_DATA="$DIR" SOULS_CLIENT="$CLIENT" SOULS_WORLD_ROUTES="$DIR/routes.json" \
   node "$V2/tools/origin/origin.mjs" "$DIR/public" "${ORIGIN#*:}" 127.0.0.1
 until_ready origin grep -q '^origin' logs/origin.log
 
+# A copy says so in every answer: one header more in the front door's site block.
+SAYS=
+[ -z "$COPY" ] || SAYS="s|^	header {\$|	header X-Souls-Copy \"$COPY; build=$BUILD\"\\"$'\n'"&|"
 # The page: the front door's own routes, with this run's addresses and folders in place of the install's.
 {
   printf '{\n\tadmin off\n\tauto_https off\n\tpersist_config off\n\tdefault_bind 127.0.0.1\n\tstorage file_system "%s"\n}\n' "$DIR/caddy"
   sed -e "s|https://soul.game|$BASE|" -e "s|/usr/local/lib/souls/web|$WEB|g" \
     -e "s|/var/lib/souls-routes/slugs|$DIR/slugs|g" -e "s|/var/lib/souls-routes|$DIR/routes|g" \
     -e "s|/var/lib/souls/models|$DIR/models|g" -e "s|localhost:7310|$DIRECTORY|g" -e "s|localhost:7320|$ORIGIN|g" -e "s|localhost:7330|$ORIGIN|g" \
-    -e "s|localhost:@@PRODUCTION_PORT@@|$ORIGIN|g" -e "s|/srv/sim-worlds/production/apps/web|$V2/../apps/web|g" "$V2/tools/ops/proxy/soul-game.caddy"
+    -e "$SAYS" -e "s|localhost:@@PRODUCTION_PORT@@|$ORIGIN|g" -e "s|/srv/sim-worlds/production/apps/web|$V2/../apps/web|g" "$V2/tools/ops/proxy/soul-game.caddy"
 } > Caddyfile
-start caddy env XDG_CONFIG_HOME="$DIR/caddy" XDG_DATA_HOME="$DIR/caddy" "$CADDY" run --adapter caddyfile --config Caddyfile
-until_ready caddy node -e 'fetch(process.argv[1]).then(async (r) => process.exit(r.ok && (await r.json()).world === "dev" ? 0 : 1), () => process.exit(1))' \
-  "$BASE/w/dev/v1/bootstrap"
+start caddy env XDG_CONFIG_HOME="$DIR/caddy" XDG_DATA_HOME="$DIR/caddy" "$CADDY" run --adapter caddyfile --config "$DIR/Caddyfile"
+until_ready caddy node -e 'fetch(process.argv[1]).then(async (r) => process.exit(r.ok && (await r.json()).world === process.argv[2] ? 0 : 1), () => process.exit(1))' \
+  "$BASE/w/$WORLD/v1/bootstrap" "$WORLD"
 
 # SIGUSR1: worldd stopped, then started again on its folder and socket, its log kept (the header's restart).
 restart_world() {
@@ -275,7 +315,7 @@ restart_world() {
   # #8388: ready at its next "listening" line, for as long as it runs
   local before
   before=$(heard logs/worldd.log "listening $DIR/w.sock")
-  "$BIN/worldd" serve --dir "$DIR/world" --socket "$DIR/w.sock" >> logs/worldd.log 2>&1 &
+  "${RUN[@]}" "$BIN/worldd" serve --dir "$DIR/world" --socket "$DIR/w.sock" >> logs/worldd.log 2>&1 &
   PIDS[$WORLDD]=$!
   while kill -0 "${PIDS[$WORLDD]}" 2> /dev/null; do
     [ "$(heard logs/worldd.log "listening $DIR/w.sock")" -gt "$before" ] && echo "restarted worldd" && return 0
@@ -286,7 +326,17 @@ restart_world() {
 }
 trap restart_world USR1
 echo "ready $BASE"
-echo "world $BASE/w/dev/   signed in as $CREATOR_NAME: $BASE/w/dev/?as=$CREATOR_NAME   logs: $DIR/logs"
+echo "world $BASE/w/$WORLD/   signed in as $CREATOR_NAME: $BASE/w/$WORLD/?as=$CREATOR_NAME   logs: $DIR/logs"
+if [ -n "$COPY" ]; then
+  FROM=$(git -C "$V2" rev-parse --short=10 HEAD 2> /dev/null || echo "no commit") CHANGED=$(git -C "$V2/.." status --porcelain -- v2 content 2> /dev/null | wc -l | tr -d ' ')
+  echo "copy  a throwaway copy of $COPY on the engine of ${V2_BIN:+V2_BIN, not }this checkout: commit $FROM and $CHANGED changed file(s) in v2/ and content/; build $BUILD"
+  if COPY_PKG=$PKG node "$V2/tools/dev/copy.mjs" soul "$DIR" "$BASE" "$BASE/w/$WORLD/"; then
+    echo "soul  $DIR/soul look   (then: act <id> --wait, say, help; one test Soul, paired with this copy only)"
+  else
+    echo "soul  none: the test Soul could not be paired (above); the world is served all the same"
+  fi
+  echo "end   Ctrl-C ends the copy: its programs, its Soul and its folder go"
+fi
 # A program that ends is named with its exit status, here and at the end of its own log (128+n: signal n; 143 is a
 # SIGTERM from outside this run, which a world server answers with no line of its own).
 while sleep 1; do
@@ -295,6 +345,7 @@ while sleep 1; do
     status=0
     wait "${PIDS[$k]}" || status=$?
     echo "run.sh: ${NAMES[$k]} ended with exit status $status at $(date -u +%FT%TZ)" >> "logs/${NAMES[$k]}.log"
+    [ -z "$COPY" ] || tail -n 40 "logs/${NAMES[$k]}.log" >&2   # its folder goes with it
     die "${NAMES[$k]} ended with exit status $status (128+n: signal n); see $DIR/logs"
   done
 done
