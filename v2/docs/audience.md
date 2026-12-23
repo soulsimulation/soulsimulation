@@ -44,10 +44,13 @@ removal end to end (W7) and who may act (F6) are not here.
    in the rule's audience at the container now (`owner` and `linked` resolved as above; `creator` is the creator
    alone) and is not the Soul that put the thing in. The creator always sees in, and a body in a place of the
    container (a Soul hiding inside it, #7375) is never withheld from its own Soul, with what it holds; the hub sends
-   that Soul its body's entries too. The client holds such a record as
-   withheld, a leaf it never reads and asks for again at every sync. The container's record, and each ancestor's up
-   to its top, is served to that Soul without the withheld children's hashes, under hashes of its own, so its copy
-   neither counts nor can test them. A thing in the open is served to it the same way, without each link it lists
+   that Soul its body's entries too. In a container that is itself in one, a thing is given to those whom each closed
+   container above it gives it to: each is asked, not the nearest alone. What a Soul put in is the thing itself with
+   all it held then: not what it stands on, nor what somebody else puts on it later. A thing that stands on a
+   withheld one is given when it is asked for by its id; a copy that goes down from the top does not come to it. The
+   client holds such a record as withheld, a leaf it never reads and asks for again at every sync. The container's record, and each
+   ancestor's up to its top, is served to that Soul without the withheld children's hashes, under hashes of its own,
+   so its copy neither counts nor can test them. A thing in the open is served to it the same way, without each link it lists
    to such a child or to anything under one (#9213), and a record from before the thing was hidden that lists one is
    answered empty; the link is there again once the thing is out. A copy whose sync the hiding came in the middle of
    is without that open thing until it next follows. **A field that names such a child** (#9226: an activity's

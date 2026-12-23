@@ -888,6 +888,358 @@ mod tests {
         }
     }
 
+    /// #3915: a thing in a closed container that is itself in a closed container is given, by its id or by the hash of
+    /// any record of it there ever was, to those each of the two shows it to: by the container's own rule, or because
+    /// that Soul put the thing into it, itself or in what held it then. A body in the inner one stays its own Soul's to
+    /// ask for, and the world's creator is given all. The inner containers stand in the open first, where only their
+    /// own rule counts. Then with things that are no containers: what a Soul puts on one that stands inside is its to
+    /// ask for, and neither that one nor what somebody else put on it; one a Soul brings in is its with what stood on
+    /// it then, not with what somebody else or the world puts on it later, also when that Soul moves it about inside.
+    #[test]
+    fn a_thing_in_a_closed_container_in_another_is_given_to_those_both_show_it_to() {
+        use replica::effects::{
+            Body, Cause, Change, ChangeRec, Effect, Envelope, FIXTURE_HEADER, FIXTURES, Header,
+            Rest, TransferRec, fixture_bytes,
+        };
+        use replica::pose::{Frame, Pose, Quat, Support, Vec3};
+        use replica::world_model::{Audience, End};
+        /// Who is given each thing: these Souls and the creator, or everyone.
+        type Given = Vec<(Id, Option<Vec<Id>>)>;
+        let h = Header::read(&fixture_bytes(FIXTURE_HEADER).unwrap()).unwrap();
+        let kind = |name: &str| {
+            let mut of = h.kinds.iter().filter(|k| plain(k.as_str()) == name);
+            of.next().expect("a kind of the fixture").clone()
+        };
+        let mut tree = Tree::start(h.zone, kind("souls:place"));
+        let base = FIXTURES.iter().find(|(n, _)| *n == "0-base").unwrap().1;
+        let base = Part::read(&fixture_bytes(base).unwrap()).unwrap();
+        tree.apply(&h, &base).unwrap();
+        let zone = h.zone;
+        let id = |n: u64| Id::new(zone.scope(), 3_915_000 + n).unwrap();
+        let soul = |n: u64| Id::new(Scope([9; 16]), n).unwrap();
+        let (outer, body) = (id(1), id(2));
+        // Four containers and the thing in each.
+        let inner = [11, 12, 13, 14].map(id);
+        let key = [21, 22, 23, 24].map(id);
+        // Two things that hold others in the open, and what comes to stand on them or in the second container.
+        let [stands, brought] = [41, 42].map(id);
+        let on = [51, 52, 53, 54, 55, 56].map(id);
+        // One who may open the first two; one who puts the first's thing in; one who puts in the second's and then the
+        // second itself; one who may open the third and puts in the third and the fourth; one whose body is in the
+        // first; and one who does nothing.
+        let [opens, puts, both, carries, hides, passes] = [1, 2, 3, 4, 5, 6].map(soul);
+        let creator = Actor::Creator(soul(7));
+        let pose = |to| Pose {
+            frame: Frame {
+                node: to,
+                slot: None,
+            },
+            position: Vec3::ZERO,
+            orientation: Quat::IDENTITY,
+            support: Support::Surface {
+                surface: to,
+                height: 0,
+            },
+        };
+        let entry = |node, actor, body| Effect {
+            envelope: Envelope {
+                sequence: 0,
+                at: 0,
+                cause: Cause::World,
+                actor,
+                audience: Audience::Everyone,
+                node,
+            },
+            body,
+            events: None,
+            rest: Rest::new(),
+        };
+        let transfers = std::cell::Cell::new(100);
+        // `thing` put into `to` by `actor`: a leave and an arrive.
+        let put = |actor, thing, to| {
+            transfers.set(transfers.get() + 1);
+            let transfer = id(transfers.get());
+            let leave = TransferRec::Leave {
+                transfer,
+                node: thing,
+                lineage: h.lineage,
+                zone,
+                pose: pose(to),
+            };
+            let arrive = TransferRec::Arrive {
+                transfer,
+                carried: Vec::new(),
+            };
+            [
+                entry(thing, actor, Body::Transfer(leave)),
+                entry(to, Actor::World, Body::Transfer(arrive)),
+            ]
+        };
+        let rule = |r: &str| {
+            let entry = format!(r#"{{"closed": {{"audience": {{"rule": "{r}"}}, "fields": []}}}}"#);
+            parse(&entry).unwrap()
+        };
+        let mut w = Withhold::new(Closed::of(&[
+            ("souls:room".to_owned(), rule("creator")),
+            ("souls:crate".to_owned(), rule("owner")),
+        ]));
+        let mut kept = Records::default();
+        let apply = |tree: &mut Tree, kept: &mut Records, w: &mut Withhold, mut es: Vec<Effect>| {
+            for (n, e) in (tree.next()..).zip(&mut es) {
+                e.envelope.sequence = n;
+            }
+            let part = Part::of_effects(h.hash().to_bytes(), es).unwrap();
+            tree.apply(&h, &part).expect("applied");
+            kept.keep(&tree.seal().expect("sealed"));
+            w.applied(tree, &part);
+        };
+
+        // Every hash a copy was ever given a record by, and every one a thing's own record ever had.
+        let mut hashes: BTreeSet<Vec<u8>> = BTreeSet::new();
+        let mut look = |tree: &Tree, kept: &Records, w: &mut Withhold, version, given: &Given| {
+            let has = |bytes: &[u8], id: Id| {
+                let id = encode(&id.to_value()).unwrap();
+                bytes.windows(id.len()).any(|w| w == id)
+            };
+            let souls = [opens, puts, both, carries, hides, passes];
+            let souls = souls.map(|s| Some(Actor::Soul(s)));
+            let askers: Vec<_> = souls.into_iter().chain([Some(creator), None]).collect();
+            let mut copies = Vec::new();
+            for &asker in &askers {
+                let mut read = |h: &[u8]| Some(kept_record(kept, tree, h));
+                w.prepare(tree, version, asker, &mut read);
+                let mut src = Withheld {
+                    served: Served {
+                        tree,
+                        records: kept,
+                    },
+                    withhold: w,
+                    redaction: w.redaction(asker),
+                    asker,
+                };
+                let mut copy = sync::Copy::default();
+                copy.sync(&[zone], &mut src).expect("the sync finishes");
+                hashes.extend(copy.reach().unwrap());
+                copies.push(copy);
+            }
+            for (thing, _) in given {
+                let n = tree.node(tree.handle(*thing).unwrap()).unwrap();
+                hashes.insert(n.sealed().unwrap().to_bytes());
+            }
+            for (&asker, copy) in askers.iter().zip(&copies) {
+                let mut src = Withheld {
+                    served: Served {
+                        tree,
+                        records: kept,
+                    },
+                    withhold: w,
+                    redaction: w.redaction(asker),
+                    asker,
+                };
+                // The record of a hash: none for one refused as unknown, as one made for another asker is.
+                let record = |src: &mut Withheld<'_>, h: &Vec<u8>| {
+                    let r = src.records(std::slice::from_ref(h));
+                    r.map_or_else(|_| Vec::new(), |mut r| r.pop().unwrap_or_default())
+                };
+                let (mut unseen, mut away, mut told) = (Vec::new(), Vec::new(), Vec::new());
+                for (thing, to) in given {
+                    let says = format!("{version}: {thing:?} to {asker:?}");
+                    let seen = match (asker, to) {
+                        (Some(Actor::Creator(_) | Actor::World), _) | (_, None) => true,
+                        (Some(Actor::Soul(s)), Some(to)) => to.contains(&s),
+                        (None, Some(_)) => false,
+                    };
+                    let hash = src.hashes(&[*thing]).unwrap().remove(0);
+                    assert_eq!(hash.is_some(), seen, "{says}, by its id");
+                    if let Some(hash) = hash {
+                        let r = record(&mut src, &hash.to_bytes());
+                        assert!(has(&r, *thing), "{says}, by the hash it was told");
+                        told.push(r);
+                    } else {
+                        unseen.push(*thing);
+                    }
+                    // A whole copy goes down from the top, so it does not come to a body in what is withheld.
+                    let node = tree.node(tree.handle(*thing).unwrap()).unwrap();
+                    let reached = seen && !node.parent().is_some_and(|up| away.contains(&up));
+                    if !reached {
+                        away.push(*thing);
+                    }
+                    let held = copy.reach().unwrap();
+                    let names = |h: &Vec<u8>| copy.record(h).is_some_and(|r| has(r, *thing));
+                    assert_eq!(held.iter().any(names), reached, "{says}, in its copy");
+                }
+                // Nor does a record a Soul is given count one of them: what holds it lists no hash of it.
+                let copied = copy.reach().unwrap().into_iter();
+                told.extend(copied.filter_map(|h| copy.record(&h).map(|r| r.to_vec())));
+                for thing in unseen.iter().filter(|_| asker.is_some()) {
+                    let node = tree.node(tree.handle(*thing).unwrap()).unwrap();
+                    let real = node.sealed().unwrap().to_bytes();
+                    let lists = |r: &Vec<u8>| r.windows(real.len()).any(|w| w == real);
+                    assert!(
+                        !told.iter().any(lists),
+                        "{version}: {thing:?} counted for {asker:?}"
+                    );
+                }
+                for h in &hashes {
+                    let r = record(&mut src, h);
+                    for thing in &unseen {
+                        assert!(
+                            !has(&r, *thing),
+                            "{version}: {thing:?} to {asker:?}, by {h:?}"
+                        );
+                    }
+                }
+                let got = bodies(&mut src, Value::Uint(version));
+                let Some(Value::Array(got)) = got.get(&wire::BODIES) else {
+                    panic!("the bodies: {got:?}")
+                };
+                let own = usize::from(asker == Some(Actor::Soul(hides)));
+                assert_eq!(got.len(), own, "{version}: the bodies of {asker:?}");
+            }
+        };
+
+        let create = |node, name| Change::Create {
+            node,
+            kind: kind(name),
+            pose: pose(zone),
+            audience: Audience::Everyone,
+            fields: BTreeMap::new(),
+        };
+        let link = |n, ty: &str, ends| Change::Link {
+            link: id(n),
+            ty: Name::new(ty).unwrap(),
+            ends,
+            owner: End::First,
+            audience: Audience::Everyone,
+        };
+        let mut made = vec![create(outer, "souls:room"), create(body, "souls:body")];
+        made.extend(inner.map(|n| create(n, "souls:crate")));
+        made.extend(key.map(|n| create(n, "souls:key")));
+        made.extend([stands, brought].map(|n| create(n, "souls:sofa")));
+        made.extend(on.map(|n| create(n, "souls:key")));
+        made.extend([
+            link(31, "souls:owns", [inner[0], opens]),
+            link(32, "souls:owns", [inner[1], opens]),
+            link(33, "souls:owns", [inner[2], carries]),
+            link(34, "souls:body-of", [body, hides]),
+        ]);
+        let made = made.into_iter().map(|change| ChangeRec {
+            change,
+            rest: Rest::new(),
+        });
+        let made = entry(zone, Actor::World, Body::Changes(made.collect()));
+        apply(&mut tree, &mut kept, &mut w, vec![made]);
+        let everyone = |ids: &[Id]| -> Given { ids.iter().map(|id| (*id, None)).collect() };
+        look(
+            &tree,
+            &kept,
+            &mut w,
+            1,
+            &[everyone(&inner), everyone(&key), everyone(&[body])].concat(),
+        );
+
+        // A thing into each of the four, which stand in the open, and the body into the first.
+        let into = [
+            put(Actor::Soul(puts), key[0], inner[0]),
+            put(Actor::Soul(both), key[1], inner[1]),
+            put(Actor::World, key[2], inner[2]),
+            put(Actor::World, key[3], inner[3]),
+            put(Actor::World, body, inner[0]),
+        ];
+        apply(&mut tree, &mut kept, &mut w, into.concat());
+        let mut open = everyone(&inner);
+        open.extend([
+            (key[0], Some(vec![opens, puts])),
+            (key[1], Some(vec![opens, both])),
+            (key[2], Some(vec![carries])),
+            (key[3], Some(vec![])),
+            (body, Some(vec![opens, hides])),
+        ]);
+        look(&tree, &kept, &mut w, 2, &open);
+
+        // And the four into the other, which only the creator sees into.
+        let into = [
+            put(Actor::World, inner[0], outer),
+            put(Actor::Soul(both), inner[1], outer),
+            put(Actor::Soul(carries), inner[2], outer),
+            put(Actor::Soul(carries), inner[3], outer),
+        ];
+        apply(&mut tree, &mut kept, &mut w, into.concat());
+        let inside = vec![
+            (inner[0], Some(vec![])),
+            (inner[1], Some(vec![both])),
+            (inner[2], Some(vec![carries])),
+            (inner[3], Some(vec![carries])),
+            (key[0], Some(vec![])),
+            (key[1], Some(vec![both])),
+            (key[2], Some(vec![carries])),
+            (key[3], Some(vec![])),
+            (body, Some(vec![hides])),
+        ];
+        look(&tree, &kept, &mut w, 3, &inside);
+
+        // Out again: their own rule alone.
+        let out = inner.map(|n| put(Actor::World, n, zone));
+        apply(&mut tree, &mut kept, &mut w, out.concat());
+        look(&tree, &kept, &mut w, 4, &open);
+
+        // One thing on each of the two in the open; then the world stands the first in the room, and a Soul brings in
+        // the second. The second container is in there again too.
+        let into = [
+            put(Actor::World, on[0], stands),
+            put(Actor::World, on[1], brought),
+        ];
+        apply(&mut tree, &mut kept, &mut w, into.concat());
+        let into = [
+            put(Actor::World, stands, outer),
+            put(Actor::Soul(carries), brought, outer),
+            put(Actor::Soul(both), inner[1], outer),
+        ];
+        apply(&mut tree, &mut kept, &mut w, into.concat());
+        let mut inside = vec![
+            (stands, Some(vec![])),
+            (brought, Some(vec![carries])),
+            (inner[1], Some(vec![both])),
+            (on[0], Some(vec![])),
+            (on[1], Some(vec![carries])),
+            (key[1], Some(vec![both])),
+        ];
+        look(&tree, &kept, &mut w, 5, &inside);
+
+        // More put on the two and in the container while they are inside: each to the Soul that put it there alone, the
+        // world's to nobody. The last by one whom neither container's rule shows what is in it.
+        let into = [
+            put(Actor::Soul(puts), on[2], stands),
+            put(Actor::Soul(both), on[3], brought),
+            put(Actor::World, on[4], brought),
+            put(Actor::Soul(puts), on[5], inner[1]),
+        ];
+        apply(&mut tree, &mut kept, &mut w, into.concat());
+        inside.extend([
+            (on[2], Some(vec![puts])),
+            (on[3], Some(vec![both])),
+            (on[4], Some(vec![])),
+            (on[5], Some(vec![puts])),
+        ]);
+        look(&tree, &kept, &mut w, 6, &inside);
+
+        // Moved about inside, on to the first, by the Soul that brought it in: that Soul is told of no more.
+        let about = put(Actor::Soul(carries), brought, stands);
+        apply(&mut tree, &mut kept, &mut w, about.to_vec());
+        look(&tree, &kept, &mut w, 7, &inside);
+
+        // Out again, and what the container holds goes by that one's rule and who put it there.
+        let out = [brought, stands, inner[1]].map(|n| put(Actor::World, n, zone));
+        apply(&mut tree, &mut kept, &mut w, out.concat());
+        let mut open = everyone(&[stands, brought, inner[1]]);
+        open.extend(everyone(&on[..5]));
+        open.extend([
+            (key[1], Some(vec![opens, both])),
+            (on[5], Some(vec![opens, puts])),
+        ]);
+        look(&tree, &kept, &mut w, 8, &open);
+    }
+
     /// #9509: a Soul's bodies, asked for by its links, are the records a whole copy of the world has that tie a body to
     /// it, which is how they were found before: one body, two, one given to another Soul, one inside a closed building,
     /// one gone, and none. Nobody else is answered with them, and no more is read of a world of 17,000 things, which was
