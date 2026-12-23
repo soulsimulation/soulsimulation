@@ -176,6 +176,7 @@ export RELEASE_ROUTES=$D/routes.json RELEASE_SERVICES='' RELEASE_WINDOW_S=10
 bash "$rs" bundle "$D/bundle" "$sha" 0.0.1 "$D/bins" "$D/page" "$D/client" "$D/pkg" > "$D/bundle.txt" 2>&1 || { tail -15 "$D/bundle.txt"; exit 1; }
 bash "$rs" stage "$D/bundle" > "$D/stage.txt" 2>&1 || { tail -15 "$D/stage.txt"; exit 1; }
 
+now=$("$D/lib/supervisor" hash "$D/bins/worldd")
 # worlds by letter, kinds left out
 letters() { sed "s/${W[a]}/a/g;s/${W[b]}/b/g;s/${W[c]}/c/g;s/eden:[a-z0-9_]*/<kind>/g"; }
 program() { sha256sum < "/proc/$(cat "$D/units/$1.pid")/exe" 2> /dev/null || echo none; }
@@ -193,12 +194,18 @@ gateway() { # which gateway answers for world <1>
     *) echo none ;;
   esac
 }
-pinned() { "$t/deploy" pinned "${W[$1]}" 2> /dev/null | grep -oE '1220[0-9a-f]{12}' | head -1; }
+pinned() { # which build world <1>'s pin names: what its next start runs
+  case $("$t/deploy" pinned "${W[$1]}" 2> /dev/null) in
+    "$was") echo earlier ;;
+    "$now") echo new ;;
+    *) echo none ;;
+  esac
+}
 stands() { echo "worlds $(build a) $(build b) $(build c); gateways $(gateway a) $(gateway b) $(gateway c); pins $(pinned a) $(pinned b) $(pinned c)"; }
-where() { # <when> <the worlds' builds> <the gateways' builds>
+where() { # <when> <the worlds' builds, which their pins name too> <the gateways' builds>
   local s
   s=$(stands)
-  ask "$1: the worlds run $2, their gateways $3" "$s" grep -qF "worlds $2; gateways $3;" <<< "$s"
+  ask "$1: the worlds run $2 and are pinned so, their gateways $3" "$s" test "$s" = "worlds $2; gateways $3; pins $2"
 }
 move() { # <n>: its status in $status, its output in move-<n>.txt with the worlds by letter
   status=0
@@ -231,6 +238,10 @@ ask "move 1: b keeps its build, its rehearsal failed" "move-1.txt" grep -q '^mov
 ask "move 1: c is taken back by itself" "move-1.txt" grep -q '^RolledBack' "$D/move-1.txt"
 where "after move 1" "new earlier earlier" "earlier earlier earlier"
 for i in a b c; do acts "after move 1" "$i"; done
+systemctl restart "worldd@${W[c]}.service"
+sleep 5
+where "c, taken back, started again" "new earlier earlier" "earlier earlier earlier"
+acts "c, taken back, started again" c
 
 echo no > "$D/c-dies"
 move 2
