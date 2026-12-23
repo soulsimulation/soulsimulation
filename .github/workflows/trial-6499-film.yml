@@ -1,0 +1,63 @@
+name: trial-6499-film
+on:
+  push:
+    branches: [trial/6499-film-address]
+permissions:
+  contents: read
+concurrency:
+  group: trial-6499-film
+  cancel-in-progress: true
+jobs:
+  film:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRAIN_MODE: fake
+      HUSKY: 0
+      LV_CHROME_ARGS: --disable-dev-shm-usage --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with: { dest: '${{ runner.temp }}/setup-pnpm' }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/sim-assets
+          key: sim-assets-${{ hashFiles('tools/assets/manifest.json') }}
+          restore-keys: sim-assets-
+      - name: The page, the recorder and the engine, built side by side
+        timeout-minutes: 45
+        run: |
+          pnpm install --frozen-lockfile > "$RUNNER_TEMP/install" 2>&1
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' v2/rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          (cd v2 && rustup target add wasm32-unknown-unknown)
+          (
+            timeout 840 pnpm assets:pull --quiet --set web,runtime && pnpm --filter web build && pnpm build:viewer &&
+            pnpm --filter @souls/web exec playwright install --with-deps chromium
+          ) > "$RUNNER_TEMP/page" 2>&1 & page=$!
+          cd v2
+          cargo build --release --locked -q -p worldd -p gatewayd -p directoryd -p testworld
+          cargo build --release --locked -q -p assets --bin assets-check
+          cargo build --release --locked -q -p directoryd --bin register-world
+          version=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;}' Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$version" --locked --root target/tools --quiet
+          cargo build -q -p replica --release --target wasm32-unknown-unknown --locked --features vectors
+          target/tools/bin/wasm-bindgen --target web --out-dir target/wasm-load/pkg target/wasm32-unknown-unknown/release/replica.wasm
+          { echo "V2_BIN=$PWD/target/release"; echo "SOULS_REPLICA_PKG=$PWD/target/wasm-load/pkg"; } >> "$GITHUB_ENV"
+          cd ..
+          wait $page || { tail -40 "$RUNNER_TEMP/page"; exit 1; }
+          command -v ffmpeg > /dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
+          bash .github/scripts/install-caddy.sh >> "$GITHUB_PATH"
+      - name: The engine's own page
+        run: |
+          npm ci --prefix v2/web --no-audit --no-fund
+          (cd v2/web && V2_REPLICA_PKG="$SOULS_REPLICA_PKG" npx vite build --logLevel warn)
+      - name: All come, one comes late, one never comes
+        timeout-minutes: 32
+        run: |
+          rc=0
+          for arm in all late missing; do timeout --kill-after=30s 600 node .github/scripts/film-rehearsal/rehearse-film.mjs $arm || rc=1; done
+          exit $rc
