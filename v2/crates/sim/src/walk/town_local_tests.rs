@@ -3339,13 +3339,14 @@ fn a_sheet_under_a_crate_on_anothers_floor_is_ground_once_it_is_gone_and_equals_
     let mut t = town_of(&w.text);
     let (x, z) = clear_row(&t);
     let at = Vec3::new((x + 8) * M, 0, (z + 5) * M);
-    sheet_on_a_bearer(&mut t, at, (1500, 1500), 200);
+    sheet_on_a_bearer(&mut t, at, (3000, 1500), 200);
     assert!(sheet_is_ground(&t, 200), "borne, and nothing over it");
-    let beside = Vec3::new(at.x + 3_200_000, 0, at.z);
+    let beside = Vec3::new(at.x + 4_700_000, 0, at.z);
     let p = low_platform(&t, beside, (1500, 1500), 150, 210);
     apply(&mut t, &p);
     let kind = building_kinds(&t).0;
-    let deck = Vec3::new(at.x - 3_500_000, 0, at.z);
+    // Further from the crate than a tread keeps clear: it is asked for the sheet's sake alone.
+    let deck = Vec3::new(at.x - 5_000_000, 0, at.z);
     let p = platform(&t, &kind, deck, (1500, 1500), 250, 220);
     apply(&mut t, &p);
     // Read whole: the edits below are judged alone.

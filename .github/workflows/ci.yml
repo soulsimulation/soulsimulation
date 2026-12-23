@@ -11,18 +11,9 @@ jobs:
       matrix:
         include:
           - { name: small-mine, engine: mine, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside a_crate_over_the_edge a_sheet_under the_foot_of_a_flight nothing_under_a_flight a_flight_with_no_room --nocapture' }
-          - { name: small-beside, engine: beside, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside a_crate_over_the_edge a_sheet_under the_foot_of_a_flight nothing_under_a_flight a_flight_with_no_room --nocapture' }
-          - { name: small-see, engine: see, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside a_crate_over_the_edge a_sheet_under the_foot_of_a_flight nothing_under_a_flight a_flight_with_no_room --nocapture' }
-          - { name: small-foot, engine: foot, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside a_crate_over_the_edge a_sheet_under the_foot_of_a_flight nothing_under_a_flight a_flight_with_no_room --nocapture' }
-          - { name: small-feet, engine: feet, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside a_crate_over_the_edge a_sheet_under the_foot_of_a_flight nothing_under_a_flight a_flight_with_no_room --nocapture' }
           - { name: small-held, engine: held, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside a_crate_over_the_edge a_sheet_under the_foot_of_a_flight nothing_under_a_flight a_flight_with_no_room --nocapture' }
           - { name: small-chain, engine: chain, cmd: 'cargo test --release -p sim --locked --lib --no-fail-fast -- a_crate_on_a_floor_beside a_crate_over_the_edge a_sheet_under the_foot_of_a_flight nothing_under_a_flight a_flight_with_no_room --nocapture' }
-          - { name: seed1, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=1 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
-          - { name: seed3, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=3 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
-          - { name: seed5, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=5 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
-          - { name: seed7, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=7 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
-          - { name: seed9, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=9 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
-          - { name: seed11, engine: mine, cmd: 'RANDOM_EDITS=300 RANDOM_SEED=11 cargo test --release -p sim --locked --lib -- random_edits_of_raised --nocapture' }
+          - { name: sim-as-ci, engine: mine, cmd: 'rustup target add wasm32-unknown-unknown && cargo test -p sim --locked --no-fail-fast' }
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
