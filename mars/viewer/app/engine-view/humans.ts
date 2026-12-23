@@ -1378,8 +1378,8 @@ export class HumanViews {
       const other = v.reaches![hand === 'left' ? 'right' : 'left'], begun = v.reaches![hand]!.begun ?? age;
       if (heldProjections(v.heldEntries, v.nativeHands).some((p) => p.hand === hand)) return 1;
       // A hand that goes on from one reach to its next is still that hand: neither eases again.
-      const out = other && (other.begun !== undefined && other.begun < age ? other.begun : other.age);
-      return (begun < (v.since ?? 0) - .01 ? smooth(begun / ACT_BLEND) : 1) * (other && other.age < age - .01 && age > REACH_TURN ? Math.max(smooth(k / .3), 1 - smooth(out! / ACT_BLEND)) : 1);
+      const from = age > REACH_TURN ? age : begun, out = other && (other.begun !== undefined && other.begun < from ? other.begun : other.age); // (one that sets out again rests until then as it did)
+      return (begun < (v.since ?? 0) - .01 ? smooth(begun / ACT_BLEND) : 1) * (other && other.age < from - .01 && from > REACH_TURN ? Math.max(smooth(k / .3), 1 - smooth(out! / ACT_BLEND)) : 1);
     });
     // posture-transition.ts: over a change of posture a face-down plank tilts up from (down to) the feet; after getting up
     // the standing activity's own frame eases in; between two standing activities their frames crossfade (ACT_BLEND)
