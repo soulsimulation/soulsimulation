@@ -5586,8 +5586,8 @@ impl<S: ObjectStore> PublicWriter<S> {
             sure &= self.gone.is_empty()
                 || replica::stream::public::flying_ids(self.player.state())?.is_empty();
             // A link's row as the public state holds it: public, with no end a node here that is not public or is
-            // hidden in a closed container (#3948); none once ended. One with an end not live here (a node in flight,
-            // or gone) is left to the whole cut.
+            // hidden in a closed container (#3948); none once ended. An end that is no node, as a Soul, hides nothing:
+            // the whole public state takes it so too (#9803). One with an end in flight is left to the whole cut.
             let links: Option<Vec<(Id, Option<Value>)>> = self
                 .links
                 .iter()
@@ -5596,8 +5596,13 @@ impl<S: ObjectStore> PublicWriter<S> {
                     Some((ty, ends, owner, audience)) => {
                         let mut public = audience == Audience::Everyone;
                         for e in ends {
-                            public &= tree.node_state_of(e)?.audience == Audience::Everyone
-                                && !self.hidden(tree, e);
+                            public &= match tree.node_state_of(e) {
+                                Some(n) => {
+                                    n.audience == Audience::Everyone && !self.hidden(tree, e)
+                                }
+                                None if tree.holds_node(e) => return None,
+                                None => true,
+                            };
                         }
                         Some((
                             *id,
@@ -5662,7 +5667,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             // Why a cut is whole, for the profile (#5282): it changes nothing written.
             prof::cause(match (&timers, &links, landed, bare, sure) {
                 (None, ..) => "whole:timer-owner-not-live",
-                (_, None, ..) => "whole:link-end-not-live",
+                (_, None, ..) => "whole:link-end-in-flight",
                 (_, _, false, ..) => "whole:not-landed",
                 (_, _, _, false, _) => "whole:made-with-links-or-timers",
                 (_, _, _, _, false) => "whole:row-not-live",
