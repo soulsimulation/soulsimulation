@@ -1848,7 +1848,15 @@ impl Skill for Route {
                             self.yielding = None;
                             // Stepped back: from there it looks for a way round the same body at once.
                             self.retry = back.then_some(*b);
-                        } else if !wait {
+                        } else if !wait
+                            && match std::env::var("L2V").as_deref() {
+                                Ok("2") => !head_on,
+                                Ok("3") => !ending,
+                                Ok("4") => !head_on && !ending,
+                                Ok("5") => false,
+                                _ => true,
+                            }
+                        {
                             // #9252: nothing from here, not even a step back: close round the body itself.
                             self.detour = self
                                 .close_round(host, (p, aim), *b, &near, space)

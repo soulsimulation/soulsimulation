@@ -66,6 +66,30 @@ if [[ $1 == more* ]]; then
     echo "form $v from $L2FROM: $(awk '/SEED/{a+=$(NF-1);e+=$NF;n++}END{print a, "of", 100*n, "arrive,", e, "by the ends"}' "out/more-$v.txt")"
   done
 fi
+if [[ $1 == vmeet ]]; then
+  for v in 0 1 2 3 4 5; do
+    export L2V=$v
+    echo "== form $v"
+    t -p sim --test stair_meeting -- --ignored --nocapture 2>&1 | grep -a "MEET\|CLOSE" | sed 's/^\.*//' | sort >"out/meet-$v.txt"; grep -a "^CLOSE [0-9]" "out/meet-$v.txt"
+    diff out/meet-0.txt "out/meet-$v.txt" | grep '^>' || true
+    t -p sim --no-fail-fast 2>&1 | grep -a "FAILED\|panicked"
+    t -p sim --test spots a2_5_walkers -- --nocapture 2>&1 | grep -a "A2-5 through"
+    t -p sim --test walk_host i9252 -- --nocapture --test-threads 1 2>&1 | grep -a "I9252 place" | grep "leaves None" | sed 's/.*offs/offs/; s/ticks.*//' | tr '\n' ';'
+    for s in 0 1 2 3; do for p in 0 1; do for l in "" 1; do
+      if [[ -n $l ]]; then export L2LAD=1; else unset L2LAD; fi
+      L2SEED=$s L2PLACE=$p t -p sim --test walk_host trial_walks -- --nocapture >"out/w-$v-$s-$p-${l:-0}.txt" 2>&1
+    done; done; done
+    unset L2LAD
+    echo; [[ $v == 0 ]] || python3 ../.github/scripts/trial-9252.py 0 $v
+  done
+fi
+if [[ $1 == vseeds ]]; then
+  export L2FROM=1 L2N=100
+  for v in 2 3 4 5; do
+    L2V=$v t -p sim --test turns trial_more_seeds -- --ignored --nocapture 2>&1 | grep -a "SEED" | sort -k2n >"out/more-$v.txt"
+    echo "form $v seeds 1-100: $(awk '/SEED/{a+=$(NF-1);e+=$NF;n++}END{print a, "of", 100*n, "arrive,", e, "by the ends"}' "out/more-$v.txt")"
+  done
+fi
 if [[ $1 == suites ]]; then
   unset L2V
   echo "== the suites, as committed"
