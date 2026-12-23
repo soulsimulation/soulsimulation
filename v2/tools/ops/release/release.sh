@@ -267,6 +267,7 @@ launcher_bundle() {
   } > "$to/files.json" || return 1
   echo "bundle: the launcher and its unit files, which this release does not lay (#9982)"
   entries "$to/files.json" | awk '{printf "  %-22s %s  %s bytes\n", $1, $2, $3}'
+  h=$(hash "$to/files.json") && echo "  files.json             $h, by which an install names all of them"
 }
 
 # launcher_stage <bundle> <release folder>: what the bundle carries, if its bytes are its list's and the program starts
