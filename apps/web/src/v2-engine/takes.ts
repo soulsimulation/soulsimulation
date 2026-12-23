@@ -240,9 +240,7 @@ export function positionAt(s: readonly WorldSample[], t: number): [number, numbe
   if (t <= s[0].at) return s[0].p;
   const last = s[s.length - 1];
   if (t >= last.at) return last.on?.(t) ?? last.p;
-  let i = 0;
-  while (s[i + 1].at <= t) i++;
-  const a = s[i], b = s[i + 1], f = (t - a.at) / (b.at - a.at);
+  const i = newestAt(s, t), a = s[i], b = s[i + 1], f = (t - a.at) / (b.at - a.at);
   // In a frame on a course the body goes where its frame goes until its next sample.
   if (a.on) return a.on(t) ?? a.p;
   // Into or out of a seat the body changes frame: it is never slid between the two (as the v2 page keeps a track a frame).
@@ -261,9 +259,7 @@ export function motionAt(s: readonly WorldSample[], t: number, heading: number, 
   if (sat !== undefined) return { speed: 0, heading: sat };
   const glides = glidesOf(moves);
   if (s.length < 2 || t < s[0].at || t >= s[s.length - 1].at) return { speed: 0, heading: carried ?? turnedAt(turns, t, lastHeading(s, s.length - 1, t, heading, glides)) };
-  let i = 0;
-  while (s[i + 1].at <= t) i++;
-  const a = s[i], b = s[i + 1];
+  const i = newestAt(s, t), a = s[i], b = s[i + 1];
   if (a.seat || b.seat) return { speed: 0, heading: lastHeading(s, i, t, heading, glides).heading };
   // P5d D1a: the world gliding a body onto or off a seat carries it; it does not walk, and its travel is no heading
   if (gliding(glides, t)) return { speed: 0, heading: carried ?? turnedAt(turns, t, lastHeading(s, i + 1, t, heading, glides)) };
@@ -419,6 +415,14 @@ function carryTurns(b: Pick<Body, 'entity' | 'samples' | 'heading' | 'turns' | '
     before = now;
   }
   return { begun, ended };
+}
+
+/** The newest sample at or before t (its index; -1 where there is none). Some 80 s of samples are kept of a body, and each tick of
+ *  a chunk asks this several times: found by halves, never by going through them. */
+function newestAt(samples: readonly WorldSample[], t: number): number {
+  let lo = 0, hi = samples.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (samples[mid].at <= t) lo = mid + 1; else hi = mid; }
+  return lo - 1;
 }
 
 /** The first sample at or after `at` (its index; the samples' count where there is none). */
@@ -867,16 +871,13 @@ export function onBeatAt(gestures: readonly BeatGesture[] | undefined, t: number
 /** #5979, #7796, #7821: 1 when the newest sample at or before t holds the body at a slot's point (a seat's, a bed's, a
  *  standing place's or a ride's), else 0. */
 function atSlotAt(s: readonly WorldSample[], t: number): number {
-  let x: WorldSample | undefined;
-  for (const y of s) { if (y.at > t) break; x = y; }
+  const x = s[newestAt(s, t)] as WorldSample | undefined;
   return x && (x.atSlot || x.seat) ? 1 : 0;
 }
 
 /** The seat of the newest sample at or before t (none before the first). */
 function seatAt(s: readonly WorldSample[], t: number): Seat | null {
-  let seat: Seat | null = null;
-  for (const x of s) { if (x.at > t) break; seat = x.seat ?? null; }
-  return seat;
+  return (s[newestAt(s, t)] as WorldSample | undefined)?.seat ?? null;
 }
 
 /** Drops samples equal to both neighbours (a body standing still), keeping the first and the last. */

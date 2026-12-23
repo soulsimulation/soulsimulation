@@ -37,7 +37,8 @@
 //! - **A way kept only because it is the last** (#9127) is no way out that a change leaves: with the whole-body room
 //!   check on, a floor's last flight stays offered though something stands on it ([`crate::links::last_way`]), so a
 //!   Soul already up there is not lost. A change that puts something there, or takes the other way, is judged with that
-//!   flight shut; one that leaves a flight as it was, kept already, is judged as before.
+//!   flight shut; one after which the way there has no more on it than before, by whichever flight, is judged as before.
+//!   So is a free place ([`Guard::stand_blocked`]): a floor with nobody on it may be shut off, one with a free place not.
 //! - **Seated, lying or held standing in a place** (#3280, #8000): a body in a slot is judged for what it uses, and
 //!   then for being shut in. One the world's seats hold ([`Who::rise`]) is judged by its own rise: the world's rule
 //!   itself ([`crate::slots::find_rise`]: the step off, the climb down its holds, the climb out), asked of each side's

@@ -266,7 +266,9 @@ export class RecordedCarry{
   const valid=crew&&crew.carryField!=='absent'&&crew.carryField!=='invalid'&&personNode&&this.isBody(personNode)&&active&&(this.sampledFrom.get(active)??active)===source&&Number.isSafeInteger(g.sinceUs)&&g.sinceUs<=time&&(g.untilUs===undefined||Number.isSafeInteger(g.untilUs)&&time<g.untilUs)&&members?.filter(m=>m.body===body).length===1&&g.holds.filter(h=>h.body===body).length===1&&this.record(g.load,time);
   const pair=hold.handsUm;
   const pose=this.pose(g.load,time),person=this.pose(body,time);
-  if(!valid||!pose||!person||[...pose.p,...pose.q,...person.p,...person.q].some(x=>!Number.isFinite(x))){this.breakDrawing(body,time);return null;}
+  // #6499: the hold of a crew that is gone is over, and says nothing of the body's other holds: an old one of a frame long since
+  // bolted broke the choice for the sheet it held, and its hands were off that for the last tenth of a second.
+  if(!valid||!pose||!person||[...pose.p,...pose.q,...person.p,...person.q].some(x=>!Number.isFinite(x))){if(crew)this.breakDrawing(body,time);return null;}
   if(historical)return{order:historical,source:'historical-boundary',chosenAt:firstAt};
   if(this.drawingGaps.some(gap=>gap.from<time&&time<gap.to))return null;
   let byBody=this.drawingOrders.get(first);if(!byBody)this.drawingOrders.set(first,byBody=new Map());
