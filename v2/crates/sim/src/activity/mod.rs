@@ -633,6 +633,15 @@ impl Activities {
             .collect()
     }
 
+    /// #7773: the crew `body` is still a member of though its claims were not taken back at a restart
+    /// ([`Activities::reclaim`]): the world has not let it go yet, or keeps it as its part's last holder.
+    pub fn unclaimed_in(&self, body: Id) -> Option<Id> {
+        self.unclaimed
+            .iter()
+            .find(|(_, out)| out.contains(&body))
+            .map(|(a, _)| *a)
+    }
+
     /// Why the world takes members out of `activity` ([`Activities::withdrawing`]).
     pub fn withdrawing_why(&self, activity: Id) -> &'static str {
         let withdrawn = |l: &Live| self.withdrawn.contains(&l.kind);

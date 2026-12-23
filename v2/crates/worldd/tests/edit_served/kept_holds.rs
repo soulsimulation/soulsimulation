@@ -7,6 +7,7 @@
 //! Most cases run on an assembly that is not a rack, a timber shade (a rail on two bents' posts), and on a rack bay.
 use super::*;
 use replica::activity::{F_KEPT, F_MEMBERS};
+use replica::world_model::show;
 use sim::activity::CLAIMS_NOT_RESTORED;
 
 /// Crew `.0`'s hold as the world's own log has it.
@@ -350,15 +351,6 @@ fn two_crews(tag: &str, shade: bool) {
     }
     let holder = s.holds[0].1.members[0].1;
     wrong.extend(sent_onto(&mut y, 6, holder, tag));
-    // Its own walk is answered as that of a holder whose claims came back.
-    let with = *s.holds[0].1.linked.first().expect("a holder");
-    let (a, went_a) = walks_off(&mut y, crews[0], with, tag);
-    let (b, went_b) = walks_off(&mut y, crews[1], holder, tag);
-    if (a.kind, &a.reason, went_a == 0) != (b.kind, &b.reason, went_b == 0) {
-        wrong.push(format!(
-            "a holder with claims: {a:?}, {went_a} um; one without: {b:?}, {went_b} um"
-        ));
-    }
     none_wrong(wrong, tag);
 }
 
@@ -616,4 +608,69 @@ fn i7773_a_hold_on_a_shades_bent_whose_claims_are_not_taken_back_is_released_by_
 #[test]
 fn i7773_a_hold_on_a_bays_frame_whose_claims_are_not_taken_back_is_released_by_name() {
     unclaimed("k7773-ur", false);
+}
+
+/// Two bents, each held by one Soul whose claims do not come back. Neither can walk off or begin another act: the
+/// refusal says why and what works, and both ways it names do. One lays its part down and leaves; the other is let go
+/// by the world once another Soul joins, and its part stays held.
+#[test]
+fn i7773_a_last_holder_with_no_claims_is_bound_until_it_lays_the_part_down_or_is_relieved() {
+    let tag = "k7773-lh";
+    let (mut y, ..) = supported(tag, true);
+    let crews = holders(&y, true);
+    let mut s = stop(&mut y, &crews);
+    for c in crews {
+        spoil(&y.w, &mut s, c);
+    }
+    start(&mut y, &s);
+    let mut wrong = compare(&y, &s, tag);
+    // Souls 2 and 4 hold bents 1 and 2.
+    let kind = pinned_activity(&y.w, "mars:carry_activity");
+    for (k, crew) in [(1, crews[0]), (3, crews[1])] {
+        let body = body_of(&y.w, y.w.souls[k]);
+        let part = hold(&y.w, crew).expect("held").part;
+        assert_eq!(hold(&y.w, crew).unwrap().linked, [body].into());
+        let (walk, went) = walks_off(&mut y, crew, body, tag);
+        let ground = y.w.ground;
+        let p = BTreeMap::from([(1, kind.clone())]);
+        let other = y.act(k, "activity:propose", ground, p, "another act");
+        for got in [walk, other] {
+            let ways = [
+                format!("part:unseat {} {}", show(crew), show(part)),
+                format!("activity:join {}", show(crew)),
+            ];
+            if got.reason != "in-a-crew" || ways.iter().any(|w| !got.detail.contains(w)) {
+                wrong.push(format!("Soul {} is not bound: {got:?}", k + 1));
+            }
+        }
+        if went != 0 {
+            wrong.push(format!("Soul {} went {went} um", k + 1));
+        }
+        assert_eq!(hold(&y.w, crew).expect("held").linked, [body].into());
+    }
+    // Relieved: Soul 3 joins crew 1, and the world lets Soul 2 go.
+    let from = logged(&y.w).len();
+    y.walk(&[(2, (-1_350, -1_500))], "beside the other post");
+    y.ok(2, "activity:join", crews[0], BTreeMap::new(), "relief joins");
+    pass(&y.w, Duration::from_secs(3));
+    let after = hold(&y.w, crews[0]).expect("the part is still held");
+    let relief = body_of(&y.w, y.w.souls[2]);
+    let by = left(&y.w, from, crews[0]);
+    println!("K7773 {tag}: relieved: {after:?}, let go by {by:?}");
+    if after.linked != [relief].into() || by != [(Actor::World, replica::effects::Cause::World)] {
+        wrong.push(format!("not relieved: {after:?} {by:?}"));
+    }
+    y.walk(&[(1, (2_500, -4_500))], "the relieved Soul walks off");
+    // Laid down: Soul 4 unseats bent 2 alone, then leaves.
+    let part = hold(&y.w, crews[1]).expect("held").part;
+    y.ok(3, "part:unseat", crews[1], Yard::part(part), "laid down");
+    pass(&y.w, Duration::from_secs(3));
+    let on = where_is(&y.w, part);
+    println!("K7773 {tag}: laid down at {on:?}");
+    if on.0 != Some(y.w.ground) {
+        wrong.push(format!("the part is not on the ground: {on:?}"));
+    }
+    y.leave(3, crews[1]);
+    y.walk(&[(3, (2_500, 4_500))], "the Soul that laid it down walks off");
+    none_wrong(wrong, tag);
 }

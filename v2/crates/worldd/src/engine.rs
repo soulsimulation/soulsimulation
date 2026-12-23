@@ -215,6 +215,24 @@ impl Verb {
             _ => return None,
         })
     }
+
+    /// Whether it is one of a crew's own steps, taken at the crew of a Soul bound to it ([`Engine::bound`]).
+    fn of_crew(self) -> bool {
+        matches!(
+            self,
+            Verb::Lift
+                | Verb::SetDown
+                | Verb::Take
+                | Verb::Unseat
+                | Verb::Put
+                | Verb::Raise
+                | Verb::Lower
+                | Verb::Turn
+                | Verb::Goal
+                | Verb::Join
+                | Verb::Start
+        )
+    }
 }
 
 /// An engine act as the clock thread takes it.
@@ -13050,6 +13068,55 @@ impl Engine {
         loaded.then_some(a)
     }
 
+    /// #7773: what an intent of `body` (`verb` at `target`) is refused while it holds a part or a load with no claims,
+    /// a restart having not given them back: nothing else would stop its walk or its hands, and the part would stand
+    /// held by nobody. The crew's own verbs at it, a decline, any `activity:leave` and speech are taken, as
+    /// [`Engine::bound`] takes them of a loaded carrier. The part's last holder cannot leave (B18), so the refusal names
+    /// what it can do: lay the part down, or be relieved by one who joins (the world lets it go then,
+    /// [`Engine::withdraw_members`]).
+    fn bound_unclaimed(
+        &self,
+        live: &Tree,
+        body: Id,
+        verb: &str,
+        target: Option<Id>,
+    ) -> Option<Refusal> {
+        let a = self.activities.unclaimed_in(body)?;
+        let load = crate::assembly::in_slot(live, a, sim::activity::carry::SLOT);
+        let held = load.or_else(|| self.opened_on(live, a))?;
+        match Verb::of(verb) {
+            Some(Verb::Leave | Verb::Decline) => return None,
+            Some(v) if target == Some(a) && v.of_crew() => return None,
+            _ => {}
+        }
+        let next = if load.is_some() {
+            format!(
+                "wait: the world sets it down, then lets {} go",
+                show(body)
+            )
+        } else {
+            format!(
+                "part:unseat {} {} (lays it down), then activity:leave {}; or another Soul's activity:join {}, and the \
+                 world lets {} go",
+                show(a),
+                show(held),
+                show(a),
+                show(a),
+                show(body)
+            )
+        };
+        Some(refusal(
+            "in-a-crew",
+            format!(
+                "{} holds {} with crew {}, and its hold on it did not come back whole at a restart: if it walked off or \
+                 used its hands, the part could be left held by nobody; try: {next}",
+                show(body),
+                show(held),
+                show(a)
+            ),
+        ))
+    }
+
     /// Bound while loaded (#5373, T3.2, Gene 28 Nov): what an intent of `body` (`verb` at `target`, `params`) is
     /// refused, if it is. While `body` carries a load with its crew, a walk that does not name that crew (walk
     /// parameter [`CREW_WALK`]) and any act that is not the crew's own are refused `in-a-crew`, try `leave`: the
@@ -13067,6 +13134,9 @@ impl Engine {
         target: Option<Id>,
         params: &BTreeMap<u64, Value>,
     ) -> Option<Refusal> {
+        if let Some(r) = self.bound_unclaimed(live, body, verb, target) {
+            return Some(r);
+        }
         let named = params.get(&CREW_WALK).and_then(|v| read_id(v).ok());
         // #5665: the world set the crew's load down (a restart), so a walk that still names the crew carries nothing:
         // it is refused, never walked as its Soul's own, whenever it comes.
@@ -13112,19 +13182,7 @@ impl Engine {
         };
         match Verb::of(verb) {
             Some(Verb::Leave | Verb::Decline) => return None,
-            Some(
-                Verb::Lift
-                | Verb::SetDown
-                | Verb::Take
-                | Verb::Unseat
-                | Verb::Put
-                | Verb::Raise
-                | Verb::Lower
-                | Verb::Turn
-                | Verb::Goal
-                | Verb::Join
-                | Verb::Start,
-            ) if target == Some(a) => return None,
+            Some(v) if target == Some(a) && v.of_crew() => return None,
             Some(_) => return Some(bound("only the crew's own steps are taken".into())),
             None => {}
         }
