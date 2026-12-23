@@ -516,12 +516,19 @@ named() { sed 's/#.*//; s/[[:space:]]//g; /^$/d' "$ETC/support-missing" 2> /dev/
 but() { awk 'NR == FNR { those[$1] = 1; next } NF && !($1 in those)' <(echo "$2") <(echo "$1"); }
 # support_ship <rel> [instance...]: every world's support (these worlds', when any is named) to the bucket where none lies
 # yet. It never stops a release: whether the templates may be replaced is supported()'s to say, by asking the bucket.
+# A copy there that does not fit or does not open is replaced and the old one kept: how many is said here, and which
+# and where goes to $ETC/support-replaced.txt, a line each, for good.
 support_ship() {
   local s=0 why out rel=$1 only=() w
   shift
   for w; do only+=(--world "$w"); done
   if why=$(no_support "$rel"); then echo "support: not shipped: $why"; return 0; fi
   out=$(support_ops "$rel" ${only[@]+"${only[@]}"} 2> /dev/null) || s=$?
+  why=$(grep '^replaced ' <<< "$out" || true)
+  if [ -n "$why" ]; then
+    (umask 077; sed "s/^/$(date -u +%Y-%m-%dT%H:%M:%SZ) /" <<< "$why" >> "$ETC/support-replaced.txt") || true
+    echo "support: $(wc -l <<< "$why" | tr -d ' ') in the bucket did not fit or did not open: replaced, the old copies kept (support-replaced.txt names them)"
+  fi
   if [ "$s" = 0 ]; then echo "support: shipped for every world that had none in the bucket"
   elif [ "$s" = 1 ] && [ -n "$(missing_of "$out")" ] && [ -z "$(but "$(missing_of "$out")" "$(named)")" ]; then
     echo "support: shipped for every world that had none in the bucket, but those named in support-missing"
@@ -574,7 +581,7 @@ supported() {
 # here; one that begins otherwise is `other`.
 reasons() {
   awk '{ n++; w = $0; sub(/^[^ ]* /, "", w)
-      if (match(w, /^(not in the bucket|there but does not fit|nothing left to ship)(:|$)/)) { w = substr(w, 1, RLENGTH); sub(/:$/, "", w) } else w = "other"
+      if (match(w, /^(not in the bucket|there but does not fit|nothing left to ship|could not be judged)(:|$)/)) { w = substr(w, 1, RLENGTH); sub(/:$/, "", w) } else w = "other"
       if (!(w in c)) order[++k] = w; c[w]++ }
     END { for (i = 1; i <= k; i++) { if (i > 1) t = t ", "; t = t c[order[i]] " " order[i] }
       s = "s"; if (n == 1) s = ""; printf "%d world%s (%s)", n, s, t }' <<< "$1"

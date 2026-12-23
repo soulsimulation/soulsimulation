@@ -1269,9 +1269,10 @@ while [ $# -gt 0 ]; do case $1 in --check) check=1 ;; --world) only="$only $2"; 
 m=0
 for w in \${only:-*}; do
   [ -n "$check$SHIP_FAILS" ] || [ "$w" = "$SHIP_FAILS_FOR" ] || [ -e "${bucket}/$w" ] || [ ! -f "$w/boot" ] || cp "$w/boot" "${bucket}/$w"
+  [ -n "$check" ] || [ "$w" != "$REPLACED" ] || echo "replaced $w: support, 12 bytes; the copy that lay there is kept at aside/support-ship/ab12/$w"
   if [ "$w" = "$UNREAD" ]; then echo "unread $w: $SOULS_BACKUP_URL"; m=3
     elif [ "$w" = "$GARBLED" ]; then echo "missing: $w"; [ $m = 3 ] || m=1
-    elif [ "$w" = "$ODD" ]; then echo "missing $w: $SOULS_BACKUP_URL"; [ $m = 3 ] || m=1
+    elif [ "$w" = "$ODD" ]; then echo "missing $w: \${ODD_WHY:-$SOULS_BACKUP_URL}"; [ $m = 3 ] || m=1
     elif [ ! -e "${bucket}/$w" ]; then
       if [ -f "$w/boot" ]; then echo "missing $w: ${ABSENT}"; else echo "missing $w: ${NOTHING}"; fi; [ $m = 3 ] || m=1
   else echo "fits $w: (made from eden-2026; asleep)"; fi
@@ -1382,6 +1383,14 @@ test('placement: a template is replaced only when every world has its support in
   const odd = p.place('run', { ODD: 'held-1' });
   assert.match(odd.stdout, /for 1 world \(1 other\), named/);
   quiet(odd);
+  assert.match(p.place('run', { ODD: 'held-1', ODD_WHY: 'could not be judged: its row: no lineage' }).stdout, /for 1 world \(1 could not be judged\), named/);
+  // A copy that was replaced: how many in the log, which and where for the operator only, and kept through later runs.
+  assert.ok(!existsSync(join(p.etc, 'support-replaced.txt')));
+  const mended = p.place('run', { ODD: 'held-1', REPLACED: 'awake-1' });
+  assert.match(mended.stdout, /^support: 1 in the bucket did not fit or did not open: replaced, the old copies kept \(support-replaced\.txt names them\)$/m);
+  quiet(mended);
+  assert.match(readFileSync(join(p.etc, 'support-replaced.txt'), 'utf8'), /^\d{4}-\d\d-\d\dT[\d:]+Z replaced awake-1: support, 12 bytes; the copy that lay there is kept at aside\/support-ship\/ab12\/awake-1\n$/);
+  assert.equal(statSync(join(p.etc, 'support-replaced.txt')).mode & 0o777, 0o600);
   // A line it cannot read may name a world: the bucket was not asked then, whatever else it says.
   const garbled = p.place('run', { GARBLED: 'held-1' });
   assert.match(garbled.stdout, /^warn: release\.placement-waits: the bucket could not be asked .* exited 1; 1 of its lines not understood\)/m);
