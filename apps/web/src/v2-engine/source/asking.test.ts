@@ -677,6 +677,22 @@ const waits = (r: Run, from: number, to = Infinity) => r.played.filter((p) => p.
 /** Each part once and in order, by the world's time. */
 const forward = (r: Run) => r.played.every((p, i) => !i || p.part.to === r.played[i - 1]!.part.to + PERIOD_US);
 
+test('#9710 a bad part met while the pointer\'s answer is on its way: the pages still take its baseline one by one', async () => {
+  // the read waits for the part, and must not then undo the random wait that the part set (#8808). These two come under a
+  // read that takes 0.6 s more
+  for (const v of [50, 62]) {
+    const asked: number[] = [];
+    for (let seed = 1; seed <= 60; seed++) {
+      const r = await watch({ seconds: 37, seed, slow: (t) => (t >= 20_000 ? 600 : 0), refuses: (x, copy) => x === v && copy === 1 }), p = r.parts.find((x) => x.v === v)!;
+      assert.ok(r.pointers.some((t) => t < p.at + 150 && t + 650 > p.at), 'a read of the pointer is on its way');
+      asked.push(r.reads.filter((x) => x.t > p.at && x.file.endsWith(`${p.gen.id}/baseline`)).at(-1)!.t - p.at);
+    }
+    const most = Math.max(...asked.map((t) => asked.filter((x) => x >= t && x < t + 250).length));
+    assert.ok(most <= 12, `part ${v}: ${most} of 60 pages ask within one 250 ms`);
+    assert.ok(Math.max(...asked) < 6000 && Math.max(...asked) - Math.min(...asked) > 3000, `part ${v}: from ${Math.min(...asked)} to ${Math.max(...asked)} ms`);
+  }
+});
+
 test('#9710 a pointer whose answer hangs keeps no part waiting', async () => {
   // one read of the pointer never answers: it is given up after 5 s, and ten parts are due meanwhile
   const from = 30_000, hang = await watch({ seconds: 80, slow: (t) => (t >= from && t < from + 1300 ? Infinity : 0) });

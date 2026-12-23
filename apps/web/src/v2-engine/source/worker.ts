@@ -818,6 +818,9 @@ async function run(stream: URL) {
       answered = Date.now();
       while (busy) await new Promise<void>((go) => { waiting = go; });
       reading = false;
+      // a part met on the way was refused, and the wait it set stands (#8808: a random one, so that a world's pages do not all
+      // take a new copy at once): the pointer is read again after it
+      if (wait > 0) { if (failed) post({ t: 'error', message: String((failed as Error)?.stack ?? failed) }); return; }
     }
     busy = true;
     refused = no;
