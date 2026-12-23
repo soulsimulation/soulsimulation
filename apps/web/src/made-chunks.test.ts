@@ -2,9 +2,11 @@
 // ownMadeChunk). The whole check, which a chunk from outside goes through (ownLiveChunk), is run here instead, over chunks of made-up
 // bodies and things that walk, turn, sit, ride, hold, reach, point, dance, speak and leave.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { recordedTakeChunkSchema } from '@souls/protocol';
 import { ownedLiveChunk, ownLiveChunk, ownMadeChunk } from './owned-live-chunks.ts';
+import { V2Bridge } from './v2-engine/bridge.ts';
 import { chunkOf, type Body, type Thing } from './v2-engine/takes.ts';
 
 const TICK = 50_000, NOW = 40_000;
@@ -45,6 +47,24 @@ test('a chunk made here is what the whole check lets through, all of it frozen, 
     for (const c of own.take.changes) written.add(c[2]);
   }
   for (const what of ['activity', 'speed', 'body', 'seatHeight', 'seatIn', 'seatMove', 'handHold', 'partner', 'handAt', 'gestureHand', 'prop', 'leaving']) assert.ok(written.has(what), `no chunk here has '${what}'`);
+});
+
+// fixtures/six-walkers.json: what the page's reader handed the bridge in twelve seconds of a throwaway Eden, cut to six of its walking
+// Souls and the ground they stand on, each with the page's clock. An integer JSON can't hold is written { "$n": "…" }.
+test('so is every chunk the bridge makes of a recorded stream', (t) => {
+  const messages = JSON.parse(readFileSync(new URL('./fixtures/six-walkers.json', import.meta.url), 'utf8'), (_, v) => (v && typeof v === 'object' && '$n' in v ? BigInt(v.$n) : v)) as [number, Parameters<V2Bridge['receive']>[0]][];
+  const bridge = new V2Bridge({ rulesVersion: 'x/1' }), seen = new Set<object>(); let at = 0, walked = 0; t.mock.method(performance, 'now', () => at);
+  for (const [when, message] of messages) {
+    at = when; bridge.receive(message);
+    for (const c of bridge.view.takes.chunks) {
+      if (seen.has(c)) continue; seen.add(c);
+      assert.equal(ownedLiveChunk(c), c, 'the bridge does not keep it as its own'); assert.equal(open(c), null);
+      const copy = structuredClone(c), checked = ownLiveChunk(copy);
+      assert.ok(recordedTakeChunkSchema.safeParse(copy).success && checked, `the check refuses the chunk from ${c.fromTick}`); assert.deepEqual(checked, copy);
+      for (const [, , what, value] of checked.take.changes) if (what === 'speed' && (value as number) > 0) walked++;
+    }
+  }
+  assert.ok(seen.size > 15 && walked > 50, `${seen.size} chunks, ${walked} times a body walked`);
 });
 
 test('what is somebody else’s is not frozen under them, and what they do to it later does not reach the chunk', () => {

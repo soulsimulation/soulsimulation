@@ -121,7 +121,7 @@ export function ownLiveChunk(raw:unknown):RecordedTakeChunk|null{
  *  records, so they are frozen where they stand and not copied, checked and copied again. What a change carries, a body's look
  *  and an event may be somebody else's (a gesture's own record goes on changing in the bridge): those are taken as every chunk's
  *  data is, as they are where frozen all the way down, else copied. A number that is none refuses the chunk, as ever. Its shape is
- *  not asked again for each chunk: made-chunks.test.ts puts chunks with everything chunkOf writes through the whole check.
+ *  not asked again for each chunk: made-chunks.test.ts puts chunks of made-up bodies and of a recorded stream through the whole check.
  *  A chunk from outside goes through ownLiveChunk. */
 export function ownMadeChunk(made:{fromTick:number;toTick:number;take:Record<string,unknown>}):RecordedTakeChunk|null{
  try{
