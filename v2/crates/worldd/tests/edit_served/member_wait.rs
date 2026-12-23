@@ -3429,6 +3429,76 @@ pub(super) fn turned_back(tag: &str, file: &str, hash: &str, part: &str, places:
     assert!(away >= Duration::from_secs(59), "{tag}: {away:?}");
 }
 
+/// #10138: once all but the last part `last` is in, a Soul who is no member stands at `at` (mm from the plan), half a metre
+/// beside where that part's carrier at the back must stand, and stays there. The build names it, and the part is given
+/// up: its crew's hands are free. With `leaves`, both carriers ask to leave as soon as it is named.
+fn beside_a_carriers_place(tag: &str, (file, hash): (&str, &str), last: &str, at: (i64, i64)) {
+    let kinds = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+    let plan = pinned(&kinds.join(file), hash);
+    let slots = plan.get("slots").unwrap().obj().unwrap();
+    let point = |(dx, dz): (i64, i64)| {
+        let (x, z) = (testworld::SITE_X, testworld::YARD_Z);
+        Vec3::new((x + dx) * 1000, 0, (z + dz) * 1000)
+    };
+    let mut b = building(
+        tag,
+        (file, slots),
+        |_| (),
+        None,
+        |w, _, opener, _| {
+            opener.walk_to(w.ground, point((at.0, at.1 + 8_000)));
+            assert_eq!(socket_end(&mut opener.s).kind, 1);
+        },
+    );
+    let (w, parent, site) = (&b.w, b.parent, b.site);
+    let last = number(slots, last);
+    let filled = || {
+        let live = served_copy(w).0;
+        let all = 1..=slots.len() as u64;
+        all.filter(|k| in_slot(live.tree(), site, *k).is_some())
+            .count()
+    };
+    let until = |what: &str, secs: u64, done: &mut dyn FnMut() -> bool| {
+        let from = world_tick(w);
+        while !done() {
+            let on = world_since(w, from);
+            let now = (filled(), worked_on(w, site), said_on(w, parent));
+            let feet = [0, 1, 2, 3, 4].map(|n| body_at(w, body_of(w, w.souls[n])));
+            assert!(
+                on < Duration::from_secs(secs),
+                "{tag}: {what}: {now:?} {feet:?}"
+            );
+            pass(w, Duration::from_millis(500));
+        }
+        let on = world_since(w, from);
+        eprintln!(
+            "{tag}: {what} after {on:?}, {} filled, {:?}",
+            filled(),
+            said_on(w, parent)
+        );
+    };
+    until("only the last part is missing", 300, &mut || {
+        filled() == slots.len() - 1 && in_slot(served_copy(w).0.tree(), site, last).is_none()
+    });
+    b.opener.walk_to(w.ground, point(at));
+    assert_eq!(socket_end(&mut b.opener.s).kind, 1);
+    let by = body_of(w, b.opener.soul);
+    let stands = body_at(w, by);
+    eprintln!("{tag}: it stands at {stands:?}");
+    assert!(flat(stands, point(at)) < 100_000, "{tag}: {stands:?}");
+    until("it is named", 60, &mut || {
+        said_on(w, parent).is_some_and(|s| s.words.contains(&replica::world_model::show(by)))
+    });
+    until("the part is given up", 60, &mut || {
+        worked_on(w, site).is_empty()
+    });
+}
+
+#[test]
+fn i10138_a_body_half_a_metre_beside_the_back_carriers_place_is_named_and_the_part_given_up() {
+    beside_a_carriers_place("beside-the-back", DECK, "sheet_1_2", (1_082, 1_167));
+}
+
 /// The places of `site` a crew works on now.
 fn worked_on(w: &Seeded, site: Id) -> Vec<u64> {
     let live = served_copy(w).0;
