@@ -172,7 +172,8 @@ gh workflow run release-v2.yml --ref main -f version=<v> -f sha=<full sha> -f dr
    must not be given to a new field), one retyped, an enum value gone, an int's range narrowed, a slot gone, renumbered
    or admitting less, a role gone, another owner. A world that would not
    build, would leave a pinned revision with no definition, or keeps no header is refused by name and nothing of it is
-   staged (`entries.<name>`). An entry only
+   staged (`entries.<name>`). A plan or stage that takes longer than `ENTRIES_WITHIN_S` (300 s; it reads the whole
+   world from its disk) is stopped and says `not upgraded`: the world deploys on its own entries. An entry only
    the world has is kept. An entry only the release has is added to every world (#4954), so a new Soul Action reaches
    it with the release, no reseed: `entries plan` lists each as `add <kind>`, and the world's next start defines its
    kinds in the world's history at its first tick (`kinds defined: ...`, each a `souls:kind` node naming the pin; the
@@ -260,9 +261,16 @@ gh workflow run rollback-v2.yml --ref main -f to=<good build> -f from=<live buil
 
 Each world goes back by `deploy rollback`: its pin must be `from` (`rollback.wrong-from` otherwise, changing nothing),
 the old build must read every schema the new one writes (`rollback.schema-unread`), then the pin goes back, the world
-restarts and the probe must be answered. `from` must be a build some staged release brought
+restarts and the probe must be answered. A switch back to a build that does not read the public stream format the
+new one writes is never refused for it: the rollback's output says `public view: down for a world whose stream the
+new build began …` (`worldd schemas` names the formats, #9486) and goes on. Such a world has no viewers until it runs a
+build that reads its stream ([world-restarting.md](runbook/world-restarting.md)). `from` must be a build some staged release brought
 (`rollback.from-unknown`), and `to` must be on the machine. Code rolls back; data never does. The gateway goes back by
 running `gateway-upgrade` with its old build ([gateway-upgrade.md](runbook/gateway-upgrade.md)).
+
+The entries the old build cannot read are put back on the way, from the world's `entries.before` or the old release's
+library, within 300 s; what is put back, what is held and why is in the rollback's output, and none of it stops the
+rollback ([deploy-and-roll-back.md](runbook/deploy-and-roll-back.md)).
 
 A fork that has taken the release's added kinds (#6802) does not start on a build from before #6802: once the new
 build has written a record (the first tick's definitions are one), the deploy keeps the release's entries, and an

@@ -80,10 +80,14 @@ use replica::ids::sha256;
 use replica::rules::json::{self, Value as Json};
 use replica::world_model::plain;
 
-use supervisor::deploy::{Canary, ENTRIES_BEFORE, ENTRIES_NEXT, Probe, Rehearsal, rehearse};
+use supervisor::deploy::{
+    Canary, ENTRIES_BEFORE, ENTRIES_NEXT, Probe, Rehearsal, rehearse, settle_entries,
+};
 
 use crate::held_entries::{Things, open, reads};
 use crate::serve;
+
+mod back;
 
 type R<T> = Result<T, String>;
 
@@ -727,26 +731,27 @@ fn sync_all(at: &Path) -> R<()> {
 /// each other whatever account or temporary folder each has. The file stays.
 const TAKE_LOCK: &str = "entries.take.lock";
 
-/// Two folders of one file system change places in one step (Linux and macOS): at every moment each name holds one of
-/// them, whole. A file system that cannot is refused by name.
+/// `supervisor::deploy::exchange`, a file system that has none refused by name.
 fn exchange(a: &Path, b: &Path) -> R<()> {
-    use rustix::fs::{CWD, RenameFlags, renameat_with};
-    use rustix::io::Errno;
-    renameat_with(CWD, a, CWD, b, RenameFlags::EXCHANGE).map_err(|e| match e {
-        Errno::INVAL | Errno::NOSYS | Errno::NOTSUP => format!(
-            "entries.no-exchange: this disk cannot swap two folders in one step ({e}); nothing was moved"
-        ),
-        e => format!("{}: {e}", a.display()),
+    use supervisor::deploy::no_exchange;
+    supervisor::deploy::exchange(a, b).map_err(|e| {
+        if no_exchange(&e) {
+            format!(
+                "entries.no-exchange: this disk cannot swap two folders in one step ({e}); nothing was moved"
+            )
+        } else {
+            format!("{}: {e}", a.display())
+        }
     })
 }
 
-/// Puts the staged entries in place of the world's, which are kept as [`ENTRIES_BEFORE`]. The deploy's
-/// `supervisor::deploy::swap_entries` renames twice, and a kill between its two leaves a world with no `entries/`; here
-/// the old ones are copied to [`ENTRIES_BEFORE`] first, and then the two folders change places in one step
+/// Puts the staged entries in place of the world's, which are kept as [`ENTRIES_BEFORE`]. Unlike the
+/// deploy's `supervisor::deploy::swap_entries`, the old ones are copied to [`ENTRIES_BEFORE`] first, so a run again after
+/// a kill, which stages anew, never drops the only copy of them; then the two folders change places in one step
 /// ([`exchange`]), so `entries/` is the old set or the new, whole, at every moment. One that fails leaves both as they
 /// were: an earlier [`ENTRIES_BEFORE`] is itself exchanged for the copy, and back. `at` is told each step done (the
 /// tests look at what a kill there would leave).
-fn put_in_place(dir: &Path, at: &mut dyn FnMut(&str)) -> R<()> {
+pub(crate) fn put_in_place(dir: &Path, at: &mut dyn FnMut(&str)) -> R<()> {
     let (live, next, before) = (
         dir.join("entries"),
         dir.join(ENTRIES_NEXT),
@@ -945,6 +950,12 @@ fn take(dir: &Path, world: &str, kinds: &Path, within: Option<u64>) -> i32 {
 pub fn run(args: &[String]) -> i32 {
     let usage = "usage: worldd entries plan|stage|take --dir <world folder> --kinds <a folder of entries> \
                  [--start-within-s <n>, take's bound on the copy's start, 120]";
+    // A world going back to an older build (#9512).
+    match args.get(2).map(String::as_str) {
+        Some("back") => return back::run(args),
+        Some("unread") => return back::unread(args),
+        _ => {}
+    }
     let within = arg(args, "--start-within-s").map(|s| s.parse::<u64>());
     let (
         Some(act @ ("plan" | "stage" | "take")),
@@ -983,7 +994,20 @@ fn plan_or_stage(
     installed: &mut Vec<PathBuf>,
 ) -> i32 {
     // A stage replaces what an earlier one left: only this release's entries go with this release's deploy.
+    // After a deploy killed as it swapped the entries, that may be the world's own set: it gets its name first (#9483).
     if act != "plan" {
+        match settle_entries(dir) {
+            Ok(Some(s)) if s.forward => println!(
+                "entries: {world}: an earlier deploy was killed as it swapped them: the release's are in; the world's \
+                 own kept in {ENTRIES_BEFORE}"
+            ),
+            Ok(_) => {}
+            Err(why) => {
+                let (name, why) = why.split_once(": ").unwrap_or((&why, ""));
+                println!("refused: {name}: {world}: {why}");
+                return 3;
+            }
+        }
         let _ = std::fs::remove_dir_all(dir.join(ENTRIES_NEXT));
     }
     let p = match plan(dir, kinds) {

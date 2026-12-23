@@ -808,6 +808,110 @@ fn seeded(d: &Path) -> (PathBuf, Id, Id, Id) {
     (dir, body, root, ground)
 }
 
+/// #8398: a start writes its files at the same time, and one it cannot write still stops it, named with its reason: with
+/// several, always the first in the start's own order. A folder standing where a file's temporary copy goes refuses
+/// that write alone (`history/live` says so as `history-live-export`). With nothing in the way the same world then
+/// starts.
+#[test]
+fn i8398_a_file_a_start_cannot_write_stops_it_by_name() {
+    let d = scratch("i8398");
+    let (dir, ..) = seeded(&d);
+    let socket = d.join("s");
+    std::fs::create_dir_all(dir.join("history")).expect("its folder");
+    let files = [
+        "kind-bindings.json",
+        "world.kinds",
+        "activities.json",
+        "no-reach.json",
+        "slides.json",
+        "place-classes.json",
+        "history/live",
+    ];
+    // Each file alone, then each with every one after it.
+    for (k, first) in files.iter().enumerate() {
+        for blocked in [&files[k..=k], &files[k..]] {
+            for f in blocked {
+                std::fs::create_dir(dir.join(format!("{f}.tmp"))).expect("in the way");
+            }
+            let w = serve(&dir, &socket);
+            let said = w.line("worldd serve: ");
+            assert!(
+                said.contains(&first.replace('/', "-")),
+                "{blocked:?}: {said}"
+            );
+            assert!(
+                first_line(&w.lines, &w.early, "listening", Duration::from_secs(60)).is_none(),
+                "{blocked:?}: it listened"
+            );
+            for f in blocked {
+                std::fs::remove_dir(dir.join(format!("{f}.tmp"))).expect("out of the way");
+            }
+        }
+    }
+    serve(&dir, &socket).line("listening");
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #8398: a world that listens has replaced the `health.json` of the run before it, whose words (a public stream that
+/// serves) may not be true of this one. The new file's write is held here: the world does not listen until it is let go.
+// A real process on the real clock.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn i8398_a_world_listens_only_once_health_json_is_its_own() {
+    use std::os::unix::ffi::OsStrExt;
+    let d = scratch("i8398-health");
+    let (dir, ..) = seeded(&d);
+    let socket = d.join("s");
+    let health = dir.join("health.json");
+    std::fs::write(&health, "the run before's").expect("health.json");
+    // A pipe where the new file is written first: its writer waits there until someone reads.
+    let tmp = dir.join("health.json.tmp");
+    let name = std::ffi::CString::new(tmp.as_os_str().as_bytes()).expect("a path");
+    // SAFETY: `name` is a path ending in NUL that lives through the call.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0, "a pipe");
+    let w = serve(&dir, &socket);
+    w.line("worldd: started at tick");
+    // Less than the start waits for a write that never returns.
+    assert!(
+        first_line(&w.lines, &w.early, "listening", Duration::from_secs(2)).is_none(),
+        "it listened with the run before's health.json"
+    );
+    let said = std::fs::read_to_string(&tmp).expect("this run's");
+    assert!(said.contains("\"at_unix_ms\":"), "{said}");
+    w.line("listening");
+    assert_ne!(
+        std::fs::symlink_metadata(&health)
+            .expect("health.json")
+            .len(),
+        "the run before's".len() as u64
+    );
+    w.kill();
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #8398: a `health.json` whose write never returns, here a pipe nobody reads, keeps no world from listening: it says
+/// the file is late, and listens.
+// A real process on the real clock.
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn i8398_a_health_json_that_never_gets_written_does_not_stop_a_start() {
+    use std::os::unix::ffi::OsStrExt;
+    let d = scratch("i8398-stuck-health");
+    let (dir, ..) = seeded(&d);
+    let socket = d.join("s");
+    let tmp = dir.join("health.json.tmp");
+    let name = std::ffi::CString::new(tmp.as_os_str().as_bytes()).expect("a path");
+    // SAFETY: `name` is a path ending in NUL that lives through the call.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0, "a pipe");
+    let w = serve(&dir, &socket);
+    w.line("worldd: health.json is late: ");
+    w.line("listening");
+    std::os::unix::net::UnixStream::connect(&socket).expect("it takes a connection");
+    assert!(!dir.join("health.json").exists(), "still not written");
+    w.kill();
+    let _ = std::fs::remove_dir_all(&d);
+}
+
 /// Follow the actual public pointer and validate its immutable files with the supported native reader.
 fn served_stream(dir: &Path) -> (u64, BTreeMap<PathBuf, Vec<u8>>) {
     use replica::effects::Header;
@@ -1880,6 +1984,58 @@ fn panic_on_the_shipping_path_ends_the_process(tag: &str, hook: &str, claimed: b
     println!("{ended}; {status}");
     assert_eq!(ended, format!("worldd serve: shipping-panicked: {hook}"));
     assert_eq!(status.code(), Some(1));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// A panic on the clock thread that nothing catches ends the process at once by a name of its own, `clock-panicked`,
+/// exit 88, the panic's words its last line; before, the world answered nobody until the watchdog's 15 s for a slow
+/// tick were over (`tick-stalled`, exit 86). The next start reads the same log and ticks on from it.
+#[cfg(debug_assertions)]
+#[allow(clippy::disallowed_methods)]
+#[test]
+fn a_panic_on_the_clock_ends_the_process_at_once_and_the_next_start_ticks_on() {
+    let d = scratch("clock-panic");
+    let (dir, ..) = seeded(&d);
+    let once = d.join("once");
+    let env = [("WORLDD_TEST_PANIC_CLOCK", once.to_str().expect("a path"))];
+    let mut ticks = Vec::new();
+    for start in ["first", "second"] {
+        let mut w = serve_env(&dir, &d.join(start), &[], &env);
+        w.line("listening");
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(
+            w.child.try_wait().expect("its state").is_none(),
+            "{start}: it serves"
+        );
+        let from = Instant::now();
+        std::fs::write(&once, "").expect("the panic is asked for");
+        let status = w.child.wait().expect("it ends");
+        let took = from.elapsed();
+        println!(
+            "{start}: {status}, {} ms after the panic was asked for",
+            took.as_millis()
+        );
+        let said = w.line("worldd: clock-panicked: after tick ");
+        println!("{start}: {said}");
+        assert_eq!(status.code(), Some(88), "{said}");
+        assert!(
+            took < Duration::from_secs(5),
+            "{start}: {took:?}, no slow tick's 15 s"
+        );
+        assert!(said.contains(": WORLDD_TEST_PANIC_CLOCK at "), "{said}");
+        while w.lines.recv().is_ok() {}
+        let all = w.all.lock().expect("its lines").clone();
+        // The two streams race: its last line on stderr.
+        let last = all.iter().rfind(|l| !l.starts_with("watchdog: "));
+        assert_eq!(last, Some(&said), "{all:?}");
+        let tick = said
+            .split(' ')
+            .nth(4)
+            .and_then(|n| n.trim_end_matches(':').parse().ok());
+        ticks.push(tick.unwrap_or_else(|| panic!("a tick: {said}")));
+    }
+    let [first, second]: [i64; 2] = ticks.try_into().expect("two starts");
+    assert!(second > first, "it ticked on: {first}, then {second}");
     let _ = std::fs::remove_dir_all(&d);
 }
 

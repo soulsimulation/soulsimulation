@@ -12,6 +12,7 @@ mod held_entries;
 // A disk that stops answering, on a test box only: built with `log-stall`.
 #[cfg(feature = "log-stall")]
 mod log_stall;
+mod missing_entries;
 mod serve;
 mod sleep;
 mod stopped;
@@ -63,6 +64,11 @@ fn main() {
         Some("schemas") => {
             let h = replica::effects::schema_hash();
             println!("reads {h}\nwrites {h}");
+            // #9486: the public stream's baseline formats, which a rollback says aloud and never refuses on.
+            use replica::stream::public::{FORMAT, PACKED_FORMAT, PLAIN_FORMAT};
+            println!(
+                "stream-reads {PLAIN_FORMAT} {PACKED_FORMAT} {FORMAT}\nstream-writes {FORMAT}"
+            );
         }
         _ => std::process::exit(watchdog::run(&args)),
     }

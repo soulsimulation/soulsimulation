@@ -32,11 +32,11 @@ use crate::views::names::{self, PublicNames};
 use replica::apply::Replica;
 use replica::effects::Part;
 use replica::effects::{Actor, Refusal};
-use replica::encode::{Value, decode, encode};
+use replica::encode::{Name, Value, decode, encode};
 use replica::ids::{Hash, Id, Scope, Version};
 use replica::sync::{self, Records, Served, Source, wire};
 use replica::tree::Tree;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::sync::mpsc::{Sender, channel};
 use std::thread;
@@ -138,7 +138,8 @@ pub(crate) fn start(
                     };
                     let asker = ask.remove(&wire::ACTOR).and_then(|k| actor_of_key(&k));
                     // Parts are applied only SEAL_EVERY after the last seal, so this seals at most that often.
-                    if unsealed && ask.contains_key(&wire::IDS) {
+                    if unsealed && (ask.contains_key(&wire::IDS) || ask.contains_key(&wire::BODIES))
+                    {
                         match copy.seal() {
                             Ok(sealed) => {
                                 kept.keep(&sealed);
@@ -172,7 +173,7 @@ pub(crate) fn start(
                     let version = copy.version();
                     let tree = copy.tree();
                     // Made when the copy was just sealed (a hashes request), and kept for the records asked after it.
-                    if ask.contains_key(&wire::IDS) {
+                    if ask.contains_key(&wire::IDS) || ask.contains_key(&wire::BODIES) {
                         let served = Served {
                             tree,
                             records: &kept,
@@ -195,7 +196,11 @@ pub(crate) fn start(
                         redaction: withhold.redaction(asker),
                         asker,
                     };
-                    let mut a = sync::answer(&mut src, &[place], &ask, now);
+                    let mut a = if ask.contains_key(&wire::BODIES) {
+                        bodies(&mut src, now)
+                    } else {
+                        sync::answer(&mut src, &[place], &ask, now)
+                    };
                     if matches!(a.get(&wire::REFUSED), Some(Value::Text(t)) if t.as_str() == "sync-unknown-hash")
                     {
                         measures::SYNCS.unknown_hash();
@@ -221,6 +226,36 @@ struct Withheld<'a> {
     withhold: &'a Withhold,
     redaction: Option<&'a Redaction>,
     asker: Option<Actor>,
+}
+
+/// #9509: the answer to [`wire::BODIES`] at version `now`: the asking Soul's bodies, found by the tree's index of links,
+/// each as the asker may read it. Which of them proves anything is the gateway's to judge. A creator, or a question
+/// with no actor, has none.
+fn bodies(src: &mut Withheld, now: Value) -> BTreeMap<u64, Value> {
+    let tree = src.served.tree;
+    let ids: BTreeSet<Id> = match src.asker {
+        Some(Actor::Soul(soul)) => (tree.links_at(soul).iter())
+            .filter(|e| replica::world_model::plain(tree.ty(e).as_str()) == "souls:body-of")
+            .map(|e| e.other)
+            .collect(),
+        _ => BTreeSet::new(),
+    };
+    let ids: Vec<Id> = ids.into_iter().collect();
+    let read = src.hashes(&ids).and_then(|hs| {
+        let hs: Vec<_> = hs.into_iter().flatten().map(Hash::to_bytes).collect();
+        src.records(&hs)
+    });
+    match read {
+        Ok(records) => {
+            let given = records.into_iter().filter(|r| !r.is_empty());
+            let given = given.map(Value::Bytes).collect();
+            BTreeMap::from([(1, now), (wire::BODIES, Value::Array(given))])
+        }
+        Err(e) => {
+            let name = Name::new(e.name).unwrap_or_else(|| unreachable!("a refusal's name"));
+            BTreeMap::from([(wire::REFUSED, Value::Text(name))])
+        }
+    }
 }
 
 impl Source for Withheld<'_> {
@@ -851,6 +886,205 @@ mod tests {
             assert_eq!(copy.roots(), before.roots());
             assert_eq!(copy.reach().unwrap(), before.reach().unwrap());
         }
+    }
+
+    /// #9509: a Soul's bodies, asked for by its links, are the records a whole copy of the world has that tie a body to
+    /// it, which is how they were found before: one body, two, one given to another Soul, one inside a closed building,
+    /// one gone, and none. Nobody else is answered with them, and no more is read of a world of 17,000 things, which was
+    /// past the 16,384 records a gateway read before it gave up.
+    #[test]
+    fn i9509_a_souls_bodies_are_those_a_whole_copy_of_the_world_names() {
+        use replica::effects::{Body, Cause, Change, ChangeRec, Effect, Envelope, Part, Rest};
+        use replica::world_model::{Audience, End};
+        let soul = |n| Id::new(Scope([9; 16]), n).unwrap();
+        // The things the world is made with, and copies of one of them added to it.
+        let read = |things: usize, copies: u64| {
+            let generated = testworld::generate(1, things).expect("the synthetic world");
+            let mut im = import_eden::load(&generated.text).expect("the imported world");
+            let root = im.tree.node(im.tree.root()).unwrap().id();
+            let header = import_eden::header(root, &im.rules).unwrap();
+            let building = im.nodes["building"];
+            let b = im.tree.handle(building).unwrap();
+            let ground = im.tree.node(b).unwrap().parent().unwrap();
+            let kind = plain(im.tree.node(b).unwrap().kind().as_str()).to_owned();
+            let named = |h| im.tree.node(h).unwrap().id();
+            let floor = named(im.tree.children(b).unwrap()[0]);
+            let ground = im.tree.handle(ground).unwrap();
+            let mut beside = (im.tree.children(ground).unwrap().iter())
+                .filter(|h| im.tree.children(**h).is_none_or(<[_]>::is_empty))
+                .map(|h| named(*h))
+                .filter(|id| *id != building);
+            let [one, two] = [(); 2].map(|()| beside.next().expect("a thing in the open"));
+            let mut kept = Records::default();
+            kept.keep(&im.tree.seal().unwrap());
+            let rule =
+                parse(r#"{"closed": {"audience": {"rule": "creator"}, "fields": []}}"#).unwrap();
+            let mut w = Withhold::new(Closed::of(&[(kind, rule)]));
+            let id = |n: u64| Id::new(root.scope(), 9_509_000 + n).unwrap();
+            let tie = |n, body, to| Change::Link {
+                link: id(n),
+                ty: Name::new("souls:body-of").unwrap(),
+                ends: [body, to],
+                owner: End::First,
+                audience: Audience::Everyone,
+            };
+            let untie = |n| Change::Unlink { link: id(n) };
+            let like = im.tree.node(im.tree.handle(one).unwrap()).unwrap();
+            let at = like.place().unwrap();
+            let pose = replica::pose::Pose {
+                frame: replica::pose::Frame {
+                    node: like.parent().unwrap(),
+                    slot: like.slot(),
+                },
+                position: at.position,
+                orientation: at.orientation,
+                support: at.support,
+            };
+            let more = (0..copies).map(|n| Change::Create {
+                node: Id::new(root.scope(), 9_500_000 + n).unwrap(),
+                kind: like.kind().clone(),
+                pose,
+                audience: like.audience(),
+                fields: like.fields().clone(),
+            });
+            let more = more.collect();
+            // Each step's changes at a node, and the bodies the first Soul and the second then have.
+            let steps = [
+                (pose.frame.node, more, vec![], vec![]),
+                (one, vec![tie(1, one, soul(1))], vec![one], vec![]),
+                (two, vec![tie(2, two, soul(1))], vec![one, two], vec![]),
+                (
+                    one,
+                    vec![untie(1), tie(3, one, soul(2))],
+                    vec![two],
+                    vec![one],
+                ),
+                // Inside a closed building a body is still its own Soul's to read (#7375); that of two is its first's.
+                (
+                    floor,
+                    vec![tie(4, floor, soul(2))],
+                    vec![two],
+                    vec![one, floor],
+                ),
+                (
+                    floor,
+                    vec![untie(4), tie(5, floor, soul(1)), tie(6, floor, soul(2))],
+                    vec![two, floor],
+                    vec![one],
+                ),
+                (
+                    two,
+                    vec![Change::Remove { node: two }],
+                    vec![floor],
+                    vec![one],
+                ),
+                (one, vec![untie(3)], vec![floor], vec![]),
+            ];
+            let mut cost = Vec::new();
+            for (version, (node, changes, first, second)) in (1..).zip(steps) {
+                let mut changes = changes.into_iter().peekable();
+                while changes.peek().is_some() {
+                    let changes = (changes.by_ref().take(200))
+                        .map(|change| ChangeRec {
+                            change,
+                            rest: Rest::new(),
+                        })
+                        .collect();
+                    let effect = Effect {
+                        envelope: Envelope {
+                            sequence: im.tree.next(),
+                            at: 0,
+                            cause: Cause::World,
+                            actor: Actor::World,
+                            audience: Audience::Everyone,
+                            node,
+                        },
+                        body: Body::Changes(changes),
+                        events: None,
+                        rest: Rest::new(),
+                    };
+                    let part = Part::of_effects(header.hash().to_bytes(), vec![effect]).unwrap();
+                    im.tree.apply(&header, &part).expect("applied");
+                    kept.keep(&im.tree.seal().expect("sealed"));
+                }
+                let mut ask = |asker| {
+                    let served = Served {
+                        tree: &im.tree,
+                        records: &kept,
+                    };
+                    let mut read = |h: &[u8]| Some(kept_record(&kept, &im.tree, h));
+                    w.prepare(&im.tree, version, asker, &mut read);
+                    let mut src = Withheld {
+                        served,
+                        withhold: &w,
+                        redaction: w.redaction(asker),
+                        asker,
+                    };
+                    let was = im.tree.reads();
+                    let mut got = bodies(&mut src, Value::Uint(version));
+                    let now = im.tree.reads();
+                    assert_eq!(got.remove(&1), Some(Value::Uint(version)));
+                    let Some(Value::Array(records)) = got.remove(&wire::BODIES) else {
+                        panic!("the bodies: {got:?}")
+                    };
+                    (records, (now.0 - was.0, now.1 - was.1))
+                };
+                let creator = Actor::Creator(soul(1));
+                for nobody in [None, Some(creator), Some(Actor::Soul(soul(3)))] {
+                    assert_eq!(ask(nobody).0, [], "none of theirs");
+                }
+                let (a, reads) = ask(Some(Actor::Soul(soul(1))));
+                let (b, _) = ask(Some(Actor::Soul(soul(2))));
+                cost.push(reads);
+                for (n, got, has) in [(1, a, first), (2, b, second)] {
+                    let body = |r: &[u8]| {
+                        let Value::Map(m) = decode(r).unwrap().value else {
+                            return None;
+                        };
+                        let links = match m.get(&9) {
+                            Some(Value::Array(l)) => l.clone(),
+                            _ => Vec::new(),
+                        };
+                        let to = soul(n).to_value();
+                        let ties = |l: &Value| {
+                            let Value::Array(pair) = l else { return false };
+                            encode(&pair[1]).is_ok_and(|l| {
+                                let to = encode(&to).unwrap();
+                                l.windows(to.len()).any(|x| x == to)
+                            })
+                        };
+                        links.iter().any(ties).then(|| m[&1].clone())
+                    };
+                    let mut got: Vec<(Value, Vec<u8>)> = (got.into_iter())
+                        .map(|r| match r {
+                            Value::Bytes(r) => (body(&r).expect("a body of its own"), r),
+                            r => panic!("not a record: {r:?}"),
+                        })
+                        .collect();
+                    got.sort_by_key(|(id, _)| encode(id).unwrap());
+                    // A whole copy of the larger world is no part of the case: it is too much to take at each step.
+                    if copies == 0 {
+                        let whole = sync_as(&im.tree, &kept, &mut w, Some(Actor::Soul(soul(n))));
+                        let mut named: Vec<(Value, Vec<u8>)> = (whole.reach().unwrap().iter())
+                            .filter_map(|h| whole.record(h))
+                            .filter_map(|r| Some((body(r)?, r.to_vec())))
+                            .collect();
+                        named.sort_by_key(|(id, _)| encode(id).unwrap());
+                        assert_eq!(got, named, "step {version}, Soul {n}: as a whole copy says");
+                    }
+                    let mut has: Vec<Value> = has.iter().map(|b| b.to_value()).collect();
+                    has.sort_by_key(|id| encode(id).unwrap());
+                    let ids: Vec<Value> = got.into_iter().map(|(id, _)| id).collect();
+                    assert_eq!(ids, has, "step {version}, Soul {n}");
+                }
+            }
+            cost
+        };
+        assert_eq!(
+            read(20, 0),
+            read(10_000, 7000),
+            "no more is read in a larger world"
+        );
     }
 
     fn kept_record(kept: &Records, tree: &Tree, h: &[u8]) -> Vec<u8> {
