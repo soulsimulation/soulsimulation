@@ -469,6 +469,13 @@ impl Store {
             was
         })
     }
+    /// #9515: the capture is behind: words said to this recipient may still be on their way. Its inbox does not say that
+    /// it is complete until everything is heard again.
+    pub fn behind(&mut self, grant: &str) {
+        if let Some(e) = self.entries.get_mut(grant) {
+            e.heard_at = 0;
+        }
+    }
     /// #9515: the capture has every word said to this recipient until now. Whether its inbox is complete only from now
     /// on: once a lost word would no longer be kept either, from when the capture has heard everything. The file is
     /// left to the kept-words writer ([`Store::waits_for_writer`]).
@@ -730,6 +737,11 @@ mod tests {
         assert!(!s.heard("a", 3_000).unwrap(), "no news");
         assert_eq!(coverage(&mut s, 3_000), (true, 2_000));
         assert_eq!(coverage(&mut s, 3_000 + HEARING), (false, 2_000));
+        // Behind for a while, and caught up: nothing was lost.
+        s.behind("a");
+        assert_eq!(coverage(&mut s, 3_000), (false, 2_000));
+        assert!(!s.heard("a", 3_500).unwrap());
+        assert_eq!(coverage(&mut s, 3_500), (true, 2_000));
         // A word may be lost: said for a day, though everything is heard again.
         assert!(s.gap("a", 4_000));
         assert!(!s.gap("a", 5_000));
