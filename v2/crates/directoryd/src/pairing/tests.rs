@@ -3742,6 +3742,103 @@ fn a_failed_store_is_never_the_askers_fault() {
     assert_eq!(p.creator_by_token("token"), Err("store"));
 }
 
+/// #9892: a fault of the directory's store while a client waits ends no wait. It is answered as pending, with its name,
+/// at whatever point it comes, and once it is over the client has its token.
+#[test]
+fn a_waiting_client_outlasts_a_fault_of_the_store() {
+    use crate::accounts::serve::App;
+    use serde_json::{Value, json};
+    let (pairing, _) = store();
+    let app = App {
+        store: crate::accounts::store::Store::open(std::path::Path::new(":memory:")).unwrap(),
+        verifier: None,
+        test_sign_in: true,
+        view_key: None,
+        origin: None,
+        mailbox_key: None,
+        pairing: Some(pairing),
+        log: Mutex::new(Box::new(std::io::sink())),
+        worlds: None,
+    };
+    let p = app.pairing.as_ref().unwrap();
+    let post = |path: &str, body: Value| -> Value {
+        let body = body.to_string();
+        let got = route::route(&app, "POST", path, None, body.as_bytes(), None);
+        let (status, _, text, _) = got.expect("a pairing path");
+        json!([status, serde_json::from_str::<Value>(&text).unwrap()])
+    };
+    let without = |table: &str, then: &dyn Fn() -> Value| {
+        let rename = |a: &str, b: &str| {
+            let sql = format!("ALTER TABLE {a} RENAME TO {b}");
+            p.db.lock().unwrap().execute_batch(&sql).unwrap();
+        };
+        rename(table, "away");
+        let got = then();
+        rename("away", table);
+        got
+    };
+    let start = crate::accounts::serve::now();
+    let (secret, code) = ask(p, "phone", None, false, start);
+    let asked = std::cell::Cell::new(start);
+    let poll = || {
+        // Each question comes after its interval, as a client's does.
+        asked.set(asked.get() + 10 * INTERVAL);
+        match p.poll(&secret, asked.get()) {
+            Poll::Token { token, .. } => json!({"token": token}),
+            other => json!(format!("{other:?}")),
+        }
+    };
+    // What a client is told while each table it needs is away, by how far its request is.
+    let mut told = vec![("waiting", without("pair_requests_v1", &poll))];
+    assert_eq!(poll(), json!("Pending"));
+    p.approve("acct_owner", &code, asked.get())
+        .expect("approved");
+    told.push(("approved", without("pair_requests_v1", &poll)));
+    told.push(("its world", without("pair_request_worlds_v1", &poll)));
+    told.push(("its token", without("pair_handed_v1", &poll)));
+    let first = poll();
+    let token = first["token"].as_str().expect("a token after the faults");
+    told.push(("handed over", without("pair_handed_v1", &poll)));
+    assert_eq!(poll(), first, "handed again after the fault");
+    assert_eq!(p.token_owner(token).expect("it holds").0, "acct_owner");
+
+    // As a client hears it, and the account's sign-in (`login --wait`).
+    let pending = json!([200, {"pending": "authorization_pending", "fault": "store"}]);
+    let again = || post("/v1/pair/poll", json!({"secret": secret}));
+    let heard = without("pair_requests_v1", &again);
+    let key = || crate::accounts::b64url(&random::<32>());
+    let poll_secret = key();
+    let login = post(
+        "/v1/agent/account/login",
+        json!({"agentLabel": "test agent", "pollSecret": poll_secret, "idempotencyKey": key(),
+               "device": {"id": format!("dev_{}", "a".repeat(32)), "name": "phone"}}),
+    );
+    let id = login[1]["request"]["id"].as_str().expect("a request");
+    let wait = || {
+        post(
+            "/v1/agent/account/requests/poll",
+            json!({"requestId": id, "pollSecret": poll_secret}),
+        )
+    };
+    let waits = json!([200, {"request": {"id": id, "status": "pending"}, "fault": "store"}]);
+    let asked_early = without("agent_login_requests_v1", &wait);
+    assert_eq!(wait()[1]["request"]["status"], "pending");
+    let approved = post(
+        &format!("/v1/account/requests/{id}/approve"),
+        json!({"test_person": "Ada", "confirm": true}),
+    );
+    assert_eq!(approved[0], 200, "{approved}");
+    let asked_late = without("agent_logins_v1", &wait);
+    assert!(wait()[1]["token"].is_string(), "signed in after the faults");
+
+    let fault = json!(r#"Fault("store")"#);
+    told.retain(|(_, got)| *got != fault);
+    assert_eq!(
+        (told, heard, asked_early, asked_late),
+        (vec![], pending, waits.clone(), waits)
+    );
+}
+
 /// Takes the tables the pairing requests read out of the store.
 const BROKEN: &str = "PRAGMA foreign_keys = OFF; DROP TABLE pair_requests_v1; DROP TABLE paired_souls_v1;
     DROP TABLE agent_logins_v1; DROP TABLE agent_login_requests_v1; DROP TABLE operator_test_souls_v1;";

@@ -201,13 +201,17 @@ $('one-decline').onclick = async () => {
 $('one-elsewhere').onclick = () => { if (back) location.assign(back.href); };
 $('approve').onclick = async () => {
   if (!session) return;
+  const attempt = generation;
+  // After a fault nothing was decided: the same click can be tried again (#9850), unless the account changed meanwhile
+  const again = () => { if (attempt === generation) $<HTMLButtonElement>('approve').disabled = false; };
   $<HTMLButtonElement>('approve').disabled = true;
   try {
     const { status, body } = await post(request ? `${accountPath}/approve` : '/v1/pair/approve', { code, confirm: true });
     if (status === 200) notifyAccountChanged();
     $('said').textContent = status === 200 ? request ? 'Approved. This computer can now connect to your account.' : words.approved
       : refusedLine(body.refused);
-  } catch (e) { $('said').textContent = (e as Error).message; }
+    if (status !== 200 && isFault(body.refused)) again();
+  } catch (e) { $('said').textContent = (e as Error).message; again(); }
 };
 // First day (28 Nov): a Soul's request is declined here too, and its agent's `start` ends with it at once.
 $('decline').onclick = async () => {
