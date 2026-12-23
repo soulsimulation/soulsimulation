@@ -36,7 +36,7 @@ jobs:
       - name: The codes
         working-directory: trial
         env:
-          MAIN: 9398718689e15a030d609b9df34cfc28efde2256
+          MAIN: 3a9f25d5d41aff84abb512905b60185c5e80054d
         run: |
           bad=0
           sum() { awk '$1=="MOST"{k=$2" "$3" "$4; n[k]++; if($5>s[k])s[k]=$5; if($6+0>m[k])m[k]=$6+0; if($5>22.7||$6>1)j[k]++} END{for(k in n)print "MOST "k": in a tick "s[k]", at a seam "m[k]+0", over the rate or a snap in "j[k]+0" of "n[k]}' | sort; }
@@ -49,12 +49,11 @@ jobs:
           cp "$RUNNER_TEMP/goes-on.test.ts" $T/; if two; then echo "the new test passes on main"; bad=1; fi; says "$RUNNER_TEMP/out" 12; git checkout -q -- .
           echo "THE CODE: mine"; git checkout -q "$HERE"
           node --import=./tools/test-harness/web-loader.mjs --test --test-reporter=tap $T/*.test.ts > "$RUNNER_TEMP/tests" 2>&1 || bad=1; says "$RUNNER_TEMP/tests" 40
-          echo "THE CODE: mine, the page's note taken out"
-          sed -i 's/, drawnTo: (t) => this.told.find([^}]*-Infinity }/ }/' $T/bridge.ts; git diff --stat
-          if two; then echo "it passes without the note"; bad=1; fi; says "$RUNNER_TEMP/out" 12; git checkout -q -- .
-          echo "THE CODE: mine, the note without the playhead"
-          sed -i 's/Math.max(this.whole, Math.ceil(this.head(performance.now())))/this.whole/' $T/bridge.ts; git diff --stat
-          if two; then echo "it passes without the playhead"; bad=1; fi; says "$RUNNER_TEMP/out" 12; git checkout -q -- .
+          arm() { echo "THE CODE: mine, $1"; git diff --stat; if [ -z "$(git diff --name-only)" ]; then echo "nothing taken out"; bad=1; fi; if two; then echo "it passes: $1"; bad=1; fi; says "$RUNNER_TEMP/out" 12; git checkout -q -- .; }
+          sed -i 's/{ ...frame, drawnTo }/{ ...frame }/' $T/bridge.ts; arm "the page's note taken out"
+          sed -i 's/Math.max(this.whole, Math.ceil(this.head(performance.now())))/this.whole/' $T/bridge.ts; arm "the note without the playhead"
+          sed -i '/for (const t of this.told.keys()) if (t < cut)/d' $T/bridge.ts; arm "nothing dropped"
+          git show f1f9117a8f2ab477eb9636040ded38c5062817d1:$T/bridge.ts > $T/bridge.ts; arm "the bridge of f1f9117a"
           echo "$bad" > "$RUNNER_TEMP/bad"
       - name: Types, and the size of what the page loads
         if: always()
