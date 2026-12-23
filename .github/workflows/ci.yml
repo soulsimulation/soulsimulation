@@ -735,6 +735,10 @@ jobs:
       - name: Pair against the standalone local world
         timeout-minutes: 5
         run: node v2/tools/dev/pair.smoke.mjs
+      # #9623: a throwaway copy of a template's world: a Soul walks in it, it says it is a copy, and nothing of it is left.
+      - name: A throwaway copy of a world
+        timeout-minutes: 6
+        run: node v2/tools/dev/copy.smoke.mjs
       - name: Local smoke
         timeout-minutes: 15
         run: node e2e/local-smoke.mjs --build --port 9950 --out .local/e2e/ci

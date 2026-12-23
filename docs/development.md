@@ -112,6 +112,39 @@ the new entry has is `form-unknown`. What it had before goes on working.
 - Another world, a copy of this one included, has the entry only when its own operator takes it. A world on a hosting
   machine is refused here: its entries come with its release.
 
+## Try an engine change
+
+To walk a Soul about in a world that runs your change, before anybody reviews it:
+
+```sh
+v2/tools/dev/run.sh --copy pond-village
+```
+
+It builds the engine from this checkout as it is on disk, committed or not, serves a throwaway copy of the template's
+world on this machine only, and pairs one test Soul with it. When it is up it prints five lines: `ready` (the
+address), `world`, `copy` (the template, the commit, how many files differ from it, the build), `soul` (the command
+that drives the test Soul) and `end`. In a second terminal, with the folder the `soul` line names:
+
+```sh
+<folder>/soul act life:join --wait        # its body stands in the world
+<folder>/soul look                        # what is around it, by name
+<folder>/soul act bank-bench --wait       # it walks there and sits down
+```
+
+To see what your change does, run the same acts in a copy without it (a second worktree at the commit you started
+from) and compare the answers.
+
+- **What it is.** The copy is made from the repository's template (`worlds/templates/<name>/facts.json`; `--copy` with
+  a wrong name lists those there are), never from a served world. Its name is `<template>-copy-<build>`, the Soul's
+  `status` gives that name and the whole build, and every answer carries the header `X-Souls-Copy`.
+- **What stays out.** Its programs get none of your shell's environment, so no key or sign-in reaches them; its
+  accounts are local test ones; it listens on 127.0.0.1. Its Soul has a home inside the copy's folder: your own
+  `~/.souls` is not read.
+- **How it ends.** Ctrl-C ends its programs and its Soul and removes its folder; so does a kill, within a few seconds.
+  If one of its programs falls over, the last lines of that program's log are printed first. Only when the command and
+  its watcher are killed together, or the power goes, does a `souls-copy.*` folder stay in the temporary folder.
+- The drawn world page is not served (see above): the address answers a Soul, not a browser.
+
 ## Layout
 
 | Where | What |
