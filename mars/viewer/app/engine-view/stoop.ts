@@ -11,8 +11,9 @@ type Vec3 = [number, number, number];
 /** #6499: the ways of a body down to a load it takes hold of `before` s from now (known for `known` s by then) and up
  *  from one it let go of `after` s ago: its hands on the load and where it stands at that moment. */
 export type Stoop = Partial<Record<'down' | 'up', { hands: Hands; at: { p: Vec3; yaw: number }; before?: number; known?: number; after?: number }>>;
-/** The share of its arms' length a body with both hands on a load is planned for: less than they reach, for the gait's sway. */
-export const LOAD_REACH = 0.8;
+/** The share of its arms' length a body with both hands on a load is planned for: less than they reach, for the gait's sway.
+ *  The nearer to all of it, the more upright it walks with a beam before its chest (0.8 bent it 37 degrees, this 30). */
+export const LOAD_REACH = 0.86;
 /** #6499: the crouch of a body before it takes hold of a load and after it lets go: its hips go down no faster than they
  *  would fall (`downTime`), or, where the page learns of the hold later than that, over the time that is left. */
 export function stoopPosture(d: Dims, { down, up }: Stoop): Posture {
@@ -24,11 +25,11 @@ export function stoopPosture(d: Dims, { down, up }: Stoop): Posture {
       ts.push({ f: rx * c + rz * s, up: q[1] - y, lat: sign * Math.max(0.01, sign * (-rx * s + rz * c)) });
     }
     const p = loadPosture(d, ts, LOAD_REACH), k = smooth(clamp01(share(p.drop)));
-    return { drop: p.drop * k, bend: p.bend * k, rise: 0, kneel: 0 };
+    return { drop: p.drop * k, bend: p.bend * k, rise: p.rise * k, kneel: 0 };
   };
   const from = part(up, (depth) => 1 - up!.after! / downTime(depth));
   const to = part(down, (depth) => 1 - down!.before! / Math.max(0.05, Math.min(downTime(depth), down!.known ?? Infinity)));
-  return { drop: Math.max(from.drop, to.drop), bend: Math.max(from.bend, to.bend), rise: 0, kneel: 0 };
+  return { drop: Math.max(from.drop, to.drop), bend: Math.max(from.bend, to.bend), rise: Math.max(from.rise, to.rise), kneel: 0 };
 }
 
 /** How long before a hold and after it the page looks for a way down or up, µs. */

@@ -735,7 +735,7 @@ impl Runtime {
             .get(&grant.to_text())
             .map(|e| e.until);
         let left = until.map(|until| now().saturating_sub(until.saturating_sub(super::store::TTL)));
-        !gw.signed_in(grant) && left.is_some_and(|ms| ms >= GONE_AFTER)
+        !gw.holds_socket(&grant.key()) && left.is_some_and(|ms| ms >= GONE_AFTER)
     }
     /// #10063: whether the world's answer of whose body this is, given `at` (the steady clock, µs) on `connection`, still
     /// stands, so that it is not asked again: lately given, by the world connected now, for a Soul that has gone. A word
