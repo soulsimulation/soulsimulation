@@ -1128,6 +1128,34 @@ mod tests {
         );
     }
 
+    /// Marks `node` private, and nobody's.
+    fn mark_private(e: &Engine, tree: &mut Tree, node: Id) {
+        use replica::effects::{Body, Change, ChangeRec, Envelope, Part, Rest};
+        let set = Effect {
+            envelope: Envelope {
+                sequence: tree.next(),
+                at: 0,
+                cause: Cause::World,
+                actor: Actor::World,
+                audience: replica::world_model::Audience::Everyone,
+                node,
+            },
+            body: Body::Changes(vec![ChangeRec {
+                change: Change::Set {
+                    node,
+                    field: replica::who_may::F_ACCESS,
+                    to: Value::Uint(2),
+                    by: None,
+                },
+                rest: Rest::new(),
+            }]),
+            events: None,
+            rest: Rest::new(),
+        };
+        let part = Part::of_effects(e.header.hash().to_bytes(), vec![set]).unwrap();
+        tree.apply(&e.header, &part).unwrap();
+    }
+
     #[test]
     fn i9397_the_return_notice_rechecks_the_current_obstruction() {
         use sim::activity::Tested;
@@ -1155,6 +1183,23 @@ mod tests {
         assert_eq!(
             e.return_blocker(&tree, a, &original(Some(Tested::Body(act.id)))),
             hidden
+        );
+        // A thing in the way is named by the same rule: not when it is private to somebody else.
+        let thing = holds_on(&tree, a).unwrap().load;
+        let at_rest = |thing| Some(Tested::AtRest { thing, loose: true });
+        let open = e.return_blocker(&tree, a, &original(at_rest(Some(thing))));
+        assert_eq!(open.tested, at_rest(Some(thing)));
+        assert!(open.refusal.detail.contains(&show(thing)));
+        let said = refusal("site.occupied", format!("{} is there", show(thing)));
+        assert_eq!(e.wait_told(&tree, a, &said, None).refusal, said);
+        let mut private = tree.frozen();
+        mark_private(&e, &mut private, thing);
+        let kept = e.return_blocker(&private, a, &original(at_rest(Some(thing))));
+        assert_eq!(kept.tested, at_rest(None));
+        assert_eq!(kept.refusal, hidden.refusal);
+        assert_eq!(
+            e.wait_told(&private, a, &said, None).refusal.detail,
+            "something is there"
         );
         let parent = tree
             .node(tree.handle(body).unwrap())
