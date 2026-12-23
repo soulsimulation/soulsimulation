@@ -29,6 +29,7 @@ use std::path::{Path, PathBuf};
 use crate::directory::folder::Folder;
 use crate::directory::s3::S3;
 use crate::directory::store::{Object, R, Store, When, refuse};
+use replica::effects::Refusal;
 use replica::ids::sha256;
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -482,6 +483,39 @@ pub struct Shipped {
     pub bytes: u64,
 }
 
+/// One pass of [`Shipper::due`], ended at `at_us`: what shipped, and each store that did not and why.
+#[derive(Default)]
+pub struct Pass {
+    pub at_us: u64,
+    pub shipped: Vec<Shipped>,
+    pub failed: Vec<(String, Refusal)>,
+}
+
+impl Pass {
+    /// What shipped, or the first store's failure.
+    pub fn all(self) -> R<Vec<Shipped>> {
+        match self.failed.into_iter().next() {
+            Some((_, why)) => Err(why),
+            None => Ok(self.shipped),
+        }
+    }
+}
+
+/// The longest wait between two tries of a store that keeps failing, in seconds.
+pub const RETRY_MAX_S: u64 = 60;
+
+/// What a shipper knows of one store.
+#[derive(Clone, Copy, Default)]
+struct Look {
+    /// When it is next looked at (µs).
+    next: u64,
+    /// The hash of the copy the bucket last took from this shipper: noted once it is written, never before, and
+    /// forgotten when a later try fails, for a write that failed here may have reached the bucket.
+    shipped: Option<[u8; 32]>,
+    /// How many times in a row it has failed.
+    failed: u32,
+}
+
 /// Where a store's copy lives: `store/<name>` for the machine's, `store/worlds/<world>/<name>` for a world's (a key is
 /// never a folder of another, as one store's path can be inside another's).
 pub fn object_key(e: &Entry) -> String {
@@ -492,7 +526,7 @@ pub fn object_key(e: &Entry) -> String {
     }
 }
 
-/// Ships a machine's stores: each when it has changed, at most every `ship_s` seconds. The caller reads the clock.
+/// Ships a machine's stores: each when it has changed, at most every `ship_s` seconds. The clock is the caller's.
 pub struct Shipper<S: Store> {
     pub bucket: S,
     pub key: Key,
@@ -503,8 +537,7 @@ pub struct Shipper<S: Store> {
     /// when `root` is that folder); its key keeps the whole path.
     pub strip: String,
     staging: PathBuf,
-    /// Per store: when it was last looked at (µs) and the hash of what was last shipped.
-    last: BTreeMap<String, (u64, [u8; 32])>,
+    looks: BTreeMap<String, Look>,
 }
 
 impl<S: Store> Shipper<S> {
@@ -524,48 +557,142 @@ impl<S: Store> Shipper<S> {
             hooks: BTreeMap::new(),
             strip: String::new(),
             staging,
-            last: BTreeMap::new(),
+            looks: BTreeMap::new(),
         }
     }
 
-    /// Ships every store whose time has come and whose copy differs from the last one shipped.
-    pub fn due(&mut self, now_us: u64) -> R<Vec<Shipped>> {
-        let mut out = Vec::new();
-        for e in &self.stores {
-            let k = object_key(e);
-            let (at, hash) = self.last.get(&k).copied().unwrap_or((0, [0; 32]));
-            if at != 0 && now_us < at + e.ship_s * 1_000_000 {
-                continue;
-            }
-            let local = Entry {
-                path: e
-                    .path
-                    .strip_prefix(&self.strip)
-                    .unwrap_or(&e.path)
-                    .to_owned(),
-                ..e.clone()
-            };
-            let Some(files) = copy(&self.root, &local, &self.hooks, &self.staging)? else {
-                continue;
-            };
-            let plain = pack(&files);
-            let h = sha256(&plain);
-            self.last.insert(k.clone(), (now_us.max(1), h));
-            if at != 0 && h == hash {
-                continue;
-            }
-            let sealed = self.key.seal(&k, &plain)?;
-            // One shipper writes a key: replace what it last read, or create it.
-            let etag = self.bucket.get(&k)?.map(|o| o.etag);
-            let when = etag.as_deref().map_or(When::Absent, When::Is);
-            self.bucket.put(&k, &sealed, when)?;
-            out.push(Shipped {
-                name: e.name.clone(),
-                key: k,
-                bytes: sealed.len() as u64,
-            });
+    /// Ships every store whose time has come and whose copy differs from the last one shipped. `clock` is read before
+    /// and after each store, as one may take minutes. A store that fails (its copy, or a call to the bucket) stays
+    /// unshipped: it is tried again 1 s after the try ended, then 2, 4 and so on to [`RETRY_MAX_S`], until it goes
+    /// through. It holds no other up: the stores that failed come last, and before them the ones that ship most often
+    /// (a world's list of erased words first).
+    pub fn due(&mut self, clock: &dyn Fn() -> u64) -> Pass {
+        let mut pass = Pass::default();
+        let mut order: Vec<(bool, u64, usize)> = Vec::new();
+        for (i, e) in self.stores.iter().enumerate() {
+            let failing = self.looks.get(&object_key(e)).is_some_and(|l| l.failed > 0);
+            order.push((failing, e.ship_s, i));
         }
-        Ok(out)
+        order.sort_unstable();
+        for (_, _, i) in order {
+            let e = &self.stores[i];
+            let k = object_key(e);
+            let mut look = self.looks.get(&k).copied().unwrap_or_default();
+            let start = clock();
+            if start < look.next {
+                continue;
+            }
+            match self.ship(e, &k, look.shipped) {
+                // Not there (yet): looked for again in the next pass.
+                Ok(None) => look.failed = 0,
+                Ok(Some((hash, shipped))) => {
+                    look = Look {
+                        next: start.saturating_add(e.ship_s.saturating_mul(1_000_000)),
+                        shipped: Some(hash),
+                        failed: 0,
+                    };
+                    pass.shipped.extend(shipped);
+                }
+                Err(why) => {
+                    let wait_s = (1u64 << look.failed.min(6)).min(RETRY_MAX_S);
+                    look.next = clock().saturating_add(wait_s * 1_000_000);
+                    look.shipped = None;
+                    look.failed = look.failed.saturating_add(1);
+                    pass.failed.push((e.name.clone(), why));
+                }
+            }
+            self.looks.insert(k, look);
+        }
+        pass.at_us = clock();
+        pass
+    }
+
+    /// One store looked at: `None` where its file is not there, else its copy's hash, and what was written when that
+    /// is not `last`, the hash the bucket holds already.
+    fn ship(
+        &self,
+        e: &Entry,
+        k: &str,
+        last: Option<[u8; 32]>,
+    ) -> R<Option<([u8; 32], Option<Shipped>)>> {
+        let local = Entry {
+            path: e
+                .path
+                .strip_prefix(&self.strip)
+                .unwrap_or(&e.path)
+                .to_owned(),
+            ..e.clone()
+        };
+        let Some(files) = copy(&self.root, &local, &self.hooks, &self.staging)? else {
+            return Ok(None);
+        };
+        let plain = pack(&files);
+        let hash = sha256(&plain);
+        if last == Some(hash) {
+            return Ok(Some((hash, None)));
+        }
+        let sealed = self.key.seal(k, &plain)?;
+        // One shipper writes a key: replace what it last read, or create it.
+        let etag = self.bucket.get(k)?.map(|o| o.etag);
+        let when = etag.as_deref().map_or(When::Absent, When::Is);
+        self.bucket.put(k, &sealed, when)?;
+        Ok(Some((
+            hash,
+            Some(Shipped {
+                name: e.name.clone(),
+                key: k.to_owned(),
+                bytes: sealed.len() as u64,
+            }),
+        )))
+    }
+}
+
+/// How often a store that keeps failing is said again, in seconds.
+pub const SAID_AGAIN_S: u64 = 600;
+
+/// A failing store as last said: why, since when it has been behind and when that was said (µs).
+struct Behind {
+    why: String,
+    since: u64,
+    said: u64,
+}
+
+/// What a program says of its passes ([`Shipper::due`]): a store's failure, once and then every [`SAID_AGAIN_S`] with how
+/// long it has been behind, and that it ships again.
+#[derive(Default)]
+pub struct Said(BTreeMap<String, Behind>);
+
+impl Said {
+    /// The lines to say after `pass`: `shipping again` only for a store that has shipped.
+    pub fn lines(&mut self, pass: &Pass) -> Vec<String> {
+        let mut out = Vec::new();
+        let now = pass.at_us;
+        let behind = |since: u64| now.saturating_sub(since) / 1_000_000;
+        for s in &pass.shipped {
+            if let Some(b) = self.0.remove(&s.name) {
+                out.push(format!(
+                    "backup: shipping again: {} ({} s behind)",
+                    s.name,
+                    behind(b.since)
+                ));
+            }
+        }
+        for (name, e) in &pass.failed {
+            let why = format!("{}: {}", e.name, e.detail);
+            let b = self.0.get(name);
+            if b.is_some_and(|b| b.why == why && behind(b.said) < SAID_AGAIN_S) {
+                continue;
+            }
+            let since = b.map_or(now, |b| b.since);
+            out.push(format!(
+                "backup: not shipped, tried again until it is (after 1 s, then up to {RETRY_MAX_S} s apart): {name} \
+                 ({} s behind): {why}",
+                behind(since)
+            ));
+            let said = now;
+            self.0.insert(name.clone(), Behind { why, since, said });
+        }
+        out
     }
 }
 
@@ -687,7 +814,7 @@ fn unix_us() -> u64 {
 }
 
 /// Starts `program`'s shipper on a thread of its own: once a second it ships each of `shipper.stores` whose time has
-/// come and that changed ([`Shipper::due`]), saying a failure once until it ships again. The bucket is
+/// come and that changed ([`Shipper::due`]), saying a failure once until it ships again ([`Said`]). The bucket is
 /// `SOULS_BACKUP_URL`'s ([`Bucket::from_env`]) and the key `SOULS_BACKUP_KEY_FILE`'s. With no bucket set nothing ships;
 /// a bucket set with no usable key, or a bucket refused, is refused here (a program refuses to start rather than run
 /// thinking its stores are shipped). Returns the one line the program says at start.
@@ -737,20 +864,10 @@ pub fn run(
     std::thread::Builder::new()
         .name("backup".into())
         .spawn(move || {
-            let mut failing: Option<String> = None;
+            let mut said = Said::default();
             loop {
-                match shipper.due(unix_us()) {
-                    Ok(_) if failing.take().is_some() => {
-                        eprintln!("{program}: backup: shipping again")
-                    }
-                    Ok(_) => {}
-                    Err(e) => {
-                        let why = format!("{}: {}", e.name, e.detail);
-                        if failing.as_deref() != Some(why.as_str()) {
-                            eprintln!("{program}: backup: not shipped, retried each second: {why}");
-                        }
-                        failing = Some(why);
-                    }
+                for line in said.lines(&shipper.due(&unix_us)) {
+                    eprintln!("{program}: {line}");
                 }
                 std::thread::sleep(std::time::Duration::from_secs(1));
             }

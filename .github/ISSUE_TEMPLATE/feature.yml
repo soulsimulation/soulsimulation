@@ -47,7 +47,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        **Proof required by tier** (the `proof-ok` check enforces it on the PR):
+        **Proof required by tier.** No check tests for it (`proof-ok` always passes), so the reviewer does, and the merge
+        train holds T3 and T4 until they are signed off:
         T0 a problem statement · T1 + every criterion ticked with evidence, focused `node --test` and typecheck, a self-audit ·
         T2 + an uncut, real-speed clip of the changed journey (phone too when layout changed) and a `proof.json` summary ·
         T3 + a scenario playtest with two repeats per arm, a reviewer-agent pass and maintainer sign-off.
