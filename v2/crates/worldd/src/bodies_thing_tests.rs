@@ -1150,7 +1150,7 @@ fn i8812_the_places_round_the_projector_table() {
 /// place. A worker on the outside has none until the opposite wall is removed.
 #[test]
 fn i9380_an_occupied_point_across_a_wall_is_of_no_use_without_a_way_in() {
-    use crate::engine::steps::station_points;
+    use crate::engine::steps::{comes_to, station_points};
     let mut walls = vec![
         solid("north", (10_000, 20_900), (1_000, 50), 2_000),
         solid("east", (10_900, 20_000), (50, 1_000), 2_000),
@@ -1176,6 +1176,9 @@ fn i9380_an_occupied_point_across_a_wall_is_of_no_use_without_a_way_in() {
         } else {
             assert_eq!(from_outside, Some(dry));
         }
+        // #6499: whose turn it is comes to such a place too.
+        assert!(comes_to(&b, inside, node, at));
+        assert_eq!(comes_to(&b, worker, node, at), !shut);
         walls.pop();
     }
 }

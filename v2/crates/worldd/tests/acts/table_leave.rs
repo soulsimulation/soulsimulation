@@ -258,7 +258,7 @@ fn sit_and_count() -> String {
 
 /// #9214: forms only these tests' table has. `sit_if_clear` seats the actor and needs nobody's card on top;
 /// `sit_on_top` seats it and puts it on top, as a seat's form that takes nothing else of the table; `clear_away` takes
-/// the table out of the world; `tidy_up` ends the round after 15 s where the actor stands, and needs nobody's card on
+/// the table out of the world; `tidy_up` sets the pile after 15 s where the actor stands, and needs nobody's card on
 /// top; `leave_if_clear` is a leave with that need. `keep_shuffling` is a move that repeats for a minute, as a dance does.
 fn walkers_forms() -> String {
     let sit = |name: &str, need: &str, link: &str| {
@@ -286,7 +286,7 @@ fn walkers_forms() -> String {
         r#"    "tidy_up": {{
       "who": "anyone", "starts": "act", "needs": [{}],
       "steps": [{{ "step": "wait", "us": 15000000 }}],
-      "effects": [{{ "change": "set", "field": "phase", "to": "over", "event": "tidied_up" }}]
+      "effects": [{{ "change": "set", "field": "pile", "to": 1, "event": "tidied_up" }}]
     }},
     "leave_if_clear": {{
       "who": {{ "link": "player" }}, "starts": "act", "needs": [{}],
@@ -302,7 +302,7 @@ fn walkers_forms() -> String {
     );
     let on = r#"    "keep_shuffling": {
       "who": "anyone", "starts": "act", "needs": [], "steps": [{ "step": "move", "move": "play_card", "for_s": 60 }],
-      "effects": [{ "change": "set", "field": "phase", "to": "over", "event": "shuffled" }]
+      "effects": [{ "change": "set", "field": "pile", "to": 1, "event": "shuffled" }]
     },
 "#;
     [

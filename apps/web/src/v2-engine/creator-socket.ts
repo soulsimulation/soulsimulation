@@ -559,13 +559,17 @@ export const BUILDSAFE: Record<string, string> = {
 };
 /** What a press answered when the creator's socket closed before the world answered it (`CreatorSession.closed`). */
 export const CLOSED = 'creator.closed';
+/** The world's refusal of an undo or a redo by a creator whose edits are all from before its start (#10099). */
+const BEFORE_START = 'undo.before-start';
 /** #10039: how long a press waits for the world's answer, and for its connection to open. */
 export const ANSWER_WITHIN_MS = 15_000;
 /** What a press says when no connection could be opened for it. */
 export const UNREACHED = 'The world could not be reached, so nothing was sent. Try again.';
 export const refusalText = (reason: string) => reason === CLOSED
   ? 'The world\'s answer did not reach this page (its connection closed): look at the world before you press again.'
-  : `Refused: ${reason}${BUILDSAFE[reason] ? ` (${BUILDSAFE[reason]})` : ''}`;
+  : reason === BEFORE_START
+    ? 'The world has started again, and Undo and Redo reach only edits made since then. What you built before stands: move or remove it by hand.'
+    : `Refused: ${reason}${BUILDSAFE[reason] ? ` (${BUILDSAFE[reason]})` : ''}`;
 
 /** A prayer request's refusal in the panel's words (directoryd `prayers.rs`; the gateway's when it has no directory). */
 export const prayerRefusal = (name: string) => ({

@@ -2070,7 +2070,8 @@ placement() {
     waits "$sha" "$pin"
     return 0
   fi
-  if [ -n "$(host_placing)" ]; then
+  # One that ends at each start may answer in the moment it runs; it would not be there to say that it has finished.
+  if [ -z "$ends" ] && [ -n "$(host_placing)" ]; then
     # on the list, so a run killed from here on is known to have paused it, and the next restarts it
     KEPT=1
     printf 'stopped\tsouls-host.service\n' >> "$RENAMING"
