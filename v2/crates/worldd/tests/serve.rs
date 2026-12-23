@@ -4206,21 +4206,16 @@ fn rehearsed(dir: &Path, scratch: &Path, window: usize) -> supervisor::deploy::R
     )
 }
 
-/// 0.143.0's move (26 Nov): a world created through New world is a fork of a published template (seed, publish-template,
-/// `worldd fork --template`), and a fork is served from its `boot` and its checkpoint, never from an import's part. The
-/// deploy's scratch copy carried neither, so the new build exited at start (`<scratch>: No such file or directory`),
-/// the rehearsal refused `rehearsal.no-start` and the release stopped there. Here such a world, served once, is
-/// rehearsed as a release's deploy rehearses it (its last 200 records) and served again, as the deploy's restart
-/// serves it.
-#[test]
-fn a_world_made_from_a_template_is_rehearsed_and_served_again_as_a_deploy_moves_it() {
-    let d = scratch("fk");
+/// A world made from a published template in `d`, as New world makes one (seed, publish-template, `worldd fork
+/// --template`); not yet served. Its folder.
+fn made_from_template(d: &Path) -> PathBuf {
     let facts = d.join("facts.json");
     // A rack bay and an upright on the ground: v2/tools/templates/publish.test.mjs's world.
     std::fs::write(
         &facts,
         r#"{"format":"souls/import-eden/1","kinds":[{"ref":"t-bay@1","hash":"aa","name":"mars:rack_bay","form":"point"},
-{"ref":"t-upright@1","hash":"bb","name":"mars:rack_upright","form":"point"}],"things":[{"id":"e_bay","def":"t-bay@1",
+{"ref":"t-upright@1","hash":"bb","name":"mars:rack_upright","form":"point"},
+{"ref":"t-beam@1","hash":"cc","name":"mars:rack_beam","form":"point"}],"things":[{"id":"e_bay","def":"t-bay@1",
 "ref":"t-bay@1","parent":null,"pose":[0,0,0,0],"world":[0,0,0,0],"scale_ppm":1000000},{"id":"e_upright","def":"t-upright@1",
 "ref":"t-upright@1","parent":null,"pose":[3000,0,0,0],"world":[3000,0,0,0],"scale_ppm":1000000}],"doors":[],"places":[],
 "ground":{"tileM":2,"tiles":[{"tx":0,"tz":0,"heights":"AAAAAOgDAADQBwAAAAAAAOgDAADQBwAADP7///QBAADcBQAA","classes":"AAECAw=="}]},
@@ -4289,6 +4284,19 @@ fn a_world_made_from_a_template_is_rehearsed_and_served_again_as_a_deploy_moves_
         "--scope".as_ref(),
         scope.as_ref(),
     ]);
+    dir
+}
+
+/// 0.143.0's move (26 Nov): a world created through New world is a fork of a published template (seed, publish-template,
+/// `worldd fork --template`), and a fork is served from its `boot` and its checkpoint, never from an import's part. The
+/// deploy's scratch copy carried neither, so the new build exited at start (`<scratch>: No such file or directory`),
+/// the rehearsal refused `rehearsal.no-start` and the release stopped there. Here such a world, served once, is
+/// rehearsed as a release's deploy rehearses it (its last 200 records) and served again, as the deploy's restart
+/// serves it.
+#[test]
+fn a_world_made_from_a_template_is_rehearsed_and_served_again_as_a_deploy_moves_it() {
+    let d = scratch("fk");
+    let dir = made_from_template(&d);
     let socket = d.join("s");
     // The created world as it is served: placed, started and stopped.
     let live = serve(&dir, &socket);
@@ -4343,6 +4351,74 @@ fn i9726_a_world_whose_log_was_compacted_is_rehearsed_and_served_again() {
     let deployed = serve(&dir, &socket);
     deployed.line("listening");
     drop(deployed);
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+/// #9758: a fork made by a build that read one of its kinds otherwise keeps that kind's line in its `world.kinds`
+/// (#7715), and starts only with it. A deploy's rehearsal copies the file: left out, the copy was refused
+/// (`served-fork-support-mismatch`) though the world itself starts, and the world kept its old build.
+#[test]
+fn i9758_a_fork_that_keeps_an_older_reading_of_a_kind_is_rehearsed_with_it() {
+    let d = scratch("k9758");
+    let dir = made_from_template(&d);
+    // The kind no thing in the world has, as another build read it: the fork's line, its header's pin, its `boot`, and
+    // its log, whose records name the header.
+    let text = std::fs::read_to_string(dir.join("world.kinds")).expect("the fork's kinds");
+    let one = |l: &str| {
+        let kinds = replica::world_model::parse_kinds(l).ok()?;
+        kinds.into_iter().next()
+    };
+    let line = text
+        .lines()
+        .find(|l| l.contains("rack_beam") && l.contains("19: \"cc\""))
+        .unwrap_or_else(|| panic!("no line of the beam: {text}"));
+    let pin = one(line).expect("the line reads").0;
+    let old = line.replace("19: \"cc\"", "19: \"older\"");
+    let old_pin = one(&old).expect("the older line reads").0;
+    assert_ne!(old_pin, pin);
+    println!("{pin} kept as {old_pin}");
+    std::fs::write(dir.join("world.kinds"), text.replace(line, &old)).unwrap();
+    let stored_before = std::fs::read(dir.join("header")).expect("the header");
+    let Value::Map(mut header) = decode(&stored_before).expect("reads").value else {
+        panic!("a header is a map")
+    };
+    let Some(Value::Array(pins)) = header.get_mut(&6) else {
+        panic!("a header pins its kinds")
+    };
+    let was = Value::Text(Name::new(&pin).unwrap());
+    let at = pins.iter().position(|p| *p == was).expect("a pinned kind");
+    pins[at] = Value::Text(Name::new(&old_pin).unwrap());
+    let stored = encode(&Value::Map(header)).unwrap();
+    let was = replica::effects::Header::read(&stored_before).expect("the header");
+    let header = replica::effects::Header::read(&stored).expect("a header");
+    std::fs::write(dir.join("header"), header.stored()).unwrap();
+    let log = dir.join("log");
+    let found = sim::log::look(&log).expect("the fork's log");
+    std::fs::remove_file(&log).unwrap();
+    let store = sim::log::FileStore::open(&log).unwrap();
+    let (mut again, _) = sim::log::Log::open(store, found.header.expect("a header").epoch).unwrap();
+    let hash = |h: &replica::effects::Header| Value::Bytes(h.hash().to_bytes());
+    for r in &found.records {
+        let Value::Map(mut part) = decode(r).expect("a record").value else {
+            panic!("a record is a map")
+        };
+        assert_eq!(part.insert(1, hash(&header)), Some(hash(&was)), "a part");
+        again.append(encode(&Value::Map(part)).unwrap()).unwrap();
+    }
+    again.wait_durable(found.records.len() as u64).unwrap();
+    drop(again.close());
+    let boot = std::fs::read(dir.join("boot")).expect("the fork's boot");
+    let named = worldd::boot::boot_files(&boot).expect("boot reads");
+    let boot = worldd::boot::boot_of(&dir, &header.kinds, &named).expect("boot of the folder");
+    std::fs::write(dir.join("boot"), boot).unwrap();
+    // The world itself starts on this build.
+    let socket = d.join("s");
+    let live = serve(&dir, &socket);
+    live.line("kinds: 1 pinned revisions the fork keeps");
+    live.line("listening");
+    live.kill();
+    let r = rehearsed(&dir, &d.join("r"), 200);
+    assert!(r.served_kept, "{r:?}");
     let _ = std::fs::remove_dir_all(&d);
 }
 
