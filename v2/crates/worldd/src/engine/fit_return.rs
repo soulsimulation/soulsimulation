@@ -105,6 +105,24 @@ impl Engine {
         Ok(())
     }
 
+    /// Who is in the way of `carry` when [`Engine::release_descent_clear`] refused it, moved by `shift` (#9563). Nobody
+    /// when it was refused for something else.
+    pub(super) fn in_way_of_release(
+        &self,
+        live: &Tree,
+        carry: &Carry,
+        c: &Controller,
+        now: Micros,
+        shift: i64,
+    ) -> Vec<Id> {
+        let back = sim::activity::carry::Phase::Release(LIFT_RETURN);
+        let found = match carry.hoist.is_some_and(|h| h.phase == back) {
+            true => self.pickup_blockers(live, carry, c, now, shift),
+            false => self.physical_blockers(live, carry, c, now, shift),
+        };
+        found.unwrap_or_default()
+    }
+
     /// Even a beam too low to cut the walking map must miss every
     /// body down to the feet. Include the released material itself.
     pub(super) fn physical_descent_clear(
@@ -1038,6 +1056,51 @@ mod tests {
         place(&mut c, Vec3::new(8_000_000, 0, 0));
         e.release_descent_clear(&tree, held, Some(&c), end, 0)
             .unwrap();
+    }
+
+    /// #9563: a load going down that stops for somebody under it says who that is: "somebody" for one its crew may not
+    /// see.
+    #[test]
+    fn a_lowering_that_waits_for_somebody_under_it_says_who() {
+        use super::super::turning::support_tests::{board_fixture, town};
+        for hidden in [false, true] {
+            let under = Some(Vec3::new(0, 0, 0));
+            let (mut e, mut tree, mut c, act) = board_fixture(under, 400_000, 0, 0, true, false);
+            let a = act.target.unwrap();
+            let who = c.ids().find(|b| !e.member(a, *b)).expect("SETUP: a third");
+            if hidden {
+                for (field, to) in [
+                    (replica::who_may::F_ACCESS, Value::Uint(2)),
+                    (replica::who_may::F_OWNER, act.soul.to_value()),
+                ] {
+                    mark(&e, &mut tree, who, field, to);
+                }
+            }
+            let town = town(&e, &tree, &act);
+            let mut carry = e.carries.remove(&a).unwrap();
+            let (now, ground) = (6_000_000, carry.ground);
+            carry.release(&tree, now, ground, None, HELD).unwrap();
+            e.carries.insert(a, carry);
+            e.activities.next = tree.next();
+            e.activities.stream.clear();
+            let mut slots = sim::slots::Slots::new();
+            for n in 1..4 {
+                e.tick(&tree, &mut c, &mut slots, &town, now + n * sim::activity::carry::HOIST_TICK);
+                assert!(e.carries[&a].descent_waiting(), "it waits for that one");
+            }
+            let said: Vec<_> = e
+                .out
+                .iter()
+                .flat_map(|e| e.events.iter().flatten())
+                .filter(|e| e.name.as_str() == "souls:set-down-waiting")
+                .map(|e| e.fields[&5].clone())
+                .collect();
+            let named = match hidden {
+                true => Value::Text(replica::encode::Name::new("souls:somebody").unwrap()),
+                false => who.to_value(),
+            };
+            assert_eq!(said, [Value::Array(vec![named])], "said once, with who");
+        }
     }
 
     #[test]
