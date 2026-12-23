@@ -46,15 +46,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use replica::effects::{Effect, Refusal, Told};
 use replica::encode::{Name, Value as Cbor};
 use replica::ids::Id;
-use replica::intents::{NextStep, StepArg};
+use replica::intents::{FindIn, NextStep, StepArg};
 use replica::pose::Vec3;
 use replica::rules::json::Value;
-use replica::rules::{REASONS, decide_parts};
+use replica::rules::{REASONS, decide_parts, ties_to};
 use replica::time::Micros;
 use replica::tree::Tree;
 use replica::who_may::who_may_parts;
 use replica::world_model::Audience;
-use sim::forms::amounts::{ends_now, field_now, in_slot_now, kind_now};
+use sim::forms::amounts::{ends_now, field_now, gone_now, in_slot_now, kind_now, made_now};
 use skills::form_runner::{Arg, Args, Step};
 
 use crate::bodies::Bodies;
@@ -271,20 +271,32 @@ impl State<'_> {
     /// Takes `ends` out of link `name` in the record of node `id`: for this act they are not at it.
     fn leave_out(&mut self, id: Id, name: &str, ends: &[Id]) {
         let gone: Vec<Value> = ends.iter().map(|e| self.end(*e)).collect();
-        if let Some(Value::Obj(record)) = self.nodes.get_mut(&key(id))
-            && let Some((_, Value::Obj(links))) = record.iter_mut().find(|(k, _)| k == "links")
-            && let Some((_, Value::Arr(at))) = links.iter_mut().find(|(k, _)| k == name)
+        let Some(Value::Obj(record)) = self.nodes.get_mut(&key(id)) else {
+            return;
+        };
+        for (_, of) in record
+            .iter_mut()
+            .filter(|(k, _)| k == "links" || k == "owned")
         {
-            at.retain(|e| !gone.contains(e));
+            if let Value::Obj(links) = of
+                && let Some((_, Value::Arr(at))) = links.iter_mut().find(|(k, _)| k == name)
+            {
+                at.retain(|e| !gone.contains(e));
+            }
         }
     }
 
-    /// Node `id` as `{kind, fields, links, slots}`; `None` for a node not in the tree.
+    /// Node `id` as `{kind, fields, links, owned, slots}` (`owned`: of `links`, the ends of those it made itself, #9211);
+    /// `None` for a node not in the tree.
     fn record(&self, id: Id) -> Option<Vec<(String, Value)>> {
         let n = self.tree.handle(id).and_then(|h| self.tree.node(h))?;
         // The entry the node goes by (#3980): one it borrows (field 27) names its fields, else its kind's.
         let kind = plain(import_eden::entry_name(n.kind().as_str(), n.fields())).to_owned();
         let mut out = vec![("kind".to_owned(), Value::s(&kind))];
+        // #9211: a body has hands, by which the rules know it for no thing. What another's hold is not said here.
+        if id != self.body && soul_of(self.tree, id).is_some() {
+            out.push(("hands".to_owned(), Value::Obj(Vec::new())));
+        }
         // A kind the world defines is read from its record as the world holds it (#7636), as `acts::entry_in` does.
         let entry = self
             .entry(&kind)
@@ -309,11 +321,11 @@ impl State<'_> {
                     fields.push((name.clone(), v));
                 }
             }
-            let mut links = Vec::new();
+            let (mut links, mut owned) = (Vec::new(), Vec::new());
             for (name, _) in entry.get("links").and_then(Value::obj).unwrap_or(&[]) {
                 let ty = replica::audience::link_type(&kind, name);
                 let out = if self.others.is_some() { self.out } else { &[] };
-                let ends = ends_now(self.tree, out, id, &ty);
+                let all = ends_now(self.tree, out, id, &ty);
                 // #8761: a holder the asker could not read by looking is never named. A link the tree does not hold
                 // yet (written this tick) keeps the audience its entry in `out` gives it; one whose entry is not
                 // found there is kept as private, never as public.
@@ -323,14 +335,19 @@ impl State<'_> {
                     .iter()
                     .filter(|e| self.tree.ty(e).as_str() == ty)
                     .collect();
-                let unread = ends.iter().any(|o| !at.iter().any(|e| e.other == *o));
+                let unread = all.iter().any(|o| !at.iter().any(|e| e.other == *o));
                 if (unread && !self.written_seen(out, id, &ty))
                     || at.iter().any(|e| !self.sees(e.audience))
                 {
                     self.hidden.borrow_mut().insert((key(id), name.clone()));
                 }
-                let ends: Vec<Value> = ends.into_iter().map(|other| self.end(other)).collect();
-                links.push((name.clone(), Value::Arr(ends)));
+                let ends =
+                    |ends: Vec<Id>| Value::Arr(ends.into_iter().map(|e| self.end(e)).collect());
+                let made = Name::new(&ty)
+                    .map(|ty| made_now(self.tree, out, id, &ty))
+                    .unwrap_or_default();
+                links.push((name.clone(), ends(all)));
+                owned.push((name.clone(), ends(made)));
             }
             let children: Vec<(Option<u64>, Id)> = self
                 .tree
@@ -377,6 +394,7 @@ impl State<'_> {
             }
             out.push(("fields".into(), Value::Obj(fields)));
             out.push(("links".into(), Value::Obj(links)));
+            out.push(("owned".into(), Value::Obj(owned)));
             out.push(("slots".into(), Value::Obj(slots)));
             // Its pending timers and, for a ride under way, when its trip ends (#8184): the world's own next changes of
             // its fields, so a refusal says when waiting is the way out. A timer is named by its form as the world pins
@@ -575,6 +593,7 @@ pub fn landing(
     (entry, form, args): (&Value, &str, &Args),
     now: Micros,
 ) -> Result<(), Told> {
+    source_shown(world, body, (entry, form, args))?;
     let asked = |slot| world.4.is_some_and(|others| others.contains_key(&slot));
     let e = of_the_thing(entry, form, node, args, asked);
     decide(world, body, node, &e, form, args, now).map_err(|r| changed(r, "before you were done"))
@@ -619,6 +638,64 @@ pub fn past_limit(
         f.push(("needs".to_owned(), Value::Arr(vec![need])));
     }
     check(tree, bodies, kinds, out, body, node, &e, form, args, now).err()
+}
+
+/// Whether the thing form `form` ties its own to (#9211) is one everyone may be told of: the tie is everyone's. Asked as
+/// the act is, and again as it lands.
+///
+/// - One that is gone, or that the Soul of `body` is not shown (it is kept from it by a closed container, or shown to
+///   others alone), is answered in one way, so that the answer never tells which.
+/// - One shown to that Soul and not to everyone is refused as no thing to tie to. One in a closed container the Soul sees
+///   into is: who does not see into it is not told of the link either ([`crate::closed`]).
+fn source_shown(
+    (tree, _, kinds, out, _): On<'_>,
+    body: Id,
+    (entry, form, args): (&Value, &str, &Args),
+) -> Result<(), Told> {
+    // A body with no Soul is asked as itself, as everywhere ([`crate::closed`]).
+    let who = (soul_of(tree, body).unwrap_or(body), body);
+    // Of the thing and of all it is in.
+    let audiences = |id: Id| -> Vec<Audience> {
+        let node = |id: Id| tree.node(tree.handle(id)?);
+        std::iter::successors(node(id), |n| node(n.parent()?))
+            .map(|n| n.audience())
+            .collect()
+    };
+    let refuse = |name, detail| Err(Told::from(Refusal { name, detail }));
+    for tie in effects(entry, form) {
+        let Some(Arg::Node(id)) = ties_to(tie).and_then(|arg| args.get(arg)) else {
+            continue;
+        };
+        let id = *id;
+        let kept = crate::acts::hidden_from(tree, kinds, id, body)
+            || (audiences(id).into_iter()).any(|a| !crate::acts::shown_to(tree, a, who));
+        if kept || gone_now(tree, out, id) {
+            return refuse("thing-missing", crate::acts::gone_words(id));
+        }
+        if audiences(id).iter().any(|a| *a != Audience::Everyone) {
+            let detail = format!(
+                "{} is not shown to everyone, and everyone sees what a thing is tied to; next: ask again with a thing \
+                 everyone sees",
+                replica::world_model::show(id)
+            );
+            return refuse("bad_input", detail);
+        }
+    }
+    Ok(())
+}
+
+/// The effects of form `form` of `entry`.
+fn effects<'a>(entry: &'a Value, form: &str) -> &'a [Value] {
+    let of = || entry.get("forms")?.get(form)?.get("effects")?.arr();
+    of().unwrap_or(&[])
+}
+
+/// The Soul of `body`, if it has one.
+fn soul_of(tree: &Tree, body: Id) -> Option<Id> {
+    let mut links = tree.links_at(body).iter();
+    links
+        .find(|e| tree.ty(e).as_str() == BODY_OF)
+        .map(|e| e.other)
 }
 
 /// `entry` with only the needs of `form` that read `node`'s own fields and links ([`OF_THE_THING`]), or that a place of
@@ -679,6 +756,7 @@ pub fn check(
     now: Micros,
 ) -> Result<(), Told> {
     let world = (tree, bodies, kinds, out, None);
+    source_shown(world, body, (entry, form, args))?;
     decide(world, body, node, entry, form, args, now)
 }
 
@@ -741,14 +819,11 @@ fn decide(
         .and_then(Value::arr)
         .is_none_or(<[Value]>::is_empty)
         && !lists_places(f)
+        && !effects(entry, form).iter().any(|e| ties_to(e).is_some())
     {
         return Ok(());
     }
-    let soul = tree
-        .links_at(body)
-        .iter()
-        .find(|e| tree.ty(e).as_str() == BODY_OF)
-        .map(|e| e.other);
+    let soul = soul_of(tree, body);
     let mut s = State {
         tree,
         bodies,
@@ -814,8 +889,18 @@ fn decide(
             && let Some(k) = tree.handle(node).and_then(|h| tree.node(h))
         {
             let ty = replica::audience::link_type(link_kind(entry, k.kind().as_str()), link);
-            // As the record above reads it: with what this tick wrote, where the act is asked as it lands.
-            let ends = ends_now(tree, if others.is_some() { out } else { &[] }, node, &ty);
+            // As the record above reads it: with what this tick wrote, where the act is asked as it lands. Of a link from
+            // a thing only the tie this thing made itself is read, as the rules read it (#9211).
+            let since = if others.is_some() { out } else { &[] };
+            let from = |l: &Value| l.get("from").and_then(Value::str) == Some("thing");
+            let tie = entry
+                .get("links")
+                .and_then(|l| l.get(link))
+                .is_some_and(from);
+            let ends = match Name::new(&ty) {
+                Some(ty) if tie => made_now(tree, since, node, &ty),
+                _ => ends_now(tree, since, node, &ty),
+            };
             // A thing in a closed container that keeps it from the asker is at no tie of the thing they see: the need is
             // answered as on a thing with no such tie, before any field of it is read, as their own copy has it (#9213).
             // A form the world starts is asked by nobody.
@@ -1005,20 +1090,20 @@ fn decide(
         .and_then(Value::str)
         .map(|l| far_ends.get(l).copied());
     let verdict = kept_out(&verdict, far, &kept);
-    let (words, step) = words(
-        need,
-        reason,
-        &verdict,
-        &Asked {
-            entry,
-            act: &act,
-            state: &state,
-            kinds: [&by_kind, kinds, &own],
-            holder,
-            hidden: &hidden,
-            filling: filling.as_deref(),
-        },
-    );
+    let asked = Asked {
+        entry,
+        act: &act,
+        state: &state,
+        kinds: [&by_kind, kinds, &own],
+        holder,
+        hidden: &hidden,
+        filling: filling.as_deref(),
+    };
+    let (words, step) = words(need, reason, &verdict, &asked);
+    // #10067: a kind to hold is looked for: which thing of it is the asker's to choose.
+    let find = asked
+        .to_find(reason, &verdict)
+        .and_then(|k| NextStep::find([k], FindIn::Held));
     things.push(body);
     let next = step.and_then(|s| s.sent(&things)).filter(|(this, step)| {
         // One done where the body stands (`hand_reach`), out of its reach, is not taken now either.
@@ -1039,7 +1124,7 @@ fn decide(
         )
         .is_ok()
     });
-    let mut next = next.map(|(_, step)| step);
+    let mut next = next.map(|(_, step)| step).or(find);
     // When the world itself changes the need's field (R2's `changes`, #8184): said after the words, its wait one more
     // way out beside the fix's step. A form the world starts is asked by nobody, so its refusal
     // (`souls:timer-refused`) names no step, and keeps the change as data.
@@ -1832,6 +1917,43 @@ impl Asked<'_> {
             .then(|| "choose another act".to_owned().into())
     }
 
+    /// #10067: the act of this thing that puts a new thing of the kind to be held in its asker's hand, where the entry's
+    /// own words for the refusal name it (a card table's "you hold no cards: draw_a_hand takes five from the pack"):
+    /// no other place is searched for one.
+    fn gives(&self, reason: &str, verdict: &Value) -> Option<&str> {
+        let fix = verdict
+            .get("fix")
+            .filter(|_| reason == "not_holding_kind")?;
+        let (kind, says) = (fix.get("kind")?.str()?, verdict.get("says")?.str()?);
+        let words = self.entry.get("text")?.get(says)?.str()?;
+        let mut named = words.split(|c: char| !c.is_alphanumeric() && c != '_');
+        let forms = self.entry.get("forms")?;
+        let made = |e: &Value| {
+            let of = |k: &str| e.get(k).and_then(Value::str);
+            of("change") == Some("create")
+                && of("kind") == Some(kind)
+                && of("into") == Some("actor_hand")
+        };
+        named.find(|w| {
+            let effects = forms.get(w).and_then(|f| f.get("effects")?.arr());
+            effects.unwrap_or(&[]).iter().any(made)
+        })
+    }
+
+    /// #10067: the kind the asker must hold a thing of, for [`NextStep::Find`]: where [`Self::next`] says to pick one up,
+    /// which is where a hand is free for it and this thing gives none itself. Read from the need and the asker's own
+    /// hands alone.
+    fn to_find<'v>(&self, reason: &str, verdict: &'v Value) -> Option<&'v str> {
+        let fix = verdict
+            .get("fix")
+            .filter(|_| reason == "not_holding_kind")?;
+        let kind = fix.get("kind")?.str()?;
+        let takes = fix.get("step")?.str()? == "take" && fix.get("thing").is_none();
+        let fills = self.fills(kind)?;
+        let free = self.hands().is_none_or(|(free, _)| free >= fills);
+        (takes && free && self.gives(reason, verdict).is_none()).then_some(kind)
+    }
+
     /// What R2's fix for a refusal says to do next, as words: the same form with the arguments that differ, another
     /// form with the arguments it needs given (R2's `takes`, their names), or a hand or walk step by the client's own
     /// command for it (`pick_up`, as the client's `take` step is asked). A thing in another's hand names its holder's
@@ -2203,6 +2325,11 @@ fn words(
         "bad_input" if text("what") == "argument_missing" => {
             format!("it needs its {} argument", text("arg"))
         }
+        // #9211: a body or a place, where the act ties this thing to another thing.
+        "bad_input" if text("what") == "not_a_thing" => {
+            way = Some("ask again with a thing".to_owned().into());
+            format!("its {} is a thing, never a body or a place", text("arg"))
+        }
         // An argument's own list names what fits (a `field`, a `value`, a listed slot or part).
         "bad_input" => {
             let what = text("what");
@@ -2234,6 +2361,10 @@ fn words(
             of_need("field").unwrap_or("state").replace('_', " ")
         ),
         "not_linked" if by_actor => format!("you are not its {link}"),
+        // #9211: a need of the ties this thing made itself, or of those other things made to it.
+        "not_linked" if text("side") == "other" => {
+            format!("no other thing is tied to it by its {link}")
+        }
         "not_linked" => format!("it has no {link} yet"),
         "already_linked" if get("most_per").is_some() => format!(
             "you are already its {link} on {} of these here: {}",
@@ -2243,6 +2374,20 @@ fn words(
         "already_linked" if by_actor => {
             way = asked.stays_as_it_is(verdict);
             format!("you are already its {link}")
+        }
+        "already_linked" if text("side") == "other" => {
+            format!("another thing is tied to it by its {link}")
+        }
+        "already_linked" if text("side") == "own" => match asked.ends(this, "owned", &link) {
+            ends if !ends.is_empty() && asked.names(this, &link) => format!(
+                "it is already tied to {} by its {link}",
+                ends.iter().map(said).collect::<Vec<_>>().join(", ")
+            ),
+            _ => format!("it is already tied to a thing by its {link}"),
+        },
+        "tied_to_itself" => {
+            way = Some("ask again with another thing".to_owned().into());
+            format!("a thing is never its own {link}")
         }
         "already_linked" => match asked.ends(this, "links", &link) {
             [] => format!("its {link} place is taken"),
@@ -2419,7 +2564,17 @@ fn words(
         .then(|| times(asked.entry, need, reason, verdict))
         .flatten();
     let mut step = None;
-    if let Some(way) = way.or_else(|| asked.next(verdict.get("fix")))
+    // #10067: one this thing gives itself is asked of it, when it gives it now.
+    let given = || {
+        let step = asked.act_now(asked.gives(reason, verdict)?, this?, Vec::new())?;
+        Some(Way {
+            words: step.form.clone(),
+            step: Some(step),
+        })
+    };
+    if let Some(way) = way
+        .or_else(given)
+        .or_else(|| asked.next(verdict.get("fix")))
         && !own_slot
     {
         out.push_str(&format!("; next: {}", way.words));
@@ -3594,6 +3749,16 @@ mod tests {
         /// The refusal of `form` with `args` now: its reason, its words and the step they name as a fact. None when it is
         /// taken.
         fn ask(&self, form: &str, args: &Value) -> Option<(String, String, Option<ActNow>)> {
+            let (reason, words, step, _) = self.ask_all(form, args)?;
+            Some((reason, words, step))
+        }
+
+        /// [`Self::ask`], and the kind it says to look for (#10067).
+        fn ask_all(
+            &self,
+            form: &str,
+            args: &Value,
+        ) -> Option<(String, String, Option<ActNow>, Option<String>)> {
             let id = |s: &String| Value::Str(s.clone());
             let held = |h: &Option<String>| h.as_ref().map_or(Value::Null, id);
             let obj = |o: Vec<(String, Value)>| Value::Obj(o);
@@ -3658,21 +3823,19 @@ mod tests {
                 .and_then(Value::str)
                 .and_then(|s| self.slots.get(s))
                 .map(|v| v.iter().map(id).collect());
-            let (words, step) = super::words(
-                need,
-                reason,
-                &verdict,
-                &Asked {
-                    entry: self.entry,
-                    act: &act,
-                    state: &state,
-                    kinds: [&kinds, self.kinds, &Value::Obj(Vec::new())],
-                    holder: None,
-                    hidden: &Hidden::new(),
-                    filling: filling.as_deref(),
-                },
-            );
-            Some((reason.to_owned(), words, step))
+            let (own, hidden) = (Value::Obj(Vec::new()), Hidden::new());
+            let asked = Asked {
+                entry: self.entry,
+                act: &act,
+                state: &state,
+                kinds: [&kinds, self.kinds, &own],
+                holder: None,
+                hidden: &hidden,
+                filling: filling.as_deref(),
+            };
+            let (words, step) = super::words(need, reason, &verdict, &asked);
+            let find = asked.to_find(reason, &verdict).map(str::to_owned);
+            Some((reason.to_owned(), words, step, find))
         }
 
         /// Does `form` of the thing, as far as its own fields and the body's links go.
@@ -3721,6 +3884,70 @@ mod tests {
             hands: [None, None],
             things: BTreeMap::new(),
         }
+    }
+
+    /// #10067: over every act content ships that needs a thing of a kind in its asker's hand: with none held, the kind to
+    /// look for is told as a fact exactly where the words say to pick one up, and never beside an act: with both hands
+    /// full they are emptied first, and a player with no cards draws them from the pack, as the table's own words say.
+    #[test]
+    fn i10067_a_kind_to_hold_is_told_where_the_words_say_to_pick_one_up() {
+        let kinds = shipped();
+        let none = Value::Obj(Vec::new());
+        let mut told = Vec::new();
+        for (kind, entry) in kinds.obj().unwrap() {
+            for (form, f) in entry.get("forms").and_then(Value::obj).unwrap_or(&[]) {
+                let needs = f.get("needs").and_then(Value::arr).unwrap_or(&[]);
+                let Some(holds) = needs
+                    .iter()
+                    .find_map(|n| n.get("holds").and_then(Value::str))
+                else {
+                    continue;
+                };
+                let mut w = stage(&kinds, kind);
+                w.ready(form);
+                // (one who plays at the table: it alone draws from the pack)
+                if let Some(player) = w.links.get_mut("player") {
+                    *player = true;
+                }
+                let Some((reason, words, step, find)) = w.ask_all(form, &none) else {
+                    continue;
+                };
+                if reason != "not_holding_kind" {
+                    continue;
+                }
+                let picks = words.ends_with(&format!("; next: pick_up {holds}"));
+                assert_eq!(
+                    find.is_some(),
+                    picks && step.is_none(),
+                    "{kind} {form}: {words}"
+                );
+                if let Some(k) = find {
+                    assert_eq!(k, holds, "{kind} {form}");
+                    told.push(format!("{kind} {form}: {words}"));
+                }
+                w.hands = [Some("x1".to_owned()), Some("x2".to_owned())];
+                w.things.insert("x1".to_owned(), "eden:book".to_owned());
+                w.things.insert("x2".to_owned(), "eden:book".to_owned());
+                if holds != "eden:book" {
+                    let (_, words, _, find) = w.ask_all(form, &none).expect("refused");
+                    assert_eq!(find, None, "{kind} {form}, both hands full: {words}");
+                }
+            }
+        }
+        told.iter().for_each(|l| println!("#10067 {l}"));
+        let can =
+            "eden:planter water: you hold no eden:watering_can; next: pick_up eden:watering_can";
+        assert!(told.iter().any(|l| l == can), "{told:#?}");
+        let mut w = stage(&kinds, "eden:card_table");
+        w.ready("play_card");
+        w.fields.insert("cards".to_owned(), Value::Int(52));
+        w.links.insert("player".to_owned(), true);
+        let (reason, words, step, find) = w.ask_all("play_card", &none).expect("refused");
+        println!("#10067 {words}");
+        assert_eq!(reason, "not_holding_kind", "{words}");
+        assert!(words.ends_with("; next: draw_a_hand"), "{words}");
+        assert_eq!(step.map(|s| s.form).as_deref(), Some("draw_a_hand"));
+        assert_eq!(find, None, "asked of the table, not looked for");
     }
 
     /// #9480: over every act content ships that needs a place for a thing free: with the place full, the words never say
@@ -4564,6 +4791,195 @@ mod tests {
                     "{asking:?} names {kept}: {thing:?}"
                 );
             }
+        }
+    }
+
+    /// #9211: a need with a `side` counts the ties this thing made, or those made to it, and says which; and a thing the
+    /// act ties this one to is asked about again as the act lands, so one put out of the Soul's sight meanwhile is
+    /// answered as one that is gone, in words that tell nothing of it, while one who sees into the box is not refused.
+    #[test]
+    fn i9211_a_need_counts_the_ties_of_the_side_it_names_and_a_hidden_source_is_gone() {
+        let kinds = replica::world_model::parse_kinds(&format!(
+            "{}\n{{1: \"test:sign\", 2: \"thing\"}}\n{{1: \"test:box\", 2: \"thing\", 11: [\"thing\"]}}",
+            replica::world_model::FIXTURE_KINDS
+        ))
+        .expect("the kinds");
+        let form = |side: &str| {
+            format!(
+                r#"{{"who": "anyone", "starts": "act", "steps": [],
+                    "needs": [{{"need": "unlinked", "link": "follows"{side}}}]}}"#
+            )
+        };
+        let sign = replica::rules::json::parse(&format!(
+            r#"{{"kind": "test:sign", "owner": "thing",
+                "links": {{"follows": {{"n": 1, "from": "thing", "most": 1, "audience": {{"rule": "everyone"}}}}}},
+                "forms": {{"either": {}, "own": {}, "other": {},
+                  "follow": {{"who": "anyone", "starts": "act", "steps": [], "takes": {{"source": {{"type": "thing"}}}}, "needs": [],
+                    "effects": [{{"change": "link", "link": "follows", "from": {{"arg": "source"}}}}]}}}}}}"#,
+            form(""),
+            form(r#", "side": "own""#),
+            form(r#", "side": "other""#),
+        ))
+        .expect("the sign's entry");
+        let shut = replica::rules::json::parse(
+            r#"{"kind": "test:box", "closed": {"audience": {"rule": "owner"}, "fields": []}}"#,
+        )
+        .expect("the box's entry");
+        let entries = Value::object([("test:sign", sign.clone()), ("test:box", shut)]);
+        let id = |n| Id::new(replica::ids::FIXTURE_SCOPE_A, n).unwrap();
+        let (owner, other) = (id(3), id(4));
+        // The sign 2 follows the sign 6, which is in the box or on the floor.
+        // The sign 7 is shown to the first Soul alone.
+        let its = Id::new(replica::world_model::FIXTURE_SCOPE_SOULS, 100).unwrap();
+        let world = |in_the_box: bool| {
+            let up = if in_the_box { 5 } else { 1 };
+            let mut draft = replica::world_model::parse_world(
+                &kinds,
+                &format!(
+                    r#"{{1: [100, 101], 2: {{}}, 3: [
+                    {{1: 1, 2: "souls:place"}},
+                    {{1: 2, 2: "test:sign", 3: 1}},
+                    {{1: 3, 2: "souls:body", 3: 1}},
+                    {{1: 4, 2: "souls:body", 3: 1}},
+                    {{1: 5, 2: "test:box", 3: 1}},
+                    {{1: 6, 2: "test:sign", 3: {up}}},
+                    {{1: 7, 2: "test:sign", 3: 1}}
+                ], 4: [
+                    {{1: 10, 2: "souls:body-of", 3: [3, 100], 4: 0, 5: "everyone"}},
+                    {{1: 11, 2: "souls:body-of", 3: [4, 101], 4: 0, 5: "everyone"}},
+                    {{1: 12, 2: "souls:owns", 3: [100, 5], 4: 1, 5: "everyone"}},
+                    {{1: 13, 2: "test:follows", 3: [6, 2], 4: 1, 5: "everyone"}}
+                ]}}"#
+                ),
+            )
+            .expect("the world");
+            draft.audiences.insert(its, BTreeSet::from([its]));
+            draft
+                .nodes
+                .iter_mut()
+                .find(|n| n.id == id(7))
+                .unwrap()
+                .audience = Audience::Of(its);
+            Tree::load(&draft).expect("loads").0
+        };
+        let tree = world(false);
+        let asked = |node: Id, form: &str| {
+            let none = Args::new();
+            let r = check(
+                &tree,
+                None,
+                &entries,
+                &[],
+                other,
+                node,
+                &sign,
+                form,
+                &none,
+                0,
+            )
+            .map_err(|t| (t.refusal.name, t.refusal.detail));
+            println!("#9211 {node:?} {form}: {r:?}");
+            r
+        };
+        for node in [2, 6] {
+            let either = asked(id(node), "either").expect_err("an end of a tie");
+            assert_eq!(either.0, "already_linked");
+        }
+        let own = asked(id(2), "own").expect_err("it made the tie");
+        assert!(
+            own.0 == "already_linked" && own.1.contains("already tied to"),
+            "{own:?}"
+        );
+        assert_eq!(asked(id(2), "other"), Ok(()), "nothing is tied to it");
+        assert_eq!(asked(id(6), "own"), Ok(()), "it made no tie");
+        let made = asked(id(6), "other").expect_err("another is tied to it");
+        assert!(
+            made.0 == "already_linked" && made.1.contains("another thing is tied to it"),
+            "{made:?}"
+        );
+
+        let lands = |in_the_box: bool, by: Id| {
+            let tree = world(in_the_box);
+            let args = Args::from([("source".to_owned(), Arg::Node(id(6)))]);
+            landing(
+                (&tree, None, &entries, &[], None),
+                by,
+                id(2),
+                (&sign, "follow", &args),
+                0,
+            )
+            .map_err(|t| (t.refusal.name, t.refusal.detail))
+        };
+        assert_eq!(lands(false, other), Ok(()));
+        assert_eq!(lands(true, owner), Ok(()), "the box's owner sees into it");
+        let gone = lands(true, other).expect_err("out of sight");
+        assert_eq!(gone, ("thing-missing", crate::acts::gone_words(id(6))));
+        // One shown to one Soul alone: as it asks and as it lands, to another it is not there, as one that never was, and
+        // that Soul is told why a tie everyone sees does not lead to it.
+        for (of, by, name, words) in [
+            (
+                id(7),
+                other,
+                "thing-missing",
+                crate::acts::gone_words(id(7)),
+            ),
+            (
+                id(99),
+                other,
+                "thing-missing",
+                crate::acts::gone_words(id(99)),
+            ),
+            (
+                id(7),
+                owner,
+                "bad_input",
+                "ask again with a thing everyone sees".to_owned(),
+            ),
+        ] {
+            let args = Args::from([("source".to_owned(), Arg::Node(of))]);
+            let on = id(2);
+            let asked = check(
+                &tree,
+                None,
+                &entries,
+                &[],
+                by,
+                on,
+                &sign,
+                "follow",
+                &args,
+                0,
+            );
+            let world = (&tree, None, &entries, &[][..], None);
+            let landed = landing(world, by, on, (&sign, "follow", &args), 0);
+            for r in [asked, landed] {
+                let r = r.expect_err("no thing to follow").refusal;
+                println!("#9211 {of:?} by {by:?}: {r:?}");
+                assert_eq!(r.name, name);
+                assert!(r.detail.ends_with(&words), "{}", r.detail);
+            }
+        }
+        // Another's body is no thing to follow, nor is the sign itself.
+        for (of, name, words) in [
+            (owner, "bad_input", "never a body or a place"),
+            (id(2), "tied_to_itself", "ask again with another thing"),
+        ] {
+            let args = Args::from([("source".to_owned(), Arg::Node(of))]);
+            let why = check(
+                &tree,
+                None,
+                &entries,
+                &[],
+                other,
+                id(2),
+                &sign,
+                "follow",
+                &args,
+                0,
+            )
+            .expect_err("no thing to follow");
+            assert_eq!(why.refusal.name, name);
+            assert!(why.refusal.detail.contains(words), "{}", why.refusal.detail);
         }
     }
 }
