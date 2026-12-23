@@ -2108,7 +2108,41 @@ fn words_of(
 ) -> R<(Vec<u8>, std::collections::BTreeSet<Id>)> {
     read_words(text, names, refs_of(state), state)
 }
+/// Trial only: times of a change of generation.
+#[allow(clippy::disallowed_methods, dead_code)]
+mod laps {
+    use std::sync::Mutex;
+    use std::time::Instant;
+    static OUT: Mutex<Vec<(String, f64)>> = Mutex::new(Vec::new());
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    pub fn arm() -> &'static str {
+        static A: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        A.get_or_init(|| std::env::var("LAPS").unwrap_or_default())
+    }
+    pub fn old() -> bool {
+        match arm() {
+            "old" => true,
+            "both" => N.load(std::sync::atomic::Ordering::Relaxed) % 2 == 0,
+            _ => false,
+        }
+    }
+    pub fn turn() {
+        N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    pub fn time<T>(name: &str, f: impl FnOnce() -> T) -> T {
+        let t = Instant::now();
+        let out = f();
+        OUT.lock().unwrap().push((name.into(), t.elapsed().as_secs_f64() * 1e3));
+        out
+    }
+    pub fn say(what: &str) {
+        let v = std::mem::take(&mut *OUT.lock().unwrap());
+        let l: Vec<String> = v.iter().map(|(n, ms)| format!("{n}={ms:.1}")).collect();
+        eprintln!("laps {what} {}", l.join(" "));
+    }
+}
 /// What a new generation is made of ([`PublicWriter::make`]).
+#[derive(PartialEq)]
 struct Made {
     baseline: Vec<u8>,
     /// The baseline's text, and the references a reader of it holds.
@@ -4056,11 +4090,11 @@ impl<S: ObjectStore> PublicWriter<S> {
         let tree = self.canonical.tree();
         let (text, names) = (self.text.as_deref(), self.names.as_deref());
         std::thread::scope(|s| {
-            let words = beside(s, move || words_of(text, names, state));
-            let checked = beside(s, move || validate_projection(header, state));
-            let digest = beside(s, move || digest_in(format, published));
-            let tree = beside(s, move || sealed(tree));
-            let baseline = baseline_bytes(header, state, cursor);
+            let words = beside(s, move || laps::time("words", || words_of(text, names, state)));
+            let checked = beside(s, move || laps::time("check", || validate_projection(header, state)));
+            let digest = beside(s, move || laps::time("digest", || digest_in(format, published)));
+            let tree = beside(s, move || laps::time("tree", || sealed(tree)));
+            let baseline = laps::time("baseline", || baseline_bytes(header, state, cursor));
             let words = words.join("a generation's words panicked")?;
             checked.join("a generation's check panicked")?;
             Ok(Made {
@@ -4070,6 +4104,68 @@ impl<S: ObjectStore> PublicWriter<S> {
                 tree: tree.join("a generation's seed panicked")?,
             })
         })
+    }
+    /// Trial only: as before, one after another.
+    fn old_make(&self, state: &Value) -> R<Made> {
+        use replica::stream::public::{FORMAT, digest_in, validate_projection};
+        let (text, names) = (self.text.as_deref(), self.names.as_deref());
+        let words = laps::time("words", || {
+            read_words(text, names, replica::audience::references(state), state)
+        })?;
+        let baseline = laps::time("baseline", || {
+            let st = state.clone();
+            validate_projection(&self.header, &st)?;
+            wire(Value::Map(BTreeMap::from([
+                (1, Value::Uint(FORMAT)),
+                (2, Value::Bytes(self.header.hash().to_bytes())),
+                (3, st),
+                (4, Value::Uint(self.cursor)),
+            ])))
+        })?;
+        let digest = laps::time("digest", || digest_in(self.baseline_id().1, self.player.state()))?;
+        let tree = laps::time("tree", || sealed(self.canonical.tree()))?;
+        Ok(Made { baseline, words, digest, tree })
+    }
+    /// Trial only: what each piece costs alone, and that the two ways make the same.
+    fn probe(&self) -> R<()> {
+        use replica::stream::public::{baseline_bytes, validate_projection};
+        let state = self.player.state();
+        let (text, names) = (self.text.as_deref(), self.names.as_deref());
+        let (old, new) = (self.old_make(state)?, self.make(state)?);
+        let same = old == new;
+        laps::say("(both ways again)");
+        let c = laps::time("clone", || state.clone());
+        laps::time("clone-drop", || drop(c));
+        laps::time("validate", || validate_projection(&self.header, state))?;
+        let b = laps::time("bytes", || baseline_bytes(&self.header, state, self.cursor))?;
+        let id = laps::time("sha-baseline", || replica::ids::sha256(&b));
+        let refs = laps::time("references", || replica::audience::references(state));
+        let refs2 = laps::time("refs_of", || refs_of(state));
+        let n = refs.len();
+        let refs_same = refs == refs2;
+        laps::time("reads", || read_words(text, None, refs, state))?;
+        laps::time("names", || names.map(|n| public_names(state, n).len()));
+        let f = laps::time("frozen", || self.canonical.frozen());
+        laps::time("frozen-drop", || drop(f));
+        let sealed_ = laps::time("seal", || self.canonical.tree().seal_whole())?;
+        laps::time("seal-drop", || drop(sealed_));
+        let rows = match state {
+            Value::Map(m) => match m.get(&2) {
+                Some(Value::Array(a)) => a.as_slice(),
+                _ => &[],
+            },
+            _ => &[],
+        };
+        let enc = laps::time("rows", || rows.iter().map(replica::encode::encode).collect::<Vec<_>>());
+        laps::time("rows-drop", || drop(enc));
+        laps::say(&format!(
+            "probe same={same} refs_same={refs_same} baseline={} id={} nodes={} refs={n} words={}",
+            b.len(),
+            replica::encode::to_hex(&id[..4]),
+            rows.len(),
+            new.words.0.len()
+        ));
+        Ok(())
     }
     /// Starts the next generation from `baseline` (#3825), keeping how a live viewer crosses over: the old
     /// generation, the public version and part count it ends at, and its state's digest, which the new baseline's is.
@@ -4164,7 +4260,7 @@ impl<S: ObjectStore> PublicWriter<S> {
             words,
             digest,
             tree,
-        } = self.make(state)?;
+        } = laps::time("MAKE", || if laps::old() { self.old_make(state) } else { self.make(state) })?;
         let (words, held) = words;
         let text = self.put(&words)?;
         let closed_at = crate::answers::now();
@@ -4205,7 +4301,8 @@ impl<S: ObjectStore> PublicWriter<S> {
         (self.hides, self.unnames, self.keeps) = (true, unnames, keeps);
         let seed_hash = {
             let handoff = crosses.then_some(&handoff);
-            self.put(self.generation_seed(&baseline, &text, handoff, &record, tree)?)?
+            let seed = laps::time("seed", || self.generation_seed(&baseline, &text, handoff, &record, tree))?;
+            laps::time("put-seed", || self.put(seed))?
         };
         let manifest = wire(Value::Map(BTreeMap::from([
             (1, Value::Bytes(seed_hash.clone())),
@@ -4225,7 +4322,7 @@ impl<S: ObjectStore> PublicWriter<S> {
         }
         self.seed = seed_hash;
         self.closed.insert(0, (record, closed_at));
-        self.next_generation_with(&baseline, player, handoff, text, switch)?;
+        laps::time("go-on", || self.next_generation_with(&baseline, player, handoff, text, switch))?;
         // #7986: the new baseline's text holds every reference of its state a reader can read. A viewer that crosses
         // over at a hand-off reads no new baseline: it holds what it held of the old generation, and only what the new
         // state still names is kept as held (unknown stays unknown).
@@ -6026,7 +6123,14 @@ impl<S: ObjectStore> PublicWriter<S> {
         }
         self.clear_pending();
         if self.rollover_due() {
-            self.rollover()?;
+            let arm = if laps::old() { "old" } else { "new" };
+            let at = trace::now_ms();
+            laps::time("ALL", || self.rollover())?;
+            laps::say(&format!("rollover {arm} at={at}"));
+            if laps::arm() == "both" {
+                self.probe()?;
+            }
+            laps::turn();
         }
         // The cut has just published the source's public state: the next idle need not project it again to find the
         // world still (C4; at 500 agents that projection was most of the writer's core).
