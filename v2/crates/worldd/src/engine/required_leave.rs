@@ -510,6 +510,7 @@ impl Engine {
             (resting && !on_its_way).then(|| self.start_departure(t, b, crew, now, busy));
         let mut walk = None;
         if resting && (on_its_way || matches!(tried, Some(Err(_)))) {
+            eprintln!("wb: asked, on its way {on_its_way}, tried {:?}", tried.as_ref().map(|r| r.as_ref().err().map(|e| (e.name, e.detail.clone()))));
             let why = match self.walk_back(t, b, crew, now, busy) {
                 Back::Hold => None,
                 Back::Looking | Back::Turning => Some(looking()),
@@ -577,7 +578,9 @@ impl Engine {
         let c = &b.runner.controller;
         let k = self.carries.get(&crew)?;
         let ground = k.ground;
-        let origin = sim::activity::carry::origin(t, k.board)?;
+        let origin = sim::activity::carry::origin(t, k.board);
+        eprintln!("wb: origin {origin:?} ground {ground:?}");
+        let origin = origin?;
         if origin.frame.node != ground || origin.frame.slot.is_some() {
             return None;
         }
@@ -610,6 +613,7 @@ impl Engine {
         };
         let (front_there, back_there) = (there(front)?, there(back)?);
         let way = apart(front, front_there);
+        eprintln!("wb: held {held_at:?} {held_turn:?}; ends {front:?} {back:?}; there {front_there:?} {back_there:?}; way {way}");
         if way <= skills::route::AT_SPOT || way > (apart(front, back) + BACK_MORE).min(BACK_MOST) {
             return None;
         }
@@ -618,23 +622,25 @@ impl Engine {
         for m in &d.crew {
             let feet = stands_on(t, c, ground, m.body).ok()?;
             if !way_is_ground(c, &b.town, ground, m.body, feet, there(feet)?) {
+                eprintln!("wb: no ground for a holder");
                 return None;
             }
         }
         // The whole of it at rest there: the set-down itself, planned on a copy, and that it lies where it lay.
         let mut trial = k.planning_copy();
-        trial
-            .set_down(
-                t,
-                now,
-                ground,
-                front_there,
-                back_there,
-                Some((f.intent, f.soul)),
-                f.intent,
-            )
-            .ok()?;
+        let set = trial.set_down(
+            t,
+            now,
+            ground,
+            front_there,
+            back_there,
+            Some((f.intent, f.soul)),
+            f.intent,
+        );
+        eprintln!("wb: set-down there {:?}", set.as_ref().err());
+        set.ok()?;
         let rest = trial.hoist?.rest;
+        eprintln!("wb: rest {rest:?}");
         if rest.0 != ground || apart(rest.1, origin.position) > sim::activity::carry::ORIGIN_NEAR {
             return None;
         }
@@ -721,6 +727,7 @@ impl Engine {
             )
             .map(|_| ())
         });
+        eprintln!("wb: verdict {:?}", verdict.as_ref().map(|v| match v { Judged::Clear => "clear".to_owned(), Judged::Pending => "pending".to_owned(), Judged::Refused(r) => format!("refused {r:?}") }).map_err(|e| (e.name, e.detail.clone())));
         match verdict.and_then(may_begin) {
             Ok(true) => {}
             Ok(false) => return Back::Looking,
@@ -743,6 +750,7 @@ impl Engine {
             Next::Free => self.way_there(t, c, crew, errand, (front, back), (to, face)),
             next => next,
         };
+        eprintln!("wb: next {}", match &next { Next::Free => "free".to_owned(), Next::Wait => "wait".to_owned(), Next::Go(p, _) => format!("go {p:?}"), Next::Turn(h) => format!("turn {h:?}"), Next::Blocked(why, _) => format!("blocked {:?}", why.refusal) });
         let (point, face) = match next {
             Next::Wait => return Back::Looking,
             Next::Blocked(..) => return give_up(self),
