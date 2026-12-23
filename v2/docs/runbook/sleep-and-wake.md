@@ -104,11 +104,16 @@ socket is group-writable and a world or a gateway running as souls can reach it.
   `asked` (an intent's start, a unit's, or one a restarted daemon does not know): only `alarm <due>` shortens the
   world's quiet spell, and only once that due change has committed.
 - **By an intent:** the gateway, started with `--wake $WORLDS_ROOT/alarms.sock --world-name <world>`, holds an
-  intent for a world that is away and asks the daemon, once, to wake it (`wake <world>`; only a world asleep is
+  intent for a world that is away and asks the daemon to wake it (`wake <world>`; only a world asleep is
   started); the intent goes when the world is reachable. A sync request asks the same wake (only an agent sends one, and a Soul's client syncs before
   its first intent, so a Soul arriving at a sleeping world would otherwise wait forever); it is still answered
   `world.restarting`, and the client asks again a few seconds later, when the world is up. A viewer reaches the
   daemon only through the origin's `watched` (below), never by a request of its own.
+- **Asked again until it is up (#9931):** a request can be lost: the daemon is being restarted, or the start it made
+  never brought the world up. While the world is away and somebody waits (an act is held, or the agent that asked still
+  has its socket open) the gateway asks again: 30 to 45 s after a request the daemon answered; after one it did not,
+  in about 0.3, 0.6, 1.2, 2.5, 5, 10 and 20 s, then every 30 to 45 s. Each gateway adds its own random part, so they do
+  not ask in one moment. A world stopped by `world-stop.sh` is answered `no not-asleep` each time and stays stopped.
 - **Lazy when nobody could see (#6531):** a world nobody is connected to and nobody has watched for ten minutes is
   not started when its alarm comes due. Two lines say who could see it, kept in the daemon's memory only:
   `agents <world> <n>` from its gateway (at its start, and each time its grants with an open socket go between none
@@ -189,6 +194,8 @@ launcher and daemon run it. Each mode prints a row per repeat and exits non-zero
   alarms 1 s apart, each due change committed within 1 s;
 - `burst`: 100 due in one second;
 - `kill`: as `burst`, the daemon killed with SIGKILL mid-sleep;
+- `away`: the daemon away for 1 s as an act comes for a sleeping world: started within 5 s of its return, and a world
+  stopped on purpose never (also needs `cargo build --release -p gatewayd --example held_act`);
 - `intent`: 10 worlds asleep with nothing due, each woken by `supervisor wake`, until it serves;
 - `stopped`: 3 worlds asleep, each sleep written `asleep`; one stopped by `world-stop.sh` is not started by a
   `supervisor wake` (answered `no not-asleep`, no start, no process, no alarm line), another is still woken, and
