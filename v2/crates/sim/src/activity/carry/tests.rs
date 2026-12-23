@@ -4048,7 +4048,7 @@ mod on_its_own_floor {
     use replica::pose::{Quat, Vec3};
     use replica::world_model::{Audience, plain};
 
-    use super::super::{Carry, Fixed, Quad};
+    use super::super::{Carry, Fixed, Quad, SHIFTS, shift_of};
     use crate::ground::scene::{FLOOR, Scene, Terrain};
 
     const UP: i64 = 3_000_000;
@@ -4151,10 +4151,91 @@ mod on_its_own_floor {
                 4,
                 &|_| true,
                 &mut |_, _, _, _| None,
+                None,
             )
             .unwrap();
         assert!(places.is_empty());
         assert_eq!(count, 16 * 20);
+    }
+
+    /// #9719: room of 25 mm by 25 mm anywhere beside a load is found by one of the looks between the rings, though the
+    /// rings pass most of it by; every place found is one that the checks let rest. One look costs less than two of
+    /// the rings.
+    #[test]
+    fn i9719_the_looks_between_the_rings_miss_no_room_as_wide_as_their_step() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let board = held(&im, HIGH, false, [0, UP, 0]);
+        let fixed = Fixed::new(Vec::new());
+        let nobody = |_: &Quad| BTreeSet::new();
+        let middle = |q: &Quad| [0, 1].map(|i| q[0][i].midpoint(q[2][i]));
+        let at = |shift: Option<[i64; 2]>, room: [i64; 2]| {
+            let mut asked = 0;
+            let found = board
+                .around_body(
+                    None,
+                    &fixed,
+                    nobody,
+                    |_, q, _| {
+                        asked += 1;
+                        // The step and the rounding of a place on its way.
+                        let m = middle(q);
+                        (0..2).all(|i| (room[i]..=room[i] + 25_004).contains(&m[i]))
+                    },
+                    4,
+                    &|_| true,
+                    &mut |_, _, _, _| None,
+                    shift,
+                )
+                .unwrap();
+            (found, asked)
+        };
+        let mut missed = 0;
+        for x in (-900_000..900_000).step_by(131_000) {
+            for z in (-900_000..900_000).step_by(137_000) {
+                missed += usize::from(at(None, [x, z]).0.is_empty());
+                let looks: Vec<_> = (0..SHIFTS).map(|n| at(Some(shift_of(n)), [x, z])).collect();
+                assert!(looks.iter().any(|l| !l.0.is_empty()), "room at {x}, {z}");
+                for (found, asked) in looks {
+                    assert!(asked < 2 * 16 * 20, "{asked} places in one look");
+                    for d in found {
+                        let on = |i: usize, r: i64| (r - 4..=r + 25_008).contains(&d[i]);
+                        assert!(on(0, x) && on(1, z), "{d:?} for {x}, {z}");
+                    }
+                }
+            }
+        }
+        assert!(missed > 100, "the rings find {missed} less");
+    }
+
+    /// #9719: the looks between are held to what a place on the rings is: never across a wall, by either search.
+    #[test]
+    fn i9719_a_look_between_the_rings_stays_on_its_side_of_a_wall() {
+        let im = import_eden::load(TWO_FLOORS).unwrap();
+        let fixed = Fixed::of(&im.tree, im.nodes[HIGH]).unwrap();
+        for (z, across) in [(-3 * M, true), (3 * M, false)] {
+            let carry = held(&im, HIGH, false, [-600_000, UP, z]);
+            let mut over = 0;
+            for n in 0..SHIFTS {
+                let none = |_: &Quad| BTreeSet::new();
+                let by = shift_of(n);
+                let beside = carry.asides_between(None, &fixed, none, |_, _| true, 1_000, by);
+                let held = carry.around_body(
+                    None,
+                    &fixed,
+                    none,
+                    |_, _, _| true,
+                    1_000,
+                    &|_| true,
+                    &mut |_, _, _, _| None,
+                    Some(by),
+                );
+                for found in [beside.unwrap(), held.unwrap()] {
+                    assert!(!found.is_empty());
+                    over += found.iter().filter(|d| d[0] >= 600_000).count();
+                }
+            }
+            assert_eq!(over > 0, across, "z {z}: {over}");
+        }
     }
 
     #[test]
