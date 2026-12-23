@@ -38,7 +38,8 @@
 //! - `kind.collision`: the same full name is already defined (by a node with other bytes, or already the same);
 //! - `kind.in-use`: removing a kind that placed things still use, or that another definition's form creates (in
 //!   `edit::check`, and again on the live copy in `edit::confirm`);
-//! - `kind.effects`: a form's effect the world would refuse every time it ran ([`effects_checked`]): a `create` of a
+//! - `kind.effects`: a form's effect with a word the world does not know ([`EFFECT_WORDS`]), which it would pass over;
+//!   or one the world would refuse every time it ran ([`effects_checked`]): a `create` of a
 //!   kind the world neither pins nor defines, or into a slot that does not admit it, or of a kind with solids into a
 //!   slot (a made thing is not judged for what it would bury, so only one made into a hand has solids), or forms that
 //!   start each other by timer sooner than [`TIMER_LEAST_US`] in a ring.
@@ -1185,7 +1186,145 @@ pub fn creates(entry: &Json) -> Vec<&str> {
     out
 }
 
-/// A record's forms' effects that the world would refuse each time they ran, refused now, `kind.effects` (#3697
+/// The words the world reads in a form's effect, by its `change` (#9535): **one line for each change, and the one place
+/// a new word is added**, in the pull request that teaches the world to read it. `x.y` is the word `y` of an object `x`
+/// holds, `x[].y` of each object in the list `x`. `change` and `event` belong to every effect ([`ANY_EFFECT_WORDS`]).
+/// The entry check's own lists (`tools/entry/format.mjs`) say which of them go together.
+pub const EFFECT_WORDS: [(&str, &[&str]); 8] = [
+    ("set", &["field", "field.arg", "to", "to.arg", "by", "rate"]),
+    ("reparent", &["what", "what.arg", "into", "into.arg"]),
+    ("link", &["link", "from", "from.next"]),
+    ("unlink", &["link", "from", "to", "to.next"]),
+    (
+        "create",
+        &[
+            "kind",
+            "into",
+            "set",
+            "set[].field",
+            "set[].to",
+            "set[].to.arg",
+        ],
+    ),
+    ("remove", &["what", "what.arg", "what.held"]),
+    ("timer", &["form", "after_us", "keep_pending"]),
+    (
+        "transfer",
+        &[
+            "field",
+            "from",
+            "from.arg",
+            "from.held",
+            "into",
+            "into.arg",
+            "into_field",
+            "amount",
+            "amount.arg",
+        ],
+    ),
+];
+
+/// The words of every effect, whatever it changes.
+pub const ANY_EFFECT_WORDS: [&str; 2] = ["change", "event"];
+
+/// Every word in the effects of a record's forms (a long form's stages' too) is one the world reads
+/// ([`EFFECT_WORDS`]); any other is `kind.effects`, naming it, where it stands and the words the world knows there
+/// (#9535). The world passes over a word it does not know and runs the effect without it, so a new definition that has
+/// one is refused: it may be a slip, or a word of a newer release than this world's. Only a new definition is asked
+/// ([`effects_checked`]); a record a world already holds is read without this ([`read`]), so that world still starts.
+pub fn effect_words_checked(entry: &Json) -> Result<(), Why> {
+    let effects = |f: &Json, at: &str| -> Result<(), Why> {
+        for (i, e) in f
+            .get("effects")
+            .and_then(Json::arr)
+            .unwrap_or(&[])
+            .iter()
+            .enumerate()
+        {
+            let at = format!("{at}.effects.{i}");
+            let change = e.get("change").and_then(Json::str);
+            let Some(words) = change
+                .and_then(|c| EFFECT_WORDS.iter().find(|(k, _)| *k == c))
+                .map(|(_, w)| *w)
+            else {
+                let changes: Vec<&str> = EFFECT_WORDS.iter().map(|(k, _)| *k).collect();
+                let what = match change {
+                    Some(c) => format!("this world does not know the change \"{c}\""),
+                    None => "an effect names its change".to_owned(),
+                };
+                return Err((
+                    "kind.effects",
+                    format!("{at}.change: {what}; it knows {}", changes.join(", ")),
+                ));
+            };
+            words_known(e, words, "", &at)?;
+        }
+        Ok(())
+    };
+    for (form, f) in entry.get("forms").and_then(Json::obj).unwrap_or(&[]) {
+        let at = format!("forms.{form}");
+        effects(f, &at)?;
+        for (i, stage) in f
+            .get("stages")
+            .and_then(Json::arr)
+            .unwrap_or(&[])
+            .iter()
+            .enumerate()
+        {
+            effects(stage, &format!("{at}.stages.{i}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// Each word of `v`, an object at `under` (`""`, `"from."`, `"set[]."`) of an effect whose words are `words`, is one of
+/// them, and so in each object it holds; `at` is where `v` stands in the record. A list with no words of its own in
+/// `words` (a list field's whole value) holds the author's own names and is not asked.
+fn words_known(v: &Json, words: &[&str], under: &str, at: &str) -> Result<(), Why> {
+    let any: &[&str] = if under.is_empty() {
+        &ANY_EFFECT_WORDS
+    } else {
+        &[]
+    };
+    let known = || {
+        let own = words
+            .iter()
+            .filter_map(|w| w.strip_prefix(under))
+            .filter(|w| !w.contains(['.', '[']));
+        any.iter().copied().chain(own)
+    };
+    for (word, held) in v.obj().unwrap_or(&[]) {
+        let here = format!("{at}.{word}");
+        if !known().any(|w| w == word) {
+            let knows: Vec<&str> = known().collect();
+            let knows = if knows.is_empty() {
+                "a plain value stands here, not an object".to_owned()
+            } else {
+                format!("here it knows {}", knows.join(", "))
+            };
+            return Err((
+                "kind.effects",
+                format!("{here}: this world does not know the word \"{word}\"; {knows}"),
+            ));
+        }
+        match held {
+            Json::Obj(_) => words_known(held, words, &format!("{under}{word}."), &here)?,
+            Json::Arr(items) => {
+                let under = format!("{under}{word}[].");
+                if words.iter().any(|w| w.starts_with(&under)) {
+                    for (i, item) in items.iter().enumerate() {
+                        words_known(item, words, &under, &format!("{here}.{i}"))?;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// A new record's forms' effects, refused `kind.effects`: with a word the world does not know
+/// ([`effect_words_checked`]), or that the world would refuse each time they ran (#3697
 /// review): a `create` of a kind `kinds` (the world's, by full name) does not hold, or into a slot of this kind that
 /// does not admit it, or of a kind with solids (`solid`, the creator kinds that have them, by full name) into any slot;
 /// and forms that start each other by `timer` in a ring that goes round sooner than
@@ -1197,6 +1336,7 @@ pub fn effects_checked(
     kinds: &BTreeMap<String, Kind>,
     solid: &BTreeMap<String, Value>,
 ) -> Result<(), Why> {
+    effect_words_checked(entry)?;
     let no = |why: String| Err(("kind.effects", why));
     let forms = entry.get("forms").and_then(Json::obj).unwrap_or(&[]);
     let slots = entry.get("slots").and_then(Json::obj).unwrap_or(&[]);
@@ -1722,6 +1862,121 @@ mod tests {
                 "geometry": {{"bounds_mm": [1219, 2438, 76], "solids_mm": {solids_mm}}}}}"#
         );
         read(text.as_bytes(), &|_| false)
+    }
+
+    /// A creator's lamp whose one form has `effects`, as sent.
+    fn lamp(effects: &str) -> String {
+        format!(
+            r#"{{"format": "souls-entry/1", "kind": "yard:lamp", "owner": "thing",
+                "state": {{"lit": {{"n": 1001, "type": "bool", "default": false}}}},
+                "links": {{"holder": {{"from": "body", "most": 1, "audience": {{"rule": "everyone"}}}}}},
+                "forms": {{"light": {{"who": "anyone", "starts": "act", "effects": [{effects}]}}}}}}"#
+        )
+    }
+
+    /// #9535: a word the world does not know in an effect is refused when the kind is defined, with the word, where it
+    /// stands and the words that would be right there; every word it knows passes.
+    #[test]
+    fn i9535_a_word_the_world_does_not_know_in_an_effect_is_refused_by_name() {
+        let asked = |effects: &str| {
+            let d = read_new(lamp(effects).as_bytes(), &|_| false).expect("a record");
+            effects_checked(&d.entry, &d.kind, &BTreeMap::new(), &BTreeMap::new())
+        };
+        for good in [
+            r#"{"change": "set", "field": "lit", "to": true, "event": "lit"}"#,
+            r#"{"change": "set", "field": {"arg": "which"}, "to": {"arg": "how"}, "event": "lit"}"#,
+            r#"{"change": "set", "field": "rows", "to": [{"any_name": 1}], "event": "laid"}"#,
+            r#"{"change": "link", "link": "holder", "from": {"next": "holder"}, "event": "passed"}"#,
+            r#"{"change": "remove", "what": {"held": "yard:hand"}, "event": "gone"}"#,
+            r#"{"change": "transfer", "field": "oil", "from": {"arg": "can"}, "into": "this", "amount": "room", "event": "filled"}"#,
+        ] {
+            assert_eq!(asked(good), Ok(()), "{good}");
+        }
+        for (bad, says) in [
+            (
+                r#"{"change": "set", "field": "lit", "to": true, "evnt": "lit"}"#,
+                "forms.light.effects.0.evnt: this world does not know the word \"evnt\"; \
+                 here it knows change, event, field, to, by, rate",
+            ),
+            (
+                r#"{"change": "set", "field": "lit", "to": true, "only_when": "dark", "event": "lit"}"#,
+                "forms.light.effects.0.only_when: this world does not know the word \"only_when\"",
+            ),
+            (
+                r#"{"change": "unlink", "link": "holder", "from": "actor", "to": {"nxt": "holder"}, "event": "passed"}"#,
+                "forms.light.effects.0.to.nxt: this world does not know the word \"nxt\"; here it knows next",
+            ),
+            (
+                r#"{"change": "create", "kind": "yard:wick", "into": "here", "set": [{"field": "a", "too": 1}], "event": "made"}"#,
+                "forms.light.effects.0.set.0.too: this world does not know the word \"too\"; here it knows field, to",
+            ),
+            (
+                r#"{"change": "timer", "form": "light", "after_us": {"arg": "long"}, "event": "armed"}"#,
+                "forms.light.effects.0.after_us.arg: this world does not know the word \"arg\"; \
+                 a plain value stands here, not an object",
+            ),
+            (
+                r#"{"change": "sett", "field": "lit", "to": true, "event": "lit"}"#,
+                "forms.light.effects.0.change: this world does not know the change \"sett\"; it knows set, reparent,",
+            ),
+            (
+                r#"{"chnage": "set", "field": "lit", "to": true, "event": "lit"}"#,
+                "forms.light.effects.0.change: an effect names its change; it knows set,",
+            ),
+        ] {
+            let Err((name, why)) = asked(bad) else {
+                panic!("not refused: {bad}")
+            };
+            assert_eq!(name, "kind.effects");
+            assert!(why.starts_with(says), "{why}");
+        }
+        // A long form's stages are asked too.
+        let staged = lamp("").replace(
+            r#""effects": []"#,
+            r#""stages": [{"effects": []}, {"effects": [{"change": "set", "feild": "lit", "to": true}]}]"#,
+        );
+        let why = effect_words_checked(&json::parse(&staged).unwrap()).expect_err("refused");
+        assert!(
+            why.1.starts_with("forms.light.stages.1.effects.0.feild:"),
+            "{}",
+            why.1
+        );
+    }
+
+    /// #9535: only a new definition is asked for its effects' words. A world that holds a kind with such a word from
+    /// before reads it as it did, so it still starts: the loader's own readers find it, and its bytes are the same.
+    #[test]
+    fn i9535_a_stored_kind_with_an_unknown_word_is_still_read() {
+        let old = lamp(r#"{"change": "set", "field": "lit", "to": true, "evnt": "lit"}"#);
+        let d = read(old.as_bytes(), &|_| false).expect("a stored record is read");
+        assert!(effect_words_checked(&d.entry).is_err(), "refused when new");
+        let kept = stored(&d.full, &d.bytes).expect("found by its full name");
+        assert_eq!((&kept.bytes, &kept.entry), (&d.bytes, &d.entry));
+    }
+
+    /// #9535: every entry this repository ships uses only words the world knows in its effects.
+    #[test]
+    fn i9535_every_shipped_entry_uses_words_the_world_knows() {
+        fn walk(dir: &std::path::Path, seen: &mut usize, bad: &mut Vec<String>) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let at = e.unwrap().path();
+                if at.is_dir() {
+                    walk(&at, seen, bad);
+                } else if at.extension().is_some_and(|x| x == "json") {
+                    let entry = json::parse(&std::fs::read_to_string(&at).unwrap()).unwrap();
+                    *seen += 1;
+                    if let Err((_, why)) = effect_words_checked(&entry) {
+                        bad.push(format!("{}: {why}", at.display()));
+                    }
+                }
+            }
+        }
+        let content =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds");
+        let (mut seen, mut bad) = (0, Vec::new());
+        walk(&content, &mut seen, &mut bad);
+        assert!(seen > 100, "{seen} entries read");
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
     /// #9006: a creator's kind may say where its crew stands, as a boot kind's entry does; a malformed one is refused
