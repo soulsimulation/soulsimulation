@@ -9,6 +9,36 @@ pub(in crate::engine) struct Departures {
     lowering: BTreeMap<Id, Descent>,
     /// The crews carrying their load back to where it lay, for a leave that waits ([`Return`]).
     returning: BTreeMap<Id, Return>,
+    /// Why a crew that cannot rest its load where it stands is not walked back either, when that is known
+    /// ([`NoBack`]): said with its leave's wait, and gone with it.
+    no_back: BTreeMap<Id, NoBack>,
+}
+
+/// Why there is no walk back for a crew, of the reasons a Soul can do something about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NoBack {
+    /// A body outside the crew stands where the load would come down there.
+    Taken,
+    /// The load would not rest there either: the set-down planned there is refused, by this name.
+    NoRest(&'static str),
+}
+
+impl NoBack {
+    /// What the leave's wait says: the rule's own name, why there is no walk and what would end it.
+    fn said(self) -> Refusal {
+        match self {
+            NoBack::Taken => refusal(
+                replica::edit::BURIES,
+                "the crew cannot put its part down here, and it is not carried back to where it lay: somebody \
+                 stands there. It is carried back and put down once that place is free",
+            ),
+            NoBack::NoRest(name) => refusal(
+                name,
+                "the crew cannot put its part down here, and it is not carried back to where it lay: it would \
+                 not rest there either. Clear that place, or the ground below the part",
+            ),
+        }
+    }
 }
 
 /// The most a crew's front walks to carry its load back to where it lay, µm: one number for every load. The crews
@@ -20,6 +50,10 @@ const BACK_LEADS: u32 = 16;
 /// How long a crew is on its way back before it is given up, µs of the world's time: many times what its longest way
 /// takes at a carry's pace, its turns counted.
 const BACK_LONGEST: Micros = 120_000_000;
+/// A crew on its way back is under way while its front has moved this far, µm, within [`BACK_STILL`], µs of the
+/// world's time: a walk that is held up is not said to carry the load back.
+const BACK_STEP: i64 = 50_000;
+const BACK_STILL: Micros = 3_000_000;
 
 /// A crew's way back to where its load last lay, for a leave that waits on a load with no rest where the crew stands:
 /// where its front and back stand there (µm, its floor's frame) and the load's heading, checked before the first step.
@@ -33,6 +67,8 @@ struct Return {
     leads: u32,
     /// The walk its front is on: sent again each pass while it lasts, as a build's place walks are.
     going: Option<(Vec3, Quat)>,
+    /// Where its front last stood a step ([`BACK_STEP`]) on from before, and when.
+    seen: (Vec3, Micros),
     /// Given up: the place is not what it was checked to be, no way was found, or the load could not rest there
     /// either. The crew holds, as with no such place.
     over: bool,
@@ -46,14 +82,22 @@ enum Back {
     Looking,
     /// It turns where it stands, as its way asks.
     Turning,
-    /// Its front is led one walk on, by the join it works under.
-    Go(Place, Id),
+    /// Its front is led one walk on, by the join it works under; and whether it is under way ([`Return::under_way`]).
+    Go(Place, Id, bool),
 }
 
 fn looking() -> Refusal {
     refusal(
         "member.leave-looking",
         "the crew cannot put its part down here. The world is checking the place where it lay, a few steps back",
+    )
+}
+
+fn way_held() -> Refusal {
+    refusal(
+        "member.leave-way-held",
+        "the crew cannot put its part down here. It is on its way back to where the part lay and stands still on \
+         that way: it goes on once the way is free",
     )
 }
 
@@ -108,6 +152,11 @@ struct Descent {
 }
 
 impl Return {
+    /// Whether the crew is moving on its way: its front was seen a step on within [`BACK_STILL`].
+    fn under_way(&self, now: Micros) -> bool {
+        now.saturating_sub(self.seen.1) <= BACK_STILL
+    }
+
     /// Whether its way back is over by its bounds: led too many times, too long, or from farther than a crew is led
     /// (`way`, where its front stands now from where it would stand there, when that is known).
     fn late(&self, now: Micros, way: Option<i64>) -> bool {
@@ -168,6 +217,8 @@ impl Departures {
     fn back_ended(&mut self) {
         let waiting = &self.waiting;
         self.returning
+            .retain(|crew, _| waiting.values().any(|w| w.crew == *crew));
+        self.no_back
             .retain(|crew, _| waiting.values().any(|w| w.crew == *crew));
     }
 
@@ -548,9 +599,13 @@ impl Engine {
             let why = match self.walk_back(t, b, crew, now, busy) {
                 Back::Hold => None,
                 Back::Looking | Back::Turning => Some(looking()),
-                Back::Go(place, join) => {
+                Back::Go(place, join, under_way) => {
                     walk = Some((place, join));
-                    Some(carried_back())
+                    Some(if under_way {
+                        carried_back()
+                    } else {
+                        way_held()
+                    })
                 }
             };
             if let Some(why) = why {
@@ -564,6 +619,12 @@ impl Engine {
             }
         }
         let began = tried.is_some();
+        let tried = tried.map(|r| {
+            r.map_err(|r| match self.departures.no_back.get(&crew) {
+                Some(why) => why.said(),
+                None => refusal(r.name, blocked().detail),
+            })
+        });
         if self.leave_wait_said(t, (crew, parent), id, (since, now), (lift, pending), tried)
             || began
         {
@@ -608,6 +669,7 @@ impl Engine {
         b: &crate::bodies::Bodies,
         crew: Id,
         now: Micros,
+        why: &mut Option<NoBack>,
     ) -> Option<Return> {
         let c = &b.runner.controller;
         let k = self.carries.get(&crew)?;
@@ -658,23 +720,26 @@ impl Engine {
         }
         // The whole of it at rest there: the set-down itself, planned on a copy, and that it lies where it lay.
         let mut trial = k.planning_copy();
-        trial
-            .set_down(
-                t,
-                now,
-                ground,
-                front_there,
-                back_there,
-                Some((f.intent, f.soul)),
-                f.intent,
-            )
-            .ok()?;
+        let planned = trial.set_down(
+            t,
+            now,
+            ground,
+            front_there,
+            back_there,
+            Some((f.intent, f.soul)),
+            f.intent,
+        );
+        if let Err(r) = planned {
+            *why = Some(NoBack::NoRest(r.name));
+            return None;
+        }
         let rest = trial.hoist?.rest;
         if rest.0 != ground || apart(rest.1, origin.position) > sim::activity::carry::ORIGIN_NEAR {
             return None;
         }
         // Nobody outside the crew stands where it would come down.
         if !self.back_free(t, c, crew, (front_there, back_there), now) {
+            *why = Some(NoBack::Taken);
             return None;
         }
         let d = front_there.minus(back_there).ok()?;
@@ -686,6 +751,7 @@ impl Engine {
             since: now,
             leads: 0,
             going: None,
+            seen: (front, now),
             over: false,
         })
     }
@@ -732,6 +798,8 @@ impl Engine {
         now: Micros,
         busy: &impl Fn(Id, Id) -> bool,
     ) -> Back {
+        // Why there is none is read anew each pass: it is said only while it is so.
+        self.departures.no_back.remove(&crew);
         let does = self.walk_back_now(t, b, crew, now, busy);
         self.departures.back_said(crew, does)
     }
@@ -766,6 +834,13 @@ impl Engine {
         if d.crew.len() != 2 {
             return Back::Hold;
         }
+        // Whether it is under way: where its front stands is read each pass.
+        let front_now = self.ends_now(t, c, crew).map(|e| e.0.1);
+        if let (Some(r), Some(at)) = (self.departures.returning.get_mut(&crew), front_now)
+            && apart(at, r.seen.0) >= BACK_STEP
+        {
+            r.seen = (at, now);
+        }
         // Standing still, each of them: a crew on a walk is left to it, and its walk back is the same one, sent again.
         if d.crew.iter().any(|m| {
             busy(crew, m.body)
@@ -781,14 +856,20 @@ impl Engine {
             }
             let on = r.and_then(|r| r.going);
             return match (on, by_holders(t, crew, &d.crew).first()) {
-                (Some((point, face)), Some(f)) => {
-                    Back::Go((crew, f.body, f.soul, ground, point, face), f.intent)
-                }
+                (Some((point, face)), Some(f)) => Back::Go(
+                    (crew, f.body, f.soul, ground, point, face),
+                    f.intent,
+                    r.is_some_and(|r| r.under_way(now)),
+                ),
                 _ => Back::Looking,
             };
         }
         if !self.departures.returning.contains_key(&crew) {
-            let Some(r) = self.place_back(t, b, crew, now) else {
+            let mut why = None;
+            let Some(r) = self.place_back(t, b, crew, now, &mut why) else {
+                if let Some(why) = why {
+                    self.departures.no_back.insert(crew, why);
+                }
                 return Back::Hold;
             };
             self.departures.returning.insert(crew, r);
@@ -870,13 +951,21 @@ impl Engine {
             Next::Free => (to, face),
             Next::Go(point, face) => (point, face),
         };
+        let mut under_way = true;
         if let Some(r) = self.departures.returning.get_mut(&crew) {
             if r.going != Some((point, face)) {
                 r.leads += 1;
+                // A new walk is under way from its first step.
+                r.seen.1 = now;
             }
             r.going = Some((point, face));
+            under_way = r.under_way(now);
         }
-        Back::Go((crew, f.body, f.soul, ground, point, face), f.intent)
+        Back::Go(
+            (crew, f.body, f.soul, ground, point, face),
+            f.intent,
+            under_way,
+        )
     }
 
     /// What a waiting leave's crew says after one pass, and whether anything was to be said. `lift`: its lift is held;
@@ -918,7 +1007,7 @@ impl Engine {
                     if let Some(w) = self.departures.waiting.get_mut(&id) {
                         w.retry = now.saturating_add(1_000_000);
                     }
-                    Some(refusal(r.name, blocked().detail))
+                    Some(r)
                 }
             }
         };
@@ -1286,6 +1375,7 @@ fn i9356_a_way_back_ends_with_its_leave_and_by_its_bounds() {
         since: 1_000_000,
         leads: 0,
         going: None,
+        seen: (Vec3::ZERO, 1_000_000),
         over,
     };
     let mut d = Departures::default();
@@ -1313,6 +1403,11 @@ fn i9356_a_way_back_ends_with_its_leave_and_by_its_bounds() {
     // The bounds, each alone; the time and the count are read with no distance known, as while the crew walks.
     let r = back(false);
     assert!(!r.late(1_000_000 + BACK_LONGEST, None));
+    // Under way while its front was seen a step on lately, and not after; why there is no walk goes with its leave.
+    assert!(r.under_way(1_000_000 + BACK_STILL));
+    assert!(!r.under_way(1_000_001 + BACK_STILL));
+    assert_eq!(NoBack::Taken.said().name, replica::edit::BURIES);
+    assert_eq!(NoBack::NoRest("carry.unbalanced").said().name, "carry.unbalanced");
     assert!(r.late(1_000_001 + BACK_LONGEST, None));
     assert!(!r.late(1_000_000, Some(BACK_MOST)));
     assert!(r.late(1_000_000, Some(BACK_MOST + 1)));
