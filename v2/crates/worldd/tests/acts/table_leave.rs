@@ -188,7 +188,10 @@ fn stored(one: One, on: Id) -> [(Id, Change); 2] {
         create(id(772), CIRCLE, zone_place(), Vec3::ZERO),
         create(band(), CIRCLE, on, band_at()),
     ];
-    let [(_, Change::Create { kind, fields, .. }), (_, Change::Create { kind: its, .. })] = &mut made
+    let [
+        (_, Change::Create { kind, fields, .. }),
+        (_, Change::Create { kind: its, .. }),
+    ] = &mut made
     else {
         unreachable!()
     };
@@ -672,12 +675,24 @@ impl Game {
     /// #9211: [`Game::with_one`] with a second of its kind ([`second_band`]), and a closed container with a shelf the
     /// players `owners` own; a Soul that does nothing for a minute winds down.
     pub(super) fn with_two(one: One, starts: Vec<Vec3>, owners: &'static [usize]) -> Game {
-        Game::built(false, BTreeMap::new(), starts, Shut::StandIn(owners), More::Two(one))
+        Game::built(
+            false,
+            BTreeMap::new(),
+            starts,
+            Shut::StandIn(owners),
+            More::Two(one),
+        )
     }
 
     /// #9211: [`Game::with_one`], `one` of a kind the world's own log defines, as a creator's is ([`stored`]).
     pub(super) fn with_stored(one: One, starts: Vec<Vec3>) -> Game {
-        Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Stored(one))
+        Game::built(
+            false,
+            BTreeMap::new(),
+            starts,
+            Shut::Open,
+            More::Stored(one),
+        )
     }
 
     /// #9143: [`Game::from`] with the conference's question stand 5 m east of the table ([`question_stand`]).

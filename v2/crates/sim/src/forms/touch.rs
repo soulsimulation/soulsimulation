@@ -348,7 +348,11 @@ mod tests {
             let by_it = sits("join", here, slot, None);
             assert_eq!(by_it.spoils(here, &alone, here, &walk), wrong, "{slot}");
             let from_afar = sits("join", there, slot, Some(here));
-            assert_eq!(from_afar.spoils(there, &alone, here, &walk), wrong, "{slot}");
+            assert_eq!(
+                from_afar.spoils(there, &alone, here, &walk),
+                wrong,
+                "{slot}"
+            );
             let elsewhere = sits("join", there, slot, None);
             assert!(!elsewhere.spoils(there, &alone, here, &walk), "{slot}");
         }

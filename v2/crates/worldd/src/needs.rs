@@ -563,8 +563,7 @@ pub fn landing(
     };
     let by_a_soul = soul_of(tree, body).is_some();
     let gone = |id: &Id| {
-        gone_now(tree, out, *id)
-            || by_a_soul && crate::acts::hidden_from(tree, kinds, *id, body)
+        gone_now(tree, out, *id) || by_a_soul && crate::acts::hidden_from(tree, kinds, *id, body)
     };
     if let Some(id) = effects(entry, form).iter().filter_map(tied).find(gone) {
         return Err(Told::from(Refusal {
@@ -785,7 +784,10 @@ fn decide(
             // a thing only the tie this thing made itself is read, as the rules read it (#9211).
             let since = if others.is_some() { out } else { &[] };
             let from = |l: &Value| l.get("from").and_then(Value::str) == Some("thing");
-            let tie = entry.get("links").and_then(|l| l.get(link)).is_some_and(from);
+            let tie = entry
+                .get("links")
+                .and_then(|l| l.get(link))
+                .is_some_and(from);
             let ends = match Name::new(&ty) {
                 Some(ty) if tie => made_now(tree, since, node, &ty),
                 _ => ends_now(tree, since, node, &ty),
@@ -3774,19 +3776,28 @@ mod tests {
         (on, form): (Id, &str),
         out: &[Effect],
     ) -> Result<(), (&'static str, String)> {
-        let kind = tree.handle(on).and_then(|h| tree.node(h)).expect("it is there");
+        let kind = tree
+            .handle(on)
+            .and_then(|h| tree.node(h))
+            .expect("it is there");
         let entry = entries.get(plain(kind.kind().as_str())).expect("its entry");
         let args = Args::new();
         // Who is in the box's one place: asked again only where the act needs it free.
-        let inside = tree.handle(on).and_then(|h| tree.children(h)).unwrap_or(&[]).iter();
-        let inside = inside.filter_map(|c| tree.node(*c)).filter(|n| n.slot() == Some(1));
+        let inside = tree
+            .handle(on)
+            .and_then(|h| tree.children(h))
+            .unwrap_or(&[])
+            .iter();
+        let inside = inside
+            .filter_map(|c| tree.node(*c))
+            .filter(|n| n.slot() == Some(1));
         let others = BTreeMap::from([(1, inside.map(|n| n.id()).collect())]);
         let empty = BTreeSet::from([1]);
         let r = match asking {
             Asking::Taken => check(tree, None, entries, out, by, on, entry, form, &args, 0),
-            Asking::Arrived => {
-                still(tree, None, entries, out, by, on, entry, form, &args, &empty, 0)
-            }
+            Asking::Arrived => still(
+                tree, None, entries, out, by, on, entry, form, &args, &empty, 0,
+            ),
             Asking::Lands => {
                 let world = (tree, None, entries, out, Some(&others));
                 landing(world, by, on, (entry, form, &args), 0)
@@ -3939,7 +3950,10 @@ mod tests {
             let soul = Id::new(replica::world_model::FIXTURE_SCOPE_SOULS, 100).unwrap();
             for kept in [of_the_gate(3), of_the_gate(6), soul] {
                 let kept = replica::world_model::show(kept);
-                assert!(!thing.1.contains(&kept), "{asking:?} names {kept}: {thing:?}");
+                assert!(
+                    !thing.1.contains(&kept),
+                    "{asking:?} names {kept}: {thing:?}"
+                );
             }
         }
     }

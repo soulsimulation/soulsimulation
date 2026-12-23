@@ -4231,8 +4231,6 @@ mod closed_links;
 mod closed_named;
 #[path = "edit_served/closed_public.rs"]
 mod closed_public;
-#[path = "edit_served/tied_to_hidden.rs"]
-mod tied_to_hidden;
 #[path = "edit_served/creator_timed.rs"]
 mod creator_timed;
 #[path = "edit_served/ground_palette.rs"]
@@ -4241,6 +4239,8 @@ mod ground_palette;
 mod held_entries;
 #[path = "edit_served/held_words.rs"]
 mod held_words;
+#[path = "edit_served/tied_to_hidden.rs"]
+mod tied_to_hidden;
 
 #[path = "edit_served/deck_kinds.rs"]
 mod deck_kinds;

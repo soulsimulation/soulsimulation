@@ -6,7 +6,7 @@
 //! restart, and never leads to a body, to the thing itself, to one that is gone or to one the asker may not see.
 //! `cargo test -p worldd --test acts tied_by_an_act -- --nocapture`.
 use super::table_leave::{
-    Game, One, band, loose_hand, member, question_stand, second_band, start_of, table_at,
+    Game, One, band, band_at, loose_hand, member, question_stand, second_band, start_of, table_at,
 };
 use super::*;
 
@@ -212,8 +212,11 @@ fn i9211_a_sign_is_never_left_tied_to_a_thing_that_is_gone() {
 #[test]
 fn i9211_a_source_gone_while_the_act_runs_is_answered_in_one_way_however_it_went() {
     let other = second_band();
+    // Within an arm of the other sign, as one who puts it away is.
+    let at = band_at();
+    let beside = Vec3::new(at.x, 0, at.z - 3_000_000);
     let ran = |k: usize, goes: &str| {
-        let mut g = Game::with_two(SIGN, at_the_table(), &[1, 2]);
+        let mut g = Game::with_two(SIGN, vec![start_of(0), beside, start_of(2)], &[1, 2]);
         let follow = g.sent_to(k, "test:follow_slowly", Some(band()), source(other), 5);
         let gone = g.sent_to(1, goes, Some(other), BTreeMap::new(), 60);
         let (follow, gone) = (follow(), gone());
@@ -236,7 +239,10 @@ fn i9211_a_source_gone_while_the_act_runs_is_answered_in_one_way_however_it_went
     assert_eq!(ties(&g.now(), band()), tied);
     let why = refused(act(&mut g, 0, "test:raise", None), "already_linked", "tied");
     let shown = replica::world_model::show(other);
-    assert!(!why.contains(&shown), "it names nothing kept from them: {why}");
+    assert!(
+        !why.contains(&shown),
+        "it names nothing kept from them: {why}"
+    );
 }
 
 /// The Soul with the sign's source in its hand falls asleep: its body stays, the source with it, and so does the tie.
