@@ -116,6 +116,8 @@ enum More {
     Stand,
     /// #9214: content's bed ([`Game::with_bed`]).
     Bed,
+    /// #8122: nothing, and the table is a ballot too ([`Game::ballot`]).
+    Ballot,
 }
 
 /// #9214: content's band (`content/kinds/music/band.json`, read as written, as `test:circle`), its players' two
@@ -240,6 +242,13 @@ fn opened(
     const HAND: &str = include_str!("../../../../../content/kinds/games/table_hand.json");
     const BAND: &str = include_str!("../../../../../content/kinds/music/band.json");
     const BED: &str = include_str!("../../../../../content/kinds/rest/bed.json");
+    // #8122: the ballot's count, its owner's alone to read, and its vote.
+    const VOTES: &str = r#"  "state": {
+    "votes": {"n": 40, "type": "int", "unit": "count", "default": 0, "min": 0, "max": 9, "audience": {"rule": "owner"}},
+"#;
+    const VOTE: &str = r#"    "vote": { "who": "anyone", "starts": "act", "needs": [], "steps": [],
+      "effects": [{ "change": "set", "field": "votes", "by": 1, "event": "voted" }] },
+"#;
     let at = table_at();
     let hand = fullname(CAN);
     let table = parse(
@@ -251,11 +260,19 @@ fn opened(
             )
             .replace("\"eden:table_hand\"", "\"test:can\"")
             .replace(
+                "  \"state\": {\n",
+                match more {
+                    More::Ballot => VOTES,
+                    _ => "  \"state\": {\n",
+                },
+            )
+            .replace(
                 "    \"draw_a_hand\": {",
                 &match more {
                     More::Shipped => "    \"draw_a_hand\": {".to_owned(),
                     _ => format!(
-                        "{}{}    \"draw_a_hand\": {{",
+                        "{}{}{}    \"draw_a_hand\": {{",
+                        if more == More::Ballot { VOTE } else { "" },
                         sit_and_count(),
                         walkers_forms()
                     ),
@@ -506,6 +523,12 @@ impl Game {
         Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Nothing)
     }
 
+    /// #8122: [`Game::holding`], and anyone may `vote` at the table, counted where only its owner may read it.
+    pub(super) fn ballot() -> Game {
+        let starts = vec![start_of(0), start_of(1), start_of(2)];
+        Game::built(false, BTreeMap::new(), starts, Shut::Open, More::Ballot)
+    }
+
     /// #9298: [`Game::new`] at the table as shipped: content's entries under these tests' names, with no form added.
     pub(super) fn shipped() -> Game {
         let starts = vec![start_of(0), start_of(1), start_of(2)];
@@ -591,7 +614,7 @@ impl Game {
             *f = fields;
         }
         match more {
-            More::Nothing | More::Shipped => {}
+            More::Nothing | More::Shipped | More::Ballot => {}
             More::Table => built.push(create(second_table(), WHEEL, on, second_at())),
             More::Band | More::Bed => built.push(create(band(), CIRCLE, on, band_at())),
             More::Stand => built.push(match shut {

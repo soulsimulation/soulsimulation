@@ -169,6 +169,13 @@ pub trait Reach {
     fn no_stand(&self, _body: Id, _target: Id, _point: &Name, _reach: i64) -> Option<NoStand> {
         None
     }
+
+    /// The point `at` of floor `floor`'s frame, µm, on the open ground's plan (x and z, µm), when a walk of `body` to
+    /// that point of the plan ends on that floor (#8746: a seat's own stand point, named by a sit out of reach). None:
+    /// not known, and it is not named. The N lane answers it.
+    fn on_plan(&self, _body: Id, _floor: Id, _at: replica::pose::Vec3) -> Option<[i64; 2]> {
+        None
+    }
 }
 
 /// Why a move out of reach names no place to stand (#8530, [`Reach::no_stand`]).
