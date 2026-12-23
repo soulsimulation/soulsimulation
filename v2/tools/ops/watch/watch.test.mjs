@@ -10,7 +10,7 @@ import { test } from 'node:test';
 import { readWorlds } from '../health/read.mjs';
 import { PRICES, money, unitPrices, utcDay } from '../cost/cost.mjs';
 import { DAY_MS, KEPT_LINES, daily, look, report, serve, services } from './look.mjs';
-import { ISSUE_TITLE, TEST_LINE, dailyMarkdown, facts, factsMarkdown, lateParts, lookAt, openState, publicNames, publicText, reportSince, room, run, scrubAddresses, sealState, sinceMarkdown, sink, standing, stateKey, tickShare, worldList } from './watch.mjs';
+import { ISSUE_TITLE, TEST_LINE, dailyMarkdown, facts, factsMarkdown, lateParts, lookAt, openState, publicNames, publicText, readState, reportSince, room, run, runWithState, scrubAddresses, sealState, sinceMarkdown, sink, standing, stateKey, tickShare, worldList } from './watch.mjs';
 
 const W = (n) => `00aa${n}-01-0`;
 
@@ -1201,6 +1201,72 @@ test('#6582 two runs in a row with the same check down, the state saved between 
   assert.deepEqual([sent.length, second.last.sent.length, Object.keys(second.checks).length], [1, 0, 1]);
   assert.ok(!readFileSync(file, 'utf8').includes('look-token'), 'nothing secret in the state');
   A.server.close();
+});
+
+test('#10050 notes that cannot be read: told once, the copy from the run before used, the damaged file kept; a missing file is a first run', async (t) => {
+  const m = machine(), dir = mkdtempSync(join(tmpdir(), 'o15-lost-')), file = join(dir, 'state.json');
+  m.set(W(1), { state: 'running', frozen: true, ageMs: 30_000 });
+  const A = await instance('m1', m);
+  t.after(() => { A.server.close(); A.server.closeAllConnections(); });
+  // What a run sent (its first lines), and how many checks it leaves as down.
+  const go = async () => {
+    const sent = [], state = await runWithState(file, stateKey([A.inst], env), [A.inst], async (text) => (sent.push(text.split('\n')[0]), true), { sleep: async () => {}, env });
+    return [sent, Object.keys(state.checks).length];
+  };
+  const trouble = 'Souls alert: a world or machine is in trouble', lost = 'Souls watcher: its notes from the last run could not be read';
+  assert.deepEqual(await go(), [[trouble], 1], 'no file: a first run, and nothing said of notes');
+  assert.deepEqual(await go(), [[], 1]);
+  for (const cut of [readFileSync(file, 'utf8').slice(0, 200), '', 'null', '{}']) {
+    writeFileSync(file, cut);
+    assert.deepEqual(await go(), [[lost], 1], `${cut.slice(0, 5)}: only that is told, not the trouble again`);
+    assert.equal(readFileSync(`${file}.damaged`, 'utf8'), cut);
+    assert.deepEqual(await go(), [[], 1], 'once');
+  }
+  // Well again while the notes were lost: the copy still knows what was down.
+  writeFileSync(file, '{');
+  m.set(W(1), { state: 'running', frozen: false, ageMs: 0 });
+  assert.deepEqual(await go(), [[lost, 'Souls recovered:'], 0]);
+  // Neither file can be read: begun anew, and said.
+  m.set(W(1), { state: 'running', frozen: true, ageMs: 30_000 });
+  await go();
+  for (const f of [file, `${file}.before`]) writeFileSync(f, '');
+  assert.deepEqual(await go(), [[lost, trouble], 1]);
+  // Deleted on purpose: a first run, which leaves no older copy behind.
+  rmSync(file);
+  m.set(W(1), { state: 'running', frozen: false, ageMs: 0 });
+  assert.deepEqual(await go(), [[], 0]);
+  assert.deepEqual(JSON.parse(readFileSync(`${file}.before`, 'utf8')).checks, {});
+});
+
+test('#10050 the message says from when the copy is, is kept until delivered, and the time since is no silence of the watcher', async () => {
+  const m = machine(), dir = mkdtempSync(join(tmpdir(), 'o15-lost2-')), file = join(dir, 'state.json');
+  m.set(W(1), { state: 'running' });
+  const A = await instance('m1', m), sent = [], T = Date.parse('2026-12-23T12:00:00Z');
+  const go = (state, at, ok) => run([A.inst], state, async (text) => (sent.push(text), ok), { sleep: async () => {}, env, now: () => at });
+  writeFileSync(`${file}.before`, JSON.stringify(await go({}, T, true)));
+  writeFileSync(file, '');
+  utimesSync(file, new Date(T + 25 * MIN), new Date(T + 25 * MIN));
+  const text = 'Souls watcher: its notes from the last run could not be read\n- it went on from its copy of 2026-12-23 12:00 UTC: what it told after that may come a second time';
+  let state = await go(readState(file).state, T + 40 * MIN, false);
+  assert.deepEqual(sent.splice(0), [text], 'and no word of a silence: the damaged file is from 12:25');
+  state = await go(state, T + 45 * MIN, true);
+  assert.deepEqual(sent.splice(0), [text]);
+  await go(state, T + 50 * MIN, true);
+  assert.deepEqual(sent, []);
+  A.server.close();
+});
+
+test('#10050 a list of machines that is cut, empty or missing ends every mode that needs it with an error, and nothing of it is printed', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'o15-list-')), list = join(dir, 'instances.json'), file = join(dir, 'state.json');
+  for (const text of [null, '', '{"instances":[{"name":"m1","url":"https://secret.example', '{}', '{"instances":[]}', '{"instances":[{"name":"m1"}]}']) {
+    if (text !== null) writeFileSync(list, text);
+    for (const mode of [['--state', file, '--sink', 'dry'], ['--state', file, '--sink', 'dry', '--every', '60'], ['--facts'], ['--daily'], ['--report-since', '2026-12-01T00:00:00Z']]) {
+      const r = await cliAsync(['--instances', list, ...mode], {});
+      assert.deepEqual([r.code, r.stdout], [2, ''], `${text} ${mode}`);
+      assert.match(r.stderr, /instances/); assert.ok(!r.stderr.includes('secret'));
+    }
+  }
+  assert.deepEqual(readdirSync(dir), ['instances.json'], 'no notes written');
 });
 
 // #6378: the machine itself. The services that should be up, the disk and the room for one more world.
