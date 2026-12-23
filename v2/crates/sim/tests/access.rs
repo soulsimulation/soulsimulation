@@ -37,6 +37,7 @@ use replica::tree::Handle;
 use replica::world_model::plain;
 use sim::ground::scene::Scene;
 use sim::ground::{MARGIN, Piece};
+use sim::links::last_way::{KEPT, kept_ways};
 use sim::links::{Building, Kind};
 use sim::routes::ALL;
 use sim::walk::World;
@@ -88,34 +89,20 @@ const ROOF: &str = "a flat roof: it holds no room, and no flight leads to it";
 const LANDING: &str = "a flight's landing 500 mm deep, less than a body and its clearance: its top lands on the floor it meets";
 // A medium body needs 900 mm of width and of depth: twice its radius, 390 mm, and the clearance, 60 mm.
 const TOWER: &str = "flights 821 mm wide, and landings as little as 780 mm: a medium body needs 900 mm (#9188, and #8772 for the stair)";
-/// Only while the whole-body room check is asked for: it is off in every world (#9127).
-const BESIDE: &str =
-    "a flight has no room for a medium body along it (the room check is off, #9127)";
 
 /// The floors cut off today. Take an entry off when its floors are reached; never add one without its reason.
 #[rustfmt::skip]
 const ALLOWED: &[Allowed] = &[
     allowed("the library", "mars-stair_flight", &[1], Cut::NoPlace, 1, &SIZES, &READINGS, LANDING),
-    allowed("the library", "eden-house", &[1], Cut::Shut, 1, &[Size::Medium], &[Reading::Room], BESIDE),
-    allowed("the library", "eden-tower", &[1, 2], Cut::Shut, 2, &[Size::Medium], &[Reading::Ends], TOWER),
-    allowed("the library", "eden-tower", &[1, 2], Cut::Shut, 2, &[Size::Medium], &[Reading::Room], BESIDE),
-    allowed("the library", "eden-lighthouse", &[1, 2, 3, 4], Cut::Shut, 4, &[Size::Medium], &[Reading::Room], BESIDE),
-    allowed("the library", "eden-shop", &[1], Cut::Shut, 1, &[Size::Medium], &[Reading::Room], BESIDE),
-    allowed("the library", "eden-townhouse", &[1, 2], Cut::Shut, 2, &[Size::Medium], &[Reading::Room], BESIDE),
+    allowed("the library", "eden-tower", &[1, 2], Cut::Shut, 2, &[Size::Medium], &READINGS, TOWER),
     allowed("Eden", "core-cottage", &[1, 2, 3], Cut::NoWay, 29, &SIZES, &READINGS, ROOF),
     allowed("Eden", "core-hall", &[1, 2, 3], Cut::NoWay, 19, &SIZES, &READINGS, ROOF),
     allowed("Eden", "core-shop", &[1, 2], Cut::NoWay, 3, &SIZES, &READINGS, ROOF),
     allowed("Eden", "core-townhouse", &[3, 4], Cut::NoWay, 6, &SIZES, &READINGS, ROOF),
     allowed("Eden", "core-stair-flight", &[1], Cut::NoPlace, 5, &SIZES, &READINGS, LANDING),
     allowed("Eden", "core-mars-tool-library-stair", &[1], Cut::NoPlace, 2, &SIZES, &READINGS, LANDING),
-    allowed("Eden", "core-tower", &[1, 2, 3, 4], Cut::Shut, 25, &[Size::Medium], &[Reading::Ends], TOWER),
-    allowed("Eden", "core-tower", &[1, 2, 3, 4], Cut::Shut, 28, &[Size::Medium], &[Reading::Room], BESIDE),
-    allowed("Eden", "core-lighthouse", &[1, 2, 3, 4], Cut::Shut, 4, &[Size::Medium], &[Reading::Room], BESIDE),
-    allowed("Eden", "core-house", &[1], Cut::Shut, 16, &[Size::Medium], &[Reading::Room], BESIDE),
+    allowed("Eden", "core-tower", &[1, 2, 3, 4], Cut::Shut, 25, &[Size::Medium], &READINGS, TOWER),
     allowed("Eden", "core-townhouse", &[1, 2, 3], Cut::Shut, 58, &[Size::Medium], &READINGS, "flights 790 mm wide: a medium body needs 900 mm (#9188)"),
-    allowed("Eden", "core-hall", &[1, 2], Cut::Shut, 24, &[Size::Medium], &[Reading::Room], BESIDE),
-    allowed("Eden", "core-shop", &[1, 2], Cut::Shut, 20, &[Size::Medium], &[Reading::Room], BESIDE),
-    allowed("Eden", "core-barn", &[1], Cut::Shut, 1, &[Size::Medium], &[Reading::Room], BESIDE),
     allowed("Eden", "core-cottage", &[0, 1], Cut::Shut, 2, &[Size::Medium], &READINGS, "the mountain restaurant: a medium body has no ground at the outer end of its front door; the cause is not traced (#9188)"),
     allowed("Eden", "core-bridge", &[0], Cut::Shut, 2, &[Size::Medium], &READINGS, "two bridges: the first plank is less than the 900 mm deep a medium body needs (#9188)"),
     allowed("the Mars campus", "core-mars-tool-library-stair", &[1], Cut::NoPlace, 1, &SIZES, &READINGS, LANDING),
@@ -268,10 +255,29 @@ fn floors(t: &Town) -> Vec<(Id, Id, String, String, i64)> {
     out
 }
 
-/// Every floor of `im` asked for by each size, in one reading of it.
-fn asked(im: Import, reading: Reading) -> Vec<Asked> {
+/// Every floor of `im` asked for by each size, in one reading of it. Prints the crossings kept as a floor's last way
+/// though a body has no room on them (#9126), by size and kind of thing.
+fn asked(world: &str, im: Import, reading: Reading) -> Vec<Asked> {
     let (mut t, _) = common::town_reading(im, b"souls/access/1", reading == Reading::Room);
     t.prepare_classes(SIZES).unwrap();
+    for size in SIZES {
+        let mut by: BTreeMap<String, usize> = BTreeMap::new();
+        let kept = kept_ways(t.view_for_size(size).unwrap().buildings());
+        for w in &kept {
+            let n = t.tree.node(t.tree.handle(w.thing).unwrap()).unwrap();
+            let def = match n.fields().get(&F_DEF) {
+                Some(Value::Bytes(d)) => String::from_utf8_lossy(d).into_owned(),
+                _ => plain(n.kind().as_str()).to_owned(),
+            };
+            *by.entry(def).or_default() += 1;
+        }
+        if !kept.is_empty() {
+            println!(
+                "{world}, {reading:?}, {size:?}: {} {KEPT}: {by:?}",
+                kept.len()
+            );
+        }
+    }
     let start = outside(&t);
     t.set_entry(start);
     let mut out = Vec::new();
@@ -461,6 +467,21 @@ fn judged(world: &str, rows: &[Asked], allowed: &[Allowed]) -> Vec<String> {
             }
         }
     }
+    // The room check cuts nobody off: a crossing it refuses that is a floor's last way is kept (#9126).
+    let places = |reading: Reading| -> BTreeMap<_, _> {
+        (rows.iter().filter(|r| r.reading == reading))
+            .map(|r| ((&r.kind, r.level, &r.at, r.size), r.parts))
+            .collect()
+    };
+    let (ends, room) = (places(Reading::Ends), places(Reading::Room));
+    for (of, parts) in &ends {
+        let now = room.get(of);
+        if now != Some(parts) {
+            wrong.push(format!(
+                "{world}: {of:?}: parts and those reached {parts:?} by the crossings' ends, {now:?} with the room check"
+            ));
+        }
+    }
     wrong
 }
 
@@ -531,7 +552,7 @@ fn swept(
     allowed: &[Allowed],
 ) -> (Vec<String>, Vec<String>) {
     let rows: Vec<Asked> = std::thread::scope(|s| {
-        let jobs = READINGS.map(|r| s.spawn(move || asked(load(), r)));
+        let jobs = READINGS.map(|r| s.spawn(move || asked(world, load(), r)));
         jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
     });
     (judged(world, &rows, allowed), unreached(world, &rows))
@@ -699,7 +720,7 @@ fn library() -> (Vec<String>, Vec<String>) {
         kinds.len()
     );
     let rows: Vec<Asked> = (kinds.iter())
-        .flat_map(|(_, e)| READINGS.map(|r| asked(alone(e), r)))
+        .flat_map(|(_, e)| READINGS.map(|r| asked("the library", alone(e), r)))
         .flatten()
         .collect();
     let mut wrong = judged("the library", &rows, ALLOWED);

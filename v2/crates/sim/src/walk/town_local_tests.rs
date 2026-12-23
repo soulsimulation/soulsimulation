@@ -3542,7 +3542,7 @@ fn a_flight_with_no_room_for_a_post_at_its_foot_has_room_once_the_post_is_gone()
     let kept = |t: &Town| {
         let b = t.buildings.iter().find(|b| b.thing == new_id(t, 200));
         let b = b.expect("the flight's thing");
-        let flights = b.loose.iter().filter(|l| l.stair.is_some());
+        let flights = (b.loose.iter()).filter(|l| l.stair.is_some() && l.kept.is_none());
         (flights.count(), b.feet.len())
     };
     assert_eq!(kept(&t), (1, 0), "the flight has room");

@@ -1,6 +1,8 @@
 //! The two readings of a crossing compared (#8412): by its ends alone (every building's reading before) and with a
 //! whole body's room all along its line (`sim::links::swept`).
 //!
+//! The reading with room is the strict one (`Building::read_strictly`) but where a floor's last way is meant (#9126).
+//!
 //! - **No crossing refused before is offered now.** On the two small surfaces of `crossing_room.rs`, with each thing
 //!   in the way and with none, a flight the reading by ends refuses is refused by the reading with room, for the
 //!   same reason; one both offer has the same ends and the same line.
@@ -28,6 +30,7 @@ use import_eden::Import;
 use replica::pose::Vec3;
 use sim::ground::scene::Solid;
 use sim::ground::{BODY_HIGH, BODY_LOW, HUMAN_RADIUS};
+use sim::links::last_way::KEPT;
 use sim::links::swept::{carries, in_the_way, met};
 use sim::links::{Building, Kind};
 
@@ -55,12 +58,14 @@ fn pair(solids: &str) -> Import {
     import_eden::load(&text).expect("loads")
 }
 
-/// Every crossing of a town's buildings: whose it is, why it is refused, and its line.
+/// Every crossing of a town's buildings: whose it is, why it is refused or that it is kept as a floor's last way, and
+/// its line.
 fn crossings(t: &sim::walk::town::Town) -> Vec<(String, Option<&'static str>, Vec<Vec3>)> {
     t.buildings
         .iter()
         .flat_map(|b| &b.links)
-        .map(|l| (format!("{:?}", l.id), l.blocked, l.line.clone()))
+        .map(|l| (l, l.blocked.or(l.kept.map(|_| KEPT))))
+        .map(|(l, why)| (format!("{:?}", l.id), why, l.line.clone()))
         .collect()
 }
 
@@ -68,8 +73,9 @@ fn crossings(t: &sim::walk::town::Town) -> Vec<(String, Option<&'static str>, Ve
 fn a_town_reads_its_buildings_as_the_switch_says_and_with_room_only_when_asked() {
     // While `links::WHOLE_BODY` is off a town reads every building by its crossings' ends, as before #8412: the
     // town built with no word about the reading has the crossings of the one built by ends, link for link, on the
-    // test world and on the pair with a table across its flight. Asked for room, the pair's flight is refused and
-    // nothing else changes; the test world, whose stair and ladder keep a body's room, reads the same either way.
+    // test world and on the pair with a table across its flight. Asked for room, the pair's flight has none: as its upper
+    // floor's last way it is offered all the same, marked (#9126), and nothing else changes; the test world, whose stair
+    // and ladder keep a body's room, reads the same either way.
     let table = "[1000, 0, 100, 600, 0, 1000, 1950]";
     let test_world = || {
         let w = testworld::generate(1, 0).expect("the test world");
@@ -95,12 +101,19 @@ fn a_town_reads_its_buildings_as_the_switch_says_and_with_room_only_when_asked()
             "{what}: a town reads as the switch says"
         );
         let no_room = |c: &[(String, Option<&'static str>, Vec<Vec3>)]| {
-            c.iter().filter(|l| l.1 == Some("link-no-room")).count()
+            let short: Vec<_> = (c.iter())
+                .filter(|l| l.1.is_some_and(|w| w.starts_with("link-no-room")))
+                .collect();
+            assert!(
+                short.iter().all(|l| l.1 == Some(KEPT)),
+                "{what}: a last way"
+            );
+            short.len()
         };
         assert_eq!(
             no_room(&ends),
             0,
-            "{what}: read by ends, none is refused for room"
+            "{what}: read by ends, none is told to have no room"
         );
         assert_eq!(
             no_room(&room),
@@ -142,16 +155,29 @@ fn the_reading_with_room_offers_no_flight_the_reading_by_ends_refuses() {
                 .expect("the flight")
         };
         let ends = flight(Building::read_by_ends(&im.tree, thing, None, HUMAN_RADIUS).unwrap());
-        let room = flight(Building::read_with_room(&im.tree, thing, None, HUMAN_RADIUS).unwrap());
+        let room = flight(Building::read_strictly(&im.tree, thing, None, HUMAN_RADIUS).unwrap());
+        let kept = flight(Building::read_with_room(&im.tree, thing, None, HUMAN_RADIUS).unwrap());
         let default = flight(Building::read_sized(&im.tree, thing, None, HUMAN_RADIUS).unwrap());
         assert_eq!(
             (default.blocked, &default.line),
             if sim::links::WHOLE_BODY {
-                (room.blocked, &room.line)
+                (kept.blocked, &kept.line)
             } else {
                 (ends.blocked, &ends.line)
             },
             "every reader reads as the switch says"
+        );
+        // The flight is the only way between the two floors: what is refused for room is kept, as its ends read it, and
+        // nothing else is (#9126).
+        assert_eq!(
+            (kept.blocked, kept.ends, &kept.line, kept.kept.is_some()),
+            (
+                ends.blocked,
+                ends.ends,
+                &ends.line,
+                room.blocked == Some("link-no-room")
+            ),
+            "{solids}: the last way"
         );
         match ends.blocked {
             Some(why) => {
@@ -200,7 +226,7 @@ fn each_size_of_body_is_checked_by_its_own_reach() {
                 .expect("the flight")
         };
         let ends = flight(Building::read_by_ends(&im.tree, thing, None, radius).unwrap());
-        let room = flight(Building::read_with_room(&im.tree, thing, None, radius).unwrap());
+        let room = flight(Building::read_strictly(&im.tree, thing, None, radius).unwrap());
         assert_eq!(ends.blocked, None, "{solids}, {radius} mm: both ends clear");
         assert_eq!(
             room.blocked,

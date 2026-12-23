@@ -88,6 +88,72 @@ pub fn in_the_way(line: &[Vec3], solids: &[Solid], reach: i64) -> Vec<Met> {
     out
 }
 
+/// How far apart the points of a line are that [`depth`] looks at, µm.
+const DEPTH_STEP: i64 = 10_000;
+
+/// How far a body of `reach` µm gets into `s` at the worst as its feet follow `line`, µm: at a point, the least it
+/// would have to move, aside, up or down, to be clear of it. Looked at every [`DEPTH_STEP`] along the line and at its
+/// corners: it says which of two crossings is the worse one, never whether a body has room ([`in_the_way`] does).
+pub fn depth(line: &[Vec3], s: &Solid, reach: i64) -> i64 {
+    let one = [line.first().copied().unwrap_or(Vec3::ZERO); 2];
+    let stretches: Vec<[Vec3; 2]> = match line {
+        [] => return 0,
+        [_] => vec![one],
+        _ => line.windows(2).map(|w| [w[0], w[1]]).collect(),
+    };
+    let mut worst = 0;
+    for [a, b] in stretches {
+        let (dx, dy, dz) = (b.x - a.x, b.y - a.y, b.z - a.z);
+        let sq = |v: i64| i128::from(v) * i128::from(v);
+        let long = ((sq(dx) + sq(dy) + sq(dz)) as u128).isqrt() as i64;
+        let n = long / DEPTH_STEP + 1;
+        for k in 0..=n {
+            let p = Vec3::new(a.x + dx * k / n, a.y + dy * k / n, a.z + dz * k / n);
+            worst = worst.max(depth_at(p, s, reach));
+        }
+    }
+    worst
+}
+
+/// [`depth`] of a body with its feet at `p`.
+fn depth_at(p: Vec3, s: &Solid, reach: i64) -> i64 {
+    // Up until the solid's top is what the feet step over; down until its underside is over the head.
+    let up = s.y1 - p.y - BODY_LOW * 1000;
+    let down = p.y + BODY_HIGH * 1000 - s.y0;
+    if up <= 0 || down <= 0 {
+        return 0;
+    }
+    let ring = s.ring.map(|c| [i128::from(c[0]), i128::from(c[1])]);
+    let at: P = [i128::from(p.x), i128::from(p.z)];
+    let edge = (0..4)
+        .map(|k| off_edge(at, ring[k], ring[(k + 1) % 4]))
+        .min();
+    let edge = (edge.unwrap_or(0) as u128).isqrt() as i64;
+    let aside = if inside(&ring, at) {
+        reach + edge
+    } else {
+        reach - edge
+    };
+    aside.min(up).min(down).max(0)
+}
+
+/// The squared distance from `p` to the segment `a`–`b`, rounded down.
+fn off_edge(p: P, a: P, b: P) -> i128 {
+    let (ex, ez) = (b[0] - a[0], b[1] - a[1]);
+    let (px, pz) = (p[0] - a[0], p[1] - a[1]);
+    let l2 = ex * ex + ez * ez;
+    let dot = px * ex + pz * ez;
+    if l2 == 0 || dot <= 0 {
+        return px * px + pz * pz;
+    }
+    if dot >= l2 {
+        let (qx, qz) = (p[0] - b[0], p[1] - b[1]);
+        return qx * qx + qz * qz;
+    }
+    let c = px * ez - pz * ex;
+    c * c / l2
+}
+
 /// Whether `s` carries `line` for a body of `reach` µm: wherever the body meets it, the body is on its way over
 /// its top, and it is never under it.
 ///
@@ -1003,5 +1069,31 @@ mod tests {
         };
         assert!(both(&[post(300)]));
         assert!(!both(&[post(400)]));
+    }
+
+    #[test]
+    fn how_far_a_body_gets_into_a_thing_is_the_least_it_would_move_to_be_clear() {
+        // Beside the line, its face 338 mm away: 2 mm inside the reach.
+        let post = solid([950, 1050], [338, 438], [0, 2500]);
+        // Across it: from the middle the nearest way out is over its front, half its 200 mm and the reach.
+        let wall = solid([900, 1100], [-600, 600], [0, 2500]);
+        // Over it, 1900 mm up. The head comes higher into it the further up the line, and the body further out from
+        // under it: 173 mm of either where the two are as much, 167 mm past its far side.
+        let soffit = solid([800, 1200], [-600, 600], [1900, 2500]);
+        for line in [ascent(), back(&ascent())] {
+            assert_eq!(depth(&line, &post, REACH), 2 * MM);
+            assert_eq!(depth(&line, &wall, REACH), 440 * MM);
+            let under = depth(&line, &soffit, REACH);
+            assert!((160 * MM..=174 * MM).contains(&under), "{under}");
+            // Out of reach, over the head, and under the feet's step.
+            for clear in [
+                solid([950, 1050], [342, 442], [0, 2500]),
+                solid([800, 1200], [-600, 600], [2300, 2500]),
+                solid([800, 1200], [-600, 600], [0, 200]),
+            ] {
+                assert_eq!(depth(&line, &clear, REACH), 0);
+            }
+        }
+        assert_eq!(depth(&[], &post, REACH), 0, "no line");
     }
 }
