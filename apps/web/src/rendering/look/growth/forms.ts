@@ -195,7 +195,7 @@ export function stem(g: Growth, { path, radius, colour: own, widths, laid, narro
   for (let n = 0; n < feet; n++) { us.push(min(0.6, (deep + (n < nosed ? tipHigh * sin((n * PI) / 2 / nosed) : tipHigh + high * pow((n - nosed + 0.35) / (feet - nosed + 0.35), 2.5))) / long)); caps.push(1); }
   for (let n = footed ? 0 : 1; n <= body; n++) { us.push(start + (1 - tail - start) * pow(n / body, joint ? 1.35 : footed ? 1.3 : 1)); caps.push(1); }
   for (let n = 1; n <= tips; n++) { us.push(1 - tail + tail * sin((n * PI) / 2 / tips)); caps.push(n === tips ? 0 : cos((n * PI) / 2 / tips)); }
-  const rows = us.length - 1, around = footed ? toes * (fine > 0.7 ? (toes > 4 ? 10 : toes > 3 ? 12 : 14) : fine > 0.5 ? (toes > 4 ? 4 : 5) : fine > 0.3 ? 3 : 2) : cuts(radius > 0.6 ? 44 : radius > 0.3 ? 28 : laid ? 14 : 20, fine, radius > 0.2 ? 8 : fine > 0.2 ? 6 : 4);
+  const rows = us.length - 1, around = footed ? toes * (fine > 0.7 ? (toes > 4 ? 10 : toes > 3 ? 12 : 14) : fine > 0.5 ? (radius < 0.08 ? 8 : toes > 4 ? 4 : 5) : fine > 0.3 ? (radius < 0.08 ? 5 : 3) : 2) : cuts(radius > 0.6 ? 44 : radius > 0.3 ? 28 : laid ? 14 : 20, fine, radius > 0.2 ? 8 : fine > 0.2 ? 6 : 4);
   const cells = clamp(4 * round(TURN * radius * 4), 8, 252), ribbed = around >= k.ribs * 2.5 ? 1 : 0, knotted = fine > 0.4 ? 1 : 0;   // cells: about 16 a metre
   let row = -1, r = radius, run = 0, h = 0, spread = 0;
   over.set(cos(toeTurn), 0, sin(toeTurn));   // which way its roots go
