@@ -18,11 +18,15 @@
 //                         made by that release from its own template. Without them, "the release before" is this
 //                         build with one kind fewer in its library.
 //   RESTORE_V2, RESTORE_BIN   another checkout's v2/ and its programs to serve and restore with (a control).
+//
+// The third case kills `ops world-restore` while it reads the log, the facts and the support: each time its folder is
+// refused by name, as a support, as a world to start and as a folder to restore into, and the refusal says whether the
+// restore still runs, or a world runs or has run in it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
@@ -352,6 +356,111 @@ test('an imported world that kept an entry of its own comes back with it, and th
     assert.equal(again.r.status, 0, again.r.stderr);
     const mended = await servedAgain('mended', { world: again.to, store: wrong.store, backup: wrong.backup });
     assert.deepEqual(differing(mended.holds, own), [], 'the kept scratch folder brings the world\'s own back, in the bucket too');
+  } finally {
+    rmSync(d, { recursive: true, force: true });
+  }
+});
+
+/** `ops world-restore` with no `--from` into `to`, killed while it waits for the object `file`: a named pipe stands in
+ *  its place, so the restore stops there, however fast the machine is. `during` runs before the kill. */
+async function cutOff(instance, to, store, env, file, during) {
+  rmSync(file);
+  assert.equal(sh('mkfifo', [file]).status, 0, 'a named pipe');
+  const child = spawn(join(BIN, 'ops'), ['world-restore', instance, '--to', to, '--store', `folder:${store}`], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let said = '', gone = null, pipe = null;
+  child.stdout.on('data', (b) => (said += b));
+  child.stderr.on('data', (b) => (said += b));
+  child.on('exit', (code, signal) => (gone = `${code ?? signal}`));
+  // The pipe opens for writing only once the restore reads it.
+  for (const end = Date.now() + 60_000; pipe === null && gone === null && Date.now() < end; await sleep(20)) {
+    try { pipe = openSync(file, constants.O_WRONLY | constants.O_NONBLOCK); } catch (e) { if (e.code !== 'ENXIO') throw e; }
+  }
+  try {
+    assert.ok(pipe !== null, `the restore reads ${file}; it ended (${gone}) and said:\n${said}`);
+    during();
+  } finally {
+    child.kill('SIGKILL');
+    while (gone === null) await sleep(20);
+    if (pipe !== null) closeSync(pipe);
+  }
+}
+
+test('a restore that was cut off is not taken for a restored world', async () => {
+  const d = mkdtempSync(join(tmpdir(), 'rac-'));
+  try {
+    const src = join(ROOT, 'worlds/templates', NAME);
+    const world = seeded(BIN, src, join(src, 'facts.json'), join(d, 'w'), join(ROOT, 'content/kinds'));
+    const instance = JSON.parse(readFileSync(join(world, 'world.json'), 'utf8')).name;
+    const machine = join(d, 'machine'), store = join(machine, 'directory'), backup = join(d, 'backup'), key = join(d, 'backup.key');
+    writeFileSync(key, 'a test passphrase, never production\'s\n');
+    const env = { PATH: process.env.PATH, HOME: d, TMPDIR: d, SOULS_BACKUP_URL: `folder:${backup}`, SOULS_BACKUP_KEY_FILE: key };
+    pinned(instance, { ...env, WORLDS_ROOT: machine });
+    await servedAndLost(world, store, backup, env);
+    const own = support(world), held = () => [store, backup].map((r) => files(r).map((f) => [f, createHash('sha256').update(readFileSync(join(r, f))).digest('hex')]));
+    const before = held(), one = (root, re) => files(root).find((f) => re.test(f));
+    const seen = [];
+    for (const [at, root, object] of [['log', store, one(store, /(^|\/)part\//)], ['facts', backup, one(backup, /\/facts$/)], ['support', backup, one(backup, /\/support$/)]]) {
+      const s = join(d, `${at}-store`), b = join(d, `${at}-backup`), to = join(d, `cut-${at}`);
+      cpSync(store, s, { recursive: true });
+      cpSync(backup, b, { recursive: true });
+      const refusal = (how) => new RegExp(`restore-unfinished: ${to}: ${how}\\. Restore again into a new, empty folder, and leave this one as it is until the world runs from the new one`);
+      const cut = 'a restore into this folder was cut off, so it may lack files';
+      const start = () => sh(join(BIN, 'worldd'), ['serve', '--dir', to, '--socket', join(d, 's'), '--store', `folder:${store}`, '--machine', 'machine-b'], { env: { ...env, SOULS_BACKUP_SHIP_S: '1' }, timeout: 20_000 });
+      await cutOff(instance, to, s, { ...env, SOULS_BACKUP_URL: `folder:${b}` }, join(root === store ? s : b, object), () => {
+        const early = start();
+        assert.equal(early.status, 1);
+        assert.match(early.stderr, refusal('a restore is writing into this folder now'));
+      });
+      const has = files(to);
+      seen.push(has.length);
+      console.log(`killed at the ${at}: ${has.length} files: ${has.slice(0, 12).join(' ')}`);
+      assert.ok(!has.some((f) => f.startsWith('entries/')), 'the folder lacks the support');
+
+      // As the support of a restore, as a world to start with the store and the bucket, and as a folder to restore into.
+      const step2 = restore(d, `restored-${at}`, instance, null, store, env, to);
+      console.log(`step 2 with it: exit ${step2.r.status}\n${step2.r.stdout}${step2.r.stderr}`);
+      assert.notEqual(step2.r.status, 0, 'refused, not "restored"');
+      assert.match(step2.r.stderr, refusal(cut));
+      assert.deepEqual(step2.left, [], 'nothing is left');
+      const up = start();
+      console.log(`its start: ${up.status}\n${up.stderr.split('\n').slice(0, 3).join('\n')}`);
+      assert.equal(up.status, 1, 'it does not start');
+      assert.match(up.stderr, refusal(cut));
+      const into = () => sh(join(BIN, 'ops'), ['world-restore', instance, '--to', to, '--store', `folder:${store}`], { env });
+      const again = into();
+      assert.notEqual(again.status, 0);
+      assert.match(again.stderr, refusal(cut));
+      assert.deepEqual(files(to), has, 'and it is as it was');
+      assert.deepEqual(held(), before, 'nothing went to the store or the bucket');
+
+      // Again, into a new folder: whole.
+      const whole = support(fetched(d, `new-${at}`, instance, store, env));
+      assert.deepEqual(Object.keys({ ...whole, ...own }).filter((f) => whole[f] !== own[f]), [], 'the world\'s own support');
+      assert.ok(!existsSync(join(d, `new-${at}`, 'restore-unfinished')), 'and no mark');
+      if (at !== 'support') continue;
+
+      // A `worldd` from before the mark starts it: here this one, with the mark away. The refusal then says so.
+      const mark = join(to, 'restore-unfinished'), text = readFileSync(mark);
+      rmSync(mark);
+      const older = spawn(join(BIN, 'worldd'), ['serve', '--dir', to, '--socket', join(d, 's')], { env: { PATH: process.env.PATH, HOME: d, TMPDIR: d }, stdio: ['ignore', 'pipe', 'pipe'] });
+      let said = '', gone = false;
+      older.on('exit', () => (gone = true));
+      older.stdout.on('data', (b) => (said += b));
+      older.stderr.on('data', (b) => (said += b));
+      for (const end = Date.now() + 60_000; !gone && !/listening/.test(said) && Date.now() < end;) await sleep(50);
+      writeFileSync(mark, text);
+      const during = into();
+      older.kill('SIGKILL');
+      while (!gone) await sleep(20);
+      assert.match(said, /listening/, 'the world runs in it');
+      const lived = files(to);
+      assert.match(during.stderr, refusal(`${cut}, and a world is running in it`));
+      const after = into();
+      console.log(`after a world ran in it:\n${after.stderr}`);
+      assert.match(after.stderr, refusal(`${cut}, and a world seems to have run in it since \\(no restore writes .*health\\.json.*\\), so it may hold what is nowhere else`));
+      assert.deepEqual(files(to), lived, 'and it is as it was');
+    }
+    assert.ok(seen[0] < seen[1] && seen[1] < seen[2], `three points, each later: ${seen}`);
   } finally {
     rmSync(d, { recursive: true, force: true });
   }
