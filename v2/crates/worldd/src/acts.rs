@@ -8598,7 +8598,6 @@ impl Acts {
                     args: &all,
                 };
                 forms.note(w.tree, intent.id, &act, Some((&steps, &effects)));
-                forms.named(intent.id, named);
                 forms.start(
                     w,
                     body,
@@ -8618,7 +8617,8 @@ impl Acts {
                     if let Asked::Started(run) | Asked::Running(run) = a {
                         self.runs.insert(run, intent.id);
                     }
-                    if let Asked::Started(_) = a {
+                    if let Asked::Started(run) = a {
+                        self.forms.named(run, named);
                         let told = everyones(&mut self.everyones, &self.kinds, tree, *node, &entry)
                             .then(|| ToldAct::of(&entry, form, *node, &all))
                             .flatten()

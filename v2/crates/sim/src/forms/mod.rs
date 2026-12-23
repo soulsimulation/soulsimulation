@@ -3147,11 +3147,20 @@ impl Forms {
         );
     }
 
-    /// Keeps what the asker of act `intent` named, its own thing among it, before [`Forms::start`]: asked again as each
-    /// walk, move and sit of its run begins, as a sit hands the body over and as its effects land
-    /// ([`Reach::out_of_sight`], #3915). What the world picked for the act is not among it.
-    pub fn named(&mut self, intent: Id, named: BTreeSet<Id>) {
-        self.noted.entry(intent).or_default().named = named;
+    /// Keeps what the asker of run `run` named, its own thing among it, as the run starts, whichever way it was started:
+    /// asked again as each later walk, move and sit of it begins, as a sit hands the body over and as its effects land
+    /// ([`Reach::out_of_sight`], #3915). What the world picked for the act is not among it. A run that waits for its
+    /// body to stand up keeps it too.
+    pub fn named(&mut self, run: RunId, named: BTreeSet<Id>) {
+        let noted = match self.runs.get_mut(&run) {
+            Some(fr) => Some(&mut fr.noted),
+            None => (self.waiting.values_mut())
+                .find(|p| p.run == run)
+                .map(|p| &mut p.noted),
+        };
+        if let Some(noted) = noted {
+            noted.named = named;
+        }
     }
 
     /// Why run `run` may not go on: something its asker named is gone, or out of the asker's sight, since. Never of a
