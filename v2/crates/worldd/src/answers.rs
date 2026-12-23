@@ -6464,6 +6464,36 @@ impl Clock {
                     // #7688: the places the edit touched, and those near ground it cut again, judged again off the
                     // clock (handed to the checker after `committed` below, which its town installs first).
                     self.places_edited.extend(replaced.iter().copied());
+                    if let Some(b) = &self.bodies {
+                        let (live, t) = (self.replica.tree(), &b.town);
+                        for (n, c) in live
+                            .children(live.handle(t.ground).unwrap())
+                            .unwrap()
+                            .iter()
+                            .filter_map(|&h| live.node(h))
+                            .filter_map(|n| n.place().map(|p| (n, p)))
+                        {
+                            if n.kind().as_str().starts_with("test:") {
+                                let on = t
+                                    .surfaces
+                                    .get(&t.ground)
+                                    .map(|s| s.holds([c.position.x + 100_000, c.position.z]));
+                                eprintln!(
+                                    "worldd: TRACE walkers after the edit: {} at {},{}: walkable {on:?}, in their tree {}, ground handed on {}",
+                                    n.kind().as_str().split('@').next().unwrap(),
+                                    c.position.x / 1000,
+                                    c.position.z / 1000,
+                                    t.tree.handle(n.id()).is_some_and(|h| t
+                                        .tree
+                                        .node(h)
+                                        .unwrap()
+                                        .parent()
+                                        == Some(t.ground)),
+                                    mine.is_some()
+                                );
+                            }
+                        }
+                    }
                     let mut touched = replaced;
                     touched.extend(c.part.effects.iter().map(|e| e.envelope.node));
                     self.unsealed = true;

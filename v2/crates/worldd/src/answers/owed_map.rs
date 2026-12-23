@@ -552,6 +552,39 @@ pub(super) fn compare_own(copy: &Replica, edited: u64, own: &sim::walk::town::To
         };
         let (a, b) = (all(own), all(&whole));
         pieces += b.len();
+        if size == Size::Standard {
+            let (x, y): (BTreeSet<_>, BTreeSet<_>) = (a.iter().collect(), b.iter().collect());
+            eprintln!(
+                "worldd: TRACE own has {} pieces the whole has not, lacks {}; {} pieces",
+                x.difference(&y).count(),
+                y.difference(&x).count(),
+                b.len()
+            );
+            for (n, c) in copy
+                .tree()
+                .children(copy.tree().handle(own.ground).unwrap())
+                .unwrap()
+                .iter()
+                .filter_map(|&h| copy.tree().node(h))
+                .filter_map(|n| n.place().map(|p| (n, p)))
+            {
+                if n.kind().as_str().starts_with("test:") {
+                    let on = |t: &sim::walk::town::Town| {
+                        t.surfaces_for(size)
+                            .and_then(|s| s.get(&t.ground))
+                            .map(|s| s.holds([c.position.x + 100_000, c.position.z]))
+                    };
+                    eprintln!(
+                        "worldd: TRACE {} at {},{}: walkable in own {:?}, in the whole {:?}",
+                        n.kind().as_str().split('@').next().unwrap(),
+                        c.position.x / 1000,
+                        c.position.z / 1000,
+                        on(own),
+                        on(&whole)
+                    );
+                }
+            }
+        }
         differ += usize::from(a != b);
     }
     eprintln!("worldd: test-own-town: at {edited} pieces={pieces} classes that differ={differ}");

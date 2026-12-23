@@ -1501,12 +1501,25 @@ impl TownCopy {
                 }
                 let held = if late { *at } else { after(&p) };
                 // The ground prepared for the edit, as the walkers' town installs it (#3743).
-                if let Some(r) = map
-                    && town.install(r, &p).is_ok()
-                {
-                    *at = held;
-                    continue;
+                let handed = map.is_some();
+                if let Some(r) = map {
+                    match town.install(r, &p) {
+                        Ok(()) => {
+                            eprintln!(
+                                "worldd: TRACE own takes the part up to {held} by the ground handed over (late {late})"
+                            );
+                            *at = held;
+                            continue;
+                        }
+                        Err(e) => eprintln!(
+                            "worldd: TRACE own refuses the ground handed over: {} {}",
+                            e.name, e.detail
+                        ),
+                    }
                 }
+                eprintln!(
+                    "worldd: TRACE own cuts the part up to {held} itself (handed {handed}, late {late})"
+                );
                 // The town's tree has the edits, not what else the world wrote between them: the edit's entries are
                 // numbered on from the town's own, as `Town::install` numbers them.
                 let header = town.doors.header.clone();

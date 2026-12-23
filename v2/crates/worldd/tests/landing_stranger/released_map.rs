@@ -424,20 +424,18 @@ impl Editor {
         }
     }
 
-    /// One thing of the boxes `solids` (middle and half sizes on the plan, mm, 2 m high) placed on the ground at `at`.
-    fn place(&mut self, w: &Seeded, at: Vec3, solids: &[[i64; 4]]) -> Got {
+    /// A post 2 m high of each of the half sizes `posts` (middle from `at`, and half sizes, mm) placed on the ground.
+    fn place(&mut self, w: &Seeded, at: Vec3, posts: &[[i64; 4]]) -> Got {
         let (_, rules) = served_copy(w);
         let kind = rules.kinds.keys().find(|k| k.starts_with("test:post@"));
-        let row = |[x, z, hx, hz]: [i64; 4]| {
-            Value::Array([x, z, hx, hz, 0, 0, 2_000, 5, 0].map(int).to_vec())
-        };
-        let op = replica::edit::Op::Place {
-            name: 1,
-            kind: Name::new(kind.expect("the post's kind")).unwrap(),
+        let kind = Name::new(kind.expect("the post's kind")).unwrap();
+        let ops = (posts.iter().zip(1..)).map(|(&[x, z, hx, hz], name)| replica::edit::Op::Place {
+            name,
+            kind: kind.clone(),
             parent: replica::edit::Ref::Node(w.ground),
             at: replica::edit::Spot {
                 slot: None,
-                position: at,
+                position: Vec3::new(at.x + x * 1000, 0, at.z + z * 1000),
                 orientation: replica::pose::Quat::IDENTITY,
                 support: replica::pose::Support::Surface {
                     surface: w.ground,
@@ -447,10 +445,11 @@ impl Editor {
             audience: replica::world_model::Audience::Everyone,
             fields: BTreeMap::from([(
                 import_eden::F_SOLIDS,
-                Value::Array(solids.iter().copied().map(row).collect()),
+                Value::Array(vec![Value::Array([0, 0, hx, hz, 0, 0, 2_000, 5, 0].map(int).to_vec())]),
             )]),
-        };
-        self.ask(w, &replica::edit::wire::Asked::Batch(vec![op], None))
+        });
+        let batch = replica::edit::wire::Asked::Batch(ops.collect(), None);
+        self.ask(w, &batch)
     }
 }
 
@@ -459,7 +458,7 @@ fn own_town(c: &Case, when: &str) -> Vec<String> {
     std::thread::sleep(Duration::from_secs(4));
     let lines = c.process.as_ref().unwrap().lines.try_iter();
     let said: Vec<String> = lines
-        .filter(|l| l.contains("test-own-town") || l.contains("ground-whole"))
+        .filter(|l| l.contains("test-own-town") || l.contains("ground-whole") || l.contains("TRACE"))
         .collect();
     eprintln!("TOWN {when}: {said:#?}");
     said
@@ -472,6 +471,7 @@ fn i9369_trial_an_edit_beside_a_load_owed_its_map() {
         (true, false, false),
         (true, true, false),
         (true, true, true),
+        (false, true, false),
     ] {
         let case = format!("lift {lift}, an edit before {first}, undone {undo}");
         eprintln!("CASE {case}");
