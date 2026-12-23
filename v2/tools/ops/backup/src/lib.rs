@@ -58,6 +58,11 @@ pub fn restore<S: Store>(
         let files = unpack(&key.open(&k, &obj.bytes)?)?;
         let rel = e.path.strip_prefix(strip).unwrap_or(&e.path);
         let at = root.join(rel.trim_end_matches('/'));
+        // A world's support is written beside its `boot`, which is its path (each file is named from the folder).
+        let at = match (e.copy, at.parent()) {
+            (Copy::Support, Some(dir)) => dir.to_path_buf(),
+            _ => at,
+        };
         let mut bytes = 0;
         for (p, b) in &files {
             let to = if p.is_empty() { at.clone() } else { at.join(p) };
@@ -102,11 +107,25 @@ pub fn restore<S: Store>(
 /// The world's own stores restored into its data folder `dir` (one step of O12's restore): the list's
 /// `worlds/<world>/` lines ([`world_stores`]), `<world>` being `world`. The key comes from `SOULS_BACKUP_KEY_FILE`.
 pub fn restore_world<S: Store>(bucket: &S, world: &str, dir: &Path) -> R<Vec<Restored>> {
+    restore_world_but(bucket, world, dir, &[])
+}
+
+/// [`restore_world`] but the stores named in `but` (by their lines' names), which are left in the bucket.
+pub fn restore_world_but<S: Store>(
+    bucket: &S,
+    world: &str,
+    dir: &Path,
+    but: &[&str],
+) -> R<Vec<Restored>> {
     let key = Key::from_env().transpose()?;
+    let stores: Vec<Entry> = world_stores(world)?
+        .into_iter()
+        .filter(|e| !but.contains(&e.name.as_str()))
+        .collect();
     restore(
         bucket,
         key.as_ref(),
-        &world_stores(world)?,
+        &stores,
         dir,
         &format!("worlds/{world}/"),
     )

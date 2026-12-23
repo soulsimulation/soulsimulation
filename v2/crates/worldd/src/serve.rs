@@ -155,6 +155,7 @@ use sim::walk::town::Town;
 use supervisor::bucket::{Generation, Patient, Under, patiently};
 use worldd::activity_kinds::{activity_kinds, served_activities};
 use worldd::answers::{self, Config, Join};
+use worldd::boot::{boot_files, boot_of};
 use worldd::bodies::{Bodies, Placed};
 use worldd::buildsafe::Creator;
 use worldd::checkers::Rules;
@@ -1436,74 +1437,6 @@ fn entry_files(dir: &Path) -> R<Vec<String>> {
     Ok(names)
 }
 
-/// [`public_boot`]'s manifest with `kinds` pinned and the entries' files `files` named, each hashed as it is now.
-fn boot_of(dir: &Path, kinds: &[Name], names: &[String]) -> R<Vec<u8>> {
-    let hash = |p: &Path| -> R<Value> {
-        Ok(Value::Bytes(
-            sha256(&std::fs::read(p).map_err(io(p))?).to_vec(),
-        ))
-    };
-    let mut files = Vec::new();
-    for name in names {
-        files.push(Value::Array(vec![
-            Value::Bytes(name.as_bytes().to_vec()),
-            hash(&dir.join("entries").join(name))?,
-        ]));
-    }
-    let mut values = BTreeMap::from([
-        (1, Value::Bytes(b"souls/public-boot/1".to_vec())),
-        (2, hash(&dir.join("facts.json"))?),
-        (
-            3,
-            Value::Array(kinds.iter().cloned().map(Value::Text).collect()),
-        ),
-        (4, Value::Array(files)),
-    ]);
-    if dir.join("moves.json").exists() {
-        values.insert(5, hash(&dir.join("moves.json"))?);
-    }
-    if dir.join("entry.json").exists() {
-        values.insert(6, hash(&dir.join("entry.json"))?);
-    }
-    let bodies = dir.join("bodies.json");
-    match std::fs::symlink_metadata(&bodies) {
-        Ok(metadata) => {
-            if !metadata.is_file() {
-                return Err("template-bodies-invalid: catalogue is a regular file".into());
-            }
-            let bytes = std::fs::read(&bodies).map_err(io(&bodies))?;
-            skills::wear::Catalogue::read(
-                std::str::from_utf8(&bytes).map_err(|_| "template-bodies-invalid")?,
-            )
-            .map_err(|_| "template-bodies-invalid")?;
-            values.insert(7, Value::Bytes(sha256(&bytes).to_vec()));
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error.to_string()),
-    }
-    encode(&Value::Map(values)).map_err(|e| e.to_string())
-}
-
-/// The entries' files a manifest ([`boot_of`]) names, in its order.
-fn boot_files(boot: &[u8]) -> Option<Vec<String>> {
-    let Value::Map(m) = decode(boot).ok()?.value else {
-        return None;
-    };
-    let Value::Array(files) = m.get(&4)? else {
-        return None;
-    };
-    files
-        .iter()
-        .map(|f| match f {
-            Value::Array(pair) => match pair.first()? {
-                Value::Bytes(name) => String::from_utf8(name.clone()).ok(),
-                _ => None,
-            },
-            _ => None,
-        })
-        .collect()
-}
-
 /// A fork's kinds as its start serves them (#7715): each kind its header pins that this build makes by another
 /// revision (how code makes a kind from an unchanged entry changed since) is taken from the fork's kept kinds text,
 /// [`KEPT_KINDS`] as the fork wrote it and each start since kept it ([`kept_revisions`]), and read as this build reads
@@ -1656,17 +1589,7 @@ fn kept_revisions(kept: &str, header: &Header, built: &mut Built) -> Vec<Name> {
 /// header or `boot` changed, an extra file that is not an added kind's entry.
 fn fork_support(dir: &Path, header: &Header, built: &[Name]) -> R<()> {
     let refused = |why: String| format!("served-fork-support-mismatch: {why}");
-    let boot = std::fs::read(dir.join("boot")).map_err(io(dir))?;
-    let named = boot_files(&boot).ok_or_else(|| refused("boot does not read".into()))?;
-    match boot_of(dir, &header.kinds, &named) {
-        Ok(b) if b == boot => {}
-        Ok(_) => {
-            return Err(refused(
-                "boot, the world's header or a file boot names differs".into(),
-            ));
-        }
-        Err(e) => return Err(refused(format!("a file boot names: {e}"))),
-    }
+    let named = worldd::boot::fits(dir, header).map_err(refused)?;
     if let Some(k) = header.kinds.iter().find(|k| !built.contains(k)) {
         return Err(refused(format!(
             "the world's header pins {}, which this build does not make nor the fork's {KEPT_KINDS} keep",

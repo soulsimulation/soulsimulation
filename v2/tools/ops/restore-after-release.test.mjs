@@ -152,16 +152,18 @@ test('a world made from pond-village before a release comes back from its backup
     console.log(`the restored world's start: ${up.ok ? 'listening' : `refused\n${up.said}`}`);
     assert.ok(up.ok, `the restored world starts; it said:\n${up.said}`);
     assert.deepEqual(support(back.to), own, 'its facts and support are the lost world\'s, byte for byte');
+    assert.match(back.r.stdout, /^support: the world's own, from its stores/m);
 
     // A world whose support never shipped (its last start was on a build from before this): the template's fork, checked.
     const bare = join(d, 'backup-bare');
     cpSync(backup, bare, { recursive: true });
-    for (const f of files(bare).filter((f) => /\/support-[^/]*$/.test(f))) rmSync(join(bare, f));
+    for (const f of files(bare).filter((f) => /\/support[^/]*$/.test(f))) rmSync(join(bare, f));
     const bareEnv = { ...env, SOULS_BACKUP_URL: `folder:${bare}` };
     const refused = restore(d, 'refused', instance, after, store, bareEnv);
     console.log(`the same with no support of its own in the bucket: exit ${refused.r.status}\n${refused.r.stdout}${refused.r.stderr}`);
     assert.equal(refused.r.status, 2, 'refused, not "restored"');
-    assert.match(refused.r.stderr, /is not the one made-before was made from \(.*\), and the bucket holds no support of its own/);
+    assert.match(refused.r.stderr, /restore-support-mismatch/);
+    assert.match(refused.r.stderr, /is not the one made-before was made from, and the bucket holds no support of its own: nothing is restored/);
     assert.doesNotMatch(refused.r.stdout, /restored to/);
     assert.deepEqual(refused.left, [], 'nothing is left');
     // The way back by hand: the template as the world's release made it. Across two builds this build's worldd may

@@ -17,10 +17,11 @@
 #                 `boot` and `header` are its pinned build's). That fork is used only for a world whose own support
 #                 is not in the bucket (#9580: a world ships its `boot`, `entries/` and the rest with its stores from
 #                 its first start on a build that does, and the restore then takes those and needs no template). A
-#                 release may have changed the template since the world was made: the restored folder's `boot` must
-#                 name the world's own facts and kinds, as its start checks (restore-support.mjs), or this refuses
-#                 and leaves nothing. The way back then is the template as the world's release made it:
-#                 --templates <a folder holding it>.
+#                 release may have changed the template since the world was made: `ops world-restore` checks the
+#                 fork as the world's start does (its `boot` names the world's own facts, kinds and files) and
+#                 refuses, leaving nothing. The way back then is that world's support given by hand, as below.
+#   by hand:      --instance and --support, for any world: the support folder is used as given, and the bucket's
+#                 copy of the world's support is left alone (a created world's is still checked as its start does).
 #   an imported world (Eden, not in the list): --instance and --support, a seed on its build of the facts.json the
 #                 bucket holds (#7797; restore.md step 5), with its `generation` file when the world has one.
 #   --store       the world's store, else $WORLDD_STORE or $DIRECTORY_STORE_URL; a read-only key is enough.
@@ -37,7 +38,7 @@ die() {
   echo "world-restore: $*" >&2
   exit 2
 }
-usage() { sed -n '2,33s/^# \{0,1\}//p' "$0"; }
+usage() { sed -n '2,34s/^# \{0,1\}//p' "$0"; }
 
 [ "${1:-}" != --help ] && [ "${1:-}" != -h ] || { usage; exit 0; }
 SLUG=${1:-}
@@ -105,18 +106,35 @@ TO=$ROOT/worlds/$INSTANCE
 # Written beside its place and moved in only once checked, so a refused restore leaves nothing to clear.
 STAGE=$ROOT/worlds/.restoring-$INSTANCE
 [ ! -e "$STAGE" ] || die "$STAGE is there: a restore is running, or one stopped; remove it to run again"
-OUT=$("$OPS" world-restore "$INSTANCE" --to "$STAGE" ${SUPPORT:+--from "$SUPPORT"} --store "$STORE") || {
+# A support given by hand is used as given (--from-only); a created world's fork only when the bucket holds no support
+# of the world's own, and then only if it fits (ops world-restore checks it as the world's start does, #9580).
+FROM=()
+if [ -n "$ROW" ]; then
+  [ -z "$SUPPORT" ] || FROM=(--from "$SUPPORT")
+else
+  FROM=(--from "$SUPPORT" --from-only)
+fi
+OUT=$("$OPS" world-restore "$INSTANCE" --to "$STAGE" ${FROM[@]+"${FROM[@]}"} --store "$STORE" 2>&1) || {
   printf '%s\n' "$OUT" >&2
+  rm -rf "$STAGE"
   [ -z "${NOFORK:-}" ] || echo "world-restore: $NOFORK" >&2
+  if grep -q 'restore-support-mismatch' <<< "$OUT" && [ -n "$ROW" ] && [ -n "$SUPPORT" ]; then
+    # A fork by another build than the world's is not its support either: say that first, as before.
+    PINNED=$(printf '%s\n' "$OUT" | sed -n 's/.*the directory pins build \([0-9a-f]*\).*/\1/p' | head -1)
+    USED=1220$( (command -v sha256sum > /dev/null && sha256sum "$WORLDD" || shasum -a 256 "$WORLDD") | cut -c1-64)
+    [ -z "$PINNED" ] || [ "$PINNED" = "$USED" ] ||
+      die "the directory pins build $PINNED and the fork used $USED: run again with --worldd $ROOT/builds/$PINNED/worldd"
+    die "the $TEMPLATE in $TEMPLATES is not the one $SLUG was made from, and the bucket holds no support of its own: nothing is restored. Give its support by hand: a fork of $TEMPLATE as its release made it, by that release's worldd (worldd fork --from <template>/ckpt --template <template> --to <folder> --through $CREATOR --scope $LINEAGE), then --instance $INSTANCE --support <folder>"
+  fi
   die "ops world-restore refused"
 }
 printf '%s\n' "$OUT"
-# The world's own support came back from its stores (#9580): the template and its fork were not used.
+# The world's own support came back from its stores: the template's fork was not used, and no build made it.
 OWN=''
 ! grep -q "^support: the world's own" <<< "$OUT" || OWN=1
 if [ -n "$ROW" ] && [ -z "$OWN" ] && [ -z "$SUPPORT" ]; then
   rm -rf "$STAGE"
-  die "the bucket holds no support of $SLUG's own (it never started on a build that ships it), and $NOFORK"
+  die "the bucket holds no support of $SLUG's own (it has not started on a build that ships it), and $NOFORK"
 fi
 if [ -n "$ROW" ] && [ -z "$OWN" ]; then
   PINNED=$(printf '%s\n' "$OUT" | sed -n 's/^world-restore: .*, build \([0-9a-f]*\)$/\1/p')
@@ -125,17 +143,6 @@ if [ -n "$ROW" ] && [ -z "$OWN" ]; then
     rm -rf "$STAGE"
     die "the directory pins build $PINNED and the fork used $USED: run again with --worldd $ROOT/builds/$PINNED/worldd"
   fi
-fi
-if [ -n "$ROW" ]; then
-  # What the world's start checks (worldd's fork_support), before this says "restored": the folder's `boot` names the
-  # world's own facts and the kinds its header pins. A template a release changed since the world was made does not.
-  WHY=$(node "$(dirname "$0")/restore-support.mjs" "$STAGE" "$STAGE") || {
-    rm -rf "$STAGE"
-    if [ -n "$OWN" ]; then
-      die "the support the bucket holds for $SLUG does not fit its facts and header (${WHY:-not checked}): nothing is restored"
-    fi
-    die "the $TEMPLATE in $TEMPLATES is not the one $SLUG was made from (${WHY:-not checked}), and the bucket holds no support of its own: nothing is restored. Run again with --templates <a folder holding $TEMPLATE as the world's release made it> (and that release's --worldd)"
-  }
 fi
 [ ! -e "$TO" ] || rmdir "$TO" || die "$TO is not empty: a restore never writes over a world"
 mv "$STAGE" "$TO"
