@@ -140,10 +140,11 @@ To see what your change does, run the same acts in a copy without it (a second w
 from) and compare the answers. For example, with the speed of `WALK` halved in `v2/crates/sim/src/gaits/mod.rs`, `look`
 says "about 57 s left" on the way to that bench where it said "about 27 s left".
 
-- **What it costs.** Measured on a Linux x64 machine with 6 build jobs and an empty compiler cache: 4 minutes to the
-  first copy, 2.5 minutes after a one-line change in `sim`, 6 seconds with nothing changed. A hosted machine with 4
-  processors needed 7 to 10 minutes for a first local world. Disk: about 2.1 GB in all with the checkout, and 0.7 GB
-  for the toolchain. A copy itself is about 50 MB while it runs. Not measured on a Mac.
+- **What it costs.** Measured on a Linux x64 machine with 6 build jobs, an empty compiler cache and the toolchain
+  already installed: 4 minutes to the first copy, 2.5 minutes after a one-line change in `sim`, 6 seconds with nothing
+  changed. A hosted machine with 4 processors and nothing installed needed 7 to 10 minutes for a first local world.
+  Disk: about 2.1 GB with the checkout, besides the toolchain (0.7 GB) and what cargo downloads. A copy itself is about
+  50 MB while it runs. Not measured on a Mac.
 - **Ports.** It takes four in a row from 7400; a second copy, or a machine where one is taken, needs another first one
   (`--port 7500`).
 - **What it is.** The copy is made from the repository's template (`worlds/templates/<name>/facts.json`; `--copy` with
