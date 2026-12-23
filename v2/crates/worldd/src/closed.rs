@@ -559,11 +559,6 @@ impl Closed {
         self.hidden_from_soul(tree, id, soul_of(tree, body))
     }
 
-    /// The Soul of body `body`, which [`Closed::sight`] is asked for; the body itself where it has none.
-    pub(crate) fn soul_of(tree: &Tree, body: Id) -> Id {
-        soul_of(tree, body)
-    }
-
     /// Whether an answer may name the body `id`, and say how far it is, to the Soul of body `to`, or with none to
     /// everybody (a note in the log). Its own body always; any other where it and all it is in are open to the reader
     /// and no closed container keeps it from them: what the reader's own copy of the world shows by name. Where this is
