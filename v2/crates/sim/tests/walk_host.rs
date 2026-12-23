@@ -1064,7 +1064,8 @@ fn trial_walks_among_still_bodies() {
                 l
             });
             let mut ticks = 0;
-            while !w.runner.runs.is_empty() && ticks < 700 {
+            let most = env("L2LIM").and_then(|v| v.parse().ok()).unwrap_or(700);
+            while !w.runner.runs.is_empty() && ticks < most {
                 match ladder.as_mut() {
                     Some(l) => w.step_in(l),
                     None => w.tick(),
@@ -1088,6 +1089,18 @@ fn trial_walks_among_still_bodies() {
                 common::dist(p, to) / 1000,
                 w.nearest / 1000
             );
+            if one.is_some() {
+                let rungs: Vec<_> = (ladder.iter().flat_map(|l| l.log.iter()))
+                    .map(|r| (r.at / TICK, format!("{:?}", r.rung)))
+                    .collect();
+                println!(
+                    "END at {} {} of {} {}; rungs {rungs:?}",
+                    p.x / 1000,
+                    p.z / 1000,
+                    to.x / 1000,
+                    to.z / 1000
+                );
+            }
         }
     }
 }

@@ -89,6 +89,15 @@ if [[ $1 == vmeet ]]; then
     echo; [[ $v == 0 ]] || python3 ../.github/scripts/trial-9252.py 0 $v
   done
 fi
+if [[ $1 == lost ]]; then
+  export L2PLACE=1 L2LAD=1 L2LIM=3000
+  for k in 0:corner:110 0:goal:148 0:goal:185 0:goal:207 0:strip:69 1:corner:160 1:goal:77 1:goal:106 1:goal:122 1:strip:198 1:strip:202 2:goal:52 3:corner:4 3:corner:37 3:goal:160 3:strip:60 3:strip:120; do
+    for v in 0 1; do
+      L2V=$v L2SEED=${k%%:*} L2ONE=${k#*:} t -p sim --test walk_host trial_walks -- --nocapture >"out/lost-$v-${k//:/-}.txt" 2>&1
+      echo "$k form $v: $(grep -a '^W ' "out/lost-$v-${k//:/-}.txt") | $(grep -a '^END' "out/lost-$v-${k//:/-}.txt")"
+    done
+  done
+fi
 if [[ $1 == vseeds ]]; then
   export L2FROM=1 L2N=100
   for v in 2 3 4 5; do
