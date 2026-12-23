@@ -19,7 +19,7 @@ pub trait SpawnWorld {
 
 /// A test's switches (`WORLDD_TEST_…`) are a debug build's only, but for the test's clock, `WORLDD_TEST_CLOCK`. A
 /// release build ignores the others, so a test that sets one there would fail for no reason it could say, or pass by
-/// luck (#9499): it stops here, naming the switch.
+/// luck (#9510): it stops here, naming the switch.
 fn switches_are_read(world: &Command) {
     if cfg!(debug_assertions) {
         return;
