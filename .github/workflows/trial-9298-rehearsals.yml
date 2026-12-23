@@ -32,7 +32,7 @@ jobs:
   rehearse:
     needs: engine
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    timeout-minutes: 350
     strategy:
       fail-fast: false
       matrix: { scene: [gathering, games], repeat: [1, 2] }
@@ -40,6 +40,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       BRAIN_MODE: fake
       SCENE: ${{ matrix.scene }}
+      REPEAT: ${{ matrix.repeat }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -80,7 +81,7 @@ jobs:
             cp .local/g/world/logs/worldd.log "$OUT/" || true
           else
             timeout 3600 node tools/playtest/rehearsal/rehearse.mjs games --ahead 3 --no-film 2>&1 | tee "$OUT/run.log" || echo "ended without its end"
-            d=$(ls -d .local/rehearsal/games-*); mv "$d" .local/games
+            d=$(ls -d "$PWD"/.local/rehearsal/games-*); ln -s "$d" .local/games   # its page's links are absolute: the folder stays where it was made
             cp .local/games/run.json .local/games/table.md "$OUT/" || true; mkdir -p "$OUT/seats"; cp .local/games/seats/*.jsonl "$OUT/seats/" || true
             cp .local/games/world/world/logs/worldd.log "$OUT/" || true
             node -e 'const r=JSON.parse(require("fs").readFileSync(".local/games/run.json"));for(const w of r.watched)console.log(w.s,JSON.stringify(w.cards))' || true
@@ -88,12 +89,15 @@ jobs:
           kill "$L"
           awk 'NR==1{print "load at the start",$0} {a[NR]=$0} END{print "middle",a[int(NR/2)+1]; print "end",a[NR]}' "$OUT/load.txt"
           sort -k2 -n -r "$OUT/load.txt" | head -1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: '${{ matrix.scene }}-${{ matrix.repeat }}', path: '${{ runner.temp }}/out', retention-days: 14 }
       - name: The film, from the world's own history
         run: |
           export HOME="$RUNNER_TEMP/home" PLAYWRIGHT_BROWSERS_PATH="/home/runner/.cache/ms-playwright"
           export LV_CHROME_ARGS="--no-sandbox --disable-dev-shm-usage --use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader"
           d=.local/g; [ "$SCENE" = games ] && d=.local/games
-          timeout 12000 node .github/trial/film.mjs "$SCENE" "$d" "$OUT/film" 2>&1 | tail -60
+          FILM_QUALITY=$([ "$REPEAT" = 2 ] && echo phone || echo full) timeout 14400 node .github/trial/film.mjs "$SCENE" "$d" "$OUT/film" 2>&1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        with: { name: '${{ matrix.scene }}-${{ matrix.repeat }}', path: '${{ runner.temp }}/out', retention-days: 14 }
+        with: { name: '${{ matrix.scene }}-${{ matrix.repeat }}-film', path: '${{ runner.temp }}/out/film', retention-days: 14 }

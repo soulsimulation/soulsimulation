@@ -150,14 +150,14 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
       await page.route((u) => u.pathname === '/__lv/chunk', (r) => { const b = r.request().postDataBuffer(); if (b) pending = pending.then(() => new Promise((ok) => file.write(b, ok))); return r.fulfill({ status: 204 }); });
       if (shot) await page.route((u) => u.pathname === '/__lv/shot.json', (r) => r.fulfill({ contentType: 'application/json', body: JSON.stringify(shot) }));
       await page.goto(takeUrl(url, { hour, shot: !!shot, cameraLog, probe, sound: !step }), { waitUntil: 'domcontentloaded' });
-      await page.waitForFunction(worldArrived, null, { timeout: 180_000 });
+      await page.waitForFunction(worldArrived, null, { timeout: 1_200_000 });
       // a real gesture loads the page's sound (#6854) and unlocks it: a key, not a click on the canvas, which would select
       // whatever Soul stands there and draw its selection ring through the take
       await page.keyboard.press('Shift');
-      await page.waitForFunction(() => !!window.__edenSound, null, { timeout: 60_000 });
+      await page.waitForFunction(() => !!window.__edenSound, null, { timeout: 1_200_000 });
       // the sound as asked, where the page lets it be set: a page too busy to take the click (a loaded machine) is
       // recorded as it is, not lost
-      try { await setEffects(page, true); await setMusic(page, music); } catch (e) { log(`audio left as it is: ${String(e.message ?? e).split('\n')[0]}`); }
+      if (!step) try { await setEffects(page, true); await setMusic(page, music); } catch (e) { log(`audio left as it is: ${String(e.message ?? e).split('\n')[0]}`); }
       // the top bar takes some of the page: grow the window until the canvas itself is the asked size
       const drawn = await page.evaluate(() => { const c = document.querySelector('canvas[aria-label="Live 3D view of the world"]'); return c ? [c.clientWidth, c.clientHeight] : null; });
       if (drawn && (drawn[0] !== width || drawn[1] !== height)) await page.setViewportSize({ width: width + (width - drawn[0]), height: height + (height - drawn[1]) });
@@ -168,9 +168,9 @@ export async function capture({ url, out, seconds = 10, size = '1080x1350', fps 
         await sleep(1500);
       }
       if (shot) {
-        await page.waitForFunction(() => !!window.__soulsShot, null, { timeout: 30_000 });
+        await page.waitForFunction(() => !!window.__soulsShot, null, { timeout: 1_200_000 });
         if (!(await page.evaluate(() => window.__soulsShot.cue()))) throw Error('the shot\'s range is not in the world\'s history');
-        if (!shot.live) await sleep(2500); // the first frame of the range, people drawn, camera on its first pose
+        if (!shot.live) await sleep(90_000); // the first frame of the range, people drawn, camera on its first pose
         // faster than the world's own speed: the page's own button (K3: ×1, ×2, ×4, ×8), pressed as a viewer presses it
         // the button lives in the time panel (ViewerFrame.tsx), which opens from the time pill and is put away with Escape
         if (speed > 1) await page.locator('button.time-pill').click();
@@ -272,7 +272,7 @@ export async function stepFrames(page, { seconds, fps, out, preset = 'slow', log
   // ahead of the page's clock, which runs on while the call travels (a busy page answers late): further each time it was
   // already past. The range stays cued until play()
   for (let k = 1; ; k++) {
-    try { await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 2000 * k); break; } catch (e) { if (k >= 5 || !/past/.test(e.message)) throw e; }
+    try { await page.clock.pauseAt((await page.evaluate(() => Date.now())) + 20_000 * k); break; } catch (e) { if (k >= 5 || !/past/.test(e.message)) throw e; }
   }
   await page.evaluate(() => window.__soulsShot.play());
   const ticks = new Set(); let firstTick = null, lastTick = null, ran = 0, nudged = 0;

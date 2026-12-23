@@ -47,8 +47,8 @@ try {
   const fromUs = from * 1000, toUs = to * 1000;
   await historyCovering({ history: join(src, 'world/history/'), fromUs, toUs, waitS: 180, log });
   const shot = rangeShot(camera, { fromUs, toUs, aspect: 16 / 9 });
-  const r = await capture({ url: page.page, out: join(outDir, `${kind}.mp4`), shot, size: '1280x720', fps: 20, hour: '12:00', preset: 'veryfast', step: true, log });
-  log(JSON.stringify({ gpu: r.gpu, seconds: r.seconds, pacing: r.pacing }).slice(0, 600));
+  const r = await capture({ url: `${page.page}${page.page.includes('?') ? '&' : '?'}quality=${process.env.FILM_QUALITY ?? 'full'}`, out: join(outDir, `${kind}.mp4`), shot, size: '960x540', fps: 10, hour: '12:00', preset: 'veryfast', step: true, log });
+  log(JSON.stringify({ gpu: r.gpu, seconds: r.seconds, size: r.size, black: r.blackFrames, errors: r.pageErrors, pacing: r.pacing }).slice(0, 600));
 } catch (e) { code = 1; log(e.stack); }
 await page.stop();
 process.exit(code);
