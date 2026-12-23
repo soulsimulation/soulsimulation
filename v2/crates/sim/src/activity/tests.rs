@@ -21,7 +21,7 @@ use replica::time::Micros;
 use replica::tree::{Rules, Tree};
 use replica::world_model::{Audience, Kind};
 
-use super::{Activities, Ask};
+use super::{Activities, Ask, CLAIMS_NOT_RESTORED};
 use crate::controller::Controller;
 use crate::ground::Piece;
 use crate::mover::Surface;
@@ -943,6 +943,59 @@ fn r6370_one_activity_that_cannot_take_its_claims_again_ends_alone_and_the_rest_
         "r6370: 3 started, 1 not restored ({}), ended alone at the first tick; 2 go on",
         unrestored[0].2
     );
+}
+
+/// #7773: the second pair of the test above, taken for a crew: its member that is back has its claims again and goes on
+/// in it, only the other is to be let go by the world, and the touch's end does not end it. One that leaves is not let
+/// go again when it joins later.
+#[test]
+fn i7773_a_crew_goes_on_with_the_members_whose_claims_come_back() {
+    let mut w = world(4, 0x73);
+    let b = w.bodies.clone();
+    let whole = w.pair(0, 1, 0);
+    let crew = w.pair(2, 3, 0);
+    let back: Vec<Id> = b.iter().copied().filter(|x| *x != b[3]).collect();
+    let kinds = w.acts.kinds.values().cloned().collect();
+    let unrestored = restart(&mut w, &back, kinds);
+    assert_eq!(unrestored.len(), 1, "{unrestored:?}");
+    assert!(w.acts.finishing() && w.free(b[2]));
+
+    w.acts.reclaim(crew, &mut w.c);
+    w.acts.reclaim(whole, &mut w.c);
+    assert!(!w.acts.finishing(), "it does not end as a touch does");
+    assert!(!w.free(b[2]));
+    assert_eq!(w.acts.holder(b[2]), Some(crew));
+    assert_eq!(w.acts.holder(b[3]), None);
+    let out = |w: &World| -> Vec<(Id, Vec<Id>)> {
+        let all = w.acts.withdrawing();
+        all.iter()
+            .map(|(a, m)| (*a, m.iter().map(|m| m.body).collect()))
+            .collect()
+    };
+    assert_eq!(out(&w), [(crew, vec![b[3]])], "the whole one is left alone");
+    assert_eq!(w.acts.withdrawing_why(crew), CLAIMS_NOT_RESTORED);
+
+    let m = w.acts.members(crew).unwrap()[1].clone();
+    let ask = Ask {
+        soul: m.soul,
+        intent: m.intent,
+        at: 1_000_000,
+    };
+    w.acts
+        .leave(
+            &mut w.tree,
+            &mut w.c,
+            &mut w.moves,
+            &mut w.due,
+            &mut w.mint,
+            ask,
+            b[3],
+            crew,
+        )
+        .expect("let go");
+    assert_eq!(out(&w), []);
+    assert_eq!(w.acts.members(crew).unwrap().len(), 1);
+    assert!(!w.free(b[2]), "the one that stays keeps its claims");
 }
 
 /// #6370: a started activity that cannot take its claims again but has a node under it (a thing riding it) is named

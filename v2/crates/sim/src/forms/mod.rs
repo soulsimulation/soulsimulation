@@ -36,7 +36,10 @@
 //!   seats, so four Souls board one balloon at once. A form that only links the actor to the thing holds it shared too
 //!   ([`own_links_only`]). While a body is still on its way to its place, another's act that takes no place is refused
 //!   for it only when it could make the walk end wrong ([`touch`], #9214), and what the walker's act needs of the thing
-//!   is asked again as it gets there ([`Forms::arrivals`]). The log's reservation link is the same either way. However
+//!   is asked again as it gets there ([`Forms::arrivals`]). What any act needs of the thing is asked once more as its
+//!   effects land, when another has changed it since (`Forms::still_needed`): a slow act let in while a Soul walked
+//!   there, or one a member left in the middle of, writes nothing on needs that no longer hold. The log's reservation
+//!   link is the same either way. However
 //!   a run ends, one entry removes the reservation and names the ending (a `souls:form-ended` event with its name),
 //!   and the world ends the run's walk, move and timers with it: no path frees one alone. Ending never undoes an
 //!   effect.
@@ -241,6 +244,10 @@ impl<R: Reach> Reach for SeatReach<'_, R> {
         reach: i64,
     ) -> Option<crate::moves::NoStand> {
         self.inner.no_stand(body, target, point, reach)
+    }
+
+    fn on_plan(&self, body: Id, floor: Id, at: Vec3) -> Option<[i64; 2]> {
+        self.inner.on_plan(body, floor, at)
     }
 }
 
@@ -667,8 +674,11 @@ struct Noted {
     uses_held: bool,
     /// What it needs and changes of its thing (#9214); none when that is not known.
     touch: Option<touch::Touch>,
-    /// The form and its arguments, when it needs something of its thing's state: asked again as a walk ends (#9214).
+    /// The form and its arguments, when it needs something of its thing's state: asked again as a walk ends, and as its
+    /// effects land when what the needs read has changed (#9214).
     asked: Option<(String, form_runner::Args)>,
+    /// What those needs read of the thing, as it was when they were last decided.
+    seen: touch::Seen,
 }
 
 /// A body whose walk brought it to the place its act takes (#9214): the host decides whether what the act needs of the
@@ -1015,6 +1025,11 @@ fn own_links_only(steps: &[Step], effects: &[form_runner::Effect], long: bool) -
                     }
             )
         })
+}
+
+/// The world as an act's needs are decided on it: the tree, what this tick wrote not in it yet.
+fn judged(tree: &Tree) -> amounts::View<'_> {
+    amounts::View { tree, out: &[] }
 }
 
 /// Whether `step` changes the body's posture (a seat taken or left, a ground posture): a run in one is let finish it.
@@ -2832,7 +2847,12 @@ impl Forms {
             args,
         };
         let binding = bound.as_ref().ok();
-        self.note(intent.id, &act, binding.map(|(s, e)| (&s[..], &e[..])));
+        self.note(
+            w.tree,
+            intent.id,
+            &act,
+            binding.map(|(s, e)| (&s[..], &e[..])),
+        );
         match bound {
             Ok((steps, effects)) => self.start(w, body, node, intent, steps, effects, limits, now),
             Err(stages) => self.start_stages(w, body, node, intent, stages, limits, now),
@@ -2892,9 +2912,11 @@ impl Forms {
     /// Keeps what act `intent`'s entry says of it, before [`Forms::start`]: whether its form needs a thing in the
     /// actor's hand (#5608: a `hand` need that `holds` a kind, or `held_by_actor`; its run's moves use what that hand
     /// holds and are given no empty hand), and what it needs and changes of its thing (#9214, [`touch`]), from its steps
-    /// and effects as `bound` (none for a long form). The run takes it as it opens; a start that does not open drops it.
+    /// and effects as `bound` (none for a long form), and what its needs read of the thing on `tree`, which they were
+    /// decided on. The run takes it as it opens; a start that does not open drops it.
     pub fn note(
         &mut self,
+        tree: &Tree,
         intent: Id,
         act: &touch::Act<'_>,
         bound: Option<(&[Step], &[form_runner::Effect])>,
@@ -2919,12 +2941,14 @@ impl Forms {
             .as_ref()
             .is_some_and(touch::Touch::needs_state)
             .then(|| (act.form.to_owned(), act.args.clone()));
+        let seen = touch.as_ref().map(|t| t.seen(&judged(tree), act.node));
         self.noted.insert(
             intent,
             Noted {
                 uses_held,
                 touch,
                 asked,
+                seen: seen.unwrap_or_default(),
             },
         );
     }
@@ -2949,7 +2973,14 @@ impl Forms {
             stand,
         };
         match still {
-            Ok(()) => self.handle(w, arrival.run, sit, now),
+            Ok(()) => {
+                if let Some(fr) = self.runs.get_mut(&arrival.run)
+                    && let Some(t) = &fr.noted.touch
+                {
+                    fr.noted.seen = t.seen(&judged(w.tree), fr.node);
+                }
+                self.handle(w, arrival.run, sit, now);
+            }
             Err(r) => self.end_refused(w, arrival.run, r, now),
         }
     }
@@ -3405,14 +3436,18 @@ impl Forms {
             &mut staged,
             |h| fr.runner.wake(h, why),
         );
-        let effect = match fr.runner.take_effect() {
+        let (lands, body, node) = (fr.runner.take_effect(), fr.body, fr.node);
+        let sets = sets_of(&fr.effects);
+        let effect = match lands {
             // #8300: checked again as the effects commit, a part turning as they land (a door's leaf, once its open's
             // swing is played): a body that came into its sweep while the move played stops it as one there at the
             // move's start does, and the thing stays as it was.
-            true => match swing_refusal(w, fr.body, fr.node, &sets_of(&fr.effects)) {
+            // #9214: and what the act needs of its thing, when another has changed it since.
+            true => match swing_refusal(w, body, node, &sets).or_else(|| self.still_needed(w, run))
+            {
                 Some(r) => Err(r),
                 None => {
-                    let (geometry, body) = (w.geometry, fr.body);
+                    let geometry = w.geometry;
                     let within = move |thing: Id| in_hand(geometry, body, thing);
                     // #7898: the seats the world holds, which no thing is put or made into
                     let slots = w.places.as_ref().map(|p| &*p.slots);
@@ -3486,6 +3521,33 @@ impl Forms {
             return self.finish(w, run, name("left"), now);
         }
         self.handle(w, run, next, now);
+    }
+
+    /// Why run `run`'s effects may not land now (#9214): what its act needs of its thing was decided when it was asked, or
+    /// as its walk ended, and somebody has changed it since so that it no longer holds. Asked only when what the needs
+    /// read differs from then, the entries written this tick counted. Never of a leave, which is always taken, nor of an
+    /// act on the body itself, whose one run is its own.
+    fn still_needed<G: Geometry, R: Reach>(
+        &self,
+        w: &World<'_, G, R>,
+        run: RunId,
+    ) -> Option<Refusal> {
+        let fr = self.runs.get(&run)?;
+        let (form, args) = fr.noted.asked.as_ref()?;
+        let touch = fr.noted.touch.as_ref()?;
+        if fr.node == fr.body || touch.gives_up() {
+            return None;
+        }
+        let view = amounts::View {
+            tree: w.tree,
+            out: &self.out,
+        };
+        if touch.seen(&view, fr.node) == fr.noted.seen {
+            return None;
+        }
+        w.reach
+            .still_needed(&self.out, fr.body, fr.node, form, args)
+            .err()
     }
 
     /// The world refused run `run`'s step as it started it (a move out of reach, a seat taken): the run is woken by
@@ -3598,8 +3660,10 @@ impl Forms {
                 // #9214: what the act needs of the thing was decided as the walk began; the thing may have changed since.
                 if fr.walked
                     && self.asks_arrivals
-                    && let Some((form, args)) = fr.noted.asked.take()
+                    && let Some((form, args)) = fr.noted.asked.clone()
                 {
+                    // (asked once for this walk)
+                    fr.walked = false;
                     self.arrivals.push(Arrival {
                         run,
                         body,
@@ -3770,7 +3834,16 @@ impl Forms {
                         self.still_way.insert(run, (end, by));
                         self.seat_way.insert(run, (node, slot, lie, stand));
                     }
-                    Some(Err(r)) => self.refused(w, run, r, now),
+                    // #8746: a sit out of reach names the body in its way, so the hiding rule is asked of it too.
+                    Some(Err(r)) => {
+                        if r.name == "out-of-reach"
+                            && let Some((by, _)) =
+                                places.slots.way_body(w.controller, body, node, slot)
+                        {
+                            self.way_named.insert(run, by);
+                        }
+                        self.refused(w, run, r, now);
+                    }
                     None => self.wake(w, run, Woke::Moved(name("place-unknown")), now),
                 }
             }
@@ -4628,6 +4701,19 @@ impl Forms {
     /// Runs a timer the due list handed back, at its due time: a move's phase timer (B2's [`Moves::fire`]; a move's
     /// end wakes its run) or a run's own timer. Returns whether it was either; any other timer is the caller's.
     pub fn fire<G: Geometry, R: Reach>(&mut self, w: &mut World<'_, G, R>, t: &Timer) -> bool {
+        // #9214: a sit whose act lands as it hands the body over is not begun to its end when what the act needs no longer
+        // holds: the seat is given back and the body stands where it walked to, nothing of the act done.
+        if let Some(&run) = self.by_body.get(&t.node)
+            && let Some(fr) = self.runs.get(&run)
+            && matches!(fr.runner.step(), Some(Step::Sit { .. }))
+            && fr.runner.lands_at_contact()
+            && fr.mv.is_some()
+            && fr.mv == w.moves.instance_of(t)
+            && let Some(r) = self.still_needed(w, run)
+        {
+            self.end_refused(w, run, r, t.due);
+            return true;
+        }
         // A seat's move fires through the places (C17): its contact hands the body into the slot, a rise's out.
         let fired = match w.places.as_mut() {
             Some(s) if s.slots.held_by(t.node).is_some() => {
