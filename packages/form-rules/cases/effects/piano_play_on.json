@@ -76,7 +76,8 @@
      "expect": {
       "verdict": "no",
       "reason": "field_differs",
-      "need": 0
+      "need": 0,
+      "says": "tune_on"
      }
     },
     {

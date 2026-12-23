@@ -149,7 +149,10 @@ prove interrupted pending operations or crash replay.
    out of reach carries one (as its place is chosen, and again as it is written, where the body stood), a rider's set-down
    while its seat runs (the ride and the stand point of the stop it gets off at next, in the ride's own axes, with 4), and a crew's lift or take whose asker is the carrier out of reach of its
    grip (the other carrier's answer has the words alone), and a join of an activity on an assembly from too far off
-   (`together.too-far`: ground beside the assembly, within the join's distance of its nearest place, with 3).
+   (`together.too-far`: ground beside the assembly, within the join's distance of its nearest place, with 3), and an act
+   that says to walk to its thing because what it seeks is told only within reach (#9480: ground in reach of that
+   thing, with 3; its words stay `walk to it, then ask again` and name no point). That one is left out where no way on
+   foot leads near the thing, where somebody stands at the place, and for a thing under way or in a hand.
    Bytes refused before an actor and a sequence are read get `{3: 5, 4: reason}`. How an act
    ends later (done, failed, timed out) is I4's. A form's act is due by its run's start plus its steps' own time (its
    walk, moves and pauses, C20), a walk's by its planned route's time from when it is planned (C29), and a sit's, a

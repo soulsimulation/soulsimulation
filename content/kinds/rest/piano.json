@@ -18,7 +18,7 @@
     "play": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{"need":"state","field":"music","is":"silent"},{"need":"unlinked","link":"player"},{"need":"slot_free","slot":"bench"}],
+      "needs": [{"need":"state","field":"music","is":"silent","says":"tune_on"},{"need":"unlinked","link":"player"},{"need":"slot_free","slot":"bench"}],
       "steps": [{"step":"walk_to","point":"bench"},{"step":"sit","slot":"bench"}],
       "effects": [
         {"change":"reparent","what":"actor","into":"bench","event":"sat_to_play"},
@@ -29,7 +29,7 @@
     "play_happy": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{"need":"state","field":"music","is":"silent"},{"need":"unlinked","link":"player"},{"need":"slot_free","slot":"bench"}],
+      "needs": [{"need":"state","field":"music","is":"silent","says":"tune_on"},{"need":"unlinked","link":"player"},{"need":"slot_free","slot":"bench"}],
       "steps": [{"step":"walk_to","point":"bench"},{"step":"sit","slot":"bench"}],
       "effects": [
         {"change":"reparent","what":"actor","into":"bench","event":"sat_to_play"},
@@ -40,7 +40,7 @@
     "play_sad": {
       "who": "anyone",
       "starts": "act",
-      "needs": [{"need":"state","field":"music","is":"silent"},{"need":"unlinked","link":"player"},{"need":"slot_free","slot":"bench"}],
+      "needs": [{"need":"state","field":"music","is":"silent","says":"tune_on"},{"need":"unlinked","link":"player"},{"need":"slot_free","slot":"bench"}],
       "steps": [{"step":"walk_to","point":"bench"},{"step":"sit","slot":"bench"}],
       "effects": [
         {"change":"reparent","what":"actor","into":"bench","event":"sat_to_play"},
@@ -167,6 +167,7 @@
     "keys": "keys",
     "howto_play": "Play it (a tune by mood: play, play_happy or play_sad), then stop.",
     "not_playing": "You are not playing it: sit at it to play first (play, or join a part of a duet).",
+    "tune_on": "It is being played. Its player changes the tune from its seat (play_on, play_on_happy or play_on_sad); anyone else waits until it is silent.",
     "howto_play_on": "Seated at it as a player, alone or in a duet: play on from your seat (play_on, play_on_happy or play_on_sad) to change the tune's mood. A duet's tune goes on until its last player leaves.",
     "howto_duet": "Play a duet: one Soul takes the treble (play_primo), another the bass (play_secondo); each leaves by its own part (leave_primo, leave_secondo).",
     "upright_piano": "upright piano",
