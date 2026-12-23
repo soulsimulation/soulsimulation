@@ -15,8 +15,8 @@ the machine, not a person. The code is `v2/crates/supervisor/src/deploy.rs`; the
    fork of a template), starts only from a checkpoint: when it keeps none that early, its copy reaches the oldest its log
    still reaches. Nothing is copied when the disk has no room for the copy and 1 GiB beside it (`rehearsal.no-room`).
    The copy of a build that passes is removed. A refused one's stays until that build is rehearsed again, in a release on
-   the next world, so the refusal ends with the last three lines the build said there (`the copy said: ...`). The new
-   build is started
+   the next world, so the refusal ends with the last three lines the build said there (`the copy said: ...`); a
+   release's public log leaves them out, and `release-log.txt` on the machine has them. The new build is started
    on that copy as the launcher starts it, `worldd serve --dir <scratch> --socket <scratch>/gateway.sock`, with
    `WORLDD_REHEARSAL=1` (its output goes to `<scratch>/worldd.err`) and otherwise only `PATH`, `HOME`, `TMPDIR`,
    `LANG`, `LC_ALL`, `TZ`, `RUST_LOG` and `RUST_BACKTRACE` from the deploy's environment: no store, backup, socket,

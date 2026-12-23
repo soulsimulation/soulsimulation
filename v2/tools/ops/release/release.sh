@@ -2100,7 +2100,8 @@ publish() {
 # What a run prints is public (its log and its summary), so a command `remote` runs on the machine prints through here:
 # no world, folder, host, address or port of the machine. A world is `[world]`, a run of them `[3 worlds]`, another id
 # `[id]`, a path its last name only. Lines about worlds that then read the same are one line with its count, `(3 worlds)`.
-# <file>, when given, gets each line as it was (0600, the last 20,000 lines): the names are read there, on the machine.
+# What a build said on its scratch copy, which a refusal ends with, is left out whole: it may hold a world's words.
+# <file>, when given, gets each line as it was (0600, the last 20,000 lines): both are read there, on the machine.
 # One line is let through: the front door's install command, for a person to run as v2/docs/release.md writes it.
 # The commands themselves are free to name a world: nothing they print reaches the log another way.
 public() {
@@ -2108,6 +2109,7 @@ public() {
   local shown='sudo bash /usr/local/lib/souls/proxy/frontdoor-install.sh'
   if [ -n "${1:-}" ] && (umask 077 && { tail -n 20000 "$1" 2> /dev/null || true; date -u '+== %FT%TZ'; } > "$1.new" && mv "$1.new" "$1") 2> /dev/null; then keep=$1; fi
   sed -u p < /dev/null > /dev/null 2>&1 || u=-l
+  e+=(-e 's# \((the copy|it) said: .*\)# (what the copy said is kept on the machine)#')
   # a world's folder under a name of its own, not lineage-zone-generation
   for n in $(every_world); do
     if [ ${#n} -ge 8 ] && [[ $n =~ ^[A-Za-z0-9._-]+$ ]]; then e+=(-e "s#${n//./\\.}#[world]#g"); fi

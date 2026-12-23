@@ -1974,8 +1974,9 @@ test('the release log: every command `remote` runs prints no world, folder, host
     '[ "$1" != archived ] || { echo active; exit 0; }',
     'echo "$1: pinned in $WORLDS_ROOT/worlds/$1, asked at 10.1.2.3:7411, [fe80::12]:7411 and node-7.example.net:7412 or box.lan"',
     'echo "$1 answered on localhost:7413, port 7414, /srv/other/$1.sock" >&2',
-    // with the last a refused copy said (#9726): a thing's id and a folder
-    `case $1 in b*|c*) echo "NotDeployed { why: \\"rehearsal.no-start: x (the copy said: worldd: ${'f'.repeat(32)}:4 stays / worldd serve: $WORLDS_ROOT/rehearsals/1/log: y)\\" }"; exit 1 ;; esac`,
+    // with the last a refused copy said (#9726), which may hold a world's words: in the timeline and as it ends
+    `why='rehearsal.no-start: x (the copy said: worldd: kind "moss lantern" (left out) / b / it reads "good night")'`,
+    'case $1 in b*|c*) echo "  120466 ms  rehearsal failed: $why"; echo "NotDeployed { why: \\"$why\\" }"; exit 1 ;; esac',
     'echo Kept',
   ].join('\n'));
   // ssh: its own words (an address) on stderr, then the command as the machine's shell runs it
@@ -1983,7 +1984,7 @@ test('the release log: every command `remote` runs prints no world, folder, host
   exe(ssh, 'echo "ssh: a slow answer from 10.9.8.7 port 7499" >&2; shift; exec bash -c "$*"');
   const env = { RELEASE_DATA: data, WORLDS_ROOT: root, RELEASE_ETC: etc, RELEASE_LIB: join(m, 'lib'), RELEASE_TARGET: 'machine', RELEASE_SSH: ssh };
   const facts = [/[0-9a-f]{32}-[0-9a-f]{32}/, /(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])/, new RegExp(own), new RegExp(m.replaceAll('.', '\\.')),
-    /\/(var|etc|srv|tmp|private|home|usr)\//, /\d+\.\d+\.\d+\.\d+/, /fe80/, /example\.net/, /box\.lan/, /74\d\d/];
+    /\/(var|etc|srv|tmp|private|home|usr)\//, /\d+\.\d+\.\d+\.\d+/, /fe80/, /example\.net/, /box\.lan/, /74\d\d/, /moss lantern|left out|good night/];
   const clean = (r, what) => { for (const f of facts) assert.doesNotMatch(r.stdout + r.stderr, f, what); };
 
   // A move of six worlds, two of which keep their build: counts and fixed reasons, and the command's own exit status.
@@ -1992,7 +1993,8 @@ test('the release log: every command `remote` runs prints no world, folder, host
   clean(moved, 'move');
   assert.match(moved.stdout, /^move: aaaaaaaaaaaa: worldd 1220111111111111…, canary \[world\], then 6 worlds in all$/m);
   assert.match(moved.stdout, /^move: \[world\] keeps its build: its rehearsal failed; the other worlds move/m);
-  assert.match(moved.stdout, /\(the copy said: worldd: \[id\]:4 stays \/ worldd serve: log: y\)/);
+  const why = 'rehearsal.no-start: x (what the copy said is kept on the machine)';
+  assert.ok(moved.stdout.includes(`rehearsal failed: ${why}`) && moved.stdout.includes(`NotDeployed { why: "${why}" }`), moved.stdout);
   assert.match(moved.stdout, /^refused: release\.deploy-failed: \[2 worlds\] kept their build \(refused before their pin, each named above\); every other world moved$/m);
   assert.match(moved.stdout, /release-log\.txt on the machine$/m);
   // The names, for whoever is on the machine.
@@ -2000,6 +2002,7 @@ test('the release log: every command `remote` runs prints no world, folder, host
   assert.equal(statSync(kept).mode & 0o777, 0o600);
   assert.match(readFileSync(kept, 'utf8'), new RegExp(`^move: ${worlds[1]} keeps its build: its rehearsal failed`, 'm'));
   assert.match(readFileSync(kept, 'utf8'), new RegExp(`${own} answered on localhost:7413`));
+  assert.match(readFileSync(kept, 'utf8'), /NotDeployed \{ why: "rehearsal\.no-start: x \(the copy said: worldd: kind "moss lantern" .* it reads "good night"\)" \}/);
 
   // Any other command, whatever it ends as: the next adds to the file, and an unknown world's refusal names none.
   for (const args of [['verify', sha], ['entries', 'plan', sha], ['mailbox', 'plan'], ['inbox', 'plan'], ['eden-alias', 'plan'], ['bodies', 'worlds', join(m, 'none.tar')],
