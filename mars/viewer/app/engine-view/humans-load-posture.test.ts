@@ -21,9 +21,9 @@ async function template(name: 'woman' | 'casual') {
   const mesh = await load(CHARACTER_WIRE[name].mesh); mesh.animations = (await load(CHARACTER_WIRE[name].clips)).animations;
   return templateFromGltf(name, mesh);
 }
-type View = { legs: { upper: THREE.Object3D; foot: THREE.Object3D }[]; cur: { pose: { kneel: number } } };
+type View = { legs: { upper: THREE.Object3D; foot: THREE.Object3D }[]; cur: { pose: { kneel: number; bend: number } } };
 /** One body of each rig, and what is measured on it: hips' height, feet, a knee on the floor, how far each palm is from its point. */
-async function eachRig(run: (model: string, draw: (person: Partial<SampledHuman>, time: number) => { hips: number; feet: P[]; kneel: number; gap: number; gaps: number[] }) => void) {
+async function eachRig(run: (model: string, draw: (person: Partial<SampledHuman>, time: number) => { hips: number; feet: P[]; kneel: number; bend: number; gap: number; gaps: number[] }) => void) {
   setHumanGround(() => 0);
   try {
     for (const model of ['woman', 'casual'] as const) {
@@ -34,7 +34,7 @@ async function eachRig(run: (model: string, draw: (person: Partial<SampledHuman>
         v.render(1);
         const view = (v as unknown as { views: Map<string, View> }).views.get('body')!, at = (o: THREE.Object3D) => o.getWorldPosition(new THREE.Vector3());
         const gaps = (['left', 'right'] as const).map((side) => { const q = person.hands?.[side], p = new THREE.Vector3(); return q && v.palmOf('body', side, p) ? p.distanceTo(new THREE.Vector3(...q)) : 0; });
-        return { hips: at(view.legs[0].upper).y, feet: view.legs.map((l) => at(l.foot).toArray() as P), kneel: view.cur.pose.kneel, gap: Math.max(...gaps), gaps };
+        return { hips: at(view.legs[0].upper).y, feet: view.legs.map((l) => at(l.foot).toArray() as P), kneel: view.cur.pose.kneel, bend: view.cur.pose.bend, gap: Math.max(...gaps), gaps };
       });
       v.clear();
     }
@@ -98,6 +98,23 @@ test('a body goes down to a load and up from it no faster than it would fall, it
     const after = at(END + 8e5).hips - stood.hips; ctx.diagnostic(JSON.stringify({ model, after }));
     assert(Math.abs(after) <= 0.01, `${model}: upright again after it, but for the breathing of a body at rest`);
     const once = at(T - 3e5).hips; at(T + 5e5); assert(Math.abs(at(T - 3e5).hips - once) < 1e-6, `${model}: the same moment looks the same again`);
+  });
+});
+
+// Where the world puts the hands of whoever walks a low beam in: 1.1 m up, the far one 0.7 m ahead.
+test('a body that walks with a beam before its chest leans no more than its arms need, and both hands stay on it', async (ctx) => {
+  await eachRig((model, draw) => {
+    let bend = 0, gap = 0;
+    for (let k = 0; k < 150; k++) {
+      const x = 0.5 * k / 60, hands = { left: [x + 0.56, 1.1, -0.06], right: [x + 0.7, 1.1, 0.09] } as { left: P; right: P };
+      const f = draw({ p: [x, 0, 0], hands, carryWeight: 1, walk: 1, walkDist: x, speed: 0.5, activity: 'walk', restAge: 0 }, 500 + k / 60);
+      if (k < 60) continue; // the change from standing to walking
+      bend = Math.max(bend, f.bend * 180 / Math.PI); gap = Math.max(gap, f.gap);
+    }
+    ctx.diagnostic(JSON.stringify({ model, bend, gap }));
+    const most = model === 'woman' ? 32 : 25; // her arms are the shorter ones
+    assert(bend <= most, `${model}: bent ${bend.toFixed(0)} degrees over the beam`);
+    assert(gap <= 0.03, `${model}: a palm ${gap.toFixed(3)} m from the beam`);
   });
 });
 

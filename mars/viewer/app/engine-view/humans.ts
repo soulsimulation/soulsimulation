@@ -1050,7 +1050,7 @@ export class HumanViews {
     // A latch below the hips keeps its small bend (`knees`).
     const style = styleFor(v.activity, walking), standing = style === 'knees' && !!v.handActuator && ts.length > 0 && ts.every((t) => t.up >= d.hipH);
     // entry 43: taking or putting a handle-held thing (a kettle) leans like the vessel stages: 'hips' flickered its hips 4 cm
-    // A carrier is planned for LOAD_REACH: planned for the usual 0.92, the shoulders stopped where the far hand of a held
+    // A carrier is planned for LOAD_REACH, both its hands: the free search stopped its shoulders where the far hand of a held
     // beam fell up to 4 cm short of its contact. A walking carrier is planned as a standing one: the walk's own limits (8 cm, 25 degrees)
     // left that hand up to 8 cm short, and the hands stay on the load before the gait keeps its shape.
     const carried = v.carryWeight !== undefined && !!hands && !!(hands.left || hands.right);
@@ -3127,9 +3127,11 @@ function frontDepths(rig: Rig, hipX: number, shX: number, shY: number, ankle: TH
 function bendTorso(sp: Spine, bend: number) {
   _ax.crossVectors(UP, _fwd).normalize(); // rotating up about up×fwd tips it forward
   const [a, b, c] = BEND_SHARE;
-  if (sp.hips) turn(sp.hips, _ax, bend * a);
-  turn(sp.abdomen, _ax, bend * (sp.hips ? b - a : b));
-  turn(sp.torso, _ax, bend * (c - b));
+  // #6499: three turns down one chain; the arms and the head are brought along once, after the last
+  if (sp.hips) turn(sp.hips, _ax, bend * a, false);
+  turn(sp.abdomen, _ax, bend * (sp.hips ? b - a : b), false);
+  turn(sp.torso, _ax, bend * (c - b), false);
+  (sp.hips ?? sp.abdomen).updateMatrixWorld(true);
 }
 
 /** Evaluate the recorded prior water pose before blending to this frame's target. */
