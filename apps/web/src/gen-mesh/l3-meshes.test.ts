@@ -127,9 +127,23 @@ test('paths that end on each other leave no hole between them and no loose piece
   placeP(w, 'core/footpath@1', 'harbour', { path: [[105, 90.5], [105, 131], [99, 139]] }, { ...plain, width: 3, material: 'gravel' });
   placeP(w, 'core/footpath@1', 'resort', { path: [[105, 133], [154, 133], [158, 128.5], [170, 128.5], [174, 133], [198, 133], [259, 130]] }, { ...plain, width: 3.5, material: 'stone' });
   const gate = paving(w, ['promenade', 'harbour', 'resort'], [98, 118, 114, 140]);
-  console.log(JSON.stringify({ town, gate }));
   // a whole flag is left out or kept where another path begins: up to 1 m² of such edges in all
   assert.ok(town.bare < 1, `Old Town: ${town.bare.toFixed(2)} m² of path is drawn by none`);
   assert.ok(town.loose < 0.1, `Old Town: ${town.loose.toFixed(2)} m² of paving lies beside every path`);
   assert.ok(gate.bare < 1, `promenade: ${gate.bare.toFixed(2)} m² of path is drawn by none`);
+});
+
+test('a corner piece lies between two paths that are really there (#9953)', () => {
+  const w = world(), plain = { maxGrade: 0, autoBridge: false, edging: false, material: 'gravel' };
+  placeP(w, 'core/footpath@1', 'through', { path: [[-20, 0], [20, 0]] }, { ...plain, width: 3 });
+  placeP(w, 'core/footpath@1', 'slant', { path: [[0, 0], [8, 13.86]] }, { ...plain, width: 2 });
+  placeP(w, 'core/footpath@1', 'short', { path: [[-12, 3.5], [-12, 14]] }, { ...plain, width: 2 });
+  // `slant` leaves at 60 degrees: beside the wide path's edge its corners begin where its own edges do, at x -0.29 and 2.02
+  for (const [x0, x1] of [[-1.4, -0.4], [2.1, 3.1]]) {
+    const { loose } = paving(w, ['through', 'slant'], [x0, 1.62, x1, 1.72]);
+    assert.ok(loose > 0.095, `slant: ${loose.toFixed(3)} of 0.100 m² beside the edge from x ${x0} is paved`);
+  }
+  // `short` stops 2 m before the wide path: its end is straight
+  const { loose } = paving(w, ['through', 'short'], [-18, -3, -6, 8]);
+  assert.ok(loose < 0.1, `short: ${loose.toFixed(2)} m² of paving lies beside both paths`);
 });

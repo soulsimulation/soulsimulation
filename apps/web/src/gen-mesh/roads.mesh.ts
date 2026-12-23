@@ -94,14 +94,14 @@ function junctions(id: string, L: Line, w: number, others: Other[]): Junction[] 
 /**
  * Stretches at this road's ends that are not drawn (#9953): where it stops at another road, what would stick out on that one's
  * far side. A road that goes on past it by its own width or more keeps its end, and so does one that meets a third road
- * there, or its own other end.
+ * there, or closes on itself.
  */
 function tipsPast(L: Line, w: number, juncs: Junction[], others: Other[]): [number, number][] {
   const out: [number, number][] = [];
   for (const back of [false, true]) for (const j of juncs) {
     if (j.kind !== 't-mine' || j.whole) continue;
     const p = (k: number) => at(L, back ? L.total - k : k), on = (k: number) => paves(j.other, ...p(k)), [x, z] = p(0), far = p(L.total);
-    if (Math.hypot(far[0] - x, far[1] - z) < w || others.some((o) => o !== j.other && nearestOn(o.L, x, z).d < o.w / 2 + 0.5)) continue;
+    if ((L.total > 2 * w && Math.hypot(far[0] - x, far[1] - z) < w) || others.some((o) => o !== j.other && nearestOn(o.L, x, z).d < o.w / 2 + 0.5)) continue;
     let k = 0; while (k < Math.min(w, L.total) && !on(k)) k += 0.1;
     if (!on(k)) continue;
     let inner = 0; while (k + inner < L.total && on(k + inner)) inner += 0.1;
