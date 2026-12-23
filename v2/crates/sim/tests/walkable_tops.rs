@@ -1531,15 +1531,8 @@ fn headroom_on_the_only_way_ends_the_walk_by_name() {
 #[test]
 fn headroom_is_asked_by_the_search_which_leads_a_tall_body_another_way() {
     let wall = |x: i64, solids: &str| boxes("wall", [x, 0], [100, 7000], 2400, solids);
-    let low = |at: [i64; 2]| {
-        boxes(
-            "low",
-            at,
-            [600, 700],
-            1980,
-            "[0,0,600,700,0,1880,1980]",
-        )
-    };
+    let half = [600, 700];
+    let low = |at: [i64; 2]| boxes("low", at, half, 1980, "[0,0,600,700,0,1880,1980]");
     // The wall's ways through, from z to z (mm), the low one first; where the wall stands; the ends of the walk.
     let ways = [
         // On two squares: the low way in one, the clear one in the next.

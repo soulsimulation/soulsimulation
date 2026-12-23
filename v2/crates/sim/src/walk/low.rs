@@ -9,12 +9,12 @@
 //!
 //! Integers, µm, in the ground's frame.
 
+use super::town::{ON_POINT, sq, walk};
 use crate::controller::Controller;
-use crate::ground::{BODY_HIGH, SQUARE};
 use crate::ground::scene::Xz;
+use crate::ground::{BODY_HIGH, SQUARE};
 use crate::mover::{Body, Surface};
 use crate::routes::{PatchAt, Room};
-use super::town::{ON_POINT, sq, walk};
 use replica::effects::Refusal;
 use replica::ids::Id;
 use replica::pose::Vec3;
