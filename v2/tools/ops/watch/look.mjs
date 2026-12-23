@@ -348,12 +348,14 @@ export function routesFile(routes, now = Date.now()) {
 
 /** #9769: how an awake world's copies off the machine stand, from its health file `h`. */
 function keptOf(h) {
-  const num = (n) => (Number.isFinite(n) ? n : null), b = h?.backup, l = h?.shipping, a = h?.archive, s = h?.stream_backup;
+  const num = (n) => (Number.isFinite(n) ? n : null), b = h?.backup, l = h?.shipping, a = h?.archive, s = h?.stream_backup, w = h?.kept_words;
   if (!b?.state && !l?.state && !a?.state && !s?.state) return null;
   return { backup: b?.state ? { state: b.state, stores_behind: num(b.stores_behind), behind_s: num(b.behind_s), last_pass_s: num(b.last_pass_s) } : null,
     log: l?.state ? { state: l.state, waiting: num(l.waiting), behind_s: num(l.behind_s) } : null,
     archive: a?.state ? { state: a.state, behind_s: num(a.behind_s) } : null,
-    stream: s?.state ? { state: s.state, behind_s: num(s.behind_s) } : null };
+    stream: s?.state ? { state: s.state, behind_s: num(s.behind_s) } : null,
+    // Only a world whose kept words were damaged since it started has this one (#9986).
+    ...(w ? { words: { lost: num(w.lost), held_back: num(w.held_back), damaged: num(w.damaged) } } : {}) };
 }
 
 /** Of how many Souls the gateway of `world` set a file of kept words aside (#9923), a Soul's several counted once; null
@@ -374,7 +376,8 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = C
   const first = new Map(all.map((w) => [w, healthFile(root, w)]));
   await pause(PAUSE_MS);
   const t = now();
-  const notUp = json(join(root, 'not-up.json')) ?? {};  // #9931: the alarm daemon's word (supervisor's wake.rs)
+  // #9931: the alarm daemon's word (supervisor's wake.rs), which alone knows its record where the directory is a bucket
+  const notUp = json(join(root, 'not-up.json')) ?? {}, noAlarm = json(join(root, 'no-alarm.json')) ?? {};
   const named = names(routes), cost = costDay(root, t, prices);
   const rows = all.map((world) => {
     const sup = json(join(root, 'health', `${world}.json`));
@@ -396,6 +399,11 @@ export async function look(root, { alarms, lagBoundMs = LAG_BOUND_MS, cgroup = C
     // Not one that serves: with the daemon away at its start, its word of being up was not heard and its line stays.
     if (state === 'asleep' && sup?.state !== 'running' && t - notUp[world] > NOT_UP_MS) {
       return { ...row, trouble: 'not-waking', detail: `asked for ${Math.round((t - notUp[world]) / 60_000)} min ago and still not up` };
+    }
+    // Its line was lost, so nothing starts it again. The daemon looks once a minute, so the entry of one just stopped, or
+    // just asleep, may be old: only what the record still says counts.
+    if (sup?.state === 'asleep' && !sleeping.has(world) && t - noAlarm[world] > NOT_UP_MS) {
+      return { ...row, trouble: 'no-alarm', detail: 'asleep, and the alarm daemon has no line for it: no alarm and no act starts it' };
     }
     if (!awake) return row;  // asleep, stopped, or never started here: healthy, and never probed
     if (state === 'restart-loop') return { ...row, trouble: 'restart-loop', detail: `${sup.count} starts in 5 min, last exit ${sup.last_exit}` };

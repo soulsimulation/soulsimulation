@@ -231,6 +231,11 @@ test('#6540 route: the front\'s route of a world on another listed machine, its 
       assert.equal((await f.call('route', { ...route, name: 'other-world', ...bad })).body.refused, why, JSON.stringify(bad));
     }
     assert.equal(JSON.parse(await readFile(f.config.worldRoutes, 'utf8')).worlds['other-world'], undefined, 'a refused route writes nothing');
+    // the table lost, with no copy of it yet, on a machine that has worlds of its own: refused by name, never begun with this row alone
+    await rm(join(f.config.worldRoutes, '..'), { recursive: true });
+    await writeFile(join(f.config.placement, 'authority.json'), JSON.stringify({ format: 'souls/world-authority/1', worldsRoot: f.config.worldsRoot, worlds: { garden: { port: 7500 } } }));
+    assert.equal((await f.call('route', route)).body.refused, 'world-routes-missing');
+    await assert.rejects(readFile(f.config.worldRoutes), { code: 'ENOENT' });
   } finally { await f.close(); }
 });
 
