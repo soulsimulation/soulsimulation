@@ -7606,7 +7606,7 @@ fn a_new_generation_begins_by_the_rule_the_release_before_recovers() {
     let header_bytes = fs::read(views.join(stream::header_path(&h))).unwrap();
     let begun = |out: &PublicWriter<_>, baseline: &[u8]| {
         let p = PublicPlayer::start(&header_bytes, baseline).unwrap();
-        assert!(!i3948_holds(&p, hidden) && i3948_holds(&p, beside));
+        assert!(!p.holds(hidden).unwrap() && p.holds(beside).unwrap());
         assert!(
             i3948_names(baseline, hidden),
             "the field in the open names it"
