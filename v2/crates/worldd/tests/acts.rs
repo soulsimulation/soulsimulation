@@ -526,6 +526,9 @@ fn entries() -> Json {
         "strike": { "who": "anyone", "starts": "act", "steps": [],
           "needs": [{ "need": "state", "field": "ringing", "is": false }],
           "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" }] },
+        "strike_round": { "who": "anyone", "starts": "act", "steps": [{ "step": "walk_to", "point": "yonder" }],
+          "needs": [{ "need": "state", "field": "ringing", "is": false }],
+          "effects": [{ "change": "set", "field": "ringing", "to": true, "event": "rang" }] },
         "fade": { "who": "world", "starts": "timer", "steps": [],
           "needs": [{ "need": "state", "field": "ringing", "is": true }],
           "effects": [{ "change": "set", "field": "ringing", "to": false, "event": "faded" }] }, "put": { "who": "anyone",
@@ -4294,6 +4297,29 @@ fn a_refused_state_need_says_when_the_worlds_own_timer_changes_it() {
     // One the rules do not refuse for a need states none.
     let missing = a.act("test:strike", Some(id(9_999)), none());
     assert!(missing.is_err() && a.next().is_none(), "{missing:?}");
+    run.stop();
+}
+
+/// #9480: an act refused as its walk ends, a need of it changed on the way, says its next step as a fact too: one walks
+/// to strike the quiet rack, another strikes it first, and the refusal names the act that quiets it.
+#[test]
+fn i9480_a_need_changed_on_the_way_names_its_step_as_a_fact() {
+    let (run, mut a, mut b) = serve("i9480");
+    let none = BTreeMap::new;
+    a.send("test:strike_round", Some(rack()), none());
+    a.started();
+    b.act("test:strike", Some(rack()), none())
+        .expect("struck first");
+    let late = a.answer();
+    let said = a.detail().unwrap_or_default();
+    println!("#9480 on arrival: {late:?} {said} {:?}", a.next());
+    assert_eq!(late, Err("field_differs".to_owned()));
+    assert!(
+        said.starts_with("it changed ") && said.ends_with("; next: hush"),
+        "{said}"
+    );
+    let hush = [(1, Value::Text(name("hush"))), (2, rack().to_value())];
+    assert_eq!(a.next(), Some(Value::Map(hush.into())), "{said}");
     run.stop();
 }
 
