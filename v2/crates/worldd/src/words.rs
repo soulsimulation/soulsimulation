@@ -96,7 +96,10 @@ pub fn mend(text: &Arc<Store>) -> directoryd::backup::Mend {
         if let Some(text) = text {
             // The words' store has the removal list among its files. A place that a start has filled is not told here:
             // what it still costs is in the store's own count, and nobody can mend a word that no copy has.
-            tell(&text, said.borrow().values().map(|s| s.1).max().unwrap_or(0));
+            tell(
+                &text,
+                said.borrow().values().map(|s| s.1).max().unwrap_or(0),
+            );
         }
         if places > 0 && before.map(|b| b.0) != Some(places) {
             eprintln!(
