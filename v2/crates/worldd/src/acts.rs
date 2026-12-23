@@ -2977,6 +2977,14 @@ impl Sight<'_> {
     }
 }
 
+/// Point `at` of `floor`'s frame, µm, in the open ground's (#8746).
+pub(crate) fn on_ground(tree: &Tree, floor: Id, ground: Id, at: Vec3) -> Option<Vec3> {
+    sim::ground::scene::xform_to(tree, tree.handle(floor)?, tree.handle(ground)?)
+        .ok()?
+        .point(at)
+        .ok()
+}
+
 impl Reach for Sight<'_> {
     /// #8300: the point on the part where it is now and once moved, the entry as written posed each way.
     fn touch(
@@ -3351,6 +3359,17 @@ impl Reach for Sight<'_> {
         .flatten()
     }
 
+    /// #8746: a point of a floor's frame on the open ground's plan, by the tree's transforms, kept only where a walk of
+    /// `body` there ends on that floor, both as [`Sight::stand_within`] does for its place.
+    fn on_plan(&self, body: Id, floor: Id, at: Vec3) -> Option<[i64; 2]> {
+        let me = self.bodies.get(&body)?;
+        self.with_view(body, |view| {
+            let p = on_ground(self.tree, floor, view.ground(), at)?;
+            (view.level_under(me, p)?.0 == floor).then_some([p.x, p.z])
+        })
+        .flatten()
+    }
+
     /// P4e R3: the side of `body` the thing its aimed move aims at lies on (the thing [`Reach::aimed`] gives, else
     /// `target`): the body's forward `f` is its facing turning +x on the level (in a slot, the way its slot faces: the
     /// thing's +z turned by the slot's own yaw), `d` runs from the body to the target,
@@ -3606,6 +3625,10 @@ pub struct Acts {
     own: Controller,
     /// Each run's intent.
     runs: BTreeMap<RunId, Id>,
+    /// #8122: each run's act, by its intent, that its end may name to everyone ([`Acts::tellable`]).
+    told: BTreeMap<Id, ToldAct>,
+    /// Whether all the acts of a kind are everyone's ([`everyones`]), by the kind's full name and its entry's.
+    everyones: BTreeMap<(String, String), bool>,
     /// The thing argument each body's run moves at or toward (C23).
     toward: BTreeMap<Id, Id>,
     /// The forms' timers (C24) pending on the due list, by id: each starts its form on its node when it fires.
@@ -3678,6 +3701,64 @@ pub struct Acts {
     /// #9046: the things whose place classes the edit checker judges again ([`Acts::places_sent`]), one set a job:
     /// until its job is back, a listing of one of them proved for every class may be stale.
     places_out: PlacesOut,
+}
+
+/// #8122: an act whose end may say which it was ([`Acts::tellable`]).
+struct ToldAct {
+    /// `namespace:form`, as an intent names it.
+    verb: String,
+    node: Id,
+    /// The things its arguments name.
+    with: Vec<Id>,
+}
+
+impl ToldAct {
+    /// Form `form` of `entry`, a kind all of whose acts are everyone's, on `node`.
+    fn of(entry: &Json, form: &str, node: Id, args: &skills::form_runner::Args) -> Option<ToldAct> {
+        let ns = entry.get("kind")?.str()?.split(':').next()?;
+        Some(ToldAct {
+            verb: format!("{ns}:{form}"),
+            node,
+            with: args
+                .values()
+                .filter_map(|a| match a {
+                    skills::form_runner::Arg::Node(id) | skills::form_runner::Arg::Slot(id, _) => {
+                        Some(*id)
+                    }
+                    _ => None,
+                })
+                .collect(),
+        })
+    }
+
+    /// Whether its thing and those its arguments name are kept from nobody: neither closed containers nor in one, and not
+    /// marked private. One gone from the tree is kept from nobody: it was there as the act began, when this was asked
+    /// first, and a missing name would tell that the act took it.
+    fn open(&self, tree: &Tree, kinds: &Json) -> bool {
+        let closed = crate::closed::Closed::of(kinds.obj().unwrap_or(&[]));
+        std::iter::once(&self.node).chain(&self.with).all(|id| {
+            tree.handle(*id).is_none()
+                || !closed.holds(tree, *id)
+                    && replica::who_may::ownership(tree, *id).is_none_or(|(_, private, _)| !private)
+        })
+    }
+}
+
+/// #8122: whether all the acts of `node`'s kind are everyone's (`replica::rules::open_to_all`), worked out once for each
+/// kind: a world's entries do not change while it runs, and a creator's kind has its record's hash in its full name.
+fn everyones(
+    known: &mut BTreeMap<(String, String), bool>,
+    kinds: &Json,
+    tree: &Tree,
+    node: Id,
+    entry: &Json,
+) -> bool {
+    let Some(n) = tree.handle(node).and_then(|h| tree.node(h)) else {
+        return false;
+    };
+    *known
+        .entry((n.kind().as_str().to_owned(), entry_of(&n).to_owned()))
+        .or_insert_with(|| replica::rules::open_to_all(kinds, entry))
 }
 
 /// #9046: the place-classes jobs out on the edit checker, oldest first, each the things it judges again. The checker
@@ -4256,7 +4337,16 @@ pub const NONE_SELECTED: &str = "thing.none-selected";
 /// as `that holds <field>`. A place of another thing (`of: free_slots`, #8745) is said as the things it is sought on,
 /// `with a place free to you`. `unfit`: the thing to put there when places were found that do not take it, and whether
 /// others that do are taken; the words then say which of the two it is.
-fn sought(key: &str, select: &Json, kinds: &Json, far: bool, unfit: Option<(Id, bool)>) -> String {
+///
+/// `nowhere` (#8122): no thing of the selector's kinds is out anywhere in the world ([`Here::has_out`]). The words then
+/// never send the asker to stand near one: a step that cannot be done is not offered.
+fn sought(
+    key: &str,
+    select: &Json,
+    kinds: &Json,
+    (far, nowhere): (bool, bool),
+    unfit: Option<(Id, bool)>,
+) -> String {
     let ids: Vec<&str> = match select.get("kind") {
         None => Vec::new(),
         Some(Json::Arr(l)) => l.iter().filter_map(Json::str).collect(),
@@ -4343,6 +4433,12 @@ fn sought(key: &str, select: &Json, kinds: &Json, far: bool, unfit: Option<(Id, 
         }
     }
     let what = ids.join(" or ");
+    // A thing sought near, never a place on one (`a_place`): whether a place is free to the asker is another rule.
+    if nowhere && !far && !any && !a_place && select.get("in").and_then(Json::str) == Some("here") {
+        return format!(
+            "{key}: no {what}{holds} is out anywhere in this world now, so walking finds none; next: choose another act"
+        );
+    }
     match (far, any) {
         (false, true) => format!("{key}: nothing{holds} {place}; next: {next}"),
         (false, false) => format!("{key}: no {what}{holds} {place}; next: {next}"),
@@ -4369,6 +4465,12 @@ pub const HERE_REACH_MM: i64 = 20_000;
 /// total order, so the order a cell keeps its nodes in reaches nothing.
 pub(crate) struct Here {
     cells: BTreeMap<(i64, i64), Vec<(replica::tree::Handle, Vec3)>>,
+    /// #8122: the kinds, by plain name and by entry, of the nodes with a place that a `here` selector could name
+    /// ([`named_here`]: seen by everyone, no body, no named place) and that lie in no closed container: what is out in
+    /// the world at all, wherever. Gathered on the walk that fills the cells, so a refusal that found none near reads
+    /// whether walking could find one without a second walk of the tree. A thing kept from anyone (a private
+    /// audience, a closed container) is left out, as the selector leaves it out: whether one exists changes no word.
+    out: BTreeSet<String>,
 }
 
 impl Here {
@@ -4381,8 +4483,17 @@ impl Here {
     /// where a node sits in a slot that runs or has a course.
     pub(crate) fn of(tree: &Tree, kinds: &Json, now: Micros) -> Self {
         let mut cells: BTreeMap<(i64, i64), Vec<_>> = BTreeMap::new();
-        let mut stack = vec![(tree.root(), Vec3::ZERO)];
-        while let Some((h, above)) = stack.pop() {
+        let mut out = BTreeSet::new();
+        // The kinds whose entry closes what they hold, read once: a look-up in the entries is a scan of them.
+        let closes: BTreeSet<&str> = kinds
+            .obj()
+            .unwrap_or(&[])
+            .iter()
+            .filter(|(_, e)| e.get("closed").is_some())
+            .map(|(k, _)| k.as_str())
+            .collect();
+        let mut stack = vec![(tree.root(), Vec3::ZERO, false)];
+        while let Some((h, above, shut)) = stack.pop() {
             let Some(n) = tree.node(h) else { continue };
             let still = world_at(tree, n.id());
             let runs = |parent, slot| {
@@ -4403,12 +4514,26 @@ impl Here {
                     .unwrap_or(above),
                 _ => above,
             };
-            stack.extend(tree.children(h).unwrap_or(&[]).iter().map(|c| (*c, step)));
+            let (kind, entry) = (plain(n.kind()), entry_of(&n));
+            let entry = entry.split_once('@').map_or(entry, |(p, _)| p);
+            let closed = closes.contains(kind);
+            let below = tree.children(h).unwrap_or(&[]).iter();
+            stack.extend(below.map(|c| (*c, step, shut || closed)));
             if let Some(p) = still.and_then(|p| p.plus(step).ok()) {
                 cells.entry(Self::cell(p)).or_default().push((h, p));
+                // Asked of a node only while its kind is not yet known to be out: a kind's first open thing settles it.
+                let new = [kind, entry].iter().any(|k| !out.contains(*k));
+                if !shut && new && named_here(tree, &n) {
+                    out.extend([kind.to_owned(), entry.to_owned()]);
+                }
             }
         }
-        Self { cells }
+        Self { cells, out }
+    }
+
+    /// Whether a thing of one of `kinds` is out in the world, wherever: in no closed container.
+    fn has_out(&self, kinds: &[&str]) -> bool {
+        kinds.iter().any(|k| self.out.contains(*k))
     }
 
     fn cell(p: Vec3) -> (i64, i64) {
@@ -4426,6 +4551,19 @@ impl Here {
             .filter_map(|c| self.cells.get(&c))
             .flatten()
     }
+}
+
+/// Whether a selector over what is near (`in: here`) may name node `n` at all, wherever it is and whoever asks (#8122):
+/// everyone may see it, it is no body, and no named place or room. The one rule for [`ranked_things`], which picks among
+/// such nodes, and for [`Here::has_out`], which says whether any of a kind is out in the world: the two cannot differ,
+/// so a refusal's words never turn on a thing the asker may not see.
+fn named_here(tree: &Tree, n: &replica::tree::NodeRef<'_>) -> bool {
+    n.audience() == replica::world_model::Audience::Everyone
+        && replica::arrival::middle(n.fields()).is_none()
+        && !tree
+            .links_at(n.id())
+            .iter()
+            .any(|e| plain(tree.ty(e)) == "souls:body-of")
 }
 
 /// How near a body stands to a thing to be within a form's reach of it, mm, beyond the thing's own half size.
@@ -5080,7 +5218,11 @@ fn ranked_things_at(
         })
         // After the reach: an entry lookup per candidate costs only for those near the anchor (#5202).
         .filter(|(n, _)| has_field(n))
-        .filter(|(n, _)| !is_body(n.id()))
+        // Near: by the rule the index of what is out goes by ([`named_here`]; the two tests before it are parts of it).
+        .filter(|(n, _)| match here {
+            true => named_here(tree, n),
+            false => !is_body(n.id()),
+        })
         .filter(|(n, _)| !here || (same_place(n.id()) && !closed_above(n.id())))
         .map(|(n, p)| (anchor.zip(p).map(|(a, p)| d2(a, p)), n.id()))
         .collect();
@@ -5702,6 +5844,8 @@ impl Acts {
             library,
             own: Controller::new(),
             runs: BTreeMap::new(),
+            told: BTreeMap::new(),
+            everyones: BTreeMap::new(),
             toward: BTreeMap::new(),
             timers: BTreeMap::new(),
             fired: Vec::new(),
@@ -7102,14 +7246,22 @@ impl Acts {
                             if own
                                 || within_reach(tree, entry, body, (body_at, node_at), *node, more)
                             {
+                                // #8122: read from the cells the selector itself built; with none built (no
+                                // `here` set was read), nothing is said of the world.
+                                let ids: Vec<&str> = match select.get("kind") {
+                                    None => Vec::new(),
+                                    Some(Json::Arr(l)) => l.iter().filter_map(Json::str).collect(),
+                                    Some(k) => k.str().into_iter().collect(),
+                                };
+                                let nowhere = near.get().is_some_and(|h| !h.has_out(&ids));
                                 Err(refusal(
                                     NONE_SELECTED,
-                                    sought(&key, select, &self.kinds, false, unfit),
+                                    sought(&key, select, &self.kinds, (false, nowhere), unfit),
                                 ))
                             } else {
                                 Err(refusal(
                                     "out-of-reach",
-                                    sought(&key, select, &self.kinds, true, None),
+                                    sought(&key, select, &self.kinds, (true, false), None),
                                 ))
                             }
                         },
@@ -7644,6 +7796,14 @@ impl Acts {
                         self.runs.insert(run, intent.id);
                     }
                     if let Asked::Started(_) = a {
+                        let told = everyones(&mut self.everyones, &self.kinds, tree, *node, &entry)
+                            .then(|| ToldAct::of(&entry, form, *node, &all))
+                            .flatten()
+                            .filter(|t| t.open(tree, &self.kinds));
+                        match told {
+                            Some(t) => self.told.insert(intent.id, t),
+                            None => self.told.remove(&intent.id),
+                        };
                         match bodies.as_deref().and_then(|b| walk_driver(b, body)) {
                             Some(d) => self.beside.insert(body, d),
                             None => self.beside.remove(&body),
@@ -8306,6 +8466,14 @@ impl Acts {
                 Some((id, e.how.as_str().to_owned(), why))
             })
             .collect()
+    }
+
+    /// #8122: the act of `intent` (`namespace:form`) and the thing it was done at, for the entry that ends it and that
+    /// everyone gets: only an act all of which is everyone's ([`replica::rules::open_to_all`]), at a thing and with
+    /// things kept from nobody as it began and as it is asked now ([`ToldAct::open`]). Asked once, as the act ends.
+    pub(crate) fn tellable(&mut self, tree: &Tree, intent: Id) -> Option<(String, Id)> {
+        let t = self.told.remove(&intent)?;
+        t.open(tree, &self.kinds).then_some((t.verb, t.node))
     }
 
     /// Whether `intent`'s run, one of those the last [`Acts::ended`] gave, was cut short on its way: its approach walk

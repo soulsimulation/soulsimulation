@@ -87,6 +87,16 @@ impl Part {
     }
 }
 
+/// Whom an edit of the ground's children may reach beside them (#9451).
+#[derive(Default)]
+pub struct Beside {
+    /// How far the children that hold the change may reach, before it and after ([`Index::fills`]).
+    pub fills: Vec<[i64; 4]>,
+    /// The change touches the open ground only by what stands beside it ([`Index::seen_beside`]): what it changed
+    /// itself is all on a floor.
+    pub only: bool,
+}
+
 /// Whether a floor of the thing at `h`, or of one in it, may depend on what stands about it on the ground `gh`.
 fn has_floor_about(tree: &Tree, gh: Handle, h: Handle) -> bool {
     if kind_of(tree, h) == FLOOR {
@@ -447,13 +457,13 @@ impl Index {
     /// The squares the nodes `changed` change, cut again from the tree `after` (`before`: the children of the ground
     /// that held them in the tree they were changed on, [`Index::children`]), for a body of `radius` mm; `cut`: the squares cut so far, with their meets. `None` when the whole open
     /// ground must be built again, with why (see the module's notes). `terrain`: the change sets the ground's tiles
-    /// too ([`crate::ground::terrain_only`]), cut again where they differ (#8366). `fills`: how far what holds the
-    /// change may reach, before it and after ([`Index::fills`]).
+    /// too ([`crate::ground::terrain_only`]), cut again where they differ (#8366). `beside`: whom the change may
+    /// reach beside it.
     #[allow(clippy::too_many_arguments)]
     pub fn recut(
         &self,
         before: &BTreeSet<Id>,
-        fills: &[[i64; 4]],
+        beside: &Beside,
         after: &Tree,
         changed: &[Id],
         radius: i64,
@@ -495,9 +505,9 @@ impl Index {
                 }
                 _ => None,
             };
-            // What changed is all on its floors (#9451): its part of the open ground is as it was, and only what
-            // stands beside it may read otherwise (below).
-            if let (Some(old), Some(new)) = (&old, &new)
+            // Its part of the open ground is as it was: only what stands beside it reads otherwise (below).
+            if beside.only
+                && let (Some(old), Some(new)) = (&old, &new)
                 && new.reads_as(old)
             {
                 parts.insert(k, new.clone());
@@ -528,7 +538,7 @@ impl Index {
             .iter()
             .filter(|(k, p)| {
                 !kids.contains(k)
-                    && (p.may_see(fills)
+                    && (p.may_see(&beside.fills)
                         || p.bb
                             .is_some_and(|b| changed_bbs.iter().any(|c| meets(&grow(b, reach), c))))
             })

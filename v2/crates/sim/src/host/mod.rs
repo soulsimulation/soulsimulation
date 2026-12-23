@@ -1755,13 +1755,14 @@ impl Runner {
     /// Every body's mark as it stands now, for the turns and the spot tables. Read on the runner's threads (N17b):
     /// each mark reads one body alone.
     fn marks(&self) -> Vec<Mark> {
-        let (controller, fields, staying, asks, granted, crews, places_of, memberships) = (
+        let (controller, fields, staying, asks, granted, crews, holders, places_of, memberships) = (
             &self.controller,
             &self.fields,
             &self.staying,
             &self.asks,
             &self.granted,
             &self.crews,
+            &self.holders,
             &self.places_of,
             &self.activity_memberships,
         );
@@ -1810,11 +1811,13 @@ impl Runner {
                 rests: !running.contains(&b.id)
                     && !fields.get(&b.id).is_some_and(|f| f.contains_key(&F_HELD)),
                 crew: crews.contains(&b.id),
+                // #7773: a restored holder may have no claim; the world's contacts say it holds.
                 holds: crews.contains(&b.id)
                     && !running.contains(&b.id)
-                    && controller
-                        .claims(b.id)
-                        .is_some_and(|k| !k.running().is_empty()),
+                    && (holders.contains(&b.id)
+                        || controller
+                            .claims(b.id)
+                            .is_some_and(|k| !k.running().is_empty())),
                 place_of,
                 place_partner: partners.get(&b.id).copied(),
             }
