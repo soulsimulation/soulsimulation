@@ -446,7 +446,10 @@ impl Engine {
             return;
         } else {
             match self.start_departure(t, b, crew, now, busy) {
-                Ok(()) => None,
+                Ok(true) => None,
+                // The landing's verdict is still out: the leave waits as it did. Nothing is over, so nothing said is
+                // taken back, and the reason last said stands until another takes its place.
+                Ok(false) => return,
                 Err(r) => {
                     self.departures.waiting.get_mut(&id).unwrap().retry =
                         now.saturating_add(1_000_000);
@@ -465,7 +468,7 @@ impl Engine {
         a: Id,
         now: Micros,
         busy: &impl Fn(Id, Id) -> bool,
-    ) -> R<()> {
+    ) -> R<bool> {
         let c = &b.runner.controller;
         let k = &self.carries[&a];
         let mut d = self.bound_crew(t, k).ok_or_else(blocked)?;
@@ -521,7 +524,7 @@ impl Engine {
             .map(|_| ())
         })? {
             Judged::Clear => (),
-            Judged::Pending => return Ok(()),
+            Judged::Pending => return Ok(false),
             Judged::Refused(_) => return Err(blocked()),
         }
         let action = at_member(m, a, Verb::SetDown, BTreeMap::new());
@@ -542,7 +545,7 @@ impl Engine {
             d.transfer = transfer;
             self.departures.lowering.insert(a, d);
         }
-        result
+        result.map(|()| true)
     }
 }
 
