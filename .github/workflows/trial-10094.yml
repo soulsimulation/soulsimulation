@@ -1,0 +1,35 @@
+name: trial-10094
+on: { push: { branches: ['trial/10094-approval'] } }
+permissions: { contents: read }
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults: { run: { working-directory: v2 } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: { fetch-depth: 0 }
+      - run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy --no-self-update
+      - run: cargo fmt -p directoryd --check
+      - run: cargo test --locked -p directoryd --lib i10094
+      - name: Main's own code, and each part taken out
+        if: always()
+        run: |
+          f=crates/directoryd/src/pairing/mod.rs; cp $f "$RUNNER_TEMP/kept.rs"; a="$RUNNER_TEMP/arm.txt"; bad=0
+          red() { if cmp -s $f "$RUNNER_TEMP/kept.rs"; then echo "ARM $1: NOT CHANGED"; bad=1; return; fi
+            if ! cargo test --locked -p directoryd --lib --no-run > $a 2>&1; then echo "ARM $1: DOES NOT BUILD"; grep -m3 -A5 '^error' $a; bad=1
+            elif cargo test --locked -p directoryd --lib i10094 > $a 2>&1; then echo "ARM $1: GREEN"; bad=1
+            elif grep -q "test result: FAILED" $a; then echo "ARM $1: red by"; grep -E "^test .*|panicked" -A1 $a | head -14
+            else echo "ARM $1: NO RESULT"; bad=1; fi; cp "$RUNNER_TEMP/kept.rs" $f; }
+          git show "$(git merge-base HEAD origin/main):v2/$f" > $f; red "main as it is"
+          sed -i 's/Some(authority) if is_creator_grant(&grant) => {/Some(authority) if grant.is_empty() => {/' $f; red "the world is not compared"
+          sed -i 's/AND t.token_hash = pair_handed_v1.token_hash)/AND t.token_hash = 0)/' $f; red "the other world's sealed copy goes"
+          sed -i 's/match self.world_keys(&authority.world) {/match Ok::<_, \&str>(vec![authority.world.clone()]) {/' $f; red "only the world's own name counts"
+          sed -i "s/state = 'approved' AND code <> ?2/state = 'none' AND code <> ?2/" $f; red "nothing is superseded"
+          exit $bad
+      - if: always()
+        run: cargo clippy --locked -p directoryd --all-targets -- -D warnings
+      - if: always()
+        run: cargo test --locked -p directoryd --lib --bins --tests
