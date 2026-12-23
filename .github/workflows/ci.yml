@@ -20,5 +20,5 @@ jobs:
         run: |
           set -uo pipefail
           rustup component add clippy
-          for n in 1 2; do cargo test -p worldd --locked --test acts -- --nocapture i9344 2>&1 | grep -vE '^ *(Compiling|Downloaded)' | cut -c1-600 | tail -80; done
+          cargo test -p worldd --locked --test acts -- --nocapture i9344 2>&1 | grep -vE '^ *(Compiling|Downloaded)' | cut -c1-600 | grep -v "^worldd:" | tail -90 || true
           cargo clippy -p worldd --test acts --locked -- -D warnings 2>&1 | grep -vE '^ *(Compiling|Checking|Downloaded)' | tail -40
