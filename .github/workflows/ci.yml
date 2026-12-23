@@ -167,6 +167,7 @@ jobs:
           tools/proof/gate.test.mjs
           tools/proof/acceptance.test.mjs
           tools/proof/upload.test.mjs
+          tools/look-proof/look-proof.test.mjs
           tools/coordinator/status.test.mjs
           tools/test-harness/docs-names.test.mjs
           tools/changelog/compile.test.mjs
