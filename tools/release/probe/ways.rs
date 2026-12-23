@@ -215,3 +215,88 @@ fn trial_9691_plans() {
     }
     println!("PLANS both find a way: {both}; the tall one refused, its goal under something low: {under}; refused though it may stand there: {only} {:?}", &some[..some.len().min(30)]);
 }
+
+/// Trial only (#9691): walks, not plans alone, from ten places to every dry place 7 m apart on Eden, one line each.
+#[test]
+#[ignore = "trial"]
+fn trial_9691_outdoor() {
+    use std::io::Write as _;
+    let text = std::fs::read_to_string(std::env::var("EDEN_FACTS").unwrap()).unwrap();
+    let mut out = std::io::BufWriter::new(std::fs::File::create(std::env::var("OUTDOOR_OUT").unwrap()).unwrap());
+    let mut t = town_of(&text);
+    let ground = t.ground;
+    let frame = Frame { node: ground, slot: None };
+    let starts = [
+        [6_000, -81_500], [0, 0], [-12_000, -100_000], [3_500, -80_000], [23_000, -41_000],
+        [-93_000, -140_000], [89_000, 28_000], [-51_000, -98_000], [60_000, -60_000], [12_000, -66_000],
+    ];
+    let mut goals = Vec::new();
+    for x in (-100_000..101_000).step_by(7_000) {
+        for z in (-140_000..41_000).step_by(7_000) {
+            let goal = Vec3::new(x * 1000, 0, z * 1000);
+            if t.surfaces[&ground].place(new_id(&t, 89_000), frame, goal, Quat::IDENTITY).is_ok() {
+                goals.push(goal);
+            }
+        }
+    }
+    let mut who_n = 90_000u64;
+    for height in [1_750, 1_900] {
+        let build = replica::kinds::sizes::Build { height_mm: height, ..replica::kinds::sizes::Build::STANDARD };
+        for s in starts {
+            for &goal in &goals {
+                who_n += 40;
+                let at = Vec3::new(s[0] * 1000, 0, s[1] * 1000);
+                let mut body = t.surfaces[&ground].place_built(new_id(&t, who_n), frame, at, Quat::IDENTITY, build).expect("a start");
+                let what = format!("{height} {} {} {} {}", s[0], s[1], goal.x / 1000, goal.z / 1000);
+                let to = match t.plan(&body, ground, goal) {
+                    Ok(legs) if legs.len() == 1 => legs[0].to,
+                    Ok(legs) => {
+                        writeln!(out, "{what} legs-{} steps 0", legs.len()).unwrap();
+                        continue;
+                    }
+                    Err(e) => {
+                        writeln!(out, "{what} no-plan steps 0 {} {}", e.name, e.detail).unwrap();
+                        continue;
+                    }
+                };
+                let (mut way, mut still, mut end, mut why) = (0usize, 0, "late", String::new());
+                let mut hash = 0xcbf2_9ce4_8422_2325u64;
+                for _ in 0..9_000 {
+                    let p = [body.pose.position.x, body.pose.position.z];
+                    let v = t.view();
+                    let aim = match v.corner(&body, to) {
+                        Ok(a) => a,
+                        Err(e) => {
+                            (end, why) = ("aim-refused", format!("{} {}", e.name, e.detail));
+                            break;
+                        }
+                    };
+                    let (dx, dz) = (aim[0] - p[0], aim[1] - p[1]);
+                    let d = (i128::from(dx) * i128::from(dx) + i128::from(dz) * i128::from(dz)).isqrt() as i64;
+                    if d == 0 && dist2_xz(p, [to.x, to.z]) == 0 {
+                        end = "there";
+                        break;
+                    }
+                    let v2 = d.min(70_000);
+                    let step = if d == 0 { [0, 0] } else { [dx * v2 / d * 20, dz * v2 / d * 20] };
+                    match Controller::probe(&v.surfaces()[&ground], &body, walk(step), 50_000, 0) {
+                        Ok(b) => body = b,
+                        Err(e) => why = format!("{} {}", e.name, e.detail),
+                    }
+                    let q = body.pose.position;
+                    for n in [q.x, q.y, q.z] {
+                        hash = (hash ^ n as u64).wrapping_mul(0x100_0000_01b3).rotate_left(17);
+                    }
+                    still = if dist2_xz([q.x, q.z], p) < 1_000_000 { still + 1 } else { 0 };
+                    if still > 60 {
+                        end = "held";
+                        break;
+                    }
+                    way += 1;
+                }
+                let at = [body.pose.position.x / 1000, body.pose.position.z / 1000];
+                writeln!(out, "{what} {end} steps {way} at {at:?} hash {hash:016x} {why}").unwrap();
+            }
+        }
+    }
+}
