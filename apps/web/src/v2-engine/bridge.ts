@@ -26,6 +26,7 @@ import { kindEntry } from './kind-entries.ts';
 import { KIND_SLOTS, type BodySlot } from './source/kind-bounds.ts';
 import { localIsoAt } from './source/sky-record.ts';
 import type { Fields } from './source/kinds-state.ts';
+import { NodeTree } from './node-tree.ts';
 import { isBody, mul, rotate, thingState } from './world-state.ts'; // (#8874: one copy of each, out of this chunk)
 import { doingOf, nameOf, WOUND, type Doing, type Wound } from './doing.ts';
 import { heldValue, type HeldEntry, type HeldSet, type ConsumeMove } from '../../../../mars/viewer/app/engine-view/held-entry.ts';
@@ -165,7 +166,7 @@ const KEEP_CHUNKS_US = 12_000_000;
 const kept = (chunk: RecordedChunk): RecordedChunk => (ownLiveChunk(chunk) as RecordedChunk | null) ?? chunk;
 export class V2Bridge {
   readonly view: V2View = { unplaced: 0, unplacedFrames: [], takes: { serverTick: 0, chunks: [], receivedAt: 0, playDelay: PLAY_DELAY }, souls: new Map(), newestTo: null, error: null, parts: 0, lateParts: 0, lateSamples: 0, directAsks: 0, earlyAsks: 0, askFallbacks: 0, originLooks: 0, lateTurns: 0, speech: [], conversations: [], ticker: [], world: null };
-  private readonly nodes = new Map<string, NodeRec>();
+  private readonly nodes = new NodeTree();
   private readonly kindSlots = new Map<string, BodySlot[]>(Object.entries(KIND_SLOTS));
   /** #8301: a creator's kind definitions in the stream, by kind, and each kind's contact points, mm in its frame, once read. */
   private readonly kindEntryBytes = new Map<string, Uint8Array>();
@@ -434,25 +435,18 @@ export class V2Bridge {
 
   /** `hands`: #8364, the part's takes and puts, each by the world's time of it. */
   private observeHeld(observedAt: number, hands: readonly HandChange[] = []): void {
-    const sets = new Map<string, HeldEntry[]>();
-    for (const n of this.nodes.values()) {
-      if (isBody(n)) continue;
-      // Same body-ancestor rule as world-state.inHand; keep each entry's raw immediate parent and local pose.
-      let parent = n.parent ? this.nodes.get(n.parent) : undefined, depth = 0;
-      while (parent && !isBody(parent) && depth++ < 32) parent = parent.parent ? this.nodes.get(parent.parent) : undefined;
-      if (!parent || !isBody(parent) || !this.tracks.has(parent.id)) continue;
+    // Same body-ancestor rule as world-state.inHand; keep each entry's raw immediate parent and local pose.
+    const entryOf = (n: NodeRec): HeldEntry => {
       const translated = thingState(n);
       // thingState's display projection uses numbers. Omit unsafe display integers; raw fields remain lossless.
       const state = translated && Object.fromEntries(Object.entries(translated).filter(([, v]) => typeof v !== 'number' || Number.isSafeInteger(v)));
-      const entry = heldValue({ id: n.id, kind: n.kind, parent: n.parent, slot: n.slot, pos: n.pos, rot: n.rot,
+      return heldValue({ id: n.id, kind: n.kind, parent: n.parent, slot: n.slot, pos: n.pos, rot: n.rot,
         ...(n.fields ? { fields: n.fields } : {}), ...(state && Object.keys(state).length ? { state } : {}),
         ...(n.tint ? { tint: n.tint } : {}), ...(n.origin !== undefined ? { origin: n.origin } : {}),
         ...(n.def !== undefined ? { def: n.def } : {}), ...(n.params !== undefined ? { params: n.params } : {}) }) as unknown as HeldEntry;
-      const entries = sets.get(parent.id) ?? [];
-      entries.push(entry); sets.set(parent.id, entries);
-    }
+    };
     for (const [id, t] of this.tracks) {
-      const now = sets.get(id) ?? [], was = t.heldEntries?.at(-1)?.entries ?? [], own = hands.filter((h) => h.body === id), last = Math.max(...own.map((h) => h.at));
+      const now = this.nodes.carriedBy(id).map(entryOf), was = t.heldEntries?.at(-1)?.entries ?? [], own = hands.filter((h) => h.body === id), last = Math.max(...own.map((h) => h.at));
       const push = (at: number, set: HeldEntry[]) => {
         const entries = set.sort((a, b) => a.id.localeCompare(b.id)), before = t.heldEntries?.at(-1);
         if (before && JSON.stringify(before.entries) === JSON.stringify(entries)) return;

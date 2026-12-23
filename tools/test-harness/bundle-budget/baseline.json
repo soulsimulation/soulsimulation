@@ -122,7 +122,7 @@
   "assets/old-eden.js": {"files":1,"bytes":598856,"gzip":201121},
   "assets/old-scene-kit.js": {"files":1,"bytes":117519,"gzip":28013},
   "assets/order.js": {"files":1,"bytes":618,"gzip":403},
-  "assets/owner-mailbox.js": {"files":1,"bytes":27046,"gzip":10240},
+  "assets/owner-mailbox.js": {"files":1,"bytes":30373,"gzip":11513},
   "assets/pairing.js": {"files":1,"bytes":12884,"gzip":4859},
   "assets/people-kit.js": {"files":1,"bytes":59690,"gzip":20963},
   "assets/people.js": {"files":1,"bytes":11937,"gzip":5391},
