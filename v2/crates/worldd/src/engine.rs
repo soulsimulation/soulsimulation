@@ -15197,9 +15197,8 @@ impl Engine {
     }
 
     /// #9011: where the bodies on `on`'s ground or beside its level (#9122) other than crew `activity`'s stand, those
-    /// kept from `viewer`'s Soul by a
-    /// closed container left out (as [`crate::acts::tells_stand`] leaves out a place in one): the points aside steer by
-    /// what the crew may see.
+    /// kept from `viewer`'s Soul left out ([`crate::closed::Closed::sight`], as [`crate::acts::tells_stand`] leaves out
+    /// a place in one): the points aside steer by what the crew may see.
     fn seen_others(
         &self,
         c: &Controller,
@@ -15218,7 +15217,7 @@ impl Engine {
         let on = (&Onto::with_places(on.0, places), on.1);
         c.ids()
             .filter(|id| !crew.iter().any(|m| m.body == *id))
-            .filter(|id| !closed.hides_from(tree, *id, viewer))
+            .filter(|id| !closed.hidden_from(tree, *id, viewer))
             .filter_map(|id| beside_in(tree, c, on, id))
             .collect()
     }

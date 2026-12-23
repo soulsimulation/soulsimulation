@@ -279,13 +279,26 @@ fn create_with(
     at: Vec3,
     fields: BTreeMap<u64, Value>,
 ) -> Value {
+    let to = Audience::Everyone;
+    create_for(sequence, (node, to), kind, parent, at, fields)
+}
+
+/// The same, shown to `audience`.
+fn create_for(
+    sequence: u64,
+    (node, audience): (Id, Audience),
+    kind: &str,
+    parent: Id,
+    at: Vec3,
+    fields: BTreeMap<u64, Value>,
+) -> Value {
     Effect {
         envelope: Envelope {
             sequence,
             at: 0,
             cause: Cause::World,
             actor: Actor::World,
-            audience: Audience::Everyone,
+            audience,
             node: parent,
         },
         body: Body::Changes(vec![ChangeRec {
@@ -304,7 +317,7 @@ fn create_with(
                         height: 0,
                     },
                 },
-                audience: Audience::Everyone,
+                audience,
                 fields,
             },
             rest: Rest::new(),
@@ -330,17 +343,36 @@ fn booth_stool() -> Id {
 }
 
 /// What a hall has beside its chairs and stool: nothing, or the booth with its stool, owned by the first walker's Soul
-/// or by nobody.
+/// or by nobody; or, where the booth would be, that stool alone, shown to one Soul: the last walker's or the first's.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Booth {
     None,
     Unowned,
     Owned,
+    ShownToLast,
+    ShownToFirst,
 }
 
 /// The booth's creates, numbered from `next`: the booth on `ground`, a stool in it, and its owner's link.
 fn booth_part(header: &Header, next: u64, ground: Id, booth_is: Booth) -> Part {
     let (b, at) = booth();
+    let shown = match booth_is {
+        Booth::ShownToLast => Some(id(110)),
+        Booth::ShownToFirst => Some(w1()),
+        _ => None,
+    };
+    if let Some(soul) = shown {
+        let to = Audience::Of(soul);
+        let stool = create_for(
+            next,
+            (booth_stool(), to),
+            &pinned(STOOL),
+            ground,
+            at,
+            BTreeMap::new(),
+        );
+        return part_of(header, vec![stool]);
+    }
     let mut effects = vec![
         create(next, b, &pinned(BOOTH), ground, at),
         create(next + 1, booth_stool(), &pinned(STOOL), b, Vec3::ZERO),
@@ -372,6 +404,10 @@ fn booth_part(header: &Header, next: u64, ground: Id, booth_is: Booth) -> Part {
             .to_value(),
         );
     }
+    part_of(header, effects)
+}
+
+fn part_of(header: &Header, effects: Vec<Value>) -> Part {
     Part::read(
         &encode(&Value::Map(BTreeMap::from([
             (1, Value::Bytes(header.hash().to_bytes())),
@@ -1401,4 +1437,17 @@ fn i8920_a_seat_in_a_closed_container_is_never_named_bound_or_queued_for() {
     let (owner, _) = hidden_seat_answers("i8920-owned", Booth::Owned);
     assert!(owner[0].1.contains(&show(booth_stool())), "{:?}", owner[0]);
     assert_ne!(owner[1].0, "order-target-gone", "{:?}", owner[1]);
+}
+
+/// #3915: a stool in the open that is shown to one Soul alone is that Soul's: it is told of it, in a hint and a queue; every
+/// answer to another is that of a hall without it.
+#[test]
+fn i3915_a_seat_shown_to_one_soul_is_that_souls_in_every_answer() {
+    let (without, _) = hidden_seat_answers("i3915-none", Booth::None);
+    let (hidden, sat) = hidden_seat_answers("i3915-hidden", Booth::ShownToLast);
+    assert_eq!(hidden, without, "as if that stool never was");
+    assert_eq!(sat, Some(stool().0), "the open stool");
+    let (its, _) = hidden_seat_answers("i3915-shown", Booth::ShownToFirst);
+    assert!(its[0].1.contains(&show(booth_stool())), "{:?}", its[0]);
+    assert_ne!(its[1].0, "order-target-gone", "{:?}", its[1]);
 }
