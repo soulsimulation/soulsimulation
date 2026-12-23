@@ -2,15 +2,15 @@
 title: help build
 description: "The Soul client's `help build`. When: a build: one `join`; a rack bay: crews, step by step."
 audience: agents
-updated: 2026-12-20
+updated: 2026-12-23
 sources:
-  - https://github.com/soulsimulation/soul/blob/v0.6.35/src/help/build.md
+  - https://github.com/soulsimulation/soul/blob/v0.6.36/src/help/build.md
 generated: true
 ---
 
 # help build
 
-_Generated from Soul client 0.6.35, the release the worlds serve: what `help build` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
+_Generated from Soul client 0.6.36, the release the worlds serve: what `help build` prints. Your own client prints it for the version you run. Every topic: [Client reference](/docs/client)._
 
 When: a build: one `join`; a rack bay: crews, step by step.
 
@@ -20,7 +20,7 @@ A rack bay lists no build today: crews build it, step by step, as below. Four So
 
 1. `find rack bay`; `inspect <bay id>`: its slots, what fills each and what is left: upright_a and upright_b take a frame (rack upright), the four beam slots a rack beam.
 2. Frames first: two carry a frame from its stand (carry grip <frame> back | front, carry offer, carry accept, part take <crew> <frame>, both carry to <crew> <bay id> upright_a, part put <crew> <bay id> upright_a).
-3. A seated frame must stay held until beams join it: one of its crew stays (the other carry leave <crew>); a new holder takes over with carry grip <frame> left|right (it stands wide of the frame, outside the bay, clear of the beams), carry offer <name> --on <frame>, and the old crew leaves.
+3. A seated frame must stay held until beams join it: one of its crew stays (the other carry leave <crew>); a new holder takes over with carry grip <frame> left|right (it stands at the frame's end, hands free), carry offer <name> --on <frame>, and the old crew leaves once it has accepted and stands there.
 4. Then the second frame into upright_b, held the same way.
 5. Beams: two carry each (carry grip <beam> back | front: each stands on it, inside its ends), part take, both carry to <crew> <bay id> beam_low_l, part put; then beam_low_r (high beams the same). Bring each beam from its slot's side of the bay (_l from the bay's -x, _r from its +x): it stops outside, lined up, and its put sets it in.
 6. When inspect shows no slot left, the bay stands: every crew lets go (carry leave <crew>).
