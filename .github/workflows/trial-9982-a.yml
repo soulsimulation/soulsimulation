@@ -1,0 +1,99 @@
+name: trial-9982-a
+on:
+  push:
+    branches: [trial/9982-launcher-a]
+permissions:
+  contents: read
+concurrency:
+  group: trial-9982-a
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  staged:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 75
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRAIN_MODE: fake
+      HUSKY: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: Build as the release does
+        working-directory: v2
+        run: |
+          channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          cargo build --release --locked -q -p worldd -p gatewayd -p directoryd
+          cargo build --release --locked -q -p assets --bin assets-check
+          cargo build --release --locked -q -p ops --bin deploy --bin gateway-upgrade --bin world-aside --bin store-copy --bin ops
+          cargo build --release --locked -q -p templates --bin templates
+          (cd target/release && sha256sum worldd gatewayd directoryd assets-check deploy gateway-upgrade world-aside store-copy ops templates) | tee "$RUNNER_TEMP/before"
+      - name: The launcher, last (the workflow's own line)
+        working-directory: v2
+        run: |
+          s=$(date +%s)
+          rm -f target/release/supervisor
+          cargo build --release --locked -p supervisor --bin supervisor
+          echo "the launcher took $(($(date +%s) - s)) s, $(stat -c %s target/release/supervisor) bytes"
+          (cd target/release && sha256sum -c "$RUNNER_TEMP/before") && echo "no other program changed"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - run: bash v2/tools/ops/release/prepare.sh "$RUNNER_TEMP/page"
+      - name: Bundle and stage, whole
+        run: |
+          sha=$(git rev-parse HEAD); echo "SHA=$sha" >> "$GITHUB_ENV"
+          bash v2/tools/ops/release/release.sh bundle "$RUNNER_TEMP/bundle" "$sha" 0.0.1 v2/target/release "$RUNNER_TEMP/page" v2/client | tee "$RUNNER_TEMP/bundle.txt"
+          ! grep -q 'release\.launcher' "$RUNNER_TEMP/bundle.txt"
+          node -e 'const m=JSON.parse(require("fs").readFileSync(process.argv[1]));const n=m.artifacts.map(a=>a.name);console.log("manifest.json:",n.join(" "));if(n.length!==10||/supervisor|launcher/.test(JSON.stringify(m)))process.exit(1)' "$RUNNER_TEMP/bundle/manifest.json"
+          export RELEASE_DATA=$RUNNER_TEMP/m1 WORLDS_ROOT=$RUNNER_TEMP/m1/worlds
+          bash "$RUNNER_TEMP/bundle/release.sh" stage "$RUNNER_TEMP/bundle" | tee "$RUNNER_TEMP/stage.txt"
+          ! grep -q 'release\.launcher' "$RUNNER_TEMP/stage.txt"
+          ls -l "$RELEASE_DATA/releases/$sha/launcher"; cat "$RELEASE_DATA/releases/$sha/launcher/files.json"
+          cmp v2/target/release/supervisor "$RELEASE_DATA/releases/$sha/launcher/supervisor"
+      - name: The script of 0.197 on that machine
+        run: |
+          git show v0.197:v2/tools/ops/release/release.sh > "$RUNNER_TEMP/old-release.sh"
+          export RELEASE_DATA=$RUNNER_TEMP/m1 WORLDS_ROOT=$RUNNER_TEMP/m1/worlds
+          bash "$RUNNER_TEMP/old-release.sh" verify "$SHA"
+      - name: Three machines on which the launcher fails, and the release goes on
+        run: |
+          b=$RUNNER_TEMP/bundle
+          say() { echo "== $1"; }
+          left() { [ ! -e "$RELEASE_DATA/releases/$SHA/launcher" ] && [ ! -e "$RELEASE_DATA/releases/$SHA/.launcher.new" ] && echo "nothing of it is left"; }
+          say "not built"
+          mv v2/target/release/supervisor "$RUNNER_TEMP/kept"
+          bash v2/tools/ops/release/release.sh bundle "$RUNNER_TEMP/none" "$SHA" 0.0.1 v2/target/release "$RUNNER_TEMP/page" v2/client > "$RUNNER_TEMP/none.txt" 2>&1; echo "bundle ended $?"
+          grep '^warn: release\.launcher: ' "$RUNNER_TEMP/none.txt"
+          mv "$RUNNER_TEMP/kept" v2/target/release/supervisor
+          export RELEASE_DATA=$RUNNER_TEMP/m1 WORLDS_ROOT=$RUNNER_TEMP/m1/worlds
+          bash "$RUNNER_TEMP/none/release.sh" stage "$RUNNER_TEMP/none" > "$RUNNER_TEMP/none-stage.txt" 2>&1; echo "stage ended $?"
+          grep '^warn: release\.launcher: ' "$RUNNER_TEMP/none-stage.txt"; left
+          say "no room for it on the disk"
+          used=$(du -sm "$RELEASE_DATA" | cut -f1)
+          sudo mkdir -p /mnt/small && sudo mount -t tmpfs -o "size=$((used + 6))m" tmpfs /mnt/small && sudo chown "$(id -u)" /mnt/small
+          export RELEASE_DATA=/mnt/small WORLDS_ROOT=/mnt/small/worlds
+          bash "$b/release.sh" stage "$b" > "$RUNNER_TEMP/full.txt" 2>&1; echo "stage ended $?"
+          df -m /mnt/small | tail -1; tail -4 "$RUNNER_TEMP/full.txt"
+          grep '^warn: release\.launcher: ' "$RUNNER_TEMP/full.txt"; left
+          bash "$b/release.sh" verify "$SHA" | tail -3
+          say "it does not start"
+          export RELEASE_DATA=$RUNNER_TEMP/m2 WORLDS_ROOT=$RUNNER_TEMP/m2/worlds
+          cp -R "$b" "$RUNNER_TEMP/bad"; printf '#!/no/such/loader\n' > "$RUNNER_TEMP/bad/launcher/supervisor"
+          h=1220$(sha256sum "$RUNNER_TEMP/bad/launcher/supervisor" | cut -c1-64)
+          sed -i "s/\"name\":\"supervisor\",\"hash\":\"[^\"]*\"/\"name\":\"supervisor\",\"hash\":\"$h\"/" "$RUNNER_TEMP/bad/launcher/files.json"
+          bash "$b/release.sh" stage "$RUNNER_TEMP/bad" > "$RUNNER_TEMP/bad.txt" 2>&1; echo "stage ended $?"
+          tail -2 "$RUNNER_TEMP/bad.txt"; grep -q '^warn: release\.launcher: ' "$RUNNER_TEMP/bad.txt"; left
+      - name: The release's tests and the bundle check
+        if: always()
+        run: |
+          ok=0
+          node --test v2/tools/ops/release/release.test.mjs v2/tools/ops/release/front-door-default.test.mjs .github/scripts/*.test.mjs 2>&1 | grep -E '^(✖|not ok|# (pass|fail)|ℹ (pass|fail))' || ok=1
+          node --test v2/tools/ops/release/release.test.mjs > "$RUNNER_TEMP/tests.txt" 2>&1 || { ok=1; grep -A25 '✖' "$RUNNER_TEMP/tests.txt" | head -80; }
+          bash v2/tools/ops/release/bundle-check.sh "$RUNNER_TEMP/check" "$RUNNER_TEMP/page" || ok=1
+          exit $ok
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: bundle-9982, path: "${{ runner.temp }}/bundle", retention-days: 3 }
