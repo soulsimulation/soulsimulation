@@ -269,6 +269,14 @@ pub(crate) fn given((tree, out): (&Tree, &[Effect]), id: Id, soul: Id) -> bool {
     Seen(&Closed::default(), tree, out).given(id, soul)
 }
 
+/// Whether `id` and all it is in are for everyone by their audiences. One not in `tree` is. Lookups up the tree only.
+pub(crate) fn shown_to_all(tree: &Tree, id: Id) -> bool {
+    let node = |id: Id| tree.node(tree.handle(id)?);
+    std::iter::successors(node(id), |n| node(n.parent()?))
+        .take(MOST_ABOVE)
+        .all(|n| n.audience() == Audience::Everyone)
+}
+
 /// What a Soul may see of a thing ([`Closed::sight`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum InView {
@@ -573,6 +581,12 @@ impl Closed {
         !self.kinds.is_empty() && self.container_of(tree, id).is_some()
     }
 
+    /// Whether `id` is one that what goes to everyone does not name (#3915): in a closed container, or not shown to all
+    /// ([`shown_to_all`]).
+    pub(crate) fn hidden_from_all(&self, tree: &Tree, id: Id) -> bool {
+        self.hides(tree, id) || !shown_to_all(tree, id)
+    }
+
     /// Whether what is in `parent` is in a closed container: `parent` is one, or is in one at any depth (#8862).
     pub fn holds(&self, tree: &Tree, parent: Id) -> bool {
         !self.kinds.is_empty() && (self.rule(tree, parent).is_some() || self.hides(tree, parent))
@@ -627,11 +641,6 @@ impl Closed {
     /// way ask, as an act does.
     pub(crate) fn hidden_from(&self, tree: &Tree, id: Id, body: Id) -> bool {
         self.hidden_from_soul(tree, id, soul_of(tree, body))
-    }
-
-    /// The Soul of body `body`, which [`Closed::sight`] is asked for; the body itself where it has none.
-    pub(crate) fn soul_of(tree: &Tree, body: Id) -> Id {
-        soul_of(tree, body)
     }
 
     /// Whether an answer may name the body `id`, and say how far it is, to the Soul of body `to`, or with none to
@@ -3233,8 +3242,20 @@ mod tests {
                 *said.entry(want).or_default() += 1;
             }
             let sees = |t: Id, n: u64| b.closed.sight((tree, &[]), t, soul(n));
+            // What goes to everyone names what a Soul nobody has told of anything may see, and no more.
+            let containers = Containers::of(&b.closed, tree);
+            for t in things.into_iter().filter(|t| tree.handle(*t).is_some()) {
+                let named = !b.closed.hidden_from_all(tree, t);
+                assert_eq!(named, sees(t, 99) == InView::Shown, "{tick}: {}", show(t));
+                let words = format!("{} is near", show(t));
+                let kept = |id| b.closed.hidden_from_all(tree, id);
+                let said = unsaid(tree, &containers, &words, &[], &kept);
+                let unseen = format!("{UNSEEN} is near");
+                assert_eq!(said, (!named).then_some(unseen), "{tick}: {words}");
+            }
             match tick {
                 "things shown to one audience alone" => {
+                    assert!(b.closed.hidden_from_all(tree, ones));
                     assert_eq!(
                         [1, 2, 3].map(|n| sees(ones, n) == InView::Shown),
                         [true, false, false]
