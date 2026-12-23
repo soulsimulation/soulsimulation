@@ -921,6 +921,19 @@ impl Crew {
         i
     }
 
+    /// The cancel of `act` by its own Soul.
+    fn cancel(&mut self, act: &Intent) -> Intent {
+        let n = self.sequences.entry(w1()).or_default();
+        *n += 1;
+        let mut i = act.clone();
+        i.sequence = *n;
+        i.verb = name("souls:cancel");
+        i.replaces = Some(act.sequence);
+        i.target = None;
+        i.parameters.clear();
+        i
+    }
+
     /// `i` arrives at the start of the tick `on` ticks after the next.
     fn send(&self, i: &Intent, on: i64) -> std::sync::mpsc::Receiver<Vec<u8>> {
         let (reply, rx) = std::sync::mpsc::channel();
@@ -1037,9 +1050,7 @@ fn an_ended_act_begins_nothing(part: bool, verb: &str) {
         let asked = c.tick + 1;
         let rx = c.send(&act, 0);
         if let Ended::Cancel(n) = how {
-            let mut stop = c.act(w1(), "souls:cancel", BTreeMap::new(), None);
-            stop.replaces = Some(act.sequence);
-            stop.target = None;
+            let stop = c.cancel(&act);
             drop(c.send(&stop, n));
         }
         let answer = c.answer(&rx);
@@ -1115,9 +1126,7 @@ fn i9477_a_set_down_is_not_answered_as_ended_while_its_load_still_comes_down() {
         let asked = c.tick + 1;
         let rx = c.send(&act, 0);
         if let Ended::Cancel(n) = how {
-            let mut stop = c.act(w1(), "souls:cancel", BTreeMap::new(), None);
-            stop.replaces = Some(act.sequence);
-            stop.target = None;
+            let stop = c.cancel(&act);
             drop(c.send(&stop, n));
         }
         let answer = c.answer(&rx);
@@ -1248,9 +1257,25 @@ fn i9477_a_lifts_check_back_after_its_deadline_lifts_nothing() {
             terminal(second).expect("the second lift");
         } else {
             std::thread::sleep(Duration::from_millis(1_000));
+            let now = replay(&store);
+            let t = now.tree();
+            assert_eq!(
+                t.node(t.handle(plank()).unwrap()).unwrap().parent(),
+                Some(g),
+                "the ended lift lifted"
+            );
             for (who, seq, at) in [(w1(), 5, at1()), (w2(), 2, at2())] {
+                terminal(&ask(
+                    who,
+                    seq,
+                    "activity:leave",
+                    crew,
+                    BTreeMap::new(),
+                    None,
+                ))
+                .expect("leaves");
                 let to = point(Vec3::new(at.x, 0, at.z + 2_000_000));
-                terminal(&ask(who, seq, "eden:walk", g, to, None)).expect("walks away");
+                terminal(&ask(who, seq + 1, "eden:walk", g, to, None)).expect("walks away");
             }
         }
         live.stop();
