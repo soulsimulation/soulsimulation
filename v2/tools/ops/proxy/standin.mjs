@@ -75,7 +75,7 @@ const listed = { worlds: [{ name: 'eden', label: 'standin', template: 'eden', li
   { name: 'new-town', label: 'standin', template: 'eden', lineage: '11'.repeat(16), zone: 'z', creator: 'c', made: 0, awake: false, picture: null }], templates: ['eden'] };
 const refused = (res, status = 404, why = 'not-found') => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ refused: why }));
 const directory = createServer((req, res) => {
-  if (req.method === 'GET' && req.url === '/v1/worlds') return res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=5' }).end(JSON.stringify(listed));
+  if (req.method === 'GET' && req.url.split('?')[0] === '/v1/worlds') return res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=5' }).end(JSON.stringify(listed));
   if (req.method === 'GET' && req.url === '/pair') return res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>pairing card</title>');
   if (/^\/v1\/agent\/(feedback|reports)$/.test(req.url) && req.method !== 'POST') return refused(res, 405, 'method');   // as directoryd's
   refused(res);

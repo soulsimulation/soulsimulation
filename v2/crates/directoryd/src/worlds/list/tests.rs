@@ -1614,7 +1614,8 @@ fn call(addr: &str, method: &str, path: &str, bearer: Option<&str>, body: &Json)
 #[test]
 fn a_created_world_is_unlisted_and_listed_by_its_creator_over_http() {
     use crate::accounts::serve::{App, run};
-    let store: &'static (dyn Store + Send + Sync) = Box::leak(Box::new(Memory::default()));
+    let memory: &'static Memory = Box::leak(Box::new(Memory::default()));
+    let store: &'static (dyn Store + Send + Sync) = memory;
     let mut templates = BTreeMap::new();
     templates.insert(
         "mars-camp".to_owned(),
@@ -1641,11 +1642,36 @@ fn a_created_world_is_unlisted_and_listed_by_its_creator_over_http() {
     });
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap().to_string();
-    std::thread::spawn(move || run(listener, app));
+    let served = app.clone();
+    std::thread::spawn(move || run(listener, served));
 
     let ask = json!({"key": "click-1", "name": "my-mars-lab-2", "template": "mars-camp", "label": "My Mars Lab"});
     let (status, made) = call(&addr, "POST", "/v1/worlds", Some("test:Ada"), &ask);
     assert_eq!(status, 200, "{made}");
+    // Its picture is in the list, and left out when asked so; every other field is the same.
+    let url = format!("data:image/png;base64,{}", "A".repeat(174_764));
+    let kept = app.worlds.as_ref().expect("worlds");
+    let ada = app
+        .store
+        .sign_in(crate::accounts::start::TEST_ISSUER, "Ada", 0)
+        .expect("signed in");
+    kept.settings("my-mars-lab-2", ada.principal, None, None, Some(&url))
+        .expect("her picture");
+    let list = |path: &str| call(&addr, "GET", path, None, &Json::Null).1;
+    let (mut whole, bare) = (list("/v1/worlds"), list("/v1/worlds?pictures=no"));
+    println!(
+        "a world with a full picture: {} bytes, without it {}",
+        whole.to_string().len(),
+        bare.to_string().len()
+    );
+    let row = whole["worlds"][0].as_object_mut().expect("a row");
+    assert_eq!(row.remove("picture"), Some(json!(url)));
+    assert_eq!(whole, bare);
+    assert_eq!(
+        list("/v1/worlds?pictures=yes")["worlds"][0]["picture"],
+        json!(url)
+    );
+
     let public = || {
         let (status, list) = call(&addr, "GET", "/v1/worlds", None, &Json::Null);
         assert_eq!(status, 200, "{list}");
@@ -1692,6 +1718,21 @@ fn a_created_world_is_unlisted_and_listed_by_its_creator_over_http() {
     // And back on it.
     assert_eq!(set(Some("test:Ada"), "my-mars-lab-2", false).0, 200);
     assert_eq!(public(), ["my-mars-lab-2"]);
+
+    // #9850: while the world store does not answer, nothing is refused as the asker's fault.
+    memory.set_reachable(false);
+    let offer = json!({"world": "my-mars-lab-2"});
+    for (path, body) in [
+        ("/v1/worlds/handoff/offer", &offer),
+        ("/v1/worlds/handoff/cancel", &offer),
+        ("/v1/worlds/settings", &offer),
+    ] {
+        assert_eq!(
+            call(&addr, "POST", path, Some("test:Ada"), body),
+            (503, json!({"refused": "store-unreachable"})),
+            "{path}"
+        );
+    }
 }
 
 /// #8240 (release-look): the operator unlists and lists a created world by its directory row, with nobody's sign-in

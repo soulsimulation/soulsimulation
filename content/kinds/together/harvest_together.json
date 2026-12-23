@@ -39,6 +39,16 @@
       ],
       "steps": [{ "step": "move", "move": "press", "at": "basket" }],
       "effects": [{ "change": "set", "field": "picked", "by": 1, "event": "picked_into_basket" }]
+    },
+    "empty_basket": {
+      "who": { "link": "one" },
+      "starts": "act",
+      "needs": [
+        { "need": "state", "field": "picked", "at_least": 1, "says": "nothing_picked" },
+        { "need": "hand", "free": true }
+      ],
+      "steps": [{ "step": "move", "move": "tug", "at": "basket" }],
+      "effects": [{ "change": "set", "field": "picked", "to": 0, "event": "basket_emptied" }]
     }
   },
   "roles": {
@@ -49,7 +59,8 @@
   "loose": { "ever": true },
   "text": {
     "card": "A harvest for two into one basket of twelve: offer it, then both pick.",
-    "basket_full": "The basket is full: twelve picked.",
+    "basket_full": "The basket is full, twelve picked: the first of the two empties it.",
+    "nothing_picked": "Nothing has been picked into the basket yet.",
     "garden": "garden",
     "harvest": "harvest",
     "pick_together": "pick together"
