@@ -8042,6 +8042,7 @@ impl Engine {
         town: &sim::walk::town::Town,
         now: Micros,
     ) {
+        trial_gaps(&self.activities, live, c, now);
         let versions = &town.versions;
         self.landed.clear();
         if !self.steered.is_empty() {
@@ -16897,5 +16898,68 @@ mod apart_tests {
         };
         assert!(out_of_reach(&[below], hold_at(1_900_000)).is_ok());
         assert!(out_of_reach(&[below], hold_at(2_100_000)).is_err());
+    }
+}
+
+/// Trial only (#9470): writes each time a body the holds of a seated part name stands out of a grip's reach of it.
+fn trial_gaps(activities: &Activities, live: &Tree, c: &Controller, now: Micros) {
+    use std::io::Write;
+    static SAID: std::sync::Mutex<BTreeMap<(Id, Id), i64>> = std::sync::Mutex::new(BTreeMap::new());
+    let Some(path) = std::env::var_os("TRIAL_GAPS") else {
+        return;
+    };
+    let mut said = SAID.lock().unwrap();
+    for a in activities.ids() {
+        let Some(h) = holds_on(live, a).filter(|h| h.phase == grips::HELD) else {
+            continue;
+        };
+        let seated = live.handle(h.load).and_then(|n| live.node(n));
+        let Some(part) = seated.filter(|n| n.slot().is_some() && n.parent() != Some(a)) else {
+            continue;
+        };
+        for g in &h.holds {
+            let gap = c.body(g.body).and_then(|m| {
+                let x = holding_stance::part_pose(live, h.load, m.pose.frame.node)?;
+                let feet = m.pose.position;
+                g.hands
+                    .iter()
+                    .filter_map(|k| x.point(*k).ok())
+                    .map(|k| ((k.x - feet.x) as f64).hypot((k.z - feet.z) as f64) as i64)
+                    .max()
+            });
+            let Some(gap) = gap else { continue };
+            let over = gap - sim::activity::carry::GRIP_REACH;
+            let last = said.get(&(a, g.body)).copied().unwrap_or(0);
+            if over <= 0 {
+                said.remove(&(a, g.body));
+                continue;
+            }
+            if last > 0 && over < last + 250_000 {
+                continue;
+            }
+            said.insert((a, g.body), over);
+            let args: Vec<String> = std::env::args().collect();
+            let world = args
+                .iter()
+                .position(|x| x == "--dir")
+                .and_then(|i| args.get(i + 1));
+            let line = format!(
+                "GAP {:?} at {now} crew {} body {} part {} over {over} um carried {} holders {} claims {}\n",
+                world,
+                show(a),
+                show(g.body),
+                part.kind().as_str(),
+                c.carried(g.body),
+                h.holds.len(),
+                c.claims(g.body).map_or(0, |k| k.running().len()),
+            );
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&path)
+            {
+                let _ = f.write_all(line.as_bytes());
+            }
+        }
     }
 }
