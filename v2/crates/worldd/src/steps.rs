@@ -295,13 +295,16 @@ pub(super) struct Turn {
     part: Option<Id>,
     /// When its last turn ended: a part of its crew's came into its place, and it let go of it.
     ended: Option<Micros>,
+    /// It has not worked since, nor been sent back from the build ([`Engine::stand_back`]).
+    stays: bool,
 }
 
 /// Puts first, of a build's `free` members in the order they joined, the `crew` whose turn it is: whose last turns
 /// ended longest ago, one who has had none before all of them, equals as they joined. Turns are taken only while enough
-/// are free for two whole crews, and a crew stays in the order it joined.
-fn by_turn(free: &mut [&Member], crew: usize, turns: &BTreeMap<Id, Turn>) {
-    if free.len() < 2 * crew {
+/// have nothing in hand for two whole crews, those of the build who are `stepping` back from it among them, and a crew
+/// stays in the order it joined.
+fn by_turn(free: &mut [&Member], crew: usize, stepping: usize, turns: &BTreeMap<Id, Turn>) {
+    if free.len() < crew || free.len() + stepping < 2 * crew {
         return;
     }
     let mut waited = free.to_vec();
@@ -619,7 +622,7 @@ impl Engine {
                 continue;
             };
             // #9201: a step clear is its Soul's leave going on, not a step of the build's; nor is that of one who stands
-            // back from a finished build and has left it by now.
+            // back from the build and has left it by now.
             let gone = !self.member(activity, body);
             let left = |s: &StepClear| gone || matches!(s.why, Steps::Left(_));
             if !self.join_current(activity, body, join)
@@ -717,7 +720,7 @@ const STEP_CLEAR_MORE: i64 = 300_000;
 const STEP_CLEAR_WORK: i64 = sim::activity::carry::GRIP_REACH + 500_000;
 /// The step of that search, µm, and how far out it looks at most.
 const STEP_CLEAR_PITCH: i64 = 250_000;
-/// How far apart, middle to middle, the members of a finished build stand back from it, µm ([`Engine::stand_back`]).
+/// How far apart, middle to middle, the members of a build stand back from it, µm ([`Engine::stand_back`]).
 const STAND_APART: i64 = 1_250_000;
 const STEP_CLEAR_MOST: i64 = 8_000_000;
 
@@ -892,8 +895,8 @@ pub(super) struct StepClear {
 enum Steps {
     /// Its leave: its answer says the walk ([`sim::activity::Engine::stepping_clear`]).
     Left(Id),
-    /// The build is finished ([`Engine::stand_back`]), its middle here: where the walk ends the member turns to it.
-    Finished(Vec3),
+    /// It has no more to do on the build for now ([`Engine::stand_back`]), whose middle is here: it turns to it there.
+    Back(Vec3),
 }
 
 impl StepClear {
@@ -916,14 +919,14 @@ impl StepClear {
         }
     }
 
-    /// Member `m` of finished build `build` stands back to `at` and turns to its `middle`: a walk under its join, said
+    /// Member `m` of build `build` stands back to `at` and turns to its `middle`: a walk under its join, said
     /// as its others were.
     fn back(build: Id, m: &Member, (ground, at): (Id, Vec3), middle: Vec3, since: Micros) -> Self {
         Self {
             build,
             soul: m.soul,
             join: m.intent,
-            why: Steps::Finished(middle),
+            why: Steps::Back(middle),
             ground,
             to: (at, turned_to(at, middle)),
             said: true,
@@ -935,14 +938,14 @@ impl StepClear {
     fn goes_on_through(&self, q: &Act) -> bool {
         match self.why {
             Steps::Left(leave) => q.id == leave,
-            Steps::Finished(_) => q.verb == Verb::Leave,
+            Steps::Back(_) => q.verb == Verb::Leave,
         }
     }
 
     /// What is left of it once its walk ended off its point, the body `at`: a member that stands back turns there.
     fn short_of_it(self, at: Vec3) -> Option<Self> {
         match self.why {
-            Steps::Finished(middle) if at != self.to.0 => Some(Self {
+            Steps::Back(middle) if at != self.to.0 => Some(Self {
                 to: (at, turned_to(at, middle)),
                 ..self
             }),
@@ -1452,7 +1455,7 @@ impl Engine {
         found.then_some(())
     }
 
-    /// #6499: the steps back of `who`, the members of build `activity`, which has just finished `plan`: each to the
+    /// #6499: the steps back of `who`, members of build `activity` with no more to do on `plan` for now: each to the
     /// nearest point it may walk to that is clear of every part of the assembly and of loose stock
     /// ([`STEP_CLEAR_WORK`]) and [`STAND_APART`] from the others, turned to the middle of what was built. One that
     /// stands clear already stays where it is, as does one with no such point, and only turns.
@@ -1652,9 +1655,11 @@ impl Engine {
                 let crew = crew.filter(|&a| member_parent(&tree, a) == Some(activity));
                 let turn = self.turns.entry(m.body).or_default();
                 turn.part = crew.and_then(|a| named_load(&tree, a)).or(turn.part);
+                turn.stays &= crew.is_none();
                 let part = turn.part.and_then(|p| tree.node(tree.handle(p)?));
                 if part.is_some_and(|n| n.parent() == Some(plan)) {
                     turn.ended = Some(now);
+                    turn.stays = crew.is_none();
                     turn.part = turn.part.filter(|_| crew.is_some());
                 }
             }
@@ -1724,6 +1729,10 @@ impl Engine {
                         && !todo.iter().any(|t| t.1 == m.body)
                 })
                 .collect();
+            let stepping = members
+                .iter()
+                .filter(|m| (self.step_clears.get(&m.body)).is_some_and(|s| s.build == activity))
+                .count();
             let child = self.activities.ids().into_iter().find(|&child| {
                 member_parent(&tree, child) == Some(activity)
                     && (goal_of(&tree, child).is_some() || self.carries.contains_key(&child))
@@ -1890,7 +1899,7 @@ impl Engine {
                     // ground that leads one of them to its place, the others go.
                     if let Ok((_, places)) = &next {
                         let (crew, mut turn) = (places.len(), free.clone());
-                        by_turn(&mut turn, crew, &self.turns);
+                        by_turn(&mut turn, crew, stepping, &self.turns);
                         if turn.iter().zip(&free).any(|(a, b)| a.body != b.body)
                             && let Ok(work) = work(&turn)
                             && work.1.len() == crew
@@ -1927,6 +1936,18 @@ impl Engine {
                     continue;
                 }
             };
+            // Those whose turn is over stand back from the build while others go: nobody is in the way of the next part.
+            if child.is_none() && job.is_some() && free.len() + stepping >= 2 * places.len() {
+                let mut over = free[places.len()..].to_vec();
+                over.retain(|m| {
+                    let turn = self.turns.get_mut(&m.body);
+                    turn.is_some_and(|t| std::mem::take(&mut t.stays))
+                });
+                if !over.is_empty() {
+                    let steps = self.stand_back(&tree, b, (activity, plan), &over, now);
+                    self.step_clears.extend(steps);
+                }
+            }
             // No place left to fill and nobody in a crew of it any more: the build is finished, and its members stand
             // back from it.
             let crewed = |&a: &Id| member_parent(&tree, a) == Some(activity);
@@ -3771,15 +3792,15 @@ fn i6499_the_crew_that_has_gone_longest_without_work_goes_next() {
             intent: id(30 + n),
         })
         .collect();
-    let next = |busy: Option<u64>, turns: &BTreeMap<Id, Turn>| {
+    let next = |busy: Option<u64>, stepping, turns: &BTreeMap<Id, Turn>| {
         let free = all.iter().filter(|m| busy.is_none_or(|n| m.body != id(n)));
         let mut free: Vec<&Member> = free.collect();
-        by_turn(&mut free, 2, turns);
+        by_turn(&mut free, 2, stepping, turns);
         [free[0].body, free[1].body]
     };
     let ended = |at: Micros| Turn {
-        part: None,
         ended: Some(at),
+        ..Turn::default()
     };
     let mut turns = BTreeMap::new();
     let (first, second) = ([id(1), id(2)], [id(3), id(4)]);
@@ -3787,15 +3808,17 @@ fn i6499_the_crew_that_has_gone_longest_without_work_goes_next() {
         .into_iter()
         .enumerate()
     {
-        assert_eq!(next(None, &turns), pair);
+        assert_eq!(next(None, 0, &turns), pair);
         // The second of the pair lets go first.
         let at = (k as Micros + 1) * 1_000_000;
         turns.insert(pair[0], ended(at));
         turns.insert(pair[1], ended(at - 1));
     }
-    assert_eq!(next(Some(1), &turns), [id(2), id(3)]);
-    assert_eq!(next(Some(3), &turns), first);
-    assert_eq!(next(None, &BTreeMap::new()), first);
+    assert_eq!(next(Some(1), 0, &turns), [id(2), id(3)]);
+    assert_eq!(next(Some(3), 0, &turns), first);
+    // One of the first pair still steps back from its last part: it is the second pair's turn all the same.
+    assert_eq!(next(Some(1), 1, &turns), second);
+    assert_eq!(next(None, 0, &BTreeMap::new()), first);
 }
 
 #[test]
