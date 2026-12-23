@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        leg: [lint, many-1, many-2, many-3, many-4, alone-1, alone-2]
+        leg: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     env:
       BRAIN_MODE: fake
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
@@ -22,35 +22,23 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
-      - name: Format and lints
-        if: matrix.leg == 'lint'
+      - name: The first 70 seconds of the half with i9130, over and over
         run: |
           set -euo pipefail
-          rustup component add rustfmt clippy
-          cargo fmt --all
-          echo PATCH-BEGIN; git --no-pager diff; echo PATCH-END
-          cargo clippy -p worldd --all-targets --locked -- -D warnings 2>&1 | tail -n 60
-      - name: A world whose start ends early, over and over
-        if: matrix.leg != 'lint'
-        run: |
-          set -euo pipefail
+          eval "$(sed -n '/^half_of()/,/^}/p' tools/ci.sh)"
           cargo test -p worldd --locked --no-run --test edit_served 2>&1 | tee build.log | tail -3
           b=$(pwd)/$(sed -n 's#.*tests/edit_served.rs (\(.*\))#\1#p' build.log)
-          out="$RUNNER_TEMP/out"; mkdir -p "$out"; cd crates/worldd
-          t=closed_followed::i9130_a_followed_thing_put_in_a_closed_container_leaves_no_link_in_public
-          if [[ ${{ matrix.leg }} == many-1 ]]; then
-            echo "A start that ends on purpose:"
-            WORLDD_TEST_PANIC_SHIPPING=1 "$b" --exact $t 2>&1 | tail -n 40 || true
-          fi
-          export RUST_TEST_THREADS=8; end=$((SECONDS + 1500)); r=0
+          cd crates/worldd
+          mine=$("$b" --list --format terse | sed -n 's/: test$//p' | half_of 0)
+          grep -q i9130_a_followed <<<"$mine" || mine=$("$b" --list --format terse | sed -n 's/: test$//p' | half_of 1)
+          echo "tests in the half: $(wc -w <<<"$mine")"
+          out="$RUNNER_TEMP/out"; mkdir -p "$out"; end=$((SECONDS + 1500)); r=0
           while (( SECONDS < end )); do
-            r=$((r+1))
-            case ${{ matrix.leg }} in
-              many-*) timeout 900 "$b" closed_ carry_ b20_ creator_ asked_places a_hidden a_host an_old >"$out/$r.log" 2>&1 || true ;;
-              alone-*) for i in $(seq 8); do "$b" --exact $t >"$out/$r-$i.log" 2>&1 || true & done; wait ;;
-            esac
+            r=$((r+1)); export TMPDIR=/tmp/r$r; mkdir -p "$TMPDIR"
+            RUST_TEST_THREADS=8 timeout 70 "$b" --exact $mine --nocapture >"$out/$r.log" 2>&1 || true
+            rm -rf "$TMPDIR" || true
           done
-          cat "$out"/*.log | grep -c '^test .* ok$' | sed 's/^/RESULT passed: /' | tee -a "$GITHUB_STEP_SUMMARY"
-          cat "$out"/*.log | grep -c 'no line "' | sed 's/^/RESULT no line: /' | tee -a "$GITHUB_STEP_SUMMARY" || true
-          grep -h '^test .* FAILED$' "$out"/*.log | sort | uniq -c || true
-          grep -h -A45 'no line "' "$out"/*.log | cut -c1-300 | head -300 || true
+          n() { cat "$out"/*.log | grep -ac "$1" || true; }
+          echo "RESULT ${{ matrix.leg }}: rounds $r; i9130 began $(cat "$out"/*.log | grep -ac 'i9130_a_followed' || true); passed $(n '\.\.\. ok$\|^ok$'); no line $(n 'no line "'); panicked $(n 'panicked at')" | tee -a "$GITHUB_STEP_SUMMARY"
+          grep -ah 'panicked at' "$out"/*.log | sed 's/([0-9]*)//' | sort | uniq -c | sort -rn | head -20 || true
+          grep -ah -A45 'no line "' "$out"/*.log | cut -c1-300 | head -300 || true
