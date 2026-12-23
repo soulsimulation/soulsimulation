@@ -47,5 +47,5 @@ jobs:
             git diff HEAD --stat
           fi
           export ${{ matrix.env }}
-          cargo test -p sim --release --lib -- ${{ matrix.tests }} --nocapture 2>&1 | grep -E '^test |cut alone|test result|panicked|equals the whole|error' | cut -c1-900
+          cargo test -p sim --release --lib -- ${{ matrix.tests }} --nocapture 2>&1 | grep -aE -A1 '^test |cut alone|test result|panicked|equals the whole|error' | cut -c1-900
           exit ${PIPESTATUS[0]}
