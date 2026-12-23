@@ -1157,6 +1157,12 @@ fn a_set_down_that_would_cut_a_soul_off_is_refused_and_the_crew_walks_off() {
             "the crate came down on body {hand}"
         );
     }
+    // #9568: how long its landing's check waited, took and was left unread is said, with what came of it.
+    let process = c.process.as_ref().unwrap();
+    let said = process.line("worldd: carry.check: judge ", 5);
+    for part in ["act ", ": waited ", " ms, checked ", " ms, read after "] {
+        assert!(said.contains(part), "`{part}` is said: {said}");
+    }
 }
 
 /// #7353: a restart while a landing is judged moves nothing and rests nothing. The set-down is sent and the world
