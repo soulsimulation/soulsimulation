@@ -142,6 +142,8 @@ set -euo pipefail
 
 DATA=${RELEASE_DATA:-/var/lib/souls}
 WORLDS_ROOT=${WORLDS_ROOT:-$DATA/worlds}
+# the longest one world's `worldd entries plan|stage` may take, seconds
+ENTRIES_WITHIN_S=${ENTRIES_WITHIN_S:-300}
 LIB=${RELEASE_LIB:-/usr/local/lib/souls}
 ETC=${RELEASE_ETC:-/etc/souls}
 UNITS=${RELEASE_UNITS:-/etc/systemd/system}
@@ -492,10 +494,15 @@ entries_world() {
     if [ ! -d "$f/entries" ]; then echo "entries: $w: kept: no entries"; else echo "entries: $w: kept: this release carries no kinds (staged by an older release-v2)"; fi
     return 0
   fi
-  out=$("$bin" entries "$act" --dir "$f" --kinds "$rel/reseed/kinds" 2>&1) || s=$?
+  # it reads the whole world from its disk (9 s for Eden's): one that does not come back is stopped, having staged nothing
+  out=$(timeout -k 5 "$ENTRIES_WITHIN_S" "$bin" entries "$act" --dir "$f" --kinds "$rel/reseed/kinds" 2>&1) || s=$?
   # the build's own lines (its rides, punts, stand points and header) are the world's start's to print, not this
   grep -E '^(entries|kept|refused|worldd entries)' <<< "$out" || true
-  [ "$s" = 0 ] || [ "$s" = 3 ] || echo "entries: $w: not upgraded: worldd entries $act exited $s"
+  case $s in
+    0 | 3) ;;
+    124 | 137) echo "entries: $w: not upgraded: worldd entries $act stopped (exit $s; it has $ENTRIES_WITHIN_S s)" ;;
+    *) echo "entries: $w: not upgraded: worldd entries $act exited $s" ;;
+  esac
   return "$s"
 }
 

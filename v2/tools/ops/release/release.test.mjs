@@ -778,6 +778,7 @@ test('entries: plan lists each world\'s changes and changes nothing; the move st
   exe(join(bins, 'worldd'), [
     'case "$1" in schemas) exit 0 ;; entries) ;; *) exit 1 ;; esac',
     '[ -d "$6/body" ] || exit 1',
+    '[ -z "$SLOW_ENTRIES" ] || exec sleep 60',
     'echo "ride: a ride line the world prints"',
     'echo "entries: ${4##*/}: change eden:humanoid aaaaaaaaaaaa..bbbbbbbbbbbb (eden.humanoid.json)"',
     'if [ "$2" = stage ]; then mkdir -p "$4/entries.next"; echo new > "$4/entries.next/eden.humanoid.json"; echo "entries: ${4##*/}: 1 staged, 0 unchanged"; fi',
@@ -824,6 +825,12 @@ test('entries: plan lists each world\'s changes and changes nothing; the move st
   assert.doesNotMatch(plan.stdout, /ride:/, 'the build\'s own lines are left out');
   assert.equal(read(worlds, 'up/entries/eden.humanoid.json'), 'old\n', 'a plan changes nothing');
   assert.equal(existsSync(join(worlds, 'up/entries.next')), false, 'a plan stages nothing');
+
+  // One that does not come back is stopped, says so, and stops nothing else.
+  const slow = run(['entries', 'stage', sha], { ...env, SLOW_ENTRIES: '1', ENTRIES_WITHIN_S: '1' });
+  assert.equal(slow.status, 0, slow.stdout + slow.stderr);
+  assert.match(slow.stdout, /^entries: up: not upgraded: worldd entries stage stopped \(exit 124; it has 1 s\)$/m);
+  assert.equal(existsSync(join(worlds, 'up/entries.next')), false, 'nothing staged');
 
   // A failed deploy leaves the world's own entries and nothing staged.
   const failed = run(['move', sha, 'up'], { ...env, FAIL_DEPLOY: '1' });
