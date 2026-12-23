@@ -34,15 +34,19 @@ test('the build is read from what everybody is shown: its members, the first par
 });
 
 test('the film is over when the parts are placed and everybody has left; else it says why it stops', async () => {
-  const run = async (rows, stillMs = 1000) => {
+  const run = async (rows, stillMs = 1000, stoppedMs = 1000) => {
     const told = []; let i = 0, t = 0;
     const look = () => { const [open, members, lifted, placed] = rows[Math.min(i, rows.length - 1)]; return { open, members, lifted, placed, parts: 2 }; };
-    return [await followBuild({ look, stillMs, tell: what => told.push(what), now: () => t, wait: async () => { i++; t += 400; } }), told];
+    return [await followBuild({ look, stillMs, stoppedMs, tell: what => told.push(what), now: () => t, wait: async () => { i++; t += 400; } }), told];
   };
   assert.deepEqual(await run([[false, 0, false, 0], [true, 0, false, 0], [true, 2, false, 0], [true, 2, true, 0], [true, 2, true, 2], [true, 1, true, 2], [false, 0, true, 2]]),
     ['finished', ['opened', 'joined', 'first part lifted', 'placed', 'left', 'left']]);
   assert.equal((await run([[true, 3, false, 0], [true, 0, false, 0]]))[0], 'all-left');
   assert.equal((await run([[true, 3, true, 1]]))[0], 'still');
+  // before the first lift a late builder is waited for; after it the crew does not stand still so long
+  const late = [[true, 3, false, 0], [true, 3, false, 0], [true, 3, false, 0], [true, 3, false, 0], [true, 4, true, 2], [true, 0, true, 2]];
+  assert.equal((await run(late, 9000, 1000))[0], 'finished');
+  assert.equal((await run(late, 1000, 9000))[0], 'still');
   assert.equal((await run([[true, 0, false, 0]]))[0], 'nobody-came');
   assert.equal((await run([[false, 0, false, 0]]))[0], 'not-opened');
 });
