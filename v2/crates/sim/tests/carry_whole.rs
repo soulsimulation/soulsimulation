@@ -260,11 +260,17 @@ impl World {
 
     /// A thing comes, goes, or has its boxes changed, among the platforms and in the village.
     fn change(&mut self, tree: &mut Tree) {
-        // Where its box goes: among the platforms or in the village, on the ground or as high as a raised floor.
+        // Where its box goes: about one of the raised floors, or anywhere from them to the village, on the ground or as
+        // high as a floor.
+        let mm = |v: u64, half: i64| (v as i64 - half) * 1_000;
+        let [x, z] = [self.any(130_000), self.any(12_000)];
+        let by = [90 * M, 100 * M, 110 * M]
+            .get(self.any(4) as usize)
+            .copied();
         let to = Vec3::new(
-            self.any(130_000) as i64 * 1_000 - 15 * M,
+            by.map_or(mm(x, 15_000), |by| by + mm(x % 10_000, 5_000)),
             [0, 0, 400_000, 900_000][self.any(4) as usize],
-            self.any(12_000) as i64 * 1_000 - 6 * M,
+            mm(z, 6_000),
         );
         let (half, high) = (100 + self.any(900) as i64, 20 + self.any(2_000) as i64);
         match self.any(4) {
@@ -431,9 +437,9 @@ fn a_crate_on_a_raised_floor_changes_the_porch_beside_it() {
 }
 
 /// Every floor's scene of `tree`, its treads with it, read with what is out of reach passed over and with every thing
-/// on the ground looked at; how many floors, and how many of their surfaces.
-fn nothing_out_of_reach_matters(tree: &Tree, after: &str) -> [usize; 2] {
-    let (mut floors, mut surfaces) = (0, 0);
+/// on the ground looked at; how many floors, and what they are.
+fn nothing_out_of_reach_matters(tree: &Tree, after: &str) -> (usize, String) {
+    let (mut floors, mut all_of_them) = (0, String::new());
     let mut stack = vec![tree.root()];
     while let Some(h) = stack.pop() {
         stack.extend(tree.children(h).unwrap());
@@ -445,16 +451,12 @@ fn nothing_out_of_reach_matters(tree: &Tree, after: &str) -> [usize; 2] {
             Scene::of(tree, n.id()),
             Scene::of_looking_everywhere(tree, n.id()),
         );
-        assert_eq!(
-            format!("{near:?}"),
-            format!("{all:?}"),
-            "{after}: {:?}",
-            n.id()
-        );
+        let near = format!("{near:?}");
+        assert_eq!(near, format!("{all:?}"), "{after}: {:?}", n.id());
         floors += 1;
-        surfaces += near.map_or(0, |s| s.surfaces.len());
+        all_of_them.push_str(&near);
     }
-    [floors, surfaces]
+    (floors, all_of_them)
 }
 
 /// What a floor's treads pass over as out of their reach never changes them. Both the kept ground and one read afresh
@@ -474,10 +476,8 @@ fn what_is_out_of_a_floors_reach_changes_no_tread() {
             ));
         }
     }
-    assert!(
-        seen.len() > 5,
-        "the changes take treads and give them: {seen:?}"
-    );
+    let n = seen.len();
+    assert!(n > 10, "the changes take treads and give them: {n} ways");
 }
 
 /// The same on Eden, as it is and with things put about its floors.
@@ -486,8 +486,8 @@ fn what_is_out_of_a_floors_reach_changes_no_tread() {
 fn what_is_out_of_a_floors_reach_changes_no_tread_on_eden() {
     let path = std::env::var("EDEN_FACTS").expect("EDEN_FACTS");
     let im = import_eden::load(&std::fs::read_to_string(path).unwrap()).unwrap();
-    let [floors, surfaces] = nothing_out_of_reach_matters(&im.tree, "Eden");
-    println!("{floors} floors, {surfaces} surfaces, alike");
+    let (floors, _) = nothing_out_of_reach_matters(&im.tree, "Eden");
+    println!("{floors} floors alike");
     assert!(floors > 100);
 }
 
