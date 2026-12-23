@@ -292,6 +292,7 @@ impl Case {
     }
 }
 
+include!("landing_stranger/early_answer.rs");
 include!("landing_stranger/positions.rs");
 include!("landing_stranger/released_map.rs");
 

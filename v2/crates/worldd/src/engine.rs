@@ -4052,6 +4052,16 @@ impl Engine {
         self.answering.values().any(|i| *i == id)
     }
 
+    /// #9568: whether the world has begun on set-down `id`: its landing is being judged off the clock (it may still be
+    /// refused), or its load is on its way down. One that only waits for the crew's lift to end has not begun.
+    pub(crate) fn set_down_begun(&self, id: Id) -> bool {
+        self.coming_down(id)
+            || self
+                .held
+                .iter()
+                .any(|(crew, acts)| self.probe_out(*crew) && acts.iter().any(|a| a.id == id))
+    }
+
     /// #9477: set-down `id` is answered before its load rests, held up on its way down too long after its deadline. From
     /// here the world brings the load down, as it does one whose landing was refused ([`Engine::landing_written`]):
     /// what is written of it later is the world's, never the act's. A landing still out is prepared again so.
