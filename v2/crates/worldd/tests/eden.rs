@@ -9773,38 +9773,37 @@ fn i9525_look_who_hides_in_a_wardrobe() {
     let facts = facts_path();
     let im = import_eden::load(&std::fs::read_to_string(&facts).unwrap()).expect("Eden loads");
     let lineage = im.nodes["world"].scope();
-    for (k, (thing, at)) in [("e_3ef3bd87", "33.5,30.0"), ("e_032cfe40", "178.8,39.2")]
-        .into_iter()
-        .enumerate()
-    {
-        let wardrobe = im.nodes[thing];
-        for two in [false, true] {
-            let tag = format!("i9525-{k}-{}", u8::from(two));
-            let (_served, mut hider, dir) = serve(&facts, at, &tag, lineage);
-            let said = |r: Result<Vec<u64>, String>| match r {
-                Ok(_) => "done".to_owned(),
-                Err(e) => e,
-            };
-            let opened = if two {
-                let mut seeker = join(&dir, 2, lineage);
-                said(seeker.act("eden:open", Some(wardrobe), BTreeMap::new()))
-            } else {
-                said(hider.act("eden:open", Some(wardrobe), BTreeMap::new()))
-            };
-            let hid = said(hider.act("eden:hide_in", Some(wardrobe), BTreeMap::new()));
-            let out = said(hider.act("eden:step_out", Some(wardrobe), BTreeMap::new()));
-            println!(
-                "I9525 | {thing} | opener is {} | open: {opened} | hide_in: {hid} | step_out: {out}",
-                if two { "another" } else { "the hider" }
+    let wardrobe = im.nodes["e_3ef3bd87"];
+    let said = |r: Result<Vec<u64>, (String, String)>| match r {
+        Ok(_) => "done".to_owned(),
+        Err((n, w)) => format!("{n}: {w}"),
+    };
+    let none = BTreeMap::new;
+    let far = 120_000_000;
+    // 0: open, hide. 1: hide with the doors shut. 2: open, walk off to the room's door side, hide.
+    for k in 0..3 {
+        let (_served, mut hider, _dir) =
+            serve(&facts, "33.5,30.0", &format!("i9525b-{k}"), lineage);
+        let mut line = format!("I9525 | case {k}");
+        if k != 1 {
+            line += &format!(
+                " | open: {}",
+                said(hider.act_said("eden:open", Some(wardrobe), none(), far))
             );
-            for l in std::fs::read_to_string(dir.join("worldd.log"))
-                .unwrap_or_default()
-                .lines()
-                .filter(|l| l.contains("no route") || l.contains("no-way"))
-            {
-                println!("I9525 log | {l}");
-            }
         }
+        if k == 2 {
+            let off = hider.act_said("eden:walk", Some(im.nodes["e_3d52ac7f"]), none(), far);
+            line += &format!(" | walk to the room: {}", said(off));
+        }
+        line += &format!(
+            " | hide_in: {}",
+            said(hider.act_said("eden:hide_in", Some(wardrobe), none(), far))
+        );
+        line += &format!(
+            " | close: {}",
+            said(hider.act_said("eden:close", Some(wardrobe), none(), far))
+        );
+        println!("{line}");
     }
 }
 
