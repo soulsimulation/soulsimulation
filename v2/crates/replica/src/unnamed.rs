@@ -15,7 +15,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::effects::{Body, Change, Effect, read_id};
+use crate::effects::{Body, Change, Effect, TransferRec, read_id};
 use crate::encode::Value;
 use crate::ids::Id;
 
@@ -231,6 +231,83 @@ pub fn entry(e: &Effect, hidden: &impl Fn(Id) -> bool) -> Option<Effect> {
     }
     let empty = matches!(&out.body, Body::Changes(cs) if cs.is_empty()) && out.events.is_none();
     (!gone || !empty).then_some(out)
+}
+
+/// Each field `e` writes, with its node, to `f`: a set's, a row change's, each of a create's, an arrival's creates
+/// among them.
+pub fn entry_writes(e: &Effect, f: &mut impl FnMut(Id, u64)) {
+    let changes = match &e.body {
+        Body::Changes(cs) => cs.as_slice(),
+        Body::Transfer(TransferRec::Arrive { carried, .. }) => carried.as_slice(),
+        _ => &[],
+    };
+    for c in changes {
+        match &c.change {
+            Change::Create { node, fields, .. } => fields.keys().for_each(|n| f(*node, *n)),
+            Change::Set { node, field, .. } | Change::Rows { node, field, .. } => f(*node, *field),
+            _ => {}
+        }
+    }
+}
+
+/// `e` as one is told it who is not told the fields `kept` says (a node and a field's number): a create goes without
+/// them, a set or a row change of one goes whole, with the amount it moved, and so does an event that explains only
+/// changes that went. None when something went and nothing is left of the entry.
+pub fn entry_unkept(e: &Effect, kept: &impl Fn(Id, u64) -> bool) -> Option<Effect> {
+    let mut out = e.clone();
+    let mut places: Vec<Option<u64>> = Vec::new();
+    let mut gone = false;
+    match &mut out.body {
+        Body::Changes(cs) => {
+            let mut next = 0;
+            cs.retain_mut(|c| {
+                let stays = match &mut c.change {
+                    Change::Create { node, fields, .. } => {
+                        fields.retain(|n, _| !kept(*node, *n));
+                        true
+                    }
+                    Change::Set { node, field, .. } | Change::Rows { node, field, .. } => {
+                        !kept(*node, *field)
+                    }
+                    _ => true,
+                };
+                places.push(stays.then_some(next));
+                next += u64::from(stays);
+                gone |= !stays;
+                stays
+            });
+        }
+        Body::Transfer(TransferRec::Arrive { carried, .. }) => {
+            for c in carried {
+                if let Change::Create { node, fields, .. } = &mut c.change {
+                    fields.retain(|n, _| !kept(*node, *n));
+                }
+            }
+        }
+        _ => {}
+    }
+    if !gone {
+        return Some(out);
+    }
+    if let Some(events) = &mut out.events {
+        events.retain_mut(|ev| {
+            let before = ev.changes.len();
+            ev.changes = ev
+                .changes
+                .iter()
+                .filter_map(|c| match places.get(usize::try_from(*c).ok()?) {
+                    Some(at) => *at,
+                    None => Some(*c),
+                })
+                .collect();
+            before == 0 || !ev.changes.is_empty()
+        });
+    }
+    if out.events.as_ref().is_some_and(Vec::is_empty) {
+        out.events = None;
+    }
+    let empty = matches!(&out.body, Body::Changes(cs) if cs.is_empty()) && out.events.is_none();
+    (!empty).then_some(out)
 }
 
 #[cfg(test)]

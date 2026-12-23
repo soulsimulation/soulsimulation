@@ -1360,13 +1360,18 @@ impl Hub {
     /// Entry `e` as each is told it, `wrap` making the item sent (#9226): as it is when it names nothing hidden
     /// (`named`, [`crate::closed::Inside::named`]); else without that, but for the Soul of a hidden body it names, told
     /// of its own, and for the one who says a line, whose copy says who heard it as before (#8962).
+    ///
+    /// A field the entry writes that its node's kind keeps to some ([`crate::closed::Inside::writes_kept`]) is told to
+    /// the Souls of its rule's audience at the node now, and to the creator who wrote it; everyone else is told the
+    /// entry without it, or not at all when nothing of it is left.
     fn copies(
         &self,
         e: &Effect,
         named: &BTreeSet<Id>,
         wrap: &dyn Fn(&Effect) -> Value,
     ) -> R<Copies> {
-        if named.is_empty() {
+        let kept = self.inside.writes_kept(e);
+        if named.is_empty() && !kept {
             let told = Some(bytes_of(wrap(e))?);
             return Ok(Copies {
                 told,
@@ -1374,6 +1379,9 @@ impl Hub {
             });
         }
         let encoded = |e: Option<Effect>| e.map(|e| bytes_of(wrap(&e))).transpose();
+        if kept {
+            return self.copies_kept(e, named, &encoded);
+        }
         let soul_of = |body: &Id| match self.body_owners.get(body) {
             Some(owners) if owners.len() == 1 => owners.values().next().copied(),
             _ => None,
@@ -1391,6 +1399,41 @@ impl Hub {
         }
         Ok(Copies {
             told: encoded(self.inside.told(e, named, None))?,
+            own,
+        })
+    }
+
+    /// [`Hub::copies`] of an entry that writes a kept field: each reader's copy is cut by both rules, the kept fields
+    /// first.
+    fn copies_kept(
+        &self,
+        e: &Effect,
+        named: &BTreeSet<Id>,
+        encoded: &dyn Fn(Option<Effect>) -> R<Option<Arc<[u8]>>>,
+    ) -> R<Copies> {
+        let cut = |soul: Option<Id>| {
+            let e = self.inside.told_kept(e, soul)?;
+            match named.is_empty() {
+                true => Some(e),
+                false => self.inside.told(&e, named, soul),
+            }
+        };
+        let soul_of = |body: &Id| match self.body_owners.get(body) {
+            Some(owners) if owners.len() == 1 => owners.values().next().copied(),
+            _ => None,
+        };
+        let mut souls: BTreeSet<Id> = named.iter().filter_map(soul_of).collect();
+        souls.extend(self.inside.kept_told(e));
+        let mut own = Vec::new();
+        // The creator whose entry it is reads what it wrote: a creator sees every field.
+        if let replica::effects::Actor::Creator(c) = e.envelope.actor {
+            own.push((c, encoded(Some(e.clone()))?));
+        }
+        for soul in souls {
+            own.push((soul, encoded(cut(Some(soul)))?));
+        }
+        Ok(Copies {
+            told: encoded(cut(None))?,
             own,
         })
     }
