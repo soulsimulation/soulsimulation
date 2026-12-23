@@ -879,7 +879,9 @@ fn i8398_a_world_listens_only_once_health_json_is_its_own() {
     assert!(said.contains("\"at_unix_ms\":"), "{said}");
     w.line("listening");
     assert_ne!(
-        std::fs::symlink_metadata(&health).expect("health.json").len(),
+        std::fs::symlink_metadata(&health)
+            .expect("health.json")
+            .len(),
         "the run before's".len() as u64
     );
     w.kill();
