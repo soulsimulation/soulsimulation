@@ -3824,7 +3824,8 @@ fn last_records(mark: &shipping::Mark, claimed: &Arc<std::sync::atomic::AtomicBo
         }
         let landed = mark.landed();
         let how = if !holds() {
-            "are not in the store before the stop: this start never held the world's claim".to_owned()
+            "are not in the store before the stop: this start never held the world's claim"
+                .to_owned()
         } else if landed < to {
             format!(
                 "are not in the store before the stop: {} wait, from record {landed}",

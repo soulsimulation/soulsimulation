@@ -731,10 +731,7 @@ fn h5731_a_store_that_never_answers_does_not_hold_the_stop() {
 }
 
 /// How many records `dir`'s log holds, and how many of them a restore finds in the store `spec` names.
-fn records_and_shipped(
-    dir: &Path,
-    store: &impl directoryd::directory::store::Store,
-) -> (u64, u64) {
+fn records_and_shipped(dir: &Path, store: &impl directoryd::directory::store::Store) -> (u64, u64) {
     let log = sim::log::recover(&std::fs::read(dir.join("log")).expect("the log")).expect("reads");
     let header =
         replica::effects::Header::read(&std::fs::read(dir.join("header")).expect("the header"))

@@ -111,7 +111,11 @@ fn i9732_a_stops_ask_ships_what_waits_at_the_next_poll() {
     let mut s = shipper(&store, Fake::default()).sharing(&early);
     s.push(item(0, false)).expect("pushes");
     s.poll().expect("polls");
-    assert_eq!((early.landed(), early.handed()), (0, 1), "too young to ship");
+    assert_eq!(
+        (early.landed(), early.handed()),
+        (0, 1),
+        "too young to ship"
+    );
     early.ask();
     s.poll().expect("polls");
     assert_eq!(early.landed(), 1);
