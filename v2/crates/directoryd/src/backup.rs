@@ -376,7 +376,8 @@ pub type Files = Vec<(String, Vec<u8>)>;
 /// The owning program's copy of a store held exclusively: writes a consistent copy to the path given.
 pub type Hook = Box<dyn Fn(&Path) -> Result<(), String> + Send + Sync>;
 
-fn pack(files: &Files) -> Vec<u8> {
+/// A copy as one run of bytes, before it is sealed: what a shipper compares and [`unpack`] reads.
+pub fn pack(files: &Files) -> Vec<u8> {
     let mut out = Vec::new();
     for (p, b) in files {
         out.extend_from_slice(&(p.len() as u32).to_be_bytes());
@@ -606,6 +607,8 @@ pub struct Pass {
     pub at_us: u64,
     pub shipped: Vec<Shipped>,
     pub failed: Vec<(String, Refusal)>,
+    /// The stores that had failed and are not there any more, so nothing of them is behind.
+    pub gone: Vec<String>,
 }
 
 impl Pass {
@@ -643,6 +646,13 @@ pub fn object_key(e: &Entry) -> String {
     }
 }
 
+/// Asked before a store is written: whether this program is still the one that may. A refusal holds the write back and is
+/// that store's failure, tried again like any other.
+pub type May = Box<dyn Fn() -> R<()> + Send>;
+
+/// Told after each pass how the stores stand.
+pub type Told = Box<dyn Fn(&Standing) + Send>;
+
 /// Ships a machine's stores: each when it has changed, at most every `ship_s` seconds. The clock is the caller's.
 pub struct Shipper<S: Store> {
     pub bucket: S,
@@ -650,6 +660,8 @@ pub struct Shipper<S: Store> {
     pub root: PathBuf,
     pub stores: Vec<Entry>,
     pub hooks: BTreeMap<String, Hook>,
+    /// None: nobody else writes these keys.
+    pub may: Option<May>,
     /// Taken off the front of each store's path before it is read under `root` (a world's own folder: `worlds/<world>/`,
     /// when `root` is that folder); its key keeps the whole path.
     pub strip: String,
@@ -672,6 +684,7 @@ impl<S: Store> Shipper<S> {
             root,
             stores,
             hooks: BTreeMap::new(),
+            may: None,
             strip: String::new(),
             staging,
             looks: BTreeMap::new(),
@@ -701,7 +714,12 @@ impl<S: Store> Shipper<S> {
             }
             match self.ship(e, &k, look.shipped) {
                 // Not there (yet): looked for again in the next pass.
-                Ok(None) => look.failed = 0,
+                Ok(None) => {
+                    if look.failed > 0 {
+                        pass.gone.push(e.name.clone());
+                    }
+                    look.failed = 0;
+                }
                 Ok(Some((hash, shipped))) => {
                     look = Look {
                         next: start.saturating_add(e.ship_s.saturating_mul(1_000_000)),
@@ -749,8 +767,15 @@ impl<S: Store> Shipper<S> {
             return Ok(Some((hash, None)));
         }
         let sealed = self.key.seal(k, &plain)?;
-        // One shipper writes a key: replace what it last read, or create it.
+        // Nothing is asked of the bucket for a program that may not write.
+        let may = || self.may.as_ref().map_or(Ok(()), |may| may());
+        may()?;
+        // The order is what keeps another writer's copy safe, however long the write takes: the old copy's tag, then
+        // whether this program may still write, then the write, which holds only on that tag (or where nothing lay).
+        // Who may write after us writes after our last asking, so after our reading of the tag: a copy it puts before
+        // our write ends has another tag, and ours is refused; one it puts later replaces ours.
         let etag = self.bucket.get(k)?.map(|o| o.etag);
+        may()?;
         let when = etag.as_deref().map_or(When::Absent, When::Is);
         self.bucket.put(k, &sealed, when)?;
         Ok(Some((
@@ -769,6 +794,7 @@ pub const SAID_AGAIN_S: u64 = 600;
 
 /// A failing store as last said: why, since when it has been behind and when that was said (µs).
 struct Behind {
+    name: &'static str,
     why: String,
     since: u64,
     said: u64,
@@ -794,6 +820,9 @@ impl Said {
                 ));
             }
         }
+        for name in &pass.gone {
+            self.0.remove(name);
+        }
         for (name, e) in &pass.failed {
             let why = format!("{}: {}", e.name, e.detail);
             let b = self.0.get(name);
@@ -807,11 +836,28 @@ impl Said {
                 behind(since)
             ));
             let said = now;
-            self.0.insert(name.clone(), Behind { why, since, said });
+            let behind = Behind {
+                name: e.name,
+                why,
+                since,
+                said,
+            };
+            self.0.insert(name.clone(), behind);
         }
         out
     }
+
+    /// How the stores stand after a pass that ended at `at_us`.
+    pub fn standing(&self, at_us: u64) -> Standing {
+        let behind = |b: &Behind| (b.name, at_us.saturating_sub(b.since) / 1_000_000);
+        Standing(self.0.values().map(behind).collect())
+    }
 }
+
+/// The stores that are behind: for each its last refusal's name and for how long, in seconds. No store's name, key or
+/// path, for a program's health figures are read by more than its operator.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Standing(pub Vec<(&'static str, u64)>);
 
 // --- Running in the owning program (O20b, #3523) ------------------------------------------------------------------
 
@@ -930,6 +976,15 @@ fn unix_us() -> u64 {
         .map_or(0, |d| d.as_micros() as u64)
 }
 
+/// What a program adds to its shipper ([`run`]).
+#[derive(Default)]
+pub struct With {
+    pub hooks: BTreeMap<String, Hook>,
+    pub may: Option<May>,
+    /// Told after each pass how the stores stand.
+    pub standing: Option<Told>,
+}
+
 /// Starts `program`'s shipper on a thread of its own: once a second it ships each of `shipper.stores` whose time has
 /// come and that changed ([`Shipper::due`]), saying a failure once until it ships again ([`Said`]). The bucket is
 /// `SOULS_BACKUP_URL`'s ([`Bucket::from_env`]) and the key `SOULS_BACKUP_KEY_FILE`'s. With no bucket set nothing ships;
@@ -939,7 +994,7 @@ pub fn run(
     program: &'static str,
     root: PathBuf,
     stores: Vec<Entry>,
-    hooks: BTreeMap<String, Hook>,
+    with: With,
     strip: &str,
 ) -> R<String> {
     let bucket = match Bucket::from_env() {
@@ -976,15 +1031,20 @@ pub fn run(
     );
     let staging = root.join(".backup-staging");
     let mut shipper = Shipper::new(bucket, key?, root, stores, staging);
-    shipper.hooks = hooks;
+    shipper.hooks = with.hooks;
+    shipper.may = with.may;
     shipper.strip = strip.to_owned();
     std::thread::Builder::new()
         .name("backup".into())
         .spawn(move || {
             let mut said = Said::default();
             loop {
-                for line in said.lines(&shipper.due(&unix_us)) {
+                let pass = shipper.due(&unix_us);
+                for line in said.lines(&pass) {
                     eprintln!("{program}: {line}");
+                }
+                if let Some(tell) = &with.standing {
+                    tell(&said.standing(pass.at_us));
                 }
                 std::thread::sleep(std::time::Duration::from_secs(1));
             }
