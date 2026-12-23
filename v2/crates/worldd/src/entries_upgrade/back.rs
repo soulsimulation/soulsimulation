@@ -26,17 +26,19 @@
 //!    named with the number of its things. A kind the old build reads as it is (the last case of 2) is held too while
 //!    the world uses what only the release's entry has ([`in_use`]): a link of a type the earlier one lacks
 //!    (`entries.link-removed`), or a thing in a slot that only the release's forms take things out of
-//!    (`entries.slot-unopened`). A kind held keeps the release's entry; one the old build
-//!    leaves out it goes on leaving out.
+//!    (`entries.slot-unopened`). A kind held keeps the release's entry; one the old build leaves out it goes on
+//!    leaving out.
 //! 4. The mix is tried once: the old build is asked again on the scratch copy with it, and must leave out none of
 //!    the kinds put back.
 //! 5. The mix is written whole as `<world>/entries.back` (built beside it, renamed last). The rollback gives it the
 //!    name `entries.before` and swaps it in, in one step each, between the pin and the restart.
 //!
 //! One line for each kind put back (`entries: <world>: put back <kind> <release's>..<earlier> (<from>)`), one for each
-//! held (`kept: entries.<name>: <world>: <kind>: <why>`). Nothing here stops a rollback: whatever fails, or is late,
-//! is said (`entries: <world>: not put back: <why>`) and the entries stay as they are. Exits 0 (a mix is staged when
-//! `entries.back` is there), 3 when nothing could be put back for a failure, 2 for its arguments.
+//! held (`kept: entries.<name>: <world>: <kind>: <why>`), one for each such use of a kind that goes back all the same,
+//! since the old build does not read the release's entry of it (`unserved: entries.<name>: <world>: <kind>: ...`).
+//! Nothing here stops a rollback: whatever fails, or is late, is said (`entries: <world>: not put back: <why>`) and the
+//! entries stay as they are. Exits 0 (a mix is staged when `entries.back` is there), 3 when nothing could be put back
+//! for a failure, 2 for its arguments.
 //!
 //! `worldd entries unread --dir <a folder with entries/>` prints `unread <kind>: <why>` for each entry this build
 //! leaves out of the kinds its acts read fields from, then `entries-unread <n>`.
@@ -166,8 +168,8 @@ fn takes_out(entry: &Json, slot: &str) -> bool {
 }
 
 /// What the world's things of `kind` use of the release's entry `now` that the earlier one has not: each a reason to
-/// keep `now`, which the old build reads. Asked of a kind going back only, never of one a release changes; and not of
-/// a kind the old build leaves out, whose things nobody could use at all with the release's entry.
+/// keep `now` where the old build reads it, and something to say where it does not, since nobody could use a thing of
+/// the kind at all with an entry left out. Asked of a kind going back only, never of one a release changes.
 fn in_use<'a>(kind: &str, now: &Json, earlier: &Json, things: &'a dyn Fn() -> &'a R<Things>) -> Vec<String> {
     let mut out = Vec::new();
     let mut ask = |name: &str, what: String, count: &dyn Fn(&Things) -> usize| {
@@ -209,6 +211,9 @@ struct Mixed {
     back: BTreeMap<String, Earlier>,
     /// `entries.<name>: <kind>: <why>` each: the kind keeps the release's entry.
     held: Vec<String>,
+    /// `entries.<name>: <kind>: <why>` each, of a kind that goes back though the world uses what only the release's
+    /// entry has: the old build does not read that entry, so nothing of the kind could be used with it.
+    lost: Vec<String>,
 }
 
 /// Which of the kinds `left` (the old build's own list, each with its reason) get their earlier entry, and which are
@@ -359,6 +364,9 @@ fn mix(
             out.back.remove(&kind);
             out.held.extend(why);
         }
+    }
+    for (kind, e) in out.back.iter().filter(|(_, e)| e.lacks.is_none()) {
+        out.lost.extend(in_use(kind, &e.now, &e.entry, &things));
     }
     if out.back.is_empty() {
         return Ok(out);
@@ -547,6 +555,13 @@ pub(super) fn run(args: &[String]) -> i32 {
             rev(&e.entry),
             e.from
         );
+    }
+    for l in &mixed.lost {
+        let (name, rest) = l.split_once(": ").unwrap_or((l, ""));
+        let (kind, why) = rest.split_once(": ").unwrap_or((rest, ""));
+        if mixed.back.contains_key(kind) {
+            println!("unserved: {name}: {world}: {kind}: put back all the same: {why}");
+        }
     }
     held(&mixed);
     println!(

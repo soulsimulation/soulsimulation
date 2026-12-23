@@ -495,5 +495,19 @@ async fn i9512_a_thing_only_the_release_can_take_out_keeps_its_entry() {
     assert!(said.contains("entries: w: nothing put back: 1 kinds"), "{said}");
     assert_eq!(files(&w.dir, "entries"), release);
     assert!(!w.dir.join("entries.back").exists());
+
+    // The same use, of an entry the old build does not read: it goes back, since nothing of the kind could be used
+    // otherwise, and the use is said.
+    released(&w.dir, &["eden:mosaic_board"], false);
+    let (code, said) = done(back(&w.dir, &old, &room));
+    assert_eq!(code, 0, "{said}");
+    assert!(
+        said.contains("entries: w: put back eden:mosaic_board "),
+        "{said}"
+    );
+    assert!(
+        said.contains("unserved: entries.slot-unopened: w: eden:mosaic_board: put back all the same: "),
+        "{said}"
+    );
     let _ = std::fs::remove_dir_all(&d);
 }
