@@ -4685,11 +4685,14 @@ fn a_fork_with_kinds_its_creator_defined_is_rehearsed_and_goes_back() {
     let bad = d.join("bad");
     let copied = Command::new("cp").arg("-R").arg(&dir).arg(&bad).status();
     assert!(copied.expect("cp runs").success());
-    let header = std::fs::read(bad.join("header")).unwrap();
-    let mut header = replica::effects::Header::read(&header).expect("the header");
+    let was = std::fs::read(bad.join("header")).unwrap();
+    let mut header = replica::effects::Header::read(&was).expect("the header");
     header.kinds.push(Name::new(&full(&lantern)).unwrap());
     header.kinds.sort();
-    std::fs::write(bad.join("header"), header.stored()).unwrap();
+    // Encoded anew: `stored` is the bytes it was read from.
+    let now = encode(&header.to_value()).unwrap();
+    assert_ne!(now, was, "the header pins one kind more");
+    std::fs::write(bad.join("header"), now).unwrap();
     let refused = "worldd serve: served-fork-support-mismatch: ";
     println!("{}", serve(&bad, &d.join("bs")).line(refused));
     let again = serve(&dir, &socket);
