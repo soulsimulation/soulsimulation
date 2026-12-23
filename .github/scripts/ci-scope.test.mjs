@@ -478,7 +478,8 @@ const REPO = fileURLToPath(new URL('../../', import.meta.url));
  * have it, or take the file it reads off the list. */
 const NAMED_BY = {
   'mars/': [[/^v2\/web\//, ['client', 'optimised']], [/^v2\/tools\/import-body\//, ['optimised']], [/^v2\/tools\/ops\/cutover\/rehearse-switch\.mjs$/, []],
-    [/^tools\/entry\/draws\.mjs$/, []]],   // draws.mjs: the kinds leg, which its own paths pick
+    [/^tools\/entry\/draws\.mjs$/, []],   // draws.mjs: the kinds leg, which its own paths pick
+    [/^v2\/tools\/dev\/copy-page\.mjs$/, []]],   // no v2 leg: ci.yml's smoke job (copy.smoke.mjs), which a change under mars/ alone starts only in the nightly full run
   'v2/crates/worldd/tests/': [[/^v2\/tools\/ci\.sh$/, WORLDD], [/^v2\/crates\/worldd\/src\/(?:.*\/)?tests\.rs$/, ['worldd']], [/^v2\/tools\/bench\/crowd-gate\/run\.sh$/, []]],
   'v2/tools/ops/': [[/^v2\/Cargo\.toml$/, ['rust', 'sim']], [/^v2\/tools\/ci\.sh$/, ['rust', 'client']], [/^v2\/tools\/origin\//, ['rust']], [/^v2\/crates\/supervisor\/tests\/unit\.rs$/, ['rust']],
     [/^v2\/tools\/templates\/publish\.test\.mjs$/, ['client']], [/^v2\/client\/served\/served\.test\.mjs$/, ['client']],

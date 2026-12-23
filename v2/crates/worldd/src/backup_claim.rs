@@ -142,6 +142,9 @@ pub fn may<S: Store + Clone + Send + 'static>(
     })
 }
 
+/// `backup` in `health.json` until the first pass over the stores has ended (#9769).
+pub const STARTING: &str = "{\"state\":\"starting\"}";
+
 /// From where in the world's log the support it ships now is in force ([`directoryd::backup::Supports`]): under the claim
 /// `held`, from the `records` the log has.
 pub fn since(

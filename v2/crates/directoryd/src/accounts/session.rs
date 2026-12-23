@@ -1,7 +1,7 @@
 //! The session check (W1): the provider's session token is a JWT signed with RS256, checked here against the
 //! provider's public keys (`<issuer>/.well-known/jwks.json`). The keys are fetched when a token names a key id this
-//! program has not seen, at most once a minute, and kept; so a request makes no call to the provider, and the fetches
-//! are one per key change. The checks are today's (`apps/server/src/auth.ts`): RS256 only, whatever the token's header
+//! program has not seen, at most once a minute (ten seconds after a fetch that failed), and kept; so a request makes no
+//! call to the provider, and the fetches are one per key change. The checks are today's (`apps/server/src/auth.ts`): RS256 only, whatever the token's header
 //! says; the exact issuer; `exp`, `nbf`, `iat`, `sub`, `sid` and `azp` present; `azp` on the allowed list.
 
 use super::from_b64url;
@@ -12,6 +12,8 @@ use std::sync::Mutex;
 
 /// An unknown key id makes a fetch at most this often (seconds).
 pub const REFETCH_AFTER_S: u64 = 60;
+/// And this long after a fetch that failed: a short fault of the provider's keeps nobody out for a minute.
+pub const RETRY_AFTER_S: u64 = 10;
 /// How long the provider has to give its keys (#9787): every sign-in with a key not seen yet waits for it, and a gateway
 /// waits 5 s for the directory's word.
 const KEYS_WITHIN: std::time::Duration = std::time::Duration::from_secs(4);
@@ -95,7 +97,8 @@ pub enum Refused {
     Algorithm,
     /// No key with the token's key id, after the one fetch a minute allows.
     UnknownKey,
-    /// The keys could not be fetched, now or within the last minute. It says nothing about the token ([`status_of`]).
+    /// The keys could not be fetched, now or within the last [`RETRY_AFTER_S`]. It says nothing about the token
+    /// ([`status_of`]).
     KeysUnavailable,
     Signature,
     Issuer,
@@ -125,12 +128,12 @@ impl Refused {
 }
 
 /// The status a refused sign-in is answered with, by its name (#9787): 503 when the provider's keys are not to be had,
-/// which the caller asks again; else 401, the sign-in's own.
+/// which the caller asks again; 500 when the directory's own store failed; else 401, the sign-in's own.
 pub fn status_of(name: &str) -> u16 {
-    if name == Refused::KeysUnavailable.name() {
-        503
-    } else {
-        401
+    match name {
+        "keys-unavailable" => 503,
+        "store" => 500,
+        _ => 401,
     }
 }
 
@@ -148,6 +151,8 @@ pub struct Verifier {
     parties: Vec<String>,
     source: Box<dyn KeySource>,
     cache: Mutex<Cache>,
+    /// Held while the provider is asked, so it is asked once at a time; a kept key never waits for it.
+    asking: Mutex<()>,
 }
 
 impl Verifier {
@@ -162,6 +167,7 @@ impl Verifier {
                 failed: false,
                 fetches: 0,
             }),
+            asking: Mutex::new(()),
         }
     }
 
@@ -231,15 +237,24 @@ impl Verifier {
         })
     }
 
-    /// The key `kid`, from the cache, or from one fetch when it is unknown and the last fetch is a minute old.
+    /// The key `kid`, from the cache, or from one fetch when it is unknown and the last fetch is old enough.
     fn key(&self, kid: &str, now: u64) -> Result<PublicKey, Refused> {
-        let mut c = self.cache.lock().expect("the key cache");
+        let cache = || self.cache.lock().expect("the key cache");
+        if let Some(k) = cache().keys.get(kid) {
+            return Ok(k.clone());
+        }
+        let _one = self.asking.lock().unwrap_or_else(|e| e.into_inner());
+        let mut c = cache();
+        // Whoever was asking may have brought it.
         if let Some(k) = c.keys.get(kid) {
             return Ok(k.clone());
         }
-        if c.fetched_at
-            .is_some_and(|t| now < t.saturating_add(REFETCH_AFTER_S))
-        {
+        let after = if c.failed {
+            RETRY_AFTER_S
+        } else {
+            REFETCH_AFTER_S
+        };
+        if c.fetched_at.is_some_and(|t| now < t.saturating_add(after)) {
             return Err(if c.failed {
                 Refused::KeysUnavailable
             } else {
@@ -248,7 +263,9 @@ impl Verifier {
         }
         c.fetched_at = Some(now);
         c.fetches += 1;
+        drop(c);
         let got = self.source.fetch();
+        let mut c = cache();
         c.failed = got.is_err();
         c.keys = got.map_err(|_| Refused::KeysUnavailable)?;
         c.keys.get(kid).cloned().ok_or(Refused::UnknownKey)

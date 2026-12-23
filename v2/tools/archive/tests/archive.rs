@@ -9,7 +9,7 @@ use archive::{
 };
 use directoryd::directory::store::{Memory, Store};
 use replica::effects::{Header, schema_hash};
-use replica::encode::{Name, decode, to_hex};
+use replica::encode::{Name, Value, decode, encode, to_hex};
 use replica::history::Bundle;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -513,6 +513,25 @@ fn w3c_initial_fork_base_matches_newest_checkpoint_and_complete_source() {
         .name,
         "archive-source-missing"
     );
+    // A kind that neither the header pins nor the world defines (#9805).
+    let mut nodes = fork.tree.to_state().nodes.into_values();
+    let kind = nodes.find(|n| n.parent.is_some()).unwrap().kind;
+    let Value::Map(mut fewer) = Header::read(&original.header).unwrap().to_value() else {
+        panic!("a header is a map");
+    };
+    let Some(Value::Array(kinds)) = fewer.get_mut(&6) else {
+        panic!("a header has its kinds");
+    };
+    kinds.retain(|k| *k != Value::Text(kind.clone()));
+    let refused = archive::Base::initial_fork(
+        &encode(&Value::Map(fewer)).unwrap(),
+        &original.checkpoint,
+        &newest.checkpoint,
+        &recovered,
+    )
+    .unwrap_err();
+    assert_eq!(refused.name, "archive-base-mismatch");
+    assert!(refused.detail.contains("definition pin"), "{refused:?}");
     let mut changed = original.checkpoint.clone();
     let last = changed.len() - 1;
     changed[last] ^= 1;
