@@ -2740,7 +2740,10 @@ fn i9016_a_moving_seat_is_judged_where_the_clock_has_it() {
         .slots
         .boardable_seat(w.chair, now)
         .expect_err("its cabin is away");
-    assert_eq!(r.name, "boarding-frame-away");
+    assert_eq!(r.refusal.name, "boarding-frame-away");
+    // #9480: the wait is counted from the clock's time, not from the tick's past start: back at 26 s.
+    let wait = replica::intents::NextStep::Wait { s: 15 };
+    assert_eq!(r.next.as_deref(), Some(&wait), "{r}");
     // The clock no further than the tick: judged at the tick's start, nothing read past it.
     w.slots.set_clock(Some(now));
     let _ = w.slots.counted_late();
@@ -2800,14 +2803,18 @@ fn n14_a_trip_ends_at_the_next_stop_and_a_board_waits_for_the_cabin() {
     assert!(w.slots.boardable_seat(w.chair, 0).is_ok());
     for t in [9_000_000, 11_000_000, 14_000_000] {
         let r = w.slots.boardable_seat(w.chair, t).expect_err("away");
-        assert_eq!(r.name, "boarding-frame-away");
-        assert!(r.detail.contains("26000000"), "{r}");
-        // #8184: and in whole seconds, rounded up, the words a Soul waits by
+        assert_eq!(r.refusal.name, "boarding-frame-away");
+        // #8184: and in whole seconds, rounded up, the words a Soul waits by; #9480: that wait its next step, in its
+        // words and as the fact.
         let in_s = (26_000_000 - t + 999_999) / 1_000_000;
-        assert!(
-            r.detail.ends_with(&format!("at 26000000 us, in {in_s} s")),
-            "{r}"
-        );
+        let said = format!("at 26000000 us, in {in_s} s; next: wait {in_s} s, then ask again");
+        assert!(r.refusal.detail.ends_with(&said), "{r}");
+        let s = u64::try_from(in_s).expect("ahead");
+        let wait = replica::intents::NextStep::Wait { s };
+        assert_eq!(r.next.as_deref(), Some(&wait), "{r}");
+        // True: asked again after that wait it may be boarded, a second sooner not.
+        let then = |s: i64| w.slots.boardable_seat(w.chair, t + s * 1_000_000).is_ok();
+        assert_eq!((then(in_s), then(in_s - 1)), (true, false), "asked at {t}");
     }
     assert!(w.slots.boardable_seat(w.chair, 26_000_000).is_ok());
 }
