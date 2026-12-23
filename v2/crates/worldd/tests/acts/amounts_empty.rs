@@ -239,7 +239,7 @@ impl Round {
         let mut loaded = Vec::new();
         for kind in kinds_of(&things) {
             let entry = entry_of(kind);
-            // Every kind here has at most one place in it, its slot 1.
+            // No round here uses more than one place of a thing, its slot 1.
             let slots = u64::from(entry.get("slots").is_some());
             rules.kinds.insert(
                 pinned(kind),
