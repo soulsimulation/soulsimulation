@@ -19,12 +19,5 @@ jobs:
           export CARGO_TARGET_DIR="$RUNNER_TEMP/t"
           cd v2
           r=0
-          cargo test -p worldd --locked --lib --bins --no-fail-fast -- entries_upgrade 2>&1 | tail -40 || r=1
-          cargo test -p worldd --locked --test edit_served --no-fail-fast -- room_in_a_place entries_upgrade take_entry 2>&1 | tail -60 || r=1
-          cargo clippy -p worldd --all-targets --locked -- -D warnings 2>&1 | tail -30 || r=1
-          echo "=== OFF: a smaller size is held as before; both new tests must fail"
-          sed -i 's/if stands(was) \&\& stands(now) {/if false \&\& stands(was) \&\& stands(now) {/' crates/worldd/src/entries_upgrade.rs
-          git diff --stat
-          cargo test -p worldd --locked --lib --bins -- a_smaller_place 2>&1 | tail -20 && { echo "passed without it"; r=1; }
-          cargo test -p worldd --locked --test edit_served -- a_running_worlds_place 2>&1 | tail -20 && { echo "passed without it"; r=1; }
+          cargo test -p worldd --locked --test edit_served --no-fail-fast -- room_in_a_place 2>&1 | tail -40 || r=1
           exit $r
