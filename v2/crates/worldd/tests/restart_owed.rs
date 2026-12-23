@@ -144,6 +144,21 @@ impl Held {
         let [back, front] = sim::activity::carry::Load::of(&crate_entry())
             .unwrap()
             .places();
+        // Many walk there together first, or the walks below take minutes.
+        if crates > CRATES {
+            let mut hands: Vec<Hand> = (0..2 * crates)
+                .map(|i| {
+                    let ([x, z], mut hand) = (at(i / 2), h.hand(i));
+                    let z = z + if i % 2 == 0 { 3 } else { -3 };
+                    hand.walk_to(h.w.ground, Vec3::new((x - 2) * M, 0, z * M));
+                    hand
+                })
+                .collect();
+            for (i, hand) in hands.iter_mut().enumerate() {
+                socket_end(&mut hand.s);
+                h.sequences[i] = hand.sequence;
+            }
+        }
         for n in 0..crates {
             let [x, mid] = at(n);
             for (i, z) in [(2 * n, front), (2 * n + 1, back)] {
@@ -267,6 +282,23 @@ impl Held {
             _ => None,
         };
         Some([int("loads")?, int("for_good")?])
+    }
+
+    /// Why a leave of crew `n` waits, as the world said it on the crew.
+    fn leave_waits(&self, n: usize) -> Vec<String> {
+        logged(&self.w)
+            .iter()
+            .flat_map(|p| &p.effects)
+            .flat_map(|e| e.events.iter().flatten())
+            .filter(|ev| {
+                ev.name.as_str() == "souls:member-waiting"
+                    && ev.fields.get(&1) == Some(&self.crews[n].to_value())
+            })
+            .filter_map(|ev| match ev.fields.get(&3) {
+                Some(Value::Bytes(b)) => Some(String::from_utf8_lossy(b).into_owned()),
+                _ => None,
+            })
+            .collect()
     }
 
     /// The note of a run of `build` that ended itself on crate `n`.
@@ -474,10 +506,7 @@ fn i9464_a_damaged_or_stale_note_stops_nothing() {
         .line("worldd: tick-stalled.json is damaged", 60);
     h.all_down_and_free();
     h.stop();
-    for text in [
-        h.note_of("one", 0, 7),
-        h.note_of("zero", 1, 7),
-    ] {
+    for text in [h.note_of("one", 0, 7), h.note_of("zero", 1, 7)] {
         std::fs::write(h.note(), text).unwrap();
         h.start(&env);
         h.process.as_ref().unwrap().line("worldd: the note of ", 60);
@@ -505,6 +534,11 @@ fn i9464_the_last_holder_of_a_load_held_for_good_is_let_go_once_it_can_be_set_do
     assert_eq!(h.ends(18), End::Up, "the trial holds up nobody");
     h.walk(6, Vec3::new(-42 * M, 0, 36 * M));
     assert!(h.is_held(1), "never set down unseen");
+    let said = h.leave_waits(1);
+    assert!(
+        said.len() == 1 && said[0].contains("another build of the world starts"),
+        "why the leave waits and what ends it, once: {said:?}"
+    );
     h.stop();
 
     // What made it slow is over: the build is the same, and nobody asks again.
@@ -512,7 +546,10 @@ fn i9464_the_last_holder_of_a_load_held_for_good_is_let_go_once_it_can_be_set_do
     h.up();
     let since = Instant::now();
     h.until("it is set down", |h| h.held() == 0);
-    println!("#9464: down {} ms after the start", since.elapsed().as_millis());
+    println!(
+        "#9464: down {} ms after the start",
+        since.elapsed().as_millis()
+    );
     std::thread::sleep(Duration::from_secs(3));
     let (parent, _, at) = where_is(&h.w, h.loads[1]);
     assert_eq!(parent, Some(h.w.ground));
@@ -547,12 +584,14 @@ fn i9464_a_body_that_leaves_the_world_with_a_load_held_for_good_is_let_go() {
         let got = socket_end(&mut hand.s);
         assert_eq!(got.kind, 1, "Soul {i} leaves the world: {got:?}");
         assert_eq!(h.is_held(1), i == 3, "the other still holds it");
-        assert_eq!(h.ends(18), End::Up, "and the world goes on");
     }
+    assert_eq!(h.ends(18), End::Up, "and the world goes on");
     let after = where_is(&h.w, h.loads[1]);
     println!("#9464: held {before:?}, left {after:?}");
     assert_eq!(after.0, Some(h.w.ground));
-    h.until("health.json counts none", |h| h.health_left().is_none_or(|n| n == [0, 0]));
+    h.until("health.json counts none", |h| {
+        h.health_left().is_none_or(|n| n == [0, 0])
+    });
     h.stop();
     let slow = format!("60000@{}", replica::world_model::show(h.loads[1]));
     h.start(&[("WORLDD_TEST_SET_DOWN_MS", &*slow), ("WORLDD_BUILD", "one")]);
@@ -575,7 +614,9 @@ fn i9464_measure_twenty_crews_after_a_restart() {
         let copy = served_copy(&h.w).0;
         for (n, at) in down.iter_mut().enumerate() {
             let parent = copy.tree().handle(h.loads[n]);
-            let parent = parent.and_then(|x| copy.tree().node(x)).and_then(|x| x.parent());
+            let parent = parent
+                .and_then(|x| copy.tree().node(x))
+                .and_then(|x| x.parent());
             if at.is_none() && parent != Some(h.crews[n]) {
                 *at = Some(since.elapsed().as_millis());
             }

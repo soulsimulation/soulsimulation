@@ -8401,18 +8401,30 @@ impl Engine {
         if let Some(r) = &self.replayed {
             quick.extend(r.iter().filter(|r| r.1.tried == Tried::Fits).map(|r| *r.0));
         } else {
-            let asks: Vec<Id> = self
+            let waiting: Vec<(Id, Id, Tried)> = self
                 .left
                 .iter()
-                .filter(|(_, l)| l.tried == Tried::Asked)
-                .map(|(a, _)| *a)
-                .filter(|a| {
-                    self.held
-                        .get(a)
-                        .is_some_and(|acts| acts.iter().any(|x| x.verb == Verb::Leave))
-                })
+                .filter(|(_, l)| l.tried.for_good())
+                .filter_map(|(a, l)| Some((*a, self.waiting_leave(*a)?, l.tried)))
                 .collect();
-            for a in asks {
+            for (a, leave, tried) in waiting {
+                let why = refusal(
+                    crate::stalled::TOO_LONG,
+                    format!(
+                        "working out where its load can rest has ended the world, so the leave of its last holder waits \
+                         until {}",
+                        if tried == Tried::Ended {
+                            "another build of the world starts"
+                        } else {
+                            "that is quick (it is worked out beside the clock once a minute) and the load lies, or \
+                             another build of the world starts"
+                        }
+                    ),
+                );
+                self.say_leave_wait(tr, a, leave, Some(&why), now);
+                if tried == Tried::Ended {
+                    continue;
+                }
                 match self
                     .trials
                     .get_mut(&a)
@@ -8459,6 +8471,16 @@ impl Engine {
             }
             self.count_left();
         }
+    }
+
+    /// #9464: the leave of a member of crew `a` that waits, named to the crew or to the work it is part of.
+    fn waiting_leave(&self, a: Id) -> Option<Id> {
+        let members = self.activities.everyone(a)?;
+        self.held
+            .values()
+            .flatten()
+            .find(|x| x.verb == Verb::Leave && members.iter().any(|m| m.body == x.body))
+            .map(|x| x.id)
     }
 
     /// #9464: whether crew `a`'s load is one the clock leaves alone unless asked.
