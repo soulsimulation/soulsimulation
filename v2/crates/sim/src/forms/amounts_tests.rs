@@ -3301,7 +3301,8 @@ fn a_refusal_out_of_range_does_not_say_the_amount_held() {
 /// refuses: a pour of more than the source has, into a thing with room for less, says the form's own number.
 #[test]
 fn a_refusal_for_no_room_says_the_amount_the_act_names_alone() {
-    use super::amounts::{Amount, no_room};
+    use super::amounts::no_room;
+    use skills::form_runner::Amount;
     let node = replica::world_model::show(id(100));
     assert_eq!(
         no_room(id(100), &Amount::Units(20)),
