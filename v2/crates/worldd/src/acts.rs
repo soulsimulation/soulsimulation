@@ -772,7 +772,13 @@ fn free_place_of(
         for slot in thing_slots(entry, take) {
             match refuses(slot) {
                 Some(Shut::Unfit) => no.unfit = true,
-                Some(Shut::Blocked) | None => no.taken = true,
+                why => {
+                    no.taken = true;
+                    // A full place is full whatever lies on it too: taking that away would open nothing.
+                    if why.is_some() && !full(slot) {
+                        no.blocked.get_or_insert(slot);
+                    }
+                }
             }
         }
         no
@@ -793,6 +799,8 @@ enum Shut {
 struct NoPlace {
     taken: bool,
     unfit: bool,
+    /// The first that is free but for something loose there ([`Shut::Blocked`]); it counts as taken.
+    blocked: Option<u64>,
 }
 
 /// The slots of `entry` that slot argument `take` may choose for a thing, by number: those that admit things and are
@@ -7913,22 +7921,9 @@ impl Acts {
                             // None of them takes it, free or not: waiting for one to be free would not help.
                             let unfit = thing.filter(|_| no.unfit && !no.taken);
                             // One of them is free but for something loose there: said, with what it is.
-                            let blocked = thing.filter(|_| no.taken).and_then(|t| {
+                            let blocked = thing.zip(no.blocked).and_then(|(t, s)| {
                                 let rules = self.forms.rules();
-                                thing_slots(entry, take)
-                                    .filter_map(|s| {
-                                        named_refused(
-                                            tree,
-                                            &self.kinds,
-                                            rules,
-                                            asks,
-                                            key,
-                                            t,
-                                            *node,
-                                            s,
-                                        )
-                                    })
-                                    .find(|r| r.name == "place-blocked")
+                                named_refused(tree, &self.kinds, rules, asks, key, t, *node, s)
                             });
                             no_place = Some((key.clone(), unfit, blocked));
                             break;

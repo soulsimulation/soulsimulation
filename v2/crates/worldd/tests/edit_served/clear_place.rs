@@ -75,6 +75,7 @@ async fn a_thing_goes_into_a_place_only_where_nothing_loose_is_in_the_way() {
         ("desk", "test:desk", At::Ground(-30, 27)),
         ("one", "test:book", At::Ground(-30, 31)),
         ("two", "test:book", At::Ground(-31, 31)),
+        ("three", "test:book", At::Ground(-31, 32)),
         ("leaf", "test:leaf", At::Ground(-32, 31)),
         ("mug", "eden:coffee_mug", At::Ground(-29, 31)),
     ];
@@ -95,9 +96,18 @@ async fn a_thing_goes_into_a_place_only_where_nothing_loose_is_in_the_way() {
     assert_eq!(r.places()["one"].1, Some(2), "in the place beside");
     r.done(0, "test:take", "two", &[]);
     r.refused("test:lay", "desk", &[], NO, &mug);
-    // The mug taken away, the page's place is open, and the leaf goes over what lies there.
-    r.done(0, "eden:take", "mug", &[]);
+    // With a book in the page's place too (the mug was private then, and barred nothing), both are full: the mug, which
+    // still reaches into one, is not told to be taken away, as that would open nothing.
+    r.set("mug", replica::who_may::F_ACCESS, Value::Uint(2))
+        .await;
     r.done(0, "test:open", "desk", &[]);
+    r.set("mug", replica::who_may::F_ACCESS, Value::Uint(0))
+        .await;
+    r.done(0, "test:take", "three", &[]);
+    let full = "wait until one is free";
+    r.refused("test:lay", "desk", &[], "place.none-free", full);
+    // The mug taken away by another Soul, the leaf goes over what lies there.
+    r.done(1, "eden:pick_up", "me", &[("thing", "mug")]);
     r.done(0, "test:take", "leaf", &[]);
     r.done(0, "test:cover", "desk", &[]);
     let places = r.places();
