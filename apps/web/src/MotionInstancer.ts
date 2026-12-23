@@ -8,7 +8,8 @@
 // (culled, in a shut drawer) is a zero matrix. Nothing here moves anything: the pools observe the sources' poses after
 // the frame's animation.
 import * as THREE from 'three';
-import { drawOrder, InstanceOrder, nestPools } from './InstanceOrder.ts';
+import { drawOrder } from './draw-order.ts';
+import type { InstanceOrder } from './InstanceOrder.ts';
 
 type Pool = { key: string; mesh: THREE.InstancedMesh; capacity: number; count: number; free: number[]; live: number; dirty: boolean; /** Only while its material asks to be drawn back to front (InstanceOrder.ts). */ order: InstanceOrder | null };
 type Entry = { mesh: THREE.Mesh; geometry: THREE.BufferGeometry; material: THREE.Material; pool: Pool; i: number; shown: boolean; frustum: boolean };
@@ -117,7 +118,7 @@ export class MotionInstancer {
     this.nested.length = 0;
     for (const pool of this.pools.values()) {
       const ordered = drawOrder.materials.size > 0 && drawOrder.materials.has(pool.mesh.material as THREE.Material);
-      if (ordered) pool.order ??= new InstanceOrder(pool.capacity); else if (pool.order) { pool.order.release(pool.mesh, pool.count); pool.order = null; pool.dirty = true; }
+      if (ordered) pool.order ??= drawOrder.make!(pool.capacity); else if (pool.order) { pool.order.release(pool.mesh, pool.count); pool.order = null; pool.dirty = true; }
       if (!pool.dirty) { if (pool.order && !pool.mesh.visible) pool.order.hide(); continue; } pool.dirty = false;
       const mesh = pool.mesh; mesh.instanceMatrix.needsUpdate = true;
       if (!pool.live) { mesh.visible = false; pool.order?.hide(); continue; }
@@ -130,7 +131,7 @@ export class MotionInstancer {
       const s = mesh.boundingSphere ??= new THREE.Sphere(); box.getBoundingSphere(s); s.radius += r; mesh.frustumCulled = true;
       if (pool.order) { pool.order.update(mesh, pool.count); this.nested.push(pool as Pool & { order: InstanceOrder }); }
     }
-    if (this.nested.length) nestPools(this.nested);
+    if (this.nested.length) drawOrder.nest!(this.nested);
   }
   /** Draw calls the pools add (one per pool with a live instance). */
   get draws() { let n = 0; for (const p of this.pools.values()) if (p.live) n++; return n; }

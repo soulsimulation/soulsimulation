@@ -1583,7 +1583,8 @@ function form(f, path, ctx, err) {
     } else if (e.change === 'create') {
       only(e, ['change', 'kind', 'into', 'set', 'event'], p, err);
       if (typeof e.kind !== 'string' || !KIND.test(e.kind)) err(`${p}.kind`, 'a kind, "namespace:name"');
-      if (e.into !== 'here' && e.into !== 'actor_hand') slot(e.into, `${p}.into`);
+      // #9535: not a slot the act names (`{"arg": ...}`): the engine refuses such a create each time it runs.
+      if (e.into !== 'here' && e.into !== 'actor_hand' && !(typeof e.into === 'string' && e.into in ctx.slots)) err(`${p}.into`, 'actor_hand, here, or a slot of this kind by its name, never an argument: to let the actor choose the place, make it in the hand and put it there with a form of its own');
       // `set`: fields of the made thing chosen at the bench (a candle's shape and colour), each a value written out or a
       // value argument. They are the made kind's fields, checked against it by the check gate (refs) and by the rules.
       if ('set' in e) {
