@@ -9769,7 +9769,8 @@ fn synced_ids(dir: &Path, soul: Option<Id>) -> std::collections::BTreeSet<Id> {
 /// point its walk ends at ([`sim::slots::PlaceAt::walk_end`]) is ground a body stands on, and whether a walk from the
 /// world's entry reaches it ([`sim::walk::town::View::sealed`], and [`Reached`]). Counted and printed; the two
 /// wardrobes whose walk ended in a pocket between their side, a wall and a bed, with reached ground in front of them,
-/// end on ground a walk reaches, and no more places end on sealed ground than the six stools that did before.
+/// end on ground a walk reaches, and so does every other place that ends on ground at all (#9546: six kitchen stools
+/// stood in a corner that a chair shut off).
 #[test]
 #[ignore = "needs the generated Eden 2026 facts file (see the module doc)"]
 #[allow(clippy::disallowed_methods)]
@@ -9844,12 +9845,15 @@ fn i9525_a_places_walk_ends_on_ground_a_walk_reaches_where_there_is_any() {
     for (k, v) in &bad {
         println!("I9525P | {k}: {} e.g. {}", v.len(), v.join("; "));
     }
-    assert!(
-        !bad.keys()
-            .any(|k| k.contains("wardrobe") && k.ends_with("sealed")),
-        "{bad:?}"
-    );
-    assert!(sealed <= 6, "{sealed} places end on sealed ground: {bad:?}");
+    assert_eq!(sealed, 0, "places end on sealed ground: {bad:?}");
+}
+
+/// #9546: the stool in the kitchen corner of Eden's cliff house 2 is walked to and sat on. A chair stood 563 mm from the
+/// wall beside it, too near for a body to pass, and the sit was refused `souls:no-way`.
+#[test]
+#[ignore = "needs the generated Eden 2026 facts file and a built worldd (see the module doc)"]
+fn i9546_a_soul_sits_on_the_stool_in_a_kitchen_corner() {
+    act_at("257.84,110.36", "e_68d56fc0", "eden:sit", "i9546").expect("walked and seated, done");
 }
 
 /// #9525: the wardrobe of Eden's house 3 stands with a bed before its `stand` point and a pocket between its side, the
