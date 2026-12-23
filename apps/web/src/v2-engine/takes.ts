@@ -390,7 +390,7 @@ function facesTravel(samples: readonly WorldSample[], glides: readonly [number, 
       }
       from = at; to = toward;
     }
-    if (found >= 0 || first === 0) return found;
+    if (found >= 0 || !first) return found;
   }
   return -1;
 }
@@ -398,10 +398,10 @@ function facesTravel(samples: readonly WorldSample[], glides: readonly [number, 
 /** A native standing turn or slot release keeps its attained facing when walking starts. Compile from public
  * timestamps once per chunk; sampling this plan never depends on an earlier draw or the chunk's loop fallback.
  * `since`: the earliest time it will be asked for (µs); the plan is then made from no further back than it must be. */
-export function facingHandoffs(samples: readonly WorldSample[], heading: number, turns: readonly Turn[] = [], standing?: readonly StandingFacing[], moves?: readonly SeatMove[], since = -Infinity): (t: number) => number | null {
+export function facingHandoffs(samples: readonly WorldSample[], heading: number, turns: readonly Turn[] = [], standing: readonly StandingFacing[] = [], moves: readonly SeatMove[] = [], since = -Infinity): (t: number) => number | null {
   type Event = { at: number; native?: Turn; toward?: number; walking?: boolean; seat?: Seat; sit?: number };
-  const glides = glidesOf(moves), start = facesTravel(samples, glides, standing ?? [], moves ?? [], since);
-  const after = start < 0 ? -Infinity : samples[start].at;
+  const glides = glidesOf(moves), start = facesTravel(samples, glides, standing, moves, since);
+  const after = samples[start]?.at ?? -Infinity;
   const events: Event[] = [];
   for (const native of turns) if (native.at > after) events.push({ at: native.at, native });
   for (let i = start + 1; i + 1 < samples.length; i++) {
@@ -412,7 +412,7 @@ export function facingHandoffs(samples: readonly WorldSample[], heading: number,
   if (newest) events.push({ at: newest.at, walking: false, seat: newest.seat });
   // P5d D2: a recorded sit turns the drawing to its seat's facing from the sit's start, not at the hand-over
   const sits = new Set<number>();
-  for (const m of moves ?? []) {
+  for (const m of moves) {
     if (m.kind !== 'sit') continue;
     const seat = sitSeat(samples, m);
     if (seat?.seat?.heading === undefined || seat.seat.ride) continue;
