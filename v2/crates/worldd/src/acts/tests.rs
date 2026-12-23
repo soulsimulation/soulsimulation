@@ -4181,8 +4181,8 @@ fn a_selector_that_finds_nothing_says_what_where_and_next() {
         r#"{ "t:letter": { "forms": { "take": { "effects": [{ "change": "reparent", "what": "this", "into": "actor_hand" }] } } },
         "t:sink": { "forms": { "turn_on": { "effects": [] } } } }"#,
     );
-    let at = |s: &str, far: bool| sought("k", &j(s), &kinds, (far, false), None);
-    let nowhere = |s: &str, far: bool| sought("k", &j(s), &kinds, (far, true), None);
+    let at = |s: &str, far: bool| sought("k", &j(s), &kinds, (far, false), None, None);
+    let nowhere = |s: &str, far: bool| sought("k", &j(s), &kinds, (far, true), None, None);
     let s = |kind: &str, set: &str| {
         format!(
             r#"{{ "of": "things", {kind} "in": "{set}", "anchor": "me", "order": "nearest", "rank": 1 }}"#
@@ -4784,7 +4784,7 @@ fn a_thing_selector_with_has_takes_only_things_with_the_field() {
         "a has that is not a name is not read"
     );
     // The refusal's words name the field.
-    let words = sought("into", &has, &kinds, (false, false), None);
+    let words = sought("into", &has, &kinds, (false, false), None, None);
     assert!(
         words.starts_with("into: nothing that holds water "),
         "{words}"
@@ -5163,10 +5163,51 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
             }
             other_floor += 1;
             let r = named(&stays, *this, *x).expect_err("another floor");
-            assert!(r.detail.contains("in another place"), "{r:?}");
+            assert!(r.detail.contains("not on this floor or ground"), "{r:?}");
         }
     }
     assert!(other_floor > 0, "a thing on another floor");
+    // #8122: of those, a refusal that found none on this floor names the nearest the selector would pick were it here;
+    // and none that lies in a closed container, whose kind is looked for too.
+    let (mut told, mut kept) = (0, 0);
+    for this in things.iter().filter(|t| floor(**t) == Some(one[0])) {
+        for kind in things.iter().map(|x| plain(node(*x).kind())).collect::<BTreeSet<_>>() {
+            let select = replica::rules::json::parse(&format!(
+                r#"{{"of": "things", "in": "here", "kind": "{kind}", "anchor": "this", "order": "nearest", "rank": 1}}"#
+            ))
+            .unwrap();
+            let near = OnceLock::new();
+            let _ = ranked_things(tree, &kinds, &near, &select, *this, nobody, None).expect("read");
+            let ours = (tree, &kinds, None);
+            let off = off_this_floor(ours, near.get(), &select, *this, nobody, (None, None), 0);
+            let set = Pickable::of(tree, &kinds, &[], &select, *this, nobody, 0).unwrap();
+            let elsewhere: Vec<Id> = things
+                .iter()
+                .copied()
+                .filter(|x| plain(node(*x).kind()) == kind && floor(*x) != floor(*this))
+                .filter(|x| within_here(world_at(tree, *this).unwrap(), world_at(tree, *x).unwrap()))
+                .collect();
+            match off {
+                Some(off) => {
+                    told += 1;
+                    assert!(elsewhere.contains(&off.thing), "{kind}");
+                    assert!(!set.shut_in(&node(off.thing)), "{kind}: in a closed container");
+                    let words = sought("x", &select, &kinds, (false, false), None, Some(&off));
+                    let it = replica::world_model::show(off.thing);
+                    assert!(
+                        words.contains(&format!(
+                            "on this floor or ground; the nearest, {it}, is {} m away but not on it; next: ",
+                            off.metres
+                        )),
+                        "{words}"
+                    );
+                }
+                None => kept += elsewhere.iter().filter(|x| set.shut_in(&node(**x))).count(),
+            }
+        }
+    }
+    println!("near on another floor: {told} told of, {kept} kept in a closed container");
+    assert!(told > 0 && kept > 0, "{told} and {kept}");
 }
 
 /// A thing shown to one Soul alone: the world picks it for nobody; that Soul may name it, and to any other it is not in

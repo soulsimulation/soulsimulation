@@ -4424,36 +4424,23 @@ pub const NONE_SELECTED: &str = "thing.none-selected";
 ///
 /// `nowhere` (#8122): no thing of the selector's kinds is out anywhere in the world ([`Here::has_out`]). The words then
 /// never send the asker to stand near one: a step that cannot be done is not offered.
+///
+/// `off`: the nearest there is within reach across the ground but on another floor ([`off_this_floor`]), which the
+/// selector passes over. The words then say so, and where it is: never that there is none near.
 fn sought(
     key: &str,
     select: &Json,
     kinds: &Json,
     (far, nowhere): (bool, bool),
     unfit: Option<(Id, bool)>,
+    off: Option<&OffFloor>,
 ) -> String {
     let ids: Vec<&str> = match select.get("kind") {
         None => Vec::new(),
         Some(Json::Arr(l)) => l.iter().filter_map(Json::str).collect(),
         Some(k) => k.str().into_iter().collect(),
     };
-    // A kind whose entry has a form that puts the thing itself in the actor's hand.
-    let takes = |k: &str| {
-        kinds
-            .get(k)
-            .and_then(|e| e.get("forms"))
-            .and_then(Json::obj)
-            .is_some_and(|f| {
-                f.iter().any(|(_, f)| {
-                    f.get("effects").and_then(Json::arr).is_some_and(|l| {
-                        l.iter().any(|e| {
-                            e.get("change").and_then(Json::str) == Some("reparent")
-                                && e.get("what").and_then(Json::str) == Some("this")
-                                && e.get("into").and_then(Json::str) == Some("actor_hand")
-                        })
-                    })
-                })
-            })
-    };
+    let takes = |k: &str| kinds.get(k).is_some_and(puts_in_hand);
     let any = ids.is_empty();
     let (one, some) = if any {
         ("something", "something")
@@ -4517,6 +4504,17 @@ fn sought(
         }
     }
     let what = ids.join(" or ");
+    if let Some(off) = off.filter(|_| !far) {
+        let what = if any {
+            format!("nothing{holds}")
+        } else {
+            format!("no {what}{holds}")
+        };
+        let (it, m, next) = (replica::world_model::show(off.thing), off.metres, off.next);
+        return format!(
+            "{key}: {what} {place} on this floor or ground; the nearest, {it}, is {m} m away but not on it; next: {next}"
+        );
+    }
     // A thing sought near, never a place on one (`a_place`): whether a place is free to the asker is another rule.
     if nowhere && !far && !any && !a_place && select.get("in").and_then(Json::str) == Some("here") {
         return format!(
@@ -4533,6 +4531,19 @@ fn sought(
             "{key}: {what}{holds} {place} is told only within reach; next: walk to it, then ask again"
         ),
     }
+}
+
+/// Whether kind entry `entry` has a form that puts the thing itself in the actor's hand.
+fn puts_in_hand(entry: &Json) -> bool {
+    let is = |e: &Json, k: &str, v: &str| e.get(k).and_then(Json::str) == Some(v);
+    let into_hand = |e: &Json| {
+        is(e, "change", "reparent") && is(e, "what", "this") && is(e, "into", "actor_hand")
+    };
+    let forms = entry.get("forms").and_then(Json::obj).unwrap_or(&[]);
+    forms.iter().any(|(_, f)| {
+        let effects = f.get("effects").and_then(Json::arr).unwrap_or(&[]);
+        effects.iter().any(into_hand)
+    })
 }
 
 /// How far from the anchor a thing `here` may be, mm: today's reach for a thing a form uses nearby (a tap for a
@@ -5138,8 +5149,10 @@ enum NotOne {
     /// Not in the set `in` names: not in this thing, not in the hand, not beside it; or never one of what is near (a
     /// body, a room, the act's own thing, a thing in a closed container).
     Elsewhere,
-    /// Near by its sort, but too far off, or in another building.
+    /// Near by its sort, but too far off.
     Far,
+    /// Near enough across x and z, but not on the floor or ground the act's own thing is on.
+    OtherFloor,
     /// Of another kind than the selector's.
     Kind,
     /// It has no field of the selector's `has`.
@@ -5321,7 +5334,7 @@ impl<'a> Pickable<'a> {
                 _ => true,
             };
             if from.is_some() && !same {
-                return Err(NotOne::Far);
+                return Err(NotOne::OtherFloor);
             }
             if self.shut_in(n) {
                 return Err(NotOne::Elsewhere);
@@ -5470,7 +5483,12 @@ fn not_one(key: &str, thing: Id, select: &Json, why: NotOne) -> String {
         }
         (NotOne::Far, _) => {
             format!(
-                "{key}: {it} is not within {within} m, or in another place; next: go near it, or bring it here"
+                "{key}: {it} is not within {within} m; next: go near it, or bring it here"
+            )
+        }
+        (NotOne::OtherFloor, _) => {
+            format!(
+                "{key}: {it} is near, but not on this floor or ground; next: go to it, or bring it here"
             )
         }
         (NotOne::Elsewhere, Some("this")) => {
@@ -5488,6 +5506,70 @@ fn not_one(key: &str, thing: Id, select: &Json, why: NotOne) -> String {
             )
         }
     }
+}
+
+/// #8122: a thing a selector of what is near would pick, were it on the floor or ground the act's own thing is on.
+struct OffFloor {
+    thing: Id,
+    /// How far off it is, whole metres, at least one.
+    metres: i64,
+    /// What brings the two onto one floor.
+    next: &'static str,
+}
+
+/// The nearest thing `select` (`in: here`) would pick but that it is on another floor, in another building or out on the
+/// ground ([`NotOne::OtherFloor`]), for a refusal that found none: `None` when there is none, or none its asker may be
+/// told of. Told are only things everyone may see, out in the open, by the test the selector itself asks, and none in
+/// another's hand: of any other nothing is said, not that there is one.
+fn off_this_floor(
+    (tree, kinds, bodies): (&Tree, &Json, Option<&Bodies>),
+    near: Option<&Here>,
+    select: &Json,
+    node: Id,
+    body: Id,
+    (body_at, node_at): (Option<Vec3>, Option<Vec3>),
+    now: Micros,
+) -> Option<OffFloor> {
+    if select.get("of").and_then(Json::str) != Some("things") {
+        return None;
+    }
+    let set = Pickable::of(tree, kinds, &[], select, node, body, now).ok()?;
+    let anchor = match select.get("anchor").and_then(Json::str) {
+        Some("this") => node_at.or_else(|| world_at(tree, node)),
+        _ => body_measured(tree, body, body_at),
+    }?;
+    let (d2, thing) = near?
+        .near(anchor)
+        .filter_map(|(h, _)| tree.node(*h))
+        .filter(|n| n.audience() == replica::world_model::Audience::Everyone)
+        .filter(|n| set.takes(n, Some(&[Some(anchor)])) == Err(NotOne::OtherFloor))
+        // (the floor is asked before the closed containers: asked again without it, each other condition holds)
+        .filter_map(|n| Some((set.takes(&n, None).ok()??, n.id())))
+        .filter(|(_, id)| !in_anothers_hand(tree, bodies, *id, body))
+        .map(|(p, id)| {
+            let d = |u: i64, v: i64| i128::from(u - v) * i128::from(u - v);
+            let d2 = d(anchor.x, p.x) + d(anchor.y, p.y) + d(anchor.z, p.z);
+            (d2, id)
+        })
+        .min()?;
+    let metres = i64::try_from((d2.isqrt() + 500_000) / 1_000_000).ok()?;
+    let takes = |id: Id| {
+        let entry = tree.handle(id).and_then(|h| tree.node(h));
+        entry.is_some_and(|n| entry_in(kinds, tree, &n).is_some_and(|e| puts_in_hand(&e)))
+    };
+    let up = |id: &Id| tree.node(tree.handle(*id)?)?.parent();
+    let carried = std::iter::successors(Some(node), up).any(|n| n == body);
+    let next = match () {
+        () if carried => "walk to it, then ask again",
+        () if takes(thing) => "bring it here, then ask again",
+        () if takes(node) => "take this to it, then ask again",
+        () => "choose another act",
+    };
+    Some(OffFloor {
+        thing,
+        metres: metres.max(1),
+        next,
+    })
 }
 
 /// Things in a selector's order, each with its squared distance from the anchor (none for a thing with no place).
@@ -7623,14 +7705,24 @@ impl Acts {
                                     Some(k) => k.str().into_iter().collect(),
                                 };
                                 let nowhere = near.get().is_some_and(|h| !h.has_out(&ids));
+                                let off = off_this_floor(
+                                    (tree, &self.kinds, bodies.as_deref()),
+                                    near.get(),
+                                    select,
+                                    *node,
+                                    body,
+                                    (body_at, node_at),
+                                    now,
+                                );
+                                let (all, off) = ((false, nowhere), off.as_ref());
                                 Err(refusal(
                                     NONE_SELECTED,
-                                    sought(&key, select, &self.kinds, (false, nowhere), unfit),
+                                    sought(&key, select, &self.kinds, all, unfit, off),
                                 ))
                             } else {
                                 Err(refusal(
                                     "out-of-reach",
-                                    sought(&key, select, &self.kinds, (true, false), None),
+                                    sought(&key, select, &self.kinds, (true, false), None, None),
                                 ))
                             }
                         },
