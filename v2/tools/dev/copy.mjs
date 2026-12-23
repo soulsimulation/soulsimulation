@@ -14,6 +14,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isMain } from '../../../tools/lib/is-main.mjs';
 
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const read = (f) => { try { return readFileSync(f, 'utf8'); } catch { return ''; } };
@@ -81,7 +82,7 @@ async function soul(dir, base, world) {
   if (!started.started) throw new Error(`the Soul did not start: ${JSON.stringify(started).slice(0, 300)}`);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const [what, dir, ...rest] = process.argv.slice(2);
   try {
     if (what === 'clean') await clean(dir);

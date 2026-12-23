@@ -20,7 +20,7 @@ process.on('exit', () => { for (const p of started) if (p.exitCode === null && p
 async function copy() {
   const port = await freePorts(), t0 = Date.now();
   const p = spawn('bash', [join(import.meta.dirname, 'run.sh'), '--copy', 'pond-village', '--port', String(port)],
-    { env: { ...process.env, WORLDD_STORE: PLANTED, SOULS_BACKUP_URL: PLANTED }, stdio: ['ignore', 'pipe', 'pipe'] });
+    { env: { ...process.env, WORLDD_STORE: PLANTED, SOULS_BACKUP_URL: PLANTED }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   started.push(p);
   const c = { p, port, out: '' };
   for (const s of [p.stdout, p.stderr]) s.on('data', (d) => { c.out += d; });
@@ -66,11 +66,11 @@ assert.equal(soul(c, 'act', 'life:join', '--wait').phase, 'done');
 const t0 = Date.now(), walked = soul(c, 'act', 'bank-bench', '--wait');
 assert.equal(walked.phase, 'done', JSON.stringify(walked).slice(0, 500));
 console.log(`the Soul walked ${walked.resolved?.metres} m to ${walked.resolved?.name} in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-c.p.kill('SIGTERM'); await c.closed;
-await nothingLeft(c, 'stopped');
+process.kill(-c.p.pid, 'SIGINT'); await c.closed;   // to its whole group, as a terminal's Ctrl-C is
+await nothingLeft(c, 'Ctrl-C');
 
 c = await copy();
-c.p.kill('SIGKILL');
+process.kill(-c.p.pid, 'SIGKILL');   // everything but its watcher, which is in a session of its own, and the Soul's client
 await nothingLeft(c, 'killed');
 
 c = await copy();
