@@ -4,6 +4,32 @@ use replica::pose::{Frame, Quat};
 use sim::links::Doors;
 use sim::walk::town::Town;
 
+/// #9767: of places whose things are as far from the anchor as the first's, the one nearest the body, then the lowest
+/// id, then the lowest slot, whatever order they come in; and it is said when another was as near.
+#[test]
+fn i9767_the_first_of_equally_near_places_is_the_same_in_any_order() {
+    let id = |n| Id::new(replica::ids::Scope([7; 16]), n).unwrap();
+    let place = |far, n, slot, near| (Some(far), id(n), slot, Some(near));
+    let four = [
+        place(9, 7, 1, 4),
+        place(9, 5, 2, 4),
+        place(9, 5, 1, 4),
+        place(9, 3, 1, 6),
+    ];
+    for turn in 0..four.len() {
+        let mut open = four;
+        open.rotate_left(turn);
+        assert_eq!(nearest_even(&open, 0), (&place(9, 5, 1, 4), true));
+    }
+    // The nearest of them alone; one nearer the anchor alone; one with no distance to compare.
+    let two = [place(9, 7, 1, 3), place(9, 5, 1, 4)];
+    assert_eq!(nearest_even(&two, 0), (&two[0], false));
+    let ranked = [place(8, 7, 1, 4), place(9, 5, 1, 4)];
+    assert_eq!(nearest_even(&ranked, 0), (&ranked[0], false));
+    let unknown = [(None, id(7), 1, Some(4)), (None, id(5), 1, Some(4))];
+    assert_eq!(nearest_even(&unknown, 0), (&unknown[0], false));
+}
+
 fn seating_entry(kind: &str) -> Json {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../content/kinds/seating")
@@ -5050,7 +5076,9 @@ fn a_thing_waits_only_on_the_place_classes_jobs_that_judge_it() {
 
 /// A thing the asker names is held to the conditions of one the world picks: for every thing of a world, in rooms on two
 /// floors and out on the ground, in a closed container and in the open, and for selectors of every set, the one may be
-/// named exactly when the other may be picked. Where the form walks to the thing, how far off it is is not asked.
+/// named exactly when the other may be picked. Where the form walks to the thing, how far off it is is not asked. One
+/// of a kind the selector does not list may be named where the form's use of it tells what it has to be: every one that
+/// declares the field an amount is moved in, every one put into a place or taken out of this thing.
 #[test]
 fn a_thing_may_be_named_when_it_may_be_picked() {
     let generated = testworld::generate(1, 0).expect("the synthetic world");
@@ -5071,21 +5099,33 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
     };
     let shut = plain(node(*things.iter().rev().find(|t| holds(t)).unwrap()).kind()).to_owned();
     let wet = plain(node(things[0]).kind()).to_owned();
+    // Another kind declares water too, and no selector lists it.
+    let sort = |t: &Id| plain(node(*t).kind()).to_owned();
+    let sorts: BTreeSet<String> = things.iter().map(sort).collect();
+    let damp = (sorts.iter().find(|k| **k != shut && **k != wet)).expect("a third kind");
     let kinds = replica::rules::json::parse(&format!(
         r#"{{"{shut}": {{"closed": {{"audience": {{"rule": "everyone"}}, "fields": []}}}},
+            "{damp}": {{"state": {{"water": {{"n": 1}}}}}},
             "{wet}": {{"state": {{"water": {{"n": 1}}}}}}}}"#
     ))
     .unwrap();
-    let form = |select: &str, steps: &str| {
+    let used = |select: &str, steps: &str, effect: &str| {
         replica::rules::json::parse(&format!(
             r#"{{"forms": {{"use": {{
               "takes": {{"x": {{"type": "thing", "select": {{"of": "things", "anchor": "this", "order": "nearest",
                 "rank": 1, {select}}}}}}},
               "steps": [{steps}],
-              "effects": [{{"change": "remove", "what": {{"arg": "x"}}}}]}}}}}}"#
+              "effects": [{effect}]}}}}}}"#
         ))
         .unwrap()
     };
+    let gone = r#"{"change": "remove", "what": {"arg": "x"}}"#;
+    let poured = r#"{"change": "transfer", "field": "water", "from": "this", "into": {"arg": "x"}, "amount": 1}"#;
+    let drawn = r#"{"change": "transfer", "field": "air", "into_field": "water", "from": "this", "into": {"arg": "x"},
+      "amount": 1}"#;
+    let put = r#"{"change": "reparent", "what": {"arg": "x"}, "into": "top"}"#;
+    let taken = r#"{"change": "reparent", "what": {"arg": "x"}, "into": "actor_hand"}"#;
+    let form = |select: &str, steps: &str| used(select, steps, gone);
     let named = |entry: &Json, this: Id, x: Id| {
         let args = BTreeMap::from([("x".to_owned(), skills::form_runner::Arg::Node(x))]);
         let who = (this, nobody);
@@ -5101,17 +5141,31 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
         )
     };
     let (mut yes, mut no, mut other_floor) = (0, 0, 0);
-    for select in [
-        r#""in": "this""#.to_owned(),
-        r#""in": "parent""#.to_owned(),
-        r#""in": "held""#.to_owned(),
-        r#""in": "here""#.to_owned(),
-        format!(r#""in": "here", "kind": "{wet}""#),
-        r#""in": "here", "has": "water""#.to_owned(),
-        r#""in": "parent", "has": "water""#.to_owned(),
+    let mut beyond = 0;
+    let of_wet = |set: &str| format!(r#""in": "{set}", "kind": "{wet}""#);
+    let has_water = |set: &str| format!(r#""in": "{set}", "has": "water""#);
+    let any = |set: &str| format!(r#""in": "{set}""#);
+    // The selector, what the form does with the thing, and the selector whose picks are what may be named.
+    for (select, effect, named_of) in [
+        (any("this"), gone, any("this")),
+        (any("parent"), gone, any("parent")),
+        (any("held"), gone, any("held")),
+        (any("here"), gone, any("here")),
+        (of_wet("here"), gone, of_wet("here")),
+        (has_water("here"), gone, has_water("here")),
+        (has_water("parent"), gone, has_water("parent")),
+        (of_wet("here"), poured, has_water("here")),
+        (of_wet("here"), drawn, has_water("here")),
+        (of_wet("parent"), put, any("parent")),
+        (of_wet("this"), taken, any("this")),
+        (of_wet("here"), taken, of_wet("here")),
     ] {
-        let entry = form(&select, "");
-        let takes = entry
+        if named_of != select {
+            beyond += 1;
+        }
+        let entry = used(&select, "", effect);
+        let picks = form(&named_of, "");
+        let takes = picks
             .get("forms")
             .and_then(|f| f.get("use")?.get("takes")?.get("x"));
         let select_of = takes.and_then(|t| t.get("select")).unwrap();
@@ -5126,7 +5180,7 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
                 assert_eq!(
                     may.is_ok(),
                     picked.contains(x),
-                    "{select}: {this:?} {x:?} {may:?}"
+                    "{select} {effect}: {this:?} {x:?} {may:?}"
                 );
                 match may {
                     Ok(()) => yes += 1,
@@ -5140,7 +5194,7 @@ fn a_thing_may_be_named_when_it_may_be_picked() {
             }
         }
     }
-    println!("named as picked: {yes} may be, {no} may not");
+    println!("named as picked: {yes} may be, {no} may not; {beyond} forms take kinds not listed");
     assert!(yes > 50 && no > 50, "{yes} and {no}");
     // A thing on another floor, within 20 m, is another place's: neither picked nor named, but walked to.
     let floor = |id: Id| replica::select::standing(tree, id).ok().map(|f| f.0);

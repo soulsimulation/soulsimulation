@@ -572,7 +572,8 @@ fn source_shown(
     body: Id,
     (entry, form, args): (&Value, &str, &Args),
 ) -> Result<(), Told> {
-    let who = soul_of(tree, body).map(|soul| (soul, body));
+    // A body with no Soul is asked as itself, as everywhere ([`crate::closed`]).
+    let who = (soul_of(tree, body).unwrap_or(body), body);
     // Of the thing and of all it is in.
     let audiences = |id: Id| -> Vec<Audience> {
         let node = |id: Id| tree.node(tree.handle(id)?);
@@ -586,10 +587,8 @@ fn source_shown(
             continue;
         };
         let id = *id;
-        let kept = who.is_some_and(|who| {
-            crate::acts::hidden_from(tree, kinds, id, body)
-                || (audiences(id).into_iter()).any(|a| !crate::acts::shown_to(tree, a, who))
-        });
+        let kept = crate::acts::hidden_from(tree, kinds, id, body)
+            || (audiences(id).into_iter()).any(|a| !crate::acts::shown_to(tree, a, who));
         if kept || gone_now(tree, out, id) {
             return refuse("thing-missing", crate::acts::gone_words(id));
         }
@@ -4048,7 +4047,12 @@ mod tests {
             )
             .expect("the world");
             draft.audiences.insert(its, BTreeSet::from([its]));
-            draft.nodes.iter_mut().find(|n| n.id == id(7)).unwrap().audience = Audience::Of(its);
+            draft
+                .nodes
+                .iter_mut()
+                .find(|n| n.id == id(7))
+                .unwrap()
+                .audience = Audience::Of(its);
             Tree::load(&draft).expect("loads").0
         };
         let tree = world(false);
@@ -4106,13 +4110,39 @@ mod tests {
         // One shown to one Soul alone: as it asks and as it lands, to another it is not there, as one that never was, and
         // that Soul is told why a tie everyone sees does not lead to it.
         for (of, by, name, words) in [
-            (id(7), other, "thing-missing", crate::acts::gone_words(id(7))),
-            (id(99), other, "thing-missing", crate::acts::gone_words(id(99))),
-            (id(7), owner, "bad_input", "ask again with a thing everyone sees".to_owned()),
+            (
+                id(7),
+                other,
+                "thing-missing",
+                crate::acts::gone_words(id(7)),
+            ),
+            (
+                id(99),
+                other,
+                "thing-missing",
+                crate::acts::gone_words(id(99)),
+            ),
+            (
+                id(7),
+                owner,
+                "bad_input",
+                "ask again with a thing everyone sees".to_owned(),
+            ),
         ] {
             let args = Args::from([("source".to_owned(), Arg::Node(of))]);
             let on = id(2);
-            let asked = check(&tree, None, &entries, &[], by, on, &sign, "follow", &args, 0);
+            let asked = check(
+                &tree,
+                None,
+                &entries,
+                &[],
+                by,
+                on,
+                &sign,
+                "follow",
+                &args,
+                0,
+            );
             let world = (&tree, None, &entries, &[][..], None);
             let landed = landing(world, by, on, (&sign, "follow", &args), 0);
             for r in [asked, landed] {

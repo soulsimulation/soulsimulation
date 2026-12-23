@@ -10,7 +10,7 @@ defaults:
 jobs:
   trial:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 150
     env:
       BRAIN_MODE: fake
     steps:
@@ -37,12 +37,12 @@ jobs:
           bash -c "$(sed -n '/^ENGINE_OWN=/,/^no_kind_names()/p' tools/ci.sh | sed '$d'); kind_names"; k=$?
           node tools/arch/check.mjs 2>&1 | tail -5; h=${PIPESTATUS[0]}
           cargo clippy --workspace --all-targets --locked -- -D warnings 2>&1 | grep -vE '^\s*(Compiling|Checking|Downloading|Downloaded)' | tail -80; c=${PIPESTATUS[0]}
-          cargo test -p worldd --test acts --locked --no-fail-fast -- tied_by_an_act --nocapture 2>&1 | grep -E '^#9211|^test .*FAILED|panicked|^error|-->|test result|failures:' | tail -70; t=${PIPESTATUS[0]}
+          cargo test -p worldd --test acts --locked --no-fail-fast -- tied_by_an_act --nocapture 2>&1 | grep -E -A2 '^#9211 [0-9] ties|^test .*FAILED|panicked|^error|test result|failures:' | cut -c1-600 | tail -60; t=${PIPESTATUS[0]}
           cargo test -p replica -p skills --locked --no-fail-fast 2>&1 | grep -E '^test .*FAILED|panicked|^error|-->|test result|failures:' | grep -v 'result: ok' | tail -30; r=${PIPESTATUS[0]}
           cargo test -p sim --locked --no-fail-fast 2>&1 | grep -E '^test .*FAILED|panicked|^error|-->|test result|failures:' | grep -v 'result: ok' | tail -30; s=${PIPESTATUS[0]}
           cargo test -p worldd --lib --locked --no-fail-fast 2>&1 | grep -E '^test .*FAILED|panicked|^error|-->|test result|failures:' | tail -30; w=${PIPESTATUS[0]}
           cargo test -p worldd --test acts --locked --no-fail-fast 2>&1 | grep -E '^test .*FAILED|panicked|^error|-->|test result|failures:' | tail -30; a=${PIPESTATUS[0]}
-          cargo test -p worldd --test edit_served --locked --no-fail-fast -- tied_to_hidden closed_ named_things member_ --nocapture 2>&1 | grep -E '^#9211|^test .*FAILED|panicked|^error|-->|told|test result|failures:' | cut -c1-600 | tail -40; e=${PIPESTATUS[0]}
+          cargo test -p worldd --test edit_served --locked --no-fail-fast 2>&1 | grep -E -A2 '^test .*FAILED|panicked|^error|test result|failures:' | cut -c1-600 | tail -60; e=${PIPESTATUS[0]}
           cargo test -p worldd --test setdown --locked --no-fail-fast -- i9211 i8813 2>&1 | grep -E '^test |panicked|^error|-->|test result|failures:' | tail -30; d=${PIPESTATUS[0]}
           cargo test -p worldd --test subscription --test sync --test own_entries_view --locked --no-fail-fast 2>&1 | grep -E '^test .*FAILED|panicked|^error|-->|test result|failures:' | tail -30; u=${PIPESTATUS[0]}
           echo "EXITS kinds=$k arch=$h clippy=$c tied=$t acts=$a rules=$r sim=$s worldd=$w served=$e setdown=$d views=$u"

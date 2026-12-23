@@ -8,7 +8,8 @@
 //! 2. **A piece is sealed** when its oldest record has waited [`LOSS_BAR_US`] less the upload's measured time (the
 //!    slowest of the last [`MEASURED`] uploads) and [`SEAL_MARGIN_US`], at [`SEAL_BYTES`], or at once when a record
 //!    holds an act that cannot be undone. So no acknowledged act is older than 10 s when its piece lands, a world that never rests uploads a
-//!    piece about every 10 s, and **a world with no new records uploads nothing.**
+//!    piece about every 10 s, and **a world with no new records uploads nothing.** Once a stop asks ([`Mark::ask`],
+//!    #9732) whatever waits is sealed at each poll, however young, so a world that was stopped keeps nothing back.
 //! 3. **A piece is one object,** created only, at T11's part name `part/<lineage>/<zone>/<epoch>/<token>/<record>`
 //!    (`replica::durability::part_key`), its sequence the log record it starts at: `{1: format, 2: T6 header bytes,
 //!    3: first record, 4: [record, ...]}` in T0's CBOR, then the CRC-32C of those bytes, little-endian. A create
@@ -292,6 +293,10 @@ struct Marks {
     uploads: Uploads,
     upload_us: u64,
     error: Option<Refusal>,
+    /// One past the last record handed over for the shipper, whether it has opened yet or not.
+    handed: u64,
+    /// A stop has asked for all that waits.
+    asked: bool,
 }
 
 /// The shipper's marks, for the clock thread and for operators: read without waiting.
@@ -330,6 +335,22 @@ impl Mark {
     /// The last upload that failed, until one succeeds.
     pub fn error(&self) -> Option<Refusal> {
         self.lock().error.clone()
+    }
+
+    /// Record `record` is on the disk and on its way to the shipper.
+    pub fn hand(&self, record: u64) {
+        let mut m = self.lock();
+        m.handed = m.handed.max(record + 1);
+    }
+
+    /// Records `..handed()` have been handed over for the shipper.
+    pub fn handed(&self) -> u64 {
+        self.lock().handed
+    }
+
+    /// A stop asks for every record that waits (#9732): from now on a piece is sealed at each poll, however young.
+    pub fn ask(&self) {
+        self.lock().asked = true;
     }
 }
 
@@ -451,7 +472,13 @@ impl<S: Store, C: Clock> Shipper<S, C> {
     /// Keeps its marks in `mark`, one handed out before the shipper opened (R17: a world that listens before the
     /// store answers gives its compactor the marks first; at nothing landed they hold the whole log).
     pub fn sharing(mut self, mark: &Mark) -> Shipper<S, C> {
-        *mark.lock() = std::mem::take(&mut *self.mark.lock());
+        {
+            let mut shared = mark.lock();
+            // What was handed over and asked before the shipper opened still holds.
+            let (handed, asked) = (shared.handed, shared.asked);
+            *shared = std::mem::take(&mut *self.mark.lock());
+            (shared.handed, shared.asked) = (handed, asked);
+        }
         self.mark = mark.clone();
         self
     }
@@ -482,9 +509,11 @@ impl<S: Store, C: Clock> Shipper<S, C> {
     /// Seals and uploads a piece when one is due, ships a checkpoint when one is due, and updates the gauges.
     pub fn poll(&mut self) -> R<()> {
         let now = self.clock.now_us();
+        let asked = self.mark.lock().asked;
         let due = match self.oldest {
             Some(t) => {
-                self.stakes
+                asked
+                    || self.stakes
                     || self.pending_bytes >= SEAL_BYTES
                     || now.saturating_sub(t) >= self.seal_age()
             }

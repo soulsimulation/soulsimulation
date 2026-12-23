@@ -725,7 +725,7 @@ fn a1_a2_ten_thousand_random_pours_takes_puts_makes_and_removes_keep_every_total
         }
         // A kill, now and then: before the tick's entries reach the log (they are lost), or after (below).
         let kill = |b: &mut Bench| {
-            let forms = Forms::recover(&b.log, b.now);
+            let forms = Forms::recover(&b.log, b.now, &|_| false);
             b.restart(forms);
         };
         if r == 99 {
@@ -1461,7 +1461,7 @@ fn a_transfer_between_two_fields_of_one_thing_moves_once_in_one_part() {
     );
     println!("own-field transfers: amount and well {:?}", amounts(&b));
     // A resend after a restart is the first receipt: nothing moves again.
-    let forms = Forms::recover(&b.log, b.now);
+    let forms = Forms::recover(&b.log, b.now, &|_| false);
     b.restart(forms);
     let (before, logged) = (amounts(&b), b.log.len());
     assert!(matches!(
@@ -1514,7 +1514,7 @@ fn a_blend_of_no_mint_moves_the_green_and_leaves_the_mint() {
         ask_again(&mut b, "blend", &blend(1, 0), 2),
         Some(Asked::Applied(_))
     ));
-    let forms = Forms::recover(&b.log, b.now);
+    let forms = Forms::recover(&b.log, b.now, &|_| false);
     b.restart(forms);
     assert!(matches!(
         ask_again(&mut b, "blend", &blend(1, 0), 2),
@@ -1744,7 +1744,7 @@ fn a_made_thing_has_the_fields_its_create_sets_or_is_not_made() {
     let sad_arg = [("m", Arg::Name("sad".into()))];
     let resend = |b: &mut Bench| ask_again(b, "make_filled", &sad_arg, made_at);
     assert!(matches!(resend(&mut b), Some(Asked::Applied(_))));
-    let forms = Forms::recover(&b.log, b.now);
+    let forms = Forms::recover(&b.log, b.now, &|_| false);
     b.restart(forms);
     assert!(matches!(resend(&mut b), Some(Asked::Applied(_))));
     assert_eq!(held(&b).len(), 1, "one thing made");
@@ -3344,4 +3344,104 @@ fn a_refusal_for_no_room_says_the_amount_the_act_names_alone() {
         Some(format!("{mug} has no room for the 5000 asked").as_str())
     );
     assert_eq!((b.things()[&pitcher], b.things()[&id(101)]), (400, 950));
+}
+
+/// #9728: every leave content ships (a dancer's, a drummer's, a chess player's), its thing gone since it started: each
+/// effect is written at the body, or on what the body holds, or falls away; none is refused. Every other form that
+/// writes on its thing is refused `thing-missing`, one that takes a link down on its way too.
+#[test]
+fn i9728_every_shipped_leave_goes_through_with_its_thing_gone() {
+    use super::amounts::{Cx, lets_go};
+    use skills::form_runner::Effect;
+    let b = Bench::new(1, 1, &[0]);
+    let (body, thing) = (id(2), id(777));
+    let gone = replica::encode::Name::new("test:gone").expect("a name");
+    let kinds = BTreeMap::from([(thing, gone)]);
+    let limits = super::amounts::limits(&b.kinds);
+    let cx = Cx {
+        view: View {
+            tree: &b.tree,
+            out: &[],
+        },
+        limits: &limits,
+        defs: &Default::default(),
+        header: Some(&b.header),
+        body,
+        soul: body,
+        hands: &[],
+        controller: &b.p.c,
+        node: thing,
+        reserved: &[],
+        used: &[],
+        now: 0,
+        stocks: &crate::forms::Stocks::new(),
+        timed: &Default::default(),
+        within_reach: &|_| None,
+        body_place: &|_, _| false,
+        kinds: &kinds,
+        rules: &crate::forms::amounts::NO_RULES,
+    };
+    let mut dirs = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../content/kinds")];
+    let (mut leaves, mut others, mut unbound) = (BTreeMap::new(), 0, 0);
+    while let Some(dir) = dirs.pop() {
+        for f in std::fs::read_dir(dir).expect("a folder") {
+            let f = f.expect("an entry").path();
+            if f.is_dir() {
+                dirs.push(f);
+                continue;
+            }
+            if f.extension().is_none_or(|x| x != "json") {
+                continue;
+            }
+            let entry = parse(&std::fs::read_to_string(&f).expect("read")).expect("JSON");
+            let Some(forms) = entry.get("forms").and_then(json::Value::obj) else {
+                continue;
+            };
+            let of = f.file_stem().expect("a name").to_string_lossy();
+            for (form, _) in forms {
+                // (a form with an argument binds none here)
+                let Ok(effects) = bind_effects_args(&entry, form, &Args::new()) else {
+                    unbound += 1;
+                    continue;
+                };
+                let what = format!("{of} {form}");
+                let mut m = Minter::new(Scope([0xe5; 16]));
+                let steps = bind(&entry, form).unwrap_or_default();
+                if lets_go(&entry, form, &steps, &effects) {
+                    let away = effects.iter().filter(|e| cx.falls_away(e)).count();
+                    // (an activity's end is told by the forms' own writer, never worked out here)
+                    let end = |e: &Effect| matches!(e, Effect::End { .. });
+                    for e in effects.iter().filter(|e| !cx.falls_away(e) && !end(e)) {
+                        let out = cx.entries(&mut m, e);
+                        let out = out.unwrap_or_else(|r| panic!("{what}: {e:?}: {r:?}"));
+                        assert!(out.iter().all(|(n, ..)| *n == body), "{what}: {out:?}");
+                    }
+                    leaves.insert(what, away);
+                } else if let Some(e) = effects.iter().find(|e| cx.falls_away(e)) {
+                    let r = cx.entries(&mut m, e).expect_err("its thing is gone");
+                    assert_eq!(r.name, "thing-missing", "{what}: {e:?}: {r:?}");
+                    others += 1;
+                }
+            }
+        }
+    }
+    let mixed: Vec<_> = leaves.iter().filter(|(_, n)| **n > 0).collect();
+    println!(
+        "#9728: {} leaves, {} of them lose something with the thing: {mixed:?}; {others} others refused; {unbound} need an argument",
+        leaves.len(),
+        mixed.len()
+    );
+    for what in [
+        "chess_table leave_white",
+        "drum_kit stop",
+        "dance_floor stop_playing",
+        "wardrobe step_out",
+    ] {
+        assert!(leaves.get(what).is_some_and(|n| *n > 0), "{what}");
+    }
+    // A form for anyone that takes a link down on its way is no leave.
+    for what in ["fridge close", "chest unlock"] {
+        assert!(!leaves.contains_key(what), "{what}");
+    }
+    assert!(others > 0);
 }
