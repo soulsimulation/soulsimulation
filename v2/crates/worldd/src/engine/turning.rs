@@ -2859,6 +2859,10 @@ pub(crate) mod support_tests {
         // Its turn came, and its landing is judged off the clock, or found no room.
         e.owed.clear();
         refused(walk(&e, &tree), "once it can rest there");
+        // #9719: no place near takes it: only its crew can bring it to one, so the walk is taken.
+        e.no_ground.insert(key);
+        assert_eq!(walk(&e, &tree), None);
+        e.no_ground.clear();
         use crate::stalled::Tried;
         for (tried, next) in [
             (Tried::No, "carry:set-down tries"),

@@ -57,7 +57,7 @@ use replica::tree::{Handle, Rules, Tree};
 use replica::world_model::{named, plain, show};
 use sim::activity::carry::grips::{self, Grip, Holds};
 use sim::activity::carry::room::{quad_distance, walks_into};
-use sim::activity::carry::{Carry, Fixed, Holder, Load, NoLift, OffGrip, turn};
+use sim::activity::carry::{Carry, Fixed, Holder, Load, NoLift, OffGrip, SHIFTS, shift_of, turn};
 use sim::activity::{Activities, Ask};
 use sim::controller::Controller;
 use sim::moves::{Moves, Reach};
@@ -1179,6 +1179,10 @@ pub struct Engine {
     probes: BTreeMap<Id, Vec<Probe>>,
     /// The carries kept as no ground below or beside their load is clear (#7270, #7353), said once.
     no_ground: BTreeSet<Id>,
+    /// #9719: the kept crews whose load found no ground on the rings beside it, and how many looks between them
+    /// ([`shift_of`]) found none either. Only how far the looking has come, as [`Engine::probes`]: the looks come in one
+    /// order, so a world just started finds the same place, and where a load goes down is on its own track.
+    between: BTreeMap<Id, u32>,
     /// Whether the open ground's fixed geometry was read once since the start (#9440).
     ground_read: bool,
     /// Whether a checker judges landings off the clock (#7353): with none (an engine driven without one), a load goes
@@ -4050,6 +4054,7 @@ impl Engine {
             landing_waits: BTreeMap::new(),
             probes: BTreeMap::new(),
             no_ground: BTreeSet::new(),
+            between: BTreeMap::new(),
             ground_read: false,
             judges: false,
             unjudged: BTreeMap::new(),
@@ -7255,7 +7260,14 @@ impl Engine {
         self.down_beside(c, tree, carry, here, why, by, (fixed, borne))
     }
 
-    /// Probe the unshifted landing only if it balances, then nearby alternatives.
+    /// #9719: whether places between the rings are still to be looked at for crew `a`'s kept load.
+    fn looks_on(&self, a: Id) -> bool {
+        self.between.get(&a).is_some_and(|n| *n < SHIFTS)
+    }
+
+    /// Probe the unshifted landing only if it balances, then nearby alternatives: on the rings first, and once they
+    /// have none, at each later judging one of the looks between them too (#9719), each place by the same checks. That
+    /// there is no ground is said once every look found none.
     #[allow(clippy::too_many_arguments)]
     fn down_beside(
         &mut self,
@@ -7302,8 +7314,9 @@ impl Engine {
         }
         let mut checked_offset = false;
         let mut bends = BTreeMap::new();
-        let asides = fixed
-            .and_then(|f| {
+        let between = self.between.get(&activity).copied();
+        let mut look = |shift: Option<[i64; 2]>| {
+            fixed.as_ref().and_then(|f| {
                 // The leave can be judged before it has removed the old hand.
                 // A later retry sees the actual remaining assignments instead.
                 let mut held = holds_on(tree, activity);
@@ -7326,9 +7339,11 @@ impl Engine {
                     .zip(start)
                     .filter(|(_, (_, q))| matches!(q.parts(), [_, 0, _, 0]))
                 else {
-                    return carry
-                        .clear_asides(here, &f, bodies, rests, PROBE_PLACES)
-                        .ok();
+                    return match shift {
+                        None => carry.clear_asides(here, f, bodies, rests, PROBE_PLACES),
+                        Some(by) => carry.asides_between(here, f, bodies, rests, PROBE_PLACES, by),
+                    }
+                    .ok();
                 };
                 checked_offset = true;
                 let holder = self.offset_holder(tree, c, &carry, &h, start)?;
@@ -7356,21 +7371,26 @@ impl Engine {
                 carry
                     .around_body(
                         here,
-                        &f,
+                        f,
                         bodies,
                         check,
                         PROBE_PLACES,
                         &|d| holder.reaches(d),
                         &mut corner,
+                        shift,
                     )
                     .ok()
             })
-            .unwrap_or_default();
-        places.extend(asides.into_iter().map(Some));
+        };
+        places.extend(look(None).into_iter().flatten().map(Some));
+        let rings = places.len();
+        if let Some(n) = between {
+            places.extend(look(Some(shift_of(n))).into_iter().flatten().map(Some));
+        }
         let now = by.0;
         let mut refused: Vec<replica::edit::Unsafe> = Vec::new();
         let mut occupied = None;
-        for place in places {
+        for (n, place) in places.into_iter().enumerate() {
             carry.aside = place;
             carry.bend = place.and_then(|d| bends.get(&d).copied());
             if checked_offset && place.is_some() {
@@ -7417,12 +7437,21 @@ impl Engine {
                     self.kept.insert(activity, (why, here));
                     return None;
                 }
-                Ok(Judged::Refused(v)) => refused.extend(v),
+                // Those of the rings are said: the looks between change from one judging to the next.
+                Ok(Judged::Refused(v)) if n < rings => refused.extend(v),
+                Ok(Judged::Refused(_)) => {}
             }
         }
         carry.aside = None;
         carry.bend = None;
-        if self.no_ground.insert(activity) {
+        // A place out to be judged is looked for again at the same look: only one that took nothing is passed over.
+        // One of the rings that is refused for somebody needs no other: it is said, and free once they have gone.
+        let all = !refused.is_empty() || {
+            let looked = between.map_or(0, |n| n.saturating_add(1));
+            self.between.insert(activity, looked);
+            looked >= SHIFTS
+        };
+        if all && self.no_ground.insert(activity) {
             eprintln!(
                 "worldd: carry.no-clear-ground: {} stays where it is, unsupported: no ground below it or beside it \
                  within its own length is clear ({})",
@@ -7441,7 +7470,7 @@ impl Engine {
         self.kept.insert(activity, (why, here));
         if in_way.is_empty() && !refused.is_empty() {
             self.say_refused(tree, (activity, load), why, &refused, by);
-        } else {
+        } else if all || !in_way.is_empty() {
             self.say_waiting(
                 tree,
                 (activity, load),
@@ -8819,6 +8848,10 @@ impl Engine {
         if self.kept.get(&a).is_none_or(|k| k.0 != RESTARTED) {
             return None;
         }
+        // #9719: every place it could go to was looked at and none takes it: only its crew can bring it to one that does.
+        if self.no_ground.contains(&a) {
+            return None;
+        }
         let when = match self.held_below(a) {
             Some(_) => "after another crew's load held under it",
             None if self.owed.contains(&a) => "in its turn",
@@ -9057,7 +9090,10 @@ impl Engine {
             let carries = &self.carries;
             self.kept.retain(|a, _| carries.contains_key(a));
             self.waiting_said.retain(|a, _| carries.contains_key(a));
-            self.no_ground.retain(|a| carries.contains_key(a));
+            // Of the place it is held at: a crew that carried its load on is looked for anew.
+            let kept = &self.kept;
+            self.no_ground.retain(|a| kept.contains_key(a));
+            self.between.retain(|a, _| kept.contains_key(a));
             self.slow.retain(|a, _| carries.contains_key(a));
             self.unjudged.retain(|a, _| carries.contains_key(a));
             self.refused.retain(|a| carries.contains_key(a));
@@ -9247,7 +9283,7 @@ impl Engine {
                     self.kept_over(c, tr, carry, here, why, world)
                 };
                 let Some(mut carry) = kept else {
-                    if !self.probe_out(a) {
+                    if !self.probe_out(a) && !self.looks_on(a) {
                         self.slow_judged(c, a, now);
                     }
                     continue;

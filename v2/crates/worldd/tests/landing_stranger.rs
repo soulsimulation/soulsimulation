@@ -2089,6 +2089,47 @@ fn i9306_a_restarted_crate_balances_or_moves_clear_before_it_comes_down() {
     }
 }
 
+/// #9719: a restart finds a crate over a rail 2 mm wide, walls on both sides: nowhere near does it lie flat or balance.
+/// Its crew is told so, once, is not kept there for good, and carries it back to open ground, where it comes down.
+#[test]
+fn i9719_a_crew_a_restart_leaves_with_no_room_is_told_and_can_carry_its_load_on() {
+    let mut c = Case::new_with("crate-no-room", |d, text| {
+        with_boxes(
+            d,
+            text,
+            &[
+                ("rail", p(4 * M, 8 * M + 162_000), [2_500, 1], 300),
+                ("north", p(4 * M, 8 * M + 1_800_000), [2_500, 50], 1_500),
+                ("south", p(4 * M, 8 * M - 1_800_000), [2_500, 50], 1_500),
+            ],
+        )
+    });
+    let crew = c.crew("crate", p(0, 8 * M), &crate_entry());
+    c.carry(Vec3::new(4 * M, 0, 0));
+    let load = c.nodes["crate"];
+    let first = logged(&c.w).len();
+    c.restart();
+    let said = c
+        .process
+        .as_ref()
+        .unwrap()
+        .line("worldd: carry.no-clear-ground", 20);
+    assert!(said.contains("unsupported"), "{said}");
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(where_is(&c.w, load).0, Some(crew), "held meanwhile");
+    let words = waiting_words(&c, first);
+    assert_eq!(words.len(), 1, "said once: {words:?}");
+    assert_eq!(
+        words[0].fields.get(&3),
+        Some(&Value::Bytes(b"carry.unbalanced".to_vec()))
+    );
+    c.carry(Vec3::new(-4 * M, 0, 0));
+    let got = c.set_down(crew);
+    assert_eq!(got.kind, 1, "{got:?}");
+    let (on, _, at) = where_is(&c.w, load);
+    assert_eq!((on, at.y), (Some(c.w.ground), 0), "{at:?}");
+}
+
 /// A crew asks to set down at the same unbalanced shelf. It stays put
 /// with its grips unchanged and can carry on and ask again.
 #[test]
