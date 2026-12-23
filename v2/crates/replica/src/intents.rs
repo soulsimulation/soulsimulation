@@ -693,6 +693,17 @@ pub enum Answer {
         entries: Vec<u64>,
         names: BTreeMap<u64, Id>,
     },
+    /// An undo's or a redo's receipt that left something the edit had set as it is now (#9771), since the world has
+    /// changed it by itself: `{.., 8: words, 11: [name, ...]}` beside a receipt's own fields. 11 names what stays
+    /// (`souls:weather`), 8 says so in words, UTF-8 bytes. A reader that knows neither reads a receipt.
+    ReceiptLeft {
+        actor: Actor,
+        sequence: u64,
+        intent: Id,
+        entries: Vec<u64>,
+        left: Vec<Name>,
+        words: String,
+    },
     /// `{1: actor, 2: sequence, 3: 2, 4: reason, 5: version now, 6: [node, ...] changed since the basis, 7: the
     /// failing operation, 8: detail}`: 6 left out when empty; 7, an edit's operation by its place in the batch (rule
     /// 15), left out when none; 8, the refusal's own words for a person or an agent (`together.too-far`'s distances),
@@ -762,6 +773,23 @@ impl Answer {
                         Value::Map(names.iter().map(|(n, id)| (*n, id.to_value())).collect()),
                     ));
                 }
+                map(m)
+            }
+            Answer::ReceiptLeft {
+                actor: a,
+                sequence,
+                intent,
+                entries,
+                left,
+                words,
+            } => {
+                let mut m = head(a, sequence, 1);
+                let entries = entries.iter().map(|e| Value::Uint(*e));
+                let left = left.iter().map(|n| Value::Text(n.clone()));
+                m.push((4, intent.to_value()));
+                m.push((5, Value::Array(entries.collect())));
+                m.push((8, Value::Bytes(words.as_bytes().to_vec())));
+                m.push((11, Value::Array(left.collect())));
                 map(m)
             }
             Answer::Refused {

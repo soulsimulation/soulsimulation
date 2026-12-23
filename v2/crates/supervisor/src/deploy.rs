@@ -2423,7 +2423,7 @@ mod tests {
                 Some("canary.exited: stand-in".into())
             }
         }
-        let root = std::env::temp_dir().join(format!("rb-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("rf-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let world = World {
             lineage: [7; 16],

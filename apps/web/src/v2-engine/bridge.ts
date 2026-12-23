@@ -3,6 +3,8 @@
 // public nodes and body samples it hands on, and keeps the page's `takes` and Souls list as the old socket would: the
 // last chunks of every Soul's body (takes.ts) and one PublicSoul a body. Nothing here draws or decides; LiveWorld does.
 import type { PlayDelay } from '../play-delay.ts';
+import type { FurtherBack } from '../further-back.ts';
+import { GO_ON_US, STILL_US } from './still-time.ts';
 import { ownLiveChunk } from '../owned-live-chunks.ts';
 import { inTime, quickTransfers } from './hand-line.ts';
 import { activityAt, chunkEnd, chunkOf, laddersOf, motionAt, positionAt, standingFacingAt, facingHandoffs, arrivals, TICK_US, type BeatGesture, heldToBeat, type Body, type Frame, type RecordedChunk, type StandingFacing, type Thing, type Turn, type WorldSample } from './takes.ts';
@@ -63,7 +65,10 @@ type PartRec = { number: number; from: number; to: number; nodes: NodeRec[]; rem
  *  it (a take's, read before the part's records are in), or its pose in the hand (a put's, met where it then rests). */
 type HandChange = { node: string; at: number; body: string; slot: number | null; take: boolean; touch: [number, number, number] | null; inHand?: [number, number, number] };
 type Pointer = { newest: number | null; newestTo: number | null; period: number; anchorWorld: number; anchorWallMs: number; quietUntil: number | null; asleep?: true; stillUntil?: number | null;
-  /** N14: the courses' places up to the time a still world is still to (the worker's), since it writes no part. */
+  /** #9657: the world stands by this word, and the page draws on past it (still-time.ts). */
+  stands?: true;
+  /** N14: the courses' places up to the time a still world is still to (the worker's), since it writes no part; as far past
+   *  it as the page draws on, while it stands. */
   courses?: CoursePlaces; leaves?: Record<string, number>;
   /** #8089: the reader's direct asks so far (part-ask.ts). */
   asks?: { asked: number; early: number; fallbacks: number; looks: number; lateTurns: number } };
@@ -80,9 +85,11 @@ export type V2View = {
   /** The last frames (node ids) a sample could not be placed in, and the slot it named, newest last: for checks. */
   unplacedFrames: string[];
   /** `playDelay`: the ticks the page plays behind serverTick (LiveWorld's live delay for this source, B3-4). */
-  takes: { serverTick: number; chunks: RecordedChunk[]; receivedAt: number; playDelay: number; follow?: PlayDelay; quiet?: boolean };
+  takes: { serverTick: number; chunks: RecordedChunk[]; receivedAt: number; playDelay: number; follow?: PlayDelay; back?: FurtherBack; quiet?: boolean };
   /** #8093, counted, never sent: the delay this viewer's page plays at now, and how often it has changed. */
   follow?: PlayDelay;
+  /** #9657: how much further back it plays while a world is still or its music is heard, and where the playhead is. */
+  back?: FurtherBack;
   souls: Map<string, V2Soul>;
   /** World time (µs) the parts reach. */
   newestTo: number | null;
@@ -137,7 +144,7 @@ const Q = 2 ** 30;
  *  the chunks are on, so from 0.25 s to one chunk it makes the same chunk (PL, measured with 16 and 20 Souls walking);
  *  0.1 s adds holds (a pointer's quiet time is not on the grid), and none at all draws a walker held short of where it
  *  is in 10 % of its frames. */
-export const BEHIND_US = 300_000;
+export const BEHIND_US = STILL_US;
 /** Ticks a chunk (B3-4): half a second, one stream part, so a new chunk is in as often as a part comes. */
 export const CHUNK = 10;
 /** Ticks the page plays behind the newest chunk's end (LiveWorld's live delay for this source, B3-4): one chunk and 0.1 s
@@ -180,6 +187,13 @@ export class V2Bridge {
   /** #5566: chunks made before a sample inside them came: made again at the next publish if the page has not begun
    *  playing them, so the body is not held through one and jumped at the next. */
   private readonly stale = new Set<number>();
+  /** #9657: whether the world's newest word is that it stands, as the reader has it (still-time.ts `stands`). */
+  private still = false;
+  /** #9657: up to where chunks are made of what the world has said (a tick), and the chunks past it: made with everything as
+   *  it last was, for a still world or up to the playhead. A part makes these again, the one that plays too: up to the
+   *  moment something moves the two draw the same, so only what the playhead has already passed is not seen moving. */
+  private whole = 0;
+  private readonly assumed = new Set<number>();
   /** Public sentences still on (the last minute), and each body's newest wind-down record (B3-3). */
   private said: Said[] = [];
   private readonly wound = new Map<string, { at: number; word: Wound | 'awake' }>();
@@ -268,10 +282,11 @@ export class V2Bridge {
       // and things are drawn where they are, not when something next moves
       if (this.liveFrom === null) { if (!this.nodes.size) return; this.liveFrom = (chunkEnd(q - BEHIND_US, this.chunk) - this.chunk) * TICK_US; }
       this.view.newestTo = q;
-      this.publish(true);
+      this.still = !!m.p.stands;
+      this.publish('word');
       return;
     }
-    if (m.t === 'snapshot') { delete this.view.catching; delete this.view.outOfStep; this.nodesChanged(m.s.nodes, m.s.removed, this.view.newestTo ?? 0); this.standingChanged(m.s.nodes, this.view.newestTo ?? 0); this.publish(); return; }
+    if (m.t === 'snapshot') { delete this.view.catching; delete this.view.outOfStep; this.nodesChanged(m.s.nodes, m.s.removed, this.view.newestTo ?? 0); this.standingChanged(m.s.nodes, this.view.newestTo ?? 0); this.publish('state'); return; }
     const p = m.p;
     this.liveFrom ??= p.from;
     for (const id of p.removed) for (const k of [...this.places.keys()]) if (k === id || k.startsWith(`${id}#`)) this.places.delete(k);
@@ -335,13 +350,14 @@ export class V2Bridge {
     for (const [k, at] of this.tickerSeen) if (at < p.to - SAID_KEEP_US) this.tickerSeen.delete(k);
     for (const [k, at] of this.heardSeen) if (at < p.to - SAID_KEEP_US) this.heardSeen.delete(k);
     this.view.newestTo = Math.max(this.view.newestTo ?? p.to, p.to);
+    this.still = false;
     this.view.parts++;
     const now = performance.now();
     if (this.lastPartAt !== null && now - this.lastPartAt > LATE_PART_MS) this.view.lateParts++;
     this.lastPartAt = now;
     delete this.view.catching;
     delete this.view.outOfStep;
-    this.publish();
+    this.publish('part');
   }
 
   /** `defer`: a body's record that changes its frame or slot ('frame'), or any place ('walk'), is returned, to be
@@ -543,7 +559,7 @@ export class V2Bridge {
       if (!t || !touch) continue;
       const g = reachAt(h.at, touch, h.slot);
       addGesture(t.gestures, g);
-      for (let from = Math.floor(g.start / TICK_US / this.chunk) * this.chunk; from * TICK_US < g.end; from += this.chunk) if (this.built.has(from)) this.stale.add(from);
+      for (let from = Math.floor(g.start / TICK_US / this.chunk) * this.chunk; from * TICK_US < g.end; from += this.chunk) if (this.built.has(from) && !this.assumed.has(from)) this.stale.add(from);
     }
   }
 
@@ -762,7 +778,7 @@ export class V2Bridge {
    *  place is not drawn. */
   private sample(id: string, frame: string, slot: number | null, at: number, pos: [number, number, number]): void {
     const into = Math.floor(at / TICK_US / this.chunk) * this.chunk;
-    if (this.built.has(into)) { this.view.lateSamples++; this.stale.add(into); }
+    if (this.built.has(into) && !this.assumed.has(into)) { this.view.lateSamples++; this.stale.add(into); }
     // K4: in a frame on a course (a balloon's rider) the body is where the course has its frame at each time
     const moving = this.onCourseFrame(frame, slot);
     const placeAt = (t?: number): [number, number, number] | null => {
@@ -846,15 +862,36 @@ export class V2Bridge {
     return out;
   }
 
-  /** Rebuilds the chunks the parts now cover in full; a chunk once whole is kept as it is. `quiet`: a still world's pointer
-   *  moved its time on, not a part (#8093). */
-  private publish(quiet = false): void {
+  /** #9657: the page calls this every 200 ms: while the world stands by its own word, its next chunk is made before the
+   *  playhead comes to it, and no further than GO_ON_US past that word. `view.newestTo`, by which the page knows that the
+   *  stream lives (stream-health.ts), is the world's word alone and never moves here. */
+  goOn(): void {
+    const t = this.view.takes;
+    if (this.still && t.chunks.length && this.line(performance.now()) > t.serverTick) this.publish('on');
+  }
+
+  /** #9657: the page's own estimate of the world's tick, run on from the last chunk that came by whole chunks while the
+   *  world stands: the picture's clock keeps its pace, whenever the edge's copies of its words come. */
+  private line(now: number): number {
+    const t = this.view.takes, on = Math.floor((now - t.receivedAt) * 1000 / TICK_US / this.chunk) * this.chunk;
+    return Math.max(t.serverTick, Math.min(t.serverTick + on, chunkEnd(this.view.newestTo! + GO_ON_US, this.chunk) - this.chunk));
+  }
+
+  /** The furthest the playhead can be, a tick, within the chunks the page has. */
+  private head(now: number): number {
+    const t = this.view.takes, end = t.chunks.at(-1)?.toTick ?? -Infinity;
+    return Math.min(end, this.view.back?.tick ?? t.serverTick + Math.min(2, Math.max(0, (now - t.receivedAt) / 1000)) / (TICK_US / 1e6) - t.playDelay);
+  }
+
+  /** Rebuilds the chunks the parts now cover in full; a chunk once whole is kept as it is. `why`: a part, a still world's
+   *  word (its pointer moved its time on, #8093), the stream's state read anew, or the page going on by that word (#9657). */
+  private publish(why: 'part' | 'word' | 'state' | 'on' | 'heard'): void {
     const to = this.view.newestTo;
     if (to === null) return;
     // A body's samples come at its turns and steps, not every tick: a chunk is made once the world is BEHIND_US past its
     // end, so the sample after it is in and a walking body is not held at its last one.
-    const end = chunkEnd(to - BEHIND_US, this.chunk), bodies = this.bodies(), things = this.things();
-    const first = Math.max(end - this.keep * this.chunk, Math.ceil((this.liveFrom ?? Infinity) / TICK_US / this.chunk) * this.chunk);
+    const whole = chunkEnd(to - BEHIND_US, this.chunk), bodies = this.bodies(), things = this.things();
+    const first = Math.max(whole - this.keep * this.chunk, Math.ceil((this.liveFrom ?? Infinity) / TICK_US / this.chunk) * this.chunk);
     // what each is doing at the time the page shows (the world's newest time less the page's lag)
     const shown = to - BEHIND_US;
     // First day (25 Nov): a body-kind node with no Soul link (an imported resident figure) is drawn but is not a Soul:
@@ -867,21 +904,43 @@ export class V2Bridge {
     if (JSON.stringify([...souls.values()]) !== JSON.stringify([...this.view.souls.values()])) this.view.souls = souls;
     // The page plays a little behind serverTick + the time since it came: it moves (and its time restarts) only when a
     // whole new chunk is in, so the page's estimate of the world's tick never steps back.
-    const ladders = end !== this.view.takes.serverTick || this.stale.size ? laddersOf(this.nodes.values(), (id) => this.world(id)) : []; // E205: the floors' ladder rows, world mm
+    const t = this.view.takes, now = performance.now();
+    let line = whole, at = now, end = whole;
+    if (this.still) {
+      // #9657: a still world's chunks go on along the line the last part set, one ahead of it. A word further on than that
+      // line sets a new one; so does one a second or more behind it (the world stood while the page went on).
+      const est = t.serverTick + (now - t.receivedAt) * 1000 / TICK_US;
+      if (t.chunks.length && whole <= est && (why !== 'word' || est * TICK_US <= to + 1_000_000)) { line = this.line(now); at = t.receivedAt + (line - t.serverTick) * TICK_US / 1000; }
+      end = line + this.chunk;
+    } else if (whole === this.whole && t.chunks.length) { line = t.serverTick; at = t.receivedAt; end = Math.max(whole, t.chunks.at(-1)!.toTick); }
+    // the playhead past what the world has said: the clock never steps back, so the chunk it is in stays
+    const head = this.head(now);
+    if (head > end) { line = Math.max(line, Math.floor(head / this.chunk) * this.chunk); end = line + this.chunk; }
+    const ladders = whole !== this.whole || end !== t.chunks.at(-1)?.toTick || this.stale.size || this.assumed.size ? laddersOf(this.nodes.values(), (id) => this.world(id)) : []; // E205: the floors' ladder rows, world mm
+    let made = false;
+    const make = (from: number, datetime: string | null) => { this.built.set(from, kept(chunkOf(bodies, from, { ...this.frame, datetime }, this.chunk, things, ladders))); made = true; };
     // #5566: a chunk a late sample fell in is made again while the page has not reached it (LiveWorld's live target, with
     // a tick to spare); one playing or played is kept, so nothing jumps mid-chunk. The page's clock is left as it was.
     // #8093: by the shortest delay, also where the page follows a longer one: just after a raise its clock is still ahead.
     if (this.stale.size) {
-      const t = this.view.takes, playing = t.serverTick + Math.min(2, Math.max(0, (performance.now() - t.receivedAt) / 1000)) / (TICK_US / 1e6) - t.playDelay + 1;
-      let remade = false;
-      for (const from of this.stale) if (from > playing && this.built.has(from)) { this.built.set(from, kept(chunkOf(bodies, from, { ...this.frame, datetime: this.datetime((from + this.chunk) * TICK_US) }, this.chunk, things, ladders))); remade = true; }
+      const playing = t.serverTick + Math.min(2, Math.max(0, (now - t.receivedAt) / 1000)) / (TICK_US / 1e6) - t.playDelay + 1;
+      for (const from of this.stale) if (from > playing && this.built.has(from)) make(from, this.datetime((from + this.chunk) * TICK_US));
       this.stale.clear();
-      if (remade && end === t.serverTick) this.take({ ...t, chunks: [...this.built.values()].sort((a, b) => a.fromTick - b.fromTick) });
     }
-    if (end === this.view.takes.serverTick) return;
-    this.speak(end);
-    const datetime = this.datetime(end * TICK_US);
-    for (let from = first; from < end; from += this.chunk) if (from >= 0 && !this.built.has(from)) this.built.set(from, kept(chunkOf(bodies, from, { ...this.frame, datetime }, this.chunk, things, ladders)));
+    if (whole !== this.whole) this.speak(whole);
+    // #9657: what was drawn ahead of a still world holds once the world has said so; after a part it is made again
+    for (const from of [...this.assumed]) {
+      if (why === 'part' || why === 'state' || from >= end) this.built.delete(from);
+      if (!this.built.has(from) || from + this.chunk <= whole) this.assumed.delete(from);
+    }
+    const datetime = this.datetime(whole * TICK_US);
+    for (let from = first; from < end; from += this.chunk) if (from >= 0 && !this.built.has(from)) {
+      make(from, from < whole ? datetime : this.datetime((from + this.chunk) * TICK_US));
+      if (from >= whole) this.assumed.add(from);
+    }
+    const same = line === t.serverTick && whole === this.whole && end === t.chunks.at(-1)?.toTick;
+    this.whole = whole;
+    if (same) { if (made) this.take({ ...t, chunks: this.list() }); return; }
     for (const from of [...this.built.keys()]) if (from < first) this.built.delete(from);
     // samples kept a body: a minute of world time before the oldest chunk kept
     const cut = first * TICK_US - KEEP_CHUNKS_US - 60_000_000;
@@ -914,8 +973,10 @@ export class V2Bridge {
       // the newest climb before the cut still says which holds a body standing at the top holds
       if (t.holdClimbs) { let c = 0; while (c + 1 < t.holdClimbs.length && t.holdClimbs[c + 1].start < cut) c++; if (c) t.holdClimbs.splice(0, c); }
     }
-    this.take({ serverTick: end, chunks: [...this.built.values()].sort((a, b) => a.fromTick - b.fromTick), receivedAt: performance.now(), playDelay: PLAY_DELAY, ...(this.view.follow ? { follow: this.view.follow } : {}), ...(quiet ? { quiet } : {}) });
+    this.take({ serverTick: line, chunks: this.list(), receivedAt: at, playDelay: PLAY_DELAY, ...(this.view.follow ? { follow: this.view.follow } : {}), ...(this.view.back ? { back: this.view.back } : {}), ...(this.still || why === 'word' ? { quiet: true } : {}) });
   }
+
+  private list(): RecordedChunk[] { return [...this.built.values()].sort((a, b) => a.fromTick - b.fromTick); }
 
   private take(takes: V2View['takes']): void { this.view.takes = takes; this.onTakes?.(takes); }
 
@@ -954,7 +1015,7 @@ export class V2Bridge {
     const lines: TurnLine[] = [{ type: 'edge', kind: 'conversation.start', conversation, private: true, from, tick, at },
       { type: 'edge', kind: 'conversation.turn', conversation, turn: { seq: k, from, text: h.words, at, tick }, tick, at }];
     this.view.conversations = [...this.view.conversations, ...lines].slice(-300);
-    this.publish();
+    this.publish('heard');
   }
   /** Heard turns shown (turnKey, with its world time): the last SAID_KEEP_US only, pruned at a part (by its clock). */
   private readonly heardSeen = new Map<string, number>();
