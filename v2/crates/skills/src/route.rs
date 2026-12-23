@@ -1841,8 +1841,9 @@ impl Skill for Route {
                             self.yielding = None;
                             // Stepped back: from there it looks for a way round the same body at once.
                             self.retry = back.then_some(*b);
-                        } else if !wait {
-                            // #9252: nothing from here, not even a step back: close round the body itself.
+                        } else if !wait && !head_on && !ending {
+                            // #9252: nothing from here, not even a step back: close round the body itself, when it
+                            // is one that stood there all along, and not where the walk may end short beside it.
                             self.detour = self
                                 .close_round(host, (p, aim), *b, &near, space)
                                 .map(|s| (s, self.leg, DETOUR_TICKS));
