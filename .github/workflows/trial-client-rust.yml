@@ -29,11 +29,15 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      max-parallel: 3
+      max-parallel: 5
       matrix:
         n: [1, 2, 3, 4, 5]
-        v: [new]
-        leg: [rust]
+        v: [new, before]
+        leg: [rust, sim]
+        exclude:
+          - { v: before, leg: rust }
+        include:
+          - { n: 1, v: saves, leg: rust }
     env:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
@@ -66,6 +70,7 @@ jobs:
           LEG: ${{ matrix.leg }}
           CACHED: ${{ steps.cargo.outputs.cache-matched-key }}
           GH_TOKEN: ${{ github.token }}
+          V2_SAVES_CACHE: ${{ matrix.v == 'saves' && '1' || '' }}
         run: |
           echo "trial: cargo cache: ${CACHED:-none}"; nproc; df -h /; ls .local/soul-releases 2>/dev/null | wc -l
           if [ "$V" = before ]; then git checkout 07fd264caa39201432c4213bc402191d996a3f98 -- v2/tools/ci.sh v2/client; fi
