@@ -1259,7 +1259,26 @@ fn a_part_with_no_clear_way_out_is_refused_naming_what_it_would_pass_through_the
 /// #9306: the world stopped while two feed a 2x4 into the bay, its middle not yet over the near beam, and served again.
 #[test]
 fn a_part_cut_off_half_over_a_beam_by_a_restart_does_not_rest_on_that_beam_alone() {
-    let mut k = Bay::serve_fed_clocked("deck-in-restart", 4);
+    cut_off_on_its_way_in("deck-in-restart", 1_000, 0);
+}
+
+/// #9719: 20 mm farther in, where no ring round the 2x4 has a place for it: the room there is, some 80 mm by 130 mm of
+/// floor, lies between them. Its crew sets it down there, and does not hold it for good.
+#[test]
+fn i9719_a_part_cut_off_where_no_ring_has_room_comes_down_between_them() {
+    cut_off_on_its_way_in("deck-in-between", 980, 0);
+}
+
+/// #9719: the same with the 2x4 held 0.8 degrees askew, one end 30 mm north of the other.
+#[test]
+fn i9719_a_part_cut_off_askew_comes_down_too() {
+    cut_off_on_its_way_in("deck-in-askew", 980, 30);
+}
+
+/// Two feed a 2x4 into the bay, its ends `askew` mm apart across its way, and the world is stopped once the 2x4's middle is
+/// `stop` mm from the bay's, and served again ([`restart_over_one_support`]).
+fn cut_off_on_its_way_in(tag: &str, stop: i64, askew: i64) {
+    let mut k = Bay::serve_fed_clocked(tag, 4);
     k.frame();
     const PLACE: i64 = 1_082;
     let (high, j, dz) = (k.high, k.fed[1], FED_Z[1]);
@@ -1280,8 +1299,8 @@ fn a_part_cut_off_half_over_a_beam_by_a_restart_does_not_rest_on_that_beam_alone
     const FROM: i64 = 2_300;
     k.walk(
         &[
-            (3, Bay::at(FROM - PLACE, dz)),
-            (2, Bay::at(FROM + PLACE, dz)),
+            (3, Bay::at(FROM - PLACE, dz + askew / 2)),
+            (2, Bay::at(FROM + PLACE, dz - askew / 2)),
         ],
         "the 2x4 carried to where it is fed from",
     );
@@ -1292,24 +1311,24 @@ fn a_part_cut_off_half_over_a_beam_by_a_restart_does_not_rest_on_that_beam_alone
     ]);
     k.hands[2].send("part:put", c, put);
     let site = testworld::SITE_X * 1000;
-    restart_over_one_support(k, c, j, site);
+    restart_over_one_support(k, c, j, site, stop);
 }
 
 #[test]
 fn i9306_a_holder_apart_does_not_leave_a_part_hanging_after_a_restart() {
     let (mut k, c, j) = one_apart_in(Bay::serve_fed_clocked("deck-apart-restart", 4));
     held_by_one_apart(&mut k, c);
-    restart_over_one_support(k, c, j, testworld::SITE_X * 1000);
+    restart_over_one_support(k, c, j, testworld::SITE_X * 1000, 1_000);
 }
 
 /// Bay `k`'s world, on the test clock ([`Bay::serve_fed_clocked`]), is killed once crew `c`'s 2x4 `j` is part way over
-/// the near beam, and served again: the 2x4 comes down where it is borne. The clock stands still between two reads, so
-/// the kill lands where it is meant to on a busy machine too.
-fn restart_over_one_support(mut k: Bay, c: Id, j: Id, site: i64) {
+/// the near beam, its middle `within` mm of the bay's, and served again: the 2x4 comes down where it is borne. The clock
+/// stands still between two reads, so the kill lands where it is meant to on a busy machine too.
+fn restart_over_one_support(mut k: Bay, c: Id, j: Id, site: i64, within: i64) {
     let mut polls = 0;
     let before = loop {
         let at = *node_samples(&k.w, c).last().unwrap();
-        if at.x - site <= 1_000_000 {
+        if at.x - site <= within * 1000 {
             break at;
         }
         polls += 1;

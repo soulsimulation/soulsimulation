@@ -4300,6 +4300,8 @@ mod slow_edit;
 
 #[path = "edit_served/held_unstuck.rs"]
 mod held_unstuck;
+#[path = "edit_served/last_way_shut.rs"]
+mod last_way_shut;
 #[path = "edit_served/teardown.rs"]
 mod teardown;
 
@@ -4359,6 +4361,8 @@ mod step_out;
 mod take_entry;
 #[path = "edit_served/two_bays.rs"]
 mod two_bays;
+#[path = "edit_served/undo_first.rs"]
+mod undo_first;
 
 /// The kind names of the content entries (`souls-entry/1`) under `dir`, read as `worldd seed --entries` reads them.
 fn entry_kinds(dir: &Path) -> std::collections::BTreeSet<String> {

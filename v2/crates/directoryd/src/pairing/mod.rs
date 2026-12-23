@@ -101,6 +101,9 @@ pub struct Asked {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Poll {
     Pending,
+    /// The directory's own fault, by name (`accounts::session::fault`): nothing is known of the request, which stands as
+    /// it was. Answered as pending, so that a client goes on asking and has the true answer after it (#9892).
+    Fault(&'static str),
     /// Polled too soon: the new interval.
     SlowDown(u64),
     /// Refused by name, and for `soul-connected` the device the Soul is connected to.
@@ -1054,8 +1057,9 @@ impl Pairing {
                 Some(_) => g,
             },
             None => {
+                // #9902: the request stays pending, so that the owner retires a Soul and approves the same code
                 if self.at_soul_cap(account).map_err(|e| (e, None))? {
-                    return refuse("too-many", None);
+                    return Err(("too-many", None));
                 }
                 let id = replica::ids::Id::new(replica::ids::Scope(random()), 0)
                     .expect("counter 0 is an id");
@@ -1118,20 +1122,26 @@ impl Pairing {
     /// A daemon polls with its secret (64 hex digits).
     pub fn poll(&self, secret: &str, now: u64) -> Poll {
         let refused = |name: &str| Poll::Refused(name.to_string(), None);
+        let failed = |name: &'static str| match crate::accounts::session::fault(name) {
+            Some(_) => Poll::Fault(name),
+            None => refused(name),
+        };
         if secret.len() != 64 || from_hex(secret).is_err() {
             return refused("unknown-request");
         }
         let hash = sha256(secret.as_bytes());
         let mut db = self.db.lock().expect("the store");
-        let row: Option<PollRow> = db
+        let row: rusqlite::Result<Option<PollRow>> = db
             .query_row(
                 "SELECT state, device, grant_text, refusal, refusal_device, force FROM pair_requests_v1
                  WHERE secret_hash = ?1",
                 params![to_hex(&hash)],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
             )
-            .optional()
-            .unwrap_or(None);
+            .optional();
+        let Ok(row) = row else {
+            return failed("store");
+        };
         // `force` is kept with the request but no longer matters at delivery (#6304 G2)
         let Some((state, device, grant, refusal, refusal_device, _force)) = row else {
             return refused("unknown-request");
@@ -1153,7 +1163,7 @@ impl Pairing {
                 match Self::again(&db, secret, &to_hex(&hash), &grant, now) {
                     Ok(Some(token)) => Poll::Token { token, grant },
                     Ok(None) => refused("delivered"),
-                    Err(_) => refused("store"),
+                    Err(_) => failed("store"),
                 }
             }
             ("approved", Some(grant)) => {
@@ -1163,18 +1173,18 @@ impl Pairing {
                     |r| r.get(0),
                 ) {
                     Ok(code) => code,
-                    Err(_) => return refused("store"),
+                    Err(_) => return failed("store"),
                 };
                 let world = match Self::request_world(&db, &code) {
                     Ok(world) => world,
-                    Err(e) => return refused(e),
+                    Err(e) => return failed(e),
                 };
                 // A world store that cannot say who owns the world yet leaves the approval as it is: the daemon
                 // polls again, and the token is minted when the owner can be had.
                 let authority = match self.authority(world.as_deref()) {
                     Ok(authority) => authority,
                     Err("world-authority-unavailable") => return Poll::Pending,
-                    Err(e) => return refused(e),
+                    Err(e) => return failed(e),
                 };
                 let unpublished = std::cell::Cell::new(false);
                 if let Some(authority) = &authority
@@ -1263,7 +1273,7 @@ impl Pairing {
                         return Poll::Pending;
                     }
                     Err(rusqlite::Error::QueryReturnedNoRows) => return refused("delivered"),
-                    Err(_) => return refused("store"),
+                    Err(_) => return failed("store"),
                     Ok(()) => {}
                 }
                 if let Some(authority) = &authority
