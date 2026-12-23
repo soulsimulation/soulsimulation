@@ -1873,13 +1873,7 @@ fn i9359_gone_during_a_restart_with_a_stale_source_keeps_the_actual_pose() {
                 .place()
                 .unwrap()
         };
-        let slot = place(&w, id(3));
-        let frame = place(&w, w.crew);
-        let at = frame
-            .position
-            .plus(frame.orientation.rotate(slot.position).unwrap())
-            .unwrap();
-        let turn = frame.orientation.then(slot.orientation).unwrap();
+        let poses = (place(&w, w.crew), place(&w, id(3)));
         if !before_first_tick {
             w.tick(w.now + 50_000);
         }
@@ -1888,24 +1882,21 @@ fn i9359_gone_during_a_restart_with_a_stale_source_keeps_the_actual_pose() {
             .collect::<Vec<_>>();
         let later = w.engine.gone(&w.tree, &mut w.controller, &gone, w.now);
         w.flush();
-        assert!(later.is_empty(), "before first tick {before_first_tick}");
-        assert!(w.tree.handle(w.crew).is_none());
-        let n = w
-            .tree
-            .node(
-                w.tree
-                    .handle(id(3))
-                    .expect("the last departure preserves the actual load"),
-            )
-            .unwrap();
-        assert_eq!(n.parent(), Some(id(1)));
-        let p = n.place().unwrap();
-        assert_eq!((p.position, p.orientation), (at, turn));
-        assert_eq!(w.lifts, LiftHistory::default());
+        // #9493: the way back is unknown, so no place takes the load, and it is not left in the air with nobody: the last
+        // lost client's body holds on, asked again later.
+        let last = gone.last().unwrap().0;
+        assert_eq!(later, [last], "before first tick {before_first_tick}");
         for _ in 0..10 {
             w.tick(w.now + 50_000);
-            assert_eq!(place(&w, id(3)), p);
+            assert_eq!((place(&w, w.crew), place(&w, id(3))), poses);
         }
+        let n = w.tree.node(w.tree.handle(id(3)).unwrap()).unwrap();
+        assert_eq!(n.parent(), Some(w.crew));
+        let crew = w.tree.node(w.tree.handle(w.crew).unwrap()).unwrap();
+        let Some(Value::Array(members)) = crew.fields().get(&replica::activity::F_MEMBERS) else {
+            panic!("the crew's members")
+        };
+        assert_eq!(members.len(), 1);
     }
 }
 
