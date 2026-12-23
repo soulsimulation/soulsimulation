@@ -37,6 +37,26 @@ pub struct Object {
     pub bytes: Vec<u8>,
 }
 
+/// What a store's list says of an object: its length and its ETag; nothing where the list says neither.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Tag(pub Option<(u64, String)>);
+
+impl Tag {
+    /// Whether the object holds `bytes`, by the list alone (#10008): its length is theirs and its ETag their MD5, as R2
+    /// and Ceph's stores name an object put in one piece. An ETag made another way is the MD5 of nothing at hand, so
+    /// `false` says only that the object is to be read.
+    pub fn is(&self, bytes: &[u8]) -> bool {
+        let said = self.0.as_ref();
+        said.is_some_and(|(len, etag)| *len == bytes.len() as u64 && *etag == md5(bytes))
+    }
+}
+
+/// The MD5 of `bytes`, in hex: a store's name for them, never a proof against somebody who means harm.
+pub fn md5(bytes: &[u8]) -> String {
+    use md5::Digest;
+    to_hex(md5::Md5::digest(bytes).as_slice())
+}
+
 /// A write's condition, the only two the store is asked for: create only if absent (`If-None-Match: *`), or replace
 /// only if the object is still the version read (`If-Match: <etag>`). There is no plain write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +81,11 @@ pub trait Store {
             "store-cannot-list",
             format!("{prefix}: this store does not list"),
         )
+    }
+    /// [`Store::list`], each key with what the list itself says of its object ([`Tag`]): no more requests than a list.
+    fn listed(&self, prefix: &str) -> R<Vec<(String, Tag)>> {
+        let keys = self.list(prefix)?.into_iter();
+        Ok(keys.map(|key| (key, Tag::default())).collect())
     }
     /// Removes the object at `key`; none there is no refusal (#3833). A store that cannot delete refuses,
     /// `store-cannot-delete`.
@@ -99,6 +124,10 @@ impl<T: Store + ?Sized> Store for &T {
 
     fn list(&self, prefix: &str) -> R<Vec<String>> {
         (**self).list(prefix)
+    }
+
+    fn listed(&self, prefix: &str) -> R<Vec<(String, Tag)>> {
+        (**self).listed(prefix)
     }
 
     fn delete(&self, key: &str) -> R<()> {

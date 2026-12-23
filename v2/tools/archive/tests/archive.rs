@@ -7,7 +7,7 @@ use archive::{
     Archiver, Segment, fetch, rebuild_bundles, restore, state_hash, stored_bundles, words,
     words_in_bundle, words_in_object,
 };
-use directoryd::directory::store::{Memory, Store, When};
+use directoryd::directory::store::{Memory, Store, Tag, When, md5};
 use replica::effects::{Header, schema_hash};
 use replica::encode::{Name, Value, decode, encode, to_hex};
 use replica::history::Bundle;
@@ -2507,9 +2507,11 @@ fn a_forks_bundles_tell_nothing_of_a_kept_field() {
     );
 }
 
-/// A store that keeps what was asked of it: each call's name and key.
+/// A store that keeps what was asked of it, each call's name and key, and whose list says of each object what `tags`
+/// makes of its bytes.
 struct Asked {
     store: Memory,
+    tags: fn(&[u8]) -> Tag,
     calls: RefCell<Vec<(&'static str, String)>>,
 }
 
@@ -2536,6 +2538,12 @@ impl Asked {
             })
             .collect()
     }
+
+    /// `bytes` at `key`, whatever is there.
+    fn lay(&self, key: &str, bytes: &[u8]) {
+        self.store.delete(key).unwrap();
+        self.store.put(key, bytes, When::Absent).unwrap();
+    }
 }
 
 impl Store for Asked {
@@ -2546,13 +2554,17 @@ impl Store for Asked {
     fn put(&self, key: &str, bytes: &[u8], when: When) -> archive::R<String> {
         self.note("put", key);
         match self.store.put(key, bytes, when) {
-            // As a served world's store does: an index a start makes again is written over the one there.
+            // As a served world's store does: a public object that has no hash in its key is written over.
             Err(e)
                 if e.name == "precondition-failed"
                     && when == When::Absent
-                    && (key.ends_with("/index") || key.contains("/history/")) =>
+                    && !key.contains("/archive/")
+                    && !key.contains('-') =>
             {
-                let there = self.store.get(key)?.expect("it is there");
+                let there = self.get(key)?.expect("it is there");
+                if there.bytes == bytes {
+                    return Ok(there.etag);
+                }
                 self.store.put(key, bytes, When::Is(&there.etag))
             }
             done => done,
@@ -2562,32 +2574,50 @@ impl Store for Asked {
         self.note("list", prefix);
         self.store.list(prefix)
     }
+    fn listed(&self, prefix: &str) -> archive::R<Vec<(String, Tag)>> {
+        let one = |k: String| {
+            let tag = (self.tags)(&self.store.get(&k)?.expect("listed").bytes);
+            Ok((k, tag))
+        };
+        self.list(prefix)?.into_iter().map(one).collect()
+    }
     fn delete(&self, key: &str) -> archive::R<()> {
         self.note("delete", key);
         self.store.delete(key)
     }
 }
 
-/// #10008: `run` archives the same world over again, as a start does. The store has every closed minute, so the second
-/// run neither sends one nor reads one back. What the store lacks is sent, whatever its day's index says; a minute it
-/// has that no index names is named again; and minutes under their start alone, as 0.197 wrote them for a world that is
-/// no fork, are put under their hash. Each time the public history ends as the first run left it.
-fn i10008_a_run_over_again_sends_only_what_is_not_there(run: impl Fn(&Asked)) {
+/// What a store's list says of an object: its MD5, as R2's does; nothing, as a folder's; or something of its own.
+const TAGS: [fn(&[u8]) -> Tag; 3] = [
+    |b| Tag(Some((b.len() as u64, md5(b)))),
+    |_| Tag::default(),
+    |b| Tag(Some((b.len() as u64, to_hex(&replica::ids::sha256(b))))),
+];
+
+/// #10008: `run` archives the same world over again, as a start does, on a store whose list says `tags`. Whatever that
+/// is, what the store lacks is sent, a minute that no index names is named again, and the public history ends as the
+/// first run left it. Where the list says each object's MD5, no minute is sent that is there, nor read back.
+fn i10008_a_run_over_again_sends_what_is_not_there(tags: fn(&[u8]) -> Tag, run: impl Fn(&Asked)) {
     use replica::history::DayIndex;
     let store = Asked {
         store: Memory::default(),
+        tags,
         calls: RefCell::default(),
     };
+    let says = tags(b"a") == TAGS[0](b"a");
+    let nothing: [(&str, String); 0] = [];
     run(&store);
     let whole = store.public();
     let is_bundle = |k: &&String| k.contains("/bundles/") && !k.ends_with("/index");
     let bundles: Vec<String> = whole.keys().filter(is_bundle).cloned().collect();
     assert!(bundles.len() >= 4, "several minutes: {bundles:?}");
     store.for_bundles();
-    let nothing: [(&str, String); 0] = [];
 
     run(&store);
-    assert_eq!(store.for_bundles(), nothing, "no closed minute again");
+    match says {
+        true => assert_eq!(store.for_bundles(), nothing, "no closed minute again"),
+        false => assert!(store.for_bundles().len() >= 2 * bundles.len(), "each compared"),
+    }
     assert!(store.public() == whole, "and the same history");
 
     let lost = [&bundles[0], &bundles[2]];
@@ -2595,33 +2625,31 @@ fn i10008_a_run_over_again_sends_only_what_is_not_there(run: impl Fn(&Asked)) {
         store.store.delete(key).unwrap();
     }
     run(&store);
-    let sent = lost.map(|k| ("put", k.clone()));
-    assert_eq!(store.for_bundles(), sent, "what the store lacks");
+    if says {
+        let sent = lost.map(|k| ("put", k.clone()));
+        assert_eq!(store.for_bundles(), sent, "what the store lacks");
+    }
     assert!(store.public() == whole, "and the same history");
 
     let day = format!("{}index", &bundles[0][..bundles[0].rfind('/').unwrap() + 1]);
-    let write = |key: &str, bytes: &[u8]| {
-        let etag = store.store.get(key).unwrap().map(|o| o.etag);
-        let when = etag.as_deref().map_or(When::Absent, When::Is);
-        store.store.put(key, bytes, when).unwrap();
-    };
     let mut index = DayIndex::read(&whole[&day]).unwrap();
     index.bundles.truncate(1);
-    write(&day, &index.to_bytes().unwrap());
+    store.lay(&day, &index.to_bytes().unwrap());
+    store.for_bundles();
     run(&store);
-    assert_eq!(store.for_bundles(), nothing, "they are there");
+    if says {
+        assert_eq!(store.for_bundles(), nothing, "they are there");
+    }
     assert!(store.public() == whole, "and the index names them again");
 
-    let mut index = DayIndex::read(&whole[&day]).unwrap();
-    for (start, key, _) in &mut index.bundles {
-        let old = format!("{}{start:020}", &key[..key.rfind('/').unwrap() + 1]);
-        write(&old, &whole[key.as_str()]);
-        store.store.delete(key).unwrap();
-        *key = old;
+    // A minute that is another's by one bit, which only a key without a hash can be: it is written over.
+    if !bundles[1].contains('-') {
+        let mut bad = whole[&bundles[1]].clone();
+        bad[9] ^= 1;
+        store.lay(&bundles[1], &bad);
+        run(&store);
+        assert!(store.public() == whole, "the minute is as it was made");
     }
-    write(&day, &index.to_bytes().unwrap());
-    run(&store);
-    assert!(store.public() == whole, "each under its hash, no other left");
 }
 
 #[test]
@@ -2640,8 +2668,9 @@ fn i10008_a_world_started_again_sends_only_the_minutes_that_are_not_there() {
     let root = w.tree.node(w.tree.root()).expect("root").id();
     let kind = w.tree.node(w.tree.root()).expect("root").kind().clone();
     // From its log's first part, and from a cut: the parts before it come from the archive's closed objects.
-    for cut in [0, parts.len() - 20] {
-        i10008_a_run_over_again_sends_only_what_is_not_there(|store| {
+    let cut = parts.len() - 20;
+    for (cut, tags) in [(0, TAGS[0]), (cut, TAGS[0]), (cut, TAGS[1]), (cut, TAGS[2])] {
+        i10008_a_run_over_again_sends_what_is_not_there(tags, |store| {
             let mut a = Archiver::open(store, PREFIX, &w.header, root, kind.clone()).unwrap();
             a.packer.set_target(20_000);
             let from = if a.durable_cursor() == 0 { 0 } else { cut };
@@ -2675,11 +2704,13 @@ fn i10008_a_fork_started_again_sends_only_the_minutes_that_are_not_there() {
         let at = minute as i64 * 60_000_000;
         raws.push(w3c_fork_effect(&mut fork, at, zone, Audience::Everyone, body));
     }
-    i10008_a_run_over_again_sends_only_what_is_not_there(|store| {
-        let mut a = Archiver::open_based(store, PREFIX, &base).unwrap();
-        for (n, raw) in raws.iter().enumerate().skip(a.source_cursor() as usize) {
-            a.push(n as u64, raw.clone()).unwrap();
-        }
-        a.flush().unwrap();
-    });
+    for tags in TAGS {
+        i10008_a_run_over_again_sends_what_is_not_there(tags, |store| {
+            let mut a = Archiver::open_based(store, PREFIX, &base).unwrap();
+            for (n, raw) in raws.iter().enumerate().skip(a.source_cursor() as usize) {
+                a.push(n as u64, raw.clone()).unwrap();
+            }
+            a.flush().unwrap();
+        });
+    }
 }

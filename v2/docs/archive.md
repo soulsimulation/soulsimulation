@@ -93,7 +93,7 @@ a store path inside a value is a byte string, since text in v2 is always a name.
 | `archive/obj/<epoch>-<first record>` | An **archive object**: deflate (RFC 1951) of `{1: format, 2: T6 header bytes, 3: first record, 4: [record, ...]}`, then the CRC-32C of the compressed bytes, little-endian | Once, create-only (`If-None-Match: *`); never changed |
 | `archive/day/<day>` | A **manifest**: `{1: format, 2: world day, 3: [[key, epoch, first record, records, SHA-256], ...], 4: previous day's manifest}` | Each time its day gains an object, over the version it read (`If-Match`) |
 | `archive/head` | The **head**: `{1: format, 2: root id, 3: root kind, 4: newest manifest}` | When a new day's first object is written |
-| `bundles/<day>/<start µs>-<SHA-256 before deflate>` | A **bundle**, deflated (RFC 1951): `{1: format, 2: header hash, 3: start µs, 4: length µs, 5: snapshot, 6: view}` | Once, create-only, when its window closes, and while it is open each time it is published. Until and including 0.197 a closed window's key was `<start µs>` alone in a world that is no fork; the first start after that writes it under its hash and removes the old one |
+| `bundles/<day>/<start µs>` | A **bundle**, deflated (RFC 1951): `{1: format, 2: header hash, 3: start µs, 4: length µs, 5: snapshot, 6: view}` | Once, create-only, when its window closes |
 | `bundles/<day>/index` | A **day index**: `{1: format, 2: day, 3: [[start µs, key, SHA-256 before deflate], ...]}` | When the day closes, and at shutdown; empty, ahead of its first bundle, when the day before is first written, so the day after a day with a bundle has an index from its first minute, still or not. A day after a still day has none until its first bundle |
 | `history/everyone/events/<day>` | A **day of the event index** (V4): `{1: format, 2: day, 4: [kind, ...], 5: [[at µs, kind number, node, actor], ...], 6: [split hour, ...]}`, the rows of its hours that have no object of their own | When a later day's event arrives, and at shutdown |
 | `history/everyone/events/<day>/<hour>` | An **hour of the event index** (V4), an hour of 1,000 events or more: as a day's, with `3: hour` | When a later hour's event arrives, and at shutdown |
@@ -141,9 +141,10 @@ a store path inside a value is a byte string, since text in v2 is always a name.
    and a window the remake no longer writes is gone after it (#8939): once the run has passed a window, a bundle the
    last run left there that it did not write again leaves its day's index and then the store (`Shelf::drop_stale`;
    a fork's open, which makes every window again, drops them all at once). A served world's export copy goes with
-   it. A bundle's key names its hash, so one that is made again and that the start found in the store's list is there
-   as it was made: it is not sent again (#10008), and a start costs the store its lists and, for each day, a few
-   objects. One the list lacks is written as any new one is. **A bundle is stored deflated** (#3284,
+   it. A bundle that is made again and that the store has as it was made is neither sent nor read back (#10008): the
+   store's list, which a start reads anyway, gives each object's size and ETag, and the ETag of an object put in one
+   piece is the MD5 of its bytes. Any other ETag, or a list without them (the folder store's), and the bundle is
+   written if none is there, else read and compared. **A bundle is stored deflated** (#3284,
    `bundle_stored`): its snapshot repeats in every bundle and is most of a quiet minute's bytes, and deflates to about
    a twentieth. The day index names the SHA-256 of the bytes before deflate, so a reader inflates (to a limit) and
    then checks, and a bundle made again is equal by what it holds, not by how it was compressed. Measured below

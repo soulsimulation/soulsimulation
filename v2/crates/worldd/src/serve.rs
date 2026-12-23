@@ -130,7 +130,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use archive::{Archiver, Base as ArchiveBase, Shared};
 use directoryd::accounts::principal_text;
 use directoryd::directory::Directory;
-use directoryd::directory::store::{Object, Store, When};
+use directoryd::directory::store::{Object, Store, Tag, When};
 use directoryd::worlds::list::creator_of as directory_creator_of;
 use replica::activity::ActivityKind;
 use replica::apply::Replica;
@@ -3348,6 +3348,9 @@ impl Store for Again {
     fn list(&self, prefix: &str) -> Result<Vec<String>, Refusal> {
         self.answered(|| self.store.list(prefix))
     }
+    fn listed(&self, prefix: &str) -> Result<Vec<(String, Tag)>, Refusal> {
+        self.answered(|| self.store.listed(prefix))
+    }
     fn put(&self, key: &str, bytes: &[u8], when: When) -> Result<String, Refusal> {
         // Listed as pending before the store holds it, until its copy is placed (#5485).
         let write = if history_public_key(key) {
@@ -4009,6 +4012,14 @@ fn archive_parts(
             std::io::stdout(),
             "archive: the public history resumes at part {}, from the archive's closed objects",
             feed.cut
+        );
+    }
+    if a.shelf.found > 0 {
+        let _ = writeln!(
+            std::io::stdout(),
+            "archive: {} minutes of the public history made again are in the store as made, {} were sent",
+            a.shelf.found,
+            a.shelf.writes.bundles
         );
     }
     // How far its closed objects reach, for the log's compactor (#3837).
