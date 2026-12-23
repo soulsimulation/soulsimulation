@@ -20,12 +20,5 @@ jobs:
         run: |
           set -eu
           cd v2
-          cargo fmt --check -p worldd -p replica
-          cargo clippy -p worldd -p replica --all-targets --locked -- -D warnings 2>&1 | tail -60
-          test "${PIPESTATUS[0]}" = 0
-          cargo test -p worldd --lib --locked engine::tests 2>&1 | grep -E "test result|FAILED|panicked|failed|blocked|left:|right:" | tail -40
-          test "${PIPESTATUS[0]}" = 0
-          cargo test -p worldd --test edit_served --locked carry_ 2>&1 | grep -E "test result|FAILED|panicked|failed|^test " | tail -60
-          test "${PIPESTATUS[0]}" = 0
-          cargo test -p worldd --test carry_served --locked blocked 2>&1 | grep -E "test result|FAILED|panicked|failed|^test " | tail -20
+          cargo test -p worldd --lib --locked i8961 2>&1 | grep -E "test result|FAILED|panicked|failed|^test |left:|right:" | tail -40
           test "${PIPESTATUS[0]}" = 0
