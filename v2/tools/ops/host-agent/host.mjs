@@ -288,7 +288,11 @@ export function verbs(config, { now = Date.now, clock = () => performance.now(),
       const path = (p) => typeof p === 'string' && /^\/s\/w\/[A-Za-z0-9._/-]{1,300}\/$/.test(p) && !p.includes('..');
       if (typeof name !== 'string' || !SLUG.test(name) || !Number.isInteger(port) || port < 1 || port > 65535 || !path(stream) || !path(history)) refuse('host-body-invalid');
       if (!list || typeof machine !== 'string' || !Object.hasOwn(list.machines, machine) || machine === list.here) refuse('host-machine-unlisted');
-      await updateWorldRoute(config.worldRoutes, name, { canonical: true, machine, gateway: `http://${list.machines[machine].address}:${port}`, stream, history }, { machines: list });
+      // as place-created-world.mjs: with other worlds here there was a table, so a lost one is mended, never begun anew
+      const authority = JSON.parse(await data(join(config.placement, 'authority.json')).catch((error) => { if (error.code === 'ENOENT') return '{}'; throw error; }));
+      const begin = Object.keys(authority.worlds ?? {}).every(other => other === name);
+      await updateWorldRoute(config.worldRoutes, name, { canonical: true, machine, gateway: `http://${list.machines[machine].address}:${port}`, stream, history }, { machines: list, begin })
+        .catch((error) => { if (error.message === 'world-routes-missing') refuse(error.message, 500); throw error; });
       return { name, machine, written: true };
     },
     async facts() {
