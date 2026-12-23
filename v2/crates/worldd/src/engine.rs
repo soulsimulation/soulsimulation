@@ -7899,7 +7899,7 @@ impl Engine {
             // where it is held, on the ground and out of the crew, unsupported.
             if last && let Some(mut carry) = self.carries.remove(&activity) {
                 self.kept.remove(&activity);
-                let rule = match self.no_ground.contains(&activity) {
+                let rule = match self.without_ground(activity) {
                     true => lowering::NoRest::Nowhere.rule(),
                     false => lowering::NoRest::Unjudged.rule(),
                 };

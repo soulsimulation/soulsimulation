@@ -599,8 +599,9 @@ impl Engine {
             if !self.judges {
                 return Owed::No;
             }
-            // Every place near has been judged and refused.
-            if self.no_ground.contains(&activity) {
+            // Every place near has been judged and refused. One who leaves the world waits for no look between the rings
+            // (#9719): once those have none it goes; whoever stays holds on until the last look.
+            if self.no_ground.contains(&activity) || retiring.is_some() && self.looks_on(activity) {
                 return nowhere;
             }
             // Straight down where nobody refused it, else the places beside are still being judged.
@@ -985,6 +986,45 @@ mod tests {
             assert_eq!(owed, if turn { Owed::Soon } else { Owed::Nowhere });
             assert!(e.kept == kept, "nor is it put among those judged");
         }
+    }
+
+    /// #9719: once the rings have no place for its load, one who leaves the world waits for no look between them; one
+    /// whose body stays holds on until the last of them. While the rings are still being judged, both wait.
+    #[test]
+    fn i9719_one_who_leaves_the_world_waits_for_no_look_between_the_rings() {
+        let (e, mut tree, mut c, act) = fixture(None, 400_000);
+        let mut e = e.with_judges(true);
+        let key = act.target.unwrap();
+        let all = e.activities.everyone(key).unwrap().to_vec();
+        let mut b = crate::bodies::Bodies::new(town(&e, &tree, &act), 50_000).unwrap();
+        e.activities.next = tree.next();
+        e.gone_one(&mut tree, &mut c, all[0].soul, 5_000_000, 6_000_000);
+        assert_eq!(e.activities.everyone(key).unwrap().len(), 1);
+        assert!(e.kept.contains_key(&key) && !e.carries[&key].lowering());
+        b.runner.controller = c;
+        // Straight down was refused, so only a place beside can take it.
+        e.refused.insert(key);
+        let live = replica::apply::Replica::restored(e.header.clone(), tree, 0);
+        let (body, c) = (all[1].body, &b.runner.controller);
+        let asked = |e: &mut Engine, leaves: bool| {
+            let retiring = leaves.then_some(Retirement {
+                body,
+                live: &live,
+                bodies: &b,
+                unmapped: 0,
+            });
+            e.landing_owed(c, live.tree(), key, body, retiring, 6_050_000)
+        };
+        assert_eq!([true, false].map(|l| asked(&mut e, l)), [Owed::Soon; 2]);
+        for looked in [0, SHIFTS - 1] {
+            e.between.insert(key, looked);
+            let said = [true, false].map(|l| asked(&mut e, l));
+            assert_eq!(said, [Owed::No, Owed::Soon], "after {looked} looks");
+        }
+        e.between.insert(key, SHIFTS);
+        e.no_ground.insert(key);
+        let said = [true, false].map(|l| asked(&mut e, l));
+        assert_eq!(said, [Owed::No, Owed::Nowhere]);
     }
 
     #[test]
