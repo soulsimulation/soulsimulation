@@ -631,8 +631,10 @@ impl Store {
         let mut record = Vec::with_capacity(FRAME + body.len());
         frame(&mut record, &body);
         // From its second byte on: a head may begin in the record's own ids. Every head there ends in the words, in an
-        // id whose last byte is 0, so no text without a 0 byte is refused.
-        if (1..record.len()).any(|at| headed(&record, TEXT, at).is_some()) {
+        // id whose last byte is 0, so no text without a 0 byte is refused. An upload's record holds no byte of anyone's
+        // choice, and its size could read as the end of such an id.
+        let head = |at| headed(&record, TEXT, at).is_some();
+        if kind == KIND_TEXT && (1..record.len()).any(head) {
             return refuse("text-holds-a-record", "words with a record's head in them");
         }
         let n = {

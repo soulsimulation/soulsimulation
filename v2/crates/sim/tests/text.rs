@@ -10,7 +10,7 @@ use replica::effects::{Header, Part, State, fixture_bytes};
 use replica::ids::{Hash, Id, Minter, Purpose, Scope};
 use replica::views::{Key, ORDER, Output, build, entry_part};
 use replica::world_model::Audience;
-use sim::log::{FileStore, Log, Mem};
+use sim::log::{FileStore, Log, Mem, crc32c};
 use sim::text::{Grade, Store};
 
 const HEADER: &str = include_str!("../../replica/fixtures/audience/header.diag");
@@ -591,4 +591,28 @@ fn an_erased_record_with_a_damaged_length_takes_no_other_with_it() {
         assert_eq!(name(opened).err(), Some("text-corrupt"), "to record {end}");
         assert!(bytes(&text) == bad, "nothing is wiped or cut");
     }
+}
+
+/// Only words are looked at for the head of a record: an upload's record is the store's own bytes alone, and by chance
+/// its checksum and its size read as one. This upload's do.
+#[test]
+fn an_upload_is_taken_whatever_its_record_reads_as() {
+    let (scope, author, bytes) = (Scope([1; 16]), id(0xdd, 1), [7u8; 300]);
+    let reads_as_a_head = |counter: &u64| {
+        let mut body = vec![2];
+        body.extend_from_slice(&scope.0);
+        body.extend_from_slice(&counter.to_le_bytes());
+        body.extend_from_slice(&[0; 25]);
+        body.extend_from_slice(&author.scope().0);
+        body.extend_from_slice(&author.counter().to_le_bytes());
+        body.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+        let len = (body.len() as u32).to_le_bytes();
+        let crc = crc32c(crc32c(0, &len), &body);
+        (74..1 << 20).contains(&crc)
+    };
+    let counter = (0..1 << 20).find(reads_as_a_head).expect("one in 4,096");
+    let minter = Minter::at(scope, counter);
+    let store = Store::open_dir(&dir("upload-head"), minter).expect("opens");
+    let taken = store.upload(&bytes, Audience::Everyone, author);
+    assert_eq!(name(taken), Ok(Id::new(scope, counter).expect("an id")));
 }
