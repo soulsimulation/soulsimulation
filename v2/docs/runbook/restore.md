@@ -194,7 +194,7 @@ shipped version.
 
 `.github/workflows/restore-drill.yml`, once a night and by hand (`gh workflow run restore-drill.yml`), on a hosted
 runner: the same for a placed world, for each template a person can make a world from (`empty`, `pond-village`,
-`mars-camp`, `eden-2026`). Folders stand for the store and the bucket, and no machine is touched. The worlds are made by
+`mars-camp`, `eden-2026`), a job for each. Folders stand for the store and the bucket, and no machine is touched. The worlds are made by
 releases as they were published, built from their tags: 0.196, which shipped no support, and the newest. A Soul walks in
 each world and the machine is lost:
 
@@ -203,7 +203,8 @@ each world and the machine is lost:
 - **C:** made at the release and never started on main, so its support is not in the bucket. The restore refuses, says
   why and leaves nothing. It comes back with the template its release published, and after `ops support-ship`.
 
-Each time its `facts.json`, `world.json` and support are the lost ones byte for byte, each record of its log is the lost
+Each time its `facts.json`, `world.json` and support are the lost ones byte for byte (for one made again from its
+template, `world.kinds` and `facts.courses` only once it has started: each start writes them), each record of its log is the lost
 one up to past the last walk and gives the same state, it starts, and the Soul walks the same way again. A red night means
 that one of these worlds would not come back today. The steps are in `v2/tools/ops/restore-after-release.test.mjs`, under
 "The drill". It says nothing of a real bucket's speed, nor of a world as large and as old as the living Eden.

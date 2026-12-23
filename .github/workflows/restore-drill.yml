@@ -3,7 +3,8 @@
 # moves it, walked in and lost; it is rebuilt from folders that stand for the store and the bucket, compared with the lost
 # one, started and walked in again. What is done and compared: the drill in v2/tools/ops/restore-after-release.test.mjs.
 # It touches no world, machine or bucket, and needs no secret. Never on a pull request: it builds three releases.
-#   gh workflow run restore-drill.yml --ref main -f templates='empty pond-village'
+# One job for each template: all four in one take longer than anybody waits for, and one that fails hides no other.
+#   gh workflow run restore-drill.yml --ref main -f templates='["empty", "pond-village"]'
 name: restore-drill
 on:
   schedule:
@@ -11,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       templates:
-        description: The templates, by name (default all four)
+        description: The templates, a JSON list of names (default all four)
         required: false
       releases:
         description: The releases the worlds are made at (default 0.196, which shipped no support, and the newest)
@@ -21,13 +22,18 @@ permissions:
 concurrency: { group: restore-drill, cancel-in-progress: false }
 jobs:
   drill:
+    name: drill ${{ matrix.template }}
+    strategy:
+      fail-fast: false
+      matrix:
+        template: ${{ fromJSON(inputs.templates || '["empty", "pond-village", "mars-camp", "eden-2026"]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
       BRAIN_MODE: fake
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      TEMPLATES: ${{ inputs.templates || 'empty pond-village mars-camp eden-2026' }}
+      DRILL_TEMPLATE: ${{ matrix.template }}
       RELEASES: ${{ inputs.releases }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -65,4 +71,4 @@ jobs:
           cargo test -p worldd --test first_walk --locked --quiet --no-run
           echo "CARGO_TARGET_DIR=$CARGO_TARGET_DIR" >> "$GITHUB_ENV"
       - name: The drill
-        run: DRILL=$TEMPLATES node --test --test-reporter spec --test-name-pattern '^drill:' v2/tools/ops/restore-after-release.test.mjs
+        run: DRILL=$DRILL_TEMPLATE node --test --test-reporter spec --test-name-pattern '^drill:' v2/tools/ops/restore-after-release.test.mjs
