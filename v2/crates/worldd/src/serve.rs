@@ -8469,6 +8469,34 @@ mod tests {
         }
     }
 
+    /// #9833: a public file that is there with other bytes is written over only by the process that holds the claim.
+    #[test]
+    fn i9833_a_public_file_is_written_over_only_with_the_claim() {
+        let dir = std::env::temp_dir().join(format!("archiver-over-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let s = directoryd::directory::stand_in::StandIn::start(1000).unwrap();
+        let again = |name: &str, ours: directoryd::backup::May| {
+            Again::new(Staged::store(&s, "w"), dir.join(name), Vec::new()).claimed(ours)
+        };
+        let key = "history/everyone/counts/year/56";
+        let holds = again("holds", Box::new(|| Ok(())));
+        holds.put(key, b"one", When::Absent).unwrap();
+        holds.put(key, b"two", When::Absent).unwrap();
+        let ours = || {
+            Err(Refusal {
+                name: worldd::backup_claim::TAKEN,
+                detail: "staged".into(),
+            })
+        };
+        let lost = again("lost", Box::new(ours));
+        let refused = lost.put(key, b"three", When::Absent).unwrap_err();
+        assert_eq!(refused.name, "claim-taken");
+        let there = holds.get(key).unwrap().unwrap().bytes;
+        assert_eq!(there, b"two", "only the one that holds the claim");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// #9833: a store that does not say whose the claim is stops neither the world nor the archiver: nothing is written
     /// into the private archive meanwhile, the same call is tried again, and once the store says so it holds everything.
     #[test]
