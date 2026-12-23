@@ -523,7 +523,10 @@ mod tests {
         };
         let kept = |node: Id, field: u64| node == id(1) && field == 30;
         let e = arrive(vec![set(30), set(31), rows(30), rows(31)]);
-        assert_eq!(entry_unkept(&e, &kept), Some(arrive(vec![set(31), rows(31)])));
+        assert_eq!(
+            entry_unkept(&e, &kept),
+            Some(arrive(vec![set(31), rows(31)]))
+        );
         let mut seen = Vec::new();
         entry_writes(&e, &mut |n, f| seen.push((n, f)));
         assert_eq!(seen.len(), 4, "each is asked about");

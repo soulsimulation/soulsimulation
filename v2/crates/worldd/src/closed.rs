@@ -137,7 +137,9 @@ pub struct Closed {
 fn kept_to(kind: &str, audience: Option<&Json>) -> Option<Rule> {
     // Only a written rule keeps: a field with no audience written is told to everyone, as it always was.
     let a = audience?;
-    Some(match a.get("rule").and_then(Json::str) {
+    // A rule written as its name alone is read as the rule of that name.
+    let rule = a.str().or_else(|| a.get("rule").and_then(Json::str));
+    Some(match rule {
         Some("everyone") => return None,
         Some("owner") => Rule::Owner,
         Some("linked") => match a.get("link").and_then(Json::str) {
@@ -160,7 +162,7 @@ type Kept = BTreeMap<String, BTreeMap<u64, Rule>>;
 /// revision may.
 fn learn(
     kept: &mut Kept,
-    mut names: Option<&mut BTreeSet<String>>,
+    names: Option<&mut BTreeSet<String>>,
     kind: &str,
     fields: &BTreeMap<u64, Value>,
 ) {
@@ -182,7 +184,7 @@ fn learn(
     };
     let Some(d) = d else { return };
     let name = plain(&d.full);
-    if let Some(names) = names.as_deref_mut() {
+    if let Some(names) = names {
         names.insert(name.to_owned());
     }
     let new = kept_fields(name, &d.entry);
@@ -2477,13 +2479,18 @@ mod tests {
                 "kept": {"n": 30, "audience": {"rule": "owner"}},
                 "open": {"n": 31, "audience": {"rule": "everyone"}},
                 "odd": {"n": 32, "audience": {"rule": "friends"}},
-                "inside": {"n": 33, "audience": {"rule": "everyone"}}},
+                "inside": {"n": 33, "audience": {"rule": "everyone"}},
+                "named": {"n": 34, "audience": "everyone"},
+                "unwritten": {"n": 35}},
               "closed": {"audience": {"rule": "everyone"}, "fields": ["inside"]}}"#,
         )
         .unwrap();
         let closed = Closed::of(&[("souls:key".to_owned(), entry_json)]);
         assert!(closed.is_empty(), "no closed container in this world");
         assert!(!closed.keeps_none());
+        // Only a written rule keeps, and `everyone` by its name alone is everyone's.
+        let table = closed.kept_of("souls:key").unwrap();
+        assert_eq!(table.keys().copied().collect::<Vec<_>>(), vec![30, 32]);
         let zone = h.zone;
         let create = |node, kind: &str, fields: &[(u64, u64)]| Change::Create {
             node,
@@ -2595,8 +2602,8 @@ mod tests {
     }
 
     #[test]
-    /// A kind a creator defines in the world: a field with no audience written is told to everyone, as before; once
-    /// a revision of the kind writes a rule, the field is kept, for a thing made before that revision too.
+    /// A kind a creator defines in the world: a field that is everyone's is told to everyone; once a revision of the
+    /// kind keeps it, the field is kept, for a thing made before that revision too.
     fn a_creators_kind_keeps_what_a_written_rule_says_for_things_made_before_it_too() {
         use replica::kinds::defined;
         let h = header();
@@ -2607,11 +2614,12 @@ mod tests {
             let coins = format!(
                 r#""coins":{{"n":28,"type":"int","unit":"count","default":0,"min":0,"max":99{audience}}}"#
             );
-            let head = r#"{"format":"souls-entry/1","kind":"garden:purse","owner":"thing","state":{"#;
+            let head =
+                r#"{"format":"souls-entry/1","kind":"garden:purse","owner":"thing","state":{"#;
             let tail = r#"},"geometry":{"bounds_mm":[200,200,200]},"text":{"name":"purse"}}"#;
             format!("{head}{coins}{tail}")
         };
-        let unwritten = record("");
+        let unwritten = record(r#","audience":{"rule":"everyone"}"#);
         let owners = record(r#","audience":{"rule":"owner"}"#);
         let define = |node, record: &str| Change::Create {
             node,
@@ -2620,7 +2628,9 @@ mod tests {
             audience: Audience::Everyone,
             fields: [(defined::ENTRY, Value::Bytes(record.as_bytes().to_vec()))].into(),
         };
-        let full = defined::read(unwritten.as_bytes(), &|_| false).unwrap().full;
+        let full = defined::read(unwritten.as_bytes(), &|_| false)
+            .unwrap()
+            .full;
         let make = Change::Create {
             node: thing,
             kind: Name::new(&full).unwrap(),
@@ -2646,7 +2656,7 @@ mod tests {
         let mut inside = Inside::new(&Closed::default());
         inside.apply_about(&defined_first);
         inside.apply_about(&made);
-        assert!(!inside.writes_kept(&set), "no rule written: everyone's");
+        assert!(!inside.writes_kept(&set), "everyone's");
         assert_eq!(inside.told_kept(&made, None), Some(made.clone()));
         inside.apply_about(&revised);
         assert!(inside.writes_kept(&set), "a rule written since");
@@ -2654,8 +2664,12 @@ mod tests {
         // The sync copies' table.
         let mut closed = Closed::default();
         learn_entry(&mut closed.kept, None, &defined_first);
-        assert!(closed.keeps_none(), "no rule written: everyone's");
+        assert!(closed.keeps_none(), "everyone's");
         learn_entry(&mut closed.kept, None, &revised);
-        assert!(closed.kept_of("garden:purse").is_some_and(|f| f.contains_key(&28)));
+        assert!(
+            closed
+                .kept_of("garden:purse")
+                .is_some_and(|f| f.contains_key(&28))
+        );
     }
 }
