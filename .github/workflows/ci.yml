@@ -8,26 +8,32 @@ defaults:
 jobs:
   seats:
     if: github.ref == 'refs/heads/trial/9767-seats'
-    name: seats
+    name: seats ${{ matrix.leg }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [quick, worldd-edit-0, worldd-edit-1]
     env:
       BRAIN_MODE: fake
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { path: engine, ref: 422c182b727750c5e18f264d551dc8beebf51be1, fetch-depth: 50, persist-credentials: false }
-      - name: The seats, with the change and without it
+        with: { path: engine, ref: aee0a32bf72cc7237dd322a9b3d3b8e57659cd0d, fetch-depth: 50, persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22 }
+      - name: The two served tests this change is about
+        if: matrix.leg == 'quick'
         working-directory: engine/v2
         run: |
           channel=$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)
-          rustup toolchain install "$channel" --profile minimal --component clippy --no-self-update
-          out() { grep -E '^test .*(FAILED|i9767|e14b|i8745)|^test result|^error|panicked|^I9767|^  *(left|right):' | cut -c1-260 || true; }
-          echo "THE CODE: with the change"
-          cargo test --locked -p worldd --lib -- i9767 2>&1 | out
-          cargo test --locked -p worldd --test acts -- --nocapture i9767 e14b attend i8745 named_args 2>&1 | out
-          echo "THE CODE: main's, with the change's served tests"
-          git checkout -q 81d6732ace411226151c3a50239ec0fe8c3888ee -- crates/worldd/src
-          git diff --cached --stat
-          { cargo test --locked -p worldd --test acts -- --nocapture i9767 2>&1 | out; } && { echo "it passes without the change"; exit 1; } || true
-          git reset -q --hard HEAD
-          cargo clippy --locked -p worldd --all-targets -- -D warnings 2>&1 | tail -3
+          rustup toolchain install "$channel" --profile minimal --component clippy,rustfmt --no-self-update
+          cargo test --locked -p worldd --lib -- i9767 2>&1 | tail -4
+          cargo test --locked -p worldd --test acts -- i9767 e14b 2>&1 | tail -12
+      - name: The leg, as the repository's own script runs it
+        working-directory: engine
+        env:
+          V2_QUICK_BASE: 81d6732ace411226151c3a50239ec0fe8c3888ee
+        run: bash v2/tools/ci.sh ${{ matrix.leg }} 2>&1 | grep -v 'Compiling\|Checking\|Download\| \.\.\. ok$' | tail -80
