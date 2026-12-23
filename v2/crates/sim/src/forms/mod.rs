@@ -2686,8 +2686,21 @@ impl Forms {
             _ => None,
         };
         if let Some((other, walks)) = other {
+            let left =
+                || time_left(w, other).map_or_else(String::new, |s| format!(", about {s} s more"));
             return Err(match walks {
                 false => reserved(node, (other.body, None)),
+                // (once that one is there the link is full, so asking then is no use)
+                true if links_only => Refusal {
+                    name: "thing-reserved",
+                    detail: format!(
+                        "the last place at {} is kept for {}, on its way to it{}; next: ask again only if it turns \
+                         back, or choose something else",
+                        show(node),
+                        show(other.body),
+                        left()
+                    ),
+                },
                 true => Refusal {
                     name: "thing-reserved",
                     detail: format!(
@@ -2695,8 +2708,7 @@ impl Forms {
                          again once it is there",
                         show(node),
                         show(other.body),
-                        time_left(w, other)
-                            .map_or_else(String::new, |s| format!(", about {s} s more"))
+                        left()
                     ),
                 },
             });

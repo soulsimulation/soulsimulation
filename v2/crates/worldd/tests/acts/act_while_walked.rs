@@ -535,8 +535,12 @@ fn no_room(g: &mut Game, k: usize, by: usize) {
     println!("#9214 the last place, {k}: {why}");
     assert!(why.starts_with("thing-reserved: "), "{why}");
     let walker = replica::world_model::show(member(by));
-    let who = format!("is held by {walker}, on its way to it, about ");
+    let who = format!("is kept for {walker}, on its way to it, about ");
     assert!(why.contains(&who), "names {walker}: {why}");
+    assert!(
+        why.ends_with("; next: ask again only if it turns back, or choose something else"),
+        "{why}"
+    );
 }
 
 /// The band takes ten seated players. While Pip walks 40 m to be one, Wren, seated elsewhere, asks seven times and gets
