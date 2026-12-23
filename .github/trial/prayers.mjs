@@ -62,11 +62,11 @@ try {
     await sec.locator('[data-prayers-more]').click();
     must(await until(async () => (await rows()).length === 30), 'More prayers: the other thirty', (await rows()).length); must(await inView('.gm-prayers .gm-h'), 'and their top is in sight'); await shot('3-more');
     await sec.locator('[data-prayers-newest]').click(); must(await until(async () => (await rows()).length === 100), 'back to the newest');
-    await p.setViewportSize({ width: 390, height: 844 }); await sleep(1500); await sec.scrollIntoViewIfNeeded().catch(() => {}); await shot('4-phone'); await p.setViewportSize({ width: 1280, height: 860 });
+    await p.setViewportSize({ width: 390, height: 844 }); await sleep(1500); await sec.evaluate((e) => e.scrollIntoView({ block: 'start' })).catch(() => {}); await shot('4-phone'); await p.setViewportSize({ width: 1280, height: 860 });
     // the directory this run started stands still: the list cannot be read
     const pid = execFileSync('pgrep', ['-f', `directoryd --listen ${new URL(stack.world.directory).host}`], { encoding: 'utf8' }).trim().split('\n')[0];
     process.kill(Number(pid), 'SIGSTOP');
-    try { must(await until(async () => await sec.locator('[data-prayers-unread]').count() === 1, 60_000), 'a list that cannot be read is said', await sec.locator('[data-prayers-unread]').innerText().catch(() => null)); await sec.scrollIntoViewIfNeeded().catch(() => {}); await shot('5-unread'); }
+    try { must(await until(async () => await sec.locator('[data-prayers-unread]').count() === 1, 60_000), 'a list that cannot be read is said', await sec.locator('[data-prayers-unread]').innerText().catch(() => null)); await sec.evaluate((e) => e.scrollIntoView({ block: 'start' })).catch(() => {}); await shot('5-unread'); }
     finally { process.kill(Number(pid), 'SIGCONT'); }
     must(await until(async () => await sec.locator('[data-prayers-unread]').count() === 0, 60_000), 'and gone when it can be read again');
   }

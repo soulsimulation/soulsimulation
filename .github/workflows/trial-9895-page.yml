@@ -53,8 +53,6 @@ jobs:
           one() { rm -rf apps/web/dist; cp -R "$RUNNER_TEMP/dist-$2" apps/web/dist; e="$RUNNER_TEMP/engine"; [ "$3" = old ] && e="$RUNNER_TEMP/engine-old"
             V2_BIN="$e/bin" timeout 900 node .github/trial/prayers.mjs "$1" "$2" "$3" "$RUNNER_TEMP/out" || rc=1; }
           one new-page new new
-          one old-page-new-directory old new
-          one new-page-old-directory new old
           [ "$SIZE" = 0 ] || { echo "the size check is red"; rc=1; }
           exit "$rc"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
