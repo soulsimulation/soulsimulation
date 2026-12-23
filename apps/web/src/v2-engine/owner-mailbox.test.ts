@@ -301,6 +301,23 @@ test('#9885: after a reload the message is still on the card, with the read, the
   } finally { tab(); }
 });
 
+test('#9885: a reload does not forget that the agent had read it, and a read told again leaves an answered one alone', async () => {
+  tab();
+  const first = await dropping();
+  await first.mb.send('walk to the library'); first.say({ mail: { id: 'm1', state: 'read' } });
+  const readAt = (await first.mb.read()).latest?.readAt;
+  const again = await dropping();
+  let inbox = await again.mb.read();
+  assert.equal(inbox.latest?.state, 'delivered'); assert.equal(inbox.latest?.readAt, readAt); assert.equal(inbox.latest?.missed, true, 'whether it answered since is not known');
+  again.say(CLOSE);
+  const third = await dropping();
+  third.say(READ);
+  assert.equal((await third.mb.read()).latest, null, 'answered, and the answer not told yet');
+  third.say(CLOSE);
+  inbox = await third.mb.read();
+  assert.equal(inbox.latest?.state, 'acknowledged'); assert.equal(inbox.latest?.reply, 'I am at the library.');
+});
+
 test('#9885: what a tab keeps of the messages goes with its time, and is no other Soul\'s', async () => {
   const kept = tab();
   try {
@@ -313,6 +330,7 @@ test('#9885: what a tab keeps of the messages goes with its time, and is no othe
     const value = JSON.parse(kept.get(key)!);
     kept.set(key, JSON.stringify({ ...value, who: 'somebody else' }));
     assert.equal((await (await dropping()).mb.read()).latest, null, 'another account in this tab');
+    assert.equal(kept.size, 0, 'and its words leave the tab');
     value.sent[0].at -= 31 * 60_000;
     kept.set(key, JSON.stringify(value));
     assert.equal((await (await dropping()).mb.read()).latest, null, 'too long ago');

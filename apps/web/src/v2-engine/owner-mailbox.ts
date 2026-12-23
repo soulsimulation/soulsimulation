@@ -217,7 +217,7 @@ export const UNAVAILABLE_SEND = 'The world is unavailable right now. Your messag
 export const AGENT_GONE_MS = 8000;
 
 /** #9885: how long a tab keeps the messages it sent, for a reload: 15 min open, and as long after its answer (the gateway
- *  keeps that so long). Their words, ids and times alone; what became of them the gateway tells. */
+ *  keeps that so long). Their words, ids and times (sent, read) alone; what else became of them the gateway tells. */
 const SENT_MS = 2 * KEPT_MS;
 
 /** One Soul's box on the gateway mailbox. */
@@ -259,7 +259,7 @@ export class V2OwnerMailbox {
   private keepsAt(): string { return `sim.sent.${this.grant}`; }
   private written = '';
   private keep(): void {
-    const sent = this.box!.messages.flatMap((m) => { const at = this.sentAt.get(m); return m.id && at && Date.now() - at < SENT_MS ? [{ id: m.id, words: m.words, at, ended: !WAITING.has(m.state) }] : []; }).slice(-16);
+    const sent = this.box!.messages.flatMap((m) => { const at = this.sentAt.get(m); return m.id && at && Date.now() - at < SENT_MS ? [{ id: m.id, words: m.words, at, read: m.readAt, ended: !WAITING.has(m.state) }] : []; }).slice(-16);
     const v = JSON.stringify({ who: identityOf(pageSession()), sent });
     if (v === this.written || (!sent.length && !this.written)) return;
     this.written = v;
@@ -268,9 +268,9 @@ export class V2OwnerMailbox {
   private recall(): void {
     try {
       const v = JSON.parse(tabStore()?.getItem(this.keepsAt()) ?? 'null');
-      if (v?.who !== identityOf(pageSession())) return;
-      for (const { id, words, at, ended } of v.sent) if (Date.now() - at < SENT_MS) {
-        const m: BoxMessage = { words, id, state: ended ? 'done' : 'waiting', act: null, outcome: null, missed: true };
+      if (v?.who !== identityOf(pageSession())) return tabStore()?.removeItem(this.keepsAt());
+      for (const { id, words, at, read, ended } of v.sent) if (Date.now() - at < SENT_MS) {
+        const m: BoxMessage = { words, id, state: ended ? 'done' : read ? 'thinking' : 'waiting', act: null, outcome: null, readAt: read, missed: true };
         this.box!.messages.push(m); this.sentAt.set(m, at);
       }
     } catch { /* none kept */ }
