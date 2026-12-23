@@ -20,6 +20,26 @@
       }
     }
   },
+  "links": {
+    "looker": {
+      "n": 1,
+      "from": "body",
+      "most": 40,
+      "within_mm": 3000,
+      "audience": {
+        "rule": "everyone"
+      }
+    },
+    "keeper": {
+      "n": 2,
+      "from": "body",
+      "most": 1,
+      "within_mm": 1000000000,
+      "audience": {
+        "rule": "everyone"
+      }
+    }
+  },
   "points": {
     "stand": {
       "role": "stand",
@@ -45,6 +65,15 @@
         330,
         265
       ]
+    },
+    "reach_in": {
+      "role": "stand",
+      "at_mm": [
+        0,
+        0,
+        570
+      ],
+      "yaw_mdeg": 180000
     }
   },
   "slots": {
@@ -61,7 +90,8 @@
         500,
         400,
         400
-      ]
+      ],
+      "stand": "reach_in"
     }
   },
   "geometry": {
@@ -79,12 +109,14 @@
         {
           "need": "state",
           "field": "open",
-          "is": false
+          "is": false,
+          "says": "lid_is_open"
         },
         {
           "need": "state",
           "field": "locked",
-          "is": false
+          "is": false,
+          "says": "is_locked"
         }
       ],
       "steps": [
@@ -104,6 +136,12 @@
           "field": "open",
           "to": true,
           "event": "opened"
+        },
+        {
+          "change": "link",
+          "link": "looker",
+          "from": "actor",
+          "event": "looked_inside"
         }
       ]
     },
@@ -134,6 +172,12 @@
           "field": "open",
           "to": false,
           "event": "shut"
+        },
+        {
+          "change": "unlink",
+          "link": "looker",
+          "from": "all",
+          "event": "out_of_sight"
         }
       ]
     },
@@ -149,7 +193,8 @@
         {
           "need": "state",
           "field": "open",
-          "is": false
+          "is": false,
+          "says": "shut_it_first"
         }
       ],
       "steps": [
@@ -169,6 +214,12 @@
           "field": "locked",
           "to": true,
           "event": "locked"
+        },
+        {
+          "change": "link",
+          "link": "keeper",
+          "from": "actor",
+          "event": "kept"
         }
       ]
     },
@@ -180,6 +231,53 @@
           "need": "state",
           "field": "locked",
           "is": true
+        },
+        {
+          "need": "linked",
+          "link": "keeper",
+          "end": "actor",
+          "says": "not_your_lock"
+        }
+      ],
+      "steps": [
+        {
+          "step": "walk_to",
+          "point": "stand"
+        },
+        {
+          "step": "move",
+          "move": "press",
+          "at": "lock"
+        }
+      ],
+      "effects": [
+        {
+          "change": "set",
+          "field": "locked",
+          "to": false,
+          "event": "unlocked"
+        },
+        {
+          "change": "unlink",
+          "link": "keeper",
+          "from": "actor",
+          "event": "lock_given_up"
+        }
+      ]
+    },
+    "unlock_unkept": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "locked",
+          "is": true
+        },
+        {
+          "need": "unlinked",
+          "link": "keeper",
+          "says": "has_a_keeper"
         }
       ],
       "steps": [
@@ -201,11 +299,166 @@
           "event": "unlocked"
         }
       ]
+    },
+    "look_in": {
+      "who": "anyone",
+      "starts": "act",
+      "needs": [
+        {
+          "need": "state",
+          "field": "locked",
+          "is": false,
+          "says": "is_locked"
+        },
+        {
+          "need": "state",
+          "field": "open",
+          "is": true,
+          "says": "lid_is_shut"
+        },
+        {
+          "need": "unlinked",
+          "link": "looker",
+          "end": "actor",
+          "says": "you_see_inside"
+        }
+      ],
+      "steps": [
+        {
+          "step": "walk_to",
+          "point": "reach_in"
+        }
+      ],
+      "effects": [
+        {
+          "change": "link",
+          "link": "looker",
+          "from": "actor",
+          "event": "looked_inside"
+        }
+      ]
+    },
+    "put_in": {
+      "who": "anyone",
+      "starts": "act",
+      "takes": {
+        "thing": {
+          "type": "thing",
+          "select": {
+            "of": "things",
+            "in": "held",
+            "anchor": "me",
+            "order": "nearest",
+            "rank": 1
+          }
+        }
+      },
+      "needs": [
+        {
+          "need": "state",
+          "field": "locked",
+          "is": false,
+          "says": "is_locked"
+        },
+        {
+          "need": "state",
+          "field": "open",
+          "is": true,
+          "says": "lid_is_shut"
+        },
+        {
+          "need": "held_by_actor",
+          "thing": {
+            "arg": "thing"
+          }
+        },
+        {
+          "need": "slot_free",
+          "slot": "inside"
+        }
+      ],
+      "steps": [
+        {
+          "step": "walk_to",
+          "point": "reach_in"
+        },
+        {
+          "step": "put",
+          "slot": "inside"
+        }
+      ],
+      "effects": [
+        {
+          "change": "reparent",
+          "what": {
+            "arg": "thing"
+          },
+          "into": "inside",
+          "event": "put_inside"
+        }
+      ]
+    },
+    "take_out": {
+      "who": {
+        "link": "looker"
+      },
+      "starts": "act",
+      "takes": {
+        "thing": {
+          "type": "thing",
+          "select": {
+            "of": "things",
+            "in": "this",
+            "anchor": "me",
+            "order": "nearest",
+            "rank": 1
+          }
+        }
+      },
+      "needs": [
+        {
+          "need": "state",
+          "field": "locked",
+          "is": false,
+          "says": "is_locked"
+        },
+        {
+          "need": "state",
+          "field": "open",
+          "is": true,
+          "says": "lid_is_shut"
+        },
+        {
+          "need": "hand",
+          "free": true
+        }
+      ],
+      "steps": [
+        {
+          "step": "walk_to",
+          "point": "reach_in"
+        },
+        {
+          "step": "take",
+          "slot": "inside"
+        }
+      ],
+      "effects": [
+        {
+          "change": "reparent",
+          "what": {
+            "arg": "thing"
+          },
+          "into": "actor_hand",
+          "event": "taken_out"
+        }
+      ]
     }
   },
   "closed": {
     "audience": {
-      "rule": "owner"
+      "rule": "linked",
+      "link": "looker"
     },
     "fields": []
   },
@@ -233,13 +486,21 @@
     "shape": {"shapes":[{"kind":"box","at":[0,210,0],"size":[840,360,440],"round":0,"tint":"wood"},{"kind":"box","at":[0,380,0],"size":[820,20,420],"round":0,"tint":"inside"},{"kind":"box","at":[-300,210,0],"size":[50,430,515],"round":0,"tint":"iron"},{"kind":"box","at":[300,210,0],"size":[50,430,515],"round":0,"tint":"iron"},{"kind":"torus","at":[-465,300,0],"r":45,"r2":10,"segments":6,"tint":"iron","yaw":90000},{"kind":"torus","at":[465,300,0],"r":45,"r2":10,"segments":6,"tint":"iron","yaw":90000},{"kind":"box","at":[0,330,255],"size":[100,120,15],"round":0,"tint":"brass"},{"kind":"box","at":[0,480,0],"size":[860,60,460],"round":0,"tint":"wood","role":"lid","pivot":[0,420,-250]},{"kind":"box","at":[-300,500,0],"size":[50,140,535],"round":0,"tint":"iron","role":"lid","pivot":[0,420,-250]},{"kind":"box","at":[300,500,0],"size":[50,140,535],"round":0,"tint":"iron","role":"lid","pivot":[0,420,-250]},{"kind":"box","at":[0,440,265],"size":[80,60,15],"round":0,"tint":"brass","role":"lid","pivot":[0,420,-250]},{"kind":"box","at":[0,530,0],"size":[860,100,460],"round":40,"tint":"wood","role":"lid","pivot":[0,420,-250]}],"palette":{"wood":"#9a6b43","inside":"#5e3d27","iron":"#3b3d40","brass":"#b8913f"},"tags":["object","container"]}
   },
   "text": {
-    "card": "A wooden chest: open the lid to store things inside; lock it shut.",
+    "card": "A wooden chest: open it, put things in or take them out, shut it and lock it.",
     "storage": "storage",
     "trunk": "trunk",
     "coffer": "coffer",
-    "howto_store": "Unlock it if it is locked, open the lid, put things inside, close it and lock it.",
+    "howto_store": "Open the lid, put in what you hold, shut the lid. Lock it if you like: then only you, its keeper, unlock it. Once you leave the world, or your client is away for two minutes, it has no keeper and anybody may unlock it.",
     "lid": "lid",
-    "lock": "lock"
+    "lock": "lock",
+    "howto_fetch": "Open the lid, or look in when it is open already: you see what is inside until the lid is shut or you go more than 3 m away. Take a thing out with a hand free.",
+    "lid_is_open": "Its lid is open already: look_in shows what is inside.",
+    "shut_it_first": "Its lid is open: close it first.",
+    "is_locked": "It is locked. Its keeper unlocks it; with no keeper, anybody may.",
+    "lid_is_shut": "Its lid is shut: open it first.",
+    "not_your_lock": "Ask its keeper to unlock it.",
+    "has_a_keeper": "Ask its keeper to unlock it.",
+    "you_see_inside": "You see inside it already."
   },
   "card": {
     "text": "card",
@@ -264,16 +525,33 @@
       "text": "howto_store",
       "steps": [
         {
-          "form": "unlock"
+          "form": "open"
         },
         {
-          "form": "open"
+          "form": "put_in"
         },
         {
           "form": "close"
         },
         {
           "form": "lock"
+        }
+      ]
+    },
+    "fetch": {
+      "text": "howto_fetch",
+      "steps": [
+        {
+          "form": "unlock"
+        },
+        {
+          "form": "open"
+        },
+        {
+          "form": "look_in"
+        },
+        {
+          "form": "take_out"
         }
       ]
     }
