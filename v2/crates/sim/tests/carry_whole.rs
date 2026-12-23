@@ -769,35 +769,44 @@ fn low_box(tree: &Tree, ground: Id, x: i64, z: i64) -> Vec<[i64; 2]> {
         .collect()
 }
 
-/// A wide box is put before a porch's one free edge, nearer and further, and taken up: at some of those places it takes
-/// the porch's tread although nothing that holds the box meets the porch itself. Only the box the porch asked its
-/// neighbours about tells of it.
+/// A porch's one free edge is closed but for half a metre, and a small box is put before that, nearer and further, and
+/// taken up: at some of those places it takes the porch's last tread although it is out of reach of the porch itself.
+/// Only the box the porch asked its neighbours about tells of it.
 #[test]
 fn i9440_a_box_before_a_porch_is_seen_at_every_distance() {
     let mut im = town_with(0, &porch("x_alone", 150_000, 0));
     let mut w = world(&im);
-    held(&im.tree, w.ground, "a porch alone");
-    let free = low_box(&im.tree, w.ground, 150 * M, 0);
-    let (mut taken, mut unmet) = (0, 0);
-    for gap in (0..3_000).step_by(100) {
+    let put = |w: &mut World, tree: &mut Tree, at: [i64; 3], half: i64, high: i64| {
         let node = w.mint.mint().unwrap();
-        let mid = (1_000 + gap + 1_600) * 1_000;
-        let put = Change::Create {
+        let mut pose = w.pose_at([150 * M + at[0], at[1], at[2]], 0);
+        pose.support = Support::None;
+        let c = Change::Create {
             node,
             kind: w.kind.clone(),
-            pose: w.pose(150 * M, mid, 0),
+            pose,
             audience: Audience::Everyone,
-            fields: BTreeMap::from([(F_SOLIDS, a_box([0, 0], 1_600, 1_200))]),
+            fields: BTreeMap::from([(F_SOLIDS, a_box([0, 0], half, high))]),
         };
-        w.commit(&mut im.tree, put);
-        held(&im.tree, w.ground, &format!("a box {gap} mm before it"));
+        w.commit(tree, c);
+        node
+    };
+    for x in [-950_000, 950_000] {
+        put(&mut w, &mut im.tree, [x, 0, 1_700_000], 700, 1_200);
+    }
+    held(&im.tree, w.ground, "half a metre free");
+    let free = low_box(&im.tree, w.ground, 150 * M, 0);
+    let (mut taken, mut unmet) = (0, 0);
+    for gap in (0..1_500_000).step_by(50_000) {
+        let z = M + gap + 250_000;
+        let node = put(&mut w, &mut im.tree, [0, 600_000, z], 250, 100);
+        held(&im.tree, w.ground, &format!("a box {gap} um before it"));
         if low_box(&im.tree, w.ground, 150 * M, 0) != free {
             taken += 1;
-            // A square round it that holds it whatever way it is turned ends beyond the porch's edge.
-            unmet += usize::from(mid - 2_263_000 > M);
+            // How far a box of this size may reach from its middle, whatever way it is turned: under 1.08 m.
+            unmet += usize::from(z - 1_080_000 > M);
         }
         w.commit(&mut im.tree, Change::Remove { node });
-        held(&im.tree, w.ground, &format!("no box {gap} mm before it"));
+        held(&im.tree, w.ground, &format!("no box {gap} um before it"));
         assert_eq!(low_box(&im.tree, w.ground, 150 * M, 0), free);
     }
     assert!(taken >= 5 && unmet >= 2, "{taken} took it, {unmet} unmet");
