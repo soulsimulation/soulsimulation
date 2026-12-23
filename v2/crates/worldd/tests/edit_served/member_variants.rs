@@ -1527,7 +1527,10 @@ fn no_rest(
             "{got:?}"
         );
         assert!(got.detail.contains("still hold its part"), "{got:?}");
-        assert!(got.detail.contains("could not be put down in time ("), "{got:?}");
+        assert!(
+            got.detail.contains("could not be put down in time ("),
+            "{got:?}"
+        );
         assert!(
             waits >= 12,
             "{name}: told every 10 s, {waits} times in 120 s"
