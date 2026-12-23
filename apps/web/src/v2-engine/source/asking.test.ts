@@ -106,6 +106,9 @@ type Plan = {
   counts?: number[];
   /** How long any answer takes (50 ms), a pointer the edge must fetch again 100 ms more. */
   line?: number;
+  /** Ms more that the answer to a pointer read asked for at `t` takes, saying what it would have said without them;
+   *  Infinity: it never comes. */
+  slow?: (t: number) => number;
   /** How long a part's answer takes, by its number. */
   trip?: (n: number) => number;
   /** What happens to the page, at a world ms. */
@@ -169,6 +172,8 @@ async function watch(plan: Plan) {
     if (own && file === 'pointer') { looks.push(now); const trip = plan.origin ?? TRIP + 130; return void later(trip / 2, () => reply(trip / 2, 200, pointerAt(now))); }
     if (file === 'pointer') {
       pointers.push(now);
+      const more = plan.slow?.(now) ?? 0;
+      if (more) return more === Infinity ? undefined : void reply(TRIP + more, 200, pointerAt(now));
       if (plan.disagree && pointers.length % 2) return void reply(TRIP, 200, JSON.stringify({ ...JSON.parse(pointerAt(now)), quietUntil: null }));
       if (edge && edge.until > now + TRIP / 2) return void reply(TRIP, 200, edge.body);
       return void later(REFRESH / 2, () => { const body = pointerAt(now); edge = { body, until: now + REFRESH / 2 + KEPT }; reply(REFRESH / 2, 200, body); });
@@ -665,4 +670,37 @@ test('#8096 a world\'s first change of generation is on time too, though no poin
   whole(on, 150);
   assert.equal(on.looks.length, 1);
   assert.ok(Math.max(...gaps(on, SETTLED)) < EVEN);
+});
+
+/** Ms from each part's being there to the page's having it, for the parts written from `from` to `to`. */
+const waits = (r: Run, from: number, to = Infinity) => r.played.filter((p) => p.written > from && p.written < to).map((p) => p.t - p.written);
+/** Each part once and in order, by the world's time. */
+const forward = (r: Run) => r.played.every((p, i) => !i || p.part.to === r.played[i - 1]!.part.to + PERIOD_US);
+
+test('#9710 a pointer whose answer hangs keeps no part waiting', async () => {
+  // one read of the pointer never answers: it is given up after 5 s, and ten parts are due meanwhile
+  const from = 30_000, hang = await watch({ seconds: 80, slow: (t) => (t >= from && t < from + 1300 ? Infinity : 0) });
+  const hung = hang.pointers.filter((t) => t >= from)[0]!;
+  assert.deepEqual(hang.pointers.filter((t) => t > hung && t < hung + 4900), [], 'one read of the pointer at a time');
+  const waited = Math.max(...waits(hang, hung, hung + 4700));
+  assert.ok(waited <= 250, `a part waited ${waited} ms`);
+  assert.equal(hang.errors.length, 1, 'the read that was given up is said, as before');
+  assert.ok(forward(hang) && hang.played.at(-1)!.part.to >= 78_000_000, 'and the parts go on');
+  // one read in five answers 0.6 s late, longer than a part lasts
+  const slow = await watch({ seconds: 80, slow: (t) => (Math.floor(t / 1000) % 5 === 0 ? 565 : 0) });
+  whole(slow, 80);
+  assert.ok(Math.max(...gaps(slow, SETTLED)) < EVEN, `two parts are ${Math.max(...gaps(slow, SETTLED))} ms apart`);
+  assert.ok(Math.max(...waits(slow, SETTLED)) <= 250, `a part waited ${Math.max(...waits(slow, SETTLED))} ms`);
+});
+
+test('#9710 a pointer that comes late never sets the page back: not to an older part, not to the generation it has left', async () => {
+  // what it says is what it would have said when it was asked for: up to nine parts ago, or in the generation before
+  for (const by of [600, 1500, 4500]) for (const often of [1, 5]) {
+    const r = await watch({ seconds: 100, generation: 60, slow: (t) => (Math.floor(t / 1000) % often === 0 ? by : 0) }), what = `one read in ${often} ${by} ms late`;
+    whole(r, 90);
+    assert.ok(forward(r), `${what}: each part once, in order`);
+    assert.equal(r.snapshots, 1, `${what}: nothing is shown whole again`);
+    assert.deepEqual([r.steps, r.formats, r.view.askFallbacks], [[], [], 0], what);
+    assert.ok(turns(r).length >= 2, `${what}: the page crossed into new generations`);
+  }
 });
