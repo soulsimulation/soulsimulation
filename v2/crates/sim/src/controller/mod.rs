@@ -1237,6 +1237,20 @@ impl Controller {
         Ok(value)
     }
 
+    /// After the commit of the change `prepared` was made for (#9747): a body the world is still moving stands on no
+    /// ground, and is placed afresh where its move ends. But a change finds whom it concerns by the number of the ground
+    /// under them ([`crate::walk::town::Rebuilt::affects`]), so each such body is given the number that the place it was
+    /// prepared at has now. Without it the next change in the same square no longer looked at that place.
+    pub fn renumber_moving(&mut self, prepared: &[PreparedRebind]) {
+        for target in prepared {
+            if let Some(s) = self.bodies.get_mut(&target.before.moved.id)
+                && (s.glide.is_some() || s.track.is_some())
+            {
+                (s.moved.piece, s.moved.tri) = target.triangle.numbers();
+            }
+        }
+    }
+
     /// The body's input now.
     pub fn input(&self, body: Id) -> Option<&Input> {
         self.get(body).map(|s| &s.input)

@@ -20,6 +20,7 @@ import { TouchHints } from './touch/hints.tsx';
 import { playSpeed, setPlaySpeed, v2History } from './v2-engine/history.ts';
 import { TICK_US } from './v2-engine/takes.ts';
 import { landingNow, momentLink, momentTick } from './v2-engine/moment-link.ts';
+import { MomentLinkButton } from './MomentLinkButton.tsx';
 import { LINK_NOTES, linkPlace, linkTimeVerdict, sayLinkNote } from './place-link.ts';
 // X3: read at module load: Shell rewrites the landing fragment to its tab (#watch) before the scene is ready.
 const landingMoment = typeof location === 'undefined' ? null : momentTick(location.hash);
@@ -88,7 +89,7 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
     return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', esc); };
   }, [hourOpen]);
   // X3: a moved world's link to a moment. Opened, the page seeks that moment once and plays from there.
-  const [copied, setCopied] = useState<string | null>(null), opened = useRef(false), readAhead = useRef(false);
+  const opened = useRef(false), readAhead = useRef(false);
   // Until it lands, the arrival card stays up and the pill says Loading…: the present is never shown first. It lifts
   // anyway when the world keeps no history, or a while after a seek that found nothing, so a link never holds the page.
   const [landing, setLanding] = useState(landingMoment !== null), [seeked, setSeeked] = useState(false);
@@ -134,11 +135,6 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
     const id = setTimeout(() => { if (seeked) sayLinkNote(LINK_NOTES.noHistory); setLanding(false); }, seeked ? 2000 : 60_000);
     return () => clearTimeout(id);
   }, [landing, seeked, state?.presentation]);
-  const copyMoment = (tick: number) => {
-    const link = momentLink(location.href, tick);
-    void navigator.clipboard?.writeText(link).catch(() => {});
-    setCopied(link); setTimeout(() => setCopied(null), 4000);
-  };
   // K3: a moved world plays from its first moment, at a chosen speed, with a scrub bar over everything since
   const [firstTick, setFirstTick] = useState<number | null>(null), [speed, setSpeed] = useState(playSpeed), [scrub, setScrub] = useState<number | null>(null);
   // a drag shows where it is going and goes there when let go, or after 0.6 s still (keys, and a release the bar never hears)
@@ -318,7 +314,7 @@ export function ViewerFrame({ handle, state, dt, navigationOpen, onNavigationCha
           {v2 && firstTick !== null && shownTick != null && <input type="range" aria-label="Every moment since the world began" min={firstTick} max={Math.max(firstTick + 1, Math.floor(Date.now() * 1000 / TICK_US))} step={1} value={scrub ?? shownTick} onChange={(e) => scrubbing(Number(e.target.value))} onPointerUp={(e) => scrubTo(Number((e.target as HTMLInputElement).value))} />}
           <div className="time-panel-row" role="group" aria-label="Moments">
             {v2 && <button type="button" disabled={busy} title="Play this world from the first moment it ran" onClick={() => void fromStart()}>From the start</button>}
-            {v2 && <button type="button" disabled={shownTick == null} data-moment-link={copied ?? ''} title="Copy a link that opens the world at this moment" onClick={() => copyMoment(shownTick!)}>{copied ? 'Copied' : 'Link to this moment'}</button>}
+            {v2 && <MomentLinkButton link={shownTick == null ? null : () => momentLink(location.href, shownTick)} />}
             {recorded && <button type="button" className="time-panel-live" onClick={() => handle?.live()}>Return to live</button>}
           </div>
         </div>, document.body)}

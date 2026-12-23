@@ -3936,8 +3936,10 @@ fn archiving(
             .inspect_err(|e| measures::ARCHIVE.stopped(&refusal(e.clone())))?;
         // Once open, each of its calls is tried until the store answers it: the archiver never stops on a store out
         // of reach, and parts wait in `rx` meanwhile, in order. Any other refusal still ends it, named in health.json.
-        persistently(waits, || archive_parts(a, &mut feed, &text, &closed, &last))
-            .inspect_err(|e| measures::ARCHIVE.stopped(&refusal(e.clone())))
+        let ended = persistently(waits, || archive_parts(a, &mut feed, &text, &closed, &last))
+            .inspect_err(|e| measures::ARCHIVE.stopped(&refusal(e.clone())));
+        measures::ARCHIVE_OPEN.set((0, 0)); // it went with the archiver
+        ended
     })
 }
 
@@ -4011,8 +4013,11 @@ fn archive_parts(
             feed.cut
         );
     }
-    // How far its closed objects reach, for the log's compactor (#3837).
-    let publish = |a: &Archiver<Again>| closed(a.durable_cursor());
+    // How far its closed objects reach, for the log's compactor (#3837), and what the open one holds (#9795).
+    let publish = |a: &Archiver<Again>| {
+        measures::ARCHIVE_OPEN.set(a.packer.open_records());
+        closed(a.durable_cursor())
+    };
     publish(&a);
     let mut indexed = a.shelf.writes.bundles;
     let (mut fresh, mut viewed) = (false, std::time::Instant::now());
@@ -5402,11 +5407,13 @@ fn serve(args: &[String]) -> R<()> {
     let ships = set(directoryd::backup::URL_ENV);
     let with = directoryd::backup::With {
         standing: Some(Box::new(move |s| {
-            measures::WORLD_BACKUP.set_json(worldd::backup_claim::health(Some(s), claims));
+            measures::backup_passed(worldd::backup_claim::health(Some(s), claims));
         })),
         ..with
     };
-    if !ships {
+    if ships {
+        measures::backup_passed(worldd::backup_claim::STARTING.to_owned());
+    } else {
         measures::WORLD_BACKUP.set_json(worldd::backup_claim::health(None, claims));
     }
     let backup = directoryd::backup::run("worldd", dir.clone(), stores, with, &strip)

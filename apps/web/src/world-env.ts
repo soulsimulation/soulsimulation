@@ -6,6 +6,7 @@ import { setWeatherInForce } from '@souls/world-compiler/weather-rules';
 import { nightOf, setClockNight, worldSeconds } from './gen-mesh/motion.ts';
 import { bulbSpacing, defLights, flickers, isStrand, lightPhase, PatternNightMap, storeyLayers, strandBulbs, lightKey, paintOnlySources, publishedLights, setNightLightStrength, sharedNightLights, worldNightBounds, type AuthoredLight, type NightBounds, type NightShare, type NightSource } from './WorldNightLights.ts';
 import type { HaloSource } from './atmosphere/halos.ts';
+import { WorldVisibilityInstances } from './WorldVisibilityInstances.ts';
 
 type WorldStateLike = { weather?: { kind?: string; clouds?: number; rain?: number; wind?: number; fog?: number; intensity?: number; until?: number | null } } | null | undefined;
 
@@ -65,6 +66,8 @@ export function setWeatherOf(state: WorldStateLike, tick = NaN): SetWeather | nu
 /** The entity layer's world state (its model is private to the layer; read-only here). */
 export const entityWorldState = (layer: unknown): WorldStateLike => (layer as { model?: { state?: WorldStateLike } | null }).model?.state ?? null;
 
+/** What keeps the rain off: a label or something the camera sees through doesn't. */
+const shelters = (o: THREE.Object3D) => o.visible && !(o as THREE.Sprite).isSprite && !(o.userData as { cameraTransparent?: boolean }).cameraTransparent;
 /** "Is this point under a god-built roof?" — one upward ray into the god's things, at most every 400 ms per point
  *  (rain, leaves and motes are camera-local: they must not fall through a ceiling). */
 export class CoverProbe {
@@ -73,6 +76,7 @@ export class CoverProbe {
   private at = new THREE.Vector3(Infinity, 0, 0);
   private last = 0;
   private covered = false;
+  private rays = new WorldVisibilityInstances();
   // a camera for sprites (labels) in the god's layer: three's Sprite.raycast needs one; label hits are skipped below
   private roots: () => THREE.Object3D[];
   /** PERF-PASSES: when set, the objects worth casting at for an upward ray at (x, z) (WorldEntityLayer.coverCandidates:
@@ -86,7 +90,7 @@ export class CoverProbe {
     this.last = now; this.at.set(x, y, z);
     this.ray.set(this.at, this.up);
     const roots = this.candidates ? this.candidates(x, z) : this.roots();
-    this.covered = roots.length > 0 && this.ray.intersectObjects(roots, true).some((h) => h.object.visible && !(h.object as THREE.Sprite).isSprite && !(h.object.userData as { cameraTransparent?: boolean }).cameraTransparent);
+    this.covered = this.rays.meets(roots, this.ray, shelters);
     return this.covered;
   }
 }
