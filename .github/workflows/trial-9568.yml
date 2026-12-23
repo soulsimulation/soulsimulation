@@ -1,0 +1,59 @@
+name: trial-9568-early-answer
+on:
+  push:
+    branches: [trial/9568-early-answer]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash -eo pipefail {0}
+jobs:
+  trial:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 1 }
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            v2/target
+          key: v2-cargo-lt-${{ runner.os }}-${{ hashFiles('v2/rust-toolchain.toml', 'v2/Cargo.lock') }}
+          restore-keys: v2-cargo-lt-${{ runner.os }}-
+      - working-directory: v2
+        run: rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - name: Format
+        if: always()
+        working-directory: v2
+        run: cargo fmt --all --check
+      - name: The early answer's cases with the change, three times
+        if: always()
+        working-directory: v2
+        run: |
+          set +e; n=0
+          for i in 1 2 3; do cargo test -p worldd --test landing_stranger -- i9568 --nocapture 2>&1 | grep -E "^test |i9568|panicked|^#9568|assert|left:|right:|test result|error" | tail -40; [ "${PIPESTATUS[0]}" = 0 ] || n=1; done
+          echo "EXIT with the change: $n"; test $n = 0
+      - name: The same cases on main's engine must fail
+        if: always()
+        working-directory: v2
+        run: |
+          git apply -R ../trial-9568-src.patch 2>/dev/null || (cd .. && git apply -R trial-9568-src.patch)
+          set +e
+          cargo test -p worldd --test landing_stranger -- i9568 --nocapture 2>&1 | grep -E "^test |panicked|^#9568|accepted before|test result|error" | tail -40; a=${PIPESTATUS[0]}
+          (cd .. && git apply trial-9568-src.patch)
+          echo "EXIT on main's engine (must not be 0): $a"; test "$a" != 0
+      - name: The set-down, restart and carry cases with the change
+        if: always()
+        working-directory: v2
+        run: |
+          set +e
+          cargo test -p worldd --lib -- setdown i9477 lift 2>&1 | grep -v "^test .*ok$" | tail -40; a=${PIPESTATUS[0]}
+          cargo test -p worldd --test walk_map --test landing_stranger --no-fail-fast 2>&1 | grep -v "^test .*ok$" | tail -80; b=${PIPESTATUS[0]}
+          cargo test -p worldd --test edit_served -- set_down lowering kept_holds 2>&1 | grep -v "^test .*ok$" | tail -60; c=${PIPESTATUS[0]}
+          echo "EXITS lib=$a served=$b edit=$c"; test "$a$b$c" = 000
