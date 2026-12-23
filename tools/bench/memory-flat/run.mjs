@@ -28,7 +28,7 @@ import { cpus, loadavg } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REPO_ROOT } from '../../lib/paths.mjs';
-import { ours, processes, services, sum } from './procs.mjs';
+import { ours, processes, services, sum, tree } from './procs.mjs';
 import { failed, readSamples, rows, table } from './slope.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -51,7 +51,7 @@ const counts = {}, count = (k, n = 1) => { counts[k] = (counts[k] ?? 0) + n; };
 // What every process of the run gets: a home of its own, its V8 figures written, a heap snapshot on SIGUSR2.
 const nodeOptions = `--import ${join(HERE, 'node-gauge.mjs')} --heapsnapshot-signal=SIGUSR2 --diagnostic-dir=${join(out, 'node')}`;
 Object.assign(process.env, { HOME: join(out, 'home'), SOULS_HOME: join(out, 'home/.souls'), BRAIN_MODE: 'fake', MEMFLAT_NODE: join(out, 'node'), NODE_OPTIONS: nodeOptions,
-  V2_SEED_SOULS: String(souls + hosted), ORIGIN_PROCESSES: process.env.ORIGIN_PROCESSES ?? '2', ORIGIN_ALARMS: join(out, 'machine/alarms.sock'), SOULS_REPLICA_PKG: pkg,
+  ORIGIN_PROCESSES: process.env.ORIGIN_PROCESSES ?? '2', ORIGIN_ALARMS: join(out, 'machine/alarms.sock'), SOULS_REPLICA_PKG: pkg,
   ...(soulRepo ? { SOUL_CLIENT_SRC: join(soulRepo, 'src') } : {}) });
 
 const children = [];
@@ -77,8 +77,10 @@ async function end() {
   for (const p of children) { try { p.kill('SIGTERM'); } catch { /* gone */ } }
   await stage?.stop().catch(() => {});
   await sleep(3000);
-  // what is still ours by its folder (a Soul client left behind by a failed run)
-  for (const p of ours(processes(), { root: process.pid, dir: out })) { try { process.kill(p.pid, 'SIGTERM'); } catch { /* gone */ } }
+  // Nothing is signalled by its name or folder: a process still there is only told of.
+  const left = ours(processes(), { root: process.pid, dir: out });
+  if (left.length) say(`still running after the stop: ${left.map((p) => `${p.pid} ${p.args.slice(0, 120)}`).join('; ')}`);
+}
 }
 for (const s of ['SIGINT', 'SIGTERM']) process.on(s, () => { say(`stopped by ${s}`); end().finally(() => process.exit(143)); });
 /** `f` again and again, `every` ms (up to a half more) between, each failure counted and never fatal. */
@@ -117,8 +119,9 @@ try {
     await service('mcp', process.execPath, [join(soulRepo, 'src/mcp/server.mjs'), '--listen', `127.0.0.1:${port + 3}`, '--worlds', join(out, 'mcp-worlds.json'), '--root', join(out, 'mcp-sessions'), '--pkg', pkg, '--origin', base], { ready: /listening/ });
   }
 
-  // The Souls. The seeded ones' tokens: the driver's first, then the MCP endpoint's.
-  const tokens = readFileSync(join(world.dir, 'world/souls.tokens'), 'utf8').trim().split('\n');
+  // The scripted Souls, paired as test Souls: the driver's first, then the MCP endpoint's.
+  execFileSync(process.execPath, [join(REPO_ROOT, 'v2/tools/ops/test-soul'), 'pair', world.world, String(souls + hosted), '--directory', world.directory, '--out', join(out, 'souls.tokens')], { stdio: ['ignore', 'ignore', 'pipe'], timeout: 300_000 });
+  const tokens = readFileSync(join(out, 'souls.tokens'), 'utf8').trim().split('\n');
   const bare = (l) => l.trim().split(/\s+/).at(-1);
   writeFileSync(join(out, 'driver.tokens'), `${tokens.slice(0, souls).join('\n')}\n`, { mode: 0o600 });
   const seats = [];
@@ -253,17 +256,23 @@ try {
     }
     write({ m, name: null, load, counts: { ...counts } });
   };
-  const snapshot = (why) => { for (const p of ours(processes(), { root: process.pid, dir: out })) if (/^\S*node /.test(p.args) && services([p]).size) { try { process.kill(p.pid, 'SIGUSR2'); } catch { /* gone */ } } say(`heap snapshots: ${why}`); };
+  // Signalled by pid only: the processes this one started and theirs, and the real clients' own, as their status names them.
+  const snapshot = async (why) => {
+    const mine = new Set(tree(processes(), process.pid));
+    for (const seat of seats) { const pid = (await seat.cli('status')).pid; if (Number.isInteger(pid)) mine.add(pid); }
+    for (const p of processes()) if (mine.has(p.pid) && p.pid !== process.pid && /^\S*node /.test(p.args) && services([p]).size) { try { process.kill(p.pid, 'SIGUSR2'); } catch { /* gone */ } }
+    say(`heap snapshots: ${why}`);
+  };
   let restarted = restartAt <= 0, early = !snapshots;
   while (minute() < minutes) {
     sample();
-    if (!early && minute() >= warm / 2) { early = true; snapshot('early'); }
+    if (!early && minute() >= warm / 2) { early = true; await snapshot('early'); }
     if (!restarted && minute() >= restartAt) { restarted = true; say('world restart'); process.kill(world.pid, 'SIGUSR1'); }
     await sleep(15_000);
   }
   sample();
   if (page) await tab.screenshot({ path: join(out, 'page-end.png') }).catch(() => {});
-  if (snapshots) { snapshot('end'); await sleep(60_000); }
+  if (snapshots) { await snapshot('end'); await sleep(60_000); }
   say(`counts ${JSON.stringify(counts)}`); say(`last errors ${JSON.stringify(lastError)}`);
   if (existsSync(join(world.dir, 'logs/worldd.log'))) say(`world log: ${readFileSync(join(world.dir, 'logs/worldd.log'), 'utf8').split('\n').filter((l) => /panic|stopped for a restart/.test(l)).slice(-5).join(' | ')}`);
   writeFileSync(join(out, 'expected.json'), JSON.stringify([...expected]));

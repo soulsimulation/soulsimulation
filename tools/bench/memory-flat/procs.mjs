@@ -35,13 +35,18 @@ export function processes(proc = '/proc') {
   return out;
 }
 
-/** This run's own: the descendants of `root`, and any process whose command line names the run's folder (a Soul client
- *  leaves the process that started it). Never a like-named process of another run on the same machine. */
-export function ours(all, { root, dir }) {
-  const kids = new Map();
+/** The pids of `root` and everything under it. */
+export function tree(all, root) {
+  const kids = new Map(), seen = new Set(), todo = [root];
   for (const p of all) (kids.get(p.ppid) ?? kids.set(p.ppid, []).get(p.ppid)).push(p.pid);
-  const mine = new Set(), todo = [root];
-  while (todo.length) { const p = todo.pop(); if (mine.has(p)) continue; mine.add(p); todo.push(...(kids.get(p) ?? [])); }
+  while (todo.length) { const p = todo.pop(); if (seen.has(p)) continue; seen.add(p); todo.push(...(kids.get(p) ?? [])); }
+  return [...seen];
+}
+
+/** What a run reads the sizes of: everything under `root`, and any process whose command line names the run's folder (a
+ *  Soul client leaves the process that started it). For reading only: what is signalled is `tree`, by pid. */
+export function ours(all, { root, dir }) {
+  const mine = new Set(tree(all, root));
   return all.filter((p) => p.pid !== root && (mine.has(p.pid) || p.args.includes(`${dir}/`)));
 }
 
